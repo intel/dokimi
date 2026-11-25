@@ -22,7 +22,7 @@ from dokimi.repos.skill_dirs import only_empty_dirs
 from dokimi.repos.workspace import Task, _install_skills
 from dokimi.runner.run import DocLoadError, run_benchmark
 from dokimi.skill_coverage import _module_code, check_files, load_checks
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 
 @contextmanager

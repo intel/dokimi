@@ -23,7 +23,7 @@ from dokimi.defaults import (
     JUDGE_MODEL_HELP,
 )
 from dokimi.judge_rule import apply_default_judge, follow_answerer_cli, refuse_judge_model
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 # The work's task_runs artifact and its report, in --work-output-dir (else <run directory>/work).
 TASK_RUNS_FILE = "task-runs.json"

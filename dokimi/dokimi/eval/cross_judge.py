@@ -66,7 +66,8 @@ from dokimi.records import Answer, Record, RecordError, RecordLike, Run, arm_ans
 from dokimi.records import record as as_record
 from dokimi.records import records as as_records
 from dokimi.eval.stats import adjust_pvalues, mean_ci
-from dokimi.utils import InputError, digest_text
+from dokimi.files import InputError
+from dokimi.digest import digest_text
 
 logger = logging.getLogger(__name__)
 

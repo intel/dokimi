@@ -27,7 +27,7 @@ from pathlib import Path
 from dokimi.artifacts import is_run_id
 from dokimi.atomic_write import write_text_atomic
 from dokimi.runs.scan import BASELINE_POINTERS, Unreadable, is_link, plain, read_error_reason, scan
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 LOCK = ".lock"
 _SEGMENT = r"[A-Za-z0-9][A-Za-z0-9._@-]*"

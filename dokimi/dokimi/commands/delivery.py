@@ -11,7 +11,7 @@ from dokimi.gate.delivery import evaluate
 from dokimi.llm import ANSWER_PROVIDERS
 from dokimi.harnesses.delivery import run
 from dokimi.report.delivery import render
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 
 def _cost_summary(observations: list[dict]) -> dict:
