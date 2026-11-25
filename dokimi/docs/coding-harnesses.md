@@ -1591,3 +1591,27 @@ under `data.sessions` in JSON output.
 After changing the runner, run `pytest tests/test_agent_run.py` and repeat the
 archived replay for each profile. Check the historical score and the measured
 rubric coverage separately.
+
+### Measure a shipping helper
+
+Use `--arms base,assets` to run matched repeats with the baseline and with
+each shipping helper. Supply `--helper NAME=DIR` once per helper. Keep the
+helper out of the baseline task's `workspace/`.
+
+```bash
+dokimi agent run --tasks ./evals --agent claude-code=sonnet --agent codex=gpt \
+  --arms base,assets --helper docs=./helper-test --out-dir results/helpers --json
+```
+
+In host mode, a helper can overlay `workspace/` with the skill, `AGENTS.md`,
+or docs index in the location each agent discovers. For MCP, provide
+`claude-mcp.json` with a `mcpServers` object and `codex-mcp.toml` with a
+`mcp_servers` table. Use environment references for credentials.
+
+`data.helpers` reports the Usage difference for each helper, agent and model.
+Each difference uses the same scored repeats on both sides. Evidence below
+70% matched rubric coverage is inconclusive. Every shipping helper needs
+a nonnegative difference on every measured agent. The helper gate fails
+when no helper is declared or any measured difference is negative.
+`pytest tests/test_helper_effects.py` exercises overlay isolation and the
+helper gate.

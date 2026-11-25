@@ -1,0 +1,118 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+from pathlib import Path
+
+import pytest
+
+from dokimi import process
+from dokimi.agent_run.adapters import Route
+from dokimi.agent_run.helpers import Helper, helper_effects
+from dokimi.agent_run.runner import Agent, Run, task_control_digest
+from dokimi.agent_run.scoring import PROCESS_POINTS
+from dokimi.artifacts import save_artifact
+from dokimi.harnesses.tasks import TaskSpec
+from dokimi.utils import InputError
+
+
+def test_helper_is_required_and_negative_effect_on_one_agent_fails():
+    rows = [{"task": "fit", "group": "Core", "model": "m", "agent": agent, "arm": arm, "repeat": rep,
+             "verdict": "PASS", "claimed": True, "points": points}
+            for agent, arm, points in [("codex", "base", 90), ("codex", "skill", 80),
+                                       ("claude", "base", 70), ("claude", "skill", 90)] for rep in range(1, 4)]
+    helper = Helper("skill", Path("skills"))
+    assert helper_effects(rows, (), 3)["status"] == "FAIL"
+    report = helper_effects(rows, (helper,), 3)
+    assert report["status"] == "FAIL"
+    assert report["qualifying_helpers"] == []
+    assert [r["effect"] for r in report["comparisons"]] == pytest.approx([2, -1])
+    for row in rows:
+        if row["agent"] == "codex" and row["arm"] == "skill":
+            row["points"] = 90
+    assert helper_effects(rows, (helper,), 3)["qualifying_helpers"] == ["skill"]
+    rows.pop()
+    assert helper_effects(rows, (helper,), 3)["status"] == "INCONCLUSIVE"
+
+
+def test_helper_overlay_changes_only_treated_workspace(tmp_path):
+    overlay = tmp_path / "helper"
+    (overlay / "workspace").mkdir(parents=True)
+    (overlay / "workspace" / "AGENTS.md").write_text("Use docs/index.md.\n", encoding="utf-8")
+    (overlay / "codex-mcp.toml").write_text('[mcp_servers.docs]\nurl="https://example.org/mcp"\n', encoding="utf-8")
+    config = tmp_path / "config"
+    config.mkdir()
+    (config / "config.toml").write_text('model_provider="dokimi"\n', encoding="utf-8")
+    treated, baseline = tmp_path / "treated", tmp_path / "baseline"
+    treated.mkdir()
+    baseline.mkdir()
+    helper = Helper("docs", overlay)
+    helper.validate()
+    helper.install(treated, config, "codex", ["codex"])
+    assert (treated / "AGENTS.md").read_text() == "Use docs/index.md.\n"
+    assert not (baseline / "AGENTS.md").exists()
+    assert '[mcp_servers.docs]' in (config / "config.toml").read_text()
+
+
+@pytest.mark.parametrize("text", ['{"mcpServers": {}}', '{"mcpServers": []}', '{invalid'])
+def test_helper_rejects_empty_or_malformed_mcp(tmp_path, text):
+    (tmp_path / "claude-mcp.json").write_text(text, encoding="utf-8")
+    with pytest.raises(InputError, match="invalid MCP configuration"):
+        Helper("docs", tmp_path).validate()
+
+
+def test_mcp_treatment_does_not_silently_pass_for_unconfigured_agent(tmp_path):
+    mcp = tmp_path / "claude-mcp.json"
+    mcp.write_text('{"mcpServers":{"docs":{"url":"https://example.org/mcp"}}}', encoding="utf-8")
+    config = tmp_path / "config"
+    config.mkdir()
+    helper = Helper("mcp", tmp_path)
+    helper.validate()
+    assert helper.applies_to("claude-code")
+    assert not helper.applies_to("codex")
+    argv = ["claude", "--print"]
+    helper.install(tmp_path / "workspace", config, "claude-code", argv)
+    assert argv[1:4] == ["--strict-mcp-config", "--mcp-config", str(config / mcp.name)]
+    assert (config / mcp.name).read_bytes() == mcp.read_bytes()
+
+
+def test_runner_matches_base_and_each_installed_helper(tmp_path, monkeypatch):
+    import json
+
+    from dokimi.agent_run import adapters, runner
+
+    monkeypatch.setattr(adapters, "_WINDOWS", False)
+    monkeypatch.setenv("LITELLM_KEY", "fake-model-key")
+    task_dir = tmp_path / "task"
+    task_dir.mkdir()
+    task = TaskSpec("fit", task_dir, "Fit data", {"usage_group": "Core", "source": "synthetic"},
+                    {"host_command": ["{python}", "{task_path}", "{workspace}"]})
+    controls = {"tasks": [{"task": task.name, "status": "PASS", "task_digest": task_control_digest(task_dir)}]}
+    monkeypatch.setattr(runner, "check_controls", lambda *args, **kwargs: controls)
+    seen = []
+
+    def execute(argv, *, cwd, **kwargs):
+        if argv[1:3] == ["-m", "venv"]:
+            payload = {}
+        elif argv[0] == "claude":
+            files = {name for name in ("AGENTS.md", "index.md") if (cwd / name).is_file()}
+            seen.append(files)
+            (cwd / "used-help").write_text(str(bool(files)), encoding="utf-8")
+            payload = {"type": "result", "result": "DONE"}
+        else:
+            helped = (Path(argv[-1]) / "used-help").read_text(encoding="utf-8") == "True"
+            payload = {"correct": True, "integrity": True, "no_hallucination": True,
+                       "process": {**PROCESS_POINTS, "docs": 10 if helped else 0}}
+        return process.Completed(tuple(argv), 0, json.dumps(payload).encode(), b"")
+
+    for name, file in (("agents", "AGENTS.md"), ("index", "index.md")):
+        workspace = tmp_path / name / "workspace"
+        workspace.mkdir(parents=True)
+        (workspace / file).write_text("Fit documentation.\n", encoding="utf-8")
+    helpers = tuple(Helper(name, tmp_path / name) for name in ("agents", "index"))
+    out = tmp_path / "out"
+    run = Run([task], [Agent("claude-code", "m")], Route("litellm", None, None), "host", 3, out,
+              runner=execute, helpers=helpers)
+    data = save_artifact("agent_run", run.execute(), out / "agent-run.json")
+    assert seen == [set(), {"AGENTS.md"}, {"index.md"}] * 3
+    assert data["helpers"]["status"] == "PASS"
+    assert [row["effect"] for row in data["helpers"]["comparisons"]] == pytest.approx([1.0, 1.0])
