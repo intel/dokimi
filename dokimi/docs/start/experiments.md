@@ -36,3 +36,39 @@ Read [results and next steps](results.md) and [comparison statistics](../benchma
 [Experiment features](../features/experiments.md) · [Grader checks](../features/judging.md) · [Methodology](../methodology.md)
 
 [Coverage development](../development/README.md#coverage-and-relevance) · [Grading development](../development/README.md#grading-evidence)
+
+## AI-Ready visibility scans
+
+`dokimi scan choice` [paid] asks each versioned answer-key phrasing three
+times per model by default. Training-only and web-search results are reported
+independently. A web route must support the Responses API's `web_search` tool
+and return its trace. Dokimi marks this mode `NOT RUN` for routes without it.
+The judge must use a different provider/model pair from each answering model.
+
+```bash
+dokimi scan choice --answer-key answer-key.json --model openai/gpt-example \
+  --judge anthropic/claude-example --mode web \
+  --web-route openai=https://api.openai.com/v1/responses \
+  --out results/choice.json --json
+```
+
+Choice weights Recall 30%, Rank 20%, Current-Path 30% and No-Retired 20%.
+Name the product aliases, competitors, and retired names in the key. The
+judge measures the current path, whether the answer recommends the product
+first, and whether it recommends retired items without a caveat. Current-Path
+also checks any `expected_terms`. Put migration prompts under `migration` for `CUDA`, `ROCm`
+and `Arm`. These are included in the per-question report.
+
+The JSON records answers, citations, returned search-source order and
+competitor mentions. Associate an answer-key `page` with a question to check
+whether it is both among the first 10 sources returned and cited. The report
+selects stable answer IDs for human review. Supply `--notes` with
+`human_reviews` keyed by ID and a boolean Current-Path verdict to apply the
+review. The same notes can supply `page_fixes` keyed by URL, `content_plans`
+keyed by question ID, and `freshness` entries for Context7 and DeepWiki with
+`updated` dates and source `record` URLs.
+
+Exit 0 means the requested modes have usable results, 2 means invalid input,
+and 3 means a requested mode is inconclusive or was not run. `dokimi scan replay`
+[free] recalculates the November pilot using its historical Choice rules.
+Run `pytest tests/test_choice_scan.py` after changing the scan or its grading.

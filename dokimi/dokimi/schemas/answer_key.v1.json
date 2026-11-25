@@ -23,20 +23,24 @@
     "competitors": {"$ref": "#/$defs/texts"},
     "questions": {
       "type": "array", "minItems": 10, "maxItems": 10,
-      "items": {
-        "type": "object", "required": ["id", "phrasings", "answer"],
-        "properties": {
-          "id": {"type": "string", "minLength": 1},
-          "phrasings": {"$ref": "#/$defs/texts", "minItems": 3, "maxItems": 3},
-          "answer": {"type": "string", "minLength": 1},
-          "component": {"type": "string"},
-          "page": {"type": "string"}
-        }
-      }
+      "items": {"$ref": "#/$defs/question"}
     },
+    "migration": {"type": "object", "propertyNames": {"enum": ["CUDA", "ROCm", "Arm"]},
+                  "additionalProperties": {"type": "array", "items": {"$ref": "#/$defs/question"}}},
     "tasks": {"type": "array", "$ref": "#/$defs/texts", "minItems": 1}
   },
   "$defs": {
+    "question": {
+      "type": "object", "required": ["id", "phrasings", "answer"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "phrasings": {"$ref": "#/$defs/texts", "minItems": 3, "maxItems": 3},
+        "answer": {"type": "string", "minLength": 1},
+        "component": {"type": "string"},
+        "page": {"type": "string"},
+        "expected_terms": {"$ref": "#/$defs/texts"}
+      }
+    },
     "texts": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}}
   }
 }

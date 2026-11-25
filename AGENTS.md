@@ -62,6 +62,8 @@ CI also holds a PR to:
   checks `tests/outcomes/`, including enforced journey criteria that require
   passing `cjm-*` evidence. See [CONTRIBUTING.md](dokimi/CONTRIBUTING.md).
 
+Use `dokimi scan choice --help` for training-only and web-search visibility scans.
+
 ## Before changing a subsystem, read its doc
 
 - Any module, or where new code goes: `dokimi/docs/architecture.md`.

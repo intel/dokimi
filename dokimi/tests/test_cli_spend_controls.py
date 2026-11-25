@@ -52,6 +52,7 @@ evaluate
 explore run
 repo reach
 repo skill-reach
+scan choice
 subjects run
 tasks run
 """.split("\n")
