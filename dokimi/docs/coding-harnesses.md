@@ -1414,3 +1414,55 @@ requires Linux procfs. On macOS these checks can report `untested`; that result
 fails the isolation check and must not be interpreted as `closed`. An observed
 network leak still reports `open` even when another check lacks tools. Windows
 host shell probes are not qualified by the Linux-container tests.
+
+## AI-Ready coding-agent test
+
+`dokimi agent run` [paid] runs each task with each requested agent and model.
+The default is three repeats. The host mode creates a fresh workspace, CLI
+configuration and Python virtual environment per session. It supports Claude
+Code and Codex CLI on Linux and Windows. Each must be installed on the host.
+
+```bash
+dokimi agent run --tasks-root ./evals --agent claude-code=sonnet --agent codex=gpt \
+  --mode host --route litellm --endpoint http://localhost:4000 \
+  --out-dir results/agent-test --json
+```
+
+Set `LITELLM_KEY` in the caller's environment or choose its variable name with
+`--key-env`. Claude Code also accepts `--route bedrock` with AWS credentials
+in the environment. Codex on that route needs a Responses-compatible
+`--endpoint`. An installed package can register another host adapter through
+an entry point in `dokimi.agent_adapters`. The entry point constructs an
+adapter with `trace_format` and `launch(prompt, model, config, route)`.
+
+For a host task, use `instruction.md` and `task.toml`. Set
+`metadata.usage_group` to Discover, Install, Core, Integrate, Diagnose or
+Upgrade. An optional `workspace/` supplies the starting project.
+`verifier.host_command` is a list of arguments run from the session workspace
+with stdin closed. `{python}`, `{task_path}`, `{workspace}` and `{transcript}`
+expand as complete arguments. The checker exits zero and prints a JSON object
+with booleans `correct`, `integrity` and `no_hallucination` plus a `process`
+object with integer scores up to `friction` 12, `speed` 10, `efficiency` 10,
+`recovery` 8 and `docs` 10. If the environment is unavailable, it can print
+`{"verdict":"INCONCLUSIVE"}`. Keep the checker outside `workspace/`.
+
+The artifact records checked verdicts, the agent's explicit `DONE` claim,
+false success, available cost and token totals, wall time, and the path to
+its transcript. Usage averages the 100-point rubric within tasks and within
+each group, applies the checklist weights, and requires 70% rubric coverage.
+The report includes tasks passing every configured repeat and a Wilson 95%
+interval for the checker pass rate. Missing checker or model infrastructure
+is inconclusive and earns no points. Exit 0 means all sessions passed, 1 that
+one or more failed, 2 that input was invalid, and 3 that evidence was
+inconclusive with no checker failure.
+
+`--mode docker` uses the standalone Claude Code harness. `--mode harbor`
+uses Harbor's installed agent adapters, including Claude Code and Codex.
+These modes use the harness's model route and verifier. Existing harness
+results supply binary verdicts and available telemetry. Full rubric Usage
+requires checker point evidence, as available in host mode.
+
+`dokimi agent replay` [free] reads the archived November 2026 pilot evidence
+and reports the historical weighted checker-success score alongside v1.5
+Usage when the rubric and coverage support it. For example, run
+`dokimi agent replay /path/to/pilot --profile sklearnex --json`.

@@ -51,7 +51,7 @@ LAYERS: tuple[tuple[str, tuple[str, ...]], ...] = (
     # Whole tracks and the tools beside them: static run, novelty, executable tasks,
     # repositories, subjects, reports, dashboards, the one-command pipeline.
     ("tracks", (
-        "dokimi.config_check", "dokimi.context", "dokimi.coverage", "dokimi.dashboard",
+        "dokimi.agent_run", "dokimi.config_check", "dokimi.context", "dokimi.coverage", "dokimi.dashboard",
         "dokimi.datasets_export", "dokimi.eval_coverage", "dokimi.explore", "dokimi.external", "dokimi.harnesses",
         "dokimi.memory",
         "dokimi.novelty", "dokimi.opportunities", "dokimi.orchestrator", "dokimi.report", "dokimi.repos",

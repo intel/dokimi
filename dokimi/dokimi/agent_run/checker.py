@@ -1,0 +1,82 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""The host checker contract used by sessions and control runs."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+from dokimi import process
+from dokimi.harnesses.tasks import TaskSpec
+from dokimi.utils import InputError
+
+from .scoring import PROCESS_POINTS
+
+SYSTEM_ENV = (
+    "PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "COMSPEC", "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL",
+    "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "NODE_EXTRA_CA_CERTS",
+)
+
+
+def host_command(task: TaskSpec) -> list[str]:
+    argv = task.verifier.get("host_command")
+    if not isinstance(argv, list) or not argv or any(not isinstance(arg, str) or not arg for arg in argv):
+        raise InputError(f"{task.name}: verifier.host_command must be a nonempty list of arguments")
+    return argv
+
+
+def venv_bin(venv: Path) -> Path:
+    return venv / ("Scripts" if os.name == "nt" else "bin")
+
+
+def session_env(home: Path, venv: Path) -> dict[str, str]:
+    return {
+        "HOME": str(home), "USERPROFILE": str(home), "VIRTUAL_ENV": str(venv),
+        "PATH": str(venv_bin(venv)) + os.pathsep + os.environ.get("PATH", ""),
+        "PIP_NO_INPUT": "1", "PIP_DISABLE_PIP_VERSION_CHECK": "1", "PYTHONNOUSERSITE": "1",
+    }
+
+
+def check(task: TaskSpec, workspace: Path, venv: Path, home: Path, trace: Path, *, runner: process.Runner) -> dict[str, Any]:
+    names = {"{task_path}": str(task.path), "{workspace}": str(workspace), "{transcript}": str(trace),
+             "{python}": str(venv_bin(venv) / ("python.exe" if os.name == "nt" else "python"))}
+    argv = [names.get(arg, arg) for arg in host_command(task)]
+    done = runner(argv, cwd=workspace, timeout=float(task.verifier.get("timeout_sec", 120)),
+                  env=process.Env.only(SYSTEM_ENV, session_env(home, venv)))
+    if not done.ok:
+        return inconclusive("checker timed out" if done.timed_out else "checker did not produce a verdict")
+    try:
+        output = json.loads(done.stdout)
+        return score(output)
+    except ValueError:
+        return inconclusive("checker returned invalid JSON or rubric")
+
+
+def inconclusive(reason: str) -> dict[str, Any]:
+    return {"verdict": "INCONCLUSIVE", "points": None, "reason": reason}
+
+
+def score(output: Any) -> dict[str, Any]:
+    if not isinstance(output, dict):
+        raise ValueError("checker must return a JSON object")
+    if output.get("verdict") == "INCONCLUSIVE":
+        return inconclusive("checker reported an unavailable environment")
+    for key in ("correct", "integrity", "no_hallucination"):
+        if not isinstance(output.get(key), bool):
+            raise ValueError(f"checker must return a boolean {key}")
+    assessed = output.get("process")
+    if not isinstance(assessed, dict) or set(assessed) != set(PROCESS_POINTS):
+        raise ValueError("checker must report each process item")
+    for key, maximum in PROCESS_POINTS.items():
+        value = assessed[key]
+        if type(value) is not int or not 0 <= value <= maximum:
+            raise ValueError(f"checker process.{key} must be an integer from 0 to {maximum}")
+    result_points = 25 * output["correct"] + 15 * output["integrity"] + 10 * output["no_hallucination"]
+    passed = output["correct"] and output["integrity"] and output["no_hallucination"]
+    return {"verdict": "PASS" if passed else "FAIL", "points": sum(assessed.values()) + result_points,
+            "process_points": assessed, "result_points": result_points, "correct": output["correct"],
+            "integrity": output["integrity"], "no_hallucination": output["no_hallucination"]}
