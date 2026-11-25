@@ -1,0 +1,52 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""Run free AI-Ready release checks."""
+
+from __future__ import annotations
+
+import sys
+from argparse import Namespace
+from pathlib import Path
+
+from dokimi import cli_flags, cli_output
+from dokimi.artifacts import load_artifact, save_artifact, stamp
+from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE
+from dokimi.utils import InputError
+
+
+def _check(args: Namespace) -> None:
+    from dokimi.scorecard.release import checks
+
+    try:
+        spec = load_artifact("release_check_spec", args.spec)
+    except (ValueError, OSError):
+        raise InputError("cannot read a valid release_check_spec.v1 specification") from None
+    if args.out and args.out.resolve() == args.spec.resolve():
+        raise InputError("--out would overwrite the specification")
+    evidence = checks(spec, args.spec.resolve().parent)
+    data = save_artifact("release_check", evidence, args.out) if args.out else stamp("release_check", evidence)
+    statuses = set(data["actions"].values())
+    if args.json:
+        cli_output.emit_leaf("release check", data, status="partial" if "INCONCLUSIVE" in statuses else "complete",
+                             verdict="fail" if "FAIL" in statuses else None if "INCONCLUSIVE" in statuses else "pass")
+    else:
+        for row in data["items"]:
+            reason = f" ({row['reason']})" if "reason" in row else ""
+            print(f"{row['action']} {row['status']} {row['item']}{reason}")
+    if "FAIL" in statuses:
+        sys.exit(EXIT_FAILURE)
+    if "INCONCLUSIVE" in statuses:
+        sys.exit(EXIT_INCONCLUSIVE)
+
+
+def register(sub) -> None:
+    parent = sub.add_parser("release", help="Verify product delivery for AI-Ready releases")
+    leaves = parent.add_subparsers(dest="release_cmd", required=True)
+    p = leaves.add_parser("check", help="Run free AI-Ready Level 1 checks",
+                          description="[free] Exit 0 on all passes, 1 on a failed check, "
+                                      "2 for invalid input, and 3 on inconclusive checks without a failure.")
+    p.add_argument("spec", type=Path, help="release_check_spec.v1 JSON for one delivery profile")
+    cli_flags.add(p, "output", "--out", type=Path, help="Write a release_check.v1 record")
+    cli_flags.add(p, "output", "--json", action="store_true", help="Print cli_output.v1 on stdout")
+    p.set_defaults(func=_check, emits_cli_output=True, cli_kind="release check")

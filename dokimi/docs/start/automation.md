@@ -40,3 +40,39 @@ Existing checks and baseline workflows are usable. A universal autonomous optimi
 To change Dokimi itself rather than operate it, follow [contributor guidance](contributors.md).
 
 [CI and evidence lifecycle plans](../development/README.md#repeatable-ci-and-evidence) · [CLI migration notes](../development/interfaces.md)
+
+## AI-Ready release checks
+
+`dokimi release check` [free] checks one delivery profile for checklist
+Actions 1–4. It accepts a `release_check_spec.v1` JSON file and records each
+check in a `release_check.v1` artifact.
+
+```bash
+dokimi release check release-spec.json --out results/release-check.json --json
+```
+
+The specification identifies the `product` and `profile` and can include
+these fields. Relative source paths are relative to the specification.
+
+- `quickstart` names `install` and `run`, each with its source document and
+  one-based `block` number. Dokimi executes both fenced shell blocks as
+  published, in the same shell session on a fresh Python environment.
+  Set `shell` to `sh`, `bash`, `cmd` or `powershell` if the snippets use a
+  specific shell.
+  Optional `preflight` lists the arguments of a hardware probe. Set
+  `workaround` if the corresponding agent install required a command change.
+- `retirements` lists the `package`, `module`, `final_version`, `successor`,
+  `readme` and `docs` for each retirement. The check uses PyPI's Simple API
+  project status, the opening text on both pages and a clean import of the
+  pinned final version. An empty list explicitly declares no retirements.
+- `listings` names the checked listings by `id` and `source`. Set `fields`
+  to exact dotted JSON values or `contains` to the expected text on that
+  listing. Include PyPI, conda-forge, Docker Hub, Hugging Face, GitHub and
+  any other channel the release claims.
+- `pages` lists the top doc pages, with `id`, `source`, expected `title`
+  and `lead` phrases, and the `markdown` source. Set `docs_files` to the
+  locations of `llms.txt` and `llms-full.txt`.
+
+Exit 0 means all four checks pass, 1 means a failed check, 2 means invalid
+input, and 3 means some required evidence was inconclusive. A connection
+failure or missing hardware leaves an inconclusive record.

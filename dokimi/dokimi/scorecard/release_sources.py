@@ -1,0 +1,101 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""Fetch declared release evidence and parse the visible opening of a doc page."""
+
+from __future__ import annotations
+
+import re
+from html.parser import HTMLParser
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import httpx
+
+
+class EvidenceError(RuntimeError):
+    def __init__(self, status: str, reason: str):
+        super().__init__(reason)
+        self.status = status
+
+
+def read_source(target: str, base: Path, *, accept: str = "text/html, text/plain, application/json") -> str:
+    parts = urlsplit(target)
+    if parts.scheme in {"http", "https"}:
+        if not parts.hostname or parts.username or parts.query or parts.fragment:
+            raise EvidenceError("FAIL", "source URL must omit credentials, query and fragment")
+        try:
+            response = httpx.get(target, headers={"Accept": accept}, timeout=20, follow_redirects=True)
+        except httpx.HTTPError as exc:
+            raise EvidenceError("INCONCLUSIVE", "could not reach source") from exc
+        if response.status_code in {404, 410}:
+            raise EvidenceError("FAIL", "source does not exist")
+        if response.status_code != 200:
+            raise EvidenceError("INCONCLUSIVE", f"source returned HTTP {response.status_code}")
+        return response.text
+    if "://" in target:
+        raise EvidenceError("FAIL", "source must be a local path or an HTTP(S) URL")
+    try:
+        return (base / target).read_text(encoding="utf-8-sig")
+    except FileNotFoundError as exc:
+        raise EvidenceError("FAIL", "source does not exist") from exc
+    except (OSError, UnicodeError) as exc:
+        raise EvidenceError("INCONCLUSIVE", "source could not be read as text") from exc
+
+
+class _Lead(HTMLParser):
+    _SECTIONS = {"body", "article", "main"}
+    _IGNORED = {"script", "style", "header", "nav", "aside", "footer"}
+    _TEXT = {"h1", "h2", "h3", "p", "pre", "li"}
+
+    def __init__(self):
+        super().__init__()
+        self.title = ""
+        self.parts: list[str] = []
+        self._scope: list[str] = []
+        self._skip: list[str] = []
+        self._active: str | None = None
+
+    def handle_starttag(self, tag: str, attrs) -> None:
+        if tag in self._IGNORED:
+            self._skip.append(tag)
+        elif tag in self._SECTIONS:
+            self._scope.append(tag)
+        elif tag == "title" or (tag in self._TEXT and self._scope and not self._skip):
+            self._active = tag
+            if tag != "title":
+                self.parts.append("")
+
+    def handle_endtag(self, tag: str) -> None:
+        if self._skip and self._skip[-1] == tag:
+            self._skip.pop()
+        elif self._scope and self._scope[-1] == tag:
+            self._scope.pop()
+        elif self._active == tag:
+            self._active = None
+
+    def handle_data(self, data: str) -> None:
+        if self._skip:
+            return
+        if self._active == "title":
+            self.title += data
+        elif self._active is not None:
+            self.parts[-1] += data
+
+
+def page_lead(content: str, lines: int = 5) -> tuple[str, str]:
+    if re.search(r"<\s*(?:!doctype|html\b|title\b|body\b)", content, re.I):
+        page = _Lead()
+        page.feed(content)
+        return page.title, " ".join([p for p in page.parts if p.strip()][:lines])
+    text = [line.strip() for line in content.splitlines() if line.strip()]
+    if text and text[0] == "---" and "---" in text[1:]:
+        text = text[text.index("---", 1) + 1:]
+    return (text[0].lstrip("# ") if text else "", " ".join(text[1:lines + 1]))
+
+
+def fenced_block(content: str, index: int) -> str:
+    blocks = re.findall(r"^(`{3,}|~{3,})[^\n]*\n(.*?)^\1[ \t]*$", content, re.MULTILINE | re.DOTALL)
+    if not 1 <= index <= len(blocks):
+        raise EvidenceError("FAIL", f"document has no fenced block {index}")
+    return blocks[index - 1][1]

@@ -63,6 +63,8 @@ Then follow [reviewing a skill or repository](dokimi/docs/reviewing.md) for the 
 
 For scored coding-agent sessions and offline pilot replay, use `dokimi agent run` and `dokimi agent replay`. See [AI-Ready coding-agent tests](dokimi/docs/coding-harnesses.md#ai-ready-coding-agent-test).
 
+For Level 1 checks of installation, retirements, listings and documentation, use `dokimi release check`. See [AI-Ready release checks](dokimi/docs/start/automation.md#ai-ready-release-checks).
+
 ## Read the evidence
 
 A skill can teach something new without improving a task, and an instruction can exist without being loaded. Dokimi separates these questions. Knowledge novelty suggests edits to test; it does not mean familiar content is safe to delete. Grader controls help expose blind spots; they do not prove a verifier is infallible.
