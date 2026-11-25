@@ -68,10 +68,10 @@ def _toolkit(folder: Path) -> list[dict[str, Any]]:
     rows = {}
     for source in sorted((tkm / "runs").glob("*/session.json")):
         data = _load(source)
-        rep = str(data["run"])
-        if rep not in {"0", "1", "2"}:
+        label = str(data["run"])
+        if label not in {"0", "1", "2"}:
             continue
-        key = data["agent"], data["task"], int(rep)
+        key = data["agent"], data["task"], int(label)
         if key in rows:
             raise ValueError("duplicate pilot session")
         result = _row(data, tasks[data["task"]], source, data["check"]["correct"] and data["check"]["integrity"])
