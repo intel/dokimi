@@ -53,12 +53,29 @@ def _refuse_out_over_input(args: argparse.Namespace, root: Path) -> None:
         out = Path(args.out)
         outputs = (out, out.with_name(out.name + ".rejected"))
         inputs = {Path(args.graph).resolve(), *input_files(root)}
+        if args.controls_report:
+            inputs.add(Path(args.controls_report).resolve())
         clobbers = any(p.resolve() in inputs for p in outputs)
     except (OSError, RuntimeError, ValueError) as exc:  # a symlink loop: Python 3.11/3.12 raise RuntimeError
         print(f"Error: cannot resolve {args.out}: {exc}", file=sys.stderr)
         sys.exit(EXIT_USAGE)
     if clobbers:
         raise InputError(f"--out would overwrite an input file: {args.out}")
+
+
+def _controlled(evals, root: Path, path: str):
+    from dokimi.artifacts import load_artifact
+    from dokimi.repos.arms import tree_sha256
+
+    try:
+        data = load_artifact("eval_controls", Path(path))
+        passed = {row["task"]: row.get("task_digest") for row in data["tasks"] if row["status"] == "PASS"}
+        approved = [e for e in evals if e.source == "task" and e.id in passed
+                    and passed[e.id] == tree_sha256(root / e.id)]
+    except (OSError, ValueError) as exc:
+        raise InputError(f"cannot validate controls report: {exc}") from exc
+    return approved, {"record": path, "excluded": len(evals) - len(approved), "source_mix": data["source_mix"],
+                      "mostly_synthetic": data["mostly_synthetic"]}
 
 
 def cmd_eval_coverage(args: argparse.Namespace) -> None:
@@ -82,14 +99,24 @@ def cmd_eval_coverage(args: argparse.Namespace) -> None:
         raise InputError(f"no evals.json rows or tasks under {root}")
     if args.out:
         _refuse_out_over_input(args, root)
+    controls = None
+    if args.controls_report:
+        evals, controls = _controlled(evals, root, args.controls_report)
     report = coverage_report(graph, evals, str(root))
+    if controls is not None:
+        report["controls"] = controls
     if args.out:
         try:
             report = save_artifact("eval_coverage", report, Path(args.out))
         except OSError as exc:
             print(f"Error: cannot write {args.out}: {exc.strerror or exc}", file=sys.stderr)
             sys.exit(EXIT_USAGE)
-    print(render_markdown(report))
+    if args.json:
+        from dokimi.cli_output import emit_leaf
+
+        emit_leaf("eval coverage", report)
+    else:
+        print(render_markdown(report))
     if report["problems"]:
         raise InputError(f"{len(report['problems'])} problem(s) with the evals' needs labels")
     failed = _below(report, args.min or [])
@@ -112,4 +139,6 @@ def register(eval_sub) -> None:
                    help="Exit 1 when a coverage figure is below X (0-1) or n/a (the graph has no "
                         "node of that class); METRIC is weighted (default), core_rare_critical or "
                         "rare_critical. Repeatable")
-    p.set_defaults(func=cmd_eval_coverage)
+    p.add_argument("--controls-report", help="Count only tasks whose matching checker passed both controls")
+    p.add_argument("--json", action="store_true", help="Print cli_output.v1 on stdout")
+    p.set_defaults(func=cmd_eval_coverage, emits_cli_output=True, cli_kind="eval coverage")

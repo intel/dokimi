@@ -47,7 +47,9 @@ def _publish(args: argparse.Namespace, data: dict[str, Any], kind: str) -> None:
     data = {**data, "generated_at": datetime.now(UTC).isoformat()}
     payload = save_artifact("agent_run", data, path) if path else stamp("agent_run", data)
     rows = payload["sessions"]
-    failed = any(r["verdict"] == "FAIL" for r in rows)
+    failed = any(r["verdict"] == "FAIL" for r in rows) or any(
+        r["status"] == "FAIL" for r in data.get("controls", {}).get("tasks", [])
+    )
     incomplete = any(r["verdict"] == "INCONCLUSIVE" for r in rows)
     if args.json:
         verdict = "fail" if failed else None if incomplete else "pass"

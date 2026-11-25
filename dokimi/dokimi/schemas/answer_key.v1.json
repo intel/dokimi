@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/intel/dokimi/schemas/answer_key.v1.json",
+  "title": "Product owner answer key",
+  "type": "object",
+  "required": ["product", "questions", "tasks"],
+  "properties": {
+    "schema_version": {"const": "answer_key.v1"},
+    "product": {"type": "string", "minLength": 1},
+    "aliases": {"$ref": "#/$defs/texts"},
+    "retired": {"$ref": "#/$defs/texts"},
+    "competitors": {"$ref": "#/$defs/texts"},
+    "questions": {
+      "type": "array", "minItems": 10, "maxItems": 10,
+      "items": {
+        "type": "object", "required": ["id", "phrasings", "answer"],
+        "properties": {
+          "id": {"type": "string", "minLength": 1},
+          "phrasings": {"$ref": "#/$defs/texts", "minItems": 3, "maxItems": 3},
+          "answer": {"type": "string", "minLength": 1},
+          "component": {"type": "string"},
+          "page": {"type": "string"}
+        }
+      }
+    },
+    "tasks": {"$ref": "#/$defs/texts", "minItems": 1}
+  },
+  "$defs": {
+    "texts": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}}
+  }
+}

@@ -1,0 +1,104 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""Checker controls and Usage task authoring commands."""
+
+from __future__ import annotations
+
+import sys
+from argparse import Namespace
+from pathlib import Path
+from typing import Any
+
+from dokimi import cli_output
+from dokimi.artifacts import load_artifact, save_artifact
+from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE
+from dokimi.utils import InputError
+
+
+def control_check(args: Namespace) -> None:
+    from dokimi.agent_run.controls import check_controls
+    from dokimi.harnesses.tasks import discover_tasks
+
+    if args.schema_only:
+        raise InputError("--controls and --schema-only are separate checks")
+    try:
+        tasks = discover_tasks(Path(args.source).resolve())
+    except (OSError, ValueError) as exc:
+        raise InputError(f"cannot load executable eval controls: {exc}") from exc
+    if args.task:
+        wanted = set(args.task)
+        tasks = [task for task in tasks if task.name in wanted]
+        if wanted - {task.name for task in tasks}:
+            raise InputError("--task includes an unknown executable task")
+    if not tasks:
+        raise InputError("no executable tasks under SOURCE")
+    data = check_controls(tasks, args.mode or "host")
+    path = Path(args.out) / "eval-controls.json"
+    if any(path.resolve().is_relative_to(task.path) for task in tasks):
+        raise InputError("--out-dir must be outside the task directories")
+    data = save_artifact("eval_controls", data, path)
+    statuses = {row["status"] for row in data["tasks"]}
+    if args.json:
+        cli_output.emit_leaf("eval check", data, status="partial" if "INCONCLUSIVE" in statuses else "complete",
+                             verdict="fail" if "FAIL" in statuses else None if "INCONCLUSIVE" in statuses else "pass")
+    else:
+        for row in data["tasks"]:
+            print(f"{row['status']} {row['task']}")
+        print(f"Evidence written to {path}")
+    if "FAIL" in statuses:
+        sys.exit(EXIT_FAILURE)
+    if "INCONCLUSIVE" in statuses:
+        sys.exit(EXIT_INCONCLUSIVE)
+
+
+def _propose(args: Namespace) -> None:
+    from dokimi.agent_run.authoring import propose
+    from dokimi.eval_coverage import load_graph, read_labels
+
+    try:
+        graph = load_graph(args.graph)
+        if args.evals and not args.evals.exists():
+            raise FileNotFoundError(args.evals)
+        evals = read_labels(args.evals) if args.evals else []
+        rows = propose(graph, evals, args.out_dir, args.group)
+    except (OSError, ValueError) as exc:
+        raise InputError(f"cannot draft Usage tasks: {exc}") from exc
+    if args.json:
+        cli_output.emit_leaf("eval tasks propose", {"drafts": rows})
+    else:
+        print(f"Wrote {len(rows)} draft task(s) to {args.out_dir}")
+
+
+def _interview(args: Namespace) -> None:
+    try:
+        data: dict[str, Any] = load_artifact("answer_key", args.answers)
+    except (OSError, ValueError) as exc:
+        raise InputError(f"cannot read owner answers: {exc}") from exc
+    ids = [q["id"] for q in data["questions"]]
+    if len(set(ids)) != len(ids):
+        raise InputError("owner question ids must be unique")
+    data = save_artifact("answer_key", data, args.out)
+    if args.json:
+        cli_output.emit_leaf("eval tasks interview", data)
+    else:
+        print(f"Saved {len(ids)} owner questions and {len(data['tasks'])} task descriptions to {args.out}")
+
+
+def register(sub) -> None:
+    from dokimi.agent_run.scoring import GROUP_WEIGHTS
+
+    draft = sub.add_parser("propose", help="Draft synthetic Usage tasks for uncovered need nodes",
+                           description="Exit 0 when drafts are written or 2 for invalid input.")
+    draft.add_argument("--graph", required=True, type=Path, help="Frozen need graph")
+    draft.add_argument("--evals", type=Path, help="Existing eval catalog whose labels mark covered needs")
+    draft.add_argument("--group", choices=tuple(GROUP_WEIGHTS), default="Core", help="Initial Usage group for the drafts")
+    draft.add_argument("--out-dir", required=True, type=Path, help="New directory for drafts")
+    draft.add_argument("--json", action="store_true")
+    draft.set_defaults(func=_propose, emits_cli_output=True, cli_kind="eval tasks propose")
+    interview = sub.add_parser("interview", help="Validate and collect a product owner's answer key",
+                               description="Exit 0 on a completed answer key or 2 for invalid owner answers.")
+    interview.add_argument("--answers", required=True, type=Path, help="Owner answers as answer_key.v1 JSON")
+    interview.add_argument("--out", required=True, type=Path, help="Write the validated answer key")
+    interview.add_argument("--json", action="store_true")
+    interview.set_defaults(func=_interview, emits_cli_output=True, cli_kind="eval tasks interview")

@@ -263,6 +263,12 @@ def cmd_eval_check(args: argparse.Namespace) -> None:
     """`eval check`: the self-check, or with --schema-only the manifest and task checks (`repo validate`, #94 M1)."""
     from .repo import cmd_repo_validate
 
+    if args.controls:
+        from .usage_tasks import control_check
+
+        return control_check(args)
+    if args.mode is not None:
+        raise InputError("--mode needs --controls")
     if args.schema_only:
         for opt, dest, default in args.schema_refused:  # the self-check's options, which --schema-only would ignore
             if getattr(args, dest, default) != default:
@@ -674,6 +680,8 @@ def register(repo_sub, eval_sub, positive_int, source_help: str, cache_help: str
                   help="Print cli_output.v1 on stdout (--schema-only: the full report under data)")
     cli_flags.add(check_p, "fail_on", "--fail-on", choices=("warn", "fail"),
                          help="--schema-only: warn exits 1 on a warning or error, fail on an error")
+    check_p.add_argument("--controls", action="store_true", help="Check the good and plausible-wrong controls in an executable task catalog")
+    check_p.add_argument("--mode", choices=("host", "docker"), help="Execution mode for --controls (default: host)")
     check_p.add_argument("--warm", action="store_true",
                          help="Run null and oracle with network to fill the caches before offline runs")
     check_p.add_argument("--arm", action="append", default=None,
