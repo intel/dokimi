@@ -8,20 +8,19 @@ from __future__ import annotations
 import sys
 from argparse import Namespace
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from dokimi import cli_output
 from dokimi.artifacts import load_artifact, save_artifact
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE
 from dokimi.utils import InputError
 
+if TYPE_CHECKING:
+    from dokimi.harnesses.tasks import TaskSpec
 
-def control_check(args: Namespace) -> None:
-    from dokimi.agent_run.controls import check_controls
+
+def _control_tasks(args: Namespace) -> list[TaskSpec]:
     from dokimi.harnesses.tasks import discover_tasks
-
-    if args.schema_only:
-        raise InputError("--controls and --schema-only are separate checks")
     try:
         tasks = discover_tasks(Path(args.source).resolve())
     except (OSError, ValueError) as exc:
@@ -33,11 +32,19 @@ def control_check(args: Namespace) -> None:
             raise InputError("--task includes an unknown executable task")
     if not tasks:
         raise InputError("no executable tasks under SOURCE")
-    data = check_controls(tasks, args.mode or "host")
+    return tasks
+
+
+def control_check(args: Namespace) -> None:
+    from dokimi.agent_run.controls import check_controls
+
+    if args.schema_only:
+        raise InputError("--controls and --schema-only are separate checks")
+    tasks = _control_tasks(args)
     path = Path(args.out) / "eval-controls.json"
     if any(path.resolve().is_relative_to(task.path) for task in tasks):
         raise InputError("--out-dir must be outside the task directories")
-    data = save_artifact("eval_controls", data, path)
+    data = save_artifact("eval_controls", check_controls(tasks, args.mode or "host"), path)
     statuses = {row["status"] for row in data["tasks"]}
     if args.json:
         cli_output.emit_leaf("eval check", data, status="partial" if "INCONCLUSIVE" in statuses else "complete",

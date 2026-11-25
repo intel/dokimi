@@ -78,10 +78,8 @@ def _controlled(evals, root: Path, path: str):
                       "mostly_synthetic": data["mostly_synthetic"]}
 
 
-def cmd_eval_coverage(args: argparse.Namespace) -> None:
-    """Print the report; exit 2 on an unreadable input or a bad ``needs`` label, 1 under a floor."""
-    from dokimi.artifacts import ArtifactValidationError, save_artifact
-    from dokimi.eval_coverage import coverage_report, load_graph, read_labels, render_markdown
+def _measure(args: argparse.Namespace) -> dict:
+    from dokimi.eval_coverage import coverage_report, load_graph, read_labels
 
     root = Path(args.evals)
     try:
@@ -93,7 +91,7 @@ def cmd_eval_coverage(args: argparse.Namespace) -> None:
     try:
         graph = load_graph(Path(args.graph))
         evals = read_labels(root)
-    except (OSError, ValueError, ArtifactValidationError) as exc:
+    except (OSError, ValueError) as exc:
         raise InputError(str(exc)) from exc
     if not evals:
         raise InputError(f"no evals.json rows or tasks under {root}")
@@ -105,21 +103,34 @@ def cmd_eval_coverage(args: argparse.Namespace) -> None:
     report = coverage_report(graph, evals, str(root))
     if controls is not None:
         report["controls"] = controls
-    if args.out:
-        try:
-            report = save_artifact("eval_coverage", report, Path(args.out))
-        except OSError as exc:
-            print(f"Error: cannot write {args.out}: {exc.strerror or exc}", file=sys.stderr)
-            sys.exit(EXIT_USAGE)
-    if args.json:
-        from dokimi.cli_output import emit_leaf
+    return report
 
-        emit_leaf("eval coverage", report)
-    else:
+
+def _write(report: dict, out: str) -> dict:
+    from dokimi.artifacts import save_artifact
+
+    try:
+        return save_artifact("eval_coverage", report, Path(out))
+    except OSError as exc:
+        print(f"Error: cannot write {out}: {exc.strerror or exc}", file=sys.stderr)
+        sys.exit(EXIT_USAGE)
+
+
+def cmd_eval_coverage(args: argparse.Namespace) -> None:
+    """Print the report; exit 2 on an unreadable input or a bad ``needs`` label, 1 under a floor."""
+    from dokimi.cli_output import emit_leaf
+    from dokimi.eval_coverage import render_markdown
+
+    report = _measure(args)
+    if args.out:
+        report = _write(report, args.out)
+    if not args.json:
         print(render_markdown(report))
     if report["problems"]:
         raise InputError(f"{len(report['problems'])} problem(s) with the evals' needs labels")
     failed = _below(report, args.min or [])
+    if args.json:
+        emit_leaf("eval coverage", report, verdict="fail" if failed else "pass")
     if failed:
         print("FAIL: " + "; ".join(failed), file=sys.stderr)
         sys.exit(EXIT_FAILURE)

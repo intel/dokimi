@@ -81,6 +81,8 @@ def _docker_controls(task: TaskSpec, runner: process.Runner) -> tuple[str, str]:
         alternate = tmp / "subject" / task.name
         shutil.copytree(task.path, alternate, symlinks=True)
         target = alternate / good.relative_to(task.path)
+        if not target.parent.resolve().is_relative_to(alternate.resolve()):
+            return _binary(positive.reward), "MISSING"
         if target.is_symlink():
             target.unlink()
         shutil.copyfile(wrong, target)
