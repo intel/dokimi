@@ -18,7 +18,7 @@ from dokimi.defaults import DEFAULT_GENERATOR_MODEL, DEFAULT_GENERATOR_PROVIDER
 from dokimi.exit_codes import EXIT_INCONCLUSIVE
 from dokimi.personas.analyzer import PersonaAnalyzer
 from dokimi.personas.generator import PersonaGenerator, check_can_generate, estimate_generation
-from dokimi.utils import InputError, refuse_device
+from dokimi.files import InputError, refuse_device
 
 
 def _usd_text(usd: float) -> str:

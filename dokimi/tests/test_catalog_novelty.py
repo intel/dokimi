@@ -18,7 +18,7 @@ from dokimi.cli import build_parser
 from dokimi.metrics.usage import UsageRecord
 from dokimi.novelty.client import SpendCapReached
 from dokimi.novelty import cost as novelty_cost
-from dokimi.utils import InputError
+from dokimi.files import InputError
 from tests.test_novelty_analyze import SKILL, _scripted
 from tests.waiting import wait_for_event, wait_until
 
@@ -623,13 +623,13 @@ def test_identical_skill_copies_are_one_skill_and_the_help_says_so(tmp_path, cap
 
 
 def test_a_tree_digest_failure_leaves_no_digest_so_resume_runs_the_skill_again(tmp_path, monkeypatch):
-    import dokimi.utils as utils
+    import dokimi.digest as digest
     from dokimi.commands.catalog_novelty import _items
 
     def broken(*args, **kwargs):
         raise OSError("unreadable")
 
-    monkeypatch.setattr(utils, "tree_digest", broken)
+    monkeypatch.setattr(digest, "tree_digest", broken)
     items = _items(_root(tmp_path), None)
     assert [i.sha256 for i in items] == [None, None]
 

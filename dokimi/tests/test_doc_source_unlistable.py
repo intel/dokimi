@@ -20,7 +20,7 @@ from dokimi.mcp import MCPConnectionError
 from dokimi.mcp.factory import require_local_doc_source
 from dokimi.mcp.local_markdown import LocalMarkdownClient
 from dokimi.mcp.okf_client import OKFClient
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 CLIENTS = [(LocalMarkdownClient, "local"), (OKFClient, "okf")]
 

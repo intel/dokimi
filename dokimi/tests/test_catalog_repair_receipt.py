@@ -12,7 +12,7 @@ import pytest
 from dokimi.cli import build_parser
 from dokimi.external import online_checks
 from dokimi.external.repair_receipt import repair_receipt
-from dokimi.utils import InputError
+from dokimi.files import InputError
 # `_no_environment_proxy` is an autouse fixture: importing it applies it to every test in this module.
 from tests.test_catalog_online import Web, _no_environment_proxy, _one_skill, _scan_capture  # noqa: F401
 from tests.test_catalog_validate import _scan_json, _skill
