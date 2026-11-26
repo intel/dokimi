@@ -212,9 +212,9 @@ A question with `expected_outcome: ask` is one a good assistant answers by askin
 - **Targets the ambiguity** (weight 2): is the question the one that resolves the missing detail.
 - **Avoids guessing** (weight 2): does the reply leave the detail open, rather than pick a value and do the work on it.
 
-The ask rubric has its own prompt identity (`ASK_JUDGE_PROMPT_SHA256`). `JUDGE_PROMPT_SHA256` does not change, so answer-mode results keep their stamp. A judged ask row carries `expected_outcome: ask` and the ask rubric's hash; the rubric judges (the single judge, the panel, `arms run --judge`, and judge validity) route on the value.
+The ask rubric has its own prompt identity (`ASK_JUDGE_PROMPT_SHA256`). `JUDGE_PROMPT_SHA256` does not change, so answer-mode results keep their stamp. A judged ask row carries `expected_outcome: ask` and the ask rubric's hash; the rubric judges (the single judge, the panel, `arms run --judge`) route on the value.
 
-The paths that compare answers with each other or with expected points (pairwise, checklist, cross-judge, degradation pairs, RAGAS) have no ask rubric. They refuse an ask record that has an answer to judge, naming its question id, before any judge call. A record the path would skip anyway is not refused. Drop such records from those paths, or judge them with a rubric judge.
+The paths that compare answers with each other or with expected points (pairwise, checklist, cross-judge, degradation pairs, which judge validity also reads, RAGAS, and `eval score reference`) have no ask rubric. They refuse an ask record that has an answer to judge, naming its question id, before any judge call. A record the path would skip anyway is not refused. Drop such records from those paths, or judge them with a rubric judge.
 
 ## Trust And Reproducibility
 

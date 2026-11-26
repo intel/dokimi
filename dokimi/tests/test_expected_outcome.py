@@ -349,3 +349,16 @@ def test_refusal_skips_a_record_with_nothing_to_judge():
 def test_refusal_names_the_path():
     with pytest.raises(AskOutcomeError, match="pairwise"):
         require_judgeable_outcome([_answers_record("q1", "x", "ask")], "pairwise")
+
+
+def test_reference_scoring_refuses_an_ask_record_before_judging():
+    from dokimi.eval.reference_run import score
+
+    ask = MagicMock(return_value="yes")
+    data = {"answers": [{"question_id": "q1", "question_text": ASK_QUESTION, "expected_outcome": "ask",
+                         "without_docs": {"answer": "Sure: set workers to 4 in the config file."}}]}
+    questions = [{"id": "q1", "question": ASK_QUESTION, "grading": {"checks": [
+        {"type": "judge", "criterion": "The reply asks which version or platform the user means"}]}}]
+    with pytest.raises(AskOutcomeError, match="'q1'"):
+        score(data, questions, ask=ask)
+    ask.assert_not_called()

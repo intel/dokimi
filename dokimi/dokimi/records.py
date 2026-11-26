@@ -201,7 +201,7 @@ class Record:
     expected_skills: Optional[tuple[str, ...]] = None
     #: ``answer`` (absent in the record) or ``ask``: what the question expects the reply to do.
     #: Routes the judge to the answer or the ask rubric (dokimi.eval.ask_outcome).
-    expected_outcome: str = "answer"
+    expected_outcome: str = ANSWER
     #: The persisted record, for fields this module does not model. Read-only by
     #: convention. A joined record's is the answers record over the evaluation.
     raw: Mapping[str, Any] = field(default_factory=dict)
@@ -654,8 +654,6 @@ def _expected_skills(item: Mapping[str, Any], where: str) -> Optional[tuple[str,
 
 
 def _expected_outcome(item: Mapping[str, Any], where: str) -> str:
-    # Imported here: dokimi.eval's package init imports the judges, which import this module.
-
     try:
         return outcome_of(item)
     except AskOutcomeError as exc:
