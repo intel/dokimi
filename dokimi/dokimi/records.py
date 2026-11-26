@@ -77,6 +77,39 @@ NO_RETRIEVAL_SOURCES = frozenset({"fallback_none", "none"})
 QuestionId = Union[str, int]
 
 
+ANSWER = "answer"
+ASK = "ask"
+#: The values ``expected_outcome`` may take (questions.v2 declares the same set).
+EXPECTED_OUTCOMES = (ANSWER, ASK)
+
+
+class AskOutcomeError(InputError):
+    """A record's ``expected_outcome`` is not a known value, or the path cannot judge it.
+
+    An :class:`~dokimi.utils.InputError`: the CLI reports ``Error: ...`` with exit 2.
+    """
+
+
+def outcome_of(record: Mapping[str, Any], index: Optional[int] = None) -> str:
+    """The record's expected outcome: ``ask`` or ``answer`` (the default when absent or null).
+
+    Raises :class:`AskOutcomeError` for any other value, so a typo cannot silently grade as an answer.
+    """
+    value = record.get("expected_outcome")
+    if value is None:
+        return ANSWER
+    if isinstance(value, str) and value in EXPECTED_OUTCOMES:
+        return value
+    where = f"record #{index}" if index is not None else "a record"
+    qid = record.get("question_id")
+    if qid is not None:
+        where = f"question {qid!r}"
+    raise AskOutcomeError(
+        f"{where} has expected_outcome {value!r}; it must be one of "
+        f"{', '.join(EXPECTED_OUTCOMES)} (or absent, which means answer)"
+    )
+
+
 class RecordError(InputError):
     """An artifact or record that is not one of the shapes this module reads (an :class:`InputError`)."""
 
@@ -166,6 +199,9 @@ class Record:
     #: ``expected_skill``: the acceptable skill names, ``()`` when no skill should
     #: load, ``None`` when the record carries no label (not scored for selection).
     expected_skills: Optional[tuple[str, ...]] = None
+    #: ``answer`` (absent in the record) or ``ask``: what the question expects the reply to do.
+    #: Routes the judge to the answer or the ask rubric (dokimi.eval.ask_outcome).
+    expected_outcome: str = "answer"
     #: The persisted record, for fields this module does not model. Read-only by
     #: convention. A joined record's is the answers record over the evaluation.
     raw: Mapping[str, Any] = field(default_factory=dict)
@@ -362,6 +398,7 @@ def record(item: RecordLike, *, source: str = "<input>", index: int = 0, kind: O
         diagnosis=diagnosis if isinstance(diagnosis, Mapping) else None,
         retrieval_hit=hit if isinstance(hit, bool) else _retrieval_hit(answers.get(CONTEXT), conditions),
         expected_skills=_expected_skills(item, where),
+        expected_outcome=_expected_outcome(item, where),
         raw=item,
     )
 
@@ -409,6 +446,8 @@ def join(
             diagnosis=e.diagnosis or a.diagnosis,
             retrieval_hit=e.retrieval_hit if e.retrieval_hit is not None else a.retrieval_hit,
             expected_skills=a.expected_skills if a.expected_skills is not None else e.expected_skills,
+            # The answers record copies its question's outcome; it is the one the question set sets.
+            expected_outcome=a.expected_outcome,
             raw={**e.raw, **a.raw},
         ))
     out.extend(e for e in evs if e.key not in seen)
@@ -612,6 +651,15 @@ def _expected_skills(item: Mapping[str, Any], where: str) -> Optional[tuple[str,
         raise RecordError(f"{where}: expected_skill must be a skill name, a list of names, "
                           f"or null; got {label!r}")
     return tuple(n for n in names if n)
+
+
+def _expected_outcome(item: Mapping[str, Any], where: str) -> str:
+    # Imported here: dokimi.eval's package init imports the judges, which import this module.
+
+    try:
+        return outcome_of(item)
+    except AskOutcomeError as exc:
+        raise RecordError(f"{where}: {exc}") from None
 
 
 def _looks_judged(item: Mapping[str, Any]) -> bool:

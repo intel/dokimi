@@ -61,6 +61,7 @@ from dokimi.eval.comparison_verdict import ComparisonVerdict, decide
 from dokimi.eval.judge_context import (
     JUDGE_CONTEXT_BASELINE, PROTOCOL_WITHHELD, SOURCE_STORED, SOURCE_WITHHELD, JudgeContextStore,
 )
+from dokimi.eval.ask_outcome import require_judgeable_outcome
 from dokimi.eval.question_text import require_question_text
 from dokimi.records import Answer, Record, RecordError, RecordLike, Run, arm_answers, arm_scores
 from dokimi.records import record as as_record
@@ -358,11 +359,17 @@ def scored_answers(
     skipped, not refused.
     """
     return [
-        (r, arm, a, require_question_text(r.raw, i))
+        (r, arm, a, _judged_question(r, i))
         for i, r in enumerate(as_records(records, source="answers", kind="answers"))
         for arm, a in arm_answers(r).items()
         if a.text and (arms is None or arm in arms)
     ]
+
+
+def _judged_question(r: Record, i: int) -> str:
+    """The question of a record whose answer is about to be judged; refused if it has none, or expects an ask."""
+    require_judgeable_outcome([r.raw], "the cross-judge score")
+    return require_question_text(r.raw, i)
 
 
 def score_measure(

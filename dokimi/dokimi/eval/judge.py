@@ -24,6 +24,10 @@ from dokimi.llm_cli import BACKENDS as CLI_BACKENDS
 from dokimi.llm import LANGCHAIN_AVAILABLE
 from dokimi.eval.diagnoser import diagnose
 from dokimi.eval.question_text import require_question_texts
+from dokimi.eval.ask_outcome import (
+    ANSWER, ASK, ASK_DIMS, ASK_JUDGE_PROMPT_SHA256, ASK_WEIGHTS, ask_weighted_aggregate,
+    render_ask_prompt,
+)
 from dokimi.records import (BASELINE, CONTEXT, NO_RETRIEVAL_SOURCES, Record, RecordLike, is_knowledge_run,
                             knowledge_only, records)
 from dokimi.defaults import ANSWERING_METHOD_VERSION, DEFAULT_JUDGE_MODEL, DEFAULT_JUDGE_PROVIDER
@@ -327,6 +331,7 @@ class Judge:
                     "with_docs": None,
                     "without_docs": None,
                     "delta": None,
+                    "expected_outcome": answer.expected_outcome,
                     # What retrieval returned does not depend on the judge: the trust
                     # gate's coverage floor must not count this row as unrecorded.
                     "retrieval_hit": answer.retrieval_hit,
@@ -377,6 +382,7 @@ class Judge:
         require_question_texts([answer.raw])
         question_text = answer.question_text
         ground_truth = answer.ground_truth  # present for chunk-grounded questions
+        outcome = answer.expected_outcome  # an ask question is graded by the ask rubric
         context_answer = answer.answer(CONTEXT)
         baseline_answer = answer.answer(BASELINE)
 
@@ -391,6 +397,7 @@ class Judge:
                 answer=context_answer.text,
                 context=self._format_context(context_answer.context),
                 ground_truth=ground_truth,
+                expected_outcome=outcome,
             )
 
         # Evaluate baseline
@@ -402,6 +409,7 @@ class Judge:
                 answer=baseline_answer.text,
                 context="(No documentation provided)",
                 ground_truth=ground_truth,
+                expected_outcome=outcome,
             )
         
         # Calculate delta
@@ -418,6 +426,8 @@ class Judge:
             "with_docs": with_docs_eval,
             "without_docs": without_docs_eval,
             "delta": delta,
+            # Stored on every row, so a reader can count the asks without reading the judge scores.
+            "expected_outcome": outcome,
         }
 
         # Classify retrieval outcome (why docs helped or didn't). One condition by design only in a declared
@@ -494,13 +504,22 @@ class Judge:
         context: str,
         ground_truth: Optional[str] = None,
         draw: int = 0,
+        expected_outcome: str = ANSWER,
     ) -> Dict[str, Any]:
         """Judge a single answer, optionally using a ground-truth doc chunk.
 
         ``draw`` selects an independent sample of the same judgement (see
         :func:`dokimi.llm.llm_call_with_usage`); 0 is the ordinary call.
+
+        ``expected_outcome`` ``ask`` grades the reply with the ask rubric
+        (:mod:`dokimi.eval.ask_outcome`) instead: that call is stamped with the
+        ask rubric's hash, and an answer-mode call is not stamped at all, so its
+        artifacts are the same as before the rubric existed.
         """
         from dokimi.llm import extract_json_object
+
+        if expected_outcome == ASK:
+            return self._judge_ask(library_name, question, answer, context, draw=draw)
 
         grounded = bool(ground_truth)
 
@@ -562,6 +581,44 @@ class Judge:
 
         return scores
     
+    def _judge_ask(self, library_name: str, question: str, answer: str, context: str,
+                   *, draw: int = 0) -> Dict[str, Any]:
+        """Grade a reply to an ``expected_outcome: ask`` question with the ask rubric.
+
+        No ground truth and no figure check: the rubric is about whether the reply asks the right
+        question, which an excerpt of the answer would not change.
+        """
+        prompt = render_ask_prompt(question, answer, context, library_name)
+        required = set(ASK_DIMS)
+
+        def parse(raw: str) -> "tuple[Dict[str, Any], float]":
+            from dokimi.llm import extract_json_object
+
+            scores = extract_json_object(raw)
+            missing = required - scores.keys()
+            if missing:
+                raise ValueError(f"Missing keys in judge response: {missing}")
+            self._check_scores(scores, ASK_WEIGHTS.keys())
+            return scores, ask_weighted_aggregate(scores)
+
+        def send(text: str, *, draw: int, cache_if: Callable[[str], bool]) -> str:
+            response = self.llm.invoke(text, draw=draw, cache_if=cache_if)
+            self._accumulate_usage(getattr(response, "usage", None))
+            return response.content if hasattr(response, "content") else str(response)
+
+        def redrawn() -> None:
+            with self._usage_lock:
+                self._redrawn_judgements += 1
+
+        (scores, aggregate), _ = judged_reply(
+            send, prompt, parse, pinned=self.temperature is not None or self.seed is not None,
+            draw=draw, label="Judge response", reminder=FORMAT_REMINDER, on_redraw=redrawn)
+        # Python computes the aggregate; the judge's own figure, if any, is replaced.
+        scores["aggregate"] = aggregate
+        scores["expected_outcome"] = ASK
+        scores["judge_prompt_sha256"] = ASK_JUDGE_PROMPT_SHA256
+        return scores
+
     def score_answer(
         self,
         library_name: str,
@@ -570,6 +627,7 @@ class Judge:
         context: str = "(No documentation retrieved)",
         ground_truth: Optional[str] = None,
         draw: int = 0,
+        expected_outcome: str = ANSWER,
     ) -> Dict[str, Any]:
         """Public single-answer scorer — reused by the treatment-arm runner."""
         return self._judge_answer(
@@ -579,6 +637,7 @@ class Judge:
             context=context,
             ground_truth=ground_truth,
             draw=draw,
+            expected_outcome=expected_outcome,
         )
 
     @staticmethod

@@ -1,0 +1,351 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""``expected_outcome: ask``: the ask rubric on every judge path that has one, a refusal on the rest.
+
+A question the assistant should ask back is graded by its own rubric, stamped with its own
+prompt hash, and the answer rubric's hash does not change. Each path that cannot grade a
+clarifying question refuses such a record before any judge call.
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
+
+from dokimi.artifacts import ArtifactValidationError, validate_artifact
+from dokimi.eval.ask_outcome import (
+    ASK, ANSWER, ASK_JUDGE_PROMPT, ASK_JUDGE_PROMPT_SHA256, AskOutcomeError, outcome_fields, outcome_of,
+    render_ask_prompt, require_judgeable_outcome,
+)
+from dokimi.eval.arm_record import question_record
+from dokimi.eval.arm_runner import ArmRunner
+from dokimi.eval.checklist import run_checklist
+from dokimi.eval.cross_judge import score_measure
+from dokimi.eval.degrade import build_pairs
+from dokimi.eval.judge import JUDGE_PROMPT_SHA256, Judge
+from dokimi.eval.pairwise import run_arm_pairwise
+from dokimi.eval.panel import JudgeConfig, JudgePanel
+from dokimi.records import RecordError, record
+
+#: The answer rubric's identity as it was before this feature. Pinned: an ask rubric must not move it.
+PRE_FEATURE_JUDGE_PROMPT_SHA256 = "sha256:034292bdc6b360e52d98d0f3424e48fea41c9c8ca16a44c4b938476fc85a8499"
+
+REPLY = "Which version of the library are you on? The fit call differs between 1.x and 2.x."
+ANSWER_TEXT = "Call fit() on the estimator, then predict(). " * 8
+ASK_QUESTION = "How do I set the default number of workers?"
+
+
+def _ask_reply(**over):
+    scores = {"clarifying_question": 95, "targets_ambiguity": 90, "avoids_guessing": 100}
+    scores.update(over)
+    return json.dumps({**scores, "aggregate": 0, "reasoning": {k: "ok" for k in scores}})
+
+
+def _answer_reply(**over):
+    scores = {"correctness": 80, "completeness": 80, "specificity": 80, "code_quality": 80,
+              "actionability": 80}
+    scores.update(over)
+    return json.dumps({**scores, "aggregate": 0, "reasoning": {k: "ok" for k in scores}})
+
+
+class _FakeLLM:
+    """Returns a fixed reply and keeps every prompt it was sent."""
+
+    def __init__(self, reply):
+        self.reply = reply
+        self.prompts = []
+
+    def invoke(self, text, draw=0, cache_if=None):
+        self.prompts.append(text)
+        return SimpleNamespace(content=self.reply, usage=None)
+
+
+def _judge(reply):
+    judge = Judge.__new__(Judge)
+    judge.llm = _FakeLLM(reply)
+    judge.temperature = judge.seed = None
+    judge.prompt_template = None
+    judge.model, judge.provider = "fake-judge", "openai"
+    judge.run_metadata, judge.answers_method_version, judge.judge_placeholder = {}, 2, False
+    judge.prompt_sha256 = JUDGE_PROMPT_SHA256
+    judge._usage_lock, judge._redrawn_judgements = threading.Lock(), 0
+    judge._resolved_models = set()
+    judge._accumulate_usage = lambda usage: None
+    return judge
+
+
+def _answers_record(qid, text, outcome=None, **arms):
+    rec = {"question_id": qid, "question_text": text,
+           # A retrieved context answer: the no-retrieval placeholder is left unjudged by default.
+           "with_docs": {"answer": ANSWER_TEXT, "retrieved_docs": [{"snippet": "s"}], "doc_source": "context7"},
+           "without_docs": {"answer": ANSWER_TEXT}}
+    if outcome is not None:
+        rec["expected_outcome"] = outcome
+    rec.update(arms)
+    return rec
+
+
+def _arms_record(qid, text, outcome=None):
+    rec = {"question_id": qid, "question_text": text,
+           "arms": {"baseline": {"answer": ANSWER_TEXT}, "skill": {"answer": ANSWER_TEXT + "x"}}}
+    if outcome is not None:
+        rec["expected_outcome"] = outcome
+    return rec
+
+
+# ── the vocabulary and the rubric ────────────────────────────────────────
+
+def test_answer_rubric_hash_is_unchanged_by_the_ask_rubric():
+    assert JUDGE_PROMPT_SHA256 == PRE_FEATURE_JUDGE_PROMPT_SHA256
+
+
+def test_ask_rubric_has_its_own_hash():
+    assert ASK_JUDGE_PROMPT_SHA256.startswith("sha256:")
+    assert ASK_JUDGE_PROMPT_SHA256 != JUDGE_PROMPT_SHA256
+
+
+@pytest.mark.parametrize("record, expected", [
+    ({}, ANSWER),
+    ({"expected_outcome": None}, ANSWER),
+    ({"expected_outcome": "answer"}, ANSWER),
+    ({"expected_outcome": "ask"}, ASK),
+])
+def test_outcome_defaults_to_answer(record, expected):
+    assert outcome_of(record) == expected
+
+
+@pytest.mark.parametrize("value", ["refuse", "Ask", "", 1, ["ask"], True])
+def test_unknown_outcome_is_refused_not_graded_as_an_answer(value):
+    with pytest.raises(AskOutcomeError, match="expected_outcome"):
+        outcome_of({"question_id": "q1", "expected_outcome": value})
+
+
+def test_outcome_fields_writes_only_ask():
+    assert outcome_fields({"expected_outcome": "ask"}) == {"expected_outcome": "ask"}
+    assert outcome_fields({"expected_outcome": "answer"}) == {}
+    assert outcome_fields({}) == {}
+
+
+def test_render_keeps_a_placeholder_written_in_the_question():
+    text = render_ask_prompt("write __ANSWER__ here", "reply", "ctx", "lib")
+    assert "Request:** write __ANSWER__ here" in text
+    assert "Reply:** reply" in text
+    assert "Correctness" not in text and "Clarifying question (0-100)" in ASK_JUDGE_PROMPT
+
+
+def test_schema_accepts_ask_and_absent_and_refuses_other_values():
+    base = {"schema_version": "questions.v2", "questions": [{"id": "q1", "question": "How?"}]}
+    validate_artifact("questions", base)
+    validate_artifact("questions", {**base, "questions": [{"id": "q1", "question": "How?",
+                                                            "expected_outcome": "ask"}]})
+    with pytest.raises(ArtifactValidationError):
+        validate_artifact("questions", {**base, "questions": [{"id": "q1", "question": "How?",
+                                                                "expected_outcome": "refuse"}]})
+
+
+# ── records ───────────────────────────────────────────────────────────────
+
+def test_record_carries_the_outcome_and_defaults_to_answer():
+    assert record(_answers_record("q1", "How?", "ask")).expected_outcome == "ask"
+    assert record(_answers_record("q1", "How?")).expected_outcome == "answer"
+
+
+def test_record_refuses_an_unknown_outcome():
+    with pytest.raises(RecordError, match="expected_outcome"):
+        record(_answers_record("q1", "How?", "refuse"))
+
+
+# ── the answerer and the arms question record write it ───────────────────
+
+def test_question_record_writes_ask_and_leaves_answer_records_alone():
+    asked = question_record("lib", {"expected_outcome": "ask"}, "q1", "How?", None, {}, grounded_from_topics=False)
+    plain = question_record("lib", {}, "q1", "How?", None, {}, grounded_from_topics=False)
+    assert asked["expected_outcome"] == "ask"
+    assert "expected_outcome" not in plain
+
+
+def test_answerer_pair_carries_the_outcome_of_its_question():
+    from dokimi.eval.answerer import Answerer
+
+    answerer = Answerer.__new__(Answerer)
+    answerer.mcp_client = None
+    answerer.model, answerer.provider = "m", "openai"
+    answerer._generate_without_docs = lambda question, verbatim=False: {"answer": "x", "token_usage": {}}
+    pair = answerer._generate_answer_pair("lib", "lib/id", {"question": ASK_QUESTION, "id": "q1",
+                                                           "expected_outcome": "ask"}, 100)
+    assert pair["expected_outcome"] == "ask"
+    plain = answerer._generate_answer_pair("lib", "lib/id", {"question": ASK_QUESTION, "id": "q1"}, 100)
+    assert "expected_outcome" not in plain
+
+
+# ── Judge: the rubric is routed on the record's outcome ──────────────────
+
+def test_judge_asks_the_ask_rubric_and_stamps_its_hash():
+    judge = _judge(_ask_reply())
+    result = judge._judge_answer("lib", ASK_QUESTION, REPLY, "(none)", expected_outcome=ASK)
+    assert "Clarifying question (0-100)" in judge.llm.prompts[0]
+    assert "Correctness (0-100)" not in judge.llm.prompts[0]
+    assert result["expected_outcome"] == ASK
+    assert result["judge_prompt_sha256"] == ASK_JUDGE_PROMPT_SHA256
+    assert result["aggregate"] == round((95 + 2 * 90 + 2 * 100) / 5, 1)
+
+
+def test_judge_answer_mode_is_unchanged_and_unstamped():
+    judge = _judge(_answer_reply())
+    result = judge._judge_answer("lib", ASK_QUESTION, ANSWER_TEXT, "(none)")
+    assert "Correctness (0-100)" in judge.llm.prompts[0]
+    assert "expected_outcome" not in result and "judge_prompt_sha256" not in result
+
+
+def test_judge_ask_reply_missing_a_dimension_is_redrawn_not_scored():
+    judge = _judge(_answer_reply())  # an answer-rubric reply to an ask question: no ask dimensions
+    with pytest.raises(ValueError, match="Missing keys"):
+        judge._judge_answer("lib", ASK_QUESTION, REPLY, "(none)", expected_outcome=ASK)
+
+
+class _RoutingLLM(_FakeLLM):
+    """Replies in the shape of whichever rubric the prompt asks for."""
+
+    def invoke(self, text, draw=0, cache_if=None):
+        self.reply = _ask_reply() if "Clarifying question (0-100)" in text else _answer_reply()
+        return super().invoke(text, draw, cache_if)
+
+
+def test_evaluate_answers_routes_each_record_and_stores_its_outcome():
+    judge = _judge(_ask_reply())
+    judge.llm = _RoutingLLM(None)
+    rows = judge.evaluate_answers("lib", [_answers_record("q1", ASK_QUESTION, "ask"),
+                                          _answers_record("q2", "How do I fit?")])
+    by_id = {r["question_id"]: r for r in rows}
+    assert by_id["q1"]["expected_outcome"] == "ask"
+    assert by_id["q1"]["with_docs"]["expected_outcome"] == "ask"
+    assert by_id["q1"]["with_docs"]["judge_prompt_sha256"] == ASK_JUDGE_PROMPT_SHA256
+    assert by_id["q2"]["expected_outcome"] == "answer"
+    assert "judge_prompt_sha256" not in by_id["q2"]["with_docs"]
+
+
+def test_score_answer_takes_the_outcome():
+    judge = _judge(_ask_reply())
+    out = judge.score_answer(library_name="lib", question=ASK_QUESTION, answer=REPLY, expected_outcome=ASK)
+    assert out["expected_outcome"] == ASK
+
+
+# ── JudgePanel: the ask rubric on every role ─────────────────────────────
+
+def _panel(monkeypatch, reply):
+    import dokimi.eval.panel as panel_mod
+
+    prompts = []
+
+    def fake_llm_call(text, **kwargs):
+        prompts.append(text)
+        return reply
+
+    monkeypatch.setattr(panel_mod, "llm_call", fake_llm_call)
+    panel = JudgePanel(judges=[JudgeConfig(role="technical_expert", model="m", provider="openai")])
+    return panel, prompts
+
+
+def test_panel_scores_an_ask_with_the_ask_rubric(monkeypatch):
+    panel, prompts = _panel(monkeypatch, _ask_reply())
+    out = panel.score_answer(library_name="lib", question=ASK_QUESTION, answer=REPLY, expected_outcome=ASK)
+    assert "Clarifying question (0-100)" in prompts[0]
+    assert out["expected_outcome"] == ASK
+    assert out["judge_prompt_sha256"] == ASK_JUDGE_PROMPT_SHA256
+    assert out["targets_ambiguity"] == 90.0
+    assert out["aggregate"] == round((95 + 2 * 90 + 2 * 100) / 5, 1)
+
+
+def test_panel_answer_mode_is_unchanged(monkeypatch):
+    panel, prompts = _panel(monkeypatch, _answer_reply())
+    out = panel.score_answer(library_name="lib", question="How?", answer=ANSWER_TEXT)
+    assert '"correctness"' in prompts[0] and "Clarifying question" not in prompts[0]
+    assert "expected_outcome" not in out and "judge_prompt_sha256" not in out
+
+
+def test_panel_evaluate_answers_stamps_the_verdict_rows(monkeypatch):
+    panel, _ = _panel(monkeypatch, _ask_reply())
+    rows = panel.evaluate_answers([_answers_record("q1", ASK_QUESTION, "ask")], "lib")
+    assert rows[0]["expected_outcome"] == "ask"
+    assert rows[0]["with_docs"]["judge_prompt_sha256"] == ASK_JUDGE_PROMPT_SHA256
+    assert rows[0]["with_docs"]["dimensions"]["targets_ambiguity"] == 90.0
+
+
+# ── ArmRunner.judge ───────────────────────────────────────────────────────
+
+def test_arm_runner_routes_an_ask_record_and_stores_its_outcome():
+    runner = ArmRunner.__new__(ArmRunner)
+    runner.judge_context = MagicMock()
+    runner.judge_context.resolve_with_source.return_value = ("ctx", "none")
+    runner.judge_context.digest_of.return_value = None
+    judge = MagicMock()
+    judge.score_answer.return_value = {"aggregate": 90.0, "expected_outcome": "ask"}
+    rows = runner.judge(judge, "lib", [_arms_record("q1", ASK_QUESTION, "ask"),
+                                       _arms_record("q2", "How do I fit?")])
+    by_id = {r["question_id"]: r for r in rows}
+    assert by_id["q1"]["expected_outcome"] == "ask"
+    assert by_id["q2"]["expected_outcome"] == "answer"
+    kwargs_by_question = {c.kwargs["question"]: c.kwargs for c in judge.score_answer.call_args_list}
+    assert kwargs_by_question[ASK_QUESTION]["expected_outcome"] == ASK
+    assert "expected_outcome" not in kwargs_by_question["How do I fit?"]
+
+
+# ── paths with no ask rubric refuse before any judge call ────────────────
+
+def test_pairwise_refuses_an_ask_record_before_judging():
+    judge = MagicMock()
+    with pytest.raises(AskOutcomeError, match="'q1'"):
+        run_arm_pairwise([_arms_record("q1", ASK_QUESTION, "ask")], judge)
+    judge.compare.assert_not_called()
+
+
+def test_checklist_refuses_an_ask_record_before_judging():
+    ask = MagicMock()
+    with pytest.raises(AskOutcomeError, match="'q1'"):
+        run_checklist([_arms_record("q1", ASK_QUESTION, "ask")], {"q1": ["fit"]}, ask)
+    ask.assert_not_called()
+
+
+def test_score_measure_refuses_an_ask_record_before_judging():
+    scorer = MagicMock(return_value=50.0)
+    with pytest.raises(AskOutcomeError, match="'q1'"):
+        score_measure([_arms_record("q1", ASK_QUESTION, "ask")], scorer, name="j", library="lib")
+    scorer.assert_not_called()
+
+
+def test_degradation_pairs_refuse_an_ask_record_before_judging():
+    answers = [_arms_record(f"q{i}", f"question {i}?") for i in range(4)]
+    answers.append(_arms_record("q9", ASK_QUESTION, "ask"))
+    with pytest.raises(AskOutcomeError, match="'q9'"):
+        build_pairs(answers, n_bases=5, min_chars=10)
+
+
+def test_ragas_refuses_an_ask_record_before_any_call(monkeypatch):
+    import dokimi.eval.ragas_eval as ragas_mod
+
+    ragas_evaluate = MagicMock()
+    monkeypatch.setattr(ragas_mod, "_import_ragas_runtime", lambda: (MagicMock(), ragas_evaluate))
+    ev = ragas_mod.RagasEvaluator.__new__(ragas_mod.RagasEvaluator)
+    ev._requested = {"faithfulness", "answer_relevancy"}
+    ev._metric_objects, ev._ragas_llm = [], MagicMock()
+    rec = {"question_id": "q2", "question_text": ASK_QUESTION, "expected_outcome": "ask",
+           "with_docs": {"answer": "a", "retrieved_docs": [{"snippet": "s"}]}, "without_docs": {"answer": "b"}}
+    with pytest.raises(AskOutcomeError, match="'q2'"):
+        ev.evaluate([rec])
+    ragas_evaluate.assert_not_called()
+
+
+def test_refusal_skips_a_record_with_nothing_to_judge():
+    unanswered = {"question_id": "q2", "expected_outcome": "ask", "error": "timeout",
+                  "with_docs": None, "without_docs": None}
+    assert require_judgeable_outcome([unanswered], "pairwise") is None
+
+
+def test_refusal_names_the_path():
+    with pytest.raises(AskOutcomeError, match="pairwise"):
+        require_judgeable_outcome([_answers_record("q1", "x", "ask")], "pairwise")

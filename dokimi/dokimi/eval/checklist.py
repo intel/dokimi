@@ -38,6 +38,7 @@ from dokimi.eval.binary_stats import exact_binomial_two_sided
 from dokimi.eval.pairwise import standalone_verdict
 from dokimi.llm import Unparseable
 from dokimi.judged import judged_reply
+from dokimi.eval.ask_outcome import require_judgeable_outcome
 from dokimi.eval.question_text import require_question_text
 from dokimi.records import RecordLike, arm_answers, records as as_records
 from dokimi.eval.stats import mean_ci
@@ -308,6 +309,8 @@ def checklist_jobs(
         pending = [(arm, a.text) for arm, a in arm_answers(rec).items()
                    if a.text and (arms is None or arm in arms)]
         # Only a record that would be judged must carry a question; the others keep what they have.
+        if pending:
+            require_judgeable_outcome([rec.raw], "checklist")
         question = require_question_text(rec.raw, i) if pending else rec.question_text
         if report is not None:
             report.questions[qid] = question

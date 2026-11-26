@@ -59,6 +59,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 from dokimi.eval.binary_stats import exact_binomial_two_sided
 from dokimi.llm import ATTEMPTS, Unparseable
 from dokimi.judged import judged_reply
+from dokimi.eval.ask_outcome import require_judgeable_outcome
 from dokimi.eval.question_text import require_question_text
 from dokimi.records import RecordLike, arm_answers, records as as_records
 
@@ -273,6 +274,7 @@ def pairwise_jobs(
         base = base_answer.text if base_answer is not None else None
         if not base:
             continue
+        require_judgeable_outcome([rec.raw], "pairwise")
         for arm, a in by_arm.items():
             if arm != baseline_arm and a.text and (arms is None or arm in arms):
                 jobs.append((arm, rec.question_id, require_question_text(rec.raw, i), a.text, base))

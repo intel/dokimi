@@ -30,6 +30,7 @@ from dokimi.eval.arm_summary import (
     summarize_agentic_usage, summarize_skill_selection, unjudged_cell,
 )
 from dokimi.eval.cells import Cell
+from dokimi.eval.ask_outcome import ASK
 from dokimi.eval.question_text import question_text_of, require_question_texts
 from dokimi.eval.arm_record import question_record
 from dokimi.eval.arm_stop import Halted, RunStopped, halt_if_stopped, mark_not_asked, stop_question
@@ -650,6 +651,7 @@ class ArmRunner:
                         answer=answer.text,
                         context=context,
                         ground_truth=gt,
+                        **({"expected_outcome": ASK} if rec.expected_outcome == ASK else {}),
                     )
                 except Exception as exc:
                     logger.exception("Judging arm %s failed", arm_name)
@@ -671,6 +673,7 @@ class ArmRunner:
                 "difficulty": rec.difficulty,
                 "scores": scores,
                 "deltas_vs_baseline": deltas,
+                "expected_outcome": rec.expected_outcome,
             }
             if delta_errors:
                 row["delta_errors"] = delta_errors

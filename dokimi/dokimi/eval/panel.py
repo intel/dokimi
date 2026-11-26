@@ -32,6 +32,9 @@ from dokimi.llm import llm_call
 from dokimi.defaults import DEFAULT_JUDGE_MODEL, DEFAULT_JUDGE_PROVIDER
 from dokimi.eval.judge import MAX_GROUND_TRUTH_CHARS, _clip_ground_truth
 from dokimi.eval.question_text import require_question_texts
+from dokimi.eval.ask_outcome import (
+    ANSWER, ASK, ASK_DIMS, ASK_JUDGE_PROMPT_SHA256, ask_weighted_aggregate, render_ask_prompt,
+)
 # The panel had no numeric-claims criterion (see `eval/rubric.py`) until it was
 # measured against the gate's own `wrong_numbers` degradation (Haiku 4.5, 3
 # roles, 60 bases): 0.604 -> 0.792 on Sonnet's answers and 0.590 -> 0.795 on
@@ -205,6 +208,8 @@ class PanelVerdict:
     #: Valid votes needed for a verdict (a majority of the panelists); 0 = no rule.
     quorum: int = 0
     grounded: bool = False
+    #: ``ask`` when the votes were cast with the ask rubric (its dimensions, its hash).
+    expected_outcome: str = ANSWER
 
     @property
     def valid_votes(self) -> List[JudgeVote]:
@@ -305,7 +310,9 @@ class JudgePanel:
 
     def _build_prompt(self, role: str, question: str, answer: str,
                       library_name: str, context: str,
-                      ground_truth: Optional[str] = None) -> str:
+                      ground_truth: Optional[str] = None, expected_outcome: str = ANSWER) -> str:
+        if expected_outcome == ASK:  # every role asks the same question of the reply: the ask rubric
+            return render_ask_prompt(question, answer, context or "(No documentation provided)", library_name)
         template = JUDGE_ROLES.get(role, JUDGE_ROLES["technical_expert"])
         template = template.replace("__GROUND_BLOCK__", _GROUND_BLOCK if ground_truth else "")
         values = {
@@ -332,20 +339,22 @@ class JudgePanel:
 
     def _call_judge(self, config: JudgeConfig, question: str, answer: str,
                     library_name: str, context: str,
-                    ground_truth: Optional[str] = None) -> JudgeVote:
+                    ground_truth: Optional[str] = None, expected_outcome: str = ANSWER) -> JudgeVote:
         prompt = self._build_prompt(config.role, question, answer, library_name, context,
-                                    ground_truth)
+                                    ground_truth, expected_outcome)
+        asking = expected_outcome == ASK
+        dims = ASK_DIMS if asking else SCORE_FIELDS
 
         def parse(raw: str) -> "tuple[Dict[str, Any], Dict[str, float]]":
             data = self._extract_json(raw)
             if not isinstance(data, dict):
                 raise ValueError("judge reply is not a JSON object")
-            missing = [k for k in SCORE_FIELDS if k not in data]
+            missing = [k for k in dims if k not in data]
             if missing:
                 raise ValueError(f"Missing keys in judge response: {missing}")
             # A non-numeric ("N/A"), boolean or non-finite dimension is a
             # formatting failure too; the clamp alone would turn NaN into 100.
-            raw_scores = {k: data[k] for k in SCORE_FIELDS}
+            raw_scores = {k: data[k] for k in dims}
             if any(isinstance(v, bool) or not _finite_after_float(v)
                    for v in raw_scores.values()):
                 raise ValueError("judge reply has a non-numeric or non-finite score")
@@ -363,6 +372,12 @@ class JudgePanel:
             (data, scores), _ = judged_reply(
                 send, prompt, parse, pinned=config.temperature is not None or config.seed is not None,
                 label=f"Judge '{config.role}' reply", reminder=FORMAT_REMINDER)
+            if asking:  # no figures to check in a clarifying question; the ask aggregate is Python's
+                return JudgeVote(
+                    role=config.role, model=config.model, provider=config.provider,
+                    scores=scores, reasoning=str(data.get("reasoning", "")),
+                    aggregate=ask_weighted_aggregate(scores),
+                )
             # Hold the prompt's wrong-figure cap in Python, with the single
             # judge's own rule, so the two cannot disagree about what it means.
             capped: Dict[str, Any] = {"correctness": scores["correctness"],
@@ -392,6 +407,7 @@ class JudgePanel:
         answer: str,
         context: str = "(No documentation retrieved)",
         ground_truth: Optional[str] = None,
+        expected_outcome: str = ANSWER,
     ) -> Dict[str, Any]:
         """Score one answer, shaped like :meth:`Judge.score_answer`.
 
@@ -409,6 +425,7 @@ class JudgePanel:
         verdict = self.evaluate(
             question=question, answer=answer,
             library_name=library_name, context=context, ground_truth=ground_truth,
+            expected_outcome=expected_outcome,
         )
         out: Dict[str, Any] = dict(verdict.mean_dimensions)
         out["aggregate"] = verdict.mean_aggregate
@@ -427,25 +444,30 @@ class JudgePanel:
                 for v in verdict.votes
             ],
         }
+        if verdict.expected_outcome == ASK:
+            out["expected_outcome"] = ASK
+            out["judge_prompt_sha256"] = ASK_JUDGE_PROMPT_SHA256
         error = _verdict_error(verdict)
         if error:
             out["error"] = error
         return out
 
     def evaluate(self, question: str, answer: str, library_name: str,
-                 context: str = "", ground_truth: Optional[str] = None) -> PanelVerdict:
+                 context: str = "", ground_truth: Optional[str] = None,
+                 expected_outcome: str = ANSWER) -> PanelVerdict:
         votes: List[JudgeVote] = []
         with ThreadPoolExecutor(max_workers=self.concurrency) as pool:
             futures = {
                 pool.submit(self._call_judge, cfg, question, answer, library_name, context,
-                            ground_truth): cfg
+                            ground_truth, expected_outcome): cfg
                 for cfg in self.judges
             }
             for future in as_completed(futures):
                 votes.append(future.result())
-        return self._aggregate(votes, grounded=bool(ground_truth))
+        return self._aggregate(votes, grounded=bool(ground_truth), expected_outcome=expected_outcome)
 
-    def _aggregate(self, votes: List[JudgeVote], grounded: bool = False) -> PanelVerdict:
+    def _aggregate(self, votes: List[JudgeVote], grounded: bool = False,
+                   expected_outcome: str = ANSWER) -> PanelVerdict:
         # One vote per panelist, errors included; a verdict needs a majority of
         # valid votes, else insufficient evidence.
         quorum = len(votes) // 2 + 1
@@ -459,17 +481,19 @@ class JudgePanel:
         std_agg = round(statistics.stdev(aggs), 1) if len(aggs) > 1 else None
         agreement = round(max(0.0, 1.0 - std_agg / 50.0), 3) if std_agg is not None else None
         mean_dims: Dict[str, float] = {}
-        for dim in SCORE_FIELDS:
+        for dim in (ASK_DIMS if expected_outcome == ASK else SCORE_FIELDS):
             vals = [v.scores[dim] for v in valid if dim in v.scores]
             if vals:
                 mean_dims[dim] = round(statistics.mean(vals), 1)
         return PanelVerdict(votes=votes, mean_aggregate=mean_agg,
                             std_aggregate=std_agg, agreement_score=agreement,
-                            mean_dimensions=mean_dims, quorum=quorum, grounded=grounded)
+                            mean_dimensions=mean_dims, quorum=quorum, grounded=grounded,
+                            expected_outcome=expected_outcome)
 
     def _score_answer_entry(self, answer: Optional[Answer], question: str,
                             library_name: str,
-                            ground_truth: Optional[str] = None) -> Optional[PanelVerdict]:
+                            ground_truth: Optional[str] = None,
+                            expected_outcome: str = ANSWER) -> Optional[PanelVerdict]:
         if answer is None or not answer.text:
             return None
         # answers.v1 keeps only each doc's 200-char ``snippet``; the full text the
@@ -477,7 +501,7 @@ class JudgePanel:
         # shows (``Judge._format_context``), so both judges see the same material.
         ctx = "\n".join(answer.context)
         return self.evaluate(question, answer.text, library_name, ctx,
-                             ground_truth=ground_truth)
+                             ground_truth=ground_truth, expected_outcome=expected_outcome)
 
     def evaluate_answers(self, answers: List[RecordLike], library_name: str,
                          output_path: Optional[Path] = None,
@@ -494,9 +518,9 @@ class JudgePanel:
             question = rec.question_text
             print(f"[{i}/{n}] Panel: {q_id}…", flush=True)
             with_v = self._score_answer_entry(rec.answer(CONTEXT), question, library_name,
-                                              rec.ground_truth)
+                                              rec.ground_truth, rec.expected_outcome)
             without_v = self._score_answer_entry(rec.answer(BASELINE), question, library_name,
-                                                 rec.ground_truth)
+                                                 rec.ground_truth, rec.expected_outcome)
             delta = None
             if (with_v and with_v.mean_aggregate is not None
                     and without_v and without_v.mean_aggregate is not None):
@@ -509,6 +533,7 @@ class JudgePanel:
                 "without_docs": _verdict_to_dict(without_v),
                 "delta": delta,
                 "retrieval_hit": rec.retrieval_hit,
+                "expected_outcome": rec.expected_outcome,
             })
             if output_path:
                 _save_incremental(results, output_path, library_name, self, run_metadata)
@@ -564,6 +589,9 @@ def _verdict_to_dict(v: Optional[PanelVerdict]) -> Optional[Dict[str, Any]]:
             for vt in v.votes
         ],
     }
+    if v.expected_outcome == ASK:
+        out["expected_outcome"] = ASK
+        out["judge_prompt_sha256"] = ASK_JUDGE_PROMPT_SHA256
     # A cell with no score carries its reason, as score_answer's does, so readers that count Score.error see it.
     error = _verdict_error(v)
     if error:
