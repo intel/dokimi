@@ -298,9 +298,21 @@ class RunCodeTool(Tool):
 
 
 def _reached(full: str, shown: str) -> bool:
-    """True when the head of a result appears in the model-visible text as a whole token, not inside a longer number."""
+    """True when the head of a result is in the model-visible text, as a token and as a printed repr.
+
+    A result longer than the probe is matched on its head alone: the printed text may run
+    on into a word after the cut. A result that fits the probe must also end at a word
+    boundary, so ``1`` is not found inside ``10``.
+    """
+    if not full:
+        return False
     head = full[:REACHED_PROBE_CHARS]
-    return bool(head) and re.search(r"(?<!\w)" + re.escape(head) + r"(?!\w)", shown) is not None
+    tail = r"(?!\w)" if len(full) <= REACHED_PROBE_CHARS else ""
+    # ``repr`` escapes newlines and quotes; a result printed inside a dict or list shows that form.
+    for probe in {head, repr(head)[1:-1]}:
+        if re.search(r"(?<!\w)" + re.escape(probe) + tail, shown):
+            return True
+    return False
 
 
 def _side_records(run: SnippetRun, shown: str) -> Dict[str, Any]:

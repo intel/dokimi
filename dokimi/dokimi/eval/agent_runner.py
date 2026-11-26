@@ -126,6 +126,16 @@ def _completed_calls(transcript: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return [call for call in transcript if not call.get("error")]
 
 
+def _counted_calls(transcript: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Completed calls the run counts: a code arm's inner calls, not the ``run_code`` call that ran them."""
+    return [call for call in _completed_calls(transcript) if "code" not in call]
+
+
+def _unread_in_code(call: Dict[str, Any]) -> bool:
+    """A call made inside code whose result was not printed, so the model never saw it."""
+    return call.get("via") == "code" and not call.get("reached_model")
+
+
 def _telemetry_tools(tools: List[Tool]) -> List[Tool]:
     """The tools usage is reported against: a code arm's run_code stands for the tools it runs."""
     return [t for tool in tools for t in tool.telemetry_tools()]
@@ -161,8 +171,7 @@ def _summarize_tool_usage(
     for call in transcript:
         if call.get("error") in call_errors:
             call_errors[call["error"]] += 1
-    # A run_code record stands for its inner calls, which are in the transcript themselves.
-    ran = [call for call in _completed_calls(transcript) if "code" not in call]
+    ran = _counted_calls(transcript)
 
     for call in ran:
         name = call.get("tool")
@@ -175,7 +184,9 @@ def _summarize_tool_usage(
     called_tools = [name for name, count in calls_by_name.items() if count > 0]
     skill_tools = [t for t in offered if t.get("kind") == "skill"]
     skill_tool_names = {t["name"] for t in skill_tools}
-    skill_calls = sum(calls_by_name.get(name, 0) for name in skill_tool_names)
+    # A skill read inside code counts only when its text reached the model, as it does for ``loaded``.
+    skill_reads = [call for call in ran if call.get("tool") in skill_tool_names and not _unread_in_code(call)]
+    skill_calls = len(skill_reads)
     # Skill names in the order the model first loaded them; the head is what a
     # selection metric scores (a catalog arm offers many skill tools at once).
     skill_by_tool = {t["name"]: t.get("skill_name") for t in skill_tools}
@@ -186,8 +197,7 @@ def _summarize_tool_usage(
     first_turn = None
     for call in ran:
         skill_name = skill_by_tool.get(call.get("tool"))
-        # A skill read inside code counts only when its text reached the model.
-        if not skill_name or (call.get("via") == "code" and not call.get("reached_model")):
+        if not skill_name or _unread_in_code(call):
             continue
         if first_turn is None:
             first_turn = call.get("iteration")
@@ -214,11 +224,7 @@ def _summarize_tool_usage(
             "selected": skills_loaded[0] if skills_loaded else None,
             "first_turn_loaded": first_turn_loaded,
             "first_call_iteration": min(
-                (
-                    first_iteration_by_name[name]
-                    for name in skill_tool_names
-                    if name in first_iteration_by_name
-                ),
+                (call["iteration"] for call in skill_reads if call.get("iteration") is not None),
                 default=None,
             ),
         },
@@ -242,7 +248,8 @@ def run_agent_loop(
     Returns a dict with: ``answer``, ``transcript`` (list of tool-call records,
     each with ``tool_elapsed_sec``, plus ``error`` — one of :data:`CALL_ERRORS` —
     on a call that failed), ``tool_call_count`` and ``tool_usage`` (both count
-    only calls without ``error``; ``tool_usage["call_errors"]`` counts the
+    only calls without ``error``, and a code arm's ``run_code`` call not at all:
+    its inner calls count; ``tool_usage["call_errors"]`` counts the
     rest), ``iterations``, ``stopped_reason``,
     ``usage`` (serialised metrics accumulated across turns), ``token_usage`` (the
     legacy 3-key alias), and ``per_turn`` (per-turn latency/token detail).
@@ -378,7 +385,7 @@ def run_agent_loop(
         "answer": answer,
         "transcript": transcript,
         "iterations": iteration,
-        "tool_call_count": len(_completed_calls(transcript)),
+        "tool_call_count": len(_counted_calls(transcript)),
         "tool_usage": _summarize_tool_usage(tools, transcript),
         "stopped_reason": stopped_reason,
         "usage": usage_total.as_metrics_dict(answer_chars=len(answer or "")),

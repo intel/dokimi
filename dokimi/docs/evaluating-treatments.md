@@ -320,7 +320,10 @@ artifact per cell, a `matrix_rollup.v1` JSON/Markdown report, and paired
   `CodeLimits`: 20 s per snippet, 50 inner calls, 4000 characters of output, 30 s CPU,
   1 GiB memory. The snippet runs in a fresh `python -I` child with an empty environment
   and a temporary working directory. Inner calls are recorded with `via: "code"`, and
-  `reached_model` says whether the result text was in what the model saw. Not enforced:
+  `reached_model` says whether the result text was in what the model saw. Counts are over
+  the inner calls: `run_code` itself is not a tool call, and a skill read in code counts as
+  loaded only when its text was printed. An inner call already running at the time limit
+  finishes before the run returns, so a snippet can run past 20 s. Not enforced:
   network access from the child and reads outside its temporary directory, so use it for
   read-only tools; it is not a boundary for untrusted tools. POSIX only.
   `code-mode:` must lead the spec and wraps the whole rest of it, so it cannot be

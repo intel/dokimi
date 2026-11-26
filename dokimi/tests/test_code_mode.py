@@ -57,6 +57,22 @@ class _Big(Tool):
         return "row\n" * 500  # 2000 characters
 
 
+class _Long(Tool):
+    name = "long"
+    description = "A result longer than the probe, cut mid-word."
+
+    def call(self):
+        return "word " * 30  # 150 characters; character 60 is inside a word
+
+
+class _Rows(Tool):
+    name = "rows"
+    description = "Rows with newlines, so the repr differs from the text."
+
+    def call(self):
+        return "row\n" * 20
+
+
 def _run(code, tools, limits=LIMITS):
     tool = RunCodeTool(tools, limits)
     text = tool.call(code=code)
@@ -175,6 +191,7 @@ def test_code_arm_runs_the_inner_tool_through_one_model_tool(monkeypatch):
     assert (inner["tool"], inner["via"], inner["iteration"], inner["reached_model"]) == ("echo", "code", 1, True)
     assert result["tool_usage"]["offered_tools"][0]["name"] == "echo"
     assert result["tool_usage"]["tool_call_count_by_name"]["echo"] == 1
+    assert result["tool_call_count"] == 1
 
 
 def test_skill_loaded_inside_code_is_counted_as_loaded(monkeypatch, demo_skill):
@@ -278,6 +295,7 @@ def test_code_arm_with_no_inner_call_uses_no_tool(monkeypatch):
 
     assert result["tool_usage"]["used_any_tool"] is False
     assert result["tool_usage"]["tool_call_count_by_name"] == {"echo": 0}
+    assert result["tool_call_count"] == 0
 
 
 def test_skill_read_inside_code_but_not_printed_is_not_loaded(monkeypatch, demo_skill):
@@ -294,3 +312,33 @@ def test_skill_read_inside_code_but_not_printed_is_not_loaded(monkeypatch, demo_
 
     assert result["tool_usage"]["skill"]["loaded"] == []
     assert result["tool_usage"]["skill"]["selected"] is None
+    assert result["tool_usage"]["skill"]["called"] is False
+    assert result["tool_usage"]["skill"]["call_count"] == 0
+
+
+def test_result_longer_than_the_probe_is_reached_when_printed_whole():
+    text, side = _run("print(long())", [_Long()])
+    assert text == ("word " * 30).strip()
+    assert side["inner"][0]["reached_model"] is True
+
+
+def test_result_printed_inside_a_container_is_reached_through_its_repr():
+    text, side = _run("print({'k': rows()})", [_Rows()])
+    assert "row\\nrow" in text
+    assert side["inner"][0]["reached_model"] is True
+
+
+def test_skill_printed_in_full_through_the_loop_counts_as_loaded(monkeypatch):
+    view = ViewSkillTool(load_skill(FASTCONTEXT))
+    steps = [
+        _FakeMessage(tool_calls=[_FakeToolCall("c1", "run_code",
+                                              json.dumps({"code": f"print({view.name}())"}))]),
+        _FakeMessage(content="done"),
+    ]
+    fake, _ = _scripted_completion(steps)
+    monkeypatch.setattr(ar_mod, "chat_completion", fake)
+
+    result = run_agent_loop("q", [RunCodeTool([view], LIMITS)], model="m", provider="openai")
+
+    assert result["tool_usage"]["skill"]["loaded"] == [load_skill(FASTCONTEXT).name]
+    assert result["transcript"][1]["reached_model"] is True
