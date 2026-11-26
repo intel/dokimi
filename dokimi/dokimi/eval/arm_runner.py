@@ -26,8 +26,8 @@ from dokimi.defaults import DEFAULT_ANSWER_MODEL, DEFAULT_ANSWER_PROVIDER
 from dokimi.eval import stats as arm_stats
 from dokimi.eval.interactions import interaction_significance
 from dokimi.eval.arm_summary import (
-    cell_values, cost_summary, empty_reply_cell, mean_in_range, question_deltas, refusal_kept,
-    summarize_agentic_usage, summarize_skill_selection, unjudged_cell,
+    ask_stamp, ask_summary, cell_values, cost_summary, empty_reply_cell, per_arm_block, question_deltas, refusal_kept,
+    split_outcomes, summarize_agentic_usage, summarize_skill_selection, unjudged_cell,
 )
 from dokimi.eval.cells import Cell
 from dokimi.eval.ask_outcome import ASK
@@ -737,6 +737,7 @@ class ArmRunner:
         if evaluations is not None:
             out["evaluations"] = evaluations
             out["summary"] = self._summarize(evaluations, baseline_arm)
+            out.update(ask_stamp(out["summary"]))
             sources = [
                 s.raw.get("judge_context_source")
                 for ev in as_records(evaluations, source="evaluations", kind="evaluations")
@@ -761,17 +762,14 @@ class ArmRunner:
     def _summarize(
         self, evaluations: List[Dict[str, Any]], baseline_arm: str
     ) -> Dict[str, Any]:
-        per_arm, errors = cell_values(evaluations, self.arm_names)
-
-        summary: Dict[str, Any] = {"per_arm": {}}
-        for arm_name, vals in per_arm.items():
-            avg = round(mean_in_range(vals), 1) if vals else None
-            summary["per_arm"][arm_name] = {"avg_aggregate": avg, "n": len(vals), "errors": errors.get(arm_name, 0)}
+        answers, asks = split_outcomes(evaluations)
+        per_arm, errors = cell_values(answers, self.arm_names)
+        summary: Dict[str, Any] = {"per_arm": per_arm_block(per_arm, errors)}
         # Paired over the questions both arms scored. Null for the baseline, an arm with no such
         # question, and an arm whose score range is refused, which says why in its own delta_error (#750).
         for arm_name, stats in summary["per_arm"].items():
             stats["delta_vs_baseline"] = None if arm_name == baseline_arm else refusal_kept(
-                stats, "delta_error", partial(arm_stats.paired_delta, evaluations, baseline_arm, arm_name)
+                stats, "delta_error", partial(arm_stats.paired_delta, answers, baseline_arm, arm_name)
             )
 
         # Paired statistics. Every arm is tested against the *same* baseline
@@ -780,16 +778,18 @@ class ArmRunner:
         # kept as-is for artifact compatibility.
         arm_names = list(summary["per_arm"].keys())
         significance = refusal_kept(summary, "significance_error", lambda: arm_stats.arm_significance(
-            evaluations, baseline_arm, arm_names, correction=self.stats_correction))
+            answers, baseline_arm, arm_names, correction=self.stats_correction))
         for arm_name, sig in (significance or {}).items():
             summary["per_arm"].setdefault(arm_name, {})["significance"] = sig
 
         # Interaction contrasts are their own hypothesis family, corrected
         # among themselves rather than pooled with the arm comparisons above.
         interactions = refusal_kept(summary, "interactions_error", lambda: interaction_significance(
-            evaluations, arm_names, baseline_arm, correction=self.stats_correction))
+            answers, arm_names, baseline_arm, correction=self.stats_correction))
         if interactions:
             summary["interactions"] = interactions
+        if asks:
+            summary["ask"] = ask_summary(asks, self.arm_names)
 
         return summary
 

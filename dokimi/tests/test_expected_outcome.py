@@ -23,6 +23,7 @@ from dokimi.eval.ask_outcome import (
     render_ask_prompt, require_judgeable_outcome,
 )
 from dokimi.eval.arm_record import question_record
+from dokimi.eval import arm_runner as arm_runner_module
 from dokimi.eval.arm_runner import ArmRunner
 from dokimi.eval.checklist import run_checklist
 from dokimi.eval.cross_judge import score_measure
@@ -362,3 +363,63 @@ def test_reference_scoring_refuses_an_ask_record_before_judging():
     with pytest.raises(AskOutcomeError, match="'q1'"):
         score(data, questions, ask=ask)
     ask.assert_not_called()
+
+
+# ── headline stats exclude ask cells; ask cells get their own block ──────
+
+def _judged_row(qid, outcome, baseline, skill):
+    return {"question_id": qid, "question_text": "q", "expected_outcome": outcome,
+            "scores": {"baseline": {"aggregate": baseline}, "skill": {"aggregate": skill}},
+            "deltas_vs_baseline": {}}
+
+
+def _summarizing_runner():
+    runner = ArmRunner.__new__(ArmRunner)
+    runner.treatments = [SimpleNamespace(name="baseline"), SimpleNamespace(name="skill")]
+    runner.turn_reminder = None
+    runner.stats_correction = "holm"
+    return runner
+
+
+def test_headline_means_and_deltas_are_the_answer_rows_alone():
+    answers = [_judged_row("a1", "answer", 80, 60), _judged_row("a2", "answer", 70, 50)]
+    asks = [_judged_row("k1", "ask", 10, 90)]
+    mixed = _summarizing_runner()._summarize(answers + asks, "baseline")
+    alone = _summarizing_runner()._summarize(answers, "baseline")
+    assert mixed["per_arm"] == alone["per_arm"]
+    assert mixed["per_arm"]["baseline"] == {"avg_aggregate": 75.0, "n": 2, "errors": 0,
+                                            "delta_vs_baseline": None}
+
+
+def test_ask_cells_get_their_own_block_with_count_and_mean():
+    rows = [_judged_row("a1", "answer", 80, 60), _judged_row("k1", "ask", 10, 90),
+            _judged_row("k2", "ask", 30, 70)]
+    summary = _summarizing_runner()._summarize(rows, "baseline")
+    assert summary["ask"] == {"cells": 2, "per_arm": {
+        "baseline": {"avg_aggregate": 20.0, "n": 2, "errors": 0},
+        "skill": {"avg_aggregate": 80.0, "n": 2, "errors": 0},
+    }}
+
+
+def test_no_ask_cells_leaves_the_summary_without_an_ask_block():
+    summary = _summarizing_runner()._summarize([_judged_row("a1", "answer", 80, 60)], "baseline")
+    assert "ask" not in summary
+
+
+def test_run_stamps_the_ask_rubric_hash_only_when_ask_cells_are_present(monkeypatch):
+    judge = SimpleNamespace(prompt_sha256=JUDGE_PROMPT_SHA256, model="m", provider="p", temperature=0)
+    runner = _summarizing_runner()
+    runner.model, runner.provider, runner.harness = "m", "p", "h"
+    runner.plugin_set = {"plugin_set": "none", "plugin_set_id": "x", "plugins": []}
+    runner.grounded_from_topics, runner.session_turns, runner.judge_context = False, None, None
+    runner.matrix_cell = None
+    for name in ("_run_config", "_cost_summary", "_summarize_agentic_usage"):
+        monkeypatch.setattr(runner, name, lambda *a, **k: {})
+    monkeypatch.setattr(arm_runner_module, "cite_judge_materials", lambda *a: {})
+    answers_only = runner.build_output("lib", [], [_judged_row("a1", "answer", 80, 60)],
+                                       judge=judge)
+    assert "ask_judge_prompt_sha256" not in answers_only
+    assert answers_only["judge_prompt_sha256"] == JUDGE_PROMPT_SHA256
+    with_ask = runner.build_output("lib", [], [_judged_row("k1", "ask", 10, 90)], judge=judge)
+    assert with_ask["ask_judge_prompt_sha256"] == ASK_JUDGE_PROMPT_SHA256
+    assert with_ask["judge_prompt_sha256"] == JUDGE_PROMPT_SHA256

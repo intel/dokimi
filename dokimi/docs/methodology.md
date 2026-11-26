@@ -216,6 +216,10 @@ The ask rubric has its own prompt identity (`ASK_JUDGE_PROMPT_SHA256`). `JUDGE_P
 
 The paths that compare answers with each other or with expected points (pairwise, checklist, cross-judge, degradation pairs, which judge validity also reads, RAGAS, and `eval score reference`) have no ask rubric. They refuse an ask record that has an answer to judge, naming its question id, before any judge call. A record the path would skip anyway is not refused. Drop such records from those paths, or judge them with a rubric judge.
 
+**Reporting.** The arm headline (per-arm means, paired deltas, significance and interactions) is computed over answer rows only. Ask rows are reported apart in the arm summary's `ask` block: `cells` (how many ask rows were judged) and each arm's `avg_aggregate`, `n` and `errors` over them. Their means are never pooled into the headline and are not tested against it. A run with ask rows carries `ask_judge_prompt_sha256` next to `judge_prompt_sha256`; a run without them has neither change.
+
+**Panel agreement.** Every panel role gets the same ask prompt, so agreement between roles on ask rows measures sampling noise on one prompt, not independent judgement. Read it as a noise floor, not as evidence that the ask rubric is reliable.
+
 ## Trust And Reproducibility
 
 Every serious run should answer "Can we trust this run?" before interpreting deltas. The trust gate checks:
