@@ -11,6 +11,7 @@ from dokimi.skills import Skill
 from dokimi.utils import digest_text
 
 from .base import AgentConfig, Treatment
+from .code_mode import CodeLimits, RunCodeTool
 from .specs import combined_name
 
 logger = logging.getLogger(__name__)
@@ -474,4 +475,39 @@ class CombinedTreatment(Treatment):
             # skill's manifest names files the agent has no tool to reach.
             judge_reference=static_ref,
             metadata=merged_metadata,
+        )
+
+
+class CodeModeTreatment(Treatment):
+    """Code Mode: the inner arm's tools behind one ``run_code`` tool (see :mod:`.code_mode`).
+
+    The system prompt, injected context and judge reference pass through unchanged, so
+    the arm differs from its inner arm only in how the model reaches the tools.
+    """
+
+    def __init__(self, inner: Treatment, name: Optional[str] = None,
+                 limits: Optional[CodeLimits] = None):
+        self.inner = inner
+        self.name = name or f"code_mode:{inner.name}"
+        self.limits = limits or CodeLimits()
+
+    def prepare(self, question_text, library_name, library_id=None) -> AgentConfig:
+        cfg = self.inner.prepare(question_text, library_name, library_id)
+        if not cfg.tools:
+            raise ValueError(
+                f"code-mode arm '{self.name}' wraps an arm that offers no tools; wrap an agentic "
+                "arm (skill-agent, skill-catalog, mcp, agent)")
+        return AgentConfig(
+            system_prompt=cfg.system_prompt,
+            injected_context=cfg.injected_context,
+            tools=[RunCodeTool(cfg.tools, self.limits)],
+            metadata={
+                **cfg.metadata,
+                "arm_kind": "code_mode",
+                "inner_arm_kind": cfg.metadata.get("arm_kind"),
+                "inner_tools": [t.name for t in cfg.tools],
+            },
+            context_is_static=cfg.context_is_static,
+            judge_reference=cfg.judge_reference,
+            judge_reference_for_loaded=cfg.judge_reference_for_loaded,
         )

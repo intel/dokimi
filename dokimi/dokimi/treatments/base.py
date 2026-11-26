@@ -39,6 +39,14 @@ class Tool(ABC):
             },
         }
 
+    def telemetry_tools(self) -> List["Tool"]:
+        """The tools a run's usage is reported against; a wrapper tool lists the tools it runs."""
+        return [self]
+
+    def drain(self) -> Optional[Dict[str, Any]]:
+        """Records a call left for the loop: ``{"run": {...}, "inner": [...]}``, or None."""
+        return None
+
     def telemetry_metadata(self) -> Dict[str, Any]:
         """Return stable, non-secret metadata for usage/discoverability reports."""
         return {

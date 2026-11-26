@@ -18,7 +18,7 @@ sandbox isolation.
 import json
 import logging
 import time
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import jsonschema
 
@@ -126,6 +126,22 @@ def _completed_calls(transcript: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return [call for call in transcript if not call.get("error")]
 
 
+def _telemetry_tools(tools: List[Tool]) -> List[Tool]:
+    """The tools usage is reported against: a code arm's run_code stands for the tools it runs."""
+    return [t for tool in tools for t in tool.telemetry_tools()]
+
+
+def _absorb_side_records(tool: Optional[Tool], iteration: int, transcript: List[Dict[str, Any]]) -> None:
+    """Add what a call left for the loop (code-mode inner calls) after its own record."""
+    side = getattr(tool, "drain", lambda: None)() if tool is not None else None
+    if not side:
+        return
+    transcript[-1]["code"] = side["run"]
+    for inner in side["inner"]:
+        inner["iteration"] = iteration
+        transcript.append(inner)
+
+
 def _summarize_tool_usage(
     tools: List[Tool], transcript: List[Dict[str, Any]]
 ) -> Dict[str, Any]:
@@ -136,7 +152,7 @@ def _summarize_tool_usage(
     ``loaded`` (and does not reach the judge reference built from that list).
     ``counts`` stamps that protocol (:data:`~dokimi.eval.arm_summary.TOOL_COUNTS`).
     """
-    offered = [t.telemetry_metadata() for t in tools]
+    offered = [t.telemetry_metadata() for t in _telemetry_tools(tools)]
     offered_by_name = {t["name"]: t for t in offered}
     calls_by_name: Dict[str, int] = {name: 0 for name in offered_by_name}
     first_iteration_by_name: Dict[str, int] = {}
@@ -329,6 +345,7 @@ def run_agent_loop(
                 if error == "malformed_args":
                     record["arguments_raw"] = _arguments_text(args_str)[:200]
             transcript.append(record)
+            _absorb_side_records(tool, iteration, transcript)
             messages.append({
                 "role": "tool",
                 "tool_call_id": tc_id,

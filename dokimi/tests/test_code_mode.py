@@ -1,0 +1,237 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""Code Mode: the run_code sandbox, its bridge to the arm's tools, and the code arm's grammar."""
+
+from __future__ import annotations
+
+import http.client
+import json
+import threading
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+
+import pytest
+
+import dokimi.eval.agent_runner as ar_mod
+from dokimi.eval.agent_runner import run_agent_loop
+from dokimi.skills import load_skill
+from dokimi.treatments import create_treatment
+from dokimi.treatments.arms import CodeModeTreatment
+from dokimi.treatments.base import Tool
+from dokimi.treatments.code_mode import CodeLimits, RunCodeTool, _Bridge, _handler_for
+from dokimi.treatments.specs import CODE_MODE_KIND, ArmSpecError, combine_specs, content_refs, parse_arm_spec
+from dokimi.treatments.tools import ViewSkillTool
+from tests.test_agent_runner import _FakeMessage, _FakeToolCall, _scripted_completion
+
+FASTCONTEXT = str(Path(__file__).resolve().parent.parent / "data" / "skills" / "fastcontext")
+LIMITS = CodeLimits(timeout_sec=20.0, max_inner_calls=50, max_output_chars=4000)
+
+
+class _Echo(Tool):
+    name = "echo"
+    description = "Echo x back."
+    parameters = {"type": "object", "properties": {"x": {"type": "string"}}, "required": ["x"]}
+
+    def __init__(self):
+        self.seen: list[str] = []
+
+    def call(self, x):
+        self.seen.append(x)
+        return f"E:{x}"
+
+
+class _Boom(Tool):
+    name = "boom"
+    description = "Always fails."
+
+    def call(self):
+        raise ValueError("nope")
+
+
+class _Big(Tool):
+    name = "big"
+    description = "A large result."
+
+    def call(self):
+        return "row\n" * 500  # 2000 characters
+
+
+def _run(code, tools, limits=LIMITS):
+    tool = RunCodeTool(tools, limits)
+    text = tool.call(code=code)
+    return text, tool.drain()
+
+
+def test_printed_inner_result_reaches_the_model_and_is_recorded():
+    text, side = _run("print(echo(x='a'))", [_Echo()])
+    assert text == "E:a"
+    assert side["run"]["status"] == "ok"
+    assert side["run"]["inner_calls"] == 1
+    inner = side["inner"][0]
+    assert (inner["tool"], inner["arguments"], inner["via"]) == ("echo", {"x": "a"}, "code")
+    assert inner["reached_model"] is True
+
+
+def test_result_kept_in_code_does_not_reach_the_model():
+    text, side = _run("print(len(big()))", [_Big()])
+    assert text == "2000"
+    assert side["inner"][0]["reached_model"] is False
+    assert side["run"]["result_chars_internal"] == 2000
+    assert side["run"]["result_chars_to_model"] == len("2000")
+
+
+def test_tool_error_is_raised_in_the_code_and_reported():
+    text, side = _run("boom()", [_Boom()])
+    assert "[error]" in text and "ValueError: nope" in text
+    assert side["run"]["status"] == "error"
+    assert side["inner"][0]["error"] == "tool_error"
+
+
+def test_code_can_catch_a_tool_error_and_go_on():
+    text, side = _run("try:\n    boom()\nexcept RuntimeError as exc:\n    print('caught', exc)",
+                      [_Boom()])
+    assert text == "caught ValueError: nope"
+    assert side["run"]["status"] == "ok"
+
+
+def test_inner_call_budget_refuses_the_calls_past_it():
+    code = ("for i in range(3):\n"
+            "    try:\n"
+            "        print(echo(x=str(i)))\n"
+            "    except RuntimeError:\n"
+            "        print('refused')")
+    text, side = _run(code, [_Echo()], CodeLimits(max_inner_calls=2))
+    assert text.splitlines()[:3] == ["E:0", "E:1", "refused"]
+    assert side["run"]["denied"] == 1
+    assert side["run"]["inner_calls"] == 2
+
+
+def test_timeout_stops_the_snippet():
+    text, side = _run("while True:\n    pass", [], CodeLimits(timeout_sec=1.0))
+    assert "[timed out after 1s]" in text
+    assert side["run"]["status"] == "timeout"
+
+
+def test_printed_output_is_capped_and_says_so():
+    text, _ = _run("print('x' * 1000)", [], CodeLimits(max_output_chars=50))
+    assert text.startswith("x" * 50)
+    assert "[output truncated: 1001 chars in total]" in text
+
+
+def test_child_that_exits_without_reporting_is_an_error():
+    text, side = _run("import os\nos._exit(3)", [])
+    assert side["run"]["status"] == "error"
+    assert "[error]\nchild exited with code 3" in text
+
+
+def test_unknown_inner_tool_name_is_an_error_in_the_code():
+    text, side = _run("print(call_tool('nope'))", [_Echo()])
+    assert "unknown tool or bad arguments: 'nope'" in text
+    assert side["run"]["status"] == "error"
+
+
+def test_child_does_not_inherit_the_host_environment(monkeypatch):
+    monkeypatch.setenv("DOKIMI_CODE_MODE_TEST_SECRET", "s3cret")
+    text, _ = _run("import os\nprint(os.environ.get('DOKIMI_CODE_MODE_TEST_SECRET'))", [])
+    assert text == "None"
+
+
+def test_bridge_refuses_a_request_without_the_run_token():
+    echo = _Echo()
+    bridge = _Bridge({"echo": echo}, max_calls=5)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _handler_for(bridge))
+    serving = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+    serving.start()
+    try:
+        conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=10)
+        try:
+            conn.request("POST", "/call", body=json.dumps({"tool": "echo", "args": {"x": "a"}}),
+                         headers={"X-Run-Token": "wrong"})
+            status = conn.getresponse().status
+        finally:
+            conn.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        serving.join()
+    assert status == 403
+    assert echo.seen == []
+
+
+def test_code_arm_runs_the_inner_tool_through_one_model_tool(monkeypatch):
+    steps = [
+        _FakeMessage(tool_calls=[_FakeToolCall("c1", "run_code", json.dumps({"code": "print(echo(x='hi'))"}))]),
+        _FakeMessage(content="done"),
+    ]
+    fake, _ = _scripted_completion(steps)
+    monkeypatch.setattr(ar_mod, "chat_completion", fake)
+
+    result = run_agent_loop("q", [RunCodeTool([_Echo()], LIMITS)], model="m", provider="openai")
+
+    assert result["answer"] == "done"
+    outer, inner = result["transcript"]
+    assert outer["tool"] == "run_code" and outer["code"]["inner_calls"] == 1
+    assert (inner["tool"], inner["via"], inner["iteration"], inner["reached_model"]) == ("echo", "code", 1, True)
+    assert result["tool_usage"]["offered_tools"][0]["name"] == "echo"
+    assert result["tool_usage"]["tool_call_count_by_name"]["echo"] == 1
+
+
+def test_skill_loaded_inside_code_is_counted_as_loaded(monkeypatch, demo_skill):
+    view = ViewSkillTool(load_skill(demo_skill))
+    steps = [
+        _FakeMessage(tool_calls=[_FakeToolCall("c1", "run_code",
+                                              json.dumps({"code": f"print({view.name}())"}))]),
+        _FakeMessage(content="done"),
+    ]
+    fake, _ = _scripted_completion(steps)
+    monkeypatch.setattr(ar_mod, "chat_completion", fake)
+
+    result = run_agent_loop("q", [RunCodeTool([view], LIMITS)], model="m", provider="openai")
+
+    assert result["tool_usage"]["skill"]["offered"] is True
+    assert result["tool_usage"]["skill"]["loaded"] == [load_skill(demo_skill).name]
+    assert result["transcript"][1]["reached_model"] is True
+
+
+def test_code_mode_spec_wraps_the_rest_of_the_spec():
+    (part,) = parse_arm_spec("code-mode:docs+skill:data/skills/fastcontext")
+    assert part.kind is CODE_MODE_KIND
+    assert part.arg == "docs+skill:data/skills/fastcontext"
+    assert part.arm_name("docs+skill:fastcontext") == "code_mode:docs+skill:fastcontext"
+
+
+def test_code_mode_spec_reports_the_content_it_reads():
+    assert content_refs("code-mode:skill:data/skills/fastcontext") == [
+        ("skill:data/skills/fastcontext", "data/skills/fastcontext")]
+
+
+@pytest.mark.parametrize("spec, message", [
+    ("code-mode:", "requires a spec"),
+    ("code-mode:code-mode:skill:x", "cannot wrap"),
+    ("docs+code-mode:skill:x", "must lead"),
+])
+def test_malformed_code_mode_spec_is_rejected(spec, message):
+    with pytest.raises(ArmSpecError, match=message):
+        parse_arm_spec(spec)
+
+
+def test_code_mode_is_not_combined_with_other_parts():
+    with pytest.raises(ArmSpecError, match="cannot be combined"):
+        combine_specs(["code-mode:skill:x", "docs"])
+
+
+def test_factory_builds_a_code_arm_over_the_inner_arm():
+    treatment = create_treatment(f"code-mode:skill-agent:{FASTCONTEXT}")
+    assert isinstance(treatment, CodeModeTreatment)
+    assert treatment.name == "code_mode:skill_agent:fastcontext"
+    cfg = treatment.prepare("q", "lib")
+    assert [t.name for t in cfg.tools] == ["run_code"]
+    assert cfg.metadata["arm_kind"] == "code_mode"
+    assert cfg.metadata["inner_arm_kind"] == "skill_agent"
+
+
+@pytest.mark.parametrize("spec", [f"code-mode:skill:{FASTCONTEXT}", "code-mode:baseline"])
+def test_code_arm_over_an_arm_without_tools_is_refused(spec):
+    with pytest.raises(ValueError, match="offers no tools"):
+        create_treatment(spec).prepare("q", "lib")

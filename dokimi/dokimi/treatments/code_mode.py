@@ -1,0 +1,304 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""Code Mode: one ``run_code`` tool whose Python code calls the arm's own tools.
+
+The model sees a single tool. Its code runs in a fresh ``python -I`` child with an
+empty environment and a temporary working directory. Each call the code makes to
+an inner tool is a loopback HTTP request (random token) that the host answers by
+calling the inner :class:`Tool` in-process; the call is kept in the transcript
+with ``via: "code"``. Only what the code prints goes back to the model.
+
+Not enforced: the child's network access (no network namespace) and its reads
+outside the temporary directory. The result is a prototype for read-only tools,
+not an isolation boundary for untrusted tools.
+"""
+
+from __future__ import annotations
+
+import builtins
+import hmac
+import json
+import keyword
+import logging
+import secrets
+import sys
+import tempfile
+import threading
+import time
+from dataclasses import dataclass
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+from dokimi import process
+
+from .base import Tool
+
+logger = logging.getLogger(__name__)
+
+#: Name of the one tool the model sees in a code arm.
+RUN_CODE = "run_code"
+#: Characters of a tool result matched against the printed output to tell
+#: whether the model saw it (``reached_model``).
+REACHED_PROBE_CHARS = 60
+_TAIL_CHARS = 1000
+
+_CHILD = r'''
+import io, json, sys, traceback, urllib.request
+url, token = sys.argv[1], sys.argv[2]
+payload = json.loads(sys.stdin.read())
+sys.stdin = io.StringIO("")
+buf = io.StringIO()
+sys.stdout = buf
+sys.stderr = buf
+
+def call_tool(name, **kwargs):
+    body = json.dumps({"tool": name, "args": kwargs}).encode()
+    req = urllib.request.Request(url, data=body, headers={
+        "Content-Type": "application/json", "X-Run-Token": token})
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        reply = json.loads(resp.read())
+    if "error" in reply:
+        raise RuntimeError(reply["error"])
+    return reply["result"]
+
+scope = {"__name__": "__run_code__", "call_tool": call_tool}
+for _name in payload["functions"]:
+    scope[_name] = (lambda n: lambda **kwargs: call_tool(n, **kwargs))(_name)
+error = None
+try:
+    exec(compile(payload["code"], "<run_code>", "exec"), scope)
+except BaseException:
+    error = traceback.format_exc()
+text = buf.getvalue()
+sys.stdout = sys.__stdout__
+print(json.dumps({"stdout": text[: payload["max_output"]], "stdout_chars": len(text),
+                  "error": error}))
+'''
+
+
+@dataclass(frozen=True)
+class CodeLimits:
+    """Budgets for one ``run_code`` call; the same values apply in every code arm."""
+
+    timeout_sec: float = 20.0
+    max_inner_calls: int = 50
+    max_output_chars: int = 4000
+    cpu_sec: int = 30
+    memory_bytes: int = 1 << 30
+
+
+@dataclass
+class SnippetRun:
+    """What one snippet did: its status, the printed text it kept, and its inner calls."""
+
+    status: str  # "ok" | "error" | "timeout"
+    stdout: str
+    stdout_chars: int
+    error: Optional[str]
+    #: ``(transcript record, full inner result)`` per inner call that ran.
+    calls: List[Tuple[Dict[str, Any], str]]
+    denied: int
+    elapsed_sec: float
+
+
+class _Bridge:
+    """Answers the child's inner-call requests for one run; calls are serialised."""
+
+    def __init__(self, tools: Dict[str, Tool], max_calls: int):
+        self.tools = tools
+        self.max_calls = max_calls
+        self.token = secrets.token_hex(16)
+        self.attempts = 0
+        self.denied = 0
+        self.calls: List[Tuple[Dict[str, Any], str]] = []
+        self._lock = threading.Lock()
+
+    def handle(self, tool_name: Any, args: Any) -> Dict[str, Any]:
+        with self._lock:
+            if self.attempts >= self.max_calls:
+                self.denied += 1
+                return {"error": f"inner call budget of {self.max_calls} reached"}
+            self.attempts += 1
+            tool = self.tools.get(tool_name) if isinstance(tool_name, str) else None
+            if tool is None or not isinstance(args, dict):
+                return {"error": f"unknown tool or bad arguments: {tool_name!r}"}
+            return self._run(tool, args)
+
+    def _run(self, tool: Tool, args: Dict[str, Any]) -> Dict[str, Any]:
+        t0 = time.monotonic()
+        error = None
+        try:
+            result = str(tool.call(**args))
+        except Exception as exc:  # reported to the code, which decides what to do with it
+            logger.exception("Code-mode tool %s raised", tool.name)
+            error = "tool_error"
+            result = f"{type(exc).__name__}: {exc}"
+        record: Dict[str, Any] = {
+            "tool": tool.name, "arguments": args, "via": "code",
+            "result_preview": result[:200], "result_chars": len(result),
+            "tool_elapsed_sec": round(time.monotonic() - t0, 4),
+        }
+        if error:
+            record["error"] = error
+        self.calls.append((record, result))
+        return {"error": result} if error else {"result": result}
+
+
+def _handler_for(bridge: _Bridge):
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:  # noqa: N802 - http.server's name
+            if not hmac.compare_digest(self.headers.get("X-Run-Token", ""), bridge.token):
+                self.send_error(403)
+                return
+            try:
+                size = int(self.headers.get("Content-Length", "0"))
+                request = json.loads(self.rfile.read(size) or b"{}")
+                reply = bridge.handle(request.get("tool"), request.get("args", {}))
+            except (ValueError, TypeError, AttributeError) as exc:
+                reply = {"error": f"bad request: {exc}"}
+            data = json.dumps(reply).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, format: str, *args: Any) -> None:
+            return  # one line per inner call would flood the run log
+
+    return Handler
+
+
+def _function_names(tools: Sequence[Tool]) -> List[str]:
+    """Inner tool names that can be Python functions in the code's scope."""
+    def usable(name: str) -> bool:
+        return (name.isidentifier() and not keyword.iskeyword(name)
+                and not hasattr(builtins, name) and name != "call_tool")
+    return [t.name for t in tools if usable(t.name)]
+
+
+def _parse_child(stdout: str) -> Optional[Dict[str, Any]]:
+    lines = stdout.strip().splitlines()
+    try:
+        parsed = json.loads(lines[-1]) if lines else None
+    except ValueError:
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+def run_snippet(code: str, tools: Sequence[Tool], limits: CodeLimits) -> SnippetRun:
+    """Run ``code`` in a child process; inner tool calls go to ``tools`` in this process."""
+    bridge = _Bridge({t.name: t for t in tools}, limits.max_inner_calls)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _handler_for(bridge))
+    serving = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05},
+                               daemon=True)
+    serving.start()
+    started = time.monotonic()
+    try:
+        url = f"http://127.0.0.1:{server.server_address[1]}/call"
+        payload = json.dumps({"code": code, "functions": _function_names(tools),
+                              "max_output": limits.max_output_chars})
+        with tempfile.TemporaryDirectory(prefix="run-code-") as work:
+            done = process.run(
+                [sys.executable, "-I", "-c", _CHILD, url, bridge.token],
+                timeout=limits.timeout_sec, env=process.Env.only(), cwd=work, input=payload,
+                limits=process.Limits(cpu_sec=limits.cpu_sec, memory_bytes=limits.memory_bytes),
+            )
+    finally:
+        server.shutdown()
+        server.server_close()
+        serving.join()
+    return _outcome(done, bridge, started)
+
+
+def _outcome(done: process.Completed, bridge: _Bridge, started: float) -> SnippetRun:
+    parsed = None if done.timed_out else _parse_child(done.stdout)
+    status, stdout, chars, error = "timeout", "", 0, None
+    if not done.timed_out:
+        if parsed is None:  # the child died before it reported (memory or CPU limit, crash)
+            status = "error"
+            error = (done.stderr[-_TAIL_CHARS:]
+                     or f"child exited with code {done.returncode}")
+        else:
+            status = "error" if parsed.get("error") else "ok"
+            stdout, chars, error = parsed.get("stdout", ""), parsed.get("stdout_chars", 0), parsed.get("error")
+    return SnippetRun(status, stdout, chars, error, list(bridge.calls), bridge.denied,
+                      round(time.monotonic() - started, 4))
+
+
+def _model_text(run: SnippetRun, limits: CodeLimits) -> str:
+    parts = [run.stdout]
+    if run.stdout_chars > len(run.stdout):
+        parts.append(f"\n[output truncated: {run.stdout_chars} chars in total]")
+    if run.status == "timeout":
+        parts.append(f"\n[timed out after {limits.timeout_sec:g}s]")
+    elif run.status == "error":
+        parts.append(f"\n[error]\n{(run.error or '')[-_TAIL_CHARS:]}")
+    if run.denied:
+        parts.append(f"\n[{run.denied} inner call(s) refused: budget of {limits.max_inner_calls} reached]")
+    return "".join(parts).strip() or "(no output)"
+
+
+def _describe(tools: Sequence[Tool], limits: CodeLimits) -> str:
+    lines = [
+        "Run Python code and get back what it prints. Only printed output comes back to you.",
+        "Inside the code, these functions call the tools and return the result as a string:",
+    ]
+    for tool in tools:
+        params = sorted((tool.parameters or {}).get("properties", {}))
+        lines.append(f"- {tool.name}({', '.join(p + '=...' for p in params)}): {tool.description}")
+    lines.append("call_tool(name, **kwargs) calls any of them by name.")
+    lines.append(f"Limits: {limits.timeout_sec:g} s, {limits.max_inner_calls} tool calls, "
+                 f"{limits.max_output_chars} characters of output.")
+    return "\n".join(lines)
+
+
+class RunCodeTool(Tool):
+    """The one tool of a code arm: runs model code over ``tools``, keeps their calls for the transcript."""
+
+    name = RUN_CODE
+    parameters: Dict[str, Any] = {
+        "type": "object",
+        "properties": {"code": {"type": "string", "description": "Python source to run."}},
+        "required": ["code"],
+    }
+
+    def __init__(self, tools: Sequence[Tool], limits: CodeLimits = CodeLimits()):
+        self.inner = list(tools)
+        self.limits = limits
+        self.description = _describe(self.inner, limits)
+        self._pending: Optional[Dict[str, Any]] = None
+
+    def telemetry_tools(self) -> List[Tool]:
+        return list(self.inner)
+
+    def call(self, **kwargs: Any) -> str:
+        run = run_snippet(str(kwargs.get("code", "")), self.inner, self.limits)
+        shown = _model_text(run, self.limits)
+        self._pending = _side_records(run, shown)
+        return shown
+
+    def drain(self) -> Optional[Dict[str, Any]]:
+        pending, self._pending = self._pending, None
+        return pending
+
+
+def _side_records(run: SnippetRun, shown: str) -> Dict[str, Any]:
+    inner = []
+    for record, full in run.calls:
+        head = full[:REACHED_PROBE_CHARS]
+        record["reached_model"] = bool(head) and head in shown
+        inner.append(record)
+    return {
+        "run": {
+            "status": run.status,
+            "stdout_chars": run.stdout_chars,
+            "result_chars_to_model": len(shown),
+            "result_chars_internal": sum(len(full) for _, full in run.calls),
+            "inner_calls": len(run.calls),
+            "denied": run.denied,
+            "elapsed_sec": run.elapsed_sec,
+        },
+        "inner": inner,
+    }
