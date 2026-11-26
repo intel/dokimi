@@ -21,6 +21,7 @@ import hmac
 import json
 import keyword
 import logging
+import re
 import secrets
 import sys
 import tempfile
@@ -111,11 +112,19 @@ class _Bridge:
         self.token = secrets.token_hex(16)
         self.attempts = 0
         self.denied = 0
+        self.closed = False
         self.calls: List[Tuple[Dict[str, Any], str]] = []
         self._lock = threading.Lock()
 
+    def close(self) -> None:
+        """Refuse later calls and wait for one in flight, so its record is in ``calls`` when the run is read."""
+        with self._lock:
+            self.closed = True
+
     def handle(self, tool_name: Any, args: Any) -> Dict[str, Any]:
         with self._lock:
+            if self.closed:
+                return {"error": "the run has finished"}
             if self.attempts >= self.max_calls:
                 self.denied += 1
                 return {"error": f"inner call budget of {self.max_calls} reached"}
@@ -158,11 +167,14 @@ def _handler_for(bridge: _Bridge):
             except (ValueError, TypeError, AttributeError) as exc:
                 reply = {"error": f"bad request: {exc}"}
             data = json.dumps(reply).encode()
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(data)))
-            self.end_headers()
-            self.wfile.write(data)
+            try:
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+            except OSError:  # the child was killed while its call ran; nobody reads the reply
+                return
 
         def log_message(self, format: str, *args: Any) -> None:
             return  # one line per inner call would flood the run log
@@ -209,6 +221,7 @@ def run_snippet(code: str, tools: Sequence[Tool], limits: CodeLimits) -> Snippet
         server.shutdown()
         server.server_close()
         serving.join()
+        bridge.close()
     return _outcome(done, bridge, started)
 
 
@@ -284,11 +297,16 @@ class RunCodeTool(Tool):
         return pending
 
 
+def _reached(full: str, shown: str) -> bool:
+    """True when the head of a result appears in the model-visible text as a whole token, not inside a longer number."""
+    head = full[:REACHED_PROBE_CHARS]
+    return bool(head) and re.search(r"(?<!\w)" + re.escape(head) + r"(?!\w)", shown) is not None
+
+
 def _side_records(run: SnippetRun, shown: str) -> Dict[str, Any]:
     inner = []
     for record, full in run.calls:
-        head = full[:REACHED_PROBE_CHARS]
-        record["reached_model"] = bool(head) and head in shown
+        record["reached_model"] = _reached(full, shown)
         inner.append(record)
     return {
         "run": {

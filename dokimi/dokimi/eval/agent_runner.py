@@ -161,7 +161,8 @@ def _summarize_tool_usage(
     for call in transcript:
         if call.get("error") in call_errors:
             call_errors[call["error"]] += 1
-    ran = _completed_calls(transcript)
+    # A run_code record stands for its inner calls, which are in the transcript themselves.
+    ran = [call for call in _completed_calls(transcript) if "code" not in call]
 
     for call in ran:
         name = call.get("tool")
@@ -185,7 +186,8 @@ def _summarize_tool_usage(
     first_turn = None
     for call in ran:
         skill_name = skill_by_tool.get(call.get("tool"))
-        if not skill_name:
+        # A skill read inside code counts only when its text reached the model.
+        if not skill_name or (call.get("via") == "code" and not call.get("reached_model")):
             continue
         if first_turn is None:
             first_turn = call.get("iteration")

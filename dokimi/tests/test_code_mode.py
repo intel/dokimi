@@ -235,3 +235,62 @@ def test_factory_builds_a_code_arm_over_the_inner_arm():
 def test_code_arm_over_an_arm_without_tools_is_refused(spec):
     with pytest.raises(ValueError, match="offers no tools"):
         create_treatment(spec).prepare("q", "lib")
+
+
+class _Slow(Tool):
+    name = "slow"
+    description = "Waits, then answers."
+
+    def call(self):
+        threading.Event().wait(1.5)
+        return "slow done"
+
+
+class _One(Tool):
+    name = "one"
+    description = "Answers 1."
+
+    def call(self):
+        return "1"
+
+
+def test_inner_call_in_flight_at_timeout_is_recorded():
+    text, side = _run("slow()", [_Slow()], CodeLimits(timeout_sec=1.0))
+    assert side["run"]["status"] == "timeout"
+    assert [(r["tool"], r["result_chars"]) for r in side["inner"]] == [("slow", len("slow done"))]
+
+
+def test_short_result_inside_longer_output_does_not_count_as_reached():
+    text, side = _run("one()\nprint('found 10 rows')", [_One()])
+    assert text == "found 10 rows"
+    assert side["inner"][0]["reached_model"] is False
+
+
+def test_code_arm_with_no_inner_call_uses_no_tool(monkeypatch):
+    steps = [
+        _FakeMessage(tool_calls=[_FakeToolCall("c1", "run_code", json.dumps({"code": "print(1 + 1)"}))]),
+        _FakeMessage(content="done"),
+    ]
+    fake, _ = _scripted_completion(steps)
+    monkeypatch.setattr(ar_mod, "chat_completion", fake)
+
+    result = run_agent_loop("q", [RunCodeTool([_Echo()], LIMITS)], model="m", provider="openai")
+
+    assert result["tool_usage"]["used_any_tool"] is False
+    assert result["tool_usage"]["tool_call_count_by_name"] == {"echo": 0}
+
+
+def test_skill_read_inside_code_but_not_printed_is_not_loaded(monkeypatch, demo_skill):
+    view = ViewSkillTool(load_skill(demo_skill))
+    steps = [
+        _FakeMessage(tool_calls=[_FakeToolCall("c1", "run_code",
+                                              json.dumps({"code": f"{view.name}()\nprint('nothing')"}))]),
+        _FakeMessage(content="done"),
+    ]
+    fake, _ = _scripted_completion(steps)
+    monkeypatch.setattr(ar_mod, "chat_completion", fake)
+
+    result = run_agent_loop("q", [RunCodeTool([view], LIMITS)], model="m", provider="openai")
+
+    assert result["tool_usage"]["skill"]["loaded"] == []
+    assert result["tool_usage"]["skill"]["selected"] is None

@@ -340,7 +340,7 @@ report and `--baseline-arm` use arm *names*: `docs:<source>` is named `docs`,
 `skill:` and `skill-agent:` arms are named after the content they load —
 `profile:<frontmatter id>`, `skill:<skill name>`, `skill_agent:<skill name>` (note
 the underscore); a `skill-catalog:<dir>` arm is named `skill_catalog:<dir>`, after
-its argument, so two catalogs of one size can run side by side. A combined arm is named by joining its parts' names with `+` A `code-mode:<spec>` arm is named `code_mode:<inner arm name>`.
+its argument, so two catalogs of one size can run side by side. A combined arm is named by joining its parts' names with `+`. A `code-mode:<spec>` arm is named `code_mode:<inner arm name>`.
 The grammar lives in
 [`treatments/specs.py`](../dokimi/treatments/specs.py).
 

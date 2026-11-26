@@ -496,7 +496,7 @@ class CodeModeTreatment(Treatment):
         if not cfg.tools:
             raise ValueError(
                 f"code-mode arm '{self.name}' wraps an arm that offers no tools; wrap an agentic "
-                "arm (skill-agent, skill-catalog, mcp, agent)")
+                "arm (skill-agent, skill-catalog, agent)")
         return AgentConfig(
             system_prompt=cfg.system_prompt,
             injected_context=cfg.injected_context,
