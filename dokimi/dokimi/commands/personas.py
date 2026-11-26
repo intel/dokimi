@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 import sys
 from pathlib import Path
 
@@ -18,7 +17,7 @@ from dokimi.defaults import DEFAULT_GENERATOR_MODEL, DEFAULT_GENERATOR_PROVIDER
 from dokimi.exit_codes import EXIT_INCONCLUSIVE
 from dokimi.personas.analyzer import PersonaAnalyzer
 from dokimi.personas.generator import PersonaGenerator, check_can_generate, estimate_generation
-from dokimi.files import InputError, refuse_device
+from dokimi.files import InputError, read_json_input
 
 
 def _usd_text(usd: float) -> str:
@@ -141,15 +140,9 @@ def cmd_personas_approve(args: argparse.Namespace) -> None:
 
     if not persona_file.exists():
         raise InputError(f"File not found: {persona_file}")
-    refuse_device(persona_file, "--file")
 
     # Validate JSON structure
-    try:
-        personas = json.loads(persona_file.read_text(encoding="utf-8"))
-    except OSError as e:
-        raise InputError(f"Cannot read {persona_file}: {e}") from e
-    except ValueError as e:  # JSONDecodeError and bad UTF-8
-        raise InputError(f"Cannot parse {persona_file}: {e}") from e
+    personas = read_json_input(args.file, flag="--file")  # the raw argument: "" is refused, not read as "."
 
     required_keys = {"product", "personas"}
     if not isinstance(personas, dict):
