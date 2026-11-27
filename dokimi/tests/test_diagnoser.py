@@ -60,6 +60,28 @@ def test_a_judged_miss_is_an_empty_retrieval_whatever_its_delta(delta):
     assert result["evidence"] == {"delta": delta, "doc_source": "context7", "retrieved_count": 0}
 
 
+def _answer_without_doc_source(retrieved_docs):
+    data = artifact_fixture("answers", {"answers": [{
+        "question_id": "q1", "question_text": "How?",
+        "with_docs": {"answer": "an answer", "retrieved_docs": retrieved_docs},
+        "without_docs": {"answer": "some answer"},
+    }]})
+    return records.read(data).records[0]
+
+
+@pytest.mark.parametrize("retrieved, delta, label", [
+    (RETRIEVED, 10.0, DOCS_HELPED),
+    (RETRIEVED, -3.0, KNOWLEDGE_SUFFICIENT),
+    ([], 10.0, EMPTY_RETRIEVAL),
+], ids=["docs-helped", "docs-did-not-help", "miss"])
+def test_a_miss_is_the_trust_gates_miss(retrieved, delta, label):
+    """A docs answer with no doc_source: diagnosed by the test the gate reads (``retrieval_hit``)."""
+    rec = _answer_without_doc_source(retrieved)
+
+    assert rec.retrieval_hit is bool(retrieved)
+    assert diagnose(rec.answer(CONTEXT), delta, context_scored=True)["label"] == label
+
+
 def test_insufficient_data_no_delta():
     result = diagnose(_make_answer(), None)
     assert result["label"] == INSUFFICIENT_DATA

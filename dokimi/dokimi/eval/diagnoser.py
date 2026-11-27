@@ -119,7 +119,8 @@ def diagnose(
         return _result(INSUFFICIENT_DATA, {})
 
     # A judged miss (the context arm answered with no document, #228 step 4c) is not docs that helped.
-    if delta >= 0 and not _missed(context_answer):
+    missed = context_answer is not None and _missed(context_answer)
+    if delta >= 0 and not missed:
         return _result(DOCS_HELPED, {"delta": delta})
 
     # delta < 0, or a judged miss — classify the failure
@@ -133,7 +134,7 @@ def diagnose(
     }
 
     # 1. Nothing retrieved at all
-    if doc_source in ("fallback_none", "none", "") or not retrieved_docs:
+    if context_answer is None or missed:
         # Distinguish: was source unavailable vs docs below threshold?
         if doc_source == "none":
             return _result(EMPTY_RETRIEVAL, {**evidence, "reason": "no_mcp_client"})
@@ -157,11 +158,9 @@ def diagnose(
     return _result(KNOWLEDGE_SUFFICIENT, evidence)
 
 
-def _missed(context_answer: Optional[Answer]) -> bool:
-    """The context arm answered, and no document reached its prompt."""
-    if context_answer is None:
-        return False
-    return (context_answer.doc_source or "") in ("fallback_none", "none", "") or not context_answer.docs
+def _missed(context_answer: Answer) -> bool:
+    """No document reached the context arm's prompt: the trust gate's test (``records._retrieval_hit``)."""
+    return context_answer.doc_source in NO_RETRIEVAL_SOURCES or not context_answer.raw.get("retrieved_docs")
 
 
 def summarise_diagnoses(evaluations: Iterable[RecordLike]) -> Dict[str, Any]:
