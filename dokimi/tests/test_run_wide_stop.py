@@ -193,20 +193,23 @@ def test_run_prepared_stamps_the_terminated_block_of_a_run_wide_stop(monkeypatch
 
 
 def test_a_stopped_answers_run_is_not_judged_or_reported_as_whole(monkeypatch, tmp_path):
+    """The pipeline (ArmRunner since #228 step 4c): the answers file keeps what was asked and says it stopped."""
     from dokimi.orchestrator import pipeline as pipeline_mod
+    from tests.pipeline_fakes import EmptyDocClient
 
-    def generate(self, *args, **kwargs):
-        self.stop_error = llm_cli.CliCallError("usage limit exceeded", retryable=False, run_wide=True)
-        return [{"question_id": "q0", "with_docs": None, "without_docs": None, "error": "usage limit exceeded"}]
+    calls = _usage_stop(monkeypatch, arm_runner_module, stop_on_call=3)  # q1's two arms, then q2's first
+    monkeypatch.setattr(pipeline_mod, "create_doc_source_client", lambda source: EmptyDocClient())
+    pipe = pipeline_mod.EvaluationPipeline(product="lib", output_dir=tmp_path, description="d", model="m",
+                                           provider="claude-cli")
+    with pytest.raises(RuntimeError, match="stopped after 2 of 2 questions: usage limit exceeded"):
+        pipe._generate_answers(QUESTIONS, concurrency=1)
 
-    monkeypatch.setattr(pipeline_mod, "create_doc_source_client", lambda source: None)
-    monkeypatch.setattr(Answerer, "generate_answers", generate)
-    monkeypatch.setattr(Answerer, "save_answers", lambda self, answers, path, question_set_hash=None: None)
-    fake = SimpleNamespace(doc_source="none", model="m", provider="claude-cli", top_k=5, rerank_threshold=0.5,
-                           debug_retrieval=False, product="lib", max_tokens_per_question=100,
-                           answers_path=tmp_path / "answers.json", _library_id=lambda client: "lib/id")
-    with pytest.raises(RuntimeError, match="stopped after 1 of 2 questions"):
-        pipeline_mod.EvaluationPipeline._generate_answers(fake, [{"id": "q0"}, {"id": "q1"}], concurrency=1)
+    saved = json.loads(pipe.answers_path.read_text(encoding="utf-8"))
+    assert len(calls) == 3
+    assert saved["terminated"] == {"reason": "usage limit exceeded", "questions_requested": 2,
+                                   "questions_recorded": 2}
+    assert [a["without_docs"] is not None for a in saved["answers"]] == [True, False]
+    assert not pipe.eval_path.exists()
 
 
 def test_a_kept_context_answer_keeps_its_question_ground_truth(monkeypatch):

@@ -153,8 +153,10 @@ Generated questions inherit difficulty from the persona skill level. The refiner
 
 Each question receives two answers from the same answer model:
 
-- **`with_docs`** retrieves documentation from the configured doc source, reranks the chunks, trims the context, and prompts the model to answer using only the provided documentation.
+- **`with_docs`** retrieves documentation from the configured doc source, reranks the chunks, trims the context, and prompts the model with the context first, then the question, to answer "using the provided context above where relevant".
 - **`without_docs`** uses the same question but no retrieved context, giving a baseline for what the model already knows.
+
+`evaluate` and `benchmark run|batch` answer and judge through the arms runner, as `arms run --arms baseline,docs` does, and write `answers.v1`/`eval.v1` through `eval/arms_adapter.py` (method version 4, #228 step 4c). A question for which no document is found, or none passes the rerank threshold, gets a real `with_docs` answer: the plain prompt, the one `without_docs` gets, and it is judged; its `retrieval_hit` is `false` and its diagnosis `empty_retrieval`. The judge sees each arm's whole material, not 200-character snippets. `answers generate` still answers through the answerer (method version 3): its `with_docs` prompt puts the question first and asks for an answer "using ONLY the provided documentation", and a question with no document gets the placeholder `[FALLBACK: No relevant documentation found]`, which `eval score` leaves unjudged unless `--judge-placeholder` is given.
 
 Retrieval uses a single fixed semantic strategy. The current design decision is not to compare keyword, hybrid, or multiple `top_k` variants inside the same benchmark run. The primary comparison axis is `with_docs` vs `without_docs`.
 
@@ -206,8 +208,8 @@ RAGAS meta-evaluation (`eval score ragas`, or `answers generate --ragas`) can be
 
 Every serious run should answer "Can we trust this run?" before interpreting deltas. The trust gate checks:
 
-- minimum evaluated question count (both arms scored; the single `Judge` leaves no-document fallback answers unscored by default, but includes them when `--judge-placeholder` is enabled and both arms receive scores; `JudgePanel` also judges nonempty fallback answers),
-- zero-score fraction (computed when at least one question is scored in both arms; over those paired questions plus retrieval misses with an unscored context arm and either a scored baseline or a judge error, which count as unusable),
+- minimum evaluated question count (both arms scored; the single `Judge` of `eval score` leaves no-document fallback answers unscored by default, but includes them when `--judge-placeholder` is enabled and both arms receive scores; `JudgePanel` also judges nonempty fallback answers; `evaluate` and `benchmark` judge a retrieval miss's plain-prompt answer),
+- zero-score fraction (computed when at least one question is scored in both arms; over those paired questions plus retrieval misses with an unscored context arm and either a scored baseline or a judge error; every retrieval miss counts as unusable, scored or not, beside the context scores of 0),
 - minimum `with_docs` average (both-arm-scored questions only),
 - average delta (both-arm-scored questions only),
 - score coefficient of variation (both-arm-scored questions only),

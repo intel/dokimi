@@ -1,0 +1,222 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""``evaluate`` and ``benchmark`` answer and judge through ``ArmRunner`` (#228 step 4c).
+
+What the parity table (``test_answering_stack_parity.py``) cannot see: the checkpoint the run keeps
+while it answers (#1004) and drops once its answers file is saved, what ``--debug-retrieval`` and the
+question set add to the files, and that the files are what the arms adapter makes of the run.
+"""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from dokimi.commands.arms import _Partial
+from dokimi.eval import arm_runner as arm_runner_mod
+from dokimi.eval.arms_adapter import to_binary
+from dokimi.orchestrator import pipeline as pipeline_mod
+from dokimi.records import load
+from tests.answering_stack_parity import (
+    JUDGE_MODEL, JUDGE_PROVIDER, PRODUCT, QUESTIONS, run_stack_a, run_stack_p,
+)
+
+USAGE = {"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12}
+TWO = [{"id": "q1", "question": "How do I parallelize a loop?"},
+       {"id": "q2", "question": "How do I sum an array in parallel?"}]
+
+
+class _Docs:
+    """A doc source with one document for every question."""
+
+    def resolve_library_id(self, product):
+        return "lib/id"
+
+    def get_library_docs(self, library_id, query, **kwargs):
+        return [{"source": "docs/a.md", "content": f"About {query}: use parallel_for."}]
+
+
+def _sources(monkeypatch) -> None:
+    """The doc source above, and the lexical reranker."""
+    from dokimi.eval import reranker as reranker_mod
+
+    monkeypatch.setattr(reranker_mod, "SENTENCE_TRANSFORMERS_AVAILABLE", False)
+    monkeypatch.setattr(pipeline_mod, "create_doc_source_client", lambda source: _Docs())
+
+
+def _pipeline(monkeypatch, tmp_path, **kwargs):
+    _sources(monkeypatch)
+    return pipeline_mod.EvaluationPipeline(product="lib", output_dir=tmp_path, description="d", model="m",
+                                           provider="openai", **kwargs)
+
+
+def _answers_until(monkeypatch, crash_on_call: int) -> list:
+    """Every answer call returns an answer, until call *crash_on_call*, which is interrupted (Ctrl-C)."""
+    calls = []
+
+    def call(**kwargs):
+        calls.append(kwargs)
+        if len(calls) == crash_on_call:
+            raise KeyboardInterrupt
+        return f"answer {len(calls)}", USAGE
+
+    monkeypatch.setattr(arm_runner_mod, "llm_call_with_usage", call)
+    return calls
+
+
+def test_a_run_interrupted_while_answering_keeps_its_answered_questions(monkeypatch, tmp_path, capsys):
+    _answers_until(monkeypatch, crash_on_call=3)  # q1's two arms, then q2's first
+    pipe = _pipeline(monkeypatch, tmp_path, checkpoint=_Partial)
+
+    with pytest.raises(KeyboardInterrupt):
+        pipe._generate_answers(TWO, concurrency=1)
+
+    partial = tmp_path / "answers" / "lib.partial.json"
+    assert not pipe.answers_path.exists()
+    assert f"The run failed while answering (1 answered questions are kept in {partial})" in capsys.readouterr().err
+    kept = json.loads(partial.read_text(encoding="utf-8"))
+    assert (kept["schema_version"], kept["method_version"], kept["partial"]) == (
+        "arms.v1", 4, {"questions_requested": 2, "questions_recorded": 1})
+    # It reads as an answers file through the adapter: q1, both conditions, and a stop block.
+    answers, evaluation = to_binary(kept)
+    assert evaluation is None
+    assert [(a["question_id"], a["with_docs"]["answer"], a["without_docs"]["answer"]) for a in answers["answers"]] \
+        == [("q1", "answer 2", "answer 1")]
+    assert answers["terminated"] == {"questions_requested": 2, "questions_recorded": 1}
+
+
+def test_a_run_that_saves_its_answers_file_drops_its_checkpoint(monkeypatch, tmp_path):
+    saved = []
+
+    class Spy(_Partial):
+        def save(self, output):
+            saved.append(output["partial"]["questions_recorded"])
+            super().save(output)
+
+    _answers_until(monkeypatch, crash_on_call=0)
+    pipe = _pipeline(monkeypatch, tmp_path, checkpoint=Spy)
+
+    pipe._generate_answers(TWO, concurrency=1)
+
+    assert saved == [1, 2]  # after each question
+    assert sorted(p.name for p in (tmp_path / "answers").iterdir()) == ["lib.json"]
+    assert [r.question_id for r in load(pipe.answers_path)] == ["q1", "q2"]
+
+
+def test_evaluate_keeps_the_answered_questions_of_a_crashed_run(monkeypatch, tmp_path, capsys):
+    """The command hands the pipeline its checkpoint: an interrupted `evaluate` leaves the partial file."""
+    from dokimi.cli import build_parser
+    from dokimi.orchestrator import EvaluationPipeline
+
+    _answers_until(monkeypatch, crash_on_call=3)
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key-not-used")
+    _sources(monkeypatch)
+    monkeypatch.setattr(EvaluationPipeline, "run", lambda self, **kw: self._generate_answers(TWO, concurrency=1))
+    args = build_parser().parse_args(["evaluate", "--product", "lib", "--description", "d",
+                                      "--out-dir", str(tmp_path)])
+
+    with pytest.raises(KeyboardInterrupt):
+        args.func(args)
+
+    kept = json.loads((tmp_path / "answers" / "lib.partial.json").read_text(encoding="utf-8"))
+    assert kept["partial"] == {"questions_requested": 2, "questions_recorded": 1}
+
+
+def test_an_unnameable_checkpoint_is_refused_before_any_answer(monkeypatch, tmp_path):
+    calls = _answers_until(monkeypatch, crash_on_call=0)
+
+    class Unnameable(_Partial):
+        def name(self):
+            raise pipeline_mod.InputError("cannot write the checkpoint")
+
+    with pytest.raises(pipeline_mod.InputError, match="cannot write the checkpoint"):
+        _pipeline(monkeypatch, tmp_path, checkpoint=Unnameable)
+    assert calls == []
+
+
+@pytest.mark.parametrize("kept, fallback", [(True, False), (False, True)], ids=["kept", "none-passed-rerank"])
+def test_debug_retrieval_records_the_docs_arms_retrieval_counts(monkeypatch, tmp_path, kept, fallback):
+    from dokimi.eval import reranker as reranker_mod
+
+    class Reranker:
+        def __init__(self, threshold):
+            pass
+
+        def rerank(self, question, docs):
+            return [dict(d, relevance_score=0.9) for d in docs] if kept else []
+
+    _answers_until(monkeypatch, crash_on_call=0)
+    pipe = _pipeline(monkeypatch, tmp_path, debug_retrieval=True)
+    monkeypatch.setattr(reranker_mod, "SimpleReranker", Reranker)
+
+    pipe._generate_answers(TWO[:1], concurrency=1)
+
+    (record,) = json.loads(pipe.answers_path.read_text(encoding="utf-8"))["answers"]
+    meta = record["with_docs"]["retrieval_metadata"]
+    assert {k: meta[k] for k in ("arm_kind", "library_id", "raw_count", "after_rerank", "fallback_triggered")} == {
+        "arm_kind": "docs", "library_id": "lib/id", "raw_count": 1, "after_rerank": int(kept),
+        "fallback_triggered": fallback}
+    assert "retrieval_metadata" not in record["without_docs"]
+
+
+def test_without_debug_retrieval_no_retrieval_metadata_is_written(monkeypatch, tmp_path):
+    _answers_until(monkeypatch, crash_on_call=0)
+    pipe = _pipeline(monkeypatch, tmp_path)
+
+    pipe._generate_answers(TWO[:1], concurrency=1)
+
+    (record,) = json.loads(pipe.answers_path.read_text(encoding="utf-8"))["answers"]
+    assert "retrieval_metadata" not in record["with_docs"]
+
+
+def test_the_files_are_the_adapters_reading_of_the_arms_run(monkeypatch, tmp_path, provider_calls):
+    """The pipeline's answers and eval are ``to_binary`` of the arms run that ``arms run`` would make on the same
+    fixture, with the pipeline's own fields on top: the method version, and the question set and model."""
+    with pytest.MonkeyPatch.context() as mp:
+        p = run_stack_p(mp, tmp_path / "p", provider_calls)
+    with pytest.MonkeyPatch.context() as mp:
+        a = run_stack_a(mp, tmp_path / "a", provider_calls, max_tokens=None, temperature=None, seed=None)
+    answers, evaluation = to_binary(a.artifact)
+    assert evaluation is not None
+    p_eval = json.loads((tmp_path / "p" / "eval" / f"{PRODUCT}.json").read_text(encoding="utf-8"))
+
+    def strip(payload):  # the stamps of the save and the times, and the fields only the pipeline writes
+        return {k: v for k, v in payload.items()
+                if k not in ("schema_version", "dokimi_version", "run_id", "generated_at", "evaluated_at",
+                             "method_version", "run_metadata")}
+
+    assert strip(p.artifact) == strip(answers)
+    assert strip(p_eval) == strip(evaluation)
+    assert p.artifact["method_version"] == p_eval["method_version"] == 4
+    assert p_eval["run_metadata"] == {**evaluation["run_metadata"], "question_model": "fixture-answer-model",
+                                      "question_provider": "openai", "question_set_hash": None}
+    assert (p_eval["judge_model"], p_eval["judge_provider"]) == (JUDGE_MODEL, JUDGE_PROVIDER)
+    assert len(p_eval["evaluations"]) == len(QUESTIONS)
+
+
+def test_run_records_the_question_set_hash_in_both_files(monkeypatch, tmp_path):
+    _answers_until(monkeypatch, crash_on_call=0)
+    monkeypatch.setattr("dokimi.eval.Judge", _FakeJudge)
+    pipe = _pipeline(monkeypatch, tmp_path)
+
+    pipe._evaluate_answers(pipe._generate_answers(TWO, concurrency=1, question_set_hash="abc123"),
+                           question_set_hash="abc123")
+
+    answers = json.loads(pipe.answers_path.read_text(encoding="utf-8"))
+    evaluation = json.loads(pipe.eval_path.read_text(encoding="utf-8"))
+    assert answers["question_set_hash"] == evaluation["run_metadata"]["question_set_hash"] == "abc123"
+    assert [(e["with_docs"]["aggregate"], e["without_docs"]["aggregate"], e["delta"])
+            for e in evaluation["evaluations"]] == [(70.0, 50.0, 20.0)] * 2
+
+
+class _FakeJudge:
+    """Scores an answer given documents 70, one without 50."""
+
+    def __init__(self, **kwargs):
+        self.model, self.provider = kwargs["model"], kwargs["provider"]
+
+    def score_answer(self, **kwargs):
+        return {"aggregate": 50.0 if kwargs["context"].startswith("(No documentation") else 70.0}
+

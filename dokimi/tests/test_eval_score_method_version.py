@@ -61,43 +61,19 @@ def test_stamped_answers_keep_their_method_version(tmp_path, judge_calls, versio
     assert out["method_version"] == version
 
 
-def _pipeline_judge_version(monkeypatch, tmp_path, answers, answers_file=None):
-    """The method version the pipeline's judge is built with, for these answers."""
-    from dokimi.eval.judge import Judge
-    from dokimi.orchestrator.pipeline import EvaluationPipeline
+def test_the_pipeline_stamps_its_answers_and_eval_with_the_current_version(monkeypatch, tmp_path, provider_calls):
+    """#228 step 4c: the pipeline answers and judges through ArmRunner, method version 4, and writes both files.
 
-    monkeypatch.setenv("OPENAI_API_KEY", "test-key-not-used")
-    seen = []
-
-    def evaluate(self, product, records, concurrency=5):
-        seen.append(self.answers_method_version)
-        return []
-
-    monkeypatch.setattr(Judge, "evaluate_answers", evaluate)
-    monkeypatch.setattr(Judge, "save_evaluations", lambda self, evaluations, path: None)
-    p = EvaluationPipeline.__new__(EvaluationPipeline)  # the attributes _evaluate_answers reads
-    p.product, p.model, p.provider = "L", "gpt-x", "openai"
-    p.judge_model, p.judge_provider, p.judge_temperature, p.judge_placeholder = "gpt-x", "openai", None, False
-    p.answers_path, p.eval_path = answers_file, tmp_path / "eval.json"
-    p._evaluate_answers(answers, concurrency=1)
-    return seen[0]
-
-
-def test_pipeline_judges_a_wrapped_version_1_artifact_as_version_1(monkeypatch, tmp_path):
-    assert _pipeline_judge_version(monkeypatch, tmp_path, {"method_version": 1, "answers": ANSWERS}) == 1
-
-
-def test_pipeline_judges_an_unstamped_answers_file_as_legacy_version_1(monkeypatch, tmp_path):
-    answers_file = tmp_path / "answers.json"
-    answers_file.write_text(json.dumps({"answers": ANSWERS}), encoding="utf-8")
-
-    assert _pipeline_judge_version(monkeypatch, tmp_path, None, answers_file) == 1
-
-
-def test_pipeline_judges_fresh_in_memory_answers_as_the_current_version(monkeypatch, tmp_path):
+    It no longer reads an answers file back to judge it (the runner that answered judges), so there is no
+    stamp of an earlier file to carry; ``eval score`` above carries one.
+    """
     from dokimi.defaults import ANSWERING_METHOD_VERSION
+    from tests.answering_stack_parity import run_stack_p
 
-    assert _pipeline_judge_version(monkeypatch, tmp_path, ANSWERS) == ANSWERING_METHOD_VERSION
+    p = run_stack_p(monkeypatch, tmp_path, provider_calls)
+    evaluation = json.loads((tmp_path / "eval" / "fixture-lib.json").read_text(encoding="utf-8"))
+
+    assert p.artifact["method_version"] == evaluation["method_version"] == ANSWERING_METHOD_VERSION == 4
 
 
 @pytest.mark.parametrize("bad", ["2", True, 3.5, [1], 0, -7])
@@ -114,37 +90,3 @@ def test_a_malformed_stamp_exits_2_before_any_judge_call(tmp_path, judge_calls, 
 
 def test_a_null_stamp_is_legacy(tmp_path, judge_calls):
     assert _eval_score(tmp_path, {"method_version": None, "answers": ANSWERS})["method_version"] == 1
-
-
-def test_pipeline_refuses_an_answers_file_with_a_malformed_stamp(monkeypatch, tmp_path):
-    answers_file = tmp_path / "answers.json"
-    answers_file.write_text(json.dumps({"method_version": "2", "answers": ANSWERS}), encoding="utf-8")
-
-    with pytest.raises(ValueError, match="method_version must be a positive integer"):
-        _pipeline_judge_version(monkeypatch, tmp_path, None, answers_file)
-
-
-def test_an_empty_in_memory_answer_list_does_not_judge_a_stale_answers_file(monkeypatch, tmp_path):
-    """The step passed its answers (none this run): the answers file on disk is a previous run's."""
-    from dokimi.defaults import ANSWERING_METHOD_VERSION
-    from dokimi.eval.judge import Judge
-    from dokimi.orchestrator.pipeline import EvaluationPipeline
-
-    answers_file = tmp_path / "answers.json"
-    answers_file.write_text(json.dumps({"answers": ANSWERS}), encoding="utf-8")
-    monkeypatch.setenv("OPENAI_API_KEY", "test-key-not-used")
-    judged: list = []
-
-    def evaluate(self, product, records, concurrency=5):
-        judged.append((self.answers_method_version, list(records)))
-        return []
-
-    monkeypatch.setattr(Judge, "evaluate_answers", evaluate)
-    monkeypatch.setattr(Judge, "save_evaluations", lambda self, evaluations, path: None)
-    p = EvaluationPipeline.__new__(EvaluationPipeline)
-    p.product, p.model, p.provider = "L", "gpt-x", "openai"
-    p.judge_model, p.judge_provider, p.judge_temperature, p.judge_placeholder = "gpt-x", "openai", None, False
-    p.answers_path, p.eval_path = answers_file, tmp_path / "eval.json"
-    p._evaluate_answers([], concurrency=1)
-
-    assert judged == [(ANSWERING_METHOD_VERSION, [])]
