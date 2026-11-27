@@ -61,6 +61,16 @@ def test_stamped_answers_keep_their_method_version(tmp_path, judge_calls, versio
     assert out["method_version"] == version
 
 
+@pytest.mark.parametrize("version, warned", [(3, False), (4, True)])
+def test_eval_score_warns_that_a_pipeline_v4_file_is_judged_by_the_v3_judge(tmp_path, judge_calls, capsys, version,
+                                                                             warned):
+    """#228 step 4c: the stamp stays the answers' own, and the judge that differs from the pipeline's says so."""
+    out = _eval_score(tmp_path, {"method_version": version, "answers": ANSWERS})
+
+    assert out["method_version"] == version
+    assert ("this judge is the version 3 one (200-character doc snippets)" in capsys.readouterr().err) is warned
+
+
 def test_the_pipeline_stamps_its_answers_and_eval_with_the_current_version(monkeypatch, tmp_path, provider_calls):
     """#228 step 4c: the pipeline answers and judges through ArmRunner, method version 4, and writes both files.
 
