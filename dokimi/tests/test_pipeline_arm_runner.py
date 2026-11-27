@@ -75,7 +75,8 @@ def test_a_run_interrupted_while_answering_keeps_its_answered_questions(monkeypa
 
     partial = tmp_path / "answers" / "lib.partial.json"
     assert not pipe.answers_path.exists()
-    assert f"The run failed while answering (1 answered questions are kept in {partial})" in capsys.readouterr().err
+    assert f"The run failed before its answers file was saved (1 answered questions are kept in {partial})" \
+        in capsys.readouterr().err
     kept = json.loads(partial.read_text(encoding="utf-8"))
     assert (kept["schema_version"], kept["method_version"], kept["partial"]) == (
         "arms.v1", 4, {"questions_requested": 2, "questions_recorded": 1})
@@ -85,6 +86,30 @@ def test_a_run_interrupted_while_answering_keeps_its_answered_questions(monkeypa
     assert [(a["question_id"], a["with_docs"]["answer"], a["without_docs"]["answer"]) for a in answers["answers"]] \
         == [("q1", "answer 2", "answer 1")]
     assert answers["terminated"] == {"questions_requested": 2, "questions_recorded": 1}
+
+
+def test_a_failed_answers_save_names_the_checkpoint_that_keeps_the_answers(monkeypatch, tmp_path, capsys):
+    """Every answer is paid for, and the answers file cannot be written: the partial file is where they are."""
+    import dokimi.artifacts
+
+    real = dokimi.artifacts.save_artifact
+
+    def save(kind, payload, path, *args, **kwargs):
+        if kind == "answers":
+            raise OSError(28, "No space left on device")
+        return real(kind, payload, path, *args, **kwargs)
+
+    _answers_until(monkeypatch, crash_on_call=0)
+    monkeypatch.setattr(pipeline_mod, "save_artifact", save)
+    pipe = _pipeline(monkeypatch, tmp_path, checkpoint=pipeline_checkpoint)
+
+    with pytest.raises(OSError, match="No space left on device"):
+        pipe._generate_answers(TWO, concurrency=1)
+
+    partial = tmp_path / "answers" / "lib.partial.json"
+    assert f"The run failed before its answers file was saved (2 answered questions are kept in {partial})" \
+        in capsys.readouterr().err
+    assert json.loads(partial.read_text(encoding="utf-8"))["partial"]["questions_recorded"] == 2
 
 
 def test_a_run_that_saves_its_answers_file_drops_its_checkpoint(monkeypatch, tmp_path):

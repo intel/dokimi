@@ -725,16 +725,16 @@ class EvaluationPipeline:
         arms = PipelineArms(mcp_client, self._library_id(mcp_client), product=self.product, model=self.model,
                             provider=self.provider, top_k=self.top_k, rerank_threshold=self.rerank_threshold,
                             retrieval_tokens=self.max_tokens_per_question)
-        try:
+        try:  # until the answers file is saved, a failure names the file that keeps the answers
             answers = arms.answer(questions, concurrency, checkpoint)
+            output = arms.answers_file(self.debug_retrieval)
+            if question_set_hash:
+                output["question_set_hash"] = question_set_hash
+            save_artifact("answers", output, self.answers_path)
         except BaseException:
             if checkpoint is not None and (note := checkpoint.note()):
-                print(f"The run failed while answering{note}", file=sys.stderr)
+                print(f"The run failed before its answers file was saved{note}", file=sys.stderr)
             raise
-        output = arms.answers_file(self.debug_retrieval)
-        if question_set_hash:
-            output["question_set_hash"] = question_set_hash
-        save_artifact("answers", output, self.answers_path)
         if checkpoint is not None:  # the answers file holds the run now
             checkpoint.drop()
         if arms.stop_error is not None:
