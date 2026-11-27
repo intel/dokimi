@@ -14,7 +14,7 @@ import json
 
 import pytest
 
-from dokimi.commands.arms import _Partial
+from dokimi.commands.arms import _Partial, pipeline_checkpoint
 from dokimi.eval import arm_runner as arm_runner_mod
 from dokimi.eval.arms_adapter import to_binary
 from dokimi.orchestrator import pipeline as pipeline_mod
@@ -68,7 +68,7 @@ def _answers_until(monkeypatch, crash_on_call: int) -> list:
 
 def test_a_run_interrupted_while_answering_keeps_its_answered_questions(monkeypatch, tmp_path, capsys):
     _answers_until(monkeypatch, crash_on_call=3)  # q1's two arms, then q2's first
-    pipe = _pipeline(monkeypatch, tmp_path, checkpoint=_Partial)
+    pipe = _pipeline(monkeypatch, tmp_path, checkpoint=pipeline_checkpoint)
 
     with pytest.raises(KeyboardInterrupt):
         pipe._generate_answers(TWO, concurrency=1)
@@ -122,6 +122,36 @@ def test_evaluate_keeps_the_answered_questions_of_a_crashed_run(monkeypatch, tmp
 
     kept = json.loads((tmp_path / "answers" / "lib.partial.json").read_text(encoding="utf-8"))
     assert kept["partial"] == {"questions_requested": 2, "questions_recorded": 1}
+
+
+def test_a_batch_goes_on_past_a_library_whose_checkpoint_cannot_be_written(monkeypatch, tmp_path, capsys):
+    """A failed checkpoint save fails its library, as an unwritable answers file did: the next one still runs."""
+    from dokimi.cli import build_parser
+    from dokimi.orchestrator import EvaluationPipeline
+
+    _answers_until(monkeypatch, crash_on_call=0)
+    _sources(monkeypatch)
+    monkeypatch.setenv("OPENAI_API_KEY", "k")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
+    monkeypatch.setattr(EvaluationPipeline, "run", lambda self, **kw: self._generate_answers(TWO, concurrency=1))
+    registry = tmp_path / "products.yaml"
+    registry.write_text("products:\n  first:\n    name: First\n    description: d\n"
+                        "  second:\n    name: Second\n    description: d\n", encoding="utf-8")
+    locked = tmp_path / "out" / "first_final" / "answers"
+    locked.mkdir(parents=True)
+    locked.chmod(0o555)
+    args = build_parser().parse_args(["benchmark", "batch", "--libraries", "first,second", "--registry",
+                                      str(registry), "--out-dir", str(tmp_path / "out")])
+    try:
+        with pytest.raises(SystemExit) as exit_:
+            args.func(args)
+    finally:
+        locked.chmod(0o755)
+
+    assert exit_.value.code == 1
+    err = capsys.readouterr().err
+    assert f"FAILED: first — cannot write {locked / 'first.partial.json'}" in err
+    assert (tmp_path / "out" / "second_final" / "answers" / "second.json").is_file()
 
 
 def test_an_unnameable_checkpoint_is_refused_before_any_answer(monkeypatch, tmp_path):

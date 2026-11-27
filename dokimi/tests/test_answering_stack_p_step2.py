@@ -10,7 +10,7 @@ parses to, and where it lands.
 
 import pytest
 
-from dokimi.commands.arms import _Partial
+from dokimi.commands.arms import pipeline_checkpoint
 from tests.test_answering_stack_parity import _subparser
 
 
@@ -53,7 +53,7 @@ def test_benchmark_run_hands_the_judge_flags_to_the_pipeline(monkeypatch, tmp_pa
     for kwargs in _FakePipeline.built:
         assert kwargs["judge_temperature"] == 1.0
         assert kwargs["judge_placeholder"] is True
-        assert kwargs["checkpoint"] is _Partial  # #1004: the answered questions are kept while it answers
+        assert kwargs["checkpoint"] is pipeline_checkpoint  # #1004: the answered questions are kept while it answers
 
 
 def test_benchmark_run_leaves_the_judge_flags_off_when_not_given(monkeypatch, tmp_path):

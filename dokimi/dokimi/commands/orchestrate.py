@@ -28,7 +28,7 @@ from dokimi.utils import InputError
 
 def cmd_evaluate(args: argparse.Namespace) -> None:
     """Run full evaluation pipeline (orchestrator)."""
-    from dokimi.commands.arms import _Partial
+    from dokimi.commands.arms import pipeline_checkpoint
     from dokimi.orchestrator import EvaluationPipeline
 
     if not getattr(args, "repo", None) and not getattr(args, "description", None):
@@ -82,7 +82,7 @@ def cmd_evaluate(args: argparse.Namespace) -> None:
             debug_retrieval=args.debug_retrieval,
             doc_source=getattr(args, "doc_source", "context7"),
             context7_id=getattr(args, "context7_id", None),
-            checkpoint=_Partial,  # the answered questions, until the answers file is saved (#1004)
+            checkpoint=pipeline_checkpoint,  # the answered questions, until the answers file is saved (#1004)
         )
     except OSError as exc:  # a missing --custom-questions file, an unusable --out-dir
         raise InputError(str(exc)) from exc

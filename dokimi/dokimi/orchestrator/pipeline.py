@@ -198,7 +198,7 @@ class EvaluationPipeline:
                 plain prompt, and that answer is judged (#228 step 4c)
             checkpoint: Makes the file the answered questions are kept in until
                 the answers file is saved, from the answers path
-                (``commands.arms._Partial``); none by default
+                (``commands.arms.pipeline_checkpoint``); none by default
         """
         if not repo and not description:
             raise ValueError(

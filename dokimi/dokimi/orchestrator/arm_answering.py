@@ -34,7 +34,7 @@ BASELINE_ARM, DOCS_ARM = "baseline", "docs"
 
 
 class Checkpoint(Protocol):
-    """Where a run keeps its answered questions until its answers file is saved (``commands.arms._Partial``)."""
+    """Where a run keeps its answered questions until its answers file is saved (``arms.pipeline_checkpoint``)."""
 
     def name(self) -> Path: ...
 
