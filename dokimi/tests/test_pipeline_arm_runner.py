@@ -275,3 +275,25 @@ class _FakeJudge:
     def score_answer(self, **kwargs):
         return {"aggregate": 50.0 if kwargs["context"].startswith("(No documentation") else 70.0}
 
+
+def test_the_judge_step_prints_each_score_and_the_averages(monkeypatch, tmp_path, capsys):
+    """As ``Judge.evaluate_answers`` did before step 4c: a line per judged answer, a failure with its reason."""
+    class Flaky(_FakeJudge):
+        def score_answer(self, **kwargs):
+            if kwargs["question"] == TWO[1]["question"] and not kwargs["context"].startswith("(No documentation"):
+                raise RuntimeError("judge down")
+            return super().score_answer(**kwargs)
+
+    _answers_until(monkeypatch, crash_on_call=0)
+    monkeypatch.setattr("dokimi.eval.Judge", Flaky)
+    pipe = _pipeline(monkeypatch, tmp_path)
+    arms = pipe._generate_answers(TWO, concurrency=1)
+    capsys.readouterr()
+
+    pipe._evaluate_answers(arms, concurrency=1)
+
+    out = capsys.readouterr().out.splitlines()
+    assert out[0] == f"Evaluating 4 answers with judge: {pipe.judge_provider}/{pipe.judge_model} (concurrency=1)"
+    assert out[1:5] == ["[1/4] q1 ✓ 50.0", "[2/4] q1 ✓ 70.0", "[3/4] q2 ✓ 50.0", "[4/4] q2 ✗ judge down"]
+    assert out[-3:] == ["  Context avg:      70.0", "  Baseline avg:     50.0", "  Average delta:    20.0"]
+
