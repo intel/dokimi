@@ -9,7 +9,8 @@ scored differently from the baseline answer.
 Diagnosis categories
 --------------------
 docs_helped
-    delta >= 0. Documentation improved or matched the baseline.
+    delta >= 0, and documentation reached the prompt. Documentation improved or
+    matched the baseline.
 
 empty_retrieval
     No documentation was retrieved at all (MCP returned nothing,
@@ -117,10 +118,11 @@ def diagnose(
             return _result(EMPTY_RETRIEVAL, {"doc_source": context_answer.doc_source, "retrieved_count": 0})
         return _result(INSUFFICIENT_DATA, {})
 
-    if delta >= 0:
+    # A judged miss (the context arm answered with no document, #228 step 4c) is not docs that helped.
+    if delta >= 0 and not _missed(context_answer):
         return _result(DOCS_HELPED, {"delta": delta})
 
-    # delta < 0 — classify the failure
+    # delta < 0, or a judged miss — classify the failure
     doc_source = (context_answer.doc_source if context_answer else None) or ""
     retrieved_docs = context_answer.docs if context_answer else ()
 
@@ -153,6 +155,13 @@ def diagnose(
 
     # 3. Docs were relevant — model already knew the answer
     return _result(KNOWLEDGE_SUFFICIENT, evidence)
+
+
+def _missed(context_answer: Optional[Answer]) -> bool:
+    """The context arm answered, and no document reached its prompt."""
+    if context_answer is None:
+        return False
+    return (context_answer.doc_source or "") in ("fallback_none", "none", "") or not context_answer.docs
 
 
 def summarise_diagnoses(evaluations: Iterable[RecordLike]) -> Dict[str, Any]:

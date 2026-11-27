@@ -155,7 +155,9 @@ def evaluate_trust(
         if r.score(CONTEXT) is None and r.retrieval_hit is False
         and (r.score(BASELINE) is not None or r.error is not None)
     ]
-    zero_with = sum(1 for v in with_scores if v == 0) + len(unjudged_misses)
+    # A judged miss counts whatever its score: since #228 step 4c the context arm answers a question with
+    # no document with the plain prompt, so its score is the baseline's, not a with-docs one.
+    zero_with = sum(1 for r in valid if r.score(CONTEXT) == 0 or r.retrieval_hit is False) + len(unjudged_misses)
     unusable_n = n + len(unjudged_misses)
     zero_frac = zero_with / unusable_n
     checks.append(Check(

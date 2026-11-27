@@ -38,14 +38,26 @@ def _make_answer(doc_source="context7", retrieved_docs=None, error=None):
 
 # ── diagnose() ────────────────────────────────────────────────────────────────
 
+RETRIEVED = [{"source": "docs/a.md", "snippet": "parallel_for splits the range", "relevance_score": 0.8}]
+
+
 def test_docs_helped_positive_delta():
-    result = diagnose(_make_answer(), 5.0)
+    result = diagnose(_make_answer(retrieved_docs=RETRIEVED), 5.0)
     assert result["label"] == DOCS_HELPED
 
 
 def test_docs_helped_zero_delta():
-    result = diagnose(_make_answer(), 0.0)
+    result = diagnose(_make_answer(retrieved_docs=RETRIEVED), 0.0)
     assert result["label"] == DOCS_HELPED
+
+
+@pytest.mark.parametrize("delta", [0.0, 5.0])
+def test_a_judged_miss_is_an_empty_retrieval_whatever_its_delta(delta):
+    """#228 step 4c: the context arm answers a question with no document with the plain prompt, and it
+    is judged; its delta is two answers to one prompt, so no document helped."""
+    result = diagnose(_make_answer(retrieved_docs=[]), delta, context_scored=True)
+    assert result["label"] == EMPTY_RETRIEVAL
+    assert result["evidence"] == {"delta": delta, "doc_source": "context7", "retrieved_count": 0}
 
 
 def test_insufficient_data_no_delta():

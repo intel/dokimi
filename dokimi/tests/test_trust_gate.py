@@ -273,8 +273,8 @@ class TestEveryCheckReportsItsNumbers:
     """One small run, every check's value worked out by hand.
 
     Context arm 0, 40, 60 (mean 33.33, sample sd 30.55); baseline 10, 20, 30;
-    panel agreement 0.1, 0.2, 0.4; two of three questions retrieved a doc; two
-    runs averaging 40 and 45 (sd 3.536).
+    panel agreement 0.1, 0.2, 0.4; two of three questions retrieved a doc, and the
+    miss counts as unusable beside the 0 (#228 step 4c); two runs averaging 40 and 45 (sd 3.536).
     """
 
     def test_values_thresholds_and_severities(self):
@@ -289,7 +289,7 @@ class TestEveryCheckReportsItsNumbers:
         assert [(c.name, c.passed, c.value, c.threshold, c.severity, c.measured)
                 for c in v.checks] == [
             ("min_questions", False, 3, 10, "fail", True),
-            ("zero_score_fraction", False, 0.333, 0.20, "fail", True),
+            ("zero_score_fraction", False, 0.667, 0.20, "fail", True),
             ("min_with_docs_avg", True, 33.3, 30.0, "warn", True),
             ("min_delta", True, 13.3, -5.0, "warn", True),
             ("score_cv", False, 0.917, 0.60, "warn", True),
@@ -492,7 +492,7 @@ class TestTheRenderedBlock:
             "| Check | Status | Value | Threshold | Notes |",
             "|-------|--------|-------|-----------|-------|",
             "| min_questions | ❌ | 3 | 10 | 3 questions evaluated (min 10) |",
-            "| zero_score_fraction | ❌ | 0.333 | 0.2 | 1/3 questions scored 0 or had no document in the context arm (33.3%) |",
+            "| zero_score_fraction | ❌ | 0.667 | 0.2 | 2/3 questions scored 0 or had no document in the context arm (66.7%) |",
             "| min_with_docs_avg | ✅ | 33.3 | 30.0 | Context-arm avg = 33.3 (min 30.0) |",
             "| min_delta | ✅ | 13.3 | -5.0 | Avg delta (context arm minus baseline) = +13.3 (min -5.0) |",
             "| score_cv | ⚠️ | 0.917 | 0.6 | Score CV = 0.92 std=30.6 (max CV 0.6) |",
@@ -502,7 +502,7 @@ class TestTheRenderedBlock:
             "",
             "**Blocking issues:**",
             "- ❌ **min_questions**: 3 questions evaluated (min 10)",
-            "- ❌ **zero_score_fraction**: 1/3 questions scored 0 or had no document in the context arm (33.3%)",
+            "- ❌ **zero_score_fraction**: 2/3 questions scored 0 or had no document in the context arm (66.7%)",
             "",
             "**Warnings:**",
             "- ⚠️ **score_cv**: Score CV = 0.92 std=30.6 (max CV 0.6)",

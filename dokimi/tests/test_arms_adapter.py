@@ -59,7 +59,8 @@ EMPTY_D2: Tuple[Tuple[str, Any, Any], ...] = (
      ("Call parallel_for over a blocked_range.",) * 2),
     ("scores", (None, 60.0), (60.0, 60.0)),
     ("delta", None, 0.0),
-    ("diagnosis", "empty_retrieval", "docs_helped"),
+    # A judged miss is an empty retrieval as well, whatever its delta.
+    ("diagnosis", "empty_retrieval", "empty_retrieval"),
     ("dashboard.unjudged_miss", True, False),
 )
 
