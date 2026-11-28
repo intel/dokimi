@@ -212,7 +212,7 @@ def _substitution_end(text: str, j: int) -> int:
     """Where the ``$(`` whose body starts at ``j`` ends: past the ``)`` that closes it. A ``#`` that starts a word,
     outside quotes and not escaped, comments out the rest of its line (up to the closing backtick of a backtick
     substitution opened inside), so its ``)`` is no closer."""
-    d, quote, escaped, blank, tick = 1, "", False, True, False
+    d, quote, escaped, blank, tick, tick_d = 1, "", False, True, False, 0
     while j < len(text) and d:
         ch = text[j]
         if escaped:
@@ -227,9 +227,11 @@ def _substitution_end(text: str, j: int) -> int:
         elif ch in "'\"":
             quote, blank = ch, False  # mutation-ok[flip-bool]: the next character is read inside the quote and sets blank itself
         elif ch == "#" and blank and text[j + 1:j + 2] != ")":
-            j = _comment_end(text, j, tick)
+            j = _comment_end(text, j, tick and d == tick_d)
             continue
         else:
+            if ch == "`":
+                tick_d = d
             tick = tick != (ch == "`")
             blank = ch in _BLANKS or (ch == "`" and tick)  # an opening backtick starts a word
         d += (ch == "(") - (ch == ")")

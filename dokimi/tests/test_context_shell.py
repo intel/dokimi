@@ -175,6 +175,7 @@ def test_a_comment_inside_a_substitution_runs_to_the_end_of_its_line(command, pa
     ("echo $(echo $'a'#b) > out.txt", ["out.txt"]),
     ("echo $(echo 1 \\\n# ignored ) ( > decoy.txt\n) > out.txt", ["out.txt"]),
     ("echo $(echo `# it's\n`) > out.txt", ["out.txt"]),
+    ("echo $(echo `echo $(echo 1 # ignored ( ` ) > decoy.txt\n)`) > out.txt", ["out.txt"]),
 ])
 def test_a_quoted_or_escaped_hash_in_a_substitution_hides_no_redirect(command, files):
     assert written_files(command) == files
@@ -213,6 +214,7 @@ def test_masking_and_parentheses_read_an_ansi_c_string_whole():
     ("echo $(echo `# a ) \n`) > out.txt", "echo SUBST > out.txt"),
     ("echo $(echo `x # \\` )\n`) > out.txt", "echo SUBST > out.txt"),
     ("echo $(echo `a`#x ) > out.txt", "echo SUBST > out.txt"),
+    ("echo $(echo `echo $(echo 1 # ignored ( ` ) > decoy.txt\n)`) > out.txt", "echo SUBST > out.txt"),
     ("a\\ b $(c)", "a\\ b SUBST"),
     ("echo \\$'a\\' $(echo b)", "echo \\$'a\\' SUBST"),
 ])
