@@ -75,6 +75,11 @@ def dequote_word(word: str) -> str:
     return _QUOTED_PIECE.sub(lambda m: m.group(m.lastindex or 1), word)
 
 
+def _comment_before(text: str, end: int) -> bool:
+    """Whether a ``#`` comment is open at ``end`` on its physical line, the line read as commands from its start."""
+    return _quote_after(text, text.rfind("\n", 0, end) + 1, end, "(")[0][-1:] == "#"
+
+
 def _at_command(text: str, at: int, patterns: bool = False) -> bool:
     """Whether a word at ``at`` starts a command: at the start, after ``;&|(){`` a newline or a backtick, or after a keyword such as ``then`` that itself starts a command (``echo then case`` has none).
 
@@ -87,10 +92,10 @@ def _at_command(text: str, at: int, patterns: bool = False) -> bool:
             first = at - 2
             while first and text[first - 1] == "\\":
                 first -= 1
-            if (at - 1 - first) % 2:  # `echo \<newline>case`: an unescaped backslash, so the shell joins the lines
+            if (at - 1 - first) % 2 and not _comment_before(text, at - 2):  # `echo \<newline>case`: an unescaped backslash, so the shell joins the lines; in a comment it is plain text
                 at -= 2
                 continue
-        if not at or text[at - 1] in (";\n" if patterns else ";&|(){\n`"):
+        if not at or text[at - 1] in (";\n" if patterns else ";&|(){\n`") or (patterns and text.endswith(";&", 0, at)):  # `;&` and `;;&` end a clause too
             return True
         if patterns:
             return False

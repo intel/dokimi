@@ -297,7 +297,8 @@ def _without_heredoc_bodies(command: str) -> str:
         out.append(line)
         opened, quote, scopes = _heredoc_words(line, quote, scopes, prior)
         pending.extend(opened)
-        prior = line + "\n" if (len(line) - len(line.rstrip("\\"))) % 2 else ""
+        continued = (len(line) - len(line.rstrip("\\"))) % 2
+        prior = (prior if not line.strip(" \t\\") else "") + line + "\n" if continued else ""  # a line of only blanks and backslashes keeps the lines before it, a command word is looked for back through them
     return "\n".join(out)
 
 

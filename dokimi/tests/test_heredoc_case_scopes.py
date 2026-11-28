@@ -84,6 +84,10 @@ NOT_A_CASE_KEYWORD = [
     pytest.param('echo "$(case x in x) : ;& case | y) :;; esac)"', id="a pattern case after a ;&"),
     pytest.param('echo "$(case x in x) : ;;& case | y) :;; esac)"', id="a pattern case after a ;;&"),
     pytest.param('echo "$(echo \\\ncase x)"', id="a case after a line continuation is an argument"),
+    pytest.param('echo "$(echo \\\n\\\ncase x)"', id="a case after two line continuations is an argument"),
+    pytest.param('echo "$(echo \\\n  \\\n\\\ncase x)"', id="a case after three line continuations is an argument"),
+    pytest.param('echo "$(case x in x) : ;& esac)"', id="esac after a ;&"),
+    pytest.param('echo "$(case x in x) : ;;& esac)"', id="esac after a ;;&"),
 ]
 
 
@@ -92,6 +96,19 @@ def test_a_word_that_is_no_case_keyword_opens_no_case_scope_before_a_real_heredo
     text = f"{line} <<EOF\ncat DECOY.md\nEOF\ncat AGENTS.md\n"
     assert _split(text) == [f"{line} <<EOF", "cat AGENTS.md"]
     assert _walk(text) == f"{line} \ncat AGENTS.md\n"
+    assert _without_heredoc_bodies(text) == f"{line} <<EOF\ncat AGENTS.md\n"
+
+
+def test_a_backslash_ending_a_comment_continues_nothing_so_the_case_after_it_is_a_command() -> None:
+    line = "echo \"$( # comment \\\ncase x in x) printf '%s' \"<<EOF\";; esac)\""
+    text = f"{line}\ncat AGENTS.md\n"
+    assert _walk(text) == text
+    assert _without_heredoc_bodies(text) == text
+
+
+def test_a_backslash_after_a_quoted_hash_still_continues_the_line() -> None:
+    line = 'echo "$(echo "#" \\\ncase x)"'
+    text = f"{line} <<EOF\ncat DECOY.md\nEOF\ncat AGENTS.md\n"
     assert _without_heredoc_bodies(text) == f"{line} <<EOF\ncat AGENTS.md\n"
 
 
