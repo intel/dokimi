@@ -25,7 +25,7 @@ from dokimi.text_spans import HeredocPattern
 HIDING = {";", "\n", "||", "&"}
 
 _BLANKS = " \t\n(;&|"  # what a ``#`` may follow to start a comment
-_COMMENT_END, _NEWLINE = re.compile(r"[\n`]"), re.compile(r"\n")
+_TICK_COMMENT_END, _NEWLINE = re.compile(r"\\[`\\]|[\n`]"), re.compile(r"\n")  # a backslash escapes a backtick and a backslash in backticks
 _OPERATORS = {"|", "||", "&&", ";", "&", ">", ">>", ">|", ">&", "<", "<<", "&>", "&>>", "(", ")"}
 _SHELL_WRITERS = {"sed", "perl", "echo", "printf", "cat", "tee"}  # their output written to a file is an edit
 _KEYWORDS = r"(?:if|then|else|elif|do|while|until|!|\{)"
@@ -86,12 +86,10 @@ class _Scan:
     def comment(self, ch: str, nxt: str) -> bool:
         """A ``#`` that starts a word inside ``$(...)`` or backticks: keep the comment up to the newline (up to the closing backtick in backticks), reading no quote or parenthesis in it."""
         last = self.cur[-1] if self.cur else ""
-        if not (ch == "#" and nxt != ")" and (self.depth or self.tick) and last and last[-1] in _BLANKS and last[0] != "\\"):  # an escaped blank is a word character
+        starts = last and (last[-1] in _BLANKS or (last == "`" and self.tick)) and last[0] != "\\"  # an escaped blank is a word character; an opening backtick starts a word
+        if not (ch == "#" and nxt != ")" and (self.depth or self.tick) and starts):
             return False
-        end = self.i
-        while end < len(self.text) and self.text[end] != "\n" and not (self.tick and self.depth == self.tick_depth and self.text[end] == "`"):
-            end += 1
-        self.eat(end - self.i)
+        self.eat(_comment_end(self.text, self.i, self.tick and self.depth == self.tick_depth) - self.i)
         return True
 
     def bracket(self, pair: str) -> bool:
@@ -132,6 +130,15 @@ def _ansi_c_end(text: str, i: int) -> int:
     while end < len(text) and text[end] != "'":
         end += 2 if text[end] == "\\" else 1
     return min(end + 1, len(text))
+
+
+def _comment_end(text: str, j: int, tick: bool) -> int:
+    """Where the comment that starts at ``j`` ends: at its newline, or in a backtick substitution at the
+    backtick that closes it (an escaped backtick does not)."""
+    if not tick:
+        found = _NEWLINE.search(text, j)
+        return found.start() if found else len(text)
+    return next((m.start() for m in _TICK_COMMENT_END.finditer(text, j) if len(m.group()) == 1), len(text))
 
 
 def split_commands(command: str) -> list[tuple[str, str]]:
@@ -209,9 +216,9 @@ def _substitution_end(text: str, j: int) -> int:
     while j < len(text) and d:
         ch = text[j]
         if escaped:
-            escaped, blank = False, False
+            escaped, blank = False, blank and ch == "\n"  # a continued line leaves the word boundary as it was
         elif ch == "\\" and quote != "'":
-            escaped, blank = True, False
+            escaped = True
         elif quote:
             quote, blank = ("" if ch == quote else quote), False
         elif ch == "$" and text[j + 1:j + 2] == "'":
@@ -220,11 +227,11 @@ def _substitution_end(text: str, j: int) -> int:
         elif ch in "'\"":
             quote, blank = ch, False  # mutation-ok[flip-bool]: the next character is read inside the quote and sets blank itself
         elif ch == "#" and blank and text[j + 1:j + 2] != ")":
-            found = (_COMMENT_END if tick else _NEWLINE).search(text, j)
-            j = found.start() if found else len(text)
+            j = _comment_end(text, j, tick)
             continue
         else:
-            tick, blank = tick != (ch == "`"), ch in _BLANKS
+            tick = tick != (ch == "`")
+            blank = ch in _BLANKS or (ch == "`" and tick)  # an opening backtick starts a word
         d += (ch == "(") - (ch == ")")
         j += 1
     return j

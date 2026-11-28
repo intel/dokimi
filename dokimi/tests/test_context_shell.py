@@ -153,6 +153,12 @@ def test_a_hash_inside_a_word_does_not_cut_the_line_before_a_pipe():
     ("echo $(printf \\ #foo)\ncat AGENTS.md\n", [("echo $(printf \\ #foo)", "\n"), ("cat AGENTS.md", "\n")]),
     ("echo $(echo `echo hi # note`)\ncat AGENTS.md\n", [("echo $(echo `echo hi # note`)", "\n"), ("cat AGENTS.md", "\n")]),
     ("echo `echo $(echo 1 # a` b\n)`\nls\n", [("echo `echo $(echo 1 # a` b\n)`", "\n"), ("ls", "\n")]),
+    ("echo `echo hi # \\` note\n`\ncat AGENTS.md\n", [("echo `echo hi # \\` note\n`", "\n"), ("cat AGENTS.md", "\n")]),
+    ("echo `echo hi # \\\\` ; ls\n", [("echo `echo hi # \\\\`", ";"), ("ls", "\n")]),
+    ("echo `# it's\n`\ncat AGENTS.md\n", [("echo `# it's\n`", "\n"), ("cat AGENTS.md", "\n")]),
+    ("echo $(echo `# it's\n`)\ncat AGENTS.md\n", [("echo $(echo `# it's\n`)", "\n"), ("cat AGENTS.md", "\n")]),
+    ("echo $(echo `a`#x)\nls\n", [("echo $(echo `a`#x)", "\n"), ("ls", "\n")]),
+    ("echo $(echo 1 \\\n# it's\n)\nls\n", [("echo $(echo 1 # it's\n)", "\n"), ("ls", "\n")]),
 ])
 def test_a_comment_inside_a_substitution_runs_to_the_end_of_its_line(command, parts):
     assert split_commands(command) == parts
@@ -167,6 +173,8 @@ def test_a_comment_inside_a_substitution_runs_to_the_end_of_its_line(command, pa
     ("echo $(echo `echo hi # note`) > out.txt", ["out.txt"]),
     ("echo $(printf \"it's # x\") > out.txt", ["out.txt"]),
     ("echo $(echo $'a'#b) > out.txt", ["out.txt"]),
+    ("echo $(echo 1 \\\n# ignored ) ( > decoy.txt\n) > out.txt", ["out.txt"]),
+    ("echo $(echo `# it's\n`) > out.txt", ["out.txt"]),
 ])
 def test_a_quoted_or_escaped_hash_in_a_substitution_hides_no_redirect(command, files):
     assert written_files(command) == files
@@ -201,6 +209,10 @@ def test_masking_and_parentheses_read_an_ansi_c_string_whole():
     ("echo $(echo $x 'a' # b)\n) > out.txt", "echo SUBST > out.txt"),
     ("echo $(echo # a` )\n) > out.txt", "echo SUBST > out.txt"),
     ("echo $(echo `a # n` # c` )\n) > out.txt", "echo SUBST > out.txt"),
+    ("echo $(echo 1 \\\n# ignored ) ( > decoy.txt\n) > out.txt", "echo SUBST > out.txt"),
+    ("echo $(echo `# a ) \n`) > out.txt", "echo SUBST > out.txt"),
+    ("echo $(echo `x # \\` )\n`) > out.txt", "echo SUBST > out.txt"),
+    ("echo $(echo `a`#x ) > out.txt", "echo SUBST > out.txt"),
     ("a\\ b $(c)", "a\\ b SUBST"),
     ("echo \\$'a\\' $(echo b)", "echo \\$'a\\' SUBST"),
 ])
