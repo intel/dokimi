@@ -24,6 +24,8 @@ from dokimi.text_spans import HeredocPattern
 #: as a whole when ``a`` does; after ``;``, a newline, ``||`` or ``&`` the status is a later command's.
 HIDING = {";", "\n", "||", "&"}
 
+_BLANKS = " \t\n(;&|"  # what a ``#`` may follow to start a comment
+_COMMENT_END, _NEWLINE = re.compile(r"[\n`]"), re.compile(r"\n")
 _OPERATORS = {"|", "||", "&&", ";", "&", ">", ">>", ">|", ">&", "<", "<<", "&>", "&>>", "(", ")"}
 _SHELL_WRITERS = {"sed", "perl", "echo", "printf", "cat", "tee"}  # their output written to a file is an edit
 _KEYWORDS = r"(?:if|then|else|elif|do|while|until|!|\{)"
@@ -46,6 +48,7 @@ class _Scan:
         self.text, self.i = command, 0
         self.cur: list[str] = []
         self.quote, self.depth, self.tick, self.test = "", 0, False, 0
+        self.tick_depth = 0  # the ``$(`` depth the open backtick started at
 
     def eat(self, n: int = 1, keep: bool = True) -> None:
         if keep:
@@ -82,10 +85,11 @@ class _Scan:
 
     def comment(self, ch: str, nxt: str) -> bool:
         """A ``#`` that starts a word inside ``$(...)`` or backticks: keep the comment up to the newline (up to the closing backtick in backticks), reading no quote or parenthesis in it."""
-        if not (ch == "#" and nxt != ")" and (self.depth or self.tick) and self.cur and self.cur[-1][-1:] in " \t\n(;&|"):
+        last = self.cur[-1] if self.cur else ""
+        if not (ch == "#" and nxt != ")" and (self.depth or self.tick) and last and last[-1] in _BLANKS and last[0] != "\\"):  # an escaped blank is a word character
             return False
         end = self.i
-        while end < len(self.text) and self.text[end] != "\n" and not (self.tick and not self.depth and self.text[end] == "`"):
+        while end < len(self.text) and self.text[end] != "\n" and not (self.tick and self.depth == self.tick_depth and self.text[end] == "`"):
             end += 1
         self.eat(end - self.i)
         return True
@@ -109,7 +113,7 @@ class _Scan:
         if ch in "'\"":
             self.quote = ch
         elif ch == "`":
-            self.tick = not self.tick
+            self.tick, self.tick_depth = not self.tick, self.depth
         elif ch == "$" and nxt == "'":  # `$'...'`: kept whole, a backslash escapes the next character
             self.eat(_ansi_c_end(self.text, self.i) - self.i)
             return
@@ -197,12 +201,45 @@ def tokens(segment: str) -> list[str]:
         return segment.split()
 
 
+def _substitution_end(text: str, j: int) -> int:
+    """Where the ``$(`` whose body starts at ``j`` ends: past the ``)`` that closes it. A ``#`` that starts a word,
+    outside quotes and not escaped, comments out the rest of its line (up to the closing backtick of a backtick
+    substitution opened inside), so its ``)`` is no closer."""
+    d, quote, escaped, blank, tick = 1, "", False, True, False
+    while j < len(text) and d:
+        ch = text[j]
+        if escaped:
+            escaped, blank = False, False
+        elif ch == "\\" and quote != "'":
+            escaped, blank = True, False
+        elif quote:
+            quote, blank = ("" if ch == quote else quote), False
+        elif ch == "$" and text[j + 1:j + 2] == "'":
+            j, blank = _ansi_c_end(text, j), False
+            continue
+        elif ch in "'\"":
+            quote, blank = ch, False
+        elif ch == "#" and blank and text[j + 1:j + 2] != ")":
+            found = (_COMMENT_END if tick else _NEWLINE).search(text, j)
+            j = found.start() if found else len(text)
+            continue
+        else:
+            tick, blank = tick != (ch == "`"), ch in _BLANKS
+        d += (ch == "(") - (ch == ")")
+        j += 1
+    return j
+
+
 def _mask(text: str) -> str:
     """``text`` with each ``$(...)`` and backtick substitution replaced by one word, so its inner
     spaces, ``;`` and ``&&`` are not read as this command's."""
     out, i, depth, quote = [], 0, 0, ""
     while i < len(text):
         ch = text[i]
+        if ch == "\\" and quote != "'" and i + 1 < len(text):  # an escaped `$` or quote opens nothing
+            out.append(text[i:i + 2])
+            i += 2
+            continue
         if quote:
             quote = "" if ch == quote else quote
         elif ch == "$" and text[i + 1:i + 2] == "'":
@@ -213,15 +250,8 @@ def _mask(text: str) -> str:
         elif ch in "'\"" and not depth:
             quote = ch
         if not quote and ch == "$" and text[i + 1:i + 2] == "(":
-            j, d = i + 2, 1
-            while j < len(text) and d:
-                if text[j] == "#" and text[j - 1] in " \t\n(;&|" and text[j + 1:j + 2] != ")":  # a comment's `)` is no closer
-                    j = text.find("\n", j) % (len(text) + 1)
-                    continue
-                d += (text[j] == "(") - (text[j] == ")")
-                j += 1
             out.append("SUBST")
-            i = j
+            i = _substitution_end(text, i + 2)
             continue
         if not quote and ch == "`":
             j = text.find("`", i + 1)

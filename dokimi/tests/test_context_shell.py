@@ -150,9 +150,24 @@ def test_a_hash_inside_a_word_does_not_cut_the_line_before_a_pipe():
     ("echo $(echo $# ${#x} a#b)\nls\n", [("echo $(echo $# ${#x} a#b)", "\n"), ("ls", "\n")]),
     ("echo $(echo 1 # a) b\n)\nls\n", [("echo $(echo 1 # a) b\n)", "\n"), ("ls", "\n")]),
     ("echo $(echo #)\nls\n", [("echo $(echo #)", "\n"), ("ls", "\n")]),
+    ("echo $(printf \\ #foo)\ncat AGENTS.md\n", [("echo $(printf \\ #foo)", "\n"), ("cat AGENTS.md", "\n")]),
+    ("echo $(echo `echo hi # note`)\ncat AGENTS.md\n", [("echo $(echo `echo hi # note`)", "\n"), ("cat AGENTS.md", "\n")]),
+    ("echo `echo $(echo 1 # a` b\n)`\nls\n", [("echo `echo $(echo 1 # a` b\n)`", "\n"), ("ls", "\n")]),
 ])
 def test_a_comment_inside_a_substitution_runs_to_the_end_of_its_line(command, parts):
     assert split_commands(command) == parts
+
+
+@pytest.mark.parametrize("command, files", [
+    ("echo $(printf ' # hi') > out.txt", ["out.txt"]),
+    ('echo $(printf " # hi") > out.txt', ["out.txt"]),
+    ("echo $(printf \\ # hi) > out.txt", ["out.txt"]),
+    ("echo $(printf $'a\\' # hi') > out.txt", ["out.txt"]),
+    ("echo \\$'a\\' $(echo b > inner.txt) > out.txt", ["out.txt"]),
+    ("echo $(echo `echo hi # note`) > out.txt", ["out.txt"]),
+])
+def test_a_quoted_or_escaped_hash_in_a_substitution_hides_no_redirect(command, files):
+    assert written_files(command) == files
 
 
 def test_masking_and_parentheses_read_a_comment_inside_a_substitution_whole():
