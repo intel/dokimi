@@ -414,6 +414,24 @@ def test_a_trailing_slash_survives_a_link_that_leaves_the_tree_and_returns(tmp_p
         WorkTree(root).resolve("AGENTS.md")
 
 
+@pytest.mark.skipif(os.name == "nt", reason="needs absolute symlinks")
+@pytest.mark.parametrize("text", ["<root>/real.yaml/.", "<out>/plain/.", "<out>/back"])
+def test_an_absolute_or_returning_slash_dot_link_to_a_file_names_no_file(tmp_path, text):
+    """#1272: ``/.`` after a file is ENOTDIR whether the text names the root (``<root>/real.yaml/.``) or comes
+    back from outside it (``<out>/back -> <root>/real.yaml/.``), so the file is neither resolved nor read."""
+    out = tmp_path / "out"
+    out.mkdir()
+    root = _repo(tmp_path, {})
+    os.symlink(root / "real.yaml", out / "plain")
+    os.symlink(f"{root}/real.yaml/.", out / "back")
+    os.symlink(text.replace("<root>", str(root)).replace("<out>", str(out)), root / "AGENTS.md")
+    tree = WorkTree(root)
+    with pytest.raises(SourceError):
+        tree.resolve("AGENTS.md")
+    skipped: dict[str, str] = {}
+    assert tree.read_many(["AGENTS.md"], skipped=skipped) == {} and set(skipped) == {"AGENTS.md"}
+
+
 def test_unreadable_reason_goes_by_the_error_type_not_its_words():
     """#1272: a non-regular file is named by its exception type, whatever the message says."""
     from dokimi.repos.budget import _unreadable_reason
