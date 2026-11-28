@@ -826,3 +826,55 @@ def test_a_dot_directory_with_a_listed_file_is_still_read(tmp_path):
     os.symlink(tmp_path, run / "workspace" / ".tools" / "out")
     with pytest.raises(ValueError, match="outside the workspace"):
         typecheck.grade(task, tmp_path, "", run)
+
+
+_NOT_ROOT = pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="root lists a mode 111 directory")
+
+
+@_NOT_ROOT
+def test_a_workspace_directory_that_cannot_be_listed_is_a_grading_error_not_a_smaller_workspace(tmp_path):
+    run = _run(tmp_path, {"pkg/__init__.py": "", "pkg/api.py": CLEAN, "sub/json.pyi": ""}, _task())
+    assert typecheck.grade(_task(), tmp_path, "", run)["n_suppressions"] == 1
+    (run / "workspace" / "sub").chmod(0o111)
+    try:
+        with pytest.raises(PermissionError, match="sub"):
+            typecheck.grade(_task(), tmp_path, "", run)
+        graded = main.grade("typecheck", tmp_path, run)
+    finally:
+        (run / "workspace" / "sub").chmod(0o700)
+    assert graded["pass"] is None and graded["errors"][0].startswith("PermissionError: ")
+
+
+@_NOT_ROOT
+def test_a_dot_directory_that_cannot_be_listed_is_not_walked_so_it_does_not_fail_the_grade(tmp_path):
+    run = _run(tmp_path, {"pkg/__init__.py": "", "pkg/api.py": CLEAN, ".venv/lib/x.pyi": ""}, _task())
+    (run / "workspace" / ".venv").chmod(0o111)
+    try:
+        result = typecheck.grade(_task(), tmp_path, "", run)
+    finally:
+        (run / "workspace" / ".venv").chmod(0o700)
+    assert result["pass"] is True and result["n_suppressions"] == 0
+
+
+@_NOT_ROOT
+@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link needs privileges on Windows")
+def test_the_oracle_refuses_a_reference_directory_that_cannot_be_listed_as_a_value_error(tmp_path):
+    task_dir = tmp_path / "task"
+    (task_dir / "reference" / "sub").mkdir(parents=True)
+    (task_dir / "reference" / "sub" / "f.py").write_text(CLEAN, encoding="utf-8")
+    os.symlink("f.py", task_dir / "reference" / "sub" / "link")
+    run = _run(tmp_path, {"pkg/api.py": WRONG}, _task())
+    with pytest.raises(ValueError, match="reference/sub/link is a symbolic link"):
+        typecheck.oracle(_task(), task_dir, run)
+    (task_dir / "reference" / "sub").chmod(0o111)
+    try:
+        with pytest.raises(ValueError, match="reference/sub cannot be listed: Permission denied"):
+            main.oracle("typecheck", task_dir, run)
+    finally:
+        (task_dir / "reference" / "sub").chmod(0o700)
+    (task_dir / "reference").chmod(0o111)
+    try:
+        with pytest.raises(ValueError, match=r"^reference cannot be listed: Permission denied"):
+            typecheck.oracle(_task(), task_dir, run)
+    finally:
+        (task_dir / "reference").chmod(0o700)
