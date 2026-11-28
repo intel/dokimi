@@ -4,7 +4,7 @@
 """Tests for dashboard aggregator and markdown renderer."""
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 import pytest
 
@@ -95,6 +95,32 @@ def test_an_eval_or_evaluations_symlink_to_a_directory_is_read_through_as_rglob_
     expected = [*results.rglob("eval/*.json"), *results.rglob("evaluations/*.json")]
     assert len(expected) == 2
     assert sorted(_result_files(results)) == sorted(expected)
+
+
+class _WindowsEntry:
+    """A directory entry whose relative path is a Windows path, which matches names without regard to case."""
+
+    def __init__(self, rel, children=(), link=False):
+        self.name, self._rel, self._children, self._link = rel.rpartition("\\")[2], rel, children, link
+
+    def relative_to(self, root):
+        return PureWindowsPath(self._rel)
+
+    def is_symlink(self):
+        return self._link
+
+    def is_dir(self):
+        return self._link
+
+    def iterdir(self):
+        return iter(self._children)
+
+
+def test_an_eval_symlink_is_read_through_whatever_its_case_where_names_match_without_case(tmp_path, monkeypatch):
+    snapshot = _WindowsEntry("a.json")
+    links = [_WindowsEntry("EVAL", [snapshot], link=True), _WindowsEntry("x\\Evaluations", [snapshot], link=True)]
+    monkeypatch.setattr("dokimi.digest_entries.listed_entries", lambda root: links)
+    assert _result_files(tmp_path) == [snapshot, snapshot]
 
 
 @pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="root lists a mode 111 directory")

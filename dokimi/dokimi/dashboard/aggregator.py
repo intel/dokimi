@@ -95,7 +95,7 @@ def _result_files(root: Path) -> List[Path]:
 
     rels = [(path, path.relative_to(root)) for path in listed_entries(root)]
     for path, rel in list(rels):
-        if rel.name in ("eval", "evaluations") and path.is_symlink() and path.is_dir():
+        if (rel.match("eval") or rel.match("evaluations")) and path.is_symlink() and path.is_dir():
             rels.extend((child, rel / child.name) for child in path.iterdir())
     return [path for pattern in ("eval/*.json", "eval_*.json", "evaluations/*.json")
             for path, rel in rels if rel.match(pattern)]
