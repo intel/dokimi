@@ -846,6 +846,54 @@ def test_state_sees_a_file_the_agent_writes_under_a_dot_skill_dir():
         ws.cleanup()
 
 
+_NOT_ROOT = pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="root lists a mode 111 directory")
+
+
+@_NOT_ROOT
+def test_state_of_a_tree_with_a_directory_that_cannot_be_listed_raises_its_error():
+    ws = AgentWorkspace.create()
+    try:
+        (ws.work / "sub").mkdir()
+        (ws.work / "t.txt").write_text("t", encoding="utf-8")
+        (ws.work / "sub" / "a.txt").write_text("a", encoding="utf-8")
+        before = ws.state()
+        assert sorted(path for path, _, _ in before) == ["sub/a.txt", "t.txt"]
+        assert ws.edited_since(before) == (False, None)
+        (ws.work / "sub").chmod(0o111)
+        with pytest.raises(PermissionError, match="sub"):
+            ws.state()
+        edited, error = ws.edited_since(before)
+        assert edited is True and isinstance(error, PermissionError)
+    finally:
+        (ws.work / "sub").chmod(0o700)
+        ws.cleanup()
+
+
+@_NOT_ROOT
+def test_a_solve_that_leaves_a_directory_unlistable_is_a_run_error_that_keeps_the_cost(tmp_path):
+    obj = {"type": "result", "subtype": "success", "num_turns": 3, "total_cost_usd": 0.1,
+           "usage": {"output_tokens": 50}, "modelUsage": {"claude-sonnet-4-5": {"costUSD": 0.1}}}
+    held: list[Path] = []
+
+    def claude(call):
+        (call.cwd / "sub").mkdir()
+        (call.cwd / "sub" / "a.txt").write_text("written", encoding="utf-8")
+        (call.cwd / "sub").chmod(0o111)
+        held.append(call.cwd.parent)
+        return reply(json.dumps(obj))
+
+    task = load_task(_content_checkout(tmp_path))
+    try:
+        result = create_harness("docker-claude-host", runner=_docker_cli(solver=claude)).run(
+            task, output_dir=tmp_path / "out")
+    finally:
+        (held[0] / "work" / "sub").chmod(0o700)
+        shutil.rmtree(held[0])
+    assert result.returncode == 1 and result.reward is None and result.passed is False
+    assert result.metrics["error"].startswith("PermissionError: ") and "sub" in result.metrics["error"]
+    assert result.metrics["cost_usd"] == 0.1
+
+
 def test_run_probe_timeout_raises_and_runs_with_exactly_the_agent_env(tmp_path, monkeypatch):
     """A hung probe check showed nothing closed: the caller records every class untested."""
     from dokimi import process
