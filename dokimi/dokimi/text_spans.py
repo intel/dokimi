@@ -54,7 +54,7 @@ def replace_pairs(text: str, opener: re.Pattern[str], closer: re.Pattern[str], r
     return "".join(out) + text[pos:]
 
 
-_CASE_WORDS = r"|;;|(?<![\w$.-])(?:case(?=[ \t\n])|esac(?![\w.=-]))"  # marks too: ``case`` the keyword, not ``case=1``, and ``;;`` which ends a clause
+_CASE_WORDS = r"|;;&?|;&|(?<![\w$.-])(?:case(?=[ \t\n])|esac(?![^\s;&|()<>`]))"  # marks too: ``case`` the keyword, not ``case=1``, ``esac`` as a whole word, not ``esac/tool``, and ``;;``, ``;&`` and ``;;&`` which end a clause
 _QUOTE_MARKS = re.compile(r"[\\'\"\n#$()`}]" + _CASE_WORDS)
 _SCOPES = {"(": "(", "{": "{"}  # the character after a `$` that opens a scope
 _CLOSERS = {")": "(", "}": "{["}  # `[` is a ``${`` inside double quotes, where a single quote is plain text
@@ -75,13 +75,25 @@ def dequote_word(word: str) -> str:
     return _QUOTED_PIECE.sub(lambda m: m.group(m.lastindex or 1), word)
 
 
-def _at_command(text: str, at: int) -> bool:
-    """Whether a word at ``at`` starts a command: at the start, after ``;&|(){`` a newline or a backtick, or after a keyword such as ``then`` that itself starts a command (``echo then case`` has none)."""
+def _at_command(text: str, at: int, patterns: bool = False) -> bool:
+    """Whether a word at ``at`` starts a command: at the start, after ``;&|(){`` a newline or a backtick, or after a keyword such as ``then`` that itself starts a command (``echo then case`` has none).
+
+    A newline after a backslash is a line continuation and no separator. Where ``patterns`` are read (``C``), only ``;`` or a newline ends a clause, so a ``(`` or ``|`` before the word makes it a pattern (``(esac)``).
+    """
     while True:
         while at and text[at - 1] in " \t":
             at -= 1
-        if not at or text[at - 1] in ";&|(){\n`":
+        if at > 1 and text[at - 1] == "\n" and text[at - 2] == "\\":
+            first = at - 2
+            while first and text[first - 1] == "\\":
+                first -= 1
+            if (at - 1 - first) % 2:  # `echo \<newline>case`: an unescaped backslash, so the shell joins the lines
+                at -= 2
+                continue
+        if not at or text[at - 1] in (";\n" if patterns else ";&|(){\n`"):
             return True
+        if patterns:
+            return False
         for k in _COMMAND_KEYWORDS:
             if text.endswith(k, 0, at) and not (at > len(k) and (text[at - len(k) - 1].isalnum() or text[at - len(k) - 1] in "_-.$")):
                 at -= len(k)
@@ -97,9 +109,9 @@ def _case_scope(text: str, m: re.Match[str], quote: str) -> str:
     An ``esac`` at the start of a command pops ``C`` or ``D``.
     """
     top, mark = quote[-1:], m.group()
-    if mark == ";;":
+    if mark.startswith(";"):
         return quote[:-1] + "C" if top == "D" else quote
-    if top not in ("(", "C", "D") or not _at_command(text, m.start()):
+    if top not in ("(", "C", "D") or not _at_command(text, m.start(), top == "C" and mark == "esac"):
         return quote
     if mark == "case":
         return quote + "C" if top != "C" else quote
@@ -174,7 +186,7 @@ def _quote_step(text: str, m: re.Match[str], quote: str) -> tuple[str, int]:
         return quote, at + (top != "'")
     if mark == "$":
         return _scope_after_dollar(text, at, quote)
-    if mark in ("(", ")", "}", "case", "esac", ";;"):
+    if mark in ("(", ")", "}", "case", "esac", ";;", ";&", ";;&"):
         return (_case_scope(text, m, quote) if len(mark) > 1 else _bracket(quote, mark)), at
     if mark == "`":
         return _backtick(quote), at

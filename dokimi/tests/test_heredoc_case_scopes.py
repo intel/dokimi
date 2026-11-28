@@ -31,6 +31,11 @@ CASE_LINES = [
     pytest.param("""echo "$(case x in x) echo esac "<<EOF";; esac)\"""", id="esac as an argument ends nothing"),
     pytest.param("""echo "$(if true; then case x in x) printf '%s' "<<EOF";; esac; fi)\"""", id="a case after then"),
     pytest.param("""echo "$(printf '%s' "<<EOF")\"""", id="no case: the quotes of a substitution are its own"),
+    pytest.param("""echo "$(case x in x) esac/tool;; y) printf '%s' "<<EOF";; esac)\"""", id="esac/tool is a command, not the keyword"),
+    pytest.param("""echo "$(case esac in (esac) printf '%s' "<<EOF";; esac)\"""", id="a parenthesised pattern named esac"),
+    pytest.param("""echo "$(case x in x) :;; (esac) printf '%s' "<<EOF";; esac)\"""", id="a parenthesised pattern named esac after a ;;"),
+    pytest.param("""echo "$(case x in a|esac) printf '%s' "<<EOF";; esac)\"""", id="a pattern named esac after a |"),
+    pytest.param("""echo "$(echo \\\\\ncase x in x) printf '%s' "<<EOF";; esac)\"""", id="a case after an escaped backslash and a newline is a command"),
 ]
 
 
@@ -76,6 +81,9 @@ NOT_A_CASE_KEYWORD = [
     pytest.param('echo "$(case x in x) :;;\ncase | y) :;;\nesac)"', id="a pattern case before a | after a ;;"),
     pytest.param('echo "$(case x in\ncase | y) :;;\nesac)"', id="a pattern case before a | after in"),
     pytest.param('echo "$(case x in x) :;; esac; case y in y) :;; esac)"', id="two cases in a row"),
+    pytest.param('echo "$(case x in x) : ;& case | y) :;; esac)"', id="a pattern case after a ;&"),
+    pytest.param('echo "$(case x in x) : ;;& case | y) :;; esac)"', id="a pattern case after a ;;&"),
+    pytest.param('echo "$(echo \\\ncase x)"', id="a case after a line continuation is an argument"),
 ]
 
 
