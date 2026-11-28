@@ -3,6 +3,7 @@
 
 """Tests for dashboard aggregator and markdown renderer."""
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -79,6 +80,34 @@ def test_the_result_files_of_a_listable_tree_are_the_three_rglobs(tmp_path):
     found = _result_files(tmp_path)
     assert sorted(found) == sorted(expected) and len(found) == 9  # eval/eval_c.json is in two of the three lists
     assert _result_files(tmp_path / "eval" / "a.json") == [] == _result_files(tmp_path / "absent")
+
+
+def test_an_eval_or_evaluations_symlink_to_a_directory_is_read_through_as_rglob_names_it(tmp_path):
+    snapshots = tmp_path / "snapshots"
+    snapshots.mkdir()
+    (snapshots / "a.json").write_text("{}", encoding="utf-8")
+    results = tmp_path / "results"
+    (results / "x").mkdir(parents=True)
+    (results / "eval").symlink_to(snapshots, target_is_directory=True)
+    (results / "x" / "evaluations").symlink_to(snapshots, target_is_directory=True)
+    (results / "y").mkdir()
+    (results / "y" / "eval").symlink_to(tmp_path / "absent")  # a dangling link has no files and is no error
+    expected = [*results.rglob("eval/*.json"), *results.rglob("evaluations/*.json")]
+    assert len(expected) == 2
+    assert sorted(_result_files(results)) == sorted(expected)
+
+
+@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="root lists a mode 111 directory")
+def test_a_symlink_not_named_eval_is_not_listed(tmp_path):
+    closed = tmp_path / "closed"
+    closed.mkdir()
+    (tmp_path / "results").mkdir()
+    (tmp_path / "results" / "other").symlink_to(closed, target_is_directory=True)
+    closed.chmod(0o111)
+    try:
+        assert _result_files(tmp_path / "results") == []
+    finally:
+        closed.chmod(0o755)
 
 
 # Two pairs, a question scored in the context arm only, one in the baseline arm only.
