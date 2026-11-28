@@ -566,9 +566,9 @@ def test_limits_cap_memory():
         with pytest.raises(ValueError, match="RLIMIT_AS.*unsupported"):
             _py("raise AssertionError('must not execute')", limits=Limits(memory_bytes=256 * 1024 * 1024))
         return
-    grab = "b = bytearray(512 * 1024 * 1024); print('allocated')"
+    grab = "import mmap; m = mmap.mmap(-1, 512 * 1024 * 1024); print('allocated')"  # address space only, no page is written
     capped = _py(grab, limits=Limits(memory_bytes=256 * 1024 * 1024))
-    assert capped.returncode != 0 and "MemoryError" in capped.stderr and "allocated" not in capped.stdout
+    assert capped.returncode != 0 and "Cannot allocate memory" in capped.stderr and "allocated" not in capped.stdout
     assert _py(grab).stdout == "allocated\n"  # the same child, uncapped
 
 
