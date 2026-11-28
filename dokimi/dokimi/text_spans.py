@@ -75,15 +75,13 @@ def dequote_word(word: str) -> str:
     return _QUOTED_PIECE.sub(lambda m: m.group(m.lastindex or 1), word)
 
 
-def _comment_before(text: str, end: int) -> bool:
-    """Whether a ``#`` comment is open at ``end`` on its physical line, the line read as commands from its start."""
-    return _quote_after(text, text.rfind("\n", 0, end) + 1, end, "(")[0][-1:] == "#"
+_AFTER_COMMENT = re.compile(r"(?:[ \t]*\\\n)*[ \t]*(?=(?:case(?=[ \t\n])|esac(?![^\s;&|()<>`])))")  # the lines after a comment that ends in a backslash, up to a ``case`` or ``esac``
 
 
 def _at_command(text: str, at: int, patterns: bool = False) -> bool:
     """Whether a word at ``at`` starts a command: at the start, after ``;&|(){`` a newline or a backtick, or after a keyword such as ``then`` that itself starts a command (``echo then case`` has none).
 
-    A newline after a backslash is a line continuation and no separator. Where ``patterns`` are read (``C``), only ``;`` or a newline ends a clause, so a ``(`` or ``|`` before the word makes it a pattern (``(esac)``).
+    A newline after a backslash is a line continuation and no separator; the scan reads the one that ends a comment itself (:func:`_quote_step`), so every one met here is a continuation. Where ``patterns`` are read (``C``), only ``;`` or a newline ends a clause, so a ``(`` or ``|`` before the word makes it a pattern (``(esac)``).
     """
     while True:
         while at and text[at - 1] in " \t":
@@ -92,7 +90,7 @@ def _at_command(text: str, at: int, patterns: bool = False) -> bool:
             first = at - 2
             while first and text[first - 1] == "\\":
                 first -= 1
-            if (at - 1 - first) % 2 and not _comment_before(text, at - 2):  # `echo \<newline>case`: an unescaped backslash, so the shell joins the lines; in a comment it is plain text
+            if (at - 1 - first) % 2:  # `echo \<newline>case`: an unescaped backslash, so the shell joins the lines
                 at -= 2
                 continue
         if not at or text[at - 1] in (";\n" if patterns else ";&|(){\n`") or (patterns and text.endswith(";&", 0, at)):  # `;&` and `;;&` end a clause too
@@ -107,8 +105,8 @@ def _at_command(text: str, at: int, patterns: bool = False) -> bool:
             return False
 
 
-def _case_scope(text: str, m: re.Match[str], quote: str) -> str:
-    """The quote stack after ``case``, ``esac`` or ``;;`` inside a ``$(``.
+def _case_scope(text: str, m: re.Match[str], quote: str, after_comment: bool = False) -> str:
+    """The quote stack after ``case``, ``esac`` or ``;;`` inside a ``$(``; ``after_comment`` when a comment ended just before it, so it starts a command.
 
     A ``case`` at the start of a command pushes ``C``, where a ``)`` ends a pattern and pops nothing but turns ``C`` into ``D``, the commands of the clause; ``;;`` turns ``D`` back into ``C``, so a ``case`` there is a pattern.
     An ``esac`` at the start of a command pops ``C`` or ``D``.
@@ -116,7 +114,7 @@ def _case_scope(text: str, m: re.Match[str], quote: str) -> str:
     top, mark = quote[-1:], m.group()
     if mark.startswith(";"):
         return quote[:-1] + "C" if top == "D" else quote
-    if top not in ("(", "C", "D") or not _at_command(text, m.start(), top == "C" and mark == "esac"):
+    if top not in ("(", "C", "D") or not (after_comment or _at_command(text, m.start(), top == "C" and mark == "esac")):
         return quote
     if mark == "case":
         return quote + "C" if top != "C" else quote
@@ -173,6 +171,17 @@ def _bracket(quote: str, mark: str) -> str:
     return quote[:-1] if top in _CLOSERS[mark] else quote
 
 
+def _comment_end(text: str, m: re.Match[str], quote: str) -> tuple[str, int]:
+    """The quote stack after the newline ``m`` that ends the comment on top of ``quote``, and where the scan goes on.
+
+    A backslash before the newline continues nothing in a comment, so a ``case`` or ``esac`` after it (and any lines of a lone backslash) starts a command: it is read here, where the comment is known, as :func:`_at_command` takes every such backslash for a continuation.
+    """
+    at = m.end()
+    if (after := _AFTER_COMMENT.match(text, at)) and (word := _QUOTE_MARKS.match(text, after.end())):
+        return _case_scope(text, word, quote[:-1], True), word.end()
+    return quote[:-1], at
+
+
 def _quote_step(text: str, m: re.Match[str], quote: str) -> tuple[str, int]:
     """The quote stack after the mark ``m`` (one of ``_QUOTE_MARKS``) where ``quote`` was open, and where the scan goes on.
 
@@ -181,8 +190,8 @@ def _quote_step(text: str, m: re.Match[str], quote: str) -> tuple[str, int]:
     """
     mark, at = m.group(), m.end()
     top = quote[-1:]
-    if mark == "\n":  # a comment ends here; a quote runs on to its closing mark, over lines
-        return (quote[:-1] if top == "#" else quote), at
+    if mark == "\n":  # a comment ends here, also after a backslash, which continues nothing in it; a quote runs on to its closing mark, over lines
+        return _comment_end(text, m, quote) if top == "#" else (quote, at)
     if top == "#":
         return quote, at
     if mark == "#":  # `a#b`, `$#` and `\;#` start no comment: only a blank or an unescaped `;&|()` before it does

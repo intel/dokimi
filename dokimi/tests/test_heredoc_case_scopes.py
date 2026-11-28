@@ -112,6 +112,27 @@ def test_a_backslash_after_a_quoted_hash_still_continues_the_line() -> None:
     assert _without_heredoc_bodies(text) == f"{line} <<EOF\ncat AGENTS.md\n"
 
 
+@pytest.mark.parametrize("quoted", ['"a\n#b"', "'a\n#b'"])
+def test_a_hash_in_a_quote_that_began_on_an_earlier_line_is_no_comment_so_a_continued_case_is_an_argument(quoted: str) -> None:
+    line = f'echo "$(echo {quoted} \\\ncase x)"'
+    text = f"{line} <<EOF\ncat DECOY.md\nEOF\ncat AGENTS.md\n"
+    assert _walk(text) == f"{line} \ncat AGENTS.md\n"
+
+
+def test_the_prefilter_and_split_commands_read_a_hash_in_a_single_quote_of_an_earlier_line_as_no_comment() -> None:
+    line = "echo \"$(echo 'a\n#b' \\\ncase x)\""
+    text = f"{line} <<EOF\ncat DECOY.md\nEOF\ncat AGENTS.md\n"
+    assert _without_heredoc_bodies(text) == f"{line} <<EOF\ncat AGENTS.md\n"
+    assert _split(text) == [f"{line} <<EOF", "cat AGENTS.md"]
+
+
+def test_a_comment_ending_in_a_backslash_before_continued_lines_and_a_case_starts_a_command() -> None:
+    line = "echo \"$( # comment \\\n\\\ncase x in x) printf '%s' \"<<EOF\";; esac)\""
+    text = f"{line}\ncat AGENTS.md\n"
+    assert _walk(text) == text
+    assert _without_heredoc_bodies(text) == text
+
+
 def test_a_case_in_a_clause_of_a_case_closes_with_its_own_esac() -> None:
     line = 'echo "$(case x in x) case y in y) :;; esac;; esac)"'
     text = f"{line} <<EOF\ncat DECOY.md\nEOF\ncat AGENTS.md\n"

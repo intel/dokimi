@@ -275,7 +275,7 @@ def _heredoc_words(line: str, quote: str, scopes: str = "", prior: str = "") -> 
         if word and read <= shift + opened.start() and not quote_inert(scopes):
             opened_words.append((_dequote(word.group(2)), word.group(1) == "-"))
             read = max(read, shift + word.end())
-    return opened_words, quote, quote_after(text, read, len(text), scopes)[0]
+    return opened_words, quote, quote_after(text, read, len(text) - 1, scopes)[0]  # before the newline: a ``#`` on top of the stack is a comment still open at the line's end
 
 
 def _without_heredoc_bodies(command: str) -> str:
@@ -297,7 +297,8 @@ def _without_heredoc_bodies(command: str) -> str:
         out.append(line)
         opened, quote, scopes = _heredoc_words(line, quote, scopes, prior)
         pending.extend(opened)
-        continued = (len(line) - len(line.rstrip("\\"))) % 2
+        commented, scopes = scopes[-1:] == "#", scopes.removesuffix("#")
+        continued = (len(line) - len(line.rstrip("\\"))) % 2 and not commented  # a comment's backslash continues nothing
         prior = (prior if not line.strip(" \t\\") else "") + line + "\n" if continued else ""  # a line of only blanks and backslashes keeps the lines before it, a command word is looked for back through them
     return "\n".join(out)
 
