@@ -48,9 +48,11 @@ def _rooted(text: str) -> bool:
     return os.path.isabs(text) or (os.name == "nt" and (bool(os.path.splitdrive(text)[0]) or text.startswith(("\\", "/"))))
 
 
-def _dir_text(text: str) -> bool:
-    """Whether the raw text of a path ends in ``/`` or ``/.``, which ``Path`` drops: it names a directory (#1272)."""
-    return text.endswith(("/", "/."))
+def _dir_text(text: str, native: bool = False) -> bool:
+    """Whether the raw text of a path ends in ``/`` or ``/.``, which ``Path`` drops: it names a directory (#1272).
+    ``native`` (a working tree) counts ``\\`` too where :func:`_parts` splits on it; in a git tree it is a name."""
+    seps = "/\\" if native and os.sep == "\\" else "/"
+    return any(text.endswith((sep, sep + ".")) for sep in seps)
 
 
 def _start(text: str, here: Path) -> tuple[Path, list[str]]:
@@ -64,7 +66,7 @@ def _inside(root: Path, text: str) -> str:
     still walked: by its own words when it lies under ``root``, else walked outside one link at a time (a checkout
     alias) up to the first name under ``root``, with the rest of the text left to :func:`_walk_links`."""
     lexical = Path(text)  # not normalised: a ``..`` after a link goes up from the link's target
-    slash = "/" if _dir_text(text) else ""  # ``Path`` drops it; it still means a directory (#1272)
+    slash = "/" if _dir_text(text, True) else ""  # ``Path`` drops it; it still means a directory (#1272)
     if lexical.is_relative_to(root):
         return lexical.relative_to(root).as_posix() + slash
     here, pending = _start(text, root)
@@ -82,15 +84,15 @@ def _inside(root: Path, text: str) -> str:
         if hops > 40:
             raise _LinkLoop(f"too many levels of symbolic links: {text}")
         link = _link_target(here)
-        slash = "/" if slash or (not pending and _dir_text(link)) else ""
+        slash = "/" if slash or (not pending and _dir_text(link, True)) else ""
         here, more = _start(link, here.parent)
         pending = more + pending
     raise SourceArgumentError(f"path escapes the repository: {text}")
 
 
-def _names_dir(seen: bool, text: str, rest: list[str]) -> bool:
+def _names_dir(seen: bool, text: str, rest: list[str], native: bool = False) -> bool:
     """Whether a path ends in a link whose text ends in ``/`` or ``/.``: it names a directory, as in a checkout (#1272)."""
-    return seen or (_dir_text(text) and all(piece in ("", ".") for piece in rest))
+    return seen or (_dir_text(text, native) and all(piece in ("", ".") for piece in rest))
 
 
 def _require_dir(need_dir: bool, is_dir: Callable[[], bool], path: str, walked: list[str]) -> None:
@@ -134,7 +136,7 @@ def _walk_links(root: Path, path: str) -> Path:
             walked = []
         else:
             walked.pop()
-        need_dir = _names_dir(need_dir, text, pending)
+        need_dir = _names_dir(need_dir, text, pending, True)
         pending = _parts(text) + pending
     _require_dir(need_dir, lambda: root.joinpath(*walked).is_dir(), path, walked)
     return root.joinpath(*walked)
