@@ -54,11 +54,11 @@ def replace_pairs(text: str, opener: re.Pattern[str], closer: re.Pattern[str], r
     return "".join(out) + text[pos:]
 
 
-_CASE_WORDS = r"|(?<![\w$.-])(?:case|esac)(?![\w.-])"  # a mark too: the ``)`` of a case pattern closes no substitution
+_CASE_WORDS = r"|;;|(?<![\w$.-])(?:case(?=[ \t\n])|esac(?![\w.=-]))"  # marks too: ``case`` the keyword, not ``case=1``, and ``;;`` which ends a clause
 _QUOTE_MARKS = re.compile(r"[\\'\"\n#$()`}]" + _CASE_WORDS)
 _SCOPES = {"(": "(", "{": "{"}  # the character after a `$` that opens a scope
 _CLOSERS = {")": "(", "}": "{["}  # `[` is a ``${`` inside double quotes, where a single quote is plain text
-_COMMAND = ("(", "`", "C")  # the top of a stack where the shell reads commands: ``C`` is a ``case`` inside a ``$(``, whose patterns end in a ``)``
+_COMMAND = ("(", "`", "C", "D")  # the top of a stack where the shell reads commands: ``C`` is a ``case`` inside a ``$(`` reading patterns, which end in a ``)``, and ``D`` its clause commands, up to the ``;;``
 _COMMAND_KEYWORDS = ("then", "do", "else", "elif", "if", "while", "until")
 
 #: The delimiter of a heredoc after ``<<``: group 1 is the quote of a word that is one quoted piece (group 2 is then its text), else empty and group 2 is the word as written, unquoted and quoted pieces side by side (``EOF"-END"``, ``'A''B'``).
@@ -76,22 +76,34 @@ def dequote_word(word: str) -> str:
 
 
 def _at_command(text: str, at: int) -> bool:
-    """Whether a word at ``at`` starts a command: at the start, after ``;&|(){`` a newline or a backtick, or after a keyword such as ``then``."""
-    while at and text[at - 1] in " \t":
-        at -= 1
-    if not at or text[at - 1] in ";&|(){\n`":
-        return True
-    return any(text.endswith(k, 0, at) and not (at > len(k) and (text[at - len(k) - 1].isalnum() or text[at - len(k) - 1] in "_-.$")) for k in _COMMAND_KEYWORDS)
+    """Whether a word at ``at`` starts a command: at the start, after ``;&|(){`` a newline or a backtick, or after a keyword such as ``then`` that itself starts a command (``echo then case`` has none)."""
+    while True:
+        while at and text[at - 1] in " \t":
+            at -= 1
+        if not at or text[at - 1] in ";&|(){\n`":
+            return True
+        for k in _COMMAND_KEYWORDS:
+            if text.endswith(k, 0, at) and not (at > len(k) and (text[at - len(k) - 1].isalnum() or text[at - len(k) - 1] in "_-.$")):
+                at -= len(k)
+                break
+        else:
+            return False
 
 
 def _case_scope(text: str, m: re.Match[str], quote: str) -> str:
-    """The quote stack after ``case`` or ``esac`` at the start of a command inside a ``$(``: ``C`` stands for the ``case``, where a ``)`` ends a pattern and pops nothing, until its ``esac``."""
-    top = quote[-1:]
-    if top not in ("(", "C") or not _at_command(text, m.start()):
+    """The quote stack after ``case``, ``esac`` or ``;;`` inside a ``$(``.
+
+    A ``case`` at the start of a command pushes ``C``, where a ``)`` ends a pattern and pops nothing but turns ``C`` into ``D``, the commands of the clause; ``;;`` turns ``D`` back into ``C``, so a ``case`` there is a pattern.
+    An ``esac`` at the start of a command pops ``C`` or ``D``.
+    """
+    top, mark = quote[-1:], m.group()
+    if mark == ";;":
+        return quote[:-1] + "C" if top == "D" else quote
+    if top not in ("(", "C", "D") or not _at_command(text, m.start()):
         return quote
-    if m.group() == "case":
-        return quote + "C"
-    return quote[:-1] if top == "C" else quote
+    if mark == "case":
+        return quote + "C" if top != "C" else quote
+    return quote[:-1] if top != "(" else quote
 
 
 def _starts_word(text: str, at: int) -> bool:
@@ -139,6 +151,8 @@ def _bracket(quote: str, mark: str) -> str:
     top = quote[-1:]
     if mark == "(":
         return quote + "(" if top == "(" else quote
+    if top == "C":  # the ``)`` of a pattern: the clause's commands follow
+        return quote[:-1] + "D" if mark == ")" else quote
     return quote[:-1] if top in _CLOSERS[mark] else quote
 
 
@@ -160,7 +174,7 @@ def _quote_step(text: str, m: re.Match[str], quote: str) -> tuple[str, int]:
         return quote, at + (top != "'")
     if mark == "$":
         return _scope_after_dollar(text, at, quote)
-    if mark in ("(", ")", "}", "case", "esac"):
+    if mark in ("(", ")", "}", "case", "esac", ";;"):
         return (_case_scope(text, m, quote) if len(mark) > 1 else _bracket(quote, mark)), at
     if mark == "`":
         return _backtick(quote), at

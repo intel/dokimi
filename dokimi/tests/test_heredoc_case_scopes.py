@@ -27,6 +27,7 @@ CASE_LINES = [
     pytest.param("""echo "$(case x in x) printf '%s' "<<EOF";; esac)\"""", id="a pattern ends in a )"),
     pytest.param("""echo "$(case x in (x) printf '%s' "<<EOF";; esac)\"""", id="a parenthesised pattern balances"),
     pytest.param("""echo "$(case x in x) case y in y) printf '%s' "<<EOF";; esac;; esac)\"""", id="a case in a case"),
+    pytest.param("""echo "$(case x in x) case y in y) :;; esac;; z) printf '%s' "<<EOF";; esac)\"""", id="a pattern after the inner esac still ends in a )"),
     pytest.param("""echo "$(case x in x) echo esac "<<EOF";; esac)\"""", id="esac as an argument ends nothing"),
     pytest.param("""echo "$(if true; then case x in x) printf '%s' "<<EOF";; esac; fi)\"""", id="a case after then"),
     pytest.param("""echo "$(printf '%s' "<<EOF")\"""", id="no case: the quotes of a substitution are its own"),
@@ -60,6 +61,36 @@ def test_a_heredoc_after_the_esac_of_a_substitution_is_opened() -> None:
     assert _split(text) == [line, "ls"]
     assert _walk(text) == 'echo "$(case x in x) :;; esac)" \nls\n'
     assert _without_heredoc_bodies(text) == f"{line}\nls\n"
+
+
+NOT_A_CASE_KEYWORD = [
+    pytest.param('echo "$(case=1)"', id="case= is an assignment"),
+    pytest.param('echo "$(echo then case)"', id="case closing the substitution after then"),
+    pytest.param('echo "$(echo then case x)"', id="case after then as an argument"),
+    pytest.param('echo "$(echo do case x)"', id="case after do as an argument"),
+    pytest.param('echo "$(echo if else case x)"', id="case after two keywords as arguments"),
+    pytest.param('echo "$(case x in\ncase) :;;\nesac)"', id="a pattern named case on a line of its own"),
+    pytest.param('echo "$(case x in\nesac) :;;\nesac)"', id="a pattern named esac"),
+    pytest.param('echo "$(case x in x) case=1;; esac)"', id="an assignment in a clause"),
+    pytest.param('echo "$(case x in x) :;;\ncase) :;;\nesac)"', id="a pattern named case after a ;;"),
+    pytest.param('echo "$(case x in x) :;;\ncase | y) :;;\nesac)"', id="a pattern case before a | after a ;;"),
+    pytest.param('echo "$(case x in\ncase | y) :;;\nesac)"', id="a pattern case before a | after in"),
+    pytest.param('echo "$(case x in x) :;; esac; case y in y) :;; esac)"', id="two cases in a row"),
+]
+
+
+@pytest.mark.parametrize("line", NOT_A_CASE_KEYWORD)
+def test_a_word_that_is_no_case_keyword_opens_no_case_scope_before_a_real_heredoc(line: str) -> None:
+    text = f"{line} <<EOF\ncat DECOY.md\nEOF\ncat AGENTS.md\n"
+    assert _split(text) == [f"{line} <<EOF", "cat AGENTS.md"]
+    assert _walk(text) == f"{line} \ncat AGENTS.md\n"
+    assert _without_heredoc_bodies(text) == f"{line} <<EOF\ncat AGENTS.md\n"
+
+
+def test_a_case_in_a_clause_of_a_case_closes_with_its_own_esac() -> None:
+    line = 'echo "$(case x in x) case y in y) :;; esac;; esac)"'
+    text = f"{line} <<EOF\ncat DECOY.md\nEOF\ncat AGENTS.md\n"
+    assert _split(text) == [f"{line} <<EOF", "cat AGENTS.md"]
 
 
 def test_case_as_an_argument_opens_no_case() -> None:
