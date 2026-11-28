@@ -791,6 +791,16 @@ def test_decoded_escapes_beyond_the_report_cap_are_counted(tmp_path):
     assert "2 more" in messages[-1]
 
 
+@pytest.mark.parametrize("literal, listed, rest", [(6, 5, "SKILL.md: 7 more"), (2, 2, "SKILL.md front matter: 3 more")])
+def test_literal_and_decoded_characters_share_the_five_per_file_limit(tmp_path, literal, listed, rest):
+    """#1341: one ``SKILL.md`` names five hidden characters, literal ones first in file order, and one count."""
+    lines = [f"k{i}: a\u202eb" for i in range(literal)]
+    messages = _front_messages(tmp_path, _DESC, *lines, 'when_to_use: "' + (_BS + "u202e") * 6 + '"')
+    assert [m.startswith("SKILL.md line ") for m in messages[:5]] == [True] * listed + [False] * (5 - listed)
+    assert len(messages) == 6
+    assert messages[-1].startswith(rest)
+
+
 def test_literal_character_is_reported_once_not_twice(tmp_path):
     """#1334: the raw scan reports a literal character, so the decoded scan leaves it."""
     assert len(_front_messages(tmp_path, _DESC, "when_to_use: \"Use when x\u202ey\"")) == 1
@@ -823,12 +833,12 @@ def test_controls_are_clean_beside_a_real_escape_and_a_literal_is_reported_once(
 
 def test_broken_or_missing_front_matter_adds_no_decoded_finding(tmp_path):
     """#1334: front matter that is absent, unclosed or invalid YAML adds no decoded finding; the loader names it."""
-    from dokimi.external.content_checks import _front_matter_hits
+    from dokimi.external.content_checks import _front_matter_found
 
-    assert _front_matter_hits("") == []
-    assert _front_matter_hits("# no front matter " + _BS + "u202e\n") == []
-    assert _front_matter_hits("---\nname: [unclosed " + _BS + "u202e\n---\n") == []
-    assert _front_matter_hits("---\nname: x " + _BS + "u202e\n") == []
+    assert _front_matter_found("") == []
+    assert _front_matter_found("# no front matter " + _BS + "u202e\n") == []
+    assert _front_matter_found("---\nname: [unclosed " + _BS + "u202e\n---\n") == []
+    assert _front_matter_found("---\nname: x " + _BS + "u202e\n") == []
 
 
 def test_literal_character_in_a_comment_does_not_hide_a_decoded_escape(tmp_path):
@@ -892,10 +902,10 @@ def test_control_characters_in_a_key_are_escaped_in_the_warning(tmp_path):
 
 def test_many_escaped_quotes_are_read_in_linear_time():
     """#1341: the opening quote is found without copying the scalar for each escaped quote."""
-    from dokimi.external.content_checks import _front_matter_hits
+    from dokimi.external.content_checks import _front_matter_found
 
     big = (_BS + '"') * 200_000
-    assert _front_matter_hits(f'---\nname: s1\ndescription: "{big}"\n---\n') == []
+    assert _front_matter_found(f'---\nname: s1\ndescription: "{big}"\n---\n') == []
 
 
 def test_escape_after_an_escaped_line_break_and_a_blank_line_is_reported(tmp_path):

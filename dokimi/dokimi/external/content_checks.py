@@ -225,8 +225,11 @@ def _hidden_indices(text: str) -> list[int]:
     return sorted(found + [i for run in kept.values() if len(run) > FILLERS_PER_LINE for i in run])
 
 
-def _hidden_hits(where: str, text: str) -> list[Hit]:
+def _hidden_hits(where: str, text: str, decoded: list[tuple[str, str]] | None = None) -> list[Hit]:
+    """The hidden characters of ``text``, then the ``(key, character)`` pairs its front matter only holds once
+    decoded: five per file are named, literal ones first, and one count covers the rest (#1341)."""
     found = _hidden_indices(text)
+    decoded = decoded or []
     hits: list[Hit] = []
     for index in found[:REPORT_PER_FILE]:
         ch = text[index]
@@ -238,10 +241,19 @@ def _hidden_hits(where: str, text: str) -> list[Hit]:
                 f"{where} line {line}: U+{ord(ch):04X} {name} can hide text from a reader; remove it",
             )
         )
-    if len(found) > REPORT_PER_FILE:
+    for path, ch in decoded[: REPORT_PER_FILE - len(hits)]:
+        name = unicodedata.name(ch, "unnamed")
         hits.append(
-            ("hidden-unicode", f"{where}: {len(found) - REPORT_PER_FILE} more hidden characters not listed")
+            (
+                "hidden-unicode",
+                f"SKILL.md front matter {_printable(path)}: U+{ord(ch):04X} {name} written as an escape can hide text "
+                "from a reader; remove it",
+            )
         )
+    rest = len(found) + len(decoded) - len(hits)
+    if rest:
+        label = where if len(found) > REPORT_PER_FILE else "SKILL.md front matter"  # the place of what is not listed
+        hits.append(("hidden-unicode", f"{label}: {rest} more hidden characters not listed"))
     return hits
 
 
@@ -378,8 +390,9 @@ def _printable(text: str) -> str:
     return "".join(c if c.isascii() and c.isprintable() else f"\\u{ord(c):04x}" if ord(c) < 0x10000 else f"\\U{ord(c):08x}" for c in text)
 
 
-def _front_matter_hits(text: str) -> list[Hit]:
-    """Hidden characters a front matter string holds only once YAML has decoded it (``"\\u202e"``, #1334).
+def _front_matter_found(text: str) -> list[tuple[str, str]]:
+    """``(key, character)`` for each hidden character a front matter string holds only once YAML has decoded it
+    (``"\\u202e"``, #1334).
 
     Each double-quoted scalar is decoded again with its escapes marked, and only a hidden character an escape
     wrote is reported: :func:`_hidden_hits` reports a literal one. Front matter that is not valid YAML adds
@@ -397,21 +410,7 @@ def _front_matter_hits(text: str) -> list[Hit]:
         for path, node in _scalar_nodes(root):
             if node.style == '"':  # only a double-quoted scalar decodes escapes; the raw scan reads the rest
                 found += [(path, ch) for ch in _escaped_hidden_chars(source, node)]
-    hits: list[Hit] = []
-    for path, ch in found[:REPORT_PER_FILE]:
-        name = unicodedata.name(ch, "unnamed")
-        hits.append(
-            (
-                "hidden-unicode",
-                f"SKILL.md front matter {_printable(path)}: U+{ord(ch):04X} {name} written as an escape can hide text "
-                "from a reader; remove it",
-            )
-        )
-    if len(found) > REPORT_PER_FILE:
-        hits.append(
-            ("hidden-unicode", f"SKILL.md front matter: {len(found) - REPORT_PER_FILE} more hidden characters not listed")
-        )
-    return hits
+    return found
 
 
 def _holds_skill(folder: Path) -> bool:
@@ -469,7 +468,5 @@ def skill_md_content_findings(skill_md: Path, *, at_root: bool = False) -> list[
             continue  # unreadable or not UTF-8: a bundled file is skipped unread, SKILL.md is the loader's
         where = path.relative_to(skill_dir).as_posix()
         hits += _legacy_hits(where, text)
-        hits += _hidden_hits(where, text)
-        if path == skill_md:
-            hits += _front_matter_hits(text)
+        hits += _hidden_hits(where, text, _front_matter_found(text) if path == skill_md else None)
     return hits
