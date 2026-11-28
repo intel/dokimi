@@ -119,6 +119,13 @@ Two checks, both `warn`:
   `replacement` are the vendor's, verbatim, or empty when it gives none. An entry also lists
   the vendor's alias of a listed ID (`claude-opus-4-0` for `claude-opus-4-20250514`), with
   the same status and date.
+  The check reads every mention of a listed ID as a use of it. A line that documents a
+  retirement (a row of a retired-models table) or shows the old side of a migration
+  (`# Before`, `# Old`) is reported too, since a heading or comment label is a guess and
+  would hide a real call placed under it. The advice is conditional (`if this text calls the
+  model, use X`), so it does not tell you to replace an ID that the text means to name. A
+  catalog that documents model history can leave the check out with
+  `--ignore legacy-model-id`.
 - **`hidden-unicode`**: a bidi control (U+202A to U+202E, U+2066 to U+2069), a bidi mark (U+200E, U+200F,
   U+061C) with no Hebrew or Arabic letter as the nearest letter on either side in its line, a Unicode tag character (U+E0000 to U+E007F), a stray
   zero-width character (U+200B, U+2060, or a U+FEFF after the start of the file), a soft hyphen (U+00AD), an
@@ -127,7 +134,7 @@ Two checks, both `warn`:
   U+E0100 to U+E01EF) is reported at the start of the text, after another selector, or after an ASCII
   character other than a keycap base (`#`, `*`, `0` to `9`), or after a non-ASCII character that is not a symbol
   or an ideograph (a letter, a no-break space); after an emoji, a symbol or an ideograph it is not. U+034F is not reported beside a non-ASCII letter or mark, U+115F and U+1160 beside Hangul (jamo, compatibility and Extended-A/B jamo, syllables,
-  halfwidth), and U+2800 beside Braille. Each is reported with its line and codepoint; five
+  halfwidth), and U+2800 beside Braille. When a line holds more than three of the exempt U+034F, U+115F and U+1160, all of them on that line are reported (U+2800 is not counted). Each is reported with its line and codepoint; five
   per file are listed. A zero-width joiner (U+200C, U+200D) is not reported next to an emoji
   or symbol (U+2600 to U+27BF, U+1F000 to U+1FAFF) or in Arabic and Indic script, where it is correct.
   Vendored folders (`site-packages`, `node_modules`, `.venv` and the like) are not scanned, and
@@ -405,6 +412,21 @@ names a planned, paid follow-up command (a model run over the candidates), which
 yet available; its flags may change before it lands. The thresholds are conservative and
 the section is a shortlist, not a judgement.
 
+### Repair receipt (`catalog repair-receipt`)
+
+`catalog repair-receipt BEFORE AFTER EDITED [--out FILE]` compares two saved
+`catalog check --format json` (or `--json`) reports, one taken before an edit and one after, and
+prints the findings the edit `cleared`, `added` and `retained`. `EDITED` is the file
+you changed; it is recorded as given. It runs no scan: the two scans are yours, so a
+standalone `catalog check` still needs one. A finding is identified by its whole row,
+the skill's `relpath` plus the finding's `level`, `code` and `message`, with the line
+numbers in the message left out. A finding that only moved lines is therefore retained,
+shown at its new line, and a message that changed wording is one cleared row and one
+added row. `counts` are rows, not files: one script with two warnings counts two. A row
+that occurs twice before and once after is cleared once and retained once; among such
+identical findings the receipt does not say which copy cleared. A file that is not a
+`catalog check` report is a usage error.
+
 ### Network checks (`--online`, opt in)
 
 `catalog check` opens no connection by default. `--online` adds two checks that
@@ -478,6 +500,16 @@ A large catalog is easier to scan one skill at a time:
   checked against this run's value, so lowering it can fail a resumed `--strict` scan whose receipt is
   still valid. `--ignore listing-over-budget` drops the warning, the exit and the line that carries the total
   (the report keeps it); it is not in a row's `ignored`, so adding or dropping it does not redo a resumed row.
+  Over the cap, the warning also names the largest entries, as many of the biggest as it takes to cover the
+  excess and at most five (equal sizes by name): `largest entries: name (N chars), ...`; the same entries are
+  `listing.largest` (`name`, `chars`) in the JSON report, followed by how many of the excess characters they account
+  for (`covered` of `excess`). When five entries do not cover the excess, the rest is still over the cap: `covered` says
+  by how much. `top3_covered` and `top5_covered` are what the three and the five largest entries cover (at most `excess`), and `top3_share` and `top5_share` the same as a share of `excess`; the warning prints both.
+  For example, a catalog of one skill `accents` with the description `Use when checking café prices.` lists
+  `accents: Use when checking café prices.`, 39 characters: `--listing-budget 40` and `39` are silent, and
+  `--listing-budget 38` prints `warn listing-over-budget: the skill listing is 39 characters, over the
+  --listing-budget of 38; largest entries: accents (39 chars) (together 1 of the 1 characters over the cap; the three largest cover 1 (100.0%), the five 1 (100.0%))` and still exits 0
+  (1 with `--strict`), with or without `--per-skill`.
 - A `SKILL.md` inside another skill's directory is marked with `nested_in`
   (the enclosing skill's path) in JSON and with a `note` in text. It is counted
   by default; `--skip-nested` leaves it out of the scan.
