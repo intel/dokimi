@@ -12,6 +12,7 @@ from dokimi.dashboard.aggregator import (
     ProductSnapshot,
     QuestionResult,
     ResultsAggregator,
+    _result_files,
 )
 from dokimi.dashboard.markdown_renderer import render_dashboard, save_dashboard_markdown, save_dashboard_json
 from dokimi.eval.stats import paired_summary
@@ -66,6 +67,18 @@ def test_aggregator_finds_eval_files(tmp_path):
     assert p.avg_with_docs == 75.0
     assert p.avg_without_docs == 55.0
     assert p.avg_delta == 20.0
+
+
+def test_the_result_files_of_a_listable_tree_are_the_three_rglobs(tmp_path):
+    names = ["eval/a.json", "x/eval/b.json", "eval/eval_c.json", "eval_d.json", "y/eval_e.json", "evaluations/f.json",
+             "z/evaluations/g.json", "eval/n/h.json", "evaluations/i.txt", "other/j.json", "eval/k.json/l", "m.json"]
+    for name in names:
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text("{}", encoding="utf-8")
+    expected = [*tmp_path.rglob("eval/*.json"), *tmp_path.rglob("eval_*.json"), *tmp_path.rglob("evaluations/*.json")]
+    found = _result_files(tmp_path)
+    assert sorted(found) == sorted(expected) and len(found) == 9  # eval/eval_c.json is in two of the three lists
+    assert _result_files(tmp_path / "eval" / "a.json") == [] == _result_files(tmp_path / "absent")
 
 
 # Two pairs, a question scored in the context arm only, one in the baseline arm only.
