@@ -38,10 +38,15 @@ class HeldGuidance:
 
     def _walk(self) -> tuple[dict[str, str], frozenset[str]]:
         """Each link of the workspace as it is now (its path, absolute from the real root, and where it points), and
-        its directories that are no link; the paths are keyed as ``os.path.normcase`` writes them (lower case on Windows)."""
+        its directories that are no link; the paths are keyed as ``os.path.normcase`` writes them (lower case on Windows).
+        A directory that cannot be listed raises its OSError (the directory and the reason): its links are not skipped."""
         links: dict[str, str] = {}
         dirs_here = {os.path.normcase(self.root)}
-        for here, dirs, names in os.walk(self.root):
+
+        def unlistable(error: OSError) -> None:
+            raise error
+
+        for here, dirs, names in os.walk(self.root, onerror=unlistable):
             if here == self.root and ".git" in dirs:
                 dirs.remove(".git")
             for name in (*dirs, *names):
