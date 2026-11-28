@@ -341,7 +341,8 @@ def _emit_check(args: argparse.Namespace, report: dict, failed: bool) -> None:
         bad = bool(row["error"]) or any(f["code"] == "unreadable" for f in row["findings"]) or (
             fails_on_finding(row, fail_on)) or (
             args.strict and (row["state"] == "error" or unrestricted_and_risky(row)))
-        findings = [cli_output.finding(f["level"], f["code"], f["message"], file, script=f.get("script")) for f in row["findings"]]
+        findings = [cli_output.finding(f["level"], f["code"], f["message"], file, f.get("line"),
+                                      script=f.get("script"), path=f.get("path"), sparse=True) for f in row["findings"]]
         if row["error"]:
             findings.insert(0, cli_output.finding("error", "load-error", str(row["error"]), file))
         subjects.append({"subject": row["name"], "verdict": "fail" if bad else "pass", "findings": findings})
@@ -599,6 +600,9 @@ def register(sub, positive_int, eval_sub) -> None:
     from dokimi.commands.routing_compare import add_routing_compare
 
     add_routing_compare(catalog_sub)  # catalog routing-compare: two saved runs (#710)
+    from dokimi.commands.repair_receipt import add_repair_receipt
+
+    add_repair_receipt(catalog_sub)  # catalog repair-receipt: two saved scans (#960)
 
     from dokimi.commands import catalog_novelty
 
