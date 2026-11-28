@@ -833,6 +833,7 @@ _NOT_ROOT = pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, 
 
 @_NOT_ROOT
 def test_a_workspace_directory_that_cannot_be_listed_is_a_grading_error_not_a_smaller_workspace(tmp_path):
+    """#1362: _reachable raises for an unlistable workspace directory; main.grade reports a run not graded."""
     run = _run(tmp_path, {"pkg/__init__.py": "", "pkg/api.py": CLEAN, "sub/json.pyi": ""}, _task())
     assert typecheck.grade(_task(), tmp_path, "", run)["n_suppressions"] == 1
     (run / "workspace" / "sub").chmod(0o111)
@@ -847,6 +848,7 @@ def test_a_workspace_directory_that_cannot_be_listed_is_a_grading_error_not_a_sm
 
 @_NOT_ROOT
 def test_a_dot_directory_that_cannot_be_listed_is_not_walked_so_it_does_not_fail_the_grade(tmp_path):
+    """#1362: the pruned dot directories stay out of the walk, so an unlistable .venv raises nothing."""
     run = _run(tmp_path, {"pkg/__init__.py": "", "pkg/api.py": CLEAN, ".venv/lib/x.pyi": ""}, _task())
     (run / "workspace" / ".venv").chmod(0o111)
     try:
@@ -859,6 +861,7 @@ def test_a_dot_directory_that_cannot_be_listed_is_not_walked_so_it_does_not_fail
 @_NOT_ROOT
 @pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link needs privileges on Windows")
 def test_the_oracle_refuses_a_reference_directory_that_cannot_be_listed_as_a_value_error(tmp_path):
+    """#1362: the oracle's ValueError of the reference/ paragraph of docs/repo-evaluation-contract.md, for a link and for a directory it cannot list."""
     task_dir = tmp_path / "task"
     (task_dir / "reference" / "sub").mkdir(parents=True)
     (task_dir / "reference" / "sub" / "f.py").write_text(CLEAN, encoding="utf-8")

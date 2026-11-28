@@ -147,6 +147,7 @@ def test_guidance_read_leaves_out_a_file_the_arm_removed(setup, monkeypatch):  #
 
 @pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="root lists a mode 111 directory")
 def test_a_workspace_directory_that_cannot_be_listed_raises_instead_of_dropping_its_links(tmp_path):
+    """#1363: HeldGuidance raises the OSError of a directory it cannot list instead of a link table without its links."""
     ws = tmp_path / "workspace"
     (ws / "sub").mkdir(parents=True)
     (ws / "sub" / "AGENTS.md").write_text("s\n")

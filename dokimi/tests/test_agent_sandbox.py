@@ -851,6 +851,7 @@ _NOT_ROOT = pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, 
 
 @_NOT_ROOT
 def test_state_of_a_tree_with_a_directory_that_cannot_be_listed_raises_its_error():
+    """#1361: a state that cannot be listed is an error, not a smaller state."""
     ws = AgentWorkspace.create()
     try:
         (ws.work / "sub").mkdir()
@@ -871,6 +872,7 @@ def test_state_of_a_tree_with_a_directory_that_cannot_be_listed_raises_its_error
 
 @_NOT_ROOT
 def test_a_solve_that_leaves_a_directory_unlistable_is_a_run_error_that_keeps_the_cost(tmp_path):
+    """#1361: the host solve reports a failed listing as the cell's error and keeps the cost."""
     obj = {"type": "result", "subtype": "success", "num_turns": 3, "total_cost_usd": 0.1,
            "usage": {"output_tokens": 50}, "modelUsage": {"claude-sonnet-4-5": {"costUSD": 0.1}}}
     held: list[Path] = []
