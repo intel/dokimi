@@ -165,6 +165,8 @@ def test_a_comment_inside_a_substitution_runs_to_the_end_of_its_line(command, pa
     ("echo $(printf $'a\\' # hi') > out.txt", ["out.txt"]),
     ("echo \\$'a\\' $(echo b > inner.txt) > out.txt", ["out.txt"]),
     ("echo $(echo `echo hi # note`) > out.txt", ["out.txt"]),
+    ("echo $(printf \"it's # x\") > out.txt", ["out.txt"]),
+    ("echo $(echo $'a'#b) > out.txt", ["out.txt"]),
 ])
 def test_a_quoted_or_escaped_hash_in_a_substitution_hides_no_redirect(command, files):
     assert written_files(command) == files
@@ -190,6 +192,20 @@ def test_an_ansi_c_string_is_read_to_its_unescaped_apostrophe(command, parts):
 def test_masking_and_parentheses_read_an_ansi_c_string_whole():
     assert shell._mask("printf $'a\\'' $(echo b)") == "printf $'a\\'' SUBST"
     assert shell.parens("(printf $'\\')'") == (1, 0)
+
+
+@pytest.mark.parametrize("command, masked", [
+    ("echo $(echo b", "echo SUBST"),
+    ("echo $(echo # a", "echo SUBST"),
+    ("echo $(printf '\\' # x)\n) > out.txt", "echo SUBST > out.txt"),
+    ("echo $(echo $x 'a' # b)\n) > out.txt", "echo SUBST > out.txt"),
+    ("echo $(echo # a` )\n) > out.txt", "echo SUBST > out.txt"),
+    ("echo $(echo `a # n` # c` )\n) > out.txt", "echo SUBST > out.txt"),
+    ("a\\ b $(c)", "a\\ b SUBST"),
+    ("echo \\$'a\\' $(echo b)", "echo \\$'a\\' SUBST"),
+])
+def test_masking_ends_a_substitution_at_its_end_and_keeps_an_escaped_pair(command, masked):
+    assert shell._mask(command) == masked
 
 
 def test_a_shell_write_is_an_edit_for_edit_matchers_only():

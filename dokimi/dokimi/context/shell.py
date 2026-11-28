@@ -48,7 +48,7 @@ class _Scan:
         self.text, self.i = command, 0
         self.cur: list[str] = []
         self.quote, self.depth, self.tick, self.test = "", 0, False, 0
-        self.tick_depth = 0  # the ``$(`` depth the open backtick started at
+        self.tick_depth = 0  # the ``$(`` depth the open backtick started at  # mutation-ok[delete-statement]: read only while tick is set, and tick is set together with it
 
     def eat(self, n: int = 1, keep: bool = True) -> None:
         if keep:
@@ -218,7 +218,7 @@ def _substitution_end(text: str, j: int) -> int:
             j, blank = _ansi_c_end(text, j), False
             continue
         elif ch in "'\"":
-            quote, blank = ch, False
+            quote, blank = ch, False  # mutation-ok[flip-bool]: the next character is read inside the quote and sets blank itself
         elif ch == "#" and blank and text[j + 1:j + 2] != ")":
             found = (_COMMENT_END if tick else _NEWLINE).search(text, j)
             j = found.start() if found else len(text)
