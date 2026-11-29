@@ -101,6 +101,16 @@ def test_the_arms_differ_only_in_the_gold_card():
     assert plan[0][1][0] == GOLD
 
 
+def test_every_arm_uses_the_same_whitespace_for_remaining_text():
+    gold = Candidate(name="gold-skill", description="First  sentence.\nSecond sentence.\nThird sentence.")
+    plan = arm_plan(gold, RIVALS)
+    assert plan[0][1][0].description == "First sentence. Second sentence. Third sentence."
+    assert plan[3][1][0].description == "First sentence. Second sentence."
+    result = run_sensitivity(gold, RIVALS, QUERIES[:1], client=_client())
+    assert result["baseline_card"] == plan[0][1][0].card
+    assert result["sentences"][2]["ablated_card"] == plan[3][1][0].card
+
+
 # --- the paired interval -----------------------------------------------------------------------
 
 def test_identical_arms_have_no_delta_and_an_interval_around_zero():

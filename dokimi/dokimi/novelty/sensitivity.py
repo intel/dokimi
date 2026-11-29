@@ -84,7 +84,8 @@ def arm_plan(gold: Candidate, competitors: list[Candidate]) -> list[tuple[str, l
     Only the gold card differs between arms; the competitors are the same in every arm, so the
     arms are paired on the query and the card-order permutation.
     """
-    arms = [("baseline", [gold, *competitors])]
+    baseline = Candidate(name=gold.name, description=" ".join(gold.description.split()))
+    arms = [("baseline", [baseline, *competitors])]
     for ablation in ablations(gold.description):
         card = Candidate(name=gold.name, description=ablation.description)
         arms.append((f"sentence {ablation.index}", [card, *competitors]))
@@ -176,7 +177,7 @@ def run_sensitivity(gold: Candidate, competitors: list[Candidate], queries: list
         "seed": seed,
         "baseline": {k: base[k] for k in ("selection_rate", "selection_rate_among_answered",
                                           "n_calls", "n_abstained", "n_failed")},
-        "baseline_card": gold.card,
+        "baseline_card": plan[0][1][0].card,
         "ci": {"level": CONFIDENCE, "method": f"paired percentile bootstrap over queries, {RESAMPLES} resamples"},
         "sentences": [],
         "largest": [],
@@ -197,7 +198,7 @@ def run_sensitivity(gold: Candidate, competitors: list[Candidate], queries: list
         result["sentences"].append({
             "index": ablation.index,
             "sentence": ablation.sentence,
-            "ablated_card": Candidate(name=gold.name, description=ablation.description).card,
+            "ablated_card": field[0].card,
             "selection_rate": arm["selection_rate"],
             "n_calls": arm["n_calls"],
             **paired,

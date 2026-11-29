@@ -7,8 +7,9 @@ SPDX-License-Identifier: Apache-2.0
 
 `skill sensitivity` asks a model to choose the skill from the same cards as
 [`skill routing --model`](skill-novelty.md#can-the-artifact-be-selected-at-all), once with the description
-whole (the baseline) and once for each sentence of it with that sentence removed. The change in
-selection rate, with a paired interval over the queries, says how much each sentence carries.
+whole (the baseline) and once for each sentence of it with that sentence removed. Every arm
+collapses whitespace in the gold description to single spaces. The change in selection rate,
+with a paired interval over the queries, says how much each sentence carries.
 
 ```bash
 python cli.py skill sensitivity skill:skills/vllm-xpu-run \
