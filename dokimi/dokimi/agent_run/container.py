@@ -29,9 +29,13 @@ def container_evidence(result: HarnessResult, root: Path, output: Path, secrets:
     metrics = result.metrics
     trace, claimed = _trace(root, output, secrets)
     assessment = _assessment(result, root)
+    tokens_in = metrics.get("prompt_tokens")
+    if result.harness == "docker-claude" and tokens_in is not None:
+        # Docker Claude reports uncached input separately. Harbor already includes its cache in prompt_tokens.
+        tokens_in += (metrics.get("cache_read_tokens") or 0) + (metrics.get("cache_write_tokens") or 0)
     return {**assessment, "transcript": trace, "claimed": claimed, "wall_s": result.elapsed_sec,
             "agent_exit": result.returncode, "cost_usd": metrics.get("cost_usd"),
-            "tokens_in": metrics.get("prompt_tokens"), "tokens_out": metrics.get("completion_tokens")}
+            "tokens_in": tokens_in, "tokens_out": metrics.get("completion_tokens")}
 
 
 def _assessment(result: HarnessResult, root: Path) -> dict[str, Any]:

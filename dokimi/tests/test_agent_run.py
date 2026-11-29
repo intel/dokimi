@@ -247,6 +247,27 @@ def test_container_timeout_before_checker_verdict_is_never_scored(tmp_path):
     assert evidence["verdict"] == "INCONCLUSIVE" and evidence["points"] is None
 
 
+def test_container_input_counts_cache_once_for_docker_and_harbor(tmp_path):
+    from dokimi.agent_run.container import container_evidence
+    from dokimi.harnesses.claude_json import _parse_claude_json
+    from dokimi.harnesses.command import harbor_usage
+
+    record = {"type": "result", "usage": {"input_tokens": 4, "output_tokens": 1,
+                                         "cache_read_input_tokens": 3, "cache_creation_input_tokens": 2}}
+    usage = _parse_claude_json(json.dumps(record), "task", "m", 1)
+    assert usage is not None
+    results = (
+        HarnessResult("docker-claude", "task", [], 0, 1, 1, True, metrics=usage.as_metrics_dict()),
+        HarnessResult("terminal-bench:claude-code", "task", [], 0, 1, 1, True,
+                      metrics=harbor_usage({"n_input_tokens": 9, "n_cache_tokens": 5, "n_output_tokens": 1})),
+        HarnessResult("docker-claude", "task", [], 0, 1, 1, True),
+    )
+    rows = [container_evidence(result, tmp_path, tmp_path, []) for result in results]
+    assert [row["tokens_in"] for row in rows] == [9, 9, None]
+    assert [row["tokens_out"] for row in rows] == [1, 1, None]
+
+
+
 def test_missing_docker_is_inconclusive(tmp_path, monkeypatch):
     from dokimi.agent_run import runner
 
