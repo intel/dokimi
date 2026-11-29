@@ -151,6 +151,9 @@ def _validate_judge_pair(control: Dict[str, Any], plugin: Dict[str, Any]) -> lis
 
 def _warnings(control: Dict[str, Any], plugin: Dict[str, Any]) -> list[str]:
     warnings: list[str] = []
+    asks = sum(1 for side in (control, plugin) for r in _section(side, "evaluations") if r.expected_outcome == ASK)
+    if asks:
+        warnings.append(f"{asks} ask question(s) left out of the plugin delta: graded by the ask rubric, not paired")
     if control.get("plugin_set", "none") != "none":
         warnings.append(
             "baseline artifact plugin_set is not 'none'; result is plugin-set delta, "

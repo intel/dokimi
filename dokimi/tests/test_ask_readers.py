@@ -120,3 +120,33 @@ def test_paired_summary_counts_answer_pairs_only():
                               _ev("k1", {CONTEXT: 10, BASELINE: 90}, "ask")])
     assert (summary.paired, summary.total) == (1, 1)
     assert summary.delta_mean == 20.0
+
+
+def test_regression_gate_ignores_ask_rows(tmp_path, monkeypatch, capsys):
+    """An ask question's score drop must not trip the answer regression gate; no answer row moved here."""
+    import json
+
+    from dokimi.cli import build_parser
+    from dokimi.commands import baseline as baseline_mod
+
+    monkeypatch.setattr(baseline_mod, "BASELINES_DIR", tmp_path / "baselines")
+
+    def ev(rows):
+        return {"judge_provider": "p", "judge_model": "m", "run_metadata": {"answer_provider": "p",
+                                                                             "answer_model": "m"},
+                "evaluations": rows}
+
+    answer = {"question_id": "q1", "question_text": "How?", "with_docs": {"aggregate": 80.0},
+              "without_docs": {"aggregate": 60.0}, "delta": 20.0}
+    ask_base = {"question_id": "k1", "question_text": "Which?", "expected_outcome": "ask",
+                "with_docs": {"aggregate": 90.0}, "without_docs": {"aggregate": 10.0}, "delta": 80.0}
+    ask_cur = {**ask_base, "with_docs": {"aggregate": 10.0}, "without_docs": {"aggregate": 10.0}, "delta": 0.0}
+    (tmp_path / "base.json").write_text(json.dumps(ev([answer, ask_base])), encoding="utf-8")
+    (tmp_path / "cur.json").write_text(json.dumps(ev([answer, ask_cur])), encoding="utf-8")
+    parser = build_parser()
+    save = parser.parse_args(["baseline", "save", "--from-eval", str(tmp_path / "base.json"), "--name", "b"])
+    save.func(save)
+    args = parser.parse_args(["baseline", "compare", "--baseline", "b", "--eval", str(tmp_path / "cur.json"),
+                              "--max-context-drop", "5"])
+    args.func(args)
+    assert "No notable changes" in capsys.readouterr().out

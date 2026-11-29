@@ -352,12 +352,15 @@ def cmd_baseline_compare(args: argparse.Namespace) -> None:
     entry = _pick_entry(args, baselines, eval_data)
     baseline_data = _read_json_object(Path(entry["path"]))
 
-    from dokimi.records import records
+    from dokimi.records import ASK, records
 
     # Read both record lists before the model checks: a malformed file is an InputError (exit 2), not the --strict verdict.
-    baseline_records = records(baseline_data.get("evaluations", []), source=entry["path"], kind="evaluations")
+    # Ask questions are graded by their own rubric: the compare and the regression gate see the answer rows only.
+    baseline_records = [e for e in records(baseline_data.get("evaluations", []), source=entry["path"], kind="evaluations")
+                        if e.expected_outcome != ASK]
     baseline_evals = {e.key: e for e in baseline_records}
-    current_evals = records(eval_data.get("evaluations", []), source=str(eval_path), kind="evaluations")
+    current_evals = [e for e in records(eval_data.get("evaluations", []), source=str(eval_path), kind="evaluations")
+                     if e.expected_outcome != ASK]
 
     _report_model_checks(args, entry, baseline_data, eval_data)
 
