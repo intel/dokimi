@@ -14,6 +14,7 @@ command another one runs: ``find -exec sed -i ... {} +`` and ``xargs sed -i`` ar
 
 from __future__ import annotations
 
+import posixpath
 import re
 import shlex
 from pathlib import Path
@@ -410,6 +411,39 @@ def program(command: str) -> str:
 def step_text(segment: str) -> str:
     """The command of a segment as the agent wrote it, without the compound-command syntax."""
     return clean(segment) or segment.strip()
+
+
+def write_directories(parts: list[tuple[str, str]], initial: str | None) -> tuple[list[str | None], str | None]:
+    """Directories for file identity in a split call. A literal ``cd <path> &&`` anchors
+    the remaining commands in its list. The ending directory is unknown if the call may have moved it.
+    """
+    directory: str | None = initial
+    out: list[str | None] = []
+    outer: list[tuple[str | None, bool]] = []
+    moved = False
+    for segment, separator in parts:
+        opens, closes = parens(segment)
+        outer.extend([(directory, moved)] * opens)
+        out.append(directory)
+        words = _words(segment)
+        command = words[0] if words else ""
+        if command == "cd" and not re.search(r"[|&]", segment) and separator != "&":
+            target = words[-1]
+            literal = len(words) == 2 or (len(words) == 3 and words[1] == "--")
+            if (literal and separator == "&&" and target and not target.startswith(("-", "~"))
+                    and not any(char in segment for char in "$`*?[]{}<>")):
+                directory = (posixpath.normpath(posixpath.join(directory or "", target))
+                             if directory is not None or posixpath.isabs(target) else None)
+            else:
+                directory = None
+            moved = True
+        elif command in ("pushd", "popd", "source", ".", "eval"):
+            directory, moved = None, True
+        for _ in range(min(closes, len(outer))):
+            directory, moved = outer.pop()
+        if moved and separator != "&&":
+            directory = None
+    return out, None if moved else initial
 
 
 def written(segment: str) -> str:

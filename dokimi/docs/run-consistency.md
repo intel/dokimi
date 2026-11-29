@@ -161,7 +161,11 @@ The label is made from the trace alone, in the order its calls were made:
   before the command), so that file counts as seen; the trace does not say whether an
   earlier command in a chain stopped the redirect from running.
 * A path is compared after `./` and `..` are resolved. Symlinks, `~`, and an absolute
-  and a relative spelling of one file are not matched up.
+  and a relative spelling of one file are not matched up unless the trace gives a directory
+  for the relative path. A recorded starting directory or a literal `cd <path> &&` can
+  identify Bash writes while `file_path` still matches the captured spelling. A relative replacement after
+  an unresolved directory change receives no label. A later Bash call starts at an
+  unknown directory if an earlier call may have moved its shell.
 
 `change` is a reserved key: it is not an input regex, and a value other than `add`
 or `modify` is refused. A matcher with `change` and no `tool` matches any write

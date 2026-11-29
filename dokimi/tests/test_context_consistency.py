@@ -733,6 +733,54 @@ def test_a_shell_write_is_an_add_or_a_modify(cmd, want):
     assert _changes(("Bash", {"command": cmd})) == want
 
 
+@pytest.mark.parametrize("separate_calls", [False, True])
+def test_shell_write_identity_uses_the_directory_without_changing_matcher_input(separate_calls):
+    commands = ["cd /w/one && echo x > tests/a.py", "cd /w/two && echo y > tests/a.py"]
+    if not separate_calls:
+        commands = ["; ".join(commands)]
+    run = _run("r", *(("Bash", {"command": command}) for command in commands))
+    assert [(event.change, event.input["file_path"]) for event in run.events] == [
+        ("add", "tests/a.py"), ("add", "tests/a.py"),
+    ]
+    contract = parse_contract({"actions": {"edit_test": {"change": "modify", "file_path": r"^tests/"}},
+                               "rules": [{"forbids": "edit_test"}]})
+    assert check_contract(run, contract) == []
+
+
+def test_relative_shell_write_can_match_an_earlier_absolute_path_in_a_known_directory():
+    read = ("Read", {"file_path": "/w/one/tests/a.py"})
+    write = ("Bash", {"command": "cd /w && cd one && echo x > tests/./a.py"})
+    assert _changes(read, write) == ["modify"]
+
+
+def test_unknown_shell_directory_leaves_relative_replacement_unlabelled():
+    write = ("Bash", {"command": 'cd "$D" && echo x > tests/a.py'})
+    assert _changes(write) == []
+
+
+def test_the_trace_start_directory_resolves_relative_shell_changes():
+    trace = _trace(
+        ("Read", {"file_path": "/w/sub/tests/a.py"}),
+        ("Bash", {"command": "cd sub && echo x > tests/a.py"}),
+    )
+    init, calls = trace.split("\n", 1)
+    raw = json.dumps({**json.loads(init), "cwd": "/w"}) + "\n" + calls
+    assert [event.change for event in parse_run(raw).events] == ["", "modify"]
+
+
+def test_a_later_bash_call_does_not_assume_the_original_directory_after_cd():
+    run = _run("r", ("Read", {"file_path": "tests/a.py"}),
+               ("Bash", {"command": "cd /w/one && true"}),
+               ("Bash", {"command": "echo x > tests/a.py"}),
+               ("Bash", {"command": "cd /w/two && echo y > tests/a.py"}))
+    assert [event.change for event in run.events] == ["", "", "", "add"]
+
+
+def test_shell_write_identity_restores_the_parent_after_a_subshell():
+    command = "cd /w && (cd /w/one && echo x > tests/a.py) && echo y > tests/a.py"
+    assert _changes(("Bash", {"command": command})) == ["add", "add"]
+
+
 def test_a_shell_redirect_to_a_file_the_trace_saw_is_a_modify():
     seen = ("Read", {"file_path": "tests/test_new.py"})
     assert _changes(seen, ("Bash", {"command": "echo x > tests/test_new.py"})) == ["modify"]

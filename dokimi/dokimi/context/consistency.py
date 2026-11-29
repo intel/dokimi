@@ -74,6 +74,7 @@ class Event:
     call: int = -1  # the tool call this step came from; a chained command is one call and several steps
     write: str = ""  # "replace" or "modify" for a step that writes its file (see `write_mode`); "" for none
     change: str = ""  # "add" or "modify" for a write to a file the trace can place (see `label_changes`); "" for none
+    directory: str | None = ""  # shell directory for file identity; None when it cannot be placed
 
 
 @dataclass
@@ -142,6 +143,7 @@ def parse_run(raw: str, name: str = "", grain: str = "split") -> Run:
     run = Run(name)
     by_id: dict[str, list[Event]] = {}
     seen_messages: dict[str, int] = {}
+    directory = ""
     for line in raw.split(chr(10)):
         try:
             rec = json.loads(line) if line.strip() else None
@@ -157,8 +159,9 @@ def parse_run(raw: str, name: str = "", grain: str = "split") -> Run:
         content: list[Any] = raw_content if isinstance(raw_content, list) else []
         main = rec.get("parent_tool_use_id") is None
         kind = rec.get("type")
+        directory = _trace_directory(rec, directory)
         if kind == "assistant":
-            _assistant(run, rec, message, content, main, by_id, seen_messages, grain)
+            directory = _assistant(run, rec, message, content, main, by_id, seen_messages, grain, directory)
         elif kind == "user":
             _user(run, content, main, by_id)
         elif kind == "result":
@@ -171,8 +174,17 @@ def parse_run(raw: str, name: str = "", grain: str = "split") -> Run:
     return run
 
 
+def _trace_directory(record: dict[str, Any], current: str | None) -> str | None:
+    cwd = record.get("cwd")
+    if (record.get("type") == "system" and record.get("subtype") == "init"
+            and isinstance(cwd, str) and posixpath.isabs(cwd)):
+        return cwd
+    return current
+
+
 def _assistant(run: Run, rec: dict[str, Any], message: dict[str, Any], content: list[Any], main: bool,
-               by_id: dict[str, list[Event]], seen_messages: dict[str, int], grain: str) -> None:
+               by_id: dict[str, list[Event]], seen_messages: dict[str, int], grain: str,
+               directory: str | None) -> str | None:
     raw_usage = message.get("usage")
     usage: dict[str, Any] = raw_usage if isinstance(raw_usage, dict) else {}
     count = usage.get("output_tokens")
@@ -180,15 +192,16 @@ def _assistant(run: Run, rec: dict[str, Any], message: dict[str, Any], content: 
         mid = str(message.get("id") or id(rec))  # one call, many blocks
         seen_messages[mid] = max(seen_messages.get(mid, 0), int(count))
     if not main:
-        return
+        return directory
     for block in content:
         if isinstance(block, dict) and block.get("type") == "tool_use":
-            evs = _events(str(block.get("name") or ""), block.get("input"), grain)
+            evs, directory = _call_events(str(block.get("name") or ""), block.get("input"), grain, directory)
             for e in evs:
                 e.call = run.calls_made
             run.calls_made += 1
             run.events.extend(evs)
             by_id[str(block.get("id") or "")] = evs
+    return directory
 
 
 def _user(run: Run, content: list[Any], main: bool, by_id: dict[str, list[Event]]) -> None:
@@ -250,9 +263,12 @@ def label_changes(events: list[Event]) -> None:
         raw = str(ev.input.get("file_path") or ev.input.get("notebook_path") or "")
         if not raw:
             continue
-        path = posixpath.normpath(raw)
         if ev.failed and ev.tool in _TOOL_WRITES:
             continue
+        if ev.directory is None and not posixpath.isabs(raw):
+            ev.change = "modify" if ev.write == "modify" else ""
+            continue
+        path = posixpath.normpath(posixpath.join(ev.directory or "", raw))
         if ev.write:
             ev.change = "add" if ev.write == "replace" and path not in seen else "modify"
             seen.add(path)
@@ -270,16 +286,23 @@ def _text(block: Any) -> str:
 
 
 def _events(tool: str, args: Any, grain: str = "split") -> list[Event]:
+    events, _ = _call_events(tool, args, grain, "")
+    return events
+
+
+def _call_events(tool: str, args: Any, grain: str,
+                 directory: str | None) -> tuple[list[Event], str | None]:
     args = args if isinstance(args, dict) else {}
     if tool == "Bash":
-        return _bash_events(tool, args, grain)
+        return _bash_events(tool, args, grain, directory)
     kind, target = tool, ""
     for key in _TARGET_KEYS:
         if args.get(key):
             value = str(args[key])
             target = Path(value).name if key.endswith("path") else value
             break
-    return [Event(tool, kind, f"{kind}({target})" if target else kind, args, write=_TOOL_WRITES.get(tool, ""))]
+    return [Event(tool, kind, f"{kind}({target})" if target else kind, args,
+                  write=_TOOL_WRITES.get(tool, ""), directory=directory)], directory
 
 
 def _hides_status(sep: str, errexit: bool) -> bool:
@@ -380,13 +403,15 @@ def _masks(parts: list[tuple[str, str]]) -> list[bool]:
     return out
 
 
-def _bash_events(tool: str, args: dict[str, Any], grain: str) -> list[Event]:
+def _bash_events(tool: str, args: dict[str, Any], grain: str,
+                 directory: str | None) -> tuple[list[Event], str | None]:
     command = str(args.get("command") or "")
     parts = shell.split_commands(command)
     masks = _masks(parts)
+    directories, after = shell.write_directories(parts, directory)
     if grain == "split":
         out = []
-        for (seg, _), masked in zip(parts, masks, strict=True):
+        for (seg, _), masked, cwd in zip(parts, masks, directories, strict=True):
             prog = shell.program(seg)
             if not prog:
                 continue
@@ -396,13 +421,13 @@ def _bash_events(tool: str, args: dict[str, Any], grain: str) -> list[Event]:
                 ev_input = {**args, "command": text, **({"file_path": written} if written else {})}
                 target = Path(written).name if written else text
                 out.append(Event(tool, f"Bash:{prog}", f"Bash:{prog}({target})", ev_input, masked=masked,
-                                 write=shell.write_mode(seg) if written else ""))
+                                 write=shell.write_mode(seg) if written else "", directory=cwd))
         if out:
-            return out
+            return out, after
     prog = shell.program(command)
     kind = f"Bash:{prog}" if prog else "Bash"
     masked = any(m for (seg, _), m in zip(parts, masks, strict=True) if shell.program(seg))
-    return [Event(tool, kind, f"{kind}({command.strip()})" if command.strip() else kind, args, masked=masked)]
+    return [Event(tool, kind, f"{kind}({command.strip()})" if command.strip() else kind, args, masked=masked)], after
 
 
 def load_outcomes(path: Path) -> dict[str, bool]:
