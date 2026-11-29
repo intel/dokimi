@@ -27,7 +27,7 @@ from dokimi.atomic_write import write_bytes_in_place_or_atomic
 from dokimi.process_io import text_file_bytes
 # This module defines a local ``stats()`` helper, hence the ``eval_stats`` alias.
 from dokimi.eval import stats as eval_stats
-from dokimi.records import BASELINE, CONTEXT, Record, RecordError, record, records
+from dokimi.records import ASK, BASELINE, CONTEXT, Record, RecordError, record, records
 from dokimi.report.stop_note import stop_note, with_stop
 
 try:
@@ -276,10 +276,20 @@ def _sibling_answers_path(eval_path: str) -> str:
     return re.sub(r"(^|[\\/])eval(?=[\\/][^\\/]*$)", r"\1answers", eval_path, count=1)
 
 
+def _ask_note(count: int) -> list[str]:
+    if not count:
+        return []
+    noun = "question" if count == 1 else "questions"
+    return [f"_{count} ask {noun}, graded by the ask rubric, are not in the statistics below._", ""]
+
+
 def generate_report(eval_path: str, out_path: str, qa_json_out: str | None = None):
     data = _load_eval(eval_path)
 
-    evals = records(data["evaluations"], source=eval_path, kind="evaluations")
+    all_evals = records(data["evaluations"], source=eval_path, kind="evaluations")
+    # Ask questions are graded by their own rubric: the statistics are the answer rows, the count is shown.
+    ask_count = sum(1 for e in all_evals if e.expected_outcome == ASK)
+    evals = [e for e in all_evals if e.expected_outcome != ASK]
     meta = data.get("run_metadata", {})
     library = os.path.basename(eval_path).replace(".json", "")
 
@@ -308,6 +318,7 @@ def generate_report(eval_path: str, out_path: str, qa_json_out: str | None = Non
         f"_Generated: {datetime.now(tz=_TZ).strftime('%Y-%m-%d %H:%M %Z') if _TZ else datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}_",
         "",
         *stop_note(data),
+        *_ask_note(ask_count),
         "## Run Configuration",
         "| | |",
         "|---|---|",

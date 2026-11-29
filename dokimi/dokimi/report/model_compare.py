@@ -36,7 +36,7 @@ from pathlib import Path
 from typing import Any
 
 from dokimi import atomic_write, process_io
-from dokimi.records import Record, arm_answers, arm_names, arm_scores, profile_prompt_digests, read
+from dokimi.records import ASK, Record, arm_answers, arm_names, arm_scores, profile_prompt_digests, read
 from dokimi.eval.judge_context import PROTOCOL_MIXED as JUDGE_CONTEXT_MIXED
 from dokimi.eval import finite_delta, stats as arm_stats
 from dokimi.report import fmt
@@ -447,7 +447,7 @@ def extract_scores(
         if not isinstance(baseline_arm, str) or not baseline_arm:
             return []
 
-        for evaluation in _section(run_data, "evaluations"):
+        for evaluation in (e for e in _section(run_data, "evaluations") if e.expected_outcome != ASK):
             qid = evaluation.question_id
             if not evaluation.conditions or baseline_arm not in evaluation.conditions:
                 continue
