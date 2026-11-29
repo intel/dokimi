@@ -808,6 +808,7 @@ def test_npx_reports_a_local_bin_after_an_assignment_prefixed_cd(tmp_path, assig
 
 
 @pytest.mark.parametrize("command", [
+    "bash -c 'npx mytool init'",
     "sh -c 'cd /tmp/other-project && npx mytool init'",
     'bash -lc "cd /tmp/other-project && npx mytool init"',
     "/bin/bash -x -c 'npx mytool init'",

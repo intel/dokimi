@@ -644,8 +644,9 @@ def command_findings(skill_path: Path, *, at_root: bool) -> list[tuple[str, str]
     The whole file is read, so a line number is the line in the file. ``at_root``: the ``SKILL.md``
     sits in the scanned root, so no bundled file, including ``package.json``, is read.
     For a bundled skill, an example starts in the skill's folder for the bare ``npx`` exemption.
-    A directory change in the example disables the exemption for later commands in that example.
-    The audit also checks ``npx`` inside a quoted shell script or when options select a project or workspace.
+    A directory change disables the exemption for later commands in that example, including code spans
+    in the same sentence. Quoted shell scripts are always checked, even when they show no directory change.
+    The audit also checks ``npx`` when options select a project or workspace.
     """
     sources = [("SKILL.md", skill_path.read_text(encoding="utf-8-sig"))]
     own: frozenset[str] = frozenset()
