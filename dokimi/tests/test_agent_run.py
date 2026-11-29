@@ -483,6 +483,19 @@ def test_replay_sklearnex_keeps_repeat_ids_and_two_score_definitions(tmp_path, m
     assert (payload["cost"]["spent_usd"], payload["cost"]["calls"], payload["cost"]["priced"]) == (0, 0, None)
 
 
+@pytest.mark.parametrize("labels", [("run1", "run1", "run1"), ("run01", "run1", "command")])
+def test_replay_sklearnex_rejects_duplicate_explicit_repeats(tmp_path, labels):
+    r2 = tmp_path / "axpilot" / "r2"
+    r2.mkdir(parents=True)
+    (r2 / "tasks.json").write_text(json.dumps({"skx-fit": {"group": "Core"}}))
+    row = {"task": "skx-fit", "agent": "claude", "arm": "base", "pts": 100, "wall": 1,
+           "cost": 0.02, "tok": 17, "ok_c": True, "ok_i": True}
+    (r2 / "scored2.json").write_text(json.dumps([{**row, "run": label} for label in labels]))
+    with pytest.raises(InputError, match="cannot read the sklearnex pilot archive"):
+        replay(tmp_path, "sklearnex")
+
+
+
 def test_replay_toolkit_preserves_checker_failures_and_missing_sessions(tmp_path):
     tkm = tmp_path / "tkm"
     runs = tkm / "runs"

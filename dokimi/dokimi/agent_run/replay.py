@@ -39,7 +39,10 @@ def _sklearnex(folder: Path) -> list[dict[str, Any]]:
 
 
 def _sklearnex_cell(rows: list[dict[str, Any]], task: dict[str, Any], archive: Path) -> list[dict[str, Any]]:
-    known = {int(row["run"].removeprefix("run")) for row in rows if row["run"].startswith("run")}
+    explicit = [int(row["run"].removeprefix("run")) for row in rows if row["run"] != "command"]
+    known = set(explicit)
+    if len(known) != len(explicit):
+        raise ValueError("duplicate pilot session")
     unused = iter(sorted({1, 2, 3} - known))
     result = []
     for row in rows:
