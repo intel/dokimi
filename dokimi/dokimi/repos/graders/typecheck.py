@@ -3,8 +3,9 @@
 
 """``dokimi:typecheck``: the listed files type-check clean under the image's pinned mypy (contract §4.5).
 
-task.json: ``"tool": "mypy"``, ``"version"`` (exactly the image's mypy version, else a grader
-failure) and ``"paths"`` (workspace-relative files). ``pass`` is true when no error is reported
+task.json: ``"tool": "mypy"``, ``"mypy_version"`` (exactly the image's mypy version, else a grader
+failure) and ``"paths"`` (workspace-relative files). ``"version"`` is the task's revision (dokimi.provenance);
+a task that predates ``mypy_version`` still pins through ``"version"``, which is deprecated and warned about. ``pass`` is true when no error is reported
 on a listed file, every listed file exists and nothing silences mypy. Errors in other modules are not counted.
 
 It runs mypy in-process: the grader cannot start a child (the import layers allow spawns only in
@@ -36,6 +37,8 @@ from typing import Any
 # Bump when a result for the same inputs changes (a metric or ``pass``).
 VERSION = "1"
 TOOL = "mypy"
+PIN_KEY = "mypy_version"  # the task's own pin; a task's ``version`` is its revision, not the mypy version
+LEGACY_PIN_KEY = "version"  # read as the pin only when PIN_KEY is absent; deprecated (contract §4.5)
 REFERENCE_DIR = "reference"  # task dir: the files of a reference repair, copied over the workspace by oracle
 MAX_ERRORS = 50  # reported in details; the count is in the metrics
 _ERROR = re.compile(r"^(?P<file>.+?)(?::(?P<line>\d+))?(?::\d+)?: error: (?P<message>.*?)(?:\s+\[(?P<code>[\w-]+)\])?$")
@@ -54,14 +57,20 @@ def _safe_path(path: object) -> bool:
             and path.splitlines() == [path])
 
 
+def pinned_mypy(raw: dict[str, Any]) -> Any:
+    """The mypy version a task pins: ``mypy_version``, or the legacy ``version`` when that key is absent."""
+    return raw[PIN_KEY] if PIN_KEY in raw else raw.get(LEGACY_PIN_KEY)
+
+
 def task_problems(raw: dict[str, Any]) -> list[str]:
     """Problems with a ``dokimi:typecheck`` task's own fields (checked by ``eval check``)."""
     problems = []
     if raw.get("tool", TOOL) != TOOL:
         problems.append(f"tool must be {TOOL!r}: basedpyright starts a process, which the grader does not "
                         f"(the L0 check runs it), not {raw.get('tool')!r}")
-    if not isinstance(raw.get("version"), str) or not raw.get("version"):
-        problems.append('version must be the pinned mypy version, e.g. "2.4.0"')
+    pin = pinned_mypy(raw)
+    if not isinstance(pin, str) or not pin.strip():
+        problems.append(f'{PIN_KEY} must be the pinned mypy version, e.g. "2.4.0"; `version` is the revision')
     paths = raw.get("paths")
     if not isinstance(paths, list) or not paths or not all(_safe_path(p) for p in paths):
         problems.append("paths must be a non-empty list of workspace-relative file paths")
@@ -223,11 +232,16 @@ def _shadows(module: str, workspace: Path) -> bool:
     return not dists or not all(_installed_from(d, workspace) for d in dists)
 
 
+def _unlistable(error: OSError) -> None:
+    """``os.walk``'s ``onerror``: a directory that cannot be listed is an error, not a tree without its files."""
+    raise error
+
+
 def _reachable(workspace: Path, listed: list[str]):
     """``os.walk`` of the workspace without a dot directory (``.venv``, ``.git``) that holds no listed file: no import
-    names a dot directory, so mypy reads nothing under it."""
+    names a dot directory, so mypy reads nothing under it. A directory it walks and cannot list raises its OSError."""
     keep = [workspace / p for p in listed]
-    for dirpath, dirnames, filenames in os.walk(workspace):
+    for dirpath, dirnames, filenames in os.walk(workspace, onerror=_unlistable):
         dirnames[:] = [d for d in dirnames
                        if not d.startswith(".") or any(k.is_relative_to(Path(dirpath, d)) for k in keep)]
         yield dirpath, dirnames, filenames
@@ -279,8 +293,13 @@ def grade(task: dict[str, Any], task_dir: Path, answer: str, run_dir: Path | Non
     import mypy.version
     from mypy import api
 
-    if mypy.version.__version__ != task["version"]:
-        raise ValueError(f"the image's mypy is {mypy.version.__version__}, the task pins {task['version']}")
+    if PIN_KEY not in task:
+        # Deprecated: a task written before PIN_KEY existed pins through its ``version``. The note goes to the
+        # run log (stderr) so the author sees it on each grade; set ``mypy_version`` and keep ``version`` as the revision.
+        print(f"dokimi:typecheck: the mypy pin is read from `{LEGACY_PIN_KEY}`, which is deprecated; "
+              f"set `{PIN_KEY}` in task.json", file=sys.stderr)
+    if mypy.version.__version__ != pinned_mypy(task):
+        raise ValueError(f"the image's mypy is {mypy.version.__version__}, the task pins {pinned_mypy(task)}")
     linked_root = Path(run_dir or "/eval/run") / "workspace"  # unresolved: a link at the root must be seen
     workspace = linked_root.resolve()  # absolute: mypy gets these paths
     paths = [posixpath.normpath(p) for p in task["paths"]]
@@ -358,21 +377,30 @@ def oracle(task: dict[str, Any], task_dir: Path, run_dir: Path | None = None) ->
     """No reference answer: the grade reads the workspace only. A task with a ``reference/`` directory
     has its files copied over the workspace first, so the reference repair is what gets graded. A destination
     reached through a symbolic link in the workspace is refused before anything is copied. A symbolic link in the
-    reference is refused too: copytree would follow it, and the entries behind it are not walked here."""
+    reference is refused too: copytree would follow it, and the entries behind it are not walked here. A directory
+    of the reference that cannot be listed is refused the same way (a ValueError), so no link behind it goes unseen."""
     reference = task_dir / REFERENCE_DIR
     if reference.is_dir() and run_dir is not None:
         workspace = Path(run_dir) / "workspace"
         # checked even for an empty reference: copytree still copies the mode onto a linked root
         if _linked_on_the_way(workspace, workspace):
             raise ValueError("the workspace is a symbolic link; the reference would be written through it")
-        for source in reference.rglob("*"):  # directories too: copytree creates an empty one through a link
-            if source.is_symlink():
-                raise ValueError(f"reference/{source.relative_to(reference).as_posix()} is a symbolic link; "
-                                 "the reference is copied without links")
-            dest = workspace / source.relative_to(reference)
-            if _linked_on_the_way(workspace, dest):
-                raise ValueError(f"{dest.relative_to(workspace).as_posix()} would be written through a "
-                                 "symbolic link in the workspace")
+
+        def refuse(error: OSError) -> None:
+            where = Path(str(error.filename)).relative_to(reference).as_posix()
+            raise ValueError(f"{REFERENCE_DIR}{'' if where == '.' else '/' + where} cannot be listed: "
+                             f"{error.strerror}") from error
+
+        for top, dirs, names in os.walk(reference, onerror=refuse):  # directories too: copytree makes one through a link
+            for name in (*dirs, *names):
+                source = Path(top, name)
+                if source.is_symlink():
+                    raise ValueError(f"reference/{source.relative_to(reference).as_posix()} is a symbolic link; "
+                                     "the reference is copied without links")
+                dest = workspace / source.relative_to(reference)
+                if _linked_on_the_way(workspace, dest):
+                    raise ValueError(f"{dest.relative_to(workspace).as_posix()} would be written through a "
+                                     "symbolic link in the workspace")
         shutil.copytree(reference, workspace, dirs_exist_ok=True)
     return ""
 

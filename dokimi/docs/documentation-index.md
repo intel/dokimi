@@ -69,6 +69,10 @@ The [feature tree](features/README.md) links to all 39 cards, grouped by the que
   and counts what it skipped, `cli.py runs show` checks one against its schema
   or lists one run, `cli.py runs rm` and `cli.py runs gc --older-than` remove
   runs. No LLM call.
+- [run-directories.md](run-directories.md) — a run's own directory: `run.json`,
+  its plan, its result and its artifacts together, and what a stopped run
+  (signal, Ctrl-C, spend cap) still leaves: `run.json` says `incomplete`, and a
+  run with a plan has its result. No command writes one yet.
 - [opportunities.md](opportunities.md) — `cli.py report opportunities` ranks stored
   novelty, static repository, catalog evaluation, judge-validity and llms.txt findings
   into one queue of fixes with execution prompts. No LLM call.
@@ -89,6 +93,7 @@ The [feature tree](features/README.md) links to all 39 cards, grouped by the que
 - [coding-harnesses.md](coding-harnesses.md) — run executable coding tasks
   through Codex, Claude Code, or terminal-bench/Harbor harnesses and compare
   verifier pass rate against a baseline.
+- [Delivery contracts and AX replay](delivery.md) — validate a binary-only RC and compare saved source snapshots.
 - [product-experiment-replay.md](product-experiment-replay.md) — replay a frozen product experiment and its verifier evidence
 - [knowledge-runs.md](knowledge-runs.md) — ask one question set of one agent
   or model with no docs injected and grade it (`arms run --arm baseline`,
@@ -148,6 +153,9 @@ The [feature tree](features/README.md) links to all 39 cards, grouped by the que
   harness profiles, and the guidance reach probe; and how to run its task
   self-check, agent runs, report and arm comparison (`eval check`,
   `repo run`, `repo report`, `repo compare`). Tasks and graders stay in the scanned repository.
+- [llms-txt.md](llms-txt.md) — prototype: `docs llms-txt`, the static check of a docs
+  site's `llms.txt` index, its checks, output and exit code.
+- [pr-command.md](pr-command.md) — implemented: a `/dokimi run` pull request comment from a writer runs the checks and keeps one `dokimi report opportunities` comment (`actions/pr-command`, `actions/opportunities-comment`).
 - [reach-matrix.md](reach-matrix.md) — the reach conformance suite: fixture
   repositories, what each harness's vendor documentation says they load, the
   `scripts/reach_conformance.py` run and merge that produce the agent × version

@@ -60,3 +60,14 @@ def test_trigger_rewrites_recognize_legacy_providers_and_keep_bare_names(ref, mo
     args = parse_args(["eval", "triggers", "generate", "--catalog", "c", "--out", "o.json",
                        "--rewrite", "--model", ref])
     assert (args.model, args.provider) == (model, provider)
+
+
+@pytest.mark.parametrize(("adapter", "model", "provider", "fixture"), [
+    (["--model", "claude-cli/sonnet"], "sonnet", "claude-cli", False),
+    (["--model", "gpt-4o"], "gpt-4o", "openai", False),
+    (["--fixture"], None, "openai", True),
+])
+def test_delivery_scan_keeps_its_adapter_choices(adapter, model, provider, fixture):
+    args = parse_args(["delivery", "scan", "--manifest", "m.json", "--tasks", "t.json",
+                       "--corpus", "c.json", "--out", "out.json", *adapter])
+    assert (args.model, args.provider, args.fixture) == (model, provider, fixture)

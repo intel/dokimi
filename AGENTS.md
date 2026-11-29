@@ -18,6 +18,8 @@ make ci-local   # every PR CI step, read from .github/workflows/; pass/fail/skip
 make ci-local CI_LOCAL_ARGS='--offline --jobs static,typecheck'   # fast inner loop
 ```
 
+CI jobs that check repository guidance can run `dokimi repo scan . --json --fail-on=fail` from the checkout root.
+
 A change is ready for a PR when no row of the `make ci-local` table is `FAIL`.
 `ci-local` diffs against the remote whose URL is `intel/dokimi`, whatever it is
 called (`CI_LOCAL_ARGS='--remote <name>'` overrides). The full `pytest` run takes
@@ -121,9 +123,9 @@ Registries, bundled in the package (`dokimi/dokimi/`) so they ship in the wheel:
   `baselines/`. Logs, coverage files and tarballs stay local too.
 - `dokimi/data/` holds only the fixtures this repo's own tests and
   examples read: `data/skills/fastcontext/`, `data/agent_profiles/`,
-  `data/explore_tasks/`. The one other skill there, `data/skills/dokimi-design-evals/`,
-  is guidance for using dokimi itself, not a product skill; its links and
-  commands are checked by `tests/test_bundled_skills.py`. Question sets,
+  `data/explore_tasks/`. The other skills there, `data/skills/dokimi-design-evals/`
+  and `data/skills/dokimi-fix-opportunities/`, are guidance for using dokimi itself.
+  `tests/test_bundled_skills.py` checks their links and commands. Question sets,
   product skills and tasks belong in their content repository.
 - A file the package reads at run time goes inside `dokimi/dokimi/` and into
   `[tool.setuptools.package-data]`, or the installed wheel goes without it.
@@ -162,12 +164,17 @@ finds little:
 - For each test of changed behaviour, break the code it covers (flip a
   condition, drop a branch), confirm the test fails, then revert the break.
   CI's `Mutation of changed lines` job (`dokimi/scripts/mutate_changed.py`)
-  does this for the package lines a PR changes, up to 40 mutants, and lists
-  each surviving mutant in its step summary. A survivor whose module has a
-  candidate test file that did not run is `inconclusive`, not a gap. It warns,
-  it does not fail: kill
-  a survivor with an assertion, or say in the description why it is
-  equivalent. Run it locally with
+  does this for the package lines a PR changes, up to 80 mutants, and lists
+  each surviving mutant in its step summary and in one sticky PR comment,
+  updated on every push. A survivor whose module has a
+  candidate test file that did not run is `inconclusive`, not a gap. Kill a
+  survivor with an assertion; one that cannot change behaviour (equivalent)
+  takes `# mutation-ok[<operator>]: <reason>` (the Operator column of the
+  survivor) at the end of its line or alone on the line above, which waives
+  only that operator's mutants there (a waiver with no operator, an unknown
+  one or no reason waives nothing and is listed).
+  It warns; with the repository variable `MUTATION_GATE` set to `true` an
+  unwaived survivor fails the job. Run it locally with
   `python scripts/mutate_changed.py --base origin/main` from `dokimi/`.
 - For a bug fix, find every other site with the same bug class. Fix the ones
   within this PR's scope; list the rest in the description or an issue.

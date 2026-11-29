@@ -206,13 +206,14 @@ def _print_summary(output: dict) -> None:
 
 
 def _cell_state(row: dict, dry_run: bool) -> str:
-    from dokimi.harnesses.runner import _num, is_errored
+    from dokimi.measure import as_float
+    from dokimi.harnesses.runner import is_errored
 
     if is_errored(row):
         return "errored"
     if dry_run and row.get("metrics", {}).get("dry_run"):
         return "planned"
-    return "unscored" if _num(row.get("reward")) is None else "scored"
+    return "unscored" if as_float(row.get("reward")) is None else "scored"
 
 
 def _check_completion(output: dict, *, dry_run: bool = False) -> None:
@@ -396,10 +397,11 @@ def register(sub, positive_int, eval_sub) -> None:
         ),
     )
     run_p.add_argument(
-        "--network", action="append", default=[], metavar="PHASE=MODE",
+        "--network", action="append", default=[], metavar="[PHASE=]MODE[:hosts]",
         help=(
-            "Network for a docker-* phase (build, solve, verify, or all): none, public, or "
-            "allowlist:host[:port],... Repeatable; overrides the task's own network_mode. "
+            "Network for a docker-* phase (build, solve, verify, or all). Bare none or public applies to "
+            "every phase. For an allowlist, specify solve or verify, e.g. solve,verify=allowlist:pypi.org. "
+            "Repeatable; overrides the task's own network_mode. "
             "Default build=public solve=none verify=none"
         ),
     )

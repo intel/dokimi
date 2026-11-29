@@ -59,7 +59,7 @@ class ProviderModelAction(argparse.Action):
             setattr(namespace, self.dest, values)
 
 
-def add_model_flag(parser: argparse.ArgumentParser, option: str, *, dest: str, provider_dest: str,
+def add_model_flag(parser: argparse._ActionsContainer, option: str, *, dest: str, provider_dest: str,
                    providers: Iterable[str], default_model: object, default_provider: str | None,
                    named_dest: str | None = None, help: str | None = None) -> argparse.Action:
     """Add ``option PROVIDER/MODEL`` storing the model in ``dest`` and the provider in ``provider_dest``.

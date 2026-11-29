@@ -76,6 +76,7 @@ ROOTS: tuple[Root, ...] = (
     Root("benchmark", "The loop"),
     Root("dashboard", "The loop"),
     Root("arms", "The loop"),
+    Root("delivery", "Subjects"),
     Root("subjects", "The loop"),
     Root("tasks", "The loop"),
     Root("explore", "The loop"),
@@ -93,6 +94,9 @@ ROOTS: tuple[Root, ...] = (
 )
 
 LEAVES: tuple[Leaf, ...] = (
+    Leaf(("delivery", "release"), FREE),
+    Leaf(("delivery", "scan"), PAID),
+    Leaf(("delivery", "report"), FREE),
     Leaf(("evaluate",), PAID),
     Leaf(("baseline", "save"), FREE),
     Leaf(("baseline", "list"), FREE),
@@ -125,6 +129,7 @@ LEAVES: tuple[Leaf, ...] = (
     Leaf(("catalog", "trigger-probe"), PAID),
     Leaf(("docs", "check"), FREE, "Run the static benchmark spec and save a snapshot"),
     Leaf(("docs", "compare"), FREE, "Compare two saved benchmark snapshots"),
+    Leaf(("docs", "llms-txt"), FREE, "Check an llms.txt file: structure, positioning sections, size"),
     Leaf(("skill", "novelty", "analyze"), PAID),
     Leaf(("skill", "novelty", "atoms"), PAID),
     Leaf(("skill", "novelty", "probe"), PAID),
@@ -138,6 +143,7 @@ LEAVES: tuple[Leaf, ...] = (
     Leaf(("catalog", "routing"), PAID),
     Leaf(("catalog", "novelty"), PAID),
     Leaf(("catalog", "routing-compare"), FREE),
+    Leaf(("catalog", "repair-receipt"), FREE),
     Leaf(("repo", "scan"), FREE),
     Leaf(("repo", "inspect"), FREE),
     Leaf(("repo", "fetch"), FREE),
@@ -628,6 +634,17 @@ def _last_split_flags(tokens: Sequence[str], moves: Sequence[FlagMove]) -> dict[
     return last
 
 
+def _rewrite_moved_flag(tokens: list[str], index: int, move: FlagMove, equals: str, value: str) -> tuple[list[str], int]:
+    """Rewrite a moved flag and consume its following value when a prefix requires it."""
+    if not move.prefix:
+        return [move.new if "=" in move.new else f"{move.new}{equals}{value}"], index + 1
+    if equals:
+        return [f"{move.new}={move.prefix}{value}"], index + 1
+    if index + 1 < len(tokens) and not tokens[index + 1].startswith("-"):
+        return [move.new, move.prefix + tokens[index + 1]], index + 2
+    return [move.new, move.prefix], index + 1
+
+
 def moved_flags_argv(argv: Sequence[str]) -> list[str] | None:
     """``argv`` with each moved spelling rewritten to its new one, or None when none moved.
 
@@ -668,9 +685,8 @@ def moved_flags_argv(argv: Sequence[str]) -> list[str] | None:
             if original == last_split[name]:
                 out.extend(items)
             continue
-        # a new spelling that carries its value (--fail-on=warn) takes no stray value from the old one
-        out.append(move.new if "=" in move.new else f"{move.new}{equals}{value}")
-        i += 1
+        items, i = _rewrite_moved_flag(tokens, i, move, equals, value)
+        out.extend(items)
     return out if changed else None
 
 
