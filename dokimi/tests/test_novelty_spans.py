@@ -387,3 +387,11 @@ def test_an_empty_list_item_is_read_alike_by_segment_and_dangling_fence(item):
                              BundleFile("references/r.md", "reference", "Reference sentence.")]))
     assert ("heading", "## reference: references/r.md") in [(s.kind, s.text) for s in spans]
     assert any(s.kind == "sentence" and s.text == "Reference sentence." for s in spans)
+
+
+@pytest.mark.parametrize("opener", ["```yaml\nname: x", "- item", "# Title", "| a | b |"])
+def test_a_structural_line_ends_the_setext_lookahead(opener):
+    """A fence, list item, ATX heading or table row under a paragraph line is no Setext text."""
+    spans = segment("Intro line\n" + opener + "\n---\nother: y\n```\n\nBody.\n")
+    assert (spans[0].kind, spans[0].text) == ("sentence", "Intro line")
+    assert all(s.kind != "heading" or s.text.startswith("#") for s in spans)
