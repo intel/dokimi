@@ -82,6 +82,7 @@ _NOT_ANCHORS = frozenset({"e.g", "i.e"})
 _CAPS_NOT_ENV = frozenset("""not never none and the all any yes must only true false use
 when then with without note warning should cannot do does but for from this that than
 avoid unsupported forbidden""".split())
+_TYPOGRAPHIC_APOSTROPHES = str.maketrans("’‘ʼ", "'''")
 _NEGATIONS = re.compile(
     r"\b(?:not|never|no|none|cannot|can't|don't|doesn't|won't|shouldn't|mustn't|isn't|"
     r"aren't|without|avoid|unsupported|disallowed|forbidden)\b",
@@ -128,6 +129,17 @@ _CANCELLING_SKIP = re.compile(
 # explicit denial, so it still counts.
 _LEADING_NEGATIVE = re.compile(
     r"^\s*(?:isn't|aren't|doesn't|don't|didn't|can't|won't|wasn't|weren't|shouldn't)\b",
+    re.I,
+)
+# A spelled-out negation source ("Do not ...", "Never ...") keeps a candidate's imperative
+# "Don't <verb>" (#1232), not a frame such as "Don't you ...?" or "Isn't it true that".
+_LEADING_SPELLED_NEGATION = re.compile(
+    r"^\s*(?:(?:do|does|did|can|will|must|should|may)\s+not|cannot|never)\b",
+    re.I,
+)
+_LEADING_IMPERATIVE_DONT = re.compile(
+    r"^\s*don't\s+(?:(?:ever|always|just|still|also|even|really|actually|simply|again)\s+)*"
+    r"(?!(?:it|they|you|we|i|he|she|that|this|these|those|there|the|a|an)\b)(?P<verb>[\w'-]+)",
     re.I,
 )
 # A trailing tag ("..., doesn't it?") is question phrasing too, not a negation of the claim.
@@ -354,6 +366,7 @@ def _paraphrase_reasons(source: str, text: str, answer: str) -> list[str]:
 
 def _presumes_answer(text: str) -> bool:
     """Whether ``text`` carries a leading cue or a trailing tag ("..., can't it?")."""
+    text = _straight_apostrophes(text)
     return bool(_LEADING_CUES.search(text) or _TRAILING_TAG.search(text))
 
 
@@ -362,7 +375,7 @@ def _question_negations(claim: str) -> int:
 
     Only a question has any: ``Don't install X as root.`` is an imperative and keeps its negation.
     """
-    plain = _strip_question_phrasing(claim) if claim.rstrip().endswith("?") else claim
+    plain = _strip_question_phrasing(claim) if _is_question(claim) else claim
     return len(_NEGATIONS.findall(plain))
 
 
@@ -385,8 +398,22 @@ def _new_markers(source: str, text: str) -> set[str]:
     return found
 
 
+def _straight_apostrophes(text: str) -> str:
+    """``text`` with a typographic apostrophe written as ``'``, the one the patterns match (#1143)."""
+    return text.translate(_TYPOGRAPHIC_APOSTROPHES)
+
+
+def _is_question(text: str) -> bool:
+    """Whether ``text`` ends with ``?``: only a question has phrasing to strip (#1144)."""
+    return text.rstrip().endswith("?")
+
+
 def _normalise_negations(text: str) -> str:
-    """``text`` with every negation synonym in :data:`_NEGATION_SYNONYMS` written as "not"."""
+    """``text`` with every negation synonym in :data:`_NEGATION_SYNONYMS` written as "not".
+
+    A typographic apostrophe is written as ``'`` first, so ``doesn’t`` counts as ``doesn't``.
+    """
+    text = _straight_apostrophes(text)
     for pattern, replacement in _NEGATION_SYNONYMS:
         text = pattern.sub(replacement, text)
     return text
@@ -400,14 +427,27 @@ def _strip_question_phrasing(text: str) -> str:
 def _claim_negations(text: str, source: str) -> tuple[int, frozenset[str]]:
     """How many negations ``text``'s claim carries, and which of ``source``'s words they hit.
 
-    A leading negative auxiliary and a trailing tag ("..., doesn't it?") are question
-    phrasing and are not counted. A negation's
+    In a question, a trailing tag ("..., doesn't it?") is question phrasing and is never counted,
+    and neither is a leading negative auxiliary, unless ``source`` itself opens with a negation,
+    contracted ("Don't") or spelled out ("Do not", "Does not", "Never", "Cannot"; then both
+    sides keep it, a candidate's only when it is an imperative "Don't <verb>" with a verb of the
+    source, not a frame such as "Isn't it true that" or "Don't applications ...?"); a statement keeps its leading "Don't". A negation's
     target is the first content word after it; only targets that are words of ``source``
     are kept, so a negation that moved onto another of the source's words ("computed with
     BLAKE3, not over contents" to "over contents, NOT with BLAKE3") can be told apart from
     one reworded onto a new verb, which is not evidence of anything.
     """
-    claim = _strip_question_phrasing(text)
+    claim = text
+    if _is_question(text):
+        keep_leading = bool(_LEADING_NEGATIVE.search(source))
+        imperative = _LEADING_IMPERATIVE_DONT.search(text)
+        if not keep_leading and imperative and _LEADING_SPELLED_NEGATION.search(source):
+            # The word after "Don't" must be one of the source's: "Don't applications store ...?"
+            # has a noun subject there, so its "Don't" is question phrasing.
+            keep_leading = _stems(imperative.group("verb")) <= _stems(source)
+        claim = _TRAILING_TAG.sub("?", text, count=1)
+        if not keep_leading:
+            claim = _LEADING_NEGATIVE.sub(" ", claim, count=1)
     source_stems = _stems(source)
     targets = set()
     for match in _NEGATIONS.finditer(claim):

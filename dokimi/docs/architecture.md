@@ -475,8 +475,9 @@ deterministic checks on it; `dokimi memory lint`. Guide: [memory.md](memory.md).
   rejects raises `subprocess.SubprocessError` before the command runs, and a hard limit the
   process inherited that is lower than the request stays in force. `dokimi/process_io.py`
   decides who owns each pipe, so an interrupted launch closes its streams exactly once
-  and Windows reader threads close theirs at EOF. `FakeRunner` is its test adapter: code that spawns
-  takes a `runner` argument.
+  and Windows reader threads close theirs at EOF. `dokimi/process_hooks.py` holds what the signal
+  handler runs before the kill (notices) and after it (hooks): a run directory records its stop there. `FakeRunner` is its test
+  adapter: code that spawns takes a `runner` argument.
 - Bad input: a library loader raises `dokimi.utils.InputError`, naming the file, and
   never ends the process. `cli.main` prints `Error: <message>` and exits 2; exit 1 stays
   the verdict of a gate. `tests/test_import_architecture.py` allows an exit only in the
@@ -524,10 +525,10 @@ label (it exits 1 for a narrowing, which the label overrides only when the run p
 whatever the label). `conda-forge.yml` runs only when a PR or a push to `main` changes
 `pyproject.toml`, one of the two scripts it runs or the workflow file (also weekly, and by
 hand, `workflow_dispatch`): it solves the runtime dependencies from conda-forge
-alone (`scripts/conda_forge_specs.py` turns them into match specs) on Python
-3.11 and 3.14, installs the wheel into that environment with `--no-deps`, and
-runs `pip check` and the installed-package smoke test,
-`scripts/smoke_installed.py`.
+alone (`scripts/conda_forge_specs.py` turns them into match specs), installs the
+wheel into that environment with `--no-deps`, and runs `pip check` and
+`scripts/smoke_installed.py`. PRs use the newest supported Python. Pushes to
+`main`, the weekly run and manual dispatch also exercise the supported floor.
 
 **`ci.yml`** — fast code checks:
 
@@ -537,14 +538,15 @@ runs `pip check` and the installed-package smoke test,
    `benchmarks/spec.v1.yaml`; `config_check` checks `products.yaml`/`intents.yaml`/
    `dokimi/config/products.yaml` drift. The `guidance self-scan (L0)` step runs
    `repo scan` as a gate (`--fail-on fail`).
-2. **mypy** — type check of the whole package (modules listed in the
-   `pyproject.toml` override are exempt until fixed).
+2. **mypy** — type check of the whole package.
 3. **test** — pytest from `requirements.lock.txt`, offline, in parallel
-   (pytest-xdist), on Python 3.11–3.14; coverage is measured on the 3.14 leg,
-   and on a PR 80% of the changed lines must be covered.
+   (pytest-xdist). PRs run the 3.14 coverage leg, which checks outcomes,
+   journey evidence and changed-line coverage (80% when at least 20 changed
+   lines are measurable). Pushes to `main`, scheduled and manually dispatched
+   runs cover the full supported Python matrix.
 4. **package-smoke** — builds/installs the package with a fresh resolve of its
-   dependency ranges (Python 3.11 and 3.13) and exercises the console and
-   module entry points.
+   dependency ranges and exercises the console and module entry points. PRs
+   exercise the supported floor. Other runs also exercise Python 3.13.
 
    **windows-smoke** (a PR check on `windows-latest`) builds the wheel, installs
    it, runs the installed-package smoke test and a few fast tests.

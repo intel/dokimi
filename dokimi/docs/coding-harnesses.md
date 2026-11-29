@@ -13,6 +13,8 @@ SPDX-License-Identifier: Apache-2.0
 
 # Coding Harnesses And Task Runs
 
+For a pinned binary or installer with an external consumer and hidden stdin, see [delivery contracts and AX replay](delivery.md).
+
 Executable task runs measure whether an agent can do the work, not only answer
 questions about an API. The `tasks run` command runs executable task
 directories through named harnesses, records operation telemetry, and compares
@@ -136,7 +138,9 @@ kind, item count, which parts are present or missing (instruction,
 environment, oracle, verifier, metadata), lint problems, and what in dokimi
 can consume it today. It only reads: nothing is run or converted, a Python
 file is scanned as text and never imported, and a file that does not parse is
-a problem on its report, not an error. A path no format claims is reported as
+a problem on its report, not an error. A directory of a tree it cannot list
+is an `unknown` item with a `cannot read:` problem, and the rest of the tree is
+still reported. A path no format claims is reported as
 `unknown` with its files (or keys) and likely prompt and verifier files; when
 two formats claim a path about equally, the report lists the other as
 `ambiguous` with its evidence. `--json` prints and `--out` writes the report
@@ -672,6 +676,12 @@ be checked for the same network before their verdicts are compared:
 | `solve` | `none` (an in-container agent still reaches its LLM through the sidecar) | the oracle, or the agent |
 | `verify` | `none` | `tests/test.sh` |
 
+A task Dockerfile that declares `ARG` for a proxy variable records the host's
+value in the image history (`docker history`). When that value carries
+`user:password@`, the build still runs and dokimi says so with a
+`[build] WARNING` in `run.log` and on stderr; remove the `ARG` to keep the
+credentials out of the image.
+
 The modes are Harbor's: `none` (Harbor's `no-network`), `public` (the
 default bridge plus the host's proxy variables), and `allowlist` (the listed
 `host[:port]` entries only, through an egress sidecar; the verifier's
@@ -682,11 +692,14 @@ decisions land in `metrics.network.verify_egress`). Later sources win:
    deprecated `allow_internet`), then `[agent]` and `[verifier]` overrides,
    and `environment.egress` for an agent's solve. An unknown mode refuses
    the cell, and its `network.json` holds the reason.
-3. The operator: `dokimi tasks run --network PHASE=MODE[:host,...]`,
-   repeatable, with `all` for every phase. For example
-   `--network verify=none` grades a public task offline, and
-   `--network solve=allowlist:pypi.org,files.pythonhosted.org` lets every
-   arm install packages.
+3. The operator: `dokimi tasks run --network [PHASE=]MODE[:host,...]`,
+   repeatable. Bare `none` or `public`, or `all=none` or `all=public`,
+   applies to every phase. Bare `none` also disables build networking, so
+   image builds fail if their `RUN` steps need network access. Use
+   `--network verify=none` to grade offline while keeping the build policy.
+   An allowlist requires `solve`, `verify` or both. For example,
+   `--network solve,verify=allowlist:pypi.org,files.pythonhosted.org` lets
+   both phases reach those package hosts.
 
 Under `allowlist`, HTTPS goes through the sidecar's CONNECT proxy. A bare
 allowlist entry is `host:443`, so a plain-HTTP request to that host (port 80) is
@@ -1140,9 +1153,9 @@ python cli.py tasks run --tasks <task-name> \
 
 `tasks run` writes a `task_runs.v1` JSON artifact. Important fields:
 
-- `results[]`: one row per `(task, harness, model, repeat)` cell. With
-  `--reps > 1` each row carries a `repeat` index and the run lands in a
-  `run<N>/` subdirectory.
+- `results[]`: one row per `(task, harness, model, repeat)` cell. Each run
+  lands under `<out-dir>/<task>/<harness>/run<N>/`. With `--reps > 1`
+  each row also carries a `repeat` index.
 - `results[].passed`: verifier pass/fail. If a reward file is present, its
   number is `results[].reward`: `1.0` passes, and anything lower, including
   partial credit such as `0.75`, is kept as the reward and counts as a fail.
