@@ -201,6 +201,8 @@ def test_an_ansi_c_string_is_read_to_its_unescaped_apostrophe(command, parts):
 def test_masking_and_parentheses_read_an_ansi_c_string_whole():
     assert shell._mask("printf $'a\\'' $(echo b)") == "printf $'a\\'' SUBST"
     assert shell.parens("(printf $'\\')'") == (1, 0)
+    assert shell.parens("echo $x (cd a") == (1, 0)
+    assert shell.parens("printf $'a' (cd b") == (1, 0)
 
 
 @pytest.mark.parametrize("command, masked", [
@@ -214,6 +216,7 @@ def test_masking_and_parentheses_read_an_ansi_c_string_whole():
     ("echo $(echo `# a ) \n`) > out.txt", "echo SUBST > out.txt"),
     ("echo $(echo `x # \\` )\n`) > out.txt", "echo SUBST > out.txt"),
     ("echo $(echo `a`#x ) > out.txt", "echo SUBST > out.txt"),
+    ("echo $(echo `a` # b` )\n) > out.txt", "echo SUBST > out.txt"),
     ("echo $(echo `echo $(echo 1 # ignored ( ` ) > decoy.txt\n)`) > out.txt", "echo SUBST > out.txt"),
     ("a\\ b $(c)", "a\\ b SUBST"),
     ("echo \\$'a\\' $(echo b)", "echo \\$'a\\' SUBST"),
