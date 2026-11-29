@@ -819,6 +819,27 @@ def test_shell_assignment_expansions_do_not_keep_the_old_directory(assignment):
     assert _changes(read, write) == []
 
 
+@pytest.mark.parametrize("assignment, target, label", [
+    ("CDPATH=/w/two", "sub", ""),
+    ('CDPATH="/w/two"', "sub", ""),
+    ("X=1 CDPATH=/w/two:", "sub", ""),
+    ("time -p CDPATH+=/w/two", "sub", ""),
+    ("CDPATH+=", "sub", ""),
+    ("CDPATH=", "sub", "modify"),
+    ('CDPATH=":"', "sub", "modify"),
+    ("CDPATH=/w/two", "./sub", "modify"),
+    ("CDPATH=/w/two", "../one/sub", "modify"),
+    ("CDPATH=/w/two", "/w/one/sub", "modify"),
+    ("CDPATH=/w/two CDPATH=", "sub", "modify"),
+    ("CDPATH= CDPATH=/w/two", "sub", ""),
+])
+def test_explicit_cdpath_only_affects_eligible_relative_targets(assignment, target, label):
+    read = ("Read", {"file_path": "/w/one/sub/tests/a.py"})
+    command = f"cd /w/one && {assignment} cd {target} && echo x > tests/a.py"
+    write = _run("r", read, ("Bash", {"command": command})).events[-1]
+    assert (write.change, write.input["file_path"]) == (label, "tests/a.py")
+
+
 def test_negated_cd_does_not_set_the_directory_of_a_following_write():
     read = ("Read", {"file_path": "/w/tests/a.py"})
     write = ("Bash", {"command": "! cd /w && echo x > tests/a.py"})

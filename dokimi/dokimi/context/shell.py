@@ -425,9 +425,9 @@ def write_directories(parts: list[tuple[str, str]], initial: str | None) -> tupl
         opens, closes = parens(segment)
         outer.extend([(directory, moved)] * opens)
         out.append(directory)
-        words = _directory_words(segment)
+        words, cdpath = _directory_words(segment)
         if words and separator != "&":
-            directory = _literal_cd(directory, words, segment) if separator == "&&" else None
+            directory = _literal_cd(directory, words, segment, cdpath) if separator == "&&" else None
             moved = True
         for _ in range(min(closes, len(outer))):
             directory, moved = outer.pop()
@@ -437,19 +437,24 @@ def write_directories(parts: list[tuple[str, str]], initial: str | None) -> tupl
 
 
 _DIRECTORY_COMMANDS = {"cd", "pushd", "popd", "source", ".", "eval"}
-_ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z_0-9]*\+?=")
+_ASSIGNMENT = re.compile(r"(?P<name>[A-Za-z_][A-Za-z_0-9]*)(?P<append>\+)?=")
+_LOCAL_CDPATH = re.compile(r"""(?::|':*'|":*")*+""")
 _WORD_END = re.compile(r"[\s|&;<>()]")
 _TIMED = re.compile(r"^time(?=\s|$)(?:\s+-p(?=\s|$))?(?:\s+--(?=\s|$))?\s*")
 
 
-def _after_assignment_prefix(text: str) -> str:
+def _after_assignment_prefix(text: str) -> tuple[str, bool]:
     """Read the unquoted name and operator, then skip the value with shell quote scopes."""
     start = 0
+    cdpath = False
     while assignment := _ASSIGNMENT.match(text, start):
         start = _assignment_value_end(text, assignment.end())
+        if assignment.group("name") == "CDPATH":
+            local = _LOCAL_CDPATH.fullmatch(text, assignment.end(), start) is not None
+            cdpath = bool(assignment.group("append")) or not local
         while start < len(text) and text[start].isspace():
             start += 1
-    return text[start:]
+    return text[start:], cdpath
 
 
 def _assignment_value_end(text: str, start: int) -> int:
@@ -464,26 +469,29 @@ def _assignment_value_end(text: str, start: int) -> int:
     return len(text)
 
 
-def _directory_words(segment: str) -> list[str]:
+def _directory_words(segment: str) -> tuple[list[str], bool]:
     text = clean(segment)
     timed = _TIMED.match(text)
     suffix = text[timed.end():] if timed else text
-    words = tokens(_after_assignment_prefix(suffix))
+    command, cdpath = _after_assignment_prefix(suffix)
+    words = tokens(command)
     if "|" in words:
-        return []
+        return [], False
     if words[:1] in (["builtin"], ["command"]):
         offset = 2 if words[1:2] in (["--"], ["-p"]) else 1
         words = words[offset:]
-    return words if words and words[0] in _DIRECTORY_COMMANDS else []
+    return (words if words and words[0] in _DIRECTORY_COMMANDS else []), cdpath
 
 
-def _literal_cd(directory: str | None, words: list[str], segment: str) -> str | None:
+def _literal_cd(directory: str | None, words: list[str], segment: str, cdpath: bool) -> str | None:
     if words[:1] != ["cd"] or re.match(r"^\s*!\s", segment):
         return None
     args = words[2:] if words[1:2] == ["--"] else words[1:]
     if len(args) != 1 or not args[0] or args[0].startswith(("-", "~")):
         return None
     target = args[0]
+    if cdpath and not posixpath.isabs(target) and target.split("/", 1)[0] not in (".", ".."):
+        return None
     if any(char in segment for char in "$`*?[]{}<>") or (directory is None and not posixpath.isabs(target)):
         return None
     return posixpath.normpath(posixpath.join(directory or "", target))

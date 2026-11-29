@@ -165,7 +165,8 @@ The label is made from the trace alone, in the order its calls were made:
   for the relative path. A recorded starting directory or a literal `cd <path> &&` can
   identify Bash writes while `file_path` still matches the captured spelling. A relative replacement after
   an unresolved directory change receives no label. A later Bash call starts at an
-  unknown directory if an earlier call may have moved its shell.
+  unknown directory if an earlier call may have moved its shell. An explicit `CDPATH`
+  that may search other directories makes a bare relative `cd` target unknown.
 
 `change` is a reserved key: it is not an input regex, and a value other than `add`
 or `modify` is refused. A matcher with `change` and no `tool` matches any write
