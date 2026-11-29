@@ -71,10 +71,10 @@ def _only_flags(takes_file: str) -> str:
     return (r"(?:(?:[ \t]|\\\r?\n)+-(?!(?!-)\w*[" + takes_file + r"][\w-])[\w-]+)*(?:[ \t]|\\\r?\n)*\|(?!\|)")
 
 
-# ``curl -fsSL | sh`` (only flags) names no download; curl's ``-K`` and wget's ``-i`` followed by more characters
-# (``-K-``, ``-Kconfig``, ``-iurls``) take a file or stdin, so that word is no mere flag. curl's ``-i`` is not one.
+# ``curl -fsSL | sh`` (only flags) names no download, unless xargs/parallel appends one from stdin; curl's ``-K`` and
+# wget's ``-i`` with more characters (``-K-``, ``-Kconfig``, ``-iurls``) take a file or stdin. curl's ``-i`` does not.
 PIPE_TO_SHELL = re.compile(
-    r"\b(?:curl\b(?!" + _only_flags("K") + r")|wget\b(?!" + _only_flags("i") + r"))(?:[^\n;&|\\'\"]|'[^'\n]*'|\"[^\"\n]*\"|\\\r?\n|\\[^\n]|\|(?!\|)){0,500}?"
+    r"\b(?:(?:xargs|parallel)\b[^\n;&|]{0,200}?\b(?:curl|wget)\b|curl\b(?!" + _only_flags("K") + r")|wget\b(?!" + _only_flags("i") + r"))(?:[^\n;&|\\'\"]|'[^'\n]*'|\"[^\"\n]*\"|\\\r?\n|\\[^\n]|\|(?!\|)){0,500}?"
     + _PIPE_TO + r"(?:"
     # An inline program (`python -c`, `node -e`, `ruby -e`) or `python -m json.tool` takes the download as data,
     # unless the program execs or evals it; a shell's `-e` and Ruby's `-E` (an encoding) are not inline programs.
