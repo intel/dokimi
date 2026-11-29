@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
 """Model identity: whether two model ids are the same model, and the warnings for a judge that is the answerer or its vendor family.
 
 The vendor table (``vendor_of``) is the one ``dokimi.novelty.provenance`` has always used; it lives here so the
