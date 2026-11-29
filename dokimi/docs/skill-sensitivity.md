@@ -57,5 +57,6 @@ description, not a sentence of it.
 
 One arm per sentence plus the baseline, each sending every query once per `--reps`:
 `(1 + sentences) x queries x reps` calls. `--dry-run` prints the call count and the list-price estimate
-without calling a model; `--max-usd` stops the run at a cap and saves the arms that finished, with a
-`partial` block, as `skill routing --model` does.
+without calling a model. `--max-usd` stops further calls when the cap is reached or a call
+returns without a price. The result keeps finished arms and adds a `partial` block when
+planned calls were left unmade, as `skill routing --model` does.

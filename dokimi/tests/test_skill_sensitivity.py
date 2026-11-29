@@ -10,7 +10,9 @@ import re
 
 import pytest
 
+from dokimi import llm
 from dokimi.cli import build_parser
+from dokimi.metrics.usage import UsageRecord
 from dokimi.novelty import cost as novelty_cost
 from dokimi.novelty.client import LLMClient
 from dokimi.novelty.routing import Candidate
@@ -310,6 +312,47 @@ def test_the_command_writes_the_sensitivity_record(tmp_path, monkeypatch, capsys
     assert saved["sensitivity"]["sentences"][KEY_SENTENCE]["delta"] == -1.0
     assert saved["field"]["competitors"] == ["rival-a", "rival-b"]
     assert "sentence" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("n_sentences", [1, 2])
+def test_a_final_unpriced_reply_is_kept_in_its_completed_ablation(tmp_path, monkeypatch, n_sentences):
+    description = "Fix failed builds." + (" Read the CI log." if n_sentences == 2 else "")
+    artifact = _skill(tmp_path, "gold-skill", description)
+    rival = _skill(tmp_path, "rival-a", "Profile a slow binary.")
+    queries = tmp_path / "queries.json"
+    queries.write_text(json.dumps(QUERIES[:1]), encoding="utf-8")
+    out = tmp_path / "sensitivity.json"
+    calls = []
+
+    def provider(prompt, model, **kwargs):
+        calls.append(prompt)
+        position = re.search(r"(?m)^(\d+)\. gold-skill\b", prompt).group(1)
+        if len(calls) == 1:
+            return json.dumps({"pick": int(position)}), UsageRecord(cost_usd=0.01)
+        return '{"pick": 0}', None
+
+    monkeypatch.setattr(llm, "llm_call_with_usage", provider)
+    args = _parse("skill", "sensitivity", artifact, "--competitors", rival,
+                  "--queries", str(queries), "--model", "selector-m", "--out", str(out),
+                  "--max-usd", "1")
+    if n_sentences == 1:
+        args.func(args)
+    else:
+        with pytest.raises(SystemExit, match="partial result, 2 of 3 model calls"):
+            args.func(args)
+
+    saved = json.loads(out.read_text(encoding="utf-8"))
+    result = saved["sensitivity"]
+    assert len(calls) == 2
+    assert [row["index"] for row in result["sentences"]] == [0]
+    assert result["sentences"][0]["delta"] == -1.0
+    assert result["largest"] == [0]
+    if n_sentences == 1:
+        assert "partial" not in saved and "partial" not in result
+    else:
+        assert saved["partial"]["reason"] == "no_price"
+        assert saved["partial"]["calls_done"] == 2
+        assert saved["partial"]["calls_planned"] == 3
 
 
 def test_the_dry_run_counts_one_arm_per_sentence_and_sends_nothing(tmp_path, monkeypatch, capsys):

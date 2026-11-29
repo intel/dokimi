@@ -111,9 +111,7 @@ def paired_delta(baseline_rows: list[dict], ablated_rows: list[dict], *, seed: i
 
     Each shared query has equal weight in both arms regardless of how many repeats returned.
     The interval resamples paired query deltas and takes percentiles at :data:`CONFIDENCE`.
-    ``queries_worse`` and
-    ``queries_better`` count the queries whose own hit rate fell or rose; they show whether a
-    delta is one query moving or many.
+    ``queries_worse`` and ``queries_better`` count the queries whose own hit rate fell or rose.
     """
     base, arm = _query_rates(baseline_rows), _query_rates(ablated_rows)
     shared = sorted(base.keys() & arm.keys())
@@ -147,13 +145,13 @@ def run_sensitivity(gold: Candidate, competitors: list[Candidate], queries: list
                     client, seed: int = 0, repeats: int = 1) -> dict:
     """Run the baseline and every one-sentence ablation through the model-choice arm.
 
-    Arms run in order and stop at the first the spend cap (or an unpriced call, or a permanent
-    error) cuts short: the result then carries ``partial`` with the calls made of the calls
-    planned, and only the arms that finished are reported. An arm that finished is never
-    re-run.
+    Arms run in order and stop at a spend limit, an unpriced call, or a permanent error.
+    Completed ablations are reported even if their last reply stopped the run. The result
+    carries ``partial`` if any planned calls were left unmade.
     """
     plan = arm_plan(gold, competitors)
-    planned = len(plan) * len(queries) * repeats
+    calls_per_arm = len(queries) * repeats
+    planned = len(plan) * calls_per_arm
     base = model_routing(plan[0][1], queries, client=client, gold=0, seed=seed, repeats=repeats)
     done_calls = base["n_calls"]
     result: dict = {
@@ -178,21 +176,22 @@ def run_sensitivity(gold: Candidate, competitors: list[Candidate], queries: list
         ),
     }
     if "cap_stop" in base:
-        return _stopped(result, base, done_calls, planned, [])  # the baseline stopped: no arm to rank
+        return _stopped(result, base, done_calls, planned)
     for (_label, field), ablation in zip(plan[1:], ablations(gold.description), strict=True):
         arm = model_routing(field, queries, client=client, gold=0, seed=seed, repeats=repeats)
         done_calls += arm["n_calls"]
+        if arm["n_calls"] == calls_per_arm:
+            paired = paired_delta(base["per_query"], arm["per_query"], seed=seed)
+            result["sentences"].append({
+                "index": ablation.index,
+                "sentence": ablation.sentence,
+                "ablated_card": field[0].card,
+                "selection_rate": arm["selection_rate"],
+                "n_calls": arm["n_calls"],
+                **paired,
+            })
         if "cap_stop" in arm:
-            return _stopped(result, arm, done_calls, planned, _rank(result["sentences"]))
-        paired = paired_delta(base["per_query"], arm["per_query"], seed=seed)
-        result["sentences"].append({
-            "index": ablation.index,
-            "sentence": ablation.sentence,
-            "ablated_card": field[0].card,
-            "selection_rate": arm["selection_rate"],
-            "n_calls": arm["n_calls"],
-            **paired,
-        })
+            return _stopped(result, arm, done_calls, planned)
     result["largest"] = _rank(result["sentences"])
     return result
 
@@ -204,8 +203,9 @@ def _rank(sentences: list[dict]) -> list[int]:
     return [s["index"] for s in ranked[:3]]
 
 
-def _stopped(result: dict, arm: dict, calls_done: int, calls_planned: int, largest: list[int]) -> dict:
-    """The result of a run the spend cap stopped: the arms that finished, ranked, and the partial block."""
-    result["largest"] = largest
-    result["partial"] = partial_record(arm["cap_stop"], calls_done, calls_planned, arm["stop_reason"])
+def _stopped(result: dict, arm: dict, calls_done: int, calls_planned: int) -> dict:
+    """Rank finished ablations and mark the result partial if calls were left unmade."""
+    result["largest"] = _rank(result["sentences"])
+    if calls_done < calls_planned:
+        result["partial"] = partial_record(arm["cap_stop"], calls_done, calls_planned, arm["stop_reason"])
     return result
