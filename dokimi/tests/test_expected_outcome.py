@@ -24,6 +24,7 @@ from dokimi.eval.ask_outcome import (
 )
 from dokimi.eval.arm_record import question_record
 from dokimi.eval import arm_runner as arm_runner_module
+from dokimi.eval.judge_context import JUDGE_CONTEXT_ARM
 from dokimi.eval.arm_runner import ArmRunner
 from dokimi.eval.checklist import run_checklist
 from dokimi.eval.cross_judge import score_measure
@@ -411,7 +412,8 @@ def test_run_stamps_the_ask_rubric_hash_only_when_ask_cells_are_present(monkeypa
     runner = _summarizing_runner()
     runner.model, runner.provider, runner.harness = "m", "p", "h"
     runner.plugin_set = {"plugin_set": "none", "plugin_set_id": "x", "plugins": []}
-    runner.grounded_from_topics, runner.session_turns, runner.judge_context = False, None, None
+    runner.grounded_from_topics, runner.session_turns = False, None
+    runner.judge_context = SimpleNamespace(mode=JUDGE_CONTEXT_ARM)
     runner.matrix_cell = None
     for name in ("_run_config", "_cost_summary", "_summarize_agentic_usage"):
         monkeypatch.setattr(runner, name, lambda *a, **k: {})

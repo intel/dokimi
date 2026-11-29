@@ -360,7 +360,11 @@ class Judge:
                 f.result()  # wait for completion
 
         evaluations = [results[i] for i in range(n)]
-        valid = [r for r in records(evaluations, kind="evaluations") if r.delta is not None]
+        judged = list(records(evaluations, kind="evaluations"))
+        valid = [r for r in judged if r.expected_outcome != ASK and r.delta is not None]
+        asks = sum(1 for r in judged if r.expected_outcome == ASK)
+        if asks:
+            print(f"  Ask questions left out (graded by the ask rubric): {asks}", flush=True)
         if valid:
             avg_with = sum(r.score(CONTEXT) or 0 for r in valid) / len(valid)
             avg_without = sum(r.score(BASELINE) or 0 for r in valid) / len(valid)

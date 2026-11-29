@@ -90,6 +90,28 @@ def _stop_of(answers_meta) -> dict:
     return {"terminated": answers_meta["terminated"]} if answers_meta.get("terminated") else {}
 
 
+def _print_panel_summary(results: list) -> None:
+    """The context arm's own quality, not a comparison. Ask questions have their own rubric: counted, not averaged."""
+    from dokimi.records import ASK, CONTEXT, records
+
+    all_rows = list(records(results, kind="evaluations"))
+    rows = [r for r in all_rows if r.expected_outcome != ASK]
+    if len(rows) != len(all_rows):
+        print(f"Ask questions left out (graded by the ask rubric): {len(all_rows) - len(rows)}")
+    valid = [r.scores[CONTEXT] for r in rows if r.score(CONTEXT) is not None]
+    if valid:
+        mean_score = sum(s.aggregate or 0 for s in valid) / len(valid)
+        # A question judged by one panelist has no spread, so no agreement score.
+        agreed = [s.agreement for s in valid if s.agreement is not None]
+        flagged = sum(1 for s in valid if s.raw.get("disagreement_flag", False))
+        print(f"\n{'─'*50}")
+        print(f"Panel score (context arm): {mean_score:.1f}/100")
+        print("Mean agreement score:     " + (f"{sum(agreed) / len(agreed):.3f}  (1.0 = perfect)"
+                                               if agreed else "n/a"))
+        print(f"Disagreement flags:       {flagged}/{len(valid)} questions")
+    _print_left_out(rows, valid)
+
+
 def cmd_eval_panel_score(args: argparse.Namespace) -> None:
     """Score answers using a multi-judge panel (parallel, role-diverse judges)."""
     from dokimi.eval.panel import JudgePanel, JudgeConfig, DEFAULT_PANEL, JUDGE_ROLES
@@ -148,22 +170,7 @@ def cmd_eval_panel_score(args: argparse.Namespace) -> None:
     except OSError as exc:
         raise InputError(f"cannot write {output_path}: {exc.strerror or exc}") from exc
 
-    # Summary: the context arm's own quality, not a comparison.
-    from dokimi.records import CONTEXT, records
-
-    rows = list(records(results, kind="evaluations"))
-    valid = [r.scores[CONTEXT] for r in rows if r.score(CONTEXT) is not None]
-    if valid:
-        mean_score = sum(s.aggregate or 0 for s in valid) / len(valid)
-        # A question judged by one panelist has no spread, so no agreement score.
-        agreed = [s.agreement for s in valid if s.agreement is not None]
-        flagged = sum(1 for s in valid if s.raw.get("disagreement_flag", False))
-        print(f"\n{'─'*50}")
-        print(f"Panel score (context arm): {mean_score:.1f}/100")
-        print("Mean agreement score:     " + (f"{sum(agreed) / len(agreed):.3f}  (1.0 = perfect)"
-                                               if agreed else "n/a"))
-        print(f"Disagreement flags:       {flagged}/{len(valid)} questions")
-    _print_left_out(rows, valid)
+    _print_panel_summary(results)
 
     print(f"\n✅ Saved to {output_path}")
 

@@ -77,7 +77,7 @@ from dokimi.eval.sign_flip import (
     tie_widths,
     within,
 )
-from dokimi.records import BASELINE, CONTEXT, RecordLike, records
+from dokimi.records import ASK, BASELINE, CONTEXT, RecordLike, records
 
 #: Checked without importing scipy, whose OpenBLAS starts a thread per core
 #: (~18 CPU-seconds per dokimi call on a 224-core box); :func:`_sp_stats` imports it.
@@ -505,7 +505,8 @@ def paired_summary(evaluations: Iterable[RecordLike]) -> PairedSummary:
     degradation by comparing its two scores, not their difference.
     """
     # https://github.com/intel/dokimi/issues/830
-    recs = records(evaluations, source="evaluations", kind="evaluations")
+    # Ask questions are graded by their own rubric: the pairs are the answer rows.
+    recs = [r for r in records(evaluations, source="evaluations", kind="evaluations") if r.expected_outcome != ASK]
     with_s, without_s = paired_vectors(recs, CONTEXT, BASELINE)
     rows = [(t, c, _pair_delta(t, c)) for t, c in zip(with_s, without_s, strict=True)]
     deltas = [d for _, _, d in rows if d is not None]

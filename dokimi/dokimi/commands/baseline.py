@@ -74,11 +74,11 @@ def _save_manifest(manifest: Dict[str, Any]) -> None:
 
 def _compute_summary(eval_data: Dict[str, Any]) -> Dict[str, Any]:
     """Extract key stats from an eval file."""
-    from dokimi.records import BASELINE, CONTEXT, records
+    from dokimi.records import ASK, BASELINE, CONTEXT, records
 
     evals = records(eval_data.get("evaluations", []), source="evaluations", kind="evaluations")
-    # Unscored arms stay out of the means, as in the trust gate.
-    valid = [e for e in evals if e.delta is not None
+    # Unscored arms stay out of the means, as in the trust gate; ask questions are graded by their own rubric.
+    valid = [e for e in evals if e.expected_outcome != ASK and e.delta is not None
              and e.score(CONTEXT) is not None and e.score(BASELINE) is not None]
     if not valid:
         return {}

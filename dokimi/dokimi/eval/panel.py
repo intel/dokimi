@@ -464,7 +464,9 @@ class JudgePanel:
             }
             for future in as_completed(futures):
                 votes.append(future.result())
-        return self._aggregate(votes, grounded=bool(ground_truth), expected_outcome=expected_outcome)
+        # The ask prompt carries no ground truth, so an ask verdict is never grounded.
+        grounded = bool(ground_truth) and expected_outcome != ASK
+        return self._aggregate(votes, grounded=grounded, expected_outcome=expected_outcome)
 
     def _aggregate(self, votes: List[JudgeVote], grounded: bool = False,
                    expected_outcome: str = ANSWER) -> PanelVerdict:
@@ -474,7 +476,8 @@ class JudgePanel:
         valid = [v for v in votes if v.aggregate is not None]
         if len(valid) < quorum:
             return PanelVerdict(votes=votes, mean_aggregate=None, std_aggregate=None,
-                                agreement_score=None, quorum=quorum, grounded=grounded)
+                                agreement_score=None, quorum=quorum, grounded=grounded,
+                                expected_outcome=expected_outcome)
         aggs = [v.aggregate for v in valid if v.aggregate is not None]
         mean_agg = round(statistics.mean(aggs), 1)
         # One vote has no spread to measure: report none, not a perfect agreement.

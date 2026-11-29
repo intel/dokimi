@@ -73,3 +73,50 @@ def test_eval_report_names_the_ask_count_apart_from_its_statistics():
     assert _ask_note(0) == []
     assert _ask_note(1)[0].startswith("_1 ask question, graded by the ask rubric")
     assert _ask_note(2)[0].startswith("_2 ask questions")
+
+
+def test_baseline_summary_leaves_ask_rows_out_of_the_means():
+    from dokimi.commands.baseline import _compute_summary
+
+    def row(qid, with_, without, outcome=None):
+        r = {"question_id": qid, "question_text": "q", "with_docs": {"aggregate": with_},
+             "without_docs": {"aggregate": without}, "delta": with_ - without}
+        return {**r, "expected_outcome": outcome} if outcome else r
+
+    summary = _compute_summary({"evaluations": [row("q1", 80, 60), row("k1", 10, 90, "ask")]})
+    assert summary == {"n": 1, "avg_with": 80.0, "avg_without": 60.0, "avg_delta": 20.0}
+
+
+def test_dashboard_product_means_leave_ask_rows_out(tmp_path):
+    from test_records_readers import _dashboard
+
+    [p] = _dashboard(tmp_path, {"library_name": "lib", "evaluations": [
+        {"id": 1, "question": "How?", "with_docs": {"aggregate": 80}, "without_docs": {"aggregate": 60}},
+        {"id": 2, "question": "Which?", "expected_outcome": "ask",
+         "with_docs": {"aggregate": 10}, "without_docs": {"aggregate": 90}},
+    ]})
+    assert [q.question_id for q in p.questions] == [1]
+    assert (p.avg_with_docs, p.avg_without_docs, p.avg_delta) == (80.0, 60.0, 20.0)
+
+
+def test_panel_quorum_failure_on_an_ask_cell_keeps_the_ask_stamp():
+    """A failed ask cell is still an ask cell: its verdict carries the ask rubric hash, not an answer cell's."""
+    from dokimi.eval.ask_outcome import ASK, ASK_JUDGE_PROMPT_SHA256
+    from dokimi.eval.panel import JudgePanel, JudgeVote, _verdict_to_dict
+
+    failed = JudgeVote(role="r", model="m", provider="p", scores={}, reasoning="", aggregate=None, error="x")
+    verdict = JudgePanel._aggregate(None, [failed], grounded=False, expected_outcome=ASK)
+    cell = _verdict_to_dict(verdict)
+    assert cell["expected_outcome"] == ASK
+    assert cell["judge_prompt_sha256"] == ASK_JUDGE_PROMPT_SHA256
+    assert cell["grounded"] is False
+
+
+def test_paired_summary_counts_answer_pairs_only():
+    from dokimi.eval.stats import paired_summary
+    from dokimi.records import BASELINE, CONTEXT
+
+    summary = paired_summary([_ev("q1", {CONTEXT: 80, BASELINE: 60}),
+                              _ev("k1", {CONTEXT: 10, BASELINE: 90}, "ask")])
+    assert (summary.paired, summary.total) == (1, 1)
+    assert summary.delta_mean == 20.0
