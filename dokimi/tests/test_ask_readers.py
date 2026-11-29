@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
 """Readers of an arms run's evaluations pool answer rows only; ask rows are shown apart (expected_outcome: ask)."""
 
 from dokimi.eval.arms_adapter import to_binary
