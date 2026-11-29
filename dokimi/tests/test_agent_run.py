@@ -368,6 +368,50 @@ def test_cli_reports_live_spend_and_observed_calls(tmp_path, monkeypatch, capsys
     assert payload["data"]["sessions"] == json.loads((output / "agent-run.json").read_text())["sessions"]
 
 
+@pytest.mark.parametrize(("answer", "rc", "expected_calls"), [
+    ("Completed the fit.\nDONE", 0, 1),
+    ("Invalid API key", 1, 0),
+    ("   ", 0, 0),
+])
+def test_cli_counts_successful_text_adapter_answers(tmp_path, monkeypatch, capsys, answer, rc, expected_calls):
+    from dokimi.agent_run import adapters, runner
+
+    class LocalAdapter:
+        trace_format = "text"
+
+        def launch(self, prompt, model, config, route):
+            return ["local-agent", prompt], {}
+
+    class Entry:
+        def load(self):
+            return LocalAdapter
+
+    def execute(argv, **kwargs):
+        if argv[1:3] == ["-m", "venv"]:
+            return _done(argv)
+        if argv[0] == "local-agent":
+            return process.Completed(tuple(argv), rc, answer.encode())
+        assert expected_calls
+        return _done(argv, {"correct": True, "integrity": True, "no_hallucination": True, "process": PROCESS_POINTS})
+
+    make_run = runner.Run
+    monkeypatch.setattr(runner, "Run", lambda *args: make_run(*args, runner=execute))
+    monkeypatch.setattr(adapters, "entry_points", lambda **_: [Entry()])
+    task = _task_directory(tmp_path / "task")
+    monkeypatch.setattr(sys, "argv", ["dokimi", "agent", "run", "--tasks", str(task), "--agent", "local=m",
+                                     "--reps", "1", "--out-dir", str(tmp_path / "runs"), "--json"])
+    if expected_calls:
+        cli.main()
+    else:
+        with pytest.raises(SystemExit, match="3"):
+            cli.main()
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["cost"]["spent_usd"] == 0
+    assert payload["cost"]["calls"] == expected_calls
+    assert payload["cost"]["priced"] is (False if expected_calls else None)
+
+
+
 @pytest.mark.parametrize("replied", [False, True])
 def test_cli_prices_partial_runs_using_observed_model_activity(tmp_path, monkeypatch, capsys, replied):
     from dokimi.agent_run import runner

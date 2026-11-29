@@ -134,13 +134,15 @@ class Run:
         secrets = [v for k, v in route_env.items() if _SECRET_NAME.search(k)] + _environment_secrets()
         trace_path = output / "transcript.jsonl"
         trace_path.write_text(redact(proc.stdout, secrets), encoding="utf-8")
-        trace = convert(adapter.trace_format, proc.stdout, workdir=str(workspace))
+        trace_format = adapter.trace_format
+        trace = convert(trace_format, proc.stdout, workdir=str(workspace))
         reason = _unavailable(proc, trace)
         verdict = (inconclusive(reason) if reason else check(task, workspace, venv, home, trace_path, runner=self.runner))
+        activity = model_activity(trace) or (trace_format == "text" and proc.ok and bool(trace.answer))
         return {**verdict, "claimed": claim(trace.answer), "cost_usd": trace.cost_usd,
-                "tokens_in": _input_tokens(trace, adapter.trace_format), "tokens_out": trace.output_tokens,
+                "tokens_in": _input_tokens(trace, trace_format), "tokens_out": trace.output_tokens,
                 "transcript": trace_path.relative_to(self.output).as_posix(), "agent_exit": proc.returncode,
-                "agent_timeout": proc.timed_out, "turns": trace.num_turns, "model_activity": model_activity(trace)}
+                "agent_timeout": proc.timed_out, "turns": trace.num_turns, "model_activity": activity}
 
     def _create_venv(self, workspace: Path, venv: Path, env: dict[str, str]) -> None:
         done = self.runner([sys.executable, "-m", "venv", str(venv)], cwd=workspace, timeout=120,
