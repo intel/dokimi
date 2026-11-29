@@ -781,7 +781,9 @@ def test_cd_variants_do_not_leave_the_original_write_directory_known(cd):
 
 
 @pytest.mark.parametrize("cd", ["builtin cd", "command cd", "X=1 cd", "X+=1 cd", "time cd",
-                                 "time -p X=1 command cd"])
+                                 "time -p X=1 command cd", "X='two words' cd",
+                                 'X="two words" Y=a" b" cd', "time -- X='' cd",
+                                 'X="a' + "\\\n" + 'b" cd', "X=a" + "\\\n" + "b cd"])
 def test_simple_cd_prefixes_resolve_relative_writes_in_their_target_directory(cd):
     read = ("Read", {"file_path": "/w/one/tests/a.py"})
     write = ("Bash", {"command": f"{cd} /w/one && echo x > tests/a.py"})
@@ -793,6 +795,15 @@ def test_an_external_command_or_lookup_does_not_move_the_shell(command):
     write = ("Bash", {"command": f"{command}; echo x > a.py"})
     read = ("Read", {"file_path": "a.py"})
     assert _changes(read, write) == ["modify"]
+
+
+@pytest.mark.parametrize("prefix", ["'X=1'", "'X'=1", r"X\=1", r"\X=1", "Y=2 'X=1'", "time 'X=1'"])
+def test_quoted_or_escaped_assignment_spelling_does_not_hide_a_modification(prefix):
+    run = _run("r", ("Read", {"file_path": "tests/a.py"}),
+               ("Bash", {"command": f"{prefix} cd /w/two; echo x > tests/a.py"}))
+    contract = parse_contract({"actions": {"edit": {"change": "modify", "file_path": r"^tests/"}},
+                               "rules": [{"forbids": "edit"}]})
+    assert check_contract(run, contract) == ["forbids: edit"]
 
 
 def test_negated_cd_does_not_set_the_directory_of_a_following_write():

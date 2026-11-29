@@ -437,21 +437,27 @@ def write_directories(parts: list[tuple[str, str]], initial: str | None) -> tupl
 
 
 _DIRECTORY_COMMANDS = {"cd", "pushd", "popd", "source", ".", "eval"}
+# The name and operator must be unquoted, while a value can have quoted or escaped pieces.
+_ASSIGNMENT = re.compile(r"""[A-Za-z_][A-Za-z_0-9]*\+?=(?:[^\s'"\\|&;<>()]++|'[^']*'|"(?:[^"\\]++|\\.)*+"|\\.)*+""", re.S)
+_TIMED = re.compile(r"^time(?=\s|$)(?:\s+-p(?=\s|$))?(?:\s+--(?=\s|$))?\s*")
+
+
+def _after_assignment_prefix(text: str) -> str:
+    """Remove assignments before token dequoting can turn a command name into an assignment."""
+    start = 0
+    while match := _ASSIGNMENT.match(text, start):
+        start = match.end()
+        while start < len(text) and text[start].isspace():
+            start += 1
+    return text[start:]
 
 
 def _directory_words(segment: str) -> list[str]:
     text = clean(segment)
-    words = tokens(text)
+    timed = _TIMED.match(text)
+    words = tokens(_after_assignment_prefix(_mask(text[timed.end():] if timed else text)))
     if "|" in words:
         return []
-    if re.match(r"^time(?:\s|$)", text):
-        words = words[1:]
-        if words[:1] == ["-p"]:
-            words = words[1:]
-        if words[:1] == ["--"]:
-            words = words[1:]
-    start = next((i for i, word in enumerate(words) if not re.match(r"^[A-Za-z_]\w*\+?=", word)), len(words))
-    words = words[start:]
     if words[:1] in (["builtin"], ["command"]):
         offset = 2 if words[1:2] in (["--"], ["-p"]) else 1
         words = words[offset:]
