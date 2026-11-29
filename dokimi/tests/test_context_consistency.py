@@ -804,7 +804,7 @@ def test_a_change_action_with_a_tool_matches_a_shell_edit_of_an_existing_file():
     assert check_contract(_run("r", NEW_TEST), c) == ["requires: edit"]
 
 
-@pytest.mark.parametrize("value", ["create", "Add", ["add"], 1])
+@pytest.mark.parametrize("value", ["", "create", "Add", ["add"], 1, None])
 def test_contract_change_is_add_or_modify(value):
     with pytest.raises(ValueError):
         parse_contract({"actions": {"a": {"change": value}}, "rules": []})

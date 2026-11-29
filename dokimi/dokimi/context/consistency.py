@@ -556,7 +556,7 @@ def parse_contract(data: Any, where: str = "contract") -> dict[str, Any]:
             raise ValueError(f"{where}: action {name!r} is not a mapping")
         tools = _names(spec.get("tool"), f"{where}: action {name!r}: `tool`")
         change = spec.get("change", "")
-        if change not in ("", *CHANGES):
+        if "change" in spec and change not in CHANGES:
             raise ValueError(f"{where}: action {name!r}: `change` wants add or modify, got {change!r}")
         try:
             patterns = {str(k): re.compile(_pattern(v, f"{where}: action {name!r}: `{k}`"))
