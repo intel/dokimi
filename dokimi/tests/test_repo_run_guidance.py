@@ -7,8 +7,11 @@ from __future__ import annotations
 
 import json
 import ntpath
+import os
 import subprocess
 from types import SimpleNamespace
+
+import pytest
 
 from dokimi.repos import held_guidance as held_module
 from dokimi.repos import parse_manifest
@@ -140,3 +143,23 @@ def test_guidance_read_leaves_out_a_file_the_arm_removed(setup, monkeypatch):  #
     monkeypatch.setenv("FAKE_TOOL_USES", json.dumps(calls))
     _run(setup, "--arm", "guidance:none", "--task", "fix_add")
     assert _process(setup, "guidance:none")["guidance_read"] == []
+
+
+@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="root lists a mode 111 directory")
+@pytest.mark.parametrize("mode", [0o111, 0o644])
+def test_a_workspace_directory_that_cannot_be_listed_raises_instead_of_dropping_its_links(tmp_path, mode):
+    """#1363: a directory HeldGuidance cannot list (no r) or whose entries it cannot stat (no x) raises its OSError."""
+    ws = tmp_path / "workspace"
+    (ws / "sub").mkdir(parents=True)
+    (ws / "sub" / "AGENTS.md").write_text("s\n")
+    (ws / "sub" / "l").symlink_to("AGENTS.md")
+    (ws / "top").symlink_to("sub", target_is_directory=True)
+    subprocess.run(["git", "init", "-q", str(ws)], check=True)
+    subprocess.run(["git", "-C", str(ws), "add", "-A"], check=True)
+    assert sorted(HeldGuidance(ws, []).links) == [os.path.join(os.path.realpath(ws), n) for n in ("sub/l", "top")]
+    (ws / "sub").chmod(mode)
+    try:
+        with pytest.raises(PermissionError, match="sub"):
+            HeldGuidance(ws, [])
+    finally:
+        (ws / "sub").chmod(0o700)

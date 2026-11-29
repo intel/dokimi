@@ -415,9 +415,11 @@ class DockerSolverHarness:
             secrets = credential_values(env)
             proc = run_solver(cmd, output_dir, extra_metrics, treatment, secrets, cwd=str(work),
                               timeout=timeout, env=env, runner=self.runner)
+            edited, unlisted = workspace.edited_since(before)
             usage = record_solver(proc, task.name, model, time.time() - t0, output_dir,
-                                  operations, log, extra_metrics, treatment, secrets,
-                                  edited=workspace.state() != before)
+                                  operations, log, extra_metrics, treatment, secrets, edited=edited)
+            if unlisted is not None:  # raised once the stream and the cost are kept: no score on a smaller state
+                raise unlisted
             # The agent sees all of /app but writes back only its working tree: a
             # read-only baseline beside it (/app/baseline) stays the image's.
             back = work / posixpath.relpath(workdir, _AGENT_TREE)
