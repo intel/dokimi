@@ -135,6 +135,55 @@ file: a contract that wants an edit reports it missing, so name `Bash:find` /
 A regex value may be a list (`command: [pytest, tox]`), read as one alternation;
 a number or a mapping is refused.
 
+### Added files and changed files
+
+`change: add` or `change: modify` narrows an action to the writes the trace
+labels that way. Without it, `forbids: edit` cannot tell a new test file from
+an edit of an old one, and a contract that forbids edits forbids both.
+
+```yaml
+actions:
+  new_test:  {change: add, file_path: 'tests/'}
+  edit_test: {change: modify, file_path: 'tests/'}
+rules:
+  - forbids: new_test      # no new test files; editing the existing ones is fine
+```
+
+The label is made from the trace alone, in the order its calls were made:
+
+* `Edit`, `MultiEdit` and `NotebookEdit` are `modify`: the harness needs the file to exist.
+* `Write`, a `>` redirect and `tee` without `-a` are `add` when no earlier call in the
+  trace read or wrote the file, and `modify` when one did.
+* `>>`, `tee -a`, `sed -i` and `perl -i` are `modify`.
+* A call that failed neither read nor wrote its file, so a `Read` that failed
+  leaves a later `Write` an `add`.
+* A path is compared after `./` and `..` are resolved. Symlinks, `~`, and an absolute
+  and a relative spelling of one file are not matched up.
+
+`change` is a reserved key: it is not an input regex, and a value other than `add`
+or `modify` is refused. A matcher with `change` and no `tool` matches any write
+with that label, shell writes included.
+
+What the trace cannot tell:
+
+* **The starting tree is not read.** A file that existed before the run and that
+  the trace never read is `add` when it is written with `Write` or `>`. The label is
+  right only where the harness refuses a `Write` over a file the session did not read.
+  As we understand Claude Code's `Write` tool it does; no trace in this repo confirms
+  it. A harness that allows the unread write can get a changed file labelled `add`.
+* **Shell reads do not count.** `cat f`, `grep f` or `sed -n p f` leave `f` unseen, so
+  `echo x > f` after them is `add`.
+* **Only plain writes are seen.** A file made by `touch`, `cp`, `mv`, `git apply`, or a
+  generator script (`python gen.py`) has no label, so neither `add` nor `modify` matches
+  it. Name those commands in an action of their own if they matter.
+* **Subagent writes are not labelled**, as they are not in the path at all.
+* **`repo run` events carry no path for a `Write`**, so a `Write` there is unlabelled.
+  Its `Edit` events are `modify`.
+
+So a `forbids` on `add` misses a file made with `touch`, and flags a file
+rewritten with `>` after only a `cat`. Read the violations next to their paths
+before reading them as a count.
+
 `last_ok` also fails when the status the call reported may be another
 command's: a pipe without `pipefail`, a later command after `||`, or after `;`
 or a newline (not under `set -e`), a trailing `&` (the list or `{ }` / `if ... fi`

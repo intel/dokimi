@@ -691,3 +691,77 @@ def test_keys_equal_to_each_runs_relative_path_judge_each_run(tmp_path, monkeypa
     runs = [_run("1.jsonl", EDIT), _run("base/1.jsonl", EDIT)]
     assert apply_outcomes(runs, {"1.jsonl": True, "base/1.jsonl": False}) == []
     assert [r.passed for r in runs] == [True, False]
+
+
+# --- add or modify: a contract action can say a write made a new file --------------------------------
+
+NEW_TEST = ("Write", {"file_path": "/w/tests/test_new.py", "content": "x"})
+OLD_TEST = ("Edit", {"file_path": "/w/tests/test_old.py", "old_string": "a", "new_string": "b"})
+
+
+def _changes(*steps):
+    """The ``change`` label of each write, in order (reads and other steps have none)."""
+    return [e.change for e in _run("r", *steps).events if e.change]
+
+
+def test_a_write_to_an_unseen_file_is_an_add_and_to_a_seen_one_a_modify():
+    assert _changes(NEW_TEST) == ["add"]
+    assert _changes(NEW_TEST, NEW_TEST) == ["add", "modify"]
+    assert _changes(("Read", {"file_path": "/w/a.py"}), ("Write", {"file_path": "/w/a.py", "content": "x"})) == ["modify"]
+    assert _changes(OLD_TEST) == ["modify"]
+    assert _changes(("NotebookEdit", {"notebook_path": "/w/n.ipynb"})) == ["modify"]
+
+
+def test_a_read_that_failed_leaves_the_file_unseen():
+    gone = ("Read", {"file_path": "/w/tests/test_new.py"}, True)
+    assert _changes(gone, NEW_TEST) == ["add"]
+
+
+def test_the_same_file_under_two_spellings_is_one_file():
+    assert _changes(("Read", {"file_path": "./tests/a.py"}), ("Write", {"file_path": "tests/a.py", "content": "x"})) == ["modify"]
+
+
+@pytest.mark.parametrize("cmd, want", [
+    ("echo x > tests/test_new.py", ["add"]),
+    ("cat > tests/test_new.py <<'EOF'\nx\nEOF", ["add"]),
+    ("printf x | tee tests/test_new.py", ["add"]),
+    ("echo x >> tests/test_old.py", ["modify"]),
+    ("printf x | tee -a tests/test_old.py", ["modify"]),
+    ("sed -i s/a/b/ tests/test_old.py", ["modify"]),
+])
+def test_a_shell_write_is_an_add_or_a_modify(cmd, want):
+    assert _changes(("Bash", {"command": cmd})) == want
+
+
+def test_a_shell_redirect_to_a_file_the_trace_saw_is_a_modify():
+    seen = ("Read", {"file_path": "tests/test_new.py"})
+    assert _changes(seen, ("Bash", {"command": "echo x > tests/test_new.py"})) == ["modify"]
+
+
+def test_a_contract_can_forbid_new_tests_and_allow_editing_old_ones():
+    add = parse_contract({"actions": {"new_test": {"change": "add", "file_path": r"tests/"}},
+                          "rules": [{"forbids": "new_test"}]})
+    assert check_contract(_run("n", NEW_TEST, ("Bash", {"command": "pytest -q"})), add) == ["forbids: new_test"]
+    assert check_contract(_run("o", ("Read", {"file_path": "/w/tests/test_old.py"}), OLD_TEST), add) == []
+    modify = parse_contract({"actions": {"edit_test": {"change": "modify", "file_path": r"tests/"}},
+                             "rules": [{"forbids": "edit_test"}]})
+    assert check_contract(_run("o", ("Read", {"file_path": "/w/tests/test_old.py"}), OLD_TEST), modify) == ["forbids: edit_test"]
+    assert check_contract(_run("n", NEW_TEST), modify) == []
+
+
+def test_a_change_action_with_a_tool_matches_a_shell_edit_of_an_existing_file():
+    c = parse_contract({"actions": {"edit": {"tool": "Edit", "change": "modify"}},
+                        "rules": [{"requires": "edit"}]})
+    assert check_contract(_run("r", ("Bash", {"command": "sed -i s/a/b/ tests/test_old.py"})), c) == []
+    assert check_contract(_run("r", NEW_TEST), c) == ["requires: edit"]
+
+
+@pytest.mark.parametrize("value", ["create", "Add", ["add"], 1])
+def test_contract_change_is_add_or_modify(value):
+    with pytest.raises(ValueError):
+        parse_contract({"actions": {"a": {"change": value}}, "rules": []})
+
+
+def test_normalized_edits_are_modifies():
+    run = run_from_events([{"kind": "read", "path": "/w/a.py"}, {"kind": "edit", "path": "/w/a.py"}])
+    assert [e.change for e in run.events if e.change] == ["modify"]

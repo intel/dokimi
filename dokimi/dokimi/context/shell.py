@@ -417,13 +417,32 @@ def written(segment: str) -> str:
     return next(iter(written_files(segment)), "")
 
 
-def written_files(segment: str) -> list[str]:
-    """The files a shell command writes, if it is one of the plain ways to write one."""
+def write_mode(segment: str) -> str:
+    """How a shell command writes the file `written_files` names: ``"modify"`` changes what the file
+    holds (`sed -i`, `perl -i`, `>>`, `tee -a`); ``"replace"`` writes the whole file (`>`, `tee`)."""
     words = tokens(clean(segment))
+    for stage in _stages(words):
+        stage = strip_wrappers(stage)
+        in_place = _IN_PLACE.get(Path(stage[0]).name) if stage else None
+        if in_place and any(in_place.match(w) for w in stage[1:]):
+            return "modify"
+        if stage[:1] == ["tee"] and any(w in ("-a", "--append") for w in stage[1:]):
+            return "modify"
+    return "modify" if any(w in (">>", "&>>") for w in words) else "replace"
+
+
+def _stages(words: list[str]) -> list[list[str]]:
+    """The words of each pipeline stage (`a | b` is two stages)."""
     stages: list[list[str]] = [[]]
     for w in words:
         stages.append([]) if w == "|" else stages[-1].append(w)
-    for stage in stages:
+    return stages
+
+
+def written_files(segment: str) -> list[str]:
+    """The files a shell command writes, if it is one of the plain ways to write one."""
+    words = tokens(clean(segment))
+    for stage in _stages(words):
         if files := _stage_writes(strip_wrappers(stage)):
             return files
     for i, w in enumerate(words[:-1]):

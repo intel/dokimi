@@ -41,6 +41,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import posixpath
 import re
 from dataclasses import dataclass, field
 from itertools import combinations
@@ -55,6 +56,9 @@ from dokimi.eval.stats import _sample_sd as sample_sd
 from dokimi.utils import InputError, refuse_device
 
 _WRITE_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
+#: How a write tool writes its file: "replace" the whole file, or "modify" what it holds.
+_TOOL_WRITES = {"Write": "replace", "Edit": "modify", "MultiEdit": "modify", "NotebookEdit": "modify"}
+CHANGES = ("add", "modify")
 RULES = ("requires", "forbids", "before", "after_last", "last_ok")
 _TARGET_KEYS = ("file_path", "notebook_path", "path", "pattern", "url", "query", "subagent_type")
 
@@ -68,6 +72,8 @@ class Event:
     failed: bool = False
     masked: bool = False  # the call's status is another's: a pipe without pipefail, a later `;` / `||`, `&`, a loop
     call: int = -1  # the tool call this step came from; a chained command is one call and several steps
+    write: str = ""  # "replace" or "modify" for a step that writes its file (see `write_mode`); "" for none
+    change: str = ""  # "add" or "modify" for a write to a file the trace can place (see `label_changes`); "" for none
 
 
 @dataclass
@@ -161,6 +167,7 @@ def parse_run(raw: str, name: str = "", grain: str = "split") -> Run:
     run.output_tokens = sum(seen_messages.values()) if seen_messages else None
     if run.passed is None and run.events:
         run.passed = False
+    label_changes(run.events)
     return run
 
 
@@ -216,11 +223,32 @@ def run_from_events(events: list[dict[str, Any]], name: str = "") -> Run:
             tool = "Read" if kind == "read" else "Edit"
             path = str(ev.get("path") or "")
             run.events.append(Event(tool, tool, f"{tool}({Path(path).name})" if path else tool,
-                                    {"file_path": path} if path else {}))
+                                    {"file_path": path} if path else {}, write=_TOOL_WRITES.get(tool, "")))
         elif kind == "tool" and ev.get("name"):
             tool = str(ev["name"])
             run.events.append(Event(tool, tool, tool, {}, failed=bool(ev.get("denied"))))
+    label_changes(run.events)
     return run
+
+
+def label_changes(events: list[Event]) -> None:
+    """Mark each write ``add`` or ``modify``, from the calls before it in the same trace.
+
+    A whole-file write (``Write``, ``>``, ``tee``) to a file no earlier call read or wrote is an
+    ``add``: it is new if the harness refuses a ``Write`` over a file the session did not read (the
+    label is only as good as that rule; docs/run-consistency.md). Every other write is a ``modify``. A call that failed neither read nor wrote its file,
+    and a file is one path after ``./`` and ``..`` are resolved (not after symlinks or ``~``).
+    """
+    seen: set[str] = set()
+    for ev in events:
+        raw = str(ev.input.get("file_path") or ev.input.get("notebook_path") or "")
+        if not raw:
+            continue
+        path = posixpath.normpath(raw)
+        if ev.write:
+            ev.change = "add" if ev.write == "replace" and path not in seen else "modify"
+        if not ev.failed:
+            seen.add(path)
 
 
 def order_distance(runs: list[Run]) -> float | None:
@@ -242,7 +270,7 @@ def _events(tool: str, args: Any, grain: str = "split") -> list[Event]:
             value = str(args[key])
             target = Path(value).name if key.endswith("path") else value
             break
-    return [Event(tool, kind, f"{kind}({target})" if target else kind, args)]
+    return [Event(tool, kind, f"{kind}({target})" if target else kind, args, write=_TOOL_WRITES.get(tool, ""))]
 
 
 def _hides_status(sep: str, errexit: bool) -> bool:
@@ -358,7 +386,8 @@ def _bash_events(tool: str, args: dict[str, Any], grain: str) -> list[Event]:
             for written in shell.written_files(seg) or [""]:
                 ev_input = {**args, "command": text, **({"file_path": written} if written else {})}
                 target = Path(written).name if written else text
-                out.append(Event(tool, f"Bash:{prog}", f"Bash:{prog}({target})", ev_input, masked=masked))
+                out.append(Event(tool, f"Bash:{prog}", f"Bash:{prog}({target})", ev_input, masked=masked,
+                                 write=shell.write_mode(text) if written else ""))
         if out:
             return out
     prog = shell.program(command)
@@ -437,8 +466,11 @@ def apply_outcomes(runs: list[Run], outcomes: dict[str, bool]) -> list[str]:
 class Matcher:
     tools: tuple[str, ...] = ()
     patterns: dict[str, re.Pattern[str]] = field(default_factory=dict)  # input key -> regex
+    change: str = ""  # "add" or "modify": only the writes labelled so; "" matches any call
 
     def __call__(self, ev: Event) -> bool:
+        if self.change and ev.change != self.change:
+            return False
         if self.tools and ev.tool not in self.tools and ev.kind not in self.tools:
             # a shell write (`sed -i`, `echo > f`, `| tee`) is an edit for a matcher of edit tools; a
             # program whose output is saved (`pytest > log`, `ls > f`) did not edit anything
@@ -489,12 +521,15 @@ def parse_contract(data: Any, where: str = "contract") -> dict[str, Any]:
         if not isinstance(spec, dict):
             raise ValueError(f"{where}: action {name!r} is not a mapping")
         tools = _names(spec.get("tool"), f"{where}: action {name!r}: `tool`")
+        change = spec.get("change", "")
+        if change not in ("", *CHANGES):
+            raise ValueError(f"{where}: action {name!r}: `change` wants add or modify, got {change!r}")
         try:
             patterns = {str(k): re.compile(_pattern(v, f"{where}: action {name!r}: `{k}`"))
-                        for k, v in spec.items() if k != "tool"}
+                        for k, v in spec.items() if k not in ("tool", "change")}
         except re.error as exc:
             raise ValueError(f"{where}: action {name!r}: bad regex ({exc})") from exc
-        actions[str(name)] = Matcher(tools, patterns)
+        actions[str(name)] = Matcher(tools, patterns, change)
     rules = []
     raw_rules = data.get("rules") or []
     if not isinstance(raw_rules, list):
