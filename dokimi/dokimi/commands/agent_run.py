@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +19,7 @@ from dokimi.utils import InputError
 
 def _publish(args: argparse.Namespace, data: dict[str, Any], kind: str) -> None:
     path = args.out_dir / "agent-run.json" if kind == "agent run" else args.out
+    data = {**data, "generated_at": datetime.now(UTC).isoformat()}
     payload = save_artifact("agent_run", data, path) if path else stamp("agent_run", data)
     rows = payload["sessions"]
     failed = any(r["verdict"] == "FAIL" for r in rows)
