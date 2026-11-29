@@ -9,6 +9,7 @@ import json
 
 import pytest
 
+from dokimi.repos import choices
 from dokimi.repos.choices import load_candidate_file, validate_candidates, with_choices
 from dokimi.repos.events import convert
 
@@ -449,6 +450,16 @@ def test_an_explicit_map_tag_on_a_sequence_is_a_value_error(tmp_path):
 def test_a_help_flag_that_is_the_value_of_env_u_does_not_hide_the_install():
     assert _choice_of("env -u --help pip install scipy") == [("scipy", "install", None)]
     assert _choice_of("sudo env --help pip install scipy") == []
+
+
+def test_a_name_plus_assignment_before_the_install_is_recorded():
+    assert _choice_of("PATH+=:/opt/bin pip install scipy") == [("scipy", "install", None)]
+    assert _choice_of("env PATH+=:/opt/bin pip install scipy") == [("scipy", "install", None)]
+
+
+@pytest.mark.parametrize("words", [["py", "-m", "pip", "install", "scipy"], ["pypy3", "-m", "pip", "install", "scipy"]])
+def test_python_m_pip_names_the_same_manager_for_every_launcher(words):
+    assert choices._manager_rest(words) == ["install", "scipy"]
 
 
 def test_xargs_with_an_arg_file_runs_pip_even_with_r():
