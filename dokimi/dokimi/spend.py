@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Iterable
+import math
 from dataclasses import dataclass, field, fields, replace
 from typing import TYPE_CHECKING, Any
 
@@ -62,6 +63,9 @@ class Spend:
             self.replayed_calls += n
             return
         cost = as_float(usage.cost_usd)
+        # A price that would take the run's dollars past the float range is unknown too, or the total is inf.
+        if cost is not None and not math.isfinite(self.spent_usd + cost):
+            cost = None
         # A row claiming more priced calls than it has must not offset another row's unpriced one.
         priced = 0 if cost is None else min(max(_count(usage.priced_calls), 0), n)
         self.unpriced_calls += n - priced
@@ -79,7 +83,13 @@ class Spend:
         self.add(usage)
 
     def __add__(self, other: Spend) -> Spend:
-        return Spend(**{f.name: getattr(self, f.name) + getattr(other, f.name) for f in fields(Spend)})
+        total = {f.name: getattr(self, f.name) + getattr(other, f.name) for f in fields(Spend)}
+        if not math.isfinite(total["spent_usd"]):
+            # The two dollar totals pass the float range together, so neither side's priced calls
+            # has a known total: each becomes unpriced (a replayed call stays priced, at $0).
+            paid_priced = sum(s.calls - s.replayed_calls - s.unpriced_calls for s in (self, other))
+            total.update(spent_usd=0.0, unpriced_calls=total["unpriced_calls"] + paid_priced)
+        return Spend(**total)
 
     @property
     def priced_calls(self) -> int:
