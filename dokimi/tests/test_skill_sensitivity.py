@@ -161,6 +161,13 @@ def test_a_failed_call_is_no_attempt_and_its_query_is_dropped_when_nothing_is_le
     assert result["delta"] == 0.0
 
 
+def test_queries_with_only_errors_in_both_arms_are_counted_as_dropped():
+    rows = [_row("q1", correct=True), _row("q2", error="timeout")]
+    result = paired_delta(rows, rows)
+    assert (result["n_queries"], result["n_queries_dropped"]) == (1, 1)
+    assert result["delta"] == 0.0
+
+
 def test_failed_repeats_do_not_weight_queries_differently_across_arms():
     base = [_row("q1", correct=True), _row("q1", correct=True),
             _row("q2", correct=False), _row("q2", error="timeout")]

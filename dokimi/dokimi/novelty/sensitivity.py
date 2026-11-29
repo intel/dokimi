@@ -118,7 +118,8 @@ def paired_delta(baseline_rows: list[dict], ablated_rows: list[dict], *, seed: i
     """
     base, arm = _query_rates(baseline_rows), _query_rates(ablated_rows)
     shared = sorted(base.keys() & arm.keys())
-    dropped = len(set(base) | set(arm)) - len(shared)
+    attempted = {row["query"] for rows in (baseline_rows, ablated_rows) for row in rows}
+    dropped = len(attempted) - len(shared)
     if not shared:
         return {"n_queries": 0, "n_queries_dropped": dropped, "baseline_rate": None,
                 "ablated_rate": None, "delta": None, "ci_low": None, "ci_high": None,
