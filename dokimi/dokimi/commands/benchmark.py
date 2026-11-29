@@ -630,8 +630,10 @@ def register(sub, positive_int) -> None:
     bench_pre_p.set_defaults(judge=True)
     bench_pre_p.add_argument("--registry", default=None, help="Path to custom products.yaml")
     cli_flags.add(bench_pre_p, "tokens", "--retrieval-tokens", metavar="N", type=positive_int,
-                  default=DEFAULT_MAX_TOKENS_PER_QUESTION, dest="max_tokens")
-    bench_pre_p.add_argument("--concurrency", type=positive_int, default=DEFAULT_CONCURRENCY, dest="concurrency")
+                  default=DEFAULT_MAX_TOKENS_PER_QUESTION, dest="max_tokens",
+                  help="Tokens of docs retrieved per question, as the planned run would use")
+    bench_pre_p.add_argument("--concurrency", type=positive_int, default=DEFAULT_CONCURRENCY, dest="concurrency",
+                             help="Concurrency the planned run would use (no call is made)")
     bench_pre_p.add_argument("--questions-from", default=None, dest="questions_from", help="Question-set source for fair comparison")
     bench_pre_p.add_argument("--questions-root", default=None, dest="questions_root",
                              help="Directory where <target>_golden.json is looked up "
@@ -645,7 +647,8 @@ def register(sub, positive_int) -> None:
                                     "Omit or use --all for all registered libraries.")
     bench_batch_p.add_argument("--all", action="store_true", dest="all_libraries",
                                help="Run for all libraries in registry")
-    cli_flags.add(bench_batch_p, "output", "--out-dir", default="results", dest="output_dir")
+    cli_flags.add(bench_batch_p, "output", "--out-dir", default="results", dest="output_dir",
+                  help="Parent directory for each library's results (default: results)")
     bench_batch_p.add_argument("--model", default=DEFAULT_ANSWER_MODEL)
     bench_batch_p.add_argument("--provider", default=DEFAULT_ANSWER_PROVIDER, choices=CALLER_CHOICES)
     bench_batch_p.add_argument("--judge-model", default=JUDGE_MODEL_FOR_PROVIDER, dest="judge_model",

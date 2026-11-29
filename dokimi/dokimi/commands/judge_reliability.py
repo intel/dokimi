@@ -478,7 +478,8 @@ def register(score_sub, judge_sub, positive_int) -> None:
     ck.add_argument("--judge-provider", default=DEFAULT_JUDGE_PROVIDER, choices=JUDGE_PROVIDERS)
     ck.add_argument("--judge-temperature", type=float, default=None, dest="judge_temperature",
                     help="Judge sampling temperature, recorded as judge_temperature in the output")
-    ck.add_argument("--concurrency", type=positive_int, default=DEFAULT_CONCURRENCY)
+    ck.add_argument("--concurrency", type=positive_int, default=DEFAULT_CONCURRENCY,
+                    help="Judge calls in flight at once")
     ck.add_argument("--output", default=None,
                     help="Output JSON (default: <answers>_checklist.json); Markdown written next to it")
     ck.set_defaults(func=cmd_eval_checklist)
@@ -495,15 +496,18 @@ def register(score_sub, judge_sub, positive_int) -> None:
     jw.add_argument("--redraws", type=int, default=1,
                     help="Re-draws of the original prompt, shown as a noise floor; the FRAGILE "
                          "flag is a paired test against the original and does not use them (default: 1)")
-    jw.add_argument("--seed", type=int, default=0)
-    jw.add_argument("--min-accuracy", type=float, default=DEFAULT_MIN_ACCURACY, dest="min_accuracy")
+    jw.add_argument("--seed", type=int, default=0,
+                    help="Seed for choosing the base answers and degradations")
+    jw.add_argument("--min-accuracy", type=float, default=DEFAULT_MIN_ACCURACY, dest="min_accuracy",
+                    help="Judge accuracy the sequential test must show (0-1; default 0.80)")
     jw.add_argument("--strict", action="store_true",
                     help="Exit 1 when any variant is FRAGILE or a condition has no scored pair")
     jw.add_argument("--judge-model", default=JUDGE_MODEL_FOR_PROVIDER, help=JUDGE_MODEL_HELP)
     jw.add_argument("--judge-provider", default=DEFAULT_JUDGE_PROVIDER, choices=JUDGE_PROVIDERS)
     jw.add_argument("--judge-temperature", type=float, default=None, dest="judge_temperature",
                     help="Judge sampling temperature, recorded as judge_temperature in the output")
-    jw.add_argument("--concurrency", type=positive_int, default=DEFAULT_CONCURRENCY)
+    jw.add_argument("--concurrency", type=positive_int, default=DEFAULT_CONCURRENCY,
+                    help="Judge calls in flight at once")
     jw.add_argument("--output", default=None, help="Output JSON report path")
     jw.set_defaults(func=cmd_eval_judge_wording)
 
@@ -532,10 +536,12 @@ def register(score_sub, judge_sub, positive_int) -> None:
     cj.add_argument("--no-stored", action="store_true", dest="no_stored",
                     help="Leave out the scores the arms run itself recorded")
     cj.add_argument("--product", default=None, help="Library name (default: read from answers file)")
-    cj.add_argument("--baseline-arm", default=None, dest="baseline_arm")
+    cj.add_argument("--baseline-arm", default=None, dest="baseline_arm",
+                    help="Baseline arm for the deltas (default: the answers file's, else baseline)")
     cj.add_argument("--judge-temperature", type=float, default=None, dest="judge_temperature",
                     help="Judge sampling temperature, recorded as judge_temperature in the output")
-    cj.add_argument("--concurrency", type=positive_int, default=DEFAULT_CONCURRENCY)
+    cj.add_argument("--concurrency", type=positive_int, default=DEFAULT_CONCURRENCY,
+                    help="Judge calls in flight at once")
     cj.add_argument("--strict", action="store_true",
                     help="Exit 4 when an arm is JUDGE-DEPENDENT; exit 3 when an arm is NOT MEASURED or no arm was compared")
     cj.add_argument("--output", default=None,
@@ -548,7 +554,8 @@ def register(score_sub, judge_sub, positive_int) -> None:
     )
     pw.add_argument("--answers", required=True, help="Arms output JSON (arms run --out)")
     pw.add_argument("--product", default=None, help="Library name (default: read from answers file)")
-    pw.add_argument("--baseline-arm", default=None, dest="baseline_arm")
+    pw.add_argument("--baseline-arm", default=None, dest="baseline_arm",
+                    help="Baseline arm for the deltas (default: the answers file's, else baseline)")
     pw.add_argument("--arms", default=None, help="Comma-separated arms to compare (default: all)")
     pw.add_argument("--judge-model", default=JUDGE_MODEL_FOR_PROVIDER, help=JUDGE_MODEL_HELP)
     pw.add_argument("--judge-provider", default=DEFAULT_JUDGE_PROVIDER, choices=JUDGE_PROVIDERS)
@@ -560,7 +567,8 @@ def register(score_sub, judge_sub, positive_int) -> None:
     pw.add_argument("--escalate-ties", action="store_true", dest="escalate_ties",
                     help="Also escalate questions the judge called TIE in both orders (default: only "
                          "order-inconsistent ones)")
-    pw.add_argument("--concurrency", type=positive_int, default=DEFAULT_CONCURRENCY)
+    pw.add_argument("--concurrency", type=positive_int, default=DEFAULT_CONCURRENCY,
+                    help="Judge calls in flight at once")
     pw.add_argument("--output", default=None,
                     help="Output JSON (default: <answers>_pairwise.json); Markdown written next to it")
     pw.set_defaults(func=cmd_eval_pairwise)

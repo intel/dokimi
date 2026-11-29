@@ -95,7 +95,8 @@ def _add_routing_options(routing_p, positive_int, refused: bool = False) -> None
                            help="Also ask this model to pick from the same cards. Optional: "
                                 "without it only the free lexical floor is computed")
     routing_p.add_argument("--provider", default=DEFAULT_ANSWER_PROVIDER, choices=PROVIDERS)
-    cli_flags.add(routing_p, "tokens", "--max-output-tokens", metavar="N", type=positive_int, default=None, dest="max_tokens")
+    cli_flags.add(routing_p, "tokens", "--max-output-tokens", metavar="N", type=positive_int, default=None, dest="max_tokens",
+                  help="Output-token ceiling per model call; raise it for reasoning models")
     routing_p.add_argument("--seed", type=int, default=0,
                            help="Seeds only the card order (a seeded permutation per query, so "
                                 "a position-biased model scores about 1/N). Not answer "
@@ -109,5 +110,5 @@ def _add_routing_options(routing_p, positive_int, refused: bool = False) -> None
                            help="Print the calls, tokens and list-price expected_usd that "
                                 "--model would make, as JSON, and make no call. Without "
                                 "--model the bill is zero")
-    routing_p.add_argument("--out", default=None)
+    routing_p.add_argument("--out", default=None, help="Routing result JSON output path")
     add_spend_cap(routing_p)

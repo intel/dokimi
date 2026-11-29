@@ -352,7 +352,8 @@ def register(sub, positive_int) -> None:
     _add_judge_context(arms_run_p)
     arms_run_p.add_argument("--top-k", type=positive_int, default=5, dest="top_k",
                             help="Docs to retrieve before reranking, for doc/MCP arms (default: 5)")
-    arms_run_p.add_argument("--rerank-threshold", type=float, default=0.3, dest="rerank_threshold")
+    arms_run_p.add_argument("--rerank-threshold", type=float, default=0.3, dest="rerank_threshold",
+                            help="Min relevance score for a doc to be kept after reranking")
     arms_run_p.add_argument("--max-iterations", type=positive_int, default=6, dest="max_iterations",
                             help="Max tool-call rounds for agentic arms (agent:/skill-agent:, default: 6)")
     cli_flags.add(arms_run_p, "tokens", "--max-output-tokens", metavar="N", type=positive_int, default=None, dest="max_tokens",
@@ -387,7 +388,8 @@ def register(sub, positive_int) -> None:
     arms_run_p.add_argument("--turn-reminder", default=None, dest="turn_reminder",
                             help="With --session-turns, also run each arm as '<arm>+reminder', with this "
                                  "text appended to every user turn in a <system-reminder> block")
-    arms_run_p.add_argument("--concurrency", type=positive_int, default=5)
+    arms_run_p.add_argument("--concurrency", type=positive_int, default=5,
+                            help="Answers in flight at once")
     cli_flags.add(arms_run_p, "output", "--out", default=None, dest="out_json",
                   help="Output JSON path (default: results/arms/{product}.json)")
     arms_run_p.add_argument("--out-md", default=None, dest="out_md",
@@ -419,7 +421,8 @@ def register(sub, positive_int) -> None:
         "--plugin-json", required=True, dest="plugin_json",
         help="arms.v1 artifact for the plugin-enabled cell",
     )
-    cli_flags.add(plugin_delta_p, "output", "--out", default=None, dest="out_json")
+    cli_flags.add(plugin_delta_p, "output", "--out", default=None, dest="out_json",
+                  help="Plugin-delta JSON output path")
     plugin_delta_p.add_argument("--out-md", default=None, dest="out_md")
     plugin_delta_p.set_defaults(func=cmd_arms_plugin_delta)
 
@@ -472,7 +475,8 @@ def _add_common_run_args(parser, positive_int, *, matrix_required: bool = False)
     _add_judge_context(parser)
     parser.add_argument("--top-k", type=positive_int, default=5, dest="top_k",
                         help="Docs to retrieve before reranking, for doc/MCP arms (default: 5)")
-    parser.add_argument("--rerank-threshold", type=float, default=0.3, dest="rerank_threshold")
+    parser.add_argument("--rerank-threshold", type=float, default=0.3, dest="rerank_threshold",
+                        help="Min relevance score for a doc to be kept after reranking")
     parser.add_argument("--max-iterations", type=positive_int, default=6, dest="max_iterations",
                         help="Max tool-call rounds for agentic arms (agent:/skill-agent:, default: 6)")
     cli_flags.add(parser, "tokens", "--max-output-tokens", metavar="N", type=positive_int, default=None, dest="max_tokens",
@@ -499,7 +503,8 @@ def _add_common_run_args(parser, positive_int, *, matrix_required: bool = False)
                              "'technical_expert,developer_advocate,doc_reviewer'). When "
                              "set, --judge scores each answer with a panel and records "
                              "grader spread and agreement instead of one opinion.")
-    parser.add_argument("--concurrency", type=positive_int, default=5)
+    parser.add_argument("--concurrency", type=positive_int, default=5,
+                        help="Answers in flight at once")
 
 
 def _parse_arm_specs(raw: str) -> list[str]:

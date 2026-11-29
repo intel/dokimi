@@ -253,22 +253,28 @@ def register(sub, positive_int) -> None:
 
     run_p = subjects_sub.add_parser("run", help="Run subject awareness matrix and write scorecard")
     run_p.add_argument("subject", help="Subject descriptor path (.toml or .json)")
-    run_p.add_argument("--out-dir", default=None, dest="out_dir")
-    cli_flags.add(run_p, "output", "--out", default=None, dest="out_json")
+    run_p.add_argument("--out-dir", default=None, dest="out_dir",
+                       help="Directory for the matrix cells and the subject scorecard")
+    cli_flags.add(run_p, "output", "--out", default=None, dest="out_json",
+                  help="Subject scorecard JSON path (default: subject-scorecard.json in --out-dir)")
     run_p.add_argument("--out-md", default=None, dest="out_md")
     run_p.add_argument("--model", default=DEFAULT_ANSWER_MODEL, help=argparse.SUPPRESS)
     run_p.add_argument("--provider", default=DEFAULT_ANSWER_PROVIDER,
                        choices=ANSWER_PROVIDERS)
     run_p.add_argument("--harness", default="arms-runner", help=argparse.SUPPRESS)
-    run_p.add_argument("--context7-id", default=None, dest="context7_id")
+    run_p.add_argument("--context7-id", default=None, dest="context7_id",
+                       help="Explicit Context7 library ID for doc arms (skips resolution)")
     run_p.add_argument("--judge", action="store_true")
     run_p.add_argument("--judge-model", default=JUDGE_MODEL_FOR_PROVIDER, dest="judge_model",
                        help=JUDGE_MODEL_HELP)
     run_p.add_argument("--judge-provider", default=DEFAULT_JUDGE_PROVIDER, dest="judge_provider",
                        choices=JUDGE_PROVIDERS)
-    run_p.add_argument("--top-k", type=positive_int, default=5, dest="top_k")
-    run_p.add_argument("--rerank-threshold", type=float, default=0.3, dest="rerank_threshold")
-    run_p.add_argument("--max-iterations", type=positive_int, default=6, dest="max_iterations")
+    run_p.add_argument("--top-k", type=positive_int, default=5, dest="top_k",
+                       help="Docs to retrieve before reranking, for doc/MCP arms (default: 5)")
+    run_p.add_argument("--rerank-threshold", type=float, default=0.3, dest="rerank_threshold",
+                       help="Min relevance score for a doc to be kept after reranking")
+    run_p.add_argument("--max-iterations", type=positive_int, default=6, dest="max_iterations",
+                       help="Max tool-call rounds for agentic arms (default: 6)")
     cli_flags.add(run_p, "tokens", "--max-output-tokens", metavar="N", type=positive_int, default=None, dest="max_tokens",
                   help="Output-token ceiling per answer. Raise for reasoning models, which "
                   "can spend the provider default entirely on reasoning and return empty text")
@@ -276,8 +282,10 @@ def register(sub, positive_int) -> None:
                        help="Let the judge use a question's expected_topics as ground truth when they "
                             "are substantive answer statements, enabling the factual_grounding "
                             "dimension for curated golden sets. Keyword-style topics are ignored")
-    run_p.add_argument("--concurrency", type=positive_int, default=5)
-    run_p.add_argument("--no-plugin-deltas", action="store_true", dest="no_plugin_deltas")
+    run_p.add_argument("--concurrency", type=positive_int, default=5,
+                       help="Answers in flight at once")
+    run_p.add_argument("--no-plugin-deltas", action="store_true", dest="no_plugin_deltas",
+                       help="Do not compute the paired plugin_delta artifacts")
     run_p.add_argument(
         "--novelty-artifact", action="append", default=None, dest="novelty_artifact",
         metavar="PATH",
@@ -305,10 +313,13 @@ def register(sub, positive_int) -> None:
             "to be a full path to a task directory."
         ),
     )
-    run_p.add_argument("--work-baseline-harness", default=None, dest="work_baseline_harness")
+    run_p.add_argument("--work-baseline-harness", default=None, dest="work_baseline_harness",
+                       help="Harness run first as the baseline for the task-suite deltas")
     run_p.add_argument("--work-model", default=None, dest="work_model")
-    run_p.add_argument("--work-output-dir", default=None, dest="work_output_dir")
-    run_p.add_argument("--work-command-template", default=None, dest="work_command_template")
+    run_p.add_argument("--work-output-dir", default=None, dest="work_output_dir",
+                       help="Directory for the task-suite runs (default: <out-dir>/work)")
+    run_p.add_argument("--work-command-template", default=None, dest="work_command_template",
+                       help="Shell command template that runs one cell of a command harness")
     cli_flags.add(run_p, "reps", "--reps", type=positive_int, default=1, dest="work_repeats", metavar="N",
                   help="Repetitions of each (task, harness) cell of suite.tasks (default 1); "
                        "the arms matrix runs once")
