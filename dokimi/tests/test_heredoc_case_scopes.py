@@ -36,6 +36,8 @@ CASE_LINES = [
     pytest.param("""echo "$(case x in x) :;; (esac) printf '%s' "<<EOF";; esac)\"""", id="a parenthesised pattern named esac after a ;;"),
     pytest.param("""echo "$(case x in a|esac) printf '%s' "<<EOF";; esac)\"""", id="a pattern named esac after a |"),
     pytest.param("""echo "$(echo \\\\\ncase x in x) printf '%s' "<<EOF";; esac)\"""", id="a case after an escaped backslash and a newline is a command"),
+    pytest.param("""echo "$(true\ncase x in x) printf '%s' "<<EOF";; esac)\"""", id="a case after a plain newline is a command"),
+    pytest.param("""echo "$(\ncase x in x) printf '%s' "<<EOF";; esac)\"""", id="a case on the line after the $( is a command"),
 ]
 
 
