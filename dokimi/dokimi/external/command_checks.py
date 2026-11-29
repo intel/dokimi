@@ -499,7 +499,7 @@ def _directory_changes(code: str, substitutions: dict) -> Iterator[tuple[int, st
     for start, (end, _) in substitutions.items():
         dollar = code[start] == "$"
         body_start = start + (2 if dollar else 1)
-        if end <= body_start + 1 or code[end - 1] != (")" if dollar else "`"):
+        if not (body_start + 1 < end <= len(code)) or code[end - 1] != (")" if dollar else "`"):
             continue
         changes.add((body_start, "enter"))
         changes.add((end - 1, "leave"))

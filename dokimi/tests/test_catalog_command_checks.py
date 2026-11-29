@@ -874,6 +874,13 @@ def test_npx_checks_its_subshell_directory_without_changing_the_parent(tmp_path,
     assert "npx mytool" in finding.message
 
 
+def test_unclosed_substitution_in_a_bundled_script_keeps_other_findings(tmp_path):
+    files = {"package.json": '{"name": "mytool", "bin": "./cli.js"}',
+             "setup.sh": "npx otherbin\nresult=$(cd /tmp \\"}
+    [finding] = _found(_review(tmp_path, _fenced("npx mytool"), files), "install-unpinned")
+    assert "npx otherbin" in finding.message
+
+
 @pytest.mark.parametrize("option", ["--workspaces", "--workspaces=true", "-ws"])
 def test_npx_checks_an_executable_selected_across_workspaces(tmp_path, option):
     files = {"package.json": '{"name": "mytool", "bin": "./cli.js"}'}
