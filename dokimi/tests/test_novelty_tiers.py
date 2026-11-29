@@ -449,8 +449,9 @@ def pinned_list_prices(monkeypatch):
 def _projection(tier, spans, tokens):
     """The estimate of this run as it was measured, and its dollar figure.
 
-    The runs predate the spread cap (#293): extraction stopped at the cap, so its batches follow
-    the capped atoms here. The estimate a run prints now counts every batch (no measured run yet).
+    The October runs predate the spread cap (#293): extraction stopped at the cap, so its batches
+    follow the capped atoms here. The estimate a run prints now counts every batch, as the runs of
+    2026-11-28 asked them (``PROFILE_RUNS`` in the token-profile test).
     """
     settings = resolve_settings(tier, {})
     n_atoms = settings.estimate(spans, n_tokens=tokens, budgets=_BUDGETS)["estimate"]["n_atoms"]

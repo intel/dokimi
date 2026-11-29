@@ -1493,12 +1493,14 @@ arm that carries the artifact (every arm but `no_artifact`), so a three-arm run 
 per answerer call than a two-arm one; a `--placebo-text` of another length is not read. On the
 November runs the largest dollar errors at standard and study came from the atom count
 (`TOKENS_PER_ATOM`), not the token profile.
-The measured runs, the tier table above among them, predate the spread cap: their extraction
-stopped at the cap. A capped run now asks every extraction batch, and the projection counts
-one extraction call per batch of 25 spans, as the run asks them, while the probes stay at the
-cap. On an
-artifact with more atoms than the cap that adds extractor calls no measured run has checked
-yet; the held-out figures above are for the runs as they were measured.
+The 25 October runs, the tier table above among them, predate the spread cap: their extraction
+stopped at the cap, and their held-out figures above are for the runs as they were measured.
+A capped run now asks every extraction batch, and the projection counts one extraction call
+per batch of 25 spans, as the run asks them, while the probes stay at the cap. The 17 runs of
+2026-11-28 have the spread cap and asked every batch: 6 of their 7 triage runs (31 to 151
+spans) made exactly one extractor call per batch plus the need graph, 3 to 8 calls, and the
+seventh (148 spans, 6 batches) made 9 against the projected 7. The October rule, one call per
+12 of the 25 capped atoms, counts 3 for each.
 An explicit flag always beats the tier, and the override is recorded — a
 `--tier triage --max-atoms 90` run is not a stock triage run and does not get to be
 read as one.
