@@ -767,6 +767,18 @@ def test_normalized_edits_are_modifies():
     assert [e.change for e in run.events if e.change] == ["modify"]
 
 
+@pytest.mark.parametrize("kind", ["read", "edit"])
+@pytest.mark.parametrize("failure", [{"denied": True}, {"rc": 1}])
+def test_a_failed_normalized_access_does_not_mark_the_file_seen(kind, failure):
+    run = run_from_events([
+        {"kind": kind, "path": "tests/a.py", **failure},
+        {"kind": "command", "text": "echo x > tests/a.py", "rc": 0},
+    ])
+    failed, write = run.events
+    assert failed.failed and not failed.change
+    assert write.change == "add"
+
+
 def test_a_refused_write_creates_nothing_so_it_is_no_add_and_leaves_the_file_unseen():
     refused = ("Write", {"file_path": "/w/tests/test_old.py", "content": "x"}, True)
     assert _changes(refused) == []

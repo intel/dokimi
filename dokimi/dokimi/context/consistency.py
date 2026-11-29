@@ -222,8 +222,11 @@ def run_from_events(events: list[dict[str, Any]], name: str = "") -> Run:
         elif kind in ("read", "edit"):
             tool = "Read" if kind == "read" else "Edit"
             path = str(ev.get("path") or "")
+            rc = ev.get("rc")
+            failed = bool(ev.get("denied")) or (isinstance(rc, int) and rc != 0)
             run.events.append(Event(tool, tool, f"{tool}({Path(path).name})" if path else tool,
-                                    {"file_path": path} if path else {}, write=_TOOL_WRITES.get(tool, "")))
+                                    {"file_path": path} if path else {}, failed=failed,
+                                    write=_TOOL_WRITES.get(tool, "")))
         elif kind == "tool" and ev.get("name"):
             tool = str(ev["name"])
             run.events.append(Event(tool, tool, tool, {}, failed=bool(ev.get("denied"))))
