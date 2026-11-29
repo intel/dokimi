@@ -304,6 +304,8 @@ def _reached(full: str, shown: str) -> bool:
     on into a word after the cut. A result that fits the probe must also end at a word
     boundary, so ``1`` is not found inside ``10``.
     """
+    # The model-visible text is stripped (see _model_text), so the probe is too.
+    full = full.strip()
     if not full:
         return False
     head = full[:REACHED_PROBE_CHARS]

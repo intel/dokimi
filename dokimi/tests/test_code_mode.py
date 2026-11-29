@@ -73,6 +73,14 @@ class _Rows(Tool):
         return "row\n" * 20
 
 
+class _Padded(Tool):
+    name = "padded"
+    description = "A short result with leading and trailing whitespace."
+
+    def call(self):
+        return "  ok\n"
+
+
 def _run(code, tools, limits=LIMITS):
     tool = RunCodeTool(tools, limits)
     text = tool.call(code=code)
@@ -319,6 +327,12 @@ def test_skill_read_inside_code_but_not_printed_is_not_loaded(monkeypatch, demo_
 def test_result_longer_than_the_probe_is_reached_when_printed_whole():
     text, side = _run("print(long())", [_Long()])
     assert text == ("word " * 30).strip()
+    assert side["inner"][0]["reached_model"] is True
+
+
+def test_padded_short_result_is_reached_when_printed():
+    text, side = _run("print(padded())", [_Padded()])
+    assert text == "ok"
     assert side["inner"][0]["reached_model"] is True
 
 
