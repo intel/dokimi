@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 from typing import NoReturn
 
-from dokimi.commands.novelty import _default_dir
+from dokimi.commands.novelty import default_dir
 from dokimi.commands.novelty_routing_inputs import checked_out_path, load_all_vs_all_field, load_routing_field
 from dokimi.commands.novelty_routing_report import (
     check_all_vs_all_args,
@@ -132,7 +132,7 @@ def cmd_routing(args: argparse.Namespace) -> tuple[dict, Path, str] | None:
         return None
     lexical = dict(lexical_routing(candidates, queries, gold=0),
                    queries_self_derived=self_derived)
-    out = checked_out_path(args.out, "routing", default=str(_default_dir(args.artifact) / "routing.json"))
+    out = checked_out_path(args.out, "routing", default=str(default_dir(args.artifact) / "routing.json"))
     out.parent.mkdir(parents=True, exist_ok=True)
     if not lexical["n_queries_scored"]:
         _refuse_no_queries(args, queries, self_derived, out, len(candidates), queries_source)

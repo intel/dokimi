@@ -70,12 +70,12 @@ def test_the_real_import_check_fails_instead_of_skipping_when_ragas_is_required(
 
 
 def test_ragas_without_the_extra_exits_with_the_install_command(monkeypatch, tmp_path):
-    from dokimi.commands.evaluate import _run_ragas_eval
+    from dokimi.commands._shared import run_ragas_eval
 
     monkeypatch.setitem(sys.modules, "ragas", None)
     monkeypatch.setitem(sys.modules, "ragas.llms", None)
     with pytest.raises(SystemExit) as exc:
-        _run_ragas_eval([], tmp_path / "answers.json", object())
+        run_ragas_eval([], tmp_path / "answers.json", object())
     assert "pip install 'dokimi[ragas]'" in str(exc.value)
     assert not (tmp_path / "answers_ragas.json").exists()
 

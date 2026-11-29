@@ -59,7 +59,12 @@ def register_check(skill_sub) -> None:
 
 def register_skill(skill_sub, positive_int) -> None:
     """Add `skill novelty` (analyze, atoms, probe, ground, items, view) and `skill shorten` (#94 M2)."""
-    from dokimi.commands.novelty_flags import _add_bundle_args, _add_cache_dir, _add_common, _add_model_args
+    from dokimi.commands._shared import (
+        add_bundle_args,
+        add_cache_dir_arg,
+        add_common_args,
+        add_model_args,
+    )
     from dokimi.commands.novelty import (
         cmd_novelty_analyze,
         cmd_novelty_atoms,
@@ -83,9 +88,9 @@ def register_skill(skill_sub, positive_int) -> None:
     analyze_p = novelty_sub.add_parser(
         "analyze", help="Full pipeline: atoms → probes → categories → attribution → shortening"
     )
-    _add_common(analyze_p, positive_int)
-    _add_model_args(analyze_p, positive_int)
-    _add_cache_dir(analyze_p, reruns_pay_for="every model call except memoized retention adjudications")
+    add_common_args(analyze_p, positive_int)
+    add_model_args(analyze_p, positive_int)
+    add_cache_dir_arg(analyze_p, reruns_pay_for="every model call except memoized retention adjudications")
     analyze_p.add_argument("--out-dir", default=None, dest="out_dir")
     cli_flags.add(analyze_p, "output", "--out", default=None, dest="out_json")
     cli_flags.add(analyze_p, "output", "--format", default="html", choices=["html", "md"],
@@ -111,11 +116,11 @@ def register_skill(skill_sub, positive_int) -> None:
     cli_flags.add(analyze_p, "dry_run", "--dry-run", action="store_true", dest="estimate_only",
                            help="Print the projected model-call bill and exit without "
                                 "spending anything")
-    _add_bundle_args(analyze_p, positive_int)
+    add_bundle_args(analyze_p, positive_int)
     analyze_p.set_defaults(func=stops_at_cap(cmd_novelty_analyze))
 
     atoms_p = novelty_sub.add_parser("atoms", help="Extract knowledge atoms and spans only")
-    _add_common(atoms_p, positive_int)
+    add_common_args(atoms_p, positive_int)
     # The extractor writes the answer key; `analyze` gives that role to the judge, so the
     # two paths default to the same model and a saved atom set matches an analyze run.
     atoms_p.add_argument("--model", default=DEFAULT_JUDGE_MODEL,
@@ -127,12 +132,12 @@ def register_skill(skill_sub, positive_int) -> None:
     atoms_p.add_argument("--no-verify", action="store_true", dest="no_verify")
     atoms_p.add_argument("--out", default=None)
     add_spend_cap(atoms_p)
-    _add_bundle_args(atoms_p, positive_int)
+    add_bundle_args(atoms_p, positive_int)
     atoms_p.set_defaults(func=stops_at_cap(cmd_novelty_atoms))
 
     probe_p = novelty_sub.add_parser("probe", help="Run paired probes against a saved atom set")
-    _add_common(probe_p, positive_int)
-    _add_model_args(probe_p, positive_int)
+    add_common_args(probe_p, positive_int)
+    add_model_args(probe_p, positive_int)
     probe_p.add_argument("--atoms", required=True, help="atoms.json from `skill novelty atoms`")
     probe_p.add_argument("--out", default=None)
     probe_p.set_defaults(func=stops_at_cap(cmd_novelty_probe))
@@ -212,8 +217,8 @@ def register_skill(skill_sub, positive_int) -> None:
     shorten_p = skill_sub.add_parser(
         "shorten", help="Score shortening candidates on tokens/knowledge/value/protection/routing"
     )
-    _add_common(shorten_p, positive_int)
-    _add_cache_dir(shorten_p, reruns_pay_for="retention adjudications missing from the memo")
+    add_common_args(shorten_p, positive_int)
+    add_cache_dir_arg(shorten_p, reruns_pay_for="retention adjudications missing from the memo")
     shorten_p.add_argument("--atoms", required=True, help="atoms.json from `skill novelty atoms`")
     # Same model as the retention oracle inside `analyze` (its extractor, i.e. the judge):
     # adjudications are cached per model, and a different one would score other verdicts.

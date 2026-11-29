@@ -271,10 +271,10 @@ def print_validation_stats(stats: Dict[str, Any]) -> None:
 
 def cmd_questions_generate(args: argparse.Namespace) -> None:
     """Generate questions from personas and seed topics."""
-    from dokimi.commands.answers import _load_runtime_config
+    from dokimi.commands._shared import load_runtime_config
     from dokimi.questions import RagasSeedExtractor, QuestionGenerator, QuestionValidator
 
-    config = _load_runtime_config()
+    config = load_runtime_config()
 
     _product_config = (config.get("products") or {}).get(args.product, {})
     _retrieval_cfg = config.get("retrieval") or {}

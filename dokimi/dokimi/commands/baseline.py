@@ -49,7 +49,7 @@ def _read_eval(path: str) -> Tuple[bytes, Dict[str, Any]]:
     return raw, _json_object(path, data)
 
 
-def _baseline_manifest() -> Dict[str, Any]:
+def baseline_index() -> Dict[str, Any]:
     """Load or create the baseline manifest; a corrupt one is an :class:`InputError`."""
     manifest_path = BASELINES_DIR / "manifest.json"
     if not manifest_path.exists():
@@ -208,7 +208,7 @@ def cmd_baseline_save(args: argparse.Namespace) -> None:
     from datetime import datetime, timezone
 
     eval_path = Path(args.from_eval)
-    manifest = _baseline_manifest()  # first: a corrupt manifest fails fast and leaves no orphan file
+    manifest = baseline_index()  # first: a corrupt manifest fails fast and leaves no orphan file
     raw, eval_data = _read_eval(args.from_eval)
     product = args.product or eval_data.get("product", "unknown")
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%f")
@@ -258,7 +258,7 @@ def _remove_copy(copy: Path) -> None:
 
 def cmd_baseline_list(args: argparse.Namespace) -> None:
     """List all saved baselines."""
-    manifest = _baseline_manifest()
+    manifest = baseline_index()
     baselines = manifest.get("baselines", [])
     product_filter = getattr(args, "product", None)
 
@@ -342,7 +342,7 @@ def cmd_baseline_compare(args: argparse.Namespace) -> None:
     baseline_regression.require_gate_for_min_matched(args)
     eval_path = Path(args.eval)
     eval_data = _read_json_object(eval_path)
-    manifest = _baseline_manifest()
+    manifest = baseline_index()
     baselines = manifest.get("baselines", [])
 
     if not baselines:

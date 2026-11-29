@@ -317,7 +317,7 @@ def test_ragas_refuses_before_any_call(monkeypatch):
 
 def test_ragas_refusal_propagates_through_the_command_wrapper(monkeypatch, capsys, tmp_path):
     import dokimi.eval.ragas_eval as ragas_mod
-    from dokimi.commands.evaluate import _run_ragas_eval
+    from dokimi.commands._shared import run_ragas_eval
 
     class Refusing:
         def __init__(self, **kw):
@@ -328,7 +328,7 @@ def test_ragas_refusal_propagates_through_the_command_wrapper(monkeypatch, capsy
 
     monkeypatch.setattr(ragas_mod, "RagasEvaluator", Refusing)
     with pytest.raises(EmptyQuestionError):
-        _run_ragas_eval([], tmp_path / "x.json", object())
+        run_ragas_eval([], tmp_path / "x.json", object())
     assert "RAGAS evaluation failed" not in capsys.readouterr().out
 
 

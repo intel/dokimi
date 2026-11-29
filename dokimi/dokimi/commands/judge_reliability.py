@@ -22,6 +22,7 @@ from dokimi.eval.judge_validity import DEFAULT_MIN_ACCURACY
 from dokimi.utils import InputError, read_json_input, warn_recorded_self_judge
 from dokimi.commands._output import save_artifact_or_exit, write_text_or_exit
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE, EXIT_INVALID
+from dokimi.commands._shared import pairwise_judges
 
 if TYPE_CHECKING:
     from dokimi.eval.cross_judge import Measure
@@ -127,12 +128,6 @@ def _check_judge_temperature(judges: list[tuple[str, str]], temperature) -> None
             raise InputError(f"--judge-temperature {temperature} is rejected by judge {provider}/{model}: {exc}") from exc
 
 
-def _pairwise_judges(args: argparse.Namespace) -> list[tuple[str, str]]:
-    """``(model, provider)`` of the pairwise judge, then of the escalation judge when one is named."""
-    judges = [(args.judge_model, args.judge_provider)]
-    if getattr(args, "escalate_model", None):
-        judges.append((args.escalate_model, args.escalate_provider or args.judge_provider))
-    return judges
 
 
 def pairwise_judge(args: argparse.Namespace):
@@ -147,7 +142,7 @@ def pairwise_judge(args: argparse.Namespace):
         return lambda prompt, draw=0, cache_if=None: llm.invoke(prompt, draw=draw, cache_if=cache_if).content
 
     label = f"{args.judge_provider}/{args.judge_model} pairwise"
-    judges = _pairwise_judges(args)
+    judges = pairwise_judges(args)
     escalate = None
     if len(judges) > 1:
         label += f" → {judges[1][1]}/{judges[1][0]}"
@@ -169,7 +164,7 @@ def cmd_eval_pairwise(args: argparse.Namespace) -> None:
     arms = [a.strip() for a in args.arms.split(",")] if args.arms else None
     _require_arms(args.answers, records, "eval score pairwise")
     pairwise_jobs(records, baseline_arm=baseline, arms=arms)  # refuse a blank question before the probe call
-    warn_recorded_self_judge(data, _pairwise_judges(args), "eval score pairwise")
+    warn_recorded_self_judge(data, pairwise_judges(args), "eval score pairwise")
     judge, label = pairwise_judge(args)
     print(f"Pairwise comparison: {label}, {len(records)} questions, baseline `{baseline}`")
     report = run_arm_pairwise(
