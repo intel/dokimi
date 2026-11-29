@@ -220,7 +220,7 @@ class AgentWorkspace:
                 path = os.path.join(dirpath, name)
                 try:
                     st = os.lstat(path)
-                except OSError:
+                except FileNotFoundError:  # gone since the listing; a directory without x raises here
                     continue
                 out.add((os.path.relpath(path, self.work), st.st_size, st.st_mtime_ns))
         return frozenset(out)

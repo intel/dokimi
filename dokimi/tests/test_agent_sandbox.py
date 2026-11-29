@@ -850,8 +850,9 @@ _NOT_ROOT = pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, 
 
 
 @_NOT_ROOT
-def test_state_of_a_tree_with_a_directory_that_cannot_be_listed_raises_its_error():
-    """#1361: a state that cannot be listed is an error, not a smaller state."""
+@pytest.mark.parametrize("mode", [0o111, 0o644])
+def test_state_of_a_tree_with_a_directory_that_cannot_be_listed_raises_its_error(mode):
+    """#1361: a state that cannot be listed (no r) or whose files cannot be stat'd (no x) is an error."""
     ws = AgentWorkspace.create()
     try:
         (ws.work / "sub").mkdir()
@@ -860,7 +861,7 @@ def test_state_of_a_tree_with_a_directory_that_cannot_be_listed_raises_its_error
         before = ws.state()
         assert sorted(path for path, _, _ in before) == ["sub/a.txt", "t.txt"]
         assert ws.edited_since(before) == (False, None)
-        (ws.work / "sub").chmod(0o111)
+        (ws.work / "sub").chmod(mode)
         with pytest.raises(PermissionError, match="sub"):
             ws.state()
         edited, error = ws.edited_since(before)

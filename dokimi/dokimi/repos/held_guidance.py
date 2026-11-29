@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import os
+import stat
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -51,7 +52,7 @@ class HeldGuidance:
                 dirs.remove(".git")
             for name in (*dirs, *names):
                 path = os.path.join(here, name)
-                if os.path.islink(path):
+                if stat.S_ISLNK(os.lstat(path).st_mode):  # os.path.islink reads a failed lstat as no link
                     links[os.path.normcase(path)] = str(_link_target(Path(path)))
                 elif name in dirs:
                     dirs_here.add(os.path.normcase(path))
