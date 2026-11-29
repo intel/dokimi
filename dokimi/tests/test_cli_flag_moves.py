@@ -103,6 +103,12 @@ def test_the_directory_move_applies_only_to_the_directory_leaves():
     assert cli_routes.moved_flags_argv(["novelty", "atoms", "--out", "f"]) is None
 
 
+def test_the_retired_output_reaches_the_directory_flag_in_one_pass():
+    # `--output` -> `--out` -> `--out-dir` on repo run: a move that lands on another move still applies
+    assert cli_routes.moved_flags_argv(["repo", "run", "src", "--output", "d"]) == [
+        "repo", "run", "src", "--out-dir", "d"]
+
+
 def test_a_moved_flag_before_the_delimiter_moves_and_the_positional_after_it_stays():
     assert cli_routes.moved_flags_argv(["repo", "run", "--out", "d", "--", "--out"]) == [
         "repo", "run", "--out-dir", "d", "--", "--out"]
@@ -304,3 +310,38 @@ def test_each_fail_on_leaf_takes_only_the_level_it_gates_on():
     with pytest.raises(SystemExit) as exc:
         parser.parse_args(["repo", "scan", "src", "--fail-on", "warn"])
     assert exc.value.code == 2
+
+
+@pytest.mark.parametrize(("old", "new"), [
+    (["answers", "generate", "--product", "p", "--output", "a.json"],
+     ["answers", "generate", "--product", "p", "--out", "a.json"]),
+    (["eval", "score", "pointwise", "--product", "p", "--output=e.json"],
+     ["eval", "score", "pointwise", "--product", "p", "--out=e.json"]),
+    (["eval", "judge", "agreement", "--answers", "a.json", "--output", "cj.json"],
+     ["eval", "judge", "agreement", "--answers", "a.json", "--out", "cj.json"]),
+    (["report", "generate", "--product", "p", "--eval", "e.json", "--output", "r.md"],
+     ["report", "generate", "--product", "p", "--eval", "e.json", "--out", "r.md"]),
+    # `--view-format` is the render of the view file skill novelty analyze writes into --out-dir
+    (["skill", "novelty", "analyze", "--artifact", "skill:s", "--view-format", "md"],
+     ["skill", "novelty", "analyze", "--artifact", "skill:s", "--format", "md"]),
+])
+def test_the_output_and_view_spellings_tombstone_with_the_new_argv(old, new, capsys):
+    text = _tombstone(old, capsys)
+    assert text.splitlines()[0] == "moved: dokimi " + " ".join(new)
+
+
+def test_the_short_output_flag_stays_and_parses_as_out():
+    parser = cli.build_parser()
+    assert parser.parse_args(["eval", "import", "x.jsonl", "-o", "q.json"]).output == "q.json"
+    assert parser.parse_args(["eval", "import", "x.jsonl", "--out", "q.json"]).output == "q.json"
+    assert cli_routes.moved_flags_argv(["eval", "import", "x.jsonl", "-o", "q.json"]) is None
+
+
+def test_view_format_is_not_moved_on_a_leaf_that_has_no_view_file():
+    # on `arms run` the name is unknown: no tombstone that would name a `--format` the leaf does not take
+    assert cli_routes.moved_flags_argv(["arms", "run", "--view-format", "md"]) is None
+
+
+def test_the_format_of_the_view_parses_as_the_registry_spelling():
+    args = cli.build_parser().parse_args(["skill", "novelty", "analyze", "--artifact", "skill:s", "--format", "md"])
+    assert args.view_format == "md"

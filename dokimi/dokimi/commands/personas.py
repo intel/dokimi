@@ -185,7 +185,7 @@ def register(eval_sub, positive_int) -> None:
     discover_p.add_argument("--product", required=True, help="Product name (e.g., oneTBB)")
     discover_p.add_argument("--repo", default=None, help="GitHub repo (e.g., uxlfoundation/oneTBB). Optional if --description is given.")
     discover_p.add_argument("--description", default=None, help="Plain-text product description (used when --repo is not available).")
-    discover_p.add_argument("--output", default=None, help="Output file (default: personas/{product}.json)")
+    cli_flags.add(discover_p, "output", "--out", dest="output", default=None, help="Output file (default: personas/{product}.json)")
     discover_p.add_argument("--count", type=int, default=5, help="Target number of personas (5-8)")
     discover_p.add_argument("--model", default=DEFAULT_GENERATOR_MODEL, help="LLM model for generation")
     discover_p.add_argument("--provider", default=DEFAULT_GENERATOR_PROVIDER, choices=CALLER_CHOICES)

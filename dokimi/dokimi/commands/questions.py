@@ -12,6 +12,7 @@ import sys
 from pathlib import Path
 from typing import Any, Dict
 
+from dokimi import cli_flags
 from dokimi.llm import ANSWER_PROVIDERS, CALLER_CHOICES
 from dokimi.commands._output import exit_on_rejected, exit_on_unwritable
 from dokimi.defaults import DEFAULT_GENERATOR_MODEL, DEFAULT_GENERATOR_PROVIDER
@@ -383,7 +384,7 @@ def register(eval_sub, positive_int) -> None:
     gen_q_p = questions_sub.add_parser("generate", help="Generate questions from personas and topics")
     gen_q_p.add_argument("--product", required=True, help="Product name (e.g., oneTBB)")
     gen_q_p.add_argument("--personas", required=True, help="Path to personas JSON file")
-    gen_q_p.add_argument("--output", default=None, help="Output file (default: questions/{product}.json)")
+    cli_flags.add(gen_q_p, "output", "--out", dest="output", default=None, help="Output file (default: questions/{product}.json)")
     gen_q_p.add_argument("--topics", default=None, help="Optional: path to topics JSON (auto-extracted if not provided)")
     gen_q_p.add_argument("--top-k", type=int, default=None, dest="top_k", help="Docs to retrieve per topic (default from config)")
     gen_q_p.add_argument("--count", type=int, default=2, help="Questions per topic per persona")
@@ -404,7 +405,7 @@ def register(eval_sub, positive_int) -> None:
     analyze_q_p = questions_sub.add_parser("analyze", help="Analyze question quality (difficulty + triviality)")
     analyze_q_p.add_argument("--questions", required=True, help="Path to questions JSON file")
     analyze_q_p.add_argument("--product", required=True, help="Product name (e.g., oneTBB)")
-    analyze_q_p.add_argument("--output", default=None, help="Output report JSON (default: reports/{product}_question_quality.json)")
+    cli_flags.add(analyze_q_p, "output", "--out", dest="output", default=None, help="Output report JSON (default: reports/{product}_question_quality.json)")
     analyze_q_p.add_argument("--model", default=DEFAULT_GENERATOR_MODEL, help="LLM model for classification")
     analyze_q_p.add_argument("--provider", default=DEFAULT_GENERATOR_PROVIDER, choices=ANSWER_PROVIDERS)
     analyze_q_p.add_argument("--concurrency", type=int, default=5, help="Parallel classification requests")
@@ -414,7 +415,7 @@ def register(eval_sub, positive_int) -> None:
     refine_q_p = questions_sub.add_parser("refine", help="Refine question set: normalise, deduplicate, filter trivial, report gaps")
     refine_q_p.add_argument("--questions", required=True, help="Path to questions JSON file")
     refine_q_p.add_argument("--product", required=True, help="Product name (e.g., oneTBB)")
-    refine_q_p.add_argument("--output", default=None, help="Output refined JSON (default: questions/{product}_refined.json)")
+    cli_flags.add(refine_q_p, "output", "--out", dest="output", default=None, help="Output refined JSON (default: questions/{product}_refined.json)")
     refine_q_p.add_argument("--target-beginner", type=int, default=10, dest="target_beginner")
     refine_q_p.add_argument("--target-intermediate", type=int, default=10, dest="target_intermediate")
     refine_q_p.add_argument("--target-advanced", type=int, default=10, dest="target_advanced")
@@ -434,7 +435,7 @@ def register(eval_sub, positive_int) -> None:
                                           help="Multi-agent panel review of question quality")
     panel_q_p.add_argument("--questions", required=True, help="Path to questions JSON file")
     panel_q_p.add_argument("--product", required=True, help="Product name (e.g., oneDAL)")
-    panel_q_p.add_argument("--output", default=None,
+    cli_flags.add(panel_q_p, "output", "--out", dest="output", default=None,
                             help="Output report JSON (default: reports/{product}_question_panel.json)")
     panel_q_p.add_argument("--model", default=DEFAULT_GENERATOR_MODEL)
     panel_q_p.add_argument("--provider", default=DEFAULT_GENERATOR_PROVIDER, choices=ANSWER_PROVIDERS)

@@ -586,7 +586,10 @@ def moved_flags_argv(argv: Sequence[str]) -> list[str] | None:
                 _rewrite_moved_token(rewritten, index, move, equals, value)
                 changed = True
                 break
-    return rewritten if changed else None
+    if not changed:
+        return None
+    # a move can land on a spelling that moves again (`--output` -> `--out` -> `--out-dir` on repo run)
+    return moved_flags_argv(rewritten) or rewritten
 
 
 def moved_text(argv: list[str]) -> str:
