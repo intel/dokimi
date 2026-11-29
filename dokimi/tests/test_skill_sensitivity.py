@@ -75,6 +75,15 @@ def test_an_abbreviation_does_not_end_a_sentence():
         "Use for PDFs, e.g. forms.", "Not for slides."]
 
 
+@pytest.mark.parametrize("sentence", ['"Fix failing builds."', '“Fix failing builds.”', '“Did it say ‘builds fail?’”'])
+def test_sentence_boundaries_keep_closing_quotes(sentence):
+    assert split_sentences(f"{sentence} Never use for profiling.") == [
+        sentence, "Never use for profiling.",
+    ]
+    gold = Candidate("gold-skill", f"{sentence} Never use for profiling.")
+    assert arm_plan(gold, RIVALS)[2][1][0].description == sentence
+
+
 def test_whitespace_runs_collapse_and_an_empty_description_has_no_sentence():
     assert split_sentences("  One   line\n with  breaks. Two. ") == ["One line with breaks.", "Two."]
     assert split_sentences("   ") == []

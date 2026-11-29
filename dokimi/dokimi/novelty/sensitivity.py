@@ -33,7 +33,7 @@ CONFIDENCE = 0.95
 MIN_QUERIES_SIGNIFICANT = 5
 SEED = 0
 
-_SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=\S)")
+_SENTENCE_END = re.compile(r"""[.!?]["'’”]*(?P<space> )(?=\S)""")
 # A full stop after these does not end a sentence ("use X, e.g. Y. Then ...").
 _ABBREVIATIONS = ("e.g.", "i.e.", "etc.", "vs.", "cf.")
 
@@ -42,18 +42,21 @@ def split_sentences(text: str) -> list[str]:
     """The sentences of a description, in order, each kept whole.
 
     Whitespace runs collapse to one space. A sentence ends at ``.``, ``!`` or ``?`` followed by
-    whitespace, except after a common abbreviation. A one-sentence description is one sentence.
+    optional closing quotes and whitespace, except after a common abbreviation.
     """
     flat = " ".join(text.split())
     if not flat:
         return []
-    merged: list[str] = []
-    for part in _SENTENCE_END.split(flat):
-        if merged and merged[-1].lower().endswith(_ABBREVIATIONS):
-            merged[-1] = f"{merged[-1]} {part}"
-        else:
-            merged.append(part)
-    return merged
+    sentences = []
+    start = 0
+    for boundary in _SENTENCE_END.finditer(flat):
+        sentence = flat[start:boundary.start("space")]
+        if sentence.lower().endswith(_ABBREVIATIONS):
+            continue
+        sentences.append(sentence)
+        start = boundary.end()
+    sentences.append(flat[start:])
+    return sentences
 
 
 @dataclass(frozen=True)
