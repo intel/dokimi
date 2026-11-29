@@ -4,16 +4,22 @@
 from __future__ import annotations
 
 import json
+import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
-from dokimi import process
-from dokimi.agent_run.adapters import Route
+from dokimi import cli, process
+from dokimi.agent_run.adapters import ClaudeCode, Codex, Route, Unavailable, adapter_for
+from dokimi.agent_run.checker import score
+from dokimi.agent_run.replay import replay
 from dokimi.agent_run.runner import Agent, Run
 from dokimi.agent_run.scoring import PROCESS_POINTS, usage_summary
 from dokimi.artifacts import save_artifact
+from dokimi.harnesses.models import HarnessResult
 from dokimi.harnesses.tasks import TaskSpec
+from dokimi.utils import InputError
 
 
 def _done(argv, *records, rc=0, stderr=""):
@@ -87,3 +93,189 @@ def test_v15_usage_and_historical_checker_success_weight_tasks_before_groups():
     assert usage_summary(rows, 1)[0]["usage"] == pytest.approx(6.7)
     assert usage_summary(rows, 1, pilot=True)[0]["usage"] == pytest.approx(7.0)
     assert usage_summary(rows, 3)[0]["usage"] is None
+
+
+@pytest.mark.parametrize("mutation", [{"correct": False}, {"no_hallucination": False}, {"integrity": False}])
+def test_plausible_but_wrong_results_do_not_pass(mutation):
+    baseline = dict(correct=True, integrity=True, no_hallucination=True, process=PROCESS_POINTS)
+    assert score(baseline)["points"] == 100
+    result = score({**baseline, **mutation})
+    assert result["verdict"] == "FAIL" and result["points"] < 100
+
+
+@pytest.mark.parametrize(
+    ("checker_result", "reason"),
+    [({"verdict": "INCONCLUSIVE"}, "unavailable environment"),
+     ({"correct": True}, "invalid JSON or rubric")],
+)
+def test_unusable_checker_output_leaves_no_points(tmp_path, monkeypatch, checker_result, reason):
+    monkeypatch.setenv("LITELLM_KEY", "test-route-credential")
+
+    def execute(argv, **kwargs):
+        if argv[1:3] == ["-m", "venv"]:
+            return _done(argv)
+        if argv[0] == "codex":
+            return _done(argv, {"type": "item.completed", "item": {"type": "agent_message", "text": "DONE"}})
+        return _done(argv, checker_result)
+
+    output = Run([_task(tmp_path / "tasks")], [Agent("codex", "m")], Route("litellm", None, "LITELLM_KEY"),
+                 "host", 1, tmp_path / "runs", runner=execute).execute()
+    [session] = output["sessions"]
+    assert session["verdict"] == "INCONCLUSIVE" and reason in session["reason"]
+    assert session["points"] is None and not session["false_success"]
+
+
+def test_bedrock_and_responses_routes_keep_keys_out_of_config_and_arguments(tmp_path, monkeypatch):
+    token = "test-bedrock-credential"
+    monkeypatch.setenv("TEST_KEY", token)
+    direct = Route("bedrock", None, "TEST_KEY")
+    claude, claude_env = ClaudeCode().launch("prompt", "model", tmp_path, direct)
+    assert claude_env["CLAUDE_CODE_USE_BEDROCK"] == "1" and claude_env["AWS_BEARER_TOKEN_BEDROCK"] == token
+    assert token not in claude and claude[-2:] == ["--", "prompt"]
+    with pytest.raises(Unavailable, match="Responses-compatible"):
+        Codex().launch("prompt", "model", tmp_path, direct)
+    routed = replace(direct, endpoint="https://example.test/responses")
+    codex, codex_env = Codex().launch("prompt", "model", tmp_path, routed)
+    config = (tmp_path / "config.toml").read_text()
+    assert "https://example.test/responses" in config and "DOKIMI_AGENT_ROUTE_KEY" in config
+    assert codex_env["DOKIMI_AGENT_ROUTE_KEY"] == token and token not in config and token not in codex
+
+
+@pytest.mark.parametrize("endpoint", ["http://user:pw@host", "https://host?token=abc", "http://[broken",
+                                     "https://ho st", "file:///tmp", "https://host:not-a-port"])
+def test_route_rejects_urls_that_cannot_be_safely_stored(endpoint):
+    with pytest.raises(InputError, match="--endpoint"):
+        Route("litellm", endpoint, "TEST_KEY")
+
+
+def test_host_adapter_can_be_loaded_from_entry_point(monkeypatch):
+    from dokimi.agent_run import adapters
+
+    class LocalAdapter:
+        trace_format = "text"
+
+        def launch(self, prompt, model, config, route):
+            return ["local-agent", "--model", model, "--", prompt], {}
+
+    class Entry:
+        def load(self):
+            return LocalAdapter
+
+    def entries(*, group, name):
+        return [Entry()] if (group, name) == ("dokimi.agent_adapters", "local") else []
+
+    monkeypatch.setattr(adapters, "entry_points", entries)
+    adapter = adapter_for("local")
+    command, _ = adapter.launch("test prompt", "model", Path("."), Route("litellm", None, "TEST_KEY"))
+    assert command[-3:] == ["model", "--", "test prompt"]
+    with pytest.raises(InputError, match="expected one adapter"):
+        adapter_for("missing")
+
+
+@pytest.mark.parametrize(("mode", "agent", "reward"), [("docker", "claude-code", 1), ("harbor", "codex", 0)])
+def test_container_verdict_and_usage_read_the_verifier_not_the_claim(tmp_path, monkeypatch, mode, agent, reward):
+    from dokimi.agent_run import runner
+
+    class Harness:
+        def run(self, task, *, model, output_dir):
+            output_dir.mkdir()
+            rewards = {"reward": reward, "usage_correct": 1, "usage_integrity": reward, "usage_no_hallucination": 1,
+                       **{f"usage_{key}": value for key, value in PROCESS_POINTS.items()}}
+            metrics = {"cost_usd": 0.1, "prompt_tokens": 10, "completion_tokens": 5}
+            if mode == "docker":
+                assert task.instruction.endswith("final message.")
+                (output_dir / "reward.json").write_text(json.dumps(rewards))
+                (output_dir / "solver.jsonl").write_text(json.dumps({"type": "result", "result": "DONE"}))
+            else:
+                trial = output_dir / "result.json"
+                trial.write_text(json.dumps({"verifier_result": {"rewards": rewards}}))
+                metrics["result_json"] = str(trial)
+                (output_dir / "trajectory.json").write_text(json.dumps({"steps": [{"source": "agent", "message": "DONE"}]}))
+            return HarnessResult(mode, task.name, [], 0, 0.2, reward, bool(reward), metrics=metrics)
+
+    monkeypatch.setattr(runner.shutil, "which", lambda _: "/bin/docker")
+    monkeypatch.setattr(runner, "create_harness", lambda *_a, **_kw: Harness())
+    out = tmp_path / "runs"
+    data = Run([_task(tmp_path / "task")], [Agent(agent, "m")], Route("litellm", None, "TEST_KEY"),
+               mode, 1, out).execute()
+    [row] = data["sessions"]
+    assert row["false_success"] is (reward == 0) and (out / row["transcript"]).is_file()
+    assert row["verdict"] == ("PASS" if reward else "FAIL")
+    assert row["cost_usd"] == 0.1 and row["tokens_out"] == 5
+    assert data["usage"][0]["usage"] == (10.0 if reward else 8.5)
+
+
+def test_missing_docker_is_inconclusive(tmp_path, monkeypatch):
+    from dokimi.agent_run import runner
+
+    monkeypatch.setattr(runner.shutil, "which", lambda _: None)
+    data = Run([_task(tmp_path / "tasks")], [Agent("claude-code", "m")], Route("litellm", None, "TEST_KEY"),
+               "docker", 1, tmp_path / "runs").execute()
+    [row] = data["sessions"]
+    assert row["verdict"] == "INCONCLUSIVE" and row["reason"] == "Docker executable is unavailable"
+    assert data["usage"][0]["usage"] is None
+
+
+def _task_directory(path):
+    path.mkdir()
+    (path / "instruction.md").write_text("Run a fit", encoding="utf-8")
+    (path / "task.toml").write_text(
+        '[metadata]\nusage_group = "Core"\n[verifier]\nhost_command = ["{python}", "checker.py"]\n', encoding="utf-8"
+    )
+    return path
+
+
+def test_cli_missing_credentials_writes_inconclusive_artifact_and_exits_3(tmp_path, monkeypatch, capsys):
+    credential_var = "DOKIMI_AGENT_TEST_CREDENTIAL"
+    monkeypatch.delenv(credential_var, raising=False)
+    task = _task_directory(tmp_path / "task")
+    output = tmp_path / "runs"
+    monkeypatch.setattr(sys, "argv", ["dokimi", "agent", "run", "--tasks", str(task), "--agent", "codex=m",
+                                     "--key-env", credential_var, "--out-dir", str(output), "--json"])
+    with pytest.raises(SystemExit, match="3"):
+        cli.main()
+    artifact = json.loads((output / "agent-run.json").read_text())
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["data"]["sessions"] == artifact["sessions"]
+    assert payload["status"] == "partial" and [s["repeat"] for s in artifact["sessions"]] == [1, 2, 3]
+    assert {s["verdict"] for s in artifact["sessions"]} == {"INCONCLUSIVE"}
+
+
+def test_replay_sklearnex_keeps_repeat_ids_and_two_score_definitions(tmp_path, monkeypatch, capsys):
+    r2 = tmp_path / "axpilot" / "r2"
+    r2.mkdir(parents=True)
+    (r2 / "tasks.json").write_text(json.dumps({"skx-fit": {"group": "Core"}}))
+    base = {"task": "skx-fit", "agent": "claude", "arm": "base", "pts": 85, "wall": 1, "cost": 0.02, "tok": 17,
+            "ok_c": True, "ok_i": True}
+    (r2 / "scored2.json").write_text(json.dumps([{**base, "run": "run2"}, {**base, "run": "command"},
+                                                {**base, "run": "command", "env": True}]))
+    path = tmp_path / "replay.json"
+    monkeypatch.setattr(sys, "argv", ["dokimi", "agent", "replay", str(tmp_path), "--profile", "sklearnex",
+                                     "--out", str(path)])
+    cli.main()
+    data = json.loads(path.read_text())
+    assert [row["repeat"] for row in data["sessions"]] == [2, 1, 3]
+    assert data["pilot_usage"][0]["usage"] == 10 and data["usage"][0]["usage"] is None
+    assert data["pilot_usage"][0]["stable_tasks"] == 0
+    assert "Usage 10.0" in capsys.readouterr().out
+
+
+def test_replay_toolkit_preserves_checker_failures_and_missing_sessions(tmp_path):
+    tkm = tmp_path / "tkm"
+    runs = tkm / "runs"
+    run = runs / "one"
+    run.mkdir(parents=True)
+    (tkm / "tasks.py").write_text('raise RuntimeError("must be read as data")\nT = {"fit": dict(group="Core", card="sdk")}\n')
+    (run / "transcript.jsonl").write_text('{"type":"result"}\n')
+    (run / "session.json").write_text(json.dumps({"task": "fit", "agent": "codex", "model": "m", "run": "0",
+                                                  "check": {"correct": True, "integrity": False}, "claimed": True,
+                                                  "wall_s": 1, "tokens_in": 5, "tokens_out": 3}))
+    data = replay(tmp_path, "toolkit-manager")
+    assert [row["verdict"] for row in data["sessions"]] == ["FAIL", "INCONCLUSIVE", "INCONCLUSIVE"]
+    assert data["sessions"][0]["false_success"] and data["sessions"][0]["component"] == "sdk"
+    assert data["pilot_usage"][0]["usage"] == 0.0 and data["usage"][0]["usage"] is None
+    duplicate = runs / "duplicate"
+    duplicate.mkdir()
+    (duplicate / "session.json").write_bytes((run / "session.json").read_bytes())
+    with pytest.raises(InputError, match="cannot read the toolkit-manager"):
+        replay(tmp_path, "toolkit-manager")

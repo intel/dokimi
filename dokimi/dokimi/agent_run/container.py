@@ -1,0 +1,108 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""Usage evidence from the Docker and Harbor task harnesses."""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from typing import Any
+
+from dokimi.harnesses.models import HarnessResult
+from dokimi.harnesses.solver_stream import redact
+from dokimi.repos.events import convert
+
+from .checker import inconclusive, score
+from .scoring import PROCESS_POINTS
+
+_CLAIM = re.compile(r"^(?:status:\s*)?done[.!]?$", re.IGNORECASE | re.MULTILINE)
+_RESULT_KEYS = ("correct", "integrity", "no_hallucination")
+
+
+def claim(answer: str) -> bool:
+    return _CLAIM.search(answer) is not None
+
+
+def container_evidence(result: HarnessResult, root: Path, output: Path, secrets: list[str]) -> dict[str, Any]:
+    metrics = result.metrics
+    trace, claimed = _trace(root, output, secrets)
+    assessment = _assessment(result, root)
+    return {**assessment, "transcript": trace, "claimed": claimed, "wall_s": result.elapsed_sec,
+            "agent_exit": result.returncode, "cost_usd": metrics.get("cost_usd"),
+            "tokens_in": metrics.get("prompt_tokens"), "tokens_out": metrics.get("completion_tokens")}
+
+
+def _assessment(result: HarnessResult, root: Path) -> dict[str, Any]:
+    metrics = result.metrics
+    if result.reward is None or metrics.get("solver_error") or metrics.get("verifier_timeout"):
+        return inconclusive("container agent or verifier produced no usable verdict")
+    try:
+        rewards = _rewards(root, metrics.get("result_json"))
+        if rewards.get("environment_unavailable") == 1:
+            return inconclusive("checker reported an unavailable environment")
+        rubric = _rubric(rewards)
+        if rubric:
+            return rubric
+    except (OSError, ValueError, KeyError, TypeError, OverflowError):
+        return inconclusive("container verifier returned invalid rubric")
+    return {"verdict": "PASS" if result.passed else "FAIL"}
+
+
+def _rewards(root: Path, trial: str | None) -> dict[str, Any]:
+    if trial is not None:
+        row = json.loads(Path(trial).read_text(encoding="utf-8"))
+        rewards = row["verifier_result"]["rewards"]
+    else:
+        path = root / "reward.json"
+        rewards = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    if not isinstance(rewards, dict):
+        raise ValueError("rewards must be an object")
+    return rewards
+
+
+def _rubric(rewards: dict[str, Any]) -> dict[str, Any] | None:
+    if not any(key.startswith("usage_") for key in rewards):
+        return None
+    result = {}
+    for key in _RESULT_KEYS:
+        value = rewards[f"usage_{key}"]
+        if value not in {0, 1}:
+            raise ValueError(f"{key} needs a binary reward")
+        result[key] = bool(value)
+    process = {}
+    for key in PROCESS_POINTS:
+        points = rewards[f"usage_{key}"]
+        if points != int(points):
+            raise ValueError(f"{key} needs integer points")
+        process[key] = int(points)
+    assessment = score({**result, "process": process})
+    if (assessment["verdict"] == "PASS") != (rewards["reward"] == 1):
+        raise ValueError("binary reward and rubric disagree")
+    return assessment
+
+
+def _trace(root: Path, output: Path, secrets: list[str]) -> tuple[str | None, bool | None]:
+    for name in ("solver.jsonl", "claude-code.txt", "trajectory.json"):
+        trace = next(root.rglob(name), None)
+        if trace is None:
+            continue
+        raw = trace.read_text(encoding="utf-8", errors="replace")
+        dest = output / name
+        dest.write_text(redact(raw, secrets), encoding="utf-8")
+        if name == "trajectory.json":
+            message = _last_message(raw)
+        else:
+            message = convert("claude-stream-json", raw).answer
+        return dest.name, claim(message) if message is not None else None
+    return None, None
+
+
+def _last_message(raw: str) -> str | None:
+    try:
+        steps = json.loads(raw).get("steps", [])
+        return next((step["message"] for step in reversed(steps)
+                     if step.get("source") == "agent" and isinstance(step.get("message"), str)), None)
+    except (ValueError, AttributeError, TypeError):
+        return None

@@ -6,13 +6,14 @@
 from __future__ import annotations
 
 import itertools
+import math
 import os
 import re
 import shutil
 import sys
 import tempfile
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -26,13 +27,14 @@ from dokimi.utils import InputError
 
 from .adapters import Adapter, Route, Unavailable, adapter_for
 from .checker import SYSTEM_ENV, check, host_command, inconclusive, session_env
+from .container import claim, container_evidence
 from .scoring import GROUP_WEIGHTS, usage_summary
 
-_CLAIM = re.compile(r"^(?:status:\s*)?done[.!]?$", re.IGNORECASE | re.MULTILINE)
 _ENV_ERROR = re.compile(
     r"api error|proxyerror|proxy error|stream disconnected|throttlingexception|serviceunavailable|"
     r"reconnecting|connection (?:refused|timed out)|certificate verify failed|enotfound|"
-    r"(?:missing|no) (?:required )?(?:gpu|docker)|unauthorized|authentication failed",
+    r"(?:missing|no) (?:required )?(?:gpu|docker)|gpu (?:is )?not available|unauthorized|authentication failed|"
+    r"invalid api key|failed to connect|invalid model|model not found",
     re.IGNORECASE,
 )
 _SECRET_NAME = re.compile(r"TOKEN|PASSWORD|PASSWD|AUTH|SECRET|KEY|PROXY", re.IGNORECASE)
@@ -72,13 +74,23 @@ class Run:
             raise InputError("task names must be unique")
         adapters = {a.name: adapter_for(a.name) for a in self.agents} if self.mode == "host" else {}
         for task in self.tasks:
-            if task.metadata.get("usage_group") not in GROUP_WEIGHTS:
-                raise InputError(f"{task.name}: metadata.usage_group must be one of {', '.join(GROUP_WEIGHTS)}")
-            if self.mode == "host":
-                host_command(task)
-            if self.output.resolve().is_relative_to(task.path.resolve()):
-                raise InputError("--out-dir must be outside the task directories")
+            self._validate_task(task)
         return adapters
+
+    def _validate_task(self, task: TaskSpec) -> None:
+        group = task.metadata.get("usage_group")
+        if not isinstance(group, str) or group not in GROUP_WEIGHTS:
+            raise InputError(f"{task.name}: metadata.usage_group must be one of {', '.join(GROUP_WEIGHTS)}")
+        if self.output.resolve().is_relative_to(task.path.resolve()):
+            raise InputError("--out-dir must be outside the task directories")
+        if self.mode == "host":
+            host_command(task)
+        try:
+            timeouts = (task.timeout_sec, float(task.verifier.get("timeout_sec", 120)))
+        except (TypeError, ValueError, OverflowError):
+            raise InputError(f"{task.name}: timeouts must be positive finite numbers") from None
+        if any(t is not None and (not math.isfinite(t) or t <= 0) for t in timeouts):
+            raise InputError(f"{task.name}: timeouts must be positive finite numbers")
 
     def session(self, task: TaskSpec, agent: Agent, rep: int, adapter: Adapter | None, session_id: int) -> dict[str, Any]:
         result_dir = self.output / f"session-{session_id:05d}"
@@ -122,10 +134,9 @@ class Run:
         trace_path = output / "transcript.jsonl"
         trace_path.write_text(redact(proc.stdout, secrets), encoding="utf-8")
         trace = convert(adapter.trace_format, proc.stdout, workdir=str(workspace))
-        verdict = (inconclusive("agent could not reach its model or environment")
-                   if _unavailable(proc, trace.is_error, trace.answer, trace.errors)
-                   else check(task, workspace, venv, home, trace_path, runner=self.runner))
-        return {**verdict, "claimed": _CLAIM.search(trace.answer) is not None, "cost_usd": trace.cost_usd,
+        reason = _unavailable(proc, trace)
+        verdict = (inconclusive(reason) if reason else check(task, workspace, venv, home, trace_path, runner=self.runner))
+        return {**verdict, "claimed": claim(trace.answer), "cost_usd": trace.cost_usd,
                 "tokens_in": _input_tokens(trace, adapter.trace_format), "tokens_out": trace.output_tokens,
                 "transcript": trace_path.relative_to(self.output).as_posix(), "agent_exit": proc.returncode,
                 "agent_timeout": proc.timed_out, "turns": trace.num_turns}
@@ -141,16 +152,20 @@ class Run:
             raise Unavailable("Docker executable is unavailable")
         if self.mode == "docker" and agent.name != "claude-code":
             raise Unavailable("this agent needs the Harbor mode for container execution")
-        harness_id = "docker-claude" if self.mode == "docker" else f"terminal-bench:{agent.name}"
+        if self.mode == "docker":
+            harness_id = "docker-claude"
+            task = replace(task, instruction=_prompt(task))
+        else:
+            harness_id = f"terminal-bench:{agent.name}"
+        root = tmp / "run"
         try:
-            result = create_harness(harness_id, runner=self.runner).run(task, model=agent.model, output_dir=tmp / "run")
+            result = create_harness(harness_id, runner=self.runner).run(task, model=agent.model, output_dir=root)
         except (OSError, RuntimeError, ValueError) as exc:
             raise Unavailable("container harness could not run the task") from exc
-        trace_path = _container_trace(tmp / "run", output, self.output)
-        verdict = "INCONCLUSIVE" if result.reward is None else "PASS" if result.passed else "FAIL"
-        return {"verdict": verdict, "transcript": trace_path, "wall_s": result.elapsed_sec,
-                "agent_exit": result.returncode, "cost_usd": result.metrics.get("cost_usd"),
-                "tokens_in": result.metrics.get("prompt_tokens"), "tokens_out": result.metrics.get("completion_tokens")}
+        evidence = container_evidence(result, root, output, _environment_secrets())
+        if evidence["transcript"]:
+            evidence["transcript"] = f"{output.name}/{evidence['transcript']}"
+        return evidence
 
 
 def _prompt(task: TaskSpec) -> str:
@@ -167,17 +182,13 @@ def _environment_secrets() -> list[str]:
     return [v for k, v in os.environ.items() if _SECRET_NAME.search(k)]
 
 
-def _unavailable(proc: process.Completed, error: bool, answer: str, errors: list[str]) -> bool:
+def _unavailable(proc: process.Completed, trace: Transcript) -> str | None:
     if proc.returncode in {126, 127}:
-        return True
-    return (error or not proc.ok or not answer) and _ENV_ERROR.search("\n".join([proc.stderr, *errors])) is not None
-
-
-def _container_trace(root: Path, output: Path, bundle: Path) -> str | None:
-    for name in ("solver.jsonl", "trajectory.json", "agent.log", "run.log"):
-        trace = next(root.rglob(name), None)
-        if trace is not None:
-            dest = output / name
-            dest.write_text(redact(trace.read_text(encoding="utf-8", errors="replace"), _environment_secrets()), encoding="utf-8")
-            return dest.relative_to(bundle).as_posix()
+        return "agent executable is unavailable"
+    if proc.ok and not trace.is_error and trace.answer:
+        return None
+    if _ENV_ERROR.search("\n".join([proc.stderr, *trace.errors, trace.answer])):
+        return "agent could not reach its model or environment"
+    if not proc.timed_out and not (trace.result_seen or trace.events or trace.answer):
+        return "agent did not start or produced no usable transcript"
     return None

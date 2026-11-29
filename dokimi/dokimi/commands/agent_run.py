@@ -41,16 +41,17 @@ def _publish(args: argparse.Namespace, data: dict[str, Any], kind: str) -> None:
 def _run(args: argparse.Namespace) -> None:
     from dokimi.agent_run.adapters import Route
     from dokimi.agent_run.runner import Agent, Run
-    from dokimi.harnesses.tasks import discover_tasks
+    from dokimi.harnesses.tasks import discover_tasks, is_task_dir, load_task
 
-    if not args.tasks_root.is_dir():
-        raise InputError("--tasks-root must be a task catalog directory")
+    if not args.tasks.is_dir():
+        raise InputError("--tasks must name a task directory or catalog")
+    path = args.tasks.resolve()
     try:
-        tasks = discover_tasks(args.tasks_root.resolve())
-    except (OSError, ValueError) as exc:
-        raise InputError(f"cannot load tasks: {exc}") from exc
+        tasks = [load_task(path)] if is_task_dir(path) else discover_tasks(path)
+    except (OSError, ValueError):
+        raise InputError("cannot load executable tasks from --tasks") from None
     if not tasks:
-        raise InputError("no executable tasks under --tasks-root")
+        raise InputError("no executable tasks under --tasks")
     agents = [Agent(*entry) for entry in args.agent]
     if len(set(agents)) != len(agents):
         raise InputError("each agent and model pair can be selected once")
@@ -76,24 +77,26 @@ def register(sub, positive_int) -> None:
     root = sub.add_parser("agent", help="Measure how coding agents use a product")
     leaves = root.add_subparsers(dest="agent_cmd", required=True)
     run = leaves.add_parser("run", help="Run and independently check coding-agent sessions",
-                            description="Exit 0 when all sessions pass, 1 on a checker failure, 2 for invalid input, "
+                            description="[paid] Exit 0 when all sessions pass, 1 on a checker failure, 2 for invalid input, "
                             "and 3 when evidence is inconclusive and no checker failed.")
-    run.add_argument("--tasks-root", required=True, type=Path, help="External directory of executable tasks")
-    run.add_argument("--agent", action="append", type=_agent, required=True, metavar="AGENT=MODEL",
-                     help="Agent and route model. Repeat for multiple pairs. Built-ins: claude-code, codex")
+    cli_flags.add(run, "inputs", "--tasks", required=True, type=Path, help="External directory of executable tasks")
+    cli_flags.add(run, "coding_agent", "--agent", action="append", type=_agent, required=True,
+                  help="Agent and route model. Repeat for multiple pairs. Built-ins: claude-code, codex")
     cli_flags.add(run, "reps", "--reps", type=positive_int, default=3, help="Sessions per task and agent (default 3)")
     run.add_argument("--mode", choices=("host", "docker", "harbor"), default="host",
                      help="Execute directly, via Dokimi's Docker harness, or via Harbor")
-    run.add_argument("--route", choices=("litellm", "bedrock"), default="litellm", help="Model route for host mode")
-    run.add_argument("--endpoint", help="Model API base URL for host mode")
-    run.add_argument("--key-env", default="LITELLM_KEY", help="Environment variable holding the host route credential")
+    cli_flags.add(run, "coding_agent", "--route", choices=("litellm", "bedrock"), default="litellm",
+                  help="Model route for host mode")
+    cli_flags.add(run, "coding_agent", "--endpoint", help="Model API base URL for host mode")
+    cli_flags.add(run, "coding_agent", "--key-env", default="LITELLM_KEY",
+                  help="Environment variable holding the host route credential")
     cli_flags.add(run, "output", "--out-dir", type=Path, required=True, help="New directory for transcripts and results")
     cli_flags.add(run, "output", "--json", action="store_true", help="Print cli_output.v1 on stdout")
     run.set_defaults(func=_run, emits_cli_output=True, cli_kind="agent run")
     offline = leaves.add_parser("replay", help="Re-score an archived pilot without model calls",
-                                description="Exit 0 when the archive was read and 2 for invalid pilot data.")
+                                description="[free] Exit 0 when the archive was read and 2 for invalid pilot data.")
     offline.add_argument("archive", type=Path, help="Pilot archive directory holding axpilot/ or tkm/")
-    offline.add_argument("--profile", choices=("sklearnex", "toolkit-manager"), required=True)
+    cli_flags.add(offline, "coding_agent", "--profile", choices=("sklearnex", "toolkit-manager"), required=True)
     cli_flags.add(offline, "output", "--out", type=Path, help="Write the session and Usage artifact")
     cli_flags.add(offline, "output", "--json", action="store_true", help="Print cli_output.v1 on stdout")
     offline.set_defaults(func=_replay, emits_cli_output=True, cli_kind="agent replay")

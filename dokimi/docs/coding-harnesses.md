@@ -1423,7 +1423,7 @@ configuration and Python virtual environment per session. It supports Claude
 Code and Codex CLI on Linux and Windows. Each must be installed on the host.
 
 ```bash
-dokimi agent run --tasks-root ./evals --agent claude-code=sonnet --agent codex=gpt \
+dokimi agent run --tasks ./evals --agent claude-code=sonnet --agent codex=gpt \
   --mode host --route litellm --endpoint http://localhost:4000 \
   --out-dir results/agent-test --json
 ```
@@ -1431,9 +1431,9 @@ dokimi agent run --tasks-root ./evals --agent claude-code=sonnet --agent codex=g
 Set `LITELLM_KEY` in the caller's environment or choose its variable name with
 `--key-env`. Claude Code also accepts `--route bedrock` with AWS credentials
 in the environment. Codex on that route needs a Responses-compatible
-`--endpoint`. An installed package can register another host adapter through
-an entry point in `dokimi.agent_adapters`. The entry point constructs an
-adapter with `trace_format` and `launch(prompt, model, config, route)`.
+`--endpoint`. An installed package can register another host adapter with
+`group="dokimi.agent_adapters"` in its package metadata. The entry point
+constructs an adapter with `trace_format` and `launch(prompt, model, config, route)`.
 
 For a host task, use `instruction.md` and `task.toml`. Set
 `metadata.usage_group` to Discover, Install, Core, Integrate, Diagnose or
@@ -1459,10 +1459,19 @@ inconclusive with no checker failure.
 `--mode docker` uses the standalone Claude Code harness. `--mode harbor`
 uses Harbor's installed agent adapters, including Claude Code and Codex.
 These modes use the harness's model route and verifier. Existing harness
-results supply binary verdicts and available telemetry. Full rubric Usage
-requires checker point evidence, as available in host mode.
+results supply binary verdicts and available telemetry. To report full Usage,
+the verifier writes `reward.json` with the normal `reward` of 0 or 1 and the
+same eight rubric keys prefixed with `usage_`. Write the three result values
+as 0 or 1 and the process values as integer points. Set
+`environment_unavailable` to 1 alongside `reward` when the environment
+prevented a verdict. In Harbor tasks, ask for the `DONE` marker in
+`instruction.md` if false-success reporting is needed.
 
 `dokimi agent replay` [free] reads the archived November 2026 pilot evidence
 and reports the historical weighted checker-success score alongside v1.5
 Usage when the rubric and coverage support it. For example, run
 `dokimi agent replay /path/to/pilot --profile sklearnex --json`.
+
+After changing the runner, run `pytest tests/test_agent_run.py` and repeat the
+archived replay for each profile. Check the historical score and the measured
+rubric coverage separately.

@@ -33,7 +33,8 @@ def _summarize(agent: str, model: str, arm: str, rows: list[dict[str, Any]], rep
         scores = [_session_credit(row, pilot) for row in scored if pilot or row["points"] is not None]
         if scores:
             groups[scored[0]["group"]].append(mean(scores))
-        stable += len(scored) == repeats and all(row["verdict"] == "PASS" for row in scored)
+        passing_repeats = {row.get("repeat", 1) for row in scored if row["verdict"] == "PASS"}
+        stable += passing_repeats == set(range(1, repeats + 1))
     successes = sum(row["verdict"] == "PASS" for row in rows)
     failures = sum(row["verdict"] == "FAIL" for row in rows)
     planned = len(tasks) * repeats

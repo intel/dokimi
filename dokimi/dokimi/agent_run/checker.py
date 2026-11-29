@@ -19,6 +19,8 @@ from .scoring import PROCESS_POINTS
 SYSTEM_ENV = (
     "PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "COMSPEC", "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL",
     "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "NODE_EXTRA_CA_CERTS",
+    "CLAUDE_CODE_GIT_BASH_PATH", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
+    "http_proxy", "https_proxy", "all_proxy", "no_proxy",
 )
 
 
@@ -37,7 +39,11 @@ def session_env(home: Path, venv: Path) -> dict[str, str]:
     return {
         "HOME": str(home), "USERPROFILE": str(home), "VIRTUAL_ENV": str(venv),
         "PATH": str(venv_bin(venv)) + os.pathsep + os.environ.get("PATH", ""),
+        "APPDATA": str(home / "AppData" / "Roaming"), "LOCALAPPDATA": str(home / "AppData" / "Local"),
+        "XDG_CONFIG_HOME": str(home / ".config"), "XDG_CACHE_HOME": str(home / ".cache"),
+        "XDG_DATA_HOME": str(home / ".local" / "share"), "XDG_STATE_HOME": str(home / ".local" / "state"),
         "PIP_NO_INPUT": "1", "PIP_DISABLE_PIP_VERSION_CHECK": "1", "PYTHONNOUSERSITE": "1",
+        "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never",
     }
 
 
@@ -45,14 +51,17 @@ def check(task: TaskSpec, workspace: Path, venv: Path, home: Path, trace: Path, 
     names = {"{task_path}": str(task.path), "{workspace}": str(workspace), "{transcript}": str(trace),
              "{python}": str(venv_bin(venv) / ("python.exe" if os.name == "nt" else "python"))}
     argv = [names.get(arg, arg) for arg in host_command(task)]
-    done = runner(argv, cwd=workspace, timeout=float(task.verifier.get("timeout_sec", 120)),
-                  env=process.Env.only(SYSTEM_ENV, session_env(home, venv)))
+    try:
+        done = runner(argv, cwd=workspace, timeout=float(task.verifier.get("timeout_sec", 120)),
+                      env=process.Env.only(SYSTEM_ENV, session_env(home, venv)))
+    except OSError:
+        return inconclusive("checker could not start")
     if not done.ok:
         return inconclusive("checker timed out" if done.timed_out else "checker did not produce a verdict")
     try:
         output = json.loads(done.stdout)
         return score(output)
-    except ValueError:
+    except (ValueError, RecursionError):
         return inconclusive("checker returned invalid JSON or rubric")
 
 
