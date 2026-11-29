@@ -377,6 +377,7 @@ class JudgePanel:
                     role=config.role, model=config.model, provider=config.provider,
                     scores=scores, reasoning=str(data.get("reasoning", "")),
                     aggregate=ask_weighted_aggregate(scores),
+                    unsupported_seed=config.unsupported_seed,
                 )
             # Hold the prompt's wrong-figure cap in Python, with the single
             # judge's own rule, so the two cannot disagree about what it means.

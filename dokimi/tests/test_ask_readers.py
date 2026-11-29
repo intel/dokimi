@@ -150,3 +150,15 @@ def test_regression_gate_ignores_ask_rows(tmp_path, monkeypatch, capsys):
                               "--max-context-drop", "5"])
     args.func(args)
     assert "No notable changes" in capsys.readouterr().out
+
+
+def test_cross_judge_stored_measure_leaves_ask_rows_out():
+    from dokimi.eval.cross_judge import stored_measure
+
+    data = {"evaluations": [
+        {"question_id": "q1", "scores": {"baseline": {"aggregate": 60.0}}},
+        {"question_id": "k1", "expected_outcome": "ask", "scores": {"baseline": {"aggregate": 10.0}}},
+    ]}
+    measure = stored_measure(data)
+    assert measure is not None
+    assert measure.scores == {("q1", "baseline"): 60.0}

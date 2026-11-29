@@ -63,7 +63,7 @@ from dokimi.eval.judge_context import (
 )
 from dokimi.eval.ask_outcome import require_judgeable_outcome
 from dokimi.eval.question_text import require_question_text
-from dokimi.records import Answer, Record, RecordError, RecordLike, Run, arm_answers, arm_scores
+from dokimi.records import ASK, Answer, Record, RecordError, RecordLike, Run, arm_answers, arm_scores
 from dokimi.records import record as as_record
 from dokimi.records import records as as_records
 from dokimi.eval.stats import adjust_pvalues, mean_ci
@@ -281,7 +281,7 @@ def stored_measure(data: Dict[str, Any], name: Optional[str] = None) -> Optional
     """
     m = Measure(name=name or stored_label(data), kind="aggregate")
     sources = set()
-    rows = _unjoined(data, "evaluations")
+    rows = [r for r in _unjoined(data, "evaluations") if r.expected_outcome != ASK]
     withheld = isinstance(data, dict) and data.get("judge_context") == PROTOCOL_WITHHELD
     if withheld and (unverified := _unverified_withheld_arms(rows)):
         raise InputError(f"withheld judge_context has no proof of empty material for {', '.join(unverified)}. "
