@@ -310,7 +310,7 @@ def _unpinned_npx(
         match = NPM_NAME.fullmatch(spec.rstrip("\"')"))
         if match is None or spec.lower().endswith(NON_PACKAGE_SUFFIXES) or _npm_pinned(match.group(2)):
             continue
-        if not selected and match.group(2) is None and match.group(1).lower() in own:
+        if not selected and match.group(2) is None and match.group(1) in own:
             continue  # the package itself, or a bin it declares
         names.append(match.group(1))
     return names
@@ -577,7 +577,7 @@ def _unpinned_in_readings(text: str, markdown: bool, own: frozenset[str] = froze
 
 
 def _own_names(skill_dir: Path) -> frozenset[str]:
-    """The lowercase package name and bin names of the ``package.json`` at the skill's root.
+    """The package name and case-sensitive bin names in the ``package.json`` at the skill's root.
     One that is missing, a link, too big, not JSON or not an object names nothing."""
     path = skill_dir / "package.json"
     try:
@@ -590,11 +590,11 @@ def _own_names(skill_dir: Path) -> frozenset[str]:
         return frozenset()
     name = data.get("name") if isinstance(data.get("name"), str) else ""
     bins = data.get("bin")
-    names = {name.lower()} if name else set()
+    names = {name} if name else set()
     if isinstance(bins, dict):
-        names.update(k.lower() for k in bins if isinstance(k, str))
+        names.update(k for k in bins if isinstance(k, str))
     elif isinstance(bins, str) and name:
-        names.add(name.rsplit("/", 1)[-1].lower())  # a string bin is named for the unscoped package
+        names.add(name.rsplit("/", 1)[-1])  # a string bin is named for the unscoped package
     return frozenset(n for n in names if n)
 
 

@@ -882,6 +882,13 @@ def test_unclosed_substitution_in_a_bundled_script_keeps_other_findings(tmp_path
     assert "npx otherbin" in finding.message
 
 
+def test_npx_exempts_only_the_declared_executable_spelling(tmp_path):
+    files = {"package.json": '{"name": "skill-kit", "bin": {"LocalCLI": "./cli.js"}}'}
+    assert not _found(_review(tmp_path / "exact", _fenced("npx LocalCLI"), files), "install-unpinned")
+    [finding] = _found(_review(tmp_path / "different", _fenced("npx localcli"), files), "install-unpinned")
+    assert "npx localcli" in finding.message
+
+
 @pytest.mark.parametrize("option", ["--workspaces", "--workspaces=true", "-ws"])
 def test_npx_checks_an_executable_selected_across_workspaces(tmp_path, option):
     files = {"package.json": '{"name": "mytool", "bin": "./cli.js"}'}
