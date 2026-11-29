@@ -19,7 +19,7 @@ import re
 import shlex
 from pathlib import Path
 
-from dokimi.text_spans import HEREDOC_WORD, HeredocPattern
+from dokimi.text_spans import HEREDOC_WORD, HeredocPattern, quote_after
 
 #: Separators between commands, and what each says about the status a call reports: ``a && b`` fails
 #: as a whole when ``a`` does; after ``;``, a newline, ``||`` or ``&`` the status is a later command's.
@@ -437,25 +437,38 @@ def write_directories(parts: list[tuple[str, str]], initial: str | None) -> tupl
 
 
 _DIRECTORY_COMMANDS = {"cd", "pushd", "popd", "source", ".", "eval"}
-# The name and operator must be unquoted, while a value can have quoted or escaped pieces.
-_ASSIGNMENT = re.compile(r"""[A-Za-z_][A-Za-z_0-9]*\+?=(?:[^\s'"\\|&;<>()]++|'[^']*'|"(?:[^"\\]++|\\.)*+"|\\.)*+""", re.S)
+_ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z_0-9]*\+?=")
+_WORD_END = re.compile(r"[\s|&;<>()]")
 _TIMED = re.compile(r"^time(?=\s|$)(?:\s+-p(?=\s|$))?(?:\s+--(?=\s|$))?\s*")
 
 
 def _after_assignment_prefix(text: str) -> str:
-    """Remove assignments before token dequoting can turn a command name into an assignment."""
+    """Read the unquoted name and operator, then skip the value with shell quote scopes."""
     start = 0
-    while match := _ASSIGNMENT.match(text, start):
-        start = match.end()
+    while assignment := _ASSIGNMENT.match(text, start):
+        start = _assignment_value_end(text, assignment.end())
         while start < len(text) and text[start].isspace():
             start += 1
     return text[start:]
 
 
+def _assignment_value_end(text: str, start: int) -> int:
+    scope = ""
+    while end := _WORD_END.search(text, start):
+        scope, start = quote_after(text, start, end.start(), scope)
+        if start > end.start():
+            continue
+        if not scope and start == end.start():
+            return start
+        scope, start = quote_after(text, start, end.end(), scope)
+    return len(text)
+
+
 def _directory_words(segment: str) -> list[str]:
     text = clean(segment)
     timed = _TIMED.match(text)
-    words = tokens(_after_assignment_prefix(_mask(text[timed.end():] if timed else text)))
+    suffix = text[timed.end():] if timed else text
+    words = tokens(_after_assignment_prefix(suffix))
     if "|" in words:
         return []
     if words[:1] in (["builtin"], ["command"]):

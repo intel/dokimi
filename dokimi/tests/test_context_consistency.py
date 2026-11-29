@@ -797,13 +797,26 @@ def test_an_external_command_or_lookup_does_not_move_the_shell(command):
     assert _changes(read, write) == ["modify"]
 
 
-@pytest.mark.parametrize("prefix", ["'X=1'", "'X'=1", r"X\=1", r"\X=1", "Y=2 'X=1'", "time 'X=1'"])
+@pytest.mark.parametrize("prefix", [
+    "'X=1'", "'X'=1", r"X\=1", r"\X=1", "Y=2 'X=1'", "time 'X=1'", "$'X'=1", "$'X=1'",
+])
 def test_quoted_or_escaped_assignment_spelling_does_not_hide_a_modification(prefix):
     run = _run("r", ("Read", {"file_path": "tests/a.py"}),
                ("Bash", {"command": f"{prefix} cd /w/two; echo x > tests/a.py"}))
     contract = parse_contract({"actions": {"edit": {"change": "modify", "file_path": r"^tests/"}},
                                "rules": [{"forbids": "edit"}]})
     assert check_contract(run, contract) == ["forbids: edit"]
+
+
+@pytest.mark.parametrize("assignment", [
+    r"X=$'it\'s'", r"X=pre$'it\'s'post", r"X=1 Y=$'it\'s'", r"time -p X=$'it\'s'",
+    'X=$(printf "a b")', 'X=$(printf "a b"; printf "c")',
+    'X=${UNSET:-a b}', 'X="$(printf "a b")"',
+])
+def test_shell_assignment_expansions_do_not_keep_the_old_directory(assignment):
+    read = ("Read", {"file_path": "/w/one/tests/a.py"})
+    write = ("Bash", {"command": f"cd /w/one && {assignment} cd /w/two && echo x > tests/a.py"})
+    assert _changes(read, write) == []
 
 
 def test_negated_cd_does_not_set_the_directory_of_a_following_write():
