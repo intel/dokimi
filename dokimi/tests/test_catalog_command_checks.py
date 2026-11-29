@@ -845,7 +845,7 @@ def test_npx_directory_change_is_detected_after_a_heredoc_with_a_quote(tmp_path)
     assert "npx mytool" in finding.message
 
 
-@pytest.mark.parametrize("option", ['--prefix "$PROJECT_DIR"', "--prefix=other", "-w tools"])
+@pytest.mark.parametrize("option", ['--prefix "$PROJECT_DIR"', "--prefix=other", "-w tools", "--workspace tools"])
 def test_npx_checks_an_executable_selected_from_another_project(tmp_path, option):
     files = {"package.json": '{"name": "mytool", "bin": "./cli.js"}'}
     [finding] = _found(_review(tmp_path, _fenced(f"npx {option} mytool init"), files), "install-unpinned")
