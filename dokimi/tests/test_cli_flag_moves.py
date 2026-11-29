@@ -103,10 +103,130 @@ def test_the_directory_move_applies_only_to_the_directory_leaves():
     assert cli_routes.moved_flags_argv(["novelty", "atoms", "--out", "f"]) is None
 
 
-def test_the_retired_output_reaches_the_directory_flag_in_one_pass():
-    # `--output` -> `--out` -> `--out-dir` on repo run: a move that lands on another move still applies
-    assert cli_routes.moved_flags_argv(["repo", "run", "src", "--output", "d"]) == [
-        "repo", "run", "src", "--out-dir", "d"]
+def _leaf_parsers() -> dict[tuple[str, ...], argparse.ArgumentParser]:
+    """Each leaf of the CLI tree (its argv path) with its parser."""
+    found: dict[tuple[str, ...], argparse.ArgumentParser] = {}
+
+    def walk(node: argparse.ArgumentParser, path: tuple[str, ...]) -> None:
+        subs = [a for a in node._actions if isinstance(a, argparse._SubParsersAction)]
+        if not subs:
+            if path:
+                found[path] = node
+            return
+        for name, sub in subs[0].choices.items():
+            walk(sub, (*path, name))
+
+    walk(cli.build_parser(), ())
+    return found
+
+
+_OUTPUT_LEAVES = {
+    ("answers", "generate"), ("eval", "import"), ("eval", "judge", "agreement"), ("eval", "judge", "validate"),
+    ("eval", "judge", "wording"), ("eval", "personas", "discover"), ("eval", "questions", "analyze"),
+    ("eval", "questions", "generate"), ("eval", "questions", "refine"), ("eval", "questions", "review"),
+    ("eval", "score", "checklist"), ("eval", "score", "grounding"), ("eval", "score", "pairwise"),
+    ("eval", "score", "panel"), ("eval", "score", "pointwise"), ("eval", "score", "reference"),
+    ("report", "generate"),
+}
+
+
+def test_the_output_move_applies_to_exactly_the_seventeen_leaves_that_wrote_one_file():
+    moved = {leaf for leaf in _leaf_parsers() if cli_routes.moved_flags_argv([*leaf, "--output", "x"]) is not None}
+    assert moved == _OUTPUT_LEAVES
+    assert _OUTPUT_LEAVES <= set(_leaves_with("--out"))  # each of them accepts the new spelling
+
+
+def test_the_retired_output_keeps_its_meaning_on_a_leaf_without_out():
+    # repo run has no --out-json or --out file: its --output is not a move, so it stays an argparse error
+    assert cli_routes.moved_flags_argv(["repo", "run", "src", "--output", "d"]) is None
+
+
+def _placeholder(action: argparse.Action) -> str:
+    if action.choices:
+        return str(next(iter(action.choices)))
+    return "1" if action.type is not None else "x"
+
+
+def _takes_value(action: argparse.Action | None) -> bool:
+    return action is not None and action.nargs != 0 and not isinstance(
+        action, (argparse._StoreTrueAction, argparse._StoreFalseAction, argparse._StoreConstAction,
+                 argparse._CountAction, argparse._HelpAction, argparse._VersionAction))
+
+
+def _action(parser: argparse.ArgumentParser, spelling: str) -> argparse.Action | None:
+    return next((a for a in parser._actions if spelling in a.option_strings), None)
+
+
+def _required_argv(parser: argparse.ArgumentParser) -> list[str]:
+    """The arguments a leaf must have to parse: its required options, positionals and required groups."""
+    argv: list[str] = []
+    for action in parser._actions:
+        if isinstance(action, (argparse._HelpAction, argparse._SubParsersAction)):
+            continue
+        if action.option_strings:
+            if action.required:
+                argv.append(action.option_strings[0])
+                if _takes_value(action):
+                    argv.append(_placeholder(action))
+        elif action.nargs in (None, "+"):
+            argv.append(_placeholder(action))
+    for group in parser._mutually_exclusive_groups:
+        if group.required and not any(a.required for a in group._group_actions):
+            first = group._group_actions[0]
+            argv.extend(first.option_strings[:1] or [])
+            if first.option_strings and _takes_value(first):
+                argv.append(_placeholder(first))
+    return argv
+
+
+@pytest.mark.parametrize("move", cli_flags.FLAG_MOVES, ids=lambda m: f"{m.old}->{m.new}")
+def test_a_move_prints_argv_that_parses_on_each_leaf_it_applies_to(move):
+    # a scoped move applies to its leaves (they must accept the new spelling); an unscoped one applies
+    # to the leaves that accept the new spelling, and elsewhere the old flag keeps its argparse error
+    failures = []
+    for leaf, parser in _leaf_parsers().items():
+        new_name, _, embedded = move.new.partition("=")
+        new_action = _action(parser, new_name)
+        if move.leaves and leaf not in move.leaves:
+            continue
+        if not move.leaves and new_action is None:
+            continue
+        old_tokens = [move.old, _placeholder(new_action)] if _takes_value(new_action) and not embedded else [move.old]
+        argv = [*leaf, *_required_argv(parser), *old_tokens]
+        printed = cli_routes.moved_flags_argv(argv)
+        if printed is None:
+            assert not move.leaves, f"{leaf} is listed for {move.old} but the move did not fire"
+            continue  # an unscoped move does not apply to a leaf that lacks the old spelling's target
+        try:
+            cli.build_parser().parse_args(printed)
+        except SystemExit:
+            failures.append(" ".join(printed))
+    assert not failures, failures[:5]
+
+
+def test_a_cycle_of_moves_stops_the_rewrite(monkeypatch):
+    monkeypatch.setattr(cli_routes, "FLAG_MOVES", (cli_flags.FlagMove("--a", "--b"), cli_flags.FlagMove("--b", "--a")))
+    # two moves, so two steps: --a -> --b -> --a, and the loop stops there
+    assert cli_routes.moved_flags_argv(["eval", "check", "--a", "x"]) == ["eval", "check", "--a", "x"]
+
+
+def test_the_flag_moves_form_no_cycle():
+    # a move that lands on a spelling that moves again is followed; a cycle would never terminate
+    graph = {}
+    for move in cli_flags.FLAG_MOVES:
+        graph.setdefault(move.old, set()).add(move.new.partition("=")[0])
+    seen: set[str] = set()
+
+    def visit(node: str, stack: tuple[str, ...]) -> None:
+        assert node not in stack, " -> ".join((*stack, node))
+        if node in seen:
+            return
+        for nxt in graph.get(node, ()):
+            visit(nxt, (*stack, node))
+        seen.add(node)
+
+    for start in graph:
+        visit(start, ())
 
 
 def test_a_moved_flag_before_the_delimiter_moves_and_the_positional_after_it_stays():
