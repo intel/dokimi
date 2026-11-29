@@ -319,8 +319,8 @@ def test_a_package_selection_inside_another_options_value_is_not_a_selection(tmp
         "1 install name no version (pnpm create-vite)")
 
 
-def test_code_spans_of_prose_come_from_the_linear_scanner_and_each_ends_a_block(monkeypatch):
-    # #1073 with #946: spans are read by `code_spans`, and a BLOCK_END follows each so a quote does not run on
+def test_code_spans_of_prose_come_from_the_linear_scanner_and_each_ends_a_block(monkeypatch, tmp_path):
+    # #1073 with #946: use the linear span scanner and stop quote tracking between spans.
     seen = []
 
     def spans(text):
@@ -328,7 +328,10 @@ def test_code_spans_of_prose_come_from_the_linear_scanner_and_each_ends_a_block(
         return code_spans(text)
 
     monkeypatch.setattr(command_checks, "code_spans", spans)
-    code = command_checks._code_text("Run `echo it's` then ``pip install a`b``.\n", True)
+    body = "Run `echo 'it` then `pip install requests` and `echo 'done`.\n"
+    [finding] = _found(_review(tmp_path, body), "install-unpinned")
     assert seen
-    end = command_checks.BLOCK_END
-    assert code == f"echo it's\n{end}\npip install a`b\n{end}"
+    assert "pip requests" in finding.message
+    code = command_checks._code_text(body, True)
+    block, span = command_checks.BLOCK_END, command_checks.SPAN_END
+    assert code == f"{block}\necho 'it\n{span}\npip install requests\n{span}\necho 'done\n{span}\n{block}"
