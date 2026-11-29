@@ -95,6 +95,25 @@ def test_v15_usage_and_historical_checker_success_weight_tasks_before_groups():
     assert usage_summary(rows, 3)[0]["usage"] is None
 
 
+def test_unavailable_sessions_and_tasks_reduce_coverage_without_entering_the_average():
+    base = {"group": "Core", "agent": "codex", "model": "m", "claimed": True}
+    rows = [{**base, "task": name, "repeat": repeat, "verdict": "PASS", "points": 100}
+            for name in ("fit", "predict", "score", "load") for repeat in range(1, 5)]
+    for row in rows:
+        if row["task"] == "load":
+            row.update(verdict="INCONCLUSIVE", points=None)
+    [usage] = usage_summary(rows, 4)
+    assert usage["rubric_coverage"] == 0.75 and usage["usage"] == 10.0
+    assert usage["stable_tasks"] == 3
+
+    rows = [row for row in rows if row["task"] == "fit"]
+    rows[-1].update(verdict="INCONCLUSIVE", points=None)
+    [usage] = usage_summary(rows, 4)
+    assert usage["rubric_coverage"] == 0.75 and usage["usage"] == 10.0
+    assert usage["stable_tasks"] == 0
+
+
+
 @pytest.mark.parametrize("mutation", [{"correct": False}, {"no_hallucination": False}, {"integrity": False}])
 def test_plausible_but_wrong_results_do_not_pass(mutation):
     baseline = dict(correct=True, integrity=True, no_hallucination=True, process=PROCESS_POINTS)
