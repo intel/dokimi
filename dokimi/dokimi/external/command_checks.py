@@ -478,31 +478,58 @@ def _commands(code: str, out: list[tuple[int, int]], i: int, stop: str, memo: di
     return i
 
 
-def _without_printed(code: str) -> str:
-    """``code`` with the text ``echo`` and ``printf`` print blanked, so an install in it is not read."""
+def _without_printed(code: str, substitutions: dict) -> str:
+    """Blank text printed by ``echo`` and ``printf``, and record any command substitutions."""
     mask, i = list(code), 0
-    memo: dict = {}
     printed: list[tuple[int, int]] = []
     while i < len(code):
-        i = _commands(code, printed, i, "", memo, 0) + 1
+        i = _commands(code, printed, i, "", substitutions, 0) + 1
     _blank(mask, printed)
     return "".join(mask)
 
 
-def _npx_installs(code: str, own: frozenset[str]) -> Iterator[tuple[int, str, int, list[str]]]:
+def _directory_changes(code: str, substitutions: dict) -> Iterator[tuple[int, str]]:
+    """Directory changes and subshell boundaries in source order.
+
+    The outer scan skips quoted arguments. Scan the executable text of command substitutions
+    too, with the scanner's existing nesting cap. A subshell inherits and restores its parent's directory.
+    """
+    changes = {(match.start(match.lastgroup), match.lastgroup) for match in _DIR_CHANGE.finditer(code)
+               if match.lastgroup is not None}
+    for start, (end, _) in substitutions.items():
+        dollar = code[start] == "$"
+        body_start = start + (2 if dollar else 1)
+        if end <= body_start + 1 or code[end - 1] != (")" if dollar else "`"):
+            continue
+        changes.add((body_start, "enter"))
+        changes.add((end - 1, "leave"))
+        changes.update((body_start + match.start("change"), "change")
+                       for match in _DIR_CHANGE.finditer(code[body_start:end - 1]) if match.lastgroup == "change")
+    yield from sorted(changes, key=lambda event: (event[0], event[1] != "enter"))
+
+
+def _npx_installs(code: str, own: frozenset[str], substitutions: dict) -> Iterator[tuple[int, str, int, list[str]]]:
     """Apply the local-bin exemption before a directory change, outside quoted shell scripts."""
-    changes = iter(m for m in _DIR_CHANGE.finditer(code) if m.lastgroup is not None) if own else iter(())
+    changes = _directory_changes(code, substitutions) if own else iter(())
     change = next(changes, None)
     scripts = _SHELL_SCRIPT.finditer(code) if own else iter(())
     script = next(scripts, None)
-    local = own
+    directories = [own]
     for m in NPX.finditer(code):
-        while change is not None and change.start() < m.start():
-            local = own if change.lastgroup == "block" else frozenset()
+        while change is not None and change[0] <= m.start():
+            event = change[1]
+            if event == "enter":
+                directories.append(directories[-1])
+            elif event == "leave":
+                directories.pop()
+            elif event == "block":
+                directories[-1] = own
+            else:
+                directories[-1] = frozenset()
             change = next(changes, None)
         while script is not None and script.end("script") <= m.start():
             script = next(scripts, None)
-        names = frozenset() if script is not None and script.start("script") < m.start() else local
+        names = frozenset() if script is not None and script.start("script") < m.start() else directories[-1]
         yield m.start(1), "npx", m.end(1), [f"npx {n}" for n in _unpinned_npx(m.group(1), own=names)]
 
 
@@ -511,14 +538,15 @@ def _unpinned_at(code: str, own: frozenset[str] = frozenset()) -> list[tuple[int
     list when all its packages are pinned. The offset is where the arguments begin, which folding a prefix
     (``ｕｖ pip``) does not move. The quoted text of an ``echo`` or ``printf`` is blanked first, in place, so no
     offset moves."""
-    code = _without_printed(code)
+    substitutions: dict = {}
+    code = _without_printed(code, substitutions)
     found = [(m.start(1), "pip", m.end(1), [f"pip {n}" for n in _unpinned_pip(m.group(1))]) for m in PIP.finditer(code)]
     found += [(m.start(1), "npm", m.end(1), [f"npm {n}" for n in _unpinned_npm(m.group(1))]) for m in NPM.finditer(code)]
     found += [(m.start(1), "pnpm", m.end(1), [f"pnpm {n}" for n in _unpinned_npm(m.group(1), PNPM_VALUE_OPTIONS)])
               for m in PNPM.finditer(code)]
     found += [(m.start(2), "pnpm", m.end(2), [f"pnpm {n}" for n in _unpinned_dlx(*m.groups())])
               for m in PNPM_DLX.finditer(code)]
-    found.extend(_npx_installs(code, own))
+    found.extend(_npx_installs(code, own, substitutions))
     return found
 
 
