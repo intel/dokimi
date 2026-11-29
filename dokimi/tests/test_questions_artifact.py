@@ -388,8 +388,8 @@ def test_dataset_export_without_validation_of_an_unstamped_invalid_set(tmp_path)
 
 
 # ── tolerant reader, strict writer, inputs untouched ──────────────────────────
-#
-# A reused set (pipeline cache, --questions-from, --custom-questions) is read by load_questions
+
+# A reused set (pipeline cache, --questions-from, --questions) is read by load_questions
 # in whatever shape main wrote or accepted, and the run writes its own v2 copy.
 
 V2_FIXTURE = Path(__file__).resolve().parent / "fixtures" / "artifacts" / "questions.v2.json"

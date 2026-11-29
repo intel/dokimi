@@ -305,7 +305,7 @@ CONCEPTS: tuple[Concept, ...] = (
         ),
         banned=("--product", "--library", "--libraries", "--target", "--root", "--repo-root",
                 "--tasks-root", "--subjects-root", "--questions-root", "--questions-from",
-                "--custom-questions", "--atoms", "--novelty-artifact", "--from-eval"),
+                "--atoms", "--novelty-artifact", "--from-eval"),
         note="The subject is a positional. --product, --library and --target name it, so new "
              "commands do not use them.",
     ),
@@ -480,6 +480,9 @@ FLAG_MOVES: tuple[FlagMove, ...] = (
     # Concurrency concept (F1b): how much runs at once; `-j` stays as its short form. The old
     # `--jobs` was on these three leaves only.
     FlagMove("--jobs", "--concurrency", leaves=(("catalog", "check"), ("eval", "check"), ("repo", "run"))),
+    # Inputs concept (F1b): a questions JSON file is `--questions FILE`. `evaluate` only: the other
+    # spellings of a questions file are not this one (`--questions-from` also takes a run directory).
+    FlagMove("--custom-questions", "--questions", leaves=(("evaluate",),)),
     # Fail-on concept (F1b): a gate on warnings or failures is `--fail-on {warn,fail}`. The moved
     # leaves gate on the level their old flag gated on; `--strict` keeps its other meanings.
     FlagMove("--fail-on-warning", "--fail-on=warn", leaves=(("eval", "check"), ("repo", "budget"))),
