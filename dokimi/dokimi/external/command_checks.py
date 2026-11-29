@@ -128,8 +128,9 @@ NON_PACKAGE_SUFFIXES = (".txt", ".whl", ".gz", ".zip", ".tgz", ".tar", ".cfg", "
 # ``echo`` or ``printf`` at the start of a command, after control keywords, ``command``/``builtin``/``exec`` and
 # ``NAME=value`` assignments (``then echo "..."``, ``LC_ALL=C printf ...``)
 _ASSIGNMENT = r"""[A-Za-z_]\w*=(?:'[^'\n\0\x01]*'|"(?:\\[^\n\0\x01]|[^"\\\n\0\x01])*"|[^\s;&|()'"`\0\x01])*"""
+_COMMAND_WRAPPER = r"(?:command|builtin)(?:[ \t]+--)?"
 ECHO_COMMAND = re.compile(
-    rf"[ \t]*(?:(?:if|then|else|elif|do|while|until|time|!|\{{|command|builtin|exec|{_ASSIGNMENT})"
+    rf"[ \t]*(?:(?:if|then|else|elif|do|while|until|time|!|\{{|{_COMMAND_WRAPPER}|exec|{_ASSIGNMENT})"
     r"[ \t]+)*(?:echo|printf)(?![\w.-])")
 # ``|`` at the end of a command that feeds a shell: what the command printed is run
 PIPED_SHELL = re.compile(_PIPE_TO + r"(?:(?:ba|z|da|k)?sh|fish)(?![\w.-])")
@@ -150,7 +151,7 @@ _SENTENCE_END = re.compile(r"[.!?](?=\s|$)")
 _DIR_CHANGE = re.compile(
     r"""\\[^\0\x01]|'[^'\n\0\x01]*'|"(?:\\[^\n\0\x01]|[^"\\\n\0\x01])*"|(?:^|(?<=[\s;&|(\0\x01]))\#[^\n\0\x01]*|"""
     r"(?P<block>\0)|(?:^|(?<=[\n;&|(\0\x01]))[ \t]*"
-    rf"(?:(?:command|builtin|if|elif|then|else|while|until|do|time|!|\{{|{_ASSIGNMENT})[ \t]+)*"
+    rf"(?:(?:{_COMMAND_WRAPPER}|if|elif|then|else|while|until|do|time|!|\{{|{_ASSIGNMENT})[ \t]+)*"
     r"(?P<change>cd|pushd|popd)(?=$|[\s;&|)\0\x01])"
 )
 _SHELL_QUOTED = r"""(?:'[^'\n\0\x01]*'|"(?:\\[^\n\0\x01]|[^"\\\n\0\x01])*")"""

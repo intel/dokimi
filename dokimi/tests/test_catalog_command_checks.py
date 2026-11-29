@@ -791,6 +791,7 @@ def test_npx_reports_an_explicit_package_named_like_a_local_bin(tmp_path, option
     ('cd "$PROJECT_DIR"', "npx mytool init"),
     ('if cd "$PROJECT_DIR"; then npx mytool init; fi',),
     ('{ cd "$PROJECT_DIR"; npx mytool init; }',),
+    ('command -- cd "$PROJECT_DIR" && npx mytool init',),
     ("popd; npx mytool init",),
 ])
 def test_npx_reports_a_local_bin_name_after_a_directory_change(tmp_path, commands):
