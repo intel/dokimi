@@ -3,7 +3,7 @@
 
 """Model identity: whether two model ids are the same model, and the warnings for a judge that is the answerer or its vendor family.
 
-The vendor table (``vendor_of``) is the one ``dokimi.novelty.provenance`` has always used; it lives here so the
+The vendor table (``vendor_of``) is the one ``dokimi.novelty.provenance`` has always used (``novelty/client.py`` keeps its own copy of main's table; reconciling the two is a follow-up). It lives here so the
 judge warning and the provenance record read one table.
 """
 
