@@ -133,18 +133,26 @@ def _read_arms(arms: dict[str, list[str]], shell: str) -> tuple[dict[str, list],
     return loaded, failed
 
 
-def cmd_context_consistency(args: argparse.Namespace) -> None:
-    """Result stability, path stability and contract conformance of repeated runs of one task."""
-    from dokimi import cli_output
-    from dokimi.context.consistency import apply_outcomes, load_contract, load_outcomes, profile
+def _consistency_inputs(args: argparse.Namespace) -> tuple[dict | None, dict | None]:
+    from dokimi.context.consistency import load_contract, load_outcomes
 
-    arms = _trace_arms(args)
     try:
         contract = load_contract(Path(args.contract)) if args.contract else None
         outcomes = load_outcomes(Path(args.outcomes)) if args.outcomes else None
     except (OSError, ValueError) as exc:
         _refuse(str(exc))
+    if args.shell == "call" and contract and any(action.change for action in contract["actions"].values()):
+        _refuse("a contract with a change filter requires --shell split")
+    return contract, outcomes
 
+
+def cmd_context_consistency(args: argparse.Namespace) -> None:
+    """Result stability, path stability and contract conformance of repeated runs of one task."""
+    from dokimi import cli_output
+    from dokimi.context.consistency import apply_outcomes, profile
+
+    arms = _trace_arms(args)
+    contract, outcomes = _consistency_inputs(args)
     loaded, failed = _read_arms(arms, args.shell)
     missing: set[str] = set()
     if outcomes is not None:  # over every arm at once: a key that two arms share is caught

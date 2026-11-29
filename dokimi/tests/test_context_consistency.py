@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from dokimi.cli import build_parser
+from dokimi.cli import build_parser, main
 from dokimi.context.consistency import (_cv, apply_outcomes, check_contract, jsd,
                                         load_contract, load_outcomes, parse_contract, parse_run,
                                         pass_at, pass_hat, profile, run_from_events, seq_distance)
@@ -768,7 +768,10 @@ def test_the_trace_start_directory_resolves_relative_shell_changes():
     assert [event.change for event in parse_run(raw).events] == ["", "modify"]
 
 
-@pytest.mark.parametrize("cd", ["cd /w 2>&1", "cd /w &>/dev/null", "builtin cd /w", "command cd /w"])
+@pytest.mark.parametrize("cd", [
+    "cd /w 2>&1", "cd /w &>/dev/null", "builtin cd /w", "command cd /w",
+    "X=1 cd /w", "X+=1 cd /w", "time cd /w", "time -p X=1 command cd /w",
+])
 def test_cd_variants_do_not_leave_the_original_write_directory_known(cd):
     run = _run("r", ("Read", {"file_path": "a.py"}),
                ("Bash", {"command": f"{cd} && echo x > a.py"}),
@@ -776,6 +779,13 @@ def test_cd_variants_do_not_leave_the_original_write_directory_known(cd):
     assert [(event.change, event.input.get("file_path")) for event in run.events if event.write] == [
         ("", "a.py"), ("", "a.py"),
     ]
+
+
+@pytest.mark.parametrize("command", ["env X=1 cd /w", "command -v cd", "/usr/bin/time cd /w"])
+def test_an_external_command_or_lookup_does_not_move_the_shell(command):
+    write = ("Bash", {"command": f"{command}; echo x > a.py"})
+    read = ("Read", {"file_path": "a.py"})
+    assert _changes(read, write) == ["modify"]
 
 
 def test_a_later_normalized_command_does_not_assume_the_original_directory_after_cd():
@@ -816,6 +826,31 @@ def test_a_contract_can_forbid_new_tests_and_allow_editing_old_ones():
                              "rules": [{"forbids": "edit_test"}]})
     assert check_contract(_run("o", ("Read", {"file_path": "/w/tests/test_old.py"}), OLD_TEST), modify) == ["forbids: edit_test"]
     assert check_contract(_run("n", NEW_TEST), modify) == []
+
+
+def test_cli_refuses_change_contract_at_call_grain(tmp_path, capsys, monkeypatch):
+    trace = tmp_path / "run.jsonl"
+    trace.write_text(_trace(("Bash", {"command": "echo x > tests/a.py"})), encoding="utf-8")
+    contract = tmp_path / "contract.yaml"
+    argv = ["trace", "consistency", str(trace), "--contract", str(contract), "--json"]
+    contract.write_text("actions: {test: {change: add, file_path: 'tests/'}}\nrules: [{forbids: test}]\n",
+                        encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["dokimi", *argv, "--shell", "call"])
+    with pytest.raises(SystemExit) as stopped:
+        main()
+    assert stopped.value.code == 2
+    refused = capsys.readouterr()
+    assert "requires --shell split" in refused.out or "requires --shell split" in refused.err
+
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    args.func(args)
+    assert json.loads(capsys.readouterr().out)["data"]["runs"]["contract"]["violations"] == {"forbids: test": 1}
+
+    contract.write_text("actions: {test: {tool: 'Bash:echo'}}\nrules: [{requires: test}]\n", encoding="utf-8")
+    args = parser.parse_args([*argv, "--shell", "call"])
+    args.func(args)
+    assert json.loads(capsys.readouterr().out)["data"]["runs"]["contract"]["conformance_rate"] == 1.0
 
 
 def test_a_change_action_with_a_tool_matches_a_shell_edit_of_an_existing_file():

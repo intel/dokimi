@@ -169,7 +169,8 @@ The label is made from the trace alone, in the order its calls were made:
 
 `change` is a reserved key: it is not an input regex, and a value other than `add`
 or `modify` is refused. A matcher with `change` and no `tool` matches any write
-with that label, shell writes included.
+with that label, shell writes included. Contracts using `change` require `--shell split`
+(the default).
 
 What the trace cannot tell:
 
