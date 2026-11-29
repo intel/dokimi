@@ -182,15 +182,20 @@ removed: the tool choice (`mix_jsd`), the order (`order_distance`), the targets
 (`action_distance`), the failure handling (`last_ok`, failed calls) or the
 final check (`after_last`).
 
-Read path distances from small samples with care. At 6 runs per cell the bootstrap
-95% interval on `order_distance` is about ±0.1 to ±0.2 (repeat haiku with a script
-skill: 0.18, interval 0.06 to 0.29), so two cells that differ by less than that do
-not show a difference in path stability. Paraphrasing the prompt raised the order
-distance on the toy task (haiku: 0.18 to 0.40 in the repeat series, 0.53 to 0.62
-paraphrased; p = 0.0002), but on the two real tasks it did not replicate (−0.04,
-p = 0.18). Path stability did not predict correctness either: in one toy cell the
-lowest order distance (0.18) came with 0 of 6 done right. For a rate of 0 of 6 or
-6 of 6, report a Wilson interval: 0 of 6 means under about 40%.
+Path distances can be noisy in small samples. In the toy repeat series, the
+haiku cell with a script skill had an `order_distance` of 0.18 and a bootstrap
+95% interval of 0.06 to 0.29 over six runs. To compare cells, estimate their
+difference in `order_distance` with an interval or a test that follows the
+experimental design. Each run contributes to several distances, so resample
+whole runs for independent cells and resample matched run pairs together for a
+paired design. Recompute each cell's distance and their difference in each draw.
+
+Paraphrasing the prompt raised the order distance on the toy task (haiku: 0.18
+to 0.40 in the repeat series, 0.53 to 0.62 paraphrased, p = 0.0002). The effect
+did not replicate on the two real tasks (−0.04, p = 0.18). The toy cell with the
+lowest order distance (0.18) had 0 of 6 runs done right. For small pass-rate
+samples, report a Wilson interval. The 95% intervals for 0 of 6 and 6 of 6 are
+0% to 39% and 61% to 100%, respectively.
 
 Background: *Towards a Science of AI Agent Reliability*
 (arXiv:2602.16666) for the outcome / trajectory-distribution /
