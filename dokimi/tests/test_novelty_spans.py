@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from dokimi.novelty.atoms import Atom
 from dokimi.novelty.spans import (
     dangling_fence,
@@ -372,3 +374,16 @@ def test_an_indented_empty_atx_heading_is_read_alike_by_segment_and_dangling_fen
                              BundleFile("references/r.md", "reference", "Reference sentence.")]))
     assert not any("Reference sentence." in s.text and s.kind == "code" for s in spans)
     assert any(s.text == "Reference sentence." for s in spans)
+
+
+@pytest.mark.parametrize("item", ["-", "1.", "*\r"])
+def test_an_empty_list_item_is_read_alike_by_segment_and_dangling_fence(item):
+    """An empty list item opens a list in both, so the indented fence after it is closed."""
+    from dokimi.novelty.bundle import BundleFile, _stitch
+
+    source = f"Steps:\n\n{item}\n\n    ```\n    example"
+    assert dangling_fence(source) == "```"
+    spans = segment(_stitch([BundleFile("SKILL.md", "entrypoint", source),
+                             BundleFile("references/r.md", "reference", "Reference sentence.")]))
+    assert ("heading", "## reference: references/r.md") in [(s.kind, s.text) for s in spans]
+    assert any(s.kind == "sentence" and s.text == "Reference sentence." for s in spans)

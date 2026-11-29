@@ -44,7 +44,7 @@ _PROTECTION_RULES: list[tuple[str, re.Pattern[str]]] = [
 _FENCE = re.compile(r"^\s*(`{3,}(?!.*`)|~{3,})")
 # Spaces or tabs only after the `#`s: a line ending (kept by `segment`, dropped by `dangling_fence`) must not count.
 _HEADING = re.compile(r"^ {0,3}(#{1,6})[ \t]+(.*)$")
-_LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
+_LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])(?:[ \t]+|\r?$)")
 # A Setext underline: a run of `=` (level 1) or `-` (level 2) under a line of text.
 _SETEXT = re.compile(r"^ {0,3}(=+|-+)[ \t]*\r?$")
 _INDENTED = ("    ", "\t")
