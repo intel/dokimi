@@ -127,7 +127,7 @@ PNPM_DLX = re.compile(
 NON_PACKAGE_SUFFIXES = (".txt", ".whl", ".gz", ".zip", ".tgz", ".tar", ".cfg", ".toml", ".lock")
 # ``echo`` or ``printf`` at the start of a command, after control keywords, ``command``/``builtin``/``exec`` and
 # ``NAME=value`` assignments (``then echo "..."``, ``LC_ALL=C printf ...``)
-_ASSIGNMENT = r"""[A-Za-z_]\w*=(?:'[^'\n\0]*'|"(?:\\[^\n\0]|[^"\\\n\0])*"|[^\s;&|()'"`])*"""
+_ASSIGNMENT = r"""[A-Za-z_]\w*=(?:'[^'\n\0\x01]*'|"(?:\\[^\n\0\x01]|[^"\\\n\0\x01])*"|[^\s;&|()'"`\0\x01])*"""
 ECHO_COMMAND = re.compile(
     rf"[ \t]*(?:(?:if|then|else|elif|do|while|until|time|!|\{{|command|builtin|exec|{_ASSIGNMENT})"
     r"[ \t]+)*(?:echo|printf)(?![\w.-])")
@@ -142,22 +142,25 @@ def _lines_of(text: str, matches: Iterator[re.Match]) -> list[int]:
 
 
 MAX_NESTING = 50  # substitutions entered inside one another; deeper ones are stepped over, so the stack stays bounded
-BLOCK_END = "\0"  # ends a fenced block or code span: a quote an ``echo`` opens in one never closes in the next
+BLOCK_END = "\0"
+SPAN_END = "\x01"  # ends quote tracking but keeps the directory for the next span of the same sentence
+CODE_BOUNDARIES = (BLOCK_END, SPAN_END)
+_SENTENCE_END = re.compile(r"[.!?](?=\s|$)")
 # Skip quoted arguments, escaped characters and comments before recognising a directory-changing command.
 _DIR_CHANGE = re.compile(
-    r"""\\[\s\S]|'[^'\n\0]*'|"(?:\\[^\n\0]|[^"\\\n\0])*"|(?:^|(?<=[\s;&|(\0]))\#[^\n\0]*|"""
-    r"(?P<block>\0)|(?:^|(?<=[\n;&|(\0]))[ \t]*"
+    r"""\\[^\0\x01]|'[^'\n\0\x01]*'|"(?:\\[^\n\0\x01]|[^"\\\n\0\x01])*"|(?:^|(?<=[\s;&|(\0\x01]))\#[^\n\0\x01]*|"""
+    r"(?P<block>\0)|(?:^|(?<=[\n;&|(\0\x01]))[ \t]*"
     rf"(?:(?:command|builtin|if|elif|then|else|while|until|do|time|!|\{{|{_ASSIGNMENT})[ \t]+)*"
-    r"(?P<change>cd|pushd|popd)(?=$|[\s;&|)\0])"
+    r"(?P<change>cd|pushd|popd)(?=$|[\s;&|)\0\x01])"
 )
-_SHELL_QUOTED = r"""(?:'[^'\n\0]*'|"(?:\\[^\n\0]|[^"\\\n\0])*")"""
-_SHELL_OPTION_VALUE = rf"""(?:{_SHELL_QUOTED}|[^\s;&|()'"`\0]+)"""
+_SHELL_QUOTED = r"""(?:'[^'\n\0\x01]*'|"(?:\\[^\n\0\x01]|[^"\\\n\0\x01])*")"""
+_SHELL_OPTION_VALUE = rf"""(?:{_SHELL_QUOTED}|[^\s;&|()'"`\0\x01]+)"""
 _SHELL_SCRIPT = re.compile(
-    r"(?:^|(?<=[\s;&|(\0/]))(?:(?:ba|z|da|k)?sh|fish)[ \t]+"
+    r"(?:^|(?<=[\s;&|(\0\x01/]))(?:(?:ba|z|da|k)?sh|fish)[ \t]+"
     rf"(?:(?:--(?:init-file|rcfile)|-(?![A-Za-z]*c)[A-Za-z]*[oO])[ \t]+{_SHELL_OPTION_VALUE}[ \t]+"
     r"|--(?!(?:init-file|rcfile)[ \t])[A-Za-z][A-Za-z-]*[ \t]+"
     r"|-(?![A-Za-z]*c)(?![A-Za-z]*[oO][ \t])[A-Za-z]+[ \t]+)*"
-    r"""-(?=[A-Za-z]*c)[A-Za-z]+[ \t]+(?:--[ \t]+)?(?P<script>'[^'\0]*'|"(?:\\[^\0]|[^"\\\0])*")"""
+    r"""-(?=[A-Za-z]*c)[A-Za-z]+[ \t]+(?:--[ \t]+)?(?P<script>'[^'\0\x01]*'|"(?:\\[^\0\x01]|[^"\\\0\x01])*")"""
 )
 
 
@@ -174,6 +177,7 @@ def _code_text(text: str, markdown: bool) -> str:
             # CommonMark: a backtick fence's info string has no backtick, so ```pip install x``` is a code span
             if opened and not (opened.group(1)[0] == "`" and "`" in line[opened.end():]):
                 fence = opened.group(1)
+                prose.append("")
             else:
                 prose.append(line)
             continue
@@ -185,8 +189,16 @@ def _code_text(text: str, markdown: bool) -> str:
             code.append(line)
     # a code span does not run across a paragraph break
     paragraphs = re.split(r"\n[ \t]*\n", "\n".join(prose))
-    spans = [m.group(2) for para in paragraphs for m in code_spans(para)]
-    return "\n".join(code + [part for span in spans for part in (span, BLOCK_END)])
+    code.append(BLOCK_END)
+    for para in paragraphs:
+        end = 0
+        for span in code_spans(para):
+            if _SENTENCE_END.search(para[end:span.start()]):
+                code.append(BLOCK_END)
+            code.extend((span.group(2), SPAN_END))
+            end = span.end()
+        code.append(BLOCK_END)
+    return "\n".join(code)
 
 
 def _words(rest: str, value_options: frozenset[str], keep_options: frozenset[str] = frozenset()) -> list[str]:
@@ -328,7 +340,7 @@ def _unpinned_dlx(head: str | None, rest: str) -> list[str]:
 def _blank(mask: list[str], pieces: Sequence[tuple[int, ...]]) -> None:
     for start, end, *_ in pieces:
         for k in range(start, end):
-            if mask[k] not in ("\n", BLOCK_END):
+            if mask[k] != "\n" and mask[k] not in CODE_BOUNDARIES:
                 mask[k] = " "
 
 
@@ -337,15 +349,15 @@ def _quoted(code: str, i: int, memo: dict, level: int) -> tuple[int, list[tuple[
     command substitution in it (that runs), and the pieces that substitution's own echoes print; ``-1`` when it
     never closes in its own block or span: not a string."""
     quote, j, seg, pieces, inner = code[i], i + 1, i + 1, [], []
-    while j < len(code) and code[j] not in (quote, BLOCK_END):
+    while j < len(code) and code[j] != quote and code[j] not in CODE_BOUNDARIES:
         if quote == '"' and (code[j] == "`" or code.startswith("$(", j)):
             pieces.append((seg, j))
             j, printed = _substitution(code, j, memo, level)
             seg = j
             inner += printed
         else:
-            j += 2 if quote == '"' and code[j] == "\\" else 1
-    if j >= len(code) or code[j] == BLOCK_END:
+            j += 2 if quote == '"' and code[j] == "\\" and code[j + 1:j + 2] not in CODE_BOUNDARIES else 1
+    if j >= len(code) or code[j] in CODE_BOUNDARIES:
         return -1, [], []
     return j, pieces + [(seg, j)], inner
 
@@ -401,7 +413,7 @@ def _other(code, i, start, echo):
     Returns ``(start, index, echo)``."""
     if code[i] == "#" and (i == 0 or code[i - 1] in " \t\n;&|()"):
         end = i
-        while end < len(code) and code[end] not in ("\n", BLOCK_END):
+        while end < len(code) and code[end] != "\n" and code[end] not in CODE_BOUNDARIES:
             end += 1
         return False, end, echo if echo is None else echo + [(i, end, True)]  # a comment never runs, even piped
     before = code[i - 2:i - 1]
@@ -413,7 +425,8 @@ def _other(code, i, start, echo):
     elif echo is not None and REDIRECTED not in echo and _stdout_redirected(code, i):
         if not (ERR_TO_OUT in echo and _dup_of(code, i, "2")):  # ``2>&1 >&2``: stdout is still the pipe
             echo = echo + [REDIRECTED]  # stdout goes to a file or another descriptor: nothing reaches a pipe
-    return start and code[i] in " \t", i + (2 if code[i] == "\\" else 1), echo
+    escaped = code[i] == "\\" and code[i + 1:i + 2] not in CODE_BOUNDARIES
+    return start and code[i] in " \t", i + (2 if escaped else 1), echo
 
 
 def _in_redirection(code: str, i: int) -> bool:
@@ -439,7 +452,7 @@ def _commands(code: str, out: list[tuple[int, int]], i: int, stop: str, memo: di
     Returns the index where it stopped."""
     depth, start = 0, True
     echo: list[tuple[int, int]] | None = None  # the text pieces of the echo or printf being read
-    while i < len(code) and code[i] != BLOCK_END and not (code[i] == stop and depth == 0):
+    while i < len(code) and code[i] not in CODE_BOUNDARIES and not (code[i] == stop and depth == 0):
         c = code[i]
         match = ECHO_COMMAND.match(code, i) if start and echo is None else None
         if match:

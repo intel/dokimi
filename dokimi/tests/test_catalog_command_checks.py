@@ -852,6 +852,13 @@ def test_npx_checks_an_executable_selected_from_another_project(tmp_path, option
     assert "npx mytool" in finding.message
 
 
+def test_npx_directory_change_carries_across_inline_code_spans_in_one_sentence(tmp_path):
+    files = {"package.json": '{"name": "mytool", "bin": "./cli.js"}'}
+    body = 'Run `cd "$PROJECT_DIR"` and then `npx mytool init`.\n'
+    [finding] = _found(_review(tmp_path, body, files), "install-unpinned")
+    assert "npx mytool" in finding.message
+
+
 @pytest.mark.parametrize("option", ["--workspaces", "--workspaces=true", "-ws"])
 def test_npx_checks_an_executable_selected_across_workspaces(tmp_path, option):
     files = {"package.json": '{"name": "mytool", "bin": "./cli.js"}'}
@@ -868,6 +875,7 @@ def test_npx_keeps_the_local_exemption_without_workspace_selection(tmp_path, opt
 @pytest.mark.parametrize("body", [
     _fenced('echo "example; cd $PROJECT_DIR" && npx mytool init'),
     _fenced('cd "$PROJECT_DIR"') + "\n" + _fenced("npx mytool init"),
+    'Use `cd "$PROJECT_DIR"` for setup. Run `npx mytool init` in the skill folder.',
 ])
 def test_npx_keeps_the_exemption_when_its_example_does_not_change_directory(tmp_path, body):
     files = {"package.json": '{"name": "mytool", "bin": {"mytool": "./cli.js"}}'}
