@@ -10,12 +10,12 @@ import stat
 from pathlib import Path
 from typing import Callable
 
-from dokimi.repos.source_errors import SourceArgumentError, _NoSuchPath
+from dokimi.repos.source_errors import LinkLoopError, SourceArgumentError, _NoSuchPath
 
 _JUNCTION_TAG = 0xA0000003  # IO_REPARSE_TAG_MOUNT_POINT; the stat module has it only on Windows
 
 
-class _LinkLoop(SourceArgumentError):
+class _LinkLoop(LinkLoopError):
     """More than 40 links followed on one path: no file, as in a checkout (ELOOP)."""
 
 

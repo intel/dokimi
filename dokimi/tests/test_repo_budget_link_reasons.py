@@ -1,0 +1,85 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""`repo budget`: the reason a guidance link counted as 0 names its cause (#1331)."""
+
+from __future__ import annotations
+
+import subprocess
+from functools import partial
+
+import pytest
+
+from dokimi.repos.budget import budget as _budget
+from dokimi.repos.source import GitTree, WorkTree
+
+NAMES = ("CLAUDE.md", "CLAUDE.local.md", "AGENTS.md")
+budget = partial(_budget, claude_displaces_agents=True)
+
+
+def _link(path, target):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        path.symlink_to(target)
+    except OSError:
+        pytest.skip("symlinks unavailable")
+
+
+def _write(root, files):
+    for rel, text in files.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text, encoding="utf-8")
+
+
+def _commit(root):
+    git = lambda *a: subprocess.run(["git", "-C", str(root), *a], check=True, capture_output=True,  # noqa: E731
+                                    text=True).stdout.strip()
+    git("init", "-q")
+    git("add", "-A")
+    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "case")
+    return GitTree(root / ".git", git("rev-parse", "HEAD"))
+
+
+def test_a_guidance_link_to_a_directory_is_named_as_such(tmp_path):
+    """#1331: a root AGENTS.md linked to a directory says so, not 'not found, broken link, or outside tree'."""
+    _write(tmp_path, {"d/x": "hi\n"})
+    _link(tmp_path / "AGENTS.md", "d")
+    _link(tmp_path / "CLAUDE.md", "d")
+    warnings = budget(WorkTree(tmp_path), NAMES)["warnings"]
+    assert "AGENTS.md: not readable (links to a directory), counted as 0" in warnings, warnings
+    assert "CLAUDE.md: not readable (links to a directory), counted as 0" in warnings, warnings
+
+
+@pytest.mark.parametrize("committed", [False, True])
+def test_a_nested_guidance_link_loop_is_named_as_a_loop(tmp_path, committed):
+    """#1331: sub/AGENTS.md linked to itself says 'symbolic link loop', in a work tree and in a commit."""
+    _write(tmp_path, {"AGENTS.md": "# rules\n"})
+    _link(tmp_path / "sub" / "AGENTS.md", "AGENTS.md")
+    tree = _commit(tmp_path) if committed else WorkTree(tmp_path)
+    warnings = budget(tree, NAMES)["warnings"]
+    assert "sub/AGENTS.md: not readable (symbolic link loop), counted as 0" in warnings, warnings
+
+
+def test_a_dangling_guidance_link_keeps_the_generic_reason(tmp_path):
+    """#1331: a link to nothing is still 'not found, broken link, or outside tree'."""
+    _write(tmp_path, {"CLAUDE.md": "c"})
+    _link(tmp_path / "AGENTS.md", "missing.md")
+    warnings = budget(WorkTree(tmp_path), NAMES)["warnings"]
+    assert "AGENTS.md: not readable (not found, broken link, or outside tree), counted as 0" in warnings, warnings
+
+
+def test_a_link_loop_reported_as_runtime_error_is_still_named(tmp_path, monkeypatch):
+    """#1331: before Python 3.13 `Path.resolve` raises RuntimeError on a loop; the reason is still 'symbolic link loop'."""
+    _write(tmp_path, {"AGENTS.md": "# rules\n"})
+    _link(tmp_path / "sub" / "AGENTS.md", "AGENTS.md")
+    tree = WorkTree(tmp_path)
+    real = type(tmp_path).resolve
+
+    def resolve(self, *args, **kwargs):
+        if self.name == "AGENTS.md" and self.parent.name == "sub":
+            raise RuntimeError(f"Symlink loop from {self}")
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(type(tmp_path), "resolve", resolve)
+    warnings = budget(tree, NAMES)["warnings"]
+    assert "sub/AGENTS.md: not readable (symbolic link loop), counted as 0" in warnings, warnings
