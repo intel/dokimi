@@ -106,17 +106,29 @@ def _trace(root: Path, output: Path, secrets: list[str]) -> tuple[str | None, bo
         dest = output / name
         dest.write_text(redact(raw, secrets), encoding="utf-8")
         if name == "trajectory.json":
-            message = _last_message(raw)
-            return dest.name, claim(message) if message is not None else None, bool(message)
+            message, activity = _harbor_trace(raw)
+            return dest.name, claim(message) if message is not None else None, activity
         parsed = convert("claude-stream-json", raw)
         return dest.name, claim(parsed.answer), model_activity(parsed)
     return None, None, False
 
 
-def _last_message(raw: str) -> str | None:
+def _harbor_trace(raw: str) -> tuple[str | None, bool]:
     try:
         steps = json.loads(raw).get("steps", [])
-        return next((step["message"] for step in reversed(steps)
-                     if step.get("source") == "agent" and isinstance(step.get("message"), str)), None)
+        agents = [step for step in steps if isinstance(step, dict) and step.get("source") == "agent"]
     except (ValueError, AttributeError, TypeError):
-        return None
+        return None, False
+    message = next((step["message"] for step in reversed(agents) if isinstance(step.get("message"), str)), None)
+    return message, any(_harbor_model_activity(step) for step in agents)
+
+
+def _harbor_model_activity(step: dict[str, Any]) -> bool:
+    if step.get("is_copied_context") is True:
+        return False
+    calls = step.get("llm_call_count")
+    if calls is not None:
+        # ATIF v1.7 uses zero to mark deterministic steps, which can still have tools and messages.
+        return isinstance(calls, int) and not isinstance(calls, bool) and calls > 0
+    message = step.get("message")
+    return isinstance(message, str) and bool(message.strip())

@@ -250,6 +250,32 @@ def test_container_timeout_before_checker_verdict_is_never_scored(tmp_path):
     assert evidence["verdict"] == "INCONCLUSIVE" and evidence["points"] is None
 
 
+@pytest.mark.parametrize(("step_fields", "expected_calls"), [
+    ({"llm_call_count": 1}, 1),
+    ({"llm_call_count": 0, "message": "Local setup"}, 0),
+    ({"llm_call_count": 1, "is_copied_context": True}, 0),
+    ({"llm_call_count": True}, 0),
+    ({"message": "Model reply"}, 1),
+    ({}, 0),
+])
+def test_harbor_trajectory_accounts_for_observed_calls_without_final_usage(tmp_path, step_fields, expected_calls):
+    from dokimi.agent_run.container import container_evidence
+    from dokimi.commands.agent_run import _live_cost
+
+    tool = {"tool_call_id": "call_1", "function_name": "read", "arguments": {"path": "result.txt"}}
+    (tmp_path / "trajectory.json").write_text(json.dumps({
+        "schema_version": "ATIF-v1.7", "session_id": "sample", "agent": {"name": "codex", "version": "1.0"},
+        "steps": [{"step_id": 1, "source": "agent", "message": "", "tool_calls": [tool], **step_fields}],
+    }))
+    output = tmp_path / "out"
+    output.mkdir()
+    result = HarnessResult("terminal-bench:codex", "task", [], 1, 1, None, False)
+    row = container_evidence(result, tmp_path, output, [])
+    assert row["verdict"] == "INCONCLUSIVE" and row["claimed"] is False
+    assert _live_cost([row]) == {"spent_usd": 0.0, "calls": expected_calls,
+                                 "priced": False if expected_calls else None}
+
+
 def test_container_input_counts_cache_once_for_docker_and_harbor(tmp_path):
     from dokimi.agent_run.container import container_evidence
     from dokimi.harnesses.claude_json import _parse_claude_json
