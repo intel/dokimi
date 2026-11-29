@@ -236,8 +236,11 @@ def label_changes(events: list[Event]) -> None:
 
     A whole-file write (``Write``, ``>``, ``tee``) to a file no earlier call read or wrote is an
     ``add``: it is new if the harness refuses a ``Write`` over a file the session did not read (the
-    label is only as good as that rule; docs/run-consistency.md). Every other write is a ``modify``. A call that failed neither read nor wrote its file,
-    and a file is one path after ``./`` and ``..`` are resolved (not after symlinks or ``~``).
+    label is only as good as that rule; docs/run-consistency.md). Every other write is a ``modify``.
+    A refused tool write (``Write``, ``Edit``, ``MultiEdit``, ``NotebookEdit``) wrote nothing: it gets
+    no label and the file stays unseen. A failed shell call still opened its redirect target, so its
+    file counts as seen; a failed read leaves the file unseen. A file is one path after ``./`` and
+    ``..`` are resolved (not after symlinks or ``~``).
     """
     seen: set[str] = set()
     for ev in events:
@@ -245,9 +248,12 @@ def label_changes(events: list[Event]) -> None:
         if not raw:
             continue
         path = posixpath.normpath(raw)
+        if ev.failed and ev.tool in _TOOL_WRITES:
+            continue
         if ev.write:
             ev.change = "add" if ev.write == "replace" and path not in seen else "modify"
-        if not ev.failed:
+            seen.add(path)
+        elif not ev.failed:
             seen.add(path)
 
 
@@ -387,7 +393,7 @@ def _bash_events(tool: str, args: dict[str, Any], grain: str) -> list[Event]:
                 ev_input = {**args, "command": text, **({"file_path": written} if written else {})}
                 target = Path(written).name if written else text
                 out.append(Event(tool, f"Bash:{prog}", f"Bash:{prog}({target})", ev_input, masked=masked,
-                                 write=shell.write_mode(text) if written else ""))
+                                 write=shell.write_mode(seg) if written else ""))
         if out:
             return out
     prog = shell.program(command)

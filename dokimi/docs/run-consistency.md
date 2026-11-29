@@ -155,8 +155,11 @@ The label is made from the trace alone, in the order its calls were made:
 * `Write`, a `>` redirect and `tee` without `-a` are `add` when no earlier call in the
   trace read or wrote the file, and `modify` when one did.
 * `>>`, `tee -a`, `sed -i` and `perl -i` are `modify`.
-* A call that failed neither read nor wrote its file, so a `Read` that failed
-  leaves a later `Write` an `add`.
+* A failed `Read` leaves its file unseen, so a later `Write` to it is an `add`. A refused
+  `Write`, `Edit`, `MultiEdit` or `NotebookEdit` wrote nothing: it gets no label and leaves
+  the file unseen. A failed shell call still opened its redirect target (the redirect runs
+  before the command), so that file counts as seen; the trace does not say whether an
+  earlier command in a chain stopped the redirect from running.
 * A path is compared after `./` and `..` are resolved. Symlinks, `~`, and an absolute
   and a relative spelling of one file are not matched up.
 
@@ -176,6 +179,9 @@ What the trace cannot tell:
 * **Only plain writes are seen.** A file made by `touch`, `cp`, `mv`, `git apply`, or a
   generator script (`python gen.py`) has no label, so neither `add` nor `modify` matches
   it. Name those commands in an action of their own if they matter.
+* **A refused shell write is labelled as if it ran.** A permission denial comes back as an
+  error result, the same as a command that ran and failed, and the trace does not tell the two
+  apart. A denied `echo x > tests/new.py` is an `add` and its file is seen.
 * **Subagent writes are not labelled**, as they are not in the path at all.
 * **`repo run` events carry no path for a `Write`**, so a `Write` there is unlabelled.
   Its `Edit` events are `modify`.

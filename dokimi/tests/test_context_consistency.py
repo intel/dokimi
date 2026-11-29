@@ -765,3 +765,26 @@ def test_contract_change_is_add_or_modify(value):
 def test_normalized_edits_are_modifies():
     run = run_from_events([{"kind": "read", "path": "/w/a.py"}, {"kind": "edit", "path": "/w/a.py"}])
     assert [e.change for e in run.events if e.change] == ["modify"]
+
+
+def test_a_refused_write_creates_nothing_so_it_is_no_add_and_leaves_the_file_unseen():
+    refused = ("Write", {"file_path": "/w/tests/test_old.py", "content": "x"}, True)
+    assert _changes(refused) == []
+    assert _changes(refused, ("Write", {"file_path": "/w/tests/test_old.py", "content": "y"})) == ["add"]
+
+
+def test_a_failed_shell_call_still_opened_its_redirect_target():
+    chain = ("Bash", {"command": "echo x > tests/test_new.py && pytest -q"}, True)
+    assert _changes(chain, ("Write", {"file_path": "tests/test_new.py", "content": "y"})) == ["add", "modify"]
+
+
+def test_a_tee_to_a_new_file_after_an_append_elsewhere_is_an_add():
+    assert _changes(("Bash", {"command": "echo x >> log.txt | tee tests/test_new.py"})) == ["add"]
+
+
+def test_a_quoted_append_marker_is_an_argument_not_a_redirect():
+    assert _changes(("Bash", {"command": 'echo ">>" > tests/test_new.py'})) == ["add"]
+
+
+def test_a_stderr_append_is_not_the_file_written():
+    assert _changes(("Bash", {"command": "pytest 2>>err.log > tests/test_new.py"})) == ["add"]

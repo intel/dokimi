@@ -419,16 +419,19 @@ def written(segment: str) -> str:
 
 def write_mode(segment: str) -> str:
     """How a shell command writes the file `written_files` names: ``"modify"`` changes what the file
-    holds (`sed -i`, `perl -i`, `>>`, `tee -a`); ``"replace"`` writes the whole file (`>`, `tee`)."""
+    holds (`sed -i`, `perl -i`, `>>`, `tee -a`); ``"replace"`` writes the whole file (`>`, `tee`).
+    The mode is read from the write that names the file, not from the whole command."""
     words = tokens(clean(segment))
     for stage in _stages(words):
         stage = strip_wrappers(stage)
-        in_place = _IN_PLACE.get(Path(stage[0]).name) if stage else None
+        if not _stage_writes(stage):
+            continue
+        in_place = _IN_PLACE.get(Path(stage[0]).name)
         if in_place and any(in_place.match(w) for w in stage[1:]):
             return "modify"
-        if stage[:1] == ["tee"] and any(w in ("-a", "--append") for w in stage[1:]):
-            return "modify"
-    return "modify" if any(w in (">>", "&>>") for w in words) else "replace"
+        return "modify" if stage[0] == "tee" and any(w in ("-a", "--append") for w in stage[1:]) else "replace"
+    redirects = _redirects(segment, words)
+    return "modify" if redirects and redirects[0][1] in (">>", "&>>") else "replace"
 
 
 def _stages(words: list[str]) -> list[list[str]]:
@@ -445,13 +448,20 @@ def written_files(segment: str) -> list[str]:
     for stage in _stages(words):
         if files := _stage_writes(strip_wrappers(stage)):
             return files
+    return [target for target, _ in _redirects(segment, words)][:1]
+
+
+def _redirects(segment: str, words: list[str]) -> list[tuple[str, str]]:
+    """The (target, operator) of each redirect that writes a file: not `/dev/null`, a fd duplicate, or
+    a stream redirect such as `2>>err.log`."""
+    found = []
     for i, w in enumerate(words[:-1]):
         if w in (">", ">>", ">|", "&>", "&>>", ">&") and not (i and _fd_redirect(segment, words[i - 1])):
             target = words[i + 1]
             if target in _OPERATORS or target == "/dev/null" or (w == ">&" and (target == "-" or target.isdigit())):
                 continue
-            return [target]
-    return []
+            found.append((target, w))
+    return found
 
 
 def _stage_writes(stage: list[str]) -> list[str]:
