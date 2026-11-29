@@ -447,6 +447,50 @@ def test_an_absolute_or_returning_slash_dot_link_to_a_file_names_no_file(tmp_pat
     assert tree.read_many(["AGENTS.md"], skipped=skipped) == {} and set(skipped) == {"AGENTS.md"}
 
 
+@pytest.mark.skipif(os.sep == "\\", reason="simulates Windows on POSIX; a name cannot end in a backslash on Windows")
+@pytest.mark.parametrize("text", ["real.yaml\\", "real.yaml\\.", "sub\\..\\real.yaml\\"])
+def test_a_windows_link_ending_in_a_backslash_names_no_file_in_a_working_tree(tmp_path, monkeypatch, text):
+    """#1327: where ``\\`` separates (Windows), ``nul.md -> real.yaml\\`` is ENOTDIR as ``real.yaml/`` is, so the
+    working tree neither resolves nor reads the file; ``dirlink -> sub\\`` still names the directory."""
+    root = _repo(tmp_path, {"nul.md": text, "dirlink": "sub\\"})
+    tree = WorkTree(root)
+    with monkeypatch.context() as m:
+        m.setattr(os, "sep", "\\")  # the switch links._parts reads
+        with pytest.raises(SourceError):
+            tree.resolve("nul.md")
+        skipped: dict[str, str] = {}
+        assert tree.read_many(["nul.md"], skipped=skipped) == {} and set(skipped) == {"nul.md"}
+        assert tree.resolve("dirlink", dirs=True) == "sub"
+
+
+@pytest.mark.parametrize("text", ["C:\\repo\\real.md\\", "C:\\repo\\real.md\\.", "D:\\out\\back"])
+def test_an_absolute_windows_link_ending_in_a_backslash_keeps_naming_a_directory(monkeypatch, text):
+    """#1327: Windows ``Path`` drops a trailing ``\\`` or ``\\.``, so :func:`links._inside` hands the walk a ``/``
+    for it, also when an outside link (``D:\\out\\back -> C:\\repo\\real.md\\.``) comes back into the root."""
+    from pathlib import PureWindowsPath
+    with monkeypatch.context() as m:
+        m.setattr(os, "sep", "\\")
+        m.setattr(links, "Path", PureWindowsPath)
+        m.setattr(links, "_start", lambda t, here: (PureWindowsPath(t).parents[-1], list(PureWindowsPath(t).parts[1:])))  # no realpath: no drive here
+        m.setattr(links, "_is_link", lambda p: p == PureWindowsPath("D:/out/back"))
+        m.setattr(links, "link_text", lambda p: "C:\\repo\\real.md\\.")
+        assert links._inside(PureWindowsPath("C:/repo"), text).endswith("real.md/")
+
+
+@pytest.mark.skipif(os.sep == "\\", reason="a backslash separates components on Windows")
+def test_a_git_tree_link_ending_in_a_backslash_names_the_file_so_named(tmp_path, monkeypatch):
+    """#1327: in a revision a backslash is a name character on every platform, so ``l -> x\\`` reads the file ``x\\``."""
+    root = _repo(tmp_path, {})
+    (root / "x\\").write_text("named\n", encoding="utf-8")
+    os.symlink("x\\", root / "l")
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+    subprocess.run(["git", "-c", "user.name=a", "-c", "user.email=a@b.c", "commit", "-qm", "x"], cwd=root, check=True)
+    tree = _trees(root)[1]
+    with monkeypatch.context() as m:
+        m.setattr(os, "sep", "\\")
+        assert tree.resolve("l") == "x\\"
+
+
 def test_unreadable_reason_goes_by_the_error_type_not_its_words():
     """#1272: a non-regular file is named by its exception type, whatever the message says."""
     from dokimi.repos.budget import _unreadable_reason
