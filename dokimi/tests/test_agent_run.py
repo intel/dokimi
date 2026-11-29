@@ -206,6 +206,7 @@ def test_host_adapter_can_be_loaded_from_entry_point(monkeypatch):
 @pytest.mark.parametrize(("mode", "agent", "reward"), [("docker", "claude-code", 1), ("harbor", "codex", 0)])
 def test_container_verdict_and_usage_read_the_verifier_not_the_claim(tmp_path, monkeypatch, mode, agent, reward):
     from dokimi.agent_run import runner
+    from dokimi.commands.agent_run import _live_cost
 
     class Harness:
         def run(self, task, *, model, output_dir, timeout_sec):
@@ -216,6 +217,7 @@ def test_container_verdict_and_usage_read_the_verifier_not_the_claim(tmp_path, m
             if mode == "docker":
                 assert timeout_sec is None
                 assert task.instruction.endswith("final message.")
+                metrics["n_calls"] = 3
                 (output_dir / "reward.json").write_text(json.dumps(rewards))
                 (output_dir / "solver.jsonl").write_text(json.dumps({"type": "result", "result": "DONE"}))
             else:
@@ -236,6 +238,7 @@ def test_container_verdict_and_usage_read_the_verifier_not_the_claim(tmp_path, m
     assert row["false_success"] is (reward == 0) and (out / row["transcript"]).is_file()
     assert row["verdict"] == ("PASS" if reward else "FAIL")
     assert row["cost_usd"] == 0.1 and row["tokens_out"] == 5
+    assert _live_cost([row]) == {"spent_usd": 0.1, "calls": 3 if mode == "docker" else 1, "priced": True}
     assert data["usage"][0]["usage"] == (10.0 if reward else 8.5)
 
 
@@ -302,6 +305,42 @@ def test_cli_missing_credentials_writes_inconclusive_artifact_and_exits_3(tmp_pa
     assert payload["data"]["sessions"] == artifact["sessions"]
     assert payload["status"] == "partial" and [s["repeat"] for s in artifact["sessions"]] == [1, 2, 3]
     assert {s["verdict"] for s in artifact["sessions"]} == {"INCONCLUSIVE"}
+    assert payload["cost"]["calls"] == 0 and payload["cost"]["priced"] is None
+
+
+@pytest.mark.parametrize(("agents", "expected_calls", "priced"), [
+    (["claude-code=m"], 4, True),
+    (["claude-code=m", "codex=m"], 6, False),
+    (["codex=m"], 2, False),
+])
+def test_cli_reports_live_spend_and_observed_calls(tmp_path, monkeypatch, capsys, agents, expected_calls, priced):
+    from dokimi.agent_run import runner
+
+    def execute(argv, **kwargs):
+        if argv[1:3] == ["-m", "venv"]:
+            return _done(argv)
+        if argv[0] == "claude":
+            return _done(argv, {"type": "result", "result": "DONE", "num_turns": 2, "total_cost_usd": 0.1,
+                                "usage": {"input_tokens": 4, "output_tokens": 2}})
+        if argv[0] == "codex":
+            return _done(argv, {"type": "item.completed", "item": {"type": "agent_message", "text": "DONE"}},
+                         {"type": "turn.completed", "usage": {"input_tokens": 4, "output_tokens": 2}})
+        return _done(argv, {"correct": True, "integrity": True, "no_hallucination": True, "process": PROCESS_POINTS})
+
+    make_run = runner.Run
+    monkeypatch.setattr(runner, "Run", lambda *args: make_run(*args, runner=execute))
+    monkeypatch.setenv("LITELLM_KEY", "test-route-credential")
+    task = _task_directory(tmp_path / "task")
+    output = tmp_path / "runs"
+    monkeypatch.setattr(sys, "argv", ["dokimi", "agent", "run", "--tasks", str(task), "--reps", "2",
+                                     "--out-dir", str(output), "--json",
+                                     *(arg for agent in agents for arg in ("--agent", agent))])
+    cli.main()
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["cost"]["spent_usd"] == (0.2 if "claude-code=m" in agents else 0)
+    assert payload["cost"]["calls"] == expected_calls and payload["cost"]["priced"] is priced
+    assert payload["data"]["sessions"] == json.loads((output / "agent-run.json").read_text())["sessions"]
+
 
 
 def test_replay_sklearnex_keeps_repeat_ids_and_two_score_definitions(tmp_path, monkeypatch, capsys):
@@ -321,6 +360,12 @@ def test_replay_sklearnex_keeps_repeat_ids_and_two_score_definitions(tmp_path, m
     assert data["pilot_usage"][0]["usage"] == 10 and data["usage"][0]["usage"] is None
     assert data["pilot_usage"][0]["stable_tasks"] == 0
     assert "Usage 10.0" in capsys.readouterr().out
+
+    monkeypatch.setattr(sys, "argv", ["dokimi", "agent", "replay", str(tmp_path), "--profile", "sklearnex", "--json"])
+    cli.main()
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["data"]["sessions"][0]["cost_usd"] == 0.02
+    assert (payload["cost"]["spent_usd"], payload["cost"]["calls"], payload["cost"]["priced"]) == (0, 0, None)
 
 
 def test_replay_toolkit_preserves_checker_failures_and_missing_sessions(tmp_path):

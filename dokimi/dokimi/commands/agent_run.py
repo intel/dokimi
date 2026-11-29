@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import argparse
+import math
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -17,6 +18,28 @@ from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE
 from dokimi.utils import InputError
 
 
+def _live_cost(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    calls = priced_calls = 0
+    spent = 0.0
+    for row in rows:
+        price = row.get("cost_usd")
+        turns = row.get("turns")
+        count = turns if isinstance(turns, int) and not isinstance(turns, bool) and turns > 0 else 0
+        if not count and any((row.get(key) or 0) > 0 for key in ("cost_usd", "tokens_in", "tokens_out")):
+            count = 1  # Usage confirms the session made a call even if its adapter cannot count the turns.
+        calls += count
+        if price is None or not count:
+            continue
+        try:
+            total = spent + price
+        except OverflowError:
+            continue
+        if math.isfinite(total):
+            spent = total
+            priced_calls += count
+    return {"spent_usd": round(spent, 6), "calls": calls, "priced": priced_calls == calls if calls else None}
+
+
 def _publish(args: argparse.Namespace, data: dict[str, Any], kind: str) -> None:
     path = args.out_dir / "agent-run.json" if kind == "agent run" else args.out
     data = {**data, "generated_at": datetime.now(UTC).isoformat()}
@@ -25,8 +48,9 @@ def _publish(args: argparse.Namespace, data: dict[str, Any], kind: str) -> None:
     failed = any(r["verdict"] == "FAIL" for r in rows)
     incomplete = any(r["verdict"] == "INCONCLUSIVE" for r in rows)
     if args.json:
+        cost = _live_cost(rows) if kind == "agent run" else None
         cli_output.emit_leaf(kind, payload, status="partial" if incomplete else "complete",
-                             verdict="fail" if failed else None if incomplete else "pass")
+                             verdict="fail" if failed else None if incomplete else "pass", cost=cost)
     else:
         for row in payload.get("pilot_usage", payload["usage"]):
             score = "INCONCLUSIVE" if row["usage"] is None else f"{row['usage']:.1f}"

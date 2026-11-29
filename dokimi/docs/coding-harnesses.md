@@ -1460,6 +1460,12 @@ repeat and a Wilson 95% interval for the checker pass rate. Exit 0 means all ses
 one or more failed, 2 that input was invalid, and 3 that evidence was
 inconclusive with no checker failure.
 
+With `--json`, `cost.spent_usd` sums known session costs and `cost.priced`
+is false when any counted session lacks a price. `cost.calls` sums reported
+agent turns and counts one call for a session with positive cost or token
+telemetry but no turn count. Replay reports archived costs in its session data
+and zero spend and calls for the current invocation.
+
 `--mode docker` uses the standalone Claude Code harness. `--mode harbor`
 uses Harbor's installed agent adapters, including Claude Code and Codex.
 These modes use the harness's model route and verifier. Existing harness
