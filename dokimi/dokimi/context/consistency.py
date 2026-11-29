@@ -222,12 +222,14 @@ def run_from_events(events: list[dict[str, Any]], name: str = "") -> Run:
     name. A command with a non-zero ``rc`` fails every command it chains, as a failed call does.
     """
     run = Run(name)
+    directory: str | None = ""
     for ev in events:
         if not isinstance(ev, dict) or ev.get("agent"):
             continue
         kind = ev.get("kind")
         if kind == "command":
-            evs = _events("Bash", {"command": str(ev.get("text") or "")})
+            evs, after = _call_events("Bash", {"command": str(ev.get("text") or "")}, "split", directory)
+            directory = directory if ev.get("denied") else after
             for e in evs:
                 e.failed = isinstance(ev.get("rc"), int) and ev["rc"] != 0
                 e.call = len(run.events)

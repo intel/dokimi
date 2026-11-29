@@ -768,6 +768,27 @@ def test_the_trace_start_directory_resolves_relative_shell_changes():
     assert [event.change for event in parse_run(raw).events] == ["", "modify"]
 
 
+@pytest.mark.parametrize("cd", ["cd /w 2>&1", "cd /w &>/dev/null", "builtin cd /w", "command cd /w"])
+def test_cd_variants_do_not_leave_the_original_write_directory_known(cd):
+    run = _run("r", ("Read", {"file_path": "a.py"}),
+               ("Bash", {"command": f"{cd} && echo x > a.py"}),
+               ("Bash", {"command": "echo y > a.py"}))
+    assert [(event.change, event.input.get("file_path")) for event in run.events if event.write] == [
+        ("", "a.py"), ("", "a.py"),
+    ]
+
+
+def test_a_later_normalized_command_does_not_assume_the_original_directory_after_cd():
+    run = run_from_events([
+        {"kind": "read", "path": "tests/a.py"},
+        {"kind": "command", "text": "cd /w/one", "rc": 0},
+        {"kind": "command", "text": "echo x > tests/a.py", "rc": 0},
+    ])
+    assert [(event.change, event.input["file_path"]) for event in run.events if event.write] == [
+        ("", "tests/a.py"),
+    ]
+
+
 def test_a_later_bash_call_does_not_assume_the_original_directory_after_cd():
     run = _run("r", ("Read", {"file_path": "tests/a.py"}),
                ("Bash", {"command": "cd /w/one && true"}),
@@ -838,7 +859,7 @@ def test_a_failed_shell_call_still_opened_its_redirect_target():
     assert _changes(chain, ("Write", {"file_path": "tests/test_new.py", "content": "y"})) == ["add", "modify"]
 
 
-@pytest.mark.parametrize("options", ["-ai", "-ia", "--append -i"])
+@pytest.mark.parametrize("options", ["-ai", "-ia", "-ap", "-pa", "--append -i"])
 def test_tee_append_with_other_options_modifies_its_target(options):
     assert _changes(("Bash", {"command": f"printf x | tee {options} tests/a.py"})) == ["modify"]
 

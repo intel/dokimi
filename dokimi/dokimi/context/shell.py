@@ -425,25 +425,40 @@ def write_directories(parts: list[tuple[str, str]], initial: str | None) -> tupl
         opens, closes = parens(segment)
         outer.extend([(directory, moved)] * opens)
         out.append(directory)
-        words = _words(segment)
-        command = words[0] if words else ""
-        if command == "cd" and not re.search(r"[|&]", segment) and separator != "&":
-            target = words[-1]
-            literal = len(words) == 2 or (len(words) == 3 and words[1] == "--")
-            if (literal and separator == "&&" and target and not target.startswith(("-", "~"))
-                    and not any(char in segment for char in "$`*?[]{}<>")):
-                directory = (posixpath.normpath(posixpath.join(directory or "", target))
-                             if directory is not None or posixpath.isabs(target) else None)
-            else:
-                directory = None
+        words = _directory_words(segment)
+        if words and separator != "&":
+            directory = _literal_cd(directory, words, segment) if separator == "&&" else None
             moved = True
-        elif command in ("pushd", "popd", "source", ".", "eval"):
-            directory, moved = None, True
         for _ in range(min(closes, len(outer))):
             directory, moved = outer.pop()
         if moved and separator != "&&":
             directory = None
     return out, None if moved else initial
+
+
+_DIRECTORY_COMMANDS = {"cd", "pushd", "popd", "source", ".", "eval"}
+
+
+def _directory_words(segment: str) -> list[str]:
+    words = tokens(clean(segment))
+    if "|" in words:
+        return []
+    if words[:1] in (["builtin"], ["command"]):
+        offset = 2 if words[1:2] in (["--"], ["-p"]) else 1
+        words = words[offset:]
+    return words if words and words[0] in _DIRECTORY_COMMANDS else []
+
+
+def _literal_cd(directory: str | None, words: list[str], segment: str) -> str | None:
+    if words[:1] != ["cd"] or not re.match(r"^cd\s", clean(segment)):
+        return None
+    args = words[2:] if words[1:2] == ["--"] else words[1:]
+    if len(args) != 1 or not args[0] or args[0].startswith(("-", "~")):
+        return None
+    target = args[0]
+    if any(char in segment for char in "$`*?[]{}<>") or (directory is None and not posixpath.isabs(target)):
+        return None
+    return posixpath.normpath(posixpath.join(directory or "", target))
 
 
 def written(segment: str) -> str:
@@ -472,7 +487,7 @@ def _tee_appends(args: list[str]) -> bool:
     for word in args:
         if word == "--":
             break
-        if word == "--append" or (re.fullmatch(r"-[ai]+", word) and "a" in word):
+        if word == "--append" or (re.fullmatch(r"-[aip]+", word) and "a" in word):
             return True
     return False
 
