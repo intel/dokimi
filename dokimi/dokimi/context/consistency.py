@@ -143,7 +143,7 @@ def parse_run(raw: str, name: str = "", grain: str = "split") -> Run:
     run = Run(name)
     by_id: dict[str, list[Event]] = {}
     seen_messages: dict[str, int] = {}
-    directory = ""
+    directory: str | None = ""
     for line in raw.split(chr(10)):
         try:
             rec = json.loads(line) if line.strip() else None
