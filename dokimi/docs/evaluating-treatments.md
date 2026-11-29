@@ -733,21 +733,23 @@ A gate does not depend on invocation. A Stop hook that blocks the stop until the
 repo's procedure is met gave haiku 5 of 6 done right in the repeat series, against
 0 of 6 with a script-only skill (permutation p = 0.015); across the three toy series
 14 of 18 hook runs were done right. On the rename task the hook was done right in 5
-of 12 runs, against 0 of 12 with no guidance (p = 0.037), but not clearly better than
-the prose skill (5 of 12 against 2 of 12, p = 0.36). So on real tasks the hook's
-advantage over no guidance was shown only on the rename task, and its advantage over
-a prose skill was not shown on rename either.
+of 12 runs, against 0 of 12 with no guidance (p = 0.037). On the degrade task it was
+5 of 6 against 0 of 7 (p = 0.005). Pooled over both tasks, 10 of 18 against 0 of 19
+(p < 0.001). Against the prose skill the hook was not clearly better: rename 5 of 12
+against 2 of 12 (p = 0.36), degrade 5 of 6 against 3 of 6 (p = 0.55), pooled 10 of 18
+against 5 of 18 (p = 0.18). So the hook beats no guidance on both real tasks, and a
+prose skill vs the hook is not shown either way.
 
 Before you credit a gate, check that it fired. A hook that passes leaves no trace,
 so a blocked stop is the only evidence: count the `Stop hook feedback` and
 `stop hook error` lines in the transcripts (a blocked stop shows as a failed
 `Hook:Stop` step in `trace consistency`, see
-[run-consistency.md](run-consistency.md)) and compare them with the runs that failed
-the procedure. Write hook commands with `"$CLAUDE_PROJECT_DIR"` in the path. A
-relative path works only while the agent stays in the repo root: in one arm of the
-degrade task the hook failed silently (exit 127, not blocking) in 4 of 6 runs after
-the agent changed directory. The degrade hook arm is therefore untested, and no
-done-right rate is reported for it.
+[run-consistency.md](run-consistency.md)). dokimi reads stop-hook errors as well
+(PR #1405). Write hook commands with `"$CLAUDE_PROJECT_DIR"` in the path: a relative
+path works only while the agent stays in the repo root. In the first degrade run a
+relative path failed silently (exit 127, not blocking) in 4 of 6 runs after the agent
+changed directory, so a check on the transcript is needed before a hook result is
+credited.
 
 All of this is haiku-4-5 on one toy task and two real tasks, with 6 runs per toy
 cell and at most 12 per real cell. The comparisons are not corrected for multiple
