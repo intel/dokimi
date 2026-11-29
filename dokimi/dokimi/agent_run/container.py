@@ -40,7 +40,8 @@ def container_evidence(result: HarnessResult, root: Path, output: Path, secrets:
 
 def _assessment(result: HarnessResult, root: Path) -> dict[str, Any]:
     metrics = result.metrics
-    if any(metrics.get(key) for key in ("timed_out", "solver_timeout", "verifier_timeout")):
+    docker_timeout = result.harness == "docker-claude" and result.returncode == 124
+    if docker_timeout or any(metrics.get(key) for key in ("timed_out", "solver_timeout", "verifier_timeout")):
         return inconclusive("container session timed out before a checker verdict")
     if result.reward is None or metrics.get("solver_error"):
         return inconclusive("container agent or verifier produced no usable verdict")
