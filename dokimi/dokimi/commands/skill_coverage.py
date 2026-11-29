@@ -7,7 +7,8 @@ Makes two model calls through the novelty client: one lists the skill's requirem
 eval set's checks that would detect a violation of each. It prints a Markdown table; ``--out`` writes a
 ``skill_coverage.v1`` artifact. The result is a list of candidate checks, not a score: the command exits 0
 whenever the map was made, and no flag turns it into a gate. Exits 2 on an unreadable input or an ``--out``
-that would overwrite one, 1 when the model gives no usable reply or the ``--max-usd`` cap is reached.
+that would overwrite one, 3 when ``--max-usd`` refuses the run before its first call, 1 when the model gives
+no usable reply or the cap is reached mid-run. ``--dry-run`` prices the two calls at list prices, exits 0 and makes none.
 """
 
 from __future__ import annotations
@@ -17,8 +18,9 @@ import os
 import sys
 from pathlib import Path
 
+from dokimi import cli_flags
 from dokimi.cli_types import positive_usd
-from dokimi.exit_codes import EXIT_FAILURE
+from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE
 from dokimi.utils import InputError
 
 def _model_ref(value: str) -> tuple[str, str]:
@@ -75,6 +77,57 @@ def _guard_inputs(skill: Path, evals: Path) -> list[Path]:
     return [target, *input_files(evals), *check_files(evals)]
 
 
+def _check_out_target(args: argparse.Namespace, evals: Path) -> None:
+    """Refuse an ``--out`` that would overwrite an input or cannot be resolved; a no-op without ``--out``."""
+    if not args.out:
+        return
+    try:
+        inputs = _guard_inputs(Path(args.skill), evals)
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise InputError(f"cannot resolve the eval inputs under {evals}: {exc}") from exc
+    _refuse_out_over_input(args.out, inputs)
+
+
+def _print_estimate(est: dict, max_usd: float | None, refusal: str | None) -> None:
+    """The ``--dry-run`` output: the two calls priced at list prices, and what ``--max-usd`` does to a real run."""
+    usd = est["usd"]
+    price = f"~${usd:.6f} at list prices" if usd is not None else "no list price for this model"
+    print(f"Estimate: two model calls, ~{est['prompt_tokens']} prompt + {est['reply_tokens']} reply tokens, {price}")
+    if max_usd is not None:
+        if refusal:
+            print(f"Real run: refused before the first call (exit 3): {refusal}")
+        else:
+            print(f"Real run: within --max-usd {max_usd:g}; the cap is still checked before each call "
+                  "(a stop mid-run exits 1)")
+    print("The estimate is not the bill. Dry run: no model was called and nothing was written.")
+
+
+def _cap_refusal(max_usd: float | None, est: dict) -> str | None:
+    """Why a real run is refused before its first call under ``--max-usd``, or None when it may proceed."""
+    if max_usd is None or (est["usd"] is not None and est["usd"] <= max_usd):
+        return None
+    if est["usd"] is None:
+        return f"--max-usd {max_usd:g} cannot be enforced: the model has no list price"
+    return f"--max-usd {max_usd:g} stops it before the call: the estimate is ~${est['usd']:.6f}"
+
+
+def _price_first(args: argparse.Namespace, skill, checks) -> bool:
+    """Price the two calls before any client is built. True when the command stops here: a dry run (exit 0), or a
+    real run whose estimate is over ``--max-usd`` (exit 3, no call made)."""
+    from dokimi import skill_coverage as sc
+
+    provider, model = args.model
+    est = sc.estimate_coverage(skill, checks, provider, model)
+    refusal = _cap_refusal(args.max_usd, est)
+    if args.dry_run:
+        _print_estimate(est, args.max_usd, refusal)
+        return True
+    if refusal:
+        print(f"Error: {refusal}; no call was made", file=sys.stderr)
+        sys.exit(EXIT_INCONCLUSIVE)
+    return False
+
+
 def cmd_eval_skill_coverage(args: argparse.Namespace) -> None:
     from dokimi.artifacts import save_artifact
     from dokimi.novelty.client import SpendCapReached
@@ -94,13 +147,10 @@ def cmd_eval_skill_coverage(args: argparse.Namespace) -> None:
         check_budget(checks)  # refuse before the first paid call
     except (OSError, ValueError) as exc:
         raise InputError(str(exc)) from exc
-    if args.out:
-        try:
-            inputs = _guard_inputs(Path(args.skill), evals)
-        except (OSError, RuntimeError, ValueError) as exc:
-            raise InputError(f"cannot resolve the eval inputs under {evals}: {exc}") from exc
-        _refuse_out_over_input(args.out, inputs)
+    _check_out_target(args, evals)
 
+    if _price_first(args, skill, checks):
+        return
     client = _client(args)
     try:
         requirements, requirements_dropped, requirements_unusable = extract_requirements(skill, client)
@@ -136,6 +186,9 @@ def register_eval(eval_sub) -> None:
                    metavar="PROVIDER/MODEL",
                    help=f"Model that lists and maps the requirements (default {DEFAULT_JUDGE_PROVIDER}/{DEFAULT_JUDGE_MODEL})")
     p.add_argument("--max-usd", type=positive_usd, default=None, dest="max_usd", metavar="X",
-                   help="Stop before a model call once this much has been spent (exit 1)")
+                   help="Refuse before the first call when the estimated list-price cost is over this, or the model has no list price (USD, exit 3); a real run also stops at the cap mid-run (exit 1)")
+    cli_flags.add(p, "dry_run", "--dry-run", action="store_true", dest="dry_run",
+                  help="Price the two model calls at list prices and print the estimate; call no model, "
+                       "build no client, write nothing. Inputs and --out are still checked")
     p.add_argument("--out", metavar="FILE", default=None, help="skill_coverage.v1 JSON to write")
     p.set_defaults(func=cmd_eval_skill_coverage)

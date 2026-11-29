@@ -357,6 +357,30 @@ def check_budget(checks: list[Check]) -> None:
                          "one mapping call takes; map a smaller set")
 
 
+#: Reply tokens assumed for each call. Up to MAX_REQUIREMENTS rows as JSON is about 2,000 tokens; 4,000 doubles
+#: that for both replies, so an ordinary one stays inside the estimate. The estimate is not the bill.
+ESTIMATE_REPLY_TOKENS = 4000
+
+
+def estimate_coverage(skill: SkillDoc, checks: list[Check], provider: str, model: str) -> dict[str, Any]:
+    """The two calls' token counts and list-price cost, priced before any call is made.
+
+    The first prompt is exact. The second lists the requirements, which the first call returns, so the listing
+    is counted as the skill's own length (each requirement is drawn from the skill). Characters are counted at
+    four to a token, as the other estimates count them. ``usd`` is ``None`` when the model has no list price.
+    """
+    from dokimi.llm_pricing import list_cost_usd
+
+    extract = _EXTRACT_SYSTEM + _EXTRACT_PROMPT.format(skill=skill.text)
+    mapping = _MAP_SYSTEM + _MAP_PROMPT.format(requirements=skill.text, checks=catalogue_text(checks))
+    prompt_tokens = [len(extract) // 4 + 1, len(mapping) // 4 + 1]
+    prices = [list_cost_usd(model, provider, tokens, ESTIMATE_REPLY_TOKENS) for tokens in prompt_tokens]
+    priced = [p for p in prices if p is not None]
+    usd = round(sum(priced), 6) if len(priced) == len(prices) else None
+    return {"calls": len(prompt_tokens), "prompt_tokens": sum(prompt_tokens),
+            "reply_tokens": ESTIMATE_REPLY_TOKENS * len(prompt_tokens), "usd": usd}
+
+
 def map_requirements(requirements: list[Requirement], checks: list[Check], client: LLMClient) -> Links:
     """Ask the model which checks cover each requirement. Names that match no check are dropped and counted.
 
