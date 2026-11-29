@@ -769,8 +769,7 @@ def test_the_trace_start_directory_resolves_relative_shell_changes():
 
 
 @pytest.mark.parametrize("cd", [
-    "cd /w 2>&1", "cd /w &>/dev/null", "builtin cd /w", "command cd /w",
-    "X=1 cd /w", "X+=1 cd /w", "time cd /w", "time -p X=1 command cd /w",
+    "cd /w 2>&1", "cd /w &>/dev/null", 'X="$VALUE" cd /w',
 ])
 def test_cd_variants_do_not_leave_the_original_write_directory_known(cd):
     run = _run("r", ("Read", {"file_path": "a.py"}),
@@ -781,11 +780,25 @@ def test_cd_variants_do_not_leave_the_original_write_directory_known(cd):
     ]
 
 
+@pytest.mark.parametrize("cd", ["builtin cd", "command cd", "X=1 cd", "X+=1 cd", "time cd",
+                                 "time -p X=1 command cd"])
+def test_simple_cd_prefixes_resolve_relative_writes_in_their_target_directory(cd):
+    read = ("Read", {"file_path": "/w/one/tests/a.py"})
+    write = ("Bash", {"command": f"{cd} /w/one && echo x > tests/a.py"})
+    assert _changes(read, write) == ["modify"]
+
+
 @pytest.mark.parametrize("command", ["env X=1 cd /w", "command -v cd", "/usr/bin/time cd /w"])
 def test_an_external_command_or_lookup_does_not_move_the_shell(command):
     write = ("Bash", {"command": f"{command}; echo x > a.py"})
     read = ("Read", {"file_path": "a.py"})
     assert _changes(read, write) == ["modify"]
+
+
+def test_negated_cd_does_not_set_the_directory_of_a_following_write():
+    read = ("Read", {"file_path": "/w/tests/a.py"})
+    write = ("Bash", {"command": "! cd /w && echo x > tests/a.py"})
+    assert _changes(read, write) == []
 
 
 def test_a_later_normalized_command_does_not_assume_the_original_directory_after_cd():

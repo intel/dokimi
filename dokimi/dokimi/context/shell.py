@@ -440,9 +440,18 @@ _DIRECTORY_COMMANDS = {"cd", "pushd", "popd", "source", ".", "eval"}
 
 
 def _directory_words(segment: str) -> list[str]:
-    words = tokens(clean(segment))
+    text = clean(segment)
+    words = tokens(text)
     if "|" in words:
         return []
+    if re.match(r"^time(?:\s|$)", text):
+        words = words[1:]
+        if words[:1] == ["-p"]:
+            words = words[1:]
+        if words[:1] == ["--"]:
+            words = words[1:]
+    start = next((i for i, word in enumerate(words) if not re.match(r"^[A-Za-z_]\w*\+?=", word)), len(words))
+    words = words[start:]
     if words[:1] in (["builtin"], ["command"]):
         offset = 2 if words[1:2] in (["--"], ["-p"]) else 1
         words = words[offset:]
@@ -450,7 +459,7 @@ def _directory_words(segment: str) -> list[str]:
 
 
 def _literal_cd(directory: str | None, words: list[str], segment: str) -> str | None:
-    if words[:1] != ["cd"] or not re.match(r"^cd\s", clean(segment)):
+    if words[:1] != ["cd"] or re.match(r"^\s*!\s", segment):
         return None
     args = words[2:] if words[1:2] == ["--"] else words[1:]
     if len(args) != 1 or not args[0] or args[0].startswith(("-", "~")):
