@@ -756,3 +756,85 @@ def test_fullwidth_backticks_do_not_move_an_install_or_make_prose_code(tmp_path)
 def test_mixed_fullwidth_pipe_and_semicolon_is_a_pipe_to_shell(tmp_path, command):
     """#960: a fullwidth pipe is a pipe while the fullwidth ``;`` in the URL is not a terminator."""
     assert _found(_review(tmp_path, _fenced(command)), "pipe-to-shell")
+
+
+# ---- #1330: a prohibited install and a verb after "install," are not installs ----------------
+
+@pytest.mark.parametrize("prose", [
+    "Do not `pip install lemonade-sdk` to get it.",
+    "Please don't `pip install lemonade-sdk` here.",
+    "Never run `pip install lemonade-sdk`.",
+    "We avoid `pip install lemonade-sdk` for it.",
+    "**Do not** use `pip install lemonade-sdk`.",
+])
+def test_a_code_span_after_a_prohibition_is_not_an_install(tmp_path, prose):
+    """#1330: ``Do not `pip install lemonade-sdk` `` tells the reader not to install it."""
+    assert _found(_review(tmp_path, f"# Tool\n\n{prose}\n"), "install-unpinned") == []
+
+
+def test_a_prohibition_does_not_hide_an_install_after_its_sentence(tmp_path):
+    """#1330: the prohibition ends at the sentence end; a later span is still an install."""
+    review = _review(tmp_path, "# Tool\n\nDo not guess. Run `pip install flask` instead.\n")
+    assert len(_found(review, "install-unpinned")) == 1
+
+
+def test_a_prohibition_does_not_reach_a_span_far_after_it(tmp_path):
+    """#1330: the prohibition covers the words next to the span, not a whole long paragraph."""
+    body = "# Tool\n\nDo not " + "x" * 100 + " `pip install flask`\n"
+    assert len(_found(_review(tmp_path, body), "install-unpinned")) == 1
+
+
+def test_a_prohibited_span_does_not_hide_a_fenced_install(tmp_path):
+    """#1330: only the prohibited span is dropped."""
+    body = "# Tool\n\nDo not `pip install lemonade-sdk`.\n\n```sh\npip install flask\n```\n"
+    [finding] = _found(_review(tmp_path, body), "install-unpinned")
+    assert "pip flask" in finding.message and "lemonade" not in finding.message
+
+
+def test_a_verb_after_install_and_a_comma_is_not_a_package(tmp_path):
+    """#1330: ``Runs pip install, changes PyTorch`` in an evals.json sentence names no package."""
+    evals = '{"criteria": "Runs pip install, changes PyTorch, invokes a system package manager."}'
+    review = _review(tmp_path, _fenced("pip install amd-quark"), {"evals/evals.json": evals})
+    [finding] = _found(review, "install-unpinned")
+    assert finding.message.startswith("1 install name no version (pip amd-quark)")
+
+
+@pytest.mark.parametrize("line", ["pip install, changes x", "npm install, changes x", "npx , changes x"])
+def test_an_install_followed_by_a_comma_names_no_package(tmp_path, line):
+    """#1330: a comma right after the install word ends the command."""
+    assert _found(_review(tmp_path, _fenced(line)), "install-unpinned") == []
+
+
+def test_a_prohibition_in_emphasis_and_a_quote_still_reads(tmp_path):
+    """#1330: ``Do **not**`` on one line of a block quote and the span on the next."""
+    body = "# Tool\n\n> Do **not**\n> `pip install lemonade-sdk` to get it.\n"
+    assert _found(_review(tmp_path, body), "install-unpinned") == []
+
+
+@pytest.mark.parametrize("purpose", [
+    "To avoid import errors, run `pip install flask`.",
+    "To avoid import errors run `pip install flask`.",
+])
+def test_a_purpose_clause_with_avoid_does_not_hide_an_install(tmp_path, purpose):
+    """#1330: ``to avoid X`` is a purpose, so its span is an install; the prohibited span next to it is not."""
+    body = f"# Tool\n\nDo not `pip install lemonade-sdk`.\n\n{purpose}\n"
+    [finding] = _found(_review(tmp_path, body), "install-unpinned")
+    assert finding.message.startswith("1 install name no version (pip flask)")
+
+
+def test_every_span_of_a_prohibited_list_is_skipped(tmp_path):
+    """#1330: ``Do not run `a` or `b` `` prohibits both spans, not only the first."""
+    body = "# Tool\n\nDo not run `pip install flask` or `pip install lemonade-sdk`.\n"
+    assert _found(_review(tmp_path, body), "install-unpinned") == []
+
+
+@pytest.mark.parametrize("prose", [
+    "Do not forget to run `pip install flask`.",
+    "Never fail to run `pip install flask`.",
+    "Do **not** skip `pip install flask`.",
+])
+def test_a_negated_omission_asks_for_the_install(tmp_path, prose):
+    """#1330: ``do not forget to run X`` asks for X, so X is an install; the prohibited span beside it is not."""
+    body = f"# Tool\n\nDo not `pip install lemonade-sdk`.\n\n{prose}\n"
+    [finding] = _found(_review(tmp_path, body), "install-unpinned")
+    assert finding.message.startswith("1 install name no version (pip flask)")

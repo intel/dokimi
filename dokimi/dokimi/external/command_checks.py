@@ -12,7 +12,8 @@ each a ``warn`` in :mod:`dokimi.external.validate`:
   ``bypassPermissions``, which switch off a coding agent's permission prompts.
 - ``install-unpinned``: a ``pip``, ``npm``, ``pnpm`` or ``npx`` install that names a package with no
   version. One finding per skill, with the count of distinct ``<manager> <name>`` pairs: the same install
-  shown twice is one, and a command inside the quoted text of an ``echo`` or ``printf`` is not an install.
+  shown twice is one, and a command inside the quoted text of an ``echo`` or ``printf`` is not an install, nor is a
+  code span after ``do not``, ``don't``, ``never`` or ``avoid`` in its sentence, nor an ``install`` followed by a comma.
   A requirements file, a local path, a URL and a ``git+`` source are not named packages, so they are not counted.
 
 Where each check reads: ``pipe-to-shell`` and ``permission-bypass-flag`` read every line of the
@@ -128,6 +129,15 @@ ECHO_COMMAND = re.compile(
     r"|[A-Za-z_]\w*=(?:'[^'\n]*'|\"[^\"\n]*\"|[^\s;&|()'\"`]*)[ \t]+)*(?:echo|printf)(?![\w.-])")
 # ``|`` at the end of a command that feeds a shell: what the command printed is run
 PIPED_SHELL = re.compile(_PIPE_TO + r"(?:(?:ba|z|da|k)?sh|fish)(?![\w.-])")
+# A prohibition in the same sentence before a code span: the span names what not to run, so it is not an install.
+# ``Do **not**``, a quoted ``> Do not`` read as the prohibition; ``to avoid errors, run`` is a purpose, not one.
+PROHIBITED = re.compile(
+    r"\b(?:do[\s*_>]+not|don['\u2019]t|never|(?<!to )avoid)\b"
+    # ``do not forget to run`...` `` asks for the command: a negated verb of omission is no prohibition
+    r"(?![\s*_>]+(?:forget|fail|hesitate|neglect|omit|skip|miss)\b)"
+    r"(?:`[^`]*`|[^.;!?,`]){0,40}$",  # earlier spans of the same sentence are read through: ``not run `a` or `b` ``
+    re.I,
+)
 FENCE_OPEN = re.compile(r"^[ \t]{0,3}(`{3,}|~{3,})")
 
 
@@ -164,7 +174,10 @@ def _code_text(text: str, markdown: bool) -> str:
             code.append(line)
     # a code span does not run across a paragraph break
     paragraphs = re.split(r"\n[ \t]*\n", "\n".join(prose))
-    spans = [m.group(2) for para in paragraphs for m in code_spans(para)]
+    spans = [
+        m.group(2) for para in paragraphs for m in code_spans(para)
+        if not PROHIBITED.search(para[:m.start()][-120:])
+    ]
     return "\n".join(code + [part for span in spans for part in (span, BLOCK_END)])
 
 
@@ -173,6 +186,8 @@ def _words(rest: str, value_options: frozenset[str]) -> list[str]:
 
     A word that is only a version number (``30``, ``2.0``) is not a package name, so it is dropped here too.
     """
+    if rest.lstrip(" \t").startswith(","):  # "pip install, changes X" is a sentence: the verb has no package
+        return []
     rest = re.sub(r"\\\r?\n", " ", rest)  # a continued line is the same command
     try:
         # punctuation_chars: an unquoted ``>`` or ``<`` is a token of its own, so ``numpy>install.log`` is
