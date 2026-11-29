@@ -20,9 +20,10 @@ from __future__ import annotations
 import random
 import re
 from dataclasses import dataclass
+from statistics import fmean
 
-from dokimi.novelty.routing import Candidate, model_routing
 from dokimi.novelty.noise import partial_record
+from dokimi.novelty.routing import Candidate, model_routing
 
 #: Bootstrap resamples and the interval's level. Fixed, so a result can be re-read.
 RESAMPLES = 2000
@@ -92,8 +93,8 @@ def arm_plan(gold: Candidate, competitors: list[Candidate]) -> list[tuple[str, l
     return arms
 
 
-def _per_query(rows: list[dict]) -> dict[str, tuple[int, int]]:
-    """Per query text: (hits, attempted calls). A failed call is not an attempt."""
+def _query_rates(rows: list[dict]) -> dict[str, float]:
+    """Selection rate per query over replies, including abstentions."""
     tally: dict[str, list[int]] = {}
     for row in rows:
         if row.get("error"):
@@ -101,50 +102,39 @@ def _per_query(rows: list[dict]) -> dict[str, tuple[int, int]]:
         slot = tally.setdefault(row["query"], [0, 0])
         slot[0] += 1 if row.get("correct") else 0
         slot[1] += 1
-    return {query: (hits, attempts) for query, (hits, attempts) in tally.items()}
+    return {query: hits / attempts for query, (hits, attempts) in tally.items()}
 
 
 def paired_delta(baseline_rows: list[dict], ablated_rows: list[dict], *, seed: int = SEED,
                  resamples: int = RESAMPLES) -> dict:
     """The change in selection rate from baseline to ablated, over the queries both arms attempted.
 
-    The unit of resampling is the query, so the calls one query makes (its repeats) stay together.
-    The interval is the percentile bootstrap at :data:`CONFIDENCE`. ``queries_worse`` and
+    Each shared query has equal weight in both arms regardless of how many repeats returned.
+    The interval resamples paired query deltas and takes percentiles at :data:`CONFIDENCE`.
+    ``queries_worse`` and
     ``queries_better`` count the queries whose own hit rate fell or rose; they show whether a
     delta is one query moving or many.
     """
-    base, arm = _per_query(baseline_rows), _per_query(ablated_rows)
-    shared = sorted(q for q in base.keys() & arm.keys() if base[q][1] and arm[q][1])
+    base, arm = _query_rates(baseline_rows), _query_rates(ablated_rows)
+    shared = sorted(base.keys() & arm.keys())
     dropped = len(set(base) | set(arm)) - len(shared)
     if not shared:
         return {"n_queries": 0, "n_queries_dropped": dropped, "baseline_rate": None,
                 "ablated_rate": None, "delta": None, "ci_low": None, "ci_high": None,
                 "significant": False, "queries_worse": 0, "queries_better": 0}
-    pairs = [(base[q], arm[q]) for q in shared]
-
-    def delta_of(sample: list[tuple[tuple[int, int], tuple[int, int]]]) -> float:
-        base_hits = sum(b[0] for b, _ in sample)
-        base_calls = sum(b[1] for b, _ in sample)
-        arm_hits = sum(a[0] for _, a in sample)
-        arm_calls = sum(a[1] for _, a in sample)
-        return arm_hits / arm_calls - base_hits / base_calls
-
-    point = delta_of(pairs)
+    per_query = [arm[q] - base[q] for q in shared]
     rng = random.Random(seed)
-    draws = sorted(delta_of([pairs[rng.randrange(len(pairs))] for _ in pairs])
+    draws = sorted(fmean(per_query[rng.randrange(len(per_query))] for _ in per_query)
                    for _ in range(resamples))
     tail = (1 - CONFIDENCE) / 2
     low = draws[int(tail * resamples)]
     high = draws[min(resamples - 1, int((1 - tail) * resamples))]
-    base_rate = sum(b[0] for b, _ in pairs) / sum(b[1] for b, _ in pairs)
-    arm_rate = sum(a[0] for _, a in pairs) / sum(a[1] for _, a in pairs)
-    per_query = [(a[0] / a[1]) - (b[0] / b[1]) for b, a in pairs]
     return {
         "n_queries": len(shared),
         "n_queries_dropped": dropped,
-        "baseline_rate": round(base_rate, 4),
-        "ablated_rate": round(arm_rate, 4),
-        "delta": round(point, 4),
+        "baseline_rate": round(fmean(base[q] for q in shared), 4),
+        "ablated_rate": round(fmean(arm[q] for q in shared), 4),
+        "delta": round(fmean(per_query), 4),
         "ci_low": round(low, 4),
         "ci_high": round(high, 4),
         "significant": len(shared) >= MIN_QUERIES_SIGNIFICANT and (low > 0 or high < 0),

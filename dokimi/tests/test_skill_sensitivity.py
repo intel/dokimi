@@ -150,6 +150,17 @@ def test_a_failed_call_is_no_attempt_and_its_query_is_dropped_when_nothing_is_le
     assert result["delta"] == 0.0
 
 
+def test_failed_repeats_do_not_weight_queries_differently_across_arms():
+    base = [_row("q1", correct=True), _row("q1", correct=True),
+            _row("q2", correct=False), _row("q2", error="timeout")]
+    arm = [_row("q1", correct=True), _row("q1", error="timeout"),
+           _row("q2", correct=False), _row("q2", correct=False)]
+    result = paired_delta(base, arm)
+    assert result["delta"] == result["ci_low"] == result["ci_high"] == 0.0
+    assert result["baseline_rate"] == result["ablated_rate"] == 0.5
+    assert (result["queries_worse"], result["queries_better"]) == (0, 0)
+
+
 def test_an_abstention_counts_as_a_miss_in_the_denominator():
     base = [_row("q1", correct=True)]
     arm = [_row("q1", correct=None)]

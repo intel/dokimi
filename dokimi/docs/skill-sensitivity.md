@@ -26,18 +26,19 @@ would set the skill's own relevance.
 | Field | Meaning |
 |---|---|
 | `baseline.selection_rate` | The model picks the gold card in this share of calls, with the full description |
-| `sentences[i].delta` | Ablated rate minus baseline rate: negative means removing sentence `i` lowers selection |
+| `sentences[i].baseline_rate`, `ablated_rate` | Mean per-query selection rates over queries with a reply in both arms |
+| `sentences[i].delta` | Mean paired change in selection rate. A negative value means removing sentence `i` lowers selection |
 | `sentences[i].ci_low`, `ci_high` | 95% paired percentile bootstrap over the queries (2,000 resamples, `--seed` default 0) |
 | `sentences[i].significant` | The interval excludes 0 |
 | `queries_worse`, `queries_better` | Queries whose own hit rate fell or rose: one query moving, or many |
 | `largest` | Up to three sentences with the largest non-zero `|delta|` |
 
-A single call moves a query's hit rate by 1 over its attempts; a query whose three calls all flip
-(with `--reps 3`) moves the pooled rate by 3 over the calls, about 0.05 with 20 queries. A `delta` on fewer than five shared queries is never marked significant,
-because the interval collapses on so few pairs; a `delta` on more queries is significant only when
-the interval excludes 0. The competitors, the card order
-(seeded, one permutation per query, the same in every arm) and the queries are identical across arms,
-so only the gold card's text differs.
+Each shared query carries equal weight even when some repeats fail. The bootstrap resamples
+those queries with both arms kept together. With 20 shared queries, changing one query from
+always picking the skill to never picking it moves `delta` by −0.05. A `delta` on fewer than
+five shared queries is never marked significant. The competitors, the card order (seeded, one
+permutation per query) and the queries are identical across arms, so only the gold card's text
+differs.
 
 ## What it is not
 
