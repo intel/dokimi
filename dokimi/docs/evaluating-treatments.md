@@ -740,16 +740,14 @@ against 2 of 12 (p = 0.36), degrade 5 of 6 against 3 of 6 (p = 0.55), pooled 10 
 against 5 of 18 (p = 0.18). So the hook beats no guidance on both real tasks, and a
 prose skill vs the hook is not shown either way.
 
-Before you credit a gate, check that it fired. A hook that passes leaves no trace,
-so a blocked stop is the only evidence: count the `Stop hook feedback` and
-`stop hook error` lines in the transcripts (a blocked stop shows as a failed
-`Hook:Stop` step in `trace consistency`, see
-[run-consistency.md](run-consistency.md)). dokimi reads stop-hook errors as well
-(PR #1405). Write hook commands with `"$CLAUDE_PROJECT_DIR"` in the path: a relative
-path works only while the agent stays in the repo root. In the first degrade run a
-relative path failed silently (exit 127, not blocking) in 4 of 6 runs after the agent
-changed directory, so a check on the transcript is needed before a hook result is
-credited.
+Before you credit a gate, check that it fired. A hook that passes leaves no trace.
+`trace consistency` records `Stop hook feedback` as a failed `Hook:Stop` step
+([run-consistency.md](run-consistency.md)). Inspect the raw transcript for
+standalone `stop-hook-error` notifications and check whether the command ran or
+blocked the stop. Write hook commands with `"$CLAUDE_PROJECT_DIR"` in the path so
+they work after the agent changes directory. In the first degrade run a relative
+path failed silently (exit 127, not blocking) in 4 of 6 runs after the agent
+changed directory.
 
 All of this is haiku-4-5 on one toy task and two real tasks, with 6 runs per toy
 cell and at most 12 per real cell. The comparisons are not corrected for multiple
