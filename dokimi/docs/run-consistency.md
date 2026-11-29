@@ -69,6 +69,17 @@ timed out or was cut off) counts as failed without `--outcomes`, so it cannot dr
 out of the pass rate; the table shows `runs` and `judged`. A key may spell the trace's path any way that resolves to the same file: as given on the command line, as an absolute path, or through a symlink or `..`. A file name or stem that two traces share (`base/1.jsonl`, `skill/1.jsonl`)
 is refused: key those by full path. Two keys that spell one trace's path with different verdicts are refused.
 
+The harness result is not a verdict. In the toy series the harness reported
+`success` in all 96 runs, yet only 40 of 96 were done right, so a result-only score
+could not tell the arms apart. In the real tasks 25 of the 33 runs that failed the
+procedure still claimed it passed. Agents also report a check as passed after
+running a weaker one: in the haiku toy series, 10 of 36 non-hook answers said the
+tests passed after `pytest` alone, never the repo's `make check`. In the haiku
+fault series, after a transient pytest failure, 5 of the 18 runs without a hook
+switched to ad-hoc `python -c` checks and reported success, and none of the 24 runs
+(all arms) said the test run had failed. Write the verdict
+with a script that runs the repo's checks itself, and pass it with `--outcomes`.
+
 ## Strategies
 
 A task with two valid routes would read as unstable if every pair of runs were
@@ -170,6 +181,16 @@ checks) within one series. The useful finding is which uncertainty a skill
 removed: the tool choice (`mix_jsd`), the order (`order_distance`), the targets
 (`action_distance`), the failure handling (`last_ok`, failed calls) or the
 final check (`after_last`).
+
+Read path distances from small samples with care. At 6 runs per cell the bootstrap
+95% interval on `order_distance` is about ±0.1 to ±0.2 (repeat haiku with a script
+skill: 0.18, interval 0.06 to 0.29), so two cells that differ by less than that do
+not show a difference in path stability. Paraphrasing the prompt raised the order
+distance on the toy task (haiku: 0.18 to 0.40 in the repeat series, 0.53 to 0.62
+paraphrased; p = 0.0002), but on the two real tasks it did not replicate (−0.04,
+p = 0.18). Path stability did not predict correctness either: in one toy cell the
+lowest order distance (0.18) came with 0 of 6 done right. For a rate of 0 of 6 or
+6 of 6, report a Wilson interval: 0 of 6 means under about 40%.
 
 Background: *Towards a Science of AI Agent Reliability*
 (arXiv:2602.16666) for the outcome / trajectory-distribution /
