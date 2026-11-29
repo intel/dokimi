@@ -16,6 +16,8 @@ from dokimi.utils import InputError
 # `_no_environment_proxy` is an autouse fixture: importing it applies it to every test in this module.
 from tests.test_catalog_online import Web, _no_environment_proxy, _one_skill, _scan_capture  # noqa: F401
 from tests.test_catalog_validate import _scan_json, _skill
+# shellcheck flags a CRLF script (SC1017), so on a box with it the LF fix would also clear a script-lint note.
+from tests.test_catalog_validate_scripts import no_linters  # noqa: F401
 
 
 def _row(skill, code, message="m", level="warn"):
@@ -32,6 +34,7 @@ def _crlf_catalog(root, crlf=("alpha", "beta")):
     return root
 
 
+@pytest.mark.usefixtures("no_linters")
 @pytest.mark.parametrize("fixed", ["alpha", "beta"])
 def test_one_script_made_lf_clears_exactly_its_script_crlf_row(tmp_path, capsys, fixed):
     """#960 scenarios 11 and 12: the cleared row is the edited script's, the other script's and the control stay."""
