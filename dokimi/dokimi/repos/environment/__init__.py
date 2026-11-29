@@ -56,6 +56,8 @@ RULES: dict[str, RuleInfo] = {
     "instructions.activation-unknown": RuleInfo("info", ("orient",),
                                                 "when the harness loads the file depends on its frontmatter"),
     "instructions.large": RuleInfo("warning", ("orient",), "instruction file large enough to crowd the context"),
+    "instructions.unusable": RuleInfo("warning", ("orient",),
+                                      "an instruction file that is a link the harness cannot follow: not counted"),
     "checks.test.missing": RuleInfo("error", ("verify",), "no test files and no way to run tests found"),
     "checks.test.runner-file": RuleInfo("warning", ("verify",),
                                         "no test runner this pass reads, but a runner file is in the tree"),
@@ -106,6 +108,31 @@ def _runner_file_unread(scan: Scan) -> bool:
     if any(posixpath.basename(f) in _RUNNER_FILES for f in scan.files):
         return True
     return any(mk in scan.file_set and re.search(r"^-?include\s", scan.text(mk), re.M) for mk in MAKEFILE_NAMES)
+
+
+def _unusable_instructions(tree: RepoTree, files: list[str]) -> dict[str, str]:
+    """The instruction-named paths whose link cannot be followed to a file (a loop, a dangling or escaping link,
+    a directory), each with the reason (#1329)."""
+    out: dict[str, str] = {}
+    for path in files:
+        if not any(rule.match(path) for rule in INSTRUCTION_RULES):
+            continue
+        try:
+            tree.resolve(path)
+        except SourceError as exc:
+            out[path] = str(exc)
+    return out
+
+
+def _split_unusable(tree: RepoTree, files: list[str]) -> tuple[dict[str, str], list[str]]:
+    """The unusable instruction links of ``files`` with their reasons, and the files left once they are out."""
+    unusable = _unusable_instructions(tree, files)
+    return unusable, [f for f in files if f not in unusable]
+
+
+def _unusable_findings(unusable: dict[str, str]) -> list[dict[str, Any]]:
+    return [_finding("instructions.unusable", f"{path} is not counted as an instruction file: {why}", path)
+            for path, why in unusable.items()]
 
 
 def _read_sizes(tree: RepoTree, files: list[str], size_of: dict[str, int] | None) -> dict[str, int] | None:
@@ -173,7 +200,8 @@ def inspect_repo(tree: RepoTree, large: int = LARGE_BYTES, index: CodeIndex | No
     section and findings drawn from it."""
     scan = Scan(tree, frozenset())
     size_of = sizes(tree)
-    instructions = detect_instructions(scan.files, _read_sizes(tree, scan.files, size_of))
+    unusable, listed = _split_unusable(tree, scan.files)
+    instructions = detect_instructions(listed, _read_sizes(tree, listed, size_of))
     checks = detect_checks(scan)
     capabilities = detect_capabilities(scan)
     scripts = detect_script_signals(scan)
@@ -184,6 +212,7 @@ def inspect_repo(tree: RepoTree, large: int = LARGE_BYTES, index: CodeIndex | No
     if not any(i.scope == "root" for i in instructions):
         findings.append(_finding("instructions.missing", "no AGENTS.md, CLAUDE.md, GEMINI.md, "
                                  ".github/copilot-instructions.md or other root instruction file"))
+    findings.extend(_unusable_findings(unusable))
     seen: set[tuple[str, str]] = set()  # a file that matches two rules has two records
 
     def once(rule: str, path: str) -> bool:
