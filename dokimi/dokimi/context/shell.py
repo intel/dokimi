@@ -463,9 +463,18 @@ def write_mode(segment: str) -> str:
         in_place = _IN_PLACE.get(Path(stage[0]).name)
         if in_place and any(in_place.match(w) for w in stage[1:]):
             return "modify"
-        return "modify" if stage[0] == "tee" and any(w in ("-a", "--append") for w in stage[1:]) else "replace"
+        return "modify" if stage[0] == "tee" and _tee_appends(stage[1:]) else "replace"
     redirects = _redirects(segment, words)
     return "modify" if redirects and redirects[0][1] in (">>", "&>>") else "replace"
+
+
+def _tee_appends(args: list[str]) -> bool:
+    for word in args:
+        if word == "--":
+            break
+        if word == "--append" or (re.fullmatch(r"-[ai]+", word) and "a" in word):
+            return True
+    return False
 
 
 def _stages(words: list[str]) -> list[list[str]]:

@@ -838,6 +838,15 @@ def test_a_failed_shell_call_still_opened_its_redirect_target():
     assert _changes(chain, ("Write", {"file_path": "tests/test_new.py", "content": "y"})) == ["add", "modify"]
 
 
+@pytest.mark.parametrize("options", ["-ai", "-ia", "--append -i"])
+def test_tee_append_with_other_options_modifies_its_target(options):
+    assert _changes(("Bash", {"command": f"printf x | tee {options} tests/a.py"})) == ["modify"]
+
+
+def test_tee_append_like_path_after_end_of_options_is_not_a_flag():
+    assert _changes(("Bash", {"command": "printf x | tee -- tests/a.py -a"})) == ["add"]
+
+
 def test_a_tee_to_a_new_file_after_an_append_elsewhere_is_an_add():
     assert _changes(("Bash", {"command": "echo x >> log.txt | tee tests/test_new.py"})) == ["add"]
 
