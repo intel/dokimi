@@ -179,6 +179,7 @@ def run_sensitivity(gold: Candidate, competitors: list[Candidate], queries: list
             "sentences with catalog trigger-probe on a catalog copy with the sentence removed."
         ),
     }
+    result["baseline"]["errors"] = _error_rows(base)
     if "cap_stop" in base:
         return _stopped(result, base, done_calls, planned)
     for (_label, field), ablation in zip(plan[1:], ablations(gold.description), strict=True):
@@ -192,12 +193,18 @@ def run_sensitivity(gold: Candidate, competitors: list[Candidate], queries: list
                 "ablated_card": field[0].card,
                 "selection_rate": arm["selection_rate"],
                 "n_calls": arm["n_calls"],
+                "n_failed": arm["n_failed"],
+                "errors": _error_rows(arm),
                 **paired,
             })
         if "cap_stop" in arm:
             return _stopped(result, arm, done_calls, planned)
     result["largest"] = _rank(result["sentences"])
     return result
+
+
+def _error_rows(arm: dict) -> list[dict]:
+    return [row for row in arm["per_query"] if row.get("error")]
 
 
 def _rank(sentences: list[dict]) -> list[int]:

@@ -330,6 +330,47 @@ def test_the_command_writes_the_sensitivity_record(tmp_path, monkeypatch, capsys
     assert "sentence" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("failed_repeats", [1, 2])
+def test_the_command_reports_ablation_transport_failures(tmp_path, monkeypatch, capsys, failed_repeats):
+    artifact = _skill(tmp_path, "gold-skill", "Fix failing builds.")
+    rival = _skill(tmp_path, "rival-a", "Profile a slow binary.")
+    queries = tmp_path / "queries.json"
+    queries.write_text(json.dumps(QUERIES[:1]), encoding="utf-8")
+    out = tmp_path / "sensitivity.json"
+    replies = iter([False, False, *([True] * failed_repeats), *([False] * (2 - failed_repeats))])
+
+    def provider(prompt, model, **kwargs):
+        if next(replies):
+            raise TimeoutError("selector timed out")
+        position = re.search(r"(?m)^(\d+)\. gold-skill\b", prompt).group(1)
+        return json.dumps({"pick": int(position)}), UsageRecord(cost_usd=0.01)
+
+    monkeypatch.setattr(llm, "llm_call_with_usage", provider)
+    args = _parse("skill", "sensitivity", artifact, "--competitors", rival, "--queries", str(queries),
+                  "--model", "selector-m", "--out", str(out), "--reps", "2")
+    if failed_repeats == 2:
+        with pytest.raises(SystemExit, match="no shared queries"):
+            args.func(args)
+    else:
+        args.func(args)
+
+    saved = json.loads(out.read_text(encoding="utf-8"))
+    (sentence,) = saved["sensitivity"]["sentences"]
+    assert sentence["n_failed"] == failed_repeats
+    assert [row["repeat"] for row in sentence["errors"]] == list(range(failed_repeats))
+    assert all(row["query"] == QUERIES[0] and "selector timed out" in row["error"]
+               for row in sentence["errors"])
+    printed = capsys.readouterr()
+    assert "selector timed out" in printed.err
+    if failed_repeats == 2:
+        assert saved["status"] == "failed"
+        assert "OK Saved" not in printed.out
+        assert sentence["delta"] is None
+    else:
+        assert saved["status"] == "ok"
+        assert sentence["delta"] == 0.0
+
+
 @pytest.mark.parametrize("n_sentences", [1, 2])
 def test_a_final_unpriced_reply_is_kept_in_its_completed_ablation(tmp_path, monkeypatch, n_sentences):
     description = "Fix failed builds." + (" Read the CI log." if n_sentences == 2 else "")

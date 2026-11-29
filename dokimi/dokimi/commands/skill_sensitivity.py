@@ -47,9 +47,14 @@ def cmd_skill_sensitivity(args: argparse.Namespace) -> None:
     selector = cost.client(args.model, args.provider, "selector", args)
     result = run_sensitivity(gold, competitors, queries, client=selector, seed=args.seed,
                              repeats=args.repeats)
+    baseline = result["baseline"]
+    failed = bool(baseline["n_failed"] and baseline["selection_rate"] is None) or any(
+        row["n_queries"] == 0 and (baseline["n_failed"] or row["n_failed"])
+        for row in result["sentences"]
+    )
     payload = {
         "artifact": args.artifact,
-        "status": "ok",
+        "status": "failed" if failed else "ok",
         "n_candidates": len(plan[0][1]),
         "queries_source": queries_source,
         "field": field_record(args, competitors, left_out, gold=gold),
@@ -58,6 +63,10 @@ def cmd_skill_sensitivity(args: argparse.Namespace) -> None:
     }
     out = save_result(payload, out, result)
     stop_if_partial(payload, out, lambda: _print_summary(result, payload["cost"]))
+    if failed:
+        _print_summary(result, payload["cost"])
+        raise SystemExit(f"Model call failures left no shared queries for a measurement. "
+                         f"The result is in {out}")
     print(f"OK Saved sentence sensitivity: {out}")
     _print_summary(result, payload["cost"])
 
@@ -88,7 +97,9 @@ def _print_summary(result: dict, cost: dict) -> None:
     rate = base["selection_rate"] if base["selection_rate"] is not None else "not measured"
     print(f"baseline selection rate {rate} over {result['n_queries']} queries "
           f"x {result['repeats']} repeat(s); {result['n_sentences']} sentence(s)")
+    _warn_failed_calls("baseline", base)
     for row in result["sentences"]:
+        _warn_failed_calls(f"sentence {row['index']}", row)
         if row["delta"] is None:
             flag = "no shared queries"
         else:
@@ -100,3 +111,10 @@ def _print_summary(result: dict, cost: dict) -> None:
               "* = interval excludes 0")
     print(result["note"], file=sys.stderr)
     print_cost(cost)
+
+
+def _warn_failed_calls(label: str, arm: dict) -> None:
+    if arm["n_failed"]:
+        error = arm["errors"][0]["error"]
+        print(f"WARNING: {label} lost {arm['n_failed']} of {arm['n_calls']} calls ({error})",
+              file=sys.stderr)

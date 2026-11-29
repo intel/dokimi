@@ -40,6 +40,11 @@ five shared queries is never marked significant. The competitors, the card order
 permutation per query) and the queries are identical across arms, so only the gold card's text
 differs.
 
+The baseline and each completed ablation record `n_failed` and the failed repeats in `errors`.
+The command prints a warning for each arm with failures. A run exits with `status: failed` in
+the saved result when call failures leave the baseline without a reply or an ablation without a
+shared query. Estimates with shared queries still use the replies that arrived.
+
 ## What it is not
 
 This is a proxy, not a measurement of a harness. The selector is a model choosing from cards;
