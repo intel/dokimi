@@ -79,3 +79,35 @@ def test_atoms_stopped_by_the_cap_exits_3_through_cli_main_with_its_message_once
     assert stop.value.code == 3
     err = capsys.readouterr().err
     assert err.count("--max-usd stopped extraction with 50 of 200 spans read; the partial result is in") == 1
+
+
+def test_an_all_vs_all_run_with_a_failed_model_call_exits_1_when_the_cap_stops_it_too(
+        tmp_path, monkeypatch, capsys):
+    from dokimi import llm
+    from dokimi.metrics.usage import UsageRecord
+    from tests.test_novelty_routing_spend_cap_partial import _catalog, _parse
+
+    calls: list[str] = []
+
+    def stub(prompt, model, **_kwargs):
+        calls.append(prompt)
+        if len(calls) == 1:
+            raise RuntimeError("rate limited")
+        return '{"pick": 1}', UsageRecord(cost_usd=0.6)
+
+    monkeypatch.setattr(llm, "llm_call_with_usage", stub)
+    root, _ = _catalog(tmp_path)
+    queries = tmp_path / "q.json"
+    queries.write_text(json.dumps({"perf": ["profile a slow program", "find hot functions",
+                                            "record a perf profile"], "db": ["add an index"]}),
+                       encoding="utf-8")
+    out = tmp_path / "o.json"
+    args = _parse("catalog", "routing", str(root), "--queries-by-skill", str(queries),
+                  "--out", str(out), "--model", "m", "--max-usd", "1")
+    with pytest.raises(SystemExit, match="spend cap") as stop:
+        args.func(args)
+    assert stop.value.code == 1
+    assert "1 model call(s) failed" in capsys.readouterr().err
+    payload = json.loads(out.read_text(encoding="utf-8"))
+    assert payload["partial"]["reason"] == "spend_cap"
+    assert payload["result"]["model"]["n_failed"] == 1

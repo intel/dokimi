@@ -97,7 +97,9 @@ def _cmd_routing_all_vs_all(args: argparse.Namespace) -> None:
         payload["cost"] = roll_up_cost([selector])
     out = save_result(payload, out, model_arm)
     summary = (result, len(field), len(queries_by_skill), model_arm, payload.get("cost"))
-    stop_if_partial(payload, out, lambda: print_all_vs_all_summary(*summary))
+    # A failed model call is a runtime failure (exit 1) even when the cap stopped the run too.
+    stop_if_partial(payload, out, lambda: print_all_vs_all_summary(*summary),
+                    "failed_calls" if failed else None)
     if failed:
         exit_partial_all_vs_all(model_arm, payload.get("cost"), failed, sent, out)
     print(f"OK Saved all-vs-all routing: {out}")

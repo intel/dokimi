@@ -657,19 +657,20 @@ def save_result(payload: dict, out: Path, model_arm: dict) -> Path:
     return out
 
 
-def stop_if_partial(payload: dict, out: Path, show: Callable[[], None]) -> None:
+def stop_if_partial(payload: dict, out: Path, show: Callable[[], None], reason: str | None = None) -> None:
     """Exit when ``--max-usd`` (or a model error) stopped the run, with :func:`partial_exit_code`; the result
     is already saved in ``out``.
 
     ``show`` prints the summary and cost lines first, so the calls paid for are on the console.
-    The partial block says how many of the planned model calls were made.
+    The partial block says how many of the planned model calls were made. ``reason``, when given,
+    sets the exit code instead of the partial block's reason (failed model calls exit 1).
     """
     partial = payload.get("partial")
     if partial is None:
         return
     show()
     stop_partial(f"{partial['message']}. The partial result, {partial['calls_done']} of "
-                 f"{partial['calls_planned']} model calls, is in {out}", partial["reason"])
+                 f"{partial['calls_planned']} model calls, is in {out}", reason or partial["reason"])
 
 
 class PartialStop(SystemExit):
