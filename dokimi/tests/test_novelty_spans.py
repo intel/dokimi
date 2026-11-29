@@ -395,3 +395,15 @@ def test_a_structural_line_ends_the_setext_lookahead(opener):
     spans = segment("Intro line\n" + opener + "\n---\nother: y\n```\n\nBody.\n")
     assert (spans[0].kind, spans[0].text) == ("sentence", "Intro line")
     assert all(s.kind != "heading" or s.text.startswith("#") for s in spans)
+
+
+def test_a_blockquoted_rule_over_a_thematic_break_stays_a_prefilter_claim():
+    """`trace prefilter` keeps a `>` rule over `---` as a claim, not as the next claim's heading."""
+    from dokimi.context.prefilter import claims_from_guidance
+
+    text = "> Never run `git push --force` on main.\n---\n\nAlways run `make test` first.\n"
+    assert [(c.text, c.heading) for c in claims_from_guidance(text)] == [
+        ("> Never run `git push --force` on main.", ""), ("Always run `make test` first.", "")]
+    text = "<!-- generated -->\n---\n\n## Rules\n\nAlways run `make test` first.\n"
+    assert [c.heading for c in claims_from_guidance(text)] == ["", "Rules"]
+    assert not any(s.kind == "heading" for s in segment("Text\n> quoted\n---\n\nBody.\n"))

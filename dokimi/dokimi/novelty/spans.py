@@ -47,6 +47,8 @@ _HEADING = re.compile(r"^ {0,3}(#{1,6})[ \t]+(.*)$")
 _LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])(?:[ \t]+|\r?$)")
 # A Setext underline: a run of `=` (level 1) or `-` (level 2) under a line of text.
 _SETEXT = re.compile(r"^ {0,3}(=+|-+)[ \t]*\r?$")
+# A blockquote or HTML comment over `---` is that block and a rule, never Setext text (CommonMark).
+_QUOTE_OR_COMMENT = re.compile(r"^ {0,3}(?:>|<!--)")
 _INDENTED = ("    ", "\t")
 _TABLE_ROW = re.compile(r"^\s*\|.*\|\s*$")
 # Sentence split on terminal punctuation followed by whitespace + a capital/backtick.
@@ -258,7 +260,7 @@ def _setext(lines: list[str], i: int, front: int, fresh: int) -> tuple[int, int]
     (level 2). ``front`` is the index of the closing ``---`` of front matter, which underlines
     nothing. ``fresh`` is the index where the last code block ended.
     """
-    structural = (_HEADING, _FENCE, _TABLE_ROW, _LIST_ITEM)
+    structural = (_HEADING, _FENCE, _TABLE_ROW, _LIST_ITEM, _QUOTE_OR_COMMENT)
     line = lines[i]
     if not line.strip() or line.startswith(_INDENTED) or _SETEXT.match(line) \
             or not _block_start(lines, i, fresh) or any(rule.match(line) for rule in structural):
