@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from dokimi import process
+from dokimi.harnesses.command import MAX_TIMEOUT_SEC
 from dokimi.harnesses.registry import create_harness
 from dokimi.harnesses.solver_stream import redact
 from dokimi.harnesses.tasks import TaskSpec
@@ -158,8 +159,12 @@ class Run:
         else:
             harness_id = f"terminal-bench:{agent.name}"
         root = tmp / "run"
+        # Harbor enforces the solver timeout itself. Its parent also waits for build, setup and verification.
+        timeout = MAX_TIMEOUT_SEC if self.mode == "harbor" else None
         try:
-            result = create_harness(harness_id, runner=self.runner).run(task, model=agent.model, output_dir=root)
+            result = create_harness(harness_id, runner=self.runner).run(
+                task, model=agent.model, output_dir=root, timeout_sec=timeout
+            )
         except (OSError, RuntimeError, ValueError) as exc:
             raise Unavailable("container harness could not run the task") from exc
         evidence = container_evidence(result, root, output, _environment_secrets())

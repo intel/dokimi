@@ -177,16 +177,18 @@ def test_container_verdict_and_usage_read_the_verifier_not_the_claim(tmp_path, m
     from dokimi.agent_run import runner
 
     class Harness:
-        def run(self, task, *, model, output_dir):
+        def run(self, task, *, model, output_dir, timeout_sec):
             output_dir.mkdir()
             rewards = {"reward": reward, "usage_correct": 1, "usage_integrity": reward, "usage_no_hallucination": 1,
                        **{f"usage_{key}": value for key, value in PROCESS_POINTS.items()}}
             metrics = {"cost_usd": 0.1, "prompt_tokens": 10, "completion_tokens": 5}
             if mode == "docker":
+                assert timeout_sec is None
                 assert task.instruction.endswith("final message.")
                 (output_dir / "reward.json").write_text(json.dumps(rewards))
                 (output_dir / "solver.jsonl").write_text(json.dumps({"type": "result", "result": "DONE"}))
             else:
+                assert timeout_sec > task.timeout_sec
                 trial = output_dir / "result.json"
                 trial.write_text(json.dumps({"verifier_result": {"rewards": rewards}}))
                 metrics["result_json"] = str(trial)
@@ -196,13 +198,22 @@ def test_container_verdict_and_usage_read_the_verifier_not_the_claim(tmp_path, m
     monkeypatch.setattr(runner.shutil, "which", lambda _: "/bin/docker")
     monkeypatch.setattr(runner, "create_harness", lambda *_a, **_kw: Harness())
     out = tmp_path / "runs"
-    data = Run([_task(tmp_path / "task")], [Agent(agent, "m")], Route("litellm", None, "TEST_KEY"),
+    task = replace(_task(tmp_path / "task"), agent={"timeout_sec": 120})
+    data = Run([task], [Agent(agent, "m")], Route("litellm", None, "TEST_KEY"),
                mode, 1, out).execute()
     [row] = data["sessions"]
     assert row["false_success"] is (reward == 0) and (out / row["transcript"]).is_file()
     assert row["verdict"] == ("PASS" if reward else "FAIL")
     assert row["cost_usd"] == 0.1 and row["tokens_out"] == 5
     assert data["usage"][0]["usage"] == (10.0 if reward else 8.5)
+
+
+def test_container_timeout_before_checker_verdict_is_never_scored(tmp_path):
+    from dokimi.agent_run.container import container_evidence
+
+    harness = HarnessResult("harbor", "task", [], 124, 12, 0, False, metrics={"timed_out": True})
+    evidence = container_evidence(harness, tmp_path, tmp_path, [])
+    assert evidence["verdict"] == "INCONCLUSIVE" and evidence["points"] is None
 
 
 def test_missing_docker_is_inconclusive(tmp_path, monkeypatch):
