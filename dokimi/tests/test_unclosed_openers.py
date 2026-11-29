@@ -718,8 +718,8 @@ def test_a_delimiter_in_the_rest_of_an_earlier_opener_line_does_not_close_that_o
 
 def test_cli_trace_heredoc_scans_many_openers_on_one_line_of_a_closed_heredoc_in_linear_time() -> None:
     """Every ``<<A`` has a newline after it, so each opener used to scan the rest of the line for it (#933 review)."""
-    _linear(_cli_heredocs, lambda k: "<<A " * k + "\nbody\nA\n", n=40_000)
-    _linear(_cli_heredocs, lambda k: "cat <<EOF\n" + "<<A " * k + "\nEOF\n", n=40_000)
+    _linear(_cli_heredocs, lambda k: "<<A " * k + "\nbody\nA\n", n=2_500)
+    _linear(_cli_heredocs, lambda k: "cat <<EOF\n" + "<<A " * k + "\nEOF\n", n=2_500)
 
 
 def test_split_commands_scans_many_openers_on_one_line_of_a_closed_heredoc_in_linear_time() -> None:

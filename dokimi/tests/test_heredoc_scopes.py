@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from functools import partial
+from typing import Any
 
 import pytest
 
@@ -205,6 +206,23 @@ def test_a_bare_arithmetic_command_closed_on_a_later_line_opens_no_heredoc_and_t
 def test_many_double_parentheses_on_a_line_with_no_closer_are_scanned_in_linear_time() -> None:
     ratio, _ = growth(lambda k: partial(shell.split_commands, "(" * k + "\ncat <<EOF\nbody\nEOF\n"), 2_000)
     assert ratio < GROWTH_LIMIT
+
+
+class _NewlineSearches(str):
+    """A text that counts the searches for a newline in it."""
+
+    searches = 0
+
+    def find(self, *args: Any) -> int:
+        self.searches += args[0] == "\n"
+        return super().find(*args)
+
+
+def test_the_openers_on_one_line_search_for_its_newline_once() -> None:
+    """A search per opener is quadratic, yet memchr keeps it too fast for the timing tests at a size CI runs (#1359)."""
+    text = _NewlineSearches("<<A " * 1_000 + "\nbody\nA\n")
+    assert _cli_heredocs(text) == " " + "<<A " * 999 + "\n"
+    assert text.searches <= 1
 
 
 def test_an_escaped_apostrophe_in_an_ansi_c_string_does_not_hide_the_heredoc_after_it() -> None:
