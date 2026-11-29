@@ -128,6 +128,15 @@ def test_the_prefilter_and_split_commands_read_a_hash_in_a_single_quote_of_an_ea
     assert _split(text) == [f"{line} <<EOF", "cat AGENTS.md"]
 
 
+@pytest.mark.parametrize("lead", ["then", "then  \\\n"])
+def test_a_backslash_ending_a_comment_continues_nothing_so_a_case_after_a_keyword_is_a_command(lead: str) -> None:
+    line = f"""echo "$(if true; # comment \\\n{lead} case x in x) printf '%s' "<<EOF";; esac; fi)\""""
+    text = f"{line}\ncat AGENTS.md\n"
+    assert _split(text) == [line, "cat AGENTS.md"]
+    assert _walk(text) == text
+    assert _without_heredoc_bodies(text) == text
+
+
 def test_a_comment_ending_in_a_backslash_before_continued_lines_and_a_case_starts_a_command() -> None:
     line = "echo \"$( # comment \\\n\\\ncase x in x) printf '%s' \"<<EOF\";; esac)\""
     text = f"{line}\ncat AGENTS.md\n"

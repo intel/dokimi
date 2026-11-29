@@ -75,7 +75,7 @@ def dequote_word(word: str) -> str:
     return _QUOTED_PIECE.sub(lambda m: m.group(m.lastindex or 1), word)
 
 
-_AFTER_COMMENT = re.compile(r"(?:[ \t]*\\\n)*[ \t]*(?=(?:case(?=[ \t\n])|esac(?![^\s;&|()<>`])))")  # the lines after a comment that ends in a backslash, up to a ``case`` or ``esac``
+_AFTER_COMMENT = re.compile(rf"(?:[ \t]*\\\n)*[ \t]*(?:(?:(?:{'|'.join(_COMMAND_KEYWORDS)})(?:\\\n)*[ \t](?:[ \t]|\\\n)*)+(?=case(?=[ \t\n]))|(?=(?:case(?=[ \t\n])|esac(?![^\s;&|()<>`]))))")  # the lines after a comment that ends in a backslash, up to a ``case`` (also after ``then``) or ``esac``
 
 
 def _at_command(text: str, at: int, patterns: bool = False) -> bool:
