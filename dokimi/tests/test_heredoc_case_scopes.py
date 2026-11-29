@@ -147,3 +147,14 @@ def test_case_as_an_argument_opens_no_case() -> None:
     assert _split(text) == [line, "ls"]
     assert _walk(text) == 'echo "$(echo case)" \nls\n'
     assert _without_heredoc_bodies(text) == f"{line}\nls\n"
+
+
+COMMIT = "git commit -m \"$(cat <<'EOF'\nfix: don't drop it\nEOF\n)\""
+
+
+@pytest.mark.parametrize("join", ["\n", " && "], ids=["on the next line", "after && on the same line"])
+def test_an_apostrophe_in_a_heredoc_of_a_quoted_substitution_hides_no_later_heredoc(join: str) -> None:
+    text = f"{COMMIT}{join}cat > notes.md <<'X'\ncat DECOY.md\nX\ncat AGENTS.md\n"
+    assert _split(text)[-1] == "cat AGENTS.md"
+    assert "DECOY" not in _walk(text)
+    assert _without_heredoc_bodies(text) == f"git commit -m \"$(cat <<'EOF'\n)\"{join}cat > notes.md <<'X'\ncat AGENTS.md\n"

@@ -263,13 +263,13 @@ def _masked_line(line: str, quote: str) -> tuple[str, str]:
 
 def _heredoc_words(line: str, quote: str, scopes: str = "", prior: str = "") -> tuple[list[tuple[str, bool]], str, str]:
     """The heredocs ``line`` opens, as (WORD, whether ``<<-`` strips tabs), and the quote and the scopes open at its end. ``quote`` is
-    the one an earlier line left open, so it still hides a ``<<`` here, and ``scopes`` the stack of quotes, ``$(`` and ``case`` of the lines kept.
+    the one an earlier line left open, and ``scopes`` the stack of quotes, ``$(`` and ``case`` of the lines kept.
     ``prior`` is the line before, with its newline, when a backslash continues it into ``line``: a ``case`` here is read after it.
     A ``<<`` inside quotes, in a comment, in arithmetic or in a quote of a substitution is text and opens none."""
-    masked, quote = _masked_line(line, quote)
+    _, quote = _masked_line(line, quote)
     shift = len(prior)
     text, read, opened_words = prior + line + "\n", shift, []
-    for opened in _HEREDOC_OPEN.finditer(_blank_arithmetic(masked)):
+    for opened in _HEREDOC_OPEN.finditer(_blank_arithmetic(line)):  # the stack, not the line's mask, decides: a ``<<`` in a quoted ``$(`` is live
         word = _HEREDOC_WORD.match(line, opened.end())
         scopes, read = quote_after(text, read, shift + opened.start(), scopes)
         if word and read <= shift + opened.start() and not quote_inert(scopes):
