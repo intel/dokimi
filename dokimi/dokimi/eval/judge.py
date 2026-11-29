@@ -559,18 +559,9 @@ class Judge:
             cap_for_wrong_figures(scores)
             return scores, self._compute_aggregate(scores, weights)
 
-        def send(text: str, *, draw: int, cache_if: Callable[[str], bool]) -> str:
-            response = self.llm.invoke(text, draw=draw, cache_if=cache_if)
-            self._accumulate_usage(getattr(response, "usage", None))
-            return response.content if hasattr(response, "content") else str(response)
-
-        def redrawn() -> None:
-            with self._usage_lock:
-                self._redrawn_judgements += 1
-
         (scores, aggregate), _ = judged_reply(
-            send, prompt, parse, pinned=self.temperature is not None or self.seed is not None,
-            draw=draw, label="Judge response", reminder=FORMAT_REMINDER, on_redraw=redrawn)
+            self._send_judge, prompt, parse, pinned=self.temperature is not None or self.seed is not None,
+            draw=draw, label="Judge response", reminder=FORMAT_REMINDER, on_redraw=self._note_redraw)
 
         # Python computes the aggregate on BOTH paths (the LLM sets aggregate=0
         # per instructions). Previously only the grounded path recomputed it and
@@ -585,6 +576,16 @@ class Judge:
 
         return scores
     
+    def _send_judge(self, text: str, *, draw: int, cache_if: Callable[[str], bool]) -> str:
+        """One judge call for ``judged_reply``: the response text, with its usage accumulated."""
+        response = self.llm.invoke(text, draw=draw, cache_if=cache_if)
+        self._accumulate_usage(getattr(response, "usage", None))
+        return response.content if hasattr(response, "content") else str(response)
+
+    def _note_redraw(self) -> None:
+        with self._usage_lock:
+            self._redrawn_judgements += 1
+
     def _judge_ask(self, library_name: str, question: str, answer: str, context: str,
                    *, draw: int = 0) -> Dict[str, Any]:
         """Grade a reply to an ``expected_outcome: ask`` question with the ask rubric.
@@ -605,18 +606,9 @@ class Judge:
             self._check_scores(scores, ASK_WEIGHTS.keys())
             return scores, ask_weighted_aggregate(scores)
 
-        def send(text: str, *, draw: int, cache_if: Callable[[str], bool]) -> str:
-            response = self.llm.invoke(text, draw=draw, cache_if=cache_if)
-            self._accumulate_usage(getattr(response, "usage", None))
-            return response.content if hasattr(response, "content") else str(response)
-
-        def redrawn() -> None:
-            with self._usage_lock:
-                self._redrawn_judgements += 1
-
         (scores, aggregate), _ = judged_reply(
-            send, prompt, parse, pinned=self.temperature is not None or self.seed is not None,
-            draw=draw, label="Judge response", reminder=FORMAT_REMINDER, on_redraw=redrawn)
+            self._send_judge, prompt, parse, pinned=self.temperature is not None or self.seed is not None,
+            draw=draw, label="Judge response", reminder=FORMAT_REMINDER, on_redraw=self._note_redraw)
         # Python computes the aggregate; the judge's own figure, if any, is replaced.
         scores["aggregate"] = aggregate
         scores["expected_outcome"] = ASK
