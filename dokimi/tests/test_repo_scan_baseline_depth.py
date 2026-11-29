@@ -9,7 +9,7 @@ import argparse
 import pytest
 
 from dokimi.commands.repo_scan import baseline_from
-from dokimi.files import InputError
+from dokimi.utils import InputError
 
 
 def test_a_deeply_nested_baseline_is_an_input_error(tmp_path):

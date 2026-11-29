@@ -442,7 +442,7 @@ def main() -> None:
     tolerate_console_encoding()
     from dokimi import cli_output
     from dokimi.artifacts import run_id
-    from dokimi.files import InputError
+    from dokimi.utils import InputError
 
     cli_output.reset()  # before the parse: a usage error prints its document from there
     args = parse_args()

@@ -14,7 +14,7 @@ import sys
 import shutil
 
 from dokimi.repos.l0.config import new_failures
-from dokimi.files import InputError, read_json_input
+from dokimi.utils import InputError, read_json_input
 
 
 def _typecheck_or_exit(args: argparse.Namespace):

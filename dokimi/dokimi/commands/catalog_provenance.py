@@ -14,7 +14,7 @@ import json
 from pathlib import Path
 
 from dokimi import cli_flags
-from dokimi.files import InputError
+from dokimi.utils import InputError
 
 
 def _rel(skill_dir: Path, root: Path) -> str:

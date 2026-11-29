@@ -20,7 +20,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any, Iterable
 
-from dokimi.files import InputError
+from dokimi.utils import InputError
 
 FIELDS = ("skill", "atom_id", "label")
 UNLABELLED = "unlabelled"

@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NoReturn
 
 from dokimi.exit_codes import EXIT_FAILURE
-from dokimi.files import InputError
+from dokimi.utils import InputError
 
 if TYPE_CHECKING:
     from dokimi.novelty.client import LLMClient

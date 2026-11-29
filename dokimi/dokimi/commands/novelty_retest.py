@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 from dokimi.artifacts import save_artifact
-from dokimi.files import InputError
+from dokimi.utils import InputError
 
 
 def cmd_novelty_retest(args: argparse.Namespace) -> None:

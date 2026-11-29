@@ -9,7 +9,7 @@ import json
 import sys
 from pathlib import Path
 
-from dokimi.files import InputError
+from dokimi.utils import InputError
 
 
 def _refuse_bad_sources(tools: list[str], headers: list[str], libraries: list[str],

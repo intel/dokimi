@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import NoReturn
 
 from dokimi import cli_flags
-from dokimi.files import InputError
+from dokimi.utils import InputError
 
 _TASKS_ROOT_HELP = (
     "Directory of exploration task YAML files (default: data/explore_tasks of a "

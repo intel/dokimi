@@ -33,7 +33,7 @@ from dokimi.runs.scan import (
     timestamp,
 )
 from dokimi.runs.show import contained, find_run
-from dokimi.files import InputError
+from dokimi.utils import InputError
 
 _AGE = re.compile(r"(\d{1,5})d")
 

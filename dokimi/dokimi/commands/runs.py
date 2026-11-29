@@ -31,7 +31,7 @@ from dokimi.runs.scan import (
     select,
 )
 from dokimi.runs.show import Shown, ShownRun, names_a_run, show_target
-from dokimi.files import InputError
+from dokimi.utils import InputError
 
 
 def _untimed(artifact: Artifact) -> bool:

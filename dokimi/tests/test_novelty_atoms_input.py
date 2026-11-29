@@ -9,7 +9,7 @@ import json
 
 import pytest
 
-from dokimi.files import InputError
+from dokimi.utils import InputError
 from tests.cli_paths import novelty_argv
 
 

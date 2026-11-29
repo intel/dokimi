@@ -23,7 +23,7 @@ from typing import Any, Iterator, Mapping, Optional
 
 from dokimi import process
 from dokimi.docker_cmd import Docker
-from dokimi.files import retry_writable
+from dokimi.utils import retry_writable
 
 #: Harbor's order: ``reward.json`` first, ``reward.txt`` only when there is none.
 REWARD_FILES = ("reward.json", "reward.txt")

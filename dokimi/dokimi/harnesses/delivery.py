@@ -21,7 +21,7 @@ from dokimi import docker_cmd, llm_cli, process
 from dokimi.container_policy import ContainerPolicy
 from dokimi.gate.delivery import compare_pairs, evaluate, score
 from dokimi.llm_json import extract_json_object
-from dokimi.files import InputError, read_json_input_bytes
+from dokimi.utils import InputError, read_json_input_bytes
 
 
 def digest(data: bytes) -> str:

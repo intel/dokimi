@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 from dokimi import cli_flags, llms_txt
-from dokimi.files import InputError
+from dokimi.utils import InputError
 
 
 def resolve(path: str) -> Path:

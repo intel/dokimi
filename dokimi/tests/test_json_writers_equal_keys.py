@@ -17,7 +17,7 @@ from dokimi.commands.novelty_routing_report import save_result
 from dokimi.commands.tools import _write_items
 from dokimi.novelty.atoms import save_atoms
 from dokimi.report.json_report import write_json
-from dokimi.files import InputError
+from dokimi.utils import InputError
 
 PAIR = chr(0xD83D) + chr(0xDE00)
 CHAR = "\U0001F600"

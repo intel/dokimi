@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 from typing import Optional
 
-from dokimi.files import InputError
+from dokimi.utils import InputError
 
 from . import MCPClient
 

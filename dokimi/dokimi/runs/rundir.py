@@ -28,7 +28,7 @@ from dokimi import process, process_hooks
 from dokimi.artifacts import SCHEMA_VERSIONS, is_run_id, run_id, save_artifact
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE
 from dokimi.runner.plan import STATUSES, completeness, plan_digest
-from dokimi.files import InputError
+from dokimi.utils import InputError
 
 #: The directory's own record, ``run.v1``.
 RUN_FILE = "run.json"

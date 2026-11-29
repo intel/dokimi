@@ -29,7 +29,7 @@ from dokimi.context.prefilter import (
     status_of,
 )
 from dokimi.context.session_log import parse_session
-from dokimi.files import InputError
+from dokimi.utils import InputError
 
 GUIDE = """# Guide
 

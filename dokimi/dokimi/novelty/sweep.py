@@ -20,7 +20,7 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any, Optional
 
-from dokimi.files import InputError
+from dokimi.utils import InputError
 
 #: The statuses a row can have. Only ``ok`` rows are measured and kept by a resumed run.
 STATUSES = ("ok", "partial", "error")

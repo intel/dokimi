@@ -22,8 +22,7 @@ from dokimi.eval.judge_context import NO_CONTEXT, PROTOCOL, JudgeContextStore
 from dokimi.skills import load_skill
 from dokimi.treatments import BaselineTreatment, SkillTreatment
 from dokimi.treatments.arms import SkillCatalogTreatment
-from dokimi.files import InputError
-from dokimi.digest import digest_text
+from dokimi.utils import InputError, digest_text
 from tests.cli_refusal import refusal
 from tests.conftest import DEMO_SKILL_MARKER
 
@@ -266,7 +265,7 @@ def test_a_withheld_run_without_a_judge_is_refused():
 
 def test_matrix_run_refuses_the_flag_without_judge_as_an_input_error(capsys):
     from dokimi.commands.arms import cmd_arms_matrix_run
-    from dokimi.files import InputError
+    from dokimi.utils import InputError
 
     args = build_parser().parse_args(["arms", "matrix-run", "--arm", "baseline", "--product", "oneTBB",
                                       "--questions", "q.json", "--matrix-cells", "cells.json",
