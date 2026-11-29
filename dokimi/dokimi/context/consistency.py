@@ -127,8 +127,10 @@ def parse_run(raw: str, name: str = "", grain: str = "split") -> Run:
     ``grain="split"`` turns one ``Bash`` call into one step per command it chains (``a && b; c``),
     and a command that writes a file (``sed -i``, ``>``, ``tee``) carries that file as
     ``file_path``, so an edit made through the shell is an edit. ``grain="call"`` keeps one step
-    per tool call. A Stop hook that blocked the stop is a failed ``Hook:Stop`` step; a hook that
-    passed leaves nothing in the trace.
+    per tool call. A Stop hook that blocked the stop is a failed ``Hook:Stop`` step. A hook that
+    could not run (its command did not resolve from the shell's cwd, it crashed) gives no feedback,
+    only a ``stop-hook-error`` notification with no feedback in the same stop: a failed
+    ``Hook:Stop-error`` step. A hook that passed leaves nothing in the trace.
 
     A run that made tool calls but wrote no ``result`` event (it crashed, timed out, was cut off)
     did not finish: it counts as failed, so it cannot drop out of the pass rate.
@@ -136,12 +138,10 @@ def parse_run(raw: str, name: str = "", grain: str = "split") -> Run:
     run = Run(name)
     by_id: dict[str, list[Event]] = {}
     seen_messages: dict[str, int] = {}
+    stop_blocked = False  # a Stop hook blocked since the last assistant message: its notification is its own
     for line in raw.split(chr(10)):
-        try:
-            rec = json.loads(line) if line.strip() else None
-        except (ValueError, RecursionError):
-            continue
-        if not isinstance(rec, dict):
+        rec = _record(line)
+        if rec is None:
             continue
         raw_message = rec.get("message")
         message: dict[str, Any] = {}
@@ -152,16 +152,40 @@ def parse_run(raw: str, name: str = "", grain: str = "split") -> Run:
         main = rec.get("parent_tool_use_id") is None
         kind = rec.get("type")
         if kind == "assistant":
+            stop_blocked = False
             _assistant(run, rec, message, content, main, by_id, seen_messages, grain)
         elif kind == "user":
-            _user(run, content, main, by_id)
+            if _user(run, content, main, by_id):
+                stop_blocked = True
+        elif kind == "system" and main and rec.get("key") == "stop-hook-error":
+            # Shown for a blocked stop too (right after its feedback); alone, the hook did not run.
+            if not stop_blocked:
+                run.events.append(Event("Hook", "Hook:Stop-error", "Hook:Stop-error", {}, failed=True))
+            stop_blocked = False
         elif kind == "result":
-            run.num_turns = rec.get("num_turns") if isinstance(rec.get("num_turns"), int) else None
-            run.passed = rec.get("subtype") == "success" and not rec.get("is_error")
+            _result(run, rec)
+    _finish(run, seen_messages)
+    return run
+
+
+def _finish(run: Run, seen_messages: dict[str, int]) -> None:
     run.output_tokens = sum(seen_messages.values()) if seen_messages else None
     if run.passed is None and run.events:
         run.passed = False
-    return run
+
+
+def _record(line: str) -> dict[str, Any] | None:
+    """The JSON object a stream-json line holds; None for a blank, unparsable or non-object line."""
+    try:
+        rec = json.loads(line) if line.strip() else None
+    except (ValueError, RecursionError):
+        return None
+    return rec if isinstance(rec, dict) else None
+
+
+def _result(run: Run, rec: dict[str, Any]) -> None:
+    run.num_turns = rec.get("num_turns") if isinstance(rec.get("num_turns"), int) else None
+    run.passed = rec.get("subtype") == "success" and not rec.get("is_error")
 
 
 def _assistant(run: Run, rec: dict[str, Any], message: dict[str, Any], content: list[Any], main: bool,
@@ -184,8 +208,10 @@ def _assistant(run: Run, rec: dict[str, Any], message: dict[str, Any], content: 
             by_id[str(block.get("id") or "")] = evs
 
 
-def _user(run: Run, content: list[Any], main: bool, by_id: dict[str, list[Event]]) -> None:
-    if main and any(_text(b).startswith("Stop hook feedback") for b in content):
+def _user(run: Run, content: list[Any], main: bool, by_id: dict[str, list[Event]]) -> bool:
+    """Returns True when the record is a blocked Stop hook's feedback."""
+    blocked = main and any(_text(b).startswith("Stop hook feedback") for b in content)
+    if blocked:
         run.events.append(Event("Hook", "Hook:Stop", "Hook:Stop", {}, failed=True))
     for block in content:
         if isinstance(block, dict) and block.get("type") == "tool_result" and block.get("is_error"):
@@ -193,6 +219,7 @@ def _user(run: Run, content: list[Any], main: bool, by_id: dict[str, list[Event]
             # a failed `make check && git diff` must not read as a passing `git diff`.
             for hit in by_id.get(str(block.get("tool_use_id") or ""), []):
                 hit.failed = True
+    return blocked
 
 
 def run_from_events(events: list[dict[str, Any]], name: str = "") -> Run:
