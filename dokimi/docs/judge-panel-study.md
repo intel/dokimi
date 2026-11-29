@@ -285,7 +285,7 @@ What exists:
   `JUDGE-DEPENDENT` an error. This is the right shape, per-judge numbers rather than an
   average that hides the spread, and it already guards against "(one judge)" results.
 - **Self-judging** is a warning on an exact model match (`utils.warn_judge_independence`).
-  It never refuses, and a judge from the same family passes silently.
+  It never refuses. A judge from the same vendor family warns too (`one <vendor> family`; added with the same-family warning).
 
 What is missing (each item was needed to produce this note):
 
@@ -294,8 +294,8 @@ What is missing (each item was needed to produce this note):
 2. **Choosing the aggregation rule.** The weighted mean and quorum are hard-coded, and the
    disagreement threshold is a constant. Section 3 shows the rule moves headline numbers as
    much as the judge does.
-3. **Family awareness.** Nothing knows that gpt-5.6-luna and gpt-6-luna are one family. The
-   independence check is exact-match only and can't be made to refuse.
+3. **Family awareness.** The check knows vendors, not model lines: gpt-5.6-luna and gpt-6-luna
+   warn as one `openai` family, and nothing refuses.
 4. **Agreement statistics.** No kappa, Krippendorff's α or per-judge reliability is computed
    between answer judges. Cohen's kappa exists only for human labels in `repo hits`.
 5. **Per-judge headline numbers in the arms report.** Per-role votes are in the JSON, but the
