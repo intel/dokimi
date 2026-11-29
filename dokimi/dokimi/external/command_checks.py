@@ -35,6 +35,7 @@ import json
 import os
 import re
 import shlex
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterator, Sequence
 
@@ -345,7 +346,13 @@ def _blank(mask: list[str], pieces: Sequence[tuple[int, ...]]) -> None:
                 mask[k] = " "
 
 
-def _quoted(code: str, i: int, memo: dict, level: int) -> tuple[int, list[tuple[int, int]], list[tuple[int, int]]]:
+@dataclass
+class _ShellScan:
+    substitutions: dict[int, tuple[int, list[tuple[int, ...]]]] = field(default_factory=dict)
+    piped_text: list[tuple[int, int]] = field(default_factory=list)
+
+
+def _quoted(code: str, i: int, scan: _ShellScan, level: int) -> tuple[int, list[tuple[int, int]], list[tuple[int, ...]]]:
     """The index of the quote that closes the string opened at ``i``, the ``(start, end)`` of its text, less any
     command substitution in it (that runs), and the pieces that substitution's own echoes print; ``-1`` when it
     never closes in its own block or span: not a string."""
@@ -353,7 +360,7 @@ def _quoted(code: str, i: int, memo: dict, level: int) -> tuple[int, list[tuple[
     while j < len(code) and code[j] != quote and code[j] not in CODE_BOUNDARIES:
         if quote == '"' and (code[j] == "`" or code.startswith("$(", j)):
             pieces.append((seg, j))
-            j, printed = _substitution(code, j, memo, level)
+            j, printed = _substitution(code, j, scan, level)
             seg = j
             inner += printed
         else:
@@ -363,22 +370,23 @@ def _quoted(code: str, i: int, memo: dict, level: int) -> tuple[int, list[tuple[
     return j, pieces + [(seg, j)], inner
 
 
-def _substitution(code: str, i: int, memo: dict, level: int) -> tuple[int, list[tuple[int, int]]]:
+def _substitution(code: str, i: int, scan: _ShellScan, level: int) -> tuple[int, list[tuple[int, ...]]]:
     """The index after the ``$(...)`` or backtick substitution opened at ``i``, and the text its ``echo`` and
     ``printf`` commands print; its commands are scanned too. The text is returned, not blanked: it is the output
     of the command around the substitution, which a pipe to a shell may run.
 
-    ``memo`` holds where each substitution ended, so one that a string failing to close makes the scan meet again is
+    The scan records where each substitution ended, so one that a string failing to close makes it meet again is
     not scanned again. Past :data:`MAX_NESTING` levels an opener is stepped over, not entered."""
     stop, skip = (")", 2) if code[i] == "$" else ("`", 1)
-    if i in memo:
-        return memo[i]
+    if i in scan.substitutions:
+        return scan.substitutions[i]
     if level >= MAX_NESTING:
         return i + skip, []
-    printed: list[tuple[int, int]] = []
-    end = _commands(code, printed, i + skip, stop, memo, level + 1)
-    memo[i] = (end + 1 if end < len(code) and code[end] == stop else end), printed
-    return memo[i]
+    printed: list[tuple[int, ...]] = []
+    end = _commands(code, printed, i + skip, stop, scan, level + 1)
+    result = (end + 1 if end < len(code) and code[end] == stop else end), printed
+    scan.substitutions[i] = result
+    return result
 
 
 # marks an echo whose stdout is redirected; a piece with a third item is blanked even when the command feeds a shell
@@ -387,14 +395,17 @@ REDIRECTED = (-1, -1)
 ERR_TO_OUT = (-2, -2)
 
 
-def _flush(out, echo: list, piped: bool) -> None:
+def _flush(out, echo: list, piped: bool, scan: _ShellScan) -> None:
     """Add the text of a finished echo to ``out``. Piped to a shell, its text is kept (it runs), unless its stdout
     is redirected or it is already marked as printed by a command inside it."""
     pieces = [piece for piece in echo if piece not in (REDIRECTED, ERR_TO_OUT)]
     if REDIRECTED in echo:
         out += [(start, end, True) for start, end, *_ in pieces]
+    elif piped:
+        scan.piped_text.extend((piece[0], piece[1]) for piece in pieces if len(piece) == 2)
+        out += [piece for piece in pieces if len(piece) == 3]
     else:
-        out += [piece for piece in pieces if len(piece) == 3] if piped else pieces
+        out += pieces
 
 
 def _dup_of(code: str, i: int, fd: str) -> bool:
@@ -447,7 +458,7 @@ def _collect(echo, out, text, printed) -> None:
         out += printed
 
 
-def _commands(code: str, out: list[tuple[int, int]], i: int, stop: str, memo: dict, level: int) -> int:
+def _commands(code: str, out: list[tuple[int, ...]], i: int, stop: str, scan: _ShellScan, level: int) -> int:
     """Add to ``out`` the quoted text of each ``echo`` or ``printf`` from ``i`` to the ``stop`` that ends the list
     (or a block end): the text is printed, not run, unless the command feeds a shell. A substitution in it runs.
     Returns the index where it stopped."""
@@ -458,38 +469,38 @@ def _commands(code: str, out: list[tuple[int, int]], i: int, stop: str, memo: di
         match = ECHO_COMMAND.match(code, i) if start and echo is None else None
         if match:
             echo, start, i = [], False, match.end()
-        elif c in "'\"" and (quoted := _quoted(code, i, memo, level))[0] >= 0:
+        elif c in "'\"" and (quoted := _quoted(code, i, scan, level))[0] >= 0:
             _collect(echo, out, quoted[1], quoted[2])
             start, i = False, quoted[0] + 1
         elif c == "`" or code.startswith("$(", i):
-            i, printed = _substitution(code, i, memo, level)
+            i, printed = _substitution(code, i, scan, level)
             _collect(echo, out, [], printed)
             start = False
         elif c == "&" and _in_redirection(code, i):
             i += 1  # a redirection (``>&2``, ``&>f``), not a separator
         elif c in ";&|\n()":
             if echo:
-                _flush(out, echo, c == "|" and PIPED_SHELL.match(code, i) is not None)
+                _flush(out, echo, c == "|" and PIPED_SHELL.match(code, i) is not None, scan)
             echo, start, i = None, True, i + 1
             depth = _paren_depth(depth, c)
         else:
             start, i, echo = _other(code, i, start, echo)
     if echo:
-        _flush(out, echo, False)
+        _flush(out, echo, False, scan)
     return i
 
 
-def _without_printed(code: str, substitutions: dict) -> str:
-    """Blank text printed by ``echo`` and ``printf``, and record any command substitutions."""
+def _without_printed(code: str, scan: _ShellScan) -> str:
+    """Blank displayed text and record executable text from shell pipelines and substitutions."""
     mask, i = list(code), 0
-    printed: list[tuple[int, int]] = []
+    printed: list[tuple[int, ...]] = []
     while i < len(code):
-        i = _commands(code, printed, i, "", substitutions, 0) + 1
+        i = _commands(code, printed, i, "", scan, 0) + 1
     _blank(mask, printed)
     return "".join(mask)
 
 
-def _directory_changes(code: str, substitutions: dict) -> Iterator[tuple[int, str]]:
+def _directory_changes(code: str, scan: _ShellScan) -> Iterator[tuple[int, str]]:
     """Directory changes and subshell boundaries in source order.
 
     The outer scan skips quoted arguments. Scan the executable text of command substitutions
@@ -497,7 +508,7 @@ def _directory_changes(code: str, substitutions: dict) -> Iterator[tuple[int, st
     """
     changes = {(match.start(match.lastgroup), match.lastgroup) for match in _DIR_CHANGE.finditer(code)
                if match.lastgroup is not None}
-    for start, (end, _) in substitutions.items():
+    for start, (end, _) in scan.substitutions.items():
         dollar = code[start] == "$"
         body_start = start + (2 if dollar else 1)
         if not (body_start + 1 < end <= len(code)) or code[end - 1] != (")" if dollar else "`"):
@@ -509,12 +520,14 @@ def _directory_changes(code: str, substitutions: dict) -> Iterator[tuple[int, st
     yield from sorted(changes, key=lambda event: (event[0], event[1] != "enter"))
 
 
-def _npx_installs(code: str, own: frozenset[str], substitutions: dict) -> Iterator[tuple[int, str, int, list[str]]]:
-    """Apply the local-bin exemption before a directory change, outside quoted shell scripts."""
-    changes = _directory_changes(code, substitutions) if own else iter(())
+def _npx_installs(code: str, own: frozenset[str], scan: _ShellScan) -> Iterator[tuple[int, str, int, list[str]]]:
+    """Apply the local-bin exemption before a directory change, outside shell script input."""
+    changes = _directory_changes(code, scan) if own else iter(())
     change = next(changes, None)
     scripts = _SHELL_SCRIPT.finditer(code) if own else iter(())
     script = next(scripts, None)
+    piped_text = iter(sorted(scan.piped_text)) if own else iter(())
+    piped = next(piped_text, None)
     directories = [own]
     for m in NPX.finditer(code):
         while change is not None and change[0] <= m.start():
@@ -530,7 +543,11 @@ def _npx_installs(code: str, own: frozenset[str], substitutions: dict) -> Iterat
             change = next(changes, None)
         while script is not None and script.end("script") <= m.start():
             script = next(scripts, None)
-        names = frozenset() if script is not None and script.start("script") < m.start() else directories[-1]
+        while piped is not None and piped[1] <= m.start():
+            piped = next(piped_text, None)
+        shell_input = (script is not None and script.start("script") < m.start()) or (
+            piped is not None and piped[0] <= m.start())
+        names = frozenset() if shell_input else directories[-1]
         yield m.start(1), "npx", m.end(1), [f"npx {n}" for n in _unpinned_npx(m.group(1), own=names)]
 
 
@@ -539,15 +556,15 @@ def _unpinned_at(code: str, own: frozenset[str] = frozenset()) -> list[tuple[int
     list when all its packages are pinned. The offset is where the arguments begin, which folding a prefix
     (``ｕｖ pip``) does not move. The quoted text of an ``echo`` or ``printf`` is blanked first, in place, so no
     offset moves."""
-    substitutions: dict = {}
-    code = _without_printed(code, substitutions)
+    scan = _ShellScan()
+    code = _without_printed(code, scan)
     found = [(m.start(1), "pip", m.end(1), [f"pip {n}" for n in _unpinned_pip(m.group(1))]) for m in PIP.finditer(code)]
     found += [(m.start(1), "npm", m.end(1), [f"npm {n}" for n in _unpinned_npm(m.group(1))]) for m in NPM.finditer(code)]
     found += [(m.start(1), "pnpm", m.end(1), [f"pnpm {n}" for n in _unpinned_npm(m.group(1), PNPM_VALUE_OPTIONS)])
               for m in PNPM.finditer(code)]
     found += [(m.start(2), "pnpm", m.end(2), [f"pnpm {n}" for n in _unpinned_dlx(*m.groups())])
               for m in PNPM_DLX.finditer(code)]
-    found.extend(_npx_installs(code, own, substitutions))
+    found.extend(_npx_installs(code, own, scan))
     return found
 
 
@@ -646,7 +663,7 @@ def command_findings(skill_path: Path, *, at_root: bool) -> list[tuple[str, str]
     sits in the scanned root, so no bundled file, including ``package.json``, is read.
     For a bundled skill, an example starts in the skill's folder for the bare ``npx`` exemption.
     A directory change disables the exemption for later commands in that example, including code spans
-    in the same sentence. Quoted shell scripts are always checked, even when they show no directory change.
+    in the same sentence. Quoted shell scripts and text piped into a shell are always checked.
     The audit also checks ``npx`` when options select a project or workspace.
     """
     sources = [("SKILL.md", skill_path.read_text(encoding="utf-8-sig"))]
