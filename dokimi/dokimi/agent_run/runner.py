@@ -28,7 +28,7 @@ from dokimi.utils import InputError
 
 from .adapters import Adapter, Route, Unavailable, adapter_for
 from .checker import SYSTEM_ENV, check, host_command, inconclusive, session_env
-from .container import claim, container_evidence
+from .container import claim, container_evidence, model_activity
 from .scoring import GROUP_WEIGHTS, usage_summary
 
 _ENV_ERROR = re.compile(
@@ -140,7 +140,7 @@ class Run:
         return {**verdict, "claimed": claim(trace.answer), "cost_usd": trace.cost_usd,
                 "tokens_in": _input_tokens(trace, adapter.trace_format), "tokens_out": trace.output_tokens,
                 "transcript": trace_path.relative_to(self.output).as_posix(), "agent_exit": proc.returncode,
-                "agent_timeout": proc.timed_out, "turns": trace.num_turns}
+                "agent_timeout": proc.timed_out, "turns": trace.num_turns, "model_activity": model_activity(trace)}
 
     def _create_venv(self, workspace: Path, venv: Path, env: dict[str, str]) -> None:
         done = self.runner([sys.executable, "-m", "venv", str(venv)], cwd=workspace, timeout=120,

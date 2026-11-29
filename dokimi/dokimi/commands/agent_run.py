@@ -25,8 +25,9 @@ def _live_cost(rows: list[dict[str, Any]]) -> dict[str, Any]:
         price = row.get("cost_usd")
         turns = row.get("turns")
         count = turns if isinstance(turns, int) and not isinstance(turns, bool) and turns > 0 else 0
-        if not count and any((row.get(key) or 0) > 0 for key in ("cost_usd", "tokens_in", "tokens_out")):
-            count = 1  # Usage confirms the session made a call even if its adapter cannot count the turns.
+        if not count and (row.get("model_activity")
+                          or any((row.get(key) or 0) > 0 for key in ("cost_usd", "tokens_in", "tokens_out"))):
+            count = 1  # One observed call is a lower bound when the adapter cannot count the turns.
         calls += count
         if price is None or not count:
             continue

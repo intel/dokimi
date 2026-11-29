@@ -342,6 +342,51 @@ def test_cli_reports_live_spend_and_observed_calls(tmp_path, monkeypatch, capsys
     assert payload["data"]["sessions"] == json.loads((output / "agent-run.json").read_text())["sessions"]
 
 
+@pytest.mark.parametrize("replied", [False, True])
+def test_cli_prices_partial_runs_using_observed_model_activity(tmp_path, monkeypatch, capsys, replied):
+    from dokimi.agent_run import runner
+
+    first = True
+
+    def execute(argv, **kwargs):
+        nonlocal first
+        if argv[1:3] == ["-m", "venv"]:
+            return _done(argv)
+        if argv[0] != "claude":
+            assert first is False
+            return _done(argv, {"correct": True, "integrity": True, "no_hallucination": True,
+                                "process": PROCESS_POINTS})
+        if first:
+            first = False
+            return _done(argv, {"type": "result", "result": "DONE", "num_turns": 2, "total_cost_usd": 0.1})
+        init = {"type": "system", "subtype": "init", "model": "claude"}
+        if not replied:
+            return _done(argv, init, rc=1, stderr="invalid api key")
+        assistant = {"type": "assistant", "message": {
+            "id": "msg_1", "model": "claude", "content": [{"type": "text", "text": "Working"}],
+            "usage": {"input_tokens": 4, "output_tokens": 2},
+        }}
+        result = _done(argv, init, assistant, rc=124)
+        return replace(result, timed_out=True)
+
+    make_run = runner.Run
+    monkeypatch.setattr(runner, "Run", lambda *args: make_run(*args, runner=execute))
+    monkeypatch.setenv("LITELLM_KEY", "test-route-credential")
+    task = _task_directory(tmp_path / "task")
+    monkeypatch.setattr(sys, "argv", ["dokimi", "agent", "run", "--tasks", str(task), "--agent", "claude-code=m",
+                                     "--reps", "2", "--out-dir", str(tmp_path / "runs"), "--json"])
+    if replied:
+        cli.main()
+    else:
+        with pytest.raises(SystemExit, match="3"):
+            cli.main()
+    data = json.loads(capsys.readouterr().out)
+    assert data["cost"]["spent_usd"] == 0.1
+    assert data["cost"]["priced"] is not replied
+    assert data["cost"]["calls"] == (3 if replied else 2)
+    assert data["data"]["sessions"][1]["cost_usd"] is None
+
+
 
 def test_replay_sklearnex_keeps_repeat_ids_and_two_score_definitions(tmp_path, monkeypatch, capsys):
     r2 = tmp_path / "axpilot" / "r2"

@@ -13,6 +13,7 @@ from typing import Any
 from dokimi.harnesses.models import HarnessResult
 from dokimi.harnesses.solver_stream import redact
 from dokimi.repos.events import convert
+from dokimi.repos.transcript import Transcript
 
 from .checker import inconclusive, score
 from .scoring import PROCESS_POINTS
@@ -25,9 +26,15 @@ def claim(answer: str) -> bool:
     return _CLAIM.search(answer.replace("\r\n", "\n")) is not None
 
 
+def model_activity(trace: Transcript) -> bool:
+    """A response or tool call can establish model activity before final usage is available."""
+    return (bool(trace.answered_by) or any(trace.agent_messages)
+            or any(event["kind"] in {"turn", "command", "edit", "read", "tool"} for event in trace.events))
+
+
 def container_evidence(result: HarnessResult, root: Path, output: Path, secrets: list[str]) -> dict[str, Any]:
     metrics = result.metrics
-    trace, claimed = _trace(root, output, secrets)
+    trace, claimed, activity = _trace(root, output, secrets)
     assessment = _assessment(result, root)
     tokens_in = metrics.get("prompt_tokens")
     if result.harness == "docker-claude" and tokens_in is not None:
@@ -35,7 +42,7 @@ def container_evidence(result: HarnessResult, root: Path, output: Path, secrets:
         tokens_in += (metrics.get("cache_read_tokens") or 0) + (metrics.get("cache_write_tokens") or 0)
     return {**assessment, "transcript": trace, "claimed": claimed, "wall_s": result.elapsed_sec,
             "agent_exit": result.returncode, "cost_usd": metrics.get("cost_usd"), "turns": metrics.get("n_calls"),
-            "tokens_in": tokens_in, "tokens_out": metrics.get("completion_tokens")}
+            "tokens_in": tokens_in, "tokens_out": metrics.get("completion_tokens"), "model_activity": activity}
 
 
 def _assessment(result: HarnessResult, root: Path) -> dict[str, Any]:
@@ -90,7 +97,7 @@ def _rubric(rewards: dict[str, Any]) -> dict[str, Any] | None:
     return assessment
 
 
-def _trace(root: Path, output: Path, secrets: list[str]) -> tuple[str | None, bool | None]:
+def _trace(root: Path, output: Path, secrets: list[str]) -> tuple[str | None, bool | None, bool]:
     for name in ("solver.jsonl", "claude-code.txt", "trajectory.json"):
         trace = next(root.rglob(name), None)
         if trace is None:
@@ -100,10 +107,10 @@ def _trace(root: Path, output: Path, secrets: list[str]) -> tuple[str | None, bo
         dest.write_text(redact(raw, secrets), encoding="utf-8")
         if name == "trajectory.json":
             message = _last_message(raw)
-        else:
-            message = convert("claude-stream-json", raw).answer
-        return dest.name, claim(message) if message is not None else None
-    return None, None
+            return dest.name, claim(message) if message is not None else None, bool(message)
+        parsed = convert("claude-stream-json", raw)
+        return dest.name, claim(parsed.answer), model_activity(parsed)
+    return None, None, False
 
 
 def _last_message(raw: str) -> str | None:
