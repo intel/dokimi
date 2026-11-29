@@ -75,6 +75,15 @@ def test_an_abbreviation_does_not_end_a_sentence():
         "Use for PDFs, e.g. forms.", "Not for slides."]
 
 
+@pytest.mark.parametrize("abbreviation", ['"e.g."', '“e.g.”', '“‘e.g.’”'])
+def test_quoted_abbreviation_stays_in_the_sentence(abbreviation):
+    first = f"Use {abbreviation} when introducing examples."
+    second = "Never use for profiling."
+    gold = Candidate("gold-skill", f"{first} {second}")
+    assert split_sentences(gold.description) == [first, second]
+    assert [field[0].description for _, field in arm_plan(gold, RIVALS)[1:]] == [second, first]
+
+
 @pytest.mark.parametrize("sentence", ['"Fix failing builds."', '“Fix failing builds.”', '“Did it say ‘builds fail?’”'])
 def test_sentence_boundaries_keep_closing_quotes(sentence):
     assert split_sentences(f"{sentence} Never use for profiling.") == [

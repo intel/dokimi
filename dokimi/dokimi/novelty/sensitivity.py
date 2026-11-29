@@ -33,7 +33,7 @@ CONFIDENCE = 0.95
 MIN_QUERIES_SIGNIFICANT = 5
 SEED = 0
 
-_SENTENCE_END = re.compile(r"""[.!?]["'’”]*(?P<space> )(?=\S)""")
+_SENTENCE_END = re.compile(r"""(?P<punctuation>[.!?])["'’”]*(?P<space> )(?=\S)""")
 # A full stop after these does not end a sentence ("use X, e.g. Y. Then ...").
 _ABBREVIATIONS = ("e.g.", "i.e.", "etc.", "vs.", "cf.")
 
@@ -50,10 +50,9 @@ def split_sentences(text: str) -> list[str]:
     sentences = []
     start = 0
     for boundary in _SENTENCE_END.finditer(flat):
-        sentence = flat[start:boundary.start("space")]
-        if sentence.lower().endswith(_ABBREVIATIONS):
+        if flat[start:boundary.end("punctuation")].lower().endswith(_ABBREVIATIONS):
             continue
-        sentences.append(sentence)
+        sentences.append(flat[start:boundary.start("space")])
         start = boundary.end()
     sentences.append(flat[start:])
     return sentences
