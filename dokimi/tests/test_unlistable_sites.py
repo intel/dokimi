@@ -142,6 +142,21 @@ def test_a_skill_arm_whose_folder_fails_to_list_with_an_io_error_is_a_value_erro
         create_treatment(f"{kind}:{skill}")
 
 
+@pytest.mark.parametrize("kind", ["skill", "skill-agent"])
+def test_a_skill_arm_whose_folder_vanishes_while_listed_is_a_value_error(tmp_path: Path, kind: str, monkeypatch: pytest.MonkeyPatch):
+    skill = _skill(tmp_path)
+    real = os.scandir
+
+    def scandir(path):
+        if Path(path).name == "references":
+            raise FileNotFoundError(errno.ENOENT, "No such file or directory", str(path))
+        return real(path)
+
+    monkeypatch.setattr(os, "scandir", scandir)
+    with pytest.raises(ValueError, match=f"'{kind}:' folder cannot be listed.*No such file.*references"):
+        create_treatment(f"{kind}:{skill}")
+
+
 def test_a_skill_catalog_arm_whose_folder_fails_to_list_with_an_io_error_is_a_value_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     skill = _skill(tmp_path / "catalog")
     _eio_when_listing(monkeypatch, "references")

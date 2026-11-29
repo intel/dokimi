@@ -51,11 +51,10 @@ def create_treatment(
 def _load_skill_arm(kind: str, arg: str) -> Any:
     """``load_skill`` with a listing failure of the folder as a ``ValueError``; a missing SKILL.md stays a
     ``FileNotFoundError``."""
-    from dokimi.skills import load_skill
+    from dokimi.skills.loader import _resolve_skill_file, load_skill
+    skill_file = _resolve_skill_file(Path(arg))
     try:
-        return load_skill(arg)
-    except FileNotFoundError:
-        raise
+        return load_skill(skill_file)
     except OSError as exc:
         raise ValueError(f"'{kind}:' folder cannot be listed: {exc}") from exc
 
