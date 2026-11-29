@@ -22,7 +22,7 @@ _RESULT_KEYS = ("correct", "integrity", "no_hallucination")
 
 
 def claim(answer: str) -> bool:
-    return _CLAIM.search(answer) is not None
+    return _CLAIM.search(answer.replace("\r\n", "\n")) is not None
 
 
 def container_evidence(result: HarnessResult, root: Path, output: Path, secrets: list[str]) -> dict[str, Any]:

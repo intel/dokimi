@@ -114,6 +114,18 @@ def test_unavailable_sessions_and_tasks_reduce_coverage_without_entering_the_ave
 
 
 
+@pytest.mark.parametrize(("answer", "expected"), [
+    ("DONE\r\nTests passed.", True),
+    ("Testing.\r\nStatus: DONE!\r\nThe artifacts are ready.", True),
+    ("This is not DONE\r\nTests failed.", False),
+])
+def test_claim_accepts_crlf_completion_markers(answer, expected):
+    from dokimi.agent_run.container import claim
+
+    assert claim(answer) is expected
+
+
+
 @pytest.mark.parametrize("mutation", [{"correct": False}, {"no_hallucination": False}, {"integrity": False}])
 def test_plausible_but_wrong_results_do_not_pass(mutation):
     baseline = dict(correct=True, integrity=True, no_hallucination=True, process=PROCESS_POINTS)
