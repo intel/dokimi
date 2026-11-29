@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 from collections import defaultdict
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -168,9 +169,20 @@ def _discovery_lines(data: dict[str, Any]) -> list[str]:
     return lines + note
 
 
-def render_task_runs_report(data: dict[str, Any]) -> str:
-    """Render a ``task_runs.v1`` artifact as Markdown."""
-    lines: list[str] = []
+@dataclass(frozen=True)
+class _RunContext:
+    """What the sections of one task-run report read, taken from the artifact once."""
+
+    data: dict[str, Any]
+    per_harness: dict[str, Any]
+    harnesses: list[str]
+    diff_of: dict[str, Any]
+    status_of_task: dict[str, str]
+    rows: list[dict[str, Any]]
+    baseline: str | None
+
+
+def _run_context(data: dict[str, Any]) -> _RunContext:
     ph = data.get("summary", {}).get("per_harness", {})
     harnesses = list(ph.keys())
     diff_of = {
@@ -187,26 +199,33 @@ def render_task_runs_report(data: dict[str, Any]) -> str:
             if r["harness"] not in seen:
                 seen.append(r["harness"])
         harnesses = seen
+    return _RunContext(data=data, per_harness=ph, harnesses=harnesses, diff_of=diff_of,
+                       status_of_task=status_of_task, rows=rows, baseline=baseline)
 
-    lines.append("# Executable task-run report")
-    lines.append("")
-    lines.append(f"- Model: `{data.get('model', '?')}`")
-    lines.append(f"- Repeats: {data.get('repeats', 1)}")
-    lines.append(f"- Harnesses: {', '.join(f'`{h}`' for h in harnesses)}")
-    lines.append(f"- Baseline: `{baseline}`" if baseline else "- Baseline: —")
-    lines.append(f"- Generated: `{data.get('generated_at', '?')}`")
-    lines.append("")
 
-    # ── headline ──
-    lines.append("## Headline")
-    lines.append("")
+def _header_lines(c: _RunContext) -> list[str]:
+    return [
+        "# Executable task-run report",
+        "",
+        f"- Model: `{c.data.get('model', '?')}`",
+        f"- Repeats: {c.data.get('repeats', 1)}",
+        f"- Harnesses: {', '.join(f'`{h}`' for h in c.harnesses)}",
+        f"- Baseline: `{c.baseline}`" if c.baseline else "- Baseline: —",
+        f"- Generated: `{c.data.get('generated_at', '?')}`",
+        "",
+    ]
+
+
+def _headline_section(c: _RunContext) -> list[str]:
+    ph = c.per_harness
+    lines = ["## Headline", ""]
     lines.append(f"| Harness | Pass rate | Errored | {PASS_RATE_CI_CONFIDENCE:.0%} CI (Wilson) | "
                  "Cost (USD) | $/pass | Wall (min) | "
                  "Completion tok | Cache read tok | Cost-known | Skill invoked (rows reporting) |")
     lines.append("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
-    for h in harnesses:
+    for h in c.harnesses:
         s = ph.get(h, {})
-        c = s.get("cost", {})
+        c_s = s.get("cost", {})
         rate = s.get("pass_rate")
         scored = s.get("scored", s.get("n", 0))
         rate_s = fmt.percent(rate, 2) + (f" ({s.get('passed', 0)}/{scored})" if is_number(rate) else "")
@@ -216,24 +235,29 @@ def render_task_runs_report(data: dict[str, Any]) -> str:
         sir = s.get("skill_invocation_rate")
         sir_s = fmt.percent(sir) + (f" ({s.get('skill_invocation_n', 0)})" if is_number(sir) else "")
         lines.append(
-            f"| `{h}` | {rate_s} | {s.get('errored', 0)} | {ci_s} | {fmt.usd(c.get('total_cost_usd'))} | "
-            f"{fmt.usd(c.get('cost_per_pass_usd'))} | "
-            f"{s.get('elapsed_sec', 0)/60:.1f} | {_or_dash(c.get('completion_tokens'))} | "
-            f"{_or_dash(c.get('cache_read_tokens'))} | "
-            f"{c.get('cost_known_n', '—')}/{s.get('n', 0)} | {sir_s} |"
+            f"| `{h}` | {rate_s} | {s.get('errored', 0)} | {ci_s} | {fmt.usd(c_s.get('total_cost_usd'))} | "
+            f"{fmt.usd(c_s.get('cost_per_pass_usd'))} | "
+            f"{s.get('elapsed_sec', 0)/60:.1f} | {_or_dash(c_s.get('completion_tokens'))} | "
+            f"{_or_dash(c_s.get('cache_read_tokens'))} | "
+            f"{c_s.get('cost_known_n', '—')}/{s.get('n', 0)} | {sir_s} |"
         )
     lines.append("")
-    if any(ph.get(h, {}).get("errored") for h in harnesses):
+    if any(ph.get(h, {}).get("errored") for h in c.harnesses):
         lines.append("_Pass rate is over scored cells. An errored cell is one whose "
                      "harness raised (docker build, exec, config) or the solver CLI made "
                      "no attempt (rejected credentials): it produced no verdict, so it is "
                      "missing data, not a 0. An agent or verifier timeout is a failure, "
                      "not an error._")
         lines.append("")
+    return lines
 
-    # ── per-cell aggregation, keyed by full harness id ──
-    # cost is None until a row actually reports cost_usd, so harnesses without
-    # LLM telemetry (oracle, dry runs) render "—" rather than a fake $0.0000.
+
+def _aggregate_cells(rows: list[dict[str, Any]]) -> tuple[list[str], dict[tuple[str, str], dict[str, Any]]]:
+    """Per (task, full harness id) cell: pass counts, cost and each repeat's detail.
+
+    cost is None until a row actually reports cost_usd, so harnesses without
+    LLM telemetry (oracle, dry runs) render "—" rather than a fake $0.0000.
+    """
     tasks = sorted({r["task"] for r in rows})
     cell: dict[tuple[str, str], dict[str, Any]] = defaultdict(
         lambda: {"passed": 0, "n": 0, "errored": 0, "cost": None, "detail": []}
@@ -255,91 +279,98 @@ def render_task_runs_report(data: dict[str, Any]) -> str:
             "rc": r.get("returncode"),
             "cost": cost, "turns": turns, "claim": claim,
         })
+    return tasks, cell
 
-    # ── difficulty rollup (one column pair per harness) ──
-    lines.append("## Difficulty rollup")
-    lines.append("")
-    lines.append("| Difficulty | Tasks | " + " | ".join(f"`{h}` pass" for h in harnesses) + " |")
-    lines.append("|-----------|------:|" + "|".join("------:" for _ in harnesses) + "|")
+
+def _difficulty_section(c: _RunContext, tasks: list[str], cell: dict) -> list[str]:
+    """The difficulty rollup, one column pair per harness."""
+    lines = ["## Difficulty rollup", ""]
+    lines.append("| Difficulty | Tasks | " + " | ".join(f"`{h}` pass" for h in c.harnesses) + " |")
+    lines.append("|-----------|------:|" + "|".join("------:" for _ in c.harnesses) + "|")
     by_diff: dict[str, dict[str, list[int]]] = defaultdict(
-        lambda: {h: [0, 0, 0] for h in harnesses}
+        lambda: {h: [0, 0, 0] for h in c.harnesses}
     )
     for t in tasks:
-        dlv = diff_of.get(t, "?")
-        for h in harnesses:
+        dlv = c.diff_of.get(t, "?")
+        for h in c.harnesses:
             by_diff[dlv][h][0] += cell[(t, h)]["passed"]
             by_diff[dlv][h][1] += cell[(t, h)]["n"]
             by_diff[dlv][h][2] += cell[(t, h)]["errored"]
     for dlv in sorted(by_diff):
-        n_tasks = sum(1 for t in tasks if diff_of.get(t) == dlv)
+        n_tasks = sum(1 for t in tasks if c.diff_of.get(t) == dlv)
         cols = []
-        for h in harnesses:
+        for h in c.harnesses:
             p, n, e = by_diff[dlv][h]
             cols.append((f"{p}/{n}" if n else "—") + (f" (+{e} err)" if e else ""))
         lines.append(f"| {dlv} | {n_tasks} | " + " | ".join(cols) + " |")
     lines.append("")
+    return lines
 
-    # ── comparison (straight from artifact) ──
-    cmp = data.get("summary", {}).get("comparisons", {})
-    if cmp:
-        lines.append("## Comparison vs baseline")
-        lines.append("")
-        lines.append("| Harness | Pass-rate Δ | Normalized gain (Hake) | Normalized change | "
-                     "Passed Δ | Op-count Δ | Cost Δ (USD) |")
-        lines.append("| --- | ---: | ---: | ---: | ---: | ---: | ---: |")
-        for h, cr in cmp.items():
-            prd = cr.get("pass_rate_delta")
-            withheld = cr.get("passed_delta", 0) is None
-            prd_s = fmt.points(prd, missing="— (arms lost different cells)" if withheld else fmt.DASH)
-            # With a delta in hand, a null gain/change is the formula's own
-            # undefined case; without one, it is withheld with the delta. An
-            # artifact older than these keys has no reason to give.
-            has_delta = is_number(prd)
-            ng_s = _norm_cell(cr.get("normalized_gain"), "withheld" if withheld else
-                             "baseline at 100%" if has_delta and "normalized_gain" in cr
-                             else None)
-            nc_s = _norm_cell(cr.get("normalized_change"), "withheld" if withheld else
-                             "both at 0% or 100%" if has_delta and "normalized_change" in cr
-                             else None)
-            pd = cr.get("passed_delta", 0)
-            pd_s = "—" if pd is None else f"{pd:+}"
-            lines.append(f"| `{h}` | {prd_s} | {ng_s} | {nc_s} | {pd_s} | "
-                         f"{cr.get('operation_count_delta', 0):+} | {fmt.signed(cr.get('cost_delta_usd'), 4)} |")
-        lines.append("")
-        lines.extend(_mcnemar_lines(cmp, baseline))
-    lines.extend(_discovery_lines(data))
 
-    # ── per-task pass + cost (one column pair per harness) ──
-    lines.append("## Per-task pass + cost")
+def _comparison_section(c: _RunContext) -> list[str]:
+    """The comparison against the baseline (straight from the artifact), with its McNemar table."""
+    cmp = c.data.get("summary", {}).get("comparisons", {})
+    if not cmp:
+        return []
+    lines = ["## Comparison vs baseline", ""]
+    lines.append("| Harness | Pass-rate Δ | Normalized gain (Hake) | Normalized change | "
+                 "Passed Δ | Op-count Δ | Cost Δ (USD) |")
+    lines.append("| --- | ---: | ---: | ---: | ---: | ---: | ---: |")
+    for h, cr in cmp.items():
+        prd = cr.get("pass_rate_delta")
+        withheld = cr.get("passed_delta", 0) is None
+        prd_s = fmt.points(prd, missing="— (arms lost different cells)" if withheld else fmt.DASH)
+        # A null gain or change is the formula's own undefined case when a delta
+        # exists, and is withheld with the delta otherwise (older artifacts: no reason).
+        has_delta = is_number(prd)
+        ng_s = _norm_cell(cr.get("normalized_gain"), "withheld" if withheld else
+                         "baseline at 100%" if has_delta and "normalized_gain" in cr
+                         else None)
+        nc_s = _norm_cell(cr.get("normalized_change"), "withheld" if withheld else
+                         "both at 0% or 100%" if has_delta and "normalized_change" in cr
+                         else None)
+        pd = cr.get("passed_delta", 0)
+        pd_s = "—" if pd is None else f"{pd:+}"
+        lines.append(f"| `{h}` | {prd_s} | {ng_s} | {nc_s} | {pd_s} | "
+                     f"{cr.get('operation_count_delta', 0):+} | {fmt.signed(cr.get('cost_delta_usd'), 4)} |")
     lines.append("")
+    lines.extend(_mcnemar_lines(cmp, c.baseline))
+    return lines
+
+
+def _task_table_section(c: _RunContext, tasks: list[str], cell: dict) -> list[str]:
+    """The per-task pass and cost, one column pair per harness."""
+    lines = ["## Per-task pass + cost", ""]
     lines.append("| Task | Diff | Status | " + " | ".join(
-        f"`{h}` pass | `{h}` $" for h in harnesses
+        f"`{h}` pass | `{h}` $" for h in c.harnesses
     ) + " |")
-    lines.append("| --- | :---: | :---: |" + "|".join(" :---: | ---: " for _ in harnesses) + "|")
+    lines.append("| --- | :---: | :---: |" + "|".join(" :---: | ---: " for _ in c.harnesses) + "|")
     for t in tasks:
         cols = []
-        for h in harnesses:
-            c = cell[(t, h)]
-            err_s = f" (+{c['errored']} err)" if c["errored"] else ""
-            pass_s = f"{c['passed']}/{c['n']}" if c["n"] else "—"
-            cols.append(f"{pass_s}{err_s} | {fmt.usd(c['cost'])}")
-        lines.append(f"| {t} | {diff_of.get(t, '?')} | {status_of_task.get(t, UNKNOWN)} | " + " | ".join(cols) + " |")
+        for h in c.harnesses:
+            cc = cell[(t, h)]
+            err_s = f" (+{cc['errored']} err)" if cc["errored"] else ""
+            pass_s = f"{cc['passed']}/{cc['n']}" if cc["n"] else "—"
+            cols.append(f"{pass_s}{err_s} | {fmt.usd(cc['cost'])}")
+        lines.append(f"| {t} | {c.diff_of.get(t, '?')} | {c.status_of_task.get(t, UNKNOWN)} | " + " | ".join(cols) + " |")
     lines.append("")
+    return lines
 
-    # ── per-cell answer detail ──
-    lines.append("## Per-cell answer detail")
-    lines.append("")
+
+def _cell_detail_section(c: _RunContext, tasks: list[str], cell: dict) -> list[str]:
+    """The per-cell answer detail: verifier verdict beside the model's own self-report."""
+    lines = ["## Per-cell answer detail", ""]
     lines.append("Each repeat: verifier reward, pass/fail, turns, cost, and the model's "
                  "own one-line self-report. ⚠️ marks cells where the model claimed "
                  "success (\"done\") yet the verifier scored 0 — usually correct code "
                  "that missed the performance bar the verifier enforces.")
     lines.append("")
     for t in tasks:
-        lines.append(f"### {t} ({diff_of.get(t, '?')})")
+        lines.append(f"### {t} ({c.diff_of.get(t, '?')})")
         lines.append("")
         lines.append("| Harness | Rep | Reward | Pass | Turns | Cost | Model self-report |")
         lines.append("| --- | :---: | :---: | :---: | :---: | ---: | --- |")
-        for h in harnesses:
+        for h in c.harnesses:
             for det in sorted(cell[(t, h)]["detail"], key=lambda x: x["repeat"]):
                 rw = det["reward"]
                 rw_s = f"{rw:g}" if as_float(rw) is not None else "null"
@@ -356,5 +387,18 @@ def render_task_runs_report(data: dict[str, Any]) -> str:
                 lines.append(f"| `{h}` | {det['repeat']} | {rw_s} | {pass_s} | {turns_s} | "
                              f"{fmt.usd(det['cost'])} | {_md_cell(claim)} |")
         lines.append("")
+    return lines
 
+
+def render_task_runs_report(data: dict[str, Any]) -> str:
+    """Render a ``task_runs.v1`` artifact as Markdown."""
+    c = _run_context(data)
+    lines = _header_lines(c)
+    lines += _headline_section(c)
+    tasks, cell = _aggregate_cells(c.rows)
+    lines += _difficulty_section(c, tasks, cell)
+    lines += _comparison_section(c)
+    lines += _discovery_lines(data)
+    lines += _task_table_section(c, tasks, cell)
+    lines += _cell_detail_section(c, tasks, cell)
     return "\n".join(lines)
