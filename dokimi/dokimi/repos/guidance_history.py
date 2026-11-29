@@ -56,7 +56,7 @@ from dokimi.process_io import path_text
 from .budget import imported_by
 from .errors import PrepError
 from .harness_profile import PROFILE_DIR, HarnessProfile, load_profile
-from .manifest import _is_within, match_glob
+from .manifest import is_within, match_glob
 from .source import SourceError, WorkTree, is_shallow, isolated_git_env
 
 #: At most this many commits in ``guidance_commits``; ``guidance_latest`` is not capped
@@ -163,7 +163,7 @@ def _counts_for(path: str, globs: tuple[str, ...], eval_dir: str, linked: dict[s
     """The guidance paths a change to ``path`` counts for: itself when a glob matches it outside ``eval_dir``
     (as :func:`~.workspace._guidance_at` lists them), and each link through it (no chain reaches into
     ``eval_dir``: :func:`~.workspace._link_chain` refuses one)."""
-    own = not _is_within(path, eval_dir) and any(match_glob(g, path) for g in globs)
+    own = not is_within(path, eval_dir) and any(match_glob(g, path) for g in globs)
     return ([path] if own else []) + linked.get(path, [])
 
 
