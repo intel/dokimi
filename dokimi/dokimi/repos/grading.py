@@ -401,7 +401,7 @@ def _run_mutation(ctx: EvalContext, task: Task, run_dir: Path, network: str, mou
     record.update(targets=targets, authored_files=authored, src_modified=src,
                   n_tests=sum(mutation_count_tests((ws / f).read_text(encoding="utf-8", errors="replace"))
                               for f in authored if f.endswith((".cpp", ".hpp")) and (ws / f).is_file()
-                              and not (ws / f).is_symlink()),
+                              and not _linked(ws, f)),
                   diff_lines=_diff_lines(ws, base, authored, untracked),
                   mutants=[{"name": Path(rel).stem} for rel, _ in patches],
                   why=mutation_why_not_run(targets, task.raw, authored) or _link_why(ws, changed))
@@ -448,10 +448,20 @@ def _mutant_patches(task: Task, ctx: EvalContext) -> list[tuple[str, str]]:
     return [(rel, f"{CONTENT_DIR}/{rel_task}/{rel}") for rel in rels]
 
 
+def _linked(ws: Path, rel: str) -> bool:
+    """Whether ``rel``, or a directory above it in the tree, is a symbolic link: reading it would follow the link out."""
+    path = ws
+    for part in PurePosixPath(rel).parts:
+        path = path / part
+        if path.is_symlink():
+            return True
+    return False
+
+
 def _link_why(ws: Path, changed: list[str]) -> str | None:
     """Why the run is refused when a changed path is a symbolic link: restoring or saving it would follow the link out
     of the tree, reading a host file into the workspace."""
-    links = [f for f in changed if (ws / f).is_symlink()]
+    links = [f for f in changed if _linked(ws, f)]
     return f"symbolic link in the agent's tree: {links[0]}" if links else None
 
 
@@ -464,7 +474,7 @@ def _diff_lines(ws: Path, base: str, files: list[str], untracked: set[str]) -> i
         if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
             n += int(parts[0]) + int(parts[1])
     for f in files:
-        if f in untracked and (ws / f).is_file():
+        if f in untracked and not _linked(ws, f) and (ws / f).is_file():
             n += len((ws / f).read_bytes().splitlines())
     return n
 

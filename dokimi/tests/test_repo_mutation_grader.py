@@ -276,3 +276,34 @@ def test_a_symbolic_link_authored_test_is_refused_without_being_read(tmp_path, m
     record = json.loads((rd / mutation.RECORD).read_text())
     assert record["why"] and "symbolic link" in record["why"]
     assert record["n_tests"] == 0  # the link is not followed to count the host file's tests
+
+
+def test_a_test_under_a_linked_directory_is_refused_without_being_read(tmp_path, monkeypatch):
+    ws = tmp_path / "run" / "workspace"
+    ws.mkdir(parents=True)
+    git = ["git", "-C", str(ws), "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run(["git", "init", "-q", str(ws)], check=True)
+    write(ws, f"{PKG}/src.txt", "good\n")
+    write(ws, f"{PKG}/test/t.cpp", "TEST(a, b) {}\n")
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "commit", "-qm", "base"], check=True)
+    base = subprocess.run(["git", "-C", str(ws), "rev-parse", "HEAD"], check=True, capture_output=True,
+                          text=True).stdout.strip()
+    host = tmp_path / "host"  # a directory outside the tree, reached through the agent's link
+    write(host, "t.cpp", "TEST(x, y) {}\nTEST(x, z) {}\n")
+    subprocess.run(["rm", "-r", str(ws / PKG / "test")], check=True)
+    (ws / PKG / "test").symlink_to(host)
+    content = tmp_path / "content"
+    task_dir = content / "t"
+    write(task_dir, "mutants/m1.patch", f"--- a/{PKG}/src.txt\n+++ b/{PKG}/src.txt\n@@ -1 +1 @@\n-good\n+bad\n")
+    monkeypatch.setattr(grading, "MUTATION_BAZEL", [PY, str(task_dir / "fake_bazel.py")])
+    rd = ws.parent
+    task = Task(id="t", raw={**_raw(), "base": base, "min_kill": 1.0}, dir=task_dir)
+    write(rd, "answer.txt", "```json\n" + json.dumps({"targets": [TARGET]}) + "\n```\n")
+    ctx = EvalContext(manifest=parse_manifest(MANIFEST), git_dir=tmp_path, content_dir=content, image="img",
+                      runner=FakeRunner())
+    mounts = [Mount(rd.resolve(), RUN_DIR), Mount(content.resolve(), CONTENT_DIR, read_only=True)]
+    _run_mutation(ctx, task, rd, "none", mounts, None)
+    record = json.loads((rd / mutation.RECORD).read_text())
+    assert record["why"] and "symbolic link" in record["why"]
+    assert record["n_tests"] == 0  # the file behind the linked directory is not read
