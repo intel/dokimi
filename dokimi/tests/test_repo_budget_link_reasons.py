@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import errno
 import os
 import stat
 import subprocess
@@ -14,9 +15,10 @@ from types import SimpleNamespace
 
 import pytest
 
+from dokimi.repos import links
 from dokimi.repos.budget import budget as _budget
 from dokimi.repos.source import GitTree, WorkTree
-from dokimi.repos.source_errors import LinkToDirectoryError
+from dokimi.repos.source_errors import LinkLoopError, LinkToDirectoryError, SourceArgumentError
 
 NAMES = ("CLAUDE.md", "CLAUDE.local.md", "AGENTS.md")
 budget = partial(_budget, claude_displaces_agents=True)
@@ -115,3 +117,18 @@ def test_a_link_loop_reported_as_runtime_error_is_still_named(tmp_path, monkeypa
     monkeypatch.setattr(type(tmp_path), "resolve", resolve)
     warnings = budget(tree, NAMES)["warnings"]
     assert "sub/AGENTS.md: not readable (symbolic link loop), counted as 0" in warnings, warnings
+
+
+@pytest.mark.parametrize(("code", "loop"), [(errno.ELOOP, True), (errno.EACCES, False)])
+def test_only_an_eloop_while_resolving_is_a_link_loop(tmp_path, monkeypatch, code, loop):
+    """#1331: an OSError while walking links is a loop only for ELOOP; another one keeps its own cause."""
+    _write(tmp_path, {"d/x": "hi\n"})
+    _link(tmp_path / "AGENTS.md", "d/x")
+
+    def unreadable(path):
+        raise OSError(code, os.strerror(code), str(path))
+
+    monkeypatch.setattr(links, "_link_target", unreadable)
+    with pytest.raises(SourceArgumentError) as err:
+        WorkTree(tmp_path).resolve("AGENTS.md")
+    assert isinstance(err.value, LinkLoopError) is loop, err.value

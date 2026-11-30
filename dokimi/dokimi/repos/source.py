@@ -229,8 +229,12 @@ class WorkTree:
     def resolve(self, path: str, dirs: bool = False) -> str:
         try:
             target = self._resolve(path)
-        except (RuntimeError, OSError) as exc:  # a link loop (RuntimeError before Python 3.13); typed so `repo budget` names it (#1331)
+        except RuntimeError as exc:  # a link loop before Python 3.13; typed so `repo budget` names it (#1331)
             raise LinkLoopError(f"too many levels of symbolic links: {path}") from exc
+        except OSError as exc:  # only ELOOP is a loop: a link that cannot be read keeps its own cause
+            if exc.errno == errno.ELOOP:
+                raise LinkLoopError(f"too many levels of symbolic links: {path}") from exc
+            raise SourceArgumentError(f"{path}: {exc.strerror or exc}") from exc
         if target.is_dir() and dirs:
             return target.relative_to(self.root).as_posix()
         if target.is_dir():
