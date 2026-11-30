@@ -138,9 +138,6 @@ def cmd_personas_approve(args: argparse.Namespace) -> None:
     """Mark persona file as approved (ready for question generation)."""
     persona_file = Path(args.file)
 
-    if not persona_file.exists():
-        raise InputError(f"File not found: {persona_file}")
-
     # Validate JSON structure
     personas = read_json_input(args.file, flag="--file")  # the raw argument: "" is refused, not read as "."
 

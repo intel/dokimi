@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import os
 
 import pytest
 
@@ -54,3 +55,23 @@ def test_approve_exits_2_with_a_message_on_an_invalid_file(tmp_path, monkeypatch
 def test_approve_exits_2_when_the_path_is_a_directory(tmp_path, monkeypatch, capsys):
     assert _approve(tmp_path, monkeypatch) == 2
     assert f"Error: --file {tmp_path}: Is a directory" in capsys.readouterr().err
+
+
+@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="root reads under a mode 000 directory")
+def test_approve_exits_2_naming_the_flag_on_a_file_it_cannot_reach(tmp_path, monkeypatch, capsys):
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    f = locked / "personas.json"
+    f.write_text("{}", encoding="utf-8")
+    locked.chmod(0)
+    try:
+        assert _approve(f, monkeypatch) == 2
+    finally:
+        locked.chmod(0o755)
+    assert capsys.readouterr().err.strip() == f"Error: --file {f}: Permission denied"
+
+
+def test_approve_exits_2_naming_the_flag_on_a_missing_file(tmp_path, monkeypatch, capsys):
+    f = tmp_path / "missing.json"
+    assert _approve(f, monkeypatch) == 2
+    assert capsys.readouterr().err.strip() == f"Error: --file {f}: No such file or directory"
