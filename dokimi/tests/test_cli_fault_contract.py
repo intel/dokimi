@@ -60,6 +60,7 @@ DOCUMENTED, NEEDS_MODULE, UNREACHABLE, CENTRAL = (
 UNREADABLE = frozenset({"missing", "directory", "not-a-directory", "unreadable", "dangling-link",
                         "unwritable-parent"})
 NOT_REACHED = "unreached"
+HOME = "home"  # the directory run_case gives as HOME and XDG_CACHE_HOME, under the case's temporary directory
 _SECRET_ENV = re.compile(r"(_API_KEY|_TOKEN|_SECRET)$|^DOKIMI_")
 UNSCRIPTED = "FakeAdapter: unscripted call"  # what the fake adapter raises for a model call no test scripted
 _USAGE_ARG = re.compile(r"error: argument ([^:]+):")
@@ -141,8 +142,8 @@ def _hermetic(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, root: Path) -> No
         if _SECRET_ENV.search(name):
             monkeypatch.delenv(name)
     monkeypatch.setenv("PATH", _git_only_path(tmp_path / "bin"))
-    monkeypatch.setenv("HOME", str(tmp_path / "home"))
-    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "home" / ".cache"))
+    monkeypatch.setenv("HOME", str(tmp_path / HOME))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / HOME / ".cache"))
     monkeypatch.chdir(root)
     monkeypatch.setattr(sys, "stdin", io.StringIO(""))
 
@@ -151,7 +152,7 @@ def run_case(case: cli_faults.Case, tmp_path: Path, monkeypatch: pytest.MonkeyPa
              capsys: pytest.CaptureFixture[str], fake_llm) -> Result:
     """Build the fault, run the command in-process and see what it exited with and left behind."""
     root, outside = tmp_path / "root", tmp_path / "outside"
-    for directory in (root, outside, tmp_path / "home"):
+    for directory in (root, outside, tmp_path / HOME):
         directory.mkdir(parents=True)
     capsys.readouterr()
     del fake_llm.requests[:]
@@ -160,7 +161,8 @@ def run_case(case: cli_faults.Case, tmp_path: Path, monkeypatch: pytest.MonkeyPa
     except cli_faults.Unbuildable as exc:
         pytest.skip(str(exc))
     args = cli_faults.argv(case, LEAVES[case.param.command], value, root)
-    before = (cli_faults.tree(root), cli_faults.tree(outside))
+    home = tmp_path / HOME
+    before = (cli_faults.tree(root), cli_faults.tree(outside), cli_faults.tree(home))
     _hermetic(monkeypatch, tmp_path, root)
     monkeypatch.setattr(sys, "argv", ["dokimi", *args])
     try:
@@ -174,8 +176,18 @@ def run_case(case: cli_faults.Case, tmp_path: Path, monkeypatch: pytest.MonkeyPa
         cli_faults.unlock(tmp_path)
     err = capsys.readouterr().err
     left = cli_faults.changes(before[0], cli_faults.tree(root)) + [
-        f"../outside/{p}" for p in cli_faults.changes(before[1], cli_faults.tree(outside))]
+        f"../outside/{p}" for p in cli_faults.changes(before[1], cli_faults.tree(outside))] + [
+        f"../{HOME}/{p}" for p in cli_faults.changes(before[2], cli_faults.tree(home))]
     return Result(code, err, left, len(fake_llm.requests))
+
+
+def _confined_escape(case: cli_faults.Case) -> bool:
+    """A path out of a root that the command confines its parameter to: no model call may come before its refusal."""
+    return case.param.confined and case.fault in cli_faults.ESCAPES
+
+
+def _refused_before_any_model_call(case: cli_faults.Case) -> bool:
+    return case.fault in UNREADABLE or case.fault == "truncated-json" or _confined_escape(case)
 
 
 def problems(case: cli_faults.Case, result: Result) -> list[str]:
@@ -186,7 +198,7 @@ def problems(case: cli_faults.Case, result: Result) -> list[str]:
     if case.fault in cli_faults.SHAPES:  # the command may accept the shape; what it may not do is crash on it
         crashed = result.code == 5 or "Traceback" in result.err
         return [f"exit {result.code} with a traceback ({lines[-1][:160] if lines else 'empty'})"] if crashed else []
-    if result.model_calls and case.fault in UNREADABLE:
+    if result.model_calls and (case.fault in UNREADABLE or _confined_escape(case)):
         found.append(f"{result.model_calls} model call(s) before the refusal")
     if result.model_calls and case.fault == "truncated-json":  # cut-short JSON is no input: a call made on it is not a refusal
         return [f"{result.model_calls} model call(s) on JSON cut short, which is not refused"]
@@ -221,7 +233,7 @@ def reached(case: cli_faults.Case, result: Result, base: Path, answer: tuple[int
 
     A model call with a path no command can read past, or with JSON cut short, is a break whatever came next, so that run counts as reached.
     """
-    if result.model_calls and (case.fault in UNREADABLE or case.fault == "truncated-json"):
+    if result.model_calls and _refused_before_any_model_call(case):
         return True
     if result.left:  # a run that changed files must reach the filesystem checks, whatever it answered
         return True
@@ -262,7 +274,7 @@ def test_a_hostile_path_is_refused_cleanly(case, tmp_path, monkeypatch, capsys, 
     if not reached(case, result, base, answer):
         assert known is None, f"{case.id} is not reached: delete its row from {ALLOWLIST.name} ({known})"
         pytest.skip(f"not reached: a good value is refused in the same words ({_last(answer[1])})")
-    if result.model_calls and case.fault not in UNREADABLE and case.fault != "truncated-json" and not _crashed_on_shape(case, result):
+    if result.model_calls and not _refused_before_any_model_call(case) and not _crashed_on_shape(case, result):
         pytest.skip("the file reads as valid input here: the command went on to a model call")
     found = problems(case, result)
     if known is None:

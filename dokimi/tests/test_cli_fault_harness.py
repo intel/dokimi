@@ -205,7 +205,7 @@ def _run_with(monkeypatch, case, crash: str, tmp_path, capsys, fake_llm):
     """The contract test for ``case``, its control answered cleanly and the case itself ending in ``crash``."""
     results = iter([contract.Result(0, "", [], 0), contract.Result(5, crash, [], 1)])
     monkeypatch.setattr(contract, "run_case", lambda *a, **k: next(results))
-    contract._CONTROLS.pop(case.param, None)
+    monkeypatch.setattr(contract, "_CONTROLS", {})  # a fresh cache, put back at teardown: the fabricated control must not outlive this run
     contract.test_a_hostile_path_is_refused_cleanly(case, tmp_path, monkeypatch, capsys, fake_llm)
 
 
@@ -219,3 +219,40 @@ def test_a_shape_that_only_hits_the_unscripted_fake_is_skipped(tmp_path, monkeyp
     case = _case("repo hits judge | --labels | json-list")
     with pytest.raises(pytest.skip.Exception):
         _run_with(monkeypatch, case, f"Traceback\nAssertionError: {contract.UNSCRIPTED} to x\n", tmp_path, capsys, fake_llm)
+
+
+def test_a_write_under_the_redirected_home_is_reported_as_left_behind(tmp_path, monkeypatch, capsys, fake_llm):
+    case = _case("repo hits judge | --labels | missing")
+
+    def main():
+        (Path(os.environ["HOME"]) / "left.json").write_text("{}", encoding="utf-8")
+        raise SystemExit(2)
+
+    monkeypatch.setattr(contract.cli, "main", main)
+    result = contract.run_case(case, tmp_path / "a", monkeypatch, capsys, fake_llm)
+    assert any("left.json" in path for path in result.left)
+    assert any("left behind" in line for line in contract.problems(case, result))
+
+
+@pytest.mark.parametrize("code", [0, 2])
+@pytest.mark.parametrize("fault", ["absolute", "dotdot", "link-out-of-root"])
+def test_a_confined_escape_that_gets_a_model_call_breaks_the_contract(fault, code, tmp_path, monkeypatch, capsys, fake_llm):
+    case = _case(f"repo scan | --manifest | {fault}")
+    assert case.param.confined
+    result = contract.Result(code, "", [], 1)
+    assert any("model call" in line for line in contract.problems(case, result))
+    assert contract.reached(case, result, tmp_path, (0, ""))
+    results = iter([contract.Result(0, "", [], 0), result])
+    monkeypatch.setattr(contract, "run_case", lambda *a, **k: next(results))
+    monkeypatch.setattr(contract, "_CONTROLS", {})
+    with pytest.raises(AssertionError, match="model call"):
+        contract.test_a_hostile_path_is_refused_cleanly(case, tmp_path, monkeypatch, capsys, fake_llm)
+
+
+def test_a_shape_self_test_leaves_the_control_cache_as_it_found_it(tmp_path, monkeypatch, capsys, fake_llm):
+    case = _case("repo hits judge | --labels | json-list")
+    before = dict(contract._CONTROLS)
+    with pytest.raises(pytest.skip.Exception):
+        with monkeypatch.context() as patch:
+            _run_with(patch, case, f"Traceback\nAssertionError: {contract.UNSCRIPTED} to x\n", tmp_path, capsys, fake_llm)
+    assert contract._CONTROLS == before

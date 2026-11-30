@@ -24,7 +24,6 @@ catalog eval | catalog_root | dangling-link | exit 2 but leaves --out-dir/report
 catalog eval | catalog_root | missing | exit 2 but leaves --out-dir/report.md behind
 catalog eval | catalog_root | not-a-directory | exit 2 but leaves --out-dir/report.md behind
 catalog eval | catalog_root | unreadable | exit 2 but leaves --out-dir/report.md behind
-catalog formats | --root | unreadable | exit 0, nothing on stderr: an unreadable checkout reads as an empty one
 catalog intents | --intents | empty | exit 0: an empty intents file reads as an empty registry
 catalog list | --intents | absolute | exit 0: --intents is read only with --domain, so a bad file passes silently
 catalog list | --intents | dangling-link | exit 0: --intents is read only with --domain, so a bad file passes silently
@@ -44,10 +43,8 @@ eval native-import | log | directory | exit 5 with a traceback (IsADirectoryErro
 eval native-import | log | missing | exit 5 with a traceback (FileNotFoundError)
 eval native-import | log | unreadable | exit 5 with a traceback (PermissionError)
 eval tasks list | --tasks-root | unreadable | exit 5 with a traceback (PermissionError listing the tasks root)
-repo budget | source | unreadable | exit 0, nothing on stderr: an unreadable source reads as an empty one
 repo compare | batch_dirs | unreadable | python <3.14: exit 5 with a traceback (PermissionError reading _eval/plan.json)
 repo hits judge | --labels | truncated-json | left behind _eval/lock in the batch directory
-repo scan | source | unreadable | python >=3.14: exit 0: an unreadable checkout is scanned as one with no config, on the default guidance files
 repo hits judge | --labels | absolute | exit 2 but leaves the batch's _eval/lock behind
 repo hits judge | --labels | dangling-link | exit 2 but leaves the batch's _eval/lock behind
 repo hits judge | --labels | directory | exit 2 but leaves the batch's _eval/lock behind
@@ -58,7 +55,6 @@ repo hits judge | --labels | link-out-of-root | exit 2 but leaves the batch's _e
 repo hits judge | --labels | missing | exit 2 but leaves the batch's _eval/lock behind
 repo hits judge | --labels | unreadable | exit 2 but leaves the batch's _eval/lock behind
 repo hits sheet | batch_dir | unreadable | exit 5 with a traceback (PermissionError reading _eval/plan.json)
-repo inspect | source | unreadable | exit 0, nothing on stderr: an unreadable source reads as an empty one
 repo report | batch_dir | unreadable | exit 5 with a traceback (PermissionError reading _eval/plan.json)
 skill check | --root | unreadable | python <3.14: exit 5 with a traceback (PermissionError reading locked_dir/skills.yaml)
 skill novelty analyze | --out-dir | not-a-directory | a model call before the unusable --out-dir is refused
@@ -73,7 +69,7 @@ skill shorten | --out | unwritable-parent | exit 0, nothing on stderr: an unwrit
 skill novelty probe | * | good | an --atoms file holding `{}` crashes: exit 5, KeyError 'atoms'
 catalog routing | * | unreached | needs --queries-by-skill and --out together, and a queries file of the right shape
 catalog routing-compare | * | unreached | both operands must be saved routing results
-dashboard generate | * | unreached | needs evaluation results under the runs root
+catalog repair-receipt | * | unreached | needs three saved `catalog check --format json` reports of the right shape
 data import docling | * | unreached | needs the ocr extra
 eval personas discover | * | unreached | needs --repo or --description
 evaluate | * | unreached | needs --repo or --description
