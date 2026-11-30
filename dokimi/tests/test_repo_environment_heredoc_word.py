@@ -25,15 +25,28 @@ def test_a_shift_in_arithmetic_opens_no_heredoc(shift):
     assert ["rm", "-rf", "/"] in got
 
 
+@pytest.mark.parametrize("script", [
+    "echo $((\n1 << 2\n))\nbash <<EOF\nrm -rf /\nEOF\n",  # arithmetic over lines
+    "echo '(('; bash <<EOF; echo '))'\nrm -rf /\nEOF\n",  # parentheses in quoted words around a real heredoc
+    "echo \"((\" ; bash <<EOF; echo \"))\"\nrm -rf /\nEOF\n",
+])
+def test_a_shift_over_lines_or_parentheses_in_quotes_leave_the_real_heredoc_read(script):
+    assert ["rm", "-rf", "/"] in _segments(script)
+
+
 @pytest.mark.parametrize(("text", "blanked"), [
     ("((1 << 2))", " " * 10),
     ("(())", " " * 4),
     ("))((1))", "))" + " " * 5),  # a closer before the opener is no end
     ("a)) $((1 << 2)) b $((3 << 4)) c", "a)) $" + " " * 10 + " b $" + " " * 10 + " c"),
-    ("echo ((x\nfoo))\n((y))", "echo ((x\nfoo))\n" + " " * 5),  # an arithmetic expression ends on its own line; an unclosed one blanks nothing
+    ("echo ((x\nfoo))\n((y))", "echo " + " " * 3 + "\n" + " " * 5 + "\n" + " " * 5),  # an expression runs over lines; the newlines stay
     ("echo 1 << 2", "echo 1 << 2"),
+    ("echo '((' ((1))", "echo '((' " + " " * 5),  # a quoted opener opens nothing
+    ("echo '))' \"((\" ((1)) '", "echo '))' \"((\" " + " " * 5 + " '"),
+    ("echo ((x\nfoo", "echo ((x\nfoo"),  # no closer: blank nothing
+    ("echo \\(( ((1))", "echo \\(( " + " " * 5),
 ])
-def test_arithmetic_is_blanked_line_by_line_with_the_offsets_kept(text, blanked):
+def test_arithmetic_is_blanked_with_the_offsets_kept(text, blanked):
     from dokimi.repos.environment.risks import _without_arithmetic
 
     assert _without_arithmetic(text) == blanked

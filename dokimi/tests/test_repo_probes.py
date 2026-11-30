@@ -667,6 +667,14 @@ def test_a_heredoc_word_of_several_pieces_closes_on_its_text_without_quotes(scri
     assert _probes(script) == expected
 
 
+@pytest.mark.parametrize(("script", "expected"), [
+    ('cat <<"E\\OF"\nnproc\nE\\OF\n', []),  # in double quotes a backslash before a letter stays: the delimiter is E\OF and the body is data
+    ('cat <<"E\\OF"\n$(nproc)\nE\\OF\nnproc', ["nproc"]),  # a quoted word expands nothing
+])
+def test_a_double_quoted_heredoc_word_keeps_a_backslash_before_a_letter(script, expected):
+    assert _probes(script) == expected
+
+
 def test_an_escaped_heredoc_word_closes_on_the_text_after_the_backslash():
     from dokimi.repos.probes import _without_heredocs
 

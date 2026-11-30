@@ -493,18 +493,34 @@ def _heredoc_labels(argv: list[str]) -> list[str]:
 _HEREDOC_START = re.compile(r"(?<!<)<<-?[ \t]*" + HEREDOC_WORD)
 
 
+_ARITHMETIC_SCAN = re.compile(r"\n|'|\"|\\.|\(\(", re.S)
+
+
 def _without_arithmetic(text: str) -> str:
-    """``text`` with each ``((...))`` of a line blanked, offsets kept: a shift ``1 << 2`` there opens no heredoc."""
+    """``text`` with each ``((...))`` blanked, offsets and newlines kept: a shift ``1 << 2`` there, on one line or over several, opens no heredoc.
+
+    A quote opens on a line and ends with it or at its mate, so a ``((`` in a quoted word opens nothing. A ``((`` with no ``))`` after it blanks nothing.
+    """
     if "((" not in text:
         return text
-    out = []
-    for line in text.split("\n"):
-        pieces, i = [], 0
-        while (at := line.find("((", i)) != -1 and (end := line.find("))", at + 2)) != -1:
-            pieces += [line[i:at], " " * (end + 2 - at)]
-            i = end + 2
-        out.append("".join(pieces) + line[i:])
-    return "\n".join(out)
+    pieces, copied, quote, pos = [], 0, "", 0
+    while (m := _ARITHMETIC_SCAN.search(text, pos)) is not None:
+        token, pos = m.group(), m.end()
+        if token == "\n" or (quote and token == quote):
+            quote = ""
+        elif token[0] == "\\":
+            pos = m.start() + 1 if quote == "'" else pos  # no escape inside single quotes
+        elif quote:
+            continue
+        elif token in ("'", '"'):
+            quote = token
+        else:
+            end = text.find("))", pos)
+            if end == -1:
+                break
+            pieces += [text[copied:m.start()], re.sub(r"[^\n]", " ", text[m.start():end + 2])]
+            copied = pos = end + 2
+    return "".join(pieces) + text[copied:]
 
 
 def _terminators(lines: list[str], wanted: set[str]) -> dict[str, list[int]]:
