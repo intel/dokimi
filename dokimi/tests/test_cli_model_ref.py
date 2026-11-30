@@ -90,3 +90,13 @@ def test_openrouter_judge_warns_about_an_ambiguous_extractor_ref(ref, model, pro
         assert "--extract-model openrouter/anthropic/claude-haiku-4" in stderr
     else:
         assert "--extract-model" not in stderr
+
+
+def test_skill_sensitivity_requires_a_model_and_keeps_its_named_provider(capsys):
+    argv = ["skill", "sensitivity", "skill:s", "--queries", "q.json"]
+    with pytest.raises(SystemExit) as exc:
+        parse_args(argv)
+    assert exc.value.code == 2
+    assert "required: --model" in capsys.readouterr().err
+    args = parse_args([*argv, "--model", "amazon-bedrock/claude-haiku-5-5"])
+    assert (args.model, args.provider) == ("claude-haiku-5-5", "amazon-bedrock")

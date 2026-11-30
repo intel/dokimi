@@ -67,10 +67,11 @@ def add_skill_sensitivity(skill_sub, positive_int) -> None:
                         help="JSON list (or one per line) of user-shaped requests that should select this "
                              "skill, written independently of it. Headings are not offered: they would set "
                              "the skill's own relevance")
-    sens_p.add_argument("--model", default=None, required=True,
-                        help="The model that picks from the cards (required: the sentence effect is measured "
-                             "through its choice)")
-    sens_p.add_argument("--provider", default=DEFAULT_ANSWER_PROVIDER, choices=PROVIDERS)
+    add_model_flag(
+        sens_p, "--model", dest="model", provider_dest="provider", providers=PROVIDERS,
+        default_model=None, default_provider=DEFAULT_ANSWER_PROVIDER, required=True,
+        help="The model that picks from the cards (required: the sentence effect is measured through its choice)",
+    )
     cli_flags.add(sens_p, "tokens", "--max-output-tokens", metavar="N", type=positive_int, default=None,
                   dest="max_tokens")
     sens_p.add_argument("--seed", type=int, default=0,

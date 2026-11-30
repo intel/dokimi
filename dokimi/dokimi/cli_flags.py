@@ -474,7 +474,8 @@ MODEL_MOVED_LEAVES: tuple[tuple[str, ...], ...] = (
     ("eval", "questions", "generate"), ("eval", "questions", "review"),
     ("eval", "score", "panel"), ("eval", "triggers", "generate"), ("evaluate",),
     ("skill", "novelty", "analyze"), ("skill", "novelty", "atoms"), ("skill", "novelty", "probe"),
-    ("skill", "routing"), ("skill", "shorten"), ("subjects", "run"), ("tools", "preference"),
+    ("skill", "routing"), ("skill", "shorten"), ("skill", "sensitivity"),
+    ("subjects", "run"), ("tools", "preference"),
 )
 
 

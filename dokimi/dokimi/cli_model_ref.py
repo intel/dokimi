@@ -61,7 +61,7 @@ class ProviderModelAction(argparse.Action):
 
 def add_model_flag(parser: argparse._ActionsContainer, option: str, *, dest: str, provider_dest: str,
                    providers: Iterable[str], default_model: object, default_provider: str | None,
-                   named_dest: str | None = None, help: str | None = None) -> argparse.Action:
+                   named_dest: str | None = None, help: str | None = None, required: bool = False) -> argparse.Action:
     """Add ``option PROVIDER/MODEL`` storing the model in ``dest`` and the provider in ``provider_dest``.
 
     ``default_provider`` is the provider a bare model (or no model) runs on, the default ``--provider`` used to be.
@@ -69,7 +69,7 @@ def add_model_flag(parser: argparse._ActionsContainer, option: str, *, dest: str
     action = parser.add_argument(
         option, dest=dest, action=ProviderModelAction, provider_dest=provider_dest, providers=tuple(providers),
         known=_KNOWN_PROVIDERS, named_dest=named_dest,
-        default=default_model, metavar="PROVIDER/MODEL", help=help,
+        default=default_model, metavar="PROVIDER/MODEL", help=help, required=required,
     )
     parser.set_defaults(**{provider_dest: default_provider})
     return action
