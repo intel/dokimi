@@ -188,7 +188,9 @@ class WorkTree:
                     if self._is_entry(p):
                         out.append(p)
                     elif len(self.skipped) == seen:  # one that could not be looked at is in ``skipped``, not here
-                        self.not_regular.append(p)
+                        self.not_regular.append(p)  # named in ``skipped`` too, so scan and budget report it (#1272)
+                        self.skipped.append(f"{p}: not a regular file; the file and anything it leads to are not counted")
+                        self.skipped_paths.append(p)
                 out.extend((rel / name).as_posix() for name in links)
             self._files = sorted(p.removeprefix("./") for p in out)
         return self._files

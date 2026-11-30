@@ -98,7 +98,7 @@ def test_resolve_names_a_fifo_as_not_a_regular_file(tmp_path, name):
 
 @needs_fifo
 def test_an_unreadable_file_is_skipped_not_named_not_regular(tmp_path, monkeypatch):
-    """#1273: a path that cannot be looked at is named in skipped only; not_regular holds just FIFOs and the like."""
+    """#1273: not_regular holds just FIFOs and the like; a path that cannot be looked at is only in skipped, as Permission denied."""
     (tmp_path / "a.md").write_text("x\n", encoding="utf-8")
     (tmp_path / "bad.md").write_text("x\n", encoding="utf-8")
     os.mkfifo(tmp_path / "pipe.md")
@@ -113,7 +113,9 @@ def test_an_unreadable_file_is_skipped_not_named_not_regular(tmp_path, monkeypat
     tree = WorkTree(tmp_path)
     assert tree.files() == ["a.md"]
     assert tree.not_regular == ["pipe.md"]
-    assert tree.skipped_paths == ["bad.md"]
+    assert dict(zip(tree.skipped_paths, tree.skipped, strict=True)) == {
+        "bad.md": "bad.md: Permission denied; the file and anything it leads to are not counted",
+        "pipe.md": "pipe.md: not a regular file; the file and anything it leads to are not counted"}
 
 
 @needs_fifo
