@@ -22,7 +22,7 @@ def _generate(tmp_path, eval_path, fmt="markdown"):
     questions.write_text('{"questions": []}', encoding="utf-8")
     args = build_parser().parse_args([
         "report", "generate", "--product", "p", "--eval", str(eval_path),
-        "--questions", str(questions), "--output", str(tmp_path / "r.md"), "--format", fmt,
+        "--questions", str(questions), "--out", str(tmp_path / "r.md"), "--format", fmt,
     ])
     args.func(args)
 
@@ -78,7 +78,7 @@ def test_an_unwritable_output_exits_2_naming_the_path(tmp_path, capsys, monkeypa
         out = tmp_path / "blocker" / "out.md"
     args = build_parser().parse_args([
         "report", "generate", "--product", "p", "--eval", str(ev),
-        "--questions", str(questions), "--output", str(out),
+        "--questions", str(questions), "--out", str(out),
     ])
     with refusal() as exc:
         args.func(args)
@@ -163,7 +163,7 @@ def test_generate_unreadable_questions_exits_2_naming_the_path(tmp_path, capsys,
         qs.mkdir()
     args = build_parser().parse_args([
         "report", "generate", "--product", "p", "--eval", str(ev),
-        "--questions", str(qs), "--output", str(tmp_path / "r.md"),
+        "--questions", str(qs), "--out", str(tmp_path / "r.md"),
     ])
     with refusal() as exc:
         args.func(args)

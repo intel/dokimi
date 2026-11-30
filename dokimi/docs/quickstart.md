@@ -70,6 +70,8 @@ See [user-flow.md](user-flow.md) for target/generalization rules.
 
 ## Pipeline
 
+On the 0.2.0 release the `--out` flags in these steps are `--output`; `--out` needs a source checkout of main.
+
 Commands use the installed CLI. For source-relative paths, run from the inner `dokimi/` package directory, not the outer checkout root. Use
 `--help` on any subcommand for the full option list.
 
@@ -117,7 +119,7 @@ LLM-validates them (threshold 60/100), and deduplicates via embeddings
 dokimi answers generate \
   --product oneTBB \
   --questions questions/oneTBB.json \
-  --output answers/oneTBB.json \
+  --out answers/oneTBB.json \
   --model gpt-6.1-sol \
   --provider openai \
   --top-k 3 \
@@ -136,7 +138,7 @@ alternative sources — see [adding-doc-source.md](adding-doc-source.md).
 dokimi eval score pointwise \
   --product oneTBB \
   --answers answers/oneTBB.json \
-  --output eval/oneTBB.json \
+  --out eval/oneTBB.json \
   --judge-model claude-sonnet-5-5 \
   --judge-provider anthropic
 ```
@@ -151,7 +153,7 @@ Multi-judge panel:
 dokimi eval score panel \
   --product oneTBB \
   --answers answers/oneTBB.json \
-  --output eval/panel/oneTBB.json
+  --out eval/panel/oneTBB.json
 ```
 
 ### Step 5 — Generate the analysis report
@@ -161,7 +163,7 @@ dokimi report generate \
   --product oneTBB \
   --eval eval/oneTBB.json \
   --questions questions/oneTBB.json \
-  --output reports/oneTBB.md \
+  --out reports/oneTBB.md \
   --format markdown
 ```
 
@@ -196,7 +198,7 @@ dokimi eval personas validate --file personas/$PRODUCT.json && \
 dokimi eval questions generate --product $PRODUCT --personas personas/$PRODUCT.json --validate && \
 dokimi answers generate --product $PRODUCT --questions questions/$PRODUCT.json --model gpt-6.1-sol && \
 dokimi eval score pointwise --product $PRODUCT --answers answers/$PRODUCT.json --judge-model claude-sonnet-5-5 --judge-provider anthropic && \
-dokimi report generate --product $PRODUCT --eval eval/$PRODUCT.json --questions questions/$PRODUCT.json --output reports/$PRODUCT.md
+dokimi report generate --product $PRODUCT --eval eval/$PRODUCT.json --questions questions/$PRODUCT.json --out reports/$PRODUCT.md
 ```
 
 Advanced manual pipeline wrapper:

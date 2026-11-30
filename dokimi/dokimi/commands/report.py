@@ -224,7 +224,7 @@ def register(sub, positive_int) -> None:
     gen_r_p.add_argument("--product", required=True, help="Product name (e.g., oneTBB)")
     gen_r_p.add_argument("--eval", required=True, help="Path to eval JSON file")
     gen_r_p.add_argument("--questions", required=True, help="Path to questions JSON file")
-    gen_r_p.add_argument("--output", default=None, help="Output file (default: reports/{product}.md)")
+    cli_flags.add(gen_r_p, "output", "--out", dest="output", default=None, help="Output file (default: reports/{product}.md)")
     gen_r_p.add_argument("--format", default="markdown", choices=["markdown", "json"], help="Output format")
     gen_r_p.set_defaults(func=cmd_report_generate)
 

@@ -72,7 +72,7 @@
 --include-resources
 --input
 --intents
---items-out
+--items-out  # tools preference: a second file beside --out (the expanded items), not the artifact; the output concept has one file per flag
 --jsonl  # catalog check --jsonl (#413 A7): one row per skill to a file; no registry concept yet; a F1b migration names it
 --judge-configs
 --judge-model
@@ -114,7 +114,7 @@
 --mode
 --no-classify
 --no-confirm-carriers
---no-json
+--no-json  # dashboard generate: skips the dashboard.json written beside DASHBOARD.md; `--json` is cli_output.v1 on stdout, not a second file
 --no-judge
 --no-known-positive  # catalog trigger-probe known-positive guard: no registry concept yet
 --no-paraphrase
@@ -128,9 +128,8 @@
 --novelty
 --novelty-artifact
 --only
---out-md
+--out-md  # the Markdown report beside --out (the JSON artifact) on every leaf that has both; `--format` names a render of one artifact, not a second path
 --outcomes  # trace consistency (#155) adds it: no registry concept yet; a F1b migration names it
---output
 --pairwise
 --pass-k  # repo compare (#155) adds it: no registry concept yet; a F1b migration names it
 --path-stability  # repo compare (#155) adds it: no registry concept yet; a F1b migration names it
@@ -165,7 +164,7 @@
 --require-validated
 --retest  # novelty retest: the second run of the same items, named by role; no registry concept yet
 --resource-roles
---results-dir
+--results-dir  # dashboard generate: the directory the eval files are read from (an input, not --out-dir); the inputs concept decides it
 --resume  # catalog check --resume (#413 A7): keep the rows already in --jsonl; no registry concept yet; a F1b migration names it
 --reviewers
 --rewrite
@@ -215,7 +214,6 @@
 --validate
 --validity
 --variants
---view-format
 --warm
 --window
 --wordings
@@ -225,7 +223,6 @@
 --work-model
 --work-output-dir
 --work-dry-run  # gates only executable-task agents; other phases still call models, so not the dry_run concept; #94 F1b
--o
 --min-sessions  # trace prefilter threshold: no registry concept yet
 --rare-max  # trace prefilter threshold: no registry concept yet
 --in-use-rate  # trace prefilter threshold: no registry concept yet

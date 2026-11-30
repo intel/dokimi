@@ -32,7 +32,7 @@ def test_an_unreadable_questions_file_exits_2_with_a_message(tmp_path, monkeypat
     elif content is not None:
         questions.write_text(content, encoding="utf-8")
     monkeypatch.setattr("sys.argv", ["dokimi", "eval", *command, "--answers", str(_arms_file(tmp_path)),
-                                     "--questions", str(questions), "--output", str(tmp_path / "out.json")])
+                                     "--questions", str(questions), "--out", str(tmp_path / "out.json")])
     with pytest.raises(SystemExit) as exc:
         cli.main()
     assert exc.value.code == 2  # bad input; 1 is the verdict code of the gates

@@ -214,6 +214,7 @@ CONCEPTS: tuple[Concept, ...] = (
         help="where results go, and the machine-readable form",
         canonical=(
             Flag("--out", "FILE", "path", meaning="the primary artifact, always a file"),
+            Flag("-o", "FILE", "path", meaning="short form of --out"),
             Flag("--out-dir", "DIR", "path", meaning="the run directory"),
             Flag("--candidate-dir", "DIR", "path", meaning="a written skill or patch"),
             Flag("--json", kind="flag", meaning="cli_output.v1 on stdout"),
@@ -452,6 +453,17 @@ FLAG_MOVES: tuple[FlagMove, ...] = (
     # Output concept (F1b): every directory is `--out-dir`, every JSON artifact is `--out`.
     FlagMove("--output-dir", "--out-dir"),
     FlagMove("--out-json", "--out"),
+    # the file every `--output` leaf writes, as `--out` (`-o` stays); other leaves keep their argparse error
+    FlagMove("--output", "--out", leaves=(
+        ("answers", "generate"), ("eval", "import"), ("eval", "judge", "agreement"), ("eval", "judge", "validate"),
+        ("eval", "judge", "wording"), ("eval", "personas", "discover"), ("eval", "questions", "analyze"),
+        ("eval", "questions", "generate"), ("eval", "questions", "refine"), ("eval", "questions", "review"),
+        ("eval", "score", "checklist"), ("eval", "score", "grounding"), ("eval", "score", "pairwise"),
+        ("eval", "score", "panel"), ("eval", "score", "pointwise"), ("eval", "score", "reference"),
+        ("report", "generate"),
+    )),
+    # The view file of `skill novelty analyze` is a render format, as `skill novelty view --format` is.
+    FlagMove("--view-format", "--format", leaves=(("skill", "novelty", "analyze"),)),
     # `--out` names a file everywhere else, so the directory leaves move on their own.
     FlagMove("--out", "--out-dir", leaves=(
         ("repo", "run"), ("repo", "reach"), ("repo", "skill-reach"),
