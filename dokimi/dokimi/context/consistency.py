@@ -152,8 +152,7 @@ def parse_run(raw: str, name: str = "", grain: str = "split") -> Run:
         main = rec.get("parent_tool_use_id") is None
         kind = rec.get("type")
         if kind == "assistant":
-            if main:
-                stop_blocked = False
+            stop_blocked = stop_blocked and not main  # a subagent's message does not end the stop
             _assistant(run, rec, message, content, main, by_id, seen_messages, grain)
         elif kind == "user":
             if _user(run, content, main, by_id):
