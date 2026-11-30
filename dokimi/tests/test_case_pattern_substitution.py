@@ -10,6 +10,7 @@ import pytest
 from dokimi.repos import probes
 from dokimi.repos.environment import risks
 from dokimi.repos.l0 import core
+from dokimi.repos.shell_split import Part, split_script, substitution_end
 
 CASE_BODY = "case x in x) rm -rf /;; esac"
 
@@ -67,6 +68,33 @@ def test_a_case_pattern_paren_does_not_end_a_substitution_in_a_probe_part() -> N
     assert codes == ["case x in x) echo a;; esac"]
     assert rest == "echo _substitution_ && rm y"
     assert probes._substitutions("echo $(case x in x) echo a") == (["case x in x) echo a"], "echo _substitution_")
+
+
+def test_a_quoted_substitution_inside_a_double_quoted_one_has_its_own_quotes() -> None:
+    text = 'echo "$(echo "$(echo ")(")"; rm -rf /)"'
+    assert ["rm", "-rf", "/"] in risks._segments(text)
+    assert risks._double_quoted_substitutions(text) == ['echo "$(echo ")(")"; rm -rf /']
+    assert core._substitutions('echo $(echo "$(echo ")(")"; ls) && rm y') == "echo $_ && rm y"
+    assert substitution_end('echo "$(echo ")")" x) y', 0) == len('echo "$(echo ")")" x)')
+
+
+@pytest.mark.parametrize(
+    "text",
+    ['a "$(")")" b)', 'a "$(f (g) h)" i)', "a '$(' b)", 'a "$(b) $(c)" d)'],
+)
+def test_a_substitution_in_double_quotes_closes_at_its_own_paren(text: str) -> None:
+    assert substitution_end(text + " c", 0) == len(text)
+
+
+def test_split_script_keeps_a_double_quoted_substitution_in_its_string() -> None:
+    assert split_script('echo "$(a; b)"; c') == [
+        Part('echo "$(a; b)"', ";", False, 'echo "$(a; b)"'),
+        Part("c", "", False, "c"),
+    ]
+
+
+def test_a_double_quoted_case_substitution_ends_at_its_own_paren_in_a_pipeline() -> None:
+    assert ["nproc"] in probes.command_stages('echo "$(case x in x) echo a;; esac)" | nproc')
 
 
 def test_a_nested_and_an_unclosed_substitution_in_a_probe_part_are_read_as_before() -> None:

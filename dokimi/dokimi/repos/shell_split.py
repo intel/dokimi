@@ -37,8 +37,10 @@ def split_script(script: str) -> list[Part]:
 
 def substitution_end(text: str, at: int) -> int:
     """The index past the ``)`` that closes a ``$(`` just before ``at``, as :func:`split_script` reads it: nested
-    parentheses counted, a ``case`` pattern's ``)`` not (``$(case $x in a) echo;; esac)``); the end if none does."""
+    parentheses counted, a ``case`` pattern's ``)`` not (``$(case $x in a) echo;; esac)``), a ``$(`` in double quotes
+    read as a substitution of its own (``$(echo "$(echo ")")")``); the end if none does."""
     splitter = _Splitter(text)
+    splitter.nested = True
     splitter.opened.append("$(")
     while at < len(text) and splitter.opened:
         at = splitter.step(at)
@@ -58,6 +60,8 @@ class _Splitter:
         self.paren = False  # the part being built holds a parenthesis
         self.tick = False  # inside a backtick substitution, a subshell as ``$( )`` is
         self.pattern_end = -1  # the index of the last ``case`` pattern's ``)``, after which a command word starts
+        self.nested = False  # read a ``$(`` in double quotes as a substitution, with its own quotes
+        self.resume: list[tuple[int, str]] = []  # per such ``$(``: how many were open before it, and the quote to resume
 
     def add(self, text: str) -> None:
         self.cur.append(text)
@@ -104,6 +108,8 @@ class _Splitter:
             self.opened.append("$(" if self.script[i - 1:i] == "$" else "(")
         elif top not in ([], ["case"]):
             self.opened.pop()
+            if self.resume and len(self.opened) == self.resume[-1][0]:
+                self.quote = self.resume.pop()[1]
         if self.script[i] == ")" and top != ["$("] and self.opened[-1:] == ["case"]:
             self.pattern_end = i
         self.cur.append(self.script[i])
@@ -141,6 +147,11 @@ class _Splitter:
         if c == "\\" and self.quote == '"' and i + 1 < len(script):
             i += 1
             self.add(script[i])
+        elif self.nested and self.quote == '"' and script.startswith("$(", i):
+            self.resume.append((len(self.opened), self.quote))
+            self.opened.append("$(")
+            self.quote = ""
+            return i + 2
         elif c == self.quote:
             self.quote = ""
         return i + 1

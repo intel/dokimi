@@ -441,7 +441,7 @@ def _substitutions(part: str) -> tuple[list[str], str]:
     them: a substitution runs as its own command, so it is no word of this one."""
     codes: list[str] = []
     rest: list[str] = []
-    i, padded = 0, part + ")"  # a ``$(`` that only the added ``)`` closes is unclosed: it ends at ``len(part)``
+    i, padded = 0, part.translate({ord(_ESC[c]): c for c in ";&|"}) + ")"  # a ``;`` in double quotes is masked, but ``esac`` follows a ``;``; a ``$(`` that only the added ``)`` closes ends at ``len(part)``
     while i < len(part):
         if part.startswith("$((", i):
             end = _close_of(part, i + 3)
