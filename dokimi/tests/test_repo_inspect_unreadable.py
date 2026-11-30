@@ -190,6 +190,7 @@ def test_9_fifo_agents_md(tmp_path):
     os.mkfifo(tmp_path / "AGENTS.md")
     data = _data(tmp_path)
     assert not _listed_silently(data, "AGENTS.md"), data["instructions"]
+    assert any("AGENTS.md" in line and "not a regular file" in line for line in data["not_observed"]), data["not_observed"]
 
 
 def test_a_readable_linked_instruction_file_is_not_flagged(tmp_path):
