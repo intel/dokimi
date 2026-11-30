@@ -224,8 +224,8 @@ jobs:
               const tried = total - c['not run'];
               const headline = missed
                 ? `⚠️ Tests miss ${missed} of ${tried} small breaks of the lines this PR changes` +
-                  (incomplete || r.capped ? ', and not every break was tried' : '')
-                : incomplete ? '⚠️ Not a clean result: the check did not finish'
+                  (incomplete ? ', and the check was not complete' : r.capped ? ', and not every break was tried' : '')
+                : incomplete ? '⚠️ Not a clean result: some breaks or tests were left out'
                 : tried === 0 ? 'No changed line could be mutated, so nothing was checked'
                 : c.killed < tried ? `⚠️ No break was missed, but only ${c.killed} of ${tried} were caught; the rest were ` +
                   'waived, timed out or errored' + (r.capped ? `, and ${r.capped} more were over the limit` : '')

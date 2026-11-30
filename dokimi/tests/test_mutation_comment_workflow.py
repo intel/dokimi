@@ -89,7 +89,8 @@ def test_a_run_that_could_not_test_is_not_shown_as_clean(tmp_path, untested, sai
         calls = _post(tmp_path, _result(survivors=(), untested=untested), comments=comments)
         body = _bodies(calls)[0]
         assert "Tests catch all" not in body and said in body
-        assert "**⚠️ Not a clean result: the check did not finish**" in body and "This is not a clean result:\n" in body
+        assert "**⚠️ Not a clean result: some breaks or tests were left out**" in body
+        assert "This is not a clean result:\n" in body and "did not finish" not in body
 
 
 def test_a_run_that_ran_out_of_time_is_not_shown_as_clean(tmp_path):
@@ -105,8 +106,14 @@ def test_survivors_of_a_run_that_ran_out_of_time_are_not_the_whole_picture(tmp_p
     result = _result()
     result["result"] = {**result["result"], "counts": {**COUNTS, "not run": 3}}
     body = _bodies(_post(tmp_path, result))[0]
-    assert "**⚠️ Tests miss 1 of 6 small breaks of the lines this PR changes, and not every break was tried**" in body
+    assert "**⚠️ Tests miss 1 of 6 small breaks of the lines this PR changes, and the check was not complete**" in body
     assert "Not the whole picture:\n- 3 breaks were not tried before the time budget ran out" in body
+
+
+def test_survivors_of_a_run_with_failing_tests_do_not_say_a_break_was_left_untried(tmp_path):
+    body = _bodies(_post(tmp_path, _result(untested={**UNTESTED, "failing_tests": 2})))[0]
+    assert "**⚠️ Tests miss 1 of 6 small breaks of the lines this PR changes, and the check was not complete**" in body
+    assert "not every break was tried" not in body
 
 
 def test_a_run_the_mutant_cap_cut_is_not_shown_as_clean_on_every_changed_line(tmp_path):
