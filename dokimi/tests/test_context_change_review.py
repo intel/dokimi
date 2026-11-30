@@ -96,3 +96,16 @@ def test_contract_order_and_status_with_an_unlabelled_write(rule, command, faile
     assert result["inconclusive_rules"] == expected
     if isinstance(args := next(iter(rule.values())), list) and args[0] == args[1]:
         assert result["per_run"]["r"] == [f"{next(iter(rule))}: write -> write"]
+
+
+@pytest.mark.parametrize("source, label", [
+    ("source .venv/bin/activate", "modify"),
+    (". '/opt/my env/bin/activate' >/dev/null", "modify"),
+    ("source ./environment.sh", ""),
+    ('source "$ENV/bin/activate"', ""),
+])
+def test_literal_virtualenv_activation_does_not_lose_the_directory(source, label):
+    run = parse_run(_trace_in_workspace(("Read", {"file_path": "/w/tests/a.py"}),
+                                        ("Bash", {"command": source}),
+                                        ("Bash", {"command": "echo > tests/a.py"})))
+    assert run.events[-1].change == label

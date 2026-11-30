@@ -121,7 +121,7 @@ def _walk(lead: str, base: list[str], lock: int, target: str, physical: bool) ->
 def _runs_dir(outer: str, dirs: Collection[str] = _DIRS, functions: Collection[str] = ()) -> bool:
     """Whether a part's text, or its outer text (:class:`~dokimi.repos.shell_split.Part`), runs a directory builtin, as
     ``cd $(...)`` and ``X="a b" cd "$D"`` do, or may (:func:`_may_run_dir`), but for a virtualenv's activate
-    (``source .venv/bin/activate > /dev/null``: :func:`_activates`); a subshell ``(cd x; ...)`` has no such
+    (``source .venv/bin/activate > /dev/null``: :func:`activates_virtualenv`); a subshell ``(cd x; ...)`` has no such
     text, so it changes nothing outside itself. Text shlex cannot split is read word by word (:func:`_unquoted`): its
     command word counts, and when a quote up to it does not close (``X="a b c" cd``), any builtin's name in it counts.
     ``dirs`` are those names: ``_DIRS``, and the script's functions that name one (``f > log`` of ``f() { cd x; }``);
@@ -142,7 +142,7 @@ def _runs_dir(outer: str, dirs: Collection[str] = _DIRS, functions: Collection[s
         return False
     if told is not None and not all(told[:len(words) - len(rest) + at + 1]):
         return any(w in dirs for w in words)
-    return not via_env and rest[at] in dirs and not _activates(rest[at], rest[at + 1:], literal=True)
+    return not via_env and rest[at] in dirs and not activates_virtualenv(rest[at], rest[at + 1:], literal=True)
 
 
 def _may_run_dir(words: list[str], timed: bool) -> bool:
@@ -308,7 +308,7 @@ def _past_time(words: list[str]) -> int:
     return 0 if any(i is not None and i < len(words) and words[i] in _DIRS for i in (at, loose)) else at
 
 
-def _activates(name: str, args: list[str], literal: bool = False) -> bool:
+def activates_virtualenv(name: str, args: list[str], literal: bool = False) -> bool:
     """Whether ``name`` and its unquoted ``args`` are ``source`` or ``.`` of a virtualenv's activate script and nothing
     more but redirections (``> /dev/null``): one operand whose last two components are ``bin/activate``
     (``.venv/bin/activate``, ``"/opt/v/bin/activate"``); ``literal``: one with no expansion (not ``$V/bin/activate``), for
@@ -336,10 +336,10 @@ def _is_cd(part: str) -> bool:
 
 
 def _is_activate(part: str) -> bool:
-    """Whether ``part`` sources a virtualenv's activate script (:func:`_activates`), past what the walker skips; a
+    """Whether ``part`` sources a virtualenv's activate script (:func:`activates_virtualenv`), past what the walker skips; a
     quoted operand is one word (``source 'my env/bin/activate'``), as the walker reads it."""
     words, via_env, _, _ = _command_words(_split(part), _time_keyword(part))
-    return not via_env and bool(words) and _activates(words[0], words[1:])
+    return not via_env and bool(words) and activates_virtualenv(words[0], words[1:])
 
 
 def _split(part: str) -> list[str]:
@@ -353,11 +353,11 @@ def _split(part: str) -> list[str]:
 
 def _loses(name: str, words: list[str], conditional: bool, timed: bool, via_env: bool = False) -> bool:
     """Whether the followed command ``words``, run as ``name``, leaves the directory not known: a ``pushd``, ``popd``,
-    ``eval``, ``source`` or ``.`` (not of an activate script, :func:`_activates`), a ``cd`` that may not run
+    ``eval``, ``source`` or ``.`` (not of an activate script, :func:`activates_virtualenv`), a ``cd`` that may not run
     (``conditional``), or a part not fully followed (:func:`_may_run_dir`), but for one a child runs (``via_env``:
     ``env command -p cd sub`` runs a program, so it moves no shell)."""
     if name in _DIR_LOST:
-        return not _activates(name, words[1:])
+        return not activates_virtualenv(name, words[1:])
     return (conditional and name == "cd") or (not via_env and _may_run_dir(words, timed))
 
 

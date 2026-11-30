@@ -19,6 +19,7 @@ import re
 import shlex
 from pathlib import Path
 
+from dokimi.repos.shell_words import activates_virtualenv
 from dokimi.text_spans import HEREDOC_WORD, HeredocPattern, quote_after
 
 #: Separators between commands, and what each says about the status a call reports: ``a && b`` fails
@@ -483,7 +484,9 @@ def _directory_words(segment: str) -> tuple[list[str], bool]:
     if words[:1] in (["builtin"], ["command"]):
         offset = 2 if words[1:2] in (["--"], ["-p"]) else 1
         words = words[offset:]
-    return (words if words and words[0] in _DIRECTORY_COMMANDS else []), cdpath
+    if words and words[0] in _DIRECTORY_COMMANDS and not activates_virtualenv(words[0], words[1:], literal=True):
+        return words, cdpath
+    return [], cdpath
 
 
 def _literal_cd(directory: str | None, words: list[str], segment: str, cdpath: bool) -> str | None:
