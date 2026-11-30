@@ -18,7 +18,7 @@
     "dokimi/commands/benchmark.py::cmd_benchmark_preflight": {"complexity": 12},
     "dokimi/commands/catalog.py::cmd_catalog_trigger_set": {"complexity": 14},
     "dokimi/commands/evaluate.py::cmd_eval_judge_validity": {"complexity": 13},
-    "dokimi/commands/judge_reliability.py::cmd_eval_cross_judge": {"complexity": 29, "rationale": "pre-existing when the gate was introduced"},
+    "dokimi/commands/judge_reliability.py::cmd_eval_cross_judge": {"complexity": 27, "rationale": "pre-existing when the gate was introduced"},
     "dokimi/commands/report.py::cmd_report_model_compare": {"complexity": 12},
     "dokimi/commands/tools.py::cmd_tools_preference": {"complexity": 11},
     "dokimi/context/trace.py::_apply": {"complexity": 15},

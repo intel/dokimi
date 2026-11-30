@@ -15,7 +15,6 @@ from dokimi.defaults import (ANSWERING_METHOD_VERSION, DEFAULT_ANSWER_MODEL, DEF
                              answers_method_version as answers_method_version_of)
 from dokimi.eval.stats import paired_summary
 from dokimi.mcp.factory import create_doc_source_client, resolve_library_id_for_product
-from dokimi.records import ASK, outcome_of
 from dokimi.utils import InputError, key_bytes, read_json_input, refuse_device, same_evaluator
 
 logger = logging.getLogger(__name__)
@@ -430,11 +429,8 @@ class EvaluationPipeline:
         
         # Summary stats over the complete pairs, the numbers the reports print for the same file.
         summary = paired_summary(evaluations)
-        ask_count = sum(outcome_of(row) == ASK for row in evaluations)
-        noun = "question" if ask_count == 1 else "questions"
-        ask_note = f" ({ask_count} ask {noun} left out, own rubric)" if ask_count else ""
-        # Questions scored in one arm only (a retrieval miss is left unjudged, a judge may fail)
-        # are in none of the averages: say how many, so the line is not read as covering all.
+        ask_count = len(evaluations) - summary.total
+        ask_note = f" ({ask_count} ask question{'s' if ask_count != 1 else ''} left out, own rubric)" if ask_count else ""
         results["steps"]["evaluation"]["paired"] = summary.paired
         results["steps"]["evaluation"]["unpaired"] = summary.unpaired
 

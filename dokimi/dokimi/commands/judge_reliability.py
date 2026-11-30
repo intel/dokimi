@@ -282,10 +282,34 @@ def cmd_eval_judge_wording(args: argparse.Namespace) -> None:
         sys.exit(1)
 
 
+def _agreement_judge_specs(args: argparse.Namespace, records):
+    """Validate judges on the CLI and report which questions are outside agreement."""
+    from dokimi.eval.cross_judge import scored_answers
+    from dokimi.records import ASK
+
+    specs = [j.strip() for j in (args.judges or "").split(",") if j.strip()]
+    if not specs:
+        return
+    _require_arms(args.answers, records, "eval judge agreement --judges")
+    jobs = scored_answers(records)  # refuse a blank question before the probe call
+    ask_count = sum(row.expected_outcome == ASK for row in records)
+    if ask_count:
+        noun = "question" if ask_count == 1 else "questions"
+        print(f"Skipped {ask_count} ask {noun} in judge agreement (own rubric).", file=sys.stderr)
+    _check_judge_temperature([(m, p) for p, _, m in (s.partition("/") for s in specs) if m and p in JUDGE_PROVIDERS],
+                             args.judge_temperature)
+    for spec in dict.fromkeys(specs):
+        provider, _, model = spec.partition("/")
+        if not model or provider not in JUDGE_PROVIDERS:
+            raise InputError(f"--judges entry '{spec}' must be provider/model, provider in {JUDGE_PROVIDERS}")
+        if jobs or not ask_count:
+            yield spec, provider, model
+
+
 def cmd_eval_cross_judge(args: argparse.Namespace) -> None:
     """Score the same arms under several judges and label each arm's verdict."""
     from dokimi.eval.cross_judge import (
-        CrossJudgeReport, coverage_measure, pairwise_measure, score_measure, scored_answers,
+        CrossJudgeReport, coverage_measure, pairwise_measure, score_measure,
         stored_measure, unreproducible_arms,
     )
     from dokimi.eval.question_text import ground_truth_from_topics
@@ -390,24 +414,7 @@ def cmd_eval_cross_judge(args: argparse.Namespace) -> None:
                   for p in args.pairwise or []]
     from_files += [_result_measure(p, "questions", list, coverage_measure) for p in args.checklist or []]
     validity = [_load_json_object(v, "summary")["summary"] for v in args.validity or []]
-    specs = [j.strip() for j in (args.judges or "").split(",") if j.strip()]
-    has_answers_to_score = True
-    if specs:
-        _require_arms(args.answers, records, "eval judge agreement --judges")
-        jobs = scored_answers(records)  # refuse a blank question before the probe call
-        ask_count = sum(row.expected_outcome == ASK for row in records)
-        if ask_count:
-            noun = "question" if ask_count == 1 else "questions"
-            print(f"Skipped {ask_count} ask {noun} in judge agreement (own rubric).", file=sys.stderr)
-            has_answers_to_score = bool(jobs)
-    _check_judge_temperature([(m, p) for p, _, m in (s.partition("/") for s in specs) if m and p in JUDGE_PROVIDERS],
-                             args.judge_temperature)
-    for spec in dict.fromkeys(specs):
-        provider, _, model = spec.partition("/")
-        if not model or provider not in JUDGE_PROVIDERS:
-            raise InputError(f"--judges entry '{spec}' must be provider/model, provider in {JUDGE_PROVIDERS}")
-        if not has_answers_to_score:
-            continue
+    for spec, provider, model in _agreement_judge_specs(args, records):
         warn_recorded_self_judge(data, [(model, provider)], "eval judge agreement")
         print(f"Scoring with {spec} ...", flush=True)
         judge = Judge(model=model, provider=provider, temperature=args.judge_temperature)
