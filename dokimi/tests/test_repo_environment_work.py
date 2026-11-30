@@ -19,6 +19,19 @@ def test_heredoc_starts_are_scanned_once_whatever_their_number(monkeypatch):
     assert work_ratio(searched, lambda k: risks._segments(one_line(k)), 125) <= WORK_LIMIT
 
 
+def test_heredocs_opened_on_one_line_are_linear(monkeypatch):
+    """Heredocs opened on one line read their bodies in turn: the characters `_segments` is handed per body and the start pattern reads grow 16x for 16x the heredocs (counted, #1071)."""
+    hostile = lambda n: "bash " + " ".join(f"<<L{i}" for i in range(n)) + "\n" + "".join(f"echo x{i}\nL{i}\n" for i in range(n))
+    commands = [" ".join(argv) for argv in risks._segments(hostile(3))]
+    handed = count_calls(monkeypatch, risks, "_segments")
+    searched = count_pattern(monkeypatch, risks, "_HEREDOC_START")
+    handed_ratio = work_ratio(handed, lambda n: risks._segments(hostile(n)), 100)
+    searched_ratio = work_ratio(searched, lambda n: risks._segments(hostile(n)), 100)
+    assert commands.count("echo x1") == 1
+    assert handed_ratio < WORK_LIMIT
+    assert searched_ratio < WORK_LIMIT
+
+
 def test_an_overlong_quoted_line_is_never_handed_to_shlex(tmp_path, monkeypatch):
     """A hook line over the cap is split without shlex, whose scan of an unbalanced quote is quadratic."""
     import shlex
