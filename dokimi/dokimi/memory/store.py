@@ -46,6 +46,12 @@ _BACKTICK_RUN = re.compile(r"(?<!`)`+(?!`)")
 _BLANKS = re.compile(_WS)
 _ANGLE_LINK = re.compile(r"\]\(" + _WS + r"<[^<>\n]*>(?:\s+(?:\"[^\"]*\"|'[^']*'|\([^()]*\)))?" + _WS + r"\)")  # the title grammar of _MD_LINK
 _TITLE_CLOSED = re.compile(r"[ \t]+(?:\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|\((?:\\.|[^()\\])*\))\s*$")
+_TITLE_CLOSER = {'"': '"', "'": "'", "(": ")"}
+_TITLE_BODY = {  # what _TITLE_CLOSED reads between the opener and the closer, one line at a time
+    '"': re.compile(r"(?:\\.|[^\"\\])*"),
+    "'": re.compile(r"(?:\\.|[^'\\])*"),
+    "(": re.compile(r"(?:\\.|[^()\\])*"),
+}
 
 
 class MemoryStoreError(ValueError):
@@ -223,14 +229,32 @@ def _title_spans(lines: list[str], begin: list[int], defs: dict[int, re.Match]) 
     out = []
     for k, d in defs.items():
         joined = d.end() > len(lines[k])  # the destination, and so the title, is on line k + 1
-        for end in range(k + 1 + joined, len(lines) + 1):  # a title may run over later lines, up to a blank line
-            head = "\n".join(lines[k:end])
-            if _TITLE_CLOSED.match(head[d.end(2):]):
-                out.append((begin[k] + d.end(2), begin[k] + len(head)))
-                break
-            if end == len(lines) or not lines[end].strip():
-                break
+        col = d.end(2) - (len(lines[k]) + 1 if joined else 0)
+        if (last := _title_last_line(lines, k + joined, col)) is not None:
+            out.append((begin[k] + d.end(2), begin[last] + len(lines[last])))
     return out
+
+
+def _title_last_line(lines: list[str], row: int, col: int) -> int | None:
+    """The line where the title that starts after ``col`` on ``lines[row]`` closes, as ``_TITLE_CLOSED`` reads it.
+
+    Each line is read once, up to a blank line. The first closer decides: only blanks may follow it on its line.
+    """
+    rest = lines[row][col:]
+    text = rest.lstrip(" \t")  # the destination ends at a blank, so the opener follows one
+    if text[:1] not in _TITLE_CLOSER:
+        return None
+    body, closer = _TITLE_BODY[text[0]], _TITLE_CLOSER[text[0]]
+    pos = col + len(rest) - len(text) + 1
+    while True:
+        line = lines[row]
+        stop = body.match(line, pos).end()  # type: ignore[union-attr]  # the body may be empty: it always matches
+        if stop < len(line):  # a closer, or what no title holds: a `(`, or a backslash that ends the line
+            return row if line[stop] == closer and not line[stop + 1:].strip() else None
+        row += 1
+        if row == len(lines) or not lines[row].strip():
+            return None
+        pos = 0
 
 
 def _angle_link_end(line: str, pos: int, before: str | _Above = "") -> int | None:
@@ -494,6 +518,8 @@ class _BlankedLine:
 
 def _blank_inline(line: str, closes_ahead: bool, pos: int = 0, before: str | _Above = "") -> tuple[str, str, re.Match | None]:
     """Blank the code spans and the comments of ``line``, left to right: whichever starts first holds the text after it.
+
+    ``before`` is the paragraph above, as a string or an ``_Above``.
 
     Returns the line, the kind of a comment it leaves open, and a backtick run left unpaired on the line (its
     span may close on a later line). A comment opened mid-line with no ``-->`` in its paragraph

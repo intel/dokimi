@@ -15,7 +15,6 @@ import re
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
-from functools import partial
 from typing import Any
 
 import pytest
@@ -26,7 +25,8 @@ from dokimi.eval.degrade import _replace_code_blocks
 from dokimi.external.online_checks import _BLOCK_START, _BLOCK_START_RE, _distinct_urls
 from dokimi.external.skill_markdown import code_spans, link_pieces
 from dokimi.memory.store import _blank_inline, _code_span, _escaped
-from tests.growth_timing import FACTOR, GROWTH_LIMIT, growth
+from tests.growth_timing import FACTOR
+from tests.work_count import WORK_LIMIT, Tally, work_ratio
 
 
 @dataclass(frozen=True)
@@ -270,16 +270,17 @@ def _production(name: str) -> Callable[[str], Any]:
 
 SHAPES = [_runs, _runs_then_pairs, _runs_on_two_lines, _runs_between_pairs]
 COUNTED = ["online_checks", "skill_markdown"]
-TIMED = [name for name in NAMES if name not in COUNTED]
+SCANNED = [name for name in NAMES if name not in COUNTED]
 
 
-# Test-narrowed: count scanner reads on these shapes. Skill Markdown also times a paragraph whose byte count grows linearly.
+# Test-narrowed: count scanner reads on these shapes, as the two sites above do (#1235). Skill Markdown also counts the reads of a paragraph whose byte count grows linearly.
 @pytest.mark.parametrize("shape", SHAPES)
-@pytest.mark.parametrize("name", TIMED)
-def test_runs_with_no_closer_are_read_in_linear_time(name: str, shape: Callable[[int], str]) -> None:
-    _same(name, shape(9))
-    ratio, _ = growth(lambda k: partial(_production(name), shape(k)), 25)
-    assert ratio < GROWTH_LIMIT
+@pytest.mark.parametrize("name", SCANNED)
+def test_runs_with_no_closer_are_read_in_linear_time(
+    monkeypatch: pytest.MonkeyPatch, name: str, shape: Callable[[int], str],
+) -> None:
+    counts = _scan_read_counts(name, shape, monkeypatch)
+    assert 0 < counts[0] and counts[1] <= 2 * FACTOR * counts[0], counts
 
 
 def _scan_read_counts(
@@ -315,14 +316,20 @@ def test_skill_markdown_reads_runs_in_linear_work(monkeypatch: pytest.MonkeyPatc
     assert 0 < counts[0] and counts[1] <= 2 * FACTOR * counts[0], counts
 
 
-def test_skill_markdown_reads_a_paragraph_without_rescanning_per_span() -> None:
-    def timed(k: int) -> Callable[[], tuple[list[str], list[str]]]:
-        paragraph = "See `guide.md` and [the docs](guide.md). " * k
-        return lambda: link_pieces([paragraph])
+def test_skill_markdown_reads_a_paragraph_without_rescanning_per_span(monkeypatch: pytest.MonkeyPatch) -> None:
+    def pieces(k: int) -> tuple[list[str], list[str]]:
+        return link_pieces(["See `guide.md` and [the docs](guide.md). " * k])
 
-    ratio, result = growth(timed, 25)
-    assert result == (["guide.md"], ["guide.md"])
-    assert ratio < GROWTH_LIMIT
+    assert pieces(9) == (["guide.md"], ["guide.md"])
+    reads = Tally()
+    read = _Runs.read
+
+    def counting(self: _Runs) -> bool:
+        reads.size += 1
+        return read(self)
+
+    monkeypatch.setattr(_Runs, "read", counting)
+    assert work_ratio(reads, pieces, 25) < WORK_LIMIT
 
 
 @pytest.mark.parametrize("shape", SHAPES)

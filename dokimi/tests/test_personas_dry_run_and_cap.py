@@ -34,7 +34,7 @@ def _cli(monkeypatch, *argv: str) -> int:
 
 
 def _discover(monkeypatch, out, *extra: str) -> int:
-    return _cli(monkeypatch, "eval", "personas", "discover", "--product", "lib", "--output", str(out),
+    return _cli(monkeypatch, "eval", "personas", "discover", "--product", "lib", "--out", str(out),
                 "--provider", "openai", "--description", "A library", *extra)
 
 
@@ -97,7 +97,7 @@ def test_dry_run_on_a_repo_reads_the_repo_but_saves_no_analysis(tmp_path, monkey
     monkeypatch.setattr(PersonaAnalyzer, "analyze_repository", read_repo)
     out = tmp_path / "personas" / "lib.json"
     code = _cli(monkeypatch, "eval", "personas", "discover", "--product", "lib", "--repo", "o/r",
-                "--output", str(out), "--save-analysis", "--dry-run")
+                "--out", str(out), "--save-analysis", "--dry-run")
     assert code == 0 and reads == ["o/r"]
     assert not out.parent.exists()  # neither the personas file nor the analysis next to it
     assert "Dry run" in capsys.readouterr().out
@@ -156,7 +156,7 @@ def test_a_refused_cap_on_a_repo_writes_no_analysis(tmp_path, monkeypatch, no_cl
     monkeypatch.setattr(PersonaAnalyzer, "analyze_repository", lambda _self, _repo: {"description": "x"})
     out = tmp_path / "personas" / "lib.json"
     code = _cli(monkeypatch, "eval", "personas", "discover", "--product", "lib", "--repo", "o/r",
-                "--output", str(out), "--save-analysis", "--max-usd", "0.001")
+                "--out", str(out), "--save-analysis", "--max-usd", "0.001")
     assert code == EXIT_INCONCLUSIVE
     assert not out.parent.exists()  # no analysis file either: the cap refused before anything was written
 
@@ -176,7 +176,7 @@ def test_a_capped_run_that_may_call_builds_the_generator_before_writing_the_anal
     monkeypatch.setattr(personas_cmd, "PersonaGenerator", missing_llm)
     out = tmp_path / "personas" / "lib.json"
     code = _cli(monkeypatch, "eval", "personas", "discover", "--product", "lib", "--repo", "o/r",
-                "--output", str(out), "--save-analysis", "--max-usd", "1")
+                "--out", str(out), "--save-analysis", "--max-usd", "1")
     assert code == 5 and not out.parent.exists()  # the cap let the call through; nothing is left behind
 
 
@@ -192,7 +192,7 @@ def test_a_dry_run_fails_where_the_real_run_would_without_the_llm_dependency(tmp
     monkeypatch.setattr(PersonaAnalyzer, "analyze_repository", read_repo)
     monkeypatch.setattr(generator_mod, "LANGCHAIN_AVAILABLE", False)
     code = _cli(monkeypatch, "eval", "personas", "discover", "--product", "lib", "--repo", "o/r",
-                "--output", str(tmp_path / "lib.json"), "--dry-run")
+                "--out", str(tmp_path / "lib.json"), "--dry-run")
     assert code == 5 and reads == [] and not (tmp_path / "lib.json").exists()
 
 
@@ -210,7 +210,7 @@ def test_a_plain_run_builds_the_generator_before_any_repo_read(tmp_path, monkeyp
     monkeypatch.setattr(PersonaAnalyzer, "analyze_repository", read_repo)
     monkeypatch.setattr(personas_cmd, "PersonaGenerator", missing_llm)
     code = _cli(monkeypatch, "eval", "personas", "discover", "--product", "lib", "--repo", "o/r",
-                "--output", str(tmp_path / "personas" / "lib.json"), "--save-analysis")
+                "--out", str(tmp_path / "personas" / "lib.json"), "--save-analysis")
     assert code == 5 and reads == []  # the crash exit; GitHub was not read and no analysis file was written
     assert not (tmp_path / "personas").exists()
 

@@ -59,8 +59,8 @@ from .guidance_arms import GUIDANCE_SKILL_DESCRIPTION, _apply_as_skill, _apply_f
 from .guidance_format import FORMATS
 from .guidance_history import arm_rev_history, record_imports
 from .harness_profile import HarnessProfile
-from .manifest import RepoManifest, _is_within, match_glob
-from .overlay_paths import _link_target, _overlay_targets, _path_hits, _supplies_a_file  # noqa: F401
+from .manifest import RepoManifest, is_within, match_glob
+from .overlay_paths import overlay_targets, path_hits, supplies_a_file
 from .overlays import overlay_names, overlay_of
 from .skill_dirs import only_empty_dirs
 from .source import (GitTree, RepoSource, RepoTree, SourceError, cache_path, clone_once, default_cache_dir,
@@ -327,7 +327,7 @@ def _export(tree: RepoTree, dest: Path, only: str | None, exclude: str | None) -
         files = tree.files()  # fills ``tree.skipped``
         refuse_skipped(tree, only, exclude, tmp)  # a workspace that silently lacks files would run an agent on a partial repo
         for rel in files:
-            if only and not _is_within(rel, only):
+            if only and not is_within(rel, only):
                 continue
             target = tmp / rel
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -499,8 +499,8 @@ def _apply_arm(ws: Path, env: dict[str, str], git_dir: Path, manifest: RepoManif
 
 def _dropped_overlays(ws: Path, env: dict[str, str], matched: list[str], arm: str) -> dict[Path, str]:
     """The overlays the globs miss (a setup patch's too), by canonical path; refused before any unlink."""
-    return _overlay_targets(ws, [p for p in _workspace_files(ws, env)
-                                 if overlay_of(p) is not None and p not in matched], arm)
+    return overlay_targets(ws, [p for p in _workspace_files(ws, env)
+                               if overlay_of(p) is not None and p not in matched], arm)
 
 
 def _apply_removal(ws: Path, env: dict[str, str], git_dir: Path, manifest: RepoManifest, arm: Arm,
@@ -595,7 +595,7 @@ def _kept_overlays(ws: Path, tracked: list[str], own: str) -> list[str]:
     if not kept:
         raise PrepError(f"guidance:overlay: the base has no AGENTS.{own}.md to keep")
     for rel in kept:  # the arm keeps it, so it must supply a file: a dangling, cyclic or directory link does not
-        if not _supplies_a_file(ws, rel):
+        if not supplies_a_file(ws, rel):
             raise PrepError(f"guidance:overlay: {rel} does not resolve to a usable file in the workspace")
     return kept
 
@@ -603,14 +603,14 @@ def _kept_overlays(ws: Path, tracked: list[str], own: str) -> list[str]:
 def _refuse_dangling(ws: Path, tracked: list[str], listed: set[str], gone: set[Path]) -> None:
     """Refuse a path of the base that runs through an overlay the arm removes: the base would dangle."""
     for rel in tracked:
-        if rel not in listed and _path_hits(ws, rel, gone):
+        if rel not in listed and path_hits(ws, rel, gone):
             raise PrepError(f"guidance:overlay: {rel} resolves through an overlay the arm removes; "
                             "the base would dangle")
 
 
 def _check_removable(ws: Path, targets: dict[Path, str]) -> None:
     """Refuse a removal that leaves the base without a file, or that would remove a directory."""
-    if not _supplies_a_file(ws, "AGENTS.md"):  # the base is kept too, so it must supply a file as well
+    if not supplies_a_file(ws, "AGENTS.md"):  # the base is kept too, so it must supply a file as well
         raise PrepError("guidance:overlay: AGENTS.md does not resolve to a usable file in the workspace")
     for canon, rel in targets.items():  # all checks before the first unlink: a refusal leaves the workspace as it was
         if canon.is_dir() and not canon.is_symlink():
@@ -622,7 +622,7 @@ def _apply_overlay(ws: Path, tracked: list[str], own: str) -> tuple[list[str], d
     either (the arm's cell would be the base alone, or an overlay with no base to sit beside)."""
     kept = _kept_overlays(ws, tracked, own)
     listed = [p for p in tracked if overlay_of(p) not in (None, own)]
-    targets = _overlay_targets(ws, listed)
+    targets = overlay_targets(ws, listed)
     if targets:  # the walk is only needed when some overlay is removed
         _refuse_dangling(ws, tracked, set(listed), set(targets))
     _check_removable(ws, targets)
@@ -647,7 +647,7 @@ def _guidance_at(git_dir: Path, manifest: RepoManifest,
         # a name Windows cannot decode would take the key of the real file its replacement characters spell
         if kind == "blob" and (path := exact_path_text(raw_path)) is not None:
             entries[path] = (mode, oid)
-    found = sorted(p for p in entries if not _is_within(p, eval_dir)
+    found = sorted(p for p in entries if not is_within(p, eval_dir)
                    and any(match_glob(g, p) for g in manifest.guidance_globs))
     links, chains = {}, {}
     for path in found:
@@ -672,7 +672,7 @@ def _link_chain(git_dir: Path, entries: dict[str, tuple[str, str]], path: str, s
         target = posixpath.normpath(posixpath.join(posixpath.dirname(target), dest))
         if dest.startswith("/") or target == ".." or target.startswith("../"):
             raise PrepError(f"guidance {path} at {sha[:12]} links out of the tree ({dest})")
-        if _is_within(target, eval_dir):
+        if is_within(target, eval_dir):
             raise PrepError(f"guidance {path} at {sha[:12]} links into eval_dir {eval_dir}")
         chain.append(target)
     # the final entry is a file: still a link after the loop is a cycle, no entry a dangling link
@@ -699,7 +699,7 @@ def _apply_patch(ws: Path, env: dict[str, str], manifest: RepoManifest, arm: Arm
     changed = sorted(p for p in status[1::2] if p)
     eval_dir = manifest.run_paths()[0]
     # the patch's own paths too: a file .gitignore hides is written but never staged
-    inside = sorted(p for p in set(changed) | touched if _is_within(p, eval_dir))
+    inside = sorted(p for p in set(changed) | touched if is_within(p, eval_dir))
     if inside:  # the agent must not see an eval_dir, not even a patched-in one
         raise PrepError(f"arm {arm}: patch {arm.patch_path} writes into eval_dir {eval_dir}: {', '.join(inside)}")
     # a written file .gitignore hides is in the workspace, not in start_sha: still a file the arm wrote

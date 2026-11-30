@@ -11,14 +11,15 @@ split by artifact: ``fit`` is four artifacts, ``held`` the other three.
 
 Each run's calls are priced from the profile and compared with the tokens the run billed, so the
 check isolates the profile from the call-count model (atoms and escalations) that
-``test_novelty_tiers.py`` holds to its October runs.
+``test_novelty_tiers.py`` holds to its October runs. The last test projects the atoms, extractor
+calls and dollars of every run from its spans and tokens, as ``--dry-run`` does (#1370).
 """
 
 from __future__ import annotations
 
 import pytest
 
-from dokimi.novelty.tiers import CALL_TOKENS, EXTRACTOR_TOKENS, call_tokens
+from dokimi.novelty.tiers import CALL_TOKENS, EXTRACTOR_TOKENS, call_tokens, resolve_settings
 
 #: Row: id, half, spans, artifact tokens, tier (``None`` untiered), atoms after the cap,
 #: ``{role: (calls, input, output tokens)}``, billed USD. Numbers only; see the module docstring.
@@ -124,3 +125,29 @@ def test_held_out_roles_priced_from_their_calls_within_20_percent():
         for role in PRICES:
             assert _projected(row, role) == pytest.approx(_measured(row, role), rel=0.20), (
                 row[0], role)
+
+
+#: Error bounds of the dry-run (#1370). The worst row is n13: atoms +41%, extractor calls +74%,
+#: dollars +57%; at 23 tokens per atom and share 0.5 it was +104%, +217%, +168% (n14 +67%, +144%, +104%).
+ATOM_TOLERANCE = 0.45
+CALL_TOLERANCE = 0.80
+DOLLAR_TOLERANCE = 0.60
+
+
+@pytest.mark.parametrize("row", PROFILE_RUNS, ids=[row[0] for row in PROFILE_RUNS])
+def test_the_dry_run_projects_every_run_of_2026_11_28_within_the_stated_error(row):
+    name, _, spans, tokens, tier, atoms, roles, billed = row
+    bill = resolve_settings(tier, {}).estimate(spans, n_tokens=tokens, budgets=(0.75, 0.5))
+    cap = bill["atom_cap"]
+    projected = bill["estimate"]
+    # A run at (or one under) the cap says only that the artifact has at least that many atoms.
+    if atoms >= cap - 2:
+        assert projected["n_atoms"] == cap, name
+    else:
+        assert abs(projected["n_atoms"] - atoms) <= ATOM_TOLERANCE * atoms, name
+    if tier != "triage":
+        measured = roles["extractor"][0]
+        assert abs(projected["by_role"]["extractor"] - measured) <= CALL_TOLERANCE * measured, name
+    expected_usd = sum(_priced(role, calls, *call_tokens(role, tokens, tier))
+                       for role, calls in projected["by_role"].items())
+    assert abs(expected_usd - billed) <= DOLLAR_TOLERANCE * billed, name
