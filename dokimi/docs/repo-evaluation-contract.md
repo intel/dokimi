@@ -488,7 +488,7 @@ The `name` in a skill's `SKILL.md` has to equal its directory name. A skill is r
 any cell runs if it holds a link that copying cannot take (out of the skill,
 dangling, looping, to a directory) or a file that is not regular. Preparation
 also refuses to write through a `.claude` or `.claude/skills` the repository
-ships as a link. A batch records the content of each skill arm it ran
+ships as a link. A directory at the skill's target that holds only empty directories is replaced; one with a directory under it that cannot be listed is refused as a preparation error, not read as empty. A batch records the content of each skill arm it ran
 (`_eval/skills.json`), so resuming it with another path of the same
 directory name, or with edited skill content, is refused.
 
@@ -955,7 +955,9 @@ own code has both, and the grader cannot read the base to tell them from the age
 report only the `assert False` kind, along with the repository's own unreachable branches. A task that needs these
 guarded checks them in its own `grade` entry point.
 `reference/` is optional. The task's `oracle` copies its `reference/` directory, when it has one, over the
-workspace, so a reference repair is what gets graded; its answer is empty. Without `reference/` the grade
+workspace, so a reference repair is what gets graded; its answer is empty. A directory of `reference/` that
+cannot be listed makes the `oracle` fail with a `ValueError` naming it, and a directory of the workspace that
+cannot be listed leaves the run not graded (the error is in `grade.json`), not read as a smaller tree. Without `reference/` the grade
 reads the listed files as they are, and the self-check (§4.3) runs the null step only: the untouched
 listed files must fail, since there is no reference repair for the oracle step to pass.
 It runs mypy in-process in the grading container, so the image's `python3`

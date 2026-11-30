@@ -84,6 +84,23 @@ class DashboardData:
         )
 
 
+def _result_files(root: Path) -> List[Path]:
+    """The evaluation result files under ``root``: ``eval/*.json``, then ``eval_*.json``, then
+    ``evaluations/*.json`` at any depth, as three ``rglob`` calls list them, except that a directory
+    that cannot be listed raises its OSError where ``rglob`` skips it. An ``eval`` or ``evaluations`` that is a symlink
+    to a directory is read through, as ``rglob`` names it. A ``root`` that is not a directory has none."""
+    if not root.is_dir():
+        return []
+    from dokimi.digest_entries import listed_entries
+
+    rels = [(path, path.relative_to(root)) for path in listed_entries(root)]
+    for path, rel in list(rels):
+        if (rel.match("eval") or rel.match("evaluations")) and path.is_symlink() and path.is_dir():
+            rels.extend((child, rel / child.name) for child in path.iterdir())
+    return [path for pattern in ("eval/*.json", "eval_*.json", "evaluations/*.json")
+            for path, rel in rels if rel.match(pattern)]
+
+
 class ResultsAggregator:
     """Scan a results directory and build DashboardData."""
 
@@ -100,9 +117,7 @@ class ResultsAggregator:
             return DashboardData(generated_at=now, products=[])
 
         # Find all eval JSON files matching orchestrator output pattern (eval/{product}.json)
-        eval_files = list(self.results_dir.rglob("eval/*.json")) + \
-                     list(self.results_dir.rglob("eval_*.json")) + \
-                     list(self.results_dir.rglob("evaluations/*.json"))
+        eval_files = _result_files(self.results_dir)
 
         # Deduplicate
         seen = set()

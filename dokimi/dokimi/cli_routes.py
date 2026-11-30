@@ -73,6 +73,7 @@ ROOTS: tuple[Root, ...] = (
     Root("benchmark", "The loop"),
     Root("dashboard", "The loop"),
     Root("arms", "The loop"),
+    Root("delivery", "Subjects"),
     Root("subjects", "The loop"),
     Root("tasks", "The loop"),
     Root("explore", "The loop"),
@@ -90,6 +91,9 @@ ROOTS: tuple[Root, ...] = (
 )
 
 LEAVES: tuple[Leaf, ...] = (
+    Leaf(("delivery", "release"), FREE),
+    Leaf(("delivery", "scan"), PAID),
+    Leaf(("delivery", "report"), FREE),
     Leaf(("evaluate",), PAID),
     Leaf(("baseline", "save"), FREE),
     Leaf(("baseline", "list"), FREE),
@@ -122,6 +126,7 @@ LEAVES: tuple[Leaf, ...] = (
     Leaf(("catalog", "trigger-probe"), PAID),
     Leaf(("docs", "check"), FREE, "Run the static benchmark spec and save a snapshot"),
     Leaf(("docs", "compare"), FREE, "Compare two saved benchmark snapshots"),
+    Leaf(("docs", "llms-txt"), FREE, "Check an llms.txt file: structure, positioning sections, size"),
     Leaf(("skill", "novelty", "analyze"), PAID),
     Leaf(("skill", "novelty", "atoms"), PAID),
     Leaf(("skill", "novelty", "probe"), PAID),
@@ -135,6 +140,7 @@ LEAVES: tuple[Leaf, ...] = (
     Leaf(("catalog", "routing"), PAID),
     Leaf(("catalog", "novelty"), PAID),
     Leaf(("catalog", "routing-compare"), FREE),
+    Leaf(("catalog", "repair-receipt"), FREE),
     Leaf(("repo", "scan"), FREE),
     Leaf(("repo", "inspect"), FREE),
     Leaf(("repo", "fetch"), FREE),

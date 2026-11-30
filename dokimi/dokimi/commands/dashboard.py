@@ -22,7 +22,10 @@ def cmd_dashboard_generate(args: argparse.Namespace) -> None:
 
     print(f"Scanning results in: {results_dir}")
     aggregator = ResultsAggregator(results_dir)
-    data = aggregator.aggregate()
+    try:
+        data = aggregator.aggregate()
+    except OSError as exc:  # a directory under the results that cannot be listed
+        raise InputError(f"cannot list the results in {results_dir}: {exc}") from exc
 
     if not data.products:
         raise InputError("No evaluation results found. Run benchmark first.")
