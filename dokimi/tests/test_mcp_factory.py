@@ -299,7 +299,7 @@ def test_context7_refuses_a_bad_configured_value(tmp_path, monkeypatch, body):
         create_doc_source_client("context7", cache_dir=tmp_path / "c")
 
 
-@pytest.mark.parametrize("body", ["context7: [\n", "[1]\n", "products: 5\n"])
+@pytest.mark.parametrize("body", ["context7: [\n", "[1]\n", "[]\n", "false\n", "0\n", "products: 5\n"])
 def test_context7_refuses_an_unreadable_config(tmp_path, monkeypatch, body):
     """#1291: a config that does not parse, or has the wrong root, is an input error, not a traceback."""
     from dokimi.utils import InputError

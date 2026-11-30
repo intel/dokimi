@@ -48,6 +48,10 @@ def _context7_settings() -> dict:
 
     path = runtime_config_path()
     try:
+        # the loader reads a falsy root (`[]`, `false`, `0`) as an empty mapping, so the root is checked here first
+        root = yaml.safe_load(path.read_text(encoding="utf-8"))
+        if root is not None and not isinstance(root, dict):
+            raise ValueError(f"products config root must be a mapping: {path}")
         block = load_products_config(path).context7
         block = {} if block is None else block
     except (yaml.YAMLError, ValueError, OSError) as exc:
