@@ -229,7 +229,10 @@ less than 7 days old; if a security fix is newer than that, its vulnerability PR
 fails to resolve, so regenerate the lock by hand without the flag. The docs lock
 and the tools locks (`requirements-ci.lock.txt`, `requirements-mutation.lock.txt`,
 `requirements-fuzz.lock.txt`) are constrained to the main one,
-so regenerate them (command in each header) after the main lock changes too;
+so regenerate them (command in each header, the docs lock after the tools lock)
+after the main lock changes too; on a `renovate/**` branch the
+`conda-lock-renovate.yml` workflow does it (`scripts/resolve_stacked_locks.py`,
+without `--upgrade`), by hand anywhere else.
 `tests/test_dependency_locks.py` fails while a pin they share differs.
 
 Renovate (`.github/renovate.json5`) proposes updates on Mondays for releases at
@@ -238,8 +241,9 @@ major, a monthly lock refresh, and security fixes as soon as an advisory
 appears. A pre-commit hook rev and the tool's pin in `requirements-ci.txt` (the
 tools lock CI and `.agent-eval/Dockerfile` install) come in one PR of their own
 for ruff and zizmor, with ruff's pin in the dev extra too; gitleaks in
-the gitleaks pin in `ci.yml` follows the same rule. Renovate refreshes
-`requirements-docs.lock.txt` with the other locks; pip-audit in CI audits it too.
+the gitleaks pin in `ci.yml` follows the same rule. Renovate compiles the main
+lock, but not the stacked ones in constraint order (it skips the fuzz lock), so the
+workflow above re-solves them on its branch; pip-audit in CI audits them too.
 
 Guidelines:
 
