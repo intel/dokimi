@@ -24,7 +24,14 @@ _BEFORE = {
     "--max-usd": ["tools", "preference", "--groups", "g.json"],
     "skill-coverage --max-usd": ["eval", "skill-coverage", "SKILL.md", "evals.json"],
     "novelty --max-usd": ["skill", "novelty", "analyze", "--artifact", "skill:x"],
+    "repo run --max-usd": ["repo", "run", "src", "--arm", "guidance:none", "--model", "m", "--name", "b"],
+    "--max-usd-per-cell": ["repo", "run", "src", "--arm", "guidance:none", "--model", "m", "--name", "b"],
+    "--reps": ["repo", "run", "src", "--arm", "guidance:none", "--model", "m", "--name", "b"],
+    "hits judge --max-usd": ["repo", "hits", "judge", "batch", "--judge", "anthropic/m"],
 }
+
+# The flags whose argparse dest is not their name.
+_DEST = {"repo run --max-usd": "max_batch_usd", "--max-usd-per-cell": "budget"}
 
 ACCEPTED = [
     ("--rare-max", "0", 0),
@@ -41,6 +48,11 @@ ACCEPTED = [
     ("--max-usd", "1e3", 1000.0),
     ("skill-coverage --max-usd", "1e3", 1000.0),
     ("novelty --max-usd", "0.01", 0.01),
+    ("repo run --max-usd", "0.5", 0.5),
+    ("repo run --max-usd", "1e3", 1000.0),
+    ("--max-usd-per-cell", "2", 2.0),
+    ("hits judge --max-usd", "0.25", 0.25),
+    ("--reps", "3", 3),
 ]
 
 REFUSED = [
@@ -76,6 +88,21 @@ REFUSED = [
     ("novelty --max-usd", "-1", "must be a positive number of USD, got '-1'"),
     ("novelty --max-usd", "nan", "must be a positive number of USD, got 'nan'"),
     ("novelty --max-usd", "abc", "must be a positive number of USD, got 'abc'"),
+    ("repo run --max-usd", "0", "must be a positive number of USD, got '0'"),
+    ("repo run --max-usd", "-1", "must be a positive number of USD, got '-1'"),
+    ("repo run --max-usd", "nan", "must be a positive number of USD, got 'nan'"),
+    ("repo run --max-usd", "inf", "must be a positive number of USD, got 'inf'"),
+    ("repo run --max-usd", "abc", "invalid _usd value: 'abc'"),
+    ("--max-usd-per-cell", "0", "must be a positive number of USD, got '0'"),
+    ("--max-usd-per-cell", "-inf", "must be a positive number of USD, got '-inf'"),
+    ("--max-usd-per-cell", "abc", "invalid _usd value: 'abc'"),
+    ("hits judge --max-usd", "0", "must be a positive number of USD, got '0'"),
+    ("hits judge --max-usd", "nan", "must be a positive number of USD, got 'nan'"),
+    ("hits judge --max-usd", "abc", "invalid _usd value: 'abc'"),
+    ("--reps", "0", "must be >= 1, got 0"),
+    ("--reps", "-01", "must be >= 1, got -01"),
+    ("--reps", "abc", "expected an integer, got 'abc'"),
+    ("--reps", "1.5", "expected an integer, got '1.5'"),
 ]
 
 
@@ -87,7 +114,7 @@ def _parse(key: str, value: str):
 @pytest.mark.parametrize(("key", "value", "expected"), ACCEPTED)
 def test_a_flag_takes_the_number_its_value_names(key, value, expected):
     flag, ns = _parse(key, value)
-    parsed = getattr(ns, flag.lstrip("-").replace("-", "_"))
+    parsed = getattr(ns, _DEST.get(key, flag.lstrip("-").replace("-", "_")))
     assert parsed == expected and type(parsed) is type(expected)
 
 
