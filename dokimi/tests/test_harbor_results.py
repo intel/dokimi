@@ -138,6 +138,24 @@ def test_agent_run_scores_harbor_agent_timeout_as_a_failed_attempt(tmp_path):
     assert row["verdict"] == "FAIL" and row["points"] == 0
 
 
+@pytest.mark.parametrize("verified", [False, True])
+def test_agent_run_needs_all_multistep_rewards_after_harbor_agent_timeout(tmp_path, verified):
+    from dokimi.agent_run.container import container_evidence
+
+    def timed_out(trial):
+        step = trial["step_results"][1]
+        step["exception_info"] = {"exception_type": "AgentTimeoutError"}
+        if verified:
+            step["verifier_result"] = {"rewards": {"reward": 1.0}}
+
+    result = _run(tmp_path, _harbor_writes("multistep", edit=timed_out))
+    assert result.metrics["reward_after_exception"] == 1.0
+    row = container_evidence(result, tmp_path, tmp_path, [])
+    assert row["verdict"] == ("PASS" if verified else "FAIL")
+    if not verified:
+        assert row["points"] == 0
+
+
 def test_a_step_that_raised_errors_a_multi_step_trial(tmp_path):
     """Measured with Harbor 0.20.0 (``multistep`` fixture, agent ``oracle``): step-2's
     setup.sh failed, the exception is on that step only, and the top-level reward is

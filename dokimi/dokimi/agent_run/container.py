@@ -53,7 +53,8 @@ def _assessment(result: HarnessResult, root: Path) -> dict[str, Any]:
         return inconclusive("container session timed out before a checker verdict")
     if metrics.get("solver_error") or (result.reward is None and not solver_timeout):
         return inconclusive("container agent or verifier produced no usable verdict")
-    if solver_timeout and (docker_timed_out or result.reward is None and "reward_after_exception" not in metrics):
+    if solver_timeout and (docker_timed_out or metrics.get("missing_step_verdict")
+                           or result.reward is None and "reward_after_exception" not in metrics):
         # These harness results contain no verifier verdict, but the agent exhausted its budget.
         return {"verdict": "FAIL", "points": 0, "reason": "agent timed out"}
     try:

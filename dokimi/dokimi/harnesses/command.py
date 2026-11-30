@@ -288,9 +288,7 @@ def read_harbor_job(jobs_dir: Path | None, returncode: int) -> tuple[float | Non
     # beside a real failure does not hide it.
     exception = next((i for i in raised if not _is_verifier_timeout(i)), None)
     if exception:
-        metrics.update(_harbor_exception_metrics(exception, raised))
-        if reward is not None:
-            metrics["reward_after_exception"] = reward
+        metrics.update(_harbor_exception_metrics(exception, raised, steps, reward))
         return None, metrics
     if reward is None:
         metrics["error"] = "harbor: trial result.json has no verifier_result.rewards.reward"
@@ -298,7 +296,8 @@ def read_harbor_job(jobs_dir: Path | None, returncode: int) -> tuple[float | Non
     return reward, metrics
 
 
-def _harbor_exception_metrics(exception: Any, raised: list[Any]) -> dict[str, Any]:
+def _harbor_exception_metrics(exception: Any, raised: list[Any], steps: list[dict],
+                              reward: float | None) -> dict[str, Any]:
     info = exception if isinstance(exception, dict) else {}
     kind = str(info.get("exception_type") or "unknown")
     message = str(info.get("exception_message") or "").strip().splitlines()
@@ -307,6 +306,11 @@ def _harbor_exception_metrics(exception: Any, raised: list[Any]) -> dict[str, An
         metrics["error"] += f": {message[0][:200]}"
     if all(isinstance(item, dict) and item.get("exception_type") == "AgentTimeoutError" for item in raised):
         metrics["solver_timeout"] = True
+        if any(_harbor_reward(step) is None for step in steps):
+            # The top-level reward can average only the steps that reached verification.
+            metrics["missing_step_verdict"] = True
+    if reward is not None:
+        metrics["reward_after_exception"] = reward
     return metrics
 
 
