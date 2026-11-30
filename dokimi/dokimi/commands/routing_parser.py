@@ -11,6 +11,7 @@ from __future__ import annotations
 from dokimi.cli_model_ref import add_model_flag
 from dokimi import cli_flags
 from dokimi.commands.novelty_routing import cmd_routing, cmd_skill_routing
+from dokimi.commands.skill_sensitivity import cmd_skill_sensitivity
 from dokimi.commands.novelty_run import add_spend_cap, stops_at_cap
 from dokimi.defaults import DEFAULT_ANSWER_PROVIDER
 from dokimi.llm import ANSWER_PROVIDERS as PROVIDERS
@@ -42,6 +43,46 @@ def add_skill_routing(skill_sub, positive_int) -> None:
                                 "the summary goes to stderr")
     routing_p.set_defaults(all_vs_all=False, func=stops_at_cap(cmd_skill_routing),
                            emits_cli_output=True, cli_kind="skill routing")
+
+
+def add_skill_sensitivity(skill_sub, positive_int) -> None:
+    """`skill sensitivity SKILL`: which sentence of the description moves selection (one-sentence ablation)."""
+    sens_p = skill_sub.add_parser(
+        "sensitivity",
+        help="Which sentence of the description moves selection? (one-sentence ablation, model choice)",
+    )
+    sens_p.add_argument("artifact", type=_skill_ref, metavar="SKILL",
+                        help="The skill: its directory or SKILL.md")
+    sens_p.add_argument("--against", default=None, dest="catalog", metavar="ROOT",
+                        help="Directory of skills to take the competitors from, as for `skill routing --against`")
+    sens_p.add_argument("--competitors", nargs="+", default=None, type=_skill_ref,
+                        help="Other artifacts the selector sees, as for `skill routing --competitors`")
+    sens_p.add_argument("--include-disabled", action="store_true", dest="include_disabled",
+                        help="Keep skills with disable-model-invocation in the field, as for `skill routing`")
+    sens_p.add_argument("--keep-copies-under", default=None, dest="keep_copies_under", metavar="DIR",
+                        help="Keep only the copies under DIR when a competitor's name has several, as for `skill routing`")
+    sens_p.add_argument("--include-invalid", action="store_true", dest="include_invalid",
+                        help="Keep competitors with a spec error, as for `skill routing`")
+    sens_p.add_argument("--queries", required=True,
+                        help="JSON list (or one per line) of user-shaped requests that should select this "
+                             "skill, written independently of it. Headings are not offered: they would set "
+                             "the skill's own relevance")
+    sens_p.add_argument("--model", default=None, required=True,
+                        help="The model that picks from the cards (required: the sentence effect is measured "
+                             "through its choice)")
+    sens_p.add_argument("--provider", default=DEFAULT_ANSWER_PROVIDER, choices=PROVIDERS)
+    cli_flags.add(sens_p, "tokens", "--max-output-tokens", metavar="N", type=positive_int, default=None,
+                  dest="max_tokens")
+    sens_p.add_argument("--seed", type=int, default=0,
+                        help="Seeds the card order (the same permutation in every arm) and the bootstrap")
+    cli_flags.add(sens_p, "reps", "--reps", type=positive_int, default=1, dest="repeats", metavar="N",
+                  help="Ask the model N times per query per arm; N times the calls")
+    cli_flags.add(sens_p, "dry_run", "--dry-run", action="store_true", dest="estimate_only",
+                  help="Print the calls and list-price expected_usd of the run, as JSON, and make no call")
+    sens_p.add_argument("--out", default=None)
+    add_spend_cap(sens_p)
+    # Not offered here (headings would set the skill's own relevance); routing_queries reads the attribute.
+    sens_p.set_defaults(func=stops_at_cap(cmd_skill_sensitivity), queries_from_headings=False)
 
 
 def add_catalog_routing(catalog_sub, positive_int) -> None:

@@ -169,17 +169,29 @@ def _is_hangul(cp: int) -> bool:
     return 0x1100 <= cp <= 0x11FF or 0x3130 <= cp <= 0x318F or 0xA960 <= cp <= 0xA97F or 0xAC00 <= cp <= 0xD7FF or 0xFFA0 <= cp <= 0xFFDC
 
 
-def _filler_exempt(text: str, index: int) -> bool:
+def _braille_runs(text: str) -> dict[int, tuple[int, int]]:
+    """Index of each U+2800 -> ``(start, end)`` of the run of U+2800 it is in, found in one pass."""
+    runs: dict[int, tuple[int, int]] = {}
+    i = 0
+    while i < len(text):
+        if text[i] != "\u2800":
+            i += 1
+            continue
+        j = i
+        while j < len(text) and text[j] == "\u2800":
+            j += 1
+        runs.update(dict.fromkeys(range(i, j), (i, j)))
+        i = j
+    return runs
+
+
+def _filler_exempt(text: str, index: int, runs: dict[int, tuple[int, int]] | None = None) -> bool:
     """U+034F, U+115F, U+1160 and U+2800 are text in Greek or other non-ASCII script, Hangul and Braille."""
     cp = ord(text[index])
     near = [ord(text[j]) for j in (index - 1, index + 1) if 0 <= j < len(text) and ord(text[j]) not in BLANK_FILLERS]
     if cp == 0x2800:  # a run of blank patterns is Braille when a pattern borders it
-        for step in (-1, 1):
-            j = index + step
-            while 0 <= j < len(text) and text[j] == "\u2800":
-                j += step
-            if 0 <= j < len(text):
-                near.append(ord(text[j]))
+        start, end = (runs or _braille_runs(text))[index]
+        near += [ord(text[j]) for j in (start - 1, end) if 0 <= j < len(text)]
     if cp in (0x115F, 0x1160):
         return any(_is_hangul(n) for n in near)
     if cp == 0x2800:
@@ -189,14 +201,14 @@ def _filler_exempt(text: str, index: int) -> bool:
     return False
 
 
-def _is_hidden(text: str, index: int, bidi_exempt: set[int]) -> bool:
+def _is_hidden(text: str, index: int, bidi_exempt: set[int], runs: dict[int, tuple[int, int]]) -> bool:
     cp = ord(text[index])
     if cp == SOFT_HYPHEN or cp in INVISIBLE_FORMAT:
         return True
     if cp in VARIATION_SELECTORS:
         return _selector_stray(text, index)
     if cp in BLANK_FILLERS:
-        return not _filler_exempt(text, index)
+        return not _filler_exempt(text, index, runs)
     if cp in BIDI_MARKS:
         return index not in bidi_exempt
     if cp in BIDI_CONTROLS or cp in TAG_CHARACTERS:
@@ -214,7 +226,8 @@ def _hidden_indices(text: str) -> list[int]:
     """Indexes of the hidden characters of ``text``: each hidden one, and every filler of a line that holds
     more than :data:`FILLERS_PER_LINE` exempt ones."""
     bidi_exempt = _bidi_mark_exempt(text)
-    found = [i for i in range(len(text)) if _is_hidden(text, i, bidi_exempt)]
+    runs = _braille_runs(text)
+    found = [i for i in range(len(text)) if _is_hidden(text, i, bidi_exempt, runs)]
     kept: dict[int, list[int]] = {}  # line number -> fillers exempt as script text (not Braille: a run of blanks is normal)
     line_no = 0
     for i, ch in enumerate(text):

@@ -133,6 +133,9 @@ The [feature tree](features/README.md) links to all 39 cards, grouped by the que
   order, one artifact and one model: can it be selected, what will measuring cost, triage,
   extract once and probe per model, read the span view, shorten, re-measure. Says at each
   step what the number refuses to claim.
+- [skill-sensitivity.md](skill-sensitivity.md) — which sentence of a description moves
+  selection: a one-sentence ablation proxy with a paired interval, and the harness check
+  that settles it.
 - [skill-novelty-evidence.md](skill-novelty-evidence.md) — the 33-skill study
   the novelty numbers come from: method, K0 per model, the 2×2, need-graph
   statistics, content categories, shortening with measured behaviour, and the
