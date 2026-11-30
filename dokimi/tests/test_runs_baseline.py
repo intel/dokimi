@@ -466,7 +466,7 @@ def test_a_pointer_that_links_out_of_the_root_is_not_read(root, monkeypatch, cap
 
 @pytest.mark.skipif(sys.platform == "win32", reason="a symlink needs a privilege on Windows")
 @pytest.mark.parametrize("argv", [["baseline", "save", "main", A], ["baseline", "rm", "main"],
-                                  ["gc", "--older-than", "0d", "--keep-baselines"]])
+                                  ["gc", "--older-than", "0d", "--keep-baselines"], ["baseline", "list"]])
 def test_a_lock_that_links_out_of_the_root_is_neither_made_nor_taken(
         root, monkeypatch, capsys, tmp_path, argv):
     (root / ".baselines").mkdir()
@@ -541,6 +541,22 @@ def test_a_store_that_is_a_windows_junction_is_refused_on_any_python(root, monke
     assert os.listdir(directory) == []
 
 
+@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0,
+                    reason="root opens a file of mode 000; Windows has no such mode")
+@pytest.mark.parametrize("argv", [["baseline", "list"], ["baseline", "save", "main", B]])
+def test_a_lock_that_cannot_be_opened_exits_2(root, monkeypatch, capsys, argv):
+    # docs/runs.md, Exit codes: a .baselines/ that cannot be locked, list's lock included
+    _run(monkeypatch, capsys, "baseline", "save", "main", A)
+    (root / ".baselines" / ".lock").chmod(0)
+    try:
+        code, out, err = _run(monkeypatch, capsys, *argv)
+    finally:
+        (root / ".baselines" / ".lock").chmod(0o644)
+
+    assert (code, out, err) == (2, "", "Error: results/.baselines/: cannot lock: Permission denied\n")
+    assert _pointer(root, "main") == A + "\n"
+
+
 def test_runs_list_does_not_walk_the_pointers(root, monkeypatch, capsys):
     _run(monkeypatch, capsys, "baseline", "save", "main", A)
 
@@ -569,6 +585,7 @@ LOCK_REFUSED = "Error: results/.baselines/: cannot lock: not a directory\n"
     (["gc", "--older-than", "0d", "--keep-baselines"], LOCK_REFUSED),
     (["baseline", "save", "main", A], LOCK_REFUSED),
     (["baseline", "rm", "main"], "Error: no baseline main under the runs root results/\n"),
+    (["baseline", "list"], LOCK_REFUSED),
 ])
 def test_a_baselines_store_that_is_a_file_exits_2_and_changes_nothing(
         root, monkeypatch, capsys, argv, message):

@@ -79,19 +79,67 @@ def locked(root: Path) -> Iterator[None]:
     exist), waiting while another process holds it. Raises ``InputError`` when the store or its
     lock cannot be made or taken (a file at ``.baselines``, no permission)."""
     directory = store(root)
-    with contextlib.ExitStack() as stack:
-        try:
-            directory.mkdir(exist_ok=True)
-            fd = _open_unlinked(directory / LOCK, os.O_RDWR | os.O_CREAT)
-            stack.callback(os.close, fd)
-            _lock(fd)  # ENOLCK on a file system that does not lock
-        except OSError as exc:
-            reason = "not a directory" if isinstance(exc, FileExistsError) else exc.strerror or str(exc)
-            raise InputError(f"{plain(directory.as_posix())}/: cannot lock: {reason}") from exc
-        try:
-            yield
-        finally:
-            _unlock(fd)
+    try:
+        directory.mkdir(exist_ok=True)
+    except OSError as exc:
+        raise _cannot_lock(directory, exc) from exc
+    try:
+        fd = _take(directory, os.O_RDWR | os.O_CREAT, shared=False)
+    except FileNotFoundError as exc:  # the store went since mkdir
+        raise _cannot_lock(directory, exc) from exc
+    try:
+        yield
+    finally:
+        _release(fd)
+
+
+@contextlib.contextmanager
+def read_locked(root: Path) -> Iterator[None]:
+    """Hold the lock shared (POSIX; exclusive on Windows) once a save has made it, and make no file:
+    Windows refuses to replace or remove a pointer a reader holds open, so a read must not overlap
+    a save or rm. Raises ``InputError`` as :func:`locked` does."""
+    directory = store(root)
+    fd: int | None
+    try:
+        fd = _take(directory, os.O_RDONLY, shared=True)
+    except FileNotFoundError:  # no save yet, or no store
+        fd = None
+    try:
+        yield
+    finally:
+        if fd is not None:
+            _release(fd)
+
+
+def _cannot_lock(directory: Path, exc: OSError) -> InputError:
+    """One message for every way the lock fails: a file at ``.baselines``, no permission, a link."""
+    not_a_dir = isinstance(exc, (FileExistsError, NotADirectoryError))
+    reason = "not a directory" if not_a_dir else exc.strerror or str(exc)
+    return InputError(f"{plain(directory.as_posix())}/: cannot lock: {reason}")
+
+
+def _take(directory: Path, flags: int, shared: bool) -> int:
+    """Open ``directory/.lock`` with ``flags`` and lock it. Raises ``FileNotFoundError`` for a missing
+    one, the caller's to judge, and ``InputError`` (:func:`_cannot_lock`) for any other failure."""
+    try:
+        fd = _open_unlinked(directory / LOCK, flags)
+    except FileNotFoundError:
+        raise
+    except OSError as exc:
+        raise _cannot_lock(directory, exc) from exc
+    try:
+        _lock(fd, shared=shared)  # ENOLCK on a file system that does not lock
+    except OSError as exc:
+        os.close(fd)
+        raise _cannot_lock(directory, exc) from exc
+    return fd
+
+
+def _release(fd: int) -> None:
+    try:
+        _unlock(fd)
+    finally:
+        os.close(fd)
 
 
 def _open_unlinked(path: Path, flags: int) -> int:
@@ -228,24 +276,8 @@ def listed(root: Path) -> Listing:
     """:func:`read_all` holding the lock once a save has made it: Windows refuses to replace or
     remove a pointer a reader holds open, so a list must not overlap a save or rm. It makes no file.
     Raises ``InputError`` as :func:`read_all` does, and when the lock cannot be taken."""
-    directory = store(root)
-    try:
-        fd = _open_unlinked(directory / LOCK, os.O_RDONLY)
-    except FileNotFoundError:  # no save yet, or no store
+    with read_locked(root):
         return read_all(root)
-    except OSError as exc:
-        raise InputError(f"{plain(directory.as_posix())}/: cannot lock: {exc.strerror or exc}") from exc
-    try:
-        try:
-            _lock(fd, shared=True)
-        except OSError as exc:
-            raise InputError(f"{plain(directory.as_posix())}/: cannot lock: {exc.strerror or exc}") from exc
-        try:
-            return read_all(root)
-        finally:
-            _unlock(fd)
-    finally:
-        os.close(fd)
 
 
 def held_runs(root: Path) -> dict[str, str]:
