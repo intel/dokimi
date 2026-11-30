@@ -12,12 +12,14 @@ from __future__ import annotations
 import os
 import sys
 import tomllib
+from functools import partial
 from pathlib import Path
 
 import pytest
 
 from dokimi.external import read_skill_manifest, review_skill_dir, review_skills
 from dokimi.external.content_checks import DATA_FILE, MAX_BYTES, _text_files
+from tests.growth_timing import GROWTH_LIMIT, growth
 
 
 def _skill(root: Path, rel: str, body: str = "# Body\n", files: dict[str, str] | None = None) -> Path:
@@ -931,10 +933,8 @@ def test_front_matter_of_a_bundled_file_is_not_decoded(tmp_path):
 
 def test_a_long_run_of_blank_braille_patterns_is_scanned_in_linear_time():
     """#1285: 20000 U+2800 in one line took about 20 s, because each one walked its whole run to find the neighbours."""
-    import time
-
     from dokimi.external.content_checks import _hidden_indices
 
-    start = time.perf_counter()
-    assert _hidden_indices("x" + "⠀" * 20000) == list(range(1, 20001))
-    assert time.perf_counter() - start < 5
+    ratio, found = growth(lambda k: partial(_hidden_indices, "x" + "\u2800" * k), 500)
+    assert found == list(range(1, 8001))
+    assert ratio < GROWTH_LIMIT
