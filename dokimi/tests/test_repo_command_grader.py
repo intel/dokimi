@@ -366,3 +366,9 @@ def test_a_reference_patch_or_hidden_test_path_must_stay_in_the_task(tmp_path):
     assert command.task_problems({"commands": [{"argv": ["x"]}], "hidden_tests": ["../escape.py"]})
     with pytest.raises(ValueError, match="setup_patch"):
         command.oracle({"commands": [{"argv": ["x"]}], "setup_patch": "../x.patch"}, tmp_path / "task")
+
+
+def test_null_reference_and_hidden_fields_are_absent_not_problems():
+    base = {"commands": [{"argv": ["x"]}]}
+    assert command.task_problems({**base, "setup_patch": None, "setup_patches": None}) == []
+    assert command.task_problems({**base, "hidden_files": [], "hidden_tests": ["../escape.py"]})
