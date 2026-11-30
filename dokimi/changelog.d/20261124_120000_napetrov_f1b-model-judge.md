@@ -13,4 +13,7 @@ SPDX-License-Identifier: Apache-2.0
   panel entries. `--extract-model` takes `PROVIDER/MODEL` too (`--extract-provider` is gone),
   and `eval judge agreement --judges a,b` becomes `--judge a --judge b`. A bare model still
   uses the command's default provider. Moved flag spellings print migration guidance and exit 2.
+  With an explicit OpenRouter judge, a qualified `--extract-model anthropic/MODEL` now selects
+  Anthropic and prints a warning. Use `--extract-model openrouter/anthropic/MODEL` to keep
+  the OpenRouter endpoint. The same applies to an `openai/` extractor prefix.
   Part of #94 (F1b).

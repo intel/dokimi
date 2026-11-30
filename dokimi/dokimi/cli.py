@@ -411,7 +411,20 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     if provider in llm_cli.BACKENDS and llm_cli.BACKENDS[provider].any_model and model is not None \
             and not getattr(args, "model_named", True) and not getattr(args, "matrix_cells", None):
         parser.error(f"pass --model {provider}/<MODEL>: the default {model!r} is an API model")
+    _warn_extractor_provider(args)
     return args
+
+
+def _warn_extractor_provider(args: argparse.Namespace) -> None:
+    provider = getattr(args, "extract_provider", None)
+    if args.judge_provider_named and getattr(args, "judge_provider", None) == "openrouter" and provider in (
+        "anthropic", "openai",
+    ):
+        ref = args.extract_model
+        if not ref.startswith(f"{provider}/"):
+            ref = f"{provider}/{ref}"
+        print(f"WARNING: --extract-model {ref} selects {provider}. To keep the extractor on OpenRouter, "
+              f"pass --extract-model openrouter/{ref}", file=sys.stderr)
 
 
 def _emits_cli_output(args: argparse.Namespace) -> bool:
