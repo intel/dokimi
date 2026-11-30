@@ -711,3 +711,21 @@ def test_a_task_md_a_scan_cannot_read_is_reported_and_the_scan_goes_on(tmp_path)
         task_md.chmod(0o644)
     assert (found["hb"].format, found["t"].format) == ("harbor", "unknown")
     assert found["t"].problems == [f"cannot read: [Errno 13] Permission denied: '{task_md}'"]
+
+
+@pytest.mark.skipif(os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+                    reason="needs POSIX permissions that bind the user (root lists a mode-111 directory)")
+def test_a_directory_a_scan_cannot_list_is_reported_and_the_scan_goes_on(tmp_path, capsys):
+    _write(tmp_path / "ok" / "task.md", "---\nname: ok\n---\nhi\n")
+    _write(tmp_path / "sub" / "mytask" / "task.md", "---\nname: mytask\n---\nhi\n")
+    (tmp_path / "sub").chmod(0o111)
+    try:
+        found = {r.path.name: r for r in inspect_path(tmp_path)}
+        _run(["eval", "inspect", str(tmp_path)])
+    finally:
+        (tmp_path / "sub").chmod(0o755)
+    assert (found["ok"].format, found["sub"].format, found["sub"].kind) == ("task-md", "unknown", "unknown")
+    assert found["sub"].problems[0].startswith("cannot read: ") and str(tmp_path / "sub") in found["sub"].problems[0]
+    out = capsys.readouterr().out.splitlines()
+    assert any(line.startswith(f"{tmp_path / 'sub'}\tunknown\tunknown") for line in out)
+    assert any(line.startswith("  problem: cannot read: ") for line in out)

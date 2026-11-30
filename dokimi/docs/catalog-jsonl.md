@@ -19,7 +19,7 @@ One JSON object on stdout (`--kind skills`; a `--kind all` scan also has `tasks`
 | `tasks` | array | task rows, empty unless `--kind tasks` or `--kind all` |
 | `rates` | object | number of repositories and skills, with per-skill and per-repository shares by state and finding code (see [external content](external-content.md)) |
 | `online` | object | only with `--online`: the network checks' summary |
-| `listing` | object | `chars`, the total of the rows' `listing_chars` (a mirror with the same name and `content_sha256` counts once; a name whose copies differ is left out); with `--listing-budget` also `budget` and `over_budget` |
+| `listing` | object | `chars`, the total of the rows' `listing_chars` (a mirror with the same name and `content_sha256` counts once; a name whose copies differ is left out); with `--listing-budget` also `budget` and `over_budget`, and when over the cap and the warning is not ignored (`--ignore listing-over-budget`) `largest`: the fewest largest entries (`name`, `chars`) that cover the excess, at most five, with `excess`, `covered` (what those entries cover) and `top3_covered`, `top5_covered` and their shares `top3_share`, `top5_share` |
 | `granularity` | object | only without `--per-skill`: the merge and split hints |
 
 ## `--per-skill --jsonl PATH`
@@ -54,6 +54,14 @@ A finding object has three keys: `level` (`note`, `warn` or `error`), `code` (on
 [finding codes](finding-codes.md)) and `message` (text for people; it may be reworded between
 versions, so match on `code`). A `script-crlf` or `script-syntax` finding also has `script`, the
 script's path relative to the skill directory.
+
+A finding has two more keys only when the check knows them: `line`, a 1-based line number, and `path`,
+the file the finding is about relative to the skill directory (with `/` separators), set for a finding
+about a bundled script. `line` counts lines in `path` when `path` is present, else in the skill's
+`SKILL.md`. The links and paths in the body (`link-missing`, `link-escapes-skill`, `path-missing`,
+`path-escapes-skill`) name the first line the check reads that holds them (fenced code is skipped);
+`name-*`, `description-too-long` and `frontmatter-unknown-key` name the line of the key.
+`install-unpinned` is one finding per skill and has no `line`. The `message` of the mechanical codes ends with the edit that clears them.
 
 The field list above is the contract that `tests/test_catalog_output_docs.py` checks against
 the rows the scan writes: a key added to a row must be added here.

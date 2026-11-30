@@ -207,18 +207,31 @@ class AgentWorkspace:
     def state(self) -> frozenset[tuple[str, int, int]]:
         """``(path, size, mtime_ns)`` of every file in the work tree.
 
-        Two states differ if the agent wrote, created or deleted a file between them.
+        Two states differ if the agent wrote, created or deleted a file between them. A directory that cannot be
+        listed raises its OSError: a state without the files under it would read as a run that left them alone.
         """
         out = set()
-        for dirpath, _dirnames, filenames in os.walk(self.work):
+
+        def unlistable(error: OSError) -> None:
+            raise error
+
+        for dirpath, _dirnames, filenames in os.walk(self.work, onerror=unlistable):
             for name in filenames:
                 path = os.path.join(dirpath, name)
                 try:
                     st = os.lstat(path)
-                except OSError:
+                except FileNotFoundError:  # gone since the listing; a directory without x raises here
                     continue
                 out.add((os.path.relpath(path, self.work), st.st_size, st.st_mtime_ns))
         return frozenset(out)
+
+    def edited_since(self, before: frozenset[tuple[str, int, int]]) -> tuple[bool, Optional[OSError]]:
+        """Whether the work tree differs from the ``state`` *before*, and the error of a listing that failed (then
+        True: nothing says the tree is untouched)."""
+        try:
+            return self.state() != before, None
+        except OSError as exc:
+            return True, exc
 
     def cleanup(self) -> None:
         shutil.rmtree(self.root, ignore_errors=True)
