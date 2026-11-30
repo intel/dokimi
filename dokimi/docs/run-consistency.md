@@ -173,6 +173,15 @@ or `modify` is refused. A matcher with `change` and no `tool` matches any write
 with that label, shell writes included. Contracts using `change` require `--shell split`
 (the default).
 
+When a replacement has no label, the report counts it for each rule action
+whose tool and input filters it matches. A rule is inconclusive if assigning
+labels to those writes could change its verdict. The JSON reports
+`unlabelled_writes` by run and action and lists `inconclusive_rules` by run.
+A confirmed violation makes its run nonconforming. Runs with an inconclusive
+rule and no confirmed violation do not enter `conformance_rate`. The command
+exits 3 when any run's contract result is inconclusive and 1 when any trace
+could not be read.
+
 What the trace cannot tell:
 
 * **The starting tree is not read.** A file that existed before the run and that

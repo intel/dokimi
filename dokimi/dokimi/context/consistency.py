@@ -49,17 +49,19 @@ from pathlib import Path
 from typing import Any
 
 from dokimi.context import shell
+from dokimi.context.contract import Matcher as Matcher
+from dokimi.context.contract import check_contract as check_contract
+from dokimi.context.contract import contract_report
+from dokimi.context.contract import load_contract as load_contract
+from dokimi.context.contract import parse_contract as parse_contract
 from dokimi.context.trace import TraceError
 from dokimi.eval.stats import _mean as stats_mean
 from dokimi.eval.stats import _pow2_scale as pow2_scale
 from dokimi.eval.stats import _sample_sd as sample_sd
 from dokimi.utils import InputError, refuse_device
 
-_WRITE_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 #: How a write tool writes its file: "replace" the whole file, or "modify" what it holds.
 _TOOL_WRITES = {"Write": "replace", "Edit": "modify", "MultiEdit": "modify", "NotebookEdit": "modify"}
-CHANGES = ("add", "modify")
-RULES = ("requires", "forbids", "before", "after_last", "last_ok")
 _TARGET_KEYS = ("file_path", "notebook_path", "path", "pattern", "url", "query", "subagent_type")
 
 
@@ -496,117 +498,6 @@ def apply_outcomes(runs: list[Run], outcomes: dict[str, bool]) -> list[str]:
     return missing
 
 
-# --- contract ----------------------------------------------------------------------------------
-
-@dataclass
-class Matcher:
-    tools: tuple[str, ...] = ()
-    patterns: dict[str, re.Pattern[str]] = field(default_factory=dict)  # input key -> regex
-    change: str = ""  # "add" or "modify": only the writes labelled so; "" matches any call
-
-    def __call__(self, ev: Event) -> bool:
-        if self.change and ev.change != self.change:
-            return False
-        if self.tools and ev.tool not in self.tools and ev.kind not in self.tools:
-            # a shell write (`sed -i`, `echo > f`, `| tee`) is an edit for a matcher of edit tools; a
-            # program whose output is saved (`pytest > log`, `ls > f`) did not edit anything
-            if not (ev.tool == "Bash" and ev.input.get("file_path") and set(self.tools) & _WRITE_TOOLS
-                    and shell.writes_file(ev.kind.removeprefix("Bash:"))):
-                return False
-        return all(p.search(str(ev.input.get(k, ""))) for k, p in self.patterns.items())
-
-
-def load_contract(path: Path) -> dict[str, Any]:
-    import yaml
-
-    refuse_device(path, "--contract")
-    text = path.read_text(encoding="utf-8")  # outside the try: bad UTF-8 is a ValueError, not a YAML error
-    try:
-        data = yaml.safe_load(text) or {}
-    except (yaml.YAMLError, ValueError, RecursionError) as exc:  # ValueError: a bad date; RecursionError: deep nesting
-        raise ValueError(f"{path}: not valid YAML ({exc})") from exc
-    return parse_contract(data, str(path))
-
-
-def _names(value: Any, where: str) -> tuple[str, ...]:
-    """A string or a list of strings; anything else (a number, a nested list, a mapping) is refused."""
-    if value is None:
-        return ()
-    if isinstance(value, str):
-        return (value,)
-    if isinstance(value, list) and all(isinstance(v, str) for v in value):
-        return tuple(value)
-    raise ValueError(f"{where} wants a name or a list of names, got {value!r}")
-
-
-def _pattern(value: Any, where: str) -> str:
-    """A regex, or a list of them as one alternation; anything else (a number, a mapping) is refused,
-    so that `[pytest, tox]` is not read as the character class `['pytest', 'tox']`."""
-    if isinstance(value, list) and value:
-        return "|".join(f"(?:{p})" for p in _names(value, where))
-    if isinstance(value, str):
-        return value
-    raise ValueError(f"{where} wants a regex or a list of regexes, got {value!r}")
-
-
-def parse_contract(data: Any, where: str = "contract") -> dict[str, Any]:
-    if not isinstance(data, dict) or not isinstance(data.get("actions"), dict):
-        raise ValueError(f"{where}: want `actions:` (name -> matcher) and `rules:`")
-    actions: dict[str, Matcher] = {}
-    for name, spec in data["actions"].items():
-        if not isinstance(spec, dict):
-            raise ValueError(f"{where}: action {name!r} is not a mapping")
-        tools = _names(spec.get("tool"), f"{where}: action {name!r}: `tool`")
-        change = spec.get("change", "")
-        if "change" in spec and change not in CHANGES:
-            raise ValueError(f"{where}: action {name!r}: `change` wants add or modify, got {change!r}")
-        try:
-            patterns = {str(k): re.compile(_pattern(v, f"{where}: action {name!r}: `{k}`"))
-                        for k, v in spec.items() if k not in ("tool", "change")}
-        except re.error as exc:
-            raise ValueError(f"{where}: action {name!r}: bad regex ({exc})") from exc
-        actions[str(name)] = Matcher(tools, patterns, change)
-    rules = []
-    raw_rules = data.get("rules") or []
-    if not isinstance(raw_rules, list):
-        raise ValueError(f"{where}: `rules:` wants a list")
-    for i, rule in enumerate(raw_rules):
-        if not isinstance(rule, dict) or len(rule) != 1 or next(iter(rule)) not in RULES:
-            raise ValueError(f"{where}: rule {i} must be one of {', '.join(RULES)}")
-        (kind, arg), = rule.items()
-        names = list(_names(arg, f"{where}: rule {i} `{kind}`"))
-        want = 2 if kind in ("before", "after_last") else 1
-        if len(names) != want or any(n not in actions for n in names):
-            raise ValueError(f"{where}: rule {i} `{kind}` wants {want} defined action name(s), got {arg!r}")
-        rules.append((kind, names))
-    return {"actions": actions, "rules": rules}
-
-
-def check_contract(run: Run, contract: dict[str, Any]) -> list[str]:
-    """The rules this run broke, each as ``kind: args``."""
-    hits = {name: [i for i, ev in enumerate(run.events) if m(ev)] for name, m in contract["actions"].items()}
-    broken = []
-    for kind, names in contract["rules"]:
-        a = hits[names[0]]
-        b = hits[names[1]] if len(names) > 1 else []
-        last = None
-        if kind == "requires":
-            ok = bool(a)
-        elif kind == "forbids":
-            ok = not a
-        elif kind == "before":  # every b has an a earlier; vacuous with no b
-            ok = not b or (bool(a) and a[0] < b[0])
-        elif kind == "after_last":  # some b after the last a; vacuous with no a
-            ok = not a or any(j > a[-1] for j in b)
-        else:  # last_ok: the last a did not fail, and its status was not hidden (a pipe, `;`, `&`, a loop)
-            last = run.events[a[-1]] if a else None
-            ok = last is None or not (last.failed or last.masked)
-        if not ok:
-            masked = kind == "last_ok" and last is not None and not last.failed
-            broken.append(f"{kind}: {' -> '.join(names)}" + (" (status hidden)" if masked else ""))
-    return broken
-
-
 # --- metrics -----------------------------------------------------------------------------------
 
 def levenshtein(a: list[str], b: list[str]) -> int:
@@ -740,20 +631,7 @@ def profile(runs: list[Run], contract: dict[str, Any] | None = None, threshold: 
     out: dict[str, Any] = {"result": result, "path": path, "strategies": groups,
                            "verdict": _summary_verdict(groups)}
     if contract is not None:
-        per_run = {r.name: check_contract(r, contract) for r in runs}
-        tally: dict[str, int] = {}
-        for broken in per_run.values():
-            for rule in broken:
-                tally[rule] = tally.get(rule, 0) + 1
-        conforming = sum(1 for b in per_run.values() if not b)
-        out["contract"] = {
-            "rules": len(contract["rules"]), "conforming_runs": conforming,
-            "conformance_rate": conforming / n if n else None,
-            "violations": dict(sorted(tally.items(), key=lambda kv: -kv[1])),
-            "per_run": per_run,
-            # a pass that broke a rule: the result alone would have hidden it
-            "passed_but_nonconforming": sum(1 for r in runs if r.passed and per_run[r.name]),
-        }
+        out["contract"] = contract_report(runs, contract)
     return out
 
 
