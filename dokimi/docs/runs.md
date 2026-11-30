@@ -207,8 +207,9 @@ answers.v1  onetbb   gpt-6.1-sol        2026-10-28 09:40  onetbb_r7/answers/onet
   envelope holds no run. A pointer or a copy that cannot be read, or a copy whose
   JSON is not an object (`[]`), exits 2 before anything is removed, since the run it
   holds is not known. While it removes, `gc` holds the baselines' lock
-  (`.baselines/.lock`, made if missing; not with `--dry-run`), so a `runs baseline
-  save` waits and then finds the run gone instead of pointing at it.
+  (`.baselines/.lock`, made if missing), so a `runs baseline save` waits and then
+  finds the run gone instead of pointing at it. With `--dry-run` it reads the
+  pointers under the lock as `runs baseline list` does, and makes no file.
 - An entry under the root that cannot be read may be the newest artifact of a run,
   so while one is there `runs gc` removes nothing and exits 2, naming the first. `runs
   rm RUN_ID` removes the run and leaves such an entry in place, counted as `runs list`

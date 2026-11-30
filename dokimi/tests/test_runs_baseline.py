@@ -234,10 +234,26 @@ def test_gc_keep_baselines_removes_while_it_holds_the_lock(root):
     assert not (root / "b" / "arms.json").exists() and (root / "a" / "eval.json").exists()
 
 
+@pytest.mark.skipif(not Path("/proc/locks").exists(), reason="waiting on a lock is seen in /proc/locks (Linux)")
+def test_gc_dry_run_reads_the_pointers_under_the_lock(root):
+    """docs/runs.md, --keep-baselines: a dry run must not hold a pointer open while a save replaces it."""
+    baseline.save(root, "main", A, None)
+    with contextlib.ExitStack() as lock:
+        lock.enter_context(baseline.locked(root))  # as a save or rm holds it
+        with _cli(root, ["gc", "--older-than", "0d", "--keep-baselines", "--dry-run"]) as (gc,):
+            _wait_on_the_lock(root, 1)
+            lock.close()
+            out, err = gc.communicate(timeout=60)
+
+    assert gc.returncode == 0, err
+    assert f"kept 1 run older than 0d that a baseline holds: {A} (main)" in out
+    assert (root / "a" / "eval.json").exists() and (root / "b" / "arms.json").exists()
+
+
 @pytest.mark.parametrize("argv", [["--keep-baselines", "--dry-run"], []])
 def test_gc_takes_no_lock_when_it_keeps_no_baseline_or_removes_nothing(root, monkeypatch, capsys, argv):
     def forbidden(path):
-        raise AssertionError("gc took the baselines' lock")
+        raise AssertionError("gc took the baselines' exclusive lock")
 
     monkeypatch.setattr(baseline, "locked", forbidden)
 

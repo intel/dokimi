@@ -388,9 +388,12 @@ def cmd_runs_gc(args: argparse.Namespace) -> None:
     the runs a saved baseline holds."""
     root = runs_root()
     exists = root.exists()
-    # a save waits for the lock, so it cannot point at a run gc is removing (docs/runs.md)
-    hold = exists and args.keep_baselines and not args.dry_run
-    with baseline.locked(root.path) if hold else contextlib.nullcontext():
+    # a save waits for the lock, so it cannot point at a run gc is removing; a dry run only reads
+    # the pointers, under the shared lock, as list does (docs/runs.md)
+    lock: contextlib.AbstractContextManager = contextlib.nullcontext()
+    if exists and args.keep_baselines:
+        lock = baseline.read_locked(root.path) if args.dry_run else baseline.locked(root.path)
+    with lock:
         _gc(args, root.path, exists)
 
 
