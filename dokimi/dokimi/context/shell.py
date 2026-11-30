@@ -29,6 +29,8 @@ _TICK_COMMENT_END, _NEWLINE = re.compile(r"\\[`\\]|[\n`]"), re.compile(r"\n")  #
 _OPERATORS = {"|", "||", "&&", ";", "&", ">", ">>", ">|", ">&", "<", "<<", "&>", "&>>", "(", ")"}
 _SHELL_WRITERS = {"sed", "perl", "echo", "printf", "cat", "tee"}  # their output written to a file is an edit
 _KEYWORDS = r"(?:if|then|else|elif|do|while|until|!|\{)"
+_PLAIN_WORD = re.compile(r"[^\s;&|()<>`'\"\\$#]+")  # a word of no quote, expansion or operator: ``case``, ``esac``, a pattern
+_AFTER_KEYWORD = {"if", "then", "else", "elif", "do", "while", "until", "!", "{", "time"}  # a command word follows these
 _NO_COMMAND = re.compile(r"^(?:(?:for|select|fi|done|esac|in|function)\b|\}(?=[\s<>|&]|$))")
 # `-i`, `-i.bak`, `-ni`, `--in-place`: the in-place flag by its tool's own option letters, so that
 # `perl -Mstrict` is not an edit.
@@ -41,8 +43,8 @@ _HEREDOC = HeredocPattern(re.compile(_HEREDOC_DELIMITER + r"([^\n]*)\n.*?\n\s*\2
 
 
 class _Scan:
-    """The state of the walk over a shell line: the quote open, the ``$(...)`` / ``((...))`` depth, a
-    backtick, the ``[[`` depth."""
+    """The state of the walk over a shell line: the quote open, the ``((...))`` depth (a ``$(...)`` is read whole by
+    `_substitution_end`), a backtick, the ``[[`` depth."""
 
     def __init__(self, command: str):
         self.text, self.i = command, 0
@@ -115,9 +117,14 @@ class _Scan:
         elif ch == "$" and nxt == "'":  # `$'...'`: kept whole, a backslash escapes the next character
             self.eat(_ansi_c_end(self.text, self.i) - self.i)
             return
-        elif ch == "$":
-            self.depth += 1
-            self.eat(2)
+        elif ch == "$":  # `$(...)`: kept whole, ended where `_mask` ends it, an unquoted continued line dropped
+            drops: list[int] = []
+            end, start = _substitution_end(self.text, self.i + 2, drops), self.i
+            for at in drops:
+                self.cur.append(self.text[start:at])
+                start = at + 2
+            self.cur.append(self.text[start:end])
+            self.i = end
             return
         else:
             self.depth += 1 if ch == "(" else -1
@@ -208,14 +215,47 @@ def tokens(segment: str) -> list[str]:
         return segment.split()
 
 
-def _substitution_end(text: str, j: int) -> int:
+class _Cases:
+    """The ``case`` blocks open inside a ``$(``: the paren depth each was opened at, and whether the next word is a
+    command word. A ``)`` at the depth of the innermost block ends a pattern; it closes nothing."""
+
+    def __init__(self) -> None:
+        self.depths: list[int] = []
+        self.command = True
+
+    def word(self, text: str, j: int, d: int) -> int:
+        """Read the plain word at ``j``, opening a ``case`` or closing one at ``esac``; where it ends (``j``: no word)."""
+        m = _PLAIN_WORD.match(text, j)
+        if not m:
+            return j
+        after = text[m.end():m.end() + 1]
+        if self.command and m.group() == "case" and after in " \t\n":
+            self.depths.append(d)
+        elif self.command and m.group() == "esac" and self.depths[-1:] == [d] and after in " \t\n;&|<>)`":
+            self.depths.pop()
+        self.command = self.command and m.group() in _AFTER_KEYWORD
+        return m.end()
+
+    def paren(self, ch: str, d: int) -> int:
+        """How ``ch`` changes the depth ``d`` (a ``case`` pattern's ``)`` changes none), and what a command word follows."""
+        in_case = bool(self.depths) and self.depths[-1] == d
+        self.command = ch in ";&|(\n`" or (self.command and ch.isspace()) or (ch == ")" and in_case)
+        if ch == ")" and self.depths[-1:] == [d - 1]:
+            self.command = True  # after a pattern `(x)` a command word follows
+        return 0 if ch == ")" and in_case else (ch == "(") - (ch == ")")
+
+
+def _substitution_end(text: str, j: int, drops: list[int]) -> int:
     """Where the ``$(`` whose body starts at ``j`` ends: past the ``)`` that closes it. A ``#`` that starts a word,
     outside quotes and not escaped, comments out the rest of its line (up to the closing backtick of a backtick
-    substitution opened inside), so its ``)`` is no closer."""
-    d, quote, escaped, blank, tick, tick_d = 1, "", False, True, False, 0
+    substitution opened inside), so its ``)`` is no closer. Nor is a quoted or escaped one, or a ``case`` pattern's.
+    ``drops`` gets the index of each backslash that continues a line outside quotes."""
+    d, quote, escaped, blank, tick, tick_d, cases = 1, "", False, True, False, 0, _Cases()
     while j < len(text) and d:
         ch = text[j]
+        cases.command &= ch not in "\\'\"$"  # a command word starts with none of these
         if escaped:
+            drops.extend([j - 1] if ch == "\n" and not quote else [])
             escaped, blank = False, blank and ch == "\n"  # a continued line leaves the word boundary as it was
         elif ch == "\\" and quote != "'":
             escaped = True
@@ -229,12 +269,15 @@ def _substitution_end(text: str, j: int) -> int:
         elif ch == "#" and blank and text[j + 1:j + 2] != ")":
             j = _comment_end(text, j, tick and d == tick_d)
             continue
+        elif (end := cases.word(text, j, d)) > j:
+            j, blank = end, False
+            continue
         else:
             if ch == "`":
                 tick_d = d
             tick = tick != (ch == "`")
             blank = ch in _BLANKS or (ch == "`" and tick)  # an opening backtick starts a word
-            d += (ch == "(") - (ch == ")")  # a quoted or escaped parenthesis is no closer
+            d += cases.paren(ch, d)
         j += 1
     return j
 
@@ -260,7 +303,7 @@ def _mask(text: str) -> str:
             quote = ch
         if not quote and ch == "$" and text[i + 1:i + 2] == "(":
             out.append("SUBST")
-            i = _substitution_end(text, i + 2)
+            i = _substitution_end(text, i + 2, [])
             continue
         if not quote and ch == "`":
             j = text.find("`", i + 1)

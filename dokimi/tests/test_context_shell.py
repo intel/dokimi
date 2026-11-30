@@ -100,6 +100,55 @@ def test_a_chained_line_reports_the_separator_after_each_command():
         ("a", "&&"), ("b", "||"), ("c", ";"), ("d", "&"), ("e", "\n"), ("f", "")]
 
 
+@pytest.mark.parametrize("body", [
+    "case x in x) echo a;; esac",
+    "case x in (x) echo a;; esac",
+    "case x in a|b) echo a;; c) echo $(echo d) ;; esac",
+    "case x in x) echo esac ')' \"esac\";; esac",
+    "case x in x) echo $(case y in y) echo b;; esac);; esac",
+    "case x in (a) case y in y) echo b;; esac;; (c) echo;; esac",
+    "case x in (a) case y in y) echo b;; esac;; b) echo;; esac",
+    "case x in\n x) echo a\n;;\nesac\n",
+    "if x; then case x in x) echo;; esac; fi",
+    "echo a; case x in x) echo a;; esac",
+    "case x in x)case y in y) echo b;; esac;; esac",
+    "case x in x)case y in y) echo b;; esac;; z) echo;; esac",
+    "case x in x) echo esac;; y) echo;; esac",
+    "case x in x) esac\"x\";; y) echo;; esac",
+    "case x in x) echo $(echo case x in) ;; esac",
+    "case x in x) echo;; esac>/dev/null",
+])
+def test_a_case_pattern_paren_does_not_end_a_substitution(body):
+    """#1379: `split_commands`, `_mask` and `parens` end ``$(`` at the ``)`` of a ``case`` pattern."""
+    command = f"echo $({body}) && rm y"
+    assert split_commands(command) == [(f"echo $({body})", "&&"), ("rm y", "")]
+    assert shell._mask(command) == "echo SUBST && rm y"
+    assert shell.parens(command) == (0, 0)
+
+
+@pytest.mark.parametrize("command", [
+    "echo $(echo case x in) && rm y",
+    "echo $(echo a;; esac) && rm y",
+    "echo $(echo then case x in) && rm y",
+    "echo $(echo $(a) case x in) && rm y",
+    "echo $('a' case x in) && rm y",
+    "echo $(\\a case x in) && rm y",
+    "echo $(case\"x\") && rm y",
+])
+def test_case_and_esac_as_arguments_open_and_close_nothing(command):
+    """#1379: ``case`` after a command word is an argument; an ``esac`` with no ``case`` open is one too."""
+    assert split_commands(command) == [(command.split(" && ")[0], "&&"), ("rm y", "")]
+    assert shell._mask(command) == "echo SUBST && rm y"
+
+
+@pytest.mark.parametrize("keyword", ["if", "then", "else", "elif", "do", "while", "until", "!", "{", "time"])
+def test_a_case_after_a_keyword_opens_a_case(keyword):
+    """#1379: a ``case`` after a keyword starts a command, so its pattern's ``)`` is no closer."""
+    command = f"echo $({keyword} case x in x) echo a;; esac) && rm y"
+    assert split_commands(command) == [(command.split(" && ")[0], "&&"), ("rm y", "")]
+    assert shell._mask(command) == "echo SUBST && rm y"
+
+
 @pytest.mark.parametrize("command, file", [
     ("sed -i s/a/b/ f", "f"), ("FOO=1 sed -i s/a/b/ f", "f"), ("sudo sed -i s/a/b/ f", "f"),
     ("env FOO=1 sed -i s/a/b/ f", "f"), ("uv run sed -i s/a/b/ f", "f"), ("sed --in-place s/a/b/ f", "f"),
