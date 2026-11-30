@@ -142,7 +142,7 @@
 --plugins
 --pool-replicates
 --probes
---product  # the subject name label on most leaves; the inputs concept makes the subject a positional, a shape change not a spelling move (not this PR)
+--product  # the subject name label on most leaves; the inputs concept makes the subject a positional, a shape change not a spelling move (a later F1b migration)
 --prompt-file  # repo tasks replay (#265) adds it: no registry concept yet; a F1b migration names it
 --provider
 --prs  # eval tasks generate --from prs (#294) adds it: no registry concept yet; a F1b migration names it

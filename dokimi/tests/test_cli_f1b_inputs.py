@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""The inputs concept's move (issue #94 F1b): `evaluate --questions` is `--questions`."""
+"""The inputs concept's move (issue #94 F1b): `evaluate --custom-questions` is `--questions`."""
 
 from __future__ import annotations
 
