@@ -307,6 +307,21 @@ def test_subagent_stop_hook_error_is_not_a_main_step():
     assert parse_run(_trace(EDIT) + "\n" + sub_error).kinds() == ["Edit"]
 
 
+def test_main_message_ends_a_blocked_stop_without_its_notification():
+    """A blocked stop with no notification, then the agent answers: the next stop's error is a step."""
+    main_msg = json.dumps({"type": "assistant", "parent_tool_use_id": None, "message": {
+        "content": [{"type": "text", "text": "ok"}]}})
+    raw = "\n".join([_trace(EDIT), _stop_feedback(), main_msg, STOP_ERROR])
+    assert parse_run(raw).kinds() == ["Edit", "Hook:Stop", "Hook:Stop-error"]
+
+
+def test_subagent_message_does_not_hide_a_lone_stop_error():
+    sub = json.dumps({"type": "assistant", "parent_tool_use_id": "toolu_task", "message": {
+        "content": [{"type": "text", "text": "still working"}]}})
+    raw = "\n".join([_trace(EDIT), sub, STOP_ERROR])
+    assert parse_run(raw).kinds() == ["Edit", "Hook:Stop-error"]
+
+
 def test_quoted_newlines_stay_one_command():
     cmd = 'cd /w && python3 -c "\nfrom a import b\n# note\nprint(b(1); 2)\n" && make check \\\n  -j2\n# done'
     assert _run("r", ("Bash", {"command": cmd})).kinds() == ["Bash:python3", "Bash:make"]
