@@ -43,6 +43,7 @@ _LIST_ITEM = re.compile(r" *(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)")
 _BLOCK_START = re.compile(r" {0,3}(?:#{1,6}(?:[ \t]|$)|>)")
 _BACKTICK_RUN = re.compile(r"(?<!`)`+(?!`)")
 _BLANKS = re.compile(_WS)
+_FILL = "\x00"  # a blank of the line a link is read on: no space, bracket, parenthesis, quote, backtick or angle bracket, so a blanked span is text there
 _ANGLE_LINK = re.compile(r"\]\(" + _WS + r"<[^<>\n]*>(?:\s+(?:\"[^\"]*\"|'[^']*'|\([^()]*\)))?" + _WS + r"\)")  # the title grammar of _MD_LINK
 _TITLE_CLOSED = re.compile(r"[ \t]+(?:\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|\((?:\\.|[^()\\])*\))\s*$")
 
@@ -150,6 +151,7 @@ def _blank_blocks(lines: list[str]) -> list[str]:
     needs a ``-->`` in its paragraph and ends at a blank line, a fence or the next block start.
     """
     out: list[str] = []
+    filled: list[str] = []  # the same lines with a blanked span as ``_FILL``, the paragraph above that a link is read on
     fence = ""
     comment = ""  # "", or the kind of the comment the scan is inside: "block" or "inline"
     span = ""  # the backtick run of a code span that runs on over the line break
@@ -174,6 +176,7 @@ def _blank_blocks(lines: list[str]) -> list[str]:
             out.append(" " * len(line))
             continue
         pos = 0
+        source = line
         if span:
             pos = _span_end(line, span)
             if pos < 0:
@@ -185,10 +188,19 @@ def _blank_blocks(lines: list[str]) -> list[str]:
         if hidden and not pos:
             out.append(" " * len(line))
             continue
-        line, comment, run = _blank_inline(line, close_ahead[i], pos, _paragraph_above(lines, out, i))
+        filled.extend(out[len(filled):])  # a line blanked whole keeps its spaces: it starts a block of its own
+        line, comment, run = _blank_inline(line, close_ahead[i], pos, _paragraph_above(lines, filled, i))
         line, span = _open_span(lines, i, line, run)
         out.append(line)
+        filled.append(_fill_blanks(source, line))
     return out
+
+
+def _fill_blanks(source: str, blanked: str) -> str:
+    """``blanked`` with each space that replaced a non-space of ``source`` as ``_FILL``."""
+    if blanked == source:
+        return blanked
+    return "".join(_FILL if b == " " and not s.isspace() else b for s, b in zip(source, blanked, strict=True))
 
 
 def _resume_comment(line: str, comment: str, opener: str) -> tuple[str | None, str, str]:
@@ -289,10 +301,13 @@ def _paragraph_above(lines: list[str], out: list[str], i: int) -> str:
     return "\n".join(out[k:i])
 
 
-def _unpaired_run(line: str, before: str = "") -> re.Match | None:
-    """The first backtick run left on ``line`` whose first backtick is not escaped and not in a ``<...>`` destination."""
+def _unpaired_run(line: str, before: str = "", linked: str | None = None) -> re.Match | None:
+    """The first backtick run left on ``line`` whose first backtick is not escaped and not in a ``<...>`` destination.
+
+    The links are read on ``linked``, the line with a blank as ``_FILL``, not as a space (``line`` when None).
+    """
     head = before + "\n" if before else ""
-    text = head + line
+    text = head + (line if linked is None else linked)
     opens = [m.start() for m in re.finditer(r"\]\(", text)]
     links = _LinkCache(final=True)
 
@@ -398,18 +413,18 @@ class _BlankedLine:
             self._next += 1  # a ``](`` the blank touches is gone
         self.ranges.append((start, end))
 
-    def text(self, upto: int | None = None) -> str:
-        """The blanked line, or its first ``upto`` characters, joined from the ranges in one pass."""
+    def text(self, upto: int | None = None, fill: str = " ") -> str:
+        """The blanked line, or its first ``upto`` characters, joined from the ranges in one pass; a blank is ``fill`` per column."""
         line = self.line if upto is None else self.line[:upto]
         chunks, prev = [], 0
         for a, b in self.ranges:
-            chunks += [line[prev:a], " " * (b - a)]
+            chunks += [line[prev:a], fill * (b - a)]
             prev = b
         return "".join(chunks) + line[prev:]
 
     def _so_far(self) -> str:
         for a, b in self.ranges[self._seen:]:  # the ranges blanked since the last call extend the prefix
-            self._prefix += self.line[self._ends:a] + " " * (b - a)
+            self._prefix += self.line[self._ends:a] + _FILL * (b - a)
             self._ends = b
         self._seen = len(self.ranges)
         return self._prefix + self.line[self._ends:]
@@ -440,7 +455,7 @@ def _blank_inline(line: str, closes_ahead: bool, pos: int = 0, before: str = "")
             start = line.find("<!--", pos)  # a start the scan has passed; -1 stays -1, as no later read finds one
         if code is None and start < 0:
             out = blanked.text()
-            return out, "", _unpaired_run(out, before)
+            return out, "", _unpaired_run(out, before, blanked.text(fill=_FILL))
         if code is not None and (start < 0 or code.start() < start):
             if (link := blanked.angle_link_end(code.start())) is not None:  # a backtick in the destination is text
                 pos = link
