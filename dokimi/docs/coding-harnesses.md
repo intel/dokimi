@@ -1421,6 +1421,8 @@ host shell probes are not qualified by the Linux-container tests.
 The default is three repeats. The host mode creates a fresh workspace, CLI
 configuration and Python virtual environment per session. It supports Claude
 Code and Codex CLI on Linux and Windows. Each must be installed on the host.
+On Windows, put the native executable or the standard npm global shim on
+`PATH`. JavaScript npm entry points also need `node.exe`.
 
 ```bash
 dokimi agent run --tasks ./evals --agent claude-code=sonnet --agent codex=gpt \

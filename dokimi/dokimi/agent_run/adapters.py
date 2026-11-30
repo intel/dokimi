@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 from dataclasses import dataclass
 from importlib.metadata import entry_points
 from pathlib import Path
@@ -16,6 +17,12 @@ from urllib.parse import urlsplit
 
 from dokimi.repos.events import TRACE_FORMATS
 from dokimi.utils import InputError
+
+_WINDOWS = os.name == "nt"
+_NPM_ENTRYPOINTS = {
+    "claude": ("@anthropic-ai/claude-code/bin/claude.exe", "@anthropic-ai/claude-code/cli.js"),
+    "codex": ("@openai/codex/bin/codex.js",),
+}
 
 
 class Unavailable(RuntimeError):
@@ -58,12 +65,37 @@ class Adapter(Protocol):
     def launch(self, prompt: str, model: str, config: Path, route: Route) -> tuple[list[str], dict[str, str]]: ...
 
 
+def _command(name: str) -> list[str]:
+    if not _WINDOWS:
+        return [name]
+    executable = shutil.which(f"{name}.exe")
+    if executable:
+        return [str(Path(executable).absolute())]
+    shim = shutil.which(f"{name}.cmd")
+    if not shim:
+        raise Unavailable(f"{name} was not found on PATH")
+    prefix = Path(shim).absolute().parent
+    # Resolve the known npm entry point directly so a multiline prompt never passes through cmd.exe.
+    for relative in _NPM_ENTRYPOINTS[name]:
+        entry = prefix / "node_modules" / relative
+        if not entry.is_file():
+            continue
+        if entry.suffix == ".exe":
+            return [str(entry)]
+        local_node = prefix / "node.exe"
+        node = str(local_node) if local_node.is_file() else shutil.which("node.exe")
+        if not node:
+            raise Unavailable(f"node.exe was not found for the {name} npm installation")
+        return [str(Path(node).absolute()), str(entry)]
+    raise Unavailable(f"cannot find the {name} npm entry point next to its PATH shim")
+
+
 @dataclass
 class ClaudeCode:
     trace_format: str = "claude-stream-json"
 
     def launch(self, prompt: str, model: str, config: Path, route: Route) -> tuple[list[str], dict[str, str]]:
-        cmd = ["claude", "-p", "--model", model, "--max-turns", "40", "--output-format", "stream-json",
+        cmd = [*_command("claude"), "-p", "--model", model, "--max-turns", "40", "--output-format", "stream-json",
                "--verbose", "--permission-mode", "bypassPermissions", "--no-session-persistence", "--", prompt]
         env = {"CLAUDE_CONFIG_DIR": str(config)}
         if route.name == "bedrock":
@@ -96,7 +128,7 @@ class Codex:
             '[model_providers.dokimi]\nname = "Dokimi"\nwire_api = "responses"\n'
             f'base_url = {json.dumps(base)}\nenv_key = "DOKIMI_AGENT_ROUTE_KEY"\n', encoding="utf-8",
         )
-        cmd = ["codex", "exec", "--json", "--ephemeral", "--skip-git-repo-check", "--model", model,
+        cmd = [*_command("codex"), "exec", "--json", "--ephemeral", "--skip-git-repo-check", "--model", model,
                "--sandbox", "workspace-write", "-c", "sandbox_workspace_write.network_access=true", "--", prompt]
         env = {"CODEX_HOME": str(config), "DOKIMI_AGENT_ROUTE_KEY": credential}
         return cmd, env

@@ -134,8 +134,11 @@ class Run:
         venv = workspace / ".dokimi-venv"
         plain_env = session_env(home, venv)
         self._create_venv(workspace, venv, plain_env)
-        proc = self.runner(cmd, cwd=workspace, timeout=task.timeout_sec or 1500,
-                           env=process.Env.only(SYSTEM_ENV, {**plain_env, **route_env}), capture_limit=None)
+        try:
+            proc = self.runner(cmd, cwd=workspace, timeout=task.timeout_sec or 1500,
+                               env=process.Env.only(SYSTEM_ENV, {**plain_env, **route_env}), capture_limit=None)
+        except FileNotFoundError:
+            raise Unavailable(f"agent executable {Path(cmd[0]).name!r} was not found") from None
         secrets = [v for k, v in route_env.items() if _SECRET_NAME.search(k)] + _environment_secrets()
         trace_path = output / "transcript.jsonl"
         trace_path.write_text(redact(proc.stdout, secrets), encoding="utf-8")

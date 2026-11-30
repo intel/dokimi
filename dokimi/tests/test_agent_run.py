@@ -300,6 +300,50 @@ def test_host_adapter_can_be_loaded_from_entry_point(monkeypatch):
         adapter_for("missing")
 
 
+@pytest.mark.parametrize(("name", "package", "entry", "uses_node"), [
+    ("claude", "@anthropic-ai/claude-code", "bin/claude.exe", False),
+    ("claude", "@anthropic-ai/claude-code", "cli.js", True),
+    ("codex", "@openai/codex", "bin/codex.js", True),
+])
+def test_windows_agent_npm_launch_keeps_the_prompt_as_one_argument(tmp_path, monkeypatch, name, package, entry, uses_node):
+    import shutil
+
+    from dokimi.agent_run import adapters
+
+    monkeypatch.setattr(adapters, "_WINDOWS", True, raising=False)
+    shim = tmp_path / f"{name}.cmd"
+    launch = tmp_path / "node_modules" / package / entry
+    launch.parent.mkdir(parents=True)
+    launch.touch()
+    node = tmp_path / "node.exe"
+    node.touch()
+    binaries = {shim.name: str(shim)}
+    monkeypatch.setattr(shutil, "which", binaries.get)
+    monkeypatch.setenv("LITELLM_KEY", "test-credential")
+    adapter = ClaudeCode() if name == "claude" else Codex()
+    prompt = "One line with spaces.\nOther line with quotes: \"here\"."
+    argv, _ = adapter.launch(prompt, "model", tmp_path, Route("litellm", None, "LITELLM_KEY"))
+    assert argv[:2] == ([str(node), str(launch)] if uses_node else [str(launch), "-p"])
+    assert argv[-2:] == ["--", prompt]
+
+
+def test_windows_agent_uses_native_executable_or_explains_missing_install(tmp_path, monkeypatch):
+    import shutil
+
+    from dokimi.agent_run import adapters
+
+    monkeypatch.setattr(adapters, "_WINDOWS", True, raising=False)
+    native = tmp_path / "claude.exe"
+    lookup = {native.name: str(native)}
+    monkeypatch.setattr(shutil, "which", lookup.get)
+    route = Route("bedrock", None, None)
+    argv, _ = ClaudeCode().launch("prompt", "model", tmp_path, route)
+    assert argv[0] == str(native)
+    lookup.clear()
+    with pytest.raises(Unavailable, match="claude was not found on PATH"):
+        ClaudeCode().launch("prompt", "model", tmp_path, route)
+
+
 @pytest.mark.parametrize(("mode", "agent", "reward"), [("docker", "claude-code", 1), ("harbor", "codex", 0)])
 def test_container_verdict_and_usage_read_the_verifier_not_the_claim(tmp_path, monkeypatch, mode, agent, reward):
     from dokimi.agent_run import runner
