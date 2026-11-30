@@ -187,6 +187,11 @@ class ContainerSession(Protocol):
 
     def exec(self, argv: list[str], *, stdout: Path, stderr: Path, timeout_s: float) -> ContainerResult: ...
 
+    def alive(self) -> bool:
+        """Whether the container is still running: asked after a command exits non-zero, because docker's own
+        failures and the command's exit status can both be any value (docker's 125 is the command's too)."""
+        ...
+
 
 class ContainerRunner(Protocol):
     def run(self, spec: ContainerSpec, *, stdout: Path, stderr: Path, timeout_s: float) -> ContainerResult: ...
@@ -353,6 +358,14 @@ class _DockerSession:
     def exec(self, argv: list[str], *, stdout: Path, stderr: Path, timeout_s: float) -> ContainerResult:
         return run_process([self._docker, "exec", self._name, *argv], env=process.Env.inherit(), stdout=stdout,
                            stderr=stderr, timeout_s=timeout_s, runner=self._runner)
+
+    def alive(self) -> bool:
+        try:
+            proc = self._runner([self._docker, "inspect", "-f", "{{.State.Running}}", self._name],
+                                timeout=docker_cmd.CALL_TIMEOUT_S, env=process.Env.inherit())
+        except OSError:
+            return False
+        return not proc.timed_out and proc.returncode == 0 and proc.stdout.strip() == "true"
 
 
 _DAEMON_DIAGNOSTIC = re.compile(r"^(?:(?:error|docker):\s+)?(?:got\s+)?(?:cannot connect to the docker daemon|"

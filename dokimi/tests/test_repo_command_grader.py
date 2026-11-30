@@ -304,13 +304,16 @@ def test_a_failing_step_cannot_be_passed_by_what_its_code_writes(tmp_path):
 class _Box:
     """A session for :class:`_Steps` whose exits are given: ``None`` is a step the host gave up on."""
 
-    def __init__(self, *rcs):
-        self.rcs, self.calls = list(rcs), []
+    def __init__(self, *rcs, up=True):
+        self.rcs, self.calls, self.up = list(rcs), [], up
 
     def exec(self, argv, *, stdout, stderr, timeout_s):
         self.calls.append(list(argv))
         rc = self.rcs.pop(0)
         return ContainerResult(returncode=rc, timed_out=rc is None, wall_s=0.0)
+
+    def alive(self):
+        return self.up
 
 
 def test_a_step_the_host_gives_up_on_is_timed_out_and_the_later_steps_still_run(tmp_path):
@@ -326,10 +329,17 @@ def test_a_step_is_one_exec_under_timeout_with_its_argv_unquoted(tmp_path):
     assert box.calls == [["timeout", "-k", "10", "60", "sh", "-c", "echo 'x y' $HOME"]]
 
 
-def test_a_docker_exec_that_cannot_run_is_an_infra_error_not_a_step_exit(tmp_path):
-    # exit 125 is docker's own: the step never ran, so it is no result to grade (a mutant dropped from kill_rate)
+def test_a_step_exit_125_of_a_running_container_is_the_steps_own_result(tmp_path):
+    # `git bisect` skips with 125 and timeout passes it through: the container is up, so it is the step's exit
+    steps = _Steps(_Box(125), tmp_path, 60)
+    assert steps("test-0", ["sh", "-c", "exit 125"]) == 125
+    assert steps.results["test-0"] == {"rc": 125, "timed_out": False}
+
+
+def test_a_failed_step_whose_container_is_gone_is_infra_not_a_graded_failure(tmp_path):
+    # docker exec into a stopped container exits 1 (not 125): the step's exit says nothing, so it is no result
     with pytest.raises(DockerError):
-        _Steps(_Box(125), tmp_path, 60)("test-0", ["bazel", "test"])
+        _Steps(_Box(1, up=False), tmp_path, 60)("test-0", ["bazel", "test"])
 
 
 def test_a_failed_move_while_stashing_puts_the_host_files_back(tmp_path, monkeypatch):

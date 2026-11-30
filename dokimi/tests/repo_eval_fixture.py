@@ -345,6 +345,9 @@ class _FakeSession:
         host = [FakeRunner._host(self.spec, a) for a in argv]
         return self.runner._host_process(self.spec, host, stdout, stderr, timeout_s)
 
+    def alive(self) -> bool:
+        return True
+
 
 def config_runner(tmp_path, monkeypatch):
     """A FakeRunner whose agent gets FAKE_CONFIG_DIR: the built-in claude-code profile does not set it, and the fake

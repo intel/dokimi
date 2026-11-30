@@ -91,7 +91,6 @@ IDLE_ARGV = ["sleep", "infinity"]  # what a grading container with steps runs: n
 STEP_TIMEOUT = "timeout"  # coreutils, in the image: a step ends at its own limit, then gets KILL
 STEP_KILL_S = 10          # timeout -k: KILL this long after the TERM of a step that ignores it
 STEP_BACKSTOP_S = 60      # the host waits this long past a step's limit, then gives the step up as timed out
-DOCKER_EXEC_FAILED = 125  # docker's own exit when it cannot run the exec (daemon, container gone); an infra error
 AGENT_GIT = "agent-git"    # where the workspace's own .git/config and hooks are moved before grading
 # Command-line git configuration outranks .git/config: an fsmonitor or hook the agent set never runs.
 _GRADER_GIT_CONFIG = (("core.fsmonitor", "false"), ("core.hooksPath", "/dev/null"))
@@ -352,8 +351,8 @@ class _Steps:
                            stdout=self._logs / f"{label}.out", stderr=self._logs / f"{label}.err",
                            timeout_s=self._limit_s + STEP_KILL_S + STEP_BACKSTOP_S)
         rc = r.returncode
-        if rc == DOCKER_EXEC_FAILED:  # the daemon or the container did not run the step: infra, not a result to grade
-            raise DockerError(f"docker exec of step {label} failed (exit {rc}): the step did not run")
+        if rc != 0 and not self._box.alive():  # the container is gone: no exit of its steps is a result to grade
+            raise DockerError(f"step {label} exited {rc} and its container is no longer running: no result")
         self.results[label] = {"rc": rc, "timed_out": rc is None or rc in COMMAND_TIMED_OUT}
         return rc
 
