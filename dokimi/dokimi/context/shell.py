@@ -48,6 +48,8 @@ class _Scan:
         self.text, self.i = command, 0
         self.cur: list[str] = []
         self.quote, self.depth, self.tick, self.test = "", 0, False, 0
+        self.outer: list[tuple[str, int]] = []  # the string a `$(` opened in, with the depth before it
+        self.word = False  # the open quote starts a heredoc delimiter word
         self.tick_depth = 0  # the ``$(`` depth the open backtick started at  # mutation-ok[delete-statement]: read only while tick is set, and tick is set together with it
 
     def eat(self, n: int = 1, keep: bool = True) -> None:
@@ -59,13 +61,9 @@ class _Scan:
         """Consume the next piece; return the separator it was, if it was one."""
         ch, nxt = self.text[self.i], self.text[self.i + 1:self.i + 2]
         if self.quote:
-            if ch == "\\" and self.quote == '"' and nxt:
-                self.eat(2)
-            else:
-                self.quote = "" if ch == self.quote else self.quote
-                self.eat()
+            self.in_quote(ch, nxt)
         elif ch == "\\":  # a continued line is dropped; an escaped character is a word character
-            self.eat(2, keep=nxt != "\n")
+            self.eat(2, keep=nxt != "\n" or bool(self.outer))  # inside a string a continued line stays as written
         elif self.comment(ch, nxt):
             pass
         elif ch in "'\"`" or (ch == "$" and nxt in ("(", "'")) or (self.depth and ch in "()"):
@@ -82,6 +80,19 @@ class _Scan:
                 return sep
             self.eat()
         return ""
+
+    def in_quote(self, ch: str, nxt: str) -> None:
+        """The next piece of an open string. A ``$(`` in a double-quoted string opens a substitution whose quotes are its own
+        (``"$(echo "a\\nb")"``), unless the string is a heredoc delimiter word."""
+        if ch == "\\" and self.quote == '"' and nxt:
+            self.eat(2)
+        elif ch == "$" and nxt == "(" and self.quote == '"' and not self.word:
+            self.outer.append((self.quote, self.depth))
+            self.quote, self.depth = "", self.depth + 1
+            self.eat(2)
+        else:
+            self.quote = "" if ch == self.quote else self.quote
+            self.eat()
 
     def comment(self, ch: str, nxt: str) -> bool:
         """A ``#`` that starts a word inside ``$(...)`` or backticks: keep the comment up to the newline (up to the closing backtick in backticks), reading no quote or parenthesis in it."""
@@ -109,7 +120,7 @@ class _Scan:
     def open_close(self, ch: str, nxt: str) -> None:
         """A quote, a backtick, ``$(`` or a parenthesis inside ``$(...)``: track it, keep it."""
         if ch in "'\"":
-            self.quote = ch
+            self.quote, self.word = ch, _after_heredoc_operator(self.text, self.i)
         elif ch == "`":
             self.tick, self.tick_depth = not self.tick, self.depth
         elif ch == "$" and nxt == "'":  # `$'...'`: kept whole, a backslash escapes the next character
@@ -121,7 +132,17 @@ class _Scan:
             return
         else:
             self.depth += 1 if ch == "(" else -1
+            if self.outer and self.depth == self.outer[-1][1]:  # the `)` that closes a `$(` opened inside a string: back in the string
+                self.quote, self.word = self.outer.pop()[0], False
         self.eat()
+
+
+def _after_heredoc_operator(text: str, i: int) -> bool:
+    """Whether ``<<`` or ``<<-``, not ``<<<``, and blanks come right before ``i``."""
+    while i and text[i - 1] in " \t":
+        i -= 1
+    i -= 1 if text[i - 1:i] == "-" else 0
+    return text[i - 2:i] == "<<" and text[i - 3:i - 2] != "<"
 
 
 def _ansi_c_end(text: str, i: int) -> int:
