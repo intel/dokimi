@@ -138,8 +138,8 @@ def test_a_replayed_call_stays_priced_when_a_dollar_sum_passes_the_float_range()
     assert total.usd is None
 
 
-@pytest.mark.parametrize("bad", BAD_NUMBERS)
-def test_a_usage_sum_with_a_non_finite_or_huge_cost_keeps_the_other_price(bad):
+@pytest.mark.parametrize("bad", [*BAD_NUMBERS, -1.0])
+def test_a_usage_sum_with_an_invalid_cost_keeps_the_other_price(bad):
     total = UsageRecord(cost_usd=bad, prompt_tokens=4) + UsageRecord(cost_usd=0.5, prompt_tokens=6)
     assert total.cost_usd == 0.5
     assert total.priced_calls == 1

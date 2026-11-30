@@ -59,7 +59,7 @@ class UsageRecord:
 
         ``cost_usd`` stays ``None`` only if *both* operands are unpriced (one
         priced + one unpriced call yields the priced subtotal, not ``None``).
-        A ``nan``, an infinite or an out-of-range cost is unpriced like ``None``, and a sum
+        A negative, non-finite or out-of-range cost is unpriced like ``None``, and a sum
         that passes the float range is unpriced too: never ``nan`` or ``inf``.
         ``model``/``provider`` are taken from whichever operand has them.
         ``replayed`` holds only when both rows are replayed.
@@ -143,7 +143,7 @@ class UsageRecord:
     @property
     def priced_calls(self) -> int:
         """Number of LLM calls whose dollar cost is represented in ``cost_usd``; none when it is unknown (``None``, ``nan``, infinite)."""
-        if as_float(self.cost_usd) is None:
+        if _price(self.cost_usd) is None:
             return 0
         if self.cost_known_calls:
             return self.cost_known_calls
@@ -154,9 +154,14 @@ class UsageRecord:
         return replace(self, latency_sec=latency_sec, ttft_sec=ttft_sec)
 
 
+def _price(raw: Any) -> Optional[float]:
+    cost = as_float(raw)
+    return cost if cost is not None and cost >= 0 else None
+
+
 def _sum_cost(left: Any, right: Any) -> Optional[float]:
     """The sum of two ``cost_usd`` values; ``None`` (unpriced) when both are unknown or the sum is not finite."""
-    a, b = as_float(left), as_float(right)
+    a, b = _price(left), _price(right)
     if a is None and b is None:
         return None
     total = (a or 0.0) + (b or 0.0)
