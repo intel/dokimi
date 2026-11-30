@@ -50,6 +50,7 @@ def _run_ragas_eval(answers, output_path, args) -> None:
     """Run RAGAS meta-evaluation and save results alongside answers."""
     from dokimi.eval.question_text import EmptyQuestionError
     from dokimi.eval.ragas_eval import RagasEvaluator
+    from dokimi.records import AskOutcomeError
 
     ragas_model = getattr(args, "ragas_model", DEFAULT_JUDGE_MODEL)
     ragas_provider = getattr(args, "ragas_provider", DEFAULT_JUDGE_PROVIDER)
@@ -70,7 +71,7 @@ def _run_ragas_eval(answers, output_path, args) -> None:
         print(result.format_summary())
         print(f"✅ Saved RAGAS results to {ragas_path}")
 
-    except EmptyQuestionError:
+    except (AskOutcomeError, EmptyQuestionError):
         raise  # a bad input record is a refusal, not a RAGAS failure: cli.main reports it (exit 2)
     except ImportError as exc:
         sys.exit(f"RAGAS meta-evaluation was requested but cannot run: {exc}")

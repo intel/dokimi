@@ -449,3 +449,30 @@ def test_run_stamps_the_ask_rubric_hash_only_when_ask_cells_are_present(monkeypa
     with_ask = runner.build_output("lib", [], [_judged_row("k1", "ask", 10, 90)], judge=judge)
     assert with_ask["ask_judge_prompt_sha256"] == ASK_JUDGE_PROMPT_SHA256
     assert with_ask["judge_prompt_sha256"] == JUDGE_PROMPT_SHA256
+
+
+def test_ragas_cli_refuses_ask_answers_before_grading(monkeypatch, capsys, tmp_path):
+    from dokimi.cli import main
+    from dokimi.commands import evaluate
+    from dokimi.eval import ragas_eval
+
+    monkeypatch.setattr(evaluate, "_require_ragas", lambda: None)
+    evaluate_ragas = MagicMock()
+    monkeypatch.setattr(ragas_eval, "_import_ragas_runtime", lambda: (MagicMock(), evaluate_ragas))
+
+    def without_client(self, **kwargs):
+        self._requested = {"faithfulness", "answer_relevancy"}
+        self._metric_objects, self._ragas_llm = [], MagicMock()
+
+    monkeypatch.setattr(ragas_eval.RagasEvaluator, "__init__", without_client)
+    path = tmp_path / "mixed.json"
+    ask = _answers_record("k1", ASK_QUESTION, "ask")
+    ask["with_docs"]["retrieved_docs"] = [{"snippet": "Reference"}]
+    path.write_text(json.dumps({"answers": [_answers_record("q1", "How?"), ask]}), encoding="utf-8")
+    monkeypatch.setattr("sys.argv", ["dokimi", "eval", "score", "ragas", "--answers", str(path)])
+    with pytest.raises(SystemExit) as exc:
+        main()
+    assert exc.value.code == 2
+    assert "question 'k1' expects an ask" in capsys.readouterr().err
+    assert not path.with_name("mixed_ragas.json").exists()
+    evaluate_ragas.assert_not_called()
