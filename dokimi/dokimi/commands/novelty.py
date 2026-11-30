@@ -15,7 +15,6 @@ import argparse
 import json
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 from dokimi.commands.inputs import placebo_text_for_arms_or_exit
 from dokimi.commands.novelty_run import (attach_panel, exit_if_analyze_partial,
@@ -23,9 +22,6 @@ from dokimi.commands.novelty_run import (attach_panel, exit_if_analyze_partial,
                                          usable_cache_dir)
 from dokimi.utils import InputError
 from dokimi.commands._shared import arms_from_spec, bundle_from_args, settings_from_args
-
-if TYPE_CHECKING:
-    pass
 
 
 def cmd_novelty_analyze(args: argparse.Namespace) -> None:
