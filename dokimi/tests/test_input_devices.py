@@ -109,8 +109,8 @@ def test_personas_validate_refuses_a_device(monkeypatch, capsys):
 
 def test_evaluate_refuses_a_device_as_custom_questions(monkeypatch, tmp_path, capsys):
     assert _main(monkeypatch, "evaluate", "--product", "Demo", "--description", "d",
-                 "--out-dir", str(tmp_path / "out"), "--custom-questions", DEVICE) == 2
-    assert "Error: --custom-questions /dev/null: not a file" in capsys.readouterr().err
+                 "--out-dir", str(tmp_path / "out"), "--questions", DEVICE) == 2
+    assert "Error: --questions /dev/null: not a file" in capsys.readouterr().err
 
 
 def test_arms_questions_loader_refuses_a_device_with_its_flag_name():
@@ -129,7 +129,7 @@ def test_the_custom_set_loader_refuses_a_device_set_after_construction(tmp_path)
     """The Python API can point ``custom_questions_path`` at a device after the constructor's check."""
     pipeline = EvaluationPipeline(product="Demo", output_dir=tmp_path / "out", description="d")
     pipeline.custom_questions_path = Path(DEVICE)
-    with pytest.raises(InputError, match=r"^--custom-questions /dev/null: not a file$"):
+    with pytest.raises(InputError, match=r"^--questions /dev/null: not a file$"):
         pipeline._load_custom_questions()
 
 
