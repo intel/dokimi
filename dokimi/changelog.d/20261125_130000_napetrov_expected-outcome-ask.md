@@ -17,6 +17,6 @@ SPDX-License-Identifier: Apache-2.0
   count say how many ask rows were left out (`arms report`, `arms run`, `eval report`, `report eval`, `eval judge`,
   `eval panel-score`, the pipeline summary, `eval judge agreement --judges`, and the plugin delta, which warns); `report generate`, `baseline save`, `baseline compare`
   (its regression gate included) and the dashboard leave them out silently. The paths with no ask rubric (pairwise, checklist, degradation pairs,
-  RAGAS) refuse an `ask` record that has an answer to judge, before any judge call. See
+  RAGAS, `eval score reference`) refuse an `ask` record that has an answer to judge, before any judge call. See
   `docs/methodology.md` (questions that expect an ask). The eval report includes separate ask scores and
   preserves ask rows in its Q&A JSON sidecar.

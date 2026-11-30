@@ -189,3 +189,21 @@ def test_agreement_skips_ask_rows_and_counts_them(tmp_path, monkeypatch, capsys)
     stderr = capsys.readouterr().err
     assert "Skipped 1 ask question in judge agreement (own rubric)." in stderr
     assert KEY_ERROR not in stderr
+
+
+def test_agreement_with_only_ask_rows_refuses_before_building_a_judge(tmp_path, monkeypatch, capsys):
+    from dokimi.utils import InputError
+
+    def unexpected_judge(**kwargs):
+        pytest.fail("the ask-only file must not be sent to a judge")
+
+    monkeypatch.setattr(judge_mod, "Judge", unexpected_judge)
+    [ask] = _records(1)
+    ask["expected_outcome"] = "ask"
+    answers = tmp_path / "run.json"
+    answers.write_text(json.dumps({"answers": [ask]}), encoding="utf-8")
+    args = build_parser().parse_args(["eval", "judge", "agreement", "--answers", str(answers),
+                                      "--judges", "anthropic/m"])
+    with pytest.raises(InputError, match="nothing to compare"):
+        args.func(args)
+    assert "Skipped 1 ask question" in capsys.readouterr().err
