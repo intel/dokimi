@@ -17,13 +17,14 @@ from typing import Any, Dict, List, Optional, Sequence
 
 from dokimi.atomic_write import write_bytes_in_place_or_atomic
 from dokimi.process_io import text_file_bytes
-from dokimi.records import (ASK, BASELINE, KNOWLEDGE_INTENT, Record, held_conditions, is_knowledge_run,
+from dokimi.records import (ASK, BASELINE, CONTEXT, KNOWLEDGE_INTENT, Record, held_conditions, is_knowledge_run,
                             is_single_condition, records)
 from dokimi.report.eval_report import (
     _sibling_answers_path,
     DIFFICULTY_ORDER,
     _answers_by_id,
     _ask_note,
+    _ask_section,
     answers_from_items,
     _difficulty,
     detect_static_prefix,
@@ -76,7 +77,7 @@ def _question_row(q: Record, cond: str) -> str:
 
 
 def render(evals: Sequence[Record], meta: Dict[str, Any], library: str, generated: str, cond: str,
-           asks: int = 0) -> List[str]:
+           asks: Sequence[Record] = ()) -> List[str]:
     """The markdown lines of the one-condition report for *evals* (the records of a single-condition run)."""
     scored = [q for q in evals if q.score(cond) is not None]
     weakest = sorted(scored, key=lambda q: q.score(cond) or 0.0)[:WEAK_SPOTS]
@@ -85,7 +86,7 @@ def render(evals: Sequence[Record], meta: Dict[str, Any], library: str, generate
         f"_Generated: {generated}_",
         "",
         *stop_note(meta),
-        *_ask_note(asks),
+        *_ask_note(len(asks)),
         "## Run Configuration",
         "| | |",
         "|---|---|",
@@ -123,7 +124,8 @@ def render(evals: Sequence[Record], meta: Dict[str, Any], library: str, generate
         "(docs/knowledge-runs.md).",
         "",
     ]
-    return lines
+    label = {BASELINE: "Baseline", CONTEXT: "Context arm"}.get(cond, cond)
+    return lines + _ask_section(asks, [(cond, label)])
 
 
 def _report_metadata(data: Dict[str, Any]) -> Dict[str, Any]:
@@ -161,6 +163,7 @@ def _write_qa(eval_path: str, out_path: str, qa_json_out: Optional[str], evals: 
             "with_docs_score": None,
             "without_docs_score": e.score(cond),
             "delta": None,
+            **({"expected_outcome": ASK} if e.expected_outcome == ASK else {}),
             "with_docs_answer": None,
             "without_docs_answer": _answer_text(answers_by_id.get(e.key)),
         }
@@ -189,14 +192,14 @@ def write_eval_report(eval_path: str, out_path: str, qa_json_out: Optional[str] 
     data = _load_eval(eval_path)
     all_evals = records(data["evaluations"], source=eval_path, kind="evaluations")
     evals = [e for e in all_evals if e.expected_outcome != ASK]
-    asks = len(all_evals) - len(evals)
-    held = held_conditions(evals)
+    asks = [e for e in all_evals if e.expected_outcome == ASK]
+    held = held_conditions(all_evals)
     # A declared knowledge run keeps its page when nothing was scored (every grade unscored): its one
     # condition is the baseline, which the declared intent says it answered.
     declared = _declared_intent(data) == KNOWLEDGE_INTENT
     if not held and declared:
         cond = BASELINE
-    elif is_single_condition(evals) and is_knowledge_run(evals, data):
+    elif is_single_condition(all_evals) and is_knowledge_run(all_evals, data):
         cond = held[0]
     else:
         return generate_report(eval_path, out_path, qa_json_out)
@@ -208,7 +211,7 @@ def write_eval_report(eval_path: str, out_path: str, qa_json_out: Optional[str] 
     if directory:
         os.makedirs(directory, exist_ok=True)
     write_bytes_in_place_or_atomic(out_path, text_file_bytes(text))
-    _write_qa(eval_path, out_path, qa_json_out, evals, meta, data, cond)
+    _write_qa(eval_path, out_path, qa_json_out, all_evals, meta, data, cond)
     scored = [s for s in (q.score(cond) for q in evals) if s is not None]
     print(f"✅ Report written to: {out_path}")
     print(f"   Questions: {len(evals)} ({len(scored)} scored), one condition: {cond}, "

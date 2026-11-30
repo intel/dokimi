@@ -2,7 +2,13 @@
 # SPDX-License-Identifier: Apache-2.0
 """Readers of an arms run's evaluations pool answer rows only; ask rows are shown apart (expected_outcome: ask)."""
 
+import json
+
+import pytest
+
 from dokimi.eval.arms_adapter import to_binary
+from dokimi.report.eval_report import generate_report
+from dokimi.report.single_condition_report import write_eval_report
 from dokimi.eval.plugin_delta import _score_deltas
 from dokimi.report.arms_report import ask_summary_lines, render_arms_report
 from test_arms_adapter import _arms, _cell, _question, _scores
@@ -164,3 +170,60 @@ def test_cross_judge_stored_measure_leaves_ask_rows_out():
     measure = stored_measure(data)
     assert measure is not None
     assert measure.scores == {("q1", "baseline"): 60.0}
+
+
+@pytest.mark.parametrize("knowledge", [False, True])
+def test_eval_report_preserves_ask_scores_and_answers(tmp_path, knowledge):
+    source = tmp_path / "eval" / "run.json"
+    source.parent.mkdir()
+    answer_file = tmp_path / "answers" / source.name
+    answer_file.parent.mkdir()
+    ask = {"question_id": "k1", "question_text": "Which version?", "expected_outcome": "ask",
+           "without_docs": {"aggregate": 95.0}}
+    answer = {"question_id": "q1", "question_text": "How?", "with_docs": {"aggregate": 70.0},
+              "without_docs": {"aggregate": 60.0}, "delta": 10.0}
+    if not knowledge:
+        ask.update(with_docs={"aggregate": 25.0}, delta=-70.0)
+    source.write_text(json.dumps({"evaluations": [ask] if knowledge else [answer, ask]}))
+    answer_file.write_text(json.dumps({"answers": [
+        {"question_id": "k1", "expected_outcome": "ask", "without_docs": {"answer": "What version?"}},
+    ]}))
+    out = tmp_path / "report.md"
+    (write_eval_report if knowledge else generate_report)(str(source), str(out))
+    text = out.read_text()
+    answer_section, ask_section = text.split("## Ask questions (own rubric)")
+    assert "Which version?" not in answer_section
+    assert "| Baseline | 1 | 95.0 |" in ask_section
+    assert "Which version?" in ask_section
+    if knowledge:
+        assert "Knowledge Report" in text
+        assert "Context arm" not in ask_section
+    else:
+        assert "| **All** | 1 | 70.0 | 60.0 | **+10.0** |" in answer_section
+        assert "| Context arm | 1 | 25.0 |" in ask_section
+    sidecar = json.loads(out.with_suffix(".qa.json").read_text())
+    assert sidecar["count"] == (1 if knowledge else 2)
+    saved_ask = sidecar["records"][-1]
+    assert saved_ask["expected_outcome"] == "ask"
+    assert saved_ask["without_docs_score"] == 95.0
+    assert saved_ask["without_docs_answer"] == "What version?"
+    if not knowledge:
+        assert "expected_outcome" not in sidecar["records"][0]
+
+
+def test_ask_console_counts_and_plugin_warning(capsys):
+    from dokimi.commands.arms import _print_ask_block
+    from dokimi.commands.evaluate import _print_panel_summary
+    from dokimi.eval.plugin_delta import _warnings
+
+    _print_ask_block({"arms": ["baseline"], "summary": {"ask": {
+        "cells": 1, "per_arm": {"baseline": {"avg_aggregate": 95.0, "n": 1, "errors": 0}},
+    }}})
+    assert "1 ask question" in capsys.readouterr().out
+    ask = _ev("k1", {"baseline": 95}, "ask")
+    _print_panel_summary([ask])
+    assert "Ask questions left out (graded by the ask rubric): 1" in capsys.readouterr().out
+    control = {"evaluations": [ask]}
+    assert _warnings(control, control) == [
+        "1 ask question(s) left out of the plugin delta: graded by the ask rubric, not paired",
+    ]

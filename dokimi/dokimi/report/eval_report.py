@@ -19,6 +19,7 @@ import math
 import os
 import re
 from collections import Counter, defaultdict
+from collections.abc import Sequence
 from datetime import datetime, timezone
 from typing import Any
 
@@ -27,6 +28,7 @@ from dokimi.atomic_write import write_bytes_in_place_or_atomic
 from dokimi.process_io import text_file_bytes
 # This module defines a local ``stats()`` helper, hence the ``eval_stats`` alias.
 from dokimi.eval import stats as eval_stats
+from dokimi.eval.arm_summary import mean_in_range
 from dokimi.records import ASK, BASELINE, CONTEXT, Record, RecordError, record, records
 from dokimi.report.stop_note import stop_note, with_stop
 
@@ -280,15 +282,32 @@ def _ask_note(count: int) -> list[str]:
     if not count:
         return []
     noun = "question" if count == 1 else "questions"
-    return [f"_{count} ask {noun}, graded by the ask rubric, are not in the statistics below._", ""]
+    return [f"_{count} ask {noun}, graded by the ask rubric, appear in their own section below._", ""]
+
+
+def _ask_section(asks: Sequence[Record], conditions: Sequence[tuple[str, str]]) -> list[str]:
+    if not asks:
+        return []
+    lines = ["## Ask questions (own rubric)", "", f"Questions: {len(asks)}", "",
+             "| Condition | Scored | Mean |", "|---|---:|---:|"]
+    for condition, label in conditions:
+        scores = [score for row in asks if (score := row.score(condition)) is not None]
+        mean = f"{mean_in_range(scores):.1f}" if scores else "N/A"
+        lines.append(f"| {label} | {len(scores)} | {mean} |")
+    labels = " | ".join(label for _, label in conditions)
+    columns = "|".join("---:" for _ in conditions)
+    lines += ["", f"| QID | {labels} | Question |", f"|---|{columns}|---|"]
+    for row in asks:
+        cells = " | ".join(str(_score_cell(row, condition)) for condition, _ in conditions)
+        lines.append(f"| {row.question_id} | {cells} | {fmt_question(row.question_text)} |")
+    return [*lines, ""]
 
 
 def generate_report(eval_path: str, out_path: str, qa_json_out: str | None = None):
     data = _load_eval(eval_path)
 
     all_evals = records(data["evaluations"], source=eval_path, kind="evaluations")
-    # Ask questions are graded by their own rubric: the statistics are the answer rows, the count is shown.
-    ask_count = sum(1 for e in all_evals if e.expected_outcome == ASK)
+    asks = [e for e in all_evals if e.expected_outcome == ASK]
     evals = [e for e in all_evals if e.expected_outcome != ASK]
     meta = data.get("run_metadata", {})
     library = os.path.basename(eval_path).replace(".json", "")
@@ -318,7 +337,7 @@ def generate_report(eval_path: str, out_path: str, qa_json_out: str | None = Non
         f"_Generated: {datetime.now(tz=_TZ).strftime('%Y-%m-%d %H:%M %Z') if _TZ else datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}_",
         "",
         *stop_note(data),
-        *_ask_note(ask_count),
+        *_ask_note(len(asks)),
         "## Run Configuration",
         "| | |",
         "|---|---|",
@@ -551,6 +570,7 @@ def generate_report(eval_path: str, out_path: str, qa_json_out: str | None = Non
         "",
     ]
 
+    lines += _ask_section(asks, [(CONTEXT, "Context arm"), (BASELINE, "Baseline")])
     report = "\n".join(lines)
 
     dir_path = os.path.dirname(out_path)
@@ -569,7 +589,7 @@ def generate_report(eval_path: str, out_path: str, qa_json_out: str | None = Non
         return answer.text if answer is not None else None
 
     qa_records = []
-    for e in evals:
+    for e in all_evals:
         a = answers_by_id.get(e.key)
         qa_records.append({
             "question_id": e.question_id,
@@ -579,6 +599,7 @@ def generate_report(eval_path: str, out_path: str, qa_json_out: str | None = Non
             "with_docs_score": e.score(CONTEXT),
             "without_docs_score": e.score(BASELINE),
             "delta": e.delta,
+            **({"expected_outcome": ASK} if e.expected_outcome == ASK else {}),
             "with_docs_answer": _answer_text(a, CONTEXT),
             "without_docs_answer": _answer_text(a, BASELINE),
         })
