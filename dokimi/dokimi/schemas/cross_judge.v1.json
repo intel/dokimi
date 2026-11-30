@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/intel/dokimi/schemas/cross_judge.v1.json",
   "title": "Cross-judge agreement report v1",
-  "description": "The `--output` of `eval judge agreement`: how well the judges (and the stored measures of an answers file) agree on the same answers. `judge_temperature` is added by the command.",
+  "description": "The `--out` of `eval judge agreement`: how well the judges (and the stored measures of an answers file) agree on the same answers. `judge_temperature` is added by the command.",
   "type": "object",
   "required": ["schema_version"],
   "properties": {

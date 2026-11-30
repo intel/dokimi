@@ -574,7 +574,23 @@ def _rewrite_moved_token(rewritten: list[str], index: int, move: FlagMove, equal
 
 
 def moved_flags_argv(argv: Sequence[str]) -> list[str] | None:
-    """``argv`` with each moved spelling rewritten to its new one, or None when none moved."""
+    """``argv`` with each moved spelling rewritten to its new one, or None when none moved.
+
+    A move can land on a spelling that moves again (``--out-json`` -> ``--out`` -> ``--out-dir`` on a directory leaf),
+    so the rewrite repeats. A cycle in FLAG_MOVES would repeat forever: the loop stops after one step per move.
+    """
+    rewritten = list(argv)
+    moved = False
+    for _ in range(len(FLAG_MOVES)):
+        step = _move_once(rewritten)
+        if step is None:
+            break
+        rewritten, moved = step, True
+    return rewritten if moved else None
+
+
+def _move_once(argv: list[str]) -> list[str] | None:
+    """``argv`` with each moved spelling rewritten once, or None when none moved."""
     canon = _canonical(tuple(argv))
     leaf = max((leaf.path for leaf in LEAVES if canon[: len(leaf.path)] == leaf.path),
                key=len, default=())

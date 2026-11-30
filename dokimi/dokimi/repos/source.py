@@ -28,7 +28,7 @@ from pathlib import Path, PurePosixPath
 from typing import Callable, Protocol
 
 from dokimi import process
-from dokimi.repos.links import _LinkLoop, _names_dir, _require_dir, _walk_links
+from dokimi.repos.links import LinkLoop, names_dir, require_dir, walk_links
 from dokimi.repos.source_errors import SourceArgumentError, SourceError, _NoSuchPath
 from dokimi.utils import key_bytes
 
@@ -132,8 +132,8 @@ class WorkTree:
         goes above the root escapes even if it comes back in by the root's own name; an absolute one is
         followed where it lands inside the root."""
         try:
-            return _walk_links(self.root, path)
-        except _LinkLoop:
+            return walk_links(self.root, path)
+        except LinkLoop:
             (self.root / path).resolve()  # Python before 3.13 raises RuntimeError on a loop, as callers expect
             raise
 
@@ -187,13 +187,13 @@ class WorkTree:
     def is_file(self, path: str) -> bool:
         try:
             return self._resolve(path).is_file()
-        except (_LinkLoop, _NoSuchPath):
+        except (LinkLoop, _NoSuchPath):
             return False
 
     def is_dir(self, path: str) -> bool:
         try:
             return self._resolve(path).is_dir()
-        except (_LinkLoop, _NoSuchPath):
+        except (LinkLoop, _NoSuchPath):
             return False
 
     def _readable(self, path: str) -> Path:
@@ -353,7 +353,7 @@ class GitTree:
             if here not in links or (not pending and not follow_last):
                 continue
             text = self._link_text(here)
-            need_dir = _names_dir(need_dir, text, [piece for piece, _ in pending])
+            need_dir = names_dir(need_dir, text, [piece for piece, _ in pending])
             if posixpath.isabs(text):
                 raise SourceArgumentError(f"path escapes the repository: {here} -> {text}")
             hops += 1
@@ -361,7 +361,7 @@ class GitTree:
                 raise SourceArgumentError(f"too many levels of symbolic links: {path}")
             walked.pop()
             pending = [(piece, f"{here} -> {text}") for piece in text.split("/")] + pending
-        _require_dir(need_dir, lambda: "/".join(walked) in self._dir_set(), path, walked)
+        require_dir(need_dir, lambda: "/".join(walked) in self._dir_set(), path, walked)
         return "/".join(walked) or "."
 
     def resolve(self, path: str, dirs: bool = False) -> str:
