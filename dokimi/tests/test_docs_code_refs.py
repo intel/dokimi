@@ -109,6 +109,13 @@ def _rewritten(tokens: list[str]) -> list[str] | None:
     return compat if moved is not None or compat != tokens else None
 
 
+def _flag_problems(token: str, parser: argparse.ArgumentParser, path: list[str]) -> list[str]:
+    # `--personas/--topics` names two flags.
+    flags = token.split("=", 1)[0].split("/")
+    return [f"unknown flag: {' '.join(path)} {f}" for f in flags
+            if f.startswith("--") and f not in _flags(parser)]
+
+
 def _check_command(args: str, retired: bool = False) -> list[str]:
     """Problems of one command line; with ``retired``, a spelling the CLI still answers is read as its replacement."""
     try:
@@ -132,9 +139,7 @@ def _check_command(args: str, retired: bool = False) -> list[str]:
                 problems.append(f"unknown command: {' '.join([*path, token])}")
             break
         if token.startswith("--") and not PLACEHOLDER.search(token):
-            flag = token.split("=", 1)[0]
-            if flag not in _flags(parser):
-                problems.append(f"unknown flag: {' '.join(path)} {flag}")
+            problems += _flag_problems(token, parser, path)
     return problems
 
 
@@ -146,11 +151,19 @@ def _module_exists(dotted: str) -> bool:
             return True
     except ImportError:
         pass
-    parent, _, name = dotted.rpartition(".")
-    try:
-        return hasattr(importlib.import_module(parent), name)
-    except ImportError:
-        return False
+    # `dokimi.records.Record.key`: the longest importable prefix, then attributes down the rest.
+    parts = dotted.split(".")
+    for n in range(len(parts) - 1, 0, -1):
+        try:
+            obj = importlib.import_module(".".join(parts[:n]))
+        except ImportError:
+            continue
+        for name in parts[n:]:
+            if not hasattr(obj, name):
+                return False
+            obj = getattr(obj, name)
+        return True
+    return False
 
 
 def _runnable(dotted: str) -> bool:
@@ -268,6 +281,9 @@ def _literal_blocks(text: str) -> list[str]:
     return out
 
 
+OPERATORS = frozenset("-+*/=<>")
+
+
 def _is_command(span: str) -> bool:
     words = span.split()
     return bool(COMMAND.match(span) or (words and words[0] in _roots()))
@@ -308,7 +324,8 @@ def _text_problems(text: str, paths: bool = False, modules: bool = False) -> lis
         for cmd in COMMAND.finditer(span):
             found += _check_command(cmd.group(1), retired=True)
         words = span.split()
-        if words and words[0] in roots and not COMMAND.match(span):
+        # A lone operator in a span is arithmetic (`context - baseline`), not a command line.
+        if words and words[0] in roots and not COMMAND.match(span) and not OPERATORS.intersection(words):
             found += _check_command(span, retired=True)
         if paths and (PATH.match(span) and not PLACEHOLDER.search(span) and not SKILL_SCRIPT.match(span)
                       and not any((r / span).exists() for r in (PROJECT.parent, PROJECT))):
@@ -470,3 +487,19 @@ def test_modules_in_docstrings_are_checked_and_a_fragment_may_record_a_removed_o
     assert _text_problems("`dokimi.nope_1295`", paths=True, modules=True) == ["missing module: dokimi.nope_1295"]
     assert _text_problems("`python -m dokimi.config_check`", paths=True, modules=True) == []
     assert _text_problems("`dokimi.nope_1295`", paths=True) == []
+
+
+def test_a_flag_pair_and_arithmetic_in_a_span_are_not_misread():
+    """#1295: `--a/--b` names two flags; `context - baseline` is arithmetic, not `context`."""
+    assert _text_problems("`eval questions generate --personas/--topics`") == []
+    assert _text_problems("`eval questions generate --personas/--nonexistent-1295`") == [
+        "unknown flag: eval questions generate --nonexistent-1295"]
+    assert _text_problems("(`context - baseline`)") == []
+    assert _module_exists("dokimi.records.Record.key")
+    assert not _module_exists("dokimi.records.Record.nope_1295")
+
+
+def test_a_path_argument_does_not_hide_an_invented_flag():
+    """#1295: `.` is an argument, not arithmetic: `repo scan . --nonexistent-1295` is checked."""
+    assert _text_problems("`repo scan . --nonexistent-1295`") == ["unknown flag: repo scan --nonexistent-1295"]
+    assert _text_problems("`repo scan .`") == []
