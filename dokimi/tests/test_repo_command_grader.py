@@ -372,3 +372,9 @@ def test_null_reference_and_hidden_fields_are_absent_not_problems():
     base = {"commands": [{"argv": ["x"]}]}
     assert command.task_problems({**base, "setup_patch": None, "setup_patches": None}) == []
     assert command.task_problems({**base, "hidden_files": [], "hidden_tests": ["../escape.py"]})
+
+
+def test_a_falsy_invalid_reference_or_hidden_value_is_still_a_problem():
+    base = {"commands": [{"argv": ["x"]}]}
+    assert command.task_problems({**base, "setup_patch": 0})
+    assert command.task_problems({**base, "hidden_files": "", "hidden_tests": ["ok.py"]})
