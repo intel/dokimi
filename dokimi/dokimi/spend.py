@@ -62,6 +62,8 @@ class Spend:
             self.replayed_calls += n
             return
         cost = as_float(usage.cost_usd)
+        if cost is not None and cost < 0:
+            cost = None  # a negative price is unknown: it must not lower the total or a spend cap
         # A row claiming more priced calls than it has must not offset another row's unpriced one.
         priced = 0 if cost is None else min(max(_count(usage.priced_calls), 0), n)
         self.unpriced_calls += n - priced
