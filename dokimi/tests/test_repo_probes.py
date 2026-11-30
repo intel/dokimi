@@ -646,6 +646,28 @@ def test_only_a_real_heredoc_masks_its_body(script, expected):
     assert _probes(script) == expected
 
 
+@pytest.mark.parametrize(("script", "expected"), [
+    ('cat <<EOF"-END"\nnproc\nEOF-END\nnproc', ["nproc"]),  # the body is data and the line after the closing line is read
+    ("cat <<'EOF'-END\nnproc\nEOF-END\nnproc", ["nproc"]),
+    ('cat <<-EOF"x"y\n\tnproc\n\tEOFxy\nnproc', ["nproc"]),  # ``<<-`` strips the tabs of the closing line
+    ('cat <<EOF"-END"\n$(nproc)\nEOF-END', []),  # a quoted piece makes the whole word quoted: the body is not expanded
+    ("cat <<EOF-END\n$(nproc)\nEOF-END", ["nproc"]),
+    ('cat <<EOF"-END"\nnproc\nEOF', []),  # a line naming the first piece closes nothing: the heredoc runs to the end
+    ('bash <<EOF"-END"\nnproc\nEOF-END', ["nproc"]),  # a shell reads the body
+    ("cat <<'a\"b\"c'\nnproc\na\"b\"c\nnproc", ["nproc"]),  # one quoted piece keeps its inner quotes
+    ("cat <<\\EOF-END\n$(nproc)\nEOF-END", []),  # an escaped word is the text after the backslash, and quoted
+    ("cat <<'A'\nx\nA\ncat <<'B'\nnproc\nB", []),  # the quote of a delimiter is no quote left open for the next line
+])
+def test_a_heredoc_word_of_several_pieces_closes_on_its_text_without_quotes(script, expected):
+    assert _probes(script) == expected
+
+
+def test_an_escaped_heredoc_word_closes_on_the_text_after_the_backslash():
+    from dokimi.repos.probes import _without_heredocs
+
+    assert _without_heredocs("cat <<\\EOF-END\n$(nproc)\nEOF-END\nnproc") == "cat <<\\EOF-END\nnproc"
+
+
 @pytest.mark.parametrize("text", ["stdbuf -oL nproc", "stdbuf -o L nproc", "doas -u user nproc",
                                   "timeout 3 nproc", "uv run python -W default -c 'import os; os.cpu_count()'",
                                   "bash -o pipefail -c nproc"])

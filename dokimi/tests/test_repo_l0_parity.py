@@ -868,6 +868,30 @@ def test_a_heredoc_followed_by_a_redirection_is_not_a_placeholder():
     assert _FILL_IN.search("cat <path/to/src> > log") is not None
 
 
+@pytest.mark.parametrize(("opener", "closer"), [
+    ('cat <<EOF"-END"', "EOF-END"), ("cat <<'EOF'-END", "EOF-END"), ('cat <<-EOF"x"y', "EOFxy"),
+    ('cat <<"EOF"', "EOF"), ("cat <<EOF", "EOF"), ("cat <<EOF-END", "EOF-END"), ("cat <<'a\"b\"c'", 'a"b"c'),
+])
+def test_a_heredoc_word_of_several_pieces_ends_on_its_text_without_quotes(opener, closer):
+    from dokimi.repos.l0.core import logical_lines
+
+    got = logical_lines([(1, opener), (2, "make nosuch"), (3, closer), (4, "pip install x")])
+    assert got == [(1, opener), (4, "pip install x")]
+
+
+def test_a_heredoc_word_with_a_quote_that_never_closes_opens_no_heredoc():
+    from dokimi.repos.l0.core import logical_lines
+
+    lines = [(1, 'cat <<"EOF'), (2, "make nosuch"), (3, "EOF"), (4, "pip install x")]
+    assert logical_lines(lines) == lines
+
+
+def test_a_line_naming_the_first_piece_of_a_heredoc_word_closes_nothing():
+    from dokimi.repos.l0.core import logical_lines
+
+    assert logical_lines([(1, 'cat <<EOF"-END"'), (2, "EOF"), (3, "pip install x")]) == [(1, 'cat <<EOF"-END"')]
+
+
 def test_unread_module_bazel_without_a_build_file_is_unresolved_with_the_reason(tmp_path):
     # no BUILD file names @other: the unread MODULE.bazel may declare it, so the label is unresolved, not failed
     files = {"MODULE.bazel": 'module(name = "case")\n\0', "WORKSPACE": ""}

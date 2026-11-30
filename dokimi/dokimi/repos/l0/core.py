@@ -17,6 +17,7 @@ from urllib.parse import unquote
 from dataclasses import dataclass, field
 from typing import Any
 
+from ...text_spans import HEREDOC_WORD, dequote_word
 from ..project_markers import MAKEFILE_NAMES, PYTHON_MANIFESTS
 from ..source import GitTree, RepoTree, SourceError
 from . import branches, own_repo, workflows
@@ -53,7 +54,7 @@ _TRAILING_COMMENT = re.compile(r"(?<!\s)\s+#.*$")  # from the start of the white
 _WRAPPED = re.compile(r"^`([^`]+)`(\s+#.*)?$")  # a whole command in backticks, maybe with a comment
 # `2>&1`, `> log`, `>>log`, `&>/dev/null`, `< in`: a redirection and its target, not arguments.
 _REDIRECT = re.compile(r"(?:(?<=\s)|^)[0-9]?(?:&>>?|>>?|<)(?:&[0-9]+|\s*[^\s|;&<>]+)")
-_HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)")
+_HEREDOC = re.compile(r"<<-?\s*" + HEREDOC_WORD)
 # `<name>`, `<path/to/src>` or `<source dir>`: a placeholder to fill in, not redirections. Its first word is a name
 # (`<in.txt scripts/x.py 2>` is an input redirection: a dot ends the first word), and it does not end in a space, in a
 # file descriptor (`2>`) or before `&` (`2>&1`); a heredoc `<<EOF>` is not a placeholder either.
@@ -676,8 +677,7 @@ def ancestors(file: str) -> list[str]:
 
 
 def _heredoc_tag(text: str) -> str:
-    """The delimiter of a heredoc opened on this line, or "". A here-string (<<<), a shift in ``((...))`` and
-    a ``<<`` inside quotes open nothing."""
+    """The delimiter of a heredoc opened on this line, or "". A here-string (<<<), a shift in ``((...))`` and a ``<<`` inside quotes open nothing."""
     i, quote = 0, ""
     while i < len(text):
         c = text[i]
@@ -692,7 +692,7 @@ def _heredoc_tag(text: str) -> str:
             i += 2
         elif text.startswith("<<", i):
             m = _HEREDOC.match(text, i)
-            return m.group(2) if m else ""
+            return (m.group(2) if m.group(1) else dequote_word(m.group(2))) if m else ""
         i += 1
     return ""
 

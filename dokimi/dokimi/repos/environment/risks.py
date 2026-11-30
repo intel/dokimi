@@ -20,6 +20,7 @@ from typing import Any
 
 from dokimi.repos.l0.core import Scan
 from dokimi.repos.source import SourceError
+from dokimi.text_spans import HEREDOC_WORD, dequote_word
 
 from .checks import package_scripts
 
@@ -487,8 +488,9 @@ def _heredoc_labels(argv: list[str]) -> list[str]:
     return labels
 
 
-# A heredoc start in the text, ``<<EOF``, ``<< 'EOF'`` or ``<<-EOF``; ``<<<`` is a here-string.
-_HEREDOC_START = re.compile(r"(?<!<)<<-?[ \t]*['\"]?([A-Za-z_][\w.-]*)['\"]?(?![\w.-])")
+# A heredoc start in the text, ``<<EOF``, ``<< 'EOF'``, ``<<-EOF`` or ``<<EOF"-END"``; ``<<<`` is a here-string.
+# Group 1 and 2 are the delimiter word of ``text_spans.HEREDOC_WORD``; its closing line is the word after quote removal.
+_HEREDOC_START = re.compile(r"(?<!<)<<-?[ \t]*" + HEREDOC_WORD)
 
 
 def _heredoc_bodies(text: str, shell_starts: dict[str, list[bool]]) -> list[str]:
@@ -506,7 +508,7 @@ def _heredoc_bodies(text: str, shell_starts: dict[str, list[bool]]) -> list[str]
     for line in lines:
         line_starts.append(offset)
         offset += len(line) + 1
-    starts = [(bisect.bisect_right(line_starts, m.start()) - 1, m.group(1))
+    starts = [(bisect.bisect_right(line_starts, m.start()) - 1, m.group(2) if m.group(1) else dequote_word(m.group(2)))
               for m in _HEREDOC_START.finditer(text)]
     terminators: dict[str, list[int]] = {}
     wanted = {label for _, label in starts}
