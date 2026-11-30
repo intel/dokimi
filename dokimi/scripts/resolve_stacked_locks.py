@@ -17,6 +17,7 @@ Standard library only: it runs before any lock is installed.
 from __future__ import annotations
 
 import argparse
+import itertools
 import re
 import shlex
 import subprocess
@@ -122,16 +123,16 @@ def _version(text: str) -> tuple[int, ...]:
 
 
 def _compare(left: str, op: str, right: str, version: bool) -> bool:
-    if op in ("in", "not in"):
-        return (left in right) == (op == "in")
-    if op == "~=":
-        raise ValueError("the ~= operator is not evaluated")
+    if op in ("in", "not in", "~="):
+        raise ValueError(f"the {op} operator is not evaluated")
+    if op == "===":
+        return left == right
     a: Any = _version(left) if version else left
     b: Any = _version(right) if version else right
     if version:
         width = max(len(a), len(b))
         a, b = a + (0,) * (width - len(a)), b + (0,) * (width - len(b))
-    return {"==": a == b, "===": a == b, "!=": a != b, "<": a < b, "<=": a <= b, ">": a > b, ">=": a >= b}[op]
+    return {"==": a == b, "!=": a != b, "<": a < b, "<=": a <= b, ">": a > b, ">=": a >= b}[op]
 
 
 class _Marker:
@@ -210,12 +211,13 @@ def _named_values(markers: list[str]) -> dict[str, set[str]]:
 
 
 def _platforms(literals: dict[str, set[str]]) -> list[dict[str, str]]:
-    """The operating systems as one value for each of sys_platform, os_name and platform_system, which move together."""
+    """The known operating systems as one value for each of sys_platform, os_name and platform_system, which move together; a value the markers name that is no known system's is crossed with every value of the other variables, since its correlations are unknown."""
     used = [name for name in PLATFORM_VARS if name in literals]
     found = {tuple(zip(PLATFORM_VARS, p, strict=True)) for p in PLATFORMS}
     for name in used:
         for value in literals[name] - {p[PLATFORM_VARS.index(name)] for p in PLATFORMS}:
-            found.add(tuple((v, value if v == name else "other") for v in PLATFORM_VARS))
+            others = [sorted(literals.get(v, set()) | {p[PLATFORM_VARS.index(v)] for p in PLATFORMS}) if v != name else [value] for v in PLATFORM_VARS]
+            found.update(tuple(zip(PLATFORM_VARS, combo, strict=True)) for combo in itertools.product(*others))
     return [{v: x for v, x in p if v in used} for p in sorted(found)] if used else [{}]
 
 
