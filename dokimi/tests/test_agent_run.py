@@ -547,7 +547,7 @@ def test_replay_sklearnex_rejects_malformed_task_and_run_types(tmp_path, monkeyp
 
 
 
-def test_replay_toolkit_preserves_checker_failures_and_missing_sessions(tmp_path):
+def test_replay_toolkit_preserves_checker_failures_and_missing_sessions(tmp_path, monkeypatch, capsys):
     tkm = tmp_path / "tkm"
     runs = tkm / "runs"
     run = runs / "one"
@@ -561,6 +561,11 @@ def test_replay_toolkit_preserves_checker_failures_and_missing_sessions(tmp_path
     assert [row["verdict"] for row in data["sessions"]] == ["FAIL", "INCONCLUSIVE", "INCONCLUSIVE"]
     assert data["sessions"][0]["false_success"] and data["sessions"][0]["component"] == "sdk"
     assert data["pilot_usage"][0]["usage"] == 0.0 and data["usage"][0]["usage"] is None
+    monkeypatch.setattr(sys, "argv", ["dokimi", "agent", "replay", str(tmp_path), "--profile", "toolkit-manager", "--json"])
+    cli.main()
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["verdict"] is None and payload["status"] == "complete"
+    assert [row["verdict"] for row in payload["data"]["sessions"]] == ["FAIL", "INCONCLUSIVE", "INCONCLUSIVE"]
     duplicate = runs / "duplicate"
     duplicate.mkdir()
     (duplicate / "session.json").write_bytes((run / "session.json").read_bytes())

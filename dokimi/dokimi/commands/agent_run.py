@@ -42,23 +42,24 @@ def _live_cost(rows: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def _publish(args: argparse.Namespace, data: dict[str, Any], kind: str) -> None:
-    path = args.out_dir / "agent-run.json" if kind == "agent run" else args.out
+    live = kind == "agent run"
+    path = args.out_dir / "agent-run.json" if live else args.out
     data = {**data, "generated_at": datetime.now(UTC).isoformat()}
     payload = save_artifact("agent_run", data, path) if path else stamp("agent_run", data)
     rows = payload["sessions"]
     failed = any(r["verdict"] == "FAIL" for r in rows)
     incomplete = any(r["verdict"] == "INCONCLUSIVE" for r in rows)
     if args.json:
-        cost = _live_cost(rows) if kind == "agent run" else None
-        cli_output.emit_leaf(kind, payload, status="partial" if incomplete else "complete",
-                             verdict="fail" if failed else None if incomplete else "pass", cost=cost)
+        verdict = "fail" if failed else None if incomplete else "pass"
+        cli_output.emit_leaf(kind, payload, status="partial" if live and incomplete else "complete",
+                             verdict=verdict if live else None, cost=_live_cost(rows) if live else None)
     else:
         for row in payload.get("pilot_usage", payload["usage"]):
             score = "INCONCLUSIVE" if row["usage"] is None else f"{row['usage']:.1f}"
             print(f"{row['agent']} ({row['arm']}) Usage {score}, scored {row['coverage']:.0%}")
         if path:
             print(f"Evidence written to {path}")
-    if kind == "agent run":
+    if live:
         if failed:
             sys.exit(EXIT_FAILURE)
         if incomplete:
