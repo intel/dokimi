@@ -131,7 +131,9 @@ class MemoryStore:
         for m in matches:
             i = bisect_right(title_starts, m.start()) - 1
             if m.start() in opened and not (i >= 0 and m.start() < title_ends[i]):
-                found.append((bisect_right(starts, m.start()) + 1, raw[m.start(1):m.end(1)], True))
+                link = _MD_LINK.match(raw, m.start())  # a span is text to the match above, but its backticks are plain characters of a destination
+                if link is not None:
+                    found.append((bisect_right(starts, m.start()) + 1, link.group(1), True))
         defined: set[str] = set()
         for k, m in sorted(defs.items()):  # the first definition of a label is the one Markdown uses
             label = _label(source[k][m.start(1):m.end(1)])

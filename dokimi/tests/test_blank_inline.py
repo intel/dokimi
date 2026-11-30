@@ -232,6 +232,9 @@ def test_a_code_span_on_the_line_above_an_angle_destination_is_not_whitespace(te
     ("[x](a`b`c)", [(1, "a`b`c", True)]),  # a span inside a bare destination is part of it, read from the raw text
     ("[x]( <y `b`>)", [(1, "y `b`", True)]),
     ("[x](<a `b`>) `c`", [(1, "a `b`", True)]),
+    ("[x](foo`(bar`)", []),  # the parenthesis of the span is a parenthesis of the destination, which is never closed
+    ("[x](`(`a)", []),
+    ("[x](a`(b`)c)", [(1, "a`(b`)c", True)]),  # balanced in the raw text: the destination runs past the span
 ])
 def test_index_targets_reject_a_link_whose_destination_follows_a_code_span(text: str, targets: list[tuple[int, str, bool]]) -> None:
     index = MemoryEntry("MEMORY.md", text, text, None)
