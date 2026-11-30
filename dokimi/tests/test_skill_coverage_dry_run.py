@@ -98,11 +98,13 @@ def test_dry_run_prices_the_first_call_from_its_exact_prompt(tmp_path, monkeypat
     assert (model, provider) == (DEFAULT_JUDGE_MODEL, DEFAULT_JUDGE_PROVIDER)
 
 
-def test_second_call_is_priced_with_the_skill_length_standing_in_for_the_requirements(tmp_path, priced):
+@pytest.mark.parametrize("skill_text", [SKILL_TEXT, SKILL_TEXT * 2000])
+def test_second_call_limits_the_skill_length_used_for_the_requirements(tmp_path, priced, skill_text):
     checks = sc.load_checks(_evals(tmp_path))
-    skill = sc.read_skill(_skill(tmp_path))
+    skill = sc.read_skill(_skill(tmp_path, skill_text))
     est = sc.estimate_coverage(skill, checks, "anthropic", "m")
-    mapping = len(_MAP_SYSTEM) + len(_MAP_PROMPT.format(requirements=SKILL_TEXT, checks=catalogue_text(checks)))
+    listing = skill_text[:sc.MAX_REQUIREMENTS * 200]
+    mapping = len(_MAP_SYSTEM) + len(_MAP_PROMPT.format(requirements=listing, checks=catalogue_text(checks)))
     assert priced["calls"][1][2] == mapping // 4 + 1
     assert est["calls"] == 2 and est["usd"] == pytest.approx(0.04)
 
@@ -128,6 +130,7 @@ def test_a_real_run_whose_estimate_is_over_max_usd_is_refused_before_any_client(
                 "--max-usd", "0.01") == 3
     err = capsys.readouterr().err
     assert "--max-usd 0.01" in err and "~$0.040000" in err and "no call was made" in err
+    assert "Estimate: two model calls" in err and "prompt + 8000 reply tokens" in err
 
 
 def test_an_unpriced_model_with_max_usd_is_refused_before_any_client(tmp_path, monkeypatch, capsys, no_client,
@@ -135,10 +138,13 @@ def test_an_unpriced_model_with_max_usd_is_refused_before_any_client(tmp_path, m
     priced["price"] = None
     assert _cli(monkeypatch, "eval", "skill-coverage", str(_skill(tmp_path)), str(_evals(tmp_path)),
                 "--max-usd", "5") == 3
-    assert "no list price" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "no list price" in err and "Estimate: two model calls" in err
+    assert "prompt + 8000 reply tokens" in err
 
 
-def test_a_real_run_whose_estimate_is_within_max_usd_reaches_the_client(tmp_path, monkeypatch, priced):
+@pytest.mark.parametrize("cap", ["1", "0.04"])
+def test_a_real_run_whose_estimate_is_within_max_usd_reaches_the_client(tmp_path, monkeypatch, priced, cap):
     built: list[Any] = []
 
     def record(args):
@@ -147,7 +153,7 @@ def test_a_real_run_whose_estimate_is_within_max_usd_reaches_the_client(tmp_path
 
     monkeypatch.setattr(cmd, "_client", record)
     assert _cli(monkeypatch, "eval", "skill-coverage", str(_skill(tmp_path)), str(_evals(tmp_path)),
-                "--max-usd", "1") == 7
+                "--max-usd", cap) == 7
     assert len(built) == 1
 
 
@@ -162,7 +168,7 @@ def test_an_out_that_would_overwrite_an_input_is_refused_under_dry_run(tmp_path,
                 "--out", str(evals), "--dry-run") == 2
 
 
-def test_a_real_run_still_builds_its_client_without_dry_run(tmp_path, monkeypatch):
+def test_a_real_run_still_builds_its_client_without_dry_run(tmp_path, monkeypatch, priced):
     built: list[Any] = []
 
     def record(args):
@@ -172,3 +178,4 @@ def test_a_real_run_still_builds_its_client_without_dry_run(tmp_path, monkeypatc
     monkeypatch.setattr(cmd, "_client", record)
     assert _cli(monkeypatch, "eval", "skill-coverage", str(_skill(tmp_path)), str(_evals(tmp_path))) == 7
     assert len(built) == 1
+    assert not priced["calls"]

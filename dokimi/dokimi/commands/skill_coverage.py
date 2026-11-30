@@ -88,11 +88,15 @@ def _check_out_target(args: argparse.Namespace, evals: Path) -> None:
     _refuse_out_over_input(args.out, inputs)
 
 
-def _print_estimate(est: dict, max_usd: float | None, refusal: str | None) -> None:
-    """The ``--dry-run`` output: the two calls priced at list prices, and what ``--max-usd`` does to a real run."""
+def _estimate_line(est: dict) -> str:
     usd = est["usd"]
     price = f"~${usd:.6f} at list prices" if usd is not None else "no list price for this model"
-    print(f"Estimate: two model calls, ~{est['prompt_tokens']} prompt + {est['reply_tokens']} reply tokens, {price}")
+    return f"Estimate: two model calls, ~{est['prompt_tokens']} prompt + {est['reply_tokens']} reply tokens, {price}"
+
+
+def _print_estimate(est: dict, max_usd: float | None, refusal: str | None) -> None:
+    """Print the estimated list-price cost and what ``--max-usd`` does to a real run."""
+    print(_estimate_line(est))
     if max_usd is not None:
         if refusal:
             print(f"Real run: refused before the first call (exit 3): {refusal}")
@@ -114,6 +118,9 @@ def _cap_refusal(max_usd: float | None, est: dict) -> str | None:
 def _price_first(args: argparse.Namespace, skill, checks) -> bool:
     """Price the two calls before any client is built. True when the command stops here: a dry run (exit 0), or a
     real run whose estimate is over ``--max-usd`` (exit 3, no call made)."""
+    if not args.dry_run and args.max_usd is None:
+        return False
+
     from dokimi import skill_coverage as sc
 
     provider, model = args.model
@@ -123,6 +130,7 @@ def _price_first(args: argparse.Namespace, skill, checks) -> bool:
         _print_estimate(est, args.max_usd, refusal)
         return True
     if refusal:
+        print(_estimate_line(est), file=sys.stderr)
         print(f"Error: {refusal}; no call was made", file=sys.stderr)
         sys.exit(EXIT_INCONCLUSIVE)
     return False

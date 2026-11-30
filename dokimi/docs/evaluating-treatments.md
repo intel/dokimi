@@ -850,11 +850,13 @@ python cli.py eval skill-coverage skills/demo/SKILL.md evals/evals.json \
     --model anthropic/claude-sonnet-5-5 --max-usd 2 --out skill_coverage.json
 ```
 
-- Two model calls: one lists the requirements, one maps them to the checks. Both go through
-  the novelty client. `--max-usd` is checked before each call: once spend has reached the cap, the
-  next call is refused and the run exits 1 with nothing written. The call that crosses the cap is
-  already paid, so spend can exceed the cap by that one call. A call whose price is unknown also
-  stops the run (exit 1).
+- Two model calls go through the novelty client. The first lists the requirements and the second maps them
+  to the checks. Use `--dry-run` to see prompt and reply tokens and the estimated list-price cost. It exits 0
+  without calling a model or writing an artifact. The estimate counts four characters per token, assumes
+  4,000 reply tokens per call, and uses up to 200 characters per possible requirement to estimate the second prompt.
+- With `--max-usd`, an estimate over the cap or a missing list price exits 3 before any model call and prints
+  the estimate. A run that starts still checks the cap before each call. A stop during the run exits 1 with
+  nothing written. The call that crosses the cap is already paid, so spend can exceed the cap by that call.
 - The map is LLM-estimated. On a prototype's labelled calibration set of 88 items (not shipped),
   item precision was about .92 and recall 1.0, and link precision about .70, with the model and the
   check text of that time. Neither figure was re-measured on the current check text, and the report
