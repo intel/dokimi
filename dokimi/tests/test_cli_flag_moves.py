@@ -542,7 +542,7 @@ def test_openai_migration_hint_preserves_nested_litellm_routes(route, capsys):
 @pytest.mark.parametrize("argv", [
     ["tasks", "run", "--harness", "codex", "--all"],
     ["explore", "run", "--all"],
-    ["repo", "run", "repo", "--arm", "guidance:none"],
+    ["repo", "run", "repo", "--arm", "guidance:none", "--name", "example"],
 ])
 def test_a_leaf_without_a_migrated_provider_has_no_model_hint(argv, capsys):
     text = _tombstone([*argv, "--provider", "anthropic", "--model", "sonnet"], capsys)
