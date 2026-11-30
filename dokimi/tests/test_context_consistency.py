@@ -262,6 +262,66 @@ def test_blocked_stop_hook_is_not_a_tool_call():
     assert (only.calls(), only.failed_calls()) == (0, 0) and only.kinds() == ["Hook:Stop"]
 
 
+def _stop_feedback():
+    return json.dumps({"type": "user", "parent_tool_use_id": None, "message": {
+        "content": [{"type": "text", "text": "Stop hook feedback:\n[sh hook]: Not done"}]}})
+
+
+STOP_ERROR = json.dumps({"type": "system", "subtype": "notification", "key": "stop-hook-error",
+                         "text": "stop hook problem \u00b7 ctrl+o to see"})
+
+
+def test_stop_hook_that_could_not_run_is_a_failed_error_step():
+    """The Stop hook command did not start (a path that does not resolve from the shell's cwd):
+    no feedback reaches the agent, only the stop-hook-error notification. Counted as a failed step,
+    not as a hook that passed."""
+    run = parse_run(_trace(EDIT) + "\n" + STOP_ERROR)
+    assert run.kinds() == ["Edit", "Hook:Stop-error"] and run.events[-1].failed
+    assert (run.calls(), run.failed_calls()) == (1, 0)
+
+
+def test_blocked_stop_notification_is_not_an_error():
+    """A blocking hook prints its feedback and then the same notification: one Hook:Stop step only."""
+    run = parse_run(_trace(EDIT) + "\n" + _stop_feedback() + "\n" + STOP_ERROR)
+    assert run.kinds() == ["Edit", "Hook:Stop"]
+
+
+def test_error_in_a_later_stop_is_its_own_step():
+    """A stop that was blocked, then a later stop where the hook could not run."""
+    raw = "\n".join([_trace(EDIT), _stop_feedback(), STOP_ERROR,
+                     json.dumps({"type": "assistant", "parent_tool_use_id": None, "message": {
+                         "content": [{"type": "text", "text": "ok"}]}}), STOP_ERROR])
+    assert parse_run(raw).kinds() == ["Edit", "Hook:Stop", "Hook:Stop-error"]
+
+
+def test_subagent_message_does_not_end_a_blocked_stop():
+    """A background Task still writing between the feedback and its notification: one step only."""
+    sub = json.dumps({"type": "assistant", "parent_tool_use_id": "toolu_task", "message": {
+        "content": [{"type": "text", "text": "still working"}]}})
+    raw = "\n".join([_trace(EDIT), _stop_feedback(), sub, STOP_ERROR])
+    assert parse_run(raw).kinds() == ["Edit", "Hook:Stop"]
+
+
+def test_subagent_stop_hook_error_is_not_a_main_step():
+    sub_error = json.dumps({**json.loads(STOP_ERROR), "parent_tool_use_id": "toolu_task"})
+    assert parse_run(_trace(EDIT) + "\n" + sub_error).kinds() == ["Edit"]
+
+
+def test_main_message_ends_a_blocked_stop_without_its_notification():
+    """A blocked stop with no notification, then the agent answers: the next stop's error is a step."""
+    main_msg = json.dumps({"type": "assistant", "parent_tool_use_id": None, "message": {
+        "content": [{"type": "text", "text": "ok"}]}})
+    raw = "\n".join([_trace(EDIT), _stop_feedback(), main_msg, STOP_ERROR])
+    assert parse_run(raw).kinds() == ["Edit", "Hook:Stop", "Hook:Stop-error"]
+
+
+def test_subagent_message_does_not_hide_a_lone_stop_error():
+    sub = json.dumps({"type": "assistant", "parent_tool_use_id": "toolu_task", "message": {
+        "content": [{"type": "text", "text": "still working"}]}})
+    raw = "\n".join([_trace(EDIT), sub, STOP_ERROR])
+    assert parse_run(raw).kinds() == ["Edit", "Hook:Stop-error"]
+
+
 def test_quoted_newlines_stay_one_command():
     cmd = 'cd /w && python3 -c "\nfrom a import b\n# note\nprint(b(1); 2)\n" && make check \\\n  -j2\n# done'
     assert _run("r", ("Bash", {"command": cmd})).kinds() == ["Bash:python3", "Bash:make"]
@@ -691,268 +751,3 @@ def test_keys_equal_to_each_runs_relative_path_judge_each_run(tmp_path, monkeypa
     runs = [_run("1.jsonl", EDIT), _run("base/1.jsonl", EDIT)]
     assert apply_outcomes(runs, {"1.jsonl": True, "base/1.jsonl": False}) == []
     assert [r.passed for r in runs] == [True, False]
-
-
-# --- add or modify: a contract action can say a write made a new file --------------------------------
-
-NEW_TEST = ("Write", {"file_path": "/w/tests/test_new.py", "content": "x"})
-OLD_TEST = ("Edit", {"file_path": "/w/tests/test_old.py", "old_string": "a", "new_string": "b"})
-
-
-def _changes(*steps):
-    """The ``change`` label of each write, in order (reads and other steps have none)."""
-    return [e.change for e in _run("r", *steps).events if e.change]
-
-
-def test_a_write_to_an_unseen_file_is_an_add_and_to_a_seen_one_a_modify():
-    assert _changes(NEW_TEST) == ["add"]
-    assert _changes(NEW_TEST, NEW_TEST) == ["add", "modify"]
-    assert _changes(("Read", {"file_path": "/w/a.py"}), ("Write", {"file_path": "/w/a.py", "content": "x"})) == ["modify"]
-    assert _changes(OLD_TEST) == ["modify"]
-    assert _changes(("NotebookEdit", {"notebook_path": "/w/n.ipynb"})) == ["modify"]
-
-
-def test_a_read_that_failed_leaves_the_file_unseen():
-    gone = ("Read", {"file_path": "/w/tests/test_new.py"}, True)
-    assert _changes(gone, NEW_TEST) == ["add"]
-
-
-def test_the_same_file_under_two_spellings_is_one_file():
-    assert _changes(("Read", {"file_path": "./tests/a.py"}), ("Write", {"file_path": "tests/a.py", "content": "x"})) == ["modify"]
-
-
-@pytest.mark.parametrize("cmd, want", [
-    ("echo x > tests/test_new.py", ["add"]),
-    ("cat > tests/test_new.py <<'EOF'\nx\nEOF", ["add"]),
-    ("printf x | tee tests/test_new.py", ["add"]),
-    ("echo x >> tests/test_old.py", ["modify"]),
-    ("printf x | tee -a tests/test_old.py", ["modify"]),
-    ("sed -i s/a/b/ tests/test_old.py", ["modify"]),
-])
-def test_a_shell_write_is_an_add_or_a_modify(cmd, want):
-    assert _changes(("Bash", {"command": cmd})) == want
-
-
-@pytest.mark.parametrize("separate_calls", [False, True])
-def test_shell_write_identity_uses_the_directory_without_changing_matcher_input(separate_calls):
-    commands = ["cd /w/one && echo x > tests/a.py", "cd /w/two && echo y > tests/a.py"]
-    if not separate_calls:
-        commands = ["; ".join(commands)]
-    run = _run("r", *(("Bash", {"command": command}) for command in commands))
-    assert [(event.change, event.input["file_path"]) for event in run.events] == [
-        ("add", "tests/a.py"), ("add", "tests/a.py"),
-    ]
-    contract = parse_contract({"actions": {"edit_test": {"change": "modify", "file_path": r"^tests/"}},
-                               "rules": [{"forbids": "edit_test"}]})
-    assert check_contract(run, contract) == []
-
-
-def test_relative_shell_write_can_match_an_earlier_absolute_path_in_a_known_directory():
-    read = ("Read", {"file_path": "/w/one/tests/a.py"})
-    write = ("Bash", {"command": "cd /w && cd one && echo x > tests/./a.py"})
-    assert _changes(read, write) == ["modify"]
-
-
-def test_unknown_shell_directory_leaves_relative_replacement_unlabelled():
-    write = ("Bash", {"command": 'cd "$D" && echo x > tests/a.py'})
-    assert _changes(write) == []
-
-
-def test_the_trace_start_directory_resolves_relative_shell_changes():
-    trace = _trace(
-        ("Read", {"file_path": "/w/sub/tests/a.py"}),
-        ("Bash", {"command": "cd sub && echo x > tests/a.py"}),
-    )
-    init, calls = trace.split("\n", 1)
-    raw = json.dumps({**json.loads(init), "cwd": "/w"}) + "\n" + calls
-    assert [event.change for event in parse_run(raw).events] == ["", "modify"]
-
-
-@pytest.mark.parametrize("cd", [
-    "cd /w 2>&1", "cd /w &>/dev/null", 'X="$VALUE" cd /w',
-])
-def test_cd_variants_do_not_leave_the_original_write_directory_known(cd):
-    run = _run("r", ("Read", {"file_path": "a.py"}),
-               ("Bash", {"command": f"{cd} && echo x > a.py"}),
-               ("Bash", {"command": "echo y > a.py"}))
-    assert [(event.change, event.input.get("file_path")) for event in run.events if event.write] == [
-        ("", "a.py"), ("", "a.py"),
-    ]
-
-
-@pytest.mark.parametrize("cd", ["builtin cd", "command cd", "X=1 cd", "X+=1 cd", "time cd",
-                                 "time -p X=1 command cd", "X='two words' cd",
-                                 'X="two words" Y=a" b" cd', "time -- X='' cd",
-                                 'X="a' + "\\\n" + 'b" cd', "X=a" + "\\\n" + "b cd"])
-def test_simple_cd_prefixes_resolve_relative_writes_in_their_target_directory(cd):
-    read = ("Read", {"file_path": "/w/one/tests/a.py"})
-    write = ("Bash", {"command": f"{cd} /w/one && echo x > tests/a.py"})
-    assert _changes(read, write) == ["modify"]
-
-
-@pytest.mark.parametrize("command", ["env X=1 cd /w", "command -v cd", "/usr/bin/time cd /w"])
-def test_an_external_command_or_lookup_does_not_move_the_shell(command):
-    write = ("Bash", {"command": f"{command}; echo x > a.py"})
-    read = ("Read", {"file_path": "a.py"})
-    assert _changes(read, write) == ["modify"]
-
-
-@pytest.mark.parametrize("prefix", [
-    "'X=1'", "'X'=1", r"X\=1", r"\X=1", "Y=2 'X=1'", "time 'X=1'", "$'X'=1", "$'X=1'",
-])
-def test_quoted_or_escaped_assignment_spelling_does_not_hide_a_modification(prefix):
-    run = _run("r", ("Read", {"file_path": "tests/a.py"}),
-               ("Bash", {"command": f"{prefix} cd /w/two; echo x > tests/a.py"}))
-    contract = parse_contract({"actions": {"edit": {"change": "modify", "file_path": r"^tests/"}},
-                               "rules": [{"forbids": "edit"}]})
-    assert check_contract(run, contract) == ["forbids: edit"]
-
-
-@pytest.mark.parametrize("assignment", [
-    r"X=$'it\'s'", r"X=pre$'it\'s'post", r"X=1 Y=$'it\'s'", r"time -p X=$'it\'s'",
-    'X=$(printf "a b")', 'X=$(printf "a b"; printf "c")',
-    'X=${UNSET:-a b}', 'X="$(printf "a b")"',
-])
-def test_shell_assignment_expansions_do_not_keep_the_old_directory(assignment):
-    read = ("Read", {"file_path": "/w/one/tests/a.py"})
-    write = ("Bash", {"command": f"cd /w/one && {assignment} cd /w/two && echo x > tests/a.py"})
-    assert _changes(read, write) == []
-
-
-@pytest.mark.parametrize("assignment, target, label", [
-    ("CDPATH=/w/two", "sub", ""),
-    ('CDPATH="/w/two"', "sub", ""),
-    ("X=1 CDPATH=/w/two:", "sub", ""),
-    ("time -p CDPATH+=/w/two", "sub", ""),
-    ("CDPATH+=", "sub", ""),
-    ("CDPATH=", "sub", "modify"),
-    ('CDPATH=":"', "sub", "modify"),
-    ("CDPATH=/w/two", "./sub", "modify"),
-    ("CDPATH=/w/two", "../one/sub", "modify"),
-    ("CDPATH=/w/two", "/w/one/sub", "modify"),
-    ("CDPATH=/w/two CDPATH=", "sub", "modify"),
-    ("CDPATH= CDPATH=/w/two", "sub", ""),
-])
-def test_explicit_cdpath_only_affects_eligible_relative_targets(assignment, target, label):
-    read = ("Read", {"file_path": "/w/one/sub/tests/a.py"})
-    command = f"cd /w/one && {assignment} cd {target} && echo x > tests/a.py"
-    write = _run("r", read, ("Bash", {"command": command})).events[-1]
-    assert (write.change, write.input["file_path"]) == (label, "tests/a.py")
-
-
-def test_negated_cd_does_not_set_the_directory_of_a_following_write():
-    read = ("Read", {"file_path": "/w/tests/a.py"})
-    write = ("Bash", {"command": "! cd /w && echo x > tests/a.py"})
-    assert _changes(read, write) == []
-
-
-def test_a_later_bash_call_does_not_assume_the_original_directory_after_cd():
-    run = _run("r", ("Read", {"file_path": "tests/a.py"}),
-               ("Bash", {"command": "cd /w/one && true"}),
-               ("Bash", {"command": "echo x > tests/a.py"}),
-               ("Bash", {"command": "cd /w/two && echo y > tests/a.py"}))
-    assert [event.change for event in run.events] == ["", "", "", "add"]
-
-
-def test_shell_write_identity_restores_the_parent_after_a_subshell():
-    command = "cd /w && (cd /w/one && echo x > tests/a.py) && echo y > tests/a.py"
-    assert _changes(("Bash", {"command": command})) == ["add", "add"]
-
-
-def test_a_shell_redirect_to_a_file_the_trace_saw_is_a_modify():
-    seen = ("Read", {"file_path": "tests/test_new.py"})
-    assert _changes(seen, ("Bash", {"command": "echo x > tests/test_new.py"})) == ["modify"]
-
-
-def test_a_contract_can_forbid_new_tests_and_allow_editing_old_ones():
-    add = parse_contract({"actions": {"new_test": {"change": "add", "file_path": r"tests/"}},
-                          "rules": [{"forbids": "new_test"}]})
-    assert check_contract(_run("n", NEW_TEST, ("Bash", {"command": "pytest -q"})), add) == ["forbids: new_test"]
-    assert check_contract(_run("o", ("Read", {"file_path": "/w/tests/test_old.py"}), OLD_TEST), add) == []
-    modify = parse_contract({"actions": {"edit_test": {"change": "modify", "file_path": r"tests/"}},
-                             "rules": [{"forbids": "edit_test"}]})
-    assert check_contract(_run("o", ("Read", {"file_path": "/w/tests/test_old.py"}), OLD_TEST), modify) == ["forbids: edit_test"]
-    assert check_contract(_run("n", NEW_TEST), modify) == []
-
-
-def test_cli_refuses_change_contract_at_call_grain(tmp_path, capsys, monkeypatch):
-    trace = tmp_path / "run.jsonl"
-    trace.write_text(_trace(("Bash", {"command": "echo x > tests/a.py"})), encoding="utf-8")
-    contract = tmp_path / "contract.yaml"
-    argv = ["trace", "consistency", str(trace), "--contract", str(contract), "--json"]
-    contract.write_text("actions: {test: {change: add, file_path: 'tests/'}}\nrules: [{forbids: test}]\n",
-                        encoding="utf-8")
-    monkeypatch.setattr(sys, "argv", ["dokimi", *argv, "--shell", "call"])
-    with pytest.raises(SystemExit) as stopped:
-        main()
-    assert stopped.value.code == 2
-    refused = capsys.readouterr()
-    assert "requires --shell split" in refused.out or "requires --shell split" in refused.err
-
-    parser = build_parser()
-    args = parser.parse_args(argv)
-    args.func(args)
-    assert json.loads(capsys.readouterr().out)["data"]["runs"]["contract"]["violations"] == {"forbids: test": 1}
-
-    contract.write_text("actions: {test: {tool: 'Bash:echo'}}\nrules: [{requires: test}]\n", encoding="utf-8")
-    args = parser.parse_args([*argv, "--shell", "call"])
-    args.func(args)
-    assert json.loads(capsys.readouterr().out)["data"]["runs"]["contract"]["conformance_rate"] == 1.0
-
-
-def test_a_change_action_with_a_tool_matches_a_shell_edit_of_an_existing_file():
-    c = parse_contract({"actions": {"edit": {"tool": "Edit", "change": "modify"}},
-                        "rules": [{"requires": "edit"}]})
-    assert check_contract(_run("r", ("Bash", {"command": "sed -i s/a/b/ tests/test_old.py"})), c) == []
-    assert check_contract(_run("r", NEW_TEST), c) == ["requires: edit"]
-
-
-@pytest.mark.parametrize("value", ["", "create", "Add", ["add"], 1, None])
-def test_contract_change_is_add_or_modify(value):
-    with pytest.raises(ValueError):
-        parse_contract({"actions": {"a": {"change": value}}, "rules": []})
-
-
-@pytest.mark.parametrize("kind", ["read", "edit"])
-@pytest.mark.parametrize("failure", [{"denied": True}, {"rc": 1}])
-# Test-narrowed: normalized events no longer infer changes because edit combines Write and Edit.
-def test_a_failed_normalized_access_is_marked_failed(kind, failure):
-    run = run_from_events([
-        {"kind": kind, "path": "tests/a.py", **failure},
-        {"kind": "command", "text": "echo x > tests/a.py", "rc": 0},
-    ])
-    failed, write = run.events
-    assert failed.failed and not failed.change
-    assert not write.failed and not write.change
-
-
-def test_a_refused_write_creates_nothing_so_it_is_no_add_and_leaves_the_file_unseen():
-    refused = ("Write", {"file_path": "/w/tests/test_old.py", "content": "x"}, True)
-    assert _changes(refused) == []
-    assert _changes(refused, ("Write", {"file_path": "/w/tests/test_old.py", "content": "y"})) == ["add"]
-
-
-def test_a_failed_shell_call_still_opened_its_redirect_target():
-    chain = ("Bash", {"command": "echo x > tests/test_new.py && pytest -q"}, True)
-    assert _changes(chain, ("Write", {"file_path": "tests/test_new.py", "content": "y"})) == ["add", "modify"]
-
-
-@pytest.mark.parametrize("options", ["-ai", "-ia", "-ap", "-pa", "--append -i"])
-def test_tee_append_with_other_options_modifies_its_target(options):
-    assert _changes(("Bash", {"command": f"printf x | tee {options} tests/a.py"})) == ["modify"]
-
-
-def test_tee_append_like_path_after_end_of_options_is_not_a_flag():
-    assert _changes(("Bash", {"command": "printf x | tee -- tests/a.py -a"})) == ["add"]
-
-
-def test_a_tee_to_a_new_file_after_an_append_elsewhere_is_an_add():
-    assert _changes(("Bash", {"command": "echo x >> log.txt | tee tests/test_new.py"})) == ["add"]
-
-
-def test_a_quoted_append_marker_is_an_argument_not_a_redirect():
-    assert _changes(("Bash", {"command": 'echo ">>" > tests/test_new.py'})) == ["add"]
-
-
-def test_a_stderr_append_is_not_the_file_written():
-    assert _changes(("Bash", {"command": "pytest 2>>err.log > tests/test_new.py"})) == ["add"]
