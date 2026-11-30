@@ -3,7 +3,8 @@
 
 """Tests for dashboard aggregator and markdown renderer."""
 import json
-from pathlib import Path
+import os
+from pathlib import Path, PureWindowsPath
 
 import pytest
 
@@ -12,6 +13,7 @@ from dokimi.dashboard.aggregator import (
     ProductSnapshot,
     QuestionResult,
     ResultsAggregator,
+    _result_files,
 )
 from dokimi.dashboard.markdown_renderer import render_dashboard, save_dashboard_markdown, save_dashboard_json
 from dokimi.eval.stats import paired_summary
@@ -66,6 +68,72 @@ def test_aggregator_finds_eval_files(tmp_path):
     assert p.avg_with_docs == 75.0
     assert p.avg_without_docs == 55.0
     assert p.avg_delta == 20.0
+
+
+def test_the_result_files_of_a_listable_tree_are_the_three_rglobs(tmp_path):
+    names = ["eval/a.json", "x/eval/b.json", "eval/eval_c.json", "eval_d.json", "y/eval_e.json", "evaluations/f.json",
+             "z/evaluations/g.json", "eval/n/h.json", "evaluations/i.txt", "other/j.json", "eval/k.json/l", "m.json"]
+    for name in names:
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text("{}", encoding="utf-8")
+    expected = [*tmp_path.rglob("eval/*.json"), *tmp_path.rglob("eval_*.json"), *tmp_path.rglob("evaluations/*.json")]
+    found = _result_files(tmp_path)
+    assert sorted(found) == sorted(expected) and len(found) == 9  # eval/eval_c.json is in two of the three lists
+    assert _result_files(tmp_path / "eval" / "a.json") == [] == _result_files(tmp_path / "absent")
+
+
+def test_an_eval_or_evaluations_symlink_to_a_directory_is_read_through_as_rglob_names_it(tmp_path):
+    snapshots = tmp_path / "snapshots"
+    snapshots.mkdir()
+    (snapshots / "a.json").write_text("{}", encoding="utf-8")
+    results = tmp_path / "results"
+    (results / "x").mkdir(parents=True)
+    (results / "eval").symlink_to(snapshots, target_is_directory=True)
+    (results / "x" / "evaluations").symlink_to(snapshots, target_is_directory=True)
+    (results / "y").mkdir()
+    (results / "y" / "eval").symlink_to(tmp_path / "absent")  # a dangling link has no files and is no error
+    expected = [*results.rglob("eval/*.json"), *results.rglob("evaluations/*.json")]
+    assert len(expected) == 2
+    assert sorted(_result_files(results)) == sorted(expected)
+
+
+class _WindowsEntry:
+    """A directory entry whose relative path is a Windows path, which matches names without regard to case."""
+
+    def __init__(self, rel, children=(), link=False):
+        self.name, self._rel, self._children, self._link = rel.rpartition("\\")[2], rel, children, link
+
+    def relative_to(self, root):
+        return PureWindowsPath(self._rel)
+
+    def is_symlink(self):
+        return self._link
+
+    def is_dir(self):
+        return self._link
+
+    def iterdir(self):
+        return iter(self._children)
+
+
+def test_an_eval_symlink_is_read_through_whatever_its_case_where_names_match_without_case(tmp_path, monkeypatch):
+    snapshot = _WindowsEntry("a.json")
+    links = [_WindowsEntry("EVAL", [snapshot], link=True), _WindowsEntry("x\\Evaluations", [snapshot], link=True)]
+    monkeypatch.setattr("dokimi.digest_entries.listed_entries", lambda root: links)
+    assert _result_files(tmp_path) == [snapshot, snapshot]
+
+
+@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="root lists a mode 111 directory")
+def test_a_symlink_not_named_eval_is_not_listed(tmp_path):
+    closed = tmp_path / "closed"
+    closed.mkdir()
+    (tmp_path / "results").mkdir()
+    (tmp_path / "results" / "other").symlink_to(closed, target_is_directory=True)
+    closed.chmod(0o111)
+    try:
+        assert _result_files(tmp_path / "results") == []
+    finally:
+        closed.chmod(0o755)
 
 
 # Two pairs, a question scored in the context arm only, one in the baseline arm only.

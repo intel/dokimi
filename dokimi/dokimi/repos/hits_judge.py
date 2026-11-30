@@ -29,6 +29,7 @@ from typing import Any, Callable, Optional
 
 from dokimi import caching
 from dokimi.artifacts import save_artifact
+from dokimi.digest_entries import listed_entries
 from dokimi.judged import judged_reply
 from dokimi.llm import LLM, Ask, Unparseable
 from dokimi.llm_json import extract_json_object
@@ -158,9 +159,14 @@ class _Texts:
     def task_dir(self, task: str) -> Path:
         """The task's directory in the batch's exported eval dir, found by its name as ``repo run`` loads it."""
         if self._task_dirs is None:
-            self._task_dirs = defaultdict(list)
-            for path in sorted(self.content.rglob("task.json")):
-                self._task_dirs[path.parent.name].append(path.parent)
+            found: dict[str, list[Path]] = defaultdict(list)
+            try:
+                listed = listed_entries(self.content) if self.content.is_dir() else []
+            except OSError as exc:  # a directory under the content that cannot be listed: not a missing task
+                raise HitsInputError(f"cannot list {exc.filename}: {exc.strerror}") from exc
+            for path in sorted(p for p in listed if p.match("task.json")):
+                found[path.parent.name].append(path.parent)
+            self._task_dirs = found
         dirs = self._task_dirs.get(task, [])
         if len(dirs) != 1:
             where = "no" if not dirs else f"{len(dirs)}"
