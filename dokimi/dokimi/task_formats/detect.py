@@ -129,7 +129,8 @@ class _Scan:
             return
         try:
             children = sorted(directory.iterdir())
-        except OSError:
+        except OSError as exc:  # a directory that cannot be listed: shown, not skipped
+            self.entries.append((directory, Report(directory, FORMAT_UNKNOWN, KIND_UNKNOWN, problems=[f"cannot read: {exc}"])))
             return
         for child in children:
             if self.truncated:

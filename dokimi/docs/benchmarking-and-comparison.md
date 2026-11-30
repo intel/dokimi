@@ -220,7 +220,9 @@ python cli.py dashboard generate \
 ```
 
 The dashboard reads evaluation artifacts and writes `reports/DASHBOARD.md` and
-`reports/dashboard.json`.
+`reports/dashboard.json`. A directory under `--results-dir` that cannot be listed
+is an input error (exit 2): the command names it and writes nothing, rather than
+leaving out the result files below it.
 
 ## Standalone pipeline commands
 
