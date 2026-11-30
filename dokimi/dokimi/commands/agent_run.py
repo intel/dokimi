@@ -56,7 +56,7 @@ def _publish(args: argparse.Namespace, data: dict[str, Any], kind: str) -> None:
     else:
         for row in payload.get("pilot_usage", payload["usage"]):
             score = "INCONCLUSIVE" if row["usage"] is None else f"{row['usage']:.1f}"
-            print(f"{row['agent']} ({row['arm']}) Usage {score}, scored {row['coverage']:.0%}")
+            print(f"{row['agent']}={row['model']} ({row['arm']}) Usage {score}, scored {row['coverage']:.0%}")
         if path:
             print(f"Evidence written to {path}")
     if live:

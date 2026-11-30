@@ -521,6 +521,39 @@ def test_cli_reports_live_spend_and_observed_calls(tmp_path, monkeypatch, capsys
     assert payload["data"]["sessions"] == json.loads((output / "agent-run.json").read_text())["sessions"]
 
 
+def test_console_labels_scores_by_model_for_one_agent(tmp_path, monkeypatch, capsys):
+    from dokimi.agent_run import runner
+
+    monkeypatch.setenv("LITELLM_KEY", "test-route-credential")
+
+    def execute(argv, **kwargs):
+        if argv[1:3] == ["-m", "venv"]:
+            return _done(argv)
+        if argv[0] == "claude":
+            model = argv[argv.index("--model") + 1]
+            return _done(argv, {"type": "result", "result": model})
+        output = Path(argv[-1]).read_text()
+        return _done(argv, {"correct": "model-a" in output, "integrity": True, "no_hallucination": True,
+                            "process": PROCESS_POINTS})
+
+    make_run = runner.Run
+    monkeypatch.setattr(runner, "Run", lambda *args: make_run(*args, runner=execute))
+    task = _task_directory(tmp_path / "task")
+    (task / "task.toml").write_text(
+        '[metadata]\nusage_group = "Core"\n[verifier]\n'
+        'host_command = ["{python}", "checker.py", "{transcript}"]\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(sys, "argv", ["dokimi", "agent", "run", "--tasks", str(task),
+                                     "--agent", "claude-code=model-b", "--agent", "claude-code=model-a",
+                                     "--reps", "1", "--out-dir", str(tmp_path / "runs")])
+    with pytest.raises(SystemExit, match="1"):
+        cli.main()
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[:2] == ["claude-code=model-a (base) Usage 10.0, scored 100%",
+                         "claude-code=model-b (base) Usage 7.5, scored 100%"]
+
+
 @pytest.mark.parametrize(("answer", "rc", "expected_calls"), [
     ("Completed the fit.\nDONE", 0, 1),
     ("Invalid API key", 1, 0),
