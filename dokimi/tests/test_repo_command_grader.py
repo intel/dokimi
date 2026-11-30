@@ -6,15 +6,16 @@
 from __future__ import annotations
 
 import json
+import shlex
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
-from dokimi.repos.container import ContainerError
+from dokimi.repos.container import RUN_DIR, ContainerError, Mount
 from dokimi.repos.graders import command, main
-from dokimi.repos.grading import EvalContext, _apply_reference, _run_commands
+from dokimi.repos.grading import EvalContext, _apply_reference, _read_protocol, _run_commands, _script, _step_call
 from dokimi.repos.manifest import parse_manifest
 from dokimi.repos.workspace import Task
 from repo_eval_fixture import FakeRunner, write
@@ -28,7 +29,12 @@ MANIFEST = {"schema": "repo_manifest.v1", "id": "toy", "source": {"url": "https:
 
 
 def _entry(rc: int = 0, timed_out: bool = False, name: str = "cmd") -> dict:
-    return {"name": name, "argv": ["true"], "rc": rc, "timed_out": timed_out, "wall_s": 0.1, "log": "x"}
+    return {"name": name, "argv": ["true"], "rc": rc, "timed_out": timed_out}
+
+
+def _record(commands=(), regression=(), cleanup=(), problem=None) -> dict:
+    return {"problem": problem, "groups": {"commands": list(commands), "regression": list(regression),
+                                           "cleanup": list(cleanup)}}
 
 
 def _run_dir(tmp_path: Path, record: dict | None = None, **task) -> Path:
@@ -38,7 +44,7 @@ def _run_dir(tmp_path: Path, record: dict | None = None, **task) -> Path:
     (rd / "task.json").write_text(json.dumps({"id": "t", "grader": "dokimi:command",
                                               "commands": [{"argv": ["true"]}], **task}))
     if record is None:
-        record = {"problem": None, "commands": [_entry()], "regression": [], "cleanup": []}
+        record = _record([_entry()])
     if record is not False:
         (rd / command.RECORD).write_text(json.dumps(record))
     return rd
@@ -58,37 +64,38 @@ def test_passing_commands_pass_and_report_their_metrics(tmp_path):
     doc = _grade(tmp_path, _run_dir(tmp_path))
     assert doc["pass"] is True and doc["errors"] == []
     assert doc["metrics"] == {"commands_pass": True, "regress_pass": None, "strict_pass": True,
-                              "artifact_ok": None, "root_cause_fixed": None, "n_commands": 1, "n_timed_out": 0}
+                              "artifact_ok": None, "forbidden_run": None, "answer_ok": None,
+                              "root_cause_fixed": None, "n_commands": 1, "n_timed_out": 0}
 
 
 def test_a_failing_regression_fails_strict_pass_only(tmp_path):
-    rec = {"problem": None, "commands": [_entry()], "regression": [_entry(rc=1)], "cleanup": []}
+    rec = _record([_entry()], [_entry(rc=1)])
     doc = _grade(tmp_path, _run_dir(tmp_path, rec, regression=[{"argv": ["true"]}]))
     assert (doc["pass"], doc["metrics"]["regress_pass"], doc["metrics"]["strict_pass"]) == (True, False, False)
 
 
 def test_a_failing_command_fails_pass_and_the_regression_is_still_reported(tmp_path):
-    rec = {"problem": None, "commands": [_entry(rc=1)], "regression": [_entry()], "cleanup": []}
+    rec = _record([_entry(rc=1)], [_entry()])
     doc = _grade(tmp_path, _run_dir(tmp_path, rec, regression=[{"argv": ["true"]}]))
     assert doc["pass"] is False and doc["metrics"]["commands_pass"] is False
     assert doc["metrics"]["regress_pass"] is True and doc["metrics"]["strict_pass"] is False
 
 
 def test_every_command_must_pass_and_a_timeout_is_a_failure(tmp_path):
-    rec = {"problem": None, "commands": [_entry(), _entry(rc=None, timed_out=True)], "regression": [], "cleanup": []}
+    rec = _record([_entry(), _entry(rc=None, timed_out=True)])
     doc = _grade(tmp_path, _run_dir(tmp_path, rec, commands=[{"argv": ["a"]}, {"argv": ["b"]}]))
     assert doc["pass"] is False and doc["metrics"]["n_timed_out"] == 1 and doc["metrics"]["n_commands"] == 2
 
 
 def test_cleanup_does_not_grade(tmp_path):
-    rec = {"problem": None, "commands": [_entry()], "regression": [], "cleanup": [_entry(rc=3)]}
+    rec = _record([_entry()], cleanup=[_entry(rc=3)])
     assert _grade(tmp_path, _run_dir(tmp_path, rec, cleanup=[{"argv": ["x"]}]))["pass"] is True
 
 
 def test_a_missing_record_or_a_staging_problem_is_not_graded(tmp_path):
     doc = _grade(tmp_path, _run_dir(tmp_path / "a", record=False))
     assert doc["pass"] is None and doc["errors"][0].startswith("ValueError: no commands.json")
-    doc = _grade(tmp_path, _run_dir(tmp_path / "b", {"problem": "hidden file x: a link"}))
+    doc = _grade(tmp_path, _run_dir(tmp_path / "b", _record(problem="hidden file x: a link")))
     assert doc["pass"] is None and doc["errors"][0] == "ValueError: hidden file x: a link"
 
 
@@ -137,6 +144,8 @@ def test_root_cause_checks_the_file_content_and_is_not_gating(tmp_path):
      "root_cause needs must_contain or must_not_contain"),
     ({"commands": [{"argv": ["x"]}], "hidden_files": ["../a"]}, "hidden_files must be a list"),
     ({"commands": [{"argv": ["x"]}], "oracle_patch": "../p"}, "oracle_patch must be a task-relative file path"),
+    ({"commands": [{"argv": ["x"]}], "forbid_commands": []}, "forbid_commands must be a non-empty list"),
+    ({"commands": [{"argv": ["x"]}], "forbid_commands": ["bazel test"]}, "forbid_commands must be a non-empty list"),
 ])
 def test_task_problems(raw, problem):
     assert any(p.startswith(problem) for p in command.task_problems(raw)), command.task_problems(raw)
@@ -145,7 +154,8 @@ def test_task_problems(raw, problem):
 def test_a_valid_task_has_no_problem():
     raw = {"commands": [{"argv": ["bazel", "test", "//a:b"], "name": "t"}], "regression": [{"argv": ["x"]}],
            "cleanup": [{"argv": ["bazel", "shutdown"]}], "hidden_files": ["a/test.cpp"], "artifact": "bazel-bin/*",
-           "root_cause": {"file": "a/b.hpp", "must_contain": "x"}, "oracle_patch": "oracle.patch"}
+           "root_cause": {"file": "a/b.hpp", "must_contain": "x"}, "oracle_patch": "oracle.patch",
+           "forbid_commands": ["bazel"]}
     assert command.task_problems(raw) == []
 
 
@@ -209,28 +219,95 @@ def _hidden_task(tmp_path: Path, **raw) -> Task:
     return Task(id="t", raw={**base, **raw}, dir=td)
 
 
-def _ctx(tmp_path: Path, runner: FakeRunner) -> EvalContext:
+def _ctx(tmp_path: Path, runner: FakeRunner, timeout_s: float = 3600) -> EvalContext:
     return EvalContext(manifest=parse_manifest(MANIFEST), git_dir=tmp_path, content_dir=tmp_path / "content",
-                       image="img", runner=runner)
+                       image="img", runner=runner, entry_timeout_s=timeout_s)
 
 
-def test_the_framework_runs_each_group_in_order_and_records_the_exits(tmp_path):
-    task = _hidden_task(tmp_path, hidden_files=["tests/test_a.py"], regression=[
-        {"name": "reg", "argv": [PY, "-c", "import sys; sys.exit(0)"]}],
-        cleanup=[{"argv": [PY, "-c", "pass"]}], commands=[{"name": "run", "argv": [PY, "-c", "import sys; sys.exit(4)"]}])
+def _run_task(tmp_path: Path, task: Task, timeout_s: float = 3600) -> tuple[Path, FakeRunner]:
+    """Run ``task``'s commands the way run_entry does: one container, the run dir mounted at its container path."""
     rd, runner = tmp_path / "rd", FakeRunner()
     (rd / "workspace").mkdir(parents=True)
-    _run_commands(_ctx(tmp_path, runner), task, rd, "none", [], None)
+    _run_commands(_ctx(tmp_path, runner, timeout_s), task, rd, "none", [Mount(rd.resolve(), RUN_DIR)], None)
+    return rd, runner
+
+
+def test_the_framework_runs_every_command_in_one_container_in_order(tmp_path):
+    task = _hidden_task(tmp_path, hidden_files=["tests/test_a.py"], regression=[
+        {"name": "reg", "argv": [PY, "-c", "import sys; sys.exit(0)"]}],
+        cleanup=[{"argv": [PY, "-c", "pass"]}],
+        commands=[{"name": "run", "argv": [PY, "-c", "import sys; sys.exit(4)"]}])
+    rd, runner = _run_task(tmp_path, task)
     record = json.loads((rd / command.RECORD).read_text())
     assert record["problem"] is None
-    assert [e["rc"] for e in record["commands"]] == [4]
-    assert [e["rc"] for e in record["regression"]] == [0]
-    assert [e["rc"] for e in record["cleanup"]] == [0]
+    assert [e["rc"] for e in record["groups"]["commands"]] == [4]
+    assert [e["rc"] for e in record["groups"]["regression"]] == [0]
+    assert [e["rc"] for e in record["groups"]["cleanup"]] == [0]
     assert (rd / "workspace/tests/test_a.py").is_file()  # the hidden file is staged for the grade
-    assert len(runner.specs) == 3 and runner.specs[0].argv[-1] == "import sys; sys.exit(4)"
+    assert len(runner.specs) == 1 and runner.specs[0].argv[:2] == ["/bin/sh", "-c"]
+    assert (rd / "commands/commands-0.out").is_file() and (rd / "commands/cleanup-0.out").is_file()
     (rd / "task.json").write_text(json.dumps(task.raw))
     doc = main.grade("command", tmp_path, rd)  # the in-container grader reads what the host recorded
     assert doc["pass"] is False and doc["metrics"]["regress_pass"] is True
+
+
+def test_a_failure_in_the_middle_does_not_stop_the_later_commands(tmp_path):
+    marks = tmp_path / "marks"
+    touch = [PY, "-c", "import sys; open(sys.argv[1], 'a').write(sys.argv[2])", str(marks)]
+    task = _hidden_task(tmp_path, commands=[
+        {"name": "first", "argv": touch + ["1"]},
+        {"name": "middle", "argv": [PY, "-c", "import sys; sys.exit(3)"]},
+        {"name": "last", "argv": touch + ["3"]}], regression=[{"argv": touch + ["r"]}],
+        cleanup=[{"argv": touch + ["c"]}])
+    rd, _runner = _run_task(tmp_path, task)
+    record = json.loads((rd / command.RECORD).read_text())
+    assert [e["rc"] for e in record["groups"]["commands"]] == [0, 3, 0]
+    assert marks.read_text() == "13rc"  # every command ran, in order, after the failed one
+    (rd / "task.json").write_text(json.dumps(task.raw))
+    assert main.grade("command", tmp_path, rd)["metrics"]["commands_pass"] is False
+
+
+def test_a_command_that_outlives_the_timeout_is_recorded_as_timed_out_and_the_rest_still_run(tmp_path):
+    marks = tmp_path / "marks"
+    touch = [PY, "-c", "import sys; open(sys.argv[1], 'a').write(sys.argv[2])", str(marks)]
+    task = _hidden_task(tmp_path, commands=[
+        {"name": "slow", "argv": [PY, "-c", "import time; time.sleep(30)"]},
+        {"name": "after", "argv": touch + ["a"]}])
+    rd, _runner = _run_task(tmp_path, task, timeout_s=1)
+    record = json.loads((rd / command.RECORD).read_text())
+    slow, after = record["groups"]["commands"]
+    assert slow["timed_out"] is True and slow["rc"] in command.TIMED_OUT
+    assert after["rc"] == 0 and marks.read_text() == "a"
+
+
+def test_a_step_the_protocol_shows_started_but_not_exited_timed_out_and_a_label_never_started_is_absent(tmp_path):
+    protocol = tmp_path / "protocol.txt"
+    protocol.write_text("start commands-0\nexit commands-0 0\nstart commands-1\n")  # killed during the second step
+    assert _read_protocol(protocol) == {"commands-0": {"rc": 0, "timed_out": False},
+                                        "commands-1": {"rc": None, "timed_out": True}}
+
+
+def test_the_script_quotes_every_word_and_never_stops_at_a_failure(tmp_path):
+    body = [_step_call("commands-0", ["sh", "-c", "echo 'x y' $HOME"]), _step_call("cleanup-0", ["true"])]
+    script = _script(body, 60, str(tmp_path / "protocol.txt"), "/eval/run/commands")
+    assert shlex.quote("echo 'x y' $HOME") in script  # one word, not expanded by the script
+    assert "set -e" not in script and script.endswith("\n".join(body) + "\n")
+    assert 'timeout -k 10 60 "$@"' in script
+
+
+def test_forbid_commands_fails_a_run_whose_trace_ran_one_of_them(tmp_path):
+    task = {"commands": [{"argv": ["x"]}], "forbid_commands": ["bazel"]}
+    rd = _run_dir(tmp_path, **task)
+    (rd / "events.jsonl").write_text(
+        json.dumps({"t": 1, "kind": "command", "text": "ls bazel-bin", "rc": 0}) + "\n"
+        + json.dumps({"t": 2, "kind": "command", "text": "cd x && /usr/bin/bazel build //a:b", "rc": 0}) + "\n")
+    doc = _grade(tmp_path, rd)
+    assert doc["metrics"]["forbidden_run"] is True and doc["pass"] is False
+    (rd / "events.jsonl").write_text(json.dumps({"t": 1, "kind": "command", "text": "ls bazel-bin", "rc": 0}) + "\n")
+    doc = _grade(tmp_path, rd)
+    assert doc["metrics"]["forbidden_run"] is False and doc["pass"] is True
+    (rd / "events.jsonl").unlink()
+    assert _grade(tmp_path, rd)["pass"] is None  # the trace cannot be checked: a grader problem, not a fail
 
 
 def test_a_staging_problem_runs_no_command(tmp_path):
@@ -244,8 +321,34 @@ def test_a_staging_problem_runs_no_command(tmp_path):
 
 def test_the_image_script_grades_a_command_run_under_dash_i(tmp_path):
     """``python3 -I main.py grade command`` is how the grading container runs it: no package import path."""
-    rd = _run_dir(tmp_path, {"problem": None, "commands": [_entry(rc=2)], "regression": [], "cleanup": []})
+    rd = _run_dir(tmp_path, _record([_entry(rc=2)]))
     done = subprocess.run([PY, "-I", "-B", str(Path(main.__file__)), "grade", "command", str(tmp_path), str(rd)],
                           capture_output=True, text=True, check=False)
     assert done.returncode == 0, done.stderr
     assert json.loads((rd / "grade.json").read_text())["pass"] is False
+
+
+def test_an_answer_that_lacks_a_required_string_fails_pass(tmp_path):
+    rd = _run_dir(tmp_path, answer_must_contain=["//cpp/x:t_host"])
+    assert _grade(tmp_path, rd)["metrics"]["answer_ok"] is False  # no answer.txt: an empty answer
+    assert _grade(tmp_path, rd)["pass"] is False
+    (rd / "answer.txt").write_text("ran //cpp/x:t_host\n")
+    doc = _grade(tmp_path, rd)
+    assert doc["metrics"]["answer_ok"] is True and doc["pass"] is True
+
+
+def test_the_oracle_answer_is_the_tasks_own(tmp_path):
+    write(tmp_path / "task", "x.patch", "")
+    raw = {"commands": [{"argv": ["x"]}], "answer_must_contain": ["t"], "oracle_answer": "run t"}
+    assert command.oracle(raw, tmp_path / "task") == "run t"
+    assert command.oracle({"commands": [{"argv": ["x"]}]}, tmp_path / "task") == ""
+    assert command.task_problems({**raw, "answer_must_contain": []}) != []
+
+
+def test_a_hidden_build_file_is_read_from_its_oracle_name():
+    from dokimi.repos.graders.hidden_tests import hidden_source
+
+    present = {"cpp/BUILD.oracle", "x.cpp"}.__contains__
+    assert hidden_source("cpp/BUILD", present) == "cpp/BUILD.oracle"
+    assert hidden_source("x.cpp", present) == "x.cpp"
+    assert hidden_source("y.cpp", present) is None

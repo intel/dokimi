@@ -1,16 +1,21 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""``dokimi:command``: the task's argv commands, run in the grading container, decide the grade (contract §4.5).
+"""``dokimi:command``: the task's argv commands, run in one grading container, decide the grade (contract §4.5).
 
 task.json: ``commands`` (non-empty; each ``{"argv": [...], "name"?}``) must all exit 0 and not time out; ``regression``
-(the same shape) is run too and reported as ``regress_pass``; ``cleanup`` runs last and is not graded. Every group runs
-in full whatever an earlier command did. ``artifact``, a workspace-relative glob, must match a regular file under the
-run directory for ``pass``. ``root_cause`` (``file`` with ``must_contain`` and/or ``must_not_contain``) is reported as
-``root_cause_fixed`` only. ``hidden_files`` are copied from ``hidden/`` into the workspace before the commands run.
+(the same shape) is run too and reported as ``regress_pass``; ``cleanup`` runs last and is not graded. Every command runs
+in full whatever an earlier one did, in the order commands, regression, cleanup. ``artifact``, a workspace-relative glob,
+must match a regular file under the run directory for ``pass``. ``root_cause`` (``file`` with ``must_contain`` and/or
+``must_not_contain``) is reported as ``root_cause_fixed`` only. ``hidden_files`` are copied from ``hidden/`` into the
+workspace before the commands run. ``forbid_commands`` (words such as ``bazel``) fails ``pass`` when the agent's own
+trace ran one of them as a command. ``answer_must_contain`` (strings) fails ``pass`` unless each occurs in the agent's
+final answer: it is what makes an empty answer fail a task whose commands pass on the base anyway. ``oracle_answer``
+is the reference answer the oracle writes.
 
-The host runs each argv in its own container (:func:`dokimi.repos.grading._run_commands`) and records the exits in
-:data:`RECORD`; this module reads them. The argv lists are not shell words: nothing is substituted or expanded.
+The host runs all the argv lists in one container, as a script of steps (:func:`steps`,
+:func:`dokimi.repos.grading._run_commands`), and records each exit in :data:`RECORD`; this module reads the record. The
+argv lists are not shell words: each is quoted word by word, nothing is substituted or expanded.
 
 The reference patches (:func:`reference_patches`) are applied by the host, with git, before the oracle runs
 (:func:`dokimi.repos.grading._apply_reference`): a grader in the container does not start processes. Standard
@@ -23,6 +28,7 @@ import importlib
 import json
 import os
 import posixpath
+import re
 from pathlib import Path
 from typing import Any
 
@@ -33,9 +39,10 @@ else:  # a script under -I, loaded by main.py, which put this directory on sys.p
 
 # Bump when a result for the same inputs changes (a metric or ``pass``).
 VERSION = "1"
-RECORD = "commands.json"  # run dir: what the host ran, written by the framework
+RECORD = "commands.json"  # run dir: what the host ran, written by the framework: {"problem", "groups": {...}}
 LOG_DIR = "commands"  # run dir: the stdout and stderr of each argv, one pair per entry
 GROUPS = ("commands", "regression", "cleanup")
+TIMED_OUT = (124, 137)  # coreutils ``timeout``: its own code, and the code of the KILL sent after ``-k``
 _KEYS = {"argv", "name"}
 
 
@@ -83,6 +90,15 @@ def task_problems(raw: dict[str, Any]) -> list[str]:
             problems.append("root_cause needs must_contain or must_not_contain, as strings")
     if "oracle_patch" in raw and not _safe_rel(raw["oracle_patch"]):
         problems.append("oracle_patch must be a task-relative file path")
+    ac = raw.get("answer_must_contain")
+    if ac is not None and (not isinstance(ac, list) or not ac or not all(isinstance(x, str) and x for x in ac)):
+        problems.append("answer_must_contain must be a non-empty list of non-empty strings")
+    if "oracle_answer" in raw and not isinstance(raw["oracle_answer"], str):
+        problems.append("oracle_answer must be a string")
+    fc = raw.get("forbid_commands")
+    if fc is not None and (not isinstance(fc, list) or not fc or not all(
+            isinstance(w, str) and w and not any(c in w for c in " \t;&|()/") for w in fc)):
+        problems.append("forbid_commands must be a non-empty list of command words (no spaces or path separators)")
     return problems
 
 
@@ -91,7 +107,16 @@ def hidden_problems(raw: dict[str, Any]) -> list[str]:
     return [p] if (p := hidden_tests._paths_problem(raw, "hidden_files", False)) else []
 
 
-def _record(run_dir: Path) -> dict[str, Any]:
+def steps(raw: dict[str, Any]) -> list[tuple[str, int, str, list[str]]]:
+    """The argv lists to run, in order: ``(group, index in its group, name, argv)``."""
+    out = []
+    for group in GROUPS:
+        for k, entry in enumerate(raw.get(group) or []):
+            out.append((group, k, entry.get("name") or f"{group}-{k}", list(entry["argv"])))
+    return out
+
+
+def _record(run_dir: Path) -> dict[str, list[dict[str, Any]]]:
     path = run_dir / RECORD
     if not path.is_file():
         raise ValueError(f"no {RECORD}: the commands did not run")
@@ -100,7 +125,29 @@ def _record(run_dir: Path) -> dict[str, Any]:
         raise ValueError(f"{RECORD} is not an object")
     if doc.get("problem"):  # the framework could not stage the hidden files
         raise ValueError(str(doc["problem"]))
-    return doc
+    groups = doc.get("groups")
+    if not isinstance(groups, dict):
+        raise ValueError(f"{RECORD} has no groups")
+    return {g: list(groups.get(g) or []) for g in GROUPS}
+
+
+def _forbidden_run(run_dir: Path, words: list[str] | None) -> bool | None:
+    """Whether the agent's trace ran one of ``words`` as a command; ``None`` when there is nothing to forbid."""
+    if not words:
+        return None
+    path = run_dir / "events.jsonl"
+    if not path.is_file():
+        raise ValueError("no events.jsonl: the agent's commands cannot be checked for forbid_commands")
+    banned = set(words)
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict) and event.get("kind") == "command" and isinstance(event.get("text"), str):
+            if any(os.path.basename(tok) in banned for tok in re.split(r"[\s;&|()]+", event["text"]) if tok):
+                return True
+    return False
 
 
 def _passed(entries: list[dict[str, Any]]) -> bool:
@@ -131,28 +178,33 @@ def _root_cause(run_dir: Path, rc: dict[str, Any]) -> bool:
 
 def grade(task: dict[str, Any], task_dir: Path, answer: str, run_dir: Path | None = None) -> dict[str, Any]:
     """The recorded commands of ``run_dir`` as the grader's result dict."""
-    del task_dir, answer  # the record and the workspace are the subject
+    del task_dir  # the record, the workspace and the answer are the subject
     problems = task_problems(task)
     if problems:
         raise ValueError("; ".join(problems))
     rd = Path(run_dir or "/eval/run")
-    record = _record(rd)
-    groups = {g: list(record.get(g) or []) for g in GROUPS}
+    groups = _record(rd)
     commands_pass = _passed(groups["commands"]) and len(groups["commands"]) == len(task["commands"])
     regress_pass = (_passed(groups["regression"]) and len(groups["regression"]) == len(task["regression"])
                     if task.get("regression") else None)
     artifact = _artifact(rd, task["artifact"]) if task.get("artifact") else None
     artifact_ok = None if not task.get("artifact") else artifact is not None
+    forbidden = _forbidden_run(rd, task.get("forbid_commands"))
+    answer_ok = None if not task.get("answer_must_contain") else all(
+        x in (answer or "") for x in task["answer_must_contain"])
     rc = task.get("root_cause")
     timed_out = sum(e.get("timed_out") is True for g in GROUPS for e in groups[g])
     summary = {g: [{"name": e.get("name"), "argv": e.get("argv"), "rc": e.get("rc"), "timed_out": e.get("timed_out")}
                    for e in groups[g]] for g in GROUPS}
+    clean = artifact_ok is not False and forbidden is not True and answer_ok is not False
     return {
-        "pass": commands_pass and artifact_ok is not False,
+        "pass": commands_pass and clean,
         "commands_pass": commands_pass,
         "regress_pass": regress_pass,
-        "strict_pass": commands_pass and artifact_ok is not False and regress_pass is not False,
+        "strict_pass": commands_pass and clean and regress_pass is not False,
         "artifact_ok": artifact_ok,
+        "forbidden_run": forbidden,
+        "answer_ok": answer_ok,
         "root_cause_fixed": None if rc is None else _root_cause(rd, rc),
         "n_commands": len(task["commands"]),
         "n_timed_out": timed_out,
@@ -171,14 +223,15 @@ def reference_patches(raw: dict[str, Any]) -> list[tuple[str, list[str]]]:
 
 
 def oracle(task: dict[str, Any], task_dir: Path, run_dir: Path | None = None) -> str:
-    """The reference answer is empty: the patches were applied by the host. Checks the task and its patch files."""
+    """The task's ``oracle_answer`` (empty when none): the patches were applied by the host. Checks the task and its
+    patch files."""
     problems = task_problems(task)
     if problems:
         raise ValueError("; ".join(problems))
     for rel, _flags in reference_patches(task):
         if not (task_dir / rel).is_file():
             raise ValueError(f"reference patch {rel} is not in the task")
-    return ""
+    return str(task.get("oracle_answer") or "")
 
 
 GRADERS = {"command": grade}

@@ -56,14 +56,24 @@ from .graders import HOST_DIR as GRADERS_HOST
 from .graders import NAMES as BUILTIN_NAMES
 from .graders import PREFIX as BUILTIN_PREFIX
 from .graders import builtin_name
-from .graders.hidden_tests import HIDDEN_DIR, hidden_files
+from .graders.hidden_tests import HIDDEN_DIR, hidden_files, hidden_source
 from .graders.hidden_tests import REPORT as HIDDEN_REPORT
 from .graders.hidden_tests import RUN_RECORD as HIDDEN_RECORD
 from .graders.command import GROUPS as COMMAND_GROUPS
 from .graders.command import LOG_DIR as COMMAND_LOG_DIR
 from .graders.command import reference_patches as command_reference_patches
 from .graders.command import RECORD as COMMAND_RECORD
+from .graders.command import TIMED_OUT as COMMAND_TIMED_OUT
+from .graders.command import steps as command_steps
 from .graders.command import hidden_problems as command_hidden_problems
+from .graders.mutation import LOG_DIR as MUTATION_LOG_DIR
+from .graders.mutation import RECORD as MUTATION_RECORD
+from .graders.mutation import count_tests as mutation_count_tests
+from .graders.mutation import is_build_file as mutation_is_build_file
+from .graders.mutation import is_test_file as mutation_is_test_file
+from .graders.mutation import packages as mutation_packages
+from .graders.mutation import targets_of as mutation_targets_of
+from .graders.mutation import why_not_run as mutation_why_not_run
 from .graders.hidden_tests import task_problems as hidden_task_problems
 from .manifest import RepoManifest
 from .workspace import Task
@@ -72,6 +82,9 @@ GRADE_SCHEMA = "repo_grade.v1"
 _PLACEHOLDER_RE = re.compile(r"\{([a-z_]+)\}")
 CONTAINER_PATHS = {"run_dir": RUN_DIR, "eval_dir": CONTENT_DIR, "source_dir": SOURCE_DIR}
 GRADE_HOME = "grade-home"  # under {run_dir}, which the agent's container never mounts
+MUTATION_BAZEL = ["bazel"]  # the command the mutation targets run with: the image's bazel on PATH
+STEPS_DIR = "/dokimi/steps"  # the grading container's view of the host protocol directory
+PROTOCOL = "protocol.txt"
 AGENT_GIT = "agent-git"    # where the workspace's own .git/config and hooks are moved before grading
 # Command-line git configuration outranks .git/config: an fsmonitor or hook the agent set never runs.
 _GRADER_GIT_CONFIG = (("core.fsmonitor", "false"), ("core.hooksPath", "/dev/null"))
@@ -182,6 +195,8 @@ def run_entry(ctx: EvalContext, kind: str, task: Task, run_dir: Path, network: s
             _run_hidden_tests(ctx, task, run_dir, network, mounts, name)
         if builtin == "command" and kind == "grade":
             _run_commands(ctx, task, run_dir, network, mounts, name)
+        if builtin == "mutation" and kind == "grade":
+            _run_mutation(ctx, task, run_dir, network, mounts, name)
         if builtin == "command" and kind == "oracle":
             _apply_reference(task, run_dir)
         spec = ContainerSpec(image=ctx.image, argv=argv, workdir=WORKSPACE, mounts=mounts + extra + ctx.cache_mounts(),
@@ -268,22 +283,182 @@ def _clear(path: Path) -> None:
 
 def _run_commands(ctx: EvalContext, task: Task, run_dir: Path, network: str, mounts: list[Mount],
                   name: str | None) -> None:
-    """For ``dokimi:command``: copy the hidden files into the workspace, run each argv of ``commands``, then
-    ``regression`` and ``cleanup``, each in its own container, and record every exit in the run dir for the
-    grader. Every group runs whatever an earlier one exited with (``dokimi.repos.graders.command``)."""
+    """For ``dokimi:command``: copy the hidden files into the workspace, run every argv of ``commands``, then
+    ``regression`` and ``cleanup`` in one grading container, and record every exit in the run dir for the grader
+    (``dokimi.repos.graders.command``). Every command runs whatever an earlier one exited with."""
     for entry in (COMMAND_RECORD, COMMAND_LOG_DIR):  # a stale record or log is never read
         _clear(run_dir / entry)
     problem = _stage_hidden(task, run_dir / "workspace", command_hidden_problems)
-    record: dict[str, Any] = {"problem": problem, **{group: [] for group in COMMAND_GROUPS}}
-    if problem is None:
+    record: dict[str, Any] = {"problem": problem, "groups": {group: [] for group in COMMAND_GROUPS}}
+    plan = command_steps(task.raw) if problem is None else []
+    if plan:
         (run_dir / COMMAND_LOG_DIR).mkdir()
-        for group in COMMAND_GROUPS:
-            for k, entry in enumerate(task.raw.get(group) or []):
-                record[group].append(_run_argv(ctx, task, run_dir, network, mounts, name, group, k, entry))
-    _clear(run_dir / COMMAND_RECORD)  # the commands ran the subject's code with the run dir writable
-    fd = os.open(run_dir / COMMAND_RECORD, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o644)
+        body = [_step_call(f"{group}-{k}", argv) for group, k, _name, argv in plan]
+        results = _run_steps(ctx, task, run_dir, network, mounts, name, body, COMMAND_LOG_DIR)
+        for group, k, step_name, argv in plan:  # a step that did not start, and those after it, did not run
+            label = f"{group}-{k}"
+            if label not in results:
+                break
+            r = results[label]
+            record["groups"][group].append({"name": step_name, "argv": argv, "rc": r["rc"],
+                                            "timed_out": r["timed_out"]})
+    _write_record(run_dir / COMMAND_RECORD, record)
+
+
+def _write_record(path: Path, record: dict[str, Any]) -> None:
+    """The framework's record of what ran: written after the containers, so the subject's code cannot."""
+    _clear(path)  # the commands ran the subject's code with the run dir writable
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o644)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write(json.dumps(record) + "\n")
+
+
+def _run_steps(ctx: EvalContext, task: Task, run_dir: Path, network: str, mounts: list[Mount], name: str | None,
+               body: list[str], log_dir: str) -> dict[str, dict[str, Any]]:
+    """Run ``body``, shell lines of :func:`_step_call`, in one grading container; return what each step did.
+
+    The script's ``step`` function writes ``start <label>`` and ``exit <label> <rc>`` lines to a protocol file in a
+    host temporary directory, mounted at :data:`STEPS_DIR`, outside the run dir: the host reads them, so the record
+    is not the container's word for what ran. A step with no ``exit`` line was cut short by the container: it timed
+    out. A label that never started did not run."""
+    with tempfile.TemporaryDirectory(prefix="dokimi-steps-") as tmp:
+        protocol = Path(tmp) / PROTOCOL
+        protocol.touch()
+        script = _script(body, int(ctx.entry_timeout_s), f"{STEPS_DIR}/{PROTOCOL}", f"{RUN_DIR}/{log_dir}")
+        spec = ContainerSpec(image=ctx.image, argv=["/bin/sh", "-c", script], workdir=WORKSPACE,
+                             mounts=mounts + [Mount(Path(tmp).resolve(), STEPS_DIR)] + ctx.cache_mounts(),
+                             env=ctx.grade_env(task), network=network, name=name and f"{name}-{log_dir}",
+                             survives_halt=True)
+        ctx.runner.run(spec, stdout=run_dir / f"{log_dir}.log", stderr=run_dir / f"{log_dir}.err",
+                       timeout_s=ctx.entry_timeout_s * max(1, len(body)) + 60)
+        return _read_protocol(protocol)
+
+
+_STEP_FUNCTION = """step() {{
+  l=$1; shift
+  echo "start $l" >> "$P"
+  timeout -k 10 {timeout} "$@" > "$OUT/$l.out" 2> "$OUT/$l.err" < /dev/null
+  r=$?
+  echo "exit $l $r" >> "$P"
+  return $r
+}}"""
+
+
+def _step_call(label: str, argv: list[str]) -> str:
+    """One step of a script: ``step <label> <argv>``, every word quoted; its exit status is the command's."""
+    return " ".join(["step", label, *(shlex.quote(w) for w in argv)])
+
+
+def _script(body: list[str], timeout_s: int, protocol: str, out_dir: str) -> str:
+    """The ``/bin/sh`` script: the ``step`` function (each argv under coreutils ``timeout``, ``timeout_s`` seconds
+    then KILL, stdin empty, output in ``out_dir``), then ``body``. No ``set -e``: a failed step does not stop the rest."""
+    return "\n".join([f"P={shlex.quote(protocol)}", f"OUT={shlex.quote(out_dir)}",
+                      _STEP_FUNCTION.format(timeout=timeout_s), *body]) + "\n"
+
+
+def _read_protocol(protocol: Path) -> dict[str, dict[str, Any]]:
+    """Per label that started: its ``rc`` (``None`` when it never exited) and whether it ``timed_out``."""
+    started: list[str] = []
+    exits: dict[str, int] = {}
+    for line in protocol.read_text(encoding="utf-8", errors="replace").splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[0] == "start" and parts[1] not in started:
+            started.append(parts[1])
+        elif len(parts) == 3 and parts[0] == "exit" and parts[2].isdigit():
+            exits[parts[1]] = int(parts[2])
+    out: dict[str, dict[str, Any]] = {}
+    for label in started:
+        rc = exits.get(label)
+        out[label] = {"rc": rc, "timed_out": rc is None or rc in COMMAND_TIMED_OUT}
+    return out
+
+
+def _git(ws: Path, *args: str) -> str | None:
+    """stdout of ``git -C ws args``, or ``None`` when git fails: the host's git, with no environment but PATH."""
+    done = process.run(["git", "-C", str(ws), *args], timeout=120, env=process.Env.only(("PATH",)))
+    return done.stdout if done.returncode == 0 else None
+
+
+def _run_mutation(ctx: EvalContext, task: Task, run_dir: Path, network: str, mounts: list[Mount],
+                  name: str | None) -> None:
+    """For ``dokimi:mutation``: record what the agent changed and what it answered, restore the library sources to
+    the task base for the run, run the targets and each mutant in one container, and put the agent's tree back
+    (``dokimi.repos.graders.mutation`` reads the record). A tree the agent left unusable is refused, not graded."""
+    _clear(run_dir / MUTATION_RECORD)
+    _clear(run_dir / MUTATION_LOG_DIR)
+    ws = run_dir / "workspace"
+    base = str(task.raw["base"])
+    record: dict[str, Any] = {"problem": None, "why": None, "targets": None, "steps": {}}
+    answer = (run_dir / "answer.txt").read_text(encoding="utf-8", errors="replace") if (run_dir / "answer.txt").is_file() else ""
+    targets = mutation_targets_of(answer)
+    untracked = set((_git(ws, "ls-files", "--others", "--exclude-standard") or "").split())
+    changed = sorted((set((_git(ws, "diff", "--name-only", base) or "").split()) | untracked) - {""})
+    src = [f for f in changed if not mutation_is_test_file(f) and not mutation_is_build_file(f)]
+    pkgs = mutation_packages(task.raw)
+    authored = [f for f in changed if f not in src and (mutation_is_test_file(f) or any(
+        f.startswith(p + "/") for p in pkgs))]
+    patches = _mutant_patches(task, ctx)
+    record.update(targets=targets, authored_files=authored, src_modified=src,
+                  n_tests=sum(mutation_count_tests((ws / f).read_text(encoding="utf-8", errors="replace"))
+                              for f in authored if f.endswith((".cpp", ".hpp")) and (ws / f).is_file()),
+                  diff_lines=_diff_lines(ws, base, authored, untracked),
+                  mutants=[{"name": Path(rel).stem} for rel, _ in patches],
+                  why=mutation_why_not_run(targets, task.raw, authored))
+    if record["why"] is None and isinstance(targets, list):  # why_not_run: no targets means no list
+        test = [*MUTATION_BAZEL, "test", *targets, "--nocache_test_results", "--test_output=errors"]
+        body = [f"if {_step_call('baseline', test)}; then"]
+        for i, (_rel, container_path) in enumerate(patches):
+            body += [f"  if {_step_call(f'check-{i}', ['git', 'apply', '--check', container_path])}; then",
+                     f"    {_step_call(f'apply-{i}', ['git', 'apply', container_path])}",
+                     f"    {_step_call(f'test-{i}', test)}",
+                     f"    {_step_call(f'revert-{i}', ['git', 'apply', '-R', container_path])}",
+                     "  fi"]
+        body.append("fi")
+        saved = {f: (ws / f).read_bytes() if (ws / f).is_file() else None for f in src}
+        try:  # from here the agent's tree is put back, even if a step or the restore below fails
+            _restore_library(ws, base, src)
+            (run_dir / MUTATION_LOG_DIR).mkdir()
+            record["steps"] = _run_steps(ctx, task, run_dir, network, mounts, name, body, MUTATION_LOG_DIR)
+        finally:
+            for f, data in saved.items():
+                if data is None:
+                    (ws / f).unlink(missing_ok=True)
+                else:
+                    (ws / f).write_bytes(data)
+    _write_record(run_dir / MUTATION_RECORD, record)
+
+
+def _restore_library(ws: Path, base: str, src: list[str]) -> None:
+    """The library sources the agent changed go back to the task base, or are removed when the base has no such file."""
+    in_base = [f for f in src if process.run(["git", "-C", str(ws), "cat-file", "-e", f"{base}:{f}"], timeout=120,
+                                             env=process.Env.only(("PATH",))).returncode == 0]
+    if in_base and _git(ws, "checkout", base, "--", *in_base) is None:
+        raise ContainerError(f"the library sources the agent changed cannot be restored to {base}")
+    for f in src:
+        if f not in in_base:
+            (ws / f).unlink(missing_ok=True)
+
+
+def _mutant_patches(task: Task, ctx: EvalContext) -> list[tuple[str, str]]:
+    """``(task-relative patch, container path)`` for each mutant, in order: ``mutants`` or ``mutants/*.patch``."""
+    rel_task = task.dir.resolve().relative_to(ctx.content_dir.resolve()).as_posix()
+    rels = task.raw["mutants"] if task.raw.get("mutants") else [
+        p.relative_to(task.dir).as_posix() for p in sorted((task.dir / "mutants").glob("*.patch"))]
+    return [(rel, f"{CONTENT_DIR}/{rel_task}/{rel}") for rel in rels]
+
+
+def _diff_lines(ws: Path, base: str, files: list[str], untracked: set[str]) -> int:
+    """Changed lines of ``files`` against ``base``; a new file counts all its lines (``git diff`` ignores it)."""
+    n = 0
+    tracked = [f for f in files if f not in untracked]
+    for line in (_git(ws, "diff", "--numstat", base, "--", *tracked) or "").splitlines() if tracked else []:
+        parts = line.split("\t")
+        if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
+            n += int(parts[0]) + int(parts[1])
+    for f in files:
+        if f in untracked and (ws / f).is_file():
+            n += len((ws / f).read_bytes().splitlines())
+    return n
 
 
 def _apply_reference(task: Task, run_dir: Path) -> None:
@@ -301,19 +476,6 @@ def _apply_reference(task: Task, run_dir: Path) -> None:
                                  f"{done.stderr.strip()[-500:]}")
 
 
-def _run_argv(ctx: EvalContext, task: Task, run_dir: Path, network: str, mounts: list[Mount], name: str | None,
-              group: str, k: int, entry: dict[str, Any]) -> dict[str, Any]:
-    """Run one argv of a ``dokimi:command`` task in its own container; its output goes to ``commands/``."""
-    stem = f"{group}-{k}"
-    argv = list(entry["argv"])
-    spec = ContainerSpec(image=ctx.image, argv=argv, workdir=WORKSPACE, mounts=mounts + ctx.cache_mounts(),
-                         env=ctx.grade_env(task), network=network, name=name and f"{name}-{stem}", survives_halt=True)
-    logs = run_dir / COMMAND_LOG_DIR
-    run = ctx.runner.run(spec, stdout=logs / f"{stem}.out", stderr=logs / f"{stem}.err", timeout_s=ctx.entry_timeout_s)
-    return {"name": entry.get("name") or stem, "argv": argv, "rc": run.returncode, "timed_out": run.timed_out,
-            "wall_s": run.wall_s}
-
-
 def _stage_hidden(task: Task, workspace: Path,
                   problems_of: Callable[[dict[str, Any]], list[str]] = hidden_task_problems) -> str | None:
     """Copy each hidden file into ``workspace``, replacing what is there; why it cannot, or ``None``. The agent
@@ -328,18 +490,26 @@ def _stage_hidden(task: Task, workspace: Path,
             d = workspace / parent
             if d.is_symlink() or (d.exists() and not d.is_dir()):
                 return f"hidden file {rel}: {parent} in the workspace is a symbolic link or not a directory"
-        if _linked_in_task(task.dir / HIDDEN_DIR, rel):
-            return f"hidden file {rel}: {HIDDEN_DIR}/{rel} in the task is a symbolic link or not a file"
+        src = hidden_source(rel, lambda r: _present_in_task(task.dir / HIDDEN_DIR / r))
+        if src is None:
+            return f"hidden file {rel}: {HIDDEN_DIR}/{rel} in the task does not exist"
+        if _linked_in_task(task.dir / HIDDEN_DIR, src):
+            return f"hidden file {rel}: {HIDDEN_DIR}/{src} in the task is a symbolic link or not a file"
         dest = workspace / rel
         if dest.exists() and not dest.is_symlink() and not dest.is_file():
             return f"hidden file {rel}: the workspace has a directory there"
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.unlink(missing_ok=True)  # a link the agent left there is replaced, not written through
         try:
-            shutil.copy(task.dir / HIDDEN_DIR / rel, dest)  # with its mode: a 100755 file stays executable
+            shutil.copy(task.dir / HIDDEN_DIR / src, dest)  # with its mode: a 100755 file stays executable
         except OSError as exc:
             return f"hidden file {rel}: {exc}"
     return None
+
+
+def _present_in_task(path: Path) -> bool:
+    """A file, or a symbolic link (dangling or not): a link is refused by :func:`_linked_in_task`, not taken for missing."""
+    return path.is_file() or path.is_symlink()
 
 
 def _linked_in_task(hidden: Path, rel: str) -> bool:

@@ -33,7 +33,7 @@ from dokimi.measure import SCORE_BOUND, as_float, is_finite
 from dokimi.provenance import ProvenanceError, parse_provenance, parse_version
 
 from .graders import DATA_FILES, NAMES as BUILTIN_NAMES, PREFIX as BUILTIN_PREFIX, TASK_PROBLEMS
-from .graders.hidden_tests import HIDDEN_DIR, hidden_files
+from .graders.hidden_tests import HIDDEN_DIR, hidden_files, hidden_source
 from .host_spec import HostSpecError, parse_host
 from .process_metrics import Counter, parse_counter
 from .probes import validate_config
@@ -69,7 +69,7 @@ RESERVED_RUN_ENTRIES = frozenset({
     "meta.json", "task.json", "answer.txt", "events.jsonl", "run_context.json", "result.json", "grade.json",
     "agent.stdout", "agent.stderr", "grade.log", "grade.err", "oracle.log", "oracle.err",
     "isolation.log", "isolation.err", "test.log", "test.err", "hidden-tests.xml", "hidden-tests.json",
-    "commands.json", "commands",
+    "commands.json", "commands", "mutation.json", "mutation",
 })
 _SCRATCH_PART = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 _RUN_DIR_PREFIX = "{run_dir}/"
@@ -664,9 +664,10 @@ def _provenance_problems(raw: dict[str, Any]) -> list[str]:
 
 def _hidden_file_problem(tree: RepoTree, task_dir: str, rel: str) -> str | None:
     """Why ``hidden/<rel>`` is not a file the grade can copy: it is missing, or a symbolic link (contract §4.5)."""
-    path = f"{task_dir}/{HIDDEN_DIR}/{rel}"
-    if not tree.is_file(path):
+    src = hidden_source(rel, lambda r: tree.is_file(f"{task_dir}/{HIDDEN_DIR}/{r}"))
+    if src is None:
         return f"hidden file does not exist: {HIDDEN_DIR}/{rel}"
+    path = f"{task_dir}/{HIDDEN_DIR}/{src}"
     try:
         linked = tree.resolve(path) != path
     except SourceError:

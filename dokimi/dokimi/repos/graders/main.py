@@ -28,7 +28,7 @@ import traceback
 from pathlib import Path
 
 if __package__:
-    from . import command, graph, hidden_tests, review, typecheck
+    from . import command, graph, hidden_tests, mutation, review, typecheck
 else:  # a script under -I: its own directory is not on sys.path
     # By name, not `import review`: dependency hygiene (deptry) reads a bare import as a third-party package.
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -37,8 +37,9 @@ else:  # a script under -I: its own directory is not on sys.path
     graph = importlib.import_module("graph")
     hidden_tests = importlib.import_module("hidden_tests")
     command = importlib.import_module("command")
+    mutation = importlib.import_module("mutation")
 
-_MODULES = (review, typecheck, graph, hidden_tests, command)
+_MODULES = (review, typecheck, graph, hidden_tests, command, mutation)
 GRADERS = {name: fn for m in _MODULES for name, fn in m.GRADERS.items()}
 ORACLES = {name: fn for m in _MODULES for name, fn in m.ORACLES.items()}
 VERSIONS = {name: m.VERSION for m in _MODULES for name in m.GRADERS}
