@@ -261,6 +261,21 @@ def _slashed(n: int) -> str:
     return "\\[a](b) " * n
 
 
+@pytest.mark.parametrize(("text", "used"), [
+    ("[a](<b [c]>)", []), ('[a](b "see [c]") [d]', ["d"]), ("[a](b) [c](d) [e]", ["e"]), ("[a](b)[c]", ["c"]),
+    ("[x] [a](b [c]) [y]", ["a", "c", "x", "y"]), ("[a](b) x [c] [d](e)", ["c"]),
+])
+def test_a_label_inside_a_link_destination_or_title_is_no_use(text: str, used: list[str]) -> None:
+    lines = text.split("\n")
+    assert sorted(store._used_labels(lines, lines, store._definitions(lines))) == used
+
+
+def test_index_targets_of_many_links_on_one_line_grows_linearly() -> None:
+    ratio, result = growth(lambda k: _index("[a](b) " * k).index_targets, 500)
+    assert ratio < GROWTH_LIMIT
+    assert len(result) == 8000
+
+
 @pytest.mark.parametrize("shape", [_spaced, _lined, _slashed])
 def test_finding_the_openers_of_many_links_grows_linearly(shape) -> None:
     def timed(k: int):

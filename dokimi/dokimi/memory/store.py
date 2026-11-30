@@ -469,7 +469,7 @@ def _used_labels(lines: list[str], source: list[str], defs: dict[int, re.Match])
     used: set[str] = set()  # the label that opens a definition is not a use of itself
     for k, line in enumerate(lines):
         d = defs.get(k)
-        spans = [m.span() for m in _MD_LINK.finditer(line)]  # a label inside a destination or title is no use
+        span_starts, span_ends = _merged([m.span() for m in _MD_LINK.finditer(line)])  # a label inside a destination or title is no use
         begin = d.end() if d else 0
         if d and d.end() > len(line):  # the destination is on the next line: the label line holds no use
             begin = len(line)
@@ -477,7 +477,8 @@ def _used_labels(lines: list[str], source: list[str], defs: dict[int, re.Match])
             begin = above.end() - len(lines[k - 1]) - 1  # the rest of that definition's line is its title
         labels = list(_MD_LABEL.finditer(line, begin))
         for j, m in enumerate(labels):
-            inside = any(start <= m.start() < end for start, end in spans)
+            at = bisect_right(span_starts, m.start()) - 1
+            inside = at >= 0 and m.start() < span_ends[at]
             text_of_explicit = j + 1 < len(labels) and labels[j + 1].start() == m.end()  # [text][label]: text is no use
             two = line + "\n" + lines[k + 1] if k + 1 < len(lines) else line  # a destination may start on the next line
             escaped = _escaped(line, m.start())  # \[label] opens no reference
