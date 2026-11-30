@@ -29,27 +29,25 @@ def test_a_shift_in_arithmetic_opens_no_heredoc(shift):
     "echo $((\n1 << 2\n))\nbash <<EOF\nrm -rf /\nEOF\n",  # arithmetic over lines
     "echo '(('; bash <<EOF; echo '))'\nrm -rf /\nEOF\n",  # parentheses in quoted words around a real heredoc
     "echo \"((\" ; bash <<EOF; echo \"))\"\nrm -rf /\nEOF\n",
+    "echo 'start\n((';\nbash <<EOF\nrm -rf /\nEOF\necho '))'\n",  # a quoted word over lines holds the parentheses
+    "echo \"$((1 << 2))\"\nbash <<EOF\nrm -rf /\nEOF\n",  # arithmetic inside double quotes
+    "cat <<DATA\na (( b\nDATA\nbash <<EOF\nrm -rf /\nEOF\necho '))'\n",  # parentheses in the data of an earlier heredoc
+    "echo $((1 << n))\nbash <<EOF\nrm -rf /\nEOF\n",  # a shift by a name
+    "echo '1 << 2'; echo $'a\\'<< Q'\nbash <<EOF\nrm -rf /\nEOF\n",  # a quoted start
+    "# << X\nbash <<EOF\nrm -rf /\nEOF\n",  # a comment
 ])
-def test_a_shift_over_lines_or_parentheses_in_quotes_leave_the_real_heredoc_read(script):
+def test_a_start_that_opens_no_heredoc_hides_no_real_heredoc_after_it(script):
     assert ["rm", "-rf", "/"] in _segments(script)
 
 
-@pytest.mark.parametrize(("text", "blanked"), [
-    ("((1 << 2))", " " * 10),
-    ("(())", " " * 4),
-    ("))((1))", "))" + " " * 5),  # a closer before the opener is no end
-    ("a)) $((1 << 2)) b $((3 << 4)) c", "a)) $" + " " * 10 + " b $" + " " * 10 + " c"),
-    ("echo ((x\nfoo))\n((y))", "echo " + " " * 3 + "\n" + " " * 5 + "\n" + " " * 5),  # an expression runs over lines; the newlines stay
-    ("echo 1 << 2", "echo 1 << 2"),
-    ("echo '((' ((1))", "echo '((' " + " " * 5),  # a quoted opener opens nothing
-    ("echo '))' \"((\" ((1)) '", "echo '))' \"((\" " + " " * 5 + " '"),
-    ("echo ((x\nfoo", "echo ((x\nfoo"),  # no closer: blank nothing
-    ("echo \\(( ((1))", "echo \\(( " + " " * 5),
-])
-def test_arithmetic_is_blanked_with_the_offsets_kept(text, blanked):
-    from dokimi.repos.environment.risks import _without_arithmetic
+def test_a_start_with_no_closing_line_has_no_body_and_the_starts_after_it_are_read():
+    text = "echo $((1 << 2))\nbash <<EOF\nrm -rf /\nEOF\n"
+    assert _heredoc_bodies(text, {"2": [False], "EOF": [True]}) == ["rm -rf /"]
 
-    assert _without_arithmetic(text) == blanked
+
+@pytest.mark.parametrize("script", ["bash <<EOF\nrm -rf /\n", "cat <<A\nbash <<B\nrm -rf /\nB\n"])
+def test_an_unterminated_heredoc_is_no_command_and_holds_what_follows_as_data(script):
+    assert ["rm", "-rf", "/"] not in _segments(script)
 
 
 @pytest.mark.parametrize("script", [

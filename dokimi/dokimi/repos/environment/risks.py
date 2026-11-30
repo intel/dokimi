@@ -493,36 +493,6 @@ def _heredoc_labels(argv: list[str]) -> list[str]:
 _HEREDOC_START = re.compile(r"(?<!<)<<-?[ \t]*" + HEREDOC_WORD)
 
 
-_ARITHMETIC_SCAN = re.compile(r"\n|'|\"|\\.|\(\(", re.S)
-
-
-def _without_arithmetic(text: str) -> str:
-    """``text`` with each ``((...))`` blanked, offsets and newlines kept: a shift ``1 << 2`` there, on one line or over several, opens no heredoc.
-
-    A quote opens on a line and ends with it or at its mate, so a ``((`` in a quoted word opens nothing. A ``((`` with no ``))`` after it blanks nothing.
-    """
-    if "((" not in text:
-        return text
-    pieces, copied, quote, pos = [], 0, "", 0
-    while (m := _ARITHMETIC_SCAN.search(text, pos)) is not None:
-        token, pos = m.group(), m.end()
-        if token == "\n" or (quote and token == quote):
-            quote = ""
-        elif token[0] == "\\":
-            pos = m.start() + 1 if quote == "'" else pos  # no escape inside single quotes
-        elif quote:
-            continue
-        elif token in ("'", '"'):
-            quote = token
-        else:
-            end = text.find("))", pos)
-            if end == -1:
-                break
-            pieces += [text[copied:m.start()], re.sub(r"[^\n]", " ", text[m.start():end + 2])]
-            copied = pos = end + 2
-    return "".join(pieces) + text[copied:]
-
-
 def _terminators(lines: list[str], wanted: set[str]) -> dict[str, list[int]]:
     """For each label in ``wanted``, the lines that close it: equal to it, or to it once stripped (``<<-`` tabs, trailing blanks)."""
     found: dict[str, list[int]] = {}
@@ -537,8 +507,8 @@ def _heredoc_bodies(text: str, shell_starts: dict[str, list[bool]]) -> list[str]
     """The bodies of the heredocs a shell reads, in the order the shell reads them.
 
     ``shell_starts[label]`` says, for each start of that label in text order, whether a shell is fed
-    by it. Starts on one line take their bodies in turn; a start inside an earlier body is data. An
-    unclosed heredoc runs to the end of the text, so reading stops there. One pass, so linear.
+    by it. Starts on one line take their bodies in turn; a start inside an earlier body is data. A
+    start with no closing line has no body and is skipped, so a shift ``1 << 2`` hides no heredoc after it. One pass, so linear.
     """
     if not shell_starts:
         return []
@@ -549,7 +519,7 @@ def _heredoc_bodies(text: str, shell_starts: dict[str, list[bool]]) -> list[str]
         line_starts.append(offset)
         offset += len(line) + 1
     starts = [(bisect.bisect_right(line_starts, m.start()) - 1, m.group(2) if m.group(1) else dequote_word(m.group(2)))
-              for m in _HEREDOC_START.finditer(_without_arithmetic(text))]
+              for m in _HEREDOC_START.finditer(text)]
     terminators = _terminators(lines, {label for _, label in starts})
     out = []
     ordinal: dict[str, int] = {}
@@ -563,7 +533,7 @@ def _heredoc_bodies(text: str, shell_starts: dict[str, list[bool]]) -> list[str]
         begin = max(line_idx, next_free) + 1
         k = bisect.bisect_left(ends, begin)
         if k == len(ends):
-            break
+            continue  # no closing line: a shift (`1 << 2`) or quoted text, no heredoc
         flags = shell_starts.get(label, [])
         if n < len(flags) and flags[n]:
             body = "\n".join(lines[begin:ends[k]])
