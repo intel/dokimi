@@ -226,6 +226,7 @@ jobs:
                 ? `⚠️ Tests miss ${missed} of ${tried} small breaks of the lines this PR changes` +
                   (incomplete || r.capped ? ', and not every break was tried' : '')
                 : incomplete ? '⚠️ Not a clean result: the check did not finish'
+                : tried === 0 ? 'No changed line could be mutated, so nothing was checked'
                 : c.killed < tried ? `⚠️ No break was missed, but only ${c.killed} of ${tried} were caught; the rest were ` +
                   'waived, timed out or errored' + (r.capped ? `, and ${r.capped} more were over the limit` : '')
                 : r.capped ? `✅ Tests catch all ${tried} breaks tried; ${r.capped} more were over the limit`
