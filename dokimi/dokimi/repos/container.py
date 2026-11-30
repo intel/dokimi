@@ -290,8 +290,10 @@ class DockerRunner:
     @contextlib.contextmanager
     def session(self, spec: ContainerSpec, *, stdout: Path, stderr: Path) -> Iterator[ContainerSession]:
         """Start ``spec`` detached, running its argv (an idle command), and hand back a session whose ``exec`` runs
-        each command in that one container with ``docker exec``. The container is killed when the session ends,
-        and a halt kills it like any grading container (it may finish a step in flight)."""
+        each command in that one container with ``docker exec``. The container is killed when the session ends, by a
+        return, an error or a Ctrl-C (which ends the step in flight with it). A halt does not stop the session: it
+        survives a halt like any grading container, so it may start during one. Nothing ends the idle command by
+        itself, so a host killed with SIGKILL leaves the container running."""
         for m in spec.mounts:
             if not m.host.exists():
                 raise DockerError(f"mount source does not exist: {m.host}")

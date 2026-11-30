@@ -52,6 +52,7 @@ from .container import (
     ContainerRunner,
     ContainerSession,
     ContainerSpec,
+    DockerError,
     Mount,
 )
 from .graders import ENTRY as BUILTIN_ENTRY
@@ -90,6 +91,7 @@ IDLE_ARGV = ["sleep", "infinity"]  # what a grading container with steps runs: n
 STEP_TIMEOUT = "timeout"  # coreutils, in the image: a step ends at its own limit, then gets KILL
 STEP_KILL_S = 10          # timeout -k: KILL this long after the TERM of a step that ignores it
 STEP_BACKSTOP_S = 60      # the host waits this long past a step's limit, then gives the step up as timed out
+DOCKER_EXEC_FAILED = 125  # docker's own exit when it cannot run the exec (daemon, container gone); an infra error
 AGENT_GIT = "agent-git"    # where the workspace's own .git/config and hooks are moved before grading
 # Command-line git configuration outranks .git/config: an fsmonitor or hook the agent set never runs.
 _GRADER_GIT_CONFIG = (("core.fsmonitor", "false"), ("core.hooksPath", "/dev/null"))
@@ -350,6 +352,8 @@ class _Steps:
                            stdout=self._logs / f"{label}.out", stderr=self._logs / f"{label}.err",
                            timeout_s=self._limit_s + STEP_KILL_S + STEP_BACKSTOP_S)
         rc = r.returncode
+        if rc == DOCKER_EXEC_FAILED:  # the daemon or the container did not run the step: infra, not a result to grade
+            raise DockerError(f"docker exec of step {label} failed (exit {rc}): the step did not run")
         self.results[label] = {"rc": rc, "timed_out": rc is None or rc in COMMAND_TIMED_OUT}
         return rc
 
@@ -359,16 +363,26 @@ def _stashed(run_dir: Path) -> Iterator[None]:
     """The run dir's framework files (:data:`HOST_FILES`) moved out of the run dir while agent code may run, and put
     back after: whatever the agent's code wrote under those names is cleared, and the framework's copy is restored."""
     with tempfile.TemporaryDirectory(prefix="dokimi-stash-") as tmp:
-        kept = [n for n in HOST_FILES if os.path.lexists(run_dir / n)]
-        for n in kept:
-            shutil.move(str(run_dir / n), str(Path(tmp) / n))
+        moved: list[str] = []
+
+        def put_back() -> None:
+            for n in moved:
+                shutil.move(str(Path(tmp) / n), str(run_dir / n))
+
+        try:
+            for n in HOST_FILES:
+                if os.path.lexists(run_dir / n):
+                    shutil.move(str(run_dir / n), str(Path(tmp) / n))
+                    moved.append(n)
+        except BaseException:
+            put_back()  # the agent's code has not run yet: the files that moved go back, as they were
+            raise
         try:
             yield
         finally:
             for n in HOST_FILES:
                 _clear(run_dir / n)
-            for n in kept:
-                shutil.move(str(Path(tmp) / n), str(run_dir / n))
+            put_back()
 
 
 def _git(ws: Path, *args: str) -> str | None:

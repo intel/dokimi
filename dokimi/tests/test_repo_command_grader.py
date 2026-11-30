@@ -6,15 +6,16 @@
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
-from dokimi.repos.container import RUN_DIR, ContainerError, ContainerResult, Mount
+from dokimi.repos.container import RUN_DIR, ContainerError, ContainerResult, DockerError, Mount
 from dokimi.repos.graders import command, main
-from dokimi.repos.grading import EvalContext, _apply_reference, _run_commands, _Steps
+from dokimi.repos.grading import EvalContext, _apply_reference, _run_commands, _stashed, _Steps
 from dokimi.repos.manifest import parse_manifest
 from dokimi.repos.workspace import Task
 from repo_eval_fixture import FakeRunner, write
@@ -323,6 +324,43 @@ def test_a_step_is_one_exec_under_timeout_with_its_argv_unquoted(tmp_path):
     box = _Box(0)
     _Steps(box, tmp_path, 60)("commands-0", ["sh", "-c", "echo 'x y' $HOME"])
     assert box.calls == [["timeout", "-k", "10", "60", "sh", "-c", "echo 'x y' $HOME"]]
+
+
+def test_a_docker_exec_that_cannot_run_is_an_infra_error_not_a_step_exit(tmp_path):
+    # exit 125 is docker's own: the step never ran, so it is no result to grade (a mutant dropped from kill_rate)
+    with pytest.raises(DockerError):
+        _Steps(_Box(125), tmp_path, 60)("test-0", ["bazel", "test"])
+
+
+def test_a_failed_move_while_stashing_puts_the_host_files_back(tmp_path, monkeypatch):
+    run = tmp_path / "run"
+    run.mkdir()
+    for n in ("task.json", "answer.txt", "events.jsonl"):
+        (run / n).write_text(n + "\n")
+    real, calls = shutil.move, {"n": 0}
+
+    def flaky(src, dst, *a, **k):
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise OSError("injected: the second move fails")
+        return real(src, dst, *a, **k)
+
+    monkeypatch.setattr(shutil, "move", flaky)
+    with pytest.raises(OSError):
+        with _stashed(run):
+            pass
+    monkeypatch.setattr(shutil, "move", real)
+    assert {n: (run / n).read_text() for n in ("task.json", "answer.txt", "events.jsonl")} == {
+        "task.json": "task.json\n", "answer.txt": "answer.txt\n", "events.jsonl": "events.jsonl\n"}
+
+
+def test_the_agents_events_file_is_replaced_by_the_host_copy_after_the_steps(tmp_path):
+    run = tmp_path / "run"
+    run.mkdir()
+    (run / "events.jsonl").write_text("host trace\n")
+    with _stashed(run):
+        (run / "events.jsonl").write_text("exit commands-0 0\n")  # what the agent's code writes during the steps
+    assert (run / "events.jsonl").read_text() == "host trace\n"
 
 
 def test_forbid_commands_fails_a_run_whose_trace_ran_one_of_them(tmp_path):
