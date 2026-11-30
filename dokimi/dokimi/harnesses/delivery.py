@@ -440,7 +440,7 @@ def run(args: argparse.Namespace) -> dict:
     argv += ["--policy", str(args.policy)] if release else ["--corpus", str(args.corpus)]
     if not release:
         argv += (
-            ["--model", _scan_model_ref(args.model, args.provider)] if args.model else ["--fixture"]
+            [f"--model={_scan_model_ref(args.model, args.provider)}"] if args.model else ["--fixture"]
         )
     return {
         "required": required if release else [],
