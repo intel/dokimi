@@ -359,11 +359,17 @@ def clean(segment: str) -> str:
 
 def _drop_unopened(text: str) -> str:
     """``text`` without each unquoted ``)`` no ``(`` opened: the close of a subshell (``pytest)``,
-    ``make) 2>&1 | tail -5``)."""
-    out, depth, quote = [], 0, ""
-    for ch in text:
+    ``make) 2>&1 | tail -5``). A ``$(...)`` is read whole, ended where `_mask` ends it."""
+    out, depth, quote, i = [], 0, "", 0
+    while i < len(text):
+        ch, i = text[i], i + 1
         if quote:
             quote = "" if ch == quote else quote
+        elif ch == "$" and text[i:i + 1] == "(":  # mutation-ok[drop-clause]: a `(` read whole ends where counting it ends
+            end = _substitution_end(text, i + 1, [])
+            out.append(text[i - 1:end])
+            i = end
+            continue
         elif ch in "'\"":
             quote = ch
         elif ch == "(":

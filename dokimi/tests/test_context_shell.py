@@ -230,6 +230,32 @@ def test_a_quoted_or_escaped_hash_in_a_substitution_hides_no_redirect(command, f
     assert written_files(command) == files
 
 
+@pytest.mark.parametrize("command, cleaned", [
+    ("echo $(echo # a )\n) > out.txt", "echo $(echo # a )\n) > out.txt"),
+    ("echo $(echo a#b) > out.txt", "echo $(echo a#b) > out.txt"),
+    ("echo $(printf \\)) > out.txt", "echo $(printf \\)) > out.txt"),
+    ("echo $(printf $'\\')') > out.txt", "echo $(printf $'\\')') > out.txt"),
+    ("make) 2>&1 | tail -5", "make 2>&1 | tail -5"),
+    ("echo a#b) > out.txt", "echo a#b > out.txt"),
+    ("echo $x) > out.txt", "echo $x > out.txt"),
+    ("echo $() x)", "echo $() x"),
+    ("echo $(echo # a )\n)) > out.txt", "echo $(echo # a )\n) > out.txt"),
+])
+def test_clean_keeps_the_paren_that_closes_a_substitution_and_drops_an_unopened_one(command, cleaned):
+    """#1394: ``_drop_unopened`` paired the ``)`` of a comment inside ``$(...)`` with the ``(`` of ``$(`` and dropped the real closer."""
+    assert shell.clean(command) == cleaned
+
+
+@pytest.mark.parametrize("command", [
+    "echo $(echo # a )\n) > out.txt",
+    "echo $(printf \\)) > out.txt",
+    "echo $(printf $'\\')') > out.txt",
+])
+def test_a_comment_paren_in_a_substitution_hides_no_redirect_from_written_files(command):
+    """#1394: ``written_files`` lost the redirect after the substitution."""
+    assert written_files(command) == ["out.txt"]
+
+
 def test_masking_and_parentheses_read_a_comment_inside_a_substitution_whole():
     command = "echo $(echo 1 # a) b\n) c"
     assert shell._mask(command) == "echo SUBST c"
