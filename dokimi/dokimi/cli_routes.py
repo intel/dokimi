@@ -22,6 +22,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
 from dokimi.cli_flags import FLAG_JOINS, FLAG_MOVES, FlagJoin, FlagMove
+from dokimi.llm import is_litellm_route
 from dokimi.llm_providers import ANSWER_PROVIDERS, PROVIDER_ALIASES
 
 _MODEL_PROVIDERS = frozenset((*ANSWER_PROVIDERS, *PROVIDER_ALIASES))
@@ -580,6 +581,8 @@ def _joined_flag_spans(tokens: list[str], join: FlagJoin) -> list[tuple[int, int
 def _joined_model(provider: str, model: str, *, replacement: bool) -> str:
     prefix, slash, _ = model.partition("/")
     if not provider or (replacement and slash and prefix in _MODEL_PROVIDERS):
+        return model
+    if provider == "openai" and slash and prefix not in _MODEL_PROVIDERS and is_litellm_route(prefix):
         return model
     return f"{provider}/{model}"
 

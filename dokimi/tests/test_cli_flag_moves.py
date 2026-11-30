@@ -525,3 +525,17 @@ def test_view_format_is_not_moved_on_a_leaf_that_has_no_view_file():
 def test_the_format_of_the_view_parses_as_the_registry_spelling():
     args = cli.build_parser().parse_args(["skill", "novelty", "analyze", "--artifact", "skill:s", "--format", "md"])
     assert args.view_format == "md"
+
+
+@pytest.mark.parametrize("route", ["deepseek/deepseek-chat", "groq/llama-3.3-70b-versatile"])
+def test_openai_migration_hint_preserves_nested_litellm_routes(route, capsys):
+    from dokimi.llm import resolve_model
+
+    leaf = ["answers", "generate", "--product", "p", "--questions", "q.json"]
+    text = _tombstone([*leaf, "--provider", "openai", "--model", route], capsys)
+    suggested = shlex.split(text.split("moved: ", 1)[1].strip())
+    args = cli.parse_args(suggested[1:])
+    assert args.provider == "openai"
+    assert resolve_model(args.model, args.provider) == resolve_model(route, "openai") == route
+
+
