@@ -18,6 +18,7 @@ from dokimi.commands import (
     answers,
     arms,
     backends,
+    delivery,
     baseline,
     benchmark,
     catalog,
@@ -128,8 +129,7 @@ def _usage_document(kind: str, message: str, *, help_argv: list[str] | None = No
         return
     doc = cli_output.error_document(kind, "input", message, run_id=cli_output.current_run_id(), reason=message)
     if help_argv:
-        doc["next"] = [{"argv": help_argv, "why": "Show the accepted syntax of this command.",
-                        "spends": False, "est_usd": 0, "kind": "sequence"}]
+        doc["next"] = [cli_output.free_step(help_argv, "Show the accepted syntax of this command.")]
     cli_output.emit(doc)
 
 
@@ -316,6 +316,7 @@ def build_parser() -> argparse.ArgumentParser:
     memory.register(sub, positive_int)          # memory: lint (#728)
     context.register(sub, positive_int)         # trace: inspect, consistency, prefilter (#94 M2)
     runs.register(sub, positive_int)            # runs (the artifacts under the runs root)
+    delivery.register(sub)
     backends.register(sub, positive_int)        # backends (CLI providers)
     data.register(sub, positive_int)            # data: schema, export, import docling (#94 M2)
 

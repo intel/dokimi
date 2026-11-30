@@ -232,11 +232,16 @@ def _shadows(module: str, workspace: Path) -> bool:
     return not dists or not all(_installed_from(d, workspace) for d in dists)
 
 
+def _unlistable(error: OSError) -> None:
+    """``os.walk``'s ``onerror``: a directory that cannot be listed is an error, not a tree without its files."""
+    raise error
+
+
 def _reachable(workspace: Path, listed: list[str]):
     """``os.walk`` of the workspace without a dot directory (``.venv``, ``.git``) that holds no listed file: no import
-    names a dot directory, so mypy reads nothing under it."""
+    names a dot directory, so mypy reads nothing under it. A directory it walks and cannot list raises its OSError."""
     keep = [workspace / p for p in listed]
-    for dirpath, dirnames, filenames in os.walk(workspace):
+    for dirpath, dirnames, filenames in os.walk(workspace, onerror=_unlistable):
         dirnames[:] = [d for d in dirnames
                        if not d.startswith(".") or any(k.is_relative_to(Path(dirpath, d)) for k in keep)]
         yield dirpath, dirnames, filenames
@@ -372,21 +377,30 @@ def oracle(task: dict[str, Any], task_dir: Path, run_dir: Path | None = None) ->
     """No reference answer: the grade reads the workspace only. A task with a ``reference/`` directory
     has its files copied over the workspace first, so the reference repair is what gets graded. A destination
     reached through a symbolic link in the workspace is refused before anything is copied. A symbolic link in the
-    reference is refused too: copytree would follow it, and the entries behind it are not walked here."""
+    reference is refused too: copytree would follow it, and the entries behind it are not walked here. A directory
+    of the reference that cannot be listed is refused the same way (a ValueError), so no link behind it goes unseen."""
     reference = task_dir / REFERENCE_DIR
     if reference.is_dir() and run_dir is not None:
         workspace = Path(run_dir) / "workspace"
         # checked even for an empty reference: copytree still copies the mode onto a linked root
         if _linked_on_the_way(workspace, workspace):
             raise ValueError("the workspace is a symbolic link; the reference would be written through it")
-        for source in reference.rglob("*"):  # directories too: copytree creates an empty one through a link
-            if source.is_symlink():
-                raise ValueError(f"reference/{source.relative_to(reference).as_posix()} is a symbolic link; "
-                                 "the reference is copied without links")
-            dest = workspace / source.relative_to(reference)
-            if _linked_on_the_way(workspace, dest):
-                raise ValueError(f"{dest.relative_to(workspace).as_posix()} would be written through a "
-                                 "symbolic link in the workspace")
+
+        def refuse(error: OSError) -> None:
+            where = Path(str(error.filename)).relative_to(reference).as_posix()
+            raise ValueError(f"{REFERENCE_DIR}{'' if where == '.' else '/' + where} cannot be listed: "
+                             f"{error.strerror}") from error
+
+        for top, dirs, names in os.walk(reference, onerror=refuse):  # directories too: copytree makes one through a link
+            for name in (*dirs, *names):
+                source = Path(top, name)
+                if source.is_symlink():
+                    raise ValueError(f"reference/{source.relative_to(reference).as_posix()} is a symbolic link; "
+                                     "the reference is copied without links")
+                dest = workspace / source.relative_to(reference)
+                if _linked_on_the_way(workspace, dest):
+                    raise ValueError(f"{dest.relative_to(workspace).as_posix()} would be written through a "
+                                     "symbolic link in the workspace")
         shutil.copytree(reference, workspace, dirs_exist_ok=True)
     return ""
 

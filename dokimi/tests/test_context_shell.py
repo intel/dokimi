@@ -141,6 +141,90 @@ def test_a_hash_inside_a_word_does_not_cut_the_line_before_a_pipe():
     assert [e.masked for e in _events("Bash", {"command": "echo ${#x} | grep 1"})] == [True]
 
 
+@pytest.mark.parametrize("command, parts", [
+    ("echo $(echo 1 # it's\n)\ncat AGENTS.md\n", [("echo $(echo 1 # it's\n)", "\n"), ("cat AGENTS.md", "\n")]),
+    ("echo `echo 1 # it's\n`\ncat AGENTS.md\n", [("echo `echo 1 # it's\n`", "\n"), ("cat AGENTS.md", "\n")]),
+    ("echo `echo 1 # x` ; ls\n", [("echo `echo 1 # x`", ";"), ("ls", "\n")]),
+    ("echo $(echo 1 # its\n)\ncat AGENTS.md\n", [("echo $(echo 1 # its\n)", "\n"), ("cat AGENTS.md", "\n")]),
+    ("echo $(echo 1;# it's\n)\nls\n", [("echo $(echo 1;# it's\n)", "\n"), ("ls", "\n")]),
+    ("echo $(echo $# ${#x} a#b)\nls\n", [("echo $(echo $# ${#x} a#b)", "\n"), ("ls", "\n")]),
+    ("echo $(echo 1 # a) b\n)\nls\n", [("echo $(echo 1 # a) b\n)", "\n"), ("ls", "\n")]),
+    ("echo $(echo #)\nls\n", [("echo $(echo #)", "\n"), ("ls", "\n")]),
+    ("echo $(printf \\ #foo)\ncat AGENTS.md\n", [("echo $(printf \\ #foo)", "\n"), ("cat AGENTS.md", "\n")]),
+    ("echo $(echo `echo hi # note`)\ncat AGENTS.md\n", [("echo $(echo `echo hi # note`)", "\n"), ("cat AGENTS.md", "\n")]),
+    ("echo `echo $(echo 1 # a` b\n)`\nls\n", [("echo `echo $(echo 1 # a` b\n)`", "\n"), ("ls", "\n")]),
+    ("echo `echo hi # \\` note\n`\ncat AGENTS.md\n", [("echo `echo hi # \\` note\n`", "\n"), ("cat AGENTS.md", "\n")]),
+    ("echo `echo hi # \\\\` ; ls\n", [("echo `echo hi # \\\\`", ";"), ("ls", "\n")]),
+    ("echo `# it's\n`\ncat AGENTS.md\n", [("echo `# it's\n`", "\n"), ("cat AGENTS.md", "\n")]),
+    ("echo $(echo `# it's\n`)\ncat AGENTS.md\n", [("echo $(echo `# it's\n`)", "\n"), ("cat AGENTS.md", "\n")]),
+    ("echo $(echo `a`#x)\nls\n", [("echo $(echo `a`#x)", "\n"), ("ls", "\n")]),
+    ("echo $(echo 1 \\\n# it's\n)\nls\n", [("echo $(echo 1 # it's\n)", "\n"), ("ls", "\n")]),
+])
+def test_a_comment_inside_a_substitution_runs_to_the_end_of_its_line(command, parts):
+    assert split_commands(command) == parts
+
+
+@pytest.mark.parametrize("command, files", [
+    ("echo $(printf ' # hi') > out.txt", ["out.txt"]),
+    ('echo $(printf " # hi") > out.txt', ["out.txt"]),
+    ("echo $(printf \\ # hi) > out.txt", ["out.txt"]),
+    ("echo $(printf $'a\\' # hi') > out.txt", ["out.txt"]),
+    ("echo \\$'a\\' $(echo b > inner.txt) > out.txt", ["out.txt"]),
+    ("echo $(echo `echo hi # note`) > out.txt", ["out.txt"]),
+    ("echo $(printf \"it's # x\") > out.txt", ["out.txt"]),
+    ("echo $(echo $'a'#b) > out.txt", ["out.txt"]),
+    ("echo $(echo 1 \\\n# ignored ) ( > decoy.txt\n) > out.txt", ["out.txt"]),
+    ("echo $(echo `# it's\n`) > out.txt", ["out.txt"]),
+    ("echo $(echo `echo $(echo 1 # ignored ( ` ) > decoy.txt\n)`) > out.txt", ["out.txt"]),
+])
+def test_a_quoted_or_escaped_hash_in_a_substitution_hides_no_redirect(command, files):
+    assert written_files(command) == files
+
+
+def test_masking_and_parentheses_read_a_comment_inside_a_substitution_whole():
+    command = "echo $(echo 1 # a) b\n) c"
+    assert shell._mask(command) == "echo SUBST c"
+    assert shell.parens(command) == (0, 0)
+
+
+@pytest.mark.parametrize("command, parts", [
+    ("printf $'don\\'t'\nrm g\n", [("printf $'don\\'t'", "\n"), ("rm g", "\n")]),
+    ("printf $'a\\\\'\nrm g\n", [("printf $'a\\\\'", "\n"), ("rm g", "\n")]),
+    ("echo $(printf $'it\\'s')\nrm g\n", [("echo $(printf $'it\\'s')", "\n"), ("rm g", "\n")]),
+    ("echo \"$'\"\nrm g\n", [("echo \"$'\"", "\n"), ("rm g", "\n")]),
+    ("printf $'abc\nrm g\n", [("printf $'abc\nrm g", "")]),
+])
+def test_an_ansi_c_string_is_read_to_its_unescaped_apostrophe(command, parts):
+    assert split_commands(command) == parts
+
+
+def test_masking_and_parentheses_read_an_ansi_c_string_whole():
+    assert shell._mask("printf $'a\\'' $(echo b)") == "printf $'a\\'' SUBST"
+    assert shell.parens("(printf $'\\')'") == (1, 0)
+    assert shell.parens("echo $x (cd a") == (1, 0)
+    assert shell.parens("printf $'a' (cd b") == (1, 0)
+
+
+@pytest.mark.parametrize("command, masked", [
+    ("echo $(echo b", "echo SUBST"),
+    ("echo $(echo # a", "echo SUBST"),
+    ("echo $(printf '\\' # x)\n) > out.txt", "echo SUBST > out.txt"),
+    ("echo $(echo $x 'a' # b)\n) > out.txt", "echo SUBST > out.txt"),
+    ("echo $(echo # a` )\n) > out.txt", "echo SUBST > out.txt"),
+    ("echo $(echo `a # n` # c` )\n) > out.txt", "echo SUBST > out.txt"),
+    ("echo $(echo 1 \\\n# ignored ) ( > decoy.txt\n) > out.txt", "echo SUBST > out.txt"),
+    ("echo $(echo `# a ) \n`) > out.txt", "echo SUBST > out.txt"),
+    ("echo $(echo `x # \\` )\n`) > out.txt", "echo SUBST > out.txt"),
+    ("echo $(echo `a`#x ) > out.txt", "echo SUBST > out.txt"),
+    ("echo $(echo `a` # b` )\n) > out.txt", "echo SUBST > out.txt"),
+    ("echo $(echo `echo $(echo 1 # ignored ( ` ) > decoy.txt\n)`) > out.txt", "echo SUBST > out.txt"),
+    ("a\\ b $(c)", "a\\ b SUBST"),
+    ("echo \\$'a\\' $(echo b)", "echo \\$'a\\' SUBST"),
+])
+def test_masking_ends_a_substitution_at_its_end_and_keeps_an_escaped_pair(command, masked):
+    assert shell._mask(command) == masked
+
+
 def test_a_shell_write_is_an_edit_for_edit_matchers_only():
     ev = _events("Bash", {"command": "sed -i s/a/b/ f"})[0]
     assert Matcher(tools=("Edit",))(ev) and not Matcher(tools=("Read",))(ev)

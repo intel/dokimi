@@ -202,6 +202,8 @@ CONCEPTS: tuple[Concept, ...] = (
             Flag("--retrieval-tokens", "N", "int", meaning="the tokens of docs retrieved per question"),
             Flag("--token-budgets", "F [F ...]", "float",
                  meaning="target token fractions for shortening candidates"),
+            Flag("--token-budget", "N", "int",
+                 meaning="the estimated-token ceiling of a static size check (docs llms-txt)"),
         ),
         banned=("--max-tokens", "--budgets"),
         note="--max-tokens meant retrieval in four leaves and output in eleven; FLAG_MOVES moves each leaf "
@@ -291,6 +293,8 @@ CONCEPTS: tuple[Concept, ...] = (
         help="what a run reads; the subject itself is a positional",
         canonical=(
             Flag("--tasks", "DIR|FILE", "path"),
+            Flag("--corpus", "FILE", "path", meaning="a saved external source corpus"),
+            Flag("--fixture", kind="flag", meaning="replay recorded agent answers"),
             Flag("--task", "ID", "text", repeatable=True, meaning="a filter on --tasks"),
             Flag("--questions", "FILE", "path"),
             Flag("--answers", "FILE", "path"),
@@ -304,6 +308,11 @@ CONCEPTS: tuple[Concept, ...] = (
                 "--custom-questions", "--atoms", "--novelty-artifact", "--from-eval"),
         note="The subject is a positional. --product, --library and --target name it, so new "
              "commands do not use them.",
+    ),
+    Concept(
+        name="repository_identity",
+        help="the logical repository that identifies findings across stored artifacts",
+        canonical=(Flag("--repository", "OWNER/REPO", "text"),),
     ),
     Concept(
         name="upstream",
