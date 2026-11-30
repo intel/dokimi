@@ -152,7 +152,8 @@ def parse_run(raw: str, name: str = "", grain: str = "split") -> Run:
         main = rec.get("parent_tool_use_id") is None
         kind = rec.get("type")
         if kind == "assistant":
-            stop_blocked = False
+            if main:
+                stop_blocked = False
             _assistant(run, rec, message, content, main, by_id, seen_messages, grain)
         elif kind == "user":
             if _user(run, content, main, by_id):
