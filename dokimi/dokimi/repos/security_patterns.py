@@ -77,7 +77,8 @@ _COMMIT_CLOSERS = r"[^;&|\n]*(?:\s-[aqsv]*n[aqsvn]*(?:[mFC]\S*)?(?=[\s\"';&|)`]|
 #: so the scan starts at the word's start and no later: a word of repeated path parts is read once (#688).
 SECRET_WORD_START = r"(?<!\S)[^\s/]*+/\S*?"
 
-_RM_FLAG = r"(?:-[a-z]*r[a-z]*|--recursive)"
+# a short flag word with an `r`, taken whole: a blank follows it, so the word ends at the end of its letters (#1350)
+_RM_FLAG = r"(?:-(?=[a-z]*r)[a-z]++|--recursive)"
 # the words after the recursive flag, up to a target: /, /*, ~, ~/, $HOME[/][*] or a system directory, bare or with a path under it that is no cache
 _RM_TARGET = (
     r"(?:[^\s;&|]+" + BLANKS + r")*?[\"']?"

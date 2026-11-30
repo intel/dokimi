@@ -601,3 +601,73 @@ def test_a_chain_of_c_with_the_subcommand_name_after_a_newline_is_scanned_in_lin
 def test_the_push_and_commit_alternatives_scan_a_chain_after_a_newline_in_linear_time() -> None:
     _linear(security._PUSH_NO_VERIFY.search, lambda n: "git\n" + "-C push " * n, n=150)
     _linear(security._rx(security._COMMIT_NO_VERIFY).search, lambda n: "git\n" + "-C commit " * n, n=150)
+
+
+# --- destructive-delete: a short flag word with an `r` is taken whole (#1350) --------------------------------
+
+_BASE_RM_FLAG = r"(?:-[a-z]*r[a-z]*|--recursive)"
+_BASE_RM_OPEN = r"\brm" + security_patterns.BLANKS + r"(?:-[^\s;&|]+" + security_patterns.BLANKS + r")*?" + _BASE_RM_FLAG + security_patterns.BLANKS
+_BASE_RM_RECURSIVE = re.compile(
+    r"(?:^|[;&|\n])(?:(?!" + _BASE_RM_OPEN + r")[^;&|\n])*(?>" + _BASE_RM_OPEN + r")" + security_patterns._RM_TARGET
+    + r"|\brm" + security_patterns.BLANKS + r"(?>(?:-[^\s;&|]+" + security_patterns.BLANKS + r")*)(?=-[^\s;&|]*[;&|])-\S+" + security_patterns.BLANKS
+    + r"(?:-\S+" + security_patterns.BLANKS + r")*?" + _BASE_RM_FLAG + security_patterns.BLANKS + security_patterns._RM_TARGET,
+    re.IGNORECASE,
+)
+_RM_FLAG_TABLE = [
+    ("rm -rrr1 /", False),
+    ("rm -rrr1 -r /", True),
+    ("rm -r_ /", False),
+    ("rm -rr-x /", False),
+    ("rm -rr-x -r /", True),
+    ("rm -xrx /", True),
+    ("rm -xrx 1 /", True),
+    ("rm -R /", True),
+    ("rm -RF /", True),
+    ("rm -r", False),
+    ("rm -r ", False),
+    ("rm -r /", True),
+    ("rm -r\n/", False),
+    ("rm --recursive /", True),
+    ("rm --recursive", False),
+    ("rm --recursive1 /", False),
+    ("rm -x /", False),
+    ("rm - /", False),
+    ("rm -1r /", False),
+    ("rm -r1 -f /", False),
+    ("rm -f -r /", True),
+    ("rm -\u212a /", False),
+    ("rm -\u017fr /", True),
+    ("rm -\u00e9r /", False),
+    ("rm -r\u00e9 /", False),
+    ("rm -" + "r" * 40 + "1 /", False),
+    ("rm -" + "r" * 40 + " /", True),
+    ("rm -" + "a" * 40 + "1r /", False),
+    ("rm -" + "a" * 40 + "r /", True),
+]
+
+
+@pytest.mark.parametrize(("text", "expected"), _RM_FLAG_TABLE)
+def test_a_recursive_flag_word_of_destructive_delete_is_read_as_the_old_flag_did(text: str, expected: bool) -> None:
+    assert (_BASE_RM_RECURSIVE.search(text) is not None) is expected
+    assert (_security_search("destructive-delete", text) is not None) is expected
+
+
+def test_destructive_delete_matches_the_old_flag_on_random_words_after_rm() -> None:
+    pieces = ["r", "R", "a", "f", "1", "_", "-", ".", "\u212a", "\u017f", "\u00e9", "\u0661"]
+    rng = random.Random(1350)
+    hits = 0
+    for _ in range(6 * CASES):
+        words = ["-" * rng.randint(0, 2) + "".join(rng.choice(pieces) for _ in range(rng.randint(0, 6))) for _ in range(rng.randint(1, 3))]
+        text = "rm " + " ".join(words) + rng.choice([" /", " /", " / ", "", " a", " ~"])
+        new_match = _security_search("destructive-delete", text) is not None
+        assert new_match == (_BASE_RM_RECURSIVE.search(text) is not None), text
+        hits += new_match
+    assert hits > 100, hits
+
+
+@pytest.mark.parametrize(
+    "shape",
+    [lambda n: "rm -" + "r" * n + "1", lambda n: "rm -" + "r" * n + "_", lambda n: "rm -" + "a" * n + "r1", lambda n: "rm -" + "rR" * n + "1", lambda n: "rm -" + "r" * n + "-x"],
+)
+def test_destructive_delete_scans_a_long_flag_word_in_linear_time(shape: Callable[[int], str]) -> None:
+    _linear(partial(_security_search, "destructive-delete"), shape, n=150)
