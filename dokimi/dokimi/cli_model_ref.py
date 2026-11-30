@@ -14,7 +14,7 @@ from __future__ import annotations
 import argparse
 from collections.abc import Iterable
 
-from dokimi.llm import ANSWER_PROVIDERS, PROVIDER_ALIASES
+from dokimi.llm import ANSWER_PROVIDERS, PROVIDER_ALIASES, is_litellm_route
 
 _KNOWN_PROVIDERS = frozenset((*ANSWER_PROVIDERS, *PROVIDER_ALIASES))
 
@@ -44,8 +44,8 @@ class ProviderModelAction(argparse.Action):
             if self.named_dest:
                 setattr(namespace, self.named_dest, True)
             prefix, nested, _ = model.partition("/")
-            # Keep legacy cross-routes between Dokimi providers, and let the OpenAI endpoint serve other nested names.
-            keeps_openai = provider == "openai" and nested and prefix not in self.known
+            # Preserve explicit OpenAI routing only when a bare nested name would redirect.
+            keeps_openai = provider == "openai" and nested and prefix not in self.known and is_litellm_route(prefix)
             setattr(namespace, self.dest, values if keeps_openai else model)
         elif sep and provider in self.known:
             parser.error(f"{option_string}: `{provider}` is not a provider for this command; "

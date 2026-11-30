@@ -101,3 +101,17 @@ def test_cross_judge_scores_with_an_openai_compatible_judge(litellm_routes, tmp_
     args.func(args)
     assert litellm_routes == ["openai/glm-5.3"] * 6  # three questions, two arms
     assert json.loads(out.read_text(encoding="utf-8"))["summary"]["arms"]["skill"]["label"] != "NOT MEASURED"
+
+
+def test_explicit_openai_namespace_keeps_legacy_artifact_model_and_cache_key(litellm_routes, monkeypatch, tmp_path):
+    from dokimi import caching
+    from dokimi.cli import parse_args
+
+    monkeypatch.setenv(caching.RESPONSE_CACHE_ENV, str(tmp_path))
+    model = "meta-llama/Llama-3.1-8B"
+    args = parse_args(["answers", "generate", "--product", "p", "--questions", "q.json",
+                       "--model", f"openai/{model}"])
+    assert (args.model, args.provider) == (model, "openai")
+    assert LLM(model, "openai").ask("Reply with OK.") == JUDGE_REPLY
+    assert LLM(args.model, args.provider).ask("Reply with OK.") == JUDGE_REPLY
+    assert litellm_routes == [f"openai/{model}"]
