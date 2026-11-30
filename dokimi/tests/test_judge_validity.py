@@ -1047,7 +1047,7 @@ def test_report_is_written_before_a_console_that_cannot_print_it(tmp_path, monke
     monkeypatch.setattr(jv, "judge_scorer", lambda judge: lambda lib, q, a: float(len(a)))
     monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(io.BytesIO(), encoding="cp1252"))
     args = build_parser().parse_args(["eval", "judge", "validate", "--answers", str(answers),
-                                      "--variants", "truncate_20", "--output", str(out)])
+                                      "--variants", "truncate_20", "--out", str(out)])
     with pytest.raises(UnicodeEncodeError):
         args.func(args)
     assert json.loads(out.read_text())["summary"]["n_pairs"] > 0
@@ -1185,7 +1185,7 @@ def test_judge_temperature_reaches_the_judge_and_the_report(tmp_path, monkeypatc
     monkeypatch.setattr(jv, "judge_scorer", lambda judge: lambda lib, q, a: float(len(a)))
     args = build_parser().parse_args(["eval", "judge", "validate", "--answers", str(answers),
                                       "--variants", "truncate_20", "--judge-temperature", "0",
-                                      "--output", str(out)])
+                                      "--out", str(out)])
     try:
         args.func(args)
     except SystemExit:
@@ -1618,7 +1618,7 @@ def test_cli_judges_each_answer_with_its_arms_stored_material(tmp_path, monkeypa
     out = tmp_path / "v.json"
     args = build_parser().parse_args(["eval", "judge", "validate", "--answers", str(answers),
                                       "--context", "stored", "--bases", "3",
-                                      "--variants", "truncate_20", "--output", str(out)])
+                                      "--variants", "truncate_20", "--out", str(out)])
     code = None
     try:
         args.func(args)
@@ -1679,7 +1679,7 @@ def _stored_cli(tmp_path, monkeypatch, *argv, data=None, score=lambda a: float(l
     out = tmp_path / "v.json"
     args = build_parser().parse_args(["eval", "judge", "validate", "--answers", str(answers),
                                       "--judge-provider", "amazon-bedrock", "--judge-model", "m",
-                                      "--variants", "truncate_20", "--output", str(out), *argv])
+                                      "--variants", "truncate_20", "--out", str(out), *argv])
     code = None
     try:
         args.func(args)
@@ -1770,7 +1770,7 @@ def test_a_stored_validity_report_gates_the_rescored_judge_in_cross_judge(tmp_pa
         out = tmp_path / "cj.json"
         args = build_parser().parse_args(["eval", "judge", "agreement", "--answers", str(run_path), "--no-stored",
                                           "--judges", "amazon-bedrock/m", "--validity", str(report_path),
-                                          "--output", str(out)])
+                                          "--out", str(out)])
         args.func(args)
         rows = json.loads(out.read_text())["summary"]["arms"]["skill"]["rows"]
         return {r["measure"]: r["gate"] for r in rows}

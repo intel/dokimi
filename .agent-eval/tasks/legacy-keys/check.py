@@ -288,7 +288,7 @@ def report_eval_ok(tmp, ev_path):
 def report_generate_ok(tmp, ev_path, qs_path):
     """report generate: Markdown. Returns (display ok, reads ok)."""
     rc, out, err = cli(["report", "generate", "--product", "X", "--eval", str(ev_path),
-                        "--questions", str(qs_path), "--output", str(tmp / "r_gen.md")], tmp)
+                        "--questions", str(qs_path), "--out", str(tmp / "r_gen.md")], tmp)
     note(f"report generate rc={rc} {err[-800:]}")
     md = (tmp / "r_gen.md").read_text(encoding="utf-8") if rc == 0 else ""
     md_good = rc == 0 and md_ok(md, "report generate")
