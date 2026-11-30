@@ -29,8 +29,8 @@ OLD = [{"id": 99, "user": {"login": "github-actions[bot]"}, "body": MARKER + "\n
 UNTESTED = {"failing_tests": 0, "tests_not_run": 0, "uncovered_lines": 0}
 
 
-def _result(survivors=(SURVIVOR,), waived=(WAIVED,), bare=(), untested=UNTESTED, capped=0, **kw):
-    result = {"counts": COUNTS, "survivors": list(survivors), "waived": list(waived), "waivers_without_reason": list(bare),
+def _result(survivors=(SURVIVOR,), waived=(WAIVED,), bare=(), untested=UNTESTED, capped=0, counts=COUNTS, **kw):
+    result = {"counts": counts, "survivors": list(survivors), "waived": list(waived), "waivers_without_reason": list(bare),
               "untested": untested, "capped": capped}
     return {"pr_number": 12, "head_sha": SHA, "status": "ok", "result": result, **kw}
 
@@ -59,17 +59,30 @@ def test_with_the_gate_on_the_comment_says_the_job_fails(tmp_path):
 
 
 def test_a_push_that_kills_every_survivor_marks_the_comment_clean(tmp_path):
-    calls = _post(tmp_path, _result(survivors=()), comments=OLD)
+    calls = _post(tmp_path, _result(survivors=(), waived=(), counts={**COUNTS, "killed": 6, "survived": 0, "waived": 0}),
+                  comments=OLD)
     update = next(a for n, a in calls if n == "updateComment")
     assert update["comment_id"] == 99 and "**✅ Tests catch all 6 small breaks of the lines this PR changes**" in update["body"]
     assert "0 **missed**" in update["body"]
-    assert "old survivors" not in update["body"] and "only the sign is read" in update["body"]
+    assert "old survivors" not in update["body"]
     assert "createComment" not in _names(calls)
 
 
+@pytest.mark.parametrize("counts", [
+    {**COUNTS, "killed": 0, "survived": 0, "timeout": 1, "waived": 0},
+    {**COUNTS, "killed": 0, "survived": 0, "error": 1, "waived": 0},
+    {**COUNTS, "killed": 0, "survived": 0, "waived": 1},
+])
+def test_a_run_with_nothing_caught_is_not_said_to_catch_all(tmp_path, counts):
+    waived = (WAIVED,) if counts["waived"] else ()
+    body = _bodies(_post(tmp_path, _result(survivors=(), waived=waived, counts=counts), comments=OLD))[0]
+    assert "Tests catch all" not in body and "0 caught" in body
+    assert "**⚠️ No break was missed, but only 0 of 1 were caught; the rest were waived, timed out or errored**" in body
+
+
 @pytest.mark.parametrize(("untested", "said"), [
-    ({**UNTESTED, "failing_tests": 3}, "- 3 tests that reach these lines fail with no break, so were left out"),
-    ({**UNTESTED, "tests_not_run": 2}, "- 2 test files that may reach these lines were not run"),
+    ({**UNTESTED, "failing_tests": 3}, "- 3 candidate tests fail with no break, so were left out"),
+    ({**UNTESTED, "tests_not_run": 2}, "- 2 candidate test files were not run"),
 ])
 def test_a_run_that_could_not_test_is_not_shown_as_clean(tmp_path, untested, said):
     for comments in (OLD, []):
@@ -97,10 +110,14 @@ def test_survivors_of_a_run_that_ran_out_of_time_are_not_the_whole_picture(tmp_p
 
 
 def test_a_run_the_mutant_cap_cut_is_not_shown_as_clean_on_every_changed_line(tmp_path):
-    for survivors, headline in (((), "✅ Tests catch all 6 breaks tried; 14 more were over the limit"),
-                                ((SURVIVOR,), "⚠️ Tests miss 1 of 6 small breaks of the lines this PR changes, "
-                                              "and not every break was tried")):
-        body = _bodies(_post(tmp_path, _result(survivors=survivors, capped=14), comments=OLD))[0]
+    for survivors, counts, headline in (
+            ((), {**COUNTS, "killed": 6, "survived": 0, "waived": 0}, "✅ Tests catch all 6 breaks tried; 14 more were over the limit"),
+            ((), {**COUNTS, "killed": 5, "survived": 0, "waived": 1},
+             "⚠️ No break was missed, but only 5 of 6 were caught; the rest were waived, timed out or errored, "
+             "and 14 more were over the limit"),
+            ((SURVIVOR,), COUNTS, "⚠️ Tests miss 1 of 6 small breaks of the lines this PR changes, "
+                                  "and not every break was tried")):
+        body = _bodies(_post(tmp_path, _result(survivors=survivors, waived=(), capped=14, counts=counts), comments=OLD))[0]
         assert f"**{headline}**\n" in body
         assert "- 14 more breaks of covered changed lines were over the limit and not tried" in body
 
@@ -120,7 +137,7 @@ def test_a_run_that_mutated_nothing_because_no_line_was_covered_is_not_shown_as_
     result = _result(survivors=(), waived=())
     result["result"] = {**result["result"], "counts": zero, "untested": untested}
     body = _bodies(_post(tmp_path, result, comments=OLD))[0]
-    assert "Tests catch all" not in body and "- 5 changed lines are reached by no test, so were not broken" in body
+    assert "Tests catch all" not in body and "- 5 changed lines were not mutated" in body
     assert "This is not a clean result:" in body
 
 
