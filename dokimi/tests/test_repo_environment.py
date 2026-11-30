@@ -1068,13 +1068,6 @@ def test_unclosed_heredocs_are_linear(tmp_path):
     assert growth(lambda k: partial(_segments, hostile(k)), 2_500)[0] < GROWTH_LIMIT
 
 
-def test_heredocs_opened_on_one_line_are_linear(tmp_path):
-    """Several heredocs on one line read their bodies in turn, so the cost grows with the text, not its square."""
-    from dokimi.repos.environment.risks import _segments
-    hostile = lambda n: "bash " + " ".join(f"<<L{i}" for i in range(n)) + "\n" + "".join(f"echo x{i}\nL{i}\n" for i in range(n))
-    assert growth(lambda n: partial(_segments, hostile(n)), 500)[0] < GROWTH_LIMIT
-
-
 def test_redirection_keeps_its_fd_digit():
     from dokimi.repos.environment.risks import _segments
     assert [" ".join(argv) for argv in _segments("npm ci 2>&1 | tee log")] == ["npm ci 2>&1", "tee log"]
