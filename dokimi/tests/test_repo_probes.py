@@ -657,6 +657,11 @@ def test_only_a_real_heredoc_masks_its_body(script, expected):
     ("cat <<'a\"b\"c'\nnproc\na\"b\"c\nnproc", ["nproc"]),  # one quoted piece keeps its inner quotes
     ("cat <<\\EOF-END\n$(nproc)\nEOF-END", []),  # an escaped word is the text after the backslash, and quoted
     ("cat <<'A'\nx\nA\ncat <<'B'\nnproc\nB", []),  # the quote of a delimiter is no quote left open for the next line
+    ("cat <<''\nnproc\n\n", []),  # an empty word is closed by an empty line, and quoted
+    ('cat <<""\n$(nproc)\n\n', []),
+    ("cat <<''\nnproc\n\nlscpu", ["lscpu"]),
+    ("cat << -END\nnproc\n-END\n", []),  # a word with a leading hyphen after a space
+    ("cat <<--END\n$(nproc)\n-END", ["nproc"]),  # ``<<-`` then ``-END``: expansions are read
 ])
 def test_a_heredoc_word_of_several_pieces_closes_on_its_text_without_quotes(script, expected):
     assert _probes(script) == expected

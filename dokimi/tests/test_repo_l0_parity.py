@@ -879,6 +879,16 @@ def test_a_heredoc_word_of_several_pieces_ends_on_its_text_without_quotes(opener
     assert got == [(1, opener), (4, "pip install x")]
 
 
+@pytest.mark.parametrize(("opener", "closer"), [
+    ("cat <<'EOF '", "EOF "), ("cat <<' EOF'", " EOF"), ("cat <<EOF", "EOF "), ("cat <<-EOF", "\tEOF"),
+])
+def test_a_heredoc_closes_on_a_line_equal_to_its_delimiter_with_its_spaces(opener, closer):
+    from dokimi.repos.l0.core import logical_lines
+
+    got = logical_lines([(1, opener), (2, "make nosuch"), (3, closer), (4, "pip install x")])
+    assert got == [(1, opener), (4, "pip install x")]
+
+
 def test_a_heredoc_word_with_a_quote_that_never_closes_opens_no_heredoc():
     from dokimi.repos.l0.core import logical_lines
 

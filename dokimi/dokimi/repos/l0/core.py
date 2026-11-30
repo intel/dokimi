@@ -707,7 +707,7 @@ def logical_lines(lines: list[tuple[int, str]]) -> list[tuple[int, str]]:
     heredoc = ""
     for n, raw in lines:
         if heredoc:
-            heredoc = "" if raw.strip() == heredoc else heredoc
+            heredoc = "" if heredoc in (raw, raw.strip()) else heredoc
             continue
         code = "" if raw.lstrip().startswith("#") else _TRAILING_COMMENT.sub("", raw)
         if code.rstrip().endswith("\\") and raw.rstrip().endswith("\\"):  # not a backslash then a comment

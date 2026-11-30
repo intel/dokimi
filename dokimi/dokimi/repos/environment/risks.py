@@ -493,6 +493,30 @@ def _heredoc_labels(argv: list[str]) -> list[str]:
 _HEREDOC_START = re.compile(r"(?<!<)<<-?[ \t]*" + HEREDOC_WORD)
 
 
+def _without_arithmetic(text: str) -> str:
+    """``text`` with each ``((...))`` of a line blanked, offsets kept: a shift ``1 << 2`` there opens no heredoc."""
+    if "((" not in text:
+        return text
+    out = []
+    for line in text.split("\n"):
+        pieces, i = [], 0
+        while (at := line.find("((", i)) != -1 and (end := line.find("))", at + 2)) != -1:
+            pieces += [line[i:at], " " * (end + 2 - at)]
+            i = end + 2
+        out.append("".join(pieces) + line[i:])
+    return "\n".join(out)
+
+
+def _terminators(lines: list[str], wanted: set[str]) -> dict[str, list[int]]:
+    """For each label in ``wanted``, the lines that close it: equal to it, or to it once stripped (``<<-`` tabs, trailing blanks)."""
+    found: dict[str, list[int]] = {}
+    for idx, line in enumerate(lines):
+        for closer in {line, line.strip()}:
+            if closer in wanted:
+                found.setdefault(closer, []).append(idx)
+    return found
+
+
 def _heredoc_bodies(text: str, shell_starts: dict[str, list[bool]]) -> list[str]:
     """The bodies of the heredocs a shell reads, in the order the shell reads them.
 
@@ -509,13 +533,8 @@ def _heredoc_bodies(text: str, shell_starts: dict[str, list[bool]]) -> list[str]
         line_starts.append(offset)
         offset += len(line) + 1
     starts = [(bisect.bisect_right(line_starts, m.start()) - 1, m.group(2) if m.group(1) else dequote_word(m.group(2)))
-              for m in _HEREDOC_START.finditer(text)]
-    terminators: dict[str, list[int]] = {}
-    wanted = {label for _, label in starts}
-    for idx, line in enumerate(lines):
-        stripped = line.strip()
-        if stripped in wanted:
-            terminators.setdefault(stripped, []).append(idx)
+              for m in _HEREDOC_START.finditer(_without_arithmetic(text))]
+    terminators = _terminators(lines, {label for _, label in starts})
     out = []
     ordinal: dict[str, int] = {}
     last_line = next_free = -1
