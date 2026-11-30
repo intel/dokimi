@@ -1430,8 +1430,9 @@ dokimi agent run --tasks ./evals --agent claude-code=sonnet --agent codex=gpt \
 
 Set `LITELLM_KEY` in the caller's environment or choose its variable name with
 `--key-env`. Claude Code also accepts `--route bedrock` with AWS credentials
-in the environment. Codex on that route needs a Responses-compatible
-`--endpoint`. An installed package can register another host adapter with
+in the environment. With Claude Code on Bedrock, `--key-env` explicitly
+selects an AWS bearer token. Codex on that route needs a Responses-compatible
+`--endpoint` and uses `--key-env` or `LITELLM_KEY` for that endpoint. An installed package can register another host adapter with
 `group="dokimi.agent_adapters"` in its package metadata. The entry point
 constructs an adapter with `trace_format` and `launch(prompt, model, config, route)`.
 

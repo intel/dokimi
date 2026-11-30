@@ -26,10 +26,10 @@ class Unavailable(RuntimeError):
 class Route:
     name: str
     endpoint: str | None
-    key_env: str
+    key_env: str | None
 
     def __post_init__(self) -> None:
-        if not re.fullmatch(r"[a-zA-Z_][a-zA-Z_0-9]*", self.key_env):
+        if self.key_env is not None and not re.fullmatch(r"[a-zA-Z_][a-zA-Z_0-9]*", self.key_env):
             raise InputError("--key-env needs an environment variable name")
         if self.endpoint:
             self._validate_endpoint()
@@ -45,9 +45,10 @@ class Route:
             raise InputError("--endpoint needs a plain HTTP(S) base URL without credentials, query or fragment")
 
     def credential(self) -> str:
-        value = os.environ.get(self.key_env)
+        name = self.key_env or "LITELLM_KEY"
+        value = os.environ.get(name)
         if not value:
-            raise Unavailable(f"missing route credential in {self.key_env}")
+            raise Unavailable(f"missing route credential in {name}")
         return value
 
 
@@ -73,7 +74,7 @@ class ClaudeCode:
             ) if k in os.environ})
             if route.endpoint:
                 env["ANTHROPIC_BEDROCK_BASE_URL"] = route.endpoint
-            if os.environ.get(route.key_env):
+            if route.key_env:
                 env["AWS_BEARER_TOKEN_BEDROCK"] = route.credential()
         else:
             env["ANTHROPIC_BASE_URL"] = route.endpoint or "http://localhost:4000"

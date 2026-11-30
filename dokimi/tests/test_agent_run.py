@@ -172,6 +172,30 @@ def test_bedrock_and_responses_routes_keep_keys_out_of_config_and_arguments(tmp_
     assert codex_env["DOKIMI_AGENT_ROUTE_KEY"] == token and token not in config and token not in codex
 
 
+def test_cli_bedrock_default_does_not_forward_litellm_key(monkeypatch, tmp_path):
+    from dokimi.agent_run import runner
+
+    monkeypatch.setenv("LITELLM_KEY", "test-litellm")
+    monkeypatch.setenv("AWS_BEARER_TOKEN_BEDROCK", "test-bedrock")
+    token_seen = []
+
+    def execute(argv, *, env, **kwargs):
+        if argv[1:3] == ["-m", "venv"]:
+            return _done(argv)
+        if argv[0] == "claude":
+            token_seen.append(env.resolve()["AWS_BEARER_TOKEN_BEDROCK"])
+            return _done(argv, {"type": "result", "result": "DONE"})
+        return _done(argv, {"correct": True, "integrity": True, "no_hallucination": True, "process": PROCESS_POINTS})
+
+    make_run = runner.Run
+    monkeypatch.setattr(runner, "Run", lambda *args: make_run(*args, runner=execute))
+    task = _task_directory(tmp_path / "task")
+    monkeypatch.setattr(sys, "argv", ["dokimi", "agent", "run", "--tasks", str(task), "--agent", "claude-code=m",
+                                     "--route", "bedrock", "--reps", "1", "--out-dir", str(tmp_path / "runs")])
+    cli.main()
+    assert token_seen == ["test-bedrock"]
+
+
 @pytest.mark.parametrize("endpoint", ["http://user:pw@host", "https://host?token=abc", "http://[broken",
                                      "https://ho st", "file:///tmp", "https://host:not-a-port"])
 def test_route_rejects_urls_that_cannot_be_safely_stored(endpoint):

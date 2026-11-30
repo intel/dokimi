@@ -115,8 +115,8 @@ def register(sub, positive_int) -> None:
     cli_flags.add(run, "coding_agent", "--route", choices=("litellm", "bedrock"), default="litellm",
                   help="Model route for host mode")
     cli_flags.add(run, "coding_agent", "--endpoint", help="Model API base URL for host mode")
-    cli_flags.add(run, "coding_agent", "--key-env", default="LITELLM_KEY",
-                  help="Environment variable holding the host route credential")
+    cli_flags.add(run, "coding_agent", "--key-env",
+                  help="Environment variable holding the host route credential (default for LiteLLM: LITELLM_KEY)")
     cli_flags.add(run, "output", "--out-dir", type=Path, required=True, help="New directory for transcripts and results")
     cli_flags.add(run, "output", "--json", action="store_true", help="Print cli_output.v1 on stdout")
     run.set_defaults(func=_run, emits_cli_output=True, cli_kind="agent run")
