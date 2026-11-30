@@ -309,6 +309,7 @@ def cmd_eval_cross_judge(args: argparse.Namespace) -> None:
     library = args.product or (data.get("library_name") if isinstance(data, dict) else None) or "the library"
     report = CrossJudgeReport(baseline_arm=baseline, require_validated=args.require_validated)
     from dokimi.eval.judge_context import JUDGE_CONTEXT_BASELINE, SOURCE_STORED, JudgeContextStore
+    from dokimi.records import ASK, outcome_of
     from dokimi.utils import question_id
 
     # What the arms run's judge saw, when the file keeps it (judge_materials). Built
@@ -346,7 +347,7 @@ def cmd_eval_cross_judge(args: argparse.Namespace) -> None:
                      if isinstance(r, dict) and isinstance(r.get("arms"), dict)
                      for arm, body in r["arms"].items() if isinstance(body, dict)}
             for ev in data.get("evaluations") or []:
-                if not isinstance(ev, dict):
+                if not isinstance(ev, dict) or outcome_of(ev) == ASK:
                     continue
                 qid = ev.get("question_id")
                 for arm, s in (ev.get("scores") or {}).items():
@@ -390,15 +391,23 @@ def cmd_eval_cross_judge(args: argparse.Namespace) -> None:
     from_files += [_result_measure(p, "questions", list, coverage_measure) for p in args.checklist or []]
     validity = [_load_json_object(v, "summary")["summary"] for v in args.validity or []]
     specs = [j.strip() for j in (args.judges or "").split(",") if j.strip()]
+    has_answers_to_score = True
     if specs:
         _require_arms(args.answers, records, "eval judge agreement --judges")
-        scored_answers(records)  # refuse a blank question before the probe call
+        jobs = scored_answers(records)  # refuse a blank question before the probe call
+        ask_count = sum(row.expected_outcome == ASK for row in records)
+        if ask_count:
+            noun = "question" if ask_count == 1 else "questions"
+            print(f"Skipped {ask_count} ask {noun} in judge agreement (own rubric).", file=sys.stderr)
+            has_answers_to_score = bool(jobs)
     _check_judge_temperature([(m, p) for p, _, m in (s.partition("/") for s in specs) if m and p in JUDGE_PROVIDERS],
                              args.judge_temperature)
     for spec in dict.fromkeys(specs):
         provider, _, model = spec.partition("/")
         if not model or provider not in JUDGE_PROVIDERS:
             raise InputError(f"--judges entry '{spec}' must be provider/model, provider in {JUDGE_PROVIDERS}")
+        if not has_answers_to_score:
+            continue
         warn_recorded_self_judge(data, [(model, provider)], "eval judge agreement")
         print(f"Scoring with {spec} ...", flush=True)
         judge = Judge(model=model, provider=provider, temperature=args.judge_temperature)

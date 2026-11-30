@@ -178,3 +178,14 @@ def test_every_measure_of_a_dead_judge_is_named(tmp_path, monkeypatch, capsys, b
     assert code == 1  # a dead judge is a run failure
     assert ("anthropic/m (aggregate) scored none" in err) is both
     assert "anthropic/m (grounded) scored none" in err
+
+
+def test_agreement_skips_ask_rows_and_counts_them(tmp_path, monkeypatch, capsys):
+    answer, ask = _records(2)
+    ask["expected_outcome"] = "ask"
+    data = {"library_name": "L", "answers": [answer, ask]}
+    code, _ = _cross_judge(tmp_path, monkeypatch, {"b1", "s1"}, "--no-stored", data=data)
+    assert code == 0
+    stderr = capsys.readouterr().err
+    assert "Skipped 1 ask question in judge agreement (own rubric)." in stderr
+    assert KEY_ERROR not in stderr
