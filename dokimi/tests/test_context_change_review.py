@@ -9,7 +9,7 @@ import sys
 import pytest
 from test_context_consistency import _run, _trace
 
-from dokimi.cli import main
+from dokimi.cli import build_parser, main
 from dokimi.context.consistency import check_contract, parse_contract, parse_run, profile, run_from_events
 
 

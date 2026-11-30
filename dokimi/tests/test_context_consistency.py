@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from dokimi.cli import build_parser, main
+from dokimi.cli import build_parser
 from dokimi.context.consistency import (_cv, apply_outcomes, check_contract, jsd,
                                         load_contract, load_outcomes, parse_contract, parse_run,
                                         pass_at, pass_hat, profile, run_from_events, seq_distance)
