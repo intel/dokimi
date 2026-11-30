@@ -154,12 +154,14 @@ def test_the_paragraph_start_is_tracked_not_found_by_a_walk_back_per_line(monkey
 
 @pytest.mark.parametrize("shape", REPROS)
 def test_the_paragraph_above_is_not_read_for_a_line_with_no_code_span_or_comment(monkeypatch: pytest.MonkeyPatch, shape: Callable[[int], str]) -> None:
+    # Test-narrowed: renamed, not removed: `_paragraph_above` is gone, so it counts the reads of the paragraph above.
     tally = count_calls(monkeypatch, store._Text, "tail", size=lambda *args, **kwargs: 1)
     _targets(shape(200))
     assert tally.calls == 0
 
 
 def test_the_paragraph_above_is_not_read_for_a_backtick_left_over_when_no_link_is_above(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Test-narrowed: renamed, not removed: the paragraph above is not joined at all now, so no row of it is read.
     tally = count_calls(monkeypatch, store._Text, "tail", size=lambda *args, **kwargs: 1)
     _targets("[x]: a.md\n`a` `\n")  # the span is blanked, then the backtick left over is checked against the links above
     assert tally.calls == 0

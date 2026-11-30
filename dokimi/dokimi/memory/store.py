@@ -276,14 +276,16 @@ class _Above:
     """The blanked lines above a line in its paragraph: the shared list ``rows``, which ends there, from ``start``.
 
     The text a link check reads is ``"\\n".join(rows)``, a newline and the line. This keeps what a check needs of
-    it as the scan goes (the offset of each row, the last ``](``), so the rows are never joined or scanned per line.
+    it as the scan goes (the offset of each row, the last ``](`` whose link the rows have not settled), so the
+    rows are never joined or scanned per line.
     """
 
     def __init__(self, rows: list[str]) -> None:
         self.rows = rows
         self.start = 0
         self.begins = [0]  # the offset of each row scanned in the text, then of the line after them
-        self.last_open: int | None = None  # the offset of the last ``](`` in the rows scanned
+        self.last_open: int | None = None  # the offset of the last ``](`` in the rows scanned, unless its link is settled
+        self._open_row = 0  # its row, counted from ``start``  # mutation-ok[bump-int,delete-statement]: read only once last_open is set, with the row
 
     @classmethod
     def of(cls, before: str) -> _Above:
@@ -311,7 +313,24 @@ class _Above:
             row = self.rows[j]
             if (k := row.rfind("](")) >= 0:
                 self.last_open = self.begins[-1] + k
+                self._open_row = j - self.start
             self.begins.append(self.begins[-1] + len(row) + 1)
+        self._settle()
+
+    def _settle(self) -> None:
+        """Drop the last ``](`` once the rows alone decide its link: it closes in them, or what follows the ``](`` is no ``<``.
+
+        Text added after the rows cannot change either answer, and a link that ends in the rows ends before any line
+        below them, so no line reads it again. A link still open stays, and is read from its own row on.
+        """
+        if self.last_open is None:
+            return
+        tail = "\n".join(self.rows[self.start + self._open_row:])
+        i = self.last_open - self.begins[self._open_row]
+        if _ANGLE_LINK.match(tail, i):
+            self.last_open = None
+        elif (j := _BLANKS.match(tail, i + 2).end()) < len(tail) and tail[j] != "<":  # type: ignore[union-attr]  # _BLANKS matches the empty string
+            self.last_open = None
 
 
 def _above(before: str | _Above) -> _Above:

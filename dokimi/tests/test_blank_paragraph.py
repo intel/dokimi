@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import random
+import re
 from functools import partial
 
 import pytest
@@ -14,6 +15,7 @@ from dokimi.memory import store
 from dokimi.memory.store import _blank_blocks, _has_opener, prose_lines
 from tests import test_blank_inline
 from tests.growth_timing import GROWTH_LIMIT, growth
+from tests.work_count import WORK_LIMIT, Tally, count_calls, work_ratio
 
 
 def _old_paragraph_above(lines: list[str], out: list[str], i: int) -> str:
@@ -71,6 +73,12 @@ COUNTEREXAMPLES = [
     "[yyyy](\n\n[x](<`a`>) `b`",  # the ]( of the paragraph before is not the one above
     "z\n\n[x\ny](\n<`a`>) `b`",  # a ]( in the second row of a paragraph that is not the first
     "z\n\n[open\n`x`\n](<`b`>) `c`",
+    "[x](<y>) z\n`a` ](<`b`>) `c`\n`d` `e`",  # a link closed on its own row, then another opener
+    "[x](y) z\n`a` ](<`b`>) `c`",
+    "[x](<y> \"\n`a`\nt\") `b`\n`c` `d`",  # a title that closes three rows on holds the code span between
+    "[x](<y>\n\"t\"\n) `a`\n`b`",
+    "[x](\n<`a`>) `b`\n`c` `d`",  # blanks to the end of the rows: the next row may still open the destination
+    "[x]( \n \n`a` `b`",
 ]
 
 
@@ -107,6 +115,63 @@ def _links(k: int) -> str:
 
 def _opener_at_the_top(k: int) -> str:
     return "[open\n" + _ticks(k)
+
+
+def _closed_link_at_the_top(k: int) -> str:
+    return "[x](<y>) z\n" + _ticks(k)
+
+
+def _closed_link_below_the_top(k: int) -> str:
+    return "intro\nmore\n[x](<y>) z\n" + _ticks(k)
+
+
+def _closed_link_below_the_top_each_row(k: int) -> str:
+    return "intro\n" + "[x](<y>) z\n" * k
+
+
+def _closed_title_at_the_top(k: int) -> str:
+    return '[x](<y> "t\nu") z\n' + _ticks(k)
+
+
+def _plain_destination_at_the_top(k: int) -> str:
+    return "[x](y) z\n" + _ticks(k)
+
+
+def _closed_link_then_unpaired(k: int) -> str:
+    return "[x](<y>) z\n" + "word ` word\n" * k
+
+
+@pytest.mark.parametrize(
+    "shape", [_closed_link_at_the_top, _closed_link_below_the_top, _closed_title_at_the_top, _plain_destination_at_the_top, _closed_link_then_unpaired]
+)
+def test_a_link_settled_in_the_rows_above_is_not_read_again_for_each_line(monkeypatch: pytest.MonkeyPatch, shape) -> None:
+    tally = count_calls(monkeypatch, store._Text, "tail", size=lambda self, i: len(self.line))
+    prose_lines(shape(50))
+    assert tally.calls == 0  # each line below it would join the rows from the link's row on
+
+
+class _WholeText:
+    """``_ANGLE_LINK`` that adds the whole length of each text it matches on, from its start, not from the match position."""
+
+    def __init__(self, pattern: re.Pattern[str], tally: Tally) -> None:
+        self.pattern, self.tally = pattern, tally
+
+    def match(self, text: str, pos: int = 0) -> re.Match[str] | None:
+        self.tally.size += len(text)
+        self.tally.calls += 1
+        return self.pattern.match(text, pos)
+
+
+def test_a_link_is_settled_from_its_own_row_not_from_the_start_of_the_paragraph(monkeypatch: pytest.MonkeyPatch) -> None:
+    tally = Tally()
+    monkeypatch.setattr(store, "_ANGLE_LINK", _WholeText(store._ANGLE_LINK, tally))
+    assert work_ratio(tally, lambda n: prose_lines(_closed_link_below_the_top_each_row(n)), 60) < WORK_LIMIT
+
+
+def test_a_link_still_open_in_the_rows_above_is_read_from_its_own_row_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    tally = count_calls(monkeypatch, store._Text, "tail", size=lambda self, i: len(self.line))
+    assert prose_lines('[x](<y> "\n`a`\nt") `b`\n') == ['[x](<y> "', "   ", 't")    ', ""]
+    assert tally.calls > 0
 
 
 @pytest.mark.parametrize("shape, first", [(_ticks, "word     word"), (_links, "[x](<y>) word     word"), (_opener_at_the_top, "[open")])
