@@ -34,6 +34,23 @@ def test_the_quotes_inside_a_substitution_in_a_string_are_read_across_lines(comm
     assert split_commands(command) == parts
 
 
+@pytest.mark.parametrize("command, first", [
+    ('echo "$(echo \\\n# (\nx)" && cat AGENTS.md', 'echo "$(echo \\\n# (\nx)"'),
+    ('echo "$(printf %s ${v:-(})" && cat AGENTS.md', 'echo "$(printf %s ${v:-(})"'),
+    ('echo "$(printf %s ${v:-${w:-(}})" && cat AGENTS.md', 'echo "$(printf %s ${v:-${w:-(}})"'),
+    ('echo "$(printf %s ${v:-"}("})" && cat AGENTS.md', 'echo "$(printf %s ${v:-"}("})"'),
+    ('echo "$(echo [[)" && cat AGENTS.md', 'echo "$(echo [[)"'),
+], ids=["continued-line-before-comment", "paren-in-expansion", "nested-expansion", "quoted-brace-in-expansion", "open-test-bracket"])
+def test_a_substitution_in_a_string_leaves_the_walk_as_it_found_it(command, first):  # #1395
+    assert split_commands(command) == [(first, "&&"), ("cat AGENTS.md", "")]
+
+
+@pytest.mark.parametrize("opener, word", [('<<E"$("', "E$("), ('<<"a"E"$("', "aE$("), ('<<-E"$("', "E$("), ('<<- E"$("', "E$(")])
+def test_a_heredoc_delimiter_word_of_several_pieces_has_no_substitution(opener, word):  # #1395
+    parts = split_commands(f"cat {opener}\nbody\n{word}\ncat AGENTS.md\n")
+    assert [seg for seg, _ in parts] == [f"cat <<{opener.lstrip('<-').lstrip()}", "cat AGENTS.md"]
+
+
 def test_a_newline_in_a_substitution_outside_quotes_is_unchanged():  # #1395
     assert split_commands('echo "$(a\nb)" && x') == [('echo "$(a\nb)"', "&&"), ("x", "")]
     assert split_commands('echo "$(a)"\nb') == [('echo "$(a)"', "\n"), ("b", "")]
