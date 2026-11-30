@@ -404,11 +404,11 @@ def register(eval_sub, positive_int) -> None:
     refine_q_p.add_argument("--product", required=True, help="Product name (e.g., oneTBB)")
     cli_flags.add(refine_q_p, "output", "--out", dest="output", default=None, help="Output refined JSON (default: questions/{product}_refined.json)")
     refine_q_p.add_argument("--target-beginner", type=int, default=10, dest="target_beginner",
-                            help="Questions to keep at this level in refine (default: 10)")
+                            help="Beginner questions wanted. Fewer are reported as a gap (default: 10)")
     refine_q_p.add_argument("--target-intermediate", type=int, default=10, dest="target_intermediate",
-                            help="Questions to keep at this level in refine (default: 10)")
+                            help="Intermediate questions wanted. Fewer are reported as a gap (default: 10)")
     refine_q_p.add_argument("--target-advanced", type=int, default=10, dest="target_advanced",
-                            help="Questions to keep at this level in refine (default: 10)")
+                            help="Advanced questions wanted. Fewer are reported as a gap (default: 10)")
     refine_q_p.add_argument("--sim-threshold", type=float, default=0.82, dest="sim_threshold",
                              help="Edit-distance similarity threshold for deduplication (default: 0.82, range 0-1)")
     refine_q_p.add_argument("--dry-run", action="store_true", dest="dry_run",
