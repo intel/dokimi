@@ -1481,8 +1481,14 @@ prevented a verdict. In Harbor tasks, ask for the `DONE` marker in
 
 `dokimi agent replay` [free] reads the archived November 2026 pilot evidence
 and reports the historical weighted checker-success score alongside v1.5
-Usage when the rubric and coverage support it. For example, run
+Usage when the rubric and coverage support it. The archive is supplied
+separately from Dokimi. Obtain access or a copy from the pilot owner. Pass the
+directory containing `axpilot/r2/tasks.json` and `axpilot/r2/scored2.json` for
+`--profile sklearnex`, or `tkm/tasks.py` and `tkm/runs/*/session.json` for
+`--profile toolkit-manager`. For example, run
 `dokimi agent replay /path/to/pilot --profile sklearnex --json`.
+Exit 0 means replay read the archive successfully. Archived verdicts are
+under `data.sessions` in JSON output.
 
 After changing the runner, run `pytest tests/test_agent_run.py` and repeat the
 archived replay for each profile. Check the historical score and the measured
