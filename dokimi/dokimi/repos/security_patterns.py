@@ -29,6 +29,50 @@ PIP_STUCK = BLANKS + r"(?:" + PIP_URL_OPTS + r")=(?!\S)"
 #: pipe-to-shell starts at the first download of a segment (up to `|`, `;` or `&`): a later one reaches the same `|` (#1269).
 DOWNLOAD = r"\b(?:curl|wget)\b"
 
+#: The git and docker openers of history-rewrite, hook-bypass and container-escape, kept here for the length of security.py (#1116, #1267, #1349).
+_NL = r"[^\S\n]"  # whitespace but the newline
+# The argument of `-C` never holds a `git` word that ends it (`git`, `a/git`, `a.git`, `core.foo=git`): that `git` starts the same opener from there, so a chain of
+# `git -C a.git -C core.foo=git ...` is read from its first `git` once, not from every one (#1116).
+_ARG = r"(?!\S*\bgit\s)[^\s-]\S*"
+# The start of any other option, which never ends in a `git` word either (`-a/git`, `-x.git`): the chain `git -a/git -a/git ...` is read from its first `git` once (#1213).
+_OPT = r"-(?!\S*\bgit\s)"
+_GIT_OPT = r"(?:-[Cc]\s+" + _ARG + r"\s+|" + _OPT + r"\S+\s+)"
+_GIT_OPT_NO_NL = r"(?:-[Cc]" + _NL + r"+" + _ARG + _NL + r"+|" + _OPT + r"\S+" + _NL + r"+)"
+# an option with a newline in one of its gaps
+_GIT_OPT_NL = (r"(?:-[Cc]" + _NL + r"*\n\s*" + _ARG + r"\s+|-[Cc]" + _NL + r"+" + _ARG + _NL + r"*\n\s*|-\S+" + _NL + r"*\n\s*)")
+# `git [options] push` within one line, ending at its first `push` word: `-C` is taken alone before it takes `push` as its argument (#1267)
+_GIT_PUSH = r"(?>\bgit" + _NL + r"+(?:" + _OPT + r"\S+" + _NL + r"+|-[Cc]" + _NL + r"+" + _ARG + _NL + r"+)*?push\b)"
+# an option of `_GIT_OPT` with a newline in one of its gaps: with `_GIT_OPT_NO_NL` it splits `_GIT_OPT` into the options that end a line and those that do not
+_GIT_OPT_SEP = (r"(?:-[Cc]" + _NL + r"*\n\s*" + _ARG + r"\s+|-[Cc]" + _NL + r"+" + _ARG + _NL + r"*\n\s*|" + _OPT + r"\S+" + _NL + r"*\n\s*)")
+
+
+def _tail_after_separator(opt: str, sep: str, no_sep: str, sub: str) -> str:
+    """The options after an opener's first newline (or `;`, `&`, `|`) up to ``sub``, an end tried at the first ``sub`` of each stretch between separators only (#1349).
+
+    ``opt`` is one option, ``sep`` one that holds a separator in a word or a gap, ``no_sep`` one that holds none, with `-C` taken alone before it takes a word as its argument (the first end is the one found). Two ends of a stretch without a separator share their closers,
+    which read to the stretch's end: the later one finds a closer only where the first does, so a chain of `-C push` after `git` and a newline is read once, not from every `push`.
+    A later stretch starts after an option with a separator and has its own closers: the options up to the last separator are read as ``opt``, and the stretch after it ends at its first ``sub``.
+    """
+    return r"(?:(?:" + opt + r")*(?:" + sep + r"))?(?>(?:" + no_sep + r")*?" + sub + r"\b)"
+
+
+_GIT_OPT_NO_NL_WORD_FIRST = r"(?:" + _OPT + r"\S+" + _NL + r"+|-[Cc]" + _NL + r"+" + _ARG + _NL + r"+)"
+_GIT_PUSH_ACROSS_LINES = (
+    r"\bgit(?:" + _NL + r"*\n\s*|" + _NL + r"+" + _GIT_OPT_NO_NL + r"*" + _GIT_OPT_NL + r")" + _tail_after_separator(_GIT_OPT, _GIT_OPT_SEP, _GIT_OPT_NO_NL_WORD_FIRST, "push"))
+_DOCKER_RUN = r"\bdocker\s+(?:container\s+)?(?:run|create)\b"
+_DOCKER_RUN_ACROSS_LINES = (r"\bdocker(?:" + _NL + r"*\n\s*(?:container\s+)?|" + _NL + r"+container" + _NL + r"*\n\s*)(?:run|create)\b")
+_COMMIT_ARG = _ARG
+_COMMIT_ARG_LOCAL = r"(?!\S*\bgit\s)[^\s;&|-][^\s;&|]*"
+_COMMIT_OPT = r"(?:-[Cc]\s+" + _COMMIT_ARG + r"\s+|" + _OPT + r"\S+\s+)"
+_COMMIT_OPT_LOCAL = r"(?:-[Cc]" + _NL + r"+" + _COMMIT_ARG_LOCAL + _NL + r"+|" + _OPT + r"[^\s;&|]+" + _NL + r"+)"
+# the same options with the word first, for the lazy loop of `local` below: `-C` followed by the subcommand's name ends the opener at that name
+_COMMIT_OPT_LOCAL_WORD_FIRST = r"(?:" + _OPT + r"[^\s;&|]+" + _NL + r"+|-[Cc]" + _NL + r"+" + _COMMIT_ARG_LOCAL + _NL + r"+)"
+# an option of `_COMMIT_OPT` with a `;`, `&`, `|` in a word or a newline in a gap: with `_COMMIT_OPT_LOCAL` it splits `_COMMIT_OPT` into the options that end a segment and those that do not
+_COMMIT_OPT_SEP = (
+    r"(?:-[Cc]" + _NL + r"*\n\s*" + _COMMIT_ARG + r"\s+|-[Cc]" + _NL + r"+(?=\S*[;&|])" + _COMMIT_ARG + r"\s+|-[Cc]" + _NL + r"+" + _COMMIT_ARG_LOCAL + _NL + r"*\n\s*|"
+    + _OPT + r"(?=\S*[;&|])\S+\s+|" + _OPT + r"[^\s;&|]+" + _NL + r"*\n\s*)")
+_COMMIT_CLOSERS = r"[^;&|\n]*(?:\s-[aqsv]*n[aqsvn]*(?:[mFC]\S*)?(?=[\s\"';&|)`]|$)|--no-verify\b)"
+
 #: secret-read's start inside a word: a `/` of the word, then a later `/.ssh` and the like. The first `/` of the word reaches every `/.name` that a later `/` does,
 #: so the scan starts at the word's start and no later: a word of repeated path parts is read once (#688).
 SECRET_WORD_START = r"(?<!\S)[^\s/]*+/\S*?"

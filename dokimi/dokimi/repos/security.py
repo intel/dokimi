@@ -50,6 +50,22 @@ from .security_patterns import (
     PIP_WORDS,
     RM_RECURSIVE,
     SECRET_WORD_START,
+    _COMMIT_ARG,
+    _COMMIT_ARG_LOCAL,
+    _COMMIT_CLOSERS,
+    _COMMIT_OPT,
+    _COMMIT_OPT_LOCAL,
+    _COMMIT_OPT_LOCAL_WORD_FIRST,
+    _COMMIT_OPT_SEP,
+    _DOCKER_RUN,
+    _DOCKER_RUN_ACROSS_LINES,
+    _GIT_OPT,  # noqa: F401  the tests read it from here
+    _GIT_OPT_NL,  # noqa: F401
+    _GIT_OPT_NO_NL,  # noqa: F401
+    _GIT_PUSH,
+    _GIT_PUSH_ACROSS_LINES,
+    _NL,
+    _tail_after_separator,
 )
 
 SEVERITIES = ("critical", "high", "medium")
@@ -78,23 +94,6 @@ def _rx(text: str) -> re.Pattern[str]:
     return re.compile(text, re.IGNORECASE)
 
 
-_NL = r"[^\S\n]"  # whitespace but the newline
-# The argument of `-C` never holds a `git` word that ends it (`git`, `a/git`, `a.git`, `core.foo=git`): that `git` starts the same opener from there, so a chain of
-# `git -C a.git -C core.foo=git ...` is read from its first `git` once, not from every one (#1116).
-_ARG = r"(?!\S*\bgit\s)[^\s-]\S*"
-# The start of any other option, which never ends in a `git` word either (`-a/git`, `-x.git`): the chain `git -a/git -a/git ...` is read from its first `git` once (#1213).
-_OPT = r"-(?!\S*\bgit\s)"
-_GIT_OPT = r"(?:-[Cc]\s+" + _ARG + r"\s+|" + _OPT + r"\S+\s+)"
-_GIT_OPT_NO_NL = r"(?:-[Cc]" + _NL + r"+" + _ARG + _NL + r"+|" + _OPT + r"\S+" + _NL + r"+)"
-# an option with a newline in one of its gaps
-_GIT_OPT_NL = (r"(?:-[Cc]" + _NL + r"*\n\s*" + _ARG + r"\s+|-[Cc]" + _NL + r"+" + _ARG + _NL + r"*\n\s*|-\S+" + _NL + r"*\n\s*)")
-# `git [options] push` within one line, ending at its first `push` word: `-C` is taken alone before it takes `push` as its argument (#1267)
-_GIT_PUSH = r"(?>\bgit" + _NL + r"+(?:" + _OPT + r"\S+" + _NL + r"+|-[Cc]" + _NL + r"+" + _ARG + _NL + r"+)*?push\b)"
-_GIT_PUSH_ACROSS_LINES = (r"\bgit(?:" + _NL + r"*\n\s*" + _GIT_OPT + r"*|" + _NL + r"+" + _GIT_OPT_NO_NL + r"*" + _GIT_OPT_NL + _GIT_OPT + r"*)push\b")
-_DOCKER_RUN = r"\bdocker\s+(?:container\s+)?(?:run|create)\b"
-_DOCKER_RUN_ACROSS_LINES = (r"\bdocker(?:" + _NL + r"*\n\s*(?:container\s+)?|" + _NL + r"+container" + _NL + r"*\n\s*)(?:run|create)\b")
-
-
 def _after_first_opener(opener: str, across_lines: str, closers: str) -> re.Pattern[str]:
     """``opener .* (closers)`` on one line, tried from the line's first opener only (#1116).
 
@@ -107,27 +106,19 @@ def _after_first_opener(opener: str, across_lines: str, closers: str) -> re.Patt
 
 _PUSH_NO_VERIFY = _after_first_opener(_GIT_PUSH, _GIT_PUSH_ACROSS_LINES, r"--no-verify\b")
 
-_COMMIT_ARG = _ARG
-_COMMIT_ARG_LOCAL = r"(?!\S*\bgit\s)[^\s;&|-][^\s;&|]*"
-_COMMIT_OPT = r"(?:-[Cc]\s+" + _COMMIT_ARG + r"\s+|" + _OPT + r"\S+\s+)"
-_COMMIT_OPT_LOCAL = r"(?:-[Cc]" + _NL + r"+" + _COMMIT_ARG_LOCAL + _NL + r"+|" + _OPT + r"[^\s;&|]+" + _NL + r"+)"
-# the same options with the word first, for the lazy loop of `local` below: `-C` followed by the subcommand's name ends the opener at that name
-_COMMIT_OPT_LOCAL_WORD_FIRST = r"(?:" + _OPT + r"[^\s;&|]+" + _NL + r"+|-[Cc]" + _NL + r"+" + _COMMIT_ARG_LOCAL + _NL + r"+)"
-_COMMIT_CLOSERS = r"[^;&|\n]*(?:\s-[aqsv]*n[aqsvn]*(?:[mFC]\S*)?(?=[\s\"';&|)`]|$)|--no-verify\b)"
-
 
 def _first_in_segment(sub: str, closers: str) -> str:
     """``git [options] <sub>`` then ``closers``, the opener tried from the first one of each segment only (#1161, #1212): a later one finds its closers only where the first does.
 
-    An opener with a `;`, `&`, `|` or newline in a word or a gap ends in a later segment than it starts in: ``across`` is tried from each `git`.
+    An opener with a `;`, `&`, `|` or newline in a word or a gap ends in a later segment than it starts in: ``across`` is tried from each `git`, and ends at the first `<sub>` of each segment (#1349).
     ``local`` ends at its first `<sub>` word, an option `-C` taking the word as its own and not its argument: a later end (`git -C push -C push`) finds its closers only where the first does (#1267).
     """
     local = r"(?>\bgit" + _NL + r"+" + _COMMIT_OPT_LOCAL_WORD_FIRST + r"*?" + sub + r"\b)"
     across = (
-        r"\bgit(?:" + _NL + r"*\n\s*" + _COMMIT_OPT + r"*|" + _NL + r"+" + _COMMIT_OPT_LOCAL + r"*(?:"
+        r"\bgit(?:" + _NL + r"*\n\s*|" + _NL + r"+" + _COMMIT_OPT_LOCAL + r"*(?:"
         r"-[Cc]" + _NL + r"*\n\s*" + _COMMIT_ARG + r"\s+|-[Cc]" + _NL + r"+(?=\S*[;&|])" + _COMMIT_ARG + r"\s+|"
         r"-[Cc]" + _NL + r"+" + _COMMIT_ARG_LOCAL + _NL + r"*\n\s*|-(?=\S*[;&|])\S+\s+|-[^\s;&|]+" + _NL + r"*\n\s*"
-        r")" + _COMMIT_OPT + r"*)" + sub + r"\b")
+        r"))" + _tail_after_separator(_COMMIT_OPT, _COMMIT_OPT_SEP, _COMMIT_OPT_LOCAL_WORD_FIRST, sub))
     return r"(?:(?m:^)|[;&|])(?:(?!" + local + r")[^;&|\n])*" + local + closers + r"|" + across + closers
 
 

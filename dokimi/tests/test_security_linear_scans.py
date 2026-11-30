@@ -486,3 +486,118 @@ def test_secret_read_matches_the_old_pattern_on_random_lines_of_paths() -> None:
 )
 def test_a_word_of_repeated_path_parts_is_scanned_by_secret_read_in_linear_time(shape: Callable[[int], str]) -> None:
     _linear(partial(_security_search, "secret-read"), shape, n=200)
+
+
+# --- history-rewrite and hook-bypass: an opener across lines ends at the first end of each stretch between separators (#1349) ---
+
+_BASE_GIT_PUSH_ACROSS_LINES = (
+    r"\bgit(?:" + security._NL + r"*\n\s*" + security._GIT_OPT + r"*|" + security._NL + r"+" + security._GIT_OPT_NO_NL + r"*" + security._GIT_OPT_NL + security._GIT_OPT + r"*)push\b")
+
+
+def _base_first_in_segment_across(sub: str, closers: str) -> str:
+    """``security._first_in_segment`` before #1349: every end of an opener across lines read the closers again."""
+    local = r"(?>\bgit" + security._NL + r"+" + security._COMMIT_OPT_LOCAL_WORD_FIRST + r"*?" + sub + r"\b)"
+    across = (
+        r"\bgit(?:" + security._NL + r"*\n\s*" + security._COMMIT_OPT + r"*|" + security._NL + r"+" + security._COMMIT_OPT_LOCAL + r"*(?:"
+        r"-[Cc]" + security._NL + r"*\n\s*" + security._COMMIT_ARG + r"\s+|-[Cc]" + security._NL + r"+(?=\S*[;&|])" + security._COMMIT_ARG + r"\s+|"
+        r"-[Cc]" + security._NL + r"+" + security._COMMIT_ARG_LOCAL + security._NL + r"*\n\s*|-(?=\S*[;&|])\S+\s+|-[^\s;&|]+" + security._NL + r"*\n\s*"
+        r")" + security._COMMIT_OPT + r"*)" + sub + r"\b")
+    return r"(?:(?m:^)|[;&|])(?:(?!" + local + r")[^;&|\n])*" + local + closers + r"|" + across + closers
+
+
+_BASE_ACROSS_PUSH_NO_VERIFY = security._after_first_opener(security._GIT_PUSH, _BASE_GIT_PUSH_ACROSS_LINES, r"--no-verify\b")
+_BASE_ACROSS_COMMIT_NO_VERIFY = re.compile(_base_first_in_segment_across("commit", security._COMMIT_CLOSERS), re.IGNORECASE)
+_BASE_ACROSS_HISTORY_REWRITE = re.compile(
+    _base_first_in_segment_across("push", security._PUSH_FORCE) + r"|" + _base_first_in_segment_across("reset", security._RESET_HARD), re.IGNORECASE)
+_BASE_ACROSS_HOOK_BYPASS = re.compile(_BASE_ACROSS_COMMIT_NO_VERIFY.pattern + r"|" + _BASE_ACROSS_PUSH_NO_VERIFY.pattern, re.IGNORECASE)
+
+
+def _across_pairs() -> list[tuple[str, re.Pattern[str], re.Pattern[str]]]:
+    hook, history = security.RULES["hook-bypass"].pattern, security.RULES["history-rewrite"].pattern
+    assert hook is not None and history is not None
+    return [
+        ("history-rewrite", history, _BASE_ACROSS_HISTORY_REWRITE),
+        ("hook-bypass", hook, _BASE_ACROSS_HOOK_BYPASS),
+        ("push", security._PUSH_NO_VERIFY, _BASE_ACROSS_PUSH_NO_VERIFY),
+        ("commit", security._rx(security._COMMIT_NO_VERIFY), _BASE_ACROSS_COMMIT_NO_VERIFY),
+    ]
+
+
+# (line, history-rewrite, hook-bypass, push alternative of hook-bypass, commit alternative of hook-bypass)
+_ACROSS_LINES_TABLE = [
+    ("git\n-C push\npush -f", 1, 0, 0, 0),
+    ("git -C push\npush --no-verify", 0, 1, 1, 0),
+    ("git -x\n-C push\npush --force", 1, 0, 0, 0),
+    ("git\n-C push push -f", 1, 0, 0, 0),
+    ("git\n-C push -C push -f", 1, 0, 0, 0),
+    ("git\n-C push -C push --no-verify", 0, 1, 1, 0),
+    ("git\n-C push\n-C push --no-verify", 0, 1, 1, 0),
+    ("git\n-C push -C push", 0, 0, 0, 0),
+    ("git\n-C push -f", 1, 0, 0, 0),
+    ("git\n-C reset -C reset --hard", 1, 0, 0, 0),
+    ("git\n-C reset\nreset --hard", 1, 0, 0, 0),
+    ("git -x\n-C reset\nreset --hard", 1, 0, 0, 0),
+    ("git\n-C commit -C commit -n", 0, 1, 0, 1),
+    ("git\n-C commit\ncommit -n", 0, 1, 0, 1),
+    ("git\n-C commit\n-C commit --no-verify", 0, 1, 0, 1),
+    ("git\n-C commit -C commit", 0, 0, 0, 0),
+    ("git\n-C push -a;b -C push -f", 1, 0, 0, 0),
+    ("git\n-C push;x push -f", 1, 0, 0, 0),
+    ("git\n-C push;x -C push -f", 1, 0, 0, 0),
+    ("git\n-C push -a;b -f -C push", 0, 0, 0, 0),
+    ("git\n-C push -a|b -C push --no-verify", 0, 1, 1, 0),
+    ("git -a;b\n-C push -C push -f", 1, 0, 0, 0),
+    ("git\n-C a;b -C push -f", 1, 0, 0, 0),
+    ("git\n-C push a;b\n-C push -f", 0, 0, 0, 0),
+    ("git\n-x -C push\n-C push -f", 1, 0, 0, 0),
+    ("git\n-C x -C x -C x", 0, 0, 0, 0),
+    ("git\npush -f", 1, 0, 0, 0),
+    ("git\n push\n-f", 1, 0, 0, 0),
+    ("git\n-C push -C push\n-f", 1, 0, 0, 0),
+    ("git\n-C push; git -C push push -f", 1, 0, 0, 0),
+]
+
+
+@pytest.mark.parametrize(("text", "history", "hook", "push", "commit"), _ACROSS_LINES_TABLE)
+def test_an_opener_across_lines_is_read_as_the_old_patterns_did(text: str, history: int, hook: int, push: int, commit: int) -> None:
+    for (name, new, old), expected in zip(_across_pairs(), (history, hook, push, commit), strict=True):
+        assert (old.search(text) is not None) is bool(expected), (name, text)
+        assert (new.search(text) is not None) is bool(expected), (name, text)
+
+
+def test_openers_across_lines_match_the_old_patterns_on_random_lines() -> None:
+    pieces = ["git", "push", "reset", "commit", "-C", "-c", "-f", "-n", "--hard", "--no-verify", "--force", "d", "x", ";", "&", "|", "\n", "\n", "-a/git", "-x", "-C push",
+              "-C reset", "-C commit", "-a;b", "-C a;b", "-C push;x", "-x\n", "-C\n", "git -C", "git\n", "push -f", "commit -n", "reset --hard", "-q;", "&-C",
+              "push --no-verify", "-C push --no-verify"]
+    rng = random.Random(1349)
+    hits = [0, 0, 0, 0]
+    for _ in range(12 * CASES):
+        text = rng.choice([" ", " ", "", "\n"]).join(rng.choice(pieces) for _ in range(rng.randint(0, 12)))
+        for k, (name, new, old) in enumerate(_across_pairs()):
+            new_match = new.search(text) is not None
+            assert new_match == (old.search(text) is not None), (name, text)
+            hits[k] += new_match
+    assert all(count > 100 for count in hits), hits
+
+
+@pytest.mark.parametrize(
+    ("rule", "shape"),
+    [
+        ("history-rewrite", lambda n: "git\n" + "-C push " * n),
+        ("history-rewrite", lambda n: "git\n" + "-C reset " * n),
+        ("history-rewrite", lambda n: "git -x\n" + "-C push " * n),
+        ("history-rewrite", lambda n: "git\n" + "-C push -C reset " * n),
+        ("history-rewrite", lambda n: "git\n" + "-C x " * n),
+        ("history-rewrite", lambda n: "git\n-C push\n" * n),
+        ("hook-bypass", lambda n: "git\n" + "-C push " * n),
+        ("hook-bypass", lambda n: "git\n" + "-C commit " * n),
+        ("hook-bypass", lambda n: "git -x\n" + "-C commit " * n),
+    ],
+)
+def test_a_chain_of_c_with_the_subcommand_name_after_a_newline_is_scanned_in_linear_time(rule: str, shape: Callable[[int], str]) -> None:
+    _linear(partial(_security_search, rule), shape, n=150)
+
+
+def test_the_push_and_commit_alternatives_scan_a_chain_after_a_newline_in_linear_time() -> None:
+    _linear(security._PUSH_NO_VERIFY.search, lambda n: "git\n" + "-C push " * n, n=150)
+    _linear(security._rx(security._COMMIT_NO_VERIFY).search, lambda n: "git\n" + "-C commit " * n, n=150)
