@@ -359,12 +359,14 @@ class HeredocPattern:
     runs to the end of the input, as in a shell. ``gap`` is the number of characters the closing line
     must start past the end of the opener's line (1 when ``full`` wants a body line first). ``before`` and ``after``
     are the characters ``full`` allows ahead of and after the delimiter on its closing line (all whitespace when None).
+    ``empty`` is ``full`` for the empty word (``<<''``): its closing line is an empty one, or only tabs and a carriage return, and may be the line right after the opener.
     """
 
     full: re.Pattern[str]
     opener: re.Pattern[str]
     lines: re.Pattern[str]
     unclosed: re.Pattern[str]
+    empty: re.Pattern[str]
     word: int
     gap: int = 0
     before: str | None = None
@@ -378,6 +380,8 @@ class HeredocPattern:
 
     def _full_for(self, opener: re.Match[str], delimiter: str) -> re.Pattern[str]:
         """``full``, or when the closing line is not the word as written, the pattern of ``full`` with its backreference to the word replaced by the closing line."""
+        if not delimiter:
+            return self.empty
         return self.full if delimiter == opener.group(self.word) else _closed_by(self.full, self.word, delimiter)
 
     def matches(self, text: str) -> Iterator[re.Match[str]]:
@@ -402,7 +406,7 @@ class HeredocPattern:
             if o.start() < pos:
                 continue
             closing = last[delimiter]
-            if closing >= line_end + self.gap:
+            if closing >= line_end + (0 if not delimiter else self.gap):  # the empty word is closed by the line right after the opener
                 m = self._full_for(o, delimiter).match(text, o.start())
                 assert m is not None  # a closing line past the opener is what ``full`` ends on
                 yield m
@@ -429,6 +433,10 @@ class HeredocPattern:
         end = len(line.rstrip(self.after))
         lead = len(line) - len(line.lstrip(self.before))
         for size, delimiters in by_size.items():
+            if not size:  # the empty word: an empty line closes it, a line of spaces does not
+                if not line.strip("\t\r"):
+                    yield ""
+                continue
             first, last = max(0, end - size), min(lead, len(line) - size)
             if len(delimiters) < last - first + 1:
                 yield from (d for d in delimiters if line.find(d, first, last + size) >= 0)

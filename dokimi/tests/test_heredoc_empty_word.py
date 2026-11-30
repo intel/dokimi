@@ -46,6 +46,34 @@ def test_an_empty_line_right_after_the_opener_is_an_empty_body() -> None:
     assert _without_heredoc_bodies(text) == "cat <<''\nrm x\n"
 
 
+def test_an_empty_body_in_a_substitution_is_cut_from_the_command() -> None:
+    assert _split("echo \"$(cat <<''\n\n)\"\nrm x") == ["echo \"$(cat <<''\n)\"", "rm x"]
+
+
+@pytest.mark.parametrize("quotes", ["''", '""'])
+def test_an_empty_body_is_closed_at_the_line_after_the_opener_not_a_later_blank_line(quotes: str) -> None:
+    text = f"cat <<{quotes}\n\nsed -i s/x/y/ f\n\necho done\n"
+    assert _split(text) == [f"cat <<{quotes}", "sed -i s/x/y/ f", "echo done"]
+    assert _walk(text) == "cat \nsed -i s/x/y/ f\n\necho done\n"
+    assert _without_heredoc_bodies(text) == f"cat <<{quotes}\nsed -i s/x/y/ f\n\necho done\n"
+
+
+@pytest.mark.parametrize(("opener", "blank"), [("<<''", " "), ("<<''", "\t \t"), ("<<-''", " \t"), ("<<-''", "  ")])
+def test_a_line_with_a_space_does_not_close_the_heredoc_of_an_empty_word(opener: str, blank: str) -> None:
+    text = f"cat {opener}\npayload\n{blank}\ncat secret.txt\n\n"
+    assert _split(text) == [f"cat {opener.replace('-', '')}"]
+    assert _walk(text) == "cat \n"
+    assert _without_heredoc_bodies(text) == f"cat {opener}\n"
+
+
+@pytest.mark.parametrize(("opener", "blank"), [("<<''", " "), ("<<-''", " \t")])
+def test_a_line_with_a_space_leaves_the_empty_word_unclosed_when_no_empty_line_follows(opener: str, blank: str) -> None:
+    text = f"cat {opener}\npayload\n{blank}\ncat secret.txt"
+    assert _split(text) == [f"cat {opener.replace('-', '')}"]
+    assert _walk(text) == "cat "
+    assert _without_heredoc_bodies(text) == f"cat {opener}"
+
+
 def test_a_tab_only_line_closes_the_heredoc_of_an_empty_word_with_a_dash() -> None:
     text = "cat <<-''\nls\n\t\nrm x\n"
     assert _split(text) == ["cat <<''", "rm x"]
