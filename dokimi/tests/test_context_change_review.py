@@ -109,3 +109,16 @@ def test_literal_virtualenv_activation_does_not_lose_the_directory(source, label
                                         ("Bash", {"command": source}),
                                         ("Bash", {"command": "echo > tests/a.py"})))
     assert run.events[-1].change == label
+
+
+@pytest.mark.parametrize("command, label", [("cd tests", ""), ("pytest", "modify"), ("(cd tests)", "modify")])
+def test_a_subagent_that_may_move_the_shell_changes_parent_cwd_confidence(command, label):
+    lines = [json.loads(line) for line in _trace_in_workspace(("Read", {"file_path": "/w/a.py"}),
+                                                             ("Bash", {"command": "echo > a.py"})).splitlines()]
+    subagent = {"type": "assistant", "parent_tool_use_id": "task", "message": {"content": [
+        {"type": "tool_use", "id": "sub", "name": "Bash", "input": {"command": command}},
+    ]}}
+    lines.insert(3, subagent)
+    run = parse_run("\n".join(json.dumps(line) for line in lines))
+    assert run.kinds() == ["Read", "Bash:echo"]
+    assert run.events[-1].change == label

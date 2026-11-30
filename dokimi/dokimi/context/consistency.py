@@ -194,7 +194,7 @@ def _assistant(run: Run, rec: dict[str, Any], message: dict[str, Any], content: 
         mid = str(message.get("id") or id(rec))  # one call, many blocks
         seen_messages[mid] = max(seen_messages.get(mid, 0), int(count))
     if not main:
-        return directory
+        return _subagent_directory(content, directory)
     for block in content:
         if isinstance(block, dict) and block.get("type") == "tool_use":
             evs, directory = _call_events(str(block.get("name") or ""), block.get("input"), grain, directory)
@@ -205,6 +205,20 @@ def _assistant(run: Run, rec: dict[str, Any], message: dict[str, Any], content: 
             by_id[str(block.get("id") or "")] = evs
     return directory
 
+
+
+def _subagent_directory(content: list[Any], current: str | None) -> str | None:
+    # Subagents may share the parent's shell, as in the normalized repo trace.
+    if current is None:
+        return None
+    for block in content:
+        if not isinstance(block, dict) or block.get("type") != "tool_use" or block.get("name") != "Bash":
+            continue
+        args = block.get("input")
+        command = args.get("command") if isinstance(args, dict) else None
+        if isinstance(command, str) and shell.write_directories(shell.split_commands(command), current)[1] is None:
+            return None
+    return current
 
 def _user(run: Run, content: list[Any], main: bool, by_id: dict[str, list[Event]]) -> None:
     if main and any(_text(b).startswith("Stop hook feedback") for b in content):
