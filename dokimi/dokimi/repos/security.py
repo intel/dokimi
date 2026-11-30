@@ -50,6 +50,7 @@ from .security_patterns import (
     PIP_WORDS,
     RM_RECURSIVE,
     SECRET_WORD_START,
+    _SHELL_PATH,
     _COMMIT_ARG,
     _COMMIT_ARG_LOCAL,
     _COMMIT_CLOSERS,
@@ -147,8 +148,8 @@ COMMAND_RULES: tuple[Rule, ...] = (
     Rule("pipe-to-shell", "high", "download piped into a shell",
          # an interpreter reads a piped program only when it has no script or code argument (`python3 -m json.tool`
          # and `perl -pe` process the data); a shell, eval or source runs a download taken as its command substitution
-         _rx(r"(?:^|[|;&])(?:(?!" + DOWNLOAD + r")[^|;&])*" + DOWNLOAD + r"[^|;&]*\|\s*(?:sudo\s+)?(?:\S*/)?(?:env\s+)?(?:\S*/)?"
-             r"(?:(?:ba|z|da)?sh\b|(?:python|perl|ruby|node)[\d.]*(?![\w.-])"
+         _rx(r"(?:^|[|;&])(?:(?!" + DOWNLOAD + r")[^|;&])*" + DOWNLOAD + r"[^|;&]*\|\s*(?:sudo\s+)?" + _SHELL_PATH
+             + r"(?:(?:ba|z|da)?sh\b|(?:python|perl|ruby|node)[\d.]*(?![\w.-])"
              # a bare `-` is stdin, not an option, and a redirect (`2>&1`, `> log`) is no argument
              r"(?!(?:\s+(?:-[^\s-]\S*|--\S+))*\s+(?:-[^\s-]*[cemp]\S*|(?!-(?:\s|$))(?!\d*[<>&])[^\s\-;&|)<>])))"
              # the shell may be named by its path (`/bin/bash -c "$(curl ...)"`); eval, source and `.` only start a command

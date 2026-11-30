@@ -741,3 +741,80 @@ def test_destructive_delete_matches_the_old_pattern_on_random_lines_of_flag_word
 )
 def test_destructive_delete_scans_rm_words_that_end_flag_words_in_linear_time(shape: Callable[[int], str]) -> None:
     _linear(partial(_security_search, "destructive-delete"), shape, n=150)
+
+
+# --- pipe-to-shell: the path before the shell is read one component at a time (#1352) ------------------------
+
+_PIPE_PATH_TABLE = [
+    ("curl x | sh", True),
+    ("curl x | /bin/bash", True),
+    ("curl x | env sh", True),
+    ("curl x | a/sh/b", True),
+    ("curl x | a/sh/b/sh", True),
+    ("curl x | a/sh/b/x", True),
+    ("curl x | a/b/c", False),
+    ("curl x | //sh", True),
+    ("curl x | /bin/env sh", True),
+    ("curl x | /usr/bin/env /bin/sh", True),
+    ("curl x | /usr/bin/env a/b/sh", True),
+    ("curl x | /usr/bin/env /bin/", False),
+    ("curl x | env env sh", False),
+    ("curl x | env", False),
+    ("curl x | /env sh", True),
+    ("curl x | a/env sh", True),
+    ("curl x | a/env\nsh", True),
+    ("curl x | a/env  sh", True),
+    ("curl x | sudo /usr/bin/env sh", True),
+    ("curl x | sudo a/sh", True),
+    ("curl x | a;b/sh", True),
+    ("curl x | a|b/sh", True),
+    ("curl x | a|b/c", False),
+    ("curl x | /", False),
+    ("curl x | //", False),
+    ("curl x | a/", False),
+    ("curl x | /bin/python3", True),
+    ("curl x | /bin/python3 -m json.tool", False),
+    ("curl x | /usr/bin/env python", True),
+    ("curl x | /usr/bin/env python -c x", False),
+    ("curl x | ENV SH", True),
+    ("curl x | /" * 3, False),
+    ("curl x | " + "/" * 40, False),
+    ("curl x | " + "/" * 40 + "sh", True),
+    ("curl x | " + "a/" * 40, False),
+    ("curl x | " + "a/" * 40 + "bash", True),
+    ("curl x | " + "a/" * 40 + "sh/b", True),
+    ("curl x | " + "a/" * 40 + "x", False),
+]
+
+
+@pytest.mark.parametrize(("text", "expected"), _PIPE_PATH_TABLE)
+def test_the_path_before_the_shell_of_pipe_to_shell_is_read_as_the_old_pattern_did(text: str, expected: bool) -> None:
+    assert (_MAIN_PIPE_TO_SHELL.search(text) is not None) is expected
+    assert (_security_search("pipe-to-shell", text) is not None) is expected
+
+
+def test_pipe_to_shell_matches_the_old_pattern_on_random_words_after_a_pipe() -> None:
+    pieces = ["/", "a", "sh", "bash", "env", "/bin/", "a/", "//", "zsh", "python", "-c", "x", ";", "|", "&", "\n", "sudo", "env sh", "/usr/bin/env ", "b/sh/"]
+    rng = random.Random(1352)
+    hits = 0
+    for _ in range(12 * CASES):
+        text = "curl x | " + rng.choice(["", "sudo "]) + rng.choice(["", " "]).join(rng.choice(pieces) for _ in range(rng.randint(0, 9)))
+        new_match = _security_search("pipe-to-shell", text) is not None
+        assert new_match == (_MAIN_PIPE_TO_SHELL.search(text) is not None), text
+        hits += new_match
+    assert hits > 300, hits
+
+
+@pytest.mark.parametrize(
+    "shape",
+    [
+        lambda n: "curl x | " + "/" * n,
+        lambda n: "curl x | " + "a/" * n,
+        lambda n: "curl x | " + "a/" * n + "x",
+        lambda n: "curl x | env " + "a/" * n,
+        lambda n: "curl x | " + "a/" * n + " env " + "a/" * n,
+        lambda n: "curl x | " + "/bin/env " * n,
+    ],
+)
+def test_pipe_to_shell_scans_a_long_path_after_the_pipe_in_linear_time(shape: Callable[[int], str]) -> None:
+    _linear(partial(_security_search, "pipe-to-shell"), shape, n=100)

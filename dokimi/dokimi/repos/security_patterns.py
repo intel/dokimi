@@ -31,6 +31,8 @@ DOWNLOAD = r"\b(?:curl|wget)\b"
 
 #: The git and docker openers of history-rewrite, hook-bypass and container-escape, kept here for the length of security.py (#1116, #1267, #1349).
 _NL = r"[^\S\n]"  # whitespace but the newline
+# the path of a piped shell, and `env` with a path, read one component at a time: the shell's name may follow any slash (`a/sh/b/sh`), and a word of `/` is read once (#1352)
+_SHELL_PATH = r"(?:[^\s/]*/)*(?:env\s+(?:[^\s/]*/)*)?"
 # The argument of `-C` never holds a `git` word that ends it (`git`, `a/git`, `a.git`, `core.foo=git`): that `git` starts the same opener from there, so a chain of
 # `git -C a.git -C core.foo=git ...` is read from its first `git` once, not from every one (#1116).
 _ARG = r"(?!\S*\bgit\s)[^\s-]\S*"
