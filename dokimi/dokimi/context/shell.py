@@ -486,11 +486,11 @@ class _WriteDirectories:
 
     def step(self, segment: str, separator: str) -> None:
         syntax = bare(segment)
-        if self.definition.contains(syntax):
+        opens, closes = parens(segment)
+        if self.definition.contains(syntax, opens - closes):
             self.previous = separator
             return
         track_bodies(self.bodies, syntax)
-        opens, closes = parens(segment)
         self.outer.extend([self.snapshot()] * opens)
         self.move(segment, separator)
         for _ in range(min(closes, len(self.outer))):

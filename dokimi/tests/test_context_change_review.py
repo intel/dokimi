@@ -157,6 +157,7 @@ def test_an_explicit_shell_cdpath_can_affect_later_cd_in_that_call(setting, targ
     ("f() { cd sub; }; echo > a.py", "modify"),
     ("f()\n{ cd sub; }\nf && echo > a.py", ""),
     ("f() ( cd sub ); f; echo > a.py", "modify"),
+    ("f() ( :; cd sub; ); f; echo > a.py", "modify"),
     ("for i in 1 2; do cd sub && echo > a.py; done", ""),
     ("if true; then cd sub && echo > a.py; fi", ""),
     ("while cd sub && echo > a.py; do :; done", ""),

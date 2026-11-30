@@ -45,10 +45,12 @@ class FunctionDefinition:
     def __init__(self) -> None:
         self.depth = 0
         self.head = False
+        self.subshell = 0
 
-    def contains(self, text: str) -> bool:
+    def contains(self, text: str, paren_balance: int = 0) -> bool:
         head, self.head = self.head, False
-        if not self.depth and _SUBSHELL_HEAD.match(text):
+        if self.subshell or (not self.depth and _SUBSHELL_HEAD.match(text)):
+            self.subshell = max(0, self.subshell + paren_balance)
             return True
         if not self.depth and not _FUNCTION_DEF.match(text) and not (head and GROUP_OPEN.match(text)):
             self.head = bool(_FUNCTION_HEAD.fullmatch(text))
