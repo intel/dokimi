@@ -1449,7 +1449,10 @@ object with integer scores up to `friction` 12, `speed` 10, `efficiency` 10,
 
 The artifact records checked verdicts, the agent's explicit `DONE` claim,
 false success, available cost and token totals, wall time, and the path to
-its transcript. Artifacts saved under the runs root appear in `dokimi runs list`
+its transcript. After each session finishes, its evidence is also written as
+`session.json` beside its transcript, using the same session record as the
+aggregate. If interrupted, completed sessions remain readable there.
+Artifacts saved under the runs root appear in `dokimi runs list`
 and `dokimi runs show`. Usage averages rubric-scored sessions within each task
 and scored tasks within each group, then applies the checklist weights to groups
 with scores. Rubric coverage counts scored sessions out of all planned

@@ -130,6 +130,36 @@ def test_cleanup_failure_keeps_checked_evidence(tmp_path, monkeypatch):
     assert row["transcript"] == "session-00001/solver.jsonl"
 
 
+@pytest.mark.parametrize("failure", [KeyboardInterrupt, ValueError])
+def test_interruption_keeps_completed_session_evidence(tmp_path, monkeypatch, failure):
+    from dokimi.agent_run import runner
+
+    monkeypatch.setenv("LITELLM_KEY", "test-route-credential")
+    attempted = 0
+
+    def execute(argv, **kwargs):
+        nonlocal attempted
+        if argv[1:3] == ["-m", "venv"]:
+            return _done(argv)
+        if argv[0] == "claude":
+            attempted += 1
+            if attempted == 2:
+                raise failure("interrupted")
+            return _done(argv, {"type": "result", "result": "DONE", "total_cost_usd": 0.1})
+        return _done(argv, {"correct": True, "integrity": True, "no_hallucination": True, "process": PROCESS_POINTS})
+
+    output = tmp_path / "runs"
+    run = runner.Run([_task(tmp_path / "task")], [Agent("claude-code", "m")], Route("litellm", None, None),
+                     "host", 2, output, runner=execute)
+    with pytest.raises(failure, match="interrupted"):
+        run.execute()
+    stored = json.loads((output / "session-00001/session.json").read_text())
+    assert stored["verdict"] == "PASS" and stored["points"] == 100 and stored["cost_usd"] == 0.1
+    assert (output / stored["transcript"]).is_file()
+    assert not (output / "session-00002/session.json").exists()
+    assert not (output / "agent-run.json").exists()
+
+
 def test_v15_usage_and_historical_checker_success_weight_tasks_before_groups():
     rows = [{"task": t, "group": g, "agent": "codex", "model": "m", "verdict": v, "points": p, "claimed": True}
             for t, g, v, p in [("fit", "Core", "PASS", 70), ("install", "Install", "FAIL", 60)]]

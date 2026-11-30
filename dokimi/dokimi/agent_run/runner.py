@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from dokimi import process
+from dokimi.atomic_write import write_json_atomic
 from dokimi.harnesses.command import MAX_TIMEOUT_SEC
 from dokimi.harnesses.registry import create_harness
 from dokimi.harnesses.solver_stream import redact
@@ -110,13 +111,15 @@ class Run:
             row = inconclusive(str(exc))
         except (OSError, RuntimeError):
             row = inconclusive("runner could not prepare or launch the session")
-        return {
+        evidence = {
             "task": task.name, "group": task.metadata["usage_group"], "source": task.metadata.get("source"),
             "agent": agent.name, "model": agent.model, "arm": "base", "repeat": rep,
             "claimed": None, "points": None, "cost_usd": None, "tokens_in": None, "tokens_out": None,
             "transcript": None, "wall_s": round(time.monotonic() - start, 3), **row,
             "false_success": row.get("claimed") is True and row["verdict"] == "FAIL",
         }
+        write_json_atomic(result_dir / "session.json", evidence)
+        return evidence
 
     def _host(self, task: TaskSpec, agent: Agent, adapter: Adapter, tmp: Path, output: Path) -> dict[str, Any]:
         workspace, config, home = (tmp / name for name in ("workspace", "config", "home"))
