@@ -128,8 +128,8 @@ def parse_run(raw: str, name: str = "", grain: str = "split") -> Run:
     and a command that writes a file (``sed -i``, ``>``, ``tee``) carries that file as
     ``file_path``, so an edit made through the shell is an edit. ``grain="call"`` keeps one step
     per tool call. A Stop hook that blocked the stop is a failed ``Hook:Stop`` step. A hook that
-    could not run (its command did not resolve from the shell's cwd, it crashed) gives no feedback,
-    only a ``stop-hook-error`` notification with no feedback in the same stop: a failed
+    failed without blocking (it could not start, exited non-zero other than 2, timed out) gives no
+    feedback, only a ``stop-hook-error`` notification with no feedback in the same stop: a failed
     ``Hook:Stop-error`` step. A hook that passed leaves nothing in the trace.
 
     A run that made tool calls but wrote no ``result`` event (it crashed, timed out, was cut off)
