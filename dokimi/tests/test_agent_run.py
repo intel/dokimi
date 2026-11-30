@@ -332,6 +332,18 @@ def test_missing_docker_is_inconclusive(tmp_path, monkeypatch):
     assert data["usage"][0]["usage"] is None
 
 
+def test_cli_rejects_unsupported_docker_agent_before_creating_output(tmp_path, monkeypatch, capsys):
+    task = _task_directory(tmp_path / "task")
+    output = tmp_path / "runs"
+    monkeypatch.setattr(sys, "argv", ["dokimi", "agent", "run", "--tasks", str(task), "--agent", "codex=m",
+                                     "--mode", "docker", "--out-dir", str(output), "--json"])
+    with pytest.raises(SystemExit, match="2"):
+        cli.main()
+    assert not output.exists()
+    assert json.loads(capsys.readouterr().out)["error"]["code"] == "input"
+
+
+
 def _task_directory(path):
     path.mkdir()
     (path / "instruction.md").write_text("Run a fit", encoding="utf-8")

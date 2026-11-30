@@ -73,6 +73,8 @@ class Run:
     def validate(self) -> dict[str, Adapter]:
         if len({task.name for task in self.tasks}) != len(self.tasks):
             raise InputError("task names must be unique")
+        if self.mode == "docker" and any(agent.name != "claude-code" for agent in self.agents):
+            raise InputError("--mode docker supports only claude-code; use --mode harbor for other container agents")
         adapters = {a.name: adapter_for(a.name) for a in self.agents} if self.mode == "host" else {}
         for task in self.tasks:
             self._validate_task(task)
@@ -153,8 +155,6 @@ class Run:
     def _container(self, task: TaskSpec, agent: Agent, tmp: Path, output: Path) -> dict[str, Any]:
         if not shutil.which("docker"):
             raise Unavailable("Docker executable is unavailable")
-        if self.mode == "docker" and agent.name != "claude-code":
-            raise Unavailable("this agent needs the Harbor mode for container execution")
         if self.mode == "docker":
             harness_id = "docker-claude"
             task = replace(task, instruction=_prompt(task))
