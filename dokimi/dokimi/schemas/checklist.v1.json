@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/intel/dokimi/schemas/checklist.v1.json",
   "title": "Checklist coverage report v1",
-  "description": "The `--output` of `eval score checklist`: required-point coverage of each arm against the questions' expected_topics, judged by a model, with each arm compared to the baseline. `judge_temperature` is added by the command.",
+  "description": "The `--out` of `eval score checklist`: required-point coverage of each arm against the questions' expected_topics, judged by a model, with each arm compared to the baseline. `judge_temperature` is added by the command.",
   "type": "object",
   "required": ["schema_version"],
   "properties": {

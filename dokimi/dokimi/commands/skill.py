@@ -89,8 +89,8 @@ def register_skill(skill_sub, positive_int) -> None:
                            help="Directory for novelty.json and the view (default: results/novelty/<artifact>)")
     cli_flags.add(analyze_p, "output", "--out", default=None, dest="out_json",
                   help="novelty.v1 JSON path (default: novelty.json in --out-dir)")
-    analyze_p.add_argument("--view-format", default="html", choices=["html", "md"],
-                           dest="view_format")
+    cli_flags.add(analyze_p, "output", "--format", default="html", choices=["html", "md"],
+                  dest="view_format")
     analyze_p.add_argument("--no-classify", action="store_true", dest="no_classify",
                            help="Skip the judged content categories (cheaper; the artifact "
                                 "records the skip as a warning)")

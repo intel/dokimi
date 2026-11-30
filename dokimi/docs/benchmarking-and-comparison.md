@@ -232,7 +232,7 @@ Use the lower-level commands when you need explicit control over each artifact:
 python cli.py answers generate \
   --product oneTBB \
   --questions <content-checkout>/questions/onetbb_golden.json \
-  --output results/onetbb_golden/answers/onetbb.json \
+  --out results/onetbb_golden/answers/onetbb.json \
   --model gpt-6.1-sol \
   --provider openai \
   --debug-retrieval
@@ -240,7 +240,7 @@ python cli.py answers generate \
 python cli.py eval score pointwise \
   --product oneTBB \
   --answers results/onetbb_golden/answers/onetbb.json \
-  --output results/onetbb_golden/eval/onetbb.json \
+  --out results/onetbb_golden/eval/onetbb.json \
   --judge-model claude-sonnet-5-5 \
   --judge-provider anthropic
 
@@ -258,7 +258,7 @@ python cli.py report generate \
   --product oneTBB \
   --eval results/onetbb_golden/eval/onetbb.json \
   --questions <content-checkout>/questions/onetbb_golden.json \
-  --output results/onetbb_golden/reports/oneTBB.md \
+  --out results/onetbb_golden/reports/oneTBB.md \
   --format markdown
 ```
 
@@ -585,7 +585,7 @@ pair, which counts as a miss, so lower it when the summary shows errors.
 ```bash
 python cli.py eval judge validate --answers run.json --sequential \
   --judge-provider amazon-bedrock --judge-model openai.gpt-oss-120b-1:0 \
-  --mode pairwise --output validity_pairwise.json
+  --mode pairwise --out validity_pairwise.json
 ```
 
 The report gives, per
