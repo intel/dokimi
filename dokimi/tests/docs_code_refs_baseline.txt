@@ -1,4 +1,7 @@
-# Docstring references that name no command, as `label<TAB>problem`; the list only shrinks.
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+# Docstring references that do not resolve (a command, flag, path or module), as `label<TAB>problem`; the list only shrinks.
 # A changelog fragment is never listed: the release deletes it, so fix it in place.
 dokimi/config.py::<module>	missing path: config/products.yaml
 dokimi/config_check.py::<module>	missing path: config/products.yaml

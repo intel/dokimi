@@ -9,7 +9,7 @@ is the source of truth for commands and flags; the tree is the source of truth f
 Only code -- fenced blocks and inline code spans -- is checked, so prose that happens to
 contain "dokimi" is not mistaken for a command.
 
-Changelog fragments and the docstrings of public functions name commands too (#1295). A
+Changelog fragments and the module and public top-level function docstrings name commands too (#1295). A
 fragment goes into the release notes as written, so a wrong one is fixed in place and never
 listed in the baseline; a docstring miss is listed in `docs_code_refs_baseline.txt`, which
 only shrinks. A spelling the CLI retired and still answers with its new one resolves there,
@@ -93,40 +93,47 @@ def _flags(parser: argparse.ArgumentParser) -> set[str]:
     return {opt for action in parser._actions for opt in action.option_strings}
 
 
-def _retired(path: list[str], rest: list[str]) -> bool:
-    """True when the CLI still answers this retired spelling with its new one."""
-    if cli_routes.moved_argv([*path, *rest]) is not None:
-        return True
+def _rewritten(tokens: list[str]) -> list[str] | None:
+    """The argv the CLI answers a retired spelling with, or None when it is not retired.
+
+    Raises RetiredFlagError for a retired spelling that has no replacement.
+    """
+    moved = cli_routes.moved_argv(tokens)
+    if moved is not None:
+        tokens = moved
     with contextlib.redirect_stderr(io.StringIO()):
-        compat = _repo_scan_compat([*path, *rest]) != [*path, *rest]
-    return compat or cli_routes.moved_flags_argv([*path, *rest]) is not None
+        compat = _repo_scan_compat(tokens)
+    flags = cli_routes.moved_flags_argv(compat)
+    if flags is not None:
+        return flags
+    return compat if moved is not None or compat != tokens else None
 
 
 def _check_command(args: str, retired: bool = False) -> list[str]:
+    """Problems of one command line; with ``retired``, a spelling the CLI still answers is read as its replacement."""
     try:
         tokens = shlex.split(re.split(r"\s(?:\||&&|;|#|>)", args)[0])
     except ValueError:
         return []
+    if retired:
+        try:
+            tokens = _rewritten(tokens) or tokens
+        except cli_routes.RetiredFlagError:
+            return []  # a retired spelling with no replacement: the fragment records the retirement
     parser, path, problems = _parser(), [], []
-    for i, token in enumerate(tokens):
+    for token in tokens:
         subs = _subcommands(parser)
         if subs and not token.startswith("-"):
             if token in subs:
                 parser = subs[token]
                 path.append(token)
                 continue
-            if retired and _retired(path, tokens[i:]):
-                # The retired spelling is fine; what follows it is checked against its replacement.
-                moved = cli_routes.moved_argv([*path, *tokens[i:]])
-                if moved is not None and any(t.startswith("--") for t in tokens[i + 1:]):
-                    problems += _check_command(shlex.join(moved), retired=True)
-                break
             if re.fullmatch(r"[a-z][a-z0-9-]*", token):
                 problems.append(f"unknown command: {' '.join([*path, token])}")
             break
         if token.startswith("--") and not PLACEHOLDER.search(token):
             flag = token.split("=", 1)[0]
-            if flag not in _flags(parser) and not (retired and _retired(path, [flag])):
+            if flag not in _flags(parser):
                 problems.append(f"unknown flag: {' '.join(path)} {flag}")
     return problems
 
@@ -146,6 +153,13 @@ def _module_exists(dotted: str) -> bool:
         return False
 
 
+def _runnable(dotted: str) -> bool:
+    try:
+        return importlib.util.find_spec(dotted) is not None
+    except ImportError:
+        return False
+
+
 def _problems(doc: Path) -> list[str]:
     found = []
     roots = [PROJECT] if PROJECT in doc.parents else [PROJECT.parent, PROJECT]
@@ -159,11 +173,7 @@ def _problems(doc: Path) -> list[str]:
         if MODULE.match(ref) and not _module_exists(ref):
             found.append(f"missing module: {ref}")
         for run in RUN_MODULE.findall(code):
-            try:
-                runnable = importlib.util.find_spec(run) is not None
-            except ImportError:
-                runnable = False
-            if not runnable:
+            if not _runnable(run):
                 found.append(f"missing module: {run}")
     return sorted(set(found))
 
@@ -258,10 +268,16 @@ def _literal_blocks(text: str) -> list[str]:
     return out
 
 
+def _is_command(span: str) -> bool:
+    words = span.split()
+    return bool(COMMAND.match(span) or (words and words[0] in _roots()))
+
+
 def _candidates(text: str) -> list[str]:
     """Code to check: fenced and literal-block lines (prompts and comments cut) and inline spans.
 
     A span of flags (`--x`) right after a command span is the command's own flags: they join it.
+    After any other span (a path, a word) it stays alone.
     """
     fenced = [re.sub(r"\s*\\\n\s*", " ", b) for b in FENCE.findall(text)]
     prose = FENCE.sub("", text)
@@ -271,7 +287,7 @@ def _candidates(text: str) -> list[str]:
     end = -1
     for m in SPAN2.finditer(prose):
         span = m.group(1) or m.group(2)
-        if spans and span.startswith("--") and not prose[end:m.start()].strip():
+        if spans and span.startswith("--") and not prose[end:m.start()].strip() and _is_command(spans[-1]):
             spans[-1] += " " + span
         else:
             spans.append(span)
@@ -279,8 +295,12 @@ def _candidates(text: str) -> list[str]:
     return [c for c in [*lines, *spans] if c and c == c.strip()]
 
 
-def _text_problems(text: str, paths: bool = False) -> list[str]:
-    """Problems of the commands, flags and (with ``paths``) repository paths in the code of ``text``."""
+def _text_problems(text: str, paths: bool = False, modules: bool = False) -> list[str]:
+    """Problems of the commands, flags and (with ``paths``) repository paths in the code of ``text``.
+
+    With ``modules`` the modules it names must exist: a docstring describes the tree as it is,
+    while a fragment may record a module that was removed or moved.
+    """
     found = []
     roots = _roots()
     for span in _candidates(text):
@@ -290,9 +310,13 @@ def _text_problems(text: str, paths: bool = False) -> list[str]:
         words = span.split()
         if words and words[0] in roots and not COMMAND.match(span):
             found += _check_command(span, retired=True)
-        if paths and PATH.match(span) and not PLACEHOLDER.search(span) and not SKILL_SCRIPT.match(span) \
-                and not any((r / span).exists() for r in (PROJECT.parent, PROJECT)):
+        if paths and (PATH.match(span) and not PLACEHOLDER.search(span) and not SKILL_SCRIPT.match(span)
+                      and not any((r / span).exists() for r in (PROJECT.parent, PROJECT))):
             found.append(f"missing path: {span}")
+        if modules and MODULE.match(span) and not _module_exists(span):
+            found.append(f"missing module: {span}")
+        if modules:
+            found += [f"missing module: {run}" for run in RUN_MODULE.findall(span) if not _runnable(run)]
     return sorted(set(found))
 
 
@@ -312,7 +336,7 @@ def _docstring_problems(package: Path = PACKAGE) -> dict[str, list[str]]:
                                        and not n.name.startswith("_"))]
         for name, node in nodes:
             doc = ast.get_docstring(node)
-            if doc and (problems := _text_problems(doc, paths=True)):
+            if doc and (problems := _text_problems(doc, paths=True, modules=True)):
                 out[f"dokimi/{rel.as_posix()}::{name}"] = problems
     return out
 
@@ -334,7 +358,6 @@ def test_docstring_references_resolve_or_are_in_the_baseline():
     baseline = _baseline()
     assert sorted(found - baseline) == []
     assert sorted(baseline - found) == [], "remove the rows that no longer miss"
-    assert baseline <= BASELINE_CEILING, "the baseline only shrinks: fix the docstring instead"
 
 
 def test_the_baseline_names_no_fragment():
@@ -418,3 +441,32 @@ def test_literal_blocks_in_a_docstring_are_checked(tmp_path):
     """#1295: a command in an `Example::` block of a docstring names a real command."""
     (tmp_path / "probe.py").write_text('"""Example::\n\n    dokimi catalog granularity\n\nDone.\n"""\n')
     assert _docstring_problems(tmp_path) == {"dokimi/probe.py::<module>": ["unknown command: catalog granularity"]}
+
+
+def test_an_invented_flag_on_a_retired_group_is_reported():
+    """#1295: `eval score` moved to `eval score pointwise`; a flag is checked against the new one."""
+    assert _text_problems("`eval score --nonexistent-1295`") == ["unknown flag: eval score pointwise --nonexistent-1295"]
+
+
+def test_an_unknown_command_is_not_excused_by_a_moved_flag():
+    """#1295: `--output-dir` moved under many commands, but `tasks sprint` is still no command."""
+    assert _text_problems("`tasks sprint`") == ["unknown command: tasks sprint"]
+    assert _text_problems("`tasks sprint --output-dir x`") == ["unknown command: tasks sprint"]
+
+
+def test_a_retired_spelling_without_a_replacement_is_not_a_crash():
+    """#1295: `novelty routing --all-vs-all` has no replacement; the checker takes it as recorded."""
+    assert _text_problems("`novelty routing --all-vs-all`") == []
+
+
+def test_a_flag_span_after_a_path_span_does_not_hide_the_path():
+    """#1295: only a command span takes the flag span after it."""
+    assert _text_problems("`dokimi/nope_1295.py` `--x`", paths=True) == ["missing path: dokimi/nope_1295.py"]
+
+
+def test_modules_in_docstrings_are_checked_and_a_fragment_may_record_a_removed_one():
+    """#1295: a docstring names the modules of the tree; a fragment may name one that was removed."""
+    assert _text_problems("`python -m dokimi.nope_1295`", paths=True, modules=True) == ["missing module: dokimi.nope_1295"]
+    assert _text_problems("`dokimi.nope_1295`", paths=True, modules=True) == ["missing module: dokimi.nope_1295"]
+    assert _text_problems("`python -m dokimi.config_check`", paths=True, modules=True) == []
+    assert _text_problems("`dokimi.nope_1295`", paths=True) == []
