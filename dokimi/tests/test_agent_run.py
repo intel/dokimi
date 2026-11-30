@@ -649,6 +649,27 @@ def test_replay_sklearnex_rejects_duplicate_explicit_repeats(tmp_path, labels):
 
 
 
+def test_replay_sklearnex_counts_missing_manifest_tasks_in_each_observed_arm(tmp_path):
+    r2 = tmp_path / "axpilot" / "r2"
+    r2.mkdir(parents=True)
+    manifest = {"skx-fit": {"group": "Core"}, "skx-install": {"group": "Install"}, "other": {"group": "Diagnose"}}
+    (r2 / "tasks.json").write_text(json.dumps(manifest))
+    row = {"task": "skx-fit", "agent": "claude", "model": "recorded", "arm": "base", "pts": 100, "wall": 1,
+           "cost": 0.02, "tok": 17, "ok_c": True, "ok_i": True}
+    rows = [{**row, "run": f"run{i}"} for i in (1, 2, 3)] + [{**row, "arm": "docs", "run": "run2"}]
+    (r2 / "scored2.json").write_text(json.dumps(rows))
+    data = replay(tmp_path, "sklearnex")
+    base, docs = data["usage"]
+    assert (base["planned"], base["coverage"], base["rubric_coverage"], base["usage"]) == (6, 0.5, 0.5, None)
+    assert (docs["planned"], docs["coverage"], docs["usage"]) == (6, 1 / 6, None)
+    assert {(r["task"], r["repeat"]) for r in data["sessions"] if r["arm"] == "docs"
+            and r["verdict"] == "INCONCLUSIVE"} == {
+                ("skx-install", 1), ("skx-install", 2), ("skx-install", 3), ("skx-fit", 1), ("skx-fit", 3),
+            }
+    assert {r["model"] for r in data["sessions"]} == {"recorded"}
+
+
+
 @pytest.mark.parametrize("bad_row", [{"run": 2}, {"task": None}, {"run": ["run1"]}])
 def test_replay_sklearnex_rejects_malformed_task_and_run_types(tmp_path, monkeypatch, capsys, bad_row):
     r2 = tmp_path / "axpilot" / "r2"

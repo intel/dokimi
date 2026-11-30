@@ -1494,7 +1494,9 @@ Usage when the rubric and coverage support it. The archive is supplied
 separately from Dokimi. Obtain access or a copy from the pilot owner. Pass the
 directory containing `axpilot/r2/tasks.json` and `axpilot/r2/scored2.json` for
 `--profile sklearnex`, or `tkm/tasks.py` and `tkm/runs/*/session.json` for
-`--profile toolkit-manager`. For example, run
+`--profile toolkit-manager`. For sklearnex, every eligible manifest task
+counts toward planned coverage for each recorded agent, model and arm.
+For example, run
 `dokimi agent replay /path/to/pilot --profile sklearnex --json`.
 Exit 0 means replay read the archive successfully. Archived verdicts are
 under `data.sessions` in JSON output.

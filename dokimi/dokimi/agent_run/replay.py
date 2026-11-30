@@ -31,7 +31,7 @@ def _sklearnex(folder: Path) -> list[dict[str, Any]]:
     r2 = folder / "axpilot" / "r2"
     archive = r2 / "scored2.json"
     tasks = _load(r2 / "tasks.json")
-    cells: dict[tuple[str, str, str], list[dict[str, Any]]] = defaultdict(list)
+    cells: dict[tuple[str, str, str, str], list[dict[str, Any]]] = defaultdict(list)
     for row in _load(archive):
         task = row["task"]
         if not isinstance(task, str):
@@ -39,8 +39,24 @@ def _sklearnex(folder: Path) -> list[dict[str, Any]]:
         if task.startswith("skx-"):
             if not isinstance(row["run"], str):
                 raise ValueError("invalid pilot repeat label")
-            cells[task, row["agent"], row["arm"]].append(row)
-    return [row for (task, _, _), group in cells.items() for row in _sklearnex_cell(group, tasks[task], archive)]
+            agent = "claude-code" if row["agent"] == "claude" else row["agent"]
+            cells[task, agent, row.get("model", "pilot model"), row["arm"]].append(row)
+    rows = [row for (task, _, _, _), group in cells.items() for row in _sklearnex_cell(group, tasks[task], archive)]
+    return rows + _missing_sklearnex_rows(rows, tasks, archive)
+
+
+def _missing_sklearnex_rows(rows: list[dict[str, Any]], tasks: dict[str, Any], archive: Path) -> list[dict[str, Any]]:
+    eligible = {name: spec for name, spec in tasks.items() if name.startswith("skx-")}
+    observed: dict[tuple[str, str, str], set[tuple[str, int]]] = defaultdict(set)
+    for row in rows:
+        observed[row["agent"], row["model"], row["arm"]].add((row["task"], row["repeat"]))
+    missing = []
+    for (agent, model, arm), present in observed.items():
+        cell = {"agent": agent, "model": model, "arm": arm, "envfail": True}
+        for name, spec in eligible.items():
+            missing.extend(_row({**cell, "task": name, "run": rep - 1}, spec, archive, False)
+                           for rep in range(1, 4) if (name, rep) not in present)
+    return missing
 
 
 def _sklearnex_cell(rows: list[dict[str, Any]], task: dict[str, Any], archive: Path) -> list[dict[str, Any]]:
