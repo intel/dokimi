@@ -9,12 +9,13 @@ import itertools
 import random
 import re
 from functools import partial
+from pathlib import Path
 
 import pytest
 
 from dokimi.code_spans import LINE_BREAK, CodeSpanScanner
 from dokimi.memory import store
-from dokimi.memory.store import _angle_link_end, _blank_inline, _code_span, _unpaired_run, prose_lines
+from dokimi.memory.store import MemoryEntry, MemoryStore, _angle_link_end, _blank_inline, _code_span, _unpaired_run, prose_lines
 from tests.growth_timing import GROWTH_LIMIT, growth
 
 
@@ -222,6 +223,27 @@ def test_a_code_span_before_an_angle_destination_is_not_whitespace(line: str, ou
 ])
 def test_a_code_span_on_the_line_above_an_angle_destination_is_not_whitespace(text: str, lines: list[str]) -> None:
     assert prose_lines(text) == lines
+
+
+@pytest.mark.parametrize("text, targets", [
+    ("[x]( `a` <y `b`>)", []),  # the first example of #1343: a span is text before ``<y``, so no destination
+    ("[x]( `a`\n<y `b`>)", []),
+    ("[x]( `a` <y b>)", []),
+    ("[x](a`b`c)", [(1, "a`b`c", True)]),  # a span inside a bare destination is part of it, read from the raw text
+    ("[x]( <y `b`>)", [(1, "y `b`", True)]),
+    ("[x](<a `b`>) `c`", [(1, "a `b`", True)]),
+])
+def test_index_targets_reject_a_link_whose_destination_follows_a_code_span(text: str, targets: list[tuple[int, str, bool]]) -> None:
+    index = MemoryEntry("MEMORY.md", text, text, None)
+    assert MemoryStore(Path("/x"), index, []).index_targets() == targets
+
+
+def test_the_filled_lines_keep_every_line_of_the_text_and_its_columns() -> None:
+    lines = ["[x]( `a` <y `b`>)", "```", "code", "```"]
+    blanked, filled = store._blank_blocks(lines)
+    assert len(filled) == len(lines)
+    assert filled == ["[x]( \x00\x00\x00 <y \x00\x00\x00>)", "   ", "    ", "   "]
+    assert [len(f) for f in filled] == [len(b) for b in blanked]
 
 
 def test_scanning_past_many_comment_openers_with_no_close_grows_linearly() -> None:

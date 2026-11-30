@@ -115,18 +115,19 @@ class MemoryStore:
         """
         if self.index is None:
             return []
-        lines = prose_lines(self.index.text)  # blanked to the same columns, so a label is read from the raw text
         source = self.index.text.split("\n")
+        lines, filled = _blank_blocks(source)  # blanked to the same columns, so a label is read from the raw text
         defs = _definitions(lines)
         used = _used_labels(lines, source, defs)
         found: list[tuple[int, str, bool]] = []
-        text = "\n".join(lines)
+        text = "\n".join(filled)  # a blanked span is text to a link, not a space that ends its destination
+        raw = "\n".join(source)
         starts = [m.start() for m in re.finditer("\n", text)]  # a link may run over a line break: find its line by offset
         begin = [0, *(s + 1 for s in starts)]
         titles = _title_spans(lines, begin, defs)  # a closed title holds no link
         for m in _MD_LINK.finditer(text):
             if _has_opener(text, m.start()) and not any(lo <= m.start() < hi for lo, hi in titles):
-                found.append((bisect_right(starts, m.start()) + 1, m.group(1), True))
+                found.append((bisect_right(starts, m.start()) + 1, raw[m.start(1):m.end(1)], True))
         defined: set[str] = set()
         for k, m in sorted(defs.items()):  # the first definition of a label is the one Markdown uses
             label = _label(source[k][m.start(1):m.end(1)])
@@ -147,11 +148,13 @@ class MemoryStore:
 
 def prose_lines(text: str) -> list[str]:
     """The lines of ``text`` with fenced blocks, HTML comments and code spans blanked: no link lives there."""
-    return _blank_blocks(text.split("\n"))
+    return _blank_blocks(text.split("\n"))[0]
 
 
-def _blank_blocks(lines: list[str]) -> list[str]:
-    """The lines with fenced and indented code, HTML comments and code spans blanked to spaces, so every column keeps its place.
+def _blank_blocks(lines: list[str]) -> tuple[list[str], list[str]]:
+    """``(blanked, filled)``: the lines with fenced and indented code, HTML comments and code spans blanked to spaces, so every column keeps its place.
+
+    ``filled`` is the same with each blank inside a line as ``_FILL``: the text a link is matched on, where a blanked span is text.
 
     One scan, so whichever opens first holds the lines after it. A comment that opens a line (up to three
     spaces in) runs to its ``-->``, blank lines included, or to the end of the text. One opened mid-line
@@ -174,6 +177,7 @@ def _blank_blocks(lines: list[str]) -> list[str]:
                 fence = ""
             out.append(" " * len(line))
             continue
+        source = line
         if comment:
             rest, comment, opener = _resume_comment(line, comment, opener)
             if rest is None:
@@ -185,7 +189,6 @@ def _blank_blocks(lines: list[str]) -> list[str]:
             out.append(" " * len(line))
             continue
         pos = 0
-        source = line
         if span:
             pos = _span_end(line, span)
             if pos < 0:
@@ -203,7 +206,8 @@ def _blank_blocks(lines: list[str]) -> list[str]:
         line, span = _open_span(lines, i, line, run)
         out.append(line)
         filled.append(_fill_blanks(source, line))
-    return out
+    filled.extend(out[len(filled):])
+    return out, filled
 
 
 def _fill_blanks(source: str, blanked: str) -> str:
