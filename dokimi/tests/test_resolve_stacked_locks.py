@@ -140,20 +140,46 @@ def _rewrite_hashes(path: Path) -> None:
     path.write_text(path.read_text(encoding="utf-8").replace("sha256:aa", "sha256:bb") + "# a new comment\n", encoding="utf-8")
 
 
-def _rewrite_marker(path: Path) -> None:
-    # A different uv writes other markers for the same resolution (#1435).
-    path.write_text(path.read_text(encoding="utf-8").replace("a==1.0 \\\n", "a==1.0 ; os_name != 'nt' and python_version < '3.12' \\\n"), encoding="utf-8")
+def _marker_rewrite(old: str, new: str) -> Effect:
+    def rewrite(path: Path) -> None:
+        path.write_text(path.read_text(encoding="utf-8").replace(f"a==1.0{old} \\\n", f"a==1.0{new} \\\n"), encoding="utf-8")
+
+    return rewrite
 
 
-@pytest.mark.parametrize("effect", [_rewrite_hashes, _rewrite_marker])
-def test_a_resolve_with_the_same_versions_keeps_the_original_bytes(effect: Effect, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    """uv re-fetching hashes, reordering comments or writing other markers must not put a commit on a branch whose locks agree."""
+@pytest.mark.parametrize(("marker", "effect"), [
+    ("", _rewrite_hashes),
+    (" ; python_version < '3.12'", _marker_rewrite(" ; python_version < '3.12'", " ; python_version < '3.12' and os_name != 'nt' or python_version < '3.12'")),
+    (" ; python_version < '3.12'", _marker_rewrite(" ; python_version < '3.12'", " ; python_full_version < '3.12'")),
+    (" ; os_name == 'nt'", _marker_rewrite(" ; os_name == 'nt'", " ; (os_name == 'nt' or sys_platform == 'win32') and python_full_version >= '0'")),
+    (" ; sys_platform == 'linux'", _marker_rewrite(" ; sys_platform == 'linux'", " ; os_name != 'nt' and sys_platform == 'linux'")),
+    (" ; python_version < '3.12'", _marker_rewrite(" ; python_version < '3.12'", " ; python_version <= '3.11' and (os_name == 'nt' or os_name != 'nt')")),
+])
+def test_a_resolve_with_the_same_versions_and_markers_keeps_the_original_bytes(marker: str, effect: Effect, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """uv re-fetching hashes, reordering comments or writing another form of the same marker must not put a commit on a branch whose locks agree."""
     _lock(tmp_path, "requirements.lock.txt")
-    path = _lock(tmp_path, "requirements-ci.lock.txt", "requirements.lock.txt")
+    path = _lock(tmp_path, "requirements-ci.lock.txt", "requirements.lock.txt", body=f"a==1.0{marker} \\\n    --hash=sha256:aa\n")
     before = path.read_bytes()
     assert rsl.main(["--dir", str(tmp_path)], Runner({path.name: effect})) == 0
     assert path.read_bytes() == before
     assert "requirements-ci.lock.txt: unchanged" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("old", "new"), [
+    (" ; python_version < '3.12'", ""),
+    (" ; python_version < '3.12'", " ; python_version < '3.13'"),
+    ("", " ; python_version < '3.12'"),
+    (" ; os_name != 'nt'", " ; sys_platform == 'linux'"),
+    (" ; python_version < '3.12'", " ; python_version < '3.12' or platform_machine == 'x86_64'"),
+    (" ; python_version < '3.12'", " ; python_version <"),
+])
+def test_a_resolve_that_changes_where_a_pin_applies_keeps_the_new_file(old: str, new: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """A dependency now required on every Python (the marker dropped), or a restriction that differs on a supported environment, is a change; a marker that cannot be read is kept too."""
+    _lock(tmp_path, "requirements.lock.txt")
+    path = _lock(tmp_path, "requirements-ci.lock.txt", "requirements.lock.txt", body=f"a==1.0{old} \\\n    --hash=sha256:aa\n")
+    assert rsl.main(["--dir", str(tmp_path)], Runner({path.name: _marker_rewrite(old, new)})) == 0
+    assert f"a==1.0{new} \\" in path.read_text(encoding="utf-8")
+    assert "requirements-ci.lock.txt: re-solved" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(("old", "new"), [
