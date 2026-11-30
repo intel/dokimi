@@ -20,7 +20,7 @@ import shlex
 from pathlib import Path
 
 from dokimi.repos.shell_functions import FunctionDefinition, define, track_bodies
-from dokimi.repos.shell_redirects import bare
+from dokimi.repos.shell_redirects import bare, may_fail_redirect, without_redirects
 from dokimi.repos.shell_words import activates_virtualenv
 from dokimi.text_spans import HEREDOC_WORD, HeredocPattern, quote_after
 
@@ -510,10 +510,12 @@ class _WriteDirectories:
             self.track_cdpath(segment)
 
     def track_cdpath(self, segment: str) -> None:
-        setting = _cdpath_setting(clean(segment))
-        if setting is not None:
-            gated = self.previous in ("&&", "||") or any(self.bodies)
-            self.cdpath = setting or (gated and self.cdpath)
+        text = clean(segment)
+        setting = _cdpath_setting(without_redirects(text).strip())
+        if setting is None:
+            return
+        gated = self.previous in ("&&", "||") or bool(self.bodies) or may_fail_redirect(text)
+        self.cdpath = setting or (gated and self.cdpath)
 
     def after(self) -> str | None:
         return None if self.moved else self.directory
@@ -593,9 +595,19 @@ def _exported_cdpath(operands: str) -> bool | None:
         if not end:
             break
         word, operands = operands[:end], operands[end:].lstrip()
-        if word.startswith(("CDPATH=", "CDPATH+=")):
-            _, setting = _after_assignment_prefix(word)
+        if value := _exported_assignment(word):
+            _, setting = _after_assignment_prefix(value)
     return setting
+
+
+def _exported_assignment(word: str) -> str:
+    # Export accepts a NAME=value argument after quote removal, even when its name was quoted.
+    if word.startswith(("CDPATH=", "CDPATH+=")):
+        return word
+    words = tokens(word)
+    if words and words[0].startswith(("CDPATH=", "CDPATH+=")):
+        return words[0].split("=", 1)[0] + "=nonliteral"
+    return ""
 
 def _literal_cd(directory: str | None, words: list[str], segment: str, cdpath: bool) -> str | None:
     if words[:1] != ["cd"] or re.match(r"^\s*!\s", segment):

@@ -132,6 +132,10 @@ def test_normalized_edit_cannot_distinguish_a_write_from_an_edit():
 @pytest.mark.parametrize("setting, target, label", [
     ("CDPATH=/elsewhere;", "tests", ""),
     ("export CDPATH=/elsewhere &&", "tests", ""),
+    ("export 'CDPATH=/elsewhere' &&", "tests", ""),
+    ("CDPATH=/elsewhere >/dev/null;", "tests", ""),
+    ("CDPATH=/elsewhere; CDPATH= >/dev/null;", "tests", "modify"),
+    ("CDPATH=/elsewhere; if true; then CDPATH=; fi;", "tests", ""),
     ("CDPATH=/elsewhere; CDPATH=;", "tests", "modify"),
     ("CDPATH=/elsewhere; unset CDPATH;", "tests", "modify"),
     ("CDPATH=/elsewhere;", "./tests", "modify"),
