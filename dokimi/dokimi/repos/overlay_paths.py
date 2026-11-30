@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 
 from .errors import PrepError
+from .links import link_text
 
 
 def _canon(path: Path) -> Path:
@@ -24,17 +25,7 @@ def _canon(path: Path) -> Path:
 _MAX_HOPS = 64  # symbolic links followed by one walk; a cycle runs out
 
 
-def _link_target(link: Path) -> Path:
-    """The target of a symbolic link as a path. On Windows ``os.readlink`` gives an absolute target with the ``\\\\?\\``
-    long-path prefix, which the canonical paths of the workspace do not carry, so the prefix is dropped; a UNC share
-    keeps its server name as ``\\\\server\\share`` (``\\\\?\\UNC\\server\\share`` is that share, not a relative path)."""
-    target = os.readlink(link)
-    if target.startswith("\\\\?\\UNC\\"):
-        return Path("\\\\" + target[len("\\\\?\\UNC\\"):])
-    return Path(target[len("\\\\?\\"):] if target.startswith("\\\\?\\") else target)
-
-
-def _path_hits(ws: Path, rel: str, gone: set[Path]) -> bool:
+def path_hits(ws: Path, rel: str, gone: set[Path]) -> bool:
     """Whether the workspace path ``rel`` runs through one of the canonical paths ``gone``, a link or a plain name.
     Walked from the workspace root: each name is checked before it is resolved, so a removed directory link named in
     the middle of the path is a hit (the path would not exist once it is removed); a link is followed hop by hop,
@@ -58,7 +49,7 @@ def _path_hits(ws: Path, rel: str, gone: set[Path]) -> bool:
         hops += 1
         if hops > _MAX_HOPS:
             return False
-        target = _link_target(cand)  # the native separators: a Windows target splits on backslashes
+        target = Path(link_text(cand))  # the native separators: a Windows target splits on backslashes
         if target.is_absolute():
             resolved, parts = Path(target.anchor), target.parts[1:]
         else:
@@ -67,7 +58,7 @@ def _path_hits(ws: Path, rel: str, gone: set[Path]) -> bool:
     return False
 
 
-def _overlay_targets(ws: Path, listed: list[str], arm: str = "guidance:overlay") -> dict[Path, str]:
+def overlay_targets(ws: Path, listed: list[str], arm: str = "guidance:overlay") -> dict[Path, str]:
     """The overlays of other agents to remove, by canonical path (the directories resolved, so a name under a link
     is the file it reaches), one name per file: a directory the index lists that a setup patch made a link to another
     directory names the same file twice, and the first name in order stands for it."""
@@ -79,7 +70,7 @@ def _overlay_targets(ws: Path, listed: list[str], arm: str = "guidance:overlay")
     return names
 
 
-def _supplies_a_file(ws: Path, rel: str) -> bool:
+def supplies_a_file(ws: Path, rel: str) -> bool:
     """Whether the workspace path ``rel`` resolves to a regular file inside the workspace."""
     real = Path(os.path.realpath(ws / rel))
     return real.is_file() and real.is_relative_to(ws.resolve())
