@@ -161,6 +161,8 @@ def _param_end(text: str, i: int) -> int:
             quote = "" if ch == quote else quote
         elif ch in "'\"":
             quote = ch
+        elif text[j:j + 2] == "$'":  # `$'\''`: its escaped apostrophe does not close it
+            j = _ansi_c_end(text, j) - 1
         else:
             d += (text[j:j + 2] == "${") - (ch == "}")
             j += text[j:j + 2] == "${"

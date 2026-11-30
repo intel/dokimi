@@ -40,7 +40,11 @@ def test_the_quotes_inside_a_substitution_in_a_string_are_read_across_lines(comm
     ('echo "$(printf %s ${v:-${w:-(}})" && cat AGENTS.md', 'echo "$(printf %s ${v:-${w:-(}})"'),
     ('echo "$(printf %s ${v:-"}("})" && cat AGENTS.md', 'echo "$(printf %s ${v:-"}("})"'),
     ('echo "$(echo [[)" && cat AGENTS.md', 'echo "$(echo [[)"'),
-], ids=["continued-line-before-comment", "paren-in-expansion", "nested-expansion", "quoted-brace-in-expansion", "open-test-bracket"])
+    ('echo "$(printf %s ${v:-\\}(})" && cat AGENTS.md', 'echo "$(printf %s ${v:-\\}(})"'),
+    ('echo "$(printf %s ${v:-$\'\\\'(\'})" && cat AGENTS.md', 'echo "$(printf %s ${v:-$\'\\\'(\'})"'),
+    ('echo "$(printf %s ${v:-"$\'("})" && cat AGENTS.md', 'echo "$(printf %s ${v:-"$\'("})"'),
+], ids=["continued-line-before-comment", "paren-in-expansion", "nested-expansion", "quoted-brace-in-expansion", "open-test-bracket",
+        "escaped-brace-in-expansion", "ansi-c-string-in-expansion", "dollar-apostrophe-in-a-string-in-expansion"])
 def test_a_substitution_in_a_string_leaves_the_walk_as_it_found_it(command, first):  # #1395
     assert split_commands(command) == [(first, "&&"), ("cat AGENTS.md", "")]
 
