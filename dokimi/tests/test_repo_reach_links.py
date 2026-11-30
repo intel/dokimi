@@ -129,3 +129,21 @@ def test_check_files_names_a_fifo_guidance_file_when_nothing_else_matches(tmp_pa
         check_files([], profile, tree)
     with pytest.raises(ReachError, match="no guidance files to probe"):
         check_files([], profile)
+
+
+@needs_fifo
+def test_reach_dry_run_does_not_name_a_fifo_inside_the_eval_dir(tmp_path):
+    """#1273: probe_files leaves eval_dir out, so a FIFO evals/AGENTS.md is no reason for an empty plan."""
+    repo = tmp_path / "fifo-eval"
+    (repo / "evals" / "tasks").mkdir(parents=True)
+    os.mkfifo(repo / "evals" / "AGENTS.md")
+    (repo / "evals" / "repo-eval.yaml").write_text(
+        "schema: repo_manifest.v1\nid: toy\neval_dir: evals\ntasks: evals/tasks\n"
+        "guidance: {globs: ['**/AGENTS.md']}\nentry_points: {grade: 'python3 evals/grade.py {run_dir}'}\n",
+        encoding="utf-8")
+    run = subprocess.run([sys.executable, str(ROOT / "cli.py"), "repo", "reach", "--dry-run", "--model", "claude-opus-4-5",
+                          "--manifest-file", str(repo / "evals" / "repo-eval.yaml"), str(repo)],
+                         capture_output=True, text=True, cwd=ROOT, timeout=30)
+    assert run.returncode == 1, run.stdout + run.stderr
+    assert "not a regular file" not in run.stdout + run.stderr
+    assert "match nothing" in run.stdout + run.stderr
