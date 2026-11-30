@@ -172,7 +172,7 @@ def test_arms_run_exits_2_on_an_unreadable_questions_file(tmp_path, capsys, kind
     with refusal() as exc:
         args.func(args)
     assert exc.code == 2
-    assert capsys.readouterr().err.startswith("Error: cannot build arms/plugins:")
+    assert capsys.readouterr().err.startswith(f"Error: --questions {questions}: ")
 
 
 @pytest.mark.parametrize("kind", ["directory", "deep"])

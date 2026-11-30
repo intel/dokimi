@@ -85,8 +85,8 @@ def cmd_arms_run(args: argparse.Namespace) -> None:
         questions = _load_questions(args.questions)
         config = _with_named_cell(config, args.matrix_cells, args.matrix_cell)
         prepared = prepare_arms(config, specs, questions)
-    except EmptyQuestionError:
-        raise  # a bad input record, not an arm setup error: cli.main reports it (exit 2)
+    except InputError:  # EmptyQuestionError is one
+        raise  # a bad input record or an unreadable file, not an arm setup error: cli.main reports it (exit 2)
     except ProbeError as exc:
         print(f"Error running arms: {exc}", file=sys.stderr)
         sys.exit(EXIT_FAILURE)
