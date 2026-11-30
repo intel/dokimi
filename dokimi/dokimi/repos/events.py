@@ -54,7 +54,7 @@ from typing import Any
 from dokimi.context.trace import parse_trace
 
 from .cli_traces import _failed_read, codex_json, copilot_json, failed_search, shell_walked
-from .turn_events import claude_events, usage_remainder
+from .turn_events import claude_events, measured_call, usage_remainder
 from .transcript import Transcript, _from_cwd, _parse_time, clip_output, relative_path
 
 TRACE_FORMATS = ("claude-stream-json", "codex-json", "copilot-json", "text")
@@ -141,7 +141,7 @@ def _claude_stream_json(raw: str, workdir: str | None, cwd: str = "") -> Transcr
     _settle_bash(out, stream.bash.values())
     _settle_grep(out, stream)
     trace = parse_trace(raw)
-    main = trace.main_calls()
+    main = [c for c in trace.main_calls() if measured_call(c)]  # the calls that measured something
     out.first_prompt_tokens = main[0]["prompt_tokens"] if main else None
     out.events.extend(claude_events(trace, start))
     if out.usage_scope:  # the result's totals, closed against the turns of the same scope

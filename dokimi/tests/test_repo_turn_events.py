@@ -376,3 +376,26 @@ def test_a_live_shaped_claude_trace_turns_match_the_parents_top_level_usage_and_
     assert remainder == {"kind": "usage_remainder", "t": None, "input": 900, "output": 973, "cache_read": 0,
                          "cache_write": 0}
     assert schema_errors("repo_event.v2", {**remainder, "v": 2}) == []
+
+
+def test_a_call_without_usage_does_not_shift_the_turns_after_it():
+    """#1278: trace inspect counts a call with no usage; events.jsonl still writes turns only for measured calls."""
+    raw = _lines(
+        {"type": "assistant", "timestamp": "2026-11-14T10:00:00Z", "message": {"id": "a1", "content": []}},
+        {"type": "assistant", "timestamp": "2026-11-14T10:00:01Z",
+         "message": {"id": "a2", "content": [], "usage": {"input_tokens": 3, "output_tokens": 1}}},
+        {"type": "system", "subtype": "compact_boundary", "timestamp": "2026-11-14T10:00:05Z"},
+    )
+    events = convert("claude-stream-json", raw).events
+    assert [t["turn"] for t in _turns(events)] == [0]
+    assert [e for e in events if e["kind"] == "compaction"] == [{"kind": "compaction", "t": 5.0, "turn": 0}]
+
+
+def test_a_call_kept_for_a_missing_usage_next_to_zero_counts_writes_no_turn():
+    """#1278: the call trace inspect counts when a block has no usage and another reports zeros has no turn event."""
+    raw = _lines(
+        {"type": "assistant", "timestamp": "2026-11-14T10:00:00Z",
+         "message": {"id": "a1", "content": [], "usage": {"output_tokens": 0}}},
+        {"type": "assistant", "timestamp": "2026-11-14T10:00:00Z", "message": {"id": "a1", "content": []}},
+    )
+    assert _turns(convert("claude-stream-json", raw).events) == []

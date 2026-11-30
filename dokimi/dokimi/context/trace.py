@@ -147,12 +147,16 @@ def parse_trace(raw: str) -> ContextTrace:
             _apply(out, rec, by_message, names, seen, dormant, n)
         except (AttributeError, TypeError, ValueError, OverflowError, RecursionError) as exc:  # valid JSON of an unexpected shape
             out.errors.append(f"line {n}: unexpected shape ({exc})")
+    for key, first in dormant.items():
+        if by_message[key].get("bare"):  # a block of this call had no usage, and none brought counts: a call, prompt unknown
+            out.calls.insert(sum(c["line"] < first for c in out.calls), by_message[key])
     for compaction in out.compactions:
         at = compaction.pop("line")
         compaction["after_call"] = sum(c["line"] < at for c in out.calls) - 1
     for i, call in enumerate(out.calls):
         call["i"] = i
         del call["line"]
+        call.pop("bare", None)
     return out
 
 
@@ -185,6 +189,8 @@ def _apply(out: ContextTrace, rec: dict[str, Any], by_message: dict[str, dict[st
         usage = message.get("usage")
         if isinstance(usage, dict):
             _add_call(out, _call(usage, agent, rec.get("timestamp"), line), message.get("id"), by_message, dormant)
+        else:
+            _add_bare(out, message, agent, rec.get("timestamp"), line, by_message, dormant)
         for block in _content(rec):
             if block.get("type") != "tool_use":
                 continue
@@ -233,6 +239,23 @@ def _add_call(out: ContextTrace, call: dict[str, Any], key: Any, by_message: dic
     elif key:
         by_message[key] = call  # keep what it reported for a later block of the same id
         dormant[key] = call["line"]
+
+
+def _add_bare(out: ContextTrace, message: dict[str, Any], agent: Any, at: Any, line: int,
+              by_message: dict[str, dict[str, Any]], dormant: dict[str, int]) -> None:
+    """A message with no ``usage`` (#1278) is still a call, with an unknown prompt."""
+    if message.get("model") == "<synthetic>":
+        return  # a reply Claude Code wrote itself, not a model call
+    key = message.get("id")
+    if key in by_message:
+        by_message[key]["bare"] = True  # a block of a call already seen: it keeps the call alive if no counts ever come
+        return
+    if key:  # held until a later block of its id brings counts; settled at the end of the trace
+        by_message[key] = _call({}, agent, at, line)
+        by_message[key]["bare"] = True
+        dormant[key] = line
+    elif message:
+        out.calls.append(_call({}, agent, at, line))  # no id to merge on: one call
 
 
 def _merge(call: dict[str, Any], later: dict[str, Any]) -> None:
