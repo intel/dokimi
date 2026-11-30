@@ -17,7 +17,7 @@ import pytest
 from dokimi.artifacts import ENVELOPE_KEYS, validate_artifact
 from dokimi.cli import build_parser
 from dokimi.repos.environment import files as F
-from dokimi.repos.environment import inspect_repo
+from dokimi.repos.environment import inspect_repo, risks
 from dokimi.repos.environment.instructions import detect_instructions
 from dokimi.repos.source import GitTree, WorkTree
 from tests.growth_timing import GROWTH_LIMIT, growth
@@ -1070,18 +1070,9 @@ def test_unclosed_heredocs_are_linear(tmp_path):
 
 
 def test_heredocs_opened_on_one_line_are_linear(monkeypatch):
-    """Several heredocs on one line read their bodies in turn, so the work grows with the text, not its square.
-
-    Counted, not timed (#1071): the characters ``_segments`` is handed over its recursive calls (one per body) and the
-    characters the heredoc-start pattern reads (one scan of the text) each grow 16x for 16x the heredocs.
-    """
-    from dokimi.repos.environment import risks
+    """Heredocs opened on one line read their bodies in turn: the characters `_segments` is handed per body and the start pattern reads grow 16x for 16x the heredocs (counted, #1071)."""
     hostile = lambda n: "bash " + " ".join(f"<<L{i}" for i in range(n)) + "\n" + "".join(f"echo x{i}\nL{i}\n" for i in range(n))
-    assert [" ".join(argv) for argv in risks._segments(hostile(3))].count("echo x1") == 1
-    handed = count_calls(monkeypatch, risks, "_segments")
-    scanned = count_pattern(monkeypatch, risks, "_HEREDOC_START")
-    assert work_ratio(handed, lambda n: risks._segments(hostile(n)), 100) < WORK_LIMIT
-    assert work_ratio(scanned, lambda n: risks._segments(hostile(n)), 100) < WORK_LIMIT
+    assert [" ".join(argv) for argv in risks._segments(hostile(3))].count("echo x1") == 1 and max(work_ratio(tally, lambda n: risks._segments(hostile(n)), 100) for tally in (count_calls(monkeypatch, risks, "_segments"), count_pattern(monkeypatch, risks, "_HEREDOC_START"))) < WORK_LIMIT
 
 
 def test_redirection_keeps_its_fd_digit():
