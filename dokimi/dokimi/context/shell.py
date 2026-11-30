@@ -234,7 +234,7 @@ def _substitution_end(text: str, j: int) -> int:
                 tick_d = d
             tick = tick != (ch == "`")
             blank = ch in _BLANKS or (ch == "`" and tick)  # an opening backtick starts a word
-        d += (ch == "(") - (ch == ")")
+            d += (ch == "(") - (ch == ")")  # a quoted or escaped parenthesis is no closer
         j += 1
     return j
 

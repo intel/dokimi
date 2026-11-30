@@ -225,6 +225,27 @@ def test_masking_ends_a_substitution_at_its_end_and_keeps_an_escaped_pair(comman
     assert shell._mask(command) == masked
 
 
+@pytest.mark.parametrize("command, masked", [
+    ("echo $(printf ')') > out.txt", "echo SUBST > out.txt"),
+    ('echo $(printf ")") > out.txt', "echo SUBST > out.txt"),
+    ("echo $(printf '(') > out.txt", "echo SUBST > out.txt"),
+    ("echo $(printf \\)) > out.txt", "echo SUBST > out.txt"),
+    ("echo $(printf $'\\')') > out.txt", "echo SUBST > out.txt"),
+    ("echo $(printf '\\') > out.txt", "echo SUBST > out.txt"),
+    ('echo "$(printf \')\')" > out.txt', 'echo "$(printf \')\')" > out.txt'),
+])
+def test_a_parenthesis_in_quotes_or_escaped_does_not_end_a_substitution(command, masked):
+    """#1393: the depth counted every ``(`` and ``)``, quoted or not."""
+    assert shell._mask(command) == masked
+    assert shell.tokens(command)[-2:] == [">", "out.txt"]
+
+
+def test_a_quoted_parenthesis_in_a_substitution_hides_no_redirect():
+    """#1393: the redirect after ``$(printf ')')`` is found."""
+    assert written_files("echo $(printf ')') > out.txt") == ["out.txt"]
+    assert written_files('echo "$(printf \')\')" > out.txt') == ["out.txt"]
+
+
 def test_a_shell_write_is_an_edit_for_edit_matchers_only():
     ev = _events("Bash", {"command": "sed -i s/a/b/ f"})[0]
     assert Matcher(tools=("Edit",))(ev) and not Matcher(tools=("Read",))(ev)
