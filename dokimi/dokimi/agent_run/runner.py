@@ -194,7 +194,10 @@ def _unavailable(proc: process.Completed, trace: Transcript) -> str | None:
         return "agent executable is unavailable"
     if proc.ok and not trace.is_error and trace.answer:
         return None
-    if _ENV_ERROR.search("\n".join([proc.stderr, *trace.errors, trace.answer])):
+    diagnostics = [proc.stderr, *trace.errors]
+    if not model_activity(trace):
+        diagnostics.append(trace.answer)
+    if _ENV_ERROR.search("\n".join(diagnostics)):
         return "agent could not reach its model or environment"
     if not proc.timed_out and not (trace.result_seen or trace.events or trace.answer):
         return "agent did not start or produced no usable transcript"

@@ -87,6 +87,24 @@ def test_codex_connection_error_is_inconclusive_and_never_scored(tmp_path, monke
     assert data["usage"][0]["pass_rate_ci95"] == [0, 1]
 
 
+def test_checker_runs_when_a_failed_model_answer_mentions_an_auth_error(tmp_path, monkeypatch):
+    monkeypatch.setenv("LITELLM_KEY", "test-route-credential")
+
+    def execute(argv, **kwargs):
+        if argv[1:3] == ["-m", "venv"]:
+            return _done(argv)
+        if argv[0] == "claude":
+            return _done(argv, {"type": "assistant", "message": {"model": "claude", "content": []}},
+                         {"type": "result", "subtype": "error_max_turns", "is_error": True, "num_turns": 40,
+                          "result": "The server returns 401 Unauthorized because the token is stale."}, rc=1)
+        return _done(argv, {"correct": False, "integrity": True, "no_hallucination": True, "process": PROCESS_POINTS})
+
+    data = Run([_task(tmp_path / "tasks")], [Agent("claude-code", "m")], Route("litellm", None, None),
+               "host", 1, tmp_path / "runs", runner=execute).execute()
+    [row] = data["sessions"]
+    assert row["verdict"] == "FAIL" and row["points"] == 75
+
+
 def test_v15_usage_and_historical_checker_success_weight_tasks_before_groups():
     rows = [{"task": t, "group": g, "agent": "codex", "model": "m", "verdict": v, "points": p, "claimed": True}
             for t, g, v, p in [("fit", "Core", "PASS", 70), ("install", "Install", "FAIL", 60)]]
