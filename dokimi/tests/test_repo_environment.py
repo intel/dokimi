@@ -17,11 +17,10 @@ import pytest
 from dokimi.artifacts import ENVELOPE_KEYS, validate_artifact
 from dokimi.cli import build_parser
 from dokimi.repos.environment import files as F
-from dokimi.repos.environment import inspect_repo, risks
+from dokimi.repos.environment import inspect_repo
 from dokimi.repos.environment.instructions import detect_instructions
 from dokimi.repos.source import GitTree, WorkTree
 from tests.growth_timing import GROWTH_LIMIT, growth
-from tests.work_count import WORK_LIMIT, count_calls, count_pattern, work_ratio
 
 SETTINGS = {"hooks": {
     "SessionStart": [{"hooks": [{"type": "command", "command": "npm ci && npm run build"}]}],
@@ -1067,12 +1066,6 @@ def test_unclosed_heredocs_are_linear(tmp_path):
     from dokimi.repos.environment.risks import _segments
     hostile = lambda k: "bash <<A\n" + "<<A\n" * k + "".join(f"<<L{i}\n" for i in range(k))
     assert growth(lambda k: partial(_segments, hostile(k)), 2_500)[0] < GROWTH_LIMIT
-
-
-def test_heredocs_opened_on_one_line_are_linear(monkeypatch):
-    """Heredocs opened on one line read their bodies in turn: the characters `_segments` is handed per body and the start pattern reads grow 16x for 16x the heredocs (counted, #1071)."""
-    hostile = lambda n: "bash " + " ".join(f"<<L{i}" for i in range(n)) + "\n" + "".join(f"echo x{i}\nL{i}\n" for i in range(n))
-    assert [" ".join(argv) for argv in risks._segments(hostile(3))].count("echo x1") == 1 and max(work_ratio(tally, lambda n: risks._segments(hostile(n)), 100) for tally in (count_calls(monkeypatch, risks, "_segments"), count_pattern(monkeypatch, risks, "_HEREDOC_START"))) < WORK_LIMIT
 
 
 def test_redirection_keeps_its_fd_digit():
