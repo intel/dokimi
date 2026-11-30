@@ -927,3 +927,14 @@ def test_front_matter_of_a_bundled_file_is_not_decoded(tmp_path):
     (skill_dir / "SKILL.md").write_text(f"---\nname: s1\n{_DESC}\n---\n# Body\n", encoding="utf-8")
     (skill_dir / "reference.md").write_text(f'---\nnote: "a{_BS}u200bb"\n---\n# Ref\n', encoding="utf-8")
     assert _messages(tmp_path, "hidden-unicode") == []
+
+
+def test_a_long_run_of_blank_braille_patterns_is_scanned_in_linear_time():
+    """#1285: 20000 U+2800 in one line took about 20 s, because each one walked its whole run to find the neighbours."""
+    import time
+
+    from dokimi.external.content_checks import _hidden_indices
+
+    start = time.perf_counter()
+    assert _hidden_indices("x" + "⠀" * 20000) == list(range(1, 20001))
+    assert time.perf_counter() - start < 5
