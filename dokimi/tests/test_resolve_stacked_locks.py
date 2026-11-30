@@ -140,23 +140,28 @@ def _rewrite_hashes(path: Path) -> None:
     path.write_text(path.read_text(encoding="utf-8").replace("sha256:aa", "sha256:bb") + "# a new comment\n", encoding="utf-8")
 
 
-def test_a_resolve_with_the_same_pins_keeps_the_original_bytes(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    """uv re-fetching hashes or reordering comments must not put a commit on a branch whose locks agree."""
+def _rewrite_marker(path: Path) -> None:
+    # A different uv writes other markers for the same resolution (#1435).
+    path.write_text(path.read_text(encoding="utf-8").replace("a==1.0 \\\n", "a==1.0 ; os_name != 'nt' and python_version < '3.12' \\\n"), encoding="utf-8")
+
+
+@pytest.mark.parametrize("effect", [_rewrite_hashes, _rewrite_marker])
+def test_a_resolve_with_the_same_versions_keeps_the_original_bytes(effect: Effect, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """uv re-fetching hashes, reordering comments or writing other markers must not put a commit on a branch whose locks agree."""
     _lock(tmp_path, "requirements.lock.txt")
     path = _lock(tmp_path, "requirements-ci.lock.txt", "requirements.lock.txt")
     before = path.read_bytes()
-    assert rsl.main(["--dir", str(tmp_path)], Runner({path.name: _rewrite_hashes})) == 0
+    assert rsl.main(["--dir", str(tmp_path)], Runner({path.name: effect})) == 0
     assert path.read_bytes() == before
     assert "requirements-ci.lock.txt: unchanged" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(("old", "new"), [
     ("a==1.0 \\\n", "a==1.1 \\\n"),
-    ("a==1.0 \\\n", "a==1.0 ; python_version < '3.12' \\\n"),
     ("a==1.0 \\\n", "a==1.0 \\\n    --hash=sha256:aa\nb==2 \\\n"),
 ])
 def test_a_resolve_that_changes_a_pin_keeps_the_new_file(old: str, new: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    """A version, a marker or a new pin is a change; the hashes and comments that come with it stay."""
+    """A version or a new pin is a change; the hashes and comments that come with it stay."""
     _lock(tmp_path, "requirements.lock.txt")
     path = _lock(tmp_path, "requirements-ci.lock.txt", "requirements.lock.txt")
 

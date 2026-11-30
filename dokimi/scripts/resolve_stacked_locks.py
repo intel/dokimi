@@ -9,7 +9,7 @@ them before the main lock and in no constraint order, so on its branch they disa
 with the main lock. This script runs each header command from the locks' directory, a
 lock after every lock it is constrained to, and never adds ``--upgrade``: uv keeps the
 pins it can and moves only those the constraints or an exact pin in the input force.
-A lock whose pins come out the same keeps its original bytes.
+A lock whose versions come out the same keeps its original bytes.
 
 Standard library only: it runs before any lock is installed.
 """
@@ -90,17 +90,17 @@ def run_order(directory: Path, locks: dict[str, list[str]]) -> list[str]:
     return order
 
 
-def pins(text: str) -> set[tuple[str, str, str]]:
-    """Every `name==version` of a lock with its marker, as the hashes and comments do not count."""
+def pins(text: str) -> set[tuple[str, str]]:
+    """Every (canonical name, version) of a lock: hashes, comments and markers do not count (another uv writes other markers)."""
     found = set()
     for line in text.splitlines():
         if m := PIN.match(line):
-            found.add((re.sub(r"[-_.]+", "-", m[1]).lower(), m[2], m[3] or ""))
+            found.add((re.sub(r"[-_.]+", "-", m[1]).lower(), m[2]))
     return found
 
 
 def resolve(directory: Path, name: str, command: list[str], runner: Runner) -> bool:
-    """Run one header command; True when the lock's pins moved (else its bytes are restored)."""
+    """Run one header command; True when a version moved (else its bytes are restored)."""
     path = directory / name
     original = path.read_bytes()
     try:
