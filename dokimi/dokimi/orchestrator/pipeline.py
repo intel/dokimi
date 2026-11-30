@@ -15,6 +15,7 @@ from dokimi.defaults import (ANSWERING_METHOD_VERSION, DEFAULT_ANSWER_MODEL, DEF
                              answers_method_version as answers_method_version_of)
 from dokimi.eval.stats import paired_summary
 from dokimi.mcp.factory import create_doc_source_client, resolve_library_id_for_product
+from dokimi.records import ASK, outcome_of
 from dokimi.utils import InputError, key_bytes, read_json_input, refuse_device, same_evaluator
 
 logger = logging.getLogger(__name__)
@@ -429,6 +430,9 @@ class EvaluationPipeline:
         
         # Summary stats over the complete pairs, the numbers the reports print for the same file.
         summary = paired_summary(evaluations)
+        ask_count = sum(outcome_of(row) == ASK for row in evaluations)
+        noun = "question" if ask_count == 1 else "questions"
+        ask_note = f" ({ask_count} ask {noun} left out, own rubric)" if ask_count else ""
         # Questions scored in one arm only (a retrieval miss is left unjudged, a judge may fail)
         # are in none of the averages: say how many, so the line is not read as covering all.
         results["steps"]["evaluation"]["paired"] = summary.paired
@@ -447,9 +451,9 @@ class EvaluationPipeline:
                   + ("delta=none (a paired difference leaves the float range)" if delta_avg is None
                      else f"delta={delta_avg:+.1f}")
                   + (f" (over the {summary.paired} scored in both arms; {summary.unpaired} left out)"
-                     if summary.unpaired else ""))
+                     if summary.unpaired else "") + ask_note)
         else:
-            print(f"✓ Evaluated {len(evaluations)} answers (summary unavailable)")
+            print(f"✓ Evaluated {len(evaluations)} answers (summary unavailable){ask_note}")
         
         # Step 6: Generate report
         logger.info("Step 6/6: Generating report...")
