@@ -16,6 +16,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from html import unescape
 from pathlib import Path
+from typing import Protocol
 from urllib.parse import unquote
 
 import yaml
@@ -156,7 +157,9 @@ def _blank_blocks(lines: list[str]) -> list[str]:
     in_list = False
     code = False  # the previous line was an indented code line
     close_ahead = _close_ahead(lines)
+    above = _Above(out)
     for i, line in enumerate(lines):
+        above.reach(lines, i)
         opener = _fence_opener(line)
         if fence:
             if _closes_fence(line, fence):
@@ -185,7 +188,7 @@ def _blank_blocks(lines: list[str]) -> list[str]:
         if hidden and not pos:
             out.append(" " * len(line))
             continue
-        line, comment, run = _blank_inline(line, close_ahead[i], pos, _paragraph_above(lines, out, i))
+        line, comment, run = _blank_inline(line, close_ahead[i], pos, above)
         line, span = _open_span(lines, i, line, run)
         out.append(line)
     return out
@@ -230,17 +233,89 @@ def _title_spans(lines: list[str], begin: list[int], defs: dict[int, re.Match]) 
     return out
 
 
-def _angle_link_end(line: str, pos: int, before: str = "") -> int | None:
+def _angle_link_end(line: str, pos: int, before: str | _Above = "") -> int | None:
     """End, on ``line``, of the ``](<...>)`` link whose destination holds ``pos``: a backtick there is text, and opens no span.
 
     Its ``]`` must close an opener in the paragraph, which may begin on the lines above (``before``).
     """
-    head = before + "\n" if before else ""
-    text = head + line
-    p = len(head) + pos
-    i = text.rfind("](", 0, p)
-    end = _LinkCache(final=True).end(lambda: text, i, p) if i >= 0 else None
-    return end - len(head) if end is not None else None
+    above = _above(before)
+    found = line.rfind("](", 0, pos)
+    at = above.head + found if found >= 0 else above.last_open
+    if at is None:
+        return None
+    # mutation-ok[flip-bool]: the cache lives for this one call, and ``final`` only marks a ``](`` dead for the next
+    end = _LinkCache(final=True).end(lambda: _Text(above, line), at, above.head + pos)
+    return end - above.head if end is not None else None
+
+
+class _Above:
+    """The blanked lines above a line in its paragraph: the shared list ``rows``, which ends there, from ``start``.
+
+    The text a link check reads is ``"\\n".join(rows)``, a newline and the line. This keeps what a check needs of
+    it as the scan goes (the offset of each row, the last ``](``), so the rows are never joined or scanned per line.
+    """
+
+    def __init__(self, rows: list[str]) -> None:
+        self.rows = rows
+        self.start = 0
+        self.begins = [0]  # the offset of each row scanned in the text, then of the line after them
+        self.last_open: int | None = None  # the offset of the last ``](`` in the rows scanned
+
+    @classmethod
+    def of(cls, before: str) -> _Above:
+        # mutation-ok[take-branch]: a leading empty row only moves every offset by one
+        above = cls(before.split("\n") if before else [])
+        above.sync()
+        return above
+
+    @property
+    def head(self) -> int:
+        """The offset of the line in the text."""
+        return self.begins[-1]
+
+    def reach(self, lines: list[str], i: int) -> None:
+        """Move to line ``i``: a raw blank line or a fence line above it ends the paragraph; a line blanked to spaces does not."""
+        if i and (not lines[i - 1].strip() or _FENCE.match(lines[i - 1])):  # mutation-ok[drop-clause]: a reset at line 0 changes nothing
+            self.start = i
+            self.begins = [0]
+            self.last_open = None
+        self.sync()
+
+    def sync(self) -> None:
+        """Scan the rows not scanned yet, once each."""
+        for j in range(self.start + len(self.begins) - 1, len(self.rows)):
+            row = self.rows[j]
+            if (k := row.rfind("](")) >= 0:
+                self.last_open = self.begins[-1] + k
+            self.begins.append(self.begins[-1] + len(row) + 1)
+
+
+def _above(before: str | _Above) -> _Above:
+    return before if isinstance(before, _Above) else _Above.of(before)
+
+
+class _Text:
+    """The text of the paragraph above and ``line``, read by offset without joining the rows."""
+
+    def __init__(self, above: _Above, line: str) -> None:
+        self.above = above
+        self.line = line
+
+    def __getitem__(self, i: int) -> str:
+        above = self.above
+        if i >= above.head:
+            return self.line[i - above.head]
+        t = bisect_right(above.begins, i) - 1
+        row = above.rows[above.start + t]
+        return row[i - above.begins[t]] if i - above.begins[t] < len(row) else "\n"
+
+    def tail(self, i: int) -> tuple[str, int]:
+        """The text from the row that holds offset ``i`` to the end of the line, and the offset of that row."""
+        above = self.above
+        if i >= above.head:
+            return self.line, above.head
+        t = bisect_right(above.begins, i) - 1
+        return "\n".join(above.rows[above.start + t:]) + "\n" + self.line, above.begins[t]
 
 
 class _LinkCache:
@@ -258,7 +333,7 @@ class _LinkCache:
         self._opened: set[int] = set()
         self._ends: dict[int, int] = {}
 
-    def end(self, text_of: Callable[[], str], i: int, p: int) -> int | None:
+    def end(self, text_of: Callable[[], _Text], i: int, p: int) -> int | None:
         """The end of the link the ``](`` at ``i`` starts when it is past ``p``; ``text_of`` builds the text, only when it is read."""
         if i in self._dead:
             return None
@@ -270,34 +345,29 @@ class _LinkCache:
                 self._dead.add(i)
                 return None
             self._opened.add(i)
-        m = _ANGLE_LINK.match(text, i)
+        tail, shift = text.tail(i)  # the ``](`` and what follows it: the rows above it are not read
+        m = _ANGLE_LINK.match(tail, i - shift)
         if m:
-            self._ends[i] = m.end()
-            return m.end() if m.end() > p else None
-        blanks = _BLANKS.match(text, i + 2)
-        j = blanks.end() if blanks else i + 2
-        if self.final or (j < p and not text.startswith("<", j)):
+            self._ends[i] = m.end() + shift
+            return self._ends[i] if self._ends[i] > p else None
+        blanks = _BLANKS.match(tail, i - shift + 2)  # mutation-ok[swap-addsub]: a wrong j only marks the ``](`` dead later or never
+        # mutation-ok[take-branch]: _BLANKS matches the empty string, so there is always a match
+        j = blanks.end() if blanks else i - shift + 2
+        # mutation-ok[drop-clause]: a ``](`` not marked dead is read again, with the same answer
+        if self.final or (j + shift < p and not tail.startswith("<", j)):
             self._dead.add(i)
         return None
 
 
-def _paragraph_above(lines: list[str], out: list[str], i: int) -> str:
-    """The blanked lines above ``i`` in its paragraph, joined. A raw blank line or fence ends it; a line blanked to spaces does not."""
-    k = i
-    while k > 0 and lines[k - 1].strip() and not _FENCE.match(lines[k - 1]):  # a fence ends a paragraph too
-        k -= 1
-    return "\n".join(out[k:i])
-
-
-def _unpaired_run(line: str, before: str = "") -> re.Match | None:
+def _unpaired_run(line: str, before: str | _Above = "") -> re.Match | None:
     """The first backtick run left on ``line`` whose first backtick is not escaped and not in a ``<...>`` destination."""
-    head = before + "\n" if before else ""
-    text = head + line
-    opens = [m.start() for m in re.finditer(r"\]\(", text)]
+    above = _above(before)
+    text = _Text(above, line)
+    opens = ([] if above.last_open is None else [above.last_open]) + [above.head + m.start() for m in re.finditer(r"\]\(", line)]
     links = _LinkCache(final=True)
 
     def in_link(pos: int) -> bool:
-        p = len(head) + pos
+        p = above.head + pos
         k = bisect_right(opens, p - 2) - 1
         return k >= 0 and links.end(lambda: text, opens[k], p) is not None
 
@@ -373,13 +443,12 @@ class _BlankedLine:
     reads the text before it, and it builds the blanked line when a ``](`` the blanks left may open a link.
     """
 
-    def __init__(self, line: str, before: str) -> None:
+    def __init__(self, line: str, above: _Above) -> None:
         self.line = line
-        self.before = before
+        self.above = above
         self.ranges: list[tuple[int, int]] = []
-        self._prefix_text = before + "\n" if before else ""  # the paragraph above, newline-terminated, built once
-        self._head = len(self._prefix_text)
-        self._found = [m.start() for m in re.finditer(r"\]\(", self._prefix_text + line)]
+        self._head = above.head
+        self._found = ([] if above.last_open is None else [above.last_open]) + [self._head + m.start() for m in re.finditer(r"\]\(", line)]
         self._next = 0
         self._last: int | None = None  # the last ``](`` before the scan point that no blank touched
         self._links = _LinkCache(final=False)
@@ -419,11 +488,11 @@ class _BlankedLine:
         self._advance(pos)
         if self._last is None:
             return None
-        end = self._links.end(lambda: self._prefix_text + self._so_far(), self._last, self._head + pos)
+        end = self._links.end(lambda: _Text(self.above, self._so_far()), self._last, self._head + pos)
         return end - self._head if end is not None else None
 
 
-def _blank_inline(line: str, closes_ahead: bool, pos: int = 0, before: str = "") -> tuple[str, str, re.Match | None]:
+def _blank_inline(line: str, closes_ahead: bool, pos: int = 0, before: str | _Above = "") -> tuple[str, str, re.Match | None]:
     """Blank the code spans and the comments of ``line``, left to right: whichever starts first holds the text after it.
 
     Returns the line, the kind of a comment it leaves open, and a backtick run left unpaired on the line (its
@@ -431,7 +500,8 @@ def _blank_inline(line: str, closes_ahead: bool, pos: int = 0, before: str = "")
     (``closes_ahead`` False) is plain text, as Markdown reads it, so the scan goes on past it.
     """
     scan = CodeSpanScanner(line, pos, stop=LINE_BREAK)
-    blanked = _BlankedLine(line, before)
+    above = _above(before)
+    blanked = _BlankedLine(line, above)
     start = line.find("<!--", pos)
     closed = True  # False once no ``-->`` is left from a comment start on: none is left from a later one
     while True:
@@ -440,7 +510,7 @@ def _blank_inline(line: str, closes_ahead: bool, pos: int = 0, before: str = "")
             start = line.find("<!--", pos)  # a start the scan has passed; -1 stays -1, as no later read finds one
         if code is None and start < 0:
             out = blanked.text()
-            return out, "", _unpaired_run(out, before)
+            return out, "", _unpaired_run(out, above)
         if code is not None and (start < 0 or code.start() < start):
             if (link := blanked.angle_link_end(code.start())) is not None:  # a backtick in the destination is text
                 pos = link
@@ -516,7 +586,11 @@ def _title_closes_below(lines: list[str], k: int, closer: str) -> bool:
     return False
 
 
-def _escaped(text: str, i: int) -> bool:
+class _Chars(Protocol):
+    def __getitem__(self, i: int, /) -> str: ...
+
+
+def _escaped(text: _Chars, i: int) -> bool:
     """Whether the character at ``i`` follows an odd number of backslashes."""
     n = 0
     while i - n - 1 >= 0 and text[i - n - 1] == "\\":
@@ -524,7 +598,7 @@ def _escaped(text: str, i: int) -> bool:
     return n % 2 == 1
 
 
-def _has_opener(text: str, close: int) -> bool:
+def _has_opener(text: _Chars, close: int) -> bool:
     """Whether the ``]`` at ``close`` closes a ``[`` in its paragraph: an escaped ``\\[`` or ``\\]`` is literal text."""
     if _escaped(text, close):
         return False
