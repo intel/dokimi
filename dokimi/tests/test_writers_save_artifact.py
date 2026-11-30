@@ -83,7 +83,7 @@ def persona_reply(monkeypatch):
 
 
 def _discover(monkeypatch, out: Path, *extra: str) -> int:
-    return _cli(monkeypatch, "eval", "personas", "discover", "--product", "lib", "--output", str(out),
+    return _cli(monkeypatch, "eval", "personas", "discover", "--product", "lib", "--out", str(out),
                 "--model", "openai/gpt-6.1-sol", *extra)
 
 
@@ -171,7 +171,7 @@ def _review(monkeypatch, tmp_path: Path, out: Path) -> int:
     reply = {"technical_accuracy": 90, "relevance": 80, "depth": 70, "flags": [], "reasoning": "ok"}
     monkeypatch.setattr(panel_reviewer, "llm_call", lambda *_a, **_k: json.dumps(reply))
     return _cli(monkeypatch, "eval", "questions", "review", "--questions", str(_questions(tmp_path)),
-                "--product", "lib", "--reviewers", "domain_expert", "--output", str(out))
+                "--product", "lib", "--reviewers", "domain_expert", "--out", str(out))
 
 
 def test_the_question_panel_report_is_a_question_panel_artifact(tmp_path, monkeypatch, capsys):
@@ -207,7 +207,7 @@ def test_an_empty_question_set_still_gets_a_panel_report(tmp_path, monkeypatch):
     path.write_text('{"questions": []}', encoding="utf-8")
     out = tmp_path / "panel.json"
     assert _cli(monkeypatch, "eval", "questions", "review", "--questions", str(path),
-                "--product", "lib", "--output", str(out)) == 0
+                "--product", "lib", "--out", str(out)) == 0
     data = _saved(out, "question_panel")
     assert (data["total"], data["questions"], data["summary"]["mean_panel_score"]) == (0, [], None)
 
@@ -232,7 +232,7 @@ def _analyze(monkeypatch, tmp_path: Path, out: Path, difficulty: object = "advan
     reply = {"difficulty": difficulty, "trivial": False, "reason": reason}
     monkeypatch.setattr(quality_analyzer, "llm_call", lambda *_a, **_k: json.dumps(reply))
     return _cli(monkeypatch, "eval", "questions", "analyze", "--questions", str(_questions(tmp_path)),
-                "--product", "lib", "--output", str(out))
+                "--product", "lib", "--out", str(out))
 
 
 def test_the_question_quality_report_is_a_question_quality_artifact(tmp_path, monkeypatch, capsys):

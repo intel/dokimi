@@ -182,7 +182,7 @@ def test_missing_golden_set_under_questions_root_warns(tmp_path, caplog):
 
 @pytest.mark.outcome("pinned-questions-warn")
 def test_no_questions_root_means_no_golden_set(tmp_path, caplog):
-    """Without a root (and without --custom-questions) nothing is auto-included.
+    """Without a root (and without --questions) nothing is auto-included.
 
     The run then generates its questions, which silently makes two runs
     incomparable, so it must say so and name the flag.
@@ -986,7 +986,7 @@ def test_questions_from_with_root_ignores_root(tmp_path, caplog):
 
 
 def test_custom_questions_path_with_root(tmp_path, monkeypatch):
-    """With explicit --custom-questions and a root, custom merges into generated; golden_pinned stays False."""
+    """With explicit --questions and a root, custom merges into generated; golden_pinned stays False."""
     questions_root = tmp_path / "questions"
     custom_q = tmp_path / "custom.json"
     output_dir = tmp_path / "out"

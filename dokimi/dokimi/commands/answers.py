@@ -164,7 +164,7 @@ def register(sub, positive_int) -> None:
     cli_flags.add(gen_a_p, "run_name", "--name", default=None, dest="run_id", metavar="NAME",
                   help="Run name for multi-model comparison (e.g. gpt4o). "
                        "Sets output to results/{product}_{name}/answers/{product}.json")
-    gen_a_p.add_argument("--output", default=None, help="Output file (default: answers/{product}.json)")
+    cli_flags.add(gen_a_p, "output", "--out", dest="output", default=None, help="Output file (default: answers/{product}.json)")
     add_model_flag(
         gen_a_p, "--model", dest="model", provider_dest="provider",
         providers=CALLER_CHOICES, default_model=DEFAULT_ANSWER_MODEL, default_provider=DEFAULT_ANSWER_PROVIDER,

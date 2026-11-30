@@ -96,7 +96,7 @@ def test_panel_judge_configs_do_not_send_the_openai_key_off_the_table(provider, 
     answers.write_text(json.dumps([{"question_id": "Q1", "question_text": "q", "question": "q",
                                     "with_docs": {"answer": "w"}, "without_docs": {"answer": "wo"}}]))
     args = cli.build_parser().parse_args(
-        ["eval", "score", "panel", "--product", "L", "--answers", str(answers), "--output",
+        ["eval", "score", "panel", "--product", "L", "--answers", str(answers), "--out",
          str(tmp_path / "panel.json"), "--judge-configs", f"technical_expert:m:{provider}",
          "--concurrency", "1"])
     args.func(args)

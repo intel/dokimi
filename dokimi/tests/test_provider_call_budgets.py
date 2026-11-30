@@ -287,7 +287,7 @@ def test_eval_score_of_2_records_makes_4_provider_calls(provider_calls, tmp_path
             "lib",
             "--answers",
             _answers_file(tmp_path, 2),
-            "--output",
+            "--out",
             str(out),
             "--judge", "openai/gpt-x",
         ]
@@ -307,7 +307,7 @@ def test_eval_panel_score_of_1_record_with_3_judges_makes_6_provider_calls(
             "lib",
             "--answers",
             _answers_file(tmp_path, 1),
-            "--output",
+            "--out",
             str(out),
             "--model", "openai/gpt-x",
         ]
@@ -349,7 +349,7 @@ def _answers_generate(tmp_path, monkeypatch, out):
             str(questions),
             "--context7-id",
             "org/lib",
-            "--output",
+            "--out",
             str(out),
             "--model", "openai/gpt-x",
             "--rerank-threshold",

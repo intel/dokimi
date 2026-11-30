@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/intel/dokimi/schemas/judge_wording.v1.json",
   "title": "Judge wording sensitivity report v1",
-  "description": "The `--output` of `eval judge wording`: how far a judge's verdicts move when its prompt is reworded, measured against the noise floor of re-draws on the same pairs. `judge_temperature` is added by the command.",
+  "description": "The `--out` of `eval judge wording`: how far a judge's verdicts move when its prompt is reworded, measured against the noise floor of re-draws on the same pairs. `judge_temperature` is added by the command.",
   "type": "object",
   "required": ["schema_version"],
   "properties": {

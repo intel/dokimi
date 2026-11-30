@@ -54,7 +54,7 @@ def _exit_code(argv):
 @pytest.mark.parametrize("flag, expected", [(["--judge-temperature", "0"], 0.0), ([], None)])
 def test_eval_score_forwards_and_records_judge_temperature(tmp_path, requests, flag, expected):
     out = tmp_path / "eval.json"
-    _run(["eval", "score", "pointwise", "--product", "L", "--answers", _answers(tmp_path), "--output", str(out),
+    _run(["eval", "score", "pointwise", "--product", "L", "--answers", _answers(tmp_path), "--out", str(out),
           "--judge", "amazon-bedrock/us.anthropic.x", "--concurrency", "1", *flag])
     assert len(requests) == 2
     assert [r.get("temperature") for r in requests] == [expected, expected]
@@ -65,7 +65,7 @@ def test_eval_score_forwards_and_records_judge_temperature(tmp_path, requests, f
 def test_eval_panel_score_forwards_judge_temperature_to_every_judge(tmp_path, requests):
     out = tmp_path / "panel.json"
     _run(["eval", "score", "panel", "--product", "L", "--answers", _answers(tmp_path),
-          "--output", str(out), "--model", "amazon-bedrock/us.anthropic.x", "--roles", "technical_expert,doc_reviewer", "--concurrency", "1",
+          "--out", str(out), "--model", "amazon-bedrock/us.anthropic.x", "--roles", "technical_expert,doc_reviewer", "--concurrency", "1",
           "--judge-temperature", "0"])
     assert len(requests) == 4
     assert all(r["temperature"] == 0.0 for r in requests)
@@ -75,7 +75,7 @@ def test_eval_panel_score_forwards_judge_temperature_to_every_judge(tmp_path, re
 def test_eval_panel_score_judge_configs_also_take_judge_temperature(tmp_path, requests):
     out = tmp_path / "panel.json"
     _run(["eval", "score", "panel", "--product", "L", "--answers", _answers(tmp_path),
-          "--output", str(out), "--judge-configs",
+          "--out", str(out), "--judge-configs",
           "technical_expert:us.anthropic.x:amazon-bedrock", "--concurrency", "1",
           "--judge-temperature", "0"])
     assert requests and all(r["temperature"] == 0.0 for r in requests)
@@ -141,27 +141,27 @@ def _reliability_argv(command, tmp_path, out):
     judge = ["--judge", "amazon-bedrock/us.anthropic.x"]
     if command == "pairwise":
         return ["eval", "score", "pairwise", "--answers", str(arms), *judge, "--concurrency", "1",
-                "--output", str(out)]
+                "--out", str(out)]
     if command == "checklist":
         questions = tmp_path / "q.json"
         questions.write_text(json.dumps({"questions": [{"id": f"Q{i}", "expected_topics": ["p"]}
                                                        for i in range(3)]}), encoding="utf-8")
         return ["eval", "score", "checklist", "--answers", str(arms), "--questions", str(questions), *judge,
-                "--concurrency", "1", "--output", str(out)]
+                "--concurrency", "1", "--out", str(out)]
     if command == "judge-wording":
         answers = tmp_path / "answers.json"
         answers.write_text(json.dumps(validity_answers()), encoding="utf-8")
         return ["eval", "judge", "wording", "--answers", str(answers), "--bases", "2",
                 "--variants", "truncate_20", "--wordings", next(iter(WORDINGS)), "--redraws", "0",
-                *judge, "--concurrency", "1", "--output", str(out)]
+                *judge, "--concurrency", "1", "--out", str(out)]
     if command == "judge-validity-pairwise":
         answers = tmp_path / "answers.json"
         answers.write_text(json.dumps(validity_answers()), encoding="utf-8")
         return ["eval", "judge", "validate", "--answers", str(answers), "--bases", "2",
                 "--variants", "truncate_20", "--mode", "pairwise", *judge, "--concurrency", "1",
-                "--output", str(out)]
+                "--out", str(out)]
     return ["eval", "judge", "agreement", "--answers", str(arms), "--no-stored",
-            "--judge", "amazon-bedrock/us.anthropic.x", "--concurrency", "1", "--output", str(out)]
+            "--judge", "amazon-bedrock/us.anthropic.x", "--concurrency", "1", "--out", str(out)]
 
 
 RELIABILITY_COMMANDS = ["pairwise", "checklist", "judge-wording", "cross-judge", "judge-validity-pairwise"]

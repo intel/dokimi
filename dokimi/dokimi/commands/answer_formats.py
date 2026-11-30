@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+from dokimi import cli_flags
 from dokimi.cli_model_ref import add_model_flag
 from dokimi.utils import InputError, read_json_input
 
@@ -103,7 +104,7 @@ def register_import(eval_sub) -> None:
     p.add_argument("--task", default=None, help="Inspect @task file: which task function")
     p.add_argument("--grader", default=None,
                    help="OpenAI evals: registry YAML, or match|includes|fuzzy_match|json_match|modelgraded:<spec>")
-    p.add_argument("-o", "--output", required=True, help="questions.v2 JSON to write")
+    cli_flags.add(p, "output", "-o", "--out", dest="output", required=True, help="questions.v2 JSON to write")
     p.set_defaults(func=cmd_questions_import)
 
 
@@ -115,7 +116,7 @@ def register_eval(score_sub, eval_sub, positive_int) -> None:
                                               "(match/exact/choice/... deterministic, judge checks via the judge)")
     r.add_argument("--answers", required=True, help="answers.v1 or arms output JSON")
     r.add_argument("--questions", required=True, help="Questions JSON from `eval import`")
-    r.add_argument("-o", "--output", required=True, help="eval.v1 (answers) or arms (arms run) JSON to write")
+    cli_flags.add(r, "output", "-o", "--out", dest="output", required=True, help="eval.v1 (answers) or arms (arms run) JSON to write")
     add_model_flag(
         r, "--judge", dest="judge_model", provider_dest="judge_provider",
         providers=JUDGE_PROVIDERS, default_model=JUDGE_MODEL_FOR_PROVIDER, default_provider=DEFAULT_JUDGE_PROVIDER,

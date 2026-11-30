@@ -36,9 +36,9 @@ exits 2 for a backend that is not installed or not signed in, as for a missing k
 
 ```bash
 python cli.py answers generate --product oneTBB --questions questions/oneTBB.json \
-  --output answers/oneTBB.json --model claude-cli/haiku
+  --out answers/oneTBB.json --model claude-cli/haiku
 python cli.py eval score pointwise --product oneTBB --answers answers/oneTBB.json \
-  --output eval/oneTBB.json --judge claude-cli/sonnet
+  --out eval/oneTBB.json --judge claude-cli/sonnet
 ```
 
 `--model` takes what `claude --model` takes: an alias (`haiku`, `sonnet`,

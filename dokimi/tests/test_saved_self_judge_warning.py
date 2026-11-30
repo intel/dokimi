@@ -77,23 +77,23 @@ def _judge_argv(tmp_path):
     j = ["--judge", "openai/gpt-6.1-sol"]
     return {
         "dokimi.commands.judge_reliability": [
-            ["eval", "score", "pairwise", "--answers", a, "--output", out, *j],
-            ["eval", "score", "checklist", "--answers", a, "--questions", q, "--output", out, *j],
-            ["eval", "judge", "wording", "--answers", a, "--output", out, *j],
+            ["eval", "score", "pairwise", "--answers", a, "--out", out, *j],
+            ["eval", "score", "checklist", "--answers", a, "--questions", q, "--out", out, *j],
+            ["eval", "judge", "wording", "--answers", a, "--out", out, *j],
             ["eval", "judge", "agreement", "--answers", a, "--no-stored", "--judge", "openai/gpt-6.1-sol",
-             "--output", out],
+             "--out", out],
         ],
         "dokimi.commands.evaluate": [
-            ["eval", "judge", "validate", "--answers", a, "--output", out, *j],
+            ["eval", "judge", "validate", "--answers", a, "--out", out, *j],
             ["eval", "score", "ragas", "--answers", a, "--ragas-provider", "openai",
              "--ragas-model", "gpt-6.1-sol"],
         ],
         "dokimi.utils": [
-            ["eval", "score", "reference", "--answers", a, "--questions", q, "--output", out, *j],
+            ["eval", "score", "reference", "--answers", a, "--questions", q, "--out", out, *j],
         ],
         "dokimi.commands.questions": [
-            ["eval", "questions", "analyze", "--questions", q, "--product", "L", "--output", out],
-            ["eval", "questions", "review", "--questions", q, "--product", "L", "--output", out],
+            ["eval", "questions", "analyze", "--questions", q, "--product", "L", "--out", out],
+            ["eval", "questions", "review", "--questions", q, "--product", "L", "--out", out],
         ],
     }
 
@@ -142,7 +142,7 @@ def test_reference_with_no_judge_does_not_warn(tmp_path, monkeypatch):
     monkeypatch.setattr(dokimi.utils, "warn_recorded_self_judge", lambda *a, **k: calls.append(a) or real(*a, **k))
     args = parse_args(["eval", "score", "reference", "--answers", str(_arms_file(tmp_path)),
                        "--questions", str(_questions_file(tmp_path)), "--no-judge",
-                       "--output", str(tmp_path / "o.json")])
+                       "--out", str(tmp_path / "o.json")])
     try:
         args.func(args)
     except (SystemExit, ValueError):  # InputError is a ValueError; main turns it into exit 2
@@ -157,7 +157,7 @@ def test_validate_pairwise_checks_the_escalation_judge(tmp_path, monkeypatch):
     monkeypatch.setattr(evaluate, "warn_recorded_self_judge", _stop_recording(seen))
     args = parse_args(["eval", "judge", "validate", "--answers", str(_arms_file(tmp_path)),
                        "--mode", "pairwise", "--judge", "anthropic/claude-sonnet-5-5", "--escalate-model", "gpt-6.1-sol",
-                       "--escalate-provider", "openai", "--output", str(tmp_path / "o.json")])
+                       "--escalate-provider", "openai", "--out", str(tmp_path / "o.json")])
     with pytest.raises(Stop):
         args.func(args)
     assert ("gpt-6.1-sol", "openai") in seen
@@ -170,7 +170,7 @@ def test_pairwise_checks_the_escalation_judge_too(tmp_path, monkeypatch):
     monkeypatch.setattr(judge_reliability, "warn_recorded_self_judge", _stop_recording(seen))
     args = parse_args(["eval", "score", "pairwise", "--answers", str(_arms_file(tmp_path)),
                        "--judge", "anthropic/claude-sonnet-5-5", "--escalate-model", "gpt-6.1-sol",
-                       "--escalate-provider", "openai", "--output", str(tmp_path / "o.json")])
+                       "--escalate-provider", "openai", "--out", str(tmp_path / "o.json")])
     with pytest.raises(Stop):
         args.func(args)
     assert ("gpt-6.1-sol", "openai") in seen
@@ -207,7 +207,7 @@ def test_validate_with_a_typed_scorer_does_not_warn(tmp_path, monkeypatch):
     monkeypatch.setattr(evaluate, "warn_recorded_self_judge", _stop_recording(seen))
     args = parse_args(["eval", "judge", "validate", "--answers", str(_arms_file(tmp_path)),
                        "--scorer", "typed:laya", "--judge", "openai/gpt-6.1-sol",
-                       "--output", str(tmp_path / "o.json")])
+                       "--out", str(tmp_path / "o.json")])
     with pytest.raises(Stop):
         args.func(args)
     assert seen == []
@@ -224,7 +224,7 @@ def test_questions_review_on_an_answers_file_does_not_take_the_answer_model_as_g
 
     monkeypatch.setattr(questions, "warn_recorded_self_judge", stop)
     args = parse_args(["eval", "questions", "review", "--questions", str(_arms_file(tmp_path)),
-                       "--product", "L", "--output", str(tmp_path / "o.json")])
+                       "--product", "L", "--out", str(tmp_path / "o.json")])
     with pytest.raises(Stop):
         args.func(args)
     assert not seen[0].get("model")
@@ -251,7 +251,7 @@ def test_checklist_on_a_binary_answers_file_refuses_without_warning(tmp_path, ca
                                                   "answer": "a" + LONG}]}), encoding="utf-8")
     args = parse_args(["eval", "score", "checklist", "--answers", str(p), "--questions",
                        str(_questions_file(tmp_path)), "--judge", "openai/gpt-6.1-sol",
-                       "--output", str(tmp_path / "o.json")])
+                       "--out", str(tmp_path / "o.json")])
     with pytest.raises((SystemExit, ValueError)):  # InputError is a ValueError; main turns it into exit 2
         args.func(args)
     assert WARN not in capsys.readouterr().err

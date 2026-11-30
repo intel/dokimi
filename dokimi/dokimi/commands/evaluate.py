@@ -502,7 +502,7 @@ def register(sub, positive_int):
     score_p.add_argument("--answers", required=True, help="Path to answers JSON file")
     cli_flags.add(score_p, "run_name", "--name", default=None, dest="run_id", metavar="NAME",
                   help="Run name (e.g. gpt4o). Sets output to results/{product}_{name}/eval/{product}.json")
-    score_p.add_argument("--output", default=None, help="Output file (default: eval/{product}.json)")
+    cli_flags.add(score_p, "output", "--out", dest="output", default=None, help="Output file (default: eval/{product}.json)")
     add_model_flag(
         score_p, "--judge", dest="judge_model", provider_dest="judge_provider",
         providers=JUDGE_PROVIDERS, default_model=JUDGE_MODEL_FOR_PROVIDER, default_provider=DEFAULT_JUDGE_PROVIDER,
@@ -530,7 +530,7 @@ def register(sub, positive_int):
         "grounding", help="Reference-free grounding/citation metrics with confidence intervals"
     )
     grounding_p.add_argument("--answers", required=True, help="Path to answers JSON file")
-    grounding_p.add_argument("--output", default=None, help="Output JSON report path")
+    cli_flags.add(grounding_p, "output", "--out", dest="output", default=None, help="Output JSON report path")
     grounding_p.add_argument("--threshold", type=float, default=0.5,
                              help="Grounding score above which an answer counts as grounded (default: 0.5)")
     grounding_p.set_defaults(func=cmd_eval_grounding)
@@ -596,7 +596,7 @@ def register(sub, positive_int):
                                  "longer than that and get truncated)")
     validity_p.add_argument("--typed-threads", type=positive_int, default=None, dest="typed_threads",
                             help="CPU threads for a typed arm (default: torch's own)")
-    validity_p.add_argument("--output", default=None, help="Output JSON report path")
+    cli_flags.add(validity_p, "output", "--out", dest="output", default=None, help="Output JSON report path")
     validity_p.set_defaults(func=cmd_eval_judge_validity)
 
     from dokimi.commands import judge_reliability
@@ -626,7 +626,7 @@ def register(sub, positive_int):
     panel_p = score_sub.add_parser("panel", help="Score answers using a multi-judge panel")
     panel_p.add_argument("--answers", required=True, help="Path to answers JSON file")
     panel_p.add_argument("--product", required=True, help="Product name (e.g., oneTBB)")
-    panel_p.add_argument("--output", default=None, help="Output file (default: eval/{product}_panel.json)")
+    cli_flags.add(panel_p, "output", "--out", dest="output", default=None, help="Output file (default: eval/{product}_panel.json)")
     add_model_flag(
         panel_p, "--model", dest="model", provider_dest="provider",
         providers=ANSWER_PROVIDERS, default_model=DEFAULT_JUDGE_MODEL, default_provider=DEFAULT_JUDGE_PROVIDER,
