@@ -707,5 +707,3 @@ def _validate_unique_cell_filenames(cells) -> None:
                 f"{seen[safe_name]!r} and {cell.name!r} both map to {safe_name!r}"
             )
         seen[safe_name] = cell.name
-
-

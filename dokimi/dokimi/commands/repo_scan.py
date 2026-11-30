@@ -15,8 +15,6 @@ import sys
 from dokimi.utils import InputError, read_json_input
 
 
-
-
 def loaded_with_default(tree, manifest) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """The rules and the Markdown ``@`` imports Claude Code loads with the default guidance, and the warnings of the rules
     budget does not count (a linked ``.claude/rules``); for a written manifest the rules and imports are () and the
@@ -191,12 +189,6 @@ def _listed(tree, listed: set[str], path: str) -> str | None:
     except (SourceError, OSError, ValueError):
         return None
     return target if target in listed else None
-
-
-
-
-
-
 
 
 def baseline_from(args: argparse.Namespace, payload: dict) -> None:

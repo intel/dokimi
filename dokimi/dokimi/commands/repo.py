@@ -25,8 +25,6 @@ from dokimi.utils import InputError, read_json_input
 
 
 
-
-
 def _open_tree(source: RepoSource, args: argparse.Namespace):
     """The source's tree, cloned into ``--cache-dir`` when remote: a bad ``--cache-dir`` or a pinned local path that is not the repository root is a usage error (2); a clone, fetch or pin resolution failure is 1."""
     from dokimi.repos import SourceError, open_source
@@ -159,8 +157,6 @@ def cmd_repo_scan(args: argparse.Namespace) -> None:
     scan_gate(payload, gate)  # runs first: an invalid --static still gets the incomplete reason
     if static_errors:
         sys.exit(1)
-
-
 
 
 def _print_structure(section: dict[str, Any] | None) -> None:
@@ -353,8 +349,6 @@ def _manifest_id(label: str) -> str:
     name = re.split(r"[/:]", label.rstrip("/"))[-1].split("@")[0].removesuffix(".git").lower()
     name = re.sub(r"[^a-z0-9._-]+", "-", name).strip("-._")
     return name or "repo"
-
-
 
 
 def register(sub, positive_int, eval_sub) -> None:

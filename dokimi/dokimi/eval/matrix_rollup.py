@@ -140,5 +140,3 @@ def _pair_key(data: dict[str, Any]) -> tuple[Any, ...]:
         (data.get("run_config") or {}).get("session_turns"),
         (data.get("run_config") or {}).get("turn_reminder"),
     )
-
-
