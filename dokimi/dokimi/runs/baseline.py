@@ -121,13 +121,15 @@ def _cannot_lock(directory: Path, exc: OSError) -> InputError:
 def _take(directory: Path, flags: int, shared: bool) -> int:
     """Open ``directory/.lock`` with ``flags`` and lock it. Raises ``FileNotFoundError`` for a missing
     one, the caller's to judge, and ``InputError`` (:func:`_cannot_lock`) for any other failure."""
-    try:
-        fd = _open_unlinked(directory / LOCK, flags)
+    try:  # O_NONBLOCK: a FIFO would wait for a writer; flock blocks regardless of it
+        fd = _open_unlinked(directory / LOCK, flags | getattr(os, "O_NONBLOCK", 0))
     except FileNotFoundError:
         raise
     except OSError as exc:
         raise _cannot_lock(directory, exc) from exc
     try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError(errno.EINVAL, "not a regular file")
         _lock(fd, shared=shared)  # ENOLCK on a file system that does not lock
     except OSError as exc:
         os.close(fd)

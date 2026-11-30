@@ -557,6 +557,20 @@ def test_a_lock_that_cannot_be_opened_exits_2(root, monkeypatch, capsys, argv):
     assert _pointer(root, "main") == A + "\n"
 
 
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="a FIFO is a POSIX file")
+@pytest.mark.parametrize("argv", [["baseline", "list"], ["baseline", "save", "main", B],
+                                  ["gc", "--older-than", "0d", "--keep-baselines"]])
+def test_a_fifo_lock_exits_2_and_is_never_waited_on(root, monkeypatch, capsys, argv):
+    # docs/runs.md, Exit codes: a .lock that cannot be locked; opening a FIFO would block
+    _run(monkeypatch, capsys, "baseline", "save", "main", A)
+    (root / ".baselines" / ".lock").unlink()
+    os.mkfifo(root / ".baselines" / ".lock")
+
+    assert _run(monkeypatch, capsys, *argv)[::2] == (
+        2, "Error: results/.baselines/: cannot lock: not a regular file\n")
+    assert _pointer(root, "main") == A + "\n" and (root / "b" / "arms.json").exists()
+
+
 def test_runs_list_does_not_walk_the_pointers(root, monkeypatch, capsys):
     _run(monkeypatch, capsys, "baseline", "save", "main", A)
 
