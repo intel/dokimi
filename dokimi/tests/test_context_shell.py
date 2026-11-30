@@ -321,6 +321,21 @@ def test_a_quoted_parenthesis_in_a_substitution_hides_no_redirect():
     assert written_files('echo "$(printf \')\')" > out.txt') == ["out.txt"]
 
 
+@pytest.mark.parametrize("command, words", [
+    ("printf $'don\\'t' $(echo a b)", ["printf", "$'don\\'t'", "SUBST"]),
+    ("printf $'don\\'t' | tee out.txt", ["printf", "$'don\\'t'", "|", "tee", "out.txt"]),
+    ("printf $'a b' > out.txt", ["printf", "$'a b'", ">", "out.txt"]),
+    ("printf $'a\\'b' $'c\\'d' > out.txt", ["printf", "$'a\\'b'", "$'c\\'d'", ">", "out.txt"]),
+    ("printf x$'a\\'b'y 0 > out.txt", ["printf", "x$'a\\'b'y", "0", ">", "out.txt"]),
+    ("printf $'a\\\\' $'b' >> out.txt", ["printf", "$'a\\\\'", "$'b'", ">>", "out.txt"]),
+    ("printf \"$'a b\" 'c d'", ["printf", "$'a b", "c d"]),
+    ("echo \ue0007\ue001 $'a'", ["echo", "\ue0007\ue001", "$'a'"]),
+])
+def test_tokens_read_an_ansi_c_string_as_one_word_with_its_text(command, words):
+    """#1376: shlex has no ANSI-C quoting, so the escaped apostrophe left a quote open and ``tokens`` fell back to ``str.split``."""
+    assert shell.tokens(command) == words
+
+
 def test_a_shell_write_is_an_edit_for_edit_matchers_only():
     ev = _events("Bash", {"command": "sed -i s/a/b/ f"})[0]
     assert Matcher(tools=("Edit",))(ev) and not Matcher(tools=("Read",))(ev)

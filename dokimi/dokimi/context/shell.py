@@ -206,13 +206,15 @@ def segments(command: str) -> list[str]:
 def tokens(segment: str) -> list[str]:
     """Shell words with unquoted operators (``|``, ``>``, ``>>``, ``2>&1``) as their own tokens, so a
     ``>`` or ``|`` inside quotes stays part of a word."""
-    lex = shlex.shlex(_mask(segment), posix=True, punctuation_chars=True)
+    held: list[str] = []  # shlex has no ANSI-C quoting: a `$'...'` string is one placeholder word for it, put back after
+    lex = shlex.shlex(_mask(segment, held), posix=True, punctuation_chars=True)
     lex.whitespace_split = True
     lex.commenters = ""  # `$#` and `${#x}` are words; comments were already cut by split_commands
     try:
-        return list(lex)
+        words = list(lex)
     except ValueError:
         return segment.split()
+    return [_HELD.sub(lambda m: held[int(m[1])] if int(m[1]) < len(held) else m[0], w) for w in words]
 
 
 class _Cases:
@@ -282,9 +284,21 @@ def _substitution_end(text: str, j: int, drops: list[int]) -> int:
     return j
 
 
-def _mask(text: str) -> str:
+_HELD = re.compile("\\ue000(\\d+)\\ue001")  # a held `$'...'` string: its index in the list `_mask` was given, between two private-use characters
+
+
+def _hold(piece: str, held: list[str] | None) -> str:
+    """``piece`` as it is, or when ``held`` is given, one placeholder word for it, with the piece appended to ``held``."""
+    if held is None:
+        return piece
+    held.append(piece)
+    return f"\ue000{len(held) - 1}\ue001"
+
+
+def _mask(text: str, held: list[str] | None = None) -> str:
     """``text`` with each ``$(...)`` and backtick substitution replaced by one word, so its inner
-    spaces, ``;`` and ``&&`` are not read as this command's."""
+    spaces, ``;`` and ``&&`` are not read as this command's. With ``held``, each ``$'...'`` string is replaced by
+    one placeholder word too, and appended to ``held``."""
     out, i, depth, quote = [], 0, 0, ""
     while i < len(text):
         ch = text[i]
@@ -296,7 +310,7 @@ def _mask(text: str) -> str:
             quote = "" if ch == quote else quote
         elif ch == "$" and text[i + 1:i + 2] == "'":
             end = _ansi_c_end(text, i)
-            out.append(text[i:end])
+            out.append(_hold(text[i:end], held))
             i = end
             continue
         elif ch in "'\"" and not depth:
