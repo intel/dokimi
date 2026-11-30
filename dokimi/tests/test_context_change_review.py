@@ -127,3 +127,22 @@ def test_a_subagent_that_may_move_the_shell_changes_parent_cwd_confidence(comman
 def test_normalized_edit_cannot_distinguish_a_write_from_an_edit():
     run = run_from_events([{"kind": "edit", "path": "tests/new.py"}])
     assert run.actions() == ["Edit(new.py)"] and run.events[0].change == ""
+
+
+@pytest.mark.parametrize("setting, target, label", [
+    ("CDPATH=/elsewhere;", "tests", ""),
+    ("export CDPATH=/elsewhere &&", "tests", ""),
+    ("CDPATH=/elsewhere; CDPATH=;", "tests", "modify"),
+    ("CDPATH=/elsewhere; unset CDPATH;", "tests", "modify"),
+    ("CDPATH=/elsewhere;", "./tests", "modify"),
+    ("CDPATH=/elsewhere;", "/w/tests", "modify"),
+    ("CDPATH=:;", "tests", "modify"),
+    ("CDPATH=/elsewhere env true;", "tests", "modify"),
+    ("(CDPATH=/elsewhere);", "tests", "modify"),
+    ("CDPATH=/elsewhere; false && CDPATH=;", "tests", ""),
+    ("CDPATH=/elsewhere; false && unset CDPATH;", "tests", ""),
+])
+def test_an_explicit_shell_cdpath_can_affect_later_cd_in_that_call(setting, target, label):
+    run = parse_run(_trace_in_workspace(("Read", {"file_path": "/w/tests/a.py"}),
+                                        ("Bash", {"command": f"{setting} cd {target} && echo > a.py"})))
+    assert run.events[-1].change == label

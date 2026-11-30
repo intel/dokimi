@@ -167,6 +167,8 @@ The label is made from the trace alone, in the order its calls were made:
   an unresolved directory change receives no label. A later Bash call starts at an
   unknown directory if an earlier call may have moved its shell. An explicit `CDPATH`
   that may search other directories makes a bare relative `cd` target unknown.
+  This includes temporary assignments before `cd`, standalone assignments and
+  exports earlier in the same Bash call.
 
 `change` is a reserved key: it is not an input regex, and a value other than `add`
 or `modify` is refused. A matcher with `change` and no `tool` matches any write

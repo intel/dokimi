@@ -418,26 +418,45 @@ def write_directories(parts: list[tuple[str, str]], initial: str | None) -> tupl
     """Directories for file identity in a split call. A literal ``cd <path> &&`` anchors
     the remaining commands in its list. The ending directory is unknown if the call may have moved it.
     """
-    directory: str | None = initial
-    out: list[str | None] = []
-    outer: list[tuple[str | None, bool]] = []
-    moved = False
-    previous = ""
+    dirs = _WriteDirectories(initial)
+    out = []
     for segment, separator in parts:
+        out.append(dirs.directory)
+        dirs.step(segment, separator)
+    return out, dirs.after()
+
+
+class _WriteDirectories:
+    def __init__(self, initial: str | None) -> None:
+        self.directory = initial
+        self.moved = False
+        self.cdpath = False
+        self.previous = ""
+        self.outer: list[tuple[str | None, bool, bool]] = []
+
+    def step(self, segment: str, separator: str) -> None:
         opens, closes = parens(segment)
-        outer.extend([(directory, moved)] * opens)
-        out.append(directory)
-        words, cdpath = _directory_words(segment)
+        self.outer.extend([(self.directory, self.moved, self.cdpath)] * opens)
+        words, prefix = _directory_words(segment)
         if words and separator != "&":
-            anchors = separator == "&&" and previous != "||"
-            directory = _literal_cd(directory, words, segment, cdpath) if anchors else None
-            moved = True
-        for _ in range(min(closes, len(outer))):
-            directory, moved = outer.pop()
-        if moved and separator != "&&":
-            directory = None
-        previous = separator
-    return out, None if moved else initial
+            anchors = separator == "&&" and self.previous != "||"
+            self.directory = _literal_cd(self.directory, words, segment, self.cdpath if prefix is None else prefix) if anchors else None
+            self.moved = True
+        elif separator != "&":
+            self.track_cdpath(segment)
+        for _ in range(min(closes, len(self.outer))):
+            self.directory, self.moved, self.cdpath = self.outer.pop()
+        if self.moved and separator != "&&":
+            self.directory = None
+        self.previous = separator
+
+    def track_cdpath(self, segment: str) -> None:
+        setting = _cdpath_setting(clean(segment))
+        if setting is not None:
+            self.cdpath = setting or (self.previous in ("&&", "||") and self.cdpath)
+
+    def after(self) -> str | None:
+        return None if self.moved else self.directory
 
 
 _DIRECTORY_COMMANDS = {"cd", "pushd", "popd", "source", ".", "eval"}
@@ -447,10 +466,10 @@ _WORD_END = re.compile(r"[\s|&;<>()]")
 _TIMED = re.compile(r"^time(?=\s|$)(?:\s+-p(?=\s|$))?(?:\s+--(?=\s|$))?\s*")
 
 
-def _after_assignment_prefix(text: str) -> tuple[str, bool]:
+def _after_assignment_prefix(text: str) -> tuple[str, bool | None]:
     """Read the unquoted name and operator, then skip the value with shell quote scopes."""
     start = 0
-    cdpath = False
+    cdpath = None
     while assignment := _ASSIGNMENT.match(text, start):
         start = _assignment_value_end(text, assignment.end())
         if assignment.group("name") == "CDPATH":
@@ -473,14 +492,14 @@ def _assignment_value_end(text: str, start: int) -> int:
     return len(text)
 
 
-def _directory_words(segment: str) -> tuple[list[str], bool]:
+def _directory_words(segment: str) -> tuple[list[str], bool | None]:
     text = clean(segment)
     timed = _TIMED.match(text)
     suffix = text[timed.end():] if timed else text
     command, cdpath = _after_assignment_prefix(suffix)
     words = tokens(command)
     if "|" in words:
-        return [], False
+        return [], None
     if words[:1] in (["builtin"], ["command"]):
         offset = 2 if words[1:2] in (["--"], ["-p"]) else 1
         words = words[offset:]
@@ -488,6 +507,32 @@ def _directory_words(segment: str) -> tuple[list[str], bool]:
         return words, cdpath
     return [], cdpath
 
+
+
+def _cdpath_setting(text: str) -> bool | None:
+    """Whether a standalone assignment, export or unset leaves a directory search."""
+    rest, prefix = _after_assignment_prefix(text)
+    if not rest:
+        return prefix
+    if match := re.match(r"^export[ \t]+", rest):
+        return _exported_cdpath(rest[match.end():])
+    words = tokens(rest)
+    if words[:1] == ["unset"] and "CDPATH" in words[1:] and not any(word.startswith("-") for word in words[1:]):
+        return False
+    return None
+
+
+def _exported_cdpath(operands: str) -> bool | None:
+    # Each operand is one shell word, even when its value holds quoted or substituted spaces.
+    setting = None
+    while operands:
+        end = _assignment_value_end(operands, 0)
+        if not end:
+            break
+        word, operands = operands[:end], operands[end:].lstrip()
+        if word.startswith(("CDPATH=", "CDPATH+=")):
+            _, setting = _after_assignment_prefix(word)
+    return setting
 
 def _literal_cd(directory: str | None, words: list[str], segment: str, cdpath: bool) -> str | None:
     if words[:1] != ["cd"] or re.match(r"^\s*!\s", segment):
