@@ -150,7 +150,8 @@ def run_sensitivity(gold: Candidate, competitors: list[Candidate], queries: list
 
     Arms run in order and stop at a spend limit, an unpriced call, or a permanent error.
     Completed ablations are reported even if their last reply stopped the run. The result
-    carries ``partial`` if any planned calls were left unmade.
+    carries ``partial`` if any planned calls were left unmade. A baseline with no reply ends
+    the run before any ablation: nothing could be paired with it.
     """
     plan = arm_plan(gold, competitors)
     calls_per_arm = len(queries) * repeats
@@ -181,6 +182,8 @@ def run_sensitivity(gold: Candidate, competitors: list[Candidate], queries: list
     result["baseline"]["errors"] = _error_rows(base)
     if "cap_stop" in base:
         return _stopped(result, base, done_calls, planned)
+    if base["selection_rate"] is None:
+        return result
     for (_label, field), ablation in zip(plan[1:], ablations(gold.description), strict=True):
         arm = model_routing(field, queries, client=client, gold=0, seed=seed, repeats=repeats)
         done_calls += arm["n_calls"]

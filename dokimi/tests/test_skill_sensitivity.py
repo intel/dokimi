@@ -380,6 +380,32 @@ def test_the_command_reports_ablation_transport_failures(tmp_path, monkeypatch, 
         assert sentence["delta"] == 0.0
 
 
+def test_a_baseline_with_no_reply_runs_no_ablation(tmp_path, monkeypatch, capsys):
+    artifact, competitors, queries = _field(tmp_path)
+    out = tmp_path / "sensitivity.json"
+    calls = []
+
+    def provider(prompt, model, **kwargs):
+        calls.append(prompt)
+        raise RuntimeError("503 Service Unavailable")
+
+    monkeypatch.setattr(llm, "llm_call_with_usage", provider)
+    args = _parse("skill", "sensitivity", artifact, "--competitors", *competitors,
+                  "--queries", str(queries), "--model", "selector-m", "--out", str(out),
+                  "--reps", "2", "--max-usd", "1")
+    with pytest.raises(SystemExit, match="no shared queries"):
+        args.func(args)
+
+    saved = json.loads(out.read_text(encoding="utf-8"))
+    assert len(calls) == len(QUERIES) * 2  # the baseline only
+    assert saved["status"] == "failed"
+    assert "partial" not in saved and "partial" not in saved["sensitivity"]
+    assert saved["sensitivity"]["baseline"]["selection_rate"] is None
+    assert saved["sensitivity"]["baseline"]["n_failed"] == len(QUERIES) * 2
+    assert saved["sensitivity"]["sentences"] == []
+    assert "503" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize("n_sentences", [1, 2])
 def test_a_final_unpriced_reply_is_kept_in_its_completed_ablation(tmp_path, monkeypatch, n_sentences):
     description = "Fix failed builds." + (" Read the CI log." if n_sentences == 2 else "")

@@ -42,8 +42,8 @@ differs.
 
 The baseline and each completed ablation record `n_failed` and the failed repeats in `errors`.
 The command prints a warning for each arm with failures. A run exits with `status: failed` in
-the saved result when call failures leave the baseline without a reply or an ablation without a
-shared query. Estimates with shared queries still use the replies that arrived.
+the saved result when call failures leave the baseline without a reply (the run then stops
+before any ablation, since none could be paired) or an ablation without a shared query. Estimates with shared queries still use the replies that arrived.
 
 ## What it is not
 
