@@ -70,6 +70,8 @@ See [user-flow.md](user-flow.md) for target/generalization rules.
 
 ## Pipeline
 
+On the 0.2.0 release the `--out` flags in these steps are `--output`; `--out` needs a source checkout of main.
+
 Commands use the installed CLI. For source-relative paths, run from the inner `dokimi/` package directory, not the outer checkout root. Use
 `--help` on any subcommand for the full option list.
 
