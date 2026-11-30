@@ -123,8 +123,12 @@ class MemoryStore:
         starts = [m.start() for m in re.finditer("\n", text)]  # a link may run over a line break: find its line by offset
         begin = [0, *(s + 1 for s in starts)]
         titles = _title_spans(lines, begin, defs)  # a closed title holds no link
-        for m in _MD_LINK.finditer(text):
-            if _has_opener(text, m.start()) and not any(lo <= m.start() < hi for lo, hi in titles):
+        matches = list(_MD_LINK.finditer(text))
+        opened = _closing_openers(text, {m.start() for m in matches})
+        title_starts, title_ends = _merged(titles)
+        for m in matches:
+            i = bisect_right(title_starts, m.start()) - 1
+            if m.start() in opened and not (i >= 0 and m.start() < title_ends[i]):
                 found.append((bisect_right(starts, m.start()) + 1, m.group(1), True))
         defined: set[str] = set()
         for k, m in sorted(defs.items()):  # the first definition of a label is the one Markdown uses
@@ -512,7 +516,7 @@ def _used_labels(lines: list[str], source: list[str], defs: dict[int, re.Match])
     used: set[str] = set()  # the label that opens a definition is not a use of itself
     for k, line in enumerate(lines):
         d = defs.get(k)
-        spans = [m.span() for m in _MD_LINK.finditer(line)]  # a label inside a destination or title is no use
+        span_starts, span_ends = _merged([m.span() for m in _MD_LINK.finditer(line)])  # a label inside a destination or title is no use
         begin = d.end() if d else 0
         if d and d.end() > len(line):  # the destination is on the next line: the label line holds no use
             begin = len(line)
@@ -520,7 +524,8 @@ def _used_labels(lines: list[str], source: list[str], defs: dict[int, re.Match])
             begin = above.end() - len(lines[k - 1]) - 1  # the rest of that definition's line is its title
         labels = list(_MD_LABEL.finditer(line, begin))
         for j, m in enumerate(labels):
-            inside = any(start <= m.start() < end for start, end in spans)
+            at = bisect_right(span_starts, m.start()) - 1
+            inside = at >= 0 and m.start() < span_ends[at]
             text_of_explicit = j + 1 < len(labels) and labels[j + 1].start() == m.end()  # [text][label]: text is no use
             two = line + "\n" + lines[k + 1] if k + 1 < len(lines) else line  # a destination may start on the next line
             escaped = _escaped(line, m.start())  # \[label] opens no reference
@@ -587,6 +592,36 @@ def _has_opener(text: str, close: int) -> bool:
                 return True
             depth -= 1
     return False
+
+
+def _merged(spans: list[tuple[int, int]]) -> tuple[list[int], list[int]]:
+    """The starts and ends of ``spans`` (half-open) with the overlapping ones joined, sorted, for a bisect lookup."""
+    starts: list[int] = []
+    ends: list[int] = []
+    for lo, hi in sorted(spans):
+        if ends and lo <= ends[-1]:
+            ends[-1] = max(ends[-1], hi)
+        else:
+            starts.append(lo)
+            ends.append(hi)
+    return starts, ends
+
+
+def _closing_openers(text: str, closes: set[int]) -> set[int]:
+    """The offsets in ``closes`` for which ``_has_opener`` is true, from one left-to-right pass over ``text`` (#1262)."""
+    found: set[int] = set()
+    open_count = 0
+    for i, c in enumerate(text):
+        if c == "\n" and (i == 0 or text[i - 1] == "\n"):
+            open_count = 0  # a blank line ends the paragraph
+        elif c == "[" and not _escaped(text, i):
+            open_count += 1
+        elif c == "]" and not _escaped(text, i):
+            if open_count:
+                if i in closes:
+                    found.add(i)
+                open_count -= 1
+    return found
 
 
 def _fence_opener(line: str) -> str:
