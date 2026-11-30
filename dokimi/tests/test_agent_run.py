@@ -105,6 +105,31 @@ def test_checker_runs_when_a_failed_model_answer_mentions_an_auth_error(tmp_path
     assert row["verdict"] == "FAIL" and row["points"] == 75
 
 
+def test_cleanup_failure_keeps_checked_evidence(tmp_path, monkeypatch):
+    from dokimi.agent_run import runner
+
+    class LockedScratch:
+        def __init__(self, *, prefix, ignore_cleanup_errors=False):
+            self.ignore_cleanup_errors = ignore_cleanup_errors
+
+        def __enter__(self):
+            return str(tmp_path)
+
+        def __exit__(self, *exc):
+            if not self.ignore_cleanup_errors:
+                raise PermissionError("locked scratch file")
+
+    monkeypatch.setattr(runner.tempfile, "TemporaryDirectory", LockedScratch)
+    monkeypatch.setattr(Run, "_container", lambda *args: {
+        "verdict": "FAIL", "points": 75, "cost_usd": 0.1, "transcript": "session-00001/solver.jsonl",
+    })
+    run = Run([_task(tmp_path / "task")], [Agent("claude-code", "m")], Route("litellm", None, None),
+              "docker", 1, tmp_path / "runs")
+    [row] = run.execute()["sessions"]
+    assert row["verdict"] == "FAIL" and row["points"] == 75 and row["cost_usd"] == 0.1
+    assert row["transcript"] == "session-00001/solver.jsonl"
+
+
 def test_v15_usage_and_historical_checker_success_weight_tasks_before_groups():
     rows = [{"task": t, "group": g, "agent": "codex", "model": "m", "verdict": v, "points": p, "claimed": True}
             for t, g, v, p in [("fit", "Core", "PASS", 70), ("install", "Install", "FAIL", 60)]]

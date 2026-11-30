@@ -100,7 +100,7 @@ class Run:
         result_dir.mkdir()
         start = time.monotonic()
         try:
-            with tempfile.TemporaryDirectory(prefix="dokimi-agent-") as scratch:
+            with tempfile.TemporaryDirectory(prefix="dokimi-agent-", ignore_cleanup_errors=True) as scratch:
                 tmp = Path(scratch)
                 if adapter is None:
                     row = self._container(task, agent, tmp, result_dir)
@@ -109,7 +109,7 @@ class Run:
         except Unavailable as exc:
             row = inconclusive(str(exc))
         except (OSError, RuntimeError):
-            row = inconclusive("runner could not prepare, launch or clean up the session")
+            row = inconclusive("runner could not prepare or launch the session")
         return {
             "task": task.name, "group": task.metadata["usage_group"], "source": task.metadata.get("source"),
             "agent": agent.name, "model": agent.model, "arm": "base", "repeat": rep,
