@@ -1073,8 +1073,9 @@ patch that does not apply fails the oracle.
 each seeded bug (`mutants`). The agent's final answer ends with a fenced block `{"targets": [...]}`. The host
 restores the library sources (anything that is neither a test file, nor a BUILD or `.bzl` file) from the task base,
 or removes those the agent added, runs the targets and then every mutant, each applied with `git apply` (a mutant
-that does not apply is a grader error: the task is broken, and the grade is `error`, not a pass; one that does not
-build is a `build_error`, and one whose test run exits 3 is killed), in one idle container, as gated steps driven
+that does not apply is a grader error: the task is broken, and the grade is `error`, not a pass; this is checked
+once the targets pass on the pristine library, since the mutants run only after that; one that does not build is a
+`build_error`, and one whose test run exits 3 is killed), in one idle container, as gated steps driven
 by the host; it puts the agent's files back afterwards. Zero applicable mutants never pass. The oracle
 copies `oracle/` into the workspace and answers with `oracle_targets`.
 
