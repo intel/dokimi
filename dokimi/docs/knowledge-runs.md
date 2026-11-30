@@ -43,7 +43,7 @@ has the shape `arms run` writes for a comparison.
 ```bash
 python cli.py answers generate --product demo --questions questions/demo.json \
   --doc-source none --provider amazon-bedrock --model claude-haiku-5-5 \
-  --output knowledge/demo-answers.json
+  --out knowledge/demo-answers.json
 python cli.py eval score reference --answers knowledge/demo-answers.json \
   --questions questions/demo.json -o knowledge/demo-eval.json --no-judge
 ```
@@ -62,7 +62,7 @@ under `reference_scoring.summary`. Drop `--no-judge` to let the judge grade the 
 that ran: read `judge_unscored` before you compare it with a judged run.
 
 For a judge-only score with no checks, use `eval score pointwise --product demo --answers
-knowledge/demo-answers.json --output knowledge/demo-judged.json`. Its per-question rows have
+knowledge/demo-answers.json --out knowledge/demo-judged.json`. Its per-question rows have
 `with_docs: null`, and `delta` is `null` by design.
 
 ### Route B: a one-arm `arms.v1` run
@@ -89,7 +89,7 @@ also covers the login. It works on both routes:
 
 ```bash
 python cli.py answers generate --product demo --questions questions/demo.json \
-  --doc-source none --provider claude-cli --model sonnet --output knowledge/demo-cli.json
+  --doc-source none --provider claude-cli --model sonnet --out knowledge/demo-cli.json
 python cli.py arms run --product demo --questions questions/demo.json --arm baseline \
   --provider claude-cli --model sonnet --out knowledge/demo-cli-arms.json
 ```
@@ -108,7 +108,7 @@ login). `python cli.py backends` lists what dokimi can see, with no model call:
 
 ```bash
 python cli.py answers generate --product demo --questions questions/demo.json \
-  --doc-source none --provider copilot-cli --model claude-sonnet-4.5 --output knowledge/demo-copilot.json
+  --doc-source none --provider copilot-cli --model claude-sonnet-4.5 --out knowledge/demo-copilot.json
 ```
 
 The model name is passed to the CLI as given; dokimi does not check it against the CLI's

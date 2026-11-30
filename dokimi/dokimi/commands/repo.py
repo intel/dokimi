@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 import re
 import sys
 from pathlib import Path
@@ -21,7 +20,7 @@ from dokimi.commands.repo_skill_reach import add_skill_reach_parser
 from dokimi.exit_codes import EXIT_USAGE
 from dokimi.commands.repo_scan import (_loaded_with_default, _print_scan_text, _scan_gate, _scan_reason,
                                          _typecheck_or_exit)
-from dokimi.utils import InputError
+from dokimi.utils import InputError, read_json_input
 
 
 def _normalize_whitespace(text: str, max_len: int | None = 100) -> str:
@@ -127,10 +126,7 @@ def cmd_repo_validate(args: argparse.Namespace) -> None:
 
 
 def _read_static(path: str) -> Any:
-    try:
-        return json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError, RecursionError) as exc:  # ValueError: bad JSON or UTF-8
-        raise InputError(f"--static {path}: {exc}") from exc
+    return read_json_input(path, flag="--static")
 
 
 def cmd_repo_scan(args: argparse.Namespace) -> None:
@@ -168,6 +164,7 @@ def cmd_repo_scan(args: argparse.Namespace) -> None:
         cli_output.emit_leaf("repo scan", stamp("repo_readiness", dict(payload)),
                              status="failed" if failed else "complete",
                              reason=_scan_reason(payload, static_errors, gate) if failed else None,
+                             next_steps=[] if failed else [_budget_step(args)],
                              subjects=scan_subjects(payload),
                              summary={"claims": dict(payload["counts"]), "files": len(payload["files"]),
                                       "adapters": ", ".join(payload.get("adapters") or []) or "none"})
@@ -206,6 +203,17 @@ def _print_structure(section: dict[str, Any] | None) -> None:
               + ("" if m["in_guidance"] else ", not in guidance"))
 
 
+def _budget_step(args: argparse.Namespace) -> dict:
+    """The free next step of a complete ``repo scan`` or ``repo inspect`` document: ``repo budget`` on the same
+    source, with ``--cache-dir`` when it was given (#941)."""
+    from dokimi import cli_output
+
+    argv = ["dokimi", "repo", "budget", args.source]
+    if args.cache_dir:  # a value starting with "-" would be read as an option unless it is joined with "="
+        argv += [f"--cache-dir={args.cache_dir}"] if args.cache_dir.startswith("-") else ["--cache-dir", args.cache_dir]
+    return cli_output.free_step(argv, "Count the characters of guidance this source loads at the start of a session.")
+
+
 def cmd_repo_inspect(args: argparse.Namespace) -> None:
     """Static inspection: instruction files, check surfaces, launch risks, file inventory."""
     from dokimi.artifacts import save_artifact, stamp
@@ -228,7 +236,8 @@ def cmd_repo_inspect(args: argparse.Namespace) -> None:
                              status="failed" if failed else "complete",
                              reason=f"{c['error']} error(s)" + (f", {c['warning']} warning(s)" if args.fail_on == "warn"
                                                                  else "") + f" under --fail-on {args.fail_on}"
-                             if failed else None)
+                             if failed else None,
+                             next_steps=[] if failed else [_budget_step(args)])
     else:
         roots = sum(i["scope"] == "root" for i in payload["instructions"])
         print(f"{payload['repo']['tree']}: {len(payload['instructions'])} instruction files ({roots} root), "

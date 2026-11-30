@@ -11,10 +11,12 @@ from __future__ import annotations
 import argparse
 
 import shlex
+import sys
 
 import pytest
 
 from dokimi import cli, cli_flags, cli_routes
+from tests.cli_refusal import refusal
 
 
 def _tombstone(argv: list[str], capsys) -> str:
@@ -65,7 +67,7 @@ def _tombstone(argv: list[str], capsys) -> str:
 def test_an_old_spelling_tombstones_with_the_new_argv(old, new, capsys):
     text = _tombstone(old, capsys)
     assert " ".join(new) in text
-    assert text == "moved: dokimi " + " ".join(new) + "\n"  # exact: a stray token after the hint fails too
+    assert text.splitlines()[0] == "moved: dokimi " + " ".join(new)
     assert cli_flags.registry_problems() == []
 
 
@@ -99,6 +101,132 @@ def test_the_directory_move_applies_only_to_the_directory_leaves():
     assert cli_routes.moved_flags_argv(["repo", "run", "src", "--out", "d"]) == [
         "repo", "run", "src", "--out-dir", "d"]
     assert cli_routes.moved_flags_argv(["novelty", "atoms", "--out", "f"]) is None
+
+
+def _leaf_parsers() -> dict[tuple[str, ...], argparse.ArgumentParser]:
+    """Each leaf of the CLI tree (its argv path) with its parser."""
+    found: dict[tuple[str, ...], argparse.ArgumentParser] = {}
+
+    def walk(node: argparse.ArgumentParser, path: tuple[str, ...]) -> None:
+        subs = [a for a in node._actions if isinstance(a, argparse._SubParsersAction)]
+        if not subs:
+            if path:
+                found[path] = node
+            return
+        for name, sub in subs[0].choices.items():
+            walk(sub, (*path, name))
+
+    walk(cli.build_parser(), ())
+    return found
+
+
+_OUTPUT_LEAVES = {
+    ("answers", "generate"), ("eval", "import"), ("eval", "judge", "agreement"), ("eval", "judge", "validate"),
+    ("eval", "judge", "wording"), ("eval", "personas", "discover"), ("eval", "questions", "analyze"),
+    ("eval", "questions", "generate"), ("eval", "questions", "refine"), ("eval", "questions", "review"),
+    ("eval", "score", "checklist"), ("eval", "score", "grounding"), ("eval", "score", "pairwise"),
+    ("eval", "score", "panel"), ("eval", "score", "pointwise"), ("eval", "score", "reference"),
+    ("report", "generate"),
+}
+
+
+def test_the_output_move_applies_to_exactly_the_seventeen_leaves_that_wrote_one_file():
+    moved = {leaf for leaf in _leaf_parsers() if cli_routes.moved_flags_argv([*leaf, "--output", "x"]) is not None}
+    assert moved == _OUTPUT_LEAVES
+    assert _OUTPUT_LEAVES <= set(_leaves_with("--out"))  # each of them accepts the new spelling
+
+
+def test_the_retired_output_keeps_its_meaning_on_a_leaf_without_out():
+    # repo run has no --out-json or --out file: its --output is not a move, so it stays an argparse error
+    assert cli_routes.moved_flags_argv(["repo", "run", "src", "--output", "d"]) is None
+
+
+def _placeholder(action: argparse.Action) -> str:
+    if action.choices:
+        return str(next(iter(action.choices)))
+    return "1" if action.type is not None else "x"
+
+
+def _takes_value(action: argparse.Action | None) -> bool:
+    return action is not None and action.nargs != 0 and not isinstance(
+        action, (argparse._StoreTrueAction, argparse._StoreFalseAction, argparse._StoreConstAction,
+                 argparse._CountAction, argparse._HelpAction, argparse._VersionAction))
+
+
+def _action(parser: argparse.ArgumentParser, spelling: str) -> argparse.Action | None:
+    return next((a for a in parser._actions if spelling in a.option_strings), None)
+
+
+def _required_argv(parser: argparse.ArgumentParser) -> list[str]:
+    """The arguments a leaf must have to parse: its required options, positionals and required groups."""
+    argv: list[str] = []
+    for action in parser._actions:
+        if isinstance(action, (argparse._HelpAction, argparse._SubParsersAction)):
+            continue
+        if action.option_strings:
+            if action.required:
+                argv.append(action.option_strings[0])
+                if _takes_value(action):
+                    argv.append(_placeholder(action))
+        elif action.nargs in (None, "+"):
+            argv.append(_placeholder(action))
+    for group in parser._mutually_exclusive_groups:
+        if group.required and not any(a.required for a in group._group_actions):
+            first = group._group_actions[0]
+            argv.extend(first.option_strings[:1] or [])
+            if first.option_strings and _takes_value(first):
+                argv.append(_placeholder(first))
+    return argv
+
+
+@pytest.mark.parametrize("move", cli_flags.FLAG_MOVES, ids=lambda m: f"{m.old}->{m.new}")
+def test_a_move_prints_argv_that_parses_on_each_leaf_it_applies_to(move):
+    # a scoped move applies to its leaves (they must accept the new spelling); an unscoped one applies
+    # to the leaves that accept the new spelling, and elsewhere the old flag keeps its argparse error
+    failures = []
+    for leaf, parser in _leaf_parsers().items():
+        new_name, _, embedded = move.new.partition("=")
+        new_action = _action(parser, new_name)
+        if move.leaves and leaf not in move.leaves:
+            continue
+        if not move.leaves and new_action is None:
+            continue
+        old_tokens = [move.old, _placeholder(new_action)] if _takes_value(new_action) and not embedded else [move.old]
+        argv = [*leaf, *_required_argv(parser), *old_tokens]
+        printed = cli_routes.moved_flags_argv(argv)
+        if printed is None:
+            assert not move.leaves, f"{leaf} is listed for {move.old} but the move did not fire"
+            continue  # an unscoped move does not apply to a leaf that lacks the old spelling's target
+        try:
+            cli.build_parser().parse_args(printed)
+        except SystemExit:
+            failures.append(" ".join(printed))
+    assert not failures, failures[:5]
+
+
+def test_a_cycle_of_moves_stops_the_rewrite(monkeypatch):
+    monkeypatch.setattr(cli_routes, "FLAG_MOVES", (cli_flags.FlagMove("--a", "--b"), cli_flags.FlagMove("--b", "--a")))
+    # two moves, so two steps: --a -> --b -> --a, and the loop stops there
+    assert cli_routes.moved_flags_argv(["eval", "check", "--a", "x"]) == ["eval", "check", "--a", "x"]
+
+
+def test_the_flag_moves_form_no_cycle():
+    # a move that lands on a spelling that moves again is followed; a cycle would never terminate
+    graph = {}
+    for move in cli_flags.FLAG_MOVES:
+        graph.setdefault(move.old, set()).add(move.new.partition("=")[0])
+    seen: set[str] = set()
+
+    def visit(node: str, stack: tuple[str, ...]) -> None:
+        assert node not in stack, " -> ".join((*stack, node))
+        if node in seen:
+            return
+        for nxt in graph.get(node, ()):
+            visit(nxt, (*stack, node))
+        seen.add(node)
+
+    for start in graph:
+        visit(start, ())
 
 
 def test_a_moved_flag_before_the_delimiter_moves_and_the_positional_after_it_stays():
@@ -231,7 +359,6 @@ def test_eval_check_j_prefix_is_json_only():
 @pytest.mark.parametrize(("old", "new"), [
     (["repo", "validate", "src", "--fail-on-warning"], ["eval", "check", "--schema-only", "src", "--fail-on=warn"]),
     (["repo", "budget", "src", "--fail-on-warning"], ["repo", "budget", "src", "--fail-on=warn"]),
-    (["repo", "scan", "src", "--fail-on-fail"], ["repo", "scan", "src", "--fail-on=fail"]),
     (["repo", "inspect", "src", "--fail-on-error"], ["repo", "inspect", "src", "--fail-on=fail"]),
     (["eval", "triggers", "generate", "--catalog", "c", "--strict"],
      ["eval", "triggers", "generate", "--catalog", "c", "--fail-on=warn"]),
@@ -239,7 +366,44 @@ def test_eval_check_j_prefix_is_json_only():
     (["catalog", "trigger-set", "--strict"], ["eval", "triggers", "generate", "--fail-on=warn"]),
 ])
 def test_a_fail_on_spelling_tombstones_with_the_new_argv(old, new, capsys):
+    # Test-narrowed: repo scan now accepts the deprecated spelling, which the compatibility test exercises.
     assert " ".join(new) in _tombstone(old, capsys)
+
+
+@pytest.mark.parametrize(("guidance", "missing"), [
+    ("[README](README.md)", None),
+    ("[Guide](docs/missing.md)", "docs/missing.md"),
+    ("Use `/absent/gone.yaml`.", "/absent/gone.yaml"),
+])
+def test_repo_scan_temporary_gate_spelling_keeps_the_exit_code(tmp_path, capsys, monkeypatch, guidance, missing):
+    (tmp_path / "AGENTS.md").write_text(guidance + "\n", encoding="utf-8")
+    (tmp_path / "README.md").write_text("# Demo\n", encoding="utf-8")
+    argv = ["repo", "scan", str(tmp_path), "--json"]
+    for flag in ("--fail-on-fail", "--fail-on=fail"):
+        monkeypatch.setattr(sys, "argv", ["dokimi", *argv, flag])
+        with refusal() as outcome:
+            cli.main()
+        assert outcome.code == int(missing is not None)
+        captured = capsys.readouterr()
+        assert "repo_readiness.v1" in captured.out
+        assert ("deprecated" in captured.err) == (flag == "--fail-on-fail")
+        if missing is not None:
+            assert f"{missing} does not exist" in captured.out
+
+
+def test_retired_task_check_names_a_docker_free_schema_check(capsys):
+    text = _tombstone(["repo", "tasks", "check", "my repo", "--out", "runs"], capsys)
+    assert text.splitlines()[0] == "moved: dokimi eval check 'my repo' --out-dir runs"
+    args = cli.parse_args(shlex.split(text.splitlines()[1].split(": ", 1)[1])[1:])
+    assert args.schema_only and args.source == "my repo"
+
+
+def test_retired_task_check_preserves_the_source_and_manifest_after_options(capsys):
+    text = _tombstone(["repo", "tasks", "check", "--manifest-file", "custom.yaml", "--out", "runs",
+                       "--", "-my-repo"], capsys)
+    args = cli.parse_args(shlex.split(text.splitlines()[1].split(": ", 1)[1])[1:])
+    assert args.schema_only and args.source == "-my-repo" and args.manifest_file == "custom.yaml"
+    assert args.out == "repo-check"
 
 
 def test_a_fail_on_spelling_with_a_stray_value_suggests_no_malformed_replacement(capsys):
@@ -266,3 +430,38 @@ def test_each_fail_on_leaf_takes_only_the_level_it_gates_on():
     with pytest.raises(SystemExit) as exc:
         parser.parse_args(["repo", "scan", "src", "--fail-on", "warn"])
     assert exc.value.code == 2
+
+
+@pytest.mark.parametrize(("old", "new"), [
+    (["answers", "generate", "--product", "p", "--output", "a.json"],
+     ["answers", "generate", "--product", "p", "--out", "a.json"]),
+    (["eval", "score", "pointwise", "--product", "p", "--output=e.json"],
+     ["eval", "score", "pointwise", "--product", "p", "--out=e.json"]),
+    (["eval", "judge", "agreement", "--answers", "a.json", "--output", "cj.json"],
+     ["eval", "judge", "agreement", "--answers", "a.json", "--out", "cj.json"]),
+    (["report", "generate", "--product", "p", "--eval", "e.json", "--output", "r.md"],
+     ["report", "generate", "--product", "p", "--eval", "e.json", "--out", "r.md"]),
+    # `--view-format` is the render of the view file skill novelty analyze writes into --out-dir
+    (["skill", "novelty", "analyze", "--artifact", "skill:s", "--view-format", "md"],
+     ["skill", "novelty", "analyze", "--artifact", "skill:s", "--format", "md"]),
+])
+def test_the_output_and_view_spellings_tombstone_with_the_new_argv(old, new, capsys):
+    text = _tombstone(old, capsys)
+    assert text.splitlines()[0] == "moved: dokimi " + " ".join(new)
+
+
+def test_the_short_output_flag_stays_and_parses_as_out():
+    parser = cli.build_parser()
+    assert parser.parse_args(["eval", "import", "x.jsonl", "-o", "q.json"]).output == "q.json"
+    assert parser.parse_args(["eval", "import", "x.jsonl", "--out", "q.json"]).output == "q.json"
+    assert cli_routes.moved_flags_argv(["eval", "import", "x.jsonl", "-o", "q.json"]) is None
+
+
+def test_view_format_is_not_moved_on_a_leaf_that_has_no_view_file():
+    # on `arms run` the name is unknown: no tombstone that would name a `--format` the leaf does not take
+    assert cli_routes.moved_flags_argv(["arms", "run", "--view-format", "md"]) is None
+
+
+def test_the_format_of_the_view_parses_as_the_registry_spelling():
+    args = cli.build_parser().parse_args(["skill", "novelty", "analyze", "--artifact", "skill:s", "--format", "md"])
+    assert args.view_format == "md"

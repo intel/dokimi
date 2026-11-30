@@ -140,6 +140,7 @@ class RepoManifest:
     build_systems: tuple[str, ...] = ()
     process_metrics: dict[str, Counter] = field(default_factory=dict)
     probes: dict[str, tuple[str, ...]] = field(default_factory=dict)  # target -> patterns (repos/probes.py)
+    label_host: bool = False  # `repo run` runs a task the host misses, and records the miss (contract §4.3)
 
     @property
     def runnable(self) -> bool:
@@ -156,7 +157,7 @@ class RepoManifest:
         return self.eval_dir, self.tasks
 
     def in_eval_dir(self, path: str) -> bool:
-        return self.eval_dir is not None and _is_within(path, self.eval_dir)
+        return self.eval_dir is not None and is_within(path, self.eval_dir)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -179,6 +180,7 @@ class RepoManifest:
             "process_metrics": {name: {"regex": c.pattern.pattern, "match": c.field}
                                 for name, c in self.process_metrics.items()},
             **({"probes": {t: list(p) for t, p in self.probes.items()}} if self.probes else {}),
+            **({"label_host": True} if self.label_host else {}),
         }
 
 
@@ -257,7 +259,7 @@ def parse_manifest(raw: Any, path: str = "<manifest>") -> RepoManifest:
         missing = [k for k in _RUN_KEYS if k not in raw]
         raise ManifestError(path, [f"{', '.join(run_keys)} without {', '.join(missing)}: a manifest "
                                    "that runs tasks needs all of eval_dir, tasks and entry_points"])
-    needs_eval = [k for k in ("image", "explore_tasks", "process_metrics")
+    needs_eval = [k for k in ("image", "explore_tasks", "process_metrics", "label_host")
                   if isinstance(raw, dict) and k in raw and not run_keys]
     if needs_eval:
         raise ManifestError(path, [f"{', '.join(needs_eval)} without eval_dir, tasks and entry_points: "
@@ -318,6 +320,7 @@ def parse_manifest(raw: Any, path: str = "<manifest>") -> RepoManifest:
         build_systems=tuple(raw.get("build_systems") or ()),
         process_metrics=counters,
         probes=probes,
+        label_host=bool(raw.get("label_host", False)),
     )
 
 
@@ -423,7 +426,7 @@ def _check_eval_paths(tree: RepoTree, manifest: RepoManifest, report: RepoCheckR
         return
     if not tree.is_dir(eval_dir):
         report.errors.append(f"eval_dir does not exist: {eval_dir}")
-    elif not _is_within(manifest.path, eval_dir):
+    elif not is_within(manifest.path, eval_dir):
         report.warnings.append(
             f"manifest {manifest.path} is outside eval_dir {eval_dir}, "
             "so it stays visible to the agent"
@@ -432,7 +435,7 @@ def _check_eval_paths(tree: RepoTree, manifest: RepoManifest, report: RepoCheckR
         report.errors.append(f"image/dockerfile does not exist: {manifest.image.dockerfile}")
     if manifest.explore_tasks and not tree.is_dir(manifest.explore_tasks):
         report.errors.append(f"explore_tasks does not exist: {manifest.explore_tasks}")
-    elif manifest.explore_tasks and not _is_within(manifest.explore_tasks, eval_dir):
+    elif manifest.explore_tasks and not is_within(manifest.explore_tasks, eval_dir):
         report.errors.append(
             f"explore_tasks {manifest.explore_tasks} is outside eval_dir {eval_dir}; "
             "its reference answers would be visible to the agent"
@@ -461,7 +464,7 @@ def _check_guidance(tree: RepoTree, manifest: RepoManifest, report: RepoCheckRep
 
 def _check_tasks(tree: RepoTree, manifest: RepoManifest, files: list[str], report: RepoCheckReport) -> None:
     eval_dir, tasks = manifest.run_paths()
-    if not _is_within(tasks, eval_dir):
+    if not is_within(tasks, eval_dir):
         report.errors.append(
             f"tasks {manifest.tasks} is outside eval_dir {manifest.eval_dir}; "
             "task content would be visible to the agent"
@@ -720,5 +723,5 @@ def _norm(path: str) -> str:
     return PurePosixPath(path).as_posix().removeprefix("./").rstrip("/") or "."
 
 
-def _is_within(path: str, directory: str) -> bool:
+def is_within(path: str, directory: str) -> bool:
     return directory == "." or path == directory or path.startswith(directory.rstrip("/") + "/")

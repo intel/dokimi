@@ -123,6 +123,12 @@ CONCEPTS: tuple[Concept, ...] = (
                         meaning="neutral says the text may be irrelevant (the placebo-abstention control)"),),
     ),
     Concept(
+        name="judge-context",
+        help="what the judge is shown about an arm's treatment material",
+        canonical=(Flag("--judge-context", "{arm,baseline}", "choice",
+                        meaning="baseline shows the judge no material on any arm, the context a baseline arm's judge sees"),),
+    ),
+    Concept(
         name="cell",
         help="one cell of a matrix",
         canonical=(Flag("--cell", "k=v,...", "text", repeatable=True),),
@@ -198,6 +204,8 @@ CONCEPTS: tuple[Concept, ...] = (
             Flag("--retrieval-tokens", "N", "int", meaning="the tokens of docs retrieved per question"),
             Flag("--token-budgets", "F [F ...]", "float",
                  meaning="target token fractions for shortening candidates"),
+            Flag("--token-budget", "N", "int",
+                 meaning="the estimated-token ceiling of a static size check (docs llms-txt)"),
         ),
         banned=("--max-tokens", "--budgets"),
         note="--max-tokens meant retrieval in four leaves and output in eleven; FLAG_MOVES moves each leaf "
@@ -208,6 +216,7 @@ CONCEPTS: tuple[Concept, ...] = (
         help="where results go, and the machine-readable form",
         canonical=(
             Flag("--out", "FILE", "path", meaning="the primary artifact, always a file"),
+            Flag("-o", "FILE", "path", meaning="short form of --out"),
             Flag("--out-dir", "DIR", "path", meaning="the run directory"),
             Flag("--candidate-dir", "DIR", "path", meaning="a written skill or patch"),
             Flag("--json", kind="flag", meaning="cli_output.v1 on stdout"),
@@ -260,7 +269,8 @@ CONCEPTS: tuple[Concept, ...] = (
     Concept(
         name="timeout",
         help="time limits, per phase",
-        # F1b adds the phase prefix (#94 §2.4). Current repo leaves parse whole seconds.
+        # F1b adds the phase prefix (#94 §2.4): the phases are the network's (build, solve, verify).
+        # A bare SEC is the agent run (solve). The value is seconds with an optional phase prefix.
         canonical=(Flag("--timeout", "[PHASE=]SEC", "int"),),
         banned=("--grade-timeout", "--build-timeout"),
     ),
@@ -286,6 +296,8 @@ CONCEPTS: tuple[Concept, ...] = (
         help="what a run reads; the subject itself is a positional",
         canonical=(
             Flag("--tasks", "DIR|FILE", "path"),
+            Flag("--corpus", "FILE", "path", meaning="a saved external source corpus"),
+            Flag("--fixture", kind="flag", meaning="replay recorded agent answers"),
             Flag("--task", "ID", "text", repeatable=True, meaning="a filter on --tasks"),
             Flag("--questions", "FILE", "path"),
             Flag("--answers", "FILE", "path"),
@@ -296,9 +308,14 @@ CONCEPTS: tuple[Concept, ...] = (
         ),
         banned=("--product", "--library", "--libraries", "--target", "--root", "--repo-root",
                 "--tasks-root", "--subjects-root", "--questions-root", "--questions-from",
-                "--custom-questions", "--atoms", "--novelty-artifact", "--from-eval"),
+                "--atoms", "--novelty-artifact", "--from-eval", "--custom-questions"),
         note="The subject is a positional. --product, --library and --target name it, so new "
              "commands do not use them.",
+    ),
+    Concept(
+        name="repository_identity",
+        help="the logical repository that identifies findings across stored artifacts",
+        canonical=(Flag("--repository", "OWNER/REPO", "text"),),
     ),
     Concept(
         name="upstream",
@@ -424,18 +441,31 @@ class FlagMove:
     """An old spelling that moved: argv that uses it is tombstoned (exit 2, prints the new argv).
 
     ``leaves`` limits the move to those leaves (their argv paths), for a spelling that keeps
-    another meaning on other leaves. The empty tuple means every leaf.
+    another meaning on other leaves. The empty tuple means every leaf. ``prefix`` is put in front
+    of the old value: ``--build-timeout 5`` is ``--timeout build=5``.
     """
 
     old: str
     new: str
     leaves: tuple[tuple[str, ...], ...] = ()
+    prefix: str = ""
 
 
 FLAG_MOVES: tuple[FlagMove, ...] = (
     # Output concept (F1b): every directory is `--out-dir`, every JSON artifact is `--out`.
     FlagMove("--output-dir", "--out-dir"),
     FlagMove("--out-json", "--out"),
+    # the file every `--output` leaf writes, as `--out` (`-o` stays); other leaves keep their argparse error
+    FlagMove("--output", "--out", leaves=(
+        ("answers", "generate"), ("eval", "import"), ("eval", "judge", "agreement"), ("eval", "judge", "validate"),
+        ("eval", "judge", "wording"), ("eval", "personas", "discover"), ("eval", "questions", "analyze"),
+        ("eval", "questions", "generate"), ("eval", "questions", "refine"), ("eval", "questions", "review"),
+        ("eval", "score", "checklist"), ("eval", "score", "grounding"), ("eval", "score", "pairwise"),
+        ("eval", "score", "panel"), ("eval", "score", "pointwise"), ("eval", "score", "reference"),
+        ("report", "generate"),
+    )),
+    # The view file of `skill novelty analyze` is a render format, as `skill novelty view --format` is.
+    FlagMove("--view-format", "--format", leaves=(("skill", "novelty", "analyze"),)),
     # `--out` names a file everywhere else, so the directory leaves move on their own.
     FlagMove("--out", "--out-dir", leaves=(
         ("repo", "run"), ("repo", "reach"), ("repo", "skill-reach"),
@@ -464,10 +494,12 @@ FLAG_MOVES: tuple[FlagMove, ...] = (
     # Concurrency concept (F1b): how much runs at once; `-j` stays as its short form. The old
     # `--jobs` was on these three leaves only.
     FlagMove("--jobs", "--concurrency", leaves=(("catalog", "check"), ("eval", "check"), ("repo", "run"))),
+    # Inputs concept (F1b): a questions JSON file is `--questions FILE`. `evaluate` only: the other
+    # spellings of a questions file are not this one (`--questions-from` also takes a run directory).
+    FlagMove("--custom-questions", "--questions", leaves=(("evaluate",),)),
     # Fail-on concept (F1b): a gate on warnings or failures is `--fail-on {warn,fail}`. The moved
     # leaves gate on the level their old flag gated on; `--strict` keeps its other meanings.
     FlagMove("--fail-on-warning", "--fail-on=warn", leaves=(("eval", "check"), ("repo", "budget"))),
-    FlagMove("--fail-on-fail", "--fail-on=fail", leaves=(("repo", "scan"),)),
     FlagMove("--fail-on-error", "--fail-on=fail", leaves=(("repo", "inspect"),)),
     FlagMove("--strict", "--fail-on=warn", leaves=(("eval", "triggers", "generate"),)),
     # Run-name concept (F1b): the identity of a run directory. `--batch` is the batch directory's name on repo run.
@@ -490,6 +522,9 @@ FLAG_MOVES: tuple[FlagMove, ...] = (
     FlagMove("--estimate-only", "--dry-run", leaves=(
         ("catalog", "routing"), ("skill", "routing"), ("skill", "novelty", "analyze"),
     )),
+    # Timeout concept (F1b): the phase is a prefix of the value. A bare SEC on `repo run` stays the agent run.
+    FlagMove("--build-timeout", "--timeout", leaves=(("repo", "run"), ("eval", "check")), prefix="build="),
+    FlagMove("--grade-timeout", "--timeout", leaves=(("repo", "run"), ("eval", "check")), prefix="verify="),
     # Arm concept (F1b): a subject arm list is repeatable --arm; the old comma list is the same value.
     FlagMove("--arms", "--arm", leaves=(("arms", "run"), ("arms", "matrix-run"), ("explore", "run"))),
     # Harness concept (F1b): the list of harnesses a tasks run uses, repeatable or comma-separated.

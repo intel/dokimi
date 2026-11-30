@@ -7,12 +7,11 @@ from __future__ import annotations
 
 import argparse
 import sys
-import json
 from pathlib import Path
 from dokimi import cli_flags
 from dokimi.commands._output import exit_on_rejected
 from dokimi.exit_codes import EXIT_USAGE
-from dokimi.utils import InputError
+from dokimi.utils import InputError, read_json_input
 
 
 def _write_combined_report(args, regular_runs, golden_runs, run_ids, warnings) -> None:
@@ -119,12 +118,7 @@ def cmd_report_generate(args: argparse.Namespace) -> None:
     from dokimi.report import ReportGenerator
 
     # Load eval and questions
-    try:
-        eval_data = json.loads(Path(args.eval).read_text(encoding="utf-8"))
-    except OSError as exc:
-        raise InputError(f"cannot read {args.eval}: {exc}") from exc
-    except ValueError as exc:  # not UTF-8 or not JSON
-        raise InputError(f"{args.eval} is not valid JSON: {exc}") from exc
+    eval_data = read_json_input(args.eval, flag="--eval")
     # Every --format: a report of no evaluations has nothing to show, and an empty
     # eval means the run that wrote it judged nothing: a failed run, exit 1.
     evaluations = eval_data.get("evaluations", []) if isinstance(eval_data, dict) else eval_data
@@ -174,10 +168,34 @@ def cmd_report_generate(args: argparse.Namespace) -> None:
         print(report.split("---")[0])  # Print just the summary section
 
 
+def _refuse_absent_inputs(paths: list[str]) -> None:
+    """Exit 2 before anything is summarised: a path the user named that does not exist, or inputs holding no
+    document at all. An existing directory with no ``*.json`` beside other inputs stays a ``not_run`` row."""
+    from dokimi.report.summary import expand_inputs
+
+    if "" in paths:
+        raise InputError("input path is empty")
+    missing = []
+    for raw in paths:
+        try:
+            Path(raw).stat()
+        except (FileNotFoundError, NotADirectoryError):
+            missing.append(raw)
+        except (OSError, ValueError) as exc:
+            reason = (exc.strerror or str(exc)) if isinstance(exc, OSError) else str(exc)
+            raise InputError(f"cannot access {raw!r}: {reason}") from exc
+    if missing:
+        raise InputError(f"no such file or directory: {', '.join(missing)}")
+    if all(p.is_dir() for p in expand_inputs(paths)):  # a file, a pipe or a FIFO is read, whatever it holds
+        raise InputError(f"no *.json file to summarize in {', '.join(paths)}")
+
+
 def cmd_report_summary(args: argparse.Namespace) -> None:
-    """Merge cli_output.v1 documents into one summary. Exit 0 once written: the gate stays each leaf's own exit code."""
+    """Merge cli_output.v1 documents into one summary. Exit 2 on an absent input (a gate must not pass on a typo);
+    exit 0 once written, the gate staying each leaf's own exit code."""
     from dokimi.report.summary import render, summarize
 
+    _refuse_absent_inputs(args.inputs)
     text = render(summarize(args.inputs), args.format)
     if args.out:
         from dokimi.commands._output import write_text_or_exit
@@ -206,7 +224,7 @@ def register(sub, positive_int) -> None:
     gen_r_p.add_argument("--product", required=True, help="Product name (e.g., oneTBB)")
     gen_r_p.add_argument("--eval", required=True, help="Path to eval JSON file")
     gen_r_p.add_argument("--questions", required=True, help="Path to questions JSON file")
-    gen_r_p.add_argument("--output", default=None, help="Output file (default: reports/{product}.md)")
+    cli_flags.add(gen_r_p, "output", "--out", dest="output", default=None, help="Output file (default: reports/{product}.md)")
     gen_r_p.add_argument("--format", default="markdown", choices=["markdown", "json"], help="Output format")
     gen_r_p.set_defaults(func=cmd_report_generate)
 

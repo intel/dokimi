@@ -52,8 +52,7 @@ skipped: 1 JSON with no leading schema_version, 1 JSON of an unknown schema_vers
   fields depends on the kind: `product` of a questions set, `library_name` of
   an arms run, `artifact.ref` of a novelty run, `repo.id` of a reach run,
   `judge_model` and `evaluated_at` of an eval. An artifact that records no
-  subject shows `-` (an eval, a task run, a reach matrix, a questions set from
-  `questions generate`, which records the model but not the product); nothing is guessed
+  subject shows `-` (an eval, a task run, a reach matrix); nothing is guessed
   from the path. When an artifact records no time, its file's mtime is used
   for the order and shown with `*`. A time that is not ISO 8601 (`yesterday`) is
   printed as written, with no `*`, and the row is placed by the file's mtime.
@@ -205,11 +204,11 @@ answers.v1  onetbb   gpt-6.1-sol        2026-10-28 09:40  onetbb_r7/answers/onet
   run a [`runs baseline`](#baselines-runs-baseline-save-list-rm) pointer points to,
   and a run whose `run_id` a copy carries that `baseline save` listed in
   `baselines/eval/manifest.json` (in the working directory). A copy saved before the
-  envelope holds no run. A pointer or a copy that cannot be read exits 2 before
-  anything is removed, since the run it holds is not known. While it removes, `gc`
-  holds the baselines' lock (`.baselines/.lock`, made if missing; not with
-  `--dry-run`), so a `runs baseline save` waits and then finds the run gone instead
-  of pointing at it.
+  envelope holds no run. A pointer or a copy that cannot be read, or a copy whose
+  JSON is not an object (`[]`), exits 2 before anything is removed, since the run it
+  holds is not known. While it removes, `gc` holds the baselines' lock
+  (`.baselines/.lock`, made if missing; not with `--dry-run`), so a `runs baseline
+  save` waits and then finds the run gone instead of pointing at it.
 - An entry under the root that cannot be read may be the newest artifact of a run,
   so while one is there `runs gc` removes nothing and exits 2, naming the first. `runs
   rm RUN_ID` removes the run and leaves such an entry in place, counted as `runs list`

@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional, Sequence
 
+from dokimi import cli_flags
 from dokimi.defaults import (
     DEFAULT_CONCURRENCY,
     DEFAULT_JUDGE_PROVIDER,
@@ -307,7 +308,7 @@ def cmd_eval_cross_judge(args: argparse.Namespace) -> None:
     baseline = args.baseline_arm or (data.get("baseline_arm") if isinstance(data, dict) else None) or "baseline"
     library = args.product or (data.get("library_name") if isinstance(data, dict) else None) or "the library"
     report = CrossJudgeReport(baseline_arm=baseline, require_validated=args.require_validated)
-    from dokimi.eval.judge_context import SOURCE_STORED, JudgeContextStore
+    from dokimi.eval.judge_context import JUDGE_CONTEXT_BASELINE, SOURCE_STORED, JudgeContextStore
     from dokimi.utils import question_id
 
     # What the arms run's judge saw, when the file keeps it (judge_materials). Built
@@ -332,7 +333,7 @@ def cmd_eval_cross_judge(args: argparse.Namespace) -> None:
         # Pairwise and checklist judges see only answers, so stored material makes them incompatible
         if args.pairwise or args.checklist:
             unrepro.update(pair_unrepro)
-        elif materials is not None:
+        elif materials is not None and materials.mode != JUDGE_CONTEXT_BASELINE:
             # The loop below is the whole --judges gate: it compares each stored score's
             # digest with what the reader serves, for the questions score_measure scores.
             # score_measure only scores questions that have an answer record.
@@ -479,7 +480,7 @@ def register(score_sub, judge_sub, positive_int) -> None:
     ck.add_argument("--judge-temperature", type=float, default=None, dest="judge_temperature",
                     help="Judge sampling temperature, recorded as judge_temperature in the output")
     ck.add_argument("--concurrency", type=positive_int, default=DEFAULT_CONCURRENCY)
-    ck.add_argument("--output", default=None,
+    cli_flags.add(ck, "output", "--out", dest="output", default=None,
                     help="Output JSON (default: <answers>_checklist.json); Markdown written next to it")
     ck.set_defaults(func=cmd_eval_checklist)
 
@@ -504,7 +505,7 @@ def register(score_sub, judge_sub, positive_int) -> None:
     jw.add_argument("--judge-temperature", type=float, default=None, dest="judge_temperature",
                     help="Judge sampling temperature, recorded as judge_temperature in the output")
     jw.add_argument("--concurrency", type=positive_int, default=DEFAULT_CONCURRENCY)
-    jw.add_argument("--output", default=None, help="Output JSON report path")
+    cli_flags.add(jw, "output", "--out", dest="output", default=None, help="Output JSON report path")
     jw.set_defaults(func=cmd_eval_judge_wording)
 
     cj = judge_sub.add_parser(
@@ -538,7 +539,7 @@ def register(score_sub, judge_sub, positive_int) -> None:
     cj.add_argument("--concurrency", type=positive_int, default=DEFAULT_CONCURRENCY)
     cj.add_argument("--strict", action="store_true",
                     help="Exit 4 when an arm is JUDGE-DEPENDENT; exit 3 when an arm is NOT MEASURED or no arm was compared")
-    cj.add_argument("--output", default=None,
+    cli_flags.add(cj, "output", "--out", dest="output", default=None,
                     help="Output JSON (default: <answers>_crossjudge.json); Markdown written next to it")
     cj.set_defaults(func=cmd_eval_cross_judge)
 
@@ -561,6 +562,6 @@ def register(score_sub, judge_sub, positive_int) -> None:
                     help="Also escalate questions the judge called TIE in both orders (default: only "
                          "order-inconsistent ones)")
     pw.add_argument("--concurrency", type=positive_int, default=DEFAULT_CONCURRENCY)
-    pw.add_argument("--output", default=None,
+    cli_flags.add(pw, "output", "--out", dest="output", default=None,
                     help="Output JSON (default: <answers>_pairwise.json); Markdown written next to it")
     pw.set_defaults(func=cmd_eval_pairwise)

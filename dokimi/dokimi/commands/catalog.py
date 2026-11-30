@@ -20,7 +20,7 @@ import sys
 from pathlib import Path
 
 from dokimi.commands.catalog_scan import (
-    ROW_STATES, fail_on_reason, fails_on_finding, is_plain_markdown, listing_failed, listing_total, not_checked, row_ignore,
+    ROW_STATES, fail_on_reason, fails_on_finding, is_plain_markdown, listing_failed, listing_message, listing_tally, not_checked, row_ignore,
     ok_text, plain_note, print_skill_row, skill_row, skipped_note, unrestricted_and_risky,
 )
 from dokimi.external.catalog_rates import RateTally, text_lines
@@ -103,8 +103,9 @@ def _scan_skills(args: argparse.Namespace, root: Path, report: dict, as_json: bo
         for line in text_lines(report["rates"]):
             print(line)
         print()
-    report["listing"] = {"chars": listing_total(report["skills"])}
-    failed = listing_failed(args, report, as_json) or failed  # before the granularity section: after the counts
+    total = listing_tally(report["skills"])
+    report["listing"] = {"chars": total.total()}
+    failed = listing_failed(args, report, as_json, total) or failed  # before the granularity section: after the counts
     _granularity_section(skills, reviews, root, report, as_json)
     return failed, len(skills)
 
@@ -340,7 +341,8 @@ def _emit_check(args: argparse.Namespace, report: dict, failed: bool) -> None:
         bad = bool(row["error"]) or any(f["code"] == "unreadable" for f in row["findings"]) or (
             fails_on_finding(row, fail_on)) or (
             args.strict and (row["state"] == "error" or unrestricted_and_risky(row)))
-        findings = [cli_output.finding(f["level"], f["code"], f["message"], file, script=f.get("script")) for f in row["findings"]]
+        findings = [cli_output.finding(f["level"], f["code"], f["message"], file, f.get("line"),
+                                      script=f.get("script"), path=f.get("path"), sparse=True) for f in row["findings"]]
         if row["error"]:
             findings.insert(0, cli_output.finding("error", "load-error", str(row["error"]), file))
         subjects.append({"subject": row["name"], "verdict": "fail" if bad else "pass", "findings": findings})
@@ -353,7 +355,7 @@ def _emit_check(args: argparse.Namespace, report: dict, failed: bool) -> None:
     if listing.get("over_budget") and "listing-over-budget" not in (args.ignore or ()):
         # The cap is on the whole listing, not on one skill: its own subject, so the warning and, with --strict, the
         # failure have a name (#966).
-        message = f"the skill listing is {listing['chars']} characters, over the --listing-budget of {listing['budget']}"
+        message = listing_message(listing)
         subjects.append({"subject": "catalog:listing", "verdict": "fail" if args.strict or "listing-over-budget" in (args.fail_on or ()) else "pass",
                          "findings": [cli_output.finding("warn", "listing-over-budget", message, None)]})
     counts = {state: sum(r["state"] == state for r in report["skills"]) for state in ROW_STATES}
@@ -469,7 +471,10 @@ def cmd_catalog_formats(args: argparse.Namespace) -> None:
     root = Path(args.root)
     if not root.is_dir():
         raise InputError(f"--root is not a directory: {root}")
-    packages = formats.detect_skill_packages(root)
+    try:
+        packages = formats.detect_skill_packages(root)
+    except OSError as exc:  # a directory that cannot be listed: the table would miss its packages
+        raise InputError(f"--root: {exc}") from exc
     summary = formats.summarize(packages)
     if args.json:
         from dokimi import cli_output
@@ -598,6 +603,9 @@ def register(sub, positive_int, eval_sub) -> None:
     from dokimi.commands.routing_compare import add_routing_compare
 
     add_routing_compare(catalog_sub)  # catalog routing-compare: two saved runs (#710)
+    from dokimi.commands.repair_receipt import add_repair_receipt
+
+    add_repair_receipt(catalog_sub)  # catalog repair-receipt: two saved scans (#960)
 
     from dokimi.commands import catalog_novelty
 
@@ -621,7 +629,8 @@ def register(sub, positive_int, eval_sub) -> None:
     from dokimi import cli_flags
 
     scan_p = catalog_sub.add_parser(
-        "check", help="Report which skills/tasks under --root load cleanly"
+        "check", help="Report which skills/tasks under --root load cleanly",
+        description="Check skills and tasks under --root [free].",
     )
     scan_p.add_argument("--root", required=True, help="Local checkout to scan")
     scan_p.add_argument(

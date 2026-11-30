@@ -37,7 +37,7 @@ def test_pairwise_with_every_comparison_failed_exits_1_after_writing_the_report(
     monkeypatch.setattr(pw, "run_arm_pairwise", lambda *a, **k: _AllFailed())
     out = tmp_path / "pairwise.json"
     args = cli.build_parser().parse_args(
-        ["eval", "score", "pairwise", "--answers", str(answers), "--output", str(out)])
+        ["eval", "score", "pairwise", "--answers", str(answers), "--out", str(out)])
     with pytest.raises(SystemExit) as exc:
         args.func(args)
     assert exc.value.code == 1
