@@ -50,7 +50,7 @@ def _missing_sklearnex_rows(rows: list[dict[str, Any]], tasks: dict[str, Any], a
     observed: dict[tuple[str, str, str], set[tuple[str, int]]] = defaultdict(set)
     for row in rows:
         observed[row["agent"], row["model"], row["arm"]].add((row["task"], row["repeat"]))
-    missing = []
+    missing: list[dict[str, Any]] = []
     for (agent, model, arm), present in observed.items():
         cell = {"agent": agent, "model": model, "arm": arm, "envfail": True}
         for name, spec in eligible.items():
