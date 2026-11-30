@@ -5,8 +5,12 @@
 
 from __future__ import annotations
 
+import os
+import stat
 import subprocess
 from functools import partial
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -53,6 +57,29 @@ def test_a_guidance_link_to_a_directory_is_named_as_such(tmp_path, committed):
     warnings = budget(tree, NAMES)["warnings"]
     assert "AGENTS.md: not readable (links to a directory), counted as 0" in warnings, warnings
     assert "CLAUDE.md: not readable (links to a directory), counted as 0" in warnings, warnings
+
+
+def test_a_guidance_junction_to_a_directory_is_named_as_such(tmp_path, monkeypatch):
+    """#1331: a Windows junction is not a symlink, but AGENTS.md as one to a directory still says so."""
+    _write(tmp_path, {"d/x": "hi\n", "AGENTS.md": ""})  # listed as a file; lstat below makes it the junction
+    real_readlink, real_lstat = os.readlink, os.lstat
+    junction = SimpleNamespace(st_mode=stat.S_IFDIR, st_reparse_tag=0xA0000003)
+    monkeypatch.setattr(os, "lstat", lambda p, **kw: junction if Path(p).name == "AGENTS.md" else real_lstat(p, **kw))
+    monkeypatch.setattr(os, "readlink", lambda p, **kw: "d" if Path(p).name == "AGENTS.md" else real_readlink(p, **kw))
+    warnings = budget(WorkTree(tmp_path), NAMES)["warnings"]
+    assert "AGENTS.md: not readable (links to a directory), counted as 0" in warnings, warnings
+
+
+@pytest.mark.skipif(os.name != "nt", reason="a junction is Windows only")
+def test_a_real_guidance_junction_to_a_directory_is_named_as_such(tmp_path):
+    """#1331: the same with a junction made by Windows itself."""
+    import _winapi
+
+    _write(tmp_path, {"d/x": "hi\n"})
+    _winapi.CreateJunction(str(tmp_path / "d"), str(tmp_path / "AGENTS.md"))  # type: ignore[attr-defined]  # Windows only
+    # listed by hand: os.walk and git both walk a junction as a directory, AGENTS.md/x
+    warnings = budget(WorkTree(tmp_path, files=["AGENTS.md", "d/x"]), NAMES)["warnings"]
+    assert "AGENTS.md: not readable (links to a directory), counted as 0" in warnings, warnings
 
 
 @pytest.mark.parametrize("committed", [False, True])

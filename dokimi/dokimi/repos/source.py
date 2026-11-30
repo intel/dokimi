@@ -28,7 +28,7 @@ from pathlib import Path, PurePosixPath
 from typing import Callable, Protocol
 
 from dokimi import process
-from dokimi.repos.links import _LinkLoop, _names_dir, _require_dir, _walk_links
+from dokimi.repos.links import _is_link, _LinkLoop, _names_dir, _require_dir, _walk_links
 from dokimi.repos.source_errors import (
     LinkLoopError,
     LinkToDirectoryError,
@@ -216,7 +216,7 @@ class WorkTree:
             return target  # the open reports it
         if not stat.S_ISREG(mode) and not stat.S_ISDIR(mode):
             raise NotRegularFileError(f"{path} is not a regular file (#1272: opening a FIFO waits for a writer)")
-        if stat.S_ISDIR(mode) and (self.root / path).is_symlink():  # as GitTree.resolve names it (#1331)
+        if stat.S_ISDIR(mode) and _is_link(self.root / path):  # a symlink or a junction, as GitTree.resolve names it (#1331)
             raise LinkToDirectoryError(f"{path} links to a directory: {target.relative_to(self.root).as_posix()}")
         return target
 
