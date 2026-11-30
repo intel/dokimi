@@ -1055,11 +1055,13 @@ names `commands` (a non-empty list of `{"argv": [...], "name"?}`), and may name 
 the commands, reported as `regress_pass`) and `cleanup` (run last, not graded). Before any of them, the
 framework copies `hidden_files` from `hidden/` into the workspace, as `dokimi:hidden_tests` does; a hidden
 BUILD file is stored as `hidden/<path>.oracle` so that the eval tree holds no Bazel package. All the argv lists
-run in one container, as one `/bin/sh` script of steps: each argv under `timeout -k 10 <entry timeout>`, with
-stdin at `/dev/null`, its output in `commands/<group>-<n>.out` and `.err`. Every step writes its start and its
-exit to a protocol file that the host mounts from outside the run directory, so a step that never started or
-never exited is an absent result, and the grade fails on it. Every group runs whatever an earlier argv exited
-with; a timed-out argv is recorded in `commands.json` (`{"problem", "groups"}`). An argv is a list of words, not a
+run in one idle container (one per grade, so a server an argv starts, such as Bazel's, serves the next). Each argv
+is one `docker exec` into it, under `timeout -k 10 <entry timeout>`, with stdin at `/dev/null`, its output in
+`commands/<group>-<n>.out` and `.err`. The exit status is the one the host gets from that `docker exec`, not
+anything the agent's code writes: the run directory's framework files (`events.jsonl` among them) are moved out of
+the run directory while the steps run, so the agent's code cannot forge a record. A step the host gives up on is a
+timed-out result. Every group runs whatever an earlier argv exited with; the host writes `commands.json`
+(`{"problem", "groups"}`) from those results. An argv is a list of words, not a
 shell line: nothing is expanded or substituted in it. `forbid_commands` names command words (such as `bazel`) that
 the agent's own trace (`events.jsonl`, the basename of each token) must not have run. `answer_must_contain` lists
 strings that the agent's final answer must contain; `oracle_answer` is the answer the oracle writes. `artifact` is
@@ -1071,8 +1073,9 @@ patch that does not apply fails the oracle.
 each seeded bug (`mutants`). The agent's final answer ends with a fenced block `{"targets": [...]}`. The host
 restores the library sources (anything that is neither a test file, nor a BUILD or `.bzl` file) from the task base,
 or removes those the agent added, runs the targets and then every mutant, each applied with `git apply` (a mutant
-that does not apply is an `apply_error`, one that does not build is a `build_error`, and one whose test run exits 3
-is killed), in one container, as a script of gated steps; it puts the agent's files back afterwards. The oracle
+that does not apply is a grader error: the task is broken, and the grade is `error`, not a pass; one that does not
+build is a `build_error`, and one whose test run exits 3 is killed), in one idle container, as gated steps driven
+by the host; it puts the agent's files back afterwards. Zero applicable mutants never pass. The oracle
 copies `oracle/` into the workspace and answers with `oracle_targets`.
 
 ### 4.6 Replay tasks from review threads
