@@ -110,46 +110,29 @@ def _runner_file_unread(scan: Scan) -> bool:
     return any(mk in scan.file_set and re.search(r"^-?include\s", scan.text(mk), re.M) for mk in MAKEFILE_NAMES)
 
 
-def _unusable_instructions(tree: RepoTree, files: list[str]) -> dict[str, str]:
-    """The instruction-named paths whose link cannot be followed to a file (a loop, a dangling or escaping link,
-    a directory), each with the reason (#1329)."""
-    out: dict[str, str] = {}
-    for path in files:
-        if not any(rule.match(path) for rule in INSTRUCTION_RULES):
-            continue
-        try:
-            tree.resolve(path)
-        except SourceError as exc:
-            out[path] = str(exc)
-    return out
-
-
-def _split_unusable(tree: RepoTree, files: list[str]) -> tuple[dict[str, str], list[str]]:
-    """The unusable instruction links of ``files`` with their reasons, and the files left once they are out."""
-    unusable = _unusable_instructions(tree, files)
-    return unusable, [f for f in files if f not in unusable]
-
-
 def _unusable_findings(unusable: dict[str, str]) -> list[dict[str, Any]]:
-    return [_finding("instructions.unusable", f"{path} is not counted as an instruction file: {why}", path)
+    return [_finding("instructions.unusable", f"not counted as an instruction file: {why}", path)
             for path, why in unusable.items()]
 
 
-def _read_sizes(tree: RepoTree, files: list[str], size_of: dict[str, int] | None) -> dict[str, int] | None:
-    """``size_of`` with a linked instruction file sized by the file it names: the harness reads that."""
-    if size_of is None:
-        return None
-    out = dict(size_of)
+def _read_sizes(tree: RepoTree, files: list[str],
+                size_of: dict[str, int] | None) -> tuple[dict[str, int] | None, dict[str, str]]:
+    """``size_of`` with a linked instruction file sized by the file it names (the harness reads that), and the
+    instruction-named paths whose link cannot be followed to a file (a loop, a dangling or escaping link, a
+    directory), each with the reason (#1329)."""
+    out = None if size_of is None else dict(size_of)
+    unusable: dict[str, str] = {}
     for path in files:
         if not any(rule.match(path) for rule in INSTRUCTION_RULES):
             continue
         try:
             target = tree.resolve(path)
-        except SourceError:
+        except SourceError as exc:
+            unusable[path] = str(exc)
             continue
-        if target != path and target in size_of:
-            out[path] = size_of[target]
-    return out
+        if out is not None and target != path and target in out:
+            out[path] = out[target]
+    return out, unusable
 
 
 def _structure_findings(section: dict[str, Any] | None) -> list[dict[str, Any]]:
@@ -200,8 +183,8 @@ def inspect_repo(tree: RepoTree, large: int = LARGE_BYTES, index: CodeIndex | No
     section and findings drawn from it."""
     scan = Scan(tree, frozenset())
     size_of = sizes(tree)
-    unusable, listed = _split_unusable(tree, scan.files)
-    instructions = detect_instructions(listed, _read_sizes(tree, listed, size_of))
+    read_size, unusable = _read_sizes(tree, scan.files, size_of)
+    instructions = detect_instructions([f for f in scan.files if f not in unusable], read_size)
     checks = detect_checks(scan)
     capabilities = detect_capabilities(scan)
     scripts = detect_script_signals(scan)
