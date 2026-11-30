@@ -56,7 +56,7 @@ def test_cross_judge_strict_is_inconclusive_when_no_arm_was_measured(tmp_path, m
          1, "Error: amazon-bedrock/m (aggregate) scored none of its 16 answers"),
         (["--answers", str(empty)], {}, 3, "✗ incomplete"),  # inconclusive (§2.6)
     ):
-        code = _strict_exit(["eval", "judge", "agreement", *argv, "--output", str(tmp_path / "cj.json"), "--strict"])
+        code = _strict_exit(["eval", "judge", "agreement", *argv, "--out", str(tmp_path / "cj.json"), "--strict"])
         assert code == exit_code
         assert why in capsys.readouterr().err
         summary = json.loads((tmp_path / "cj.json").read_text())["summary"]
@@ -86,7 +86,7 @@ def test_cross_judge_strict_exits_3_when_only_one_of_several_arms_was_measured(t
     path = tmp_path / "answers.json"
     path.write_text(json.dumps(data), encoding="utf-8")
     code = _strict_exit(["eval", "judge", "agreement", "--answers", str(path), "--no-stored", "--judges",
-                         "amazon-bedrock/m", "--output", str(tmp_path / "cj.json"), "--strict"])
+                         "amazon-bedrock/m", "--out", str(tmp_path / "cj.json"), "--strict"])
     summary = json.loads((tmp_path / "cj.json").read_text())["summary"]
     assert summary["arms"]["skill"]["label"] != "NOT MEASURED"
     assert summary["arms"]["skill2"]["label"] == "NOT MEASURED"
@@ -170,7 +170,7 @@ def test_cross_judge_strict_exits_3_when_require_validated_leaves_no_voter(tmp_p
     path = tmp_path / "run.json"
     path.write_text(json.dumps(_stamped_run()), encoding="utf-8")
     code = _strict_exit(["eval", "judge", "agreement", "--answers", str(path), "--require-validated",
-                         "--output", str(tmp_path / "cj.json"), "--strict"])
+                         "--out", str(tmp_path / "cj.json"), "--strict"])
     assert code == 3
     assert "1 of 1 arm(s) NOT MEASURED: skill" in capsys.readouterr().err
     assert json.loads((tmp_path / "cj.json").read_text())["summary"]["arms"]["skill"]["label"] == "NOT MEASURED"
@@ -193,7 +193,7 @@ def test_cross_judge_judge_dependent_exits_4_only_with_strict(tmp_path, monkeypa
     path = tmp_path / "run.json"
     path.write_text(json.dumps(_material_run()), encoding="utf-8")
     argv = ["eval", "judge", "agreement", "--answers", str(path), "--judges", "amazon-bedrock/m",
-            "--output", str(tmp_path / "cj.json")]
+            "--out", str(tmp_path / "cj.json")]
     assert _strict_exit(argv) == 0
     capsys.readouterr()
     assert json.loads((tmp_path / "cj.json").read_text())["summary"]["arms"]["skill"]["label"] == "JUDGE-DEPENDENT"
@@ -222,7 +222,7 @@ def test_cross_judge_strict_exits_4_when_one_of_several_arms_is_judge_dependent(
     path = tmp_path / "run.json"
     path.write_text(json.dumps(data), encoding="utf-8")
     argv = ["eval", "judge", "agreement", "--answers", str(path), "--judges", "amazon-bedrock/m",
-            "--output", str(tmp_path / "cj.json")]
+            "--out", str(tmp_path / "cj.json")]
     assert _strict_exit(argv) == 0
     capsys.readouterr()
     arms = json.loads((tmp_path / "cj.json").read_text())["summary"]["arms"]
@@ -247,7 +247,7 @@ def test_cross_judge_strict_exits_0_when_every_arm_is_measured_and_none_is_judge
     path = tmp_path / "run.json"
     path.write_text(json.dumps(_material_run()), encoding="utf-8")
     argv = ["eval", "judge", "agreement", "--answers", str(path), "--judges", "amazon-bedrock/m",
-            "--output", str(tmp_path / "cj.json")]
+            "--out", str(tmp_path / "cj.json")]
     assert _strict_exit([*argv, "--strict"]) == 0
     assert "incomplete" not in capsys.readouterr().err
     assert json.loads((tmp_path / "cj.json").read_text())["summary"]["arms"]["skill"]["label"] == "CONSISTENT +"

@@ -206,5 +206,5 @@ def judge_replies(monkeypatch):
 def test_a_judged_eval_of_a_stopped_answers_file_keeps_its_terminated_block(tmp_path, judge_replies, argv):
     out = tmp_path / "eval.json"
     _run(["eval", "score", argv[0], "--product", "demo", "--answers", _stopped_answers(tmp_path),
-          "--output", str(out), "--concurrency", "1", *argv[1:]])
+          "--out", str(out), "--concurrency", "1", *argv[1:]])
     assert json.loads(out.read_text())["run_metadata"]["terminated"] == STOP

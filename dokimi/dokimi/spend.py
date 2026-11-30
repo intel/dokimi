@@ -63,8 +63,8 @@ class Spend:
             self.replayed_calls += n
             return
         cost = as_float(usage.cost_usd)
-        # A price that would take the run's dollars past the float range is unknown too, or the total is inf.
-        if cost is not None and not math.isfinite(self.spent_usd + cost):
+        # An invalid price must not lower the total or make a finite sum overflow.
+        if cost is not None and (cost < 0 or not math.isfinite(self.spent_usd + cost)):
             cost = None
         # A row claiming more priced calls than it has must not offset another row's unpriced one.
         priced = 0 if cost is None else min(max(_count(usage.priced_calls), 0), n)

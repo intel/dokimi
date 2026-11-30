@@ -17,13 +17,13 @@ import pytest
 
 from dokimi import tool_preference as tp
 from dokimi.metrics.usage import UsageRecord
-from dokimi.spend import Spend
+from dokimi.spend import Spend, SpendCap, SpendCapReached
 
 HUGE = 10 ** 400
 BAD_NUMBERS = [math.nan, math.inf, -math.inf, HUGE, -HUGE]
 
 
-@pytest.mark.parametrize("bad", BAD_NUMBERS)
+@pytest.mark.parametrize("bad", [*BAD_NUMBERS, -1.0])
 def test_a_non_finite_or_huge_price_makes_the_call_unpriced_not_nan_or_raising(bad):
     spend = Spend.of([UsageRecord(prompt_tokens=10, cost_usd=0.25),
                       UsageRecord(prompt_tokens=10, cost_usd=bad)])
@@ -32,6 +32,14 @@ def test_a_non_finite_or_huge_price_makes_the_call_unpriced_not_nan_or_raising(b
     assert spend.usd is None
     assert spend.known_usd == 0.25
     assert spend.spent_usd == 0.25
+
+
+def test_a_negative_price_stops_a_capped_run_instead_of_lowering_its_spend():
+    cap = SpendCap(1.0)
+    with pytest.raises(SpendCapReached) as stop:
+        cap.record(UsageRecord(cost_usd=-100.0), "m")
+    assert stop.value.reason == "no_price"
+    assert cap.spent_usd == 0.0
 
 
 @pytest.mark.parametrize("bad", [math.inf, -math.inf, math.nan, HUGE])
