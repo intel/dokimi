@@ -28,7 +28,7 @@ from pathlib import Path, PurePosixPath
 from typing import Callable, Protocol
 
 from dokimi import process
-from dokimi.repos.links import _LinkLoop, _walk_links
+from dokimi.repos.links import _LinkLoop, _names_dir, _require_dir, _walk_links
 from dokimi.repos.source_errors import SourceArgumentError, SourceError, _NoSuchPath
 from dokimi.utils import key_bytes
 
@@ -110,6 +110,10 @@ class RepoTree(Protocol):
         """Text of each path, links followed. A path left out (binary, over ``max_bytes``, a link
         that dangles or escapes) is added to ``skipped`` with the reason."""
         ...
+
+
+class NotRegularFileError(SourceArgumentError):
+    """A path that exists but is a FIFO, socket or device, which is never opened (#1272)."""
 
 
 class WorkTree:
@@ -201,13 +205,14 @@ class WorkTree:
             return False
 
     def _readable(self, path: str) -> Path:
-        """The file ``path`` names; never a pipe, socket or device, which a read would wait on (#1271)."""
+        """The file ``path`` names; :class:`NotRegularFileError` if it is a FIFO, socket or device, as opening a
+        FIFO waits for a writer (#1272). A directory is refused as such (#1271)."""
         target = self._resolve(path)
         mode = os.stat(target).st_mode
         if stat.S_ISDIR(mode):
             raise SourceArgumentError(f"{path} is a directory")  # #1271: not an IsADirectoryError traceback
         if not stat.S_ISREG(mode):
-            raise SourceArgumentError(f"{path} is not a regular file")  # #1271
+            raise NotRegularFileError(f"{path} is not a regular file")  # #1271, #1272
         return target
 
     def read_text(self, path: str) -> str:
@@ -239,7 +244,7 @@ class WorkTree:
         if mode is not None and stat.S_ISREG(mode):
             return rel
         if mode is not None:  # a pipe, a socket or a device, itself or at the end of a link
-            raise SourceArgumentError(f"{path} is not a regular file" + (f": {rel}" if rel != path else ""))  # #1271
+            raise NotRegularFileError(f"{path} is not a regular file" + (f": {rel}" if rel != path else ""))  # #1271, #1272
         raise SourceArgumentError(f"{path} links to nothing: {rel}")  # #1271: kept for a dangling link
 
     def read_many(self, paths: list[str], max_bytes: int = READ_MANY_LIMIT,
@@ -332,6 +337,12 @@ class GitTree:
         """The file's bytes as stored; a symlink is followed."""
         return _run_git(self.git_dir, ["show", f"{self.sha}:{self.resolve(path)}"], None, True).stdout_bytes
 
+    def _link_text(self, here: str) -> str:
+        try:
+            return _git(self.git_dir, "show", f"{self.sha}:{here}")
+        except UnicodeDecodeError as exc:  # a link whose text is not UTF-8 cannot be followed or named (#1272)
+            raise SourceArgumentError(f"link text is not UTF-8: {here}") from exc
+
     def _follow(self, path: str, follow_last: bool = True) -> str:
         """The tree path ``path`` names, walked one component at a time: a ``..`` after a link goes up from the
         link's target, as in a checkout. :class:`SourceArgumentError` if it leaves the tree or loops; a ``..``
@@ -342,6 +353,7 @@ class GitTree:
         pending: list[tuple[str, str | None]] = [(part, None) for part in path.split("/")]  # (component, the link it came from)
         walked: list[str] = []
         hops = 0
+        need_dir = False  # a link text ending in "/" names a directory: a file there is ENOTDIR in a checkout (#1272)
         while pending:
             part, via = pending.pop(0)
             if part in ("", "."):
@@ -357,7 +369,8 @@ class GitTree:
             here = "/".join(walked)
             if here not in links or (not pending and not follow_last):
                 continue
-            text = _git(self.git_dir, "show", f"{self.sha}:{here}")
+            text = self._link_text(here)
+            need_dir = _names_dir(need_dir, text, [piece for piece, _ in pending])
             if posixpath.isabs(text):
                 raise SourceArgumentError(f"path escapes the repository: {here} -> {text}")
             hops += 1
@@ -365,6 +378,7 @@ class GitTree:
                 raise SourceArgumentError(f"too many levels of symbolic links: {path}")
             walked.pop()
             pending = [(piece, f"{here} -> {text}") for piece in text.split("/")] + pending
+        _require_dir(need_dir, lambda: "/".join(walked) in self._dir_set(), path, walked)
         return "/".join(walked) or "."
 
     def resolve(self, path: str, dirs: bool = False) -> str:

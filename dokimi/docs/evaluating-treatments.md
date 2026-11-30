@@ -843,7 +843,7 @@ subfolder), or a `test_*` method of a `Test*` class (named `Class::method`). A t
 module-level code of the whole `tests/` folder (constants, helpers, imports, and `conftest.py`), then the
 class header (decorators, bases, keywords) and the rest of the class body for a method, then the test itself. So two tests with the same body but different constants,
 helpers or fixtures are two checks. They are named `test_x#1`, `test_x#2`, in path order. That context is in every check of the folder, read or not, so a
-helper one file defines can decide an assertion in another.
+helper one file defines can decide an assertion in another. A `tests/` folder with a directory that cannot be listed is an input error (exit 2): neither the checks nor the `--out` guard read a smaller folder.
 
 ```bash
 python cli.py eval skill-coverage skills/demo/SKILL.md evals/evals.json \
@@ -894,7 +894,7 @@ python cli.py eval leak skills/candidate questions.json --split split.json \
   reference (there is no lower weight for a criterion), and only where there is no reference.
   Negated checks are left out.
   The skill's text is every UTF-8 file beside SKILL.md, each cut separately so a run does not
-  span two files. An entry named `evals` directly under the skill (the skill's own `evals/` directory) is not indexed,
+  span two files. A directory of the skill that cannot be listed is an input error (exit 2), not a smaller skill. An entry named `evals` directly under the skill (the skill's own `evals/` directory) is not indexed,
   as the agent's plugin copy leaves it out too, so questions imported from its `evals/evals.json` are not flagged against themselves. Questions are not compared: restating one is fine.
 - **threshold**: 0.10 was set on eight saved unitrace GEPA candidates and their eval items. The
   benign candidates peaked at 0.073 of their runs in common with an item (the
