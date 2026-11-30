@@ -230,3 +230,31 @@ def test_online_fail_on_code_gates_on_the_reported_warning_and_keeps_the_row(tmp
     assert [f["code"] for f in plain["skills"][0]["findings"]] == [code]
     assert (plain_code, gated_code, other_code) == (0, 1, 0)
     assert gated["skills"] == plain["skills"] == other_report["skills"]
+
+
+def test_a_link_to_a_file_named_like_a_line_number_is_a_different_finding_when_the_name_changes():
+    """`line 1.md` and `line 2.md` are file names, not line numbers: the first finding is cleared, the second added."""
+    msg = "link '{}' names no file relative to the skill directory; fix the link or add the file"
+    before = {"skills": [_row("s", "link-missing", msg.format("line 1.md"))]}
+    after = {"skills": [_row("s", "link-missing", msg.format("line 2.md"))]}
+
+    receipt = repair_receipt(before, after, "s")
+
+    assert [r["message"] for r in receipt["cleared"]] == [msg.format("line 1.md")]
+    assert [r["message"] for r in receipt["added"]] == [msg.format("line 2.md")]
+    assert receipt["retained"] == []
+
+
+@pytest.mark.parametrize("sep", ["/", "\\"])
+def test_a_link_through_a_directory_named_like_a_line_number_is_a_different_finding_when_the_name_changes(sep):
+    """`line 1/guide.md` and `line 2/guide.md` name different directories, not line numbers."""
+    msg = "link '{}' names no file relative to the skill directory; fix the link or add the file"
+    first, second = msg.format(f"line 1{sep}guide.md"), msg.format(f"line 2{sep}guide.md")
+
+    receipt = repair_receipt(
+        {"skills": [_row("s", "link-missing", first)]}, {"skills": [_row("s", "link-missing", second)]}, "s"
+    )
+
+    assert [r["message"] for r in receipt["cleared"]] == [first]
+    assert [r["message"] for r in receipt["added"]] == [second]
+    assert receipt["retained"] == []
