@@ -222,6 +222,12 @@ jobs:
               if (!r.survivors.length && !existing && !incomplete && r.capped === 0) return;
               const missed = r.survivors.length;
               const tried = total - c['not run'];
+              const gaps = [[c['not run'], 'breaks were not tried before the time budget ran out'],
+                [r.capped, 'more breaks of covered changed lines were over the limit and not tried'],
+                [r.untested.failing_tests, 'candidate tests fail with no break, so were left out'],
+                [r.untested.tests_not_run, 'candidate test files were not run'],
+                [r.untested.uncovered_lines, 'changed lines were not mutated']]
+                .filter(([n]) => n).map(([n, w]) => `- ${n} ${w}`);
               const headline = missed
                 ? `⚠️ Tests miss ${missed} of ${tried} small breaks of the lines this PR changes` +
                   (incomplete ? ', and the check was not complete' : r.capped ? ', and not every break was tried' : '')
@@ -230,6 +236,7 @@ jobs:
                 : c.killed < tried ? `⚠️ No break was missed, but only ${c.killed} of ${tried} were caught; the rest were ` +
                   'waived, timed out or errored' + (r.capped ? `, and ${r.capped} more were over the limit` : '')
                 : r.capped ? `✅ Tests catch all ${tried} breaks tried; ${r.capped} more were over the limit`
+                : gaps.length ? `✅ Tests catch all ${tried} breaks tried`
                 : `✅ Tests catch all ${tried} small breaks of the lines this PR changes`;
               // Only non-zero counts are listed; caught and missed always are.
               const counts = [[c.killed, 'caught', true], [missed, '**missed**', true], [r.waived.length, 'waived'],
@@ -248,12 +255,6 @@ jobs:
                 parts.push(t.text + '\n');
                 room -= t.size;
               }
-              const gaps = [[c['not run'], 'breaks were not tried before the time budget ran out'],
-                [r.capped, 'more breaks of covered changed lines were over the limit and not tried'],
-                [r.untested.failing_tests, 'candidate tests fail with no break, so were left out'],
-                [r.untested.tests_not_run, 'candidate test files were not run'],
-                [r.untested.uncovered_lines, 'changed lines were not mutated']]
-                .filter(([n]) => n).map(([n, w]) => `- ${n} ${w}`);
               if (gaps.length) {
                 const lead = incomplete ? (missed ? 'Not the whole picture:' : 'This is not a clean result:') : 'Not checked:';
                 parts.push(`${lead}\n${gaps.join('\n')}\n`);

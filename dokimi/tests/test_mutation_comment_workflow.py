@@ -156,6 +156,14 @@ def test_a_run_with_nothing_to_mutate_is_not_said_to_catch_all(tmp_path):
     assert "**No changed line could be mutated, so nothing was checked**\n" in body
 
 
+def test_a_run_that_left_changed_lines_unmutated_does_not_claim_every_changed_line(tmp_path):
+    result = _result(survivors=(), waived=(), untested={**UNTESTED, "uncovered_lines": 5})
+    result["result"] = {**result["result"], "counts": {**COUNTS, "killed": 6, "survived": 0, "waived": 0}}
+    body = _bodies(_post(tmp_path, result, comments=OLD))[0]
+    assert "**✅ Tests catch all 6 breaks tried**\n" in body and "of the lines this PR changes" not in body
+    assert "Not checked:\n- 5 changed lines were not mutated" in body
+
+
 def test_a_malformed_untested_count_posts_nothing(tmp_path):
     for bad in (None, {"failing_tests": -1, "tests_not_run": 0, "uncovered_lines": 0}, {"failing_tests": 0}):
         assert not {"createComment", "updateComment"} & set(_names(_post(tmp_path, _result(untested=bad))))
