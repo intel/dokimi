@@ -1,0 +1,6 @@
+# Docstring references that name no command, as `label<TAB>problem`; the list only shrinks.
+# A changelog fragment is never listed: the release deletes it, so fix it in place.
+dokimi/config.py::<module>	missing path: config/products.yaml
+dokimi/config_check.py::<module>	missing path: config/products.yaml
+dokimi/external/bundle_paths.py::<module>	missing path: scripts/x.py
+dokimi/repos/environment/structure.py::detect_prefix	missing path: dokimi/a/b.py
