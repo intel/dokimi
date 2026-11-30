@@ -113,6 +113,8 @@ def test_a_trial_that_raised_is_errored_though_harbor_exits_0(tmp_path, harness_
 
 
 def test_a_reward_beside_an_exception_is_kept_aside_not_scored(tmp_path):
+    from dokimi.agent_run.container import container_evidence
+
     def timed_out_then_verified(trial):
         trial["exception_info"] = {"exception_type": "AgentTimeoutError", "exception_message": ""}
 
@@ -121,6 +123,19 @@ def test_a_reward_beside_an_exception_is_kept_aside_not_scored(tmp_path):
     assert (result.passed, result.reward) == (False, None)
     assert result.metrics["error"] == "harbor: AgentTimeoutError"
     assert result.metrics["reward_after_exception"] == 1.0
+    assert container_evidence(result, tmp_path, tmp_path, [])["verdict"] == "PASS"
+
+
+def test_agent_run_scores_harbor_agent_timeout_as_a_failed_attempt(tmp_path):
+    from dokimi.agent_run.container import container_evidence
+
+    def timed_out(trial):
+        trial["exception_info"] = {"exception_type": "AgentTimeoutError", "exception_message": ""}
+        trial["verifier_result"] = None
+
+    result = _run(tmp_path, _harbor_writes("pass", edit=timed_out))
+    row = container_evidence(result, tmp_path, tmp_path, [])
+    assert row["verdict"] == "FAIL" and row["points"] == 0
 
 
 def test_a_step_that_raised_errors_a_multi_step_trial(tmp_path):
@@ -480,6 +495,7 @@ def test_a_verifier_timeout_does_not_hide_a_real_exception(tmp_path, trial):
     assert metrics["harbor_exception"] == "AgentTimeoutError"
     assert metrics["error"] == "harbor: AgentTimeoutError: Agent timed out"
     assert "verifier_timeout" not in metrics
+    assert "solver_timeout" not in metrics
 
 
 def test_a_trial_exception_is_labelled_before_a_step_exception(tmp_path):

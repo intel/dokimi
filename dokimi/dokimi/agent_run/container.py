@@ -47,11 +47,15 @@ def container_evidence(result: HarnessResult, root: Path, output: Path, secrets:
 
 def _assessment(result: HarnessResult, root: Path) -> dict[str, Any]:
     metrics = result.metrics
-    docker_timeout = result.harness == "docker-claude" and result.returncode == 124
-    if docker_timeout or any(metrics.get(key) for key in ("timed_out", "solver_timeout", "verifier_timeout")):
+    solver_timeout = metrics.get("solver_timeout")
+    docker_timed_out = result.harness == "docker-claude" and result.returncode == 124
+    if metrics.get("timed_out") or metrics.get("verifier_timeout") or (docker_timed_out and not solver_timeout):
         return inconclusive("container session timed out before a checker verdict")
-    if result.reward is None or metrics.get("solver_error"):
+    if metrics.get("solver_error") or (result.reward is None and not solver_timeout):
         return inconclusive("container agent or verifier produced no usable verdict")
+    if solver_timeout and (docker_timed_out or result.reward is None and "reward_after_exception" not in metrics):
+        # These harness results contain no verifier verdict, but the agent exhausted its budget.
+        return {"verdict": "FAIL", "points": 0, "reason": "agent timed out"}
     try:
         rewards = _rewards(root, metrics.get("result_json"))
         if rewards.get("environment_unavailable") == 1:
@@ -61,7 +65,8 @@ def _assessment(result: HarnessResult, root: Path) -> dict[str, Any]:
             return rubric
     except (OSError, ValueError, KeyError, TypeError, OverflowError):
         return inconclusive("container verifier returned invalid rubric")
-    return {"verdict": "PASS" if result.passed else "FAIL"}
+    passed = result.passed or (solver_timeout and metrics.get("reward_after_exception") == 1)
+    return {"verdict": "PASS" if passed else "FAIL"}
 
 
 def _rewards(root: Path, trial: str | None) -> dict[str, Any]:

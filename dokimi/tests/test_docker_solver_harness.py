@@ -677,7 +677,7 @@ def test_agent_run_treats_docker_verifier_timeout_as_inconclusive(tmp_path):
 
 
 @pytest.mark.parametrize("activity", ["none", "usage", "tool"])
-def test_agent_run_accounts_for_docker_activity_before_solver_timeout(tmp_path, activity):
+def test_agent_run_scores_docker_solver_timeout_and_keeps_activity(tmp_path, activity):
     from dokimi.agent_run.container import container_evidence
     from dokimi.commands.agent_run import _live_cost
 
@@ -697,7 +697,7 @@ def test_agent_run_accounts_for_docker_activity_before_solver_timeout(tmp_path, 
     out = tmp_path / "out"
     result = create_harness("docker-claude", runner=cli).run(task, model="haiku", output_dir=out)
     evidence = container_evidence(result, out, tmp_path, [])
-    assert evidence["verdict"] == "INCONCLUSIVE"
+    assert evidence["verdict"] == "FAIL" and evidence["points"] == 0
     replied = activity != "none"
     assert _live_cost([evidence]) == {"spent_usd": 0.0, "calls": int(replied), "priced": False if replied else None}
 

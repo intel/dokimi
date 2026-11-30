@@ -293,6 +293,8 @@ def read_harbor_job(jobs_dir: Path | None, returncode: int) -> tuple[float | Non
         message = str(info.get("exception_message") or "").strip().splitlines()
         metrics["harbor_exception"] = kind
         metrics["error"] = f"harbor: {kind}" + (f": {message[0][:200]}" if message else "")
+        if all(isinstance(info, dict) and info.get("exception_type") == "AgentTimeoutError" for info in raised):
+            metrics["solver_timeout"] = True
         if reward is not None:
             metrics["reward_after_exception"] = reward
         return None, metrics

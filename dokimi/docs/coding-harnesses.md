@@ -1471,7 +1471,11 @@ session data and zero spend and calls for the current invocation.
 `--mode docker` uses the standalone Claude Code harness. `--mode harbor`
 uses Harbor's installed agent adapters, including Claude Code and Codex.
 These modes use the harness's model route and verifier. Existing harness
-results supply binary verdicts and available telemetry. To report full Usage,
+results supply binary verdicts and available telemetry. In container modes,
+an agent that exceeds its solve budget earns zero points if its harness has
+no checker result. A verifier timeout still makes the evidence inconclusive.
+For any other cell with a checker result, including an agent timeout with
+a completed checker, the checker supplies the verdict. To report full Usage,
 the verifier writes `reward.json` with the normal `reward` of 0 or 1 and the
 same eight rubric keys prefixed with `usage_`. Write the three result values
 as 0 or 1 and the process values as integer points. Set
