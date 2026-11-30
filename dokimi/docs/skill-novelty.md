@@ -280,6 +280,10 @@ retention adjudicator), not the model under measurement, and it defaults to the 
 one model: pass `--extract-model` of another family there (`PROVIDER/MODEL` when it is not
 Anthropic's).
 
+With an explicit OpenRouter judge, use `--extract-model openrouter/anthropic/MODEL`
+for an Anthropic model served by OpenRouter. The shorter `anthropic/MODEL` selects
+Anthropic directly and prints a warning. The same applies to `openai/MODEL`.
+
 `analyze` checks the extractor against the judge before it spends anything; `probe` checks the
 model that wrote the saved answer key (the atoms file's `extractor`) against the judge. The same model,
 or two models of one vendor family (the vendor is read off the model id: `claude`, `sonnet`,

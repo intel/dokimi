@@ -756,7 +756,7 @@ def test_truncated_model_output_is_inconclusive(pack, monkeypatch):
 
 @pytest.mark.parametrize("ref", [None, "anthropic/claude-sonnet-4", "openai/deepseek/deepseek-chat",
                                   "deepseek/deepseek-chat", "openai/anthropic/claude-sonnet-4",
-                                  "openai/meta-llama/model"])
+                                  "openai/meta-llama/model", "openai/openai/gpt-4o"])
 def test_scan_reproduction_parses_to_the_same_model(pack, monkeypatch, ref):
     import shlex
     from dokimi.cli import parse_args

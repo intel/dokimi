@@ -352,8 +352,6 @@ def _scan_model_ref(model: str, provider: str | None) -> str:
     prefix, slash, _ = model.partition("/")
     if provider is None or (provider == "openai" and not (slash and prefix in (*ANSWER_PROVIDERS, *PROVIDER_ALIASES))):
         return model  # OpenAI is the default and preserves bare LiteLLM routes such as deepseek/x.
-    if provider == "openai" and prefix == "openai":
-        return model  # The parser kept this prefix to pin an OpenAI-compatible endpoint.
     return f"{provider}/{model}"
 
 

@@ -16,4 +16,9 @@ SPDX-License-Identifier: Apache-2.0
   With an explicit OpenRouter judge, a qualified `--extract-model anthropic/MODEL` now selects
   Anthropic and prints a warning. Use `--extract-model openrouter/anthropic/MODEL` to keep
   the OpenRouter endpoint. The same applies to an `openai/` extractor prefix.
+  For an OpenAI model value that already names an external LiteLLM route, such as
+  `deepseek/deepseek-chat`, migration guidance keeps that route as the model value.
+  On commands that default to another provider, the route stays the same and the
+  recorded provider can differ. Use `openai/deepseek/deepseek-chat` to select the
+  OpenAI-compatible endpoint explicitly.
   Part of #94 (F1b).
