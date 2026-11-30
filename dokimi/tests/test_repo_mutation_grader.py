@@ -218,3 +218,39 @@ def test_the_library_is_restored_for_the_run_and_the_agent_tree_is_put_back(tmp_
     (rd / "task.json").write_text(json.dumps(task.raw))
     doc = _flat(main.grade("mutation", tmp_path, rd))
     assert doc["pass"] is True and doc["kill_rate"] == 1.0 and doc["n_tests"] == 1
+
+
+def test_a_kill_rate_under_the_threshold_is_not_rounded_up_to_it(tmp_path):
+    # 599 of 999 live mutants is 0.5996: below min_kill 0.6, so the grade does not pass.
+    names = [f"m{i}" for i in range(999)]
+    steps = _steps(baseline=0)
+    for i in range(len(names)):
+        steps[f"check-{i}"] = {"rc": 0, "timed_out": False}
+        steps[f"test-{i}"] = {"rc": 3 if i < 599 else 0, "timed_out": False}
+    rd = _run_dir(tmp_path, None)
+    _record(rd, steps=steps, mutants=[{"name": n} for n in names])
+    doc = _grade(tmp_path, rd)
+    assert doc["kill_rate"] == 0.6 and doc["n_killed"] == 599 and doc["pass"] is False
+
+
+def test_a_symbolic_link_in_the_agents_tree_is_refused_and_no_host_file_is_read(tmp_path, monkeypatch):
+    ws, base = _ws_with_agent_work(tmp_path)
+    secret = tmp_path / "host-secret.txt"
+    secret.write_text("host-only content\n")
+    (ws / f"{PKG}/src.txt").unlink()
+    (ws / f"{PKG}/src.txt").symlink_to(secret)  # the agent's library file is a link to a file outside the tree
+    content = tmp_path / "content"
+    task_dir = content / "t"
+    write(task_dir, "mutants/m1.patch", f"--- a/{PKG}/src.txt\n+++ b/{PKG}/src.txt\n@@ -1 +1 @@\n-good\n+bad\n")
+    monkeypatch.setattr(grading, "MUTATION_BAZEL", [PY, str(task_dir / "fake_bazel.py")])
+    rd = ws.parent
+    task = Task(id="t", raw={**_raw(), "base": base, "min_kill": 1.0}, dir=task_dir)
+    write(rd, "answer.txt", "```json\n" + json.dumps({"targets": [TARGET]}) + "\n```\n")
+    ctx = EvalContext(manifest=parse_manifest(MANIFEST), git_dir=tmp_path, content_dir=content, image="img",
+                      runner=FakeRunner())
+    mounts = [Mount(rd.resolve(), RUN_DIR), Mount(content.resolve(), CONTENT_DIR, read_only=True)]
+    _run_mutation(ctx, task, rd, "none", mounts, None)
+    record = json.loads((rd / mutation.RECORD).read_text())
+    assert record["why"] and "symbolic link" in record["why"] and record["steps"] == {}
+    assert "host-only" not in (rd / mutation.RECORD).read_text()
+    assert (ws / f"{PKG}/src.txt").is_symlink()  # the agent's tree is left as it was

@@ -164,7 +164,8 @@ def grade(task: dict[str, Any], task_dir: Path, answer: str, run_dir: Path | Non
             mutants[name] = {"rc": mrc, "killed": mrc == 3, "build_error": mrc not in (0, 3),
                              "apply_error": False}
     live = [m for m in mutants.values() if not m["build_error"] and not m["apply_error"]]
-    kill_rate = round(sum(m["killed"] for m in live) / len(live), 3) if live else 0.0
+    exact = sum(m["killed"] for m in live) / len(live) if live else 0.0
+    kill_rate = round(exact, 3)
     metrics = {"baseline_pass": baseline_pass, "kill_rate": kill_rate, "n_mutants": len(mutants),
                "n_killed": sum(m["killed"] for m in live), "n_build_error": sum(m["build_error"] for m in mutants.values()),
                "n_apply_error": sum(m["apply_error"] for m in mutants.values()), "incomplete": incomplete, **base}
@@ -173,7 +174,7 @@ def grade(task: dict[str, Any], task_dir: Path, answer: str, run_dir: Path | Non
                                                       and not m["apply_error"] and not m.get("unfinished"))}
     if not baseline_pass:
         details["why"] = "targets do not pass on the pristine library"
-    passed = baseline_pass and not incomplete and kill_rate >= min_kill
+    passed = baseline_pass and not incomplete and exact >= min_kill  # the rounded rate is for the report only
     return _result(passed, metrics, details)
 
 

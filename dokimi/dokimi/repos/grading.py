@@ -403,7 +403,7 @@ def _run_mutation(ctx: EvalContext, task: Task, run_dir: Path, network: str, mou
                               for f in authored if f.endswith((".cpp", ".hpp")) and (ws / f).is_file()),
                   diff_lines=_diff_lines(ws, base, authored, untracked),
                   mutants=[{"name": Path(rel).stem} for rel, _ in patches],
-                  why=mutation_why_not_run(targets, task.raw, authored))
+                  why=mutation_why_not_run(targets, task.raw, authored) or _link_why(ws, changed))
     if record["why"] is None and isinstance(targets, list):  # why_not_run: no targets means no list
         test = [*MUTATION_BAZEL, "test", *targets, "--nocache_test_results", "--test_output=errors"]
         body = [f"if {_step_call('baseline', test)}; then"]
@@ -445,6 +445,13 @@ def _mutant_patches(task: Task, ctx: EvalContext) -> list[tuple[str, str]]:
     rels = task.raw["mutants"] if task.raw.get("mutants") else [
         p.relative_to(task.dir).as_posix() for p in sorted((task.dir / "mutants").glob("*.patch"))]
     return [(rel, f"{CONTENT_DIR}/{rel_task}/{rel}") for rel in rels]
+
+
+def _link_why(ws: Path, changed: list[str]) -> str | None:
+    """Why the run is refused when a changed path is a symbolic link: restoring or saving it would follow the link out
+    of the tree, reading a host file into the workspace."""
+    links = [f for f in changed if (ws / f).is_symlink()]
+    return f"symbolic link in the agent's tree: {links[0]}" if links else None
 
 
 def _diff_lines(ws: Path, base: str, files: list[str], untracked: set[str]) -> int:
