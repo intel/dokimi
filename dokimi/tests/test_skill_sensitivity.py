@@ -503,3 +503,15 @@ def test_queries_with_no_content_word_are_refused(tmp_path, monkeypatch):
                   "--queries", str(bad), "--model", "m")
     with pytest.raises(InputError, match="no usable queries"):
         args.func(args)
+
+
+def test_an_empty_queries_file_is_refused_as_empty(tmp_path, monkeypatch):
+    monkeypatch.setattr(novelty_cost, "client",
+                        lambda *a, **k: pytest.fail("a model call was made with no query"))
+    artifact, competitors, _queries = _field(tmp_path)
+    empty = tmp_path / "empty.json"
+    empty.write_text("[]", encoding="utf-8")
+    args = _parse("skill", "sensitivity", artifact, "--competitors", *competitors,
+                  "--queries", str(empty), "--model", "m")
+    with pytest.raises(InputError, match=r"--queries .*empty\.json holds no non-blank query"):
+        args.func(args)

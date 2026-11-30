@@ -14,6 +14,7 @@ from dokimi.commands.novelty_routing_inputs import checked_out_path, load_routin
 from dokimi.commands.novelty_routing_report import (
     field_record,
     no_competitors_conflict,
+    no_queries_reason,
     print_cost,
     routing_queries,
     save_result,
@@ -34,9 +35,9 @@ def cmd_skill_sensitivity(args: argparse.Namespace) -> None:
     if not competitors and conflicts:
         raise InputError(no_competitors_conflict(args, conflicts))
     check_field(gold, competitors)
-    queries, _self_derived, queries_source = routing_queries(args, body)
+    queries, self_derived, queries_source = routing_queries(args, body)
     if not any(tokenize(query) for query in queries):
-        raise InputError("no usable queries: none has a content word, so no card can be selected by it. "
+        raise InputError(f"no usable queries: {no_queries_reason(args, queries, self_derived)}. "
                          "Pass --queries with requests a user would write")
     plan = arm_plan(gold, competitors)
     if args.estimate_only:
