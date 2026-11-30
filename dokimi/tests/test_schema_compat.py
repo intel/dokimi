@@ -120,6 +120,19 @@ def test_nested_items_and_defs_are_walked():
     assert "/$defs/row: property 'x' removed" in breaking
 
 
+def test_unique_items_any_of_and_all_of_are_checked_and_walked():
+    s, i = {"type": "string"}, {"type": "integer"}
+    assert compare({}, {"uniqueItems": True}).breaking == ["<root>: uniqueItems now required"]
+    assert compare({"anyOf": [s, i]}, {"anyOf": [s]}).breaking == [
+        "<root>: anyOf has fewer alternatives"]
+    assert compare({"anyOf": [s]}, {"anyOf": [{**s, "maxLength": 3}]}).breaking == [
+        "/anyOf[0]: maxLength 3 added"]
+    assert compare({"allOf": [s]}, {"allOf": [s, i]}).breaking == [
+        "<root>: allOf gained a constraint"]
+    assert compare({"allOf": [i]}, {"allOf": [{**i, "minimum": 0}]}).breaking == [
+        "/allOf[0]: minimum 0 added"]
+
+
 def test_a_changed_description_is_a_note_not_a_break():
     diff = compare({"type": "number"}, {"type": "number", "description": "now per scored cell"})
     assert diff.breaking == [] and diff.notes == ["<root>: description added"]
