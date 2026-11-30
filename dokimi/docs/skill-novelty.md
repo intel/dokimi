@@ -993,8 +993,8 @@ research runs and for any run you may repeat. `--cache-dir` keeps only the reten
 
 **A routing run stopped by `--max-usd` keeps what it paid for.** `skill routing --model`, single
 artifact or `catalog routing`, writes the result of the calls made before the cap (or a call with no
-known price) stopped it, prints the summary and `cost` lines, and still exits non-zero with the
-cap message and the path of the file. The file carries
+known price) stopped it, prints the summary and `cost` lines, and exits 3 with the
+cap message and the path of the file (1 for a `permanent_error` stop). The file carries
 `"partial": {"reason": "spend_cap", "calls_done": N, "calls_planned": M, "message": ...}` (`"permanent_error"` for the stop above, `"no_price"` for an unpriced call) at the
 top level (and under the model arm), and no `partial` key when the run finished. The record's
 `status` is then `"partial"` instead of `"ok"` (a single run; an all-vs-all file carries `status`
@@ -1205,7 +1205,7 @@ The retention verdicts of `--cache-dir` are memoized on disk and are not counted
 
 A baseline or retest given as a directory is searched for files named `novelty.json`: a run saved
 under another name (for example `analyze --out-json foo.json`) is not read there, and the item
-shows up as unmatched. A file passed directly is read whatever its name. A run with no probed atom
+shows up as unmatched. A file passed directly is read whatever its name. A directory under it that cannot be listed is an input error (exit 2), not a smaller set of runs. A run with no probed atom
 (`atoms.n_probed` 0) is left out as unscored.
 
 Below ten items the floor is a rough guide: `retest.md` and the stdout say so. With two items the
@@ -1429,7 +1429,7 @@ with no network that is a pause of a few seconds and a warning. Setting
 **Spend cap on `atoms`, `probe` and `analyze`.** `--max-usd` stops these at the limit and keeps the work it
 paid for. `atoms` writes `<stem>.partial.json` beside the `--out` file (`atoms.json` by default;
 the spans read so far, the rest marked unread), and `probe` does the same beside its `--out`
-file (`probes.json` by default; the answers so far). Both exit with a message naming the file. A partial file is never read as a
+file (`probes.json` by default; the answers so far). Both exit 3 (1 for a `permanent_error` stop) with a message naming the file. A partial file is never read as a
 finished one: `probe` and the other atom readers refuse `atoms.partial.json`, and `novelty items`
 refuses a partial probe file. A partial probe file keeps its `runs` and `probes` and holds null for
 the summaries computed over the answers the cap left (`paired`, `arms`, `abstentions`, the reversal and
@@ -1446,7 +1446,7 @@ spent), and `spans_read` / `spans_total` for an extraction stop or `calls_done` 
 (the unread spans are in `extraction.unread_span_ids`), the `probes` once built (with the
 wordings and answer keys in `probes.items`, so a stop before the first answer still keeps them) and
 the `runs` (probe answers and judgments) so far; it has no `paired`, `arms`, `k0` or view summaries, and no
-`novelty.md` or annotated view is written. The exit is non-zero (1), the message names the file and
+`novelty.md` or annotated view is written. The exit is 3 (1 for a `permanent_error` stop), the message names the file and
 how to get the paid calls back: with `DOKIMI_RESPONSE_CACHE` set to a writable directory on the capped run, a rerun with a
 higher `--max-usd` and the same cache replays them at $0 (a reply that was cut off or unusable is
 asked again; after a `no_price` stop the message says to price the model or drop `--max-usd`
@@ -1466,23 +1466,45 @@ with `--cache-dir`, that a rerun with a higher `--max-usd` and the same `--cache
 call `analyze` prints the run's expected cost at list prices to stderr.
 
 The estimate payload has `expected_calls`, the point figure between
-the two totals (stages, every probe, and half the oracle pairs, split by `by_role`), and
+the two totals (stages, every probe, and 0.37 of the oracle pairs, split by `by_role`), and
 `expected_usd`: those calls priced at list prices by role, `null` when a model has no
 price. `usd_by_role` splits `expected_usd` into `extractor`, `answerer` and `judge` (panel judges
 after the first count under `judge`), and `least_sure_role` names the role the figure is least
-sure of with a reason; both are `null` with `expected_usd`, and `--estimate-only` prints the role and its
-share on stderr. The rule, chosen without per-role error data: a run whose tier has no extractor
-profile of its own (`study`, or no tier) names `extractor`, which borrows the standard profile;
-`triage` and `standard` name the role with the largest dollars. The constants were fitted on 13 of the 25 measured runs; the other 12 are held out.
-On those 12 every projection landed within 35%: calls within 13%, atoms within 11%, dollars
-within 33%. The dollar projections ran high on 5 runs (up to +29%) and low on 7 (down to
--33%), so `expected_usd` is not a ceiling; the triage projection ran lower the larger the
-artifact was (-4% at 1,153 tokens, -33% at 6,723). The largest artifact measured has 6,723
+sure of with a reason; both are `null` with `expected_usd`, and `--dry-run` prints the role and its
+share on stderr. One rule at every tier: the role with the largest dollars, a tie going to the
+first of extractor, answerer, judge. Each priced at its own `--dry-run` call counts, 15 of the 17
+paid runs of 2026-11-28 had their largest dollar error in that role; in the other two, triage runs, every
+role was off by under $0.01. At standard, study and untiered the role furthest off was always the
+extractor, mostly through its call count, not its tokens.
+The token profile is fitted on 10 of those 17 runs: seven skills of 640 to 5,954 tokens, every
+tier and one untiered run. Priced from their own calls, the other 7 land within 11% per run and
+16% per role. Study and untiered runs were measured and share the standard extractor profile,
+since the extractor does the same work per call at all three. The atom and call constants
+(`TOKENS_PER_ATOM` = 33, `ESCALATION_SHARE` = 0.37) were refitted on the 12 held October runs
+together with the 17 runs of 2026-11-28; the 13 October runs they were first fitted on are not in
+the tree, so nothing is held out any more for these two constants. `TOKENS_PER_ATOM` is the value
+with the smallest root-mean-square relative error over the 10 uncapped runs (atoms below the
+tier's cap: n01 to n04, n06, n13, n14, held-01 to held-03; 21 to 47 tokens per atom, median 28.5,
+which would leave n13 60% high); no single value holds all 10 to 35%: the worst are n13 (+41%) and
+held-02 (-39%). A run at the cap says only that the artifact has at least that many atoms, so the
+runs at the cap (and n10 at 118 of 120) bound the fit and are not fitted as exact; the projection
+reaches the cap on each. `ESCALATION_SHARE` is the median of the share of oracle pairs the
+extractor's measured calls show escalated, over the 13 standard, study and untiered runs with an
+exact atom count (n02 to n04, n06, n09, n10, n13, n14, n16, n17 and held-01 to held-03): 0.27
+(n13) to 0.70 (held-03), median 0.372. On the 12 October runs calls landed within 41% (held-02)
+and atoms within 39%; dollars within 36%, the worst held-02 (-36%). The dollar projections ran
+high on 2 runs (up to +24%) and low on 10 (down to -36%), so
+`expected_usd` is not a ceiling; the triage projection ran lower the larger the artifact was
+(-2% at 1,153 tokens, -14% at 6,723). The largest artifact measured has 6,723
 tokens: above that the dollar figure extrapolates, and the payload says so
 (`usd_extrapolated: true`, with a note on stderr). The answerer's artifact term is priced per
 arm that carries the artifact (every arm but `no_artifact`), so a three-arm run costs more
-per answerer call than a two-arm one; a `--placebo-text` of another length is not read. Only
-three of the 12 are standard runs, so the standard profile rests on little data.
+per answerer call than a two-arm one; a `--placebo-text` of another length is not read. On the
+November runs the atom count (`TOKENS_PER_ATOM`) and the escalation share were the largest
+source of dollar error at standard and study, +168% on n13, +104% on n14 and +46% on n06 with the
+earlier constants (23 and 0.5); after the refit the 17 projected dollars are within 60% of the
+billed figure (worst n13, +57%; n14 +23%, n06 -1%), the atoms within 45% of the measured count
+and the extractor calls at standard and study within 80% (n13 +74%).
 The measured runs, the tier table above among them, predate the spread cap: their extraction
 stopped at the cap. A capped run now asks every extraction batch, and the projection counts
 one extraction call per batch of 25 spans, as the run asks them, while the probes stay at the

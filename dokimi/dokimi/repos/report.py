@@ -58,6 +58,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+from dokimi.eval.sign_flip import round_off_zero
 from dokimi.measure import as_float, is_number
 from dokimi.provenance import STATUSES, UNKNOWN
 from dokimi.utils import same_model
@@ -374,7 +375,7 @@ def summarize(batch_dir: Path) -> dict[str, Any]:
                 row["first_useful"] = first
             if score_only:
                 scores = [0.0 if r["grade"]["status"] == "grader_failure" else r["grade"]["score"] for r in recs]
-                row.update(kind="score", score=_mean([0.0 if s is None else s for s in scores]))
+                row.update(kind="score", score=_mean([0.0 if s is None else s for s in scores], off_zero=True))
             else:
                 wins = sum(bool(r["grade"]["success"]) for r in recs)
                 row.update(kind="gate", successes=wins, success_rate=round(wins / n, 4), ci95=wilson(wins, n))
@@ -387,6 +388,12 @@ def summarize(batch_dir: Path) -> dict[str, Any]:
             "total_cost_usd": round(sum(r["agent"]["cost_usd"] or 0 for r in cells), 6),
             "unproxied_network": sorted({str(r["agent"].get("network")) for r in cells} - {"none"}),
             "model_mismatch": model_mismatch(cells)}
+
+
+def _format_score(value: float) -> str:
+    """``value`` at 2 decimals; a non-zero value that would print as ``0.00`` gets 2 significant digits."""
+    text = f"{value:.2f}"
+    return f"{value:.2g}" if value and float(text) == 0 else text
 
 
 def format_report(summary: dict[str, Any]) -> str:
@@ -403,7 +410,7 @@ def format_report(summary: dict[str, Any]) -> str:
             lo, hi = r["ci95"]
             result = f"{r['successes']}/{r['n']} pass [{lo:.2f}, {hi:.2f}]"
         else:
-            result = "score -" if r["score"] is None else f"score {r['score']:.2f}"
+            result = "score -" if r["score"] is None else f"score {_format_score(r['score'])}"
         cost = "-" if r["cost_usd"] is None else f"{r['cost_usd']:.4f}"
         turns = "-" if r["turns"] is None else f"{r['turns']:.1f}"
         lines.append(f"{r['task']:<{width}}  {r['arm']:<{arm_w}}  {r['model']:<{model_w}}  {r['n']:>3}  "
@@ -606,6 +613,10 @@ def wilson(successes: int, n: int, z: float = 1.959964) -> tuple[float, float]:
     return (round(max(0.0, centre - half), 4), round(min(1.0, centre + half), 4))
 
 
-def _mean(values: list[Any]) -> float | None:
+def _mean(values: list[Any], *, off_zero: bool = False) -> float | None:
+    """Mean at 4 places; with ``off_zero``, 2 significant digits where 4 places would give 0.0."""
     nums = [float(v) for v in values if isinstance(v, (int, float)) and not isinstance(v, bool)]
-    return round(sum(nums) / len(nums), 4) if nums else None
+    if not nums:
+        return None
+    mean = sum(nums) / len(nums)
+    return round_off_zero(mean, 4) if off_zero else round(mean, 4)

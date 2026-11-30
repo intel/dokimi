@@ -488,7 +488,7 @@ The `name` in a skill's `SKILL.md` has to equal its directory name. A skill is r
 any cell runs if it holds a link that copying cannot take (out of the skill,
 dangling, looping, to a directory) or a file that is not regular. Preparation
 also refuses to write through a `.claude` or `.claude/skills` the repository
-ships as a link. A batch records the content of each skill arm it ran
+ships as a link. A directory at the skill's target that holds only empty directories is replaced; one with a directory under it that cannot be listed is refused as a preparation error, not read as empty. A batch records the content of each skill arm it ran
 (`_eval/skills.json`), so resuming it with another path of the same
 directory name, or with edited skill content, is refused.
 
@@ -882,9 +882,12 @@ prefix is the framework's: an unknown `dokimi:` name fails `eval check` and
 the run's grade, and is never handed to the repository.
 
 A built-in grader runs where `grade` and `oracle` run: in the grading
-container, with the same mounts, network and environment (§4.2). The
-framework's grader code is mounted read-only at `/eval/graders` (never into
-the agent's container) and runs as
+container, with the same mounts, network and environment (§4.2). Dokimi
+stages the grader code alongside the exported `{eval_dir}`. The Docker daemon
+must be able to see that directory's parent and the staged grader directory
+inside it. The grading container mounts the staged code read-only at
+`/eval/graders` and runs
+
 `python3 -I -B /eval/graders/main.py grade|oracle <name> <task dir> /eval/run`,
 where `<task dir>` is the task's directory under `{eval_dir}`. It uses the
 standard library only and the image's `python3` (3.8 or newer), except
@@ -955,7 +958,9 @@ own code has both, and the grader cannot read the base to tell them from the age
 report only the `assert False` kind, along with the repository's own unreachable branches. A task that needs these
 guarded checks them in its own `grade` entry point.
 `reference/` is optional. The task's `oracle` copies its `reference/` directory, when it has one, over the
-workspace, so a reference repair is what gets graded; its answer is empty. Without `reference/` the grade
+workspace, so a reference repair is what gets graded; its answer is empty. A directory of `reference/` that
+cannot be listed makes the `oracle` fail with a `ValueError` naming it, and a directory of the workspace that
+cannot be listed leaves the run not graded (the error is in `grade.json`), not read as a smaller tree. Without `reference/` the grade
 reads the listed files as they are, and the self-check (§4.3) runs the null step only: the untouched
 listed files must fail, since there is no reference repair for the oracle step to pass.
 It runs mypy in-process in the grading container, so the image's `python3`
@@ -2789,8 +2794,9 @@ python cli.py repo compare repo-runs/authoring --baseline guidance:none --metric
   counts, the tied ones included (their delta becomes -theta), and the smallest p over n tasks is `2 / 2^n`, so
   both ends are bounded from 6 tasks on, whatever the ties, and open (`null` under `data` in `--json`, `-inf` / `+inf` in the
   text) at 5 or fewer, one task included. The test stays exact, with no mid-p: p(theta) is a step function and the
-  ends are its step points, so an end can be a delta itself, or 0. The text prints an end at 3 decimals, and a
-  non-zero end that would print as `0.000` at 2 significant digits (`+0.0002`), so it keeps its side of 0.
+  ends are its step points, so an end can be a delta itself, or 0. The text prints an end, the delta mean (`repo compare` and the rule
+  ledger) and an arm mean at 3 decimals, and a non-zero one that would print as `0.000` at 2 significant digits
+  (`+0.0002`, `1e-12`), so it keeps its side of 0.
   The ends and `delta.mean` are printed at 4 places, or at 2 significant digits where 4 places would give 0, so a
   non-zero one is never `0.0`: six deltas of `4e-5` give `4e-05` for the mean and both ends. `delta.mean` stays
   inside those ends. `mde`, the per-task `baseline`, `treatment` and `delta` and the arm means `baseline_mean` and

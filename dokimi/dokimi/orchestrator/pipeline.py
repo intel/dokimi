@@ -76,23 +76,23 @@ def _read_input_set(path: Path, what: str, fix: str = "") -> List[Dict[str, Any]
 
 
 def _check_custom_questions(path: Path, parse: bool = True) -> None:
-    """``--custom-questions`` must be a readable file: missing is ``FileNotFoundError``, a device or directory ``InputError``.
+    """``--questions`` must be a readable file: missing is ``FileNotFoundError``, a device or directory ``InputError``.
 
     With ``parse`` (the run will read the file) an unparseable file is an ``InputError`` too; a run that reuses a
     cached or ``--questions-from`` set never reads it, so it is not parsed.
     """
     if not path.exists():
-        raise FileNotFoundError(f"--custom-questions path does not exist: {path}")
-    refuse_device(path, "--custom-questions")
+        raise FileNotFoundError(f"--questions path does not exist: {path}")
+    refuse_device(path, "--questions")
     if path.is_dir():  # refuse_device lets a directory pass; reading it ends in IsADirectoryError
-        raise InputError(f"--custom-questions {path}: not a file")
+        raise InputError(f"--questions {path}: not a file")
     try:  # a regular file only: opening a named pipe here would take the writer's one read
         if path.is_file():
             path.open("rb").close()
     except OSError as exc:  # unreadable: refused here, before the output directories exist
-        raise InputError(f"--custom-questions {path}: {exc.strerror or exc}") from exc
+        raise InputError(f"--questions {path}: {exc.strerror or exc}") from exc
     if parse and path.is_file():  # the run reads it again through the same function, with the same flag
-        read_json_input(path, flag="--custom-questions")
+        read_json_input(path, flag="--questions")
 
 
 def _warn_judge_placeholder(judge_placeholder: bool) -> None:
@@ -312,7 +312,7 @@ class EvaluationPipeline:
         }
         
         # Every question set this run reuses is read (and refused, if unusable) before any
-        # model call: --questions-from, the cached set, or --custom-questions.
+        # model call: --questions-from, the cached set, or --questions.
         reused = self._read_question_inputs()
 
         # Step 1: Discover personas (cached if already exists)
@@ -411,7 +411,7 @@ class EvaluationPipeline:
             read_custom = getattr(self, "_custom_questions", None)
             read_snapshot = None if read_custom is None else _canonical(read_custom)
             merged_questions = self._merge_questions(generated_questions)
-            # A --custom-questions file that is this run's own output is written only when the
+            # A --questions file that is this run's own output is written only when the
             # merged set differs from what was read from it; without a read set, never.
             write_over_input = read_snapshot is not None and _canonical(merged_questions) != read_snapshot
 
@@ -589,7 +589,7 @@ class EvaluationPipeline:
         """Read the question sets this run reuses; return the set that replaces generation.
 
         ``--questions-from`` wins, then the cached ``questions/<product>.json`` (unless
-        ``force_regen``); either is returned. Otherwise the ``--custom-questions`` set, if
+        ``force_regen``); either is returned. Otherwise the ``--questions`` set, if
         any, is read for :meth:`_merge_questions` and ``None`` is returned. Every read goes
         through :func:`load_questions_payload`, so a legacy file is upgraded in memory and an
         unusable one fails here, before any model call. No input file is written.
@@ -610,7 +610,7 @@ class EvaluationPipeline:
         return reused
 
     def _load_custom_questions(self) -> List[Dict[str, Any]]:
-        """The --custom-questions (or auto-included golden) set, tagged ``source_type: manual``.
+        """The --questions (or auto-included golden) set, tagged ``source_type: manual``.
 
         A custom set that is this run's own ``questions/<product>.json`` (a ``--force``
         run through the Python API) keeps the ``source_type`` a previous run wrote, so its
@@ -619,11 +619,11 @@ class EvaluationPipeline:
         path = self.custom_questions_path
         if not (path and path.exists()):
             return []
-        refuse_device(path, "--custom-questions")
+        refuse_device(path, "--questions")
         if getattr(self, "golden_pinned", False):  # the golden set of --questions-root: no flag to name
             custom_questions = _read_input_set(path, "the golden set")
         else:
-            custom_questions = load_questions_payload(path, "--custom-questions")
+            custom_questions = load_questions_payload(path, "--questions")
         output = getattr(self, "questions_path", None)
         own_output = output is not None and Path(path).resolve() == Path(output).resolve()
         for q in custom_questions:  # records read from the file, not the file
@@ -676,7 +676,7 @@ class EvaluationPipeline:
         """Persist the merged set as a questions.v2 artifact with reproducibility metadata.
 
         This is the run's own copy: the cached file may be rewritten (it is this run's
-        output), but a ``--questions-from`` or ``--custom-questions`` file is never written
+        output), but a ``--questions-from`` or ``--questions`` file is never written
         unless the merge added records (write_over_input=True from force-regen merge).
         Raises ``ArtifactValidationError`` -- before any answer is generated -- when the set
         is not a valid artifact; the set is kept at ``<name>.rejected``. Records written with

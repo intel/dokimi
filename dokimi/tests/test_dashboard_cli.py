@@ -6,6 +6,9 @@
 from __future__ import annotations
 
 import json
+import os
+
+import pytest
 
 from tests.cli_refusal import refusal
 
@@ -45,6 +48,27 @@ def test_generate_exits_2_with_a_message_when_the_output_dir_is_a_file(tmp_path,
     err = capsys.readouterr().err
     assert err.startswith("Error: cannot write the dashboard to ")
     assert "Traceback" not in err
+
+
+@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="root lists a mode 111 directory")
+def test_generate_exits_2_naming_a_results_directory_it_cannot_list(tmp_path, capsys):
+    results = _results(tmp_path)
+    (results / "sub").mkdir()
+    (results / "sub" / "eval_y.json").write_text((results / "oneTBB" / "eval_results.json").read_text(encoding="utf-8"),
+                                                 encoding="utf-8")
+    (results / "sub").chmod(0o111)
+    args = build_parser().parse_args(
+        ["dashboard", "generate", "--results-dir", str(results), "--out-dir", str(tmp_path / "out")])
+    try:
+        with refusal() as out:
+            args.func(args)
+    finally:
+        (results / "sub").chmod(0o755)
+
+    assert out.code == 2, out.err
+    err = capsys.readouterr().err
+    assert err.startswith(f"Error: cannot list the results in {results}: ") and str(results / "sub") in err
+    assert not (tmp_path / "out").exists()
 
 
 def test_generate_writes_a_lone_surrogate_in_a_product_name_as_a_question_mark(tmp_path):

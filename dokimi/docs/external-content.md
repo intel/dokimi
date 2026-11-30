@@ -137,6 +137,9 @@ Two checks, both `warn`:
   halfwidth), and U+2800 beside Braille. When a line holds more than three of the exempt U+034F, U+115F and U+1160, all of them on that line are reported (U+2800 is not counted). Each is reported with its line and codepoint; five
   per file are listed. A zero-width joiner (U+200C, U+200D) is not reported next to an emoji
   or symbol (U+2600 to U+27BF, U+1F000 to U+1FAFF) or in Arabic and Indic script, where it is correct.
+  A character that a double-quoted value in the `SKILL.md` front matter only holds after YAML decoding (`"\u202e"`) is
+  reported too, with its key, after the literal ones and within the same five; single-quoted and plain values are
+  not decoded, so an escape there is text.
   Vendored folders (`site-packages`, `node_modules`, `.venv` and the like) are not scanned, and
   a folder that holds another skill's `SKILL.md` is checked as that skill only.
 
@@ -321,7 +324,7 @@ finds it only by browsing. Only a link to the skill root in `SKILL.md` (`./`, or
 `_`-prefixed helpers, tests and `evals/` folders, hidden and vendored folders, and nested skills are
 not counted, nor is a skill at the root of the scanned checkout. The check then gives no count and no `warn`; it gives a
 `note` (`bundle-file-unchecked`) that says why, when the search cannot see every name: a bundle over 2000 files, more than 50 named
-documents to read, a named document over 1 MiB (truncated: the note names the file, and its names are not read), not UTF-8, a symlink or a FIFO, a folder that cannot be listed. Skills with
+documents to read, a named document over 1 MiB (truncated: the note names the file, and its names are not read), not UTF-8, a symlink or a FIFO, a hidden folder that cannot be listed. A skill with any other folder that cannot be listed does not load: its row is an error that names the folder, and the scan goes on. Skills with
 `disable-model-invocation: true` are exempt from the description checks.
 
 The scan also reads the scripts a skill bundles: each `.sh`, `.bash` and `.py` file, and each file that
@@ -411,6 +414,21 @@ carries it under `granularity` with `hints_only: true` and no verdict. Its `next
 names a planned, paid follow-up command (a model run over the candidates), which is not
 yet available; its flags may change before it lands. The thresholds are conservative and
 the section is a shortlist, not a judgement.
+
+### Repair receipt (`catalog repair-receipt`)
+
+`catalog repair-receipt BEFORE AFTER EDITED [--out FILE]` compares two saved
+`catalog check --format json` (or `--json`) reports, one taken before an edit and one after, and
+prints the findings the edit `cleared`, `added` and `retained`. `EDITED` is the file
+you changed; it is recorded as given. It runs no scan: the two scans are yours, so a
+standalone `catalog check` still needs one. A finding is identified by its whole row,
+the skill's `relpath` plus the finding's `level`, `code` and `message`, with the line
+numbers in the message left out. A finding that only moved lines is therefore retained,
+shown at its new line, and a message that changed wording is one cleared row and one
+added row. `counts` are rows, not files: one script with two warnings counts two. A row
+that occurs twice before and once after is cleared once and retained once; among such
+identical findings the receipt does not say which copy cleared. A file that is not a
+`catalog check` report is a usage error.
 
 ### Network checks (`--online`, opt in)
 
@@ -723,7 +741,8 @@ Exploration tasks are YAML files that ask where something is, and are scored
 against a source tree. The two roots are separate because the question and the
 code being searched normally live in different checkouts — `--tasks-root` is
 the YAML directory, `--repo-root` the tree a task is scored against when its
-own YAML omits `repo_root:`.
+own YAML omits `repo_root:`. The YAML files are found under `--tasks-root` at any depth; a directory
+there that cannot be listed is an input error (exit 2), not a smaller task set.
 
 ```console
 $ python cli.py eval tasks list --format localization --tasks-root C:/Users/Public/content-repo/explore_tasks
