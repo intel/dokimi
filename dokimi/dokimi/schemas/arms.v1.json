@@ -57,6 +57,9 @@
         "null"
       ]
     },
+    "ask_judge_prompt_sha256": {
+      "description": "The sha256:<hex> fingerprint of the rubric used for clarifying-question cells; written when summary.ask is present."
+    },
     "judge_resolved_models": {
       "type": "array",
       "items": {
@@ -109,10 +112,12 @@
     },
     "answers": {
       "type": "array",
-      "description": "One record per question: answers[].arms.<arm> is that arm's answer. A single-turn answer the model gave carries replayed (boolean): true when the response cache (DOKIMI_RESPONSE_CACHE) served it instead of a model call, a repeat of an earlier run's answer rather than a fresh sample. Error cells (no answer, never cached), session and agentic answers (which never go through the cache) and files written before the flag have no replayed (issue #370)."
+      "description": "One record per question: answers[].arms.<arm> is that arm's answer. A single-turn answer the model gave carries replayed (boolean): true when the response cache (DOKIMI_RESPONSE_CACHE) served it instead of a model call, a repeat of an earlier run's answer rather than a fresh sample. Error cells (no answer, never cached), session and agentic answers (which never go through the cache) and files written before the flag have no replayed (issue #370).",
+      "items": {"$ref": "#/$defs/question_outcome"}
     },
     "evaluations": {
-      "type": "array"
+      "type": "array",
+      "items": {"$ref": "#/$defs/question_outcome"}
     },
     "summary": {
       "type": "object",
@@ -270,6 +275,22 @@
                     "description": "Treatment arms whose p can reach 0.05, the effective correction multiplier; one with a p whose significant is null because 2 / 2^n_changed is not below 0.05 does not count (records written before issue 478 counted it).",
                     "type": "integer"
                   }
+                }
+              }
+            }
+          }
+        },
+        "ask": {
+          "description": "Clarifying-question results. These scores use the ask rubric and have their own means.",
+          "properties": {
+            "cells": {"description": "Number of ask questions, including questions with missing scores."},
+            "per_arm": {
+              "description": "Per-arm score coverage across the ask questions.",
+              "additionalProperties": {
+                "properties": {
+                  "avg_aggregate": {"description": "Mean of scored ask cells, or null if none scored."},
+                  "n": {"description": "Number of scored ask cells used in the mean."},
+                  "errors": {"description": "Number of ask cells whose answer or judge raised an error."}
                 }
               }
             }
@@ -439,6 +460,16 @@
               }
             }
           }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "question_outcome": {
+      "properties": {
+        "expected_outcome": {
+          "description": "The question's rubric. Writers stamp ask on clarifying-question rows and omit the field on ordinary answer rows.",
+          "examples": ["answer", "ask"]
         }
       }
     }
