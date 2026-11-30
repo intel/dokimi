@@ -352,3 +352,17 @@ def test_a_hidden_build_file_is_read_from_its_oracle_name():
     assert hidden_source("cpp/BUILD", present) == "cpp/BUILD.oracle"
     assert hidden_source("x.cpp", present) == "x.cpp"
     assert hidden_source("y.cpp", present) is None
+
+
+def test_a_hidden_non_build_file_is_not_read_from_an_oracle_name():
+    from dokimi.repos.graders.hidden_tests import hidden_source
+
+    assert hidden_source("x.cpp", {"x.cpp.oracle"}.__contains__) is None
+
+
+def test_a_reference_patch_or_hidden_test_path_must_stay_in_the_task(tmp_path):
+    assert command.task_problems({"commands": [{"argv": ["x"]}], "setup_patch": "../x.patch"})
+    assert command.task_problems({"commands": [{"argv": ["x"]}], "setup_patches": ["ok.patch", "/abs.patch"]})
+    assert command.task_problems({"commands": [{"argv": ["x"]}], "hidden_tests": ["../escape.py"]})
+    with pytest.raises(ValueError, match="setup_patch"):
+        command.oracle({"commands": [{"argv": ["x"]}], "setup_patch": "../x.patch"}, tmp_path / "task")

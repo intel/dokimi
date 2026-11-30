@@ -90,6 +90,11 @@ def task_problems(raw: dict[str, Any]) -> list[str]:
             problems.append("root_cause needs must_contain or must_not_contain, as strings")
     if "oracle_patch" in raw and not _safe_rel(raw["oracle_patch"]):
         problems.append("oracle_patch must be a task-relative file path")
+    setup = [raw["setup_patch"]] if "setup_patch" in raw else []
+    if isinstance(raw.get("setup_patches"), list):
+        setup += raw["setup_patches"]
+    if not all(_safe_rel(p) for p in setup) or ("setup_patches" in raw and not isinstance(raw["setup_patches"], list)):
+        problems.append("setup_patch and setup_patches must be task-relative file paths (setup_patches a list)")
     ac = raw.get("answer_must_contain")
     if ac is not None and (not isinstance(ac, list) or not ac or not all(isinstance(x, str) and x for x in ac)):
         problems.append("answer_must_contain must be a non-empty list of non-empty strings")
@@ -104,7 +109,8 @@ def task_problems(raw: dict[str, Any]) -> list[str]:
 
 def hidden_problems(raw: dict[str, Any]) -> list[str]:
     """Why ``hidden_files`` is not a list of distinct workspace-relative paths (none when absent or valid)."""
-    return [p] if (p := hidden_tests._paths_problem(raw, "hidden_files", False)) else []
+    key = "hidden_files" if "hidden_files" in raw else "hidden_tests"  # hidden_files() falls back to hidden_tests
+    return [p] if (p := hidden_tests._paths_problem(raw, key, False)) else []
 
 
 def steps(raw: dict[str, Any]) -> list[tuple[str, int, str, list[str]]]:

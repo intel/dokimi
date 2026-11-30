@@ -35,6 +35,7 @@ else:  # a script under -I, loaded by main.py, which put this directory on sys.p
 VERSION = "1"
 HIDDEN_DIR = "hidden"  # task dir: the hidden files, at their repository paths
 ORACLE_SUFFIX = ".oracle"  # task dir: a hidden BUILD file, stored as BUILD.oracle
+BUILD_NAMES = ("BUILD", "BUILD.bazel")
 REPORT = "hidden-tests.xml"  # run dir: the JUnit XML report the test command writes to {out}
 RUN_RECORD = "hidden-tests.json"  # run dir: the test command's exit, written by the framework
 MAX_REPORT_BYTES = 64 * 1024 * 1024
@@ -70,11 +71,12 @@ def hidden_files(raw: dict[str, Any]) -> list[str]:
 
 
 def hidden_source(rel: str, exists: Callable[[str], bool]) -> str | None:
-    """The path under ``hidden/`` that holds the hidden file ``rel``: ``rel``, else ``rel`` + ``.oracle`` (a BUILD file is
-    stored so that the eval tree holds no Bazel package), else None. ``exists`` tells whether a path under hidden/ is a file."""
+    """The path under ``hidden/`` that holds the hidden file ``rel``: ``rel``, else, for a BUILD file only, ``rel`` +
+    ``.oracle`` (the BUILD file is stored so that the eval tree holds no Bazel package), else None. ``exists`` tells
+    whether a path under hidden/ is a file."""
     if exists(rel):
         return rel
-    if exists(rel + ORACLE_SUFFIX):
+    if posixpath.basename(rel) in BUILD_NAMES and exists(rel + ORACLE_SUFFIX):
         return rel + ORACLE_SUFFIX
     return None
 
