@@ -62,7 +62,7 @@ def test_every_skill_row_key_and_finding_code_is_documented(tmp_path, capsys):
     for row in rows:
         for finding in row["findings"]:
             assert finding["code"] in documented_codes
-            assert set(finding) == {"level", "code", "message"}
+            assert {"level", "code", "message"} <= set(finding) <= {"level", "code", "message", "script", "line", "path"}
             assert finding["level"] in {"note", "warn", "error"}
 
 
@@ -104,12 +104,13 @@ def test_run_envelope_guide_names_the_catalog_receipts_that_share_run_id():
 
 def test_run_envelope_guide_places_cost_in_cli_output_stdout():
     """#939: ``cost`` is in the ``cli_output.v1`` stdout, not in the saved catalog receipts."""
-    bullet = _envelope_bullet("`repo hits judge` and `skill routing` fill")
+    bullet = _envelope_bullet("`repo hits judge`, `skill routing` and `eval graph` fill")
     assert "`cli_output.v1`" in bullet
     assert "stdout" in bullet
     assert "no top-level `cost`" in bullet
-    assert "the other commands report a cost of zero" in bullet
+    assert "use a default cost of zero" in bullet
     assert "`skill routing`" in bullet
+    assert "`eval graph`" in bullet
 
 
 def test_run_envelope_section_lookup_names_the_missing_heading():
