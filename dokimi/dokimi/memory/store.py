@@ -116,8 +116,12 @@ class MemoryStore:
         starts = [m.start() for m in re.finditer("\n", text)]  # a link may run over a line break: find its line by offset
         begin = [0, *(s + 1 for s in starts)]
         titles = _title_spans(lines, begin, defs)  # a closed title holds no link
-        for m in _MD_LINK.finditer(text):
-            if _has_opener(text, m.start()) and not any(lo <= m.start() < hi for lo, hi in titles):
+        matches = list(_MD_LINK.finditer(text))
+        opened = _closing_openers(text, {m.start() for m in matches})
+        title_starts, title_ends = _merged(titles)
+        for m in matches:
+            i = bisect_right(title_starts, m.start()) - 1
+            if m.start() in opened and not (i >= 0 and m.start() < title_ends[i]):
                 found.append((bisect_right(starts, m.start()) + 1, m.group(1), True))
         defined: set[str] = set()
         for k, m in sorted(defs.items()):  # the first definition of a label is the one Markdown uses
@@ -540,6 +544,36 @@ def _has_opener(text: str, close: int) -> bool:
                 return True
             depth -= 1
     return False
+
+
+def _merged(spans: list[tuple[int, int]]) -> tuple[list[int], list[int]]:
+    """The starts and ends of ``spans`` (half-open) with the overlapping ones joined, sorted, for a bisect lookup."""
+    starts: list[int] = []
+    ends: list[int] = []
+    for lo, hi in sorted(spans):
+        if ends and lo <= ends[-1]:
+            ends[-1] = max(ends[-1], hi)
+        else:
+            starts.append(lo)
+            ends.append(hi)
+    return starts, ends
+
+
+def _closing_openers(text: str, closes: set[int]) -> set[int]:
+    """The offsets in ``closes`` for which ``_has_opener`` is true, from one left-to-right pass over ``text`` (#1262)."""
+    found: set[int] = set()
+    open_count = 0
+    for i, c in enumerate(text):
+        if c == "\n" and (i == 0 or text[i - 1] == "\n"):
+            open_count = 0  # a blank line ends the paragraph
+        elif c == "[" and not _escaped(text, i):
+            open_count += 1
+        elif c == "]" and not _escaped(text, i):
+            if open_count:
+                if i in closes:
+                    found.add(i)
+                open_count -= 1
+    return found
 
 
 def _fence_opener(line: str) -> str:
