@@ -66,7 +66,7 @@ def cmd_runs_baseline_list(args: argparse.Namespace) -> None:
     """Every baseline under the runs root, by name, and the entries of the store that are not one."""
     from dokimi import cli_output
     root = runs_root()
-    listing = baseline.read_all(root.path) if root.exists() else baseline.Listing()
+    listing = baseline.listed(root.path) if root.exists() else baseline.Listing()
     if args.json:
         status = ({"status": "partial", "reason": f"{len(listing.unreadable)} baseline file(s) "
                    "could not be read"} if listing.unreadable else {})

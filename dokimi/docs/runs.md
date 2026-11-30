@@ -285,7 +285,9 @@ saved baseline skill/a@main -> 20261029T140211Z-3f9a0c1e (1 artifact); before: 2
   `run_id`; a file over 256 bytes cannot be read. `SAVED` is its mtime. A save replaces the file in one step, and saves and
   removals hold `.baselines/.lock`, so the compare and the swap are one step for every
   process on the machine (on a network file system only as far as it honours
-  `flock`). A `.baselines` that is a link (a symlink or a junction) is neither read
+  `flock`). `list` holds it too once a save has made it (shared, where the platform
+  allows), since Windows refuses to replace or remove a pointer a reader holds open;
+  it makes no file. A `.baselines` that is a link (a symlink or a junction) is neither read
   nor changed, wherever it leads: every `runs baseline` command, and `runs gc
   --keep-baselines`, exits 2. Through a link out of the root, to the root or to a
   run's directory, `save` and `rm` would write or remove files there.

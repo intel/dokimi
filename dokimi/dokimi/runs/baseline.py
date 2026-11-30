@@ -107,7 +107,8 @@ def _open_unlinked(path: Path, flags: int) -> int:
         raise
 
 
-def _lock(fd: int) -> None:
+def _lock(fd: int, shared: bool = False) -> None:
+    """``shared`` lets readers hold it together (POSIX); msvcrt has only an exclusive lock."""
     if sys.platform == "win32":
         import msvcrt
         os.lseek(fd, 0, os.SEEK_SET)
@@ -120,7 +121,7 @@ def _lock(fd: int) -> None:
                     raise
     else:
         import fcntl
-        fcntl.flock(fd, fcntl.LOCK_EX)
+        fcntl.flock(fd, fcntl.LOCK_SH if shared else fcntl.LOCK_EX)
 
 
 def _unlock(fd: int) -> None:
@@ -221,6 +222,30 @@ def read_all(root: Path) -> Listing:
             listing.unreadable.append(found)
     listing.pointers.sort(key=lambda p: p.name)  # %2F sorts before '-', '/' after it
     return listing
+
+
+def listed(root: Path) -> Listing:
+    """:func:`read_all` holding the lock once a save has made it: Windows refuses to replace or
+    remove a pointer a reader holds open, so a list must not overlap a save or rm. It makes no file.
+    Raises ``InputError`` as :func:`read_all` does, and when the lock cannot be taken."""
+    directory = store(root)
+    try:
+        fd = _open_unlinked(directory / LOCK, os.O_RDONLY)
+    except FileNotFoundError:  # no save yet, or no store
+        return read_all(root)
+    except OSError as exc:
+        raise InputError(f"{plain(directory.as_posix())}/: cannot lock: {exc.strerror or exc}") from exc
+    try:
+        try:
+            _lock(fd, shared=True)
+        except OSError as exc:
+            raise InputError(f"{plain(directory.as_posix())}/: cannot lock: {exc.strerror or exc}") from exc
+        try:
+            return read_all(root)
+        finally:
+            _unlock(fd)
+    finally:
+        os.close(fd)
 
 
 def held_runs(root: Path) -> dict[str, str]:

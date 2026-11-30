@@ -171,6 +171,30 @@ def _wait_on_the_lock(root: Path, waiters: int) -> None:
 
 
 @pytest.mark.skipif(not Path("/proc/locks").exists(), reason="waiting on a lock is seen in /proc/locks (Linux)")
+def test_list_waits_while_a_save_or_rm_holds_the_lock(root):
+    """Windows refuses to replace or remove a pointer a list holds open, so list takes the lock."""
+    baseline.save(root, "main", A, None)
+    with contextlib.ExitStack() as lock:
+        lock.enter_context(baseline.locked(root))  # as a save or rm holds it
+        with _cli(root, ["baseline", "list"]) as (listing,):
+            _wait_on_the_lock(root, 1)
+            lock.close()
+            out, err = listing.communicate(timeout=60)
+
+    assert listing.returncode == 0, err
+    assert f"main  {A}" in out and out.endswith(f"1 baseline under {root.as_posix()}/\n")
+
+
+def test_list_takes_no_lock_before_a_save_made_one_and_makes_no_file(root, monkeypatch, capsys):
+    # docs/runs.md: list reads only; a store written by hand has no .lock yet
+    (root / ".baselines").mkdir()
+    (root / ".baselines" / "main").write_text(A + "\n", encoding="utf-8")
+
+    assert _run(monkeypatch, capsys, "baseline", "list")[0] == 0
+    assert os.listdir(root / ".baselines") == ["main"]
+
+
+@pytest.mark.skipif(not Path("/proc/locks").exists(), reason="waiting on a lock is seen in /proc/locks (Linux)")
 def test_two_processes_that_expect_the_same_run_keep_one_winner(root, monkeypatch):
     """Both wait on the lock while the test holds it, then race: one saves, the other exits 4."""
     monkeypatch.setenv("DOKIMI_RUN_ID", C)
