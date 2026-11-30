@@ -47,12 +47,24 @@ def test_a_tiny_score_mean_is_not_rounded_to_zero(tmp_path, score, text):
     assert _result_texts(batch) == [text]
 
 
-@pytest.mark.parametrize(("scores", "mean"), [([0.12344], 0.1234), ([0.012344], 0.0123),([0.0, 0.0], 0.0), ([0.2, 0.0], 0.1)])
+@pytest.mark.parametrize(
+    ("scores", "mean"),
+    [([0.12344], 0.1234), ([0.012344], 0.0123), ([0.0, 0.0], 0.0), ([0.2, 0.0], 0.1)],
+)
 def test_a_mean_four_places_show_as_non_zero_or_zero_is_unchanged(tmp_path, scores, mean):
     batch = tmp_path / "b1"
     for rep, score in enumerate(scores):
         _cell(batch, "t", "guidance:raw", rep, score=score)
     assert summarize(batch)["rows"][0]["score"] == mean
+
+
+def test_a_cost_mean_below_5e_5_keeps_its_four_places_while_the_total_keeps_the_sum(tmp_path):
+    batch = tmp_path / "b1"
+    for rep in range(3):
+        _cell(batch, "t", "guidance:raw", rep, cost=4e-5)
+    summary = summarize(batch)
+    assert summary["rows"][0]["cost_usd"] == 0.0
+    assert summary["total_cost_usd"] == 0.00012
 
 
 @pytest.mark.parametrize(("score", "text"), [(0.5, "score 0.50"), (0.0, "score 0.00"), (1.0, "score 1.00"),
