@@ -569,6 +569,19 @@ def test_dangling_fence_agrees_with_segment_on_a_backtick_line_in_indented_code(
     assert not any("Reference sentence." in s.text and s.kind == "code" for s in spans)
 
 
+def test_stitch_reads_a_reference_with_front_matter_in_the_context_of_its_heading():
+    """#974: alone `---` after `name: ref` is front matter, stitched it is a Setext underline: no fence is left open."""
+    from dokimi.novelty.bundle import BundleFile, _stitch
+
+    reference = "---\n\nname: ref\n---\n    ```\n    example"
+    text = _stitch([BundleFile("SKILL.md", "entrypoint", "# Skill"),
+                    BundleFile("references/a.md", "reference", reference),
+                    BundleFile("references/b.md", "reference", "Reference sentence.")])
+    assert dangling_fence(reference) == "```"
+    assert not any("Reference sentence." in s.text and s.kind == "code" for s in segment(text))
+    assert [s.kind for s in segment(text)][-1] == "sentence"
+
+
 def test_a_setext_heading_straight_after_an_atx_heading_is_a_heading():
     """#974: `Title` over `===` right under `# Top` is a heading span, as `# Title` would be."""
     spans = segment("# Top\nValve setup. Quick reference\n===\n\nBody.\n")

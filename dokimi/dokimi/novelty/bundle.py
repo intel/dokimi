@@ -615,7 +615,8 @@ def _stitch(files: list[BundleFile]) -> str:
         header = "" if index == 0 else f"\n\n{BUNDLE_HEADER_PREFIX}{item.role}: {item.path}\n\n"
         # Leading blank lines go, the first line's indentation stays: it can make the line code.
         body = re.sub(r"\A(?:[ \t]*\r?\n)+", "", item.text).rstrip()
-        marker = dangling_fence(body)
+        # Read in the context it is stitched in: a file after the first has a heading above it.
+        marker = dangling_fence(header + body)
         if marker:
             body += f"\n{marker}"
         chunk = header + body + "\n"
