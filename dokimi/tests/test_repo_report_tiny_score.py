@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from dokimi.eval.sign_flip import round_off_zero
 from dokimi.repos.report import _format_score, format_report, summarize
 from tests.test_repo_compare import _cell
 
@@ -29,11 +30,29 @@ def test_a_mean_near_1e_4_keeps_two_significant_digits(tmp_path):
 @pytest.mark.parametrize(("score", "text"), [(1e-4, "score 0.0001"), (1e-12, "score 1e-12")])
 def test_a_tiny_score_row_fits_the_result_column(tmp_path, score, text):
     batch = tmp_path / "b1"
-    _cell(batch, "t", "guidance:raw", 1, score=0.5)
+    _cell(batch, "t", "guidance:raw", 1, score=score)
     summary = summarize(batch)
-    summary["rows"][0]["score"] = score  # summarize rounds a mean to 4 decimals, so 1e-12 is set on the row
+    assert summary["rows"][0]["score"] == score
     line = next(ln for ln in format_report(summary).splitlines() if "score" in ln and "t " in ln)
     assert f"  {text:<22}  " in line
+
+
+@pytest.mark.parametrize(("score", "text"), [(4e-5, "score 4e-05"), (1e-12, "score 1e-12")])
+def test_a_tiny_score_mean_is_not_rounded_to_zero(tmp_path, score, text):
+    batch = tmp_path / "b1"
+    for rep in range(3):
+        _cell(batch, "t", "guidance:raw", rep, score=score)
+    row = summarize(batch)["rows"][0]
+    assert row["score"] == round_off_zero(score, 4) == score
+    assert _result_texts(batch) == [text]
+
+
+@pytest.mark.parametrize(("scores", "mean"), [([0.12344], 0.1234), ([0.012344], 0.0123),([0.0, 0.0], 0.0), ([0.2, 0.0], 0.1)])
+def test_a_mean_four_places_show_as_non_zero_or_zero_is_unchanged(tmp_path, scores, mean):
+    batch = tmp_path / "b1"
+    for rep, score in enumerate(scores):
+        _cell(batch, "t", "guidance:raw", rep, score=score)
+    assert summarize(batch)["rows"][0]["score"] == mean
 
 
 @pytest.mark.parametrize(("score", "text"), [(0.5, "score 0.50"), (0.0, "score 0.00"), (1.0, "score 1.00"),
