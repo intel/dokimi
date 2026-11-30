@@ -144,6 +144,8 @@ def test_the_retired_output_keeps_its_meaning_on_a_leaf_without_out():
 def _placeholder(action: argparse.Action) -> str:
     if action.choices:
         return str(next(iter(action.choices)))
+    if action.type is not None and "--agent" in action.option_strings:
+        return "claude-code=model"
     return "1" if action.type is not None else "x"
 
 

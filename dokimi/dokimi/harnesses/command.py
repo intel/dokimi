@@ -288,13 +288,7 @@ def read_harbor_job(jobs_dir: Path | None, returncode: int) -> tuple[float | Non
     # beside a real failure does not hide it.
     exception = next((i for i in raised if not _is_verifier_timeout(i)), None)
     if exception:
-        info = exception if isinstance(exception, dict) else {}
-        kind = str(info.get("exception_type") or "unknown")
-        message = str(info.get("exception_message") or "").strip().splitlines()
-        metrics["harbor_exception"] = kind
-        metrics["error"] = f"harbor: {kind}" + (f": {message[0][:200]}" if message else "")
-        if all(isinstance(info, dict) and info.get("exception_type") == "AgentTimeoutError" for info in raised):
-            metrics["solver_timeout"] = True
+        metrics.update(_harbor_exception_metrics(exception, raised))
         if reward is not None:
             metrics["reward_after_exception"] = reward
         return None, metrics
@@ -302,6 +296,18 @@ def read_harbor_job(jobs_dir: Path | None, returncode: int) -> tuple[float | Non
         metrics["error"] = "harbor: trial result.json has no verifier_result.rewards.reward"
         return None, metrics
     return reward, metrics
+
+
+def _harbor_exception_metrics(exception: Any, raised: list[Any]) -> dict[str, Any]:
+    info = exception if isinstance(exception, dict) else {}
+    kind = str(info.get("exception_type") or "unknown")
+    message = str(info.get("exception_message") or "").strip().splitlines()
+    metrics: dict[str, Any] = {"harbor_exception": kind, "error": f"harbor: {kind}"}
+    if message:
+        metrics["error"] += f": {message[0][:200]}"
+    if all(isinstance(item, dict) and item.get("exception_type") == "AgentTimeoutError" for item in raised):
+        metrics["solver_timeout"] = True
+    return metrics
 
 
 def harbor_usage(agent_result: Any) -> dict[str, Any]:
