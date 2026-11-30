@@ -222,12 +222,16 @@ jobs:
               if (!r.survivors.length && !existing && !incomplete && r.capped === 0) return;
               const missed = r.survivors.length;
               const tried = total - c['not run'];
-              const gaps = [[c['not run'], 'breaks were not tried before the time budget ran out'],
-                [r.capped, 'more breaks of covered changed lines were over the limit and not tried'],
-                [r.untested.failing_tests, 'candidate tests fail with no break, so were left out'],
-                [r.untested.tests_not_run, 'candidate test files were not run'],
-                [r.untested.uncovered_lines, 'changed lines were not mutated']]
-                .filter(([n]) => n).map(([n, w]) => `- ${n} ${w}`);
+              const one = (n, single, many) => (n === 1 ? single : many);
+              const gaps = [
+                [c['not run'], (n) => `${one(n, 'break was', 'breaks were')} not tried before the time budget ran out`],
+                [r.capped, (n) => `more ${one(n, 'break', 'breaks')} of covered changed lines ` +
+                  `${one(n, 'was', 'were')} over the limit and not tried`],
+                [r.untested.failing_tests, (n) => `candidate ${one(n, 'test fails', 'tests fail')} with no break, ` +
+                  `so ${one(n, 'was', 'were')} left out`],
+                [r.untested.tests_not_run, (n) => `candidate test ${one(n, 'file was', 'files were')} not run`],
+                [r.untested.uncovered_lines, (n) => `changed ${one(n, 'line was', 'lines were')} not mutated`]]
+                .filter(([n]) => n).map(([n, w]) => `- ${n} ${w(n)}`);
               const headline = missed
                 ? `⚠️ Tests miss ${missed} of ${tried} small breaks of the lines this PR changes` +
                   (incomplete ? ', and the check was not complete' : r.capped ? ', and not every break was tried' : '')

@@ -98,8 +98,17 @@ def test_a_run_that_ran_out_of_time_is_not_shown_as_clean(tmp_path):
     result["result"] = {**result["result"], "counts": {**COUNTS, "not run": 1}}
     for comments in (OLD, []):
         body = _bodies(_post(tmp_path, result, comments=comments))[0]
-        assert "Tests catch all" not in body and "- 1 breaks were not tried before the time budget ran out" in body
+        assert "Tests catch all" not in body and "- 1 break was not tried before the time budget ran out" in body
         assert "1 not tried in time" in body and "This is not a clean result:" in body
+
+
+def test_a_gap_of_one_is_said_in_the_singular(tmp_path):
+    untested = {"failing_tests": 1, "tests_not_run": 1, "uncovered_lines": 1}
+    body = _bodies(_post(tmp_path, _result(survivors=(), waived=(), untested=untested, capped=1)))[0]
+    assert ("- 1 more break of covered changed lines was over the limit and not tried\n"
+            "- 1 candidate test fails with no break, so was left out\n"
+            "- 1 candidate test file was not run\n"
+            "- 1 changed line was not mutated\n") in body
 
 
 def test_survivors_of_a_run_that_ran_out_of_time_are_not_the_whole_picture(tmp_path):
