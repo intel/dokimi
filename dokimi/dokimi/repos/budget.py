@@ -432,7 +432,7 @@ def _unreadable_reason(err: Exception) -> str:
         return "links to a directory"
     if isinstance(err, LinkLoopError):  # #1331
         return "symbolic link loop"
-    return "not found, broken link, or outside tree"  # dangling symlink, loop, escape, source error
+    return "not found, broken link, or outside tree"  # dangling symlink, escape, source error
 
 
 def _chars(tree: RepoTree, path: str) -> tuple[int, str | None]:
