@@ -182,7 +182,7 @@ def register(sub, positive_int) -> None:
                   help="Arm: oracle, empty, command:<template>; repeatable or comma-separated "
                   "(default: oracle,empty)")
     run_p.add_argument("--baseline-arm", default=None,
-                       help="Arm the other arms' deltas are taken against")
+                       help="Baseline arm for deltas. Deltas are omitted if the baseline is absent from the run or unspecified")
     run_p.add_argument("--model", default=None)
     cli_flags.add(run_p, "output", "--out-dir", dest="output_dir", default="results/explore-runs",
                   help="Directory for the run output (default: results/explore-runs)")

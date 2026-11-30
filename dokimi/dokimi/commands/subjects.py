@@ -314,7 +314,7 @@ def register(sub, positive_int) -> None:
         ),
     )
     run_p.add_argument("--work-baseline-harness", default=None, dest="work_baseline_harness",
-                       help="Harness run first as the baseline for the task-suite deltas")
+                       help="Baseline harness for task-suite deltas (added first if absent from --work-harnesses)")
     run_p.add_argument("--work-model", default=None, dest="work_model")
     run_p.add_argument("--work-output-dir", default=None, dest="work_output_dir",
                        help="Directory for the task-suite runs (default: <out-dir>/work)")

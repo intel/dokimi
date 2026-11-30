@@ -373,7 +373,7 @@ def register(sub, positive_int, eval_sub) -> None:
                         "docker-oracle, docker-null (docker-null needs docker-oracle; exit 1 unless every task "
                         "passes both)"))
     run_p.add_argument("--baseline-harness", default=None, dest="baseline_harness",
-                       help="Harness run first as the baseline the others are compared against")
+                       help="Harness the others are compared against (added first if absent from --harness)")
     run_p.add_argument("--model", default=None, help="Model ref passed to the harness")
     run_p.add_argument("--tasks-root", default=None, help=_TASKS_ROOT_HELP)
     run_p.add_argument(
