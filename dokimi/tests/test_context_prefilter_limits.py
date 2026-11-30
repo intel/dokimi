@@ -56,3 +56,13 @@ def test_a_limit_only_in_a_same_line_comment_is_not_protected(text):
 def test_a_limit_outside_a_same_line_comment_is_still_protected():
     claims = claims_from_guidance("Keep functions under 50 lines. <!-- note -->\n")
     assert claims and "threshold" in claims[0].protection
+
+
+@pytest.mark.parametrize("text", [
+    "- Keep `<!--` blocks under 50 lines and close them with `-->`.\n",
+    "- Keep \\<!-- blocks under 50 lines and close them with -->.\n",
+])
+def test_a_limit_between_comment_delimiters_in_code_or_escapes_is_still_protected(text):
+    """A `<!--` in a code span or escaped opens no comment, so the limit after it is visible."""
+    claims = claims_from_guidance(text)
+    assert claims and "threshold" in claims[0].protection

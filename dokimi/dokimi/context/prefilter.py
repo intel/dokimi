@@ -28,7 +28,7 @@ from typing import Any
 
 from dokimi.context import shell
 from dokimi.context.session_log import Event, Session
-from dokimi.novelty.spans import segment
+from dokimi.novelty.spans import _blank_comments, segment
 from dokimi.repos.rule_frontmatter import blank_frontmatter
 from dokimi.text_spans import quote_after, quote_inert
 
@@ -55,7 +55,6 @@ _LIMIT = re.compile(
     r"(?<![\w/\\.-])\d+(?:\.\d+)?(?![\w/\\-])(?!\.\w)"  # words only up to the number: ``under reports/2026/`` is a place
     r"|(?<![\w/\\.-])\d+(?:\s+|-)(?:[a-z-]+\s+)?(?:lines?|retry|retries|attempts?|files?|characters?|chars?|words?|steps?|"
     r"items?|commits?|rows?|columns?|minutes?|hours?|days?)\b", re.I)
-_HTML_COMMENT = re.compile(r"<!--(?:-?>|.*?-->)", re.S)  # a closed comment is not read by anyone: it states no limit
 _BACKTICK_NUMBER = re.compile(r"`(\d[^`\n]*)`")  # ``50`` or ``50 lines`` is a quantity written as code, not a command
 _WORD = re.compile(r"[a-z][a-z0-9_-]{2,}")
 _PATH = re.compile(r"[/\\]|\.[A-Za-z0-9]{1,6}$|^\.[A-Za-z][\w-]*$")  # a bare dotfile (``.gitignore``) is a path too
@@ -164,7 +163,7 @@ def claims_from_guidance(text: str) -> list[Claim]:
             continue
         protection = tuple(span.protection)
         if "threshold" not in protection and _LIMIT.search(
-                _BACKTICK.sub(" ", _BACKTICK_NUMBER.sub(r"\1", _HTML_COMMENT.sub(" ", span.text)))):
+                _BACKTICK.sub(" ", _BACKTICK_NUMBER.sub(r"\1", _blank_comments(span.text, " ")))):
             protection += ("threshold",)
         claims.append(Claim(
             id=span.id, text=span.text.strip(), heading=" > ".join(span.heading_path), keywords=keywords,
