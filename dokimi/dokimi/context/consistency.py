@@ -235,19 +235,19 @@ def run_from_events(events: list[dict[str, Any]], name: str = "") -> Run:
     """A run from the normalized ``events.jsonl`` of ``repo run`` (any harness), main thread only.
 
     A command is split as a ``Bash`` call is; a read is ``Read``, an edit ``Edit``, another tool its
-    name. A command with a non-zero ``rc`` fails every command it chains, as a failed call does.
+    name. This format combines whole-file writes and edits; it supplies path steps, not change labels.
+    A command with a non-zero ``rc`` fails every command it chains, as a failed call does.
     """
     run = Run(name)
-    directory: str | None = ""
     for ev in events:
         if not isinstance(ev, dict) or ev.get("agent"):
             continue
         kind = ev.get("kind")
         if kind == "command":
-            evs, after = _call_events("Bash", {"command": str(ev.get("text") or "")}, "split", directory)
-            directory = directory if ev.get("denied") else after
+            evs = _events("Bash", {"command": str(ev.get("text") or "")})
             for e in evs:
                 e.failed = isinstance(ev.get("rc"), int) and ev["rc"] != 0
+                e.write = ""
                 e.call = len(run.events)
             run.events.extend(evs)
         elif kind in ("read", "edit"):
@@ -256,12 +256,10 @@ def run_from_events(events: list[dict[str, Any]], name: str = "") -> Run:
             rc = ev.get("rc")
             failed = bool(ev.get("denied")) or (isinstance(rc, int) and rc != 0)
             run.events.append(Event(tool, tool, f"{tool}({Path(path).name})" if path else tool,
-                                    {"file_path": path} if path else {}, failed=failed,
-                                    write=_TOOL_WRITES.get(tool, "")))
+                                    {"file_path": path} if path else {}, failed=failed))
         elif kind == "tool" and ev.get("name"):
             tool = str(ev["name"])
             run.events.append(Event(tool, tool, tool, {}, failed=bool(ev.get("denied"))))
-    label_changes(run.events)
     return run
 
 

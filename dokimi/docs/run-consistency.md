@@ -198,8 +198,6 @@ What the trace cannot tell:
   error result, the same as a command that ran and failed, and the trace does not tell the two
   apart. A denied `echo x > tests/new.py` is an `add` and its file is seen.
 * **Subagent writes are not labelled**, as they are not in the path at all.
-* **`repo run` events carry no path for a `Write`**, so a `Write` there is unlabelled.
-  Its `Edit` events are `modify`.
 
 So a `forbids` on `add` misses a file made with `touch`, and flags a file
 rewritten with `>` after only a `cat`. Read the violations next to their paths

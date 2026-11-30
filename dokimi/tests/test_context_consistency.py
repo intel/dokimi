@@ -846,17 +846,6 @@ def test_negated_cd_does_not_set_the_directory_of_a_following_write():
     assert _changes(read, write) == []
 
 
-def test_a_later_normalized_command_does_not_assume_the_original_directory_after_cd():
-    run = run_from_events([
-        {"kind": "read", "path": "tests/a.py"},
-        {"kind": "command", "text": "cd /w/one", "rc": 0},
-        {"kind": "command", "text": "echo x > tests/a.py", "rc": 0},
-    ])
-    assert [(event.change, event.input["file_path"]) for event in run.events if event.write] == [
-        ("", "tests/a.py"),
-    ]
-
-
 def test_a_later_bash_call_does_not_assume_the_original_directory_after_cd():
     run = _run("r", ("Read", {"file_path": "tests/a.py"}),
                ("Bash", {"command": "cd /w/one && true"}),
@@ -924,21 +913,17 @@ def test_contract_change_is_add_or_modify(value):
         parse_contract({"actions": {"a": {"change": value}}, "rules": []})
 
 
-def test_normalized_edits_are_modifies():
-    run = run_from_events([{"kind": "read", "path": "/w/a.py"}, {"kind": "edit", "path": "/w/a.py"}])
-    assert [e.change for e in run.events if e.change] == ["modify"]
-
-
 @pytest.mark.parametrize("kind", ["read", "edit"])
 @pytest.mark.parametrize("failure", [{"denied": True}, {"rc": 1}])
-def test_a_failed_normalized_access_does_not_mark_the_file_seen(kind, failure):
+# Test-narrowed: normalized events no longer infer changes because edit combines Write and Edit.
+def test_a_failed_normalized_access_is_marked_failed(kind, failure):
     run = run_from_events([
         {"kind": kind, "path": "tests/a.py", **failure},
         {"kind": "command", "text": "echo x > tests/a.py", "rc": 0},
     ])
     failed, write = run.events
     assert failed.failed and not failed.change
-    assert write.change == "add"
+    assert not write.failed and not write.change
 
 
 def test_a_refused_write_creates_nothing_so_it_is_no_add_and_leaves_the_file_unseen():

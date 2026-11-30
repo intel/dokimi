@@ -10,7 +10,7 @@ import pytest
 from test_context_consistency import _trace
 
 from dokimi.cli import main
-from dokimi.context.consistency import parse_contract, parse_run, profile
+from dokimi.context.consistency import parse_contract, parse_run, profile, run_from_events
 
 
 def _trace_in_workspace(*steps):
@@ -122,3 +122,8 @@ def test_a_subagent_that_may_move_the_shell_changes_parent_cwd_confidence(comman
     run = parse_run("\n".join(json.dumps(line) for line in lines))
     assert run.kinds() == ["Read", "Bash:echo"]
     assert run.events[-1].change == label
+
+
+def test_normalized_edit_cannot_distinguish_a_write_from_an_edit():
+    run = run_from_events([{"kind": "edit", "path": "tests/new.py"}])
+    assert run.actions() == ["Edit(new.py)"] and run.events[0].change == ""
