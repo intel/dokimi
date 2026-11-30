@@ -33,20 +33,43 @@ def _case(case_id: str) -> cli_faults.Case:
 
 def test_a_malformed_allowlist_row_is_named_with_its_line(tmp_path):
     path = tmp_path / "rows.txt"
-    path.write_text("# a comment\nrepo scan | source | missing | fails\nrepo scan | source | empty\n", encoding="utf-8")
-    with pytest.raises(ValueError, match=r"rows\.txt:3: expected `command \| parameter \| fault \| reason`"):
+    path.write_text("# a comment\nrepo scan | source | missing | exit | fails\nrepo scan | source | empty\n", encoding="utf-8")
+    with pytest.raises(ValueError, match=r"rows\.txt:3: expected `command \| parameter \| fault \| kinds \| reason`"):
         contract.load_allowlist(path)
+
+
+def test_an_unknown_kind_is_named_with_its_line(tmp_path):
+    path = tmp_path / "rows.txt"
+    path.write_text("repo scan | source | missing | exit,oops | fails\n", encoding="utf-8")
+    with pytest.raises(ValueError, match=r"rows\.txt:1: unknown kinds \['oops'\]"):
+        contract.load_allowlist(path)
+
+
+def test_the_kinds_of_a_row_are_read_apart_from_its_reason(tmp_path):
+    path = tmp_path / "rows.txt"
+    path.write_text("repo scan | source | missing | exit,traceback | exit 5 | with a bar\nrepo scan | * | good | - | x\n", encoding="utf-8")
+    assert contract.load_kinds(path) == {"repo scan | source | missing": frozenset({"exit", "traceback"}),
+                                         "repo scan | * | good": frozenset()}
+    assert contract.load_allowlist(path)["repo scan | source | missing"] == "exit 5 | with a bar"
+
+
+def test_a_failure_of_another_kind_than_the_row_expects_is_told_apart():
+    case = _case("repo hits judge | --labels | missing")
+    result = contract.Result(0, "Traceback\nValueError: x", ["_eval/lock"], 0)
+    kinds = {kind for kind, _ in contract.problem_kinds(case, result)}
+    assert kinds == {"exit", "traceback", "left"}
+    assert contract.problems(case, result) == [what for _, what in contract.problem_kinds(case, result)]
 
 
 def test_an_indented_comment_and_a_blank_line_are_not_rows(tmp_path):
     path = tmp_path / "rows.txt"
-    path.write_text("   # indented comment\n\n\t\nrepo scan | source | missing | fails\n", encoding="utf-8")
+    path.write_text("   # indented comment\n\n\t\nrepo scan | source | missing | exit | fails\n", encoding="utf-8")
     assert contract.load_allowlist(path) == {"repo scan | source | missing": "fails"}
 
 
 def test_the_allowlist_file_is_parsed_once(tmp_path):
     path = tmp_path / "rows.txt"
-    path.write_text("repo scan | source | missing | fails\n", encoding="utf-8")
+    path.write_text("repo scan | source | missing | exit | fails\n", encoding="utf-8")
     first = contract.load_allowlist(path)
     path.write_text("", encoding="utf-8")  # a second read would see no rows
     assert contract.load_allowlist(path) == first

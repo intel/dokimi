@@ -63,6 +63,8 @@ NOT_REACHED = "unreached"
 HOME = "home"  # the directory run_case gives as HOME and XDG_CACHE_HOME, under the case's temporary directory
 _SECRET_ENV = re.compile(r"(_API_KEY|_TOKEN|_SECRET)$|^DOKIMI_")
 UNSCRIPTED = "FakeAdapter: unscripted call"  # what the fake adapter raises for a model call no test scripted
+KINDS = frozenset({"crash", "model-call", "exit", "traceback", "left"})  # what a row of the allowlist may expect to fail
+NO_KIND = "-"  # the kinds column of a row that is no case of ``problem_kinds``: `command | * | good` and unreached rows
 _USAGE_ARG = re.compile(r"error: argument ([^:]+):")
 
 PARSER = cli.build_parser()
@@ -83,33 +85,42 @@ def _on_this_python(reason: str, version: tuple[int, int]) -> bool:
 
 
 @functools.lru_cache(maxsize=None)
-def _parsed(path: Path) -> tuple[tuple[str, str, str, str], ...]:
+def _parsed(path: Path) -> tuple[tuple[str, str, str, str, str], ...]:
     """Every row of the allowlist file, read and checked once per process."""
     rows = []
     for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         if not line.strip() or line.lstrip().startswith("#"):
             continue
-        parts = tuple(part.strip() for part in line.split("|", 3))
-        if len(parts) != 4:
-            raise ValueError(f"{path.name}:{number}: expected `command | parameter | fault | reason`, got {line!r}")
+        parts = tuple(part.strip() for part in line.split("|", 4))
+        if len(parts) != 5:
+            raise ValueError(f"{path.name}:{number}: expected `command | parameter | fault | kinds | reason`, got {line!r}")
+        unknown = set(parts[3].split(",")) - KINDS - {NO_KIND}
+        if unknown:
+            raise ValueError(f"{path.name}:{number}: unknown kinds {sorted(unknown)}, expected some of {sorted(KINDS)}")
         rows.append(parts)
     return tuple(rows)  # type: ignore[arg-type]
 
 
-def _rows(path: Path, version: tuple[int, int] | None = sys.version_info[:2]) -> list[tuple[str, str, str, str]]:
+def _rows(path: Path, version: tuple[int, int] | None = sys.version_info[:2]) -> list[tuple[str, str, str, str, str]]:
     """The rows that describe Python ``version``; every row when it is None."""
-    return [row for row in _parsed(path) if version is None or _on_this_python(row[3], version)]
+    return [row for row in _parsed(path) if version is None or _on_this_python(row[4], version)]
 
 
 def load_allowlist(path: Path = ALLOWLIST, version: tuple[int, int] | None = sys.version_info[:2]) -> dict[str, str]:
     """``command | parameter | fault`` -> what fails, one row per known failure on Python ``version``."""
     return {f"{command} | {key} | {fault}": reason
-            for command, key, fault, reason in _rows(path, version) if fault != NOT_REACHED}
+            for command, key, fault, _, reason in _rows(path, version) if fault != NOT_REACHED}
+
+
+def load_kinds(path: Path = ALLOWLIST, version: tuple[int, int] | None = sys.version_info[:2]) -> dict[str, frozenset[str]]:
+    """``command | parameter | fault`` -> the kinds of failure the row expects: the case may fail in these ways and no other."""
+    return {f"{command} | {key} | {fault}": frozenset(kinds.split(",")) - {NO_KIND}
+            for command, key, fault, kinds, _ in _rows(path, version) if fault != NOT_REACHED}
 
 
 def load_unreached(path: Path = ALLOWLIST) -> dict[str, str]:
     """Command -> why the harness reaches none of its path parameters (rows ``command | * | unreached | why``)."""
-    return {command: reason for command, _, fault, reason in _rows(path) if fault == NOT_REACHED}
+    return {command: reason for command, _, fault, _, reason in _rows(path) if fault == NOT_REACHED}
 
 
 @dataclass
@@ -191,25 +202,30 @@ def _refused_before_any_model_call(case: cli_faults.Case) -> bool:
     return case.fault in UNREADABLE or case.fault == "truncated-json" or _confined_escape(case)
 
 
-def problems(case: cli_faults.Case, result: Result) -> list[str]:
-    """What the case breaks of the contract; empty when it holds."""
+def problem_kinds(case: cli_faults.Case, result: Result) -> list[tuple[str, str]]:
+    """What the case breaks of the contract, as (kind, what); empty when it holds."""
     allowed = DOCUMENTED.get(case.param.command, REFUSAL)
     found = []
     lines = [line.strip() for line in result.err.splitlines() if line.strip()]
     if case.fault in cli_faults.SHAPES:  # the command may accept the shape; what it may not do is crash on it
         crashed = result.code == 5 or "Traceback" in result.err
-        return [f"exit {result.code} with a traceback ({lines[-1][:160] if lines else 'empty'})"] if crashed else []
+        return [("crash", f"exit {result.code} with a traceback ({lines[-1][:160] if lines else 'empty'})")] if crashed else []
     if result.model_calls and (case.fault in UNREADABLE or _confined_escape(case)):
-        found.append(f"{result.model_calls} model call(s) before the refusal")
+        found.append(("model-call", f"{result.model_calls} model call(s) before the refusal"))
     if result.model_calls and case.fault == "truncated-json":  # cut-short JSON is no input: a call made on it is not a refusal
-        return [f"{result.model_calls} model call(s) on JSON cut short, which is not refused"]
+        return [("model-call", f"{result.model_calls} model call(s) on JSON cut short, which is not refused")]
     if result.code not in allowed:
-        found.append(f"exit {result.code}, not {sorted(allowed)} (stderr: {lines[-1][:160] if lines else 'empty'})")
+        found.append(("exit", f"exit {result.code}, not {sorted(allowed)} (stderr: {lines[-1][:160] if lines else 'empty'})"))
     if "Traceback" in result.err:
-        found.append(f"traceback ({lines[-1][:160]})")
+        found.append(("traceback", f"traceback ({lines[-1][:160]})"))
     if result.left:
-        found.append(f"left behind or changed {', '.join(result.left[:4])}")
+        found.append(("left", f"left behind or changed {', '.join(result.left[:4])}"))
     return found
+
+
+def problems(case: cli_faults.Case, result: Result) -> list[str]:
+    """What the case breaks of the contract; empty when it holds."""
+    return [what for _, what in problem_kinds(case, result)]
 
 
 def _answer(result: Result, base: Path) -> tuple[int, str]:
@@ -281,11 +297,15 @@ def test_a_hostile_path_is_refused_cleanly(case, tmp_path, monkeypatch, capsys, 
         pytest.skip(f"not reached: a good value is refused in the same words ({_last(answer[1])})")
     if _accepted_as_input(case, result):
         pytest.skip("the file reads as valid input here: the command went on to a model call")
-    found = problems(case, result)
+    found = problem_kinds(case, result)
     if known is None:
-        assert not found, f"{case.id}: {'; '.join(found)}"
-    else:
-        assert found, f"{case.id} now passes: delete its row from {ALLOWLIST.name} ({known})"
+        assert not found, f"{case.id}: {'; '.join(what for _, what in found)}"
+        return
+    assert found, f"{case.id} now passes: delete its row from {ALLOWLIST.name} ({known})"
+    expected, seen = load_kinds()[case.id], {kind for kind, _ in found}
+    assert seen <= expected, (f"{case.id} fails in a way its row does not expect ({', '.join(sorted(seen - expected))}): "
+                              f"{'; '.join(what for kind, what in found if kind not in expected)}")
+    assert seen == expected, f"{case.id} no longer fails with {', '.join(sorted(expected - seen))}: narrow its row in {ALLOWLIST.name} ({known})"
 
 
 PARAMS = sorted({c.param for c in CASES}, key=lambda p: (p.command, p.key))
