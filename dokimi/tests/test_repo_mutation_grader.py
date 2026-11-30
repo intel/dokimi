@@ -254,3 +254,25 @@ def test_a_symbolic_link_in_the_agents_tree_is_refused_and_no_host_file_is_read(
     assert record["why"] and "symbolic link" in record["why"] and record["steps"] == {}
     assert "host-only" not in (rd / mutation.RECORD).read_text()
     assert (ws / f"{PKG}/src.txt").is_symlink()  # the agent's tree is left as it was
+
+
+def test_a_symbolic_link_authored_test_is_refused_without_being_read(tmp_path, monkeypatch):
+    ws, base = _ws_with_agent_work(tmp_path)
+    secret = tmp_path / "host-test.cpp"
+    secret.write_text("TEST(x, y) {}\nTEST(x, z) {}\n")
+    (ws / f"{PKG}/test/t.cpp").unlink()
+    (ws / f"{PKG}/test/t.cpp").symlink_to(secret)  # an authored test that is a link to a host file
+    content = tmp_path / "content"
+    task_dir = content / "t"
+    write(task_dir, "mutants/m1.patch", f"--- a/{PKG}/src.txt\n+++ b/{PKG}/src.txt\n@@ -1 +1 @@\n-good\n+bad\n")
+    monkeypatch.setattr(grading, "MUTATION_BAZEL", [PY, str(task_dir / "fake_bazel.py")])
+    rd = ws.parent
+    task = Task(id="t", raw={**_raw(), "base": base, "min_kill": 1.0}, dir=task_dir)
+    write(rd, "answer.txt", "```json\n" + json.dumps({"targets": [TARGET]}) + "\n```\n")
+    ctx = EvalContext(manifest=parse_manifest(MANIFEST), git_dir=tmp_path, content_dir=content, image="img",
+                      runner=FakeRunner())
+    mounts = [Mount(rd.resolve(), RUN_DIR), Mount(content.resolve(), CONTENT_DIR, read_only=True)]
+    _run_mutation(ctx, task, rd, "none", mounts, None)
+    record = json.loads((rd / mutation.RECORD).read_text())
+    assert record["why"] and "symbolic link" in record["why"]
+    assert record["n_tests"] == 0  # the link is not followed to count the host file's tests
