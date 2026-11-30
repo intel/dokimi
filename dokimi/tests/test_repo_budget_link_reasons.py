@@ -12,6 +12,7 @@ import pytest
 
 from dokimi.repos.budget import budget as _budget
 from dokimi.repos.source import GitTree, WorkTree
+from dokimi.repos.source_errors import LinkToDirectoryError
 
 NAMES = ("CLAUDE.md", "CLAUDE.local.md", "AGENTS.md")
 budget = partial(_budget, claude_displaces_agents=True)
@@ -40,12 +41,16 @@ def _commit(root):
     return GitTree(root / ".git", git("rev-parse", "HEAD"))
 
 
-def test_a_guidance_link_to_a_directory_is_named_as_such(tmp_path):
+@pytest.mark.parametrize("committed", [False, True])
+def test_a_guidance_link_to_a_directory_is_named_as_such(tmp_path, committed):
     """#1331: a root AGENTS.md linked to a directory says so, not 'not found, broken link, or outside tree'."""
     _write(tmp_path, {"d/x": "hi\n"})
     _link(tmp_path / "AGENTS.md", "d")
     _link(tmp_path / "CLAUDE.md", "d")
-    warnings = budget(WorkTree(tmp_path), NAMES)["warnings"]
+    tree = _commit(tmp_path) if committed else WorkTree(tmp_path)
+    with pytest.raises(LinkToDirectoryError):
+        tree.resolve("AGENTS.md")
+    warnings = budget(tree, NAMES)["warnings"]
     assert "AGENTS.md: not readable (links to a directory), counted as 0" in warnings, warnings
     assert "CLAUDE.md: not readable (links to a directory), counted as 0" in warnings, warnings
 
