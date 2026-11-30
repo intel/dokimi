@@ -478,7 +478,7 @@ def test_the_arm_judges_refuse_a_binary_answers_file_before_any_call(tmp_path, m
     monkeypatch.setattr("dokimi.commands.judge_reliability.pairwise_judge", lambda args: (judge, "stub/judge"))
     extra = ["--questions", str(questions)] if command[1] == "checklist" else []
     args = build_parser().parse_args(["eval", *command, "--answers", str(answers), *extra,
-                                      "--output", str(tmp_path / "out.json")])
+                                      "--out", str(tmp_path / "out.json")])
     with pytest.raises(InputError, match="has no arms answers"):
         args.func(args)
     assert judge.mock_calls == []
@@ -506,7 +506,7 @@ def test_cross_judge_on_a_legacy_inline_score_run_has_nothing_to_compare(tmp_pat
     path = tmp_path / "run.json"
     path.write_text(json.dumps(_legacy_arms_run()), encoding="utf-8")
     args = build_parser().parse_args(["eval", "judge", "agreement", "--answers", str(path),
-                                      "--output", str(tmp_path / "cj.json")])
+                                      "--out", str(tmp_path / "cj.json")])
     with refusal() as exc:
         args.func(args)
     assert exc.code == 2
@@ -667,7 +667,7 @@ def test_cross_judge_names_a_result_file_measure_after_its_stem_without_a_usable
     result.write_text(json.dumps({**doc, **({} if summary is None else {"summary": summary})}), encoding="utf-8")
     out = tmp_path / "out.json"
     monkeypatch.setattr("sys.argv", ["dokimi", "eval", "judge", "agreement", "--answers", str(arms), "--no-stored",
-                                     flag, str(result), "--output", str(out)])
+                                     flag, str(result), "--out", str(out)])
     cli.main()
     assert " · result |" in out.with_suffix(".md").read_text(encoding="utf-8")  # named after result.json
 
@@ -683,7 +683,7 @@ def test_cross_judge_names_a_result_file_measure_after_its_summary_judge(tmp_pat
     result.write_text(json.dumps({**doc, "summary": {"judge": "judge-a"}}), encoding="utf-8")
     out = tmp_path / "out.json"
     monkeypatch.setattr("sys.argv", ["dokimi", "eval", "judge", "agreement", "--answers", str(arms), "--no-stored",
-                                     flag, str(result), "--output", str(out)])
+                                     flag, str(result), "--out", str(out)])
     cli.main()
     md = out.with_suffix(".md").read_text(encoding="utf-8")
     assert " · judge-a |" in md and " · result |" not in md
@@ -762,6 +762,6 @@ def test_cross_judge_takes_a_checklist_arm_with_a_null_coverage(tmp_path, monkey
                       encoding="utf-8")
     out = tmp_path / "out.json"
     monkeypatch.setattr("sys.argv", ["dokimi", "eval", "judge", "agreement", "--answers", str(arms), "--no-stored",
-                                     "--checklist", str(result), "--output", str(out)])
+                                     "--checklist", str(result), "--out", str(out)])
     cli.main()
     assert " · result |" in out.with_suffix(".md").read_text(encoding="utf-8")

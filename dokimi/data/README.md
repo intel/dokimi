@@ -57,7 +57,7 @@ run writes to the git-ignored scratch dir, and the result is evaluation content:
 ```bash
 python cli.py eval questions generate --product oneTBB \
   --personas personas/onetbb.json \
-  --output questions/onetbb.json      # git-ignored; commit it to the content repo
+  --out questions/onetbb.json      # git-ignored; commit it to the content repo
 ```
 
 Anything product-specific belongs in the content repository instead, where it can be

@@ -19,7 +19,7 @@ def _generate(tmp_path, monkeypatch, config_text):
     personas.write_text('{"personas": []}', encoding="utf-8")
     args = build_parser().parse_args([
         "eval", "questions", "generate", "--product", "p", "--personas", str(personas),
-        "--output", str(tmp_path / "q.json"),
+        "--out", str(tmp_path / "q.json"),
     ])
     args.func(args)
 
