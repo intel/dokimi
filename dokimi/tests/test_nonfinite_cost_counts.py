@@ -170,3 +170,9 @@ def test_a_usage_sum_of_finite_costs_is_summed_as_before():
     total = UsageRecord(cost_usd=0.25) + UsageRecord(cost_usd=None) + UsageRecord(cost_usd=0.5)
     assert total.cost_usd == 0.75
     assert total.priced_calls == 2
+
+
+def test_a_zero_price_is_known_in_a_usage_sum():
+    total = UsageRecord(cost_usd=0.0) + UsageRecord(cost_usd=None)
+    assert total.cost_usd == 0.0
+    assert total.priced_calls == 1

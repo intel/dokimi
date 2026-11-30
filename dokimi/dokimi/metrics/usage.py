@@ -142,7 +142,7 @@ class UsageRecord:
 
     @property
     def priced_calls(self) -> int:
-        """Number of LLM calls whose dollar cost is represented in ``cost_usd``; none when it is unknown (``None``, ``nan``, infinite)."""
+        """Number of LLM calls represented in a finite, non-negative ``cost_usd``."""
         if _price(self.cost_usd) is None:
             return 0
         if self.cost_known_calls:
