@@ -672,7 +672,7 @@ def test_trigger_set_no_text_refused_before_any_rewrite_call(tmp_path, monkeypat
     ("groq/llama-3.3-70b-versatile", "llama-3.3-70b-versatile", "groq", ["groq"]),
     ("huggingface/org/model", "huggingface/org/model", "huggingface", ["huggingface"]),
     ("meta-llama/llama", "meta-llama/llama", "openai", ["meta-llama"]),
-    ("openai/org/model", "openai/org/model", "openai", []),
+    ("openai/org/model", "org/model", "openai", []),
 ])
 def test_trigger_rewrite_resolves_the_model_once_after_validation(model_ref, model, provider, routes, tmp_path, monkeypatch):
     calls = []
@@ -692,6 +692,10 @@ def test_trigger_rewrite_resolves_the_model_once_after_validation(model_ref, mod
     cli.main()
     assert lookups == routes
     assert calls == [{"model": model, "provider": provider}] * 2
+    if model_ref == "openai/org/model":
+        from dokimi.llm import resolve_model
+
+        assert resolve_model(**calls[0]) == resolve_model("org/model", "openai") == model_ref
 
 
 def test_trigger_set_file_without_labels_is_valid_and_its_questions_stay_unlabelled(tmp_path, monkeypatch, capsys):
