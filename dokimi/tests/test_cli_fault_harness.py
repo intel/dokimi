@@ -215,6 +215,47 @@ def test_a_shape_that_crashes_after_a_model_call_is_not_skipped(tmp_path, monkey
         _run_with(monkeypatch, case, "Traceback (most recent call last):\nValueError: boom\n", tmp_path, capsys, fake_llm)
 
 
+def test_a_crash_on_a_non_shape_fault_after_a_model_call_is_not_skipped(tmp_path, monkeypatch, capsys, fake_llm):
+    case = _case("skill novelty analyze | --artifact | empty")
+    with pytest.raises(AssertionError, match="traceback"):
+        _run_with(monkeypatch, case, "Traceback (most recent call last):\nValueError: boom\n", tmp_path, capsys, fake_llm)
+
+
+def test_a_file_changed_after_a_model_call_on_a_non_shape_fault_is_not_skipped():
+    case = _case("skill novelty analyze | --artifact | empty")
+    result = contract.Result(2, "", ["changed fixture.json"], 1)
+    assert not contract._accepted_as_input(case, result)
+    assert contract._accepted_as_input(case, contract.Result(0, "", [], 1))
+
+
+@pytest.mark.skipif(os.name == "nt", reason="chmod on Windows only toggles the read-only flag")
+def test_a_chmod_of_an_existing_file_or_directory_counts_as_a_change(tmp_path):
+    old_umask = os.umask(0o077)  # the modes below must not depend on the umask of whoever runs this
+    try:
+        (tmp_path / "a.json").write_text("{}", encoding="utf-8")
+        (tmp_path / "d").mkdir()
+    finally:
+        os.umask(old_umask)
+    (tmp_path / "a.json").chmod(0o644)
+    (tmp_path / "d").chmod(0o755)
+    before = cli_faults.tree(tmp_path)
+    (tmp_path / "a.json").chmod(0o600)
+    (tmp_path / "d").chmod(0o700)
+    assert cli_faults.changes(before, cli_faults.tree(tmp_path)) == ["changed a.json", "changed d"]
+
+
+def test_a_mode_the_command_sets_is_reported_before_the_modes_are_given_back(tmp_path, monkeypatch, capsys, fake_llm):
+    case = _case("repo hits judge | --labels | empty")
+
+    def main():
+        (tmp_path / "root" / "empty.json").chmod(0o000)
+        raise SystemExit(2)
+
+    monkeypatch.setattr(contract.cli, "main", main)
+    result = contract.run_case(case, tmp_path, monkeypatch, capsys, fake_llm)
+    assert result.left == ["changed empty.json"], result.left
+
+
 def test_a_shape_that_only_hits_the_unscripted_fake_is_skipped(tmp_path, monkeypatch, capsys, fake_llm):
     case = _case("repo hits judge | --labels | json-list")
     with pytest.raises(pytest.skip.Exception):

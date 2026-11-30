@@ -172,12 +172,13 @@ def run_case(case: cli_faults.Case, tmp_path: Path, monkeypatch: pytest.MonkeyPa
         if isinstance(exc.code, str):  # the interpreter prints it on the way out; this run never gets there
             print(exc.code, file=sys.stderr)
         code = _exit_code(exc)
-    finally:
+    finally:  # the trees are read before unlock() restores the modes, so a mode the command set shows
+        after = (cli_faults.tree(root), cli_faults.tree(outside), cli_faults.tree(home))
         cli_faults.unlock(tmp_path)
     err = capsys.readouterr().err
-    left = cli_faults.changes(before[0], cli_faults.tree(root)) + [
-        f"../outside/{p}" for p in cli_faults.changes(before[1], cli_faults.tree(outside))] + [
-        f"../{HOME}/{p}" for p in cli_faults.changes(before[2], cli_faults.tree(home))]
+    left = cli_faults.changes(before[0], after[0]) + [
+        f"../outside/{p}" for p in cli_faults.changes(before[1], after[1])] + [
+        f"../{HOME}/{p}" for p in cli_faults.changes(before[2], after[2])]
     return Result(code, err, left, len(fake_llm.requests))
 
 
@@ -242,10 +243,14 @@ def reached(case: cli_faults.Case, result: Result, base: Path, answer: tuple[int
     return answer[0] == 0 or _answer(result, base) != answer
 
 
-def _crashed_on_shape(case: cli_faults.Case, result: Result) -> bool:
-    """A JSON-shape run that crashed in the product: not the fake adapter's refusal of a call nobody scripted."""
-    crashed = result.code == 5 or "Traceback" in result.err
-    return case.fault in cli_faults.SHAPES and crashed and UNSCRIPTED not in result.err
+def _crashed(result: Result) -> bool:
+    """A run that crashed in the product: not the fake adapter's refusal of a call nobody scripted."""
+    return (result.code == 5 or "Traceback" in result.err) and UNSCRIPTED not in result.err
+
+
+def _accepted_as_input(case: cli_faults.Case, result: Result) -> bool:
+    """The command went on to a model call and neither crashed nor changed a file: the value was read as valid input."""
+    return bool(result.model_calls) and not _refused_before_any_model_call(case) and not _crashed(result) and not result.left
 
 
 def _usage_gap(case: cli_faults.Case, result: Result) -> str | None:
@@ -274,7 +279,7 @@ def test_a_hostile_path_is_refused_cleanly(case, tmp_path, monkeypatch, capsys, 
     if not reached(case, result, base, answer):
         assert known is None, f"{case.id} is not reached: delete its row from {ALLOWLIST.name} ({known})"
         pytest.skip(f"not reached: a good value is refused in the same words ({_last(answer[1])})")
-    if result.model_calls and not _refused_before_any_model_call(case) and not _crashed_on_shape(case, result):
+    if _accepted_as_input(case, result):
         pytest.skip("the file reads as valid input here: the command went on to a model call")
     found = problems(case, result)
     if known is None:

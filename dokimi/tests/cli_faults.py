@@ -394,7 +394,8 @@ def tree(base: Path) -> dict[str, str]:
         if path.is_symlink():
             what = f"link to {os.readlink(path)}"
         else:
-            what = "directory" if path.is_dir() else f"file of {info.st_size} bytes, written at {info.st_mtime_ns}"
+            mode = f"mode {info.st_mode & 0o7777:o}"
+            what = f"directory, {mode}" if path.is_dir() else f"file of {info.st_size} bytes, {mode}, written at {info.st_mtime_ns}"
         found[str(path.relative_to(base))] = what
     return found
 
