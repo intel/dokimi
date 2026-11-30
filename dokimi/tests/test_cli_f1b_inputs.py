@@ -18,6 +18,11 @@ def test_the_migration_registry_contains_the_move():
     assert cli_flags.FlagMove("--custom-questions", "--questions", leaves=(("evaluate",),)) in cli_flags.FLAG_MOVES
 
 
+def test_the_old_spelling_stays_banned():
+    inputs = next(c for c in cli_flags.CONCEPTS if c.name == "inputs")
+    assert "--custom-questions" in inputs.banned
+
+
 def test_the_old_spelling_tombstones_with_the_new_argv(capsys):
     with pytest.raises(SystemExit) as exc:
         cli.parse_args(_OLD)

@@ -305,7 +305,7 @@ CONCEPTS: tuple[Concept, ...] = (
         ),
         banned=("--product", "--library", "--libraries", "--target", "--root", "--repo-root",
                 "--tasks-root", "--subjects-root", "--questions-root", "--questions-from",
-                "--atoms", "--novelty-artifact", "--from-eval"),
+                "--atoms", "--novelty-artifact", "--from-eval", "--custom-questions"),
         note="The subject is a positional. --product, --library and --target name it, so new "
              "commands do not use them.",
     ),
