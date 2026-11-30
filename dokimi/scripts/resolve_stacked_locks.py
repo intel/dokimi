@@ -128,6 +128,9 @@ def _compare(left: str, op: str, right: str, version: bool) -> bool:
         raise ValueError("the ~= operator is not evaluated")
     a: Any = _version(left) if version else left
     b: Any = _version(right) if version else right
+    if version:
+        width = max(len(a), len(b))
+        a, b = a + (0,) * (width - len(a)), b + (0,) * (width - len(b))
     return {"==": a == b, "===": a == b, "!=": a != b, "<": a < b, "<=": a <= b, ">": a > b, ">=": a >= b}[op]
 
 
@@ -200,7 +203,7 @@ def _named_values(markers: list[str]) -> dict[str, set[str]]:
         for i, (kind, text) in enumerate(tokens):
             if kind == "var" and (text in MARKER_ENV or text in PLATFORM_VARS):
                 literals.setdefault(text, set(MARKER_ENV.get(text, ())) | {"other"})
-                for other in (tokens[i - 1] if i else None, tokens[i + 2] if i + 2 < len(tokens) else None):
+                for other in (tokens[i - 2] if i >= 2 else None, tokens[i + 2] if i + 2 < len(tokens) else None):
                     if other and other[0] == "str":
                         literals[text].add(other[1])
     return literals
@@ -222,9 +225,14 @@ def _environments(markers: list[str]) -> list[dict[str, str]]:
     combos = _platforms(literals)
     for name in sorted(set(literals) - set(PLATFORM_VARS)):
         combos = [{**c, name: value} for c in combos for value in sorted(literals[name])]
+    boundaries = {_version(text)[:3] for text in re.findall(r"['\"](\d+(?:\.\d+)+)['\"]", " ".join(markers))}
     environments = []
     for major, minor in MARKER_VERSIONS:
-        for patch in (0, 99):
+        patches = {0, 99}
+        for bound in boundaries:
+            if bound[:2] == (major, minor) and len(bound) == 3:
+                patches |= {max(bound[2] - 1, 0), bound[2], bound[2] + 1}
+        for patch in sorted(patches):
             for c in combos:
                 environments.append({**c, "python_version": f"{major}.{minor}", "python_full_version": f"{major}.{minor}.{patch}"})
     return environments

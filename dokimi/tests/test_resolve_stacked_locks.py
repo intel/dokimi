@@ -154,6 +154,8 @@ def _marker_rewrite(old: str, new: str) -> Effect:
     (" ; os_name == 'nt'", _marker_rewrite(" ; os_name == 'nt'", " ; (os_name == 'nt' or sys_platform == 'win32') and python_full_version >= '0'")),
     (" ; sys_platform == 'linux'", _marker_rewrite(" ; sys_platform == 'linux'", " ; os_name != 'nt' and sys_platform == 'linux'")),
     (" ; python_version < '3.12'", _marker_rewrite(" ; python_version < '3.12'", " ; python_version <= '3.11' and (os_name == 'nt' or os_name != 'nt')")),
+    (" ; python_version == '3.12'", _marker_rewrite(" ; python_version == '3.12'", " ; python_version == '3.12.0'")),
+    (" ; 'riscv64' == platform_machine", _marker_rewrite(" ; 'riscv64' == platform_machine", " ; platform_machine == 'riscv64'")),
 ])
 def test_a_resolve_with_the_same_versions_and_markers_keeps_the_original_bytes(marker: str, effect: Effect, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """uv re-fetching hashes, reordering comments or writing another form of the same marker must not put a commit on a branch whose locks agree."""
@@ -172,6 +174,9 @@ def test_a_resolve_with_the_same_versions_and_markers_keeps_the_original_bytes(m
     (" ; os_name != 'nt'", " ; sys_platform == 'linux'"),
     (" ; python_version < '3.12'", " ; python_version < '3.12' or platform_machine == 'x86_64'"),
     (" ; python_version < '3.12'", " ; python_version <"),
+    (" ; python_version == '3.12.0'", " ; python_version == '3.13.0'"),
+    (" ; 'riscv64' == platform_machine", " ; 'loongarch64' == platform_machine"),
+    (" ; python_full_version >= '3.12.1'", " ; python_full_version >= '3.12.2'"),
 ])
 def test_a_resolve_that_changes_where_a_pin_applies_keeps_the_new_file(old: str, new: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """A dependency now required on every Python (the marker dropped), or a restriction that differs on a supported environment, is a change; a marker that cannot be read is kept too."""
