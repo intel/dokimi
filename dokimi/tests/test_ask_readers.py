@@ -227,3 +227,16 @@ def test_ask_console_counts_and_plugin_warning(capsys):
     assert _warnings(control, control) == [
         "1 ask question(s) left out of the plugin delta: graded by the ask rubric, not paired",
     ]
+
+
+def test_model_compare_excludes_ask_rows_with_legacy_inline_evaluations():
+    from dokimi.report.model_compare import extract_scores
+
+    answer = {"question_id": "q1", "arms": {"baseline": {"evaluation": {"aggregate_score": 60}},
+                                          "docs": {"evaluation": {"aggregate_score": 70}}}}
+    ask = {"question_id": "k1", "expected_outcome": "ask", "arms": {
+        "baseline": {"evaluation": {"aggregate_score": 10}},
+        "docs": {"evaluation": {"aggregate_score": 90}},
+    }}
+    rows = extract_scores({"baseline_arm": "baseline", "answers": [answer, ask]})
+    assert [(row["question_id"], row["delta"]) for row in rows] == [("q1", 10)]

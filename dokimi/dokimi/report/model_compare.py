@@ -496,7 +496,7 @@ def extract_scores(
         if not isinstance(baseline_arm, str) or not baseline_arm:
             return []
 
-        for answer in _section(run_data, "answers"):
+        for answer in (a for a in _section(run_data, "answers") if a.expected_outcome != ASK):
             qid = answer.question_id
             arms = answer.conditions
             if baseline_arm not in arms or len(arms) < 2:
