@@ -105,7 +105,8 @@ class _Splitter:
         self.paren = True
         top = self.opened[-1:]
         if self.script[i] == "(":
-            self.opened.append("$(" if self.script[i - 1:i] == "$" else "(")
+            arithmetic = self.script[i - 2:i] == "$("  # ``$((``: its text is an expression, with no ``case``
+            self.opened.append("$(" if self.script[i - 1:i] == "$" else "((" if arithmetic else "(")
         elif top not in ([], ["case"]):
             self.opened.pop()
             if self.resume and len(self.opened) == self.resume[-1][0]:
@@ -117,7 +118,8 @@ class _Splitter:
     def _case_word(self, i: int) -> str:
         """``case`` or ``esac`` at ``i`` as a command word inside a ``$(``, which opens or closes a ``case`` there;
         ``""`` for any other text."""
-        m = _CASE_WORD.match(self.script, i) if "$(" in self.opened else None
+        inner = [frame for frame in self.opened if frame != "("][-1:]
+        m = _CASE_WORD.match(self.script, i) if "$(" in self.opened and inner != ["(("] else None
         if not m or not self._command_word(i):
             return ""
         if m.group() == "case":

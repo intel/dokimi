@@ -97,6 +97,34 @@ def test_a_double_quoted_case_substitution_ends_at_its_own_paren_in_a_pipeline()
     assert ["nproc"] in probes.command_stages('echo "$(case x in x) echo a;; esac)" | nproc')
 
 
+def test_an_arithmetic_expansion_with_a_variable_named_case_ends_at_its_own_parens() -> None:
+    assert risks._double_quoted_substitutions('"$((case + 1))" "$(rm -rf /)"') == ["(case + 1)", "rm -rf /"]
+    assert risks._double_quoted_substitutions('"$(echo $(( (case + 1) )))" "$(rm -rf /)"')[-1] == "rm -rf /"
+    assert core._substitutions('echo $((case + 1)) $(rm y) && ls') == "echo $_ $_ && ls"
+    assert substitution_end("$(echo $((case + 1)) $(rm y)) x", 2) == len("$(echo $((case + 1)) $(rm y))")
+    assert probes._substitutions('echo "$(echo $((case + 1)))" "$(rm y)"')[0] == ["echo $((case + 1))", "rm y"]
+
+
+def test_split_script_reads_an_arithmetic_expansion_named_case_and_a_case_substitution_whole() -> None:
+    assert [p.text for p in split_script("echo $((case + 1)) && c; d")] == ["echo $((case + 1))", "c", "d"]
+    assert [p.text for p in split_script("echo $(case x in a) b; c;; esac) && e")] == [
+        "echo $(case x in a) b; c;; esac)",
+        "e",
+    ]
+    assert [(p.text, p.in_subshell) for p in split_script("case x in a) b;; esac; c")] == [
+        ("case x in a) b", True),  # holds a parenthesis
+        ("esac", False),
+        ("c", False),
+    ]
+
+
+def test_a_case_after_an_arithmetic_expansion_in_a_substitution_is_still_a_case() -> None:
+    assert risks._double_quoted_substitutions('"$(echo $((1)); case x in x) echo a;; esac)" "$(rm y)"') == [
+        "echo $((1)); case x in x) echo a;; esac",
+        "rm y",
+    ]
+
+
 def test_a_nested_and_an_unclosed_substitution_in_a_probe_part_are_read_as_before() -> None:
     assert probes._substitutions("echo $(echo $(echo a)) && rm y") == (["echo $(echo a)"], "echo _substitution_ && rm y")
     assert probes._substitutions("echo $(unclosed && rm y") == (["unclosed && rm y"], "echo _substitution_")
