@@ -230,3 +230,26 @@ def test_online_fail_on_code_gates_on_the_reported_warning_and_keeps_the_row(tmp
     assert [f["code"] for f in plain["skills"][0]["findings"]] == [code]
     assert (plain_code, gated_code, other_code) == (0, 1, 0)
     assert gated["skills"] == plain["skills"] == other_report["skills"]
+
+
+def test_fixing_a_skill_load_error_clears_its_load_error_row(tmp_path, capsys):
+    """A skill missing `description` fails to load (`error` set, no findings); adding it clears a `load-error` row."""
+    skill = tmp_path / "skills" / "demo" / "SKILL.md"
+    skill.parent.mkdir(parents=True)
+    reports = []
+    for text in ("---\nname: demo\n---\nBody.\n", "---\nname: demo\ndescription: Use when testing.\n---\nBody.\n"):
+        skill.write_text(text, encoding="utf-8")
+        args = build_parser().parse_args(
+            ["catalog", "check", "--root", str(tmp_path), "--kind", "skills", "--format", "json"])
+        try:
+            args.func(args)
+        except SystemExit:
+            pass
+        reports.append(tmp_path / f"r{len(reports)}.json")
+        reports[-1].write_text(capsys.readouterr().out, encoding="utf-8")
+
+    _cmd([str(reports[0]), str(reports[1]), "skills/demo/SKILL.md"])
+
+    receipt = json.loads(capsys.readouterr().out)
+    assert [row["code"] for row in receipt["cleared"]] == ["load-error"], receipt
+    assert receipt["counts"] == {"cleared": 1, "added": 0, "retained": 0}

@@ -918,7 +918,10 @@ def test_patch_in_a_task_directory_reached_through_a_link_is_accepted(tmp_path):
     _write(root, "dev/evals/tasks/one/p.patch", "--- a\n+++ b\n")
     _git_commit(root)  # the index keeps ``tasks/one/...``; the directory is then replaced by a link
     (root / "dev/evals/tasks/one").rename(root / "dev/evals/actual-one")
-    (root / "dev/evals/tasks/one").symlink_to("../actual-one")
+    try:
+        (root / "dev/evals/tasks/one").symlink_to("../actual-one")
+    except OSError as exc:  # no symlink right on this OS
+        pytest.skip(f"cannot create a symlink: {exc}")
     tree = WorkTree(root)
     report = check_repo(tree, load_manifest(tree, "dev/evals/repo-eval.yaml"))
     assert report.ok, report.errors
@@ -943,7 +946,6 @@ def test_dangling_link_whose_target_is_named_like_an_escape_is_not_a_refusal(tmp
         report = check_repo(tree, load_manifest(tree, "dev/evals/repo-eval.yaml"))
         assert any("p.patch" in e for e in report.errors), (tree.label, report.errors)
         assert not report.refused, tree.label
-
 
 
 def test_plain_eval_check_does_not_reach_repo_validate(monkeypatch):

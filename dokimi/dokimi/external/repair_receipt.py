@@ -39,6 +39,8 @@ def _rows(report: dict) -> list[dict[str, Any]]:
             name = skill.get("path")
         if not isinstance(findings, list) or not (name is None or isinstance(name, str)):
             raise ValueError(_BAD)
+        if skill.get("error"):  # a skill that failed to load has no findings; `catalog check --json` reports it as this row
+            rows.append({"skill": name, "level": "error", "code": "load-error", "message": str(skill["error"])})
         for finding in findings:
             if not isinstance(finding, dict) or not all(isinstance(finding.get(k), str) for k in _FIELDS):
                 raise ValueError(_BAD)
