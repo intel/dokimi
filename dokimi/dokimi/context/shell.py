@@ -421,18 +421,21 @@ def write_directories(parts: list[tuple[str, str]], initial: str | None) -> tupl
     out: list[str | None] = []
     outer: list[tuple[str | None, bool]] = []
     moved = False
+    previous = ""
     for segment, separator in parts:
         opens, closes = parens(segment)
         outer.extend([(directory, moved)] * opens)
         out.append(directory)
         words, cdpath = _directory_words(segment)
         if words and separator != "&":
-            directory = _literal_cd(directory, words, segment, cdpath) if separator == "&&" else None
+            anchors = separator == "&&" and previous != "||"
+            directory = _literal_cd(directory, words, segment, cdpath) if anchors else None
             moved = True
         for _ in range(min(closes, len(outer))):
             directory, moved = outer.pop()
         if moved and separator != "&&":
             directory = None
+        previous = separator
     return out, None if moved else initial
 
 
