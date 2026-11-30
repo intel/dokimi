@@ -69,6 +69,7 @@ RESERVED_RUN_ENTRIES = frozenset({
     "meta.json", "task.json", "answer.txt", "events.jsonl", "run_context.json", "result.json", "grade.json",
     "agent.stdout", "agent.stderr", "grade.log", "grade.err", "oracle.log", "oracle.err",
     "isolation.log", "isolation.err", "test.log", "test.err", "hidden-tests.xml", "hidden-tests.json",
+    "commands.json", "commands",
 })
 _SCRATCH_PART = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 _RUN_DIR_PREFIX = "{run_dir}/"
@@ -680,7 +681,7 @@ def _builtin_problems(tree: RepoTree, task_dir: str, raw: dict[str, Any], name: 
                 + ", ".join(BUILTIN_PREFIX + n for n in BUILTIN_NAMES)]
     if name in TASK_PROBLEMS:
         problems = TASK_PROBLEMS[name](raw)
-        if name == "hidden_tests" and not problems:  # the files the grade copies into the workspace
+        if name in ("hidden_tests", "command") and not problems:  # the files the grade copies into the workspace
             problems = [q for p in hidden_files(raw) if (q := _hidden_file_problem(tree, task_dir, p))]
         return problems
     key, default = DATA_FILES[name]

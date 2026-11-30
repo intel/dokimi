@@ -32,8 +32,9 @@ import tempfile
 from contextlib import ExitStack
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Callable
 
+from dokimi import process
 from dokimi.artifacts import schema_errors
 from dokimi.measure import SCORE_BOUND, as_float, is_finite
 
@@ -58,6 +59,11 @@ from .graders import builtin_name
 from .graders.hidden_tests import HIDDEN_DIR, hidden_files
 from .graders.hidden_tests import REPORT as HIDDEN_REPORT
 from .graders.hidden_tests import RUN_RECORD as HIDDEN_RECORD
+from .graders.command import GROUPS as COMMAND_GROUPS
+from .graders.command import LOG_DIR as COMMAND_LOG_DIR
+from .graders.command import reference_patches as command_reference_patches
+from .graders.command import RECORD as COMMAND_RECORD
+from .graders.command import hidden_problems as command_hidden_problems
 from .graders.hidden_tests import task_problems as hidden_task_problems
 from .manifest import RepoManifest
 from .workspace import Task
@@ -174,6 +180,10 @@ def run_entry(ctx: EvalContext, kind: str, task: Task, run_dir: Path, network: s
         mounts = [Mount(run_dir.resolve(), RUN_DIR), Mount(ctx.content_dir.resolve(), CONTENT_DIR, read_only=True)]
         if builtin == "hidden_tests" and kind == "grade":
             _run_hidden_tests(ctx, task, run_dir, network, mounts, name)
+        if builtin == "command" and kind == "grade":
+            _run_commands(ctx, task, run_dir, network, mounts, name)
+        if builtin == "command" and kind == "oracle":
+            _apply_reference(task, run_dir)
         spec = ContainerSpec(image=ctx.image, argv=argv, workdir=WORKSPACE, mounts=mounts + extra + ctx.cache_mounts(),
                              env=ctx.grade_env(task), network=network, name=name, survives_halt=kind == "grade")
         result = ctx.runner.run(spec, stdout=run_dir / f"{kind}.log", stderr=run_dir / f"{kind}.err",
@@ -256,10 +266,59 @@ def _clear(path: Path) -> None:
         shutil.rmtree(path)
 
 
-def _stage_hidden(task: Task, workspace: Path) -> str | None:
+def _run_commands(ctx: EvalContext, task: Task, run_dir: Path, network: str, mounts: list[Mount],
+                  name: str | None) -> None:
+    """For ``dokimi:command``: copy the hidden files into the workspace, run each argv of ``commands``, then
+    ``regression`` and ``cleanup``, each in its own container, and record every exit in the run dir for the
+    grader. Every group runs whatever an earlier one exited with (``dokimi.repos.graders.command``)."""
+    for entry in (COMMAND_RECORD, COMMAND_LOG_DIR):  # a stale record or log is never read
+        _clear(run_dir / entry)
+    problem = _stage_hidden(task, run_dir / "workspace", command_hidden_problems)
+    record: dict[str, Any] = {"problem": problem, **{group: [] for group in COMMAND_GROUPS}}
+    if problem is None:
+        (run_dir / COMMAND_LOG_DIR).mkdir()
+        for group in COMMAND_GROUPS:
+            for k, entry in enumerate(task.raw.get(group) or []):
+                record[group].append(_run_argv(ctx, task, run_dir, network, mounts, name, group, k, entry))
+    _clear(run_dir / COMMAND_RECORD)  # the commands ran the subject's code with the run dir writable
+    fd = os.open(run_dir / COMMAND_RECORD, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o644)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(json.dumps(record) + "\n")
+
+
+def _apply_reference(task: Task, run_dir: Path) -> None:
+    """For ``dokimi:command``'s oracle: apply the task's reference patches to the workspace with git, on the host
+    (the grader in the container starts no process). A patch that does not apply stops the oracle."""
+    workspace = run_dir / "workspace"
+    for rel, flags in command_reference_patches(task.raw):
+        patch = task.dir / rel
+        if not patch.is_file():
+            raise ContainerError(f"task {task.id}: reference patch {rel} is not in the task")
+        done = process.run(["git", "-C", str(workspace), "apply", *flags, str(patch)], timeout=120,
+                           env=process.Env.only(("PATH",)))
+        if done.returncode:
+            raise ContainerError(f"task {task.id}: reference patch {rel} does not apply: "
+                                 f"{done.stderr.strip()[-500:]}")
+
+
+def _run_argv(ctx: EvalContext, task: Task, run_dir: Path, network: str, mounts: list[Mount], name: str | None,
+              group: str, k: int, entry: dict[str, Any]) -> dict[str, Any]:
+    """Run one argv of a ``dokimi:command`` task in its own container; its output goes to ``commands/``."""
+    stem = f"{group}-{k}"
+    argv = list(entry["argv"])
+    spec = ContainerSpec(image=ctx.image, argv=argv, workdir=WORKSPACE, mounts=mounts + ctx.cache_mounts(),
+                         env=ctx.grade_env(task), network=network, name=name and f"{name}-{stem}", survives_halt=True)
+    logs = run_dir / COMMAND_LOG_DIR
+    run = ctx.runner.run(spec, stdout=logs / f"{stem}.out", stderr=logs / f"{stem}.err", timeout_s=ctx.entry_timeout_s)
+    return {"name": entry.get("name") or stem, "argv": argv, "rc": run.returncode, "timed_out": run.timed_out,
+            "wall_s": run.wall_s}
+
+
+def _stage_hidden(task: Task, workspace: Path,
+                  problems_of: Callable[[dict[str, Any]], list[str]] = hidden_task_problems) -> str | None:
     """Copy each hidden file into ``workspace``, replacing what is there; why it cannot, or ``None``. The agent
     has exited, so the tree holds still: a link on the way would write outside it, and is refused."""
-    problems = hidden_task_problems(task.raw)
+    problems = problems_of(task.raw)
     if problems:
         return "; ".join(problems)
     if workspace.is_symlink() or not workspace.is_dir():
