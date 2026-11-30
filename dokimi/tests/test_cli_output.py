@@ -634,8 +634,9 @@ def test_a_leaf_usage_error_without_json_prints_its_message_on_stderr_only(monke
 #: #941: every --json leaf is in exactly one of these sets, so a new leaf has to choose.
 LEAVES_WITH_NEXT = {("repo", "scan"), ("repo", "inspect"), ("runs", "list")}
 LEAVES_WITHOUT_NEXT_BY_DESIGN = {
-    ("backends",), ("catalog", "check"), ("catalog", "eval"), ("catalog", "formats"), ("eval", "check"),
-    ("eval", "graph"),
+    ("backends",), ("catalog", "check"), ("catalog", "eval"), ("catalog", "formats"),
+    ("delivery", "release"), ("delivery", "report"), ("delivery", "scan"), ("docs", "llms-txt"),
+    ("eval", "check"), ("eval", "graph"),
     ("eval", "inspect"), ("memory", "lint"), ("repo", "budget"), ("repo", "compare"), ("repo", "fetch"),
     ("repo", "hits", "judge"), ("repo", "report"), ("runs", "gc"), ("runs", "rm"), ("runs", "show"),
     ("skill", "routing"), ("trace", "consistency"), ("trace", "inspect"), ("trace", "prefilter"),
@@ -837,11 +838,13 @@ def test_a_partial_runs_list_has_no_next_step(monkeypatch, capsys, tmp_path):
 
 
 @pytest.mark.parametrize("leaf", ["scan", "inspect"])
-def test_a_source_starting_with_a_dash_is_refused_so_no_step_names_it(monkeypatch, capsys, tmp_path, leaf):
-    # `repo scan --json -- -repo`: the source parser refuses it, so no `repo budget -repo` step is ever printed
-    _guidance_repo(tmp_path).rename(tmp_path / "-repo")
+def test_a_source_starting_with_a_dash_is_refused_so_no_budget_step_is_suggested(monkeypatch, capsys, tmp_path, leaf):
+    # a source `-repo` is refused by RepoSource.parse (it could be read as a git option), so no `repo budget -repo` step
+    repo = _guidance_repo(tmp_path)
+    repo.rename(tmp_path / "-repo")
     monkeypatch.chdir(tmp_path)
-    assert _exit_code(monkeypatch, ["repo", leaf, "--json", "--", "-repo"]) != 0
+    assert _exit_code(monkeypatch, ["repo", leaf, "--json", "--", "-repo"]) == 2
     doc = json.loads(capsys.readouterr().out)
-    assert doc["status"] == "failed"
-    assert doc["next"] == []
+    assert doc["status"] != "complete"
+    assert not doc.get("next")
+    assert "invalid repository source" in json.dumps(doc)

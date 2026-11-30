@@ -10,8 +10,10 @@
   Each is reported with its line and codepoint. Exempt: a zero-width joiner (U+200C, U+200D) next to an
   emoji (U+2600 to U+27BF, U+1F000 to U+1FAFF) or in Arabic and Indic script (U+0600 to U+0DFF), and a byte
   order mark at the start of a file. A line with more than :data:`FILLERS_PER_LINE` blank fillers that are
-  exempt beside Greek or Hangul reports all of them. A hidden character that the front matter ``name`` or
-  ``description`` writes as a YAML escape (``\\u202E``) is reported too, against the front matter key instead of a line.
+  exempt beside Greek or Hangul reports all of them.
+
+A hidden character that a double-quoted front matter value only holds after YAML decoding (``"\\u202e"``) is reported
+too, with the key it sits at (#1334).
 
 Scanned: ``SKILL.md`` and the text files beside it (``.md``, ``.py``, ``.json``, ``.bash``, ``.html``, ``.csv`` and the other
 suffixes of :data:`TEXT_SUFFIXES`) in the skill
@@ -31,8 +33,9 @@ import tomllib
 import unicodedata
 from pathlib import Path
 
+import yaml
+
 from dokimi.skills import Skill
-from dokimi.utils import parse_frontmatter
 from dokimi.skills.loader import VENDORED_DIR_NAMES
 
 from .lookalikes import readings
@@ -166,39 +169,17 @@ def _is_hangul(cp: int) -> bool:
     return 0x1100 <= cp <= 0x11FF or 0x3130 <= cp <= 0x318F or 0xA960 <= cp <= 0xA97F or 0xAC00 <= cp <= 0xD7FF or 0xFFA0 <= cp <= 0xFFDC
 
 
-def _braille_runs(text: str) -> dict[int, tuple[int, int]]:
-    """Index of each U+2800 -> ``(start, end)`` of the run of U+2800 it is in, found in one pass."""
-    runs: dict[int, tuple[int, int]] = {}
-    i = 0
-    while i < len(text):
-        if text[i] == "\u2800":
-            j = i
-            while j < len(text) and text[j] == "\u2800":
-                j += 1
-            for k in range(i, j):
-                runs[k] = (i, j)
-            i = j
-        else:
-            i += 1
-    return runs
-
-
-def _braille_run(text: str, index: int) -> tuple[int, int]:
-    start = end = index
-    while start > 0 and text[start - 1] == "\u2800":
-        start -= 1
-    while end < len(text) and text[end] == "\u2800":
-        end += 1
-    return start, end
-
-
-def _filler_exempt(text: str, index: int, runs: dict[int, tuple[int, int]] | None = None) -> bool:
+def _filler_exempt(text: str, index: int) -> bool:
     """U+034F, U+115F, U+1160 and U+2800 are text in Greek or other non-ASCII script, Hangul and Braille."""
     cp = ord(text[index])
     near = [ord(text[j]) for j in (index - 1, index + 1) if 0 <= j < len(text) and ord(text[j]) not in BLANK_FILLERS]
     if cp == 0x2800:  # a run of blank patterns is Braille when a pattern borders it
-        start, end = runs[index] if runs is not None else _braille_run(text, index)
-        near += [ord(text[j]) for j in (start - 1, end) if 0 <= j < len(text)]
+        for step in (-1, 1):
+            j = index + step
+            while 0 <= j < len(text) and text[j] == "\u2800":
+                j += step
+            if 0 <= j < len(text):
+                near.append(ord(text[j]))
     if cp in (0x115F, 0x1160):
         return any(_is_hangul(n) for n in near)
     if cp == 0x2800:
@@ -208,14 +189,14 @@ def _filler_exempt(text: str, index: int, runs: dict[int, tuple[int, int]] | Non
     return False
 
 
-def _is_hidden(text: str, index: int, bidi_exempt: set[int], runs: dict[int, tuple[int, int]] | None = None) -> bool:
+def _is_hidden(text: str, index: int, bidi_exempt: set[int]) -> bool:
     cp = ord(text[index])
     if cp == SOFT_HYPHEN or cp in INVISIBLE_FORMAT:
         return True
     if cp in VARIATION_SELECTORS:
         return _selector_stray(text, index)
     if cp in BLANK_FILLERS:
-        return not _filler_exempt(text, index, runs)
+        return not _filler_exempt(text, index)
     if cp in BIDI_MARKS:
         return index not in bidi_exempt
     if cp in BIDI_CONTROLS or cp in TAG_CHARACTERS:
@@ -229,11 +210,11 @@ def _is_hidden(text: str, index: int, bidi_exempt: set[int], runs: dict[int, tup
     return False
 
 
-def _hidden_indexes(text: str) -> list[int]:
-    """Every hidden index of ``text``, with the exempt fillers of a line that holds more than FILLERS_PER_LINE."""
+def _hidden_indices(text: str) -> list[int]:
+    """Indexes of the hidden characters of ``text``: each hidden one, and every filler of a line that holds
+    more than :data:`FILLERS_PER_LINE` exempt ones."""
     bidi_exempt = _bidi_mark_exempt(text)
-    runs = _braille_runs(text)
-    found = [i for i in range(len(text)) if _is_hidden(text, i, bidi_exempt, runs)]
+    found = [i for i in range(len(text)) if _is_hidden(text, i, bidi_exempt)]
     kept: dict[int, list[int]] = {}  # line number -> fillers exempt as script text (not Braille: a run of blanks is normal)
     line_no = 0
     for i, ch in enumerate(text):
@@ -244,8 +225,11 @@ def _hidden_indexes(text: str) -> list[int]:
     return sorted(found + [i for run in kept.values() if len(run) > FILLERS_PER_LINE for i in run])
 
 
-def _hidden_hits(where: str, text: str) -> list[Hit]:
-    found = _hidden_indexes(text)
+def _hidden_hits(where: str, text: str, decoded: list[tuple[str, str]] | None = None) -> list[Hit]:
+    """The hidden characters of ``text``, then the ``(key, character)`` pairs its front matter only holds once
+    decoded: five per file are named, literal ones first, and one count covers the rest (#1341)."""
+    found = _hidden_indices(text)
+    decoded = decoded or []
     hits: list[Hit] = []
     for index in found[:REPORT_PER_FILE]:
         ch = text[index]
@@ -257,167 +241,176 @@ def _hidden_hits(where: str, text: str) -> list[Hit]:
                 f"{where} line {line}: U+{ord(ch):04X} {name} can hide text from a reader; remove it",
             )
         )
-    if len(found) > REPORT_PER_FILE:
+    for path, ch in decoded[: REPORT_PER_FILE - len(hits)]:
+        name = unicodedata.name(ch, "unnamed")
         hits.append(
-            ("hidden-unicode", f"{where}: {len(found) - REPORT_PER_FILE} more hidden characters not listed")
+            (
+                "hidden-unicode",
+                f"SKILL.md front matter {_printable(path)}: U+{ord(ch):04X} {name} written as an escape can hide text "
+                "from a reader; remove it",
+            )
         )
+    rest = len(found) + len(decoded) - len(hits)
+    if rest:
+        label = where if len(found) > REPORT_PER_FILE else "SKILL.md front matter"  # the place of what is not listed
+        hits.append(("hidden-unicode", f"{label}: {rest} more hidden characters not listed"))
     return hits
 
 
-def _front_matter(raw: str) -> str | None:
-    """The text between the fences of ``raw``, cut the way :func:`dokimi.utils.parse_frontmatter` cuts it."""
-    lines = raw.lstrip("\ufeff").splitlines()
+def _front_matter_source(text: str) -> str:
+    """The lines between the opening and closing ``---`` of ``text``, as the loader reads them."""
+    lines = text.lstrip("\ufeff").splitlines()
     if not lines or lines[0].rstrip() != "---":
-        return None
-    for idx in range(1, len(lines)):
-        if lines[idx].strip() == "---":
-            return "\n".join(lines[1:idx])
-    return None
+        return ""
+    for end in range(1, len(lines)):
+        if lines[end].strip() == "---":
+            return "\n".join(lines[1:end])
+    return ""
 
 
-def _scalar_sources(front: str) -> dict[str, tuple[str, str | None]]:
-    """Key -> (text, style) of its value as written in the front matter, for ``name`` and ``description``.
+def _scalar_nodes(node: yaml.Node, path: str = "", seen: set[int] | None = None):
+    """Each scalar node of a composed front matter, keys included, once, with the key path it sits at.
 
-    Merge keys (``<<: *defaults``) are resolved the way the loader does, an explicit key beating a merged one.
+    An alias gives the same node again; it is visited once, so one that holds itself ends the walk.
     """
-    import yaml
+    seen = set() if seen is None else seen
+    if id(node) in seen:
+        return
+    seen.add(id(node))
+    if isinstance(node, yaml.ScalarNode):
+        yield path, node
+    elif isinstance(node, yaml.MappingNode):
+        for key, value in node.value:
+            name = f"{path}.{key.value}" if path else str(getattr(key, "value", ""))
+            yield from _scalar_nodes(key, name, seen)
+            yield from _scalar_nodes(value, name, seen)
+    elif isinstance(node, yaml.SequenceNode):
+        for i, value in enumerate(node.value):
+            yield from _scalar_nodes(value, f"{path}[{i}]", seen)
 
-    try:
-        loader = yaml.SafeLoader(front)
+
+_SIMPLE_ESCAPES = {
+    "0": "\0", "a": "\a", "b": "\b", "t": "\t", "\t": "\t", "n": "\n", "v": "\v", "f": "\f", "r": "\r",
+    "e": "\x1b", " ": " ", '"': '"', "/": "/", "\\": "\\", "N": "\x85", "_": "\xa0", "L": "\u2028", "P": "\u2029",
+}  # fmt: skip
+_HEX_ESCAPES = {"x": 2, "u": 4, "U": 8}
+
+
+def _quoted_content(source: str, node: yaml.ScalarNode) -> str:
+    """The text between the quotes of a double-quoted scalar. What stands before the opening quote (an anchor,
+    a tag, a comment) is not the value's source."""
+    span = source[node.start_mark.index : node.end_mark.index]
+    close = len(span) - 1
+    i = close - 1
+    while i >= 0:
+        if span[i] != '"':
+            i -= 1
+            continue
+        j = i
+        while j > 0 and span[j - 1] == "\\":  # the run of backslashes right before this quote
+            j -= 1
+        if (i - j) % 2 == 0:
+            break
+        i = j - 1
+    return span[i + 1 : close]
+
+
+def _decode_escape(content: str, i: int) -> tuple[str, int] | None:
+    """The character the escape at ``content[i]`` writes and where the text goes on; ``None`` for an escape
+    it does not read."""
+    kind = content[i + 1]
+    if kind in _HEX_ESCAPES:
+        width = _HEX_ESCAPES[kind]
         try:
-            root = loader.get_single_node()
-            if isinstance(root, yaml.MappingNode):
-                loader.flatten_mapping(root)
-        finally:
-            loader.dispose()
-    except (yaml.YAMLError, ValueError, RecursionError):
-        return {}
-    sources: dict[str, tuple[str, str | None]] = {}
-    if isinstance(root, yaml.MappingNode):
-        for key_node, value_node in root.value:
-            if isinstance(key_node, yaml.ScalarNode) and key_node.value in ("name", "description"):
-                style = value_node.style if isinstance(value_node, yaml.ScalarNode) else None
-                sources[key_node.value] = (front[value_node.start_mark.index : value_node.end_mark.index], style)
-    return sources
+            return chr(int(content[i + 2 : i + 2 + width], 16)), i + 2 + width
+        except (ValueError, OverflowError):
+            return None
+    return (_SIMPLE_ESCAPES[kind], i + 2) if kind in _SIMPLE_ESCAPES else None
 
 
-_ESCAPES = "0abt\tnvfre \"\\/N_LP"  # the characters a backslash may precede, apart from x, u, U and a line break
-_BREAKS = "\r\n\x85  "
+def _fold(content: str, i: int, continued: bool = False) -> tuple[str, int]:
+    """The text a run of white space with line breaks at ``content[i]`` folds into, and where the text goes on.
+    After an escaped line break every break that follows is kept, none is a space."""
+    breaks = 0
+    while i < len(content) and content[i] in " \t\r\n":
+        if content[i] == "\n" or (content[i] == "\r" and content[i + 1 : i + 2] != "\n"):
+            breaks += 1
+        i += 1
+    if continued:
+        return "\n" * breaks, i
+    return (" " if breaks == 1 else "\n" * (breaks - 1)), i
 
 
-class _QuotedOrigins:
-    """Walks a double-quoted scalar the way PyYAML's scanner does (escapes, line folding), noting what wrote each character."""
-
-    def __init__(self, src: str) -> None:
-        # the node's span starts at its anchor or tag (``&d "x"``, ``!!str "x"``), so begin after the opening quote
-        self.src, self.i, self.end = src, src.find('"') + 1, len(src) - 1
-        self.out: list[bool] = []
-
-    def line_break(self) -> str:
-        if self.src.startswith("\r\n", self.i):
-            self.i += 2
-            return "\n"
-        ch = self.src[self.i]
-        self.i += 1
-        return ch if ch in "  " else "\n"
-
-    def skip_blanks(self) -> bool:
-        """Skip spaces and tabs; whether a line break follows."""
-        while self.i < self.end and self.src[self.i] in " \t":
-            self.i += 1
-        return self.i < self.end and self.src[self.i] in _BREAKS
-
-    def breaks(self) -> list[str]:
-        found: list[str] = []
-        while self.skip_blanks():
-            found.append(self.line_break())
-        return found
-
-    def escape(self) -> bool:
-        """The escape after a backslash; False when it is not one PyYAML reads."""
-        ch = self.src[self.i] if self.i < self.end else ""
-        if ch and ch in _ESCAPES:
-            self.out.append(True)
-            self.i += 1
-        elif ch and ch in "xuU":
-            width = {"x": 2, "u": 4, "U": 8}[ch]
-            digits = self.src[self.i + 1 : self.i + 1 + width]
-            if len(digits) != width or any(d not in "0123456789abcdefABCDEF" for d in digits):
-                return False
-            self.out.append(True)
-            self.i += 1 + width
-        elif ch and ch in _BREAKS:
-            self.line_break()
-            self.out.extend(False for _ in self.breaks())
+def _decode_marked(content: str) -> tuple[str, list[bool]]:
+    """Decode the content of a double-quoted scalar the way YAML does, and say for each decoded character
+    whether an escape wrote it. ``("", [])`` when the escapes are not ones it reads."""
+    out: list[str] = []
+    escaped: list[bool] = []
+    i, n = 0, len(content)
+    while i < n:
+        ch = content[i]
+        if ch == "\\" and i + 1 < n and content[i + 1] in "\r\n":  # a line continuation writes nothing
+            i += 2 + (content[i + 1] == "\r" and content[i + 2 : i + 3] == "\n")
+            folded, i = _fold(content, i, continued=True)
+            out.extend(folded)
+            escaped.extend([False] * len(folded))
+        elif ch == "\\":
+            step = _decode_escape(content, i) if i + 1 < n else None
+            if step is None:
+                return "", []
+            out.append(step[0])
+            escaped.append(True)
+            i = step[1]
+        elif ch in "\r\n":
+            while out and out[-1] in " \t" and not escaped[-1]:
+                out.pop()
+                escaped.pop()
+            folded, i = _fold(content, i)
+            out.extend(folded)
+            escaped.extend([False] * len(folded))
         else:
-            return False
-        return True
-
-    def spaces(self) -> None:
-        start = self.i
-        if not self.skip_blanks():
-            self.out.extend(False for _ in self.src[start : self.i])
-            return
-        first = self.line_break()
-        rest = self.breaks()
-        if first != "\n" or not rest:
-            self.out.append(False)  # the break itself: kept as is when it is U+2028 or U+2029, else folded to a space
-        self.out.extend(False for _ in rest)
-
-    def run(self) -> list[bool] | None:
-        while self.i < self.end:
-            ch = self.src[self.i]
-            if ch == "\\":
-                self.i += 1
-                if not self.escape():
-                    return None
-            elif ch in " \t" or ch in _BREAKS:
-                self.spaces()
-            else:
-                self.out.append(False)
-                self.i += 1
-        return self.out
+            out.append(ch)
+            escaped.append(False)
+            i += 1
+    return "".join(out), escaped
 
 
-def _double_quoted_origins(src: str) -> list[bool] | None:
-    """For each character of a double-quoted scalar's value, whether an escape wrote it; None if ``src`` is not understood."""
-    return _QuotedOrigins(src).run()
+def _escaped_hidden_chars(source: str, node: yaml.ScalarNode) -> list[str]:
+    """The hidden characters of a double-quoted scalar that an escape wrote. A literal one is not among them:
+    :func:`_hidden_hits` reports it."""
+    decoded, escaped = _decode_marked(_quoted_content(source, node))
+    if decoded != node.value:  # an escape or a fold it does not read: nothing to say about this value
+        return []
+    text = "\n" + decoded  # a byte order mark or a selector at the start of a value is not at the start of a file
+    return [decoded[i - 1] for i in _hidden_indices(text) if i > 0 and escaped[i - 1]]
 
 
-def _escaped_hits(key: str, value: str, source: tuple[str, str | None] | None) -> list[Hit]:
-    """#1285: hidden characters of a parsed front matter value that a YAML escape wrote.
+def _printable(text: str) -> str:
+    """``text`` with every control and non-ASCII character written as an escape, for a terminal."""
+    return "".join(c if c.isascii() and c.isprintable() else f"\\u{ord(c):04x}" if ord(c) < 0x10000 else f"\\U{ord(c):08x}" for c in text)
 
-    A YAML escape (``\\u202E``, ``\\U000E0069``) is ASCII in the file but one hidden character in the value an agent reads.
-    ``source`` is the value as written in the front matter: a hidden character typed there is already reported with its
-    line by :func:`_hidden_hits`, so only the ones an escape wrote are reported here. Only a double-quoted scalar has
-    escapes; when the source is unknown, every hidden character of the value is reported.
+
+def _front_matter_found(text: str) -> list[tuple[str, str]]:
+    """``(key, character)`` for each hidden character a front matter string holds only once YAML has decoded it
+    (``"\\u202e"``, #1334).
+
+    Each double-quoted scalar is decoded again with its escapes marked, and only a hidden character an escape
+    wrote is reported: :func:`_hidden_hits` reports a literal one. Front matter that is not valid YAML adds
+    nothing: the loader names that error.
     """
-    text = "\n" + value  # a value is not the start of a file: a leading U+FEFF is not a byte order mark
-    found = [i - 1 for i in _hidden_indexes(text)]
-    if source is not None and source[1] != '"':
-        found = []
-    elif source is not None:
-        origins = _double_quoted_origins(source[0])
-        if origins is not None and len(origins) == len(value):
-            found = [i for i in found if origins[i]]
-    hits: list[Hit] = []
-    for index in found[:REPORT_PER_FILE]:
-        ch = value[index]
-        hits.append(
-            (
-                "hidden-unicode",
-                f"SKILL.md front matter {key}: U+{ord(ch):04X} {unicodedata.name(ch, 'unnamed')} "
-                "is written as an escape and can hide text from a reader; remove it",
-            )
-        )
-    if len(found) > REPORT_PER_FILE:
-        hits.append(
-            (
-                "hidden-unicode",
-                f"SKILL.md front matter {key}: {len(found) - REPORT_PER_FILE} more hidden characters not listed",
-            )
-        )
-    return hits
+    source = _front_matter_source(text)
+    if not source:
+        return []
+    try:
+        root = yaml.compose(source, Loader=yaml.SafeLoader)
+    except (yaml.YAMLError, ValueError, RecursionError):
+        return []
+    found: list[tuple[str, str]] = []
+    if root is not None:
+        for path, node in _scalar_nodes(root):
+            if node.style == '"':  # only a double-quoted scalar decodes escapes; the raw scan reads the rest
+                found += [(path, ch) for ch in _escaped_hidden_chars(source, node)]
+    return found
 
 
 def _holds_skill(folder: Path) -> bool:
@@ -458,20 +451,7 @@ def content_findings(skill: Skill, *, at_root: bool = False) -> list[Hit]:
 
     ``at_root``: the ``SKILL.md`` sits at the checkout root, so only that file is read (see the module docstring).
     """
-    hits = skill_md_content_findings(skill.path, at_root=at_root)
-    try:
-        raw = skill.path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
-        return hits
-    front = _front_matter(raw)
-    if front is None:
-        return hits
-    meta, _ = parse_frontmatter(raw)
-    sources = _scalar_sources(front)
-    for key in ("name", "description"):  # the declared values: a missing name falls back to the directory's, not the file's
-        if isinstance(meta.get(key), str):
-            hits += _escaped_hits(key, meta[key], sources.get(key))
-    return hits
+    return skill_md_content_findings(skill.path, at_root=at_root)
 
 
 def skill_md_content_findings(skill_md: Path, *, at_root: bool = False) -> list[Hit]:
@@ -488,5 +468,5 @@ def skill_md_content_findings(skill_md: Path, *, at_root: bool = False) -> list[
             continue  # unreadable or not UTF-8: a bundled file is skipped unread, SKILL.md is the loader's
         where = path.relative_to(skill_dir).as_posix()
         hits += _legacy_hits(where, text)
-        hits += _hidden_hits(where, text)
+        hits += _hidden_hits(where, text, _front_matter_found(text) if path == skill_md else None)
     return hits
