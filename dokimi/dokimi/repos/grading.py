@@ -21,6 +21,7 @@ workspaces.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import posixpath
@@ -29,6 +30,7 @@ import shlex
 import shutil
 import stat
 import tempfile
+from collections.abc import Iterator
 from contextlib import ExitStack
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
@@ -48,6 +50,7 @@ from .container import (
     ContainerError,
     ContainerResult,
     ContainerRunner,
+    ContainerSession,
     ContainerSpec,
     Mount,
 )
@@ -83,8 +86,10 @@ _PLACEHOLDER_RE = re.compile(r"\{([a-z_]+)\}")
 CONTAINER_PATHS = {"run_dir": RUN_DIR, "eval_dir": CONTENT_DIR, "source_dir": SOURCE_DIR}
 GRADE_HOME = "grade-home"  # under {run_dir}, which the agent's container never mounts
 MUTATION_BAZEL = ["bazel"]  # the command the mutation targets run with: the image's bazel on PATH
-STEPS_DIR = "/dokimi/steps"  # the grading container's view of the host protocol directory
-PROTOCOL = "protocol.txt"
+IDLE_ARGV = ["sleep", "infinity"]  # what a grading container with steps runs: nothing, the steps are docker exec calls
+STEP_TIMEOUT = "timeout"  # coreutils, in the image: a step ends at its own limit, then gets KILL
+STEP_KILL_S = 10          # timeout -k: KILL this long after the TERM of a step that ignores it
+STEP_BACKSTOP_S = 60      # the host waits this long past a step's limit, then gives the step up as timed out
 AGENT_GIT = "agent-git"    # where the workspace's own .git/config and hooks are moved before grading
 # Command-line git configuration outranks .git/config: an fsmonitor or hook the agent set never runs.
 _GRADER_GIT_CONFIG = (("core.fsmonitor", "false"), ("core.hooksPath", "/dev/null"))
@@ -292,14 +297,11 @@ def _run_commands(ctx: EvalContext, task: Task, run_dir: Path, network: str, mou
     record: dict[str, Any] = {"problem": problem, "groups": {group: [] for group in COMMAND_GROUPS}}
     plan = command_steps(task.raw) if problem is None else []
     if plan:
-        (run_dir / COMMAND_LOG_DIR).mkdir()
-        body = [_step_call(f"{group}-{k}", argv) for group, k, _name, argv in plan]
-        results = _run_steps(ctx, task, run_dir, network, mounts, name, body, COMMAND_LOG_DIR)
-        for group, k, step_name, argv in plan:  # a step that did not start, and those after it, did not run
-            label = f"{group}-{k}"
-            if label not in results:
-                break
-            r = results[label]
+        with _grading_container(ctx, task, run_dir, network, mounts, name, COMMAND_LOG_DIR) as steps:
+            for group, k, _name, argv in plan:  # every command runs, whatever the earlier ones exited with
+                steps(f"{group}-{k}", argv)
+        for group, k, step_name, argv in plan:
+            r = steps.results[f"{group}-{k}"]
             record["groups"][group].append({"name": step_name, "argv": argv, "rc": r["rc"],
                                             "timed_out": r["timed_out"]})
     _write_record(run_dir / COMMAND_RECORD, record)
@@ -313,64 +315,60 @@ def _write_record(path: Path, record: dict[str, Any]) -> None:
         f.write(json.dumps(record) + "\n")
 
 
-def _run_steps(ctx: EvalContext, task: Task, run_dir: Path, network: str, mounts: list[Mount], name: str | None,
-               body: list[str], log_dir: str) -> dict[str, dict[str, Any]]:
-    """Run ``body``, shell lines of :func:`_step_call`, in one grading container; return what each step did.
-
-    The script's ``step`` function writes ``start <label>`` and ``exit <label> <rc>`` lines to a protocol file in a
-    host temporary directory, mounted at :data:`STEPS_DIR`, outside the run dir: the host reads them, so the record
-    is not the container's word for what ran. A step with no ``exit`` line was cut short by the container: it timed
-    out. A label that never started did not run."""
-    with tempfile.TemporaryDirectory(prefix="dokimi-steps-") as tmp:
-        protocol = Path(tmp) / PROTOCOL
-        protocol.touch()
-        script = _script(body, int(ctx.entry_timeout_s), f"{STEPS_DIR}/{PROTOCOL}", f"{RUN_DIR}/{log_dir}")
-        spec = ContainerSpec(image=ctx.image, argv=["/bin/sh", "-c", script], workdir=WORKSPACE,
-                             mounts=mounts + [Mount(Path(tmp).resolve(), STEPS_DIR)] + ctx.cache_mounts(),
-                             env=ctx.grade_env(task), network=network, name=name and f"{name}-{log_dir}",
-                             survives_halt=True)
-        ctx.runner.run(spec, stdout=run_dir / f"{log_dir}.log", stderr=run_dir / f"{log_dir}.err",
-                       timeout_s=ctx.entry_timeout_s * max(1, len(body)) + 60)
-        return _read_protocol(protocol)
-
-
-_STEP_FUNCTION = """step() {{
-  l=$1; shift
-  echo "start $l" >> "$P"
-  timeout -k 10 {timeout} "$@" > "$OUT/$l.out" 2> "$OUT/$l.err" < /dev/null
-  r=$?
-  echo "exit $l $r" >> "$P"
-  return $r
-}}"""
+@contextlib.contextmanager
+def _grading_container(ctx: EvalContext, task: Task, run_dir: Path, network: str, mounts: list[Mount],
+                       name: str | None, log_dir: str) -> Iterator[_Steps]:
+    """One grading container for the steps of a grade, which the host drives. The container starts idle (its argv
+    is :data:`IDLE_ARGV`), and each step is one ``docker exec`` whose exit status the host reads from that call; the
+    container is one per grade, so a server a step starts (Bazel) is still there for the next. No file is mounted
+    for the steps' results: the agent's code runs in this container with the run dir writable, so the run dir's
+    framework files are moved out of it for the steps (:func:`_stashed`) and the step logs are published to
+    ``run_dir/log_dir`` only after the container is gone."""
+    with tempfile.TemporaryDirectory(prefix="dokimi-steps-") as tmp, _stashed(run_dir):
+        logs = Path(tmp) / "logs"
+        logs.mkdir()
+        spec = ContainerSpec(image=ctx.image, argv=list(IDLE_ARGV), workdir=WORKSPACE,
+                             mounts=mounts + ctx.cache_mounts(), env=ctx.grade_env(task), network=network,
+                             name=name and f"{name}-{log_dir}", survives_halt=True)
+        with ctx.runner.session(spec, stdout=Path(tmp) / "start.log", stderr=Path(tmp) / "start.err") as box:
+            yield _Steps(box, logs, int(ctx.entry_timeout_s))
+        _clear(run_dir / log_dir)
+        shutil.move(str(logs), str(run_dir / log_dir))
 
 
-def _step_call(label: str, argv: list[str]) -> str:
-    """One step of a script: ``step <label> <argv>``, every word quoted; its exit status is the command's."""
-    return " ".join(["step", label, *(shlex.quote(w) for w in argv)])
+class _Steps:
+    """The steps of one grading container. A call runs one argv in it, under coreutils ``timeout`` with the step's
+    limit, and records the exit status the host got from that ``docker exec``: ``rc`` is ``None`` when the host gave
+    the step up, and ``timed_out`` when the step ended at its limit. A step's output goes to the host's logs."""
+
+    def __init__(self, box: ContainerSession, logs: Path, limit_s: int):
+        self._box, self._logs, self._limit_s = box, logs, limit_s
+        self.results: dict[str, dict[str, Any]] = {}
+
+    def __call__(self, label: str, argv: list[str]) -> int | None:
+        r = self._box.exec([STEP_TIMEOUT, "-k", str(STEP_KILL_S), str(self._limit_s), *argv],
+                           stdout=self._logs / f"{label}.out", stderr=self._logs / f"{label}.err",
+                           timeout_s=self._limit_s + STEP_KILL_S + STEP_BACKSTOP_S)
+        rc = r.returncode
+        self.results[label] = {"rc": rc, "timed_out": rc is None or rc in COMMAND_TIMED_OUT}
+        return rc
 
 
-def _script(body: list[str], timeout_s: int, protocol: str, out_dir: str) -> str:
-    """The ``/bin/sh`` script: the ``step`` function (each argv under coreutils ``timeout``, ``timeout_s`` seconds
-    then KILL, stdin empty, output in ``out_dir``), then ``body``. No ``set -e``: a failed step does not stop the rest."""
-    return "\n".join([f"P={shlex.quote(protocol)}", f"OUT={shlex.quote(out_dir)}",
-                      _STEP_FUNCTION.format(timeout=timeout_s), *body]) + "\n"
-
-
-def _read_protocol(protocol: Path) -> dict[str, dict[str, Any]]:
-    """Per label that started: its ``rc`` (``None`` when it never exited) and whether it ``timed_out``."""
-    started: list[str] = []
-    exits: dict[str, int] = {}
-    for line in protocol.read_text(encoding="utf-8", errors="replace").splitlines():
-        parts = line.split()
-        if len(parts) == 2 and parts[0] == "start" and parts[1] not in started:
-            started.append(parts[1])
-        elif len(parts) == 3 and parts[0] == "exit" and parts[2].isdigit():
-            exits[parts[1]] = int(parts[2])
-    out: dict[str, dict[str, Any]] = {}
-    for label in started:
-        rc = exits.get(label)
-        out[label] = {"rc": rc, "timed_out": rc is None or rc in COMMAND_TIMED_OUT}
-    return out
+@contextlib.contextmanager
+def _stashed(run_dir: Path) -> Iterator[None]:
+    """The run dir's framework files (:data:`HOST_FILES`) moved out of the run dir while agent code may run, and put
+    back after: whatever the agent's code wrote under those names is cleared, and the framework's copy is restored."""
+    with tempfile.TemporaryDirectory(prefix="dokimi-stash-") as tmp:
+        kept = [n for n in HOST_FILES if os.path.lexists(run_dir / n)]
+        for n in kept:
+            shutil.move(str(run_dir / n), str(Path(tmp) / n))
+        try:
+            yield
+        finally:
+            for n in HOST_FILES:
+                _clear(run_dir / n)
+            for n in kept:
+                shutil.move(str(Path(tmp) / n), str(run_dir / n))
 
 
 def _git(ws: Path, *args: str) -> str | None:
@@ -407,19 +405,17 @@ def _run_mutation(ctx: EvalContext, task: Task, run_dir: Path, network: str, mou
                   why=mutation_why_not_run(targets, task.raw, authored) or _link_why(ws, changed))
     if record["why"] is None and isinstance(targets, list):  # why_not_run: no targets means no list
         test = [*MUTATION_BAZEL, "test", *targets, "--nocache_test_results", "--test_output=errors"]
-        body = [f"if {_step_call('baseline', test)}; then"]
-        for i, (_rel, container_path) in enumerate(patches):
-            body += [f"  if {_step_call(f'check-{i}', ['git', 'apply', '--check', container_path])}; then",
-                     f"    {_step_call(f'apply-{i}', ['git', 'apply', container_path])}",
-                     f"    {_step_call(f'test-{i}', test)}",
-                     f"    {_step_call(f'revert-{i}', ['git', 'apply', '-R', container_path])}",
-                     "  fi"]
-        body.append("fi")
         saved = {f: (ws / f).read_bytes() if (ws / f).is_file() else None for f in src}
         try:  # from here the agent's tree is put back, even if a step or the restore below fails
             _restore_library(ws, base, src)
-            (run_dir / MUTATION_LOG_DIR).mkdir()
-            record["steps"] = _run_steps(ctx, task, run_dir, network, mounts, name, body, MUTATION_LOG_DIR)
+            with _grading_container(ctx, task, run_dir, network, mounts, name, MUTATION_LOG_DIR) as steps:
+                if steps("baseline", test) == 0:  # a mutant runs only on a pristine library whose targets pass
+                    for i, (_rel, container_path) in enumerate(patches):
+                        if steps(f"check-{i}", ["git", "apply", "--check", container_path]) == 0:
+                            steps(f"apply-{i}", ["git", "apply", container_path])
+                            steps(f"test-{i}", test)
+                            steps(f"revert-{i}", ["git", "apply", "-R", container_path])
+            record["steps"] = steps.results
         finally:
             for f, data in saved.items():
                 if data is None:

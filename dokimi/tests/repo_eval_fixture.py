@@ -18,12 +18,15 @@ script printing Claude stream-json; ``FAKE_ACTION`` picks what it does.
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import json
 import os
 import re
 import subprocess
 import sys
+from collections.abc import Iterator
+from functools import partial
 from pathlib import Path
 
 import yaml
@@ -264,6 +267,7 @@ class FakeRunner:
 
     def __init__(self, images: tuple[str, ...] = ()):
         self.specs: list[ContainerSpec] = []
+        self.execs: list[list[str]] = []  # the argv of each ``exec`` of a session, in order
         self.images = set(images)
         self.builds: list[tuple[Path, list[str]]] = []
         self.build_timeouts: list[float] = []
@@ -279,15 +283,23 @@ class FakeRunner:
         self.builds.append((context, sorted(p.relative_to(context).as_posix() for p in context.rglob("*"))))
         self.images.add(tag)
 
+    @staticmethod
+    def _host(spec: ContainerSpec, text: str) -> str:
+        """``text`` with every container path of the spec's mounts replaced by its host path."""
+        pairs = sorted(((m.container, str(m.host)) for m in spec.mounts), key=lambda p: -len(p[0]))
+        for inside, outside in pairs:
+            text = re.sub(re.escape(inside) + r"(?=/|$|\s)", outside.replace("\\", "\\\\"), text)
+        return text
+
+    @contextlib.contextmanager
+    def session(self, spec: ContainerSpec, *, stdout: Path, stderr: Path) -> Iterator[_FakeSession]:
+        """The idle container is not started: each ``exec`` of the session runs its argv on the host."""
+        self.specs.append(spec)
+        yield _FakeSession(self, spec)
+
     def run(self, spec: ContainerSpec, *, stdout: Path, stderr: Path, timeout_s: float) -> ContainerResult:
         self.specs.append(spec)
-        pairs = sorted(((m.container, str(m.host)) for m in spec.mounts), key=lambda p: -len(p[0]))
-
-        def host(text: str) -> str:
-            for inside, outside in pairs:
-                text = re.sub(re.escape(inside) + r"(?=/|$|\s)", outside.replace("\\", "\\\\"), text)
-            return text
-
+        host = partial(self._host, spec)
         argv = [host(a) for a in spec.argv]
         if argv[:2] == ["sh", "-c"]:  # the isolation probe: judge the mounts instead of running find /
             seen = [f"visible to the agent: {m.container}" for m in spec.mounts
@@ -302,6 +314,12 @@ class FakeRunner:
             stdout.write_text("")
             stderr.write_text("")
             return ContainerResult(returncode=0, timed_out=False, wall_s=0.0)
+        return self._host_process(spec, argv, stdout, stderr, timeout_s)
+
+    def _host_process(self, spec: ContainerSpec, argv: list[str], stdout: Path, stderr: Path,
+                      timeout_s: float) -> ContainerResult:
+        """Run ``argv`` (already mapped to host paths) on the host, with the spec's environment and working directory."""
+        host = partial(self._host, spec)
         if argv[0] == "python3":
             argv[0] = sys.executable
         # FAKE_CONTAINER_CWD: the fake harness reports paths as a harness in the container would
@@ -314,6 +332,18 @@ class FakeRunner:
         if not cwd.is_dir():
             cwd = stdout.parent
         return run_process(argv, env=env, stdout=stdout, stderr=stderr, timeout_s=timeout_s, cwd=cwd)
+
+
+class _FakeSession:
+    """A session of :class:`FakeRunner`: each ``exec`` runs its argv on the host, its container paths mapped."""
+
+    def __init__(self, runner: FakeRunner, spec: ContainerSpec):
+        self.runner, self.spec = runner, spec
+
+    def exec(self, argv: list[str], *, stdout: Path, stderr: Path, timeout_s: float) -> ContainerResult:
+        self.runner.execs.append(list(argv))
+        host = [FakeRunner._host(self.spec, a) for a in argv]
+        return self.runner._host_process(self.spec, host, stdout, stderr, timeout_s)
 
 
 def config_runner(tmp_path, monkeypatch):

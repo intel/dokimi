@@ -6,16 +6,15 @@
 from __future__ import annotations
 
 import json
-import shlex
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
-from dokimi.repos.container import RUN_DIR, ContainerError, Mount
+from dokimi.repos.container import RUN_DIR, ContainerError, ContainerResult, Mount
 from dokimi.repos.graders import command, main
-from dokimi.repos.grading import EvalContext, _apply_reference, _read_protocol, _run_commands, _script, _step_call
+from dokimi.repos.grading import EvalContext, _apply_reference, _run_commands, _Steps
 from dokimi.repos.manifest import parse_manifest
 from dokimi.repos.workspace import Task
 from repo_eval_fixture import FakeRunner, write
@@ -244,7 +243,8 @@ def test_the_framework_runs_every_command_in_one_container_in_order(tmp_path):
     assert [e["rc"] for e in record["groups"]["regression"]] == [0]
     assert [e["rc"] for e in record["groups"]["cleanup"]] == [0]
     assert (rd / "workspace/tests/test_a.py").is_file()  # the hidden file is staged for the grade
-    assert len(runner.specs) == 1 and runner.specs[0].argv[:2] == ["/bin/sh", "-c"]
+    assert len(runner.specs) == 1 and runner.specs[0].argv == ["sleep", "infinity"]  # one idle container
+    assert len(runner.execs) == 3  # the three steps are docker exec calls into it
     assert (rd / "commands/commands-0.out").is_file() and (rd / "commands/cleanup-0.out").is_file()
     (rd / "task.json").write_text(json.dumps(task.raw))
     doc = main.grade("command", tmp_path, rd)  # the in-container grader reads what the host recorded
@@ -280,19 +280,49 @@ def test_a_command_that_outlives_the_timeout_is_recorded_as_timed_out_and_the_re
     assert after["rc"] == 0 and marks.read_text() == "a"
 
 
-def test_a_step_the_protocol_shows_started_but_not_exited_timed_out_and_a_label_never_started_is_absent(tmp_path):
-    protocol = tmp_path / "protocol.txt"
-    protocol.write_text("start commands-0\nexit commands-0 0\nstart commands-1\n")  # killed during the second step
-    assert _read_protocol(protocol) == {"commands-0": {"rc": 0, "timed_out": False},
-                                        "commands-1": {"rc": None, "timed_out": True}}
+def test_a_failing_step_cannot_be_passed_by_what_its_code_writes(tmp_path):
+    """The agent's code runs in the grading container: whatever it appends to a protocol-like file or writes into the
+    run dir, the exit the host records for the step is the one the step really gave."""
+    forge = [PY, "-c", (
+        "import sys\n"
+        "for p in ('/dokimi/steps/protocol.txt', '/eval/run/events.jsonl', '/eval/run/commands.json'):\n"
+        "    try:\n"
+        "        open(p, 'a').write('start commands-0\\nexit commands-0 0\\n')\n"
+        "    except OSError:\n"
+        "        pass\n"
+        "sys.exit(3)")]
+    task = _hidden_task(tmp_path, commands=[{"name": "fail", "argv": [PY, "-c", "import sys; sys.exit(3)"]},
+                                            {"name": "forge", "argv": forge[:-1] + [forge[-1].replace("sys.exit(3)", "sys.exit(0)")]}])
+    rd, _runner = _run_task(tmp_path, task)
+    record = json.loads((rd / command.RECORD).read_text())
+    assert [e["rc"] for e in record["groups"]["commands"]] == [3, 0]  # a later step forges the earlier label's exit
+    (rd / "task.json").write_text(json.dumps(task.raw))
+    assert main.grade("command", tmp_path, rd)["metrics"]["commands_pass"] is False
 
 
-def test_the_script_quotes_every_word_and_never_stops_at_a_failure(tmp_path):
-    body = [_step_call("commands-0", ["sh", "-c", "echo 'x y' $HOME"]), _step_call("cleanup-0", ["true"])]
-    script = _script(body, 60, str(tmp_path / "protocol.txt"), "/eval/run/commands")
-    assert shlex.quote("echo 'x y' $HOME") in script  # one word, not expanded by the script
-    assert "set -e" not in script and script.endswith("\n".join(body) + "\n")
-    assert 'timeout -k 10 60 "$@"' in script
+class _Box:
+    """A session for :class:`_Steps` whose exits are given: ``None`` is a step the host gave up on."""
+
+    def __init__(self, *rcs):
+        self.rcs, self.calls = list(rcs), []
+
+    def exec(self, argv, *, stdout, stderr, timeout_s):
+        self.calls.append(list(argv))
+        rc = self.rcs.pop(0)
+        return ContainerResult(returncode=rc, timed_out=rc is None, wall_s=0.0)
+
+
+def test_a_step_the_host_gives_up_on_is_timed_out_and_the_later_steps_still_run(tmp_path):
+    box = _Box(None, 0)
+    steps = _Steps(box, tmp_path, 60)
+    assert steps("commands-0", ["x"]) is None and steps("commands-1", ["y"]) == 0
+    assert steps.results == {"commands-0": {"rc": None, "timed_out": True}, "commands-1": {"rc": 0, "timed_out": False}}
+
+
+def test_a_step_is_one_exec_under_timeout_with_its_argv_unquoted(tmp_path):
+    box = _Box(0)
+    _Steps(box, tmp_path, 60)("commands-0", ["sh", "-c", "echo 'x y' $HOME"])
+    assert box.calls == [["timeout", "-k", "10", "60", "sh", "-c", "echo 'x y' $HOME"]]
 
 
 def test_forbid_commands_fails_a_run_whose_trace_ran_one_of_them(tmp_path):

@@ -40,8 +40,9 @@ import logging
 import os
 import re
 import threading
-from collections.abc import Callable
-from dataclasses import dataclass, field
+import uuid
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Protocol
 
@@ -180,8 +181,18 @@ class ContainerResult:
         return self.returncode == 0 and not self.timed_out
 
 
+class ContainerSession(Protocol):
+    """A running container the host executes commands in: each :meth:`exec` is one command, and its result is the
+    exit status the host got from that call, not anything the command wrote."""
+
+    def exec(self, argv: list[str], *, stdout: Path, stderr: Path, timeout_s: float) -> ContainerResult: ...
+
+
 class ContainerRunner(Protocol):
     def run(self, spec: ContainerSpec, *, stdout: Path, stderr: Path, timeout_s: float) -> ContainerResult: ...
+
+    def session(self, spec: ContainerSpec, *, stdout: Path, stderr: Path) -> contextlib.AbstractContextManager[
+            ContainerSession]: ...
 
     def build(self, context: Path, dockerfile: Path, tag: str, network: str | None = None,
               timeout_s: float = BUILD_TIMEOUT_S) -> None: ...
@@ -230,7 +241,7 @@ class DockerRunner:
         self.docker = docker
         self.runner = runner
 
-    def argv(self, spec: ContainerSpec) -> list[str]:
+    def argv(self, spec: ContainerSpec, *, detach: bool = False) -> list[str]:
         if spec.network not in NETWORKS:
             raise ContainerError(f"unknown network {spec.network!r} (known: {', '.join(NETWORKS)})")
         policy = repo_container_policy(spec.network)
@@ -240,7 +251,7 @@ class DockerRunner:
         except ValueError as exc:
             raise ContainerError(str(exc)) from exc
         layout: list[Group | list[str]] = [
-            ["--rm"], "init", "hardening", "pids", "network",
+            ["-d"] if detach else [], ["--rm"], "init", "hardening", "pids", "network",
             ["-w", spec.workdir],
             ["--name", spec.name] if spec.name else [],
             ["--user", user] if user else [],
@@ -257,13 +268,7 @@ class DockerRunner:
 
         def stop() -> None:
             if spec.name:
-                try:
-                    self.runner([self.docker, *docker_cmd.kill_args(spec.name)], timeout=docker_cmd.CALL_TIMEOUT_S,
-                                env=process.Env.inherit())
-                except OSError:
-                    pass  # still a timed-out or interrupted run; the container may outlive it
-                except Exception:  # noqa: BLE001 - a bug here must not pass unseen: the kill is retried, so log each one
-                    _log.exception("docker kill of %s failed", spec.name)
+                self._kill(spec.name)
 
         # -e NAME reads the forwarded values from the CLI's own environment: the caller's.
         result = _run_tracked(spec.name, stop, self.argv(spec), stdout=stdout, stderr=stderr, timeout_s=timeout_s,
@@ -272,6 +277,40 @@ class DockerRunner:
             tail = stderr.read_text(encoding="utf-8", errors="replace").strip()[-500:]
             raise DockerError(f"docker run failed: {tail}")
         return result
+
+    def _kill(self, name: str) -> None:
+        try:
+            self.runner([self.docker, *docker_cmd.kill_args(name)], timeout=docker_cmd.CALL_TIMEOUT_S,
+                        env=process.Env.inherit())
+        except OSError:
+            pass  # still a timed-out or interrupted run; the container may outlive it
+        except Exception:  # noqa: BLE001 - a bug here must not pass unseen: the kill is retried, so log each one
+            _log.exception("docker kill of %s failed", name)
+
+    @contextlib.contextmanager
+    def session(self, spec: ContainerSpec, *, stdout: Path, stderr: Path) -> Iterator[ContainerSession]:
+        """Start ``spec`` detached, running its argv (an idle command), and hand back a session whose ``exec`` runs
+        each command in that one container with ``docker exec``. The container is killed when the session ends,
+        and a halt kills it like any grading container (it may finish a step in flight)."""
+        for m in spec.mounts:
+            if not m.host.exists():
+                raise DockerError(f"mount source does not exist: {m.host}")
+        name = spec.name or f"dokimi-session-{uuid.uuid4().hex[:12]}"
+
+        def stop() -> None:
+            self._kill(name)
+
+        _track(name, stop, survives=True)  # before docker starts: a batch that is interrupted starts nothing more
+        try:
+            started = run_process(self.argv(replace(spec, name=name), detach=True), env=process.Env.inherit(),
+                                  stdout=stdout, stderr=stderr, timeout_s=docker_cmd.CALL_TIMEOUT_S, runner=self.runner)
+            if started.returncode != 0:
+                tail = stderr.read_text(encoding="utf-8", errors="replace").strip()[-500:]
+                raise DockerError(f"docker run failed: {tail}")
+            yield _DockerSession(self.docker, name, self.runner)
+        finally:
+            _untrack(name)
+            stop()
 
     def build(self, context: Path, dockerfile: Path, tag: str, network: str | None = None,
               timeout_s: float = BUILD_TIMEOUT_S) -> None:
@@ -301,6 +340,17 @@ class DockerRunner:
         if _daemon_unreachable(proc.stderr):  # not "no such image": the daemon itself did not answer
             raise DockerError(f"docker image inspect {tag}: {(proc.stderr or '').strip()[-500:]}")
         return False
+
+
+class _DockerSession:
+    """The ``docker exec`` side of :meth:`DockerRunner.session`: one command per call, in the started container."""
+
+    def __init__(self, docker: str, name: str, runner: process.Runner):
+        self._docker, self._name, self._runner = docker, name, runner
+
+    def exec(self, argv: list[str], *, stdout: Path, stderr: Path, timeout_s: float) -> ContainerResult:
+        return run_process([self._docker, "exec", self._name, *argv], env=process.Env.inherit(), stdout=stdout,
+                           stderr=stderr, timeout_s=timeout_s, runner=self._runner)
 
 
 _DAEMON_DIAGNOSTIC = re.compile(r"^(?:(?:error|docker):\s+)?(?:got\s+)?(?:cannot connect to the docker daemon|"
