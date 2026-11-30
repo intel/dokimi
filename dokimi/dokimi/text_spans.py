@@ -62,9 +62,9 @@ _COMMAND = ("(", "`", "C", "D")  # the top of a stack where the shell reads comm
 _COMMAND_KEYWORDS = ("then", "do", "else", "elif", "if", "while", "until")
 
 #: The delimiter of a heredoc after ``<<``: group 1 is the quote of a word that is one quoted piece (group 2 is then its text), else empty and group 2 is the word as written, unquoted and quoted pieces side by side (``EOF"-END"``, ``'A''B'``).
-#: A word with a backslash, a ``(`` after it, or a double-quoted piece with a backslash opens nothing (``<<EOF\-END``, ``<<$(printf EOF)``, ``<<"a\$b"``); a quote that never closes is no part of the word (``<<AB'``).
-HEREDOC_WORD = (r"(['\"]?)(?!(?<=\")[^\"\n]*\\)((?<=['\"])(?:(?!\1)[^\n])+(?=\1(?![^\s;&|<>()\\]))"
-                r"|(?<!['\"])(?!(?:''|\"\")+(?![^\s;&|<>()\\]))(?:'[^'\n]*'|\"[^\"\\\n]*\"|[^\s;&|<>()'\"\\-])(?:'[^'\n]*'|\"[^\"\\\n]*\"|[^\s;&|<>()'\"\\]++)*+)(?!['\"]?[\\(])\1")
+#: A word with a backslash, a ``(`` after it, or a double-quoted piece with a backslash opens nothing (``<<EOF\-END``, ``<<$(printf EOF)``, ``<<"a\$b"``); a quote that never closes is no part of the word (``<<AB'``). Quotes only are the empty word (``<<''``, #1381): an empty line closes it.
+HEREDOC_WORD = (r"(['\"]?)(?!(?<=\")[^\"\n]*\\)((?<=['\"])(?:(?!\1)[^\n])*(?=\1(?![^\s;&|<>()\\]))"
+                r"|(?<!['\"])(?:'[^'\n]*'|\"[^\"\\\n]*\"|[^\s;&|<>()'\"\\-])(?:'[^'\n]*'|\"[^\"\\\n]*\"|[^\s;&|<>()'\"\\]++)*+)(?!['\"]?[\\(])\1")
 _QUOTED_PIECE = re.compile(r"'([^']*)'|\"([^\"]*)\"")
 
 
