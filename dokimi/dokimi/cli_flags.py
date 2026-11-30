@@ -465,6 +465,19 @@ class FlagJoin:
     leaves: tuple[tuple[str, ...], ...] = ()
 
 
+# Leaves whose --provider moved into --model. Harness model strings keep their prior interface.
+MODEL_MOVED_LEAVES: tuple[tuple[str, ...], ...] = (
+    ("answers", "generate"), ("arms", "run"), ("arms", "matrix-run"),
+    ("benchmark", "batch"), ("benchmark", "preflight"), ("benchmark", "run"),
+    ("catalog", "novelty"), ("catalog", "routing"), ("delivery", "scan"),
+    ("eval", "personas", "discover"), ("eval", "questions", "analyze"),
+    ("eval", "questions", "generate"), ("eval", "questions", "review"),
+    ("eval", "score", "panel"), ("eval", "triggers", "generate"), ("evaluate",),
+    ("skill", "novelty", "analyze"), ("skill", "novelty", "atoms"), ("skill", "novelty", "probe"),
+    ("skill", "routing"), ("skill", "shorten"), ("subjects", "run"), ("tools", "preference"),
+)
+
+
 # Leaves whose judge was ``--judge-model``/``--judge-provider``; now ``--judge PROVIDER/MODEL`` (issue #94 F1b).
 # arms run, arms matrix-run, subjects run and novelty keep both spellings: there ``--judge`` is a switch or a panel.
 JUDGE_MOVED_LEAVES: tuple[tuple[str, ...], ...] = (
@@ -478,7 +491,7 @@ JUDGE_MOVED_LEAVES: tuple[tuple[str, ...], ...] = (
 
 FLAG_JOINS: tuple[FlagJoin, ...] = (
     # Model concept (F1b): the provider moved into the model value, `--model PROVIDER/MODEL`.
-    FlagJoin("--provider", "--model", "--model"),
+    FlagJoin("--provider", "--model", "--model", leaves=MODEL_MOVED_LEAVES),
     FlagJoin("--judge-provider", "--judge-model", "--judge", leaves=JUDGE_MOVED_LEAVES),
     FlagJoin("--extract-provider", "--extract-model", "--extract-model", leaves=(
         ("catalog", "novelty"), ("skill", "novelty", "analyze"), ("skill", "novelty", "probe"),

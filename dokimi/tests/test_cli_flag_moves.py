@@ -539,3 +539,27 @@ def test_openai_migration_hint_preserves_nested_litellm_routes(route, capsys):
     assert resolve_model(args.model, args.provider) == resolve_model(route, "openai") == route
 
 
+@pytest.mark.parametrize("argv", [
+    ["tasks", "run", "--harness", "codex", "--all"],
+    ["explore", "run", "--all"],
+    ["repo", "run", "repo", "--arm", "guidance:none"],
+])
+def test_a_leaf_without_a_migrated_provider_has_no_model_hint(argv, capsys):
+    text = _tombstone([*argv, "--provider", "anthropic", "--model", "sonnet"], capsys)
+    assert "unrecognized arguments: --provider" in text
+    assert "moved:" not in text
+
+
+def test_migrated_answer_provider_hints_cover_the_model_reference_leaves():
+    from dokimi.cli_model_ref import ProviderModelAction
+
+    def model_ref_leaves(parser, path=()):
+        model = parser._option_string_actions.get("--model")
+        if isinstance(model, ProviderModelAction) and model.provider_dest == "provider":
+            yield path
+        for action in parser._actions:
+            if isinstance(action, argparse._SubParsersAction):
+                for name, child in action.choices.items():
+                    yield from model_ref_leaves(child, (*path, name))
+
+    assert set(cli_flags.MODEL_MOVED_LEAVES) == set(model_ref_leaves(cli.build_parser()))
