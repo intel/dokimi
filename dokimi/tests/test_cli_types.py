@@ -103,6 +103,7 @@ REFUSED = [
     ("--reps", "-01", "must be >= 1, got -1"),
     ("--reps", "abc", "expected an integer, got 'abc'"),
     ("--reps", "1.5", "expected an integer, got '1.5'"),
+    ("--reps", "a'b", "expected an integer, got \"a'b\""),
 ]
 
 
