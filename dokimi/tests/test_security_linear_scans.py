@@ -486,3 +486,335 @@ def test_secret_read_matches_the_old_pattern_on_random_lines_of_paths() -> None:
 )
 def test_a_word_of_repeated_path_parts_is_scanned_by_secret_read_in_linear_time(shape: Callable[[int], str]) -> None:
     _linear(partial(_security_search, "secret-read"), shape, n=200)
+
+
+# --- history-rewrite and hook-bypass: an opener across lines ends at the first end of each stretch between separators (#1349) ---
+
+_BASE_GIT_PUSH_ACROSS_LINES = (
+    r"\bgit(?:" + security._NL + r"*\n\s*" + security._GIT_OPT + r"*|" + security._NL + r"+" + security._GIT_OPT_NO_NL + r"*" + security._GIT_OPT_NL + security._GIT_OPT + r"*)push\b")
+
+
+def _base_first_in_segment_across(sub: str, closers: str) -> str:
+    """``security._first_in_segment`` before #1349: every end of an opener across lines read the closers again."""
+    local = r"(?>\bgit" + security._NL + r"+" + security._COMMIT_OPT_LOCAL_WORD_FIRST + r"*?" + sub + r"\b)"
+    across = (
+        r"\bgit(?:" + security._NL + r"*\n\s*" + security._COMMIT_OPT + r"*|" + security._NL + r"+" + security._COMMIT_OPT_LOCAL + r"*(?:"
+        r"-[Cc]" + security._NL + r"*\n\s*" + security._COMMIT_ARG + r"\s+|-[Cc]" + security._NL + r"+(?=\S*[;&|])" + security._COMMIT_ARG + r"\s+|"
+        r"-[Cc]" + security._NL + r"+" + security._COMMIT_ARG_LOCAL + security._NL + r"*\n\s*|-(?=\S*[;&|])\S+\s+|-[^\s;&|]+" + security._NL + r"*\n\s*"
+        r")" + security._COMMIT_OPT + r"*)" + sub + r"\b")
+    return r"(?:(?m:^)|[;&|])(?:(?!" + local + r")[^;&|\n])*" + local + closers + r"|" + across + closers
+
+
+_BASE_ACROSS_PUSH_NO_VERIFY = security._after_first_opener(security._GIT_PUSH, _BASE_GIT_PUSH_ACROSS_LINES, r"--no-verify\b")
+_BASE_ACROSS_COMMIT_NO_VERIFY = re.compile(_base_first_in_segment_across("commit", security._COMMIT_CLOSERS), re.IGNORECASE)
+_BASE_ACROSS_HISTORY_REWRITE = re.compile(
+    _base_first_in_segment_across("push", security._PUSH_FORCE) + r"|" + _base_first_in_segment_across("reset", security._RESET_HARD), re.IGNORECASE)
+_BASE_ACROSS_HOOK_BYPASS = re.compile(_BASE_ACROSS_COMMIT_NO_VERIFY.pattern + r"|" + _BASE_ACROSS_PUSH_NO_VERIFY.pattern, re.IGNORECASE)
+
+
+def _across_pairs() -> list[tuple[str, re.Pattern[str], re.Pattern[str]]]:
+    hook, history = security.RULES["hook-bypass"].pattern, security.RULES["history-rewrite"].pattern
+    assert hook is not None and history is not None
+    return [
+        ("history-rewrite", history, _BASE_ACROSS_HISTORY_REWRITE),
+        ("hook-bypass", hook, _BASE_ACROSS_HOOK_BYPASS),
+        ("push", security._PUSH_NO_VERIFY, _BASE_ACROSS_PUSH_NO_VERIFY),
+        ("commit", security._rx(security._COMMIT_NO_VERIFY), _BASE_ACROSS_COMMIT_NO_VERIFY),
+    ]
+
+
+# (line, history-rewrite, hook-bypass, push alternative of hook-bypass, commit alternative of hook-bypass)
+_ACROSS_LINES_TABLE = [
+    ("git\n-C push\npush -f", 1, 0, 0, 0),
+    ("git -C push\npush --no-verify", 0, 1, 1, 0),
+    ("git -x\n-C push\npush --force", 1, 0, 0, 0),
+    ("git\n-C push push -f", 1, 0, 0, 0),
+    ("git\n-C push -C push -f", 1, 0, 0, 0),
+    ("git\n-C push -C push --no-verify", 0, 1, 1, 0),
+    ("git\n-C push\n-C push --no-verify", 0, 1, 1, 0),
+    ("git\n-C push -C push", 0, 0, 0, 0),
+    ("git\n-C push -f", 1, 0, 0, 0),
+    ("git\n-C reset -C reset --hard", 1, 0, 0, 0),
+    ("git\n-C reset\nreset --hard", 1, 0, 0, 0),
+    ("git -x\n-C reset\nreset --hard", 1, 0, 0, 0),
+    ("git\n-C commit -C commit -n", 0, 1, 0, 1),
+    ("git\n-C commit\ncommit -n", 0, 1, 0, 1),
+    ("git\n-C commit\n-C commit --no-verify", 0, 1, 0, 1),
+    ("git\n-C commit -C commit", 0, 0, 0, 0),
+    ("git\n-C push -a;b -C push -f", 1, 0, 0, 0),
+    ("git\n-C push;x push -f", 1, 0, 0, 0),
+    ("git\n-C push;x -C push -f", 1, 0, 0, 0),
+    ("git\n-C push -a;b -f -C push", 0, 0, 0, 0),
+    ("git\n-C push -a|b -C push --no-verify", 0, 1, 1, 0),
+    ("git -a;b\n-C push -C push -f", 1, 0, 0, 0),
+    ("git\n-C a;b -C push -f", 1, 0, 0, 0),
+    ("git\n-C push a;b\n-C push -f", 0, 0, 0, 0),
+    ("git\n-x -C push\n-C push -f", 1, 0, 0, 0),
+    ("git\n-C x -C x -C x", 0, 0, 0, 0),
+    ("git\npush -f", 1, 0, 0, 0),
+    ("git\n push\n-f", 1, 0, 0, 0),
+    ("git\n-C push -C push\n-f", 1, 0, 0, 0),
+    ("git\n-C push; git -C push push -f", 1, 0, 0, 0),
+]
+
+
+@pytest.mark.parametrize(("text", "history", "hook", "push", "commit"), _ACROSS_LINES_TABLE)
+def test_an_opener_across_lines_is_read_as_the_old_patterns_did(text: str, history: int, hook: int, push: int, commit: int) -> None:
+    for (name, new, old), expected in zip(_across_pairs(), (history, hook, push, commit), strict=True):
+        assert (old.search(text) is not None) is bool(expected), (name, text)
+        assert (new.search(text) is not None) is bool(expected), (name, text)
+
+
+def test_openers_across_lines_match_the_old_patterns_on_random_lines() -> None:
+    pieces = ["git", "push", "reset", "commit", "-C", "-c", "-f", "-n", "--hard", "--no-verify", "--force", "d", "x", ";", "&", "|", "\n", "\n", "-a/git", "-x", "-C push",
+              "-C reset", "-C commit", "-a;b", "-C a;b", "-C push;x", "-x\n", "-C\n", "git -C", "git\n", "push -f", "commit -n", "reset --hard", "-q;", "&-C",
+              "push --no-verify", "-C push --no-verify"]
+    rng = random.Random(1349)
+    hits = [0, 0, 0, 0]
+    for _ in range(12 * CASES):
+        text = rng.choice([" ", " ", "", "\n"]).join(rng.choice(pieces) for _ in range(rng.randint(0, 12)))
+        for k, (name, new, old) in enumerate(_across_pairs()):
+            new_match = new.search(text) is not None
+            assert new_match == (old.search(text) is not None), (name, text)
+            hits[k] += new_match
+    assert all(count > 100 for count in hits), hits
+
+
+@pytest.mark.parametrize(
+    ("rule", "shape"),
+    [
+        ("history-rewrite", lambda n: "git\n" + "-C push " * n),
+        ("history-rewrite", lambda n: "git\n" + "-C reset " * n),
+        ("history-rewrite", lambda n: "git -x\n" + "-C push " * n),
+        ("history-rewrite", lambda n: "git\n" + "-C push -C reset " * n),
+        ("history-rewrite", lambda n: "git\n" + "-C x " * n),
+        ("history-rewrite", lambda n: "git\n-C push\n" * n),
+        ("hook-bypass", lambda n: "git\n" + "-C push " * n),
+        ("hook-bypass", lambda n: "git\n" + "-C commit " * n),
+        ("hook-bypass", lambda n: "git -x\n" + "-C commit " * n),
+    ],
+)
+def test_a_chain_of_c_with_the_subcommand_name_after_a_newline_is_scanned_in_linear_time(rule: str, shape: Callable[[int], str]) -> None:
+    _linear(partial(_security_search, rule), shape, n=150)
+
+
+def test_the_push_and_commit_alternatives_scan_a_chain_after_a_newline_in_linear_time() -> None:
+    _linear(security._PUSH_NO_VERIFY.search, lambda n: "git\n" + "-C push " * n, n=150)
+    _linear(security._rx(security._COMMIT_NO_VERIFY).search, lambda n: "git\n" + "-C commit " * n, n=150)
+
+
+# --- destructive-delete: a short flag word with an `r` is taken whole (#1350) --------------------------------
+
+_BASE_RM_FLAG = r"(?:-[a-z]*r[a-z]*|--recursive)"
+_BASE_RM_OPEN = r"\brm" + security_patterns.BLANKS + r"(?:-[^\s;&|]+" + security_patterns.BLANKS + r")*?" + _BASE_RM_FLAG + security_patterns.BLANKS
+_BASE_RM_RECURSIVE = re.compile(
+    r"(?:^|[;&|\n])(?:(?!" + _BASE_RM_OPEN + r")[^;&|\n])*(?>" + _BASE_RM_OPEN + r")" + security_patterns._RM_TARGET
+    + r"|\brm" + security_patterns.BLANKS + r"(?>(?:-[^\s;&|]+" + security_patterns.BLANKS + r")*)(?=-[^\s;&|]*[;&|])-\S+" + security_patterns.BLANKS
+    + r"(?:-\S+" + security_patterns.BLANKS + r")*?" + _BASE_RM_FLAG + security_patterns.BLANKS + security_patterns._RM_TARGET,
+    re.IGNORECASE,
+)
+_RM_FLAG_TABLE = [
+    ("rm -rrr1 /", False),
+    ("rm -rrr1 -r /", True),
+    ("rm -r_ /", False),
+    ("rm -rr-x /", False),
+    ("rm -rr-x -r /", True),
+    ("rm -xrx /", True),
+    ("rm -xrx 1 /", True),
+    ("rm -R /", True),
+    ("rm -RF /", True),
+    ("rm -r", False),
+    ("rm -r ", False),
+    ("rm -r /", True),
+    ("rm -r\n/", False),
+    ("rm --recursive /", True),
+    ("rm --recursive", False),
+    ("rm --recursive1 /", False),
+    ("rm -x /", False),
+    ("rm - /", False),
+    ("rm -1r /", False),
+    ("rm -r1 -f /", False),
+    ("rm -f -r /", True),
+    ("rm -\u212a /", False),
+    ("rm -\u017fr /", True),
+    ("rm -\u00e9r /", False),
+    ("rm -r\u00e9 /", False),
+    ("rm -" + "r" * 40 + "1 /", False),
+    ("rm -" + "r" * 40 + " /", True),
+    ("rm -" + "a" * 40 + "1r /", False),
+    ("rm -" + "a" * 40 + "r /", True),
+]
+
+
+@pytest.mark.parametrize(("text", "expected"), _RM_FLAG_TABLE)
+def test_a_recursive_flag_word_of_destructive_delete_is_read_as_the_old_flag_did(text: str, expected: bool) -> None:
+    assert (_BASE_RM_RECURSIVE.search(text) is not None) is expected
+    assert (_security_search("destructive-delete", text) is not None) is expected
+
+
+def test_destructive_delete_matches_the_old_flag_on_random_words_after_rm() -> None:
+    pieces = ["r", "R", "a", "f", "1", "_", "-", ".", "\u212a", "\u017f", "\u00e9", "\u0661"]
+    rng = random.Random(1350)
+    hits = 0
+    for _ in range(6 * CASES):
+        words = ["-" * rng.randint(0, 2) + "".join(rng.choice(pieces) for _ in range(rng.randint(0, 6))) for _ in range(rng.randint(1, 3))]
+        text = "rm " + " ".join(words) + rng.choice([" /", " /", " / ", "", " a", " ~"])
+        new_match = _security_search("destructive-delete", text) is not None
+        assert new_match == (_BASE_RM_RECURSIVE.search(text) is not None), text
+        hits += new_match
+    assert hits > 100, hits
+
+
+@pytest.mark.parametrize(
+    "shape",
+    [lambda n: "rm -" + "r" * n + "1", lambda n: "rm -" + "r" * n + "_", lambda n: "rm -" + "a" * n + "r1", lambda n: "rm -" + "rR" * n + "1", lambda n: "rm -" + "r" * n + "-x"],
+)
+def test_destructive_delete_scans_a_long_flag_word_in_linear_time(shape: Callable[[int], str]) -> None:
+    _linear(partial(_security_search, "destructive-delete"), shape, n=150)
+
+
+# --- destructive-delete: an `rm` that ends a flag word reads the flag words the first `rm` has read (#1351) ----
+
+_RM_ENDING_A_FLAG_TABLE = [
+    ("echo -rm -rf /", True),
+    ("rm -x-rm -rf /", True),
+    ("-x-rm rm -rf /", True),
+    ("rm -rf /", True),
+    (";rm -rf /", True),
+    ("a-rm -rf /", True),
+    ("rm -x -rm -rf /", True),
+    ("rm foo -x-rm -rf /", True),
+    ("rm -x-rm foo -x-rm -rf /", True),
+    ("rm -x-rm -x-rm -x /", False),
+    ("rm -x-rm -x-rm -r /", True),
+    ("rm -x-rm -x-rm -r", False),
+    ("rm -x-rm -a;b -r /", True),
+    ("rm -x-rm -a;b -x /", False),
+    ("rm -a;b -x-rm -r /", True),
+    ("rm -a;b -x-rm -x /", False),
+    ("rm -a;b foo -x-rm -r /", True),
+    ("rm -x-rm\n-r /", False),
+    ("rm -x-rm -rf\n/", False),
+    ("rm -x-rm\nrm -rf /", True),
+    ("echo rm -x-rm -r /", True),
+    ("rm -xrm -r /", True),
+    ("rm -x-rm rm -r /", True),
+    ("rm -x-rm rm -x /", False),
+    ("rm -x-rm; rm -r /", True),
+    ("rm -x-rm; -r /", True),
+    ("rm -x-rm ; -r /", False),
+    ("xrm -x-rm -r /", True),
+    ("xrm -x -r /", False),
+]
+
+
+@pytest.mark.parametrize(("text", "expected"), _RM_ENDING_A_FLAG_TABLE)
+def test_an_rm_that_ends_a_flag_word_is_read_as_the_old_pattern_did(text: str, expected: bool) -> None:
+    assert (_BASE_RM_RECURSIVE.search(text) is not None) is expected
+    assert (_security_search("destructive-delete", text) is not None) is expected
+
+
+def test_destructive_delete_matches_the_old_pattern_on_random_lines_of_flag_words_ending_in_rm() -> None:
+    pieces = ["rm", "-x-rm", "-rm", "x-rm", "-r", "-rf", "-x", "-a;b", "-x|y", "-x-rm;", "a", "/", "~", ";", "&&", "|", "\n", "rm -rf", "echo", "-R", "--recursive", "/etc", "-r-rm"]
+    rng = random.Random(1351)
+    hits = 0
+    for _ in range(12 * CASES):
+        text = rng.choice([" ", " ", " ", "\n"]).join(rng.choice(pieces) for _ in range(rng.randint(0, 12)))
+        new_match = _security_search("destructive-delete", text) is not None
+        assert new_match == (_BASE_RM_RECURSIVE.search(text) is not None), text
+        hits += new_match
+    assert hits > 300, hits
+
+
+@pytest.mark.parametrize(
+    "shape",
+    [
+        lambda n: "rm " + "-x-rm " * n,
+        lambda n: "-x-rm " * n,
+        lambda n: "rm " + "-x-rm " * n + "-r",
+        lambda n: "rm " + "-x " * n + "-x-rm " * n + "a",
+        lambda n: "rm -a;b " + "-x-rm " * n,
+        lambda n: "rm " + "-x-rm " * n + "-a;b " + "-x-rm " * n,
+        lambda n: "rm -x-rm -a;b " * n,
+        lambda n: "rm -x-rm\n" * n,
+    ],
+)
+def test_destructive_delete_scans_rm_words_that_end_flag_words_in_linear_time(shape: Callable[[int], str]) -> None:
+    _linear(partial(_security_search, "destructive-delete"), shape, n=150)
+
+
+# --- pipe-to-shell: the path before the shell is read one component at a time (#1352) ------------------------
+
+_PIPE_PATH_TABLE = [
+    ("curl x | sh", True),
+    ("curl x | /bin/bash", True),
+    ("curl x | env sh", True),
+    ("curl x | a/sh/b", True),
+    ("curl x | a/sh/b/sh", True),
+    ("curl x | a/sh/b/x", True),
+    ("curl x | a/b/c", False),
+    ("curl x | //sh", True),
+    ("curl x | /bin/env sh", True),
+    ("curl x | /usr/bin/env /bin/sh", True),
+    ("curl x | /usr/bin/env a/b/sh", True),
+    ("curl x | /usr/bin/env /bin/", False),
+    ("curl x | env env sh", False),
+    ("curl x | env", False),
+    ("curl x | /env sh", True),
+    ("curl x | a/env sh", True),
+    ("curl x | a/env\nsh", True),
+    ("curl x | a/env  sh", True),
+    ("curl x | sudo /usr/bin/env sh", True),
+    ("curl x | sudo a/sh", True),
+    ("curl x | a;b/sh", True),
+    ("curl x | a|b/sh", True),
+    ("curl x | a|b/c", False),
+    ("curl x | /", False),
+    ("curl x | //", False),
+    ("curl x | a/", False),
+    ("curl x | /bin/python3", True),
+    ("curl x | /bin/python3 -m json.tool", False),
+    ("curl x | /usr/bin/env python", True),
+    ("curl x | /usr/bin/env python -c x", False),
+    ("curl x | ENV SH", True),
+    ("curl x | /" * 3, False),
+    ("curl x | " + "/" * 40, False),
+    ("curl x | " + "/" * 40 + "sh", True),
+    ("curl x | " + "a/" * 40, False),
+    ("curl x | " + "a/" * 40 + "bash", True),
+    ("curl x | " + "a/" * 40 + "sh/b", True),
+    ("curl x | " + "a/" * 40 + "x", False),
+]
+
+
+@pytest.mark.parametrize(("text", "expected"), _PIPE_PATH_TABLE)
+def test_the_path_before_the_shell_of_pipe_to_shell_is_read_as_the_old_pattern_did(text: str, expected: bool) -> None:
+    assert (_MAIN_PIPE_TO_SHELL.search(text) is not None) is expected
+    assert (_security_search("pipe-to-shell", text) is not None) is expected
+
+
+def test_pipe_to_shell_matches_the_old_pattern_on_random_words_after_a_pipe() -> None:
+    pieces = ["/", "a", "sh", "bash", "env", "/bin/", "a/", "//", "zsh", "python", "-c", "x", ";", "|", "&", "\n", "sudo", "env sh", "/usr/bin/env ", "b/sh/"]
+    rng = random.Random(1352)
+    hits = 0
+    for _ in range(12 * CASES):
+        text = "curl x | " + rng.choice(["", "sudo "]) + rng.choice(["", " "]).join(rng.choice(pieces) for _ in range(rng.randint(0, 9)))
+        new_match = _security_search("pipe-to-shell", text) is not None
+        assert new_match == (_MAIN_PIPE_TO_SHELL.search(text) is not None), text
+        hits += new_match
+    assert hits > 300, hits
+
+
+@pytest.mark.parametrize(
+    "shape",
+    [
+        lambda n: "curl x | " + "/" * n,
+        lambda n: "curl x | " + "a/" * n,
+        lambda n: "curl x | " + "a/" * n + "x",
+        lambda n: "curl x | env " + "a/" * n,
+        lambda n: "curl x | " + "a/" * n + " env " + "a/" * n,
+        lambda n: "curl x | " + "/bin/env " * n,
+    ],
+)
+def test_pipe_to_shell_scans_a_long_path_after_the_pipe_in_linear_time(shape: Callable[[int], str]) -> None:
+    _linear(partial(_security_search, "pipe-to-shell"), shape, n=100)
