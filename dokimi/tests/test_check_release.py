@@ -231,6 +231,22 @@ def test_a_comment_marker_in_indented_code_is_literal(tmp_path):
     assert found == []
 
 
+def test_indented_code_right_after_a_heading_is_literal(tmp_path):
+    """#1290: indented code needs no blank line after a heading, but it cannot interrupt a paragraph."""
+    text = "## [0.2.0]\n    <!-- literal example\n\n- Real entry.\n\n## [0.1.0]\n- Old entry.\n"
+    assert cr.release_notes(text, "0.2.0") == "    <!-- literal example\n\n- Real entry."
+    assert cr._section_has_entry(text, "0.2.0")
+    text = "## [0.2.0]\nText\n    <!-- comment\n\n- Hidden.\n\n## [0.1.0]\n- Old entry.\n"
+    assert not cr._section_has_entry(text, "0.2.0")
+
+
+def test_an_indented_comment_line_keeps_the_paragraph_open():
+    """#1290: ``    <!-- closed -->`` continues the paragraph, so the next indented opener is a comment, not code."""
+    text = ("## [0.2.0]\nText\n    <!-- closed -->\n    <!-- comment\n\n- Hidden.\n-->\n\n"
+            "## [0.1.0]\n- Old.\n")
+    assert not cr._section_has_entry(text, "0.2.0")
+
+
 def test_an_indented_nested_bullet_still_counts(tmp_path):
     text = "## [0.2.0]\n\n1. Top.\n\n    - Nested entry.\n"
     assert cr._section_has_entry(text, "0.2.0")

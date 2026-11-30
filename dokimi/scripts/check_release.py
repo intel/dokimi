@@ -124,7 +124,7 @@ def _scan(lines: list[str]) -> list[tuple[bool, str]]:
     """
     scanned, opener, in_comment, span = [], "", False, 0
     base = 0   # the open fence's container indent: a line less indented ends the fence
-    in_list, code = False, False   # in a list item; the last line was indented code
+    in_list = False   # in a list item
     content = 0   # the column the current list item's content starts at
     para = False   # the last line was paragraph text a following line may lazily continue
     for row, line in enumerate(lines):
@@ -145,12 +145,10 @@ def _scan(lines: list[str]) -> list[tuple[bool, str]]:
             opener, base, para = fence[1], (content if in_list else 0), False
             scanned.append((False, ""))
             continue
-        if not (in_comment or span) and line.startswith(("    ", "\t")) and not in_list and (
-                code or row == 0 or not lines[row - 1].strip()):
-            code, para = True, False   # indented code: its comment markers and backticks are literal
+        if not (in_comment or span) and line.startswith(("    ", "\t")) and not in_list and not para:
+            para = False   # indented code: its comment markers and backticks are literal
             scanned.append((True, ""))
             continue
-        code = False
         if line.strip() and not line.startswith(("    ", "\t")):
             in_list = _in_list(line, in_list, para, content)
             if _LIST.match(line):
@@ -158,7 +156,9 @@ def _scan(lines: list[str]) -> list[tuple[bool, str]]:
         starts_visible = not in_comment
         text, in_comment, span = _inline(lines, row, in_comment, span)
         # a heading, a thematic break or a line of only comment is no paragraph text
-        para = bool(text.strip()) and not _HEADING.match(line) and not _THEMATIC.match(line)
+        proper = bool(text.strip()) and not _HEADING.match(line) and not _THEMATIC.match(line)
+        # an indented line of a paragraph keeps it open, even when only comment is visible
+        para = proper or (para and bool(line.strip()) and line.startswith(("    ", "\t")))
         scanned.append((starts_visible, text))
     return scanned
 
