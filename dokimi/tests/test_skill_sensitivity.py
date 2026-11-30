@@ -75,6 +75,12 @@ def test_an_abbreviation_does_not_end_a_sentence():
         "Use for PDFs, e.g. forms.", "Not for slides."]
 
 
+@pytest.mark.parametrize("ending", ["envs.", "devs.", "pcf."])
+def test_a_word_ending_like_an_abbreviation_still_ends_a_sentence(ending):
+    assert split_sentences(f"Manages Python {ending} Use when a venv breaks.") == [
+        f"Manages Python {ending}", "Use when a venv breaks."]
+
+
 @pytest.mark.parametrize("abbreviation", ['"e.g."', '“e.g.”', '“‘e.g.’”'])
 def test_quoted_abbreviation_stays_in_the_sentence(abbreviation):
     first = f"Use {abbreviation} when introducing examples."
