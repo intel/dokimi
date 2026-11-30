@@ -671,3 +671,73 @@ def test_destructive_delete_matches_the_old_flag_on_random_words_after_rm() -> N
 )
 def test_destructive_delete_scans_a_long_flag_word_in_linear_time(shape: Callable[[int], str]) -> None:
     _linear(partial(_security_search, "destructive-delete"), shape, n=150)
+
+
+# --- destructive-delete: an `rm` that ends a flag word reads the flag words the first `rm` has read (#1351) ----
+
+_RM_ENDING_A_FLAG_TABLE = [
+    ("echo -rm -rf /", True),
+    ("rm -x-rm -rf /", True),
+    ("-x-rm rm -rf /", True),
+    ("rm -rf /", True),
+    (";rm -rf /", True),
+    ("a-rm -rf /", True),
+    ("rm -x -rm -rf /", True),
+    ("rm foo -x-rm -rf /", True),
+    ("rm -x-rm foo -x-rm -rf /", True),
+    ("rm -x-rm -x-rm -x /", False),
+    ("rm -x-rm -x-rm -r /", True),
+    ("rm -x-rm -x-rm -r", False),
+    ("rm -x-rm -a;b -r /", True),
+    ("rm -x-rm -a;b -x /", False),
+    ("rm -a;b -x-rm -r /", True),
+    ("rm -a;b -x-rm -x /", False),
+    ("rm -a;b foo -x-rm -r /", True),
+    ("rm -x-rm\n-r /", False),
+    ("rm -x-rm -rf\n/", False),
+    ("rm -x-rm\nrm -rf /", True),
+    ("echo rm -x-rm -r /", True),
+    ("rm -xrm -r /", True),
+    ("rm -x-rm rm -r /", True),
+    ("rm -x-rm rm -x /", False),
+    ("rm -x-rm; rm -r /", True),
+    ("rm -x-rm; -r /", True),
+    ("rm -x-rm ; -r /", False),
+    ("xrm -x-rm -r /", True),
+    ("xrm -x -r /", False),
+]
+
+
+@pytest.mark.parametrize(("text", "expected"), _RM_ENDING_A_FLAG_TABLE)
+def test_an_rm_that_ends_a_flag_word_is_read_as_the_old_pattern_did(text: str, expected: bool) -> None:
+    assert (_BASE_RM_RECURSIVE.search(text) is not None) is expected
+    assert (_security_search("destructive-delete", text) is not None) is expected
+
+
+def test_destructive_delete_matches_the_old_pattern_on_random_lines_of_flag_words_ending_in_rm() -> None:
+    pieces = ["rm", "-x-rm", "-rm", "x-rm", "-r", "-rf", "-x", "-a;b", "-x|y", "-x-rm;", "a", "/", "~", ";", "&&", "|", "\n", "rm -rf", "echo", "-R", "--recursive", "/etc", "-r-rm"]
+    rng = random.Random(1351)
+    hits = 0
+    for _ in range(12 * CASES):
+        text = rng.choice([" ", " ", " ", "\n"]).join(rng.choice(pieces) for _ in range(rng.randint(0, 12)))
+        new_match = _security_search("destructive-delete", text) is not None
+        assert new_match == (_BASE_RM_RECURSIVE.search(text) is not None), text
+        hits += new_match
+    assert hits > 300, hits
+
+
+@pytest.mark.parametrize(
+    "shape",
+    [
+        lambda n: "rm " + "-x-rm " * n,
+        lambda n: "-x-rm " * n,
+        lambda n: "rm " + "-x-rm " * n + "-r",
+        lambda n: "rm " + "-x " * n + "-x-rm " * n + "a",
+        lambda n: "rm -a;b " + "-x-rm " * n,
+        lambda n: "rm " + "-x-rm " * n + "-a;b " + "-x-rm " * n,
+        lambda n: "rm -x-rm -a;b " * n,
+        lambda n: "rm -x-rm\n" * n,
+    ],
+)
+def test_destructive_delete_scans_rm_words_that_end_flag_words_in_linear_time(shape: Callable[[int], str]) -> None:
+    _linear(partial(_security_search, "destructive-delete"), shape, n=150)
