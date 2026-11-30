@@ -98,10 +98,18 @@ def test_a_build_error_is_not_a_kill_and_not_live(tmp_path):
     assert doc["n_build_error"] == 1 and doc["kill_rate"] == 1.0 and doc["pass"] is True
 
 
-def test_a_patch_that_does_not_apply_is_recorded_and_not_live(tmp_path):
+def test_a_patch_that_does_not_apply_is_a_grader_error_not_a_skipped_mutant(tmp_path):
     steps = _steps(baseline=0, **{"check-0": 1, "check-1": 0, "test-1": 3, "revert-1": 0})
     doc = _grade(tmp_path, _run_dir(tmp_path, steps))
-    assert doc["n_apply_error"] == 1 and doc["kill_rate"] == 1.0 and doc["pass"] is True
+    assert doc["pass"] is None and any("m1" in e and "do not apply" in e for e in doc["errors"])
+
+
+def test_zero_applicable_mutants_never_pass(tmp_path):
+    steps = _steps(baseline=0)
+    rd = _run_dir(tmp_path, steps)
+    _record(rd, steps=steps, mutants=[])
+    doc = _grade(tmp_path, rd)
+    assert doc["pass"] is not True and doc["n_mutants"] == 0
 
 
 def test_a_failing_pristine_baseline_fails_and_runs_no_mutant(tmp_path):

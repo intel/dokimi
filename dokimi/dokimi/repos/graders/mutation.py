@@ -12,7 +12,8 @@ The agent's final answer ends with ```` ```json {"targets": ["//<package>:<test>
 agent added them, before the targets run, and the agent's versions are put back afterwards. The host does that and
 runs the targets and every mutant in one container, a script of gated steps (:func:`dokimi.repos.grading._run_mutation`);
 this module reads the record. A mutant is killed when its test run exits 3, a build error when it exits other than
-0 or 3, and it does not apply when ``git apply --check`` fails. ``kill_rate`` is over the mutants that built.
+0 or 3, and a declared mutant that does not apply (``git apply --check`` fails) is a grader error: the task is broken.
+``kill_rate`` is over the mutants that built.
 
 The format of ``answer.txt`` is not graded beyond its targets. Standard library only, Python 3.8.
 """
@@ -163,6 +164,9 @@ def grade(task: dict[str, Any], task_dir: Path, answer: str, run_dir: Path | Non
                 continue
             mutants[name] = {"rc": mrc, "killed": mrc == 3, "build_error": mrc not in (0, 3),
                              "apply_error": False}
+    broken = sorted(name for name, m in mutants.items() if m["apply_error"])
+    if broken:  # a declared mutant that does not apply is a broken task: an error, not a mutant the grade skips
+        raise ValueError(f"{len(broken)} declared mutant(s) do not apply to the pristine library: " + ", ".join(broken))
     live = [m for m in mutants.values() if not m["build_error"] and not m["apply_error"]]
     exact = sum(m["killed"] for m in live) / len(live) if live else 0.0
     kill_rate = round(exact, 3)
@@ -174,7 +178,8 @@ def grade(task: dict[str, Any], task_dir: Path, answer: str, run_dir: Path | Non
                                                       and not m["apply_error"] and not m.get("unfinished"))}
     if not baseline_pass:
         details["why"] = "targets do not pass on the pristine library"
-    passed = baseline_pass and not incomplete and exact >= min_kill  # the rounded rate is for the report only
+    # the rounded rate is for the report only; a grade with no applicable mutant never passes, whatever min_kill is
+    passed = baseline_pass and bool(live) and not incomplete and exact >= min_kill
     return _result(passed, metrics, details)
 
 
