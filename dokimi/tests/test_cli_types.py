@@ -100,7 +100,7 @@ REFUSED = [
     ("hits judge --max-usd", "nan", "must be a positive number of USD, got 'nan'"),
     ("hits judge --max-usd", "abc", "must be a positive number of USD, got 'abc'"),
     ("--reps", "0", "must be >= 1, got 0"),
-    ("--reps", "-01", "must be >= 1, got -01"),
+    ("--reps", "-01", "must be >= 1, got -1"),
     ("--reps", "abc", "expected an integer, got 'abc'"),
     ("--reps", "1.5", "expected an integer, got '1.5'"),
 ]
