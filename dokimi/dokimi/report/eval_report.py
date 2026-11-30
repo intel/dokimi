@@ -193,6 +193,11 @@ def detect_static_prefix(evals):
     return None
 
 
+def _is_static(prefix: str | None, e: Record) -> bool:
+    """Whether ``e`` is a golden static question: its key starts with the detected static prefix."""
+    return bool(prefix and e.key.startswith(prefix))
+
+
 DIAG_MAP = {
     "docs_helped": "✅ Docs helped",
     "knowledge_sufficient": "🔵 Model knowledge sufficient",
@@ -303,8 +308,8 @@ def _report_context(eval_path: str) -> _Report:
     library = os.path.basename(eval_path).replace(".json", "")
 
     static_prefix = detect_static_prefix(evals)
-    static_qs = [e for e in evals if static_prefix and e.key.startswith(static_prefix)]
-    dynamic_qs = [e for e in evals if not (static_prefix and e.key.startswith(static_prefix))]
+    static_qs = [e for e in evals if _is_static(static_prefix, e)]
+    dynamic_qs = [e for e in evals if not _is_static(static_prefix, e)]
 
     all_stats = stats(evals)
     static_stats = stats(static_qs)
@@ -327,7 +332,7 @@ def _report_context(eval_path: str) -> _Report:
 
 
 def _source_label(r: _Report, e: Record) -> str:
-    return "🔵 static" if r.static_prefix and e.key.startswith(r.static_prefix) else "🟡 gen"
+    return "🔵 static" if _is_static(r.static_prefix, e) else "🟡 gen"
 
 
 def _metric(sig: dict, key: str):
@@ -611,7 +616,7 @@ def _qa_records(r: _Report, answers_by_id: dict[str, Record]) -> list[dict]:
             "question_id": e.question_id,
             "question_text": _sidecar_question_text(e),
             "difficulty": e.difficulty,
-            "source": "static" if r.static_prefix and e.key.startswith(r.static_prefix) else "dynamic",
+            "source": "static" if _is_static(r.static_prefix, e) else "dynamic",
             "with_docs_score": e.score(CONTEXT),
             "without_docs_score": e.score(BASELINE),
             "delta": e.delta,
