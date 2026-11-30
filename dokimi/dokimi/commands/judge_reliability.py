@@ -418,7 +418,7 @@ def cmd_eval_cross_judge(args: argparse.Namespace) -> None:
     for missed in report.apply_validity(validity):
         print(f"⚠️  --validity for `{missed}` matches no measure (compare the judge labels and contexts)", file=sys.stderr)
     if not report.measures:
-        raise InputError("nothing to compare — give --judges, --checklist, or an answers file with evaluations")
+        raise InputError("nothing to compare — give --judge, --checklist, or an answers file with evaluations")
     md = report.format_markdown()
     out = Path(args.output or Path(args.answers).with_name(Path(args.answers).stem + "_crossjudge.json"))
     save_artifact_or_exit("cross_judge", {**report.to_dict(), "judge_temperature": args.judge_temperature}, out,

@@ -95,7 +95,7 @@ def cmd_eval_panel_score(args: argparse.Namespace) -> None:
     """Score answers using a multi-judge panel (parallel, role-diverse judges)."""
     from dokimi.eval.panel import JudgePanel, JudgeConfig, DEFAULT_PANEL, JUDGE_ROLES
 
-    # --judge-configs takes priority over --model/--provider/--roles
+    # --judge-configs takes priority over --model/--roles
     # Format: "technical_expert:claude-sonnet-5-5:anthropic,developer_advocate:claude-opus-5-5:anthropic,doc_reviewer:gemini-2.0-flash:google"
     if getattr(args, "judge_configs", None):
         judges = []
@@ -573,7 +573,7 @@ def register(sub, positive_int):
     validity_p.add_argument("--escalate-model", default=None, dest="escalate_model",
                             help="With --mode pairwise: re-ask pairs the judge answered inconsistently across the two orders with this model")
     validity_p.add_argument("--escalate-provider", default=None, dest="escalate_provider", choices=JUDGE_PROVIDERS,
-                            help="Provider for --escalate-model (default: --judge-provider)")
+                            help="Provider for --escalate-model (defaults to the provider from --judge)")
     validity_p.add_argument("--escalate-ties", action="store_true", dest="escalate_ties",
                             help="Also escalate pairs called TIE in both orders (default: only order-inconsistent)")
     validity_p.add_argument("--concurrency", type=positive_int, default=DEFAULT_CONCURRENCY,
@@ -637,7 +637,7 @@ def register(sub, positive_int):
     panel_p.add_argument(
         "--judge-configs", default=None, dest="judge_configs",
         help=(
-            "Per-role model config (overrides --model/--provider/--roles). "
+            "Per-role model config (overrides --model/--roles). "
             "Format: 'role:model:provider,...' "
             "e.g. 'technical_expert:claude-sonnet-5-5:anthropic,"
             "developer_advocate:claude-opus-5-5:anthropic,"

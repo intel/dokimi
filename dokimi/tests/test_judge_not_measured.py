@@ -278,3 +278,17 @@ def test_judge_wording_fragile_variant_exits_1_only_with_strict(tmp_path, monkey
     assert _strict_exit(argv) == 0
     assert "FRAGILE" in capsys.readouterr().out
     assert _strict_exit([*argv, "--strict"]) == 1
+
+
+def test_agreement_without_any_scores_names_the_live_judge_flag(tmp_path):
+    import pytest
+
+    from dokimi.commands.judge_reliability import cmd_eval_cross_judge
+    from dokimi.cli import parse_args
+    from dokimi.utils import InputError
+
+    path = tmp_path / "answers.json"
+    path.write_text("[]")
+    args = parse_args(["eval", "judge", "agreement", "--answers", str(path), "--no-stored"])
+    with pytest.raises(InputError, match="give --judge,"):
+        cmd_eval_cross_judge(args)
