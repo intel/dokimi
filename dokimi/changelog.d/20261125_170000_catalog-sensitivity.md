@@ -1,0 +1,3 @@
+### Added
+
+- **`skill sensitivity` measures which sentence of a skill's description moves selection** — a one-sentence ablation proxy: a model picks the skill from the same cards once with the full description and once per sentence with that sentence removed, and each sentence's change in selection rate is reported with a paired 95% bootstrap interval over the queries, the queries it moved, and the three largest effects. `--dry-run` prices the calls first and `--max-usd` caps them. Use the proxy to choose sentences to test with `catalog trigger-probe`. Harness effects can differ in size and sign. See `docs/skill-sensitivity.md`.
