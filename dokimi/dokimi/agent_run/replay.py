@@ -33,8 +33,13 @@ def _sklearnex(folder: Path) -> list[dict[str, Any]]:
     tasks = _load(r2 / "tasks.json")
     cells: dict[tuple[str, str, str], list[dict[str, Any]]] = defaultdict(list)
     for row in _load(archive):
-        if row["task"].startswith("skx-"):
-            cells[row["task"], row["agent"], row["arm"]].append(row)
+        task = row["task"]
+        if not isinstance(task, str):
+            raise ValueError("invalid pilot task name")
+        if task.startswith("skx-"):
+            if not isinstance(row["run"], str):
+                raise ValueError("invalid pilot repeat label")
+            cells[task, row["agent"], row["arm"]].append(row)
     return [row for (task, _, _), group in cells.items() for row in _sklearnex_cell(group, tasks[task], archive)]
 
 

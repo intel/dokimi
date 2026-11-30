@@ -532,6 +532,21 @@ def test_replay_sklearnex_rejects_duplicate_explicit_repeats(tmp_path, labels):
 
 
 
+@pytest.mark.parametrize("bad_row", [{"run": 2}, {"task": None}, {"run": ["run1"]}])
+def test_replay_sklearnex_rejects_malformed_task_and_run_types(tmp_path, monkeypatch, capsys, bad_row):
+    r2 = tmp_path / "axpilot" / "r2"
+    r2.mkdir(parents=True)
+    (r2 / "tasks.json").write_text(json.dumps({"skx-fit": {"group": "Core"}}))
+    row = {"task": "skx-fit", "agent": "claude", "arm": "base", "pts": 100, "wall": 1,
+           "cost": 0.02, "tok": 17, "ok_c": True, "ok_i": True, "run": "run1", **bad_row}
+    (r2 / "scored2.json").write_text(json.dumps([row]))
+    monkeypatch.setattr(sys, "argv", ["dokimi", "agent", "replay", str(tmp_path), "--profile", "sklearnex", "--json"])
+    with pytest.raises(SystemExit, match="2"):
+        cli.main()
+    assert json.loads(capsys.readouterr().out)["error"]["code"] == "input"
+
+
+
 def test_replay_toolkit_preserves_checker_failures_and_missing_sessions(tmp_path):
     tkm = tmp_path / "tkm"
     runs = tkm / "runs"
