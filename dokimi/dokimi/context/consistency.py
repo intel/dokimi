@@ -82,7 +82,7 @@ class Run:
     def calls(self) -> int:
         """Tool calls made: a chained command (``a && b``) is several steps but one call.
 
-        A blocked Stop hook is a step, not a call, so it is not counted.
+        A Stop hook step (blocked or failed without blocking) is not a call, so it is not counted.
         """
         return len({e.call if e.call >= 0 else id(e) for e in self.events if e.tool != "Hook"})
 
