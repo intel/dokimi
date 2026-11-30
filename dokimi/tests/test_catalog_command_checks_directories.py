@@ -75,3 +75,12 @@ def test_a_prefix_install_into_a_quoted_dollar_directory_is_found_from_it():
     assert not _reports_npx_tsc("npm install --prefix '$PROJECT' typescript@5.9.3\ncd '$PROJECT'\nnpx tsc --version\n")
     assert _reports_npx_tsc("npm install --prefix '$PROJECT' typescript@5.9.3\ncd '$OTHER'\nnpx tsc --version\n")
     assert _reports_npx_tsc("npm install --prefix '$PROJECT' typescript@5.9.3\ncd $PROJECT\nnpx tsc --version\n")
+
+
+def test_a_prefix_install_into_a_variable_directory_is_found_from_it():
+    """#1317: `--prefix "$P"` and `cd "$P"` name the same variable root, not a literal `./$P`."""
+    assert not _reports_npx_tsc('npm install --prefix "$P" typescript@5.9.3\ncd "$P"\nnpx tsc --version\n')
+    assert not _reports_npx_tsc("pnpm --dir $P add typescript@5.9.3\ncd $P\nnpx tsc --version\n")
+    assert not _reports_npx_tsc("pnpm -C $P add typescript@5.9.3\ncd $P\nnpx tsc --version\n")
+    assert not _reports_npx_tsc("npm install --prefix ~/t typescript@5.9.3\ncd ~/t\nnpx tsc --version\n")
+    assert _reports_npx_tsc("npm install --prefix \"$P\" typescript@5.9.3\ncd '$P'\nnpx tsc --version\n")

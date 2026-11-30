@@ -628,7 +628,8 @@ def _unpinned_at(code: str) -> list[tuple[int, str, int, list[str]]]:
                 continue
             base, here = _cwd(code, 0, m.start()), _installs_here(m.group(0), pnpm)
             target = None if here else _install_dir(m.group(0))
-            where = base if here else (_join(base, target) if base and target else None)
+            root = target if target and target.startswith(("~", "$")) else None  # a root, as ``cd $P`` records it
+            where = base if here else (root or (_join(base, target) if base and target else None))
             installs.append((m.end(), where, _installed_npm(m.group(1), options), here))
     found = [(m.start(1), "pip", m.end(1), [f"pip {n}" for n in _unpinned_pip(m.group(1))]) for m in PIP.finditer(code)]
     found += [(m.start(1), "npm", m.end(1), [f"npm {n}" for n in _unpinned_npm(m.group(1))]) for m in NPM.finditer(code)]
