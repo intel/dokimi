@@ -310,7 +310,7 @@ def checklist_jobs(
                    if a.text and (arms is None or arm in arms)]
         # Only a record that would be judged must carry a question; the others keep what they have.
         if pending:
-            require_judgeable_outcome([rec.raw], "checklist")
+            require_judgeable_outcome([rec.raw], "checklist", start=i)
         question = require_question_text(rec.raw, i) if pending else rec.question_text
         if report is not None:
             report.questions[qid] = question

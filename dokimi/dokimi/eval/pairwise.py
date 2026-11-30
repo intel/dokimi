@@ -276,7 +276,7 @@ def pairwise_jobs(
             continue
         for arm, a in by_arm.items():
             if arm != baseline_arm and a.text and (arms is None or arm in arms):
-                require_judgeable_outcome([rec.raw], "pairwise")
+                require_judgeable_outcome([rec.raw], "pairwise", start=i)
                 jobs.append((arm, rec.question_id, require_question_text(rec.raw, i), a.text, base))
     return jobs
 

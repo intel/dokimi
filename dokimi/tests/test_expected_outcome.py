@@ -185,6 +185,22 @@ def test_answerer_pair_carries_the_outcome_of_its_question():
     assert "expected_outcome" not in plain
 
 
+def test_answerer_preserves_the_outcome_when_only_context_succeeded():
+    from dokimi.eval.answerer import Answerer
+
+    answerer = Answerer.__new__(Answerer)
+    answerer.mcp_client = object()
+    answerer._retrieve_docs = MagicMock(return_value=([{"snippet": "s"}], {}))
+    answerer._generate_with_docs = MagicMock(return_value={"answer": REPLY})
+    answerer._generate_without_docs = MagicMock(side_effect=RuntimeError("baseline unavailable"))
+    [pair] = answerer.generate_answers("lib", "lib/id", [{"question": ASK_QUESTION, "id": "k1",
+                                                         "expected_outcome": "ask"}])
+    assert pair["expected_outcome"] == "ask"
+    assert pair["with_docs"]["answer"] == REPLY
+    assert pair["without_docs"] is None
+    assert pair["error"] == "baseline unavailable"
+
+
 # ── Judge: the rubric is routed on the record's outcome ──────────────────
 
 def test_judge_asks_the_ask_rubric_and_stamps_its_hash():
@@ -313,11 +329,19 @@ def test_checklist_refuses_an_ask_record_before_judging():
     ask.assert_not_called()
 
 
-def test_score_measure_refuses_an_ask_record_before_judging():
+def test_score_measure_only_scores_answer_questions():
     scorer = MagicMock(return_value=50.0)
-    with pytest.raises(AskOutcomeError, match="'q1'"):
-        score_measure([_arms_record("q1", ASK_QUESTION, "ask")], scorer, name="j", library="lib")
-    scorer.assert_not_called()
+    measure = score_measure([_arms_record("k1", ASK_QUESTION, "ask"),
+                             _arms_record("q1", "How do I fit?")], scorer, name="j", library="lib")
+    assert measure.scores == {("q1", "baseline"): 50.0, ("q1", "skill"): 50.0}
+    assert scorer.call_count == 2
+    assert all(call.args[1] == "How do I fit?" for call in scorer.call_args_list)
+
+
+def test_refusal_names_the_original_index_for_anonymous_ask():
+    row = {"id": "legacy", "without_docs": {"answer": REPLY}, "expected_outcome": "ask"}
+    with pytest.raises(AskOutcomeError, match="record #1"):
+        require_judgeable_outcome([row], "checklist", start=1)
 
 
 def test_degradation_pairs_refuse_an_ask_record_before_judging():

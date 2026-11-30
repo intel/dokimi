@@ -45,13 +45,13 @@ def _has_answer_to_judge(record: Mapping[str, Any]) -> bool:
     return any(a.text for a in as_record(record).answers.values())
 
 
-def require_judgeable_outcome(records: Iterable[Mapping[str, Any]], path: str) -> None:
+def require_judgeable_outcome(records: Iterable[Mapping[str, Any]], path: str, *, start: int = 0) -> None:
     """Refuse an ask record on a path that has no ask rubric, before any judge call.
 
     Only a record with an answer to judge is refused; one the path would skip anyway
     is not. ``path`` names the judge in the message.
     """
-    for i, record in enumerate(records):
+    for i, record in enumerate(records, start=start):
         if outcome_of(record, i) == ASK and _has_answer_to_judge(record):
             qid = record.get("question_id")
             where = f"question {qid!r}" if qid is not None else f"record #{i}"
