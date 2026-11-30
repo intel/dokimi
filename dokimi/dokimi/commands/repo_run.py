@@ -9,7 +9,6 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
-import math
 import os
 import shutil
 import sys
@@ -21,6 +20,7 @@ if TYPE_CHECKING:
 
 from dokimi.atomic_write import write_text_atomic
 from dokimi import cli_flags
+from dokimi.cli_types import positive_usd
 from dokimi import docker_cmd
 from dokimi.exit_codes import EXIT_INFRA
 from dokimi.repos.harness_profile import DELEGATION_MODES
@@ -580,14 +580,6 @@ def cmd_repo_compare(args: argparse.Namespace) -> None:
     print(text)
 
 
-def _usd(text: str) -> float:
-    """A positive, finite USD amount (``0``, negatives, ``nan`` and ``inf`` would disable the cap)."""
-    value = float(text)
-    if not math.isfinite(value) or value <= 0:
-        raise argparse.ArgumentTypeError(f"must be a positive number of USD, got {text!r}")
-    return value
-
-
 # The phase of a `--timeout [PHASE=]SEC` value and the argparse dest it sets (#94 F1b; the network's phases).
 _TIMEOUT_DEST = {"solve": "timeout", "build": "build_timeout", "verify": "grade_timeout"}
 
@@ -746,9 +738,9 @@ def register(repo_sub, eval_sub, positive_int, source_help: str, cache_help: str
     run_p.add_argument("--candidates", default=None, metavar="FILE",
                        help="YAML or JSON: candidate id -> install/import/use/remove names; adds choice events "
                        "(contract §4.1)")
-    cli_flags.add(run_p, "spend", "--max-usd-per-cell", type=_usd, default=2.0, dest="budget", metavar="X",
+    cli_flags.add(run_p, "spend", "--max-usd-per-cell", type=positive_usd, default=2.0, dest="budget", metavar="X",
                   help="USD cap per agent run unless task.json sets budget_usd (default 2.0)")
-    cli_flags.add(run_p, "spend", "--max-usd", type=_usd, default=None, dest="max_batch_usd", metavar="X",
+    cli_flags.add(run_p, "spend", "--max-usd", type=positive_usd, default=None, dest="max_batch_usd", metavar="X",
                   help="Start no new cell once the batch has spent this much, earlier invocations included "
                        "(and the budgets of the cells in flight)")
     run_p.add_argument("--force", action="store_true", help="Rerun cells that already have result.json")
@@ -793,4 +785,4 @@ def register(repo_sub, eval_sub, positive_int, source_help: str, cache_help: str
 
     from . import repo_hits
 
-    repo_hits.register(repo_sub, positive_int, _usd)
+    repo_hits.register(repo_sub, positive_int, positive_usd)
