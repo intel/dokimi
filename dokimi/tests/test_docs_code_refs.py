@@ -315,9 +315,13 @@ def _path_problem(ref: str) -> str | None:
     if not FILE_REF.fullmatch(ref) or "/../" in f"/{ref}/" or PLACEHOLDER.search(ref):
         return None
     head = ref.split("/", 1)[0]
-    if not (PATH.match(ref) or DOCS_PAGE.fullmatch(ref) or (PACKAGE / head).is_dir()):
-        return None
     roots = [PROJECT, PROJECT.parent, PACKAGE]
+    if head == "docs":
+        known = DOCS_PAGE.fullmatch(ref)
+    else:
+        known = PATH.match(ref) or any((r / head).is_dir() for r in roots)
+    if not known:
+        return None
     # A path whose directory is in no root is an example or another repository's path.
     if any((r / ref).exists() for r in roots) or not any((r / ref).parent.is_dir() for r in roots):
         return None
@@ -457,6 +461,13 @@ def test_a_fragment_flag_tied_to_its_command_must_exist():
 def test_a_fragment_command_and_path_must_exist():
     text = "- `tasks sprint` is described in `docs/no-such-page.md`, beside `docs/releasing.md`.\n"
     assert _fragment_problems(text) == ["unknown command: tasks sprint", "missing path: docs/no-such-page.md"]
+
+
+def test_a_missing_fragment_in_a_project_directory_is_reported():
+    existing = next(iter(FRAGMENTS)).name
+    assert _fragment_problems(f"- see `changelog.d/{existing}`.\n") == []
+    assert _fragment_problems("- see `changelog.d/20261125_typo.md`.\n") == [
+        "missing path: changelog.d/20261125_typo.md"]
 
 
 def test_ambiguous_fragment_tokens_are_ignored():
