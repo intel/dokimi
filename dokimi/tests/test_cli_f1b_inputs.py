@@ -42,3 +42,11 @@ def test_the_old_spelling_is_not_moved_on_another_leaf():
 
 def test_the_new_spelling_keeps_the_destination_of_the_old_one():
     assert build_parser().parse_args(_NEW).custom_questions == "q.json"
+
+
+def test_the_help_does_not_show_the_old_name(capsys):
+    with pytest.raises(SystemExit):
+        build_parser().parse_args(["evaluate", "--help"])
+    usage = capsys.readouterr().out
+    assert "--questions FILE" in usage
+    assert "CUSTOM_QUESTIONS" not in usage

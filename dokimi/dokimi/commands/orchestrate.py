@@ -125,7 +125,7 @@ def register(sub, positive_int) -> None:
     eval_p.add_argument("--description", default=None, help="Plain-text product description (used when --repo is not available).")
     cli_flags.add(eval_p, "output", "--out-dir", dest="output_dir", default=".", help="Base output directory")
     cli_flags.add(eval_p, "inputs", "--questions", dest="custom_questions", default=None,
-                  help="Optional: path to manual questions JSON")
+                  metavar="FILE", help="Optional: path to manual questions JSON")
     eval_p.add_argument("--questions-root", default=None, dest="questions_root",
                         help="Directory where the golden question set <product>_golden.json "
                              "is looked up, for example a checkout of the evaluation-content "
