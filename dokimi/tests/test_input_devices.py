@@ -177,6 +177,7 @@ _JSON_FLAG_DEVICES = [
     (["eval", "questions", "analyze", "--product", "p", "--questions", DEVICE], "--questions"),
     (["eval", "questions", "review", "--product", "p", "--questions", DEVICE], "--questions"),
     (["repo", "scan", ".", "--baseline", DEVICE], "--baseline"),
+    (["repo", "scan", ".", "--static", DEVICE], "--static"),
     (["catalog", "trigger-probe", "--catalog", ".", "--trigger-set", DEVICE, "--claude", "python3",
       "--out", "p.json"], "--trigger-set"),
     (["eval", "personas", "validate", "--file", DEVICE], "--file"),
