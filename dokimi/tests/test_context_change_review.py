@@ -146,3 +146,19 @@ def test_an_explicit_shell_cdpath_can_affect_later_cd_in_that_call(setting, targ
     run = parse_run(_trace_in_workspace(("Read", {"file_path": "/w/tests/a.py"}),
                                         ("Bash", {"command": f"{setting} cd {target} && echo > a.py"})))
     assert run.events[-1].change == label
+
+
+@pytest.mark.parametrize("command, label", [
+    ("f() { cd sub; }; f; echo > a.py", ""),
+    ("f() { cd sub; }; echo > a.py", "modify"),
+    ("f()\n{ cd sub; }\nf && echo > a.py", ""),
+    ("f() ( cd sub ); f; echo > a.py", "modify"),
+    ("for i in 1 2; do cd sub && echo > a.py; done", ""),
+    ("if true; then cd sub && echo > a.py; fi", ""),
+    ("while cd sub && echo > a.py; do :; done", ""),
+    ("cd sub && echo > a.py & echo > a.py", "modify"),
+])
+def test_shell_control_flow_does_not_prove_a_move_from_literal_cd(command, label):
+    run = parse_run(_trace_in_workspace(("Read", {"file_path": "/w/a.py"}),
+                                        ("Bash", {"command": command})))
+    assert run.events[-1].change == label

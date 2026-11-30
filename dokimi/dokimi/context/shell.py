@@ -19,6 +19,8 @@ import re
 import shlex
 from pathlib import Path
 
+from dokimi.repos.shell_functions import FunctionDefinition, define, track_bodies
+from dokimi.repos.shell_redirects import bare
 from dokimi.repos.shell_words import activates_virtualenv
 from dokimi.text_spans import HEREDOC_WORD, HeredocPattern, quote_after
 
@@ -414,46 +416,104 @@ def step_text(segment: str) -> str:
     return clean(segment) or segment.strip()
 
 
+_GROUP_OPENS = ("if", "while", "until", "for", "select", "{")
+_GROUP_CLOSES = ("fi", "done", "}")
+_GROUP_BEFORE = ("then", "do", "else", "elif", "!", "{", "(")
+
+
+def _group_balance(seg: str) -> int:
+    """Groups a segment closes (+1 each) less those it opens (-1 each): `fi`, `done`, `}` and an
+    unopened `)` close; `if`, `while`, `until`, `for`, `select`, `{` and `(` open. A keyword counts
+    where a command could start, so `echo fi` is no group."""
+    words = tokens(seg)
+    keywords = sum((w in _GROUP_CLOSES) - (w in _GROUP_OPENS)
+                   for i, w in enumerate(words) if i == 0 or words[i - 1] in _GROUP_BEFORE)
+    opens, closes = parens(seg)
+    return keywords + closes - opens
+
+
+def background_start(parts: list[tuple[str, str]], k: int) -> int:
+    """The first command a trailing `&` after part ``k`` backgrounds: the group it closes (`{ ... }`,
+    `( ... )`, `if ... fi`, `for ... done`) back to where it opens, and the `&&` / `||` list before
+    it."""
+    depth = 0
+    for j in range(k, -1, -1):
+        depth += _group_balance(parts[j][0])
+        if depth <= 0 and (j == 0 or parts[j - 1][1] not in ("&&", "||")):
+            return j
+    return k
+
+
+
 def write_directories(parts: list[tuple[str, str]], initial: str | None) -> tuple[list[str | None], str | None]:
     """Directories for file identity in a split call. A literal ``cd <path> &&`` anchors
     the remaining commands in its list. The ending directory is unknown if the call may have moved it.
     """
-    dirs = _WriteDirectories(initial)
+    functions: dict[str, frozenset[str]] = {}
+    script = "\n".join(f"{segment}{separator}" for segment, separator in parts)
+    dirs = _WriteDirectories(initial, functions, define(functions, script))
+    backgrounds = {index: background_start(parts, index) for index, (_, sep) in enumerate(parts) if sep == "&"}
+    starts = set(backgrounds.values())
+    snapshots = {}
     out = []
-    for segment, separator in parts:
+    for index, (segment, separator) in enumerate(parts):
+        if index in starts:
+            snapshots[index] = dirs.snapshot()
         out.append(dirs.directory)
         dirs.step(segment, separator)
+        if index in backgrounds:
+            dirs.restore(snapshots[backgrounds[index]])
     return out, dirs.after()
 
 
 class _WriteDirectories:
-    def __init__(self, initial: str | None) -> None:
+    def __init__(self, initial: str | None, functions: dict[str, frozenset[str]], movers: frozenset[str]) -> None:
         self.directory = initial
         self.moved = False
         self.cdpath = False
         self.previous = ""
         self.outer: list[tuple[str | None, bool, bool]] = []
+        self.bodies: list[bool] = []
+        self.definition = FunctionDefinition()
+        self.functions = functions
+        self.movers = movers
+
+    def snapshot(self) -> tuple[str | None, bool, bool]:
+        return self.directory, self.moved, self.cdpath
+
+    def restore(self, state: tuple[str | None, bool, bool]) -> None:
+        self.directory, self.moved, self.cdpath = state
 
     def step(self, segment: str, separator: str) -> None:
+        syntax = bare(segment)
+        if self.definition.contains(syntax):
+            self.previous = separator
+            return
+        track_bodies(self.bodies, syntax)
         opens, closes = parens(segment)
-        self.outer.extend([(self.directory, self.moved, self.cdpath)] * opens)
-        words, prefix = _directory_words(segment)
-        if words and separator != "&":
-            anchors = separator == "&&" and self.previous != "||"
-            self.directory = _literal_cd(self.directory, words, segment, self.cdpath if prefix is None else prefix) if anchors else None
-            self.moved = True
-        elif separator != "&":
-            self.track_cdpath(segment)
+        self.outer.extend([self.snapshot()] * opens)
+        self.move(segment, separator)
         for _ in range(min(closes, len(self.outer))):
-            self.directory, self.moved, self.cdpath = self.outer.pop()
+            self.restore(self.outer.pop())
         if self.moved and separator != "&&":
             self.directory = None
         self.previous = separator
 
+    def move(self, segment: str, separator: str) -> None:
+        words, prefix = _directory_words(segment, self.functions, self.movers)
+        if words and separator != "&":
+            anchors = separator == "&&" and self.previous != "||" and not self.bodies
+            self.directory = _literal_cd(self.directory, words, segment,
+                                         self.cdpath if prefix is None else prefix) if anchors else None
+            self.moved = True
+        elif separator != "&":
+            self.track_cdpath(segment)
+
     def track_cdpath(self, segment: str) -> None:
         setting = _cdpath_setting(clean(segment))
         if setting is not None:
-            self.cdpath = setting or (self.previous in ("&&", "||") and self.cdpath)
+            gated = self.previous in ("&&", "||") or any(self.bodies)
+            self.cdpath = setting or (gated and self.cdpath)
 
     def after(self) -> str | None:
         return None if self.moved else self.directory
@@ -492,7 +552,8 @@ def _assignment_value_end(text: str, start: int) -> int:
     return len(text)
 
 
-def _directory_words(segment: str) -> tuple[list[str], bool | None]:
+def _directory_words(segment: str, functions: dict[str, frozenset[str]],
+                     movers: frozenset[str]) -> tuple[list[str], bool | None]:
     text = clean(segment)
     timed = _TIMED.match(text)
     suffix = text[timed.end():] if timed else text
@@ -500,6 +561,8 @@ def _directory_words(segment: str) -> tuple[list[str], bool | None]:
     words = tokens(command)
     if "|" in words:
         return [], None
+    if words and words[0] in functions:
+        return (["function"] if words[0] in movers or words[0] in _DIRECTORY_COMMANDS else []), cdpath
     if words[:1] in (["builtin"], ["command"]):
         offset = 2 if words[1:2] in (["--"], ["-p"]) else 1
         words = words[offset:]

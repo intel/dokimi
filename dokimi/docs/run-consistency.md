@@ -169,6 +169,10 @@ The label is made from the trace alone, in the order its calls were made:
   that may search other directories makes a bare relative `cd` target unknown.
   This includes temporary assignments before `cd`, standalone assignments and
   exports earlier in the same Bash call.
+  A fallback `cd` after `||`, a `cd` in a loop or conditional block, or a shell
+  function that may move the shell leaves the directory unknown. Subagents may
+  share the parent's shell, so their directory changes also make it unknown.
+  Sourcing a literal virtualenv `bin/activate` script preserves it.
 
 `change` is a reserved key: it is not an input regex, and a value other than `add`
 or `modify` is refused. A matcher with `change` and no `tool` matches any write
