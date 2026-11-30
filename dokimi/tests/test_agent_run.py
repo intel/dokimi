@@ -16,7 +16,7 @@ from dokimi.agent_run.checker import score
 from dokimi.agent_run.replay import replay
 from dokimi.agent_run.runner import Agent, Run
 from dokimi.agent_run.scoring import PROCESS_POINTS, usage_summary
-from dokimi.artifacts import save_artifact
+from dokimi.artifacts import ArtifactValidationError, save_artifact, validate_artifact
 from dokimi.harnesses.models import HarnessResult
 from dokimi.harnesses.tasks import TaskSpec
 from dokimi.utils import InputError
@@ -667,6 +667,18 @@ def test_replay_sklearnex_counts_missing_manifest_tasks_in_each_observed_arm(tmp
                 ("skx-install", 1), ("skx-install", 2), ("skx-install", 3), ("skx-fit", 1), ("skx-fit", 3),
             }
     assert {r["model"] for r in data["sessions"]} == {"recorded"}
+
+
+
+@pytest.mark.parametrize("bucket", ["usage", "pilot_usage"])
+@pytest.mark.parametrize(("field", "value"), [("agent", None), ("model", []), ("arm", {}), ("arm", "")])
+def test_agent_run_schema_rejects_invalid_usage_identifiers(bucket, field, value):
+    fixture = Path(__file__).parent / "fixtures" / "artifacts" / "agent_run.v1.json"
+    data = json.loads(fixture.read_text(encoding="utf-8"))
+    data["pilot_usage"] = [row.copy() for row in data["usage"]]
+    data[bucket][0][field] = value
+    with pytest.raises(ArtifactValidationError):
+        validate_artifact("agent_run", data)
 
 
 
