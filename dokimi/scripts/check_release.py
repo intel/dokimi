@@ -34,8 +34,9 @@ _LIST = re.compile(rf"^ {{0,3}}{_ITEM} ")
 _TICKS = re.compile(r"`+")
 _THEMATIC = re.compile(r"^ {0,3}([-*_])(?: *\1){2,} *$")
 _HEADING = re.compile(r"^ {0,3}#{1,6}(?:\s|$)")
-# A heading, a bullet, a ``1.`` item (only 1 interrupts a paragraph) or an HTML comment at the start of a line ends the paragraph a code span lives in.
-_BLOCK = re.compile(rf"^(?: {0,3}(?:#{1,6}(?:\s|$)|<!--)|\s*(?:[-*+]|1[.)]) \S)")
+_MARKER = re.compile(rf"( {{0,3}}{_ITEM})( +)")
+# A heading, a block quote, a bullet, a ``1.`` item (only 1 interrupts a paragraph) or an HTML comment at the start of a line ends the paragraph a code span lives in.
+_BLOCK = re.compile(r"^(?: {0,3}(?:#{1,6}(?:\s|$)|>|<!--)|\s*(?:[-*+]|1[.)]) \S)")
 
 
 def _interrupts(line: str) -> bool:
@@ -43,10 +44,25 @@ def _interrupts(line: str) -> bool:
     return bool(re.match(r" {0,3}(?:[-*+]|1[.)]) ", line))
 
 
-def _in_list(line: str, in_list: bool, para: bool) -> bool:
+def _content(line: str) -> int:
+    """The column a list item line's content starts at, where its continuation lines must indent to."""
+    marker = _MARKER.match(line)
+    return len(marker[1]) + (len(marker[2]) if len(marker[2]) <= 4 else 1)
+
+
+def _fence_item(line: str, column: int, in_list: bool, content: int) -> tuple[bool, int]:
+    """The list item state after a fence opens at ``column``: it stays in the item only if indented to its content."""
+    if _LIST.match(line):
+        return True, _content(line)
+    return (True, content) if in_list and column >= content else (False, 0)
+
+
+def _in_list(line: str, in_list: bool, para: bool, content: int) -> bool:
     """Whether the unindented ``line`` is in a list item: an item, or a lazy continuation of one."""
     if _THEMATIC.match(line):
         return False
+    if in_list and not _LIST.match(line) and len(line) - len(line.lstrip(" ")) >= content:
+        return True   # indented to the item's content: part of the item, even a block quote
     if _LIST.match(line) or not (para and in_list) or _BLOCK.match(line):
         return bool(_LIST.match(line))
     return True
@@ -109,6 +125,7 @@ def _scan(lines: list[str]) -> list[tuple[bool, str]]:
     scanned, opener, in_comment, span = [], "", False, 0
     base = 0   # the open fence's container indent: a line less indented ends the fence
     in_list, code = False, False   # in a list item; the last line was indented code
+    content = 0   # the column the current list item's content starts at
     para = False   # the last line was paragraph text a following line may lazily continue
     for row, line in enumerate(lines):
         if opener and line.strip() and len(line) - len(line.lstrip(" ")) < base:
@@ -124,9 +141,8 @@ def _scan(lines: list[str]) -> list[tuple[bool, str]]:
         if fence and para and not in_list and _LIST.match(line) and not _interrupts(line):
             fence = None   # ``2. ~~~`` inside a paragraph is text, not a list item holding a fence
         if fence:
-            listed = bool(_LIST.match(line))
-            opener, base, para = fence[1], (fence.start(1) if listed else 0), False
-            in_list = listed or (in_list and fence.start(1) > 0)   # an indented fence stays in its item
+            in_list, content = _fence_item(line, fence.start(1), in_list, content)
+            opener, base, para = fence[1], (content if in_list else 0), False
             scanned.append((False, ""))
             continue
         if not (in_comment or span) and line.startswith(("    ", "\t")) and not in_list and (
@@ -136,7 +152,9 @@ def _scan(lines: list[str]) -> list[tuple[bool, str]]:
             continue
         code = False
         if line.strip() and not line.startswith(("    ", "\t")):
-            in_list = _in_list(line, in_list, para)
+            in_list = _in_list(line, in_list, para, content)
+            if _LIST.match(line):
+                content = _content(line)
         starts_visible = not in_comment
         text, in_comment, span = _inline(lines, row, in_comment, span)
         # a heading, a thematic break or a line of only comment is no paragraph text

@@ -308,6 +308,26 @@ def test_an_ordered_item_two_after_a_comment_line_opens_a_fence(tmp_path):
     assert found == []
 
 
+def test_a_block_quote_ends_the_list_item():
+    text = "## [0.2.0]\n\n1. Top.\n> Quote outside the list.\n\n    - Code example only.\n"
+    assert not cr._section_has_entry(text, "0.2.0")
+
+
+def test_a_block_quote_inside_the_item_keeps_it():
+    text = "## [0.2.0]\n\n1. Top.\n   > Quote inside the list.\n\n    - Nested entry.\n"
+    assert cr._section_has_entry(text, "0.2.0")
+
+
+def test_a_fence_indented_less_than_the_item_content_is_outside_the_item():
+    text = "## [0.2.0]\n\n1. Top.\n ~~~\n example\n ~~~\n\n    - Code example only.\n"
+    assert not cr._section_has_entry(text, "0.2.0")
+
+
+def test_a_fence_in_an_item_ends_at_the_next_version_heading():
+    text = "## [0.2.0]\n\n- Entry.\n\n  ~~~text\n  example\n\n## [0.1.0]\n\n- Old.\n"
+    assert cr.release_notes(text, "0.2.0") == "- Entry.\n\n  ~~~text\n  example"
+
+
 def test_a_thematic_break_ends_the_list_item(tmp_path):
     text = "## [0.2.0]\n\n1. Top.\n---\n\n    - Code example only.\n"
     found, _ = cr.problems("v0.2.0", _project(tmp_path, changelog=text))
