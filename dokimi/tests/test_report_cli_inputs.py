@@ -22,7 +22,7 @@ def _generate(tmp_path, eval_path, fmt="markdown"):
     questions.write_text('{"questions": []}', encoding="utf-8")
     args = build_parser().parse_args([
         "report", "generate", "--product", "p", "--eval", str(eval_path),
-        "--questions", str(questions), "--output", str(tmp_path / "r.md"), "--format", fmt,
+        "--questions", str(questions), "--out", str(tmp_path / "r.md"), "--format", fmt,
     ])
     args.func(args)
 
@@ -36,24 +36,24 @@ def _err(tmp_path, eval_path, capsys, fmt="markdown", code=2):
 
 def test_a_missing_eval_file_is_reported_as_unreadable(tmp_path, capsys):
     missing = tmp_path / "missing.json"
-    assert f"Error: cannot read {missing}" in _err(tmp_path, missing, capsys)
+    assert f"Error: --eval {missing}: No such file or directory" in _err(tmp_path, missing, capsys)
 
 
 def test_a_directory_as_eval_is_reported_as_unreadable(tmp_path, capsys):
-    assert f"Error: cannot read {tmp_path}" in _err(tmp_path, tmp_path, capsys)
+    assert f"Error: --eval {tmp_path}: Is a directory" in _err(tmp_path, tmp_path, capsys)
 
 
-@pytest.mark.parametrize("text", ["", "{not json"])
-def test_an_eval_file_that_is_not_json_is_reported_as_invalid_json(tmp_path, capsys, text):
+@pytest.mark.parametrize("text, reason", [("", "Expecting value"), ("{not json", "Expecting property name")])
+def test_an_eval_file_that_is_not_json_is_reported_as_invalid_json(tmp_path, capsys, text, reason):
     bad = tmp_path / "bad.json"
     bad.write_text(text, encoding="utf-8")
-    assert f"Error: {bad} is not valid JSON" in _err(tmp_path, bad, capsys)
+    assert f"Error: --eval {bad}: {reason}" in _err(tmp_path, bad, capsys)
 
 
 def test_a_non_utf8_eval_file_is_reported_as_invalid_utf8_json(tmp_path, capsys):
     binary = tmp_path / "bin.json"
     binary.write_bytes(bytes([0xFF, 0xFE]))
-    assert f"Error: {binary} is not valid JSON" in _err(tmp_path, binary, capsys)
+    assert f"Error: --eval {binary}: 'utf-8' codec can't decode" in _err(tmp_path, binary, capsys)
 
 
 @pytest.mark.parametrize("text", ["[1, 2]", "null", "5", '"x"'])
@@ -78,7 +78,7 @@ def test_an_unwritable_output_exits_2_naming_the_path(tmp_path, capsys, monkeypa
         out = tmp_path / "blocker" / "out.md"
     args = build_parser().parse_args([
         "report", "generate", "--product", "p", "--eval", str(ev),
-        "--questions", str(questions), "--output", str(out),
+        "--questions", str(questions), "--out", str(out),
     ])
     with refusal() as exc:
         args.func(args)
@@ -163,7 +163,7 @@ def test_generate_unreadable_questions_exits_2_naming_the_path(tmp_path, capsys,
         qs.mkdir()
     args = build_parser().parse_args([
         "report", "generate", "--product", "p", "--eval", str(ev),
-        "--questions", str(qs), "--output", str(tmp_path / "r.md"),
+        "--questions", str(qs), "--out", str(tmp_path / "r.md"),
     ])
     with refusal() as exc:
         args.func(args)
