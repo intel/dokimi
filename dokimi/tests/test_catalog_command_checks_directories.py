@@ -89,3 +89,75 @@ def test_a_prefix_install_into_a_variable_directory_is_found_from_it():
 def test_npx_in_a_child_directory_finds_the_typescript_installed_above_it():
     """#1317: `npx` looks up the tree for `node_modules/.bin`, so `cd src; npx tsc` finds the parent's typescript."""
     assert _findings_in([("run.sh", "npm install typescript@5.9.3\nmkdir -p src\ncd src\nnpx tsc --version\n")]) == []
+
+
+def test_an_npx_before_the_install_in_its_directory_is_reported():
+    """#1317: `npx tsc` that runs before `npm i typescript` fetches the registry's `tsc`, not the typescript."""
+    assert _reports_npx_tsc("npx tsc --noEmit\nnpm i typescript@5.9.3\n")
+    assert not _reports_npx_tsc("npm i typescript@5.9.3\nnpx tsc --noEmit\n")
+
+
+def test_an_apostrophe_in_a_comment_or_a_string_does_not_hide_the_next_cd():
+    """#1317: a quote does not run past its line, so `# don't skip` leaves `cd ..` a `cd`."""
+    comments = "cd tools && npm i typescript@5.9.3\n# don't skip\ncd ..\n# it's done\nnpx tsc\n"
+    assert _reports_npx_tsc(comments)
+    strings = '["cd tools && npm i typescript@5.9.3", "Don\'t worry", "cd ..", "it\'s ok", "npx tsc"]'
+    assert any("npx tsc" in msg for _, msg in _findings_in([("evals.json", strings)]))
+
+
+def test_a_comment_line_cd_is_not_a_cd():
+    assert not _reports_npx_tsc("npm i typescript@5.9.3\n# cd elsewhere\nnpx tsc\n")
+    assert not _reports_npx_tsc("cd tools\nnpm i typescript@5.9.3\nnpx tsc # cd ..\n")
+
+
+def test_a_bare_cd_goes_home_and_popd_returns_to_the_pushed_directory():
+    """#1317: `cd` alone is `cd ~`, `pushd tools` then `popd` is back where it was, and a bare `popd` is unknown."""
+    assert _reports_npx_tsc("cd tools; npm i typescript@5.9.3; cd; npx tsc\n")
+    assert _reports_npx_tsc("pushd tools; npm i typescript@5.9.3; popd; npx tsc\n")
+    assert not _reports_npx_tsc("pushd tools; npm i typescript@5.9.3; npx tsc\n")
+    assert not _reports_npx_tsc("npm i typescript@5.9.3; pushd tools; popd; npx tsc\n")
+    assert _reports_npx_tsc("npm i typescript@5.9.3; popd; npx tsc\n")
+
+
+def test_the_cds_of_a_script_are_scanned_the_same_number_of_times_however_many_npx_it_holds(monkeypatch):
+    """#1317: each `npx` and install looks up its directory in a table read once, not a rescan from the start."""
+    from dokimi.external import command_dirs
+
+    real = command_dirs.CD
+    scans = []
+
+    class Counting:
+        def finditer(self, *args):
+            scans.append(1)
+            return real.finditer(*args)
+
+    monkeypatch.setattr(command_dirs, "CD", Counting())
+    counts = []
+    for repeat in (2, 50):
+        scans.clear()
+        _findings_in([("run.sh", "cd d; npm i typescript@5.9.3; npx tsc\n" * repeat)])
+        counts.append(len(scans))
+    assert counts[0] == counts[1]
+
+
+def test_a_cd_inside_a_multiline_quoted_string_is_data():
+    """A line of `cd /tmp` inside `message='...'` is text, so `npx tsc` still runs where typescript was installed."""
+    assert not _reports_npx_tsc("npm install typescript@5.9.3\nmessage='hello\ncd /tmp\nworld'\nnpx tsc\n")
+
+
+def test_leaving_a_subshell_restores_the_pushd_stack():
+    """A `pushd` inside `( )` is undone at `)`, so the later `popd` returns to the start, not to `/srv/app`."""
+    script = "npm install --prefix /srv/app typescript@5.9.3\npushd /srv/app\n(pushd /tmp)\npopd\nnpx tsc\n"
+    assert _reports_npx_tsc(script)
+
+
+def test_a_cd_inside_a_sh_c_program_is_followed():
+    """The program of `sh -c '...'` is a subshell: its `cd /srv/app` installs there and its `cd /tmp` runs `npx` there."""
+    assert _reports_npx_tsc("sh -c 'cd /srv/app; npm install typescript@5.9.3; cd /tmp; npx tsc; '\n")
+    assert not _reports_npx_tsc("sh -c 'cd /srv/app; npm install typescript@5.9.3; npx tsc; '\n")
+
+
+def test_pushd_with_an_option_does_not_enter_the_option_as_a_directory():
+    """`pushd -n /tmp` leaves the directory as it is, so `cd ..` from there is not known to return to the install."""
+    script = "cd /srv/app\nnpm install typescript@5.9.3\npushd -n /tmp\ncd ..\nnpx tsc\n"
+    assert _reports_npx_tsc(script)

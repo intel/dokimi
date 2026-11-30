@@ -34,7 +34,6 @@ from __future__ import annotations
 import bisect
 import json
 import os
-import posixpath
 import re
 import shlex
 from pathlib import Path
@@ -42,6 +41,7 @@ from typing import Iterator, Sequence
 
 from dokimi.skills.loader import VENDORED_DIR_NAMES
 
+from .command_dirs import cwd_at, cwds, join_dir, provided
 from .lookalikes import readings
 from .skill_markdown import code_spans
 
@@ -375,50 +375,6 @@ def _literal(value: str, written: str) -> str | None:
     return value or None
 
 
-def _join(here: str, target: str) -> str:
-    """``target`` below ``here``; a literal relative name starting with ``$`` or ``~`` keeps its ``./``."""
-    moved = posixpath.normpath(posixpath.join(here, target))
-    return "./" + moved if moved.startswith(("~", "$")) and not here.startswith(("~", "$")) else moved
-
-
-CD = re.compile(r"""[()]|'[^']*'|"[^"]*"|(?:\A|(?<=[\n;&|({])|(?<=\bthen)|(?<=\bdo)|(?<=\belse))[ \t]*cd[ \t]+((?:"[^"]*"|'[^']*'|\\.|[^\s;&|'"()\\])+)""")
-
-
-def _cwd(code: str, start: int, end: int, here: str | None = ".") -> str | None:
-    """The directory in force at ``end`` after the ``cd`` commands of ``code[start:end]``, from ``here`` at ``start``;
-    None while a ``cd`` has gone where this cannot follow (``-``, or ``..`` out of a ``$VAR`` directory): a later
-    ``)`` or a ``cd`` to an absolute, ``~`` or ``$VAR`` target makes it known again. ``cd $VAR`` is followed as that
-    name, so an install and an ``npx`` after the same ``cd $VAR`` meet. A quoted or escaped target is one word. Only a
-    ``cd`` that starts a command counts: ``message="cd tools"`` is data. A subshell's ``cd`` ends at its ``)``."""
-    saved: list[str | None] = []
-    for m in CD.finditer(code, start, end):
-        if m.group(0) == "(":
-            saved.append(here)
-        elif m.group(0) == ")":
-            here = saved.pop() if saved else here
-        elif m.group(1) is None:
-            continue  # a quoted string
-        else:
-            try:
-                target = shlex.split(m.group(1))[0]
-            except (ValueError, IndexError):  # an unbalanced quote: the word as written
-                target = m.group(1)
-            if target.startswith(("~", "$")) and m.group(1).startswith(("~", "$", '"$')):
-                here = target  # an unquoted variable or ``~`` replaces ``here``
-            elif target.startswith("/"):
-                here = posixpath.normpath(target)
-            elif target == "-" or here is None or (here.startswith(("~", "$")) and target.startswith("..")):
-                here = None
-            else:
-                here = _join(here, target)  # a literal directory named ``$X`` is not a symbolic root
-    return here
-
-
-def _entered(code: str, start: int, end: int, directory: str) -> bool:
-    """Whether ``code[start:end]`` holds a ``cd`` into ``directory``, so a later ``npx`` runs where it was installed."""
-    return _cwd(code, start, end) == posixpath.normpath(directory)
-
-
 def _unpinned_dlx(head: str | None, rest: str) -> list[str]:
     """``pnpm dlx``: a ``--package``/``-p`` selection before ``dlx`` names the package, as one after it does."""
     try:
@@ -592,28 +548,6 @@ def _without_printed(code: str) -> str:
     return "".join(mask)
 
 
-def _root(path: str) -> str | None:
-    return path.split("/")[0] if path.startswith(("~", "$")) else None
-
-
-def _within(here: str, where: str | None) -> bool:
-    """Whether ``here`` is ``where`` or below it: ``npx`` finds ``node_modules/.bin`` of an ancestor directory."""
-    if where is None or posixpath.isabs(here) != posixpath.isabs(where):
-        return False
-    if _root(here) != _root(where):  # ``$VAR`` and ``~`` name places a literal relative path is not under
-        return False
-    rel = posixpath.relpath(here, where)
-    return rel != ".." and not rel.startswith("../")  # a name like ``..src`` is a child
-
-
-def _provided(code: str, npx: re.Match, installs: list) -> set[str]:
-    """The packages installed where this ``npx`` runs: in the same directory (any position in the file), or in
-    one an earlier ``--prefix``/``--dir``/``-C`` install named; a directory below it finds it too."""
-    here = _cwd(code, 0, npx.start())
-    return {n for end, where, names, current in installs if here is not None and _within(here, where)
-            and (current or end <= npx.start()) for n in names}
-
-
 def _unpinned_at(code: str) -> list[tuple[int, str, int, list[str]]]:
     """``(offset in code, command, end of its arguments, ["pip name", ...])`` of each install command, with an empty
     list when all its packages are pinned. The offset is where the arguments begin, which folding a prefix
@@ -621,23 +555,24 @@ def _unpinned_at(code: str) -> list[tuple[int, str, int, list[str]]]:
     offset moves."""
     code = _without_printed(code)
     installers = [(NPM, NPM_VALUE_OPTIONS, False), (PNPM, PNPM_VALUE_OPTIONS, True)]
-    installs = []  # (offset, directory the packages land in or None, names, whether it is the current directory's)
+    track = cwds(code)
+    installs = []  # (offset, directory the packages land in or None, names)
     for pattern, options, pnpm in installers:
         for m in pattern.finditer(code):
             if not _installs(m.group(0)):
                 continue
-            base, here = _cwd(code, 0, m.start()), _installs_here(m.group(0), pnpm)
+            base, here = cwd_at(track, m.start()), _installs_here(m.group(0), pnpm)
             target = None if here else _install_dir(m.group(0))
             root = target if target and target.startswith(("~", "$")) else None  # a root, as ``cd $P`` records it
-            where = base if here else (root or (_join(base, target) if base and target else None))
-            installs.append((m.end(), where, _installed_npm(m.group(1), options), here))
+            where = base if here else (root or (join_dir(base, target) if base and target else None))
+            installs.append((m.end(), where, _installed_npm(m.group(1), options)))
     found = [(m.start(1), "pip", m.end(1), [f"pip {n}" for n in _unpinned_pip(m.group(1))]) for m in PIP.finditer(code)]
     found += [(m.start(1), "npm", m.end(1), [f"npm {n}" for n in _unpinned_npm(m.group(1))]) for m in NPM.finditer(code)]
     found += [(m.start(1), "pnpm", m.end(1), [f"pnpm {n}" for n in _unpinned_npm(m.group(1), PNPM_VALUE_OPTIONS)])
               for m in PNPM.finditer(code)]
     found += [(m.start(2), "pnpm", m.end(2), [f"pnpm {n}" for n in _unpinned_dlx(*m.groups())])
               for m in PNPM_DLX.finditer(code)]
-    found += [(m.start(1), "npx", m.end(1), [f"npx {n}" for n in _unpinned_npx(m.group(1), installed=_provided(code, m, installs))])
+    found += [(m.start(1), "npx", m.end(1), [f"npx {n}" for n in _unpinned_npx(m.group(1), installed=provided(track, m, installs))])
               for m in NPX.finditer(code)]
     return found
 
