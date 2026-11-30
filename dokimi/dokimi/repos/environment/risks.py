@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from dokimi.repos.l0.core import Scan
+from dokimi.repos.shell_split import substitution_end
 from dokimi.repos.source import SourceError
 
 from .checks import package_scripts
@@ -316,6 +317,7 @@ def _double_quoted_substitutions(text: str) -> list[str]:
     quote = ""
     k = 0
     n = len(text)
+    padded = text + ")"  # a ``$(`` that only this closes is unclosed in ``text``
     while k < n:
         ch = text[k]
         if ch == "\\" and quote != "'":
@@ -329,11 +331,8 @@ def _double_quoted_substitutions(text: str) -> list[str]:
             k = end + 1
             continue
         if quote == '"' and text.startswith("$(", k):
-            depth, j = 1, k + 2
-            while j < n and depth:
-                depth += {"(": 1, ")": -1}.get(text[j], 0)
-                j += 1
-            if depth:
+            j = substitution_end(padded, k + 2)
+            if j > n:
                 break
             out.append(text[k + 2:j - 1])
             k = j

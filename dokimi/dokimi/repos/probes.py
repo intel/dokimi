@@ -441,14 +441,14 @@ def _substitutions(part: str) -> tuple[list[str], str]:
     them: a substitution runs as its own command, so it is no word of this one."""
     codes: list[str] = []
     rest: list[str] = []
-    i = 0
+    i, padded = 0, part + ")"  # a ``$(`` that only the added ``)`` closes is unclosed: it ends at ``len(part)``
     while i < len(part):
         if part.startswith("$((", i):
             end = _close_of(part, i + 3)
             codes.extend(_substitutions(part[i + 3:end])[0])
             i = end + 2
         elif part.startswith("$(", i):
-            end = _close_of(part, i + 2)
+            end = substitution_end(padded, i + 2) - 1 if "case" in part[i + 2:(end := _close_of(part, i + 2))] else end  # only a ``case`` can move the end; ``_close_of`` stops at too deep a nesting
             codes.append(part[i + 2:end])
             rest.append("_substitution_")
             i = end + 1
