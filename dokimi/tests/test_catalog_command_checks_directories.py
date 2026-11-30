@@ -84,3 +84,8 @@ def test_a_prefix_install_into_a_variable_directory_is_found_from_it():
     assert not _reports_npx_tsc("pnpm -C $P add typescript@5.9.3\ncd $P\nnpx tsc --version\n")
     assert not _reports_npx_tsc("npm install --prefix ~/t typescript@5.9.3\ncd ~/t\nnpx tsc --version\n")
     assert _reports_npx_tsc("npm install --prefix \"$P\" typescript@5.9.3\ncd '$P'\nnpx tsc --version\n")
+
+
+def test_npx_in_a_child_directory_finds_the_typescript_installed_above_it():
+    """#1317: `npx` looks up the tree for `node_modules/.bin`, so `cd src; npx tsc` finds the parent's typescript."""
+    assert _findings_in([("run.sh", "npm install typescript@5.9.3\nmkdir -p src\ncd src\nnpx tsc --version\n")]) == []

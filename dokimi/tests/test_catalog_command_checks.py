@@ -996,7 +996,3 @@ def test_a_quoted_cd_target_is_followed_to_its_closing_quote():
     found = _findings_in([("run.sh", 'cd "tools"\nnpm install typescript@5.9.3\ncd "../other"\nnpx tsc --noEmit\n')])
     assert any(code == "install-unpinned" and "npx tsc" in msg for code, msg in found)
 
-
-def test_npx_in_a_child_directory_finds_the_typescript_installed_above_it():
-    """#1317: `npx` looks up the tree for `node_modules/.bin`, so `cd src; npx tsc` finds the parent's typescript."""
-    assert _findings_in([("run.sh", "npm install typescript@5.9.3\nmkdir -p src\ncd src\nnpx tsc --version\n")]) == []
