@@ -15,7 +15,8 @@
         "ok": {"type": "integer", "minimum": 0},
         "unresolved": {"type": "integer", "minimum": 0},
         "fail": {"type": "integer", "minimum": 0},
-        "total": {"type": "integer", "minimum": 0}
+        "total": {"type": "integer", "minimum": 0},
+        "ignored": {"type": "integer", "minimum": 1, "description": "How many of the `unresolved` claims are `unresolved_ignored` (a `.dokimi/scan.toml` [[ignore]] entry matched). Absent when none is; `unresolved` still counts them."}
       }
     }
   },
