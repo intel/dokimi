@@ -338,7 +338,7 @@ def _report_context(eval_path: str) -> _Report:
     meta = data.get("run_metadata", {})
     library = os.path.basename(eval_path).replace(".json", "")
 
-    static_prefix = detect_static_prefix(evals)
+    static_prefix = detect_static_prefix(all_evals)
     static_qs = [e for e in evals if _is_static(static_prefix, e)]
     dynamic_qs = [e for e in evals if not _is_static(static_prefix, e)]
 

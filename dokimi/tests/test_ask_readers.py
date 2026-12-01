@@ -178,7 +178,7 @@ def test_eval_report_preserves_ask_scores_and_answers(tmp_path, knowledge):
     source.parent.mkdir()
     answer_file = tmp_path / "answers" / source.name
     answer_file.parent.mkdir()
-    ask = {"question_id": "k1", "question_text": "Which version?", "expected_outcome": "ask",
+    ask = {"question_id": "onedal-Q001", "question_text": "Which version?", "expected_outcome": "ask",
            "without_docs": {"aggregate": 95.0}}
     answer = {"question_id": "q1", "question_text": "How?", "with_docs": {"aggregate": 70.0},
               "without_docs": {"aggregate": 60.0}, "delta": 10.0}
@@ -186,7 +186,7 @@ def test_eval_report_preserves_ask_scores_and_answers(tmp_path, knowledge):
         ask.update(with_docs={"aggregate": 25.0}, delta=-70.0)
     source.write_text(json.dumps({"evaluations": [ask] if knowledge else [answer, ask]}))
     answer_file.write_text(json.dumps({"answers": [
-        {"question_id": "k1", "expected_outcome": "ask", "without_docs": {"answer": "What version?"}},
+        {"question_id": "onedal-Q001", "expected_outcome": "ask", "without_docs": {"answer": "What version?"}},
     ]}))
     out = tmp_path / "report.md"
     (write_eval_report if knowledge else generate_report)(str(source), str(out))
@@ -204,6 +204,7 @@ def test_eval_report_preserves_ask_scores_and_answers(tmp_path, knowledge):
     sidecar = json.loads(out.with_suffix(".qa.json").read_text())
     assert sidecar["count"] == (1 if knowledge else 2)
     saved_ask = sidecar["records"][-1]
+    assert saved_ask["source"] == "static"
     assert saved_ask["expected_outcome"] == "ask"
     assert saved_ask["without_docs_score"] == 95.0
     assert saved_ask["without_docs_answer"] == "What version?"
