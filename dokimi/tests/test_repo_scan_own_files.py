@@ -126,6 +126,23 @@ def test_a_manifest_that_is_a_link_in_the_tree_is_skipped_through_its_target(tmp
     assert _status(_scan(capsys, root), "repo_manifest") == "unresolved_identifier"
 
 
+def test_a_virtual_manifest_path_naming_code_does_not_hide_that_code_when_the_file_is_outside(tmp_path, capsys):
+    files = {k: v for k, v in TREE.items() if k != MANIFEST}
+    root = _write(tmp_path / "repo", {**files, "AGENTS.md": "Use `real_name`.\n"})
+    outside = _write(tmp_path / "outside", {"scan.yaml": TREE[MANIFEST]}) / "scan.yaml"
+    data = _scan(capsys, root, "--manifest-file", str(outside), manifest=("--manifest", "src/real.py"))
+    assert _status(data, "real_name") == "ok"
+
+
+def test_a_link_at_the_virtual_manifest_path_does_not_hide_its_code_target(tmp_path, capsys):
+    files = {k: v for k, v in TREE.items() if k != MANIFEST}
+    root = _write(tmp_path / "repo", {**files, "AGENTS.md": "Use `real_name`.\n"})
+    (root / "virtual.yaml").symlink_to("src/real.py")
+    outside = _write(tmp_path / "outside", {"scan.yaml": TREE[MANIFEST]}) / "scan.yaml"
+    data = _scan(capsys, root, "--manifest-file", str(outside), manifest=("--manifest", "virtual.yaml"))
+    assert _status(data, "real_name") == "ok"
+
+
 def test_a_deeply_nested_data_file_is_read_as_code(tmp_path, capsys):
     root = _tree(tmp_path, FAIL)
     nested = '{"note":"repo_readiness.v1","items":' + "[" * 200_000 + "0" + "]" * 200_000 + ', "n": "old_helper"}'

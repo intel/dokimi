@@ -65,13 +65,14 @@ def _link_target(tree: RepoTree, path: str) -> tuple[str, ...]:
 
 def scan_repo(tree: RepoTree, manifest: RepoManifest, static: dict[str, Any] | None = None,
               typecheck: Check | None = None, also: tuple[str, ...] = (),
-              not_counted: tuple[str, ...] = (), manifest_files: tuple[str, ...] = ()) -> dict[str, Any]:
+              not_counted: tuple[str, ...] = (), manifest_files: tuple[str, ...] | None = None) -> dict[str, Any]:
     """The ``repo_readiness.v1`` payload (without ``schema_version``) for ``tree``.
 
     ``also`` names more files to scan as guidance, by path rather than glob: a file named so that matches nothing
     is no coverage warning.
-    ``manifest_files`` are the tree paths a ``--manifest-file`` was read from, when it lies in the tree: like the
-    manifest's own path, they are not code for the identifier check.
+    ``manifest_files`` are the tree paths the manifest was read from, none for a ``--manifest-file`` outside the
+    tree: they are not code for the identifier check. None means it was read from the tree at its own path (and
+    through a link there); a manifest read from elsewhere leaves that path, a virtual one, to the code.
     ``not_counted`` are the warnings of the rules the tree cannot list (a link to a directory): the scan is incomplete.
 
     ``static`` is the document the repository's ``static`` entry point wrote.
@@ -80,9 +81,11 @@ def scan_repo(tree: RepoTree, manifest: RepoManifest, static: dict[str, Any] | N
     ``python_fence`` claims (§8.2); None leaves the Python fences unchecked.
     """
     files = guidance_files(tree, manifest, also)
+    if manifest_files is None:
+        manifest_files = (manifest.path, *_link_target(tree, manifest.path))
     scan = Scan(tree, frozenset(manifest.build_systems), repo_url=manifest.source_url, guidance=tuple(files),
                 guidance_globs=manifest.guidance_globs,
-                manifest_paths=(manifest.path, *_link_target(tree, manifest.path), *manifest_files))
+                manifest_paths=manifest_files)
     detected = not manifest.build_systems
     if detected:
         scan.adapters = frozenset(detect(scan))
