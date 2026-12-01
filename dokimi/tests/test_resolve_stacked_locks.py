@@ -258,6 +258,8 @@ def test_a_side_of_and_or_that_the_other_decides_is_read_but_not_evaluated(old: 
     ("python_full_version < '3.15.2'", "python_full_version < '3.15.3'", False),
     ("python_version >= '3.15'", "python_version >= '3.15' and python_version < '3.9999'", False),
     ("python_version >= '3.15'", "python_version > '3.14'", True),
+    ("python_version <= '4.0'", None, False),
+    ("python_full_version <= '4.0.2'", None, False),
 ])
 def test_a_marker_is_compared_beyond_the_newest_python_with_a_test_run(old: str, new: str | None, same: bool) -> None:
     """The locks are universal from 3.11 with no upper bound: a restriction above 3.14, or its removal, applies to environments the sampled minors 3.11 to 3.14 do not reach."""

@@ -239,7 +239,7 @@ def _environments(markers: list[str]) -> list[dict[str, str]]:
     for name in sorted(set(literals) - set(PLATFORM_VARS)):
         combos = [{**c, name: value} for c in combos for value in sorted(literals[name])]
     boundaries = {_version(text)[:3] for text in re.findall(r"['\"](\d+(?:\.\d+)+)['\"]", " ".join(markers))}
-    beyond = {(major, minor + step) for major, minor, *_ in boundaries if (major, minor) > MARKER_VERSIONS[-1] for step in (-1, 0)}
+    beyond = {(major, minor + step) for major, minor, *_ in boundaries if (major, minor) > MARKER_VERSIONS[-1] for step in (-1, 0, 1)}
     environments = []
     for major, minor in sorted({*MARKER_VERSIONS, *beyond, UNBOUNDED}):
         patches = {0, 99}
