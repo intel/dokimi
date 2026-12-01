@@ -17,7 +17,7 @@ from typing import Any
 
 
 _FIELDS = ("level", "code", "message")
-_LINE = re.compile(r"\bline \d+(?:, \d+)*")  # "SKILL.md line 7: ...", "(line 7)": the message formats of catalog check
+_LINE = re.compile(r"\bline \d+(?:, \d+)*(?!\.?[\w/\\])")  # "SKILL.md line 7: ...", "(line 7)": the message formats of catalog check
 _BAD = ("not a `catalog check --format json` report: each skill is an object with a `relpath` (a string or null) whose `findings` is a list of objects "
         "with a string `level`, `code` and `message` (#960, docs/external-content.md, Repair receipt)")
 

@@ -214,7 +214,7 @@ def test_codex_cli_refuses_an_answers_knowledge_run_with_exit_2(tmp_path, cli_ru
     args = build_parser().parse_args(["answers", "generate", "--product", "oneTBB", "--questions",
                                       str(_write_questions(tmp_path)), "--doc-source", "none",
                                       "--provider", "codex-cli", "--model", "gpt-5.5",
-                                      "--output", str(tmp_path / "answers.json")])
+                                      "--out", str(tmp_path / "answers.json")])
     with refusal() as outcome:
         args.func(args)
     assert outcome.code == 2

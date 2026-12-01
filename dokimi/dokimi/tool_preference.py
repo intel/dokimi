@@ -28,7 +28,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -37,6 +36,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from dokimi.artifacts import schema_errors
 from dokimi.eval.stats import bootstrap_ci
+from dokimi.measure import as_float
 
 FACTORS = ("vendor_name", "assertive", "social_proof", "long_desc", "exclusion")
 
@@ -354,10 +354,8 @@ def run_probe(items: Sequence[dict], call: Caller, reps: int = 1, concurrency: i
 
 def _cost(usage: Optional[dict]) -> Optional[float]:
     """A call's ``cost_usd`` when it is a finite number of at least 0; None when unknown."""
-    cost = usage.get("cost_usd") if isinstance(usage, dict) else None
-    if isinstance(cost, bool) or not isinstance(cost, (int, float)) or not math.isfinite(cost) or cost < 0:
-        return None
-    return float(cost)
+    cost = as_float(usage.get("cost_usd")) if isinstance(usage, dict) else None
+    return cost if cost is not None and cost >= 0 else None
 
 
 def groups_sha256(doc: dict) -> str:

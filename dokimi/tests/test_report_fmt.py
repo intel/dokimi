@@ -25,6 +25,7 @@ import pytest
 from dokimi.eval.arm_summary import TOOL_COUNTS
 from dokimi.report import fmt
 from dokimi.report.arms_report import render_arms_report
+from dokimi.report.eval_report import generate_report as generate_eval_report
 from dokimi.report.exploration_report import render_exploration_metrics, render_explore_report
 from dokimi.report.generator import ReportGenerator
 from dokimi.report.model_compare import generate_section_report
@@ -359,3 +360,50 @@ def test_plain_prints_any_stored_value_but_none():
 
 def test_verdict_keeps_unknown_apart_from_no():
     assert [fmt.verdict(v) for v in (None, True, False)] == ["—", "yes", "no"]
+
+
+def test_the_eval_report_has_every_section_in_order_with_its_rows(tmp_path):
+    """``generate_report`` on one golden static and one generated question: each section and its rows."""
+    rows = [
+        {"question_id": "lib-Q001", "question_text": "Static?", "difficulty": "easy", "delta": 20.0,
+         "with_docs": {"aggregate": 80.0}, "without_docs": {"aggregate": 60.0}, "diagnosis": {"label": "docs_helped"}},
+        {"question_id": "gen-1", "question_text": "Generated?", "difficulty": "hard", "delta": -10.0,
+         "with_docs": {"aggregate": 40.0}, "without_docs": {"aggregate": 50.0}, "diagnosis": {"label": "low_relevance"}},
+    ]
+    path = tmp_path / "eval" / "lib.json"
+    path.parent.mkdir()
+    path.write_text(json.dumps({"judge_model": "j", "evaluations": rows}), encoding="utf-8")
+    md, qa = tmp_path / "lib.md", tmp_path / "lib.qa.json"
+    generate_eval_report(str(path), str(md), str(qa))
+    text = md.read_text(encoding="utf-8")
+
+    assert text.startswith("# lib Documentation Quality Report\n")
+    sections: dict[str, list[str]] = {}
+    for line in text.split("\n"):
+        if line.startswith("## "):
+            sections[line[3:]] = []
+        elif sections:
+            sections[list(sections)[-1]].append(line)
+    assert list(sections) == [
+        "Run Configuration", "How to Read This Report", "Summary", "Statistical Significance",
+        "Breakdown: Dynamic vs Static", "Breakdown by Difficulty", "Diagnosis",
+        "Top 15 — Context Helped Most", "Bottom 15 — Biggest Degradations", "Baseline Weak Spots",
+        "Full Q&A Table — Golden Static Questions", "Full Q&A Table — Dynamic Generated Questions",
+        "Key Observations & Recommendations",
+    ]
+    static_row = "| lib-Q001 | 🔵 static | **+20.0** | 80.0 | 60.0 | easy | Static? |"
+    gen_row = "| gen-1 | 🟡 gen | **-10.0** | 40.0 | 50.0 | hard | Generated? |"
+    assert "| Total questions | 2 (1 dynamic + 1 golden static) |" in sections["Run Configuration"]
+    assert "| 🟡 Low relevance | 1 | 50% |" in sections["Diagnosis"]
+    assert sections["Top 15 — Context Helped Most"][2:4] == [static_row, gen_row]
+    assert sections["Bottom 15 — Biggest Degradations"][2:4] == [gen_row, static_row]
+    assert sections["Baseline Weak Spots"][4:6] == [
+        "| gen-1 | 🟡 gen | **50.0** | 40.0 | hard | Generated? |",
+        "| lib-Q001 | 🔵 static | **60.0** | 80.0 | easy | Static? |",
+    ]
+    assert sections["Full Q&A Table — Golden Static Questions"][2:] == [
+        "| lib-Q001 | easy | 80.0 | 60.0 | +20.0 | Static? |", ""]
+    assert sections["Full Q&A Table — Dynamic Generated Questions"][2:] == [
+        "| gen-1 | hard | 40.0 | 50.0 | -10.0 | Generated? |", ""]
+    records = json.loads(qa.read_text(encoding="utf-8"))["records"]
+    assert [(rec["question_id"], rec["source"]) for rec in records] == [("lib-Q001", "static"), ("gen-1", "dynamic")]
