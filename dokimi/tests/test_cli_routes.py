@@ -120,6 +120,7 @@ PAID_PATHS = {
     ("skill", "novelty", "probe"),
     ("skill", "shorten"),
     ("skill", "routing"),
+    ("skill", "sensitivity"),
     ("repo", "reach"),
     ("repo", "skill-reach"),
     ("repo", "run"),

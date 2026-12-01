@@ -22,7 +22,7 @@ if TYPE_CHECKING:
 from dokimi.atomic_write import write_text_atomic
 from dokimi import cli_flags
 from dokimi import docker_cmd
-from dokimi.exit_codes import EXIT_INFRA
+from dokimi.exit_codes import EXIT_INCONCLUSIVE, EXIT_INFRA
 from dokimi.repos.harness_profile import DELEGATION_MODES
 from dokimi.repos.source import SourceArgumentError, tree_path
 from dokimi.utils import tree_digest
@@ -500,13 +500,16 @@ def _refuse_before_any_cell(ctx, tasks, option) -> None:
 
 
 def _exit_of_batch(summary: dict) -> None:
-    """A cell that crashed of the machinery is infrastructure (exit 5, §2.6), never a verdict; a refused cell, a budget
-    stop, a failed probe or a batch with no result is exit 1."""
+    """A cell that crashed of the machinery is infrastructure (exit 5, §2.6), never a verdict; a refused cell, a failed
+    probe or a batch with no result is exit 1. A budget stop alone is inconclusive (exit 3: the finished cells keep
+    their results); with an error or a failed probe too it is exit 1, a defect outranks an inconclusive result."""
     if any(err.get("infra") for err in summary["errors"]):
         sys.exit(EXIT_INFRA)
-    if summary["errors"] or summary["budget_stopped"] or summary["probe_failed"]:
+    if summary["errors"] or summary["probe_failed"]:
         sys.exit(1)
-    if not summary["ran"] and not summary["skipped"]:  # every cell unsupported: the batch holds no result
+    if summary["budget_stopped"] and (summary["ran"] or summary["skipped"]):
+        sys.exit(EXIT_INCONCLUSIVE)
+    if not summary["ran"] and not summary["skipped"]:  # every cell unsupported or not started: the batch holds no result
         print(f"✗ incomplete: no cell has a result ({summary['cells']} cells, {summary['unsupported']} unsupported)",
               file=sys.stderr)
         sys.exit(1)
@@ -666,7 +669,7 @@ _SOURCE_EXIT = (
     "(clone, fetch, revision) and "
 )
 CHECK_EXIT = _SOURCE_EXIT + "for a task that fails the check, or when no task was checked (every one a suite gap)."
-RUN_EXIT = _SOURCE_EXIT + "for a cell that crashed, a batch budget stop or an incomplete batch."
+RUN_EXIT = _SOURCE_EXIT + "for a cell that crashed or an incomplete batch; exit 3 when the batch budget alone left cells not started."
 
 
 def register(repo_sub, eval_sub, positive_int, source_help: str, cache_help: str) -> None:
