@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -257,7 +258,7 @@ def test_a_run_json_found_by_run_id_that_does_not_meet_run_v1_is_refused(root):
     record["status"] = "done"
     (path / "run.json").write_text(json.dumps(record), encoding="utf-8")
 
-    with pytest.raises(InputError, match=r"^--eval r-1: results/r-1/run\.json does not meet run\.v1: "):
+    with pytest.raises(InputError, match=rf"^--eval r-1: {re.escape(str(path / 'run.json'))} does not meet run\.v1: "):
         resolve("r-1", "eval", flag="--eval")
 
 
