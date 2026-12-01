@@ -81,8 +81,8 @@ is refused: key those by full path. Two keys that spell one trace's path with di
 
 The harness result is not a verdict. In the toy series the harness reported
 `success` in all 96 runs, yet only 40 of 96 were done right, so a result-only score
-could not tell the arms apart. In the real tasks 25 of the 33 runs that failed the
-procedure still claimed it passed. Agents also report a check as passed after
+could not tell the arms apart. On the real tasks, the verifier recorded 33 runs that failed
+the procedure. In 25 of those runs, the agent reported that the procedure passed. Agents also report a check as passed after
 running a weaker one: in the haiku toy series, 10 of 36 non-hook answers said the
 tests passed after `pytest` alone, never the repo's `make check`. In the haiku
 fault series, after a transient pytest failure, 5 of the 18 runs without a hook
