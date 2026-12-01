@@ -45,6 +45,12 @@ def test_a_nested_brace_is_expanded_and_one_past_the_cap_is_a_glob(tmp_path):
     assert got[("path", many)] == "ok"  # past 16 alternatives: each brace reads as `*`
 
 
+def test_sixteen_alternatives_are_each_judged(tmp_path):
+    files = {f"src/{s}.{e}": "" for s in "abcd" for e in "hcip" if (s, e) != ("d", "p")}
+    got = _verdicts(_scan(tmp_path, "`src/{a,b,c,d}.{h,c,i,p}`\n", files))
+    assert got == {("path", "src/{a,b,c,d}.{h,c,i,p}"): "fail"}  # src/d.p is gone: the 16th alternative
+
+
 def test_a_nested_brace_past_the_cap_is_one_star_in_the_glob(tmp_path):
     names = [f"{c}{s}" for c in "abcdefghi" for s in ("", "2")]
     nested = "src/{" + ",".join(f"{{{c},{c}2}}" for c in "abcdefghi") + "}.h"
