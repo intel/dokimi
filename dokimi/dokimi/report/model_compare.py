@@ -30,7 +30,7 @@ generate_section_report(runs, run_ids, section_name, treatment_arm=None,
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -749,7 +749,7 @@ def _pool_section(
             dropped = len(seen) - len(pooled_scores[label])
             note.append(
                 f"- **{label}** pools {len(present)} replicates: {', '.join(present)}; "
-                f"{dropped} question(s) dropped for not being scored in every replicate"
+                f"{dropped} question(s) dropped for not being scored in every replicate or having different text"
             )
         pooled_runs.append((label, pooled_run))
     return pooled_runs, [label for label, _ in pooled_runs], pooled_scores, note
@@ -761,7 +761,7 @@ def _common_scores(
     """The question ids every run scored with the same text (#1308), and each run's scores cut to them."""
     common = set.intersection(*({s["question_id"] for s in sc} for sc in raw_scores.values())) if raw_scores else set()
     pairs = {(s["question_id"], s["question_text"]) for sc in raw_scores.values() for s in sc if s.get("question_text")}
-    common -= {q for q, _ in pairs if sum(q == q2 for q2, _ in pairs) > 1}
+    common -= {q for q, n in Counter(q for q, _ in pairs).items() if n > 1}
     return common, {
         run_id: [s for s in raw_scores.get(run_id, []) if s["question_id"] in common] for run_id in run_ids
     }

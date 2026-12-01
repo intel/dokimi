@@ -35,6 +35,24 @@ def test_pooled_replicates_drop_an_id_with_different_text():
     out = "\n".join(generate_section_report([("a", run("create")), ("b", run("cancel"))], ["a", "b"],
                                             "Regular", pool_replicates=True))
     assert "Common questions evaluated: **0**" in out
+    assert "or having different text" in out
+
+
+def test_common_questions_many_ids_with_agreeing_text_stay_fast():
+    """#1308: the text check is linear: the number of id comparisons grows with the input, not its square."""
+    calls = [0]
+
+    class CountedId(str):
+        __hash__ = str.__hash__
+
+        def __eq__(self, other):
+            calls[0] += 1
+            return str.__eq__(self, other)
+
+    n = 300
+    rows = [{"question_id": CountedId(f"q{i}"), "question_text": f"t{i}"} for i in range(n)]
+    assert len(_common(rows, [dict(r) for r in rows])) == n
+    assert calls[0] < 20 * n
 
 
 def test_pooling_keeps_the_text_a_later_replicate_recorded():
