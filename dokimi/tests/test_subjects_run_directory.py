@@ -327,6 +327,27 @@ def test_a_work_output_dir_in_an_earlier_run_is_refused_before_any_cell_runs(sub
     assert sorted((p.as_posix(), p.read_bytes()) for p in (tmp_path / "results").rglob("*") if p.is_file()) == earlier
 
 
+@pytest.mark.parametrize(("name", "target"), [("task-runs.json", "run.json"), ("task-runs.md", "result.v1.json")])
+def test_a_work_file_symlinked_into_an_earlier_run_is_refused_before_any_cell_runs(subject, tmp_path, monkeypatch,
+                                                                                  name, target):
+    """The save follows a symlinked task-runs file, so one that points into an earlier run is refused too."""
+    _with_a_passing_task(subject, tmp_path, monkeypatch)
+    monkeypatch.setenv("DOKIMI_RUN_ID", "run-a")
+    _run(monkeypatch, "subjects", "run", str(subject), "--work-harnesses", "codex")
+    earlier = sorted((p.as_posix(), p.read_bytes()) for p in (tmp_path / "results").rglob("*") if p.is_file())
+    (tmp_path / "scratch").mkdir()
+    (tmp_path / "scratch" / name).symlink_to(tmp_path / "results" / "run-a" / target)
+    monkeypatch.setenv("DOKIMI_RUN_ID", "run-new")
+    monkeypatch.setattr(arm_runner_mod, "llm_call_with_usage", lambda *a, **k: pytest.fail("a cell ran"))
+
+    with refusal() as out:
+        _run(monkeypatch, "subjects", "run", str(subject), "--work-harnesses", "codex", "--work-output-dir", "scratch")
+
+    assert out.code == 2 and "--work-output-dir scratch is in another run's directory" in out.err
+    assert not (tmp_path / "results" / "run-new").exists()
+    assert sorted((p.as_posix(), p.read_bytes()) for p in (tmp_path / "results").rglob("*") if p.is_file()) == earlier
+
+
 def test_a_stop_during_the_work_keeps_the_verdicts_of_the_cells_before_it(subject, tmp_path, monkeypatch):
     """docs/run-directories.md: a stop leaves "the cells left" not_run, so a work cell that finished before it
     keeps its verdict."""

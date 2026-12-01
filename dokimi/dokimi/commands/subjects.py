@@ -24,6 +24,10 @@ from dokimi.defaults import (
 from dokimi.judge_rule import apply_default_judge, follow_answerer_cli, refuse_judge_model
 from dokimi.utils import InputError
 
+# The work's task_runs artifact and its report, in --work-output-dir (else <run directory>/work).
+TASK_RUNS_FILE = "task-runs.json"
+TASK_RUNS_REPORT = "task-runs.md"
+
 
 def cmd_subjects_list(args: argparse.Namespace) -> None:
     """List subject descriptors below a root directory."""
@@ -264,15 +268,17 @@ def _refuse_copies_into_a_run(args: argparse.Namespace) -> None:
 
 
 def _refuse_work_in_another_run(args: argparse.Namespace) -> None:
-    """A --work-output-dir in (or under) a directory holding a ``run.json`` would replace that run's listed task_runs."""
+    """A --work-output-dir in (or under) a directory holding a ``run.json`` would replace that run's listed task_runs;
+    so would a ``task-runs.json`` / ``.md`` in it that is a symlink into one (the save follows it)."""
     from dokimi.runs.rundir import RUN_FILE
 
     if not args.work_output_dir:
         return
     work_dir = Path(args.work_output_dir)
     try:
-        real = work_dir.resolve()  # resolved: a '..' or a symlink may lead into one
-        inside = any((parent / RUN_FILE).exists() for parent in (real, *real.parents))
+        # resolved: a '..' or a symlink may lead into one
+        reals = [path.resolve() for path in (work_dir, work_dir / TASK_RUNS_FILE, work_dir / TASK_RUNS_REPORT)]
+        inside = any((parent / RUN_FILE).exists() for real in reals for parent in (real, *real.parents))
     # A symlink loop raises RuntimeError before Python 3.13.
     except (OSError, RuntimeError) as exc:
         raise InputError(f"cannot resolve --work-output-dir {work_dir}: {exc}") from exc
@@ -590,7 +596,7 @@ def _run_subject_work(descriptor, args: argparse.Namespace, *, out_dir: Path, ta
     from dokimi.report.task_runs_report import render_task_runs_report
 
     work_dir = Path(args.work_output_dir) if args.work_output_dir else out_dir / "work"
-    task_runs_path = work_dir / "task-runs.json"
+    task_runs_path = work_dir / TASK_RUNS_FILE
     runner = TaskSuiteRunner(
         tasks=tasks,
         harnesses=harnesses,
@@ -610,7 +616,7 @@ def _run_subject_work(descriptor, args: argparse.Namespace, *, out_dir: Path, ta
         artifact = runner.run()
     except PreflightError as exc:
         raise SystemExit(f"Error: {exc}") from None
-    task_runs_md = task_runs_path.with_suffix(".md")
+    task_runs_md = work_dir / TASK_RUNS_REPORT
     with exit_on_unwritable(task_runs_path):
         save_artifact("task_runs", artifact, task_runs_path)
     with exit_on_unwritable(task_runs_md):
