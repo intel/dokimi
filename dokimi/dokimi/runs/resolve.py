@@ -1,0 +1,155 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""From a run to the artifact a command reads: ``--eval RUN`` for ``--eval FILE`` (#94 §2.3, R2).
+
+A command that reads an earlier result takes the file, as before, or the run that wrote it: a
+run's directory, or the ``run_id`` or name of a run directory under the runs root. The run's
+``run.json`` (``run.v1``) lists its artifacts by kind, and :func:`resolve` picks the one of the
+kind the command reads. Rules and errors: ``docs/runs.md``.
+"""
+
+from __future__ import annotations
+
+import os
+import stat
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from dokimi.artifacts import is_run_id, schema_errors
+from dokimi.runs.rundir import RUN_FILE
+from dokimi.runs.scan import (
+    Unreadable,
+    existing_root,
+    load_document,
+    lookup,
+    plain,
+    read_error_reason,
+    scan,
+    select,
+)
+from dokimi.utils import InputError
+
+
+@dataclass(frozen=True)
+class _Run:
+    """A run directory and its ``run.json``."""
+
+    path: Path
+    record: dict[str, Any]
+
+
+def resolve(ref: str, kind: str, *, flag: str) -> str:
+    """The path a command reads for ``ref``, given to ``flag``: its ``kind`` artifact when ``ref``
+    names a run, else ``ref`` itself.
+
+    A file at ``ref`` wins, so a path reads as before; so does a missing path that cannot be a
+    run id (``eval/x.json``), for the reader's own error. A directory holding a ``run.json`` is
+    that run. Any other ``ref`` with a run id's characters names the run under the runs root
+    whose ``run.json`` has it as ``run_id`` or ``name``; a directory that is no run is ``ref``.
+
+    Raises:
+        InputError: no run has that ``run_id`` or name (or there is no runs root), or two have;
+            the run has not ended ``complete`` (its artifacts may cover part of it: their path
+            still reads them); its ``run.json`` cannot be read or does not meet ``run.v1``; it
+            lists no ``kind`` artifact, more than one, or one whose file is not there.
+    """
+    found = _stat(ref)
+    if found is not None and not stat.S_ISDIR(found.st_mode):
+        return ref
+    named = f"{flag} {plain(ref)}"
+    if found is not None and _stat(os.path.join(ref, RUN_FILE)) is not None:
+        run = _read_run(Path(ref) / RUN_FILE, named)
+    elif is_run_id(ref):
+        match = _find_run(ref, named, is_dir=found is not None)
+        if match is None:
+            return ref
+        run = match
+    else:
+        return ref
+    return str(_artifact(run, kind, named))
+
+
+def _stat(path: str) -> os.stat_result | None:
+    """What :func:`~dokimi.runs.scan.lookup` finds at ``path``; ``None`` also when it cannot look."""
+    try:
+        return lookup(path)
+    except (OSError, ValueError):  # no permission, a NUL in the path: the reader reports it
+        return None
+
+
+def _read_run(path: Path, named: str) -> _Run:
+    """The run whose ``run.json`` is at ``path``, checked against ``run.v1``."""
+    try:
+        record = load_document(path, "run.v1")
+    except (OSError, ValueError, RecursionError) as exc:
+        raise InputError(f"{named}: {plain(str(path))}: {read_error_reason(exc)}") from exc
+    return _checked(path, record, named)
+
+
+def _checked(path: Path, record: dict[str, Any], named: str) -> _Run:
+    errors = schema_errors("run.v1", record)
+    if errors:
+        raise InputError(f"{named}: {plain(str(path))} does not meet run.v1: {plain(errors[0])}")
+    return _Run(path.parent, record)
+
+
+def _find_run(ref: str, named: str, *, is_dir: bool) -> _Run | None:
+    """The run under the runs root whose ``run_id`` or ``name`` is ``ref``; ``None`` when none is
+    and ``ref`` is a directory."""
+    try:
+        root = existing_root().path
+    except InputError as exc:
+        if is_dir:
+            return None
+        raise InputError(f"{named}: no file of that name, and {exc}") from exc
+    result = scan(root)
+    matches = []
+    for artifact in select(result.artifacts, ["run"]):
+        path = root / artifact.path
+        try:
+            record = load_document(path, "run.v1")
+        except (OSError, ValueError, RecursionError) as exc:  # changed since the scan
+            result.unreadable.append(Unreadable(artifact.path, read_error_reason(exc), "run.v1"))
+            continue
+        if ref in (record.get("run_id"), record.get("name")):
+            matches.append((path, record))
+    if len(matches) > 1:
+        listed = ", ".join(plain(str(path.parent)) for path, _ in matches)
+        raise InputError(f"{named}: {len(matches)} runs under {plain(str(root))}/ have that run_id "
+                         f"or name ({listed}): give the directory of one")
+    if matches:
+        return _checked(*matches[0], named)
+    if is_dir:
+        return None
+    where = f"no file of that name, and no run under {plain(str(root))}/ has it as its run_id or name"
+    if result.unreadable:
+        first = result.unreadable[0]
+        where += (f" ({len(result.unreadable)} entries could not be read, the first "
+                  f"{plain(first.path.as_posix())}: {plain(first.reason)})")
+    raise InputError(f"{named}: {where}")
+
+
+def _artifact(run: _Run, kind: str, named: str) -> Path:
+    """The one ``kind`` artifact a complete ``run`` lists; it must be a file."""
+    record = run.record
+    listed = [a["path"] for a in record["artifacts"] if a["kind"] == kind]
+    where = plain(str(run.path))
+    if record["status"] != "complete":
+        stop = f", {record['stop']['reason']}" if record["stop"] else ""
+        files = f" ({plain(', '.join(str(run.path / p) for p in listed))})" if listed else ""
+        raise InputError(f"{named}: run {where} is not complete ({record['status']}{stop}), so its "
+                         f"{kind} may cover only part of it: give the file's path{files} to read it anyway")
+    if not listed:
+        kinds = ", ".join(sorted({a["kind"] for a in record["artifacts"]})) or "none"
+        raise InputError(f"{named}: run {where} has no {kind} artifact (it lists: {kinds})")
+    if len(listed) > 1:
+        raise InputError(f"{named}: run {where} has {len(listed)} {kind} artifacts "
+                         f"({plain(', '.join(listed))}): give the path of one")
+    path = run.path / listed[0]
+    found = _stat(str(path))
+    if found is None or not stat.S_ISREG(found.st_mode):
+        raise InputError(f"{named}: run {where} lists its {kind} as {plain(listed[0])}, "
+                         "which is not a file there")
+    return path

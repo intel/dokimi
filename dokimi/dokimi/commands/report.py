@@ -96,6 +96,9 @@ def _generate_eval_report(eval_path: str, out_path: str) -> None:
 def cmd_report_eval(args: argparse.Namespace) -> None:
     """Generate quality report from eval JSON (dynamic vs static breakdown)."""
     from dokimi.records import RecordError
+    from dokimi.runs.resolve import resolve
+
+    args.eval = resolve(args.eval, "eval", flag="--eval")
 
     if args.out:
         out = args.out
@@ -217,7 +220,8 @@ def register(sub, positive_int) -> None:
     # report eval — lightweight, no questions needed
     eval_r_p = report_sub.add_parser("eval", help="Generate quality report from eval JSON (dynamic vs static breakdown)")
     eval_r_p.add_argument("--product", required=True, help="Product name (e.g., oneDAL)")
-    eval_r_p.add_argument("--eval", required=True, help="Path to eval JSON file")
+    eval_r_p.add_argument("--eval", required=True,
+                          help="Eval JSON file, or a run (its directory, run_id or name) whose eval to read")
     cli_flags.add(eval_r_p, "run_name", "--name", default=None, dest="run_id", metavar="NAME",
                   help="Run name (e.g. gpt4o). Auto-sets output path.")
     eval_r_p.add_argument("--out", default=None, help="Output .md file (default: results/{product}/reports/{product}_full.md)")
