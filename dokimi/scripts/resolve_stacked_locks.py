@@ -127,6 +127,8 @@ def _compare(left: str, op: str, right: str, version: bool) -> bool:
         raise ValueError(f"the {op} operator is not evaluated")
     if op == "===":
         return left == right
+    if not version and op not in ("==", "!="):
+        raise ValueError(f"the {op} operator orders only versions, not {left!r} and {right!r}")
     a: Any = _version(left) if version else left
     b: Any = _version(right) if version else right
     if version:

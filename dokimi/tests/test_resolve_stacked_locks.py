@@ -187,6 +187,8 @@ def test_a_resolve_with_the_same_versions_and_markers_keeps_the_original_bytes(m
     (" ; platform_machine in 'riscv64,loongarch64'", " ; platform_machine == 'riscv64,loongarch64'"),
     (" ; os_name == 'posix'", " ; os_name == 'posix' and sys_platform != 'aix'"),
     (" ; python_version === '3.12.0'", " ; python_version == '3.12'"),
+    (" ; platform_machine > 'AMD64'", " ; platform_machine > 'AMD64' or platform_machine == 'arm64'"),
+    (" ; platform_machine < 'x86_64'", " ; platform_machine < 'x86_64' or platform_machine == 'x86_64'"),
 ])
 def test_a_resolve_that_changes_where_a_pin_applies_keeps_the_new_file(old: str, new: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """A dependency now required on every Python (the marker dropped), or a restriction that differs on a supported environment, is a change; a marker that cannot be read is kept too."""
