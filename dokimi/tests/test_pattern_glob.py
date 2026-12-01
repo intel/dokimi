@@ -1,0 +1,183 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""#1384: a pattern the user gives (``trace consistency --arm``, session paths, ``--header``, ``--shared-lib``) expands
+as ``glob.glob(pattern, recursive=True)`` does, and a directory it has to list but cannot is an error, not a smaller set."""
+
+from __future__ import annotations
+
+import glob
+import os
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+
+import pytest
+
+from dokimi.cli import build_parser
+from dokimi.novelty.symbols import _files
+from dokimi.pattern_glob import expand, has_magic
+from dokimi.utils import InputError
+
+needs_modes = pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0,
+                                 reason="root lists a mode 111 directory")
+
+
+@contextmanager
+def _mode(path: Path, mode: int) -> Iterator[None]:
+    path.chmod(mode)
+    try:
+        yield
+    finally:
+        path.chmod(0o755)
+
+
+def _tree(root: Path) -> None:
+    for name in ("docs/top.md", "docs/sub/a.md", "docs/sub/deep/b.md", "docs/.hid/c.md", "docs/.dot.md",
+                 "x/docs/y.md", "inc[1]/h.h", "a/b/c.txt", "a/b2/c.txt", "top.txt"):
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("x", encoding="utf-8")
+
+
+PATTERNS = ["docs/**/*.md", "docs/**", "docs/**/", "**", "**/*.md", "*/docs/*.md", "docs/*.md", "docs/.*",
+            "docs/.*/*.md", "docs/sub/a.md", "docs/sub/", "docs/s*/", "docs/*/a.md", "a/*/c.txt", "a/b?/c.txt",
+            "docs/[st]*/*.md", "inc[[]1]/*.h", "inc[1]/h.h", "*", "docs//top.md", "docs/**/deep/*.md",
+            "docs/**/**/*.md", "nope/**/*.md", "docs/nope*", "docs/top.md/*", "./docs/*.md"]
+
+
+@pytest.mark.parametrize("pattern", PATTERNS)
+def test_a_listable_tree_gives_what_glob_gives_sorted(tmp_path: Path, monkeypatch, pattern: str):
+    _tree(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    assert expand(pattern) == sorted(set(glob.glob(pattern, recursive=True)))
+    absolute = f"{tmp_path}/{pattern}"
+    assert expand(absolute) == sorted(set(glob.glob(absolute, recursive=True)))
+
+
+def test_a_linked_directory_is_followed_as_glob_follows_it(tmp_path: Path):
+    _tree(tmp_path)
+    os.symlink(tmp_path / "docs" / "sub", tmp_path / "docs" / "link")
+    os.symlink(tmp_path / "nowhere", tmp_path / "docs" / "dangling")
+    for pattern in (f"{tmp_path}/docs/**/*.md", f"{tmp_path}/docs/link/*.md", f"{tmp_path}/docs/dangling*"):
+        assert expand(pattern) == sorted(set(glob.glob(pattern, recursive=True)))
+    assert str(tmp_path / "docs/link/a.md") in expand(f"{tmp_path}/docs/**/*.md")
+
+
+def test_has_magic_is_glob_s_wildcard_set():
+    assert [has_magic(t) for t in ("a/b.md", "a/*.md", "a?", "a[1]", "a/**")] == [False, True, True, True, True]
+
+
+@needs_modes
+def test_a_directory_the_double_star_must_list_but_cannot_raises_its_error(tmp_path: Path):
+    _tree(tmp_path)
+    pattern = f"{tmp_path}/docs/**/*.md"
+    listable = expand(pattern)
+    with _mode(tmp_path / "docs" / "sub", 0o111):
+        assert glob.glob(pattern, recursive=True) != listable  # glob drops sub/a.md without a word
+        with pytest.raises(PermissionError) as raised:
+            expand(pattern)
+    assert raised.value.filename == str(tmp_path / "docs" / "sub")
+    assert expand(pattern) == listable
+
+
+@needs_modes
+def test_a_directory_a_magic_segment_must_list_but_cannot_raises(tmp_path: Path):
+    _tree(tmp_path)
+    with _mode(tmp_path / "docs", 0o111):
+        with pytest.raises(PermissionError) as raised:
+            expand(f"{tmp_path}/docs/*.md")
+    assert raised.value.filename == str(tmp_path / "docs")
+
+
+@needs_modes
+def test_a_magic_segment_early_in_the_pattern_lists_only_the_directories_it_has_to(tmp_path: Path):
+    _tree(tmp_path)
+    (tmp_path / "other").mkdir()
+    with _mode(tmp_path / "other", 0o111):  # passed through by a literal ``docs``: statted, not listed
+        assert expand(f"{tmp_path}/*/docs/*.md") == [str(tmp_path / "x/docs/y.md")]
+
+
+@needs_modes
+def test_a_directory_only_a_literal_segment_passes_through_is_not_listed(tmp_path: Path):
+    _tree(tmp_path)
+    with _mode(tmp_path / "docs" / "sub", 0o111):
+        assert expand(f"{tmp_path}/docs/sub/a.md") == [str(tmp_path / "docs/sub/a.md")]
+        assert expand(f"{tmp_path}/docs/*/a.md") == [str(tmp_path / "docs/sub/a.md")]
+        assert expand(f"{tmp_path}/docs/*.md") == [str(tmp_path / "docs/top.md")]
+    with _mode(tmp_path / "docs", 0o311):
+        assert expand(f"{tmp_path}/docs/sub/a.md") == [str(tmp_path / "docs/sub/a.md")]
+
+
+@needs_modes
+def test_a_hidden_directory_the_double_star_skips_is_not_listed(tmp_path: Path):
+    _tree(tmp_path)
+    with _mode(tmp_path / "docs" / ".hid", 0o111):
+        assert expand(f"{tmp_path}/docs/**/*.md") == sorted(set(glob.glob(f"{tmp_path}/docs/**/*.md", recursive=True)))
+        with pytest.raises(PermissionError):
+            expand(f"{tmp_path}/docs/.*/*.md")
+
+
+def test_a_directory_that_is_not_there_lists_nothing(tmp_path: Path):
+    assert expand(f"{tmp_path}/nope/**/*.md") == [] == expand(f"{tmp_path}/nope*/a")
+
+
+def _arm_args(pattern: str):
+    return build_parser().parse_args(["trace", "consistency", "--arm", f"base={pattern}"])
+
+
+@needs_modes
+def test_trace_arm_refuses_a_directory_it_cannot_list(tmp_path: Path, capsys):
+    for name in ("top", "sub/a"):
+        (tmp_path / "runs" / f"{name}.jsonl").parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / "runs" / f"{name}.jsonl").write_text("{}\n", encoding="utf-8")
+    from dokimi.commands.context import _trace_arms
+
+    args = _arm_args(f"{tmp_path}/runs/**/*.jsonl")
+    assert _trace_arms(args) == {"base": [str(tmp_path / "runs/sub/a.jsonl"), str(tmp_path / "runs/top.jsonl")]}
+    with _mode(tmp_path / "runs" / "sub", 0o111):
+        with pytest.raises(InputError) as raised:
+            _trace_arms(args)
+        with pytest.raises(InputError):
+            args.func(args)
+    message = str(raised.value)
+    assert f"cannot list the directory {tmp_path / 'runs' / 'sub'}" in message and message.startswith("--arm ")
+    capsys.readouterr()
+
+
+def test_trace_arm_with_no_match_is_still_the_pattern_itself(tmp_path: Path):
+    from dokimi.commands.context import _trace_arms
+
+    pattern = f"{tmp_path}/none/*.jsonl"
+    assert _trace_arms(_arm_args(pattern)) == {"base": [pattern]}
+
+
+@needs_modes
+def test_session_paths_refuse_a_directory_they_cannot_list(tmp_path: Path):
+    from dokimi.commands.context import _session_paths
+
+    (tmp_path / "logs" / "sub").mkdir(parents=True)
+    (tmp_path / "logs" / "top.jsonl").write_text("{}\n", encoding="utf-8")
+    (tmp_path / "logs" / "sub" / "a.jsonl").write_text("{}\n", encoding="utf-8")
+    pattern = f"{tmp_path}/logs/**/*.jsonl"
+    assert len(_session_paths([pattern])) == 2
+    with _mode(tmp_path / "logs" / "sub", 0o111):
+        with pytest.raises(InputError) as raised:
+            _session_paths([pattern])
+    assert f"cannot list the directory {tmp_path / 'logs' / 'sub'}" in str(raised.value)
+    assert str(raised.value).startswith("session path ")
+
+
+@needs_modes
+def test_header_and_library_patterns_refuse_a_directory_they_cannot_list(tmp_path: Path):
+    for name in ("docs/top.h", "docs/sub/a.h"):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text("x", encoding="utf-8")
+    pattern = f"{tmp_path}/docs/**/*.h"
+    assert [p.name for p in _files([pattern], "header")] == ["a.h", "top.h"]
+    for flag in ("header", "library"):
+        with _mode(tmp_path / "docs" / "sub", 0o111):
+            with pytest.raises(InputError) as raised:
+                _files([pattern], flag)
+        assert flag != "header" or str(raised.value).startswith("--header ")
+        assert f"cannot list the directory {tmp_path / 'docs' / 'sub'}" in str(raised.value)

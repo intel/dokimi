@@ -1,0 +1,106 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""Expand a path pattern a user gives like ``glob.glob(pattern, recursive=True)``, but raise the OSError of a directory
+the pattern has to list instead of skipping it, so a command never runs on a smaller set than the tree holds."""
+
+from __future__ import annotations
+
+import errno
+import fnmatch
+import os
+import re
+from collections.abc import Iterator
+
+_MAGIC = re.compile(r"[*?\[]")
+#: Errors of a path that is not there (or not a directory, or a link that loops): ``glob`` lists nothing for it too.
+_ABSENT = frozenset({errno.ENOENT, errno.ENOTDIR, errno.ELOOP, errno.ENAMETOOLONG})
+
+
+def has_magic(text: str) -> bool:
+    """True when ``text`` holds a character ``glob`` reads as a wildcard."""
+    return _MAGIC.search(text) is not None
+
+
+def _names(directory: str, dironly: bool) -> list[str]:
+    """The names in ``directory`` (directories only when ``dironly``, a link to one counted). A directory that is not
+    there lists nothing, as for ``glob``; one that cannot be listed raises its OSError."""
+    try:
+        with os.scandir(directory or os.curdir) as entries:
+            return [entry.name for entry in entries if not dironly or _is_dir(entry)]
+    except OSError as exc:
+        if exc.errno in _ABSENT:
+            return []
+        raise
+
+
+def _is_dir(entry: os.DirEntry[str]) -> bool:
+    try:
+        return entry.is_dir()
+    except OSError:
+        return False
+
+
+def _below(directory: str, dironly: bool) -> Iterator[str]:
+    """Every name below ``directory``, as paths relative to it, hidden names and what is under them left out."""
+    for name in _names(directory, dironly):
+        if name.startswith("."):
+            continue
+        yield name
+        path = os.path.join(directory, name) if directory else name
+        if os.path.isdir(path):
+            for rest in _below(path, dironly):
+                yield os.path.join(name, rest)
+
+
+def _expand(pattern: str, dironly: bool) -> Iterator[str]:
+    dirname, basename = os.path.split(pattern)
+    if not has_magic(pattern):
+        if basename:
+            if os.path.lexists(pattern):
+                yield pattern
+        elif os.path.isdir(dirname):  # a trailing slash: only a directory
+            yield pattern
+        return
+    if not dirname:
+        if basename == "**":
+            yield from _below("", dironly)
+        else:
+            yield from _matching("", basename, dironly)
+        return
+    if dirname != pattern and has_magic(dirname):
+        dirs = list(_expand(dirname, True))
+    else:
+        dirs = [dirname]
+    for directory in dirs:
+        for name in _in_directory(directory, basename, dironly):
+            yield os.path.join(directory, name)
+
+
+def _in_directory(directory: str, basename: str, dironly: bool) -> list[str]:
+    """The names in ``directory`` that the last segment ``basename`` matches: a literal one is statted, not listed."""
+    if basename == "**":
+        return ["", *_below(directory, dironly)]
+    if has_magic(basename):
+        return _matching(directory, basename, dironly)
+    if not basename:
+        return [basename] if os.path.isdir(directory) else []
+    return [basename] if os.path.lexists(os.path.join(directory, basename)) else []
+
+
+def _matching(directory: str, pattern: str, dironly: bool) -> list[str]:
+    names = _names(directory, dironly)
+    if not pattern.startswith("."):
+        names = [name for name in names if not name.startswith(".")]
+    return fnmatch.filter(names, pattern)
+
+
+def expand(pattern: str) -> list[str]:
+    """The paths ``pattern`` matches, sorted: what ``sorted(glob.glob(pattern, recursive=True))`` gives, with ``**``
+    matching zero or more directories and a wildcard leaving out a name that starts with a dot.
+
+    Raises:
+        OSError: A directory the pattern has to list cannot be listed (``filename`` names it). A directory that a
+            literal segment only passes through is not listed, so it does not raise.
+    """
+    return sorted(set(_expand(pattern, False)))
