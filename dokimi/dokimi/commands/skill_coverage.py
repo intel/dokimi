@@ -91,7 +91,9 @@ def _check_out_target(args: argparse.Namespace, evals: Path) -> None:
 def _estimate_line(est: dict) -> str:
     usd = est["usd"]
     price = f"~${usd:.6f} at list prices" if usd is not None else "no list price for this model"
-    return f"Estimate: two model calls, ~{est['prompt_tokens']} prompt + {est['reply_tokens']} reply tokens, {price}"
+    n = est["calls"]
+    calls = {1: "one model call", 2: "two model calls"}.get(n, f"{n} model calls")
+    return f"Estimate: {calls}, ~{est['prompt_tokens']} prompt + {est['reply_tokens']} reply tokens, {price}"
 
 
 def _print_estimate(est: dict, max_usd: float | None, refusal: str | None) -> None:

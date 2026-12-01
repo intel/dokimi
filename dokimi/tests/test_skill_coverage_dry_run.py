@@ -194,3 +194,11 @@ def test_two_decimal_prices_can_add_up_to_the_cap(tmp_path, monkeypatch):
     monkeypatch.setattr(llm_pricing, "list_cost_usd", lambda *args: next(prices))
     est = sc.estimate_coverage(sc.read_skill(_skill(tmp_path)), sc.load_checks(_evals(tmp_path)), "anthropic", "m")
     assert cmd._cap_refusal(0.3, est) is None
+
+
+def test_the_estimate_line_names_the_call_count_the_estimate_returns():
+    from dokimi.commands.skill_coverage import _estimate_line
+
+    est = {"calls": 3, "prompt_tokens": 10, "reply_tokens": 12000, "usd": None}
+    assert _estimate_line(est).startswith("Estimate: 3 model calls,")
+    assert _estimate_line({**est, "calls": 1}).startswith("Estimate: one model call,")
