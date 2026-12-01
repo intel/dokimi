@@ -462,11 +462,11 @@ def run_artifact(root: Path, pointer: Pointer, kind: str) -> Path:
         return root / found[0].path
     held = f"baseline {pointer.name} points to run {pointer.run_id}"
     if found:
-        paths = sorted(plain(a.path.as_posix()) for a in found)
+        paths = sorted(plain((root / a.path).as_posix()) for a in found)  # as --baseline takes them
         more = f" and {len(paths) - _SHOWN} more" if len(paths) > _SHOWN else ""
         raise InputError(f"{held}, which has {len(found)} {kind} artifacts under the runs root "
-                         f"({', '.join(paths[:_SHOWN])}{more}): give the one to compare against "
-                         "by its path")
+                         f"{plain(root.as_posix())}/ ({', '.join(paths[:_SHOWN])}{more}): give the "
+                         "one to compare against by its path")
     raise InputError(f"{held}, and no {kind} artifact under the runs root "
                      f"{plain(root.as_posix())}/ carries it{_unread_note(result)}")
 

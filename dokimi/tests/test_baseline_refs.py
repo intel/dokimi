@@ -159,8 +159,9 @@ def test_a_run_with_several_artifacts_of_the_kind_names_them_and_picks_none(resu
     with pytest.raises(InputError) as exc:
         baseline.resolve_ref("baseline:main", "arms")
     assert str(exc.value) == (f"baseline main points to run {A}, which has 4 arms artifacts under the "
-                              "runs root (a/c1.json, a/c2.json, a/c3.json and 1 more): give the one to "
-                              "compare against by its path")
+                              "runs root results/ (results/a/c1.json, results/a/c2.json, "
+                              "results/a/c3.json and 1 more): give the one to compare against by its path")
+    assert baseline.resolve_ref("results/a/c1.json", "arms").is_file()  # the path it names can be given
 
 
 def test_a_pointer_that_holds_no_run_id_is_an_input_error(results, monkeypatch):
