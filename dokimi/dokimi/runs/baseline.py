@@ -7,9 +7,9 @@ A pointer is a file under ``<runs root>/.baselines/`` that holds one line, the `
 points to. The file is named by the baseline (``/`` is stored as ``%2F``, so ``skill/a@main``
 is one file) and replaced in one step (:func:`dokimi.atomic_write.write_text_atomic`). Saving
 and removing hold ``.baselines/.lock``, so ``--expect-previous`` is a compare-and-swap: of two
-saves that expect the same run, one wins and the other finds the pointer moved. A command that
-reads a baseline file takes ``baseline:NAME`` instead (:func:`resolve_ref`). Nothing here prints
-or exits.
+saves that expect the same run, one wins and the other finds the pointer moved. The commands
+docs/runs.md lists read a baseline file or ``baseline:NAME`` (:func:`resolve_ref`). Nothing
+here prints or exits.
 """
 
 from __future__ import annotations
