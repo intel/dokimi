@@ -306,11 +306,14 @@ saved baseline skill/a@main -> 20261029T140211Z-3f9a0c1e (1 artifact); before: 2
 A command that reads an earlier result can take the run that wrote it in place
 of the file ([#94](https://github.com/intel/dokimi/issues/94) §2.3): `report eval
 --eval RUN` reads the run's eval, `eval score pointwise --answers RUN` its answers.
-The other readers take a file only, for now. `RUN` is one of:
+The other readers take a file only, for now. No command writes a
+[run directory](run-directories.md) yet: until the command families move to it, a
+`RUN` finds only a directory the run-directory module made, and every artifact
+`runs list` shows today is read by its path. `RUN` is one of:
 
 - **a file**, read as before: a file at that path always wins;
 - **a run's directory**, one that holds a `run.json` ([run directories](run-directories.md)),
-  wherever it is, as `--out-dir` made it;
+  wherever it is (an output directory given to the run, too);
 - **the `run_id` or the name** (`--name`) of a run directory under the runs root, as
   its `run.json` records them.
 
@@ -327,8 +330,9 @@ $ python cli.py report eval --product onetbb --eval nightly-7
 - A `run_id` or name that no run directory under the root has exits 2, and so does
   one that two runs have (two `--out-dir` runs that shared a `DOKIMI_RUN_ID`). A path
   that cannot be a run id (`eval/x.json`) gets the error it got before.
-- Artifacts written outside a run directory have no `run.json` to list them (`runs
-  show RUN_ID` shows them): read them by path.
+- Artifacts written outside a run directory have no `run.json` to list them, so the
+  `run_id` of their envelope (`runs list`, `runs show RUN_ID`) is not a `RUN`: read
+  them by path.
 - A baseline name is not a `RUN` yet.
 
 ## Exit codes
