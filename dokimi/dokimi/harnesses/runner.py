@@ -374,7 +374,8 @@ def _outcomes_by_cell(
     for row in rows:
         key = (row.get("task"), row.get("repeat", 1))
         attempted.setdefault(row["harness"], set()).add(key)
-        if is_errored(row):
+        # A dry-run cell ran nothing: it has no verdict to pair (#1306).
+        if is_errored(row) or row.get("metrics", {}).get("dry_run"):
             continue
         out.setdefault(row["harness"], {})[key] = bool(row.get("passed"))
     return out, attempted
