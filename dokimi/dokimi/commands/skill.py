@@ -23,9 +23,10 @@ def register(sub, positive_int) -> None:
     skill_sub = skill_p.add_subparsers(dest="skill_cmd", required=True)
     register_skill(skill_sub, positive_int)
     register_check(skill_sub)
-    from dokimi.commands.routing_parser import add_skill_routing
+    from dokimi.commands.routing_parser import add_skill_routing, add_skill_sensitivity
 
     add_skill_routing(skill_sub, positive_int)
+    add_skill_sensitivity(skill_sub, positive_int)
 
 
 def cmd_skill_check(args: argparse.Namespace) -> None:
@@ -87,8 +88,8 @@ def register_skill(skill_sub, positive_int) -> None:
     _add_cache_dir(analyze_p, reruns_pay_for="every model call except memoized retention adjudications")
     analyze_p.add_argument("--out-dir", default=None, dest="out_dir")
     cli_flags.add(analyze_p, "output", "--out", default=None, dest="out_json")
-    analyze_p.add_argument("--view-format", default="html", choices=["html", "md"],
-                           dest="view_format")
+    cli_flags.add(analyze_p, "output", "--format", default="html", choices=["html", "md"],
+                  dest="view_format")
     analyze_p.add_argument("--no-classify", action="store_true", dest="no_classify",
                            help="Skip the judged content categories (cheaper; the artifact "
                                 "records the skip as a warning)")

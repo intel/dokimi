@@ -28,6 +28,7 @@ from dokimi.utils import InputError
 
 def cmd_evaluate(args: argparse.Namespace) -> None:
     """Run full evaluation pipeline (orchestrator)."""
+    from dokimi.mcp.factory import require_local_doc_source
     from dokimi.orchestrator import EvaluationPipeline
 
     if not getattr(args, "repo", None) and not getattr(args, "description", None):
@@ -58,7 +59,9 @@ def cmd_evaluate(args: argparse.Namespace) -> None:
         context="evaluate",
     )
 
-    # Create pipeline; it checks --custom-questions and creates the output directories
+    # #1368: before the pipeline creates the output directories, one of which may be the source path
+    require_local_doc_source(getattr(args, "doc_source", "context7"))
+    # Create pipeline; it checks --questions and creates the output directories
     try:
         pipeline = EvaluationPipeline(
             product=args.product,
@@ -82,7 +85,7 @@ def cmd_evaluate(args: argparse.Namespace) -> None:
             doc_source=getattr(args, "doc_source", "context7"),
             context7_id=getattr(args, "context7_id", None),
         )
-    except OSError as exc:  # a missing --custom-questions file, an unusable --out-dir
+    except OSError as exc:  # a missing --questions file, an unusable --out-dir
         raise InputError(str(exc)) from exc
 
     # Run pipeline
@@ -110,6 +113,8 @@ def cmd_evaluate(args: argparse.Namespace) -> None:
 
         print(f"\n📊 View full report: cat {results['steps']['report']['path']}")
 
+    except InputError:  # a refused input (a missing --doc-source path, #1368) exits 2 through the CLI
+        raise
     except Exception as e:  # noqa: BLE001 - top-level: prints the traceback and exits 1
         print(f"\n❌ Pipeline failed: {e}", file=sys.stderr)
         import traceback
@@ -124,7 +129,8 @@ def register(sub, positive_int) -> None:
     eval_p.add_argument("--repo", default=None, help="GitHub repo (e.g., oneapi-src/oneDNN). Optional if --description is given.")
     eval_p.add_argument("--description", default=None, help="Plain-text product description (used when --repo is not available).")
     cli_flags.add(eval_p, "output", "--out-dir", dest="output_dir", default=".", help="Base output directory")
-    eval_p.add_argument("--custom-questions", default=None, help="Optional: path to manual questions JSON")
+    cli_flags.add(eval_p, "inputs", "--questions", dest="custom_questions", default=None,
+                  metavar="FILE", help="Optional: path to manual questions JSON")
     eval_p.add_argument("--questions-root", default=None, dest="questions_root",
                         help="Directory where the golden question set <product>_golden.json "
                              "is looked up, for example a checkout of the evaluation-content "

@@ -220,37 +220,54 @@ jobs:
               const incomplete = r.untested.failing_tests > 0 || r.untested.tests_not_run > 0 ||
                 c['not run'] > 0 || (total === 0 && r.untested.uncovered_lines > 0);
               if (!r.survivors.length && !existing && !incomplete && r.capped === 0) return;
-              const parts = [`${marker}\n## Mutation of changed lines\n`,
-                `${total} mutants of the lines this PR changes, at ${sha}: ${c.killed} killed, ` +
-                `**${r.survivors.length} survived**, ${r.waived.length} waived, ${c.inconclusive} inconclusive, ` +
-                `${c.timeout} timed out, ${c.error} errors, ${c['not run']} not run.\n`];
-              if (r.capped) parts.push(`The mutant cap left out ${r.capped} more mutants of covered changed lines.\n`);
+              const missed = r.survivors.length;
+              const tried = total - c['not run'];
+              const one = (n, single, many) => (n === 1 ? single : many);
+              const gaps = [
+                [c['not run'], (n) => `${one(n, 'break was', 'breaks were')} not tried before the time budget ran out`],
+                [r.capped, (n) => `more ${one(n, 'break', 'breaks')} of covered changed lines ` +
+                  `${one(n, 'was', 'were')} over the limit and not tried`],
+                [r.untested.failing_tests, (n) => `candidate ${one(n, 'test fails', 'tests fail')} with no break, ` +
+                  `so ${one(n, 'was', 'were')} left out`],
+                [r.untested.tests_not_run, (n) => `candidate test ${one(n, 'file was', 'files were')} not run`],
+                [r.untested.uncovered_lines, (n) => `changed ${one(n, 'line was', 'lines were')} not mutated`]]
+                .filter(([n]) => n).map(([n, w]) => `- ${n} ${w(n)}`);
+              const headline = missed
+                ? `⚠️ Tests miss ${missed} of ${tried} small breaks of the lines this PR changes` +
+                  (incomplete ? ', and the check was not complete' : r.capped ? ', and not every break was tried' : '')
+                : incomplete ? '⚠️ Not a clean result: some breaks or tests were left out'
+                : tried === 0 ? 'No changed line could be mutated, so nothing was checked'
+                : c.killed < tried ? `⚠️ No break was missed, but only ${c.killed} of ${tried} were caught; the rest were ` +
+                  'waived, timed out or errored' + (r.capped ? `, and ${r.capped} more were over the limit` : '')
+                : r.capped ? `✅ Tests catch all ${tried} breaks tried; ${r.capped} more were over the limit`
+                : gaps.length ? `✅ Tests catch all ${tried} breaks tried`
+                : `✅ Tests catch all ${tried} small breaks of the lines this PR changes`;
+              // Only non-zero counts are listed; caught and missed always are.
+              const counts = [[c.killed, 'caught', true], [missed, '**missed**', true], [r.waived.length, 'waived'],
+                [c.inconclusive, 'inconclusive'], [c.timeout, 'timed out'], [c.error, 'errored'],
+                [c['not run'], 'not tried in time']].filter(([n, , always]) => n || always).map(([n, w]) => `${n} ${w}`);
+              const parts = [`${marker}\n## Mutation of changed lines\n`, `**${headline}**\n`,
+                `At ${sha}: ${counts.join(' · ')}\n`];
               let room = MAX_TABLE_CHARS;
-              if (r.survivors.length) {
-                parts.push('A survivor is a change to that line that the tests covering it do not notice: add an ' +
-                  'assertion that fails on it or, if the change cannot alter behaviour, put ' +
+              if (missed) {
+                parts.push('Each row is a small deliberate break (a mutant) of a line this PR changes that every test ' +
+                  'reaching that line still passes. Add a test that fails on it or, if it cannot change behaviour, put ' +
                   '`# mutation-ok[<operator>]: <reason>` at the end of the line or alone on the line above.\n');
-                const t = table('| Line | Operator | Was | Became | Tests run |\n|---|---|---|---|---:|',
-                  r.survivors.map((e) => `| ${cell(e.path, 200)}:${e.line} | ${cell(e.op, 40)} | ${cell(e.original)} ` +
-                    `| ${cell(e.replacement)} | ${e.tests_run} |`), room - (r.waived.length ? WAIVED_ROOM : 0));
+                const t = table('| Where | Operator | Change no test notices | Tests reaching the line |\n|---|---|---|---:|',
+                  r.survivors.map((e) => `| ${cell(e.path, 200)}:${e.line} | ${cell(e.op, 40)} | ${cell(e.original)} → ` +
+                    `${cell(e.replacement)} | ${e.tests_run} |`), room - (r.waived.length ? WAIVED_ROOM : 0));
                 parts.push(t.text + '\n');
                 room -= t.size;
-              } else if (!incomplete) {
-                parts.push(r.capped ? 'None of the mutants tried survived; the rest were not tried.\n'
-                  : 'No surviving mutants on the changed lines.\n');
               }
-              if (incomplete) {
-                parts.push(`The check was incomplete: ${r.untested.failing_tests} candidate tests fail without a mutant ` +
-                  `and were left out, ${r.untested.tests_not_run} candidate test files were not run, and ` +
-                  `${r.untested.uncovered_lines} changed lines were not mutated, ` +
-                  `${c['not run']} mutants were not run before the time budget ended; ` +
-                  `${r.survivors.length ? 'the survivors above are not the whole picture' : 'this is not a clean result'}.\n`);
+              if (gaps.length) {
+                const lead = incomplete ? (missed ? 'Not the whole picture:' : 'This is not a clean result:') : 'Not checked:';
+                parts.push(`${lead}\n${gaps.join('\n')}\n`);
               }
               if (r.waived.length) {
-                parts.push('Waived by `mutation-ok`:\n');
-                parts.push(table('| Line | Operator | Was | Became | Reason |\n|---|---|---|---|---|',
-                  r.waived.map((e) => `| ${cell(e.path, 200)}:${e.line} | ${cell(e.op, 40)} | ${cell(e.original)} ` +
-                    `| ${cell(e.replacement)} | ${cell(e.reason)} |`), room).text + '\n');
+                parts.push('Marked harmless with `mutation-ok`:\n');
+                parts.push(table('| Where | Operator | Change | Reason |\n|---|---|---|---|',
+                  r.waived.map((e) => `| ${cell(e.path, 200)}:${e.line} | ${cell(e.op, 40)} | ${cell(e.original)} → ` +
+                    `${cell(e.replacement)} | ${cell(e.reason)} |`), room).text + '\n');
               }
               const bare = r.waivers_without_reason.slice(0, 20);
               if (bare.length) {
@@ -258,7 +275,8 @@ jobs:
                   `${bare.map((b) => cell(b, 120)).join(', ')}\n`);
               }
               const gate = process.env.MUTATION_GATE === 'true'
-                ? 'The job fails while a survivor is unwaived.' : 'Warn-only: a survivor does not fail the job yet.';
+                ? 'The job fails while a missed break is not marked harmless.'
+                : 'Warning only: a missed break does not fail the job.';
               parts.push(`_${gate} Updated on every push; the full report is in the ${runLink} summary._`);
               await put(parts.join('\n'));
             }

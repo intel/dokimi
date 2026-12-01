@@ -19,6 +19,7 @@ import math
 import os
 import re
 from collections import Counter, defaultdict
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 
@@ -192,6 +193,11 @@ def detect_static_prefix(evals):
     return None
 
 
+def _is_static(prefix: str | None, e: Record) -> bool:
+    """Whether ``e`` is a golden static question: its key starts with the detected static prefix."""
+    return bool(prefix and e.key.startswith(prefix))
+
+
 DIAG_MAP = {
     "docs_helped": "✅ Docs helped",
     "knowledge_sufficient": "🔵 Model knowledge sufficient",
@@ -276,7 +282,25 @@ def _sibling_answers_path(eval_path: str) -> str:
     return re.sub(r"(^|[\\/])eval(?=[\\/][^\\/]*$)", r"\1answers", eval_path, count=1)
 
 
-def generate_report(eval_path: str, out_path: str, qa_json_out: str | None = None):
+@dataclass(frozen=True)
+class _Report:
+    """What the sections of one eval report read, computed once by :func:`_report_context`."""
+
+    data: dict
+    evals: list[Record]
+    meta: Any
+    library: str
+    static_prefix: str | None
+    static_qs: list[Record]
+    dynamic_qs: list[Record]
+    all_stats: dict
+    static_stats: dict
+    dyn_stats: dict
+    diff_groups: dict
+    valid_all: list[Record]
+
+
+def _report_context(eval_path: str) -> _Report:
     data = _load_eval(eval_path)
 
     evals = records(data["evaluations"], source=eval_path, kind="evaluations")
@@ -284,8 +308,8 @@ def generate_report(eval_path: str, out_path: str, qa_json_out: str | None = Non
     library = os.path.basename(eval_path).replace(".json", "")
 
     static_prefix = detect_static_prefix(evals)
-    static_qs = [e for e in evals if static_prefix and e.key.startswith(static_prefix)]
-    dynamic_qs = [e for e in evals if not (static_prefix and e.key.startswith(static_prefix))]
+    static_qs = [e for e in evals if _is_static(static_prefix, e)]
+    dynamic_qs = [e for e in evals if not _is_static(static_prefix, e)]
 
     all_stats = stats(evals)
     static_stats = stats(static_qs)
@@ -299,26 +323,47 @@ def generate_report(eval_path: str, out_path: str, qa_json_out: str | None = Non
         e for e in evals
         if has_scores(e) and e.delta is not None and not math.isnan(e.delta)
     ]
+    return _Report(
+        data=data, evals=evals, meta=meta, library=library, static_prefix=static_prefix,
+        static_qs=static_qs, dynamic_qs=dynamic_qs, all_stats=all_stats,
+        static_stats=static_stats, dyn_stats=dyn_stats, diff_groups=diff_groups,
+        valid_all=valid_all,
+    )
 
-    lines = []
 
-    # Header + context
-    lines += [
-        f"# {library} Documentation Quality Report",
+def _source_label(r: _Report, e: Record) -> str:
+    return "🔵 static" if _is_static(r.static_prefix, e) else "🟡 gen"
+
+
+def _metric(sig: dict, key: str):
+    """Render a metric, distinguishing "absent" from a real number.
+
+    ``sig.get(key, "N/A")`` only defaults on a *missing key*; these keys
+    are always present and may hold None, which would print "None".
+    """
+    value = sig.get(key)
+    return "N/A" if value is None else value
+
+
+def _header_section(r: _Report) -> list[str]:
+    meta = r.meta
+    return [
+        f"# {r.library} Documentation Quality Report",
         f"_Generated: {datetime.now(tz=_TZ).strftime('%Y-%m-%d %H:%M %Z') if _TZ else datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}_",
         "",
-        *stop_note(data),
+        *stop_note(r.data),
         "## Run Configuration",
         "| | |",
         "|---|---|",
         f'| Answer model | {meta.get("answer_model", "—")} ({meta.get("answer_provider", "—")}) |',
-        f'| Judge model | {data.get("judge_model", "—")} ({data.get("judge_provider", "—")}) |',
-        f'| Total questions | {all_stats["count"]} ({dyn_stats["count"]} dynamic + {static_stats["count"]} golden static) |',
+        f'| Judge model | {r.data.get("judge_model", "—")} ({r.data.get("judge_provider", "—")}) |',
+        f'| Total questions | {r.all_stats["count"]} ({r.dyn_stats["count"]} dynamic + {r.static_stats["count"]} golden static) |',
         "",
     ]
 
-    # Legend
-    lines += [
+
+def _legend_section() -> list[str]:
+    return [
         "## How to Read This Report",
         "",
         "Each answer is scored **0–100** by the judge model across 5 dimensions: "
@@ -343,21 +388,23 @@ def generate_report(eval_path: str, out_path: str, qa_json_out: str | None = Non
         "",
     ]
 
-    # Summary
-    lines += [
+
+def _summary_section(r: _Report) -> list[str]:
+    return [
         "## Summary",
         "| Set | Count | Context arm | Baseline | Delta |",
         "|---|---:|---:|---:|---:|",
-        f'| **All** | {_count_cell(all_stats)} | {" | ".join(_summary_cells(all_stats))} |',
-        f'| Generated (dynamic) | {_count_cell(dyn_stats)} | {" | ".join(_summary_cells(dyn_stats))} |',
-        f'| Golden (static) | {_count_cell(static_stats)} | {" | ".join(_summary_cells(static_stats))} |',
+        f'| **All** | {_count_cell(r.all_stats)} | {" | ".join(_summary_cells(r.all_stats))} |',
+        f'| Generated (dynamic) | {_count_cell(r.dyn_stats)} | {" | ".join(_summary_cells(r.dyn_stats))} |',
+        f'| Golden (static) | {_count_cell(r.static_stats)} | {" | ".join(_summary_cells(r.static_stats))} |',
         "",
+        *_unpaired_note(r.all_stats),
     ]
-    lines += _unpaired_note(all_stats)
 
-    # Statistical significance
-    sig, refusal = _significance_or_refusal(evals)
-    lines += refusal
+
+def _significance_section(r: _Report) -> list[str]:
+    sig, refusal = _significance_or_refusal(r.evals)
+    lines = list(refusal)
     if sig:
         sig_label = ("✅ **Statistically significant** (p < 0.05)" if sig.get("significant")
                      else "❌ **Not statistically significant** (p ≥ 0.05)" if sig.get("significant") is False
@@ -367,15 +414,6 @@ def generate_report(eval_path: str, out_path: str, qa_json_out: str | None = Non
         # abs(cohens_d), which raises on the None that a zero-variance sample
         # now reports, and could drift from stats.effect_label.
         effect_label = sig.get("effect", "unknown")
-
-        def _val(key):
-            """Render a metric, distinguishing "absent" from a real number.
-
-            ``sig.get(key, "N/A")`` only defaults on a *missing key*; these keys
-            are always present and may hold None, which would print "None".
-            """
-            value = sig.get(key)
-            return "N/A" if value is None else value
         lines += [
             "## Statistical Significance",
             f"_Is the delta ({sig['delta_mean']:+}) meaningful for n={sig['n']} questions?_",
@@ -384,55 +422,61 @@ def generate_report(eval_path: str, out_path: str, qa_json_out: str | None = Non
             "",
             "| Metric | Value |",
             "|---|---|",
-            f"| Sign-flip p (two-sided) | {_val('p')} |",
+            f"| Sign-flip p (two-sided) | {_metric(sig, 'p')} |",
             f"| Changed pairs (non-zero delta) | {sig['n_changed']} of {sig['n']} |",
-            f"| Cohen's d (effect size) | {_val('cohens_d')} ({effect_label}) |",
+            f"| Cohen's d (effect size) | {_metric(sig, 'cohens_d')} ({effect_label}) |",
             f"| 95% CI on the delta | [{'-inf' if sig['ci_lo'] is None else sig['ci_lo']}, "
-            f"{'+inf' if sig['ci_hi'] is None else sig['ci_hi']}] ({_val('ci_method')}) |",
+            f"{'+inf' if sig['ci_hi'] is None else sig['ci_hi']}] ({_metric(sig, 'ci_method')}) |",
             f"| Delta mean ± std | {sig['delta_mean']:+} ± {sig['delta_std']} |",
             "",
         ]
+    return lines
 
-    # Dynamic vs Static breakdown
-    lines += [
+
+def _breakdown_section(r: _Report) -> list[str]:
+    lines = [
         "## Breakdown: Dynamic vs Static",
         "| Set | Count | Context | Baseline | Delta | Improved | Degraded | Neutral |",
         "|---|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for label, s in [
-        ("Dynamic (generated)", dyn_stats),
-        ("Golden (static)", static_stats),
-        ("**Total**", all_stats),
+        ("Dynamic (generated)", r.dyn_stats),
+        ("Golden (static)", r.static_stats),
+        ("**Total**", r.all_stats),
     ]:
         lines.append(
             f'| {label} | {_count_cell(s)} | {" | ".join(_summary_cells(s))} '
             f'| {s["improvements"]} | {s["degradations"]} | {s["neutral"]} |'
         )
     lines.append("")
+    return lines
 
-    # Difficulty breakdown
-    lines += [
+
+def _difficulty_section(r: _Report) -> list[str]:
+    lines = [
         "## Breakdown by Difficulty",
         "| Difficulty | Count | Context | Baseline | Delta | Improved | Degraded |",
         "|---|---:|---:|---:|---:|---:|---:|",
     ]
     for d in DIFFICULTY_ORDER:
-        if d in diff_groups:
-            s = stats(diff_groups[d])
+        if d in r.diff_groups:
+            s = stats(r.diff_groups[d])
             lines.append(
                 f'| {d} | {_count_cell(s)} | {" | ".join(_summary_cells(s))} '
                 f'| {s["improvements"]} | {s["degradations"]} |'
             )
     lines.append("")
+    return lines
 
-    # Diagnosis
+
+def _diagnosis_section(r: _Report) -> list[str]:
     diag = Counter(
         e.diagnosis["label"]
-        for e in evals
+        for e in r.evals
         if e.diagnosis is not None and "label" in e.diagnosis
     )
     total_diag = sum(diag.values())
-    lines += [
+    lines = [
         "## Diagnosis",
         "| Diagnosis | Count | Rate |",
         "|---|---:|---:|",
@@ -441,19 +485,22 @@ def generate_report(eval_path: str, out_path: str, qa_json_out: str | None = Non
         name = DIAG_MAP.get(label, label)
         rate = round(count / total_diag * 100) if total_diag else 0
         lines.append(f"| {name} | {count} | {rate}% |")
-    missing = all_stats["count"] - total_diag
+    missing = r.all_stats["count"] - total_diag
     if missing > 0:
-        lines.append(f"| ⚪ Insufficient data | {missing} | {round(missing/all_stats['count']*100)}% |")
+        lines.append(f"| ⚪ Insufficient data | {missing} | {round(missing/r.all_stats['count']*100)}% |")
     lines.append("")
+    return lines
 
-    # Top 15 helped
-    lines += [
-        "## Top 15 — Context Helped Most",
+
+def _delta_rank_section(r: _Report, title: str, rows: list[Record]) -> list[str]:
+    """A ranked table of questions by delta, the rows already in the order to show."""
+    lines = [
+        title,
         "| QID | Source | Delta | Context | Baseline | Difficulty | Question |",
         "|---|---|---:|---:|---:|---|---|",
     ]
-    for e in sorted(valid_all, key=lambda x: x.delta or 0, reverse=True)[:15]:
-        src = "🔵 static" if static_prefix and e.key.startswith(static_prefix) else "🟡 gen"
+    for e in rows:
+        src = _source_label(r, e)
         q = fmt_question(e.question_text)
         delta = round(e.delta, 1) if isinstance(e.delta, float) else e.delta
         lines.append(
@@ -462,27 +509,26 @@ def generate_report(eval_path: str, out_path: str, qa_json_out: str | None = Non
             f'| {_difficulty(e, "—")} | {q} |'
         )
     lines.append("")
+    return lines
 
-    # Bottom 15 degradations
-    lines += [
-        "## Bottom 15 — Biggest Degradations",
-        "| QID | Source | Delta | Context | Baseline | Difficulty | Question |",
-        "|---|---|---:|---:|---:|---|---|",
-    ]
-    for e in sorted(valid_all, key=lambda x: x.delta or 0)[:15]:
-        src = "🔵 static" if static_prefix and e.key.startswith(static_prefix) else "🟡 gen"
-        q = fmt_question(e.question_text)
-        delta = round(e.delta, 1) if isinstance(e.delta, float) else e.delta
-        lines.append(
-            f'| {e.question_id} | {src} | **{fmt_delta(delta)}** '
-            f'| {e.score(CONTEXT)} | {e.score(BASELINE)} '
-            f'| {_difficulty(e, "—")} | {q} |'
-        )
-    lines.append("")
 
-    # Worst baseline by absolute score
-    baseline_sorted = [e for e in evals if e.score(BASELINE) is not None]
-    lines += [
+def _helped_section(r: _Report) -> list[str]:
+    return _delta_rank_section(
+        r, "## Top 15 — Context Helped Most",
+        sorted(r.valid_all, key=lambda x: x.delta or 0, reverse=True)[:15],
+    )
+
+
+def _degradations_section(r: _Report) -> list[str]:
+    return _delta_rank_section(
+        r, "## Bottom 15 — Biggest Degradations",
+        sorted(r.valid_all, key=lambda x: x.delta or 0)[:15],
+    )
+
+
+def _baseline_weak_section(r: _Report) -> list[str]:
+    baseline_sorted = [e for e in r.evals if e.score(BASELINE) is not None]
+    lines = [
         "## Baseline Weak Spots",
         "_Lowest absolute scores for the base model without retrieval context._",
         "",
@@ -490,20 +536,22 @@ def generate_report(eval_path: str, out_path: str, qa_json_out: str | None = Non
         "|---|---|---:|---:|---|---|",
     ]
     for e in sorted(baseline_sorted, key=lambda x: x.score(BASELINE) or 0)[:15]:
-        src = "🔵 static" if static_prefix and e.key.startswith(static_prefix) else "🟡 gen"
+        src = _source_label(r, e)
         lines.append(
             f'| {e.question_id} | {src} | **{e.score(BASELINE)}** | {_score_cell(e, CONTEXT)} '
             f'| {_difficulty(e, "—")} | {fmt_question(e.question_text)} |'
         )
     lines.append("")
+    return lines
 
-    # Full Q&A — Static
-    lines += [
-        "## Full Q&A Table — Golden Static Questions",
+
+def _qa_table_section(title: str, qs: list[Record]) -> list[str]:
+    lines = [
+        title,
         "| QID | Difficulty | Context | Baseline | Delta | Question |",
         "|---|---|---:|---:|---:|---|",
     ]
-    for e in sorted(static_qs, key=lambda x: (_difficulty(x, ""), x.key)):
+    for e in sorted(qs, key=lambda x: (_difficulty(x, ""), x.key)):
         delta = e.delta
         rounded = round(delta, 1) if isinstance(delta, float) else delta
         lines.append(
@@ -511,36 +559,76 @@ def generate_report(eval_path: str, out_path: str, qa_json_out: str | None = Non
             f'| {fmt_delta(rounded)} | {fmt_question(e.question_text)} |'
         )
     lines.append("")
+    return lines
 
-    # Full Q&A — Dynamic
-    lines += [
-        "## Full Q&A Table — Dynamic Generated Questions",
-        "| QID | Difficulty | Context | Baseline | Delta | Question |",
-        "|---|---|---:|---:|---:|---|",
-    ]
-    for e in sorted(dynamic_qs, key=lambda x: (_difficulty(x, ""), x.key)):
-        delta = e.delta
-        rounded = round(delta, 1) if isinstance(delta, float) else delta
-        lines.append(
-            f'| {e.question_id} | {_difficulty(e, "—")} | {_score_cell(e, CONTEXT)} | {_score_cell(e, BASELINE)} '
-            f'| {fmt_delta(rounded)} | {fmt_question(e.question_text)} |'
-        )
-    lines.append("")
 
-    # Recommendations
-    lines += [
+def _qa_static_section(r: _Report) -> list[str]:
+    return _qa_table_section("## Full Q&A Table — Golden Static Questions", r.static_qs)
+
+
+def _qa_dynamic_section(r: _Report) -> list[str]:
+    return _qa_table_section("## Full Q&A Table — Dynamic Generated Questions", r.dynamic_qs)
+
+
+def _recommendations_section(r: _Report) -> list[str]:
+    return [
         "## Key Observations & Recommendations",
         "",
-        _overall_line(all_stats),
-        _agreement_line(dyn_stats, static_stats),
-        f'- **Win rate:** {round(all_stats["improvements"]/all_stats["valid"]*100) if all_stats["valid"] else 0}% questions improved with context '
-        f'({all_stats["improvements"]}/{all_stats["valid"]}).',
-        f'- **Degradations:** {all_stats["degradations"]} questions '
-        f'({round(all_stats["degradations"]/all_stats["valid"]*100) if all_stats["valid"] else 0}%).',
+        _overall_line(r.all_stats),
+        _agreement_line(r.dyn_stats, r.static_stats),
+        f'- **Win rate:** {round(r.all_stats["improvements"]/r.all_stats["valid"]*100) if r.all_stats["valid"] else 0}% questions improved with context '
+        f'({r.all_stats["improvements"]}/{r.all_stats["valid"]}).',
+        f'- **Degradations:** {r.all_stats["degradations"]} questions '
+        f'({round(r.all_stats["degradations"]/r.all_stats["valid"]*100) if r.all_stats["valid"] else 0}%).',
         "",
     ]
 
-    report = "\n".join(lines)
+
+def _report_lines(r: _Report) -> list[str]:
+    lines = []
+    lines += _header_section(r)
+    lines += _legend_section()
+    lines += _summary_section(r)
+    lines += _significance_section(r)
+    lines += _breakdown_section(r)
+    lines += _difficulty_section(r)
+    lines += _diagnosis_section(r)
+    lines += _helped_section(r)
+    lines += _degradations_section(r)
+    lines += _baseline_weak_section(r)
+    lines += _qa_static_section(r)
+    lines += _qa_dynamic_section(r)
+    lines += _recommendations_section(r)
+    return lines
+
+
+def _answer_text(a: Record | None, condition: str):
+    answer = a.answer(condition) if a is not None else None
+    return answer.text if answer is not None else None
+
+
+def _qa_records(r: _Report, answers_by_id: dict[str, Record]) -> list[dict]:
+    """The Q&A sidecar's one row per question: its text, scores and both arms' answers."""
+    qa_records = []
+    for e in r.evals:
+        a = answers_by_id.get(e.key)
+        qa_records.append({
+            "question_id": e.question_id,
+            "question_text": _sidecar_question_text(e),
+            "difficulty": e.difficulty,
+            "source": "static" if _is_static(r.static_prefix, e) else "dynamic",
+            "with_docs_score": e.score(CONTEXT),
+            "without_docs_score": e.score(BASELINE),
+            "delta": e.delta,
+            "with_docs_answer": _answer_text(a, CONTEXT),
+            "without_docs_answer": _answer_text(a, BASELINE),
+        })
+    return qa_records
+
+
+def generate_report(eval_path: str, out_path: str, qa_json_out: str | None = None):
+    r = _report_context(eval_path)
+    report = "\n".join(_report_lines(r))
 
     dir_path = os.path.dirname(out_path)
     if dir_path:
@@ -552,39 +640,20 @@ def generate_report(eval_path: str, out_path: str, qa_json_out: str | None = Non
         qa_json_out = os.path.splitext(out_path)[0] + ".qa.json"
 
     answers_by_id = _answers_by_id(_sibling_answers_path(eval_path))
-
-    def _answer_text(a: Record | None, condition: str):
-        answer = a.answer(condition) if a is not None else None
-        return answer.text if answer is not None else None
-
-    qa_records = []
-    for e in evals:
-        a = answers_by_id.get(e.key)
-        qa_records.append({
-            "question_id": e.question_id,
-            "question_text": _sidecar_question_text(e),
-            "difficulty": e.difficulty,
-            "source": "static" if static_prefix and e.key.startswith(static_prefix) else "dynamic",
-            "with_docs_score": e.score(CONTEXT),
-            "without_docs_score": e.score(BASELINE),
-            "delta": e.delta,
-            "with_docs_answer": _answer_text(a, CONTEXT),
-            "without_docs_answer": _answer_text(a, BASELINE),
-        })
-
+    qa_records = _qa_records(r, answers_by_id)
     _write_qa_json(qa_json_out, {
         "eval_path": eval_path,
         "report_path": out_path,
         "generated_at": datetime.now(timezone.utc).isoformat(),
-        "run_metadata": with_stop(meta, data),
+        "run_metadata": with_stop(r.meta, r.data),
         "count": len(qa_records),
         "records": qa_records,
     })
 
     print(f"✅ Report written to: {out_path}")
     print(f"✅ Q&A JSON written to: {qa_json_out}")
-    print(f"   Questions: {all_stats['count']} ({dyn_stats['count']} dynamic + {static_stats['count']} static)")
-    print(_delta_summary(all_stats))
+    print(f"   Questions: {r.all_stats['count']} ({r.dyn_stats['count']} dynamic + {r.static_stats['count']} static)")
+    print(_delta_summary(r.all_stats))
     return out_path
 
 

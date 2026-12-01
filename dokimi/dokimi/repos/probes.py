@@ -22,7 +22,6 @@ an empty list turns the target off. See ``docs/repo-evaluation-contract.md`` §2
 from __future__ import annotations
 
 import ast
-import posixpath
 import re
 import shlex
 from collections.abc import Iterator, Mapping, Sequence
@@ -34,6 +33,7 @@ import yaml
 
 from ..text_spans import HEREDOC_WORD, dequote_word
 from .shell_split import split_script, substitution_end
+from .shell_words import ASSIGN, DOTTED, PIP, PYTHON, program_name
 
 TARGETS = ("cpu", "gpu", "os", "memory", "packages", "env", "network")
 
@@ -97,16 +97,12 @@ _GIT_GREP_LONG = frozenset({
     "only-matching", "count", "color", "break", "heading", "context", "before-context", "after-context", "threads",
     "show-function", "function-context", "and", "or", "not", "quiet", "all-match", "open-files-in-pager", "ext-grep",
     "max-count"})  # git grep's long options
-_PYTHON = re.compile(r"python\d*(?:\.\d+)?|py|pypy\d*")
-_PIP = re.compile(r"pip\d*(?:\.\d+)?")
-_ASSIGN = re.compile(r"[A-Za-z_]\w*=")
 _PS_ASSIGN = re.compile(r"\$\w+=")
-_DOTTED = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*")
 _INFO_OPTIONS = frozenset({"--help", "--version", "-V"})  # a wrapper given one prints text and runs nothing
 _HEREDOC = re.compile(r"<<-?[ \t]*(?:" + HEREDOC_WORD + r"|\\(?P<escaped>[\w.-]+)|\"(?P<literal>(?:[^\"\\\n]|\\[^\"\\$`\n])+)\"(?![^\s;&|<>()\\])|(?P<other>(?:''|\"\")+(?![^\s;&|<>()\\])|-[\w.-]+))")  # groups 1, 2: ``text_spans.HEREDOC_WORD``; ``literal``: a double-quoted word whose backslashes stay (``"E\OF"``); ``other``: an empty word or one with a leading hyphen
 _GROUPED = re.compile(r"[{}()]|\b(?:if|then|else|elif|fi|do|done|while|until|case|esac)\b")  # a group or a block
 _SHELLS = frozenset({"bash", "sh", "zsh", "dash"})
-_SHELL_C = re.compile(r"-[a-z]*c[a-z]*")  # ``-c``, ``-lc``: the next word is a script
+_SHELL_C = re.compile(r"-(?=[a-z]*c)[a-z]++")  # ``-c``, ``-lc``: the next word is a script
 _LEX_SKIP = frozenset({"(", ")", "{", "}"})  # grouping a PowerShell or shell expression puts around a command
 _SEPARATORS = frozenset({"|", "||", "&&", ";", "&"})  # ``|`` splits stages; the rest end a command
 _ESC = {c: chr(0xE000 + i) for i, c in enumerate("|;&<>$`\\()")}  # stands for a character a quote makes literal
@@ -206,7 +202,7 @@ def _compile(target: str, text: str) -> Probe:
         raise ValueError(f"unknown probe target {target!r}")
     if text.startswith("py:"):
         name = text[3:].strip()
-        if not _DOTTED.fullmatch(name):
+        if not DOTTED.fullmatch(name):
             raise ValueError(f"{text!r}: py: takes a dotted Python name such as os.cpu_count")
         return Probe(target, text, "python", call=re.compile(r"(?<![\w.])" + re.escape(name) + r"\s*\("))
     if text.startswith("/"):
@@ -229,12 +225,6 @@ def _stage(part: str, text: str) -> Stage:
     if launched is not None:
         words = words[launched:]
     return _head(words[0], words[1:])  # ``pip3 list`` and ``python -m pip list`` are ``pip list``, as commands are
-
-
-def _program(word: str) -> str:
-    """A program's name as the shell or PowerShell finds it: no directory, no ``.exe``, no case."""
-    name = posixpath.basename(word.replace("\\", "/")).casefold()
-    return name[:-4] if name.endswith(".exe") else name
 
 
 def _matching(command: str, probes: Sequence[Probe]) -> list[Probe]:
@@ -530,7 +520,7 @@ def _views(words: list[str]) -> Iterator[Stage]:
     i = 0
     while i < len(words):
         while i < len(words):
-            if _ASSIGN.match(words[i]) or words[i] in _KEYWORDS:  # NAME=value, ``then``: the command is next
+            if ASSIGN.match(words[i]) or words[i] in _KEYWORDS:  # NAME=value, ``then``: the command is next
                 i += 1
             elif words[i].startswith("$") and words[i + 1:i + 2] == ["="]:  # PowerShell ``$x = ``: the same
                 i += 2
@@ -546,7 +536,7 @@ def _views(words: list[str]) -> Iterator[Stage]:
             i = launched
             continue
         yield _head(words[i], words[i + 1:])
-        wrapper = _program(words[i])
+        wrapper = program_name(words[i])
         if wrapper not in _WRAPPERS:
             return
         after = _past_wrapper_args(words, i + 1, wrapper)
@@ -570,9 +560,9 @@ def _past_wrapper_args(words: list[str], i: int, wrapper: str) -> int | None:
 def _launched(words: list[str], i: int) -> int | None:
     """The index of the program that ``env`` or ``conda run`` / ``uv run`` at ``i`` runs, or None when no program
     follows its options and assignments."""
-    program, j = _program(words[i]), i + 1
+    program, j = program_name(words[i]), i + 1
     if program == "env":
-        while j < len(words) and (words[j].startswith("-") or _ASSIGN.match(words[j])):
+        while j < len(words) and (words[j].startswith("-") or ASSIGN.match(words[j])):
             j += 2 if words[j] in _ENV_VALUES else 1
     elif program in ("conda", "uv") and words[i + 1:i + 2] == ["run"]:
         j = i + 2
@@ -585,12 +575,12 @@ def _launched(words: list[str], i: int) -> int | None:
 
 def _head(word: str, args: list[str]) -> Stage:
     """A program and its words; ``python -I -m pip list`` is the program ``pip``."""
-    program = _program(word)
-    if _PYTHON.fullmatch(program):
+    program = program_name(word)
+    if PYTHON.fullmatch(program):
         run = _python_run(tuple(args))
-        if run and run[0] == "-m" and run[1] and _PIP.fullmatch(run[1][0]):
+        if run and run[0] == "-m" and run[1] and PIP.fullmatch(run[1][0]):
             return "pip", run[1][1:]
-    return ("pip" if _PIP.fullmatch(program) else program), tuple(args)
+    return ("pip" if PIP.fullmatch(program) else program), tuple(args)
 
 
 def _shell_script(prog: str, args: tuple[str, ...]) -> str | None:
@@ -639,7 +629,7 @@ def _hits(probe: Probe, pipeline: list[list[Stage]]) -> bool:
         return _in_order(probe.stages, pipeline)
     if probe.kind == "path":
         return any(prog in _READERS and probe.text in _operands(prog, args) for views in pipeline for prog, args in views)
-    return any(_PYTHON.fullmatch(prog) and _calls(args, probe) for views in pipeline for prog, args in views)
+    return any(PYTHON.fullmatch(prog) and _calls(args, probe) for views in pipeline for prog, args in views)
 
 
 def _value_span(word: str, values: frozenset[str]) -> int:

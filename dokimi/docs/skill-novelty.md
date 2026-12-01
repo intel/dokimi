@@ -1352,7 +1352,8 @@ each finishes, so a killed sweep keeps what it paid for. An `ok` skill also gets
   `--tier`, `--max-atoms`, `--token-budgets`, `--arms`, `--include-resources`, ...); the rest keep their
   `skill novelty analyze` defaults. `--judge2` and a judge panel (`--judge` more than once, `--judge-aggregate`) are not part of
   the sweep, which refuses them: run them on one skill.
-- **Summary.** The first line of the summary is the share the model already knew without the
+- **Summary.** The first line of the summary is the count of measured, partial and error skills
+  and the spend. The second line is the share the model already knew without the
   skill, `k0.lenient`, and the share it did not know (`1 - known`): the new-to-the-model share.
   Each interval is a 95% percentile bootstrap over the skills (2000 resamples,
   `--bootstrap-resamples`). `--strata CSV` adds one line per stratum: the CSV has a `skill`
@@ -1386,7 +1387,9 @@ each finishes, so a killed sweep keeps what it paid for. An `ok` skill also gets
   `partial` or `error` row never sits beside a file from an older run. `--summary-out` may not be the
   `--jsonl` file, and neither may be a skill's `novelty.json` or `novelty.md` under `--out-dir` (a symlinked
   skill directory counts), and neither `--out-dir` nor `--jsonl` may be inside a skill directory (its files
-  would change the skill's digest, so each `--resume` would measure it again).
+  would change the skill's digest, so each `--resume` would measure it again). An existing `--out-dir`
+  that cannot be listed makes `--summary-out` and `--jsonl` an input error (exit 2), since the skill
+  directories that are symlinks cannot be checked; a missing `--out-dir` is not an error.
 
 ```bash
 dokimi catalog novelty skills/ --out-dir out/sweep --max-usd 20 --max-usd-per-skill 1 \
@@ -1466,7 +1469,7 @@ with `--cache-dir`, that a rerun with a higher `--max-usd` and the same `--cache
 call `analyze` prints the run's expected cost at list prices to stderr.
 
 The estimate payload has `expected_calls`, the point figure between
-the two totals (stages, every probe, and half the oracle pairs, split by `by_role`), and
+the two totals (stages, every probe, and 0.37 of the oracle pairs, split by `by_role`), and
 `expected_usd`: those calls priced at list prices by role, `null` when a model has no
 price. `usd_by_role` splits `expected_usd` into `extractor`, `answerer` and `judge` (panel judges
 after the first count under `judge`), and `least_sure_role` names the role the figure is least
@@ -1480,19 +1483,31 @@ The token profile is fitted on 10 of those 17 runs: seven skills of 640 to 5,954
 tier and one untiered run. Priced from their own calls, the other 7 land within 11% per run and
 16% per role. Study and untiered runs were measured and share the standard extractor profile,
 since the extractor does the same work per call at all three. The atom and call constants
-(`TOKENS_PER_ATOM`, `ESCALATION_SHARE`) were fitted on 13 of the 25 October runs; the other 12 are
-held out. On those 12 calls landed within 13% and atoms within 11%; dollars within 51%, the worst
-being the 198-token standard run, below the smallest artifact of the token profile's fit (640),
-whose projection counts 47 extractor calls against 34 measured (priced from the 34 it is +22%).
-The dollar projections ran high on 6 runs (up to +51%) and low on 6 (down to -14%), so
+(`TOKENS_PER_ATOM` = 33, `ESCALATION_SHARE` = 0.37) were refitted on the 12 held October runs
+together with the 17 runs of 2026-11-28; the 13 October runs they were first fitted on are not in
+the tree, so nothing is held out any more for these two constants. `TOKENS_PER_ATOM` is the value
+with the smallest root-mean-square relative error over the 10 uncapped runs (atoms below the
+tier's cap: n01 to n04, n06, n13, n14, held-01 to held-03; 21 to 47 tokens per atom, median 28.5,
+which would leave n13 60% high); no single value holds all 10 to 35%: the worst are n13 (+41%) and
+held-02 (-39%). A run at the cap says only that the artifact has at least that many atoms, so the
+runs at the cap (and n10 at 118 of 120) bound the fit and are not fitted as exact; the projection
+reaches the cap on each. `ESCALATION_SHARE` is the median of the share of oracle pairs the
+extractor's measured calls show escalated, over the 13 standard, study and untiered runs with an
+exact atom count (n02 to n04, n06, n09, n10, n13, n14, n16, n17 and held-01 to held-03): 0.27
+(n13) to 0.70 (held-03), median 0.372. On the 12 October runs calls landed within 41% (held-02)
+and atoms within 39%; dollars within 36%, the worst held-02 (-36%). The dollar projections ran
+high on 2 runs (up to +24%) and low on 10 (down to -36%), so
 `expected_usd` is not a ceiling; the triage projection ran lower the larger the artifact was
 (-2% at 1,153 tokens, -14% at 6,723). The largest artifact measured has 6,723
 tokens: above that the dollar figure extrapolates, and the payload says so
 (`usd_extrapolated: true`, with a note on stderr). The answerer's artifact term is priced per
 arm that carries the artifact (every arm but `no_artifact`), so a three-arm run costs more
 per answerer call than a two-arm one; a `--placebo-text` of another length is not read. On the
-November runs the largest dollar errors at standard and study came from the atom count
-(`TOKENS_PER_ATOM`), not the token profile.
+November runs the atom count (`TOKENS_PER_ATOM`) and the escalation share were the largest
+source of dollar error at standard and study, +168% on n13, +104% on n14 and +46% on n06 with the
+earlier constants (23 and 0.5); after the refit the 17 projected dollars are within 60% of the
+billed figure (worst n13, +57%; n14 +23%, n06 -1%), the atoms within 45% of the measured count
+and the extractor calls at standard and study within 80% (n13 +74%).
 The measured runs, the tier table above among them, predate the spread cap: their extraction
 stopped at the cap. A capped run now asks every extraction batch, and the projection counts
 one extraction call per batch of 25 spans, as the run asks them, while the probes stay at the
