@@ -208,7 +208,9 @@ def test_answerer_preserves_the_outcome_when_only_context_succeeded():
 
 def test_judge_asks_the_ask_rubric_and_stamps_its_hash():
     judge = _judge(_ask_reply())
+    judge.prompt_template = "Custom answer rubric"
     result = judge._judge_answer("lib", ASK_QUESTION, REPLY, "(none)", expected_outcome=ASK)
+    assert "Custom answer rubric" not in judge.llm.prompts[0]
     assert "Clarifying question (0-100)" in judge.llm.prompts[0]
     assert "Correctness (0-100)" not in judge.llm.prompts[0]
     assert result["expected_outcome"] == ASK
