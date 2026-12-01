@@ -1,0 +1,31 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+"""``npx tsc`` is not exempt once the ``typescript`` that provided it is uninstalled."""
+
+from __future__ import annotations
+
+from dokimi.external.command_checks import _findings_in
+
+
+def test_npx_tsc_is_counted_again_after_typescript_is_uninstalled():
+    """An ``npm uninstall typescript`` takes ``tsc`` away: ``npx tsc`` after it fetches the unrelated ``tsc`` package."""
+    gone = _findings_in([("run.sh", "npm install typescript@5.9.3\nnpm uninstall typescript\nnpx tsc\n")])
+    kept = _findings_in([("run.sh", "npm install typescript@5.9.3\nnpx tsc\n")])
+    assert any("npx tsc" in msg for _, msg in gone), gone
+    assert not any("npx tsc" in msg for _, msg in kept), kept
+
+
+def _tsc_found(script: str) -> bool:
+    return any("npx tsc" in msg for _, msg in _findings_in([("run.sh", script)]))
+
+
+def test_an_uninstall_aimed_at_another_directory_leaves_the_root_typescript():
+    """``npm uninstall --prefix tools typescript`` does not remove the root install, so ``npx tsc`` stays covered."""
+    assert not _tsc_found("npm install typescript@5.9.3\nnpm uninstall --prefix tools typescript\nnpx tsc\n")
+    assert _tsc_found("npm install typescript@5.9.3\nnpm uninstall typescript\nnpx tsc\n")
+    assert _tsc_found("npm install --prefix tools typescript@5.9.3\nnpm uninstall --prefix tools typescript\ncd tools\nnpx tsc\n")
+
+
+def test_a_dry_run_uninstall_leaves_typescript_installed():
+    """``npm uninstall --dry-run typescript`` removes nothing, so ``npx tsc`` stays covered."""
+    assert not _tsc_found("npm install typescript@5.9.3\nnpm uninstall --dry-run typescript\nnpx tsc\n")

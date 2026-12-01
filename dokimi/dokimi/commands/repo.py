@@ -210,15 +210,6 @@ def _print_structure(section: dict[str, Any] | None) -> None:
               + ("" if m["in_guidance"] else ", not in guidance"))
 
 
-def _print_not_loaded(instructions: list[dict]) -> None:
-    """#1271: the instruction files the count includes but a harness cannot load, with why."""
-    for i in instructions:
-        for note in i["notes"]:
-            if note.startswith("not loaded: "):
-                print(f"  NOT LOADED {_normalize_whitespace(i['path'], max_len=None)} -- "
-                      f"{_normalize_whitespace(note.removeprefix('not loaded: '))}")
-
-
 def _inspected(inspect_repo, tree, args: argparse.Namespace) -> dict:
     from dokimi.repos.source import SourceArgumentError
 
@@ -276,7 +267,6 @@ def cmd_repo_inspect(args: argparse.Namespace) -> None:
             if f["severity"] != "info":
                 where = f" {_normalize_whitespace(f['path'], max_len=None)}" if f["path"] else ""
                 print(f"  {f['severity'].upper()} {f['rule']}{where} -- {_normalize_whitespace(f['why'])}")
-        _print_not_loaded(payload["instructions"])
         print("  stages: " + ", ".join(f"{s['stage']} {s['status']}" for s in payload["stages"]))
         _print_structure(payload.get("structure"))
         if args.out:

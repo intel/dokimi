@@ -28,7 +28,7 @@ from typing import Any
 
 from dokimi.context import shell
 from dokimi.context.session_log import Event, Session
-from dokimi.novelty.spans import _blank_comments, segment
+from dokimi.novelty.spans import blank_comments, segment
 from dokimi.repos.rule_frontmatter import blank_frontmatter
 from dokimi.text_spans import quote_after, quote_inert
 
@@ -163,7 +163,7 @@ def claims_from_guidance(text: str) -> list[Claim]:
             continue
         protection = tuple(span.protection)
         if "threshold" not in protection and _LIMIT.search(
-                _BACKTICK.sub(" ", _BACKTICK_NUMBER.sub(r"\1", _blank_comments(span.text, " ")))):
+                _BACKTICK.sub(" ", _BACKTICK_NUMBER.sub(r"\1", blank_comments(span.text, " ")))):
             protection += ("threshold",)
         claims.append(Claim(
             id=span.id, text=span.text.strip(), heading=" > ".join(span.heading_path), keywords=keywords,

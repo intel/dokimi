@@ -168,12 +168,25 @@ class WorkTree:
         target = self.root / path
         try:  # os.lstat raises on every Python; Path.is_file and Path.is_symlink stop raising on 3.14
             mode = os.lstat(target).st_mode
-            return stat.S_ISLNK(mode) or stat.S_ISREG(mode) or not stat.S_ISDIR(mode)  # a pipe or device stays listed (#1271)
+            return stat.S_ISLNK(mode) or stat.S_ISREG(mode)
         except (FileNotFoundError, NotADirectoryError):
             return False
         except OSError as exc:
             self._skip(path, exc)
             return False
+
+    def _listed(self, path: str) -> bool:
+        """:meth:`_is_entry`; a path that is there but is no file or link (a pipe, socket or device) is named in
+        ``not_regular`` and ``skipped`` too, so scan, budget and inspect report it (#1272, #1271)."""
+        seen = len(self.skipped)
+        if self._is_entry(path):
+            return True
+        if len(self.skipped) == seen and os.path.lexists(self.root / path) and not (self.root / path).is_dir():
+            # one that could not be looked at is in ``skipped``; a directory (a submodule) is no pipe
+            self.not_regular.append(path)
+            self.skipped.append(f"{path}: not a regular file; the file and anything it leads to are not counted")
+            self.skipped_paths.append(path)
+        return False
 
     def files(self) -> list[str]:
         """Every file, or inside a git working tree the files git would show: tracked or not ignored.
@@ -187,7 +200,7 @@ class WorkTree:
             listed = _git_entries(self.root, "ls-files", "-z", "--cached", "--others", "--exclude-standard",
                                   check=False, warn=True)
             if listed:  # a link is an entry even when it dangles or names a directory, as in git
-                self._files = sorted({p for p in dict.fromkeys(listed) if self._is_entry(p)})
+                self._files = sorted({p for p in dict.fromkeys(listed) if self._listed(p)})
         if self._files is None:
             out: list[str] = []
             for dirpath, dirnames, filenames in os.walk(self.root, onerror=self._walk_failed):
@@ -197,14 +210,7 @@ class WorkTree:
                 links = [d for d in dirnames if (Path(dirpath) / d).is_symlink()]
                 # A FIFO, socket or device is no file to read (a read of a FIFO with no writer blocks), as in git (#1273).
                 paths = [(rel / name).as_posix().removeprefix("./") for name in filenames]
-                for p in paths:
-                    seen = len(self.skipped)
-                    if self._is_entry(p):
-                        out.append(p)
-                    elif len(self.skipped) == seen:  # one that could not be looked at is in ``skipped``, not here
-                        self.not_regular.append(p)  # named in ``skipped`` too, so scan and budget report it (#1272)
-                        self.skipped.append(f"{p}: not a regular file; the file and anything it leads to are not counted")
-                        self.skipped_paths.append(p)
+                out.extend(p for p in paths if self._listed(p))
                 out.extend((rel / name).as_posix() for name in links)
             self._files = sorted(p.removeprefix("./") for p in out)
         return self._files

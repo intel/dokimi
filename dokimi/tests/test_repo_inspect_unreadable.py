@@ -58,7 +58,8 @@ def test_1_link_into_unreadable_directory(tmp_path):
         (root / "locked").chmod(0o755)
     assert "Traceback" not in done.stderr, done.stderr[-600:]
     assert done.returncode == 0, done.stderr[-600:]
-    assert "1 instruction files (1 root)" in done.stdout
+    assert "0 instruction files (0 root)" in done.stdout
+    assert "instructions.unusable AGENTS.md" in done.stdout
 
 
 @NOT_ROOT
@@ -202,11 +203,15 @@ def test_a_readable_linked_instruction_file_is_not_flagged(tmp_path):
     assert all(not i["notes"] for i in rep["instructions"] if i["path"] == "AGENTS.md")
 
 
-def test_an_unusable_instruction_file_carries_a_note(tmp_path):
-    """#1271: the instruction record says why the file is not loaded, as well as not_observed."""
+def test_an_unusable_instruction_file_is_no_guidance(tmp_path):
+    """#1271: a file that cannot be loaded is not an instruction record, so a tree with only that file has
+    ``instructions.missing`` and ``orient`` at attention, as a tree with no file; it says why in a finding."""
     (tmp_path / "AGENTS.md").write_text("", encoding="utf-8")
     rep = inspect_repo(WorkTree(tmp_path))
-    assert any("not loaded: is empty" in n for i in rep["instructions"] for n in i["notes"])
+    assert rep["instructions"] == []
+    rules = {f["rule"] for f in rep["findings"]}
+    assert {"instructions.unusable", "instructions.missing"} <= rules
+    assert next(s for s in rep["stages"] if s["stage"] == "orient")["status"] == "attention"
     assert any("AGENTS.md instructions (not loaded: is empty)" == n for n in rep["not_observed"])
 
 
@@ -261,8 +266,7 @@ def test_text_output_names_an_instruction_file_that_is_not_loaded(tmp_path):
     (tmp_path / "a.py").write_text("x = 1\n", encoding="utf-8")
     (tmp_path / "AGENTS.md").symlink_to("missing.md")
     out = _cli(tmp_path).stdout
-    assert "NOT LOADED AGENTS.md -- AGENTS.md links to nothing: missing.md" in out, out
-    assert "not loaded" not in out, out
+    assert "instructions.unusable AGENTS.md -- not counted as an instruction file: AGENTS.md links to nothing: missing.md" in out, out
 
 
 def test_a_directory_named_as_a_file_is_not_said_to_be_a_link(tmp_path):
@@ -305,8 +309,9 @@ def test_an_instruction_blob_a_partial_clone_cannot_fetch_is_named(tmp_path):
 
 
 @FIFO
-def test_a_tracked_instruction_file_replaced_by_a_pipe_is_still_listed(tmp_path):
-    """#1271: the git listing keeps a pipe in place of a tracked file, as the plain listing does."""
+def test_a_tracked_instruction_file_replaced_by_a_pipe_is_named_not_listed(tmp_path):
+    """#1271: a pipe in place of a tracked file stays out of ``files()`` (so the work-tree export never copies it)
+    and ``inspect`` names it in ``not_observed``."""
     repo = tmp_path / "repo"
     repo.mkdir()
     _git(repo, "init", "-q")
@@ -314,9 +319,9 @@ def test_a_tracked_instruction_file_replaced_by_a_pipe_is_still_listed(tmp_path)
     _git(repo, "add", "-A")
     (repo / "AGENTS.md").unlink()
     os.mkfifo(repo / "AGENTS.md")
-    assert "AGENTS.md" in WorkTree(repo).files()
+    assert "AGENTS.md" not in WorkTree(repo).files()
     data = _data(repo)
-    assert _said(data, "AGENTS.md"), data["instructions"]
+    assert any(n.startswith("AGENTS.md: not a regular file") for n in data["not_observed"]), data["not_observed"]
 
 
 def test_an_empty_ignored_link_target_is_empty(tmp_path):
@@ -429,3 +434,27 @@ def test_a_source_starting_with_a_dash_is_refused_so_no_budget_step_is_suggested
         args.func(args)
 
     assert capsys.readouterr().out == ""
+
+
+@NOT_ROOT
+def test_an_instruction_file_that_cannot_be_read_is_not_said_to_be_large(tmp_path):
+    """#1271: a 300 KB file of mode 000 costs no context, so it gets ``instructions.unusable`` and no ``instructions.large``."""
+    big = tmp_path / "CLAUDE.md"
+    big.write_text("x" * 300_000, encoding="utf-8")
+    big.chmod(0o000)
+    try:
+        rep = inspect_repo(WorkTree(tmp_path))
+    finally:
+        big.chmod(0o644)
+    rules = {f["rule"] for f in rep["findings"]}
+    assert "instructions.unusable" in rules
+    assert "instructions.large" not in rules
+    assert rep["instructions"] == []
+
+
+def test_a_tree_whose_only_instruction_file_is_unloadable_reads_as_unguided(tmp_path):
+    """#1271: ``AGENTS.md -> missing.md`` gives the harness no guidance: ``instructions.missing`` and ``orient`` at attention."""
+    (tmp_path / "AGENTS.md").symlink_to("missing.md")
+    rep = inspect_repo(WorkTree(tmp_path))
+    assert "instructions.missing" in {f["rule"] for f in rep["findings"]}
+    assert next(s for s in rep["stages"] if s["stage"] == "orient")["status"] == "attention"

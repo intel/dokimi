@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from dokimi.runner.spec import (
+    DocSelectionError,
     SpecValidationError,
     is_full_spec,
     load_spec,
@@ -263,3 +264,19 @@ def test_null_example_memory_cap_validates_and_preserves_host_opt_in(monkeypatch
     metric["execution"]["mem_mb"] = "unlimited"
     with pytest.raises(SpecValidationError, match="mem_mb"):
         validate_spec(spec)
+
+
+def test_min_docs_error_on_a_looping_docs_link_is_a_selection_error(tmp_path, monkeypatch):
+    """A ``docs`` link to itself is the ``min_docs`` error, not a crash: ``Path.resolve`` raises RuntimeError on a
+    loop before Python 3.13, which is simulated here so every version runs the case."""
+    (tmp_path / "docs").symlink_to("docs")
+    real = Path.resolve
+
+    def resolve(self, strict=False):
+        if self.name == "docs":
+            raise RuntimeError(f"Symlink loop from {self!r}")
+        return real(self, strict)
+
+    monkeypatch.setattr(Path, "resolve", resolve)
+    with pytest.raises(DocSelectionError, match="fewer than min_docs=1"):
+        select_docs(tmp_path, {"include": ["docs/**/*.md"], "min_docs": 1})

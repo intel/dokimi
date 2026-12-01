@@ -130,6 +130,9 @@ def _pnpm_options(value_options: frozenset[str]) -> str:
 # ``npm`` with options before the subcommand (``npm --no-audit install``)
 NPM = re.compile(
     r"(?<![\w.-])npm" + _pnpm_options(NPM_VALUE_OPTIONS) + r"[ \t]+(?:install|i|add)\b" + WORDS)
+_REMOVE = r"[ \t]+(?:uninstall|remove|rm|un|r)\b"
+NPM_REMOVE = re.compile(r"(?<![\w.-])npm" + _pnpm_options(NPM_VALUE_OPTIONS) + _REMOVE + WORDS)
+PNPM_REMOVE = re.compile(r"(?<![\w.-])pnpm" + _pnpm_options(PNPM_VALUE_OPTIONS) + _REMOVE + WORDS)
 PNPM = re.compile(r"(?<![\w.-])pnpm" + _pnpm_options(PNPM_VALUE_OPTIONS) + r"[ \t]+(?:install|i|add)\b" + WORDS)
 # ``pnpm dlx`` and ``pnpx`` run a package as ``npx`` does; ``--package`` before ``dlx`` is a selection (group 1)
 PNPM_DLX = re.compile(
@@ -548,6 +551,24 @@ def _without_printed(code: str) -> str:
     return "".join(mask)
 
 
+def _without_removed(installs: list, removals: list[tuple[int, str | None, set[str]]], before: int) -> list:
+    """``installs`` less the packages an ``npm uninstall`` (or ``pnpm remove``) took out of the same directory after
+    them and before ``before``: ``npx tsc`` after ``npm uninstall typescript`` fetches the unrelated ``tsc`` package,
+    while an uninstall aimed at another directory (``--prefix tools``) leaves it."""
+    return [(end, where, names - {n for gone, there, removed in removals if end < gone <= before and there == where
+                                  for n in removed})
+            for end, where, names in installs]
+
+
+def _command_dir(track: tuple[list[int], list[str | None]], m: re.Match, pnpm: bool) -> str | None:
+    """The directory an ``npm``/``pnpm`` call at ``m`` works on: the one in force there, or its ``--prefix``/``--dir``/
+    ``-C`` target; None where that cannot be followed or a ``--workspace``/``--filter`` names another place."""
+    base, here = cwd_at(track, m.start()), _installs_here(m.group(0), pnpm)
+    target = None if here else _install_dir(m.group(0))
+    root = target if target and target.startswith(("~", "$")) else None  # a root, as ``cd $P`` records it
+    return base if here else (root or (join_dir(base, target) if base and target else None))
+
+
 def _unpinned_at(code: str) -> list[tuple[int, str, int, list[str]]]:
     """``(offset in code, command, end of its arguments, ["pip name", ...])`` of each install command, with an empty
     list when all its packages are pinned. The offset is where the arguments begin, which folding a prefix
@@ -561,18 +582,18 @@ def _unpinned_at(code: str) -> list[tuple[int, str, int, list[str]]]:
         for m in pattern.finditer(code):
             if not _installs(m.group(0)):
                 continue
-            base, here = cwd_at(track, m.start()), _installs_here(m.group(0), pnpm)
-            target = None if here else _install_dir(m.group(0))
-            root = target if target and target.startswith(("~", "$")) else None  # a root, as ``cd $P`` records it
-            where = base if here else (root or (join_dir(base, target) if base and target else None))
+            where = _command_dir(track, m, pnpm)
             installs.append((m.end(), where, _installed_npm(m.group(1), options)))
+    removals = [(m.end(), _command_dir(track, m, pnpm), _installed_npm(m.group(1), options))
+                for pattern, options, pnpm in ((NPM_REMOVE, NPM_VALUE_OPTIONS, False), (PNPM_REMOVE, PNPM_VALUE_OPTIONS, True))
+                for m in pattern.finditer(code) if _installs(m.group(0))]  # a ``--dry-run`` removes nothing
     found = [(m.start(1), "pip", m.end(1), [f"pip {n}" for n in _unpinned_pip(m.group(1))]) for m in PIP.finditer(code)]
     found += [(m.start(1), "npm", m.end(1), [f"npm {n}" for n in _unpinned_npm(m.group(1))]) for m in NPM.finditer(code)]
     found += [(m.start(1), "pnpm", m.end(1), [f"pnpm {n}" for n in _unpinned_npm(m.group(1), PNPM_VALUE_OPTIONS)])
               for m in PNPM.finditer(code)]
     found += [(m.start(2), "pnpm", m.end(2), [f"pnpm {n}" for n in _unpinned_dlx(*m.groups())])
               for m in PNPM_DLX.finditer(code)]
-    found += [(m.start(1), "npx", m.end(1), [f"npx {n}" for n in _unpinned_npx(m.group(1), installed=provided(track, m, installs))])
+    found += [(m.start(1), "npx", m.end(1), [f"npx {n}" for n in _unpinned_npx(m.group(1), installed=provided(track, m, _without_removed(installs, removals, m.start())))])
               for m in NPX.finditer(code)]
     return found
 

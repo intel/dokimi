@@ -298,7 +298,6 @@ def inspect_repo(tree: RepoTree, large: int = LARGE_BYTES, index: CodeIndex | No
     risk = ("high" if hooks or any(c.risk == "high" for c in capabilities) else
             "medium" if scripts or any(c.risk == "medium" for c in capabilities) else "low")
     not_observed = _not_observed(scan, size_of, section, unusable)
-    _note_unusable(instructions, unusable)  # after the findings: ``activation-unknown`` reads the notes
     payload = {
         "repo": {"tree": tree.label, "sha": getattr(tree, "sha", None)},
         "instructions": [i.to_dict() for i in instructions],
