@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 import re
 import sys
 from pathlib import Path
@@ -21,7 +20,7 @@ from dokimi.commands.repo_skill_reach import add_skill_reach_parser
 from dokimi.exit_codes import EXIT_USAGE
 from dokimi.commands.repo_scan import (_loaded_with_default, _print_scan_text, _scan_gate, _scan_reason,
                                          _typecheck_or_exit)
-from dokimi.utils import InputError
+from dokimi.utils import InputError, read_json_input
 
 
 def _normalize_whitespace(text: str, max_len: int | None = 100) -> str:
@@ -99,7 +98,11 @@ def cmd_repo_validate(args: argparse.Namespace) -> None:
         report.notes.append("task bases were not checked: the source has no git history")
 
     failed = not report.ok or bool(args.fail_on == "warn" and report.warnings)
-    if args.json:
+    if args.json and failed and report.refused:  # #1275: exit 2 comes with the `input` error document, as elsewhere
+        message = "; ".join(str(e) for e in report.errors)
+        cli_output.emit(cli_output.error_document("eval check", "input", message, run_id=cli_output.current_run_id(),
+                                                  reason=message))
+    elif args.json:
         reason = None if not failed else (f"{len(report.errors)} error(s)" if not report.ok
                                           else f"{len(report.warnings)} warning(s) under --fail-on warn")
         findings = [cli_output.finding("error", "validate-error", str(e), manifest.path) for e in report.errors]
@@ -126,14 +129,11 @@ def cmd_repo_validate(args: argparse.Namespace) -> None:
         for error in report.errors:
             print(f"  error: {error}", file=sys.stderr)
     if failed:
-        sys.exit(1)
+        sys.exit(EXIT_USAGE if report.refused else 1)  # #1275: a patch link no run can open is an input refusal
 
 
 def _read_static(path: str) -> Any:
-    try:
-        return json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError, RecursionError) as exc:  # ValueError: bad JSON or UTF-8
-        raise InputError(f"--static {path}: {exc}") from exc
+    return read_json_input(path, flag="--static")
 
 
 def cmd_repo_scan(args: argparse.Namespace) -> None:

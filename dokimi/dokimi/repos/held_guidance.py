@@ -12,8 +12,9 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from .container import WORKSPACE
+from .links import link_text
 from .manifest import RepoManifest, match_glob
-from .overlay_paths import _link_target, _supplies_a_file
+from .overlay_paths import supplies_a_file
 from .workspace import SNAPSHOT_AUTHOR, _git_env, _workspace_files
 
 
@@ -53,7 +54,7 @@ class HeldGuidance:
             for name in (*dirs, *names):
                 path = os.path.join(here, name)
                 if stat.S_ISLNK(os.lstat(path).st_mode):  # os.path.islink reads a failed lstat as no link
-                    links[os.path.normcase(path)] = str(_link_target(Path(path)))
+                    links[os.path.normcase(path)] = str(Path(link_text(Path(path))))
                 elif name in dirs:
                     dirs_here.add(os.path.normcase(path))
         return links, frozenset(dirs_here)
@@ -100,8 +101,8 @@ class HeldGuidance:
 
 def held_guidance(run_dir: Path, manifest: RepoManifest) -> HeldGuidance:
     """The guidance files (``guidance.globs``) ``run_dir/workspace`` holds, as the agent starts: a dangling, cyclic or
-    directory link (:func:`~dokimi.repos.overlay_paths._supplies_a_file`) supplies no file and is not one."""
+    directory link (:func:`~dokimi.repos.overlay_paths.supplies_a_file`) supplies no file and is not one."""
     ws = run_dir / "workspace"
     held = [p for p in _workspace_files(ws, _git_env(SNAPSHOT_AUTHOR))
-            if any(match_glob(g, p) for g in manifest.guidance_globs) and _supplies_a_file(ws, p)]
+            if any(match_glob(g, p) for g in manifest.guidance_globs) and supplies_a_file(ws, p)]
     return HeldGuidance(ws, held)

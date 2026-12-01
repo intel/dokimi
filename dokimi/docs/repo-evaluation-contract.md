@@ -882,9 +882,12 @@ prefix is the framework's: an unknown `dokimi:` name fails `eval check` and
 the run's grade, and is never handed to the repository.
 
 A built-in grader runs where `grade` and `oracle` run: in the grading
-container, with the same mounts, network and environment (§4.2). The
-framework's grader code is mounted read-only at `/eval/graders` (never into
-the agent's container) and runs as
+container, with the same mounts, network and environment (§4.2). Dokimi
+stages the grader code alongside the exported `{eval_dir}`. The Docker daemon
+must be able to see that directory's parent and the staged grader directory
+inside it. The grading container mounts the staged code read-only at
+`/eval/graders` and runs
+
 `python3 -I -B /eval/graders/main.py grade|oracle <name> <task dir> /eval/run`,
 where `<task dir>` is the task's directory under `{eval_dir}`. It uses the
 standard library only and the image's `python3` (3.8 or newer), except
@@ -2334,10 +2337,7 @@ The report keeps observations apart from findings:
   with its `scope` (`root`, `path-specific`, `mode-specific`, `local-private`,
   `legacy`, `capability`, `unknown`), `activation`, the `directory` it applies to
   (for a record whose scope is `unknown`, the one it would apply to) and its size
-  (for a link, the size of the file it names). A record for a file the
-  harness cannot load (a link to nothing, a loop, a directory, a pipe or device,
-  or an empty file) keeps its place, carries a `not loaded` note, and has a
-  `not_observed` line. A source directory that cannot be listed is refused with
+  (for a link, the size of the file it names). A file the harness cannot load (a link that loops, dangles, escapes the tree or names a directory, a pipe or device, a file that cannot be opened, or an empty file) is left out, with an `instructions.unusable` warning and a `not_observed` line. A source directory that cannot be listed is refused with
   exit 2. This is what each
   harness documents; which files a given harness version loads is measured by
   the reach probe (§7).
@@ -2618,7 +2618,10 @@ python cli.py repo compare repo-runs/authoring --baseline guidance:none --metric
   then the CLI's process group is killed, the container is killed by name,
   and the cell is still graded. `--max-usd` starts no new cell
   once the batch has spent that much, earlier invocations included (kept in
-  `_eval/spend.json`), counting the budget of each cell in flight.
+  `_eval/spend.json`), counting the budget of each cell in flight. When the
+  batch budget is the only reason a cell was not started, the finished cells
+  keep their `result.json` and the command exits 3 (inconclusive); with a cell
+  error or a failed probe too it exits 1 (5 for a cell that crashed of the machinery).
 - Every container runs with `--security-opt no-new-privileges`, `--cap-drop
   ALL` and a `--pids-limit`, as the caller's uid and gid.
 - `--agent-network` is required while the egress proxy is missing: it gives the
@@ -2713,14 +2716,14 @@ python cli.py repo compare repo-runs/authoring --baseline guidance:none --metric
   call. `--dry-run` writes nothing and takes no lock.
   `--max-usd X` starts no new call once X is spent: a cell not fully judged
   gets no `hits_judged.json` (one an earlier run wrote is removed), and the
-  command exits 1. After a live judge reply with no known price, such a run
+  command exits 3 (inconclusive; the cells judged keep their files). After a live judge reply with no known price, such a run
   starts no further live call, as `novelty`'s spend cap does: the cap cannot
   be enforced on spend it cannot see. That reply still labels its pair when
   it parses (a redraw would be a further call), and pairs replayed from the
   response cache still finish; when
   pairs are left, the cells they are in get no file, the line naming those
   cells says why (`--json`, under `data`: `budget_stop`; drop `--max-usd` to run
-  unmetered), and the command exits 1. When none is left, the run ends as
+  unmetered), and the command exits 3. When none is left, the run ends as
   one with no cap does (exit 0, `budget_stop` null). Without
   `--max-usd` an unpriced call counts as 0, and the spend line says how many
   calls had no price and that the spend is not known (`--json`, under `data`:

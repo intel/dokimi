@@ -29,8 +29,8 @@ OLD = [{"id": 99, "user": {"login": "github-actions[bot]"}, "body": MARKER + "\n
 UNTESTED = {"failing_tests": 0, "tests_not_run": 0, "uncovered_lines": 0}
 
 
-def _result(survivors=(SURVIVOR,), waived=(WAIVED,), bare=(), untested=UNTESTED, capped=0, **kw):
-    result = {"counts": COUNTS, "survivors": list(survivors), "waived": list(waived), "waivers_without_reason": list(bare),
+def _result(survivors=(SURVIVOR,), waived=(WAIVED,), bare=(), untested=UNTESTED, capped=0, counts=COUNTS, **kw):
+    result = {"counts": counts, "survivors": list(survivors), "waived": list(waived), "waivers_without_reason": list(bare),
               "untested": untested, "capped": capped}
     return {"pr_number": 12, "head_sha": SHA, "status": "ok", "result": result, **kw}
 
@@ -44,36 +44,53 @@ def test_survivors_are_posted_as_one_sticky_comment_with_a_row_each(tmp_path):
     body = next(a for n, a in calls if n == "createComment")
     assert body["issue_number"] == 12 and body["body"].startswith(MARKER + "\n## Mutation of changed lines")
     text = body["body"]
-    assert "| ` dokimi/dokimi/x.py `:12 | ` flip-compare ` | ` a == b ` | ` a != b ` | 3 |" in text
-    assert "| ` dokimi/dokimi/x.py `:20 | ` bump-int ` | ` 1 ` | ` 2 ` | ` only the sign is read ` |" in text
-    assert "**1 survived**, 1 waived" in text and "`# mutation-ok[<operator>]: <reason>`" in text
-    assert "Warn-only" in text and "https://x/run/7" in text
+    assert "**⚠️ Tests miss 1 of 6 small breaks of the lines this PR changes**\n" in text
+    assert "| ` dokimi/dokimi/x.py `:12 | ` flip-compare ` | ` a == b ` → ` a != b ` | 3 |" in text
+    assert "| ` dokimi/dokimi/x.py `:20 | ` bump-int ` | ` 1 ` → ` 2 ` | ` only the sign is read ` |" in text
+    assert "4 caught · 1 **missed** · 1 waived\n" in text and "`# mutation-ok[<operator>]: <reason>`" in text
+    assert "inconclusive" not in text and "timed out" not in text and "Not checked" not in text  # zeros are not listed
+    assert "Warning only" in text and "https://x/run/7" in text
     assert not {"addLabels", "removeLabel"} & set(_names(calls))
 
 
 def test_with_the_gate_on_the_comment_says_the_job_fails(tmp_path):
     body = _bodies(_post(tmp_path, _result(), gate="true"))[0]
-    assert "The job fails while a survivor is unwaived." in body and "Warn-only" not in body
+    assert "The job fails while a missed break is not marked harmless." in body and "Warning only" not in body
 
 
 def test_a_push_that_kills_every_survivor_marks_the_comment_clean(tmp_path):
-    calls = _post(tmp_path, _result(survivors=()), comments=OLD)
+    calls = _post(tmp_path, _result(survivors=(), waived=(), counts={**COUNTS, "killed": 6, "survived": 0, "waived": 0}),
+                  comments=OLD)
     update = next(a for n, a in calls if n == "updateComment")
-    assert update["comment_id"] == 99 and "No surviving mutants" in update["body"] and "**0 survived**" in update["body"]
-    assert "old survivors" not in update["body"] and "only the sign is read" in update["body"]
+    assert update["comment_id"] == 99 and "**✅ Tests catch all 6 small breaks of the lines this PR changes**" in update["body"]
+    assert "0 **missed**" in update["body"]
+    assert "old survivors" not in update["body"]
     assert "createComment" not in _names(calls)
 
 
+@pytest.mark.parametrize("counts", [
+    {**COUNTS, "killed": 0, "survived": 0, "timeout": 1, "waived": 0},
+    {**COUNTS, "killed": 0, "survived": 0, "error": 1, "waived": 0},
+    {**COUNTS, "killed": 0, "survived": 0, "waived": 1},
+])
+def test_a_run_with_nothing_caught_is_not_said_to_catch_all(tmp_path, counts):
+    waived = (WAIVED,) if counts["waived"] else ()
+    body = _bodies(_post(tmp_path, _result(survivors=(), waived=waived, counts=counts), comments=OLD))[0]
+    assert "Tests catch all" not in body and "0 caught" in body
+    assert "**⚠️ No break was missed, but only 0 of 1 were caught; the rest were waived, timed out or errored**" in body
+
+
 @pytest.mark.parametrize(("untested", "said"), [
-    ({**UNTESTED, "failing_tests": 3}, "3 candidate tests fail without a mutant"),
-    ({**UNTESTED, "tests_not_run": 2}, "2 candidate test files were not run"),
+    ({**UNTESTED, "failing_tests": 3}, "- 3 candidate tests fail with no break, so were left out"),
+    ({**UNTESTED, "tests_not_run": 2}, "- 2 candidate test files were not run"),
 ])
 def test_a_run_that_could_not_test_is_not_shown_as_clean(tmp_path, untested, said):
     for comments in (OLD, []):
         calls = _post(tmp_path, _result(survivors=(), untested=untested), comments=comments)
         body = _bodies(calls)[0]
-        assert "No surviving mutants" not in body and said in body
-        assert "not a clean result" in body
+        assert "Tests catch all" not in body and said in body
+        assert "**⚠️ Not a clean result: some breaks or tests were left out**" in body
+        assert "This is not a clean result:\n" in body and "did not finish" not in body
 
 
 def test_a_run_that_ran_out_of_time_is_not_shown_as_clean(tmp_path):
@@ -81,14 +98,44 @@ def test_a_run_that_ran_out_of_time_is_not_shown_as_clean(tmp_path):
     result["result"] = {**result["result"], "counts": {**COUNTS, "not run": 1}}
     for comments in (OLD, []):
         body = _bodies(_post(tmp_path, result, comments=comments))[0]
-        assert "No surviving mutants" not in body and "1 mutants were not run" in body
-        assert "not a clean result" in body
+        assert "Tests catch all" not in body and "- 1 break was not tried before the time budget ran out" in body
+        assert "1 not tried in time" in body and "This is not a clean result:" in body
+
+
+def test_a_gap_of_one_is_said_in_the_singular(tmp_path):
+    untested = {"failing_tests": 1, "tests_not_run": 1, "uncovered_lines": 1}
+    body = _bodies(_post(tmp_path, _result(survivors=(), waived=(), untested=untested, capped=1)))[0]
+    assert ("- 1 more break of covered changed lines was over the limit and not tried\n"
+            "- 1 candidate test fails with no break, so was left out\n"
+            "- 1 candidate test file was not run\n"
+            "- 1 changed line was not mutated\n") in body
+
+
+def test_survivors_of_a_run_that_ran_out_of_time_are_not_the_whole_picture(tmp_path):
+    result = _result()
+    result["result"] = {**result["result"], "counts": {**COUNTS, "not run": 3}}
+    body = _bodies(_post(tmp_path, result))[0]
+    assert "**⚠️ Tests miss 1 of 6 small breaks of the lines this PR changes, and the check was not complete**" in body
+    assert "Not the whole picture:\n- 3 breaks were not tried before the time budget ran out" in body
+
+
+def test_survivors_of_a_run_with_failing_tests_do_not_say_a_break_was_left_untried(tmp_path):
+    body = _bodies(_post(tmp_path, _result(untested={**UNTESTED, "failing_tests": 2})))[0]
+    assert "**⚠️ Tests miss 1 of 6 small breaks of the lines this PR changes, and the check was not complete**" in body
+    assert "not every break was tried" not in body
 
 
 def test_a_run_the_mutant_cap_cut_is_not_shown_as_clean_on_every_changed_line(tmp_path):
-    for survivors in ((), (SURVIVOR,)):
-        body = _bodies(_post(tmp_path, _result(survivors=survivors, capped=14), comments=OLD))[0]
-        assert "No surviving mutants" not in body and "The mutant cap left out 14 more mutants" in body
+    for survivors, counts, headline in (
+            ((), {**COUNTS, "killed": 6, "survived": 0, "waived": 0}, "✅ Tests catch all 6 breaks tried; 14 more were over the limit"),
+            ((), {**COUNTS, "killed": 5, "survived": 0, "waived": 1},
+             "⚠️ No break was missed, but only 5 of 6 were caught; the rest were waived, timed out or errored, "
+             "and 14 more were over the limit"),
+            ((SURVIVOR,), COUNTS, "⚠️ Tests miss 1 of 6 small breaks of the lines this PR changes, "
+                                  "and not every break was tried")):
+        body = _bodies(_post(tmp_path, _result(survivors=survivors, waived=(), capped=14, counts=counts), comments=OLD))[0]
+        assert f"**{headline}**\n" in body
+        assert "- 14 more breaks of covered changed lines were over the limit and not tried" in body
 
 
 def test_a_first_run_the_cap_cut_with_every_tried_mutant_killed_still_posts_the_cap(tmp_path):
@@ -96,8 +143,8 @@ def test_a_first_run_the_cap_cut_with_every_tried_mutant_killed_still_posts_the_
     result["result"] = {**result["result"], "counts": {**{k: 0 for k in COUNTS}, "killed": 80}}
     for comments in ([], OLD):
         body = _bodies(_post(tmp_path, result, comments=comments))[0]
-        assert "80 mutants of the lines this PR changes" in body and "The mutant cap left out 14 more mutants" in body
-        assert "None of the mutants tried survived; the rest were not tried." in body
+        assert "**✅ Tests catch all 80 breaks tried; 14 more were over the limit**" in body
+        assert "Not checked:\n- 14 more breaks of covered changed lines were over the limit and not tried" in body
 
 
 def test_a_run_that_mutated_nothing_because_no_line_was_covered_is_not_shown_as_clean(tmp_path):
@@ -106,8 +153,24 @@ def test_a_run_that_mutated_nothing_because_no_line_was_covered_is_not_shown_as_
     result = _result(survivors=(), waived=())
     result["result"] = {**result["result"], "counts": zero, "untested": untested}
     body = _bodies(_post(tmp_path, result, comments=OLD))[0]
-    assert "No surviving mutants" not in body and "5 changed lines were not mutated" in body
-    assert "not a clean result" in body
+    assert "Tests catch all" not in body and "- 5 changed lines were not mutated" in body
+    assert "This is not a clean result:" in body
+
+
+def test_a_run_with_nothing_to_mutate_is_not_said_to_catch_all(tmp_path):
+    result = _result(survivors=(), waived=())
+    result["result"] = {**result["result"], "counts": {k: 0 for k in COUNTS}}
+    body = _bodies(_post(tmp_path, result, comments=OLD))[0]
+    assert "Tests catch all" not in body and "✅" not in body
+    assert "**No changed line could be mutated, so nothing was checked**\n" in body
+
+
+def test_a_run_that_left_changed_lines_unmutated_does_not_claim_every_changed_line(tmp_path):
+    result = _result(survivors=(), waived=(), untested={**UNTESTED, "uncovered_lines": 5})
+    result["result"] = {**result["result"], "counts": {**COUNTS, "killed": 6, "survived": 0, "waived": 0}}
+    body = _bodies(_post(tmp_path, result, comments=OLD))[0]
+    assert "**✅ Tests catch all 6 breaks tried**\n" in body and "of the lines this PR changes" not in body
+    assert "Not checked:\n- 5 changed lines were not mutated" in body
 
 
 def test_a_malformed_untested_count_posts_nothing(tmp_path):
@@ -131,7 +194,7 @@ def test_source_text_cannot_mention_forge_the_marker_break_the_table_or_render(t
     body = _bodies(_post(tmp_path, _result(survivors=[hostile])))[0]
     assert body.count(MARKER) == 1 and "@octocat" not in body
     row = next(ln for ln in body.split("\n") if "octocat" in ln)
-    assert row.count(" | ") == 4  # five cells: the source's pipe is escaped, its newline joined
+    assert row.count(" | ") == 3  # four cells: the source's pipe is escaped, its newline joined
     assert "``` <!\u200b-- mutation-survivors --> @\u200boctocat \\| ``x`` [l](http://evil) next ```" in row
 
 
@@ -148,7 +211,7 @@ def test_both_tables_and_their_notes_stay_within_the_table_cap(tmp_path):
     body = _bodies(_post(tmp_path, _result(survivors=[row] * 150, waived=[{**WAIVED, "reason": "r" * 80}] * 150)))[0]
     shown = sum(len(ln) + 1 for ln in body.split("\n") if ln.startswith("|") or "more in the" in ln)
     assert shown <= 55000 + 2 and body.count("more in the") == 2
-    assert "| Line | Operator | Was | Became | Reason |\n|---|---|---|---|---|\n|" in body  # the waived table keeps rows
+    assert "| Where | Operator | Change | Reason |\n|---|---|---|---|\n|" in body  # the waived table keeps rows
 
 
 def test_an_error_result_says_the_check_could_not_run_in_the_jobs_own_words(tmp_path):

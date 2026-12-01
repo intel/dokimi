@@ -157,7 +157,7 @@ class RepoManifest:
         return self.eval_dir, self.tasks
 
     def in_eval_dir(self, path: str) -> bool:
-        return self.eval_dir is not None and _is_within(path, self.eval_dir)
+        return self.eval_dir is not None and is_within(path, self.eval_dir)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -209,6 +209,8 @@ class RepoCheckReport:
     notes: list[str] = field(default_factory=list)
     # guidance file count per task base, filled when the bases were readable
     guidance_by_base: dict[str, int] | None = None
+    # a task patch link that no run can open (#1275): an input the command refuses, not a failed check
+    refused: bool = False
 
     @property
     def ok(self) -> bool:
@@ -426,7 +428,7 @@ def _check_eval_paths(tree: RepoTree, manifest: RepoManifest, report: RepoCheckR
         return
     if not tree.is_dir(eval_dir):
         report.errors.append(f"eval_dir does not exist: {eval_dir}")
-    elif not _is_within(manifest.path, eval_dir):
+    elif not is_within(manifest.path, eval_dir):
         report.warnings.append(
             f"manifest {manifest.path} is outside eval_dir {eval_dir}, "
             "so it stays visible to the agent"
@@ -435,7 +437,7 @@ def _check_eval_paths(tree: RepoTree, manifest: RepoManifest, report: RepoCheckR
         report.errors.append(f"image/dockerfile does not exist: {manifest.image.dockerfile}")
     if manifest.explore_tasks and not tree.is_dir(manifest.explore_tasks):
         report.errors.append(f"explore_tasks does not exist: {manifest.explore_tasks}")
-    elif manifest.explore_tasks and not _is_within(manifest.explore_tasks, eval_dir):
+    elif manifest.explore_tasks and not is_within(manifest.explore_tasks, eval_dir):
         report.errors.append(
             f"explore_tasks {manifest.explore_tasks} is outside eval_dir {eval_dir}; "
             "its reference answers would be visible to the agent"
@@ -464,7 +466,7 @@ def _check_guidance(tree: RepoTree, manifest: RepoManifest, report: RepoCheckRep
 
 def _check_tasks(tree: RepoTree, manifest: RepoManifest, files: list[str], report: RepoCheckReport) -> None:
     eval_dir, tasks = manifest.run_paths()
-    if not _is_within(tasks, eval_dir):
+    if not is_within(tasks, eval_dir):
         report.errors.append(
             f"tasks {manifest.tasks} is outside eval_dir {manifest.eval_dir}; "
             "task content would be visible to the agent"
@@ -527,6 +529,25 @@ def _read_task_json(tree: RepoTree, where: str) -> tuple[Any, str]:
         return None, f"cannot read task.json: {exc}"
 
 
+def _patch_file_problem(tree: RepoTree, task_dir: str, patch: str) -> tuple[str, bool] | None:
+    """What stops a run from opening ``patch``, or None; the flag is true for a link the run refuses. As
+    ``_task_file`` in ``workspace.py`` (#1275): the file the path names, links followed, must be a file inside the
+    task directory."""
+    path = f"{task_dir}/{patch}"
+    try:
+        if not tree.is_file(path):
+            return f"patch file does not exist: {patch}", False
+        target = tree.resolve(path)
+        real_dir = tree.resolve(task_dir, dirs=True)  # the task directory may itself be reached through a link
+    except (OSError, SourceError) as exc:  # a link that leaves the repository (also past its own name), dangles or loops
+        # only an escape is a refusal; a dangling or looping link is an ordinary error, reported with the error's own
+        # words (``GitTree`` raises the same SourceArgumentError for a dangling link, so the type cannot tell them apart)
+        return f"patch {patch!r}: {exc}", str(exc).startswith("path escapes the repository: ")
+    if not target.startswith(f"{real_dir}/"):
+        return f"patch {patch!r} is not a file in the task directory: it links to {target}", True
+    return None
+
+
 def _check_task(tree: RepoTree, task_dir: str, report: RepoCheckReport) -> None:
     name = PurePosixPath(task_dir).name
     where = f"{task_dir}/task.json"
@@ -564,8 +585,9 @@ def _check_task(tree: RepoTree, task_dir: str, report: RepoCheckReport) -> None:
         problem = _path_problem(patch)
         if problem:
             problems.append(f"patch {patch!r}: {problem}")
-        elif not tree.is_file(f"{task_dir}/{patch}"):
-            problems.append(f"patch file does not exist: {patch}")
+        elif found := _patch_file_problem(tree, task_dir, patch):
+            problems.append(found[0])
+            report.refused = report.refused or found[1]
     grader = raw.get("grader")
     if isinstance(grader, str) and grader.startswith(BUILTIN_PREFIX):
         problems += _builtin_problems(tree, task_dir, raw, grader[len(BUILTIN_PREFIX):])
@@ -723,5 +745,5 @@ def _norm(path: str) -> str:
     return PurePosixPath(path).as_posix().removeprefix("./").rstrip("/") or "."
 
 
-def _is_within(path: str, directory: str) -> bool:
+def is_within(path: str, directory: str) -> bool:
     return directory == "." or path == directory or path.startswith(directory.rstrip("/") + "/")

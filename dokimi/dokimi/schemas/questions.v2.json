@@ -202,7 +202,7 @@
           }
         },
         "source_type": {
-          "description": "Where the pipeline got the question: `generated` or `manual` (a curated or --custom-questions file).",
+          "description": "Where the pipeline got the question: `generated` or `manual` (a curated or `evaluate --questions` file).",
           "type": "string"
         },
         "question_source": {

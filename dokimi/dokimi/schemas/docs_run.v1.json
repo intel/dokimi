@@ -36,7 +36,10 @@
         "freshness_lite",
         "readability"
       ],
-      "additionalProperties": false,
+      "additionalProperties": {
+        "type": "number",
+        "description": "A metric registered per docs/contributing-metric.md: its mean over `docs`."
+      },
       "properties": {
         "docs": {
           "type": "integer",
@@ -118,7 +121,10 @@
         "example_pass_rate",
         "score"
       ],
-      "additionalProperties": false,
+      "additionalProperties": {
+        "type": "number",
+        "description": "A metric registered per docs/contributing-metric.md: this document's score."
+      },
       "properties": {
         "path": {
           "type": "string",

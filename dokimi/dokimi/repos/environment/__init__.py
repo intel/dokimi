@@ -56,6 +56,8 @@ RULES: dict[str, RuleInfo] = {
     "instructions.activation-unknown": RuleInfo("info", ("orient",),
                                                 "when the harness loads the file depends on its frontmatter"),
     "instructions.large": RuleInfo("warning", ("orient",), "instruction file large enough to crowd the context"),
+    "instructions.unusable": RuleInfo("warning", ("orient",),
+                                      "an instruction file that is a link the harness cannot follow: not counted"),
     "checks.test.missing": RuleInfo("error", ("verify",), "no test files and no way to run tests found"),
     "checks.test.runner-file": RuleInfo("warning", ("verify",),
                                         "no test runner this pass reads, but a runner file is in the tree"),
@@ -108,11 +110,17 @@ def _runner_file_unread(scan: Scan) -> bool:
     return any(mk in scan.file_set and re.search(r"^-?include\s", scan.text(mk), re.M) for mk in MAKEFILE_NAMES)
 
 
+def _unusable_findings(unusable: dict[str, str]) -> list[dict[str, Any]]:
+    return [_finding("instructions.unusable", f"not counted as an instruction file: {why}", path)
+            for path, why in unusable.items()]
+
+
 def _read_sizes(tree: RepoTree, files: list[str],
                 size_of: dict[str, int] | None) -> tuple[dict[str, int] | None, dict[str, str]]:
-    """``size_of`` with a linked instruction file sized by the file it names (the harness reads that),
-    and why each instruction file that cannot be loaded cannot: a link to nothing, a loop, a directory,
-    a pipe or device, an unreadable directory above it (#1271), or no content."""
+    """``size_of`` with a linked instruction file sized by the file it names (the harness reads that), and the
+    instruction-named paths a harness cannot load, each with the reason: a link that cannot be followed to a file
+    (a loop, a dangling or escaping link, a directory, a pipe or device), a directory above it that cannot be
+    searched, a file that cannot be opened, or no content (#1329, #1271)."""
     unusable: dict[str, str] = {}
     out = None if size_of is None else dict(size_of)
     for path in files:
@@ -154,12 +162,6 @@ def _content_problem(tree: RepoTree, target: str, size: int | None) -> str | Non
     return "is empty" if size == 0 else None
 
 
-def _note_unusable(instructions: list[Instruction], unusable: dict[str, str]) -> None:
-    for i in instructions:
-        if i.path in unusable:
-            i.notes.append(f"not loaded: {unusable[i.path]}")
-
-
 def _structure_findings(section: dict[str, Any] | None) -> list[dict[str, Any]]:
     hotspots = [m for m in (section or {}).get("modules", ()) if m["kept"]][:S.HOTSPOTS]
     out = []
@@ -190,6 +192,8 @@ def _not_observed(scan: Scan, size_of: dict[str, int] | None, section: dict[str,
         out.append(f"{manifest} hooks and MCP servers (the file is unreadable or not a JSON object)")
     for settings in unreadable_claude_settings(scan):
         out.append(f"{settings} automatic hooks (the file is unreadable or not a JSON object)")
+    for warning in getattr(scan.tree, "skipped", ()):  # a listed path the tree could not look at (#1273)
+        out.append(warning)
     if package_json_unreadable(scan):
         out.append("package.json scripts (the file is unreadable or not a JSON object)")
     if section is not None:
@@ -210,8 +214,8 @@ def inspect_repo(tree: RepoTree, large: int = LARGE_BYTES, index: CodeIndex | No
     section and findings drawn from it."""
     scan = Scan(tree, frozenset())
     size_of = sizes(tree)
-    read_sizes, unusable = _read_sizes(tree, scan.files, size_of)
-    instructions = detect_instructions(scan.files, read_sizes)
+    read_size, unusable = _read_sizes(tree, scan.files, size_of)
+    instructions = detect_instructions([f for f in scan.files if f not in unusable], read_size)
     checks = detect_checks(scan)
     capabilities = detect_capabilities(scan)
     scripts = detect_script_signals(scan)
@@ -222,6 +226,7 @@ def inspect_repo(tree: RepoTree, large: int = LARGE_BYTES, index: CodeIndex | No
     if not any(i.scope == "root" for i in instructions):
         findings.append(_finding("instructions.missing", "no AGENTS.md, CLAUDE.md, GEMINI.md, "
                                  ".github/copilot-instructions.md or other root instruction file"))
+    findings.extend(_unusable_findings(unusable))
     seen: set[tuple[str, str]] = set()  # a file that matches two rules has two records
 
     def once(rule: str, path: str) -> bool:

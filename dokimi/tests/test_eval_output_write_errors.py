@@ -95,7 +95,7 @@ _WRITES_MD = ["pairwise", "checklist", "cross-judge"]
 
 def _run(command, out):
     args = build_parser().parse_args(
-        [*_JUDGE_COMMANDS[command], "--answers", "a.json", "--output", str(out)]
+        [*_JUDGE_COMMANDS[command], "--answers", "a.json", "--out", str(out)]
     )
     with refusal() as exc:
         args.func(args)
@@ -167,7 +167,7 @@ def test_panel_score_output_that_cannot_be_written_exits_2_naming_the_path(
         evaluate, "_load_answers", lambda path: types.SimpleNamespace(records=[], meta={})
     )
     args = build_parser().parse_args(
-        ["eval", "score", "panel", "--product", "P", "--answers", "a.json", "--output", str(target)]
+        ["eval", "score", "panel", "--product", "P", "--answers", "a.json", "--out", str(target)]
     )
     with refusal() as exc:
         args.func(args)
@@ -190,7 +190,7 @@ def test_score_output_that_cannot_be_written_exits_2_naming_the_path(tmp_path, m
     monkeypatch.setattr(eval_mod, "Judge", lambda **kw: Judge())
     target = tmp_path / "e.json"
     args = build_parser().parse_args(
-        ["eval", "score", "pointwise", "--product", "P", "--answers", str(answers), "--output", str(target)]
+        ["eval", "score", "pointwise", "--product", "P", "--answers", str(answers), "--out", str(target)]
     )
     with refusal() as exc:
         args.func(args)

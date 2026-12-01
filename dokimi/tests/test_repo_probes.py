@@ -151,6 +151,7 @@ def test_an_option_value_or_a_redirection_target_is_no_file_the_command_reads(co
     ("sudo -E lscpu", "lscpu"),
     ("nice -n 5 nproc", "nproc"),
     ("sudo -u root nproc", "nproc"),
+    ("X+=1 nproc", "nproc"),
 ])
 def test_a_wrappers_options_do_not_hide_the_program_it_runs(command, pattern):
     events = _claude(_claude_call("a", command, "2026-01-01T00:00:05Z"), _claude_result("a"))

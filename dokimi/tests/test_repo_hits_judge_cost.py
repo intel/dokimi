@@ -19,6 +19,6 @@ def test_an_unpriced_judge_under_max_usd_json_has_no_remaining_budget_and_gives_
     with llm.use_adapter(llm.FakeAdapter(respond=_reply)):  # no cost_usd: the judge has no known price
         code, out, _ = _run(capsys, "judge", str(batch), "--judge", JUDGE, "--max-usd", "0.5", "--json")
     doc = json.loads(out)
-    assert code == 1 and (doc["status"], doc["reason"]) == ("budget_stopped", UNPRICED_STOP)
+    assert code == 3 and (doc["status"], doc["reason"]) == ("budget_stopped", UNPRICED_STOP)
     assert (doc["cost"]["remaining_usd"], doc["cost"]["priced"]) == (None, False)  # not "the full budget left"
     assert schema_errors("cli_output.v1", doc) == []

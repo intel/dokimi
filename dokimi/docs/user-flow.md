@@ -31,7 +31,7 @@ It checks:
 - answer and judge providers/models
 - API key env vars
 - resolved doc/context source
-- writable output directory
+- writable output directory: it creates the directory when it is missing, and creates and removes a scratch file in it, so a refused preflight can still leave `results/<target>_final/` behind
 - judge/answer independence warning
 - optional `--questions-from` path and JSON shape
 - optional `--questions-root`: the directory exists and holds a readable, non-empty `<target>_golden.json`
@@ -46,13 +46,17 @@ answers exactly that set; no questions are generated:
 
 ```bash
 python cli.py benchmark run --target onetbb \
-  --questions-root <content-checkout>/questions
+  --questions-root "<content-checkout>/questions"
 ```
+
+Quote the path when it holds a space; unquoted, the shell splits it in two.
 
 Without `--questions-root` or `--questions-from` the run **generates**
 questions instead of reading a curated set, and logs a warning saying so. That is
 fine for a first look, but two runs then answer different questions and cannot be
-compared. See [external-content.md](external-content.md).
+compared. When the output directory already holds `questions/<target>.json` (and
+`--force` is not given), the bare run **reuses** that file instead, and logs that
+it does. See [external-content.md](external-content.md).
 
 A `questions/<target>.json` already in the output directory is reused instead of
 the root, even after the golden file changed. Use a fresh `--out-dir`, or
@@ -84,10 +88,12 @@ results/<target>_final/
 ## 4. Reuse same question set for fair comparison
 
 ```bash
-python cli.py benchmark run --target onetbb --questions-root <content-checkout>/questions --out-dir results/onetbb_seed
-python cli.py benchmark run --target onetbb --questions-from results/onetbb_seed --model gpt-6-astra
-python cli.py benchmark run --target onetbb --questions-from results/onetbb_seed --model claude-opus-5-5 --provider anthropic
+python cli.py benchmark run --target onetbb --questions-root "<content-checkout>/questions" --out-dir results/onetbb_seed
+python cli.py benchmark run --target onetbb --questions-from results/onetbb_seed --model gpt-6-astra --out-dir results/onetbb_gpt-6-astra
+python cli.py benchmark run --target onetbb --questions-from results/onetbb_seed --model claude-opus-5-5 --provider anthropic --out-dir results/onetbb_claude-opus-5-5
 ```
+
+Each comparison run has its own `--out-dir`, so its answers, scores and report do not overwrite another model's.
 
 Never compare models on different generated questions. `--questions-from` reuses
 the set an earlier run wrote; `--questions-root` reads a curated set that lives in
