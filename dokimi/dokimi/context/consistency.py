@@ -76,6 +76,7 @@ class Event:
     call: int = -1  # the tool call this step came from; a chained command is one call and several steps
     write: str = ""  # "replace" or "modify" for a step that writes its file (see `write_mode`); "" for none
     change: str = ""  # "add" or "modify" for a write to a file the trace can place (see `label_changes`); "" for none
+    dynamic_path: bool = False  # shell expansion may change the displayed file name
     directory: str | None = ""  # shell directory for file identity; None when it cannot be placed
 
 
@@ -308,7 +309,7 @@ def label_changes(events: list[Event]) -> None:
             continue
         if ev.failed and ev.tool in _TOOL_WRITES:
             continue
-        if ev.directory is None and not posixpath.isabs(raw):
+        if ev.dynamic_path or (ev.directory is None and not posixpath.isabs(raw)):
             ev.change = "modify" if ev.write == "modify" else ""
             continue
         path = posixpath.normpath(posixpath.join(ev.directory or "", raw))
@@ -432,11 +433,11 @@ def _bash_events(tool: str, args: dict[str, Any], grain: str,
                 continue
             text = shell.step_text(seg)
             # one step per file a command writes (`sed -i s/a/b/ a.py b.py` edits two files)
-            for written in shell.written_files(seg) or [""]:
+            for written, dynamic in shell.write_targets(seg) or [("", False)]:
                 ev_input = {**args, "command": text, **({"file_path": written} if written else {})}
                 target = Path(written).name if written else text
                 out.append(Event(tool, f"Bash:{prog}", f"Bash:{prog}({target})", ev_input, masked=masked,
-                                 write=shell.write_mode(seg) if written else "", directory=cwd))
+                                 write=shell.write_mode(seg) if written else "", directory=cwd, dynamic_path=dynamic))
         if out:
             return out, after
     prog = shell.program(command)

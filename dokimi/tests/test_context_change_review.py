@@ -471,3 +471,10 @@ def test_an_edit_after_an_unknown_directory_is_a_modify_that_meets_the_contract(
     run = parse_run(_trace(("Bash", {"command": "cd /w; sed -i s/a/b/ tests/x.py"})), "r")
     assert [e.change for e in run.events if e.write] == ["modify"]
     assert profile([run], contract)["contract"]["per_run"] == {"r": []}
+
+
+@pytest.mark.parametrize("target, expected", [('"tests/$name.py"', ""), ("'tests/$name.py'", "add")])
+def test_redirect_identity_respects_shell_variable_expansion(target, expected):
+    trace = _trace_in_workspace(("Read", {"file_path": "/w/tests/test_old.py"}),
+                                ("Bash", {"command": f"name=test_old; printf x > {target}"}))
+    assert [event.change for event in parse_run(trace).events if event.write] == [expected]

@@ -307,7 +307,7 @@ def _substitution_end(text: str, j: int) -> int:
     return j
 
 
-def _mask(text: str) -> str:
+def _mask(text: str, *, mark_expansions: bool = False) -> str:
     """``text`` with each ``$(...)`` and backtick substitution replaced by one word, so its inner
     spaces, ``;`` and ``&&`` are not read as this command's."""
     out, i, depth, quote = [], 0, 0, ""
@@ -317,6 +317,8 @@ def _mask(text: str) -> str:
             out.append(text[i:i + 2])
             i += 2
             continue
+        if mark_expansions and quote != "'" and ch in "$`":
+            out.append("EXPANSION")
         if quote:
             quote = "" if ch == quote else quote
         elif ch == "$" and text[i + 1:i + 2] == "'":
@@ -724,6 +726,15 @@ def _stages(words: list[str]) -> list[list[str]]:
     for w in words:
         stages.append([]) if w == "|" else stages[-1].append(w)
     return stages
+
+
+def write_targets(segment: str) -> list[tuple[str, bool]]:
+    """Pair each displayed path with whether shell expansion can change its identity."""
+    paths = written_files(segment)
+    if "$" not in segment and "`" not in segment:
+        return [(path, False) for path in paths]
+    marked = written_files(_mask(segment, mark_expansions=True))
+    return [(path, i >= len(marked) or path != marked[i]) for i, path in enumerate(paths)]
 
 
 def written_files(segment: str) -> list[str]:
