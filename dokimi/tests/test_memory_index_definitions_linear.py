@@ -17,7 +17,8 @@ from pathlib import Path
 import pytest
 
 from dokimi.memory import store
-from dokimi.memory.store import MemoryEntry, MemoryStore, _definitions, _title_spans
+from dokimi.memory.store import MemoryEntry, MemoryStore, _definitions
+from dokimi.memory.titles import title_spans
 from tests.work_count import WORK_LIMIT, count_calls, count_pattern, work_ratio
 
 
@@ -67,7 +68,7 @@ def _spans_both(text: str, every: bool = False) -> tuple[list[tuple[int, int]], 
     for line in lines:
         begin.append(begin[-1] + len(line) + 1)
     defs = _every_definition(lines) if every else _definitions(lines)
-    return _title_spans(lines, begin, defs), _old_title_spans(lines, begin, defs)
+    return title_spans(lines, begin, defs), _old_title_spans(lines, begin, defs)
 
 
 AWKWARD = [
@@ -153,16 +154,18 @@ def test_the_paragraph_start_is_tracked_not_found_by_a_walk_back_per_line(monkey
 
 
 @pytest.mark.parametrize("shape", REPROS)
-def test_the_paragraph_above_is_not_joined_for_a_line_with_no_code_span_or_comment(monkeypatch: pytest.MonkeyPatch, shape: Callable[[int], str]) -> None:
-    tally = count_calls(monkeypatch, store, "_paragraph_above", size=lambda *args, **kwargs: 1)
+def test_the_paragraph_above_is_not_read_for_a_line_with_no_code_span_or_comment(monkeypatch: pytest.MonkeyPatch, shape: Callable[[int], str]) -> None:
+    # Test-narrowed: renamed, not removed: `_paragraph_above` is gone, so it counts the reads of the paragraph above.
+    tally = count_calls(monkeypatch, store._Text, "tail", size=lambda *args, **kwargs: 1)
     _targets(shape(200))
     assert tally.calls == 0
 
 
-def test_the_paragraph_above_is_joined_once_for_a_line_that_reads_it_twice(monkeypatch: pytest.MonkeyPatch) -> None:
-    tally = count_calls(monkeypatch, store, "_paragraph_above", size=lambda *args, **kwargs: 1)
+def test_the_paragraph_above_is_not_read_for_a_backtick_left_over_when_no_link_is_above(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Test-narrowed: renamed, not removed: the paragraph above is not joined at all now, so no row of it is read.
+    tally = count_calls(monkeypatch, store._Text, "tail", size=lambda *args, **kwargs: 1)
     _targets("[x]: a.md\n`a` `\n")  # the span is blanked, then the backtick left over is checked against the links above
-    assert tally.calls == 1
+    assert tally.calls == 0
 
 
 def test_the_index_of_definitions_gives_its_targets() -> None:

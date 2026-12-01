@@ -781,6 +781,64 @@ def test_a_summary_out_whose_directory_cannot_be_made_is_refused_before_a_paid_c
     assert not (out / "sweep.jsonl").exists()
 
 
+_NOT_ROOT = pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="root lists a mode 311 directory")
+
+
+@pytest.fixture
+def unlistable_out(tmp_path):
+    """An --out-dir (mode 0o311: writable, searchable, not listable) whose skill directory is a symlink to a directory holding novelty.json."""
+    out, elsewhere = tmp_path / "out", tmp_path / "elsewhere" / "skillA"
+    elsewhere.mkdir(parents=True)
+    out.mkdir()
+    (elsewhere / "novelty.json").write_text("{}", encoding="utf-8")
+    (out / "skillA").symlink_to(elsewhere, target_is_directory=True)
+    out.chmod(0o311)
+    try:
+        yield out, elsewhere
+    finally:
+        out.chmod(0o755)
+
+
+@_NOT_ROOT
+def test_an_out_dir_that_cannot_be_listed_is_an_input_error_naming_it(unlistable_out):
+    from dokimi.commands.catalog_novelty import _is_a_novelty_file
+
+    out, elsewhere = unlistable_out
+    with pytest.raises(InputError, match="cannot be listed") as err:
+        _is_a_novelty_file(elsewhere / "novelty.json", out)
+    assert str(out) in str(err.value)
+
+
+@_NOT_ROOT
+def test_an_unlistable_out_dir_still_answers_what_needs_no_listing(unlistable_out, tmp_path):
+    from dokimi.commands.catalog_novelty import _is_a_novelty_file
+
+    out, elsewhere = unlistable_out
+    assert _is_a_novelty_file(tmp_path / "other.json", out) is False
+    assert _is_a_novelty_file(out / "skillA-hash" / "novelty.md", out) is True
+
+
+def test_a_missing_out_dir_is_no_novelty_file_not_an_error(tmp_path):
+    from dokimi.commands.catalog_novelty import _is_a_novelty_file
+
+    assert _is_a_novelty_file(tmp_path / "x" / "skillA" / "novelty.json", tmp_path / "missing") is False
+
+
+@_NOT_ROOT
+@pytest.mark.parametrize("flag", ["--summary-out", "--jsonl"])
+def test_an_unlistable_out_dir_refuses_the_flag_with_exit_2_before_any_work(unlistable_out, tmp_path, monkeypatch, capsys, flag):
+    from dokimi import cli
+
+    out, elsewhere = unlistable_out
+    root = _root(tmp_path, names=("a",))
+    monkeypatch.setattr("sys.argv", ["dokimi", "catalog", "novelty", str(root), "--out-dir", str(out), "--max-usd", "5",
+                                     "--model", "answerer-m", "--judge-model", "judge-m", flag, str(elsewhere / "novelty.json")])
+    with pytest.raises(SystemExit) as exit_info:
+        cli.main()
+    assert exit_info.value.code == 2
+    assert f"--out-dir {out} cannot be listed" in capsys.readouterr().err
+
+
 def test_a_second_signal_inside_the_poll_wait_waits_for_no_skill_and_writes_no_row():
     import threading
     import time
