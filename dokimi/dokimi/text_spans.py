@@ -448,6 +448,10 @@ class HeredocPattern:
                 continue
             yield from delimiters.intersection(line[i:i + size] for i in range(first, last + 1))
 
+    def openers(self, text: str) -> list[tuple[re.Match[str], int, str]]:
+        """The openers in ``text`` that open a heredoc, each with the start of the line after its own and its delimiter: none in a quote, a comment or arithmetic (``echo '<<A'``, ``$((1 << 2))``)."""
+        return self._openers(text)
+
     def _openers(self, text: str) -> list[tuple[re.Match[str], int, str]]:
         """Each opener with the start of the line after its own and its delimiter; an opener whose line has no end is left out."""
         openers, start, eol = [], 0, -1
