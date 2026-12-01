@@ -49,6 +49,7 @@ def test_a_start_with_no_closing_line_has_no_body_and_the_starts_after_it_are_re
     "bash <<EOF\nrm -rf /\n", "cat <<A\nbash <<B\nrm -rf /\nB\n",
     "cat << A\nbash <<B\nrm -rf /\nB\n",  # the opener's word is apart from its `<<`
     "cat <<A; bash <<B\nrm -rf /\nB\n",  # the second start is queued on the opener line of the unterminated one
+    "cat <<A; cat << B\nB\nA\nbash <<C\nrm -rf /\nC\n",  # the second heredoc's line `B` is the first one's body, so it has no closing line
 ])
 def test_an_unterminated_heredoc_is_no_command_and_holds_what_follows_as_data(script):
     assert ["rm", "-rf", "/"] not in _segments(script)
@@ -56,12 +57,24 @@ def test_an_unterminated_heredoc_is_no_command_and_holds_what_follows_as_data(sc
 
 @pytest.mark.parametrize("script", [
     "cat <<A; bash <<B\nx\nA\nrm -rf /\nB\n",  # two starts on one line, the first closed: the second takes its body
+    'cat <<A; bash <<B\n"\nA\n# "\nrm -rf /\nB\n',  # a stray quote in the first body and a comment: the tokenizer's quote spans A's closing line
+    "cat <<A; bash <<B\n'\nA\nrm -rf / # '\nB\n",
+    "echo '<<A'; bash <<B\nrm -rf /\nB\n",  # a quoted start opens nothing
+    "echo 'x <<A'; bash <<B\nrm -rf /\nB\n",  # also after a space in the quotes
+    "echo $((1 << 2))\nbash <<EOF\nrm -rf /\n2\nEOF\n",  # a shift whose operand is also a line of the body
+    "echo $((1 << EOF))\nbash <<EOF\nrm -rf /\nEOF\n",
+    "let x=1<<2\nbash <<EOF\nrm -rf /\nEOF\n",  # no space before the `<<`: a shift
+    "cat <<A\ncat <<B\nA\nbash <<C\nrm -rf /\nC\n",  # a start in the body of an earlier heredoc is data
     "cat <<'EOF '\nbody\nEOF \nbash <<END\nrm -rf /\nEND\n",  # the delimiter owns its trailing space
     "cat <<' EOF'\nbody\n EOF\nbash <<END\nrm -rf /\nEND\n",  # and its leading one
     "cat <<EOF\nbody\nEOF \nbash <<END\nrm -rf /\nEND\n",  # a closing line with a stray trailing space still closes a plain word
 ])
 def test_a_heredoc_closes_on_a_line_equal_to_its_delimiter_with_its_spaces(script):
     assert ["rm", "-rf", "/"] in _segments(script)
+
+
+def test_a_blank_body_is_no_script():
+    assert _heredoc_bodies("bash <<EOF\n\nEOF\n", {"EOF": [True]}) == []
 
 
 def test_a_heredoc_word_that_is_one_quoted_piece_keeps_the_quotes_inside_it():

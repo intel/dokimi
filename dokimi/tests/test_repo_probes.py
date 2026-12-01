@@ -670,6 +670,8 @@ def test_a_heredoc_word_of_several_pieces_closes_on_its_text_without_quotes(scri
 @pytest.mark.parametrize(("script", "expected"), [
     ('cat <<"E\\OF"\nnproc\nE\\OF\n', []),  # in double quotes a backslash before a letter stays: the delimiter is E\OF and the body is data
     ('cat <<"E\\OF"\n$(nproc)\nE\\OF\nnproc', ["nproc"]),  # a quoted word expands nothing
+    ('cat <<"E\\OF$HOME"\nnproc\nE\\OF$HOME\n', []),  # a `$` or a backtick in the word is text too
+    ('cat <<"E\\OF`x`"\nnproc\nE\\OF`x`\n', []),
 ])
 def test_a_double_quoted_heredoc_word_keeps_a_backslash_before_a_letter(script, expected):
     assert _probes(script) == expected

@@ -103,7 +103,7 @@ _ASSIGN = re.compile(r"[A-Za-z_]\w*=")
 _PS_ASSIGN = re.compile(r"\$\w+=")
 _DOTTED = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*")
 _INFO_OPTIONS = frozenset({"--help", "--version", "-V"})  # a wrapper given one prints text and runs nothing
-_HEREDOC = re.compile(r"<<-?[ \t]*(?:" + HEREDOC_WORD + r"|\\(?P<escaped>[\w.-]+)|\"(?P<literal>(?:[^\"\\$`\n]|\\[^\"\\$`\n])+)\"(?![^\s;&|<>()\\])|(?P<other>(?:''|\"\")+(?![^\s;&|<>()\\])|-[\w.-]+))")  # groups 1, 2: ``text_spans.HEREDOC_WORD``; ``literal``: a double-quoted word whose backslashes stay (``"E\OF"``); ``other``: an empty word or one with a leading hyphen
+_HEREDOC = re.compile(r"<<-?[ \t]*(?:" + HEREDOC_WORD + r"|\\(?P<escaped>[\w.-]+)|\"(?P<literal>(?:[^\"\\\n]|\\[^\"\\$`\n])+)\"(?![^\s;&|<>()\\])|(?P<other>(?:''|\"\")+(?![^\s;&|<>()\\])|-[\w.-]+))")  # groups 1, 2: ``text_spans.HEREDOC_WORD``; ``literal``: a double-quoted word whose backslashes stay (``"E\OF"``); ``other``: an empty word or one with a leading hyphen
 _GROUPED = re.compile(r"[{}()]|\b(?:if|then|else|elif|fi|do|done|while|until|case|esac)\b")  # a group or a block
 _SHELLS = frozenset({"bash", "sh", "zsh", "dash"})
 _SHELL_C = re.compile(r"-[a-z]*c[a-z]*")  # ``-c``, ``-lc``: the next word is a script

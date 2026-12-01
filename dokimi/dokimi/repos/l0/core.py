@@ -676,8 +676,8 @@ def ancestors(file: str) -> list[str]:
     return bases
 
 
-def _heredoc_tag(text: str) -> str:
-    """The delimiter of a heredoc opened on this line, or "". A here-string (<<<), a shift in ``((...))`` and a ``<<`` inside quotes open nothing."""
+def _heredoc_tag(text: str) -> tuple[str, bool]:
+    """The delimiter of a heredoc opened on this line, or "", and whether it is ``<<-``, which lets tabs indent its closing line. A here-string (<<<), a shift in ``((...))`` and a ``<<`` inside quotes open nothing."""
     i, quote = 0, ""
     while i < len(text):
         c = text[i]
@@ -692,9 +692,9 @@ def _heredoc_tag(text: str) -> str:
             i += 2
         elif text.startswith("<<", i):
             m = _HEREDOC.match(text, i)
-            return (m.group(2) if m.group(1) else dequote_word(m.group(2))) if m else ""
+            return ((m.group(2) if m.group(1) else dequote_word(m.group(2))), text.startswith("<<-", i)) if m else ("", False)
         i += 1
-    return ""
+    return "", False
 
 
 def logical_lines(lines: list[tuple[int, str]]) -> list[tuple[int, str]]:
@@ -704,10 +704,10 @@ def logical_lines(lines: list[tuple[int, str]]) -> list[tuple[int, str]]:
     """
     out: list[tuple[int, str]] = []
     first, joined = 0, ""
-    heredoc = ""
+    heredoc, dash = "", False
     for n, raw in lines:
         if heredoc:
-            heredoc = "" if heredoc in (raw, raw.strip()) else heredoc
+            heredoc = "" if heredoc in (raw, raw.strip(), raw.lstrip("\t") if dash else raw) else heredoc
             continue
         code = "" if raw.lstrip().startswith("#") else _TRAILING_COMMENT.sub("", raw)
         if code.rstrip().endswith("\\") and raw.rstrip().endswith("\\"):  # not a backslash then a comment
@@ -717,7 +717,7 @@ def logical_lines(lines: list[tuple[int, str]]) -> list[tuple[int, str]]:
         text = raw if not joined else joined + code
         out.append((first if joined else n, text))
         first, joined = 0, ""
-        heredoc = _heredoc_tag(text)
+        heredoc, dash = _heredoc_tag(text)
     if joined:
         out.append((first, joined))
     return out

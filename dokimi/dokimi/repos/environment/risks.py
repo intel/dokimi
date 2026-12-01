@@ -20,7 +20,7 @@ from typing import Any
 
 from dokimi.repos.l0.core import Scan
 from dokimi.repos.source import SourceError
-from dokimi.text_spans import HEREDOC_WORD, dequote_word
+from dokimi.text_spans import HEREDOC_WORD, HeredocPattern, dequote_word
 
 from .checks import package_scripts
 
@@ -379,13 +379,13 @@ def _segments(command: str, depth: int = 0) -> list[list[str]]:
     seps: list[str] = []  # the separator before each segment
     current: list[str] = []
     sep = ""
-    heredocs: list[tuple[str, bool]] = []  # (label, written ``<<LABEL`` as one word; ``1 << n`` is also a shift)
-    in_heredoc: tuple[str, bool] | None = None
+    heredocs: list[str] = []
+    in_heredoc: str | None = None
     line: list[str] = []
     for token in _tokens(text):
         if in_heredoc is not None:
             if token == "\n":
-                if line == [in_heredoc[0]]:
+                if line == [in_heredoc]:
                     in_heredoc = heredocs.pop(0) if heredocs else None
                 line = []
             elif token:
@@ -407,9 +407,9 @@ def _segments(command: str, depth: int = 0) -> list[list[str]]:
         elif token:
             heredoc = _HEREDOC.match(token)
             if heredoc:
-                heredocs.append((heredoc.group(1), True))
+                heredocs.append(heredoc.group(1))
             elif current and current[-1] in ("<<", "<<-") and token.isidentifier():
-                heredocs.append((token, False))
+                heredocs.append(token)
             current.append(token)
     if current:
         out.append(current)
@@ -435,7 +435,6 @@ def _segments(command: str, depth: int = 0) -> list[list[str]]:
                               and _reads_stdin(out[k + 1], next_i))
         for label in _heredoc_labels(argv):
             shell_starts.setdefault(label, []).append(is_shell or piped_to_shell)
-    _drop_queued_starts(shell_starts, heredocs, in_heredoc)
     for body in _heredoc_bodies(text, shell_starts):
         extra += _segments(body, depth + 1)
     for k, argv in enumerate(out):
@@ -454,19 +453,6 @@ def _segments(command: str, depth: int = 0) -> list[list[str]]:
             # Heredoc bodies are already extracted above
             pass
     return out + extra
-
-
-def _drop_queued_starts(shell_starts: dict[str, list[bool]], queued: list[tuple[str, bool]], open_heredoc: tuple[str, bool] | None) -> None:
-    """Take the last start of each ``queued`` label out of ``shell_starts`` when ``open_heredoc`` is still open at the end of the text.
-
-    A heredoc no line closes holds the rest of the text as data, the starts queued behind it on its line included (``cat <<A; bash <<B``).
-    A start written ``1 << n`` may be a shift, so only one written ``<<A`` as a single word counts.
-    """
-    if open_heredoc is None or not open_heredoc[1]:
-        return
-    for label, _ in queued:
-        if shell_starts.get(label):
-            shell_starts[label].pop()
 
 
 def _reads_stdin(argv: list[str], i: int) -> bool:
@@ -507,6 +493,29 @@ def _heredoc_labels(argv: list[str]) -> list[str]:
 _HEREDOC_START = re.compile(r"(?<!<)<<-?[ \t]*" + HEREDOC_WORD)
 
 
+_OPENERS = HeredocPattern(re.compile(_HEREDOC_START.pattern + r"([^\n]*)\n.*?^[ \t]*\2[ \t\r]*$", re.S | re.M), _HEREDOC_START,
+                          re.compile(r"^(.+)$", re.M), re.compile(_HEREDOC_START.pattern + r"([^\n]*)\n.*", re.S), word=2,
+                          before=" \t", after=" \t\r", quote=1)  # only its ``openers`` is used: the starts that are no quote, comment or arithmetic
+
+
+def _written_as_opener(text: str, start: re.Match[str]) -> bool:
+    """Whether a start is written ``<<WORD`` as one word after a space or ``;|&(``: not ``1 << 2`` or ``x=1<<2``, which may be a shift."""
+    return not start.group().startswith(("<< ", "<<\t", "<<- ", "<<-\t")) and (start.start() == 0 or text[start.start() - 1] in " \t\n;|&(")
+
+
+def _real_starts(text: str, maybe_shifts: list[int]) -> set[int]:
+    """Where a heredoc opens in ``text``: no start in a quote, a comment or arithmetic.
+
+    The ``<<`` at each offset of ``maybe_shifts`` is read as a space: a shift no line closes would otherwise hold the text after it as its body.
+    """
+    if maybe_shifts:
+        chars = list(text)
+        for at in maybe_shifts:
+            chars[at:at + 2] = "  "
+        text = "".join(chars)
+    return {o.start() for o, _, _ in _OPENERS.openers(text)}
+
+
 def _terminators(lines: list[str], wanted: set[str]) -> dict[str, list[int]]:
     """For each label in ``wanted``, the lines that close it: equal to it, or to it once stripped (``<<-`` tabs, trailing blanks)."""
     found: dict[str, list[int]] = {}
@@ -522,7 +531,8 @@ def _heredoc_bodies(text: str, shell_starts: dict[str, list[bool]]) -> list[str]
 
     ``shell_starts[label]`` says, for each start of that label in text order, whether a shell is fed
     by it. Starts on one line take their bodies in turn; a start inside an earlier body is data. A
-    start with no closing line has no body and is skipped, so a shift ``1 << 2`` hides no heredoc after it. One pass, so linear.
+    start in a quote or arithmetic opens nothing, and a shift ``1 << 2`` with no closing line hides no heredoc after it; a ``<<A`` that no line
+    closes runs to the end of the text and holds the starts after it, on its line or below, as data. One pass, so linear.
     """
     if not shell_starts:
         return []
@@ -532,22 +542,28 @@ def _heredoc_bodies(text: str, shell_starts: dict[str, list[bool]]) -> list[str]
     for line in lines:
         line_starts.append(offset)
         offset += len(line) + 1
-    starts = [(bisect.bisect_right(line_starts, m.start()) - 1, m.group(2) if m.group(1) else dequote_word(m.group(2)))
-              for m in _HEREDOC_START.finditer(text)]
-    terminators = _terminators(lines, {label for _, label in starts})
+    found = [(m, bisect.bisect_right(line_starts, m.start()) - 1, m.group(2) if m.group(1) else dequote_word(m.group(2)), _written_as_opener(text, m))
+             for m in _HEREDOC_START.finditer(text)]
+    terminators = _terminators(lines, {label for _, _, label, _ in found})
+    real = _real_starts(text, [m.start() for m, idx, label, sure in found if not sure and not terminators.get(label, [-1])[-1] > idx])
+    starts = [(idx, label, (sure if m.start() in real else None)) for m, idx, label, sure in found]
     out = []
     ordinal: dict[str, int] = {}
     last_line = next_free = -1
-    for line_idx, label in starts:
+    for line_idx, label, opens in starts:
         if last_line < line_idx <= next_free:
             continue
         n = ordinal.get(label, 0)
         ordinal[label] = n + 1
+        if opens is None:
+            continue  # in a quote or arithmetic (`echo '<<A'`, `$((1 << 2))`): no heredoc, whatever line follows
         ends = terminators.get(label, [])
         begin = max(line_idx, next_free) + 1
         k = bisect.bisect_left(ends, begin)
         if k == len(ends):
-            continue  # no closing line: a shift (`1 << 2`) or quoted text, no heredoc
+            if opens:
+                break  # an unclosed heredoc runs to the end of the text, so it holds what follows as data
+            continue  # `x=1<<2` or `1 << 2` may be a shift: no heredoc
         flags = shell_starts.get(label, [])
         if n < len(flags) and flags[n]:
             body = "\n".join(lines[begin:ends[k]])

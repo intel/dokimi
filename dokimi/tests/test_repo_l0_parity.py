@@ -881,12 +881,20 @@ def test_a_heredoc_word_of_several_pieces_ends_on_its_text_without_quotes(opener
 
 @pytest.mark.parametrize(("opener", "closer"), [
     ("cat <<'EOF '", "EOF "), ("cat <<' EOF'", " EOF"), ("cat <<EOF", "EOF "), ("cat <<-EOF", "\tEOF"),
+    ("cat <<-'EOF '", "\tEOF "),  # `<<-` strips the tabs and the delimiter keeps its trailing space
 ])
 def test_a_heredoc_closes_on_a_line_equal_to_its_delimiter_with_its_spaces(opener, closer):
     from dokimi.repos.l0.core import logical_lines
 
     got = logical_lines([(1, opener), (2, "make nosuch"), (3, closer), (4, "pip install x")])
     assert got == [(1, opener), (4, "pip install x")]
+
+
+def test_a_tab_before_a_closing_line_closes_only_a_dash_heredoc_whose_delimiter_has_a_space():
+    from dokimi.repos.l0.core import logical_lines
+
+    lines = [(1, "cat <<'EOF '"), (2, "make nosuch"), (3, "\tEOF "), (4, "pip install x")]
+    assert logical_lines(lines) == [(1, "cat <<'EOF '")]  # without `-` the tab is part of the line: nothing closes the heredoc
 
 
 def test_a_heredoc_word_with_a_quote_that_never_closes_opens_no_heredoc():
