@@ -635,8 +635,11 @@ loaded; the model can still read any host path it has access to, the trigger set
 labels included), the query sent verbatim with no notice or task framing, and bundled skills
 left on as a user has them (`--sealed` turns them off). The skill chosen is read from the
 transcript's `Skill` calls, and the output's `skill_selection_summary` is scored by the
-same code as the `skill-catalog:` arm, one column per trial. `max_turns_hit` counts runs
-that ended on `--max-turns` (scored as no load), and the command exits 1 when Claude Code
+same code as the `skill-catalog:` arm, one column per trial. `max_turns_hit` counts every run
+that ended on `--max-turns`, whether or not it had called a `Skill` (one that had keeps that
+call as its choice and is scored as a load), and `max_turns_no_load` counts only those without a
+`Skill` call, which are scored as no load: the runs the cap may have affected. No run is repeated
+with more turns, so neither count shows whether the cap changed a result. The command exits 1 when Claude Code
 did not list a catalog skill (`not_listed`; `status` is then `invalid: skill not listed`, and the labelled results are still written). When no run listed any skill, `not_listed`
 stays empty and a warning on stderr says it was not checked. A trigger set with no
 labelled query exits 2 before any run. Before the labelled queries, one explicit run
