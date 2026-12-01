@@ -246,7 +246,7 @@ class TestTypedArmReachesTheGate:
             out = tmp_path / f"v{max_len}.json"
             args = build_parser().parse_args([
                 "eval", "judge", "validate", "--answers", str(answers), "--scorer", "typed:laya",
-                "--bases", "6", "--typed-max-len", max_len, "--output", str(out)])
+                "--bases", "6", "--typed-max-len", max_len, "--out", str(out)])
             with refusal() as _r:
                 args.func(args)
             assert _r.code == 1  # the validity gate verdict, not an input refusal
@@ -473,7 +473,7 @@ class TestTypedArmWithTheReliabilityModes:
         monkeypatch.setitem(sys.modules, "laya", module)
         out = tmp_path / "r.json"
         args = self._args(tmp_path, "--bases", "6", "--variants", "strip_code",
-                          "--concurrency", "5", "--output", str(out), *extra)
+                          "--concurrency", "5", "--out", str(out), *extra)
         started = time.time()
         with pytest.raises(SystemExit):  # a constant scorer ties every pair: the gate FAILs
             args.func(args)

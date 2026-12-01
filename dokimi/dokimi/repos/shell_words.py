@@ -3,7 +3,8 @@
 
 """A shell command's words, for :func:`~dokimi.repos.shell_walk.shell_reads`: the command word past what comes before
 it (``NAME=value``, a redirection, ``builtin``, ``command``, ``time``, ``env``), whether it runs a directory builtin, and
-the ``case ... esac`` a part opens or closes."""
+the ``case ... esac`` a part opens or closes. It is also the one home of the shell name rules the probes, the choices and the
+search read (``PYTHON``, ``PIP``, ``ASSIGN``, ``DOTTED``, and the two program names)."""
 
 from __future__ import annotations
 
@@ -15,7 +16,11 @@ from collections.abc import Collection
 from .shell_split import substitution_end
 
 _SYSTEM_BIN = {"/bin", "/usr/bin", "/usr/local/bin"}
-_ASSIGN = re.compile(r"[A-Za-z_]\w*\+?=")  # a NAME=value or NAME+=value word: a variable set for the command that follows
+# The shell names the probes, the choices, the search and the walk read; each rule has one home, here.
+PYTHON = re.compile(r"python\d*(?:\.\d+)?|py|pypy\d*")  # an interpreter: ``python3.12``, the Windows launcher ``py``, ``pypy3``
+PIP = re.compile(r"pip\d*(?:\.\d+)?")
+ASSIGN = re.compile(r"[A-Za-z_]\w*\+?=")  # a NAME=value or NAME+=value word: a variable set for the command that follows
+DOTTED = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*")  # a dotted name: ``os.path``, ``scipy.linalg``
 # a redirection word (``>``, ``2>err``, ``</dev/null``, ``&>>log``, ``{fd}>x``): group 1 is its attached target, if any
 _REDIRECT = re.compile(r"(?:\d+|&|\{\w+\})?(?:>[>|&]?|<(?:<<?|[&>])?)(.*)", re.S)
 _KEYWORDS = {"if", "then", "else", "elif", "do", "while", "until", "!"}
@@ -194,7 +199,7 @@ def _past_redirections(words: list[str], at: int, assignments: bool = True) -> i
     """The index of the first word of ``words`` from ``at`` on that is neither a redirection (``> log``, ``2>err``,
     which is no command word) nor, when ``assignments``, ``NAME=value``."""
     while at < len(words):
-        if assignments and _ASSIGN.match(words[at]):
+        if assignments and ASSIGN.match(words[at]):
             at += 1
         elif m := _REDIRECT.fullmatch(words[at]):
             at += 1 if m.group(1) else 2  # its target is attached, or the next word
@@ -213,10 +218,16 @@ def _prefix_runs_dir(words: list[str], timed: bool) -> bool:
     return at < len(words) and words[at] in _DIRS
 
 
-def _program(word: str) -> str:
+def system_program(word: str) -> str:
     """The program a word names when it is a bare name or a system path (``env``, ``/usr/bin/env``); ``""`` for a
     path elsewhere (``./env``), which is some program of the repository, not the one the system has."""
     return posixpath.basename(word) if posixpath.dirname(word) in ("", *_SYSTEM_BIN) else ""
+
+
+def program_name(word: str) -> str:
+    """A program's name as the shell or PowerShell finds it: no directory, no ``.exe``, no case."""
+    name = posixpath.basename(word.replace("\\", "/")).casefold()
+    return name[:-4] if name.endswith(".exe") else name
 
 
 def _unquoted(words: list[str]) -> list[str]:
@@ -258,7 +269,7 @@ def _command_words(words: list[str], timed: bool, functions: Collection[str] = (
     :func:`_unquoted`'s for a part shlex does not split."""
     via_env = chdir = bypassed = child = False
     while words:
-        if _ASSIGN.match(words[0]) or _REDIRECT.fullmatch(words[0]):
+        if ASSIGN.match(words[0]) or _REDIRECT.fullmatch(words[0]):
             words = words[_past_redirections(words, 0):]
         elif words[0] in functions and not bypassed and not (timed and words[0] == "time"):
             break  # the function runs, whatever its name wraps
@@ -266,11 +277,11 @@ def _command_words(words: list[str], timed: bool, functions: Collection[str] = (
             words, bypassed = words[1:], words[0] != "time"
         elif timed and words[0] == "time" and (at := _past_time(words)):
             words = words[at:]
-        elif not timed and _program(words[0]) == "time":
+        elif not timed and system_program(words[0]) == "time":
             return words[1:], True, chdir, True  # a child runs the next word as a program (``X=1`` too): no builtin moves here
         elif not child and _runs_program(words):
             words, via_env, bypassed = words[1:], True, True
-        elif _program(words[0]) == "env":
+        elif system_program(words[0]) == "env":
             words, moves = _past_env(words[1:])
             via_env, bypassed, chdir, child = True, True, chdir or moves, True
         else:
@@ -283,7 +294,7 @@ def _command_words(words: list[str], timed: bool, functions: Collection[str] = (
 def _past_env(words: list[str]) -> tuple[list[str], bool]:
     """The words after ``env`` past its options and assignments, and whether an option changes directory (``-C``)."""
     chdir = False
-    while words and (words[0].startswith("-") or _ASSIGN.match(words[0])):
+    while words and (words[0].startswith("-") or ASSIGN.match(words[0])):
         opt = words[0]
         chdir |= opt.startswith(("-C", "--chdir"))
         words = words[2:] if opt in ("-C", "-u", "--chdir", "--unset") else words[1:]  # these take the next word as a value
@@ -295,7 +306,7 @@ def _runs_program(words: list[str]) -> bool:
     program, never as the shell function of that name; not before an option (``command -v``), ``NAME=value``, a
     redirection or another prefix, which stay as they are (a directory builtin after it: :func:`_prefix_runs_dir`)."""
     return words[0] == "command" and len(words) > 1 and not (
-        words[1].startswith("-") or _ASSIGN.match(words[1]) or _REDIRECT.fullmatch(words[1]) or words[1] in _PREFIXES)
+        words[1].startswith("-") or ASSIGN.match(words[1]) or _REDIRECT.fullmatch(words[1]) or words[1] in _PREFIXES)
 
 
 def _past_time(words: list[str]) -> int:

@@ -103,7 +103,7 @@ def test_a_content_named_arm_needs_its_label():
 
 @pytest.mark.parametrize("spec, name", [
     ("baseline", "baseline"),
-    ("docs:local:./whatever", "docs"),
+    ("docs:local:data", "docs"),
     ("skill:data/skills/fastcontext", "skill:fastcontext"),
     ("skill-agent:data/skills/fastcontext", "skill_agent:fastcontext"),
     ("profile:data/agent_profiles/concise_expert.md", "profile:concise_expert"),

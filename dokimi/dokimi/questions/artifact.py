@@ -11,7 +11,7 @@ curated (golden) sets in content repositories are v1 and keep loading. A v2 reco
 Tolerant reader, strict writer, inputs never mutated:
 
 - :func:`load_questions` is the one read path for a question set, whatever the run does with it
-  (a pipeline cache, ``--questions-from``, ``--custom-questions``, ``arms run``, ...). It takes
+  (a pipeline cache, ``--questions-from``, ``evaluate --questions``, ``arms run``, ...). It takes
   v1, v2 and the older shapes sets were hand-written in, and returns the set in the v2 shape.
   A file that needed more than the v1 -> v2 rename is logged once
   (``read <path> in legacy questions format (...)``), so reading those shapes can be retired
