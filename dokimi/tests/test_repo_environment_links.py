@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import subprocess
+
 import pytest
 
 from dokimi.repos.environment import inspect_repo
@@ -51,3 +53,23 @@ def test_root_instruction_link_that_cannot_be_followed_is_unusable_and_missing(t
     assert rep["instructions"] == []
     assert sorted(f["rule"] for f in rep["findings"] if f["rule"].startswith("instructions.")) == [
         "instructions.missing", "instructions.unusable"]
+
+
+def test_blob_less_clone_counts_a_link_to_a_file_and_flags_a_loop(tmp_path):
+    """#1329: a blob-less clone (a remote source) has no sizes; a link is still followed."""
+    root = tmp_path / "repo"
+    root.mkdir()
+    try:
+        (root / "CLAUDE.md").symlink_to("AGENTS.md")
+        (root / "GEMINI.md").symlink_to("GEMINI.md")
+    except OSError:
+        pytest.skip("symlinks unavailable")
+    sha = _repo(root, {"AGENTS.md": "# rules\n"})
+    subprocess.run(["git", "-C", str(root), "config", "uploadpack.allowfilter", "true"], check=True)
+    pc = tmp_path / "pc"
+    subprocess.run(["git", "clone", "-q", "--bare", "--filter=blob:none", root.as_uri(), str(pc)],
+                   check=True)
+    rep = inspect_repo(GitTree(pc, sha))
+    assert sorted({i["path"] for i in rep["instructions"]}) == ["AGENTS.md", "CLAUDE.md"]
+    found = [f["path"] for f in rep["findings"] if f["rule"] == "instructions.unusable"]
+    assert found == ["GEMINI.md"]
