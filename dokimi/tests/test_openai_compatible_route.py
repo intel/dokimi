@@ -63,6 +63,8 @@ def test_explicit_openai_model_keeps_nested_routes_on_the_endpoint(litellm_route
     from dokimi.cli import parse_args
 
     args = parse_args(["answers", "generate", "--product", "p", "--questions", "q.json", "--model", ref])
+    # The recorded provider is the configured adapter, including when a nested model routes natively.
+    assert args.provider == "openai"
     assert LLM(args.model, args.provider).ask("Reply with OK.") == JUDGE_REPLY
     assert litellm_routes == [route]
 
