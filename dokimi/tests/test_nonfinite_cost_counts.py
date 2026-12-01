@@ -138,6 +138,14 @@ def test_a_replayed_call_stays_priced_when_a_dollar_sum_passes_the_float_range()
     assert total.usd is None
 
 
+def test_a_call_already_unpriced_is_counted_once_when_a_dollar_sum_passes_the_float_range():
+    left = Spend.of([UsageRecord(cost_usd=PRICE_PAST_HALF_RANGE), None])
+    right = Spend.of([UsageRecord(cost_usd=PRICE_PAST_HALF_RANGE)])
+    total = left + right
+    assert (total.calls, total.unpriced_calls, total.priced_calls) == (3, 3, 0)
+    assert total.known_usd is None
+
+
 @pytest.mark.parametrize("bad", [*BAD_NUMBERS, -1.0])
 def test_a_usage_sum_with_an_invalid_cost_keeps_the_other_price(bad):
     total = UsageRecord(cost_usd=bad, prompt_tokens=4) + UsageRecord(cost_usd=0.5, prompt_tokens=6)
