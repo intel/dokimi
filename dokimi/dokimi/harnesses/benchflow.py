@@ -341,7 +341,13 @@ class BenchflowHarness:
         set: its fidelity check passes on two empty lists and the arm runs
         with no skill while the id says otherwise.
         """
-        if not any(root.glob("*/SKILL.md")):
+        from dokimi.digest_entries import pack_files
+
+        try:
+            packs = pack_files(root, "SKILL.md")
+        except OSError as exc:
+            raise ValueError(f"{self.harness_id}: cannot list {root}: {exc.strerror or exc}") from exc
+        if not packs:
             raise ValueError(
                 f"{self.harness_id}: {root} holds no <name>/SKILL.md pack; pass the "
                 "directory whose children are skill dirs (often <checkout>/skills), "
@@ -676,11 +682,12 @@ def _trajectory_events(rollout_dir: Path) -> list[dict[str, Any]]:
 
 def treatment_names(skills_root: Path) -> Optional[frozenset[str]]:
     """Names the arm's treatment skills answer to: each pack's dir name and
-    its frontmatter ``name``. ``None`` when the root holds no pack."""
+    its frontmatter ``name``. ``None`` when the root holds no pack. Raises OSError when the root cannot be listed."""
+    from dokimi.digest_entries import pack_files
     from dokimi.utils import parse_frontmatter
 
     names: set[str] = set()
-    for skill_md in sorted(skills_root.glob("*/SKILL.md")):
+    for skill_md in pack_files(skills_root, "SKILL.md"):
         names.add(skill_md.parent.name)
         try:
             meta, _ = parse_frontmatter(skill_md.read_text(encoding="utf-8", errors="replace"))
