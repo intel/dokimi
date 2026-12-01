@@ -107,7 +107,10 @@ def test_an_all_vs_all_run_with_a_failed_model_call_exits_1_when_the_cap_stops_i
     with pytest.raises(SystemExit, match="spend cap") as stop:
         args.func(args)
     assert stop.value.code == 1
-    assert "1 model call(s) failed" in capsys.readouterr().err
+    # The last stderr line, the cap message, says why the exit is 1.
+    last = capsys.readouterr().err.splitlines()[-1]
+    assert last == str(stop.value)
+    assert last.endswith(f"is in {out}; 1 of 3 model call(s) failed, so this exits 1")
     payload = json.loads(out.read_text(encoding="utf-8"))
     assert payload["partial"]["reason"] == "spend_cap"
     assert payload["result"]["model"]["n_failed"] == 1
