@@ -2129,7 +2129,9 @@ directories and `**/` matches zero or more. A trailing slash on a file
 (`src/mod.py/`) is `fail`, and a glob ending in `/` (`src/m*/`) matches only a directory. A brace with a comma, in the name
 or in any segment (`src/a.{h,cpp}`, `{lib,include}/a.h`), is read as its alternatives, each judged on its own: all `ok*` gives
 the first one's verdict, else the first `fail` (or, with none, the first alternative that is not `ok*`) gives its
-verdict, naming that alternative in the reason. More than 16 alternatives in all read each brace as `*`, and a brace without a comma
+verdict, naming that alternative in the reason. A brace in a brace is expanded by its own alternatives, and an alternative that
+starts with `-` is a path like the others. A pytest node (`tests/{a,b}.py::test_x`) must be defined in every file found.
+More than 16 alternatives in all read each brace as `*`, and a brace without a comma
 (`{run_dir}`) is a placeholder. A GitHub Action reference (`actions/checkout@v6`) is not a
 path claim. An Action named without its ref (`actions/checkout`, `owner/repo/path`)
 that the tree does not hold at the file's directory or an ancestor is `ok` when a

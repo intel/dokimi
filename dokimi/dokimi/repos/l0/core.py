@@ -269,21 +269,20 @@ class Scan:
         self.claims.append(Claim(file, line, kind, claim, status, why, ctx.strip()))
 
     # ---------- generic checks ----------
-    def resolve_path(self, file: str, raw: str, *, prose: bool = False) -> tuple[str, str] | None:
+    def resolve_path(self, file: str, raw: str, *, prose: bool = False, alt: bool = False) -> tuple[str, str] | None:
         """(status, why) for a path claim made in ``file``, or ``None`` if it is not a path claim.
 
         Tried at the file's directory and each ancestor. Not found there, a path is ``fail``
         when its parent directory exists at one of those bases (a rename or a deleted file),
         ``ok_suffix`` when it ends some path in the tree (a root file naming paths inside a
         subproject), and ``unresolved`` otherwise (a build output, say). Only a ``prose`` span can be
-        this repository's ``owner/name``.
+        this repository's ``owner/name``. An ``alt`` is one alternative of a brace, a path whatever it starts with.
         """
         p = raw.strip().rstrip(".,:;")
-        if not p or own_repo.is_url_start(p, self._own_slug, prose) or p.startswith(("~", "-", "%")) or dynamic(p) or "=" in p or " " in p:
+        if not p or not alt and (own_repo.is_url_start(p, self._own_slug, prose) or p.startswith(("~", "-", "%")) or dynamic(p) or "=" in p or " " in p):
             return None
-        if alts := braces.expand(p):  # `src/a.{h,cpp}`: each alternative on its own
-            found = [(a, *r) for a in alts if (r := self.resolve_path(file, a, prose=prose))]
-            return braces.combine(found) if found else None
+        if not alt and (alts := braces.expand(p)):  # `src/a.{h,cpp}`: each alternative is a path, whatever its first character
+            return braces.judge(alts, lambda a: self.resolve_path(file, a, prose=prose, alt=True))
         bases = ancestors(file)
         head, _, rest = p.partition("/")
         if rest and _PLACEHOLDER.match(head):
@@ -560,7 +559,7 @@ class Scan:
             return
         if "//" in span and adapters.label_claims(self, file, line, span):
             return
-        if braces.PATHLIKE.match(span) or span in ROOT_FILES:
+        if braces.pathlike(span) or span in ROOT_FILES:
             r = self.resolve_path(file, span, prose=True)
             if r:
                 if r[0] == "unresolved" and r[1].startswith("tried ") and ";" not in r[1] and _LITERAL_CONFIG.fullmatch(span) and (

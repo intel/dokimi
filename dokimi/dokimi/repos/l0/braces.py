@@ -6,37 +6,119 @@
 from __future__ import annotations
 
 import re
+from typing import Callable
 
 _EXT = (r"h|hh|hpp|hxx|c|cc|cpp|cxx|cu|i|py|pyx|pxd|pyi|bzl|bazel|md|rst|txt|yml|yaml|json|toml|cfg|ini|"
         r"mk|cmake|in|sh|bat|ps1|ver|js|ts|go|rs|java")
 # A comma is a path character only inside a closed brace (`gone.{h,cpp}`; `a,b/c` is prose); the atomic group
 # stops a `{` that opens no brace from also reading as a plain character, which keeps a match linear.
-PATHLIKE = re.compile(
+_FLAT = re.compile(
     rf"^(?:\.{{0,2}}/)?(?:[\w.@\-*<>}}]|(?>\{{(?:[\w.@\-*,]*+\}})?))+(?:/[\w.@\-*<>{{}},]*)+$"
     rf"|^(?:[\w\-*.]|\{{[\w\-*.]*,[\w\-*.,]*\}})+\.(?:(?:{_EXT})|\{{(?:{_EXT})(?:,(?:{_EXT}))*\}})$")
 MAX_ALTERNATIVES = 16  # in total; a span with more is judged with each brace read as ``*``
-_COMMA_BRACE = re.compile(r"\{([^{}]*,[^{}]*)\}")  # a brace with a comma and no brace inside; ``{name}`` is a template
+_MAX_DEPTH = 32  # braces inside braces; a span nested deeper is no brace expansion
+
+
+class _TooMany(Exception):
+    """More alternatives, or a deeper nesting, than a path claim is read with."""
+
+
+def _pairs(text: str) -> dict[int, int]:
+    """The index of each ``{`` that a ``}`` closes, to that ``}``; a brace with no partner is a plain character."""
+    open_at: list[int] = []
+    pairs: dict[int, int] = {}
+    for i, c in enumerate(text):
+        if c == "{":
+            open_at.append(i)
+        elif c == "}" and open_at:
+            pairs[open_at.pop()] = i
+    return pairs
+
+
+def pathlike(span: str) -> bool:
+    """Whether ``span`` has the shape of a path claim, the braces inside a brace (``{src,{lib,include}}/a.h``) read as one level."""
+    pairs = _pairs(span)
+    closes = set(pairs.values())
+    out, depth = [], 0
+    for i, c in enumerate(span):
+        if i in closes:
+            depth -= 1
+        if depth == 0 or (i not in pairs and i not in closes):  # a brace inside a closed brace is dropped
+            out.append(c)
+        if i in pairs:
+            depth += 1
+    return _FLAT.match("".join(out)) is not None
 
 
 def expand(path: str) -> list[str] | None:
-    """The alternatives ``path`` spells with its comma braces (innermost first, left to right), or ``None``.
+    """The alternatives ``path`` spells with its comma braces (left to right, nested ones in place), or ``None``.
 
     ``None`` when ``path`` has no comma brace, or would have more than :data:`MAX_ALTERNATIVES` alternatives.
     """
-    if not _COMMA_BRACE.search(path):
+    pairs = _pairs(path)
+    try:
+        alts, has_comma = _sequence(path, pairs, 0, len(path), 0)
+    except _TooMany:
         return None
-    done: list[str] = []
-    todo = [path]
-    while todo:
-        cur = todo.pop(0)
-        m = _COMMA_BRACE.search(cur)
-        if m is None:
-            done.append(cur)
+    return list(dict.fromkeys(alts)) if has_comma else None
+
+
+def _sequence(text: str, pairs: dict[int, int], lo: int, hi: int, depth: int) -> tuple[list[str], bool]:
+    """The alternatives of ``text[lo:hi]``, and whether a brace in it has a comma; the count is checked before a string is built."""
+    if depth > _MAX_DEPTH:
+        raise _TooMany
+    acc, has_comma, i, run = [""], False, lo, lo
+    while i < hi:
+        if i not in pairs:
+            i += 1
             continue
-        todo[:0] = [cur[:m.start()] + alt + cur[m.end():] for alt in m.group(1).split(",")]
-        if len(done) + len(todo) > MAX_ALTERNATIVES:
-            return None
-    return list(dict.fromkeys(done))
+        end = pairs[i]
+        options, comma = _group(text, pairs, i + 1, end, depth)
+        acc = _times([a + text[run:i] for a in acc], options)
+        has_comma, i = has_comma or comma, end + 1
+        run = i
+    return [a + text[run:hi] for a in acc], has_comma
+
+
+def _group(text: str, pairs: dict[int, int], lo: int, hi: int, depth: int) -> tuple[list[str], bool]:
+    """The options of the brace around ``text[lo:hi]``: one per top-level comma, or the braced text as it is with none."""
+    cuts, i = [lo - 1], lo
+    while i < hi:
+        if text[i] == ",":
+            cuts.append(i)
+            if len(cuts) > MAX_ALTERNATIVES:
+                raise _TooMany
+        i = pairs[i] + 1 if i in pairs else i + 1
+    if len(cuts) == 1:
+        inner, comma = _sequence(text, pairs, lo, hi, depth + 1)
+        return [f"{{{x}}}" for x in inner], comma
+    cuts.append(hi)
+    options: list[str] = []
+    for a, b in zip(cuts, cuts[1:], strict=False):
+        options += _sequence(text, pairs, a + 1, b, depth + 1)[0]
+        if len(options) > MAX_ALTERNATIVES:
+            raise _TooMany
+    return options, True
+
+
+def _times(left: list[str], right: list[str]) -> list[str]:
+    if len(left) * len(right) > MAX_ALTERNATIVES:
+        raise _TooMany
+    return [a + b for a in left for b in right]
+
+
+def judge(alts: list[str], resolve: Callable[[str], tuple[str, str] | None]) -> tuple[str, str] | None:
+    """:func:`combine` of ``resolve`` on each alternative, or ``None`` when one is no path claim (then none is claimed ``ok``)."""
+    got = [(a, resolve(a)) for a in alts]
+    return None if any(r is None for _, r in got) else combine([(a, *r) for a, r in got if r])
+
+
+def defined_in(files: list[str], read: Callable[[str], str], node: str) -> tuple[str, str]:
+    """``(status, why)`` for a pytest ``node`` that every one of ``files`` must define (``tests/{a,b}.py::test_x``)."""
+    name = node.split("[")[0].split("::")[-1]  # a parameter id may hold `::`
+    pat = re.compile(rf"^\s*(?:async\s+)?(?:def|class)\s+{re.escape(name)}\b", re.M)
+    missing = [f for f in files if not pat.search(read(f))]
+    return ("fail", f"not defined in {', '.join(missing)}") if missing else ("ok", f"defined in {', '.join(files)}")
 
 
 def combine(verdicts: list[tuple[str, str, str]]) -> tuple[str, str]:

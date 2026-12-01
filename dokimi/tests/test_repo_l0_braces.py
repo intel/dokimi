@@ -5,8 +5,11 @@
 
 from __future__ import annotations
 
+import tracemalloc
+
 import pytest
 
+from dokimi.repos.l0 import braces
 from tests.test_repo_l0_cases import _by_file, _scan, _verdicts
 
 _LINES = ("### Layout\n\n- `gone.h` is a header.\n- `gone.{h,cpp}` is a header and its source.\n"
@@ -40,6 +43,50 @@ def test_a_nested_brace_is_expanded_and_one_past_the_cap_is_a_glob(tmp_path):
     assert got[("path", "src/{a.{h,c},b.h}")] == "ok"
     assert got[("path", "src/{a,b}.{h,c}")] == "fail"  # src/b.c is gone
     assert got[("path", many)] == "ok"  # past 16 alternatives: each brace reads as `*`
+
+
+def test_braces_inside_braces_are_alternatives_counted_once(tmp_path):
+    names = "abcdefgh"
+    siblings = "src/{{a,b},{c,d},{e,f},{g,h}}.h"
+    assert sorted(braces.expand(siblings) or []) == [f"src/{c}.h" for c in names]
+    assert braces.expand("src/{a.{h,c},b.{h,c},c.{h,c}}") == [f"src/{c}.{e}" for c in "abc" for e in "hc"]
+    assert braces.expand("src/{a,{run}}/x.h") == ["src/a/x.h", "src/{run}/x.h"]
+    agents = "`{src,{lib,include}}/a.h` `{a,{b,c}}.h` `src/{{a,b},{c,d},{e,f},{g,h}}.h`\n"
+    got = _verdicts(_scan(tmp_path, agents, {f"src/{c}.h": "" for c in names} | {"lib/a.h": "", "include/a.h": ""}))
+    assert got == {("path", "{src,{lib,include}}/a.h"): "ok", ("path", "{a,{b,c}}.h"): "ok_basename", ("path", siblings): "ok"}
+
+
+@pytest.mark.parametrize("span", [
+    "{" * 40 + "a,b" + "}" * 40,
+    "x/{" + ",".join(["{a,b}"] * 9) + "}",
+    "{a,b,c,d}{e,f,g,h}{i,j}",
+], ids=["nested too deep", "branches with 18 alternatives in all", "braces that multiply to 32"])
+def test_a_span_past_the_cap_or_the_depth_has_no_alternatives(span):
+    assert braces.expand(span) is None
+
+
+def test_a_span_past_the_cap_builds_no_string_of_its_alternatives():
+    span = "a" * 32768 + "{" + ",".join(["b"] * 32768) + "}"
+    tracemalloc.start()
+    try:
+        assert braces.expand(span) is None
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert peak < 20_000_000  # the 32768 strings of 32 KiB would be 1 GiB
+
+
+def test_an_alternative_that_starts_with_a_hyphen_is_judged_as_a_path(tmp_path):
+    got = _verdicts(_scan(tmp_path, "`{a,-missing}.h` `./{a,-missing}.h`\n", {"a.h": ""}))
+    assert got == {("path", "{a,-missing}.h"): "unresolved", ("path", "./{a,-missing}.h"): "unresolved"}
+
+
+def test_a_pytest_node_is_checked_in_every_file_a_brace_names(tmp_path):
+    cmd = "```bash\npytest tests/{test_a,test_b}.py::test_x\npytest tests/{test_a,test_b}.py::test_y\n```\n"
+    files = {"tests/test_a.py": "def test_x(): pass\ndef test_y(): pass\n", "tests/test_b.py": "def test_y(): pass\n"}
+    got = _by_file(_scan(tmp_path, cmd, files))
+    assert got[("AGENTS.md", "tests/{test_a,test_b}.py::test_x")] == ("fail", "not defined in tests/test_b.py")
+    assert got[("AGENTS.md", "tests/{test_a,test_b}.py::test_y")] == ("ok", "defined in tests/test_a.py, tests/test_b.py")
 
 
 def test_a_brace_without_a_comma_stays_a_template_and_a_comma_outside_a_brace_is_no_path(tmp_path):

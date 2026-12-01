@@ -22,6 +22,7 @@ from typing import Callable, Iterator
 import yaml
 
 from ..project_markers import MAKEFILE_NAMES
+from . import braces
 from .core import Scan, ancestors, dynamic
 from .markdown import Fence
 
@@ -704,11 +705,11 @@ def _pytest(scan: Scan, file: str, line: int, toks: list[str], text: str) -> Non
         if r is None:
             continue
         scan.add(file, line, kind, path, r[0], r[1], text)
-        if node and r[0] == "ok" and r[1] in scan.file_set and not dynamic(node):
-            name = node.split("[")[0].split("::")[-1]  # a parameter id may hold `::`
-            ok = re.search(rf"^\s*(?:async\s+)?(?:def|class)\s+{re.escape(name)}\b", scan.text(r[1]), re.M)
-            scan.add(file, line, "pytest_node", t, "ok" if ok else "fail",
-                     f"{'defined' if ok else 'not defined'} in {r[1]}", text)
+        if node and r[0] == "ok" and not dynamic(node):
+            # `tests/{a,b}.py::test_x` names the node in each file: every one that is found must define it
+            vs = [r] if (alts := braces.expand(path)) is None else [scan.resolve_path(file, a, alt=True) for a in alts]
+            if hits := [v[1] for v in vs if v and v[0] == "ok" and v[1] in scan.file_set]:
+                scan.add(file, line, "pytest_node", t, *braces.defined_in(hits, scan.text, node), text)
 
 
 def _pytest_module(scan: Scan, file: str, name: str) -> tuple[str, str]:
