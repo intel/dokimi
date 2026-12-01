@@ -254,8 +254,10 @@ class AgentWorkspace:
 
 
 def _can_unlock() -> bool:
-    """Whether this platform opens a directory without following a link and lists it by descriptor (not Windows)."""
-    return hasattr(os, "O_NOFOLLOW") and hasattr(os, "O_DIRECTORY") and os.scandir in os.supports_fd
+    """Whether the repair can run here: a directory opens without following a link, lists by descriptor and is named
+    for ``chmod`` by ``/proc/self/fd`` (Linux with procfs; not Windows, macOS or a container without ``/proc``)."""
+    return (hasattr(os, "O_NOFOLLOW") and hasattr(os, "O_DIRECTORY") and os.scandir in os.supports_fd
+            and os.path.isdir("/proc/self/fd"))
 
 
 def _open_searchable(name: str, dir_fd: Optional[int]) -> int:

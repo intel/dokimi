@@ -889,7 +889,8 @@ def test_a_solve_that_leaves_a_directory_unlistable_is_a_run_error_that_keeps_th
     try:
         result = create_harness("docker-claude-host", runner=_docker_cli(solver=claude)).run(
             task, output_dir=tmp_path / "out")
-        assert not held[0].exists()  # #1385: the solve's own cleanup removed the tree, before the guard below
+        if sandbox._can_unlock():  # #1385: where the repair runs, the solve's own cleanup removed the tree
+            assert not held[0].exists()
     finally:
         if held[0].exists():
             (held[0] / "work" / "sub").chmod(0o700)

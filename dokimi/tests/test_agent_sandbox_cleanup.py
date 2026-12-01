@@ -16,12 +16,16 @@ from dokimi.harnesses.agent_sandbox import AgentWorkspace
 _NOT_ROOT = pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="root lists a mode 111 directory")
 
 
+_CAN_UNLOCK = pytest.mark.skipif(not sandbox._can_unlock(), reason="the repair needs O_NOFOLLOW, O_DIRECTORY and /proc/self/fd")
+
+
 @pytest.fixture(autouse=True)
 def _scratch_under_tmp(tmp_path, monkeypatch):
     monkeypatch.setattr(sandbox.tempfile, "tempdir", str(tmp_path))
 
 
 @_NOT_ROOT
+@_CAN_UNLOCK
 @pytest.mark.parametrize("mode", [0o111, 0o555, 0o000])
 def test_cleanup_removes_a_tree_with_a_directory_the_agent_made_unlistable(mode):
     """#1385: cleanup made the directory searchable and writable again, nested ones too."""
@@ -58,6 +62,7 @@ def test_cleanup_does_not_change_the_mode_of_a_directory_a_link_points_to(tmp_pa
         outside.chmod(0o700)
 
 
+@_CAN_UNLOCK
 def test_cleanup_does_not_change_a_directory_swapped_for_a_link_after_it_was_listed(monkeypatch):
     """A subprocess that still writes can replace a listed directory with a link: the mode change must not follow it."""
     ws = AgentWorkspace.create()
@@ -100,6 +105,28 @@ def test_cleanup_on_a_platform_without_descriptor_walks_still_removes_the_tree(m
         monkeypatch.undo()
         if ws.root.exists():
             shutil.rmtree(ws.root)
+
+
+@_NOT_ROOT
+def test_cleanup_without_procfs_skips_the_repair_and_logs_the_tree_it_could_not_remove(monkeypatch, caplog):
+    """No /proc/self/fd (macOS, a container without procfs): no repair, no error, and the warning names what stayed."""
+    real_isdir = os.path.isdir
+    monkeypatch.setattr(sandbox.os.path, "isdir", lambda p: False if p == "/proc/self/fd" else real_isdir(p))
+    assert not sandbox._can_unlock()
+    ws = AgentWorkspace.create()
+    (ws.work / "sub").mkdir()
+    (ws.work / "sub" / "a.txt").write_text("a", encoding="utf-8")
+    (ws.work / "sub").chmod(0o111)
+    try:
+        with caplog.at_level("WARNING", logger=sandbox._LOG.name):
+            ws.cleanup()
+        assert ws.root.exists()
+    finally:
+        monkeypatch.undo()
+        (ws.work / "sub").chmod(0o700)
+        shutil.rmtree(ws.root)
+    (record,) = [r for r in caplog.records if r.name == sandbox._LOG.name]
+    assert str(ws.root) in record.getMessage()
 
 
 def test_cleanup_that_cannot_remove_the_tree_logs_its_path_and_does_not_raise(monkeypatch, caplog):
