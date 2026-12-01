@@ -129,16 +129,21 @@ def _find_run(ref: str, named: str, *, is_dir: bool) -> _Run | None:
         return _checked(*matches[0], named)
     if is_dir:
         return None
-    unlisted = next((u for u in result.unreadable if u.path == Path(".")), None)
+    raise _no_run(root, result.unreadable, named)
+
+
+def _no_run(root: Path, unreadable: list[Unreadable], named: str) -> InputError:
+    """The error for a name no run under ``root`` has, with what the scan could not read."""
+    unlisted = next((u for u in unreadable if u.path == Path(".")), None)
     if unlisted:  # the scan saw nothing at all, as runs show RUN_ID says
-        raise InputError(f"{named}: no file of that name, and the runs root {plain(str(root))}/ cannot "
-                         f"be listed, so no run can be looked up ({plain(unlisted.reason)})")
+        return InputError(f"{named}: no file of that name, and the runs root {plain(str(root))}/ cannot "
+                          f"be listed, so no run can be looked up ({plain(unlisted.reason)})")
     where = f"no file of that name, and no run under {plain(str(root))}/ has it as its run_id or name"
-    if result.unreadable:
-        first = result.unreadable[0]
-        where += (f" ({len(result.unreadable)} entries could not be read, the first "
+    if unreadable:
+        first = unreadable[0]
+        where += (f" ({len(unreadable)} entries could not be read, the first "
                   f"{plain(first.path.as_posix())}: {plain(first.reason)})")
-    raise InputError(f"{named}: {where}")
+    return InputError(f"{named}: {where}")
 
 
 def _artifact(run: _Run, kind: str, named: str) -> Path:
