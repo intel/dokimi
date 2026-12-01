@@ -59,9 +59,10 @@ doc source against a baseline as treatment arms, see
 ## Examples
 
 `answers generate` reads a question set and does not create one. Make
-`questions/oneTBB.json` first (or point `--questions` at a set you already have),
-using the same `--doc-source` you will answer with. The questions come from a
-persona file, so discover one first (see [quickstart.md](quickstart.md)):
+`questions/oneTBB.json` first (or point `--questions` at a set you already have).
+When you answer with `--doc-source`, generate the questions with the same
+`--doc-source`; the default Context7 example needs none. The questions come from
+a persona file, so discover one first (see [quickstart.md](quickstart.md)):
 
 ```bash
 python cli.py eval personas discover --product oneTBB \

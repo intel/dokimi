@@ -48,9 +48,11 @@ def test_okf_evaluate_example_names_a_repo():
 @pytest.mark.parametrize("url", ["https://wiki.example.com", "https://wiki.example.com/wiki"])
 def test_confluence_factory_keeps_the_whole_url(url, monkeypatch, tmp_path):
     """#1276: the factory branch in "Register in the factory" must not cut the URL at its first slash."""
-    client_code, registration = [
-        b.split("\n```", 1)[0] for b in PAGE.read_text().split("```python\n")[1:]
-    ]
+    blocks = [b.split("\n```", 1)[0] for b in PAGE.read_text().split("```python\n")[1:]]
+    clients = [b for b in blocks if "class ConfluenceClient" in b]
+    registrations = [b for b in blocks if "confluence:" in b and "class ConfluenceClient" not in b]
+    assert len(clients) == 1 and len(registrations) == 1, f"expected one client and one factory snippet in {PAGE.name}"
+    client_code, registration = clients[0], registrations[0]
     pkg = tmp_path / "doc_source_page_pkg"
     pkg.mkdir()
     (pkg / "__init__.py").write_text("class MCPClient: ...\n\n\nclass MCPConnectionError(Exception): ...\n")
