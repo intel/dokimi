@@ -236,20 +236,26 @@ class AgentWorkspace:
     def cleanup(self) -> None:
         """Remove the root, never raising (it runs in ``finally`` paths): a directory the agent made unlistable or
         read-only is made searchable and writable first; a tree that is still there is logged with the reason."""
-        try:
-            root = _open_searchable(str(self.root), None)
+        if _can_unlock():
             try:
-                _unlock_below(root)
-            finally:
-                os.close(root)
-        except (OSError, RecursionError):  # gone, or not ours to change: rmtree below reports what stays
-            pass
+                root = _open_searchable(str(self.root), None)
+                try:
+                    _unlock_below(root)
+                finally:
+                    os.close(root)
+            except (OSError, RecursionError):  # gone, or not ours to change: rmtree below reports what stays
+                pass
         try:
             shutil.rmtree(self.root)
         except FileNotFoundError:
             pass
         except OSError as exc:
             _LOG.warning("work tree %s was not removed: %s", self.root, exc)
+
+
+def _can_unlock() -> bool:
+    """Whether this platform opens a directory without following a link and lists it by descriptor (not Windows)."""
+    return hasattr(os, "O_NOFOLLOW") and hasattr(os, "O_DIRECTORY") and os.scandir in os.supports_fd
 
 
 def _open_searchable(name: str, dir_fd: Optional[int]) -> int:

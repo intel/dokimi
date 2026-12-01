@@ -85,6 +85,23 @@ def test_cleanup_does_not_change_a_directory_swapped_for_a_link_after_it_was_lis
         outside.rmdir()
 
 
+def test_cleanup_on_a_platform_without_descriptor_walks_still_removes_the_tree(monkeypatch):
+    """Windows has no O_NOFOLLOW or O_DIRECTORY: cleanup skips the mode repair and removes the tree as before."""
+    ws = AgentWorkspace.create()
+    (ws.work / "sub").mkdir()
+    (ws.work / "sub" / "a.txt").write_text("a", encoding="utf-8")
+    monkeypatch.delattr(os, "O_NOFOLLOW")
+    monkeypatch.delattr(os, "O_DIRECTORY")
+    try:
+        ws.cleanup()
+        assert not ws.root.exists()
+        ws.cleanup()
+    finally:
+        monkeypatch.undo()
+        if ws.root.exists():
+            shutil.rmtree(ws.root)
+
+
 def test_cleanup_that_cannot_remove_the_tree_logs_its_path_and_does_not_raise(monkeypatch, caplog):
     ws = AgentWorkspace.create()
 
