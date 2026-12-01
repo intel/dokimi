@@ -37,7 +37,7 @@ from .graders.hidden_tests import HIDDEN_DIR, hidden_files
 from .host_spec import HostSpecError, parse_host
 from .process_metrics import Counter, parse_counter
 from .probes import validate_config
-from .source import RepoTree, SourceArgumentError, SourceError, _NoSuchPath
+from .source import GitTree, RepoTree, SourceArgumentError, SourceError, _NoSuchPath
 from .useful_spec import UsefulSpecError, parse_useful
 
 SCHEMA_VERSION = "repo_manifest.v1"
@@ -455,11 +455,42 @@ def _check_guidance(tree: RepoTree, manifest: RepoManifest, report: RepoCheckRep
         matched = [f for f in files if match_glob(pattern, f)]
         if not matched:
             unmatched.append(pattern)
-        report.guidance_files.extend(m for m in matched if m not in report.guidance_files)
+        for m in matched:
+            if m in report.guidance_files:
+                continue
+            report.guidance_files.append(m)  # `repo reach` lists the ones it cannot follow, so the list keeps them
+            why = unreadable_guidance(tree, m)
+            if why:
+                report.warnings.append(f"guidance file not scanned: {m}: {why}")
     for pattern in manifest.also_scan:
         if not any(match_glob(pattern, f) for f in files):
             report.warnings.append(f"guidance/also_scan matches no file: {pattern}")
     return unmatched
+
+
+def unreadable_guidance(tree: RepoTree, path: str) -> str | None:
+    """Why a guidance glob match is no file to read (a link to a directory, a loop), or None (#1304)."""
+    try:
+        tree.resolve(path)  # as `repo scan` does
+    except SourceError as exc:
+        return str(exc)
+    return None
+
+
+def _missing_patch(tree: RepoTree, path: str, patch: str) -> str:
+    """The message for a patch the tree has no file for; a path under a submodule says so (#1304)."""
+    if isinstance(tree, GitTree):
+        linked = tree.gitlinks()
+        real = path
+        try:
+            real = tree._follow(path)  # a directory link may lead into the submodule; its files are not listed
+        except SourceError:
+            pass
+        for parent in [*reversed(PurePosixPath(real).parents), *reversed(PurePosixPath(path).parents)]:
+            if parent.as_posix() in linked:
+                return (f"patch file does not exist: {patch}: {parent.as_posix()} is a submodule, "
+                        "and its contents are not part of the commit")
+    return f"patch file does not exist: {patch}"
 
 
 def _check_tasks(tree: RepoTree, manifest: RepoManifest, files: list[str], report: RepoCheckReport) -> None:
@@ -565,7 +596,7 @@ def _check_task(tree: RepoTree, task_dir: str, report: RepoCheckReport) -> None:
         if problem:
             problems.append(f"patch {patch!r}: {problem}")
         elif not tree.is_file(f"{task_dir}/{patch}"):
-            problems.append(f"patch file does not exist: {patch}")
+            problems.append(_missing_patch(tree, f"{task_dir}/{patch}", patch))
     grader = raw.get("grader")
     if isinstance(grader, str) and grader.startswith(BUILTIN_PREFIX):
         problems += _builtin_problems(tree, task_dir, raw, grader[len(BUILTIN_PREFIX):])
