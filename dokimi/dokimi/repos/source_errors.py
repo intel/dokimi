@@ -18,3 +18,11 @@ class SourceArgumentError(SourceError):
     """A source or a path that is wrong as given or as laid out: a local path that is not the repository
     root, a path that leaves the tree, a link that goes nowhere. No git operation failed, so a caller
     reports it as a usage error; a SourceError that is not this one is a failed clone, fetch or `git show`."""
+
+
+class LinkLoopError(SourceArgumentError):
+    """A path whose links loop, or take more than 40 hops (ELOOP); `repo budget` names it as such (#1331)."""
+
+
+class LinkToDirectoryError(SourceArgumentError):
+    """A path that is a link to a directory where a file is wanted; `repo budget` names it as such (#1331)."""
