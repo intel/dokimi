@@ -283,15 +283,13 @@ def resolve_settings(tier: str | None, flags: dict) -> RunSettings:
     return RunSettings(values=values, tier=tier, overrides=overrides)
 
 
-#: Atoms per artifact token for the atom count when the artifact's size is known. Fitted on
-#: the fit half of the 25 measured skill-scan runs (the uncapped runs of that half: 9 to 40
-#: tokens per atom, median 22.8); the span rule alone undercounts short-span artifacts.
-TOKENS_PER_ATOM = 23
+#: Artifact tokens per atom: the smallest-RMS-error value over the 10 uncapped measured runs
+#: (median 28.5 leaves n13 60% high). The fit and its rows are in docs/skill-novelty.md (#1370).
+TOKENS_PER_ATOM = 33
 
-#: The share of oracle pairs (carrier confirmation and shortening candidates) that the
-#: oracle escalated to a model. Fitted on the fit half's standard runs: 0.11 (a one-atom
-#: artifact) to 0.60, median 0.505.
-ESCALATION_SHARE = 0.5
+#: The share of oracle pairs (carrier confirmation, shortening candidates) the oracle escalated:
+#: the median over 13 runs with an exact atom count (0.27 to 0.70), in docs/skill-novelty.md (#1370).
+ESCALATION_SHARE = 0.37
 
 #: Per call, tier-independent: (input base, input per artifact token, output base, output per
 #: token). Fitted on 10 of the 17 runs of 2026-11-28 (``PROFILE_RUNS`` in the token-profile test).
@@ -404,8 +402,9 @@ def estimate_calls(n_atoms: int, settings: dict, *, n_arms: int = 2,
     counting client over three real skills at all three tiers: the projection came within
     1-3% of the counted total at every point (see the PR that introduced tiers).
 
-    The oracle's pairs are the other term. The fit half's standard runs escalated 0.11 to
-    0.60 of them (median 0.505), and the extractor's count equals the stage calls plus those
+    The oracle's pairs are the other term. The 13 measured standard, study and untiered runs
+    with an exact atom count escalated 0.27 to 0.70 of them (median 0.372), and the
+    extractor's count equals the stage calls plus those
     escalations, so ``expected_calls`` counts :data:`ESCALATION_SHARE` of the oracle pairs.
 
     Args:

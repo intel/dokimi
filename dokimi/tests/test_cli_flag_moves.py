@@ -103,6 +103,132 @@ def test_the_directory_move_applies_only_to_the_directory_leaves():
     assert cli_routes.moved_flags_argv(["novelty", "atoms", "--out", "f"]) is None
 
 
+def _leaf_parsers() -> dict[tuple[str, ...], argparse.ArgumentParser]:
+    """Each leaf of the CLI tree (its argv path) with its parser."""
+    found: dict[tuple[str, ...], argparse.ArgumentParser] = {}
+
+    def walk(node: argparse.ArgumentParser, path: tuple[str, ...]) -> None:
+        subs = [a for a in node._actions if isinstance(a, argparse._SubParsersAction)]
+        if not subs:
+            if path:
+                found[path] = node
+            return
+        for name, sub in subs[0].choices.items():
+            walk(sub, (*path, name))
+
+    walk(cli.build_parser(), ())
+    return found
+
+
+_OUTPUT_LEAVES = {
+    ("answers", "generate"), ("eval", "import"), ("eval", "judge", "agreement"), ("eval", "judge", "validate"),
+    ("eval", "judge", "wording"), ("eval", "personas", "discover"), ("eval", "questions", "analyze"),
+    ("eval", "questions", "generate"), ("eval", "questions", "refine"), ("eval", "questions", "review"),
+    ("eval", "score", "checklist"), ("eval", "score", "grounding"), ("eval", "score", "pairwise"),
+    ("eval", "score", "panel"), ("eval", "score", "pointwise"), ("eval", "score", "reference"),
+    ("report", "generate"),
+}
+
+
+def test_the_output_move_applies_to_exactly_the_seventeen_leaves_that_wrote_one_file():
+    moved = {leaf for leaf in _leaf_parsers() if cli_routes.moved_flags_argv([*leaf, "--output", "x"]) is not None}
+    assert moved == _OUTPUT_LEAVES
+    assert _OUTPUT_LEAVES <= set(_leaves_with("--out"))  # each of them accepts the new spelling
+
+
+def test_the_retired_output_keeps_its_meaning_on_a_leaf_without_out():
+    # repo run has no --out-json or --out file: its --output is not a move, so it stays an argparse error
+    assert cli_routes.moved_flags_argv(["repo", "run", "src", "--output", "d"]) is None
+
+
+def _placeholder(action: argparse.Action) -> str:
+    if action.choices:
+        return str(next(iter(action.choices)))
+    return "1" if action.type is not None else "x"
+
+
+def _takes_value(action: argparse.Action | None) -> bool:
+    return action is not None and action.nargs != 0 and not isinstance(
+        action, (argparse._StoreTrueAction, argparse._StoreFalseAction, argparse._StoreConstAction,
+                 argparse._CountAction, argparse._HelpAction, argparse._VersionAction))
+
+
+def _action(parser: argparse.ArgumentParser, spelling: str) -> argparse.Action | None:
+    return next((a for a in parser._actions if spelling in a.option_strings), None)
+
+
+def _required_argv(parser: argparse.ArgumentParser) -> list[str]:
+    """The arguments a leaf must have to parse: its required options, positionals and required groups."""
+    argv: list[str] = []
+    for action in parser._actions:
+        if isinstance(action, (argparse._HelpAction, argparse._SubParsersAction)):
+            continue
+        if action.option_strings:
+            if action.required:
+                argv.append(action.option_strings[0])
+                if _takes_value(action):
+                    argv.append(_placeholder(action))
+        elif action.nargs in (None, "+"):
+            argv.append(_placeholder(action))
+    for group in parser._mutually_exclusive_groups:
+        if group.required and not any(a.required for a in group._group_actions):
+            first = group._group_actions[0]
+            argv.extend(first.option_strings[:1] or [])
+            if first.option_strings and _takes_value(first):
+                argv.append(_placeholder(first))
+    return argv
+
+
+@pytest.mark.parametrize("move", cli_flags.FLAG_MOVES, ids=lambda m: f"{m.old}->{m.new}")
+def test_a_move_prints_argv_that_parses_on_each_leaf_it_applies_to(move):
+    # a scoped move applies to its leaves (they must accept the new spelling); an unscoped one applies
+    # to the leaves that accept the new spelling, and elsewhere the old flag keeps its argparse error
+    failures = []
+    for leaf, parser in _leaf_parsers().items():
+        new_name, _, embedded = move.new.partition("=")
+        new_action = _action(parser, new_name)
+        if move.leaves and leaf not in move.leaves:
+            continue
+        if not move.leaves and new_action is None:
+            continue
+        old_tokens = [move.old, _placeholder(new_action)] if _takes_value(new_action) and not embedded else [move.old]
+        argv = [*leaf, *_required_argv(parser), *old_tokens]
+        printed = cli_routes.moved_flags_argv(argv)
+        if printed is None:
+            assert not move.leaves, f"{leaf} is listed for {move.old} but the move did not fire"
+            continue  # an unscoped move does not apply to a leaf that lacks the old spelling's target
+        try:
+            cli.build_parser().parse_args(printed)
+        except SystemExit:
+            failures.append(" ".join(printed))
+    assert not failures, failures[:5]
+
+
+def test_a_cycle_of_moves_stops_the_rewrite(monkeypatch):
+    monkeypatch.setattr(cli_routes, "FLAG_MOVES", (cli_flags.FlagMove("--a", "--b"), cli_flags.FlagMove("--b", "--a")))
+    # two moves, so two steps: --a -> --b -> --a, and the loop stops there
+    assert cli_routes.moved_flags_argv(["eval", "check", "--a", "x"]) == ["eval", "check", "--a", "x"]
+
+
+def test_the_flag_moves_form_no_cycle():
+    # a move that lands on a spelling that moves again is followed; a cycle would never terminate
+    graph = {}
+    for move in cli_flags.FLAG_MOVES:
+        graph.setdefault(move.old, set()).add(move.new.partition("=")[0])
+    seen: set[str] = set()
+
+    def visit(node: str, stack: tuple[str, ...]) -> None:
+        assert node not in stack, " -> ".join((*stack, node))
+        if node in seen:
+            return
+        for nxt in graph.get(node, ()):
+            visit(nxt, (*stack, node))
+        seen.add(node)
+
+    for start in graph:
+        visit(start, ())
+
+
 def test_a_moved_flag_before_the_delimiter_moves_and_the_positional_after_it_stays():
     assert cli_routes.moved_flags_argv(["repo", "run", "--out", "d", "--", "--out"]) == [
         "repo", "run", "--out-dir", "d", "--", "--out"]
@@ -304,3 +430,38 @@ def test_each_fail_on_leaf_takes_only_the_level_it_gates_on():
     with pytest.raises(SystemExit) as exc:
         parser.parse_args(["repo", "scan", "src", "--fail-on", "warn"])
     assert exc.value.code == 2
+
+
+@pytest.mark.parametrize(("old", "new"), [
+    (["answers", "generate", "--product", "p", "--output", "a.json"],
+     ["answers", "generate", "--product", "p", "--out", "a.json"]),
+    (["eval", "score", "pointwise", "--product", "p", "--output=e.json"],
+     ["eval", "score", "pointwise", "--product", "p", "--out=e.json"]),
+    (["eval", "judge", "agreement", "--answers", "a.json", "--output", "cj.json"],
+     ["eval", "judge", "agreement", "--answers", "a.json", "--out", "cj.json"]),
+    (["report", "generate", "--product", "p", "--eval", "e.json", "--output", "r.md"],
+     ["report", "generate", "--product", "p", "--eval", "e.json", "--out", "r.md"]),
+    # `--view-format` is the render of the view file skill novelty analyze writes into --out-dir
+    (["skill", "novelty", "analyze", "--artifact", "skill:s", "--view-format", "md"],
+     ["skill", "novelty", "analyze", "--artifact", "skill:s", "--format", "md"]),
+])
+def test_the_output_and_view_spellings_tombstone_with_the_new_argv(old, new, capsys):
+    text = _tombstone(old, capsys)
+    assert text.splitlines()[0] == "moved: dokimi " + " ".join(new)
+
+
+def test_the_short_output_flag_stays_and_parses_as_out():
+    parser = cli.build_parser()
+    assert parser.parse_args(["eval", "import", "x.jsonl", "-o", "q.json"]).output == "q.json"
+    assert parser.parse_args(["eval", "import", "x.jsonl", "--out", "q.json"]).output == "q.json"
+    assert cli_routes.moved_flags_argv(["eval", "import", "x.jsonl", "-o", "q.json"]) is None
+
+
+def test_view_format_is_not_moved_on_a_leaf_that_has_no_view_file():
+    # on `arms run` the name is unknown: no tombstone that would name a `--format` the leaf does not take
+    assert cli_routes.moved_flags_argv(["arms", "run", "--view-format", "md"]) is None
+
+
+def test_the_format_of_the_view_parses_as_the_registry_spelling():
+    args = cli.build_parser().parse_args(["skill", "novelty", "analyze", "--artifact", "skill:s", "--format", "md"])
+    assert args.view_format == "md"

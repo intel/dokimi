@@ -14,7 +14,6 @@ replaced. The events go to ``events.jsonl`` beside the trace's own events; the c
 
 from __future__ import annotations
 
-import posixpath
 import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -22,16 +21,14 @@ from typing import Any
 
 import yaml
 
-from .probes import _ASSIGN, _ENV_VALUES, _program, command_stages, command_words
+from .probes import _ENV_VALUES, command_stages, command_words
 from .shell_split import split_script
+from .shell_words import ASSIGN, DOTTED, PIP, PYTHON, program_name
 
 ACTS = ("install", "import", "use", "remove")
 _PACKAGE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
-_DOTTED = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*")
 _INSTALL_VERBS = frozenset({"install", "add"})
 _REMOVE_VERBS = frozenset({"uninstall", "remove"})
-_PYTHON = re.compile(r"python\d*(?:\.\d+)?")
-_PIP = re.compile(r"pip\d*(?:\.\d+)?")
 _REQUIREMENT_END = re.compile(r"[<>=!~\[;@]")  # where a requirement's name ends: a version, extras, a URL
 _UV_VALUE_OPTIONS = frozenset({"--directory", "--project", "--config-file", "--cache-dir", "--python", "-p", "--color"})
 _INFO_FLAGS = frozenset({"-h", "--help", "-V", "--version"})  # the manager prints text and exits 0, changing nothing
@@ -65,7 +62,7 @@ def _names(where: str, cid: str, act: str, names: Any) -> tuple[str, ...]:
         raise ValueError(f"{where}: {cid}: unknown act {act!r} (known: {', '.join(ACTS)})")
     if not isinstance(names, list) or not all(isinstance(n, str) and n.strip() for n in names):
         raise ValueError(f"{where}: {cid}.{act} must be a list of non-empty strings")
-    shape = _PACKAGE if act in ("install", "remove") else _DOTTED
+    shape = _PACKAGE if act in ("install", "remove") else DOTTED
     bad = [n for n in names if not shape.fullmatch(n.strip())]
     if bad:
         kind = "a package name" if act in ("install", "remove") else "a dotted Python name"
@@ -128,10 +125,10 @@ def _runs(words: list[str]) -> list[list[str]]:
 def _env_help(words: list[str]) -> bool:
     """Whether an ``env`` in the command is asked for its help or version: an option of its own, not the value of ``-u``."""
     for i, word in enumerate(words):
-        if _program(word) != "env":
+        if program_name(word) != "env":
             continue
         j = i + 1
-        while j < len(words) and (words[j].startswith("-") or _ASSIGN.match(words[j])):
+        while j < len(words) and (words[j].startswith("-") or ASSIGN.match(words[j])):
             if words[j] in _INFO_FLAGS:
                 return True
             j += 2 if words[j] in _ENV_VALUES else 1
@@ -154,7 +151,7 @@ def _no_run_if_empty(views: list[list[str]], part: str) -> bool:
     if re.search(r"<(?!\s*/dev/null(?![\w./-]))", part):
         return False
     for view in views:
-        if _program(view[0]) != "xargs":
+        if program_name(view[0]) != "xargs":
             continue
         j, empty, file = 1, False, False
         while j < len(view) and view[j].startswith("-"):
@@ -293,8 +290,8 @@ def _manager_rest(words: list[str]) -> list[str]:
     """The words after the package manager's program (``pip``, ``python -m pip``, ``uv pip``, ``conda``...)."""
     if not words:
         return []
-    head = posixpath.basename(words[0].replace("\\", "/")).casefold().removesuffix(".exe")
-    if _PYTHON.fullmatch(head) and words[1:3] == ["-m", "pip"]:
+    head = program_name(words[0])
+    if PYTHON.fullmatch(head) and words[1:3] == ["-m", "pip"]:
         return words[3:]
     if head == "uv":
         rest = words[1:]
@@ -307,7 +304,7 @@ def _manager_rest(words: list[str]) -> list[str]:
         return rest if rest[:1] in (["add"], ["remove"]) else []  # uv's project verbs: ``uv add`` installs a requirement
     if head == "poetry" and "--lock" in words:
         return []  # ``poetry add --lock`` rewrites the lock file and installs nothing
-    if _PIP.fullmatch(head) or head in ("conda", "mamba", "poetry"):
+    if PIP.fullmatch(head) or head in ("conda", "mamba", "poetry"):
         return words[1:]
     return []
 

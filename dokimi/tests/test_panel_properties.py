@@ -153,7 +153,7 @@ def test_cli_panel_score_end_to_end(tmp_path, monkeypatch, capsys, cache_dir):
     comp, calls = _litellm([_reply()])
     monkeypatch.setattr("litellm.completion", comp)
     monkeypatch.setattr(sys, "argv", ["dokimi", "eval", "score", "panel", "--answers", str(answers),
-                                      "--product", "lib", "--output", str(out)])
+                                      "--product", "lib", "--out", str(out)])
     main()
     data = json.loads(out.read_text())
     assert "Panel score (context arm): 70.0/100" in capsys.readouterr().out

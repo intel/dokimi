@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 import re
 import sys
 from pathlib import Path
@@ -21,7 +20,7 @@ from dokimi.commands.repo_skill_reach import add_skill_reach_parser
 from dokimi.exit_codes import EXIT_USAGE
 from dokimi.commands.repo_scan import (_loaded_with_default, _print_scan_text, _scan_gate, _scan_reason,
                                          _typecheck_or_exit)
-from dokimi.utils import InputError
+from dokimi.utils import InputError, read_json_input
 
 
 def _normalize_whitespace(text: str, max_len: int | None = 100) -> str:
@@ -127,10 +126,7 @@ def cmd_repo_validate(args: argparse.Namespace) -> None:
 
 
 def _read_static(path: str) -> Any:
-    try:
-        return json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError, RecursionError) as exc:  # ValueError: bad JSON or UTF-8
-        raise InputError(f"--static {path}: {exc}") from exc
+    return read_json_input(path, flag="--static")
 
 
 def cmd_repo_scan(args: argparse.Namespace) -> None:

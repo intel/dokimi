@@ -253,3 +253,31 @@ def test_fixing_a_skill_load_error_clears_its_load_error_row(tmp_path, capsys):
     receipt = json.loads(capsys.readouterr().out)
     assert [row["code"] for row in receipt["cleared"]] == ["load-error"], receipt
     assert receipt["counts"] == {"cleared": 1, "added": 0, "retained": 0}
+
+
+def test_a_link_to_a_file_named_like_a_line_number_is_a_different_finding_when_the_name_changes():
+    """`line 1.md` and `line 2.md` are file names, not line numbers: the first finding is cleared, the second added."""
+    msg = "link '{}' names no file relative to the skill directory; fix the link or add the file"
+    before = {"skills": [_row("s", "link-missing", msg.format("line 1.md"))]}
+    after = {"skills": [_row("s", "link-missing", msg.format("line 2.md"))]}
+
+    receipt = repair_receipt(before, after, "s")
+
+    assert [r["message"] for r in receipt["cleared"]] == [msg.format("line 1.md")]
+    assert [r["message"] for r in receipt["added"]] == [msg.format("line 2.md")]
+    assert receipt["retained"] == []
+
+
+@pytest.mark.parametrize("sep", ["/", "\\"])
+def test_a_link_through_a_directory_named_like_a_line_number_is_a_different_finding_when_the_name_changes(sep):
+    """`line 1/guide.md` and `line 2/guide.md` name different directories, not line numbers."""
+    msg = "link '{}' names no file relative to the skill directory; fix the link or add the file"
+    first, second = msg.format(f"line 1{sep}guide.md"), msg.format(f"line 2{sep}guide.md")
+
+    receipt = repair_receipt(
+        {"skills": [_row("s", "link-missing", first)]}, {"skills": [_row("s", "link-missing", second)]}, "s"
+    )
+
+    assert [r["message"] for r in receipt["cleared"]] == [first]
+    assert [r["message"] for r in receipt["added"]] == [second]
+    assert receipt["retained"] == []
