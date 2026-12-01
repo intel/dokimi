@@ -500,7 +500,7 @@ def register(score_sub, judge_sub, positive_int) -> None:
     jw.add_argument("--seed", type=int, default=0,
                     help="Seed for choosing the base answers and degradations")
     jw.add_argument("--min-accuracy", type=float, default=DEFAULT_MIN_ACCURACY, dest="min_accuracy",
-                    help="Accuracy gate in each condition’s report (0–1). FRAGILE uses the paired comparison "
+                    help="Accuracy gate in each condition's report (0-1). FRAGILE uses the paired comparison "
                          f"(default gate: {DEFAULT_MIN_ACCURACY:g})")
     jw.add_argument("--strict", action="store_true",
                     help="Exit 1 when any variant is FRAGILE or a condition has no scored pair")
