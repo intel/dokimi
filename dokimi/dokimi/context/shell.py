@@ -19,6 +19,7 @@ import re
 import shlex
 from pathlib import Path
 
+from dokimi.context.shell_edit import OPERATORS, edited_files
 from dokimi.repos.shell_functions import FunctionDefinition, define, track_bodies
 from dokimi.repos.shell_redirects import bare, may_fail_redirect, without_redirects
 from dokimi.repos.shell_words import activates_virtualenv
@@ -30,7 +31,6 @@ HIDING = {";", "\n", "||", "&"}
 
 _BLANKS = " \t\n(;&|"  # what a ``#`` may follow to start a comment
 _TICK_COMMENT_END, _NEWLINE = re.compile(r"\\[`\\]|[\n`]"), re.compile(r"\n")  # a backslash escapes a backtick and a backslash in backticks
-_OPERATORS = {"|", "||", "&&", ";", "&", ">", ">>", ">|", ">&", "<", "<<", "&>", "&>>", "(", ")"}
 _SHELL_WRITERS = {"sed", "perl", "echo", "printf", "cat", "tee"}  # their output written to a file is an edit
 _KEYWORDS = r"(?:if|then|else|elif|do|while|until|!|\{)"
 _NO_COMMAND = re.compile(r"^(?:(?:for|select|fi|done|esac|in|function)\b|\}(?=[\s<>|&]|$))")
@@ -753,7 +753,7 @@ def _redirects(segment: str, words: list[str]) -> list[tuple[str, str]]:
     for i, w in enumerate(words[:-1]):
         if w in (">", ">>", ">|", "&>", "&>>", ">&") and not (i and _fd_redirect(segment, words[i - 1])):
             target = words[i + 1]
-            if target in _OPERATORS or target == "/dev/null" or (w == ">&" and (target == "-" or target.isdigit())):
+            if target in OPERATORS or target == "/dev/null" or (w == ">&" and (target == "-" or target.isdigit())):
                 continue
             found.append((target, w))
     return found
@@ -765,38 +765,12 @@ def _stage_writes(stage: list[str]) -> list[str]:
         return []
     in_place = _IN_PLACE.get(Path(stage[0]).name)
     if in_place and any(in_place.match(w) for w in stage[1:]):
-        return _edited_files(stage[1:])
+        return edited_files(stage[1:])
     if stage[0] == "tee":
         rest = [x for x in stage[1:] if not x.startswith("-")]
-        if rest and rest[0] not in _OPERATORS:
+        if rest and rest[0] not in OPERATORS:
             return [rest[0]]
     return []
-
-
-_SCRIPT_OPTIONS = {"-e", "-f", "--expression", "--file"}
-#: A script given in the same word as its option: `-es/a/b/`, `-fa.sed`, `--expression=s/a/b/`.
-_SCRIPT_ATTACHED = re.compile(r"^(?:--expression=|--file=|-[nEsrzu]*[ef]\S)")
-
-
-def _edited_files(args: list[str]) -> list[str]:
-    """The files named after an in-place edit's options. Its script is the first word unless `-e` / `-f`
-    gives one, and is not a file; a digit before a redirect is a stream number, not a file. An empty
-    word is the BSD `sed -i ''` suffix."""
-    files, script_given, i = [], False, 0
-    while i < len(args) and args[i] not in _OPERATORS:
-        w = args[i]
-        if w in _SCRIPT_OPTIONS:
-            script_given, i = True, i + 2
-            continue
-        if _SCRIPT_ATTACHED.match(w):
-            script_given, i = True, i + 1
-            continue
-        if not w or w.startswith("-") or (w.isdigit() and i + 1 < len(args) and args[i + 1] in _OPERATORS):
-            i += 1
-            continue
-        files.append(w)
-        i += 1
-    return files if script_given else files[1:]
 
 
 def _fd_redirect(segment: str, prev: str) -> bool:
