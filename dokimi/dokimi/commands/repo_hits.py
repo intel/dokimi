@@ -16,7 +16,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Callable, NoReturn
 
-from dokimi.exit_codes import EXIT_FAILURE, EXIT_USAGE
+from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE, EXIT_USAGE
 from dokimi.utils import InputError
 
 from ._output import exit_on_unwritable
@@ -160,8 +160,8 @@ def _judge(batch_dir: Path, args: argparse.Namespace) -> None:
                              cost=_cost(done.meter, args.max_usd))
     else:
         print(format_summary(result))
-    if done.stopped:  # as repo run: a cap that left work undone is not a finished run
-        sys.exit(EXIT_FAILURE)
+    if done.stopped:  # a cap that left work undone: inconclusive, the judged cells keep their files
+        sys.exit(EXIT_INCONCLUSIVE)
 
 
 def cmd_repo_hits_sheet(args: argparse.Namespace) -> None:
