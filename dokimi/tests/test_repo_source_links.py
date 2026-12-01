@@ -216,8 +216,23 @@ def test_an_extended_unc_link_text_is_the_share(monkeypatch):
     with monkeypatch.context() as m:
         m.setattr(os, "readlink", lambda p: "\\\\?\\UNC\\server\\share\\repo\\real.yaml")
         m.setattr(os, "name", "nt")
-        text = links._link_target(link)
+        text = links.link_text(link)
     assert text == "\\\\server\\share\\repo\\real.yaml"
+
+
+def test_a_windows_extended_prefix_is_dropped_from_a_link_text(monkeypatch):
+    link = Path("link")  # made before ``os.name`` changes: Python 3.11 cannot build a WindowsPath on POSIX
+    with monkeypatch.context() as m:
+        m.setattr(os, "readlink", lambda p: "\\\\?\\repo\\real.yaml")
+        m.setattr(os, "name", "nt")
+        assert links.link_text(link) == "repo\\real.yaml"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="on Windows the prefix is the long-path prefix and is dropped")
+def test_a_posix_link_text_with_the_prefix_is_kept_as_written(monkeypatch):
+    """On POSIX ``\\\\?\\x`` is a file name: the walk reads the link text as written, as the overlay now does."""
+    monkeypatch.setattr(os, "readlink", lambda p: "\\\\?\\x")
+    assert links.link_text(Path("link")) == "\\\\?\\x"
 
 
 def test_an_alias_to_the_checkout_root_itself_resolves_to_dot(tmp_path, monkeypatch):
@@ -227,7 +242,7 @@ def test_an_alias_to_the_checkout_root_itself_resolves_to_dot(tmp_path, monkeypa
     alias.symlink_to(root, target_is_directory=True)
     start = links._start
     with monkeypatch.context() as m:
-        m.setattr(links, "_link_target", lambda p: "ROOT")
+        m.setattr(links, "link_text", lambda p: "ROOT")
         m.setattr(links, "_start", lambda text, here: (root, []) if text == "ROOT" else start(text, here))
         assert links._inside(root, str(alias)) == "."
         assert links._inside(root, str(alias) + "/sub") == "./sub"
@@ -245,7 +260,7 @@ def test_a_dotdot_after_a_missing_name_or_a_file_is_no_path_in_both_trees(tmp_pa
 
 def test_the_link_walk_lives_apart_so_source_stays_under_the_line_cap():
     """The walk is in ``links``; ``source`` re-exports the errors, and its 800-line cap (scripts/check_growth.py) holds."""
-    assert source._walk_links is links._walk_links
+    assert source.walk_links is links.walk_links
     assert source.SourceArgumentError.__module__ == "dokimi.repos.source_errors"
     assert len(Path(source.__file__).read_text(encoding="utf-8").splitlines()) <= 800
 
@@ -430,6 +445,50 @@ def test_an_absolute_or_returning_slash_dot_link_to_a_file_names_no_file(tmp_pat
         tree.resolve("AGENTS.md")
     skipped: dict[str, str] = {}
     assert tree.read_many(["AGENTS.md"], skipped=skipped) == {} and set(skipped) == {"AGENTS.md"}
+
+
+@pytest.mark.skipif(os.sep == "\\", reason="simulates Windows on POSIX; a name cannot end in a backslash on Windows")
+@pytest.mark.parametrize("text", ["real.yaml\\", "real.yaml\\.", "sub\\..\\real.yaml\\"])
+def test_a_windows_link_ending_in_a_backslash_names_no_file_in_a_working_tree(tmp_path, monkeypatch, text):
+    """#1327: where ``\\`` separates (Windows), ``nul.md -> real.yaml\\`` is ENOTDIR as ``real.yaml/`` is, so the
+    working tree neither resolves nor reads the file; ``dirlink -> sub\\`` still names the directory."""
+    root = _repo(tmp_path, {"nul.md": text, "dirlink": "sub\\"})
+    tree = WorkTree(root)
+    with monkeypatch.context() as m:
+        m.setattr(os, "sep", "\\")  # the switch links._parts reads
+        with pytest.raises(SourceError):
+            tree.resolve("nul.md")
+        skipped: dict[str, str] = {}
+        assert tree.read_many(["nul.md"], skipped=skipped) == {} and set(skipped) == {"nul.md"}
+        assert tree.resolve("dirlink", dirs=True) == "sub"
+
+
+@pytest.mark.parametrize("text", ["C:\\repo\\real.md\\", "C:\\repo\\real.md\\.", "D:\\out\\back"])
+def test_an_absolute_windows_link_ending_in_a_backslash_keeps_naming_a_directory(monkeypatch, text):
+    """#1327: Windows ``Path`` drops a trailing ``\\`` or ``\\.``, so :func:`links._inside` hands the walk a ``/``
+    for it, also when an outside link (``D:\\out\\back -> C:\\repo\\real.md\\.``) comes back into the root."""
+    from pathlib import PureWindowsPath
+    with monkeypatch.context() as m:
+        m.setattr(os, "sep", "\\")
+        m.setattr(links, "Path", PureWindowsPath)
+        m.setattr(links, "_start", lambda t, here: (PureWindowsPath(t).parents[-1], list(PureWindowsPath(t).parts[1:])))  # no realpath: no drive here
+        m.setattr(links, "_is_link", lambda p: p == PureWindowsPath("D:/out/back"))
+        m.setattr(links, "link_text", lambda p: "C:\\repo\\real.md\\.")
+        assert links._inside(PureWindowsPath("C:/repo"), text).endswith("real.md/")
+
+
+@pytest.mark.skipif(os.sep == "\\", reason="a backslash separates components on Windows")
+def test_a_git_tree_link_ending_in_a_backslash_names_the_file_so_named(tmp_path, monkeypatch):
+    """#1327: in a revision a backslash is a name character on every platform, so ``l -> x\\`` reads the file ``x\\``."""
+    root = _repo(tmp_path, {})
+    (root / "x\\").write_text("named\n", encoding="utf-8")
+    os.symlink("x\\", root / "l")
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+    subprocess.run(["git", "-c", "user.name=a", "-c", "user.email=a@b.c", "commit", "-qm", "x"], cwd=root, check=True)
+    tree = _trees(root)[1]
+    with monkeypatch.context() as m:
+        m.setattr(os, "sep", "\\")
+        assert tree.resolve("l") == "x\\"
 
 
 def test_unreadable_reason_goes_by_the_error_type_not_its_words():

@@ -15,9 +15,11 @@ defaults to ``0`` / ``None`` rather than raising. ``cost_usd`` is ``None`` (not
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, replace
 from typing import Any, Iterable, Optional
 
+from dokimi.measure import as_float
 from dokimi.spend import Spend
 
 
@@ -55,8 +57,10 @@ class UsageRecord:
     def __add__(self, other: "UsageRecord | int") -> "UsageRecord":
         """Sum two records: tokens/cost/latency/n_calls add; first ttft wins.
 
-        ``cost_usd`` stays ``None`` only if *both* operands are ``None`` (one
+        ``cost_usd`` stays ``None`` only if *both* operands are unpriced (one
         priced + one unpriced call yields the priced subtotal, not ``None``).
+        A negative, non-finite or out-of-range cost is unpriced like ``None``, and a sum
+        that passes the float range is unpriced too: never ``nan`` or ``inf``.
         ``model``/``provider`` are taken from whichever operand has them.
         ``replayed`` holds only when both rows are replayed.
         """
@@ -64,10 +68,7 @@ class UsageRecord:
             return self
         if not isinstance(other, UsageRecord):
             return NotImplemented
-        if self.cost_usd is None and other.cost_usd is None:
-            cost = None
-        else:
-            cost = (self.cost_usd or 0.0) + (other.cost_usd or 0.0)
+        cost = _sum_cost(self.cost_usd, other.cost_usd)
         # First non-null TTFT (first token of the first turn) wins.
         ttft = self.ttft_sec if self.ttft_sec is not None else other.ttft_sec
         return UsageRecord(
@@ -84,7 +85,7 @@ class UsageRecord:
             provider=self.provider or other.provider,
             role=self.role or other.role,
             n_calls=self.n_calls + other.n_calls,
-            cost_known_calls=self.priced_calls + other.priced_calls,
+            cost_known_calls=self.priced_calls + other.priced_calls if cost is not None else 0,
             replayed=self.replayed and other.replayed,
             resolved_model=_joined_models(self.resolved_model, other.resolved_model),
         )
@@ -141,8 +142,8 @@ class UsageRecord:
 
     @property
     def priced_calls(self) -> int:
-        """Number of LLM calls whose dollar cost is represented in ``cost_usd``; none when it is ``None``."""
-        if self.cost_usd is None:
+        """Number of LLM calls represented in a finite, non-negative ``cost_usd``."""
+        if _price(self.cost_usd) is None:
             return 0
         if self.cost_known_calls:
             return self.cost_known_calls
@@ -151,6 +152,20 @@ class UsageRecord:
     def with_latency(self, latency_sec: float, ttft_sec: Optional[float] = None) -> "UsageRecord":
         """Return a copy with latency/TTFT filled in (extraction-time helper)."""
         return replace(self, latency_sec=latency_sec, ttft_sec=ttft_sec)
+
+
+def _price(raw: Any) -> Optional[float]:
+    cost = as_float(raw)
+    return cost if cost is not None and cost >= 0 else None
+
+
+def _sum_cost(left: Any, right: Any) -> Optional[float]:
+    """The sum of two ``cost_usd`` values; ``None`` (unpriced) when both are unknown or the sum is not finite."""
+    a, b = _price(left), _price(right)
+    if a is None and b is None:
+        return None
+    total = (a or 0.0) + (b or 0.0)
+    return total if math.isfinite(total) else None
 
 
 def to_record(
