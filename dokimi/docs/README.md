@@ -7,21 +7,24 @@ SPDX-License-Identifier: Apache-2.0
 
 Dokimi evaluates skills, documentation and repository instructions. Check that the content is usable, compare agent outcomes with and without it, and use the evidence to decide what to improve.
 
-![One context change compared on the same tasks](assets/features/01-does-the-context-help.webp)
-
 ## Start with your task
 
-| You want to… | Start here | First result |
-|---|---|---|
-| Write, improve or assess a skill | [Skill authors and reviewers](start/skills.md) | Packaging findings and a plan for measuring usefulness |
-| Make a repository work better with coding agents | [Repository maintainers](start/repositories.md) | Guidance findings, then loading and task evidence |
-| Compare context, models or harnesses | [Evaluators and researchers](start/experiments.md) | A controlled comparison with explicit limits |
-| Run checks through an agent or CI | [Agents and automation](start/automation.md) | Recorded checks, accountable costs and actionable results |
-| Extend Dokimi itself | [Contributors](start/contributors.md) | A route to the right extension guide and checks |
+| What do you want to find out? | What you need and what you get |
+|---|---|
+| [Did documentation quality change?](benchmarking-and-comparison.md#static-documentation-benchmark) | Score a local documentation tree for coverage, freshness, readability and runnable examples. Save the snapshot to compare the next revision. |
+| [Do docs, an MCP source or a skill improve answers?](evaluating-treatments.md) | Give the same questions to a model with and without the context. Compare the judged answers against baseline. |
+| [Which passages in a skill are worth revisiting?](features/skills.md#07-what-did-the-skill-teach) | Probe a model with and without the skill. Inspect the annotated passages where answers improved or degraded. |
+| [Does guidance improve coding task completion?](features/experiments.md#05-run-real-coding-tasks) | Run the same executable tasks under each condition and compare verifier pass rates. |
+| [Do repository instructions match the code?](features/repositories.md#19-check-repository-claims) | Scan the paths, symbols and commands named in guidance files and review findings at their source. |
+| [What filled the agent’s context window?](features/traces.md#35-inspect-the-context-window) | Inspect a recorded Claude Code trace to see startup load, tool results and compaction. |
 
-New installation? [Start here](start/README.md). Looking for a specific capability? Browse the [feature tree](features/README.md).
+[Install Dokimi](start/README.md#install) · [Bring your own evaluation content](external-content.md) · [Browse all features](features/README.md)
+
+For a workflow from setup through interpretation, choose a guide for [skill authors](start/skills.md), [repository maintainers](start/repositories.md), [evaluators](start/experiments.md), [automation and CI](start/automation.md), or [contributors](start/contributors.md).
 
 ## Understand the result
+
+![One context change compared on the same tasks](assets/features/01-does-the-context-help.webp)
 
 A static check finds structural problems. A loading check establishes what reached the agent. A knowledge probe diagnoses what the context adds. A task comparison measures outcomes on the tested work. These answer different questions; a pass in one does not establish a pass in the others.
 
@@ -29,7 +32,6 @@ A static check finds structural problems. A loading check establishes what reach
 
 ## Explore further
 
-- [Feature tree](features/README.md): 39 illustrated capabilities, each with its own scope and availability.
 - [All guides](documentation-index.md): the complete document index.
 - [CLI reference](https://intel.github.io/dokimi/reference/cli/): commands and options generated from code.
 - [Source and contribution guidance](https://github.com/intel/dokimi).
