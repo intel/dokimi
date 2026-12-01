@@ -58,6 +58,33 @@ def test_cleanup_does_not_change_the_mode_of_a_directory_a_link_points_to(tmp_pa
         outside.chmod(0o700)
 
 
+def test_cleanup_does_not_change_a_directory_swapped_for_a_link_after_it_was_listed(monkeypatch):
+    """A subprocess that still writes can replace a listed directory with a link: the mode change must not follow it."""
+    ws = AgentWorkspace.create()
+    outside = ws.root.parent / f"{ws.root.name}-outside"
+    outside.mkdir()
+    outside.chmod(0o555)
+    (ws.work / "sub").mkdir()
+    (ws.work / "after").mkdir()
+    (ws.work / "after").chmod(0o000)
+    real_open = sandbox._open_searchable
+
+    def swap_then_open(name, dir_fd):
+        if name == "sub":
+            os.rmdir(ws.work / "sub")
+            (ws.work / "sub").symlink_to(outside, target_is_directory=True)
+        return real_open(name, dir_fd)
+
+    monkeypatch.setattr(sandbox, "_open_searchable", swap_then_open)
+    try:
+        ws.cleanup()
+        assert not ws.root.exists()  # the walk went on to the sibling after the refused link
+        assert (outside.stat().st_mode & 0o777) == 0o555
+    finally:
+        outside.chmod(0o700)
+        outside.rmdir()
+
+
 def test_cleanup_that_cannot_remove_the_tree_logs_its_path_and_does_not_raise(monkeypatch, caplog):
     ws = AgentWorkspace.create()
 
