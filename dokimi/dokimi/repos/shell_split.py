@@ -10,6 +10,7 @@ from typing import NamedTuple
 
 # ``case`` and ``esac`` as words; a ``case`` takes a word after it, so ``a|case)`` is a pattern
 _CASE_WORD = re.compile(r"case(?=[ \t\n])|esac(?=[\s;&|)`]|$)")
+_IN_END = re.compile(r"(?<![^\s;&|()`])in$")
 _KEYWORD_END = re.compile(r"(?<![^\s;&|()`])(?:if|then|else|elif|do|while|until|!|\{|time)$")
 
 
@@ -60,6 +61,7 @@ class _Splitter:
         self.opened: list[str] = []  # the open ``$(``, ``(`` and, inside a ``$(``, ``case``, innermost last
         self.paren = False  # the part being built holds a parenthesis
         self.tick = False  # inside a backtick substitution, a subshell as ``$( )`` is
+        self.case_at = -1  # the index of the last ``case`` word opened  # mutation-ok[delete-statement,bump-int]: read only once a ``case`` has set it
         self.pattern_end = -1  # the index of the last ``case`` pattern's ``)``, after which a command word starts
         self.nested = False  # read a ``$(`` in double quotes as a substitution, with its own quotes
         self.resume: list[tuple[int, str]] = []  # per such ``$(``: how many were open before it, and the quote to resume
@@ -123,13 +125,19 @@ class _Splitter:
         if not m or "$(" not in self.opened:  # the text is checked before the open stack, which costs its depth
             return ""  # mutation-ok[return-none]: the one caller tests the word for truth, and ``None`` and ``""`` are both false
         inner = [frame for frame in self.opened if frame != "("][-1:]
-        if inner == ["(("] or not self._command_word(i):
+        if inner == ["(("] or not (self._command_word(i) or m.group() == "esac" and self._empty_case(i)):
             return ""
         if m.group() == "case":
             self.opened.append("case")
+            self.case_at = i
         elif self.opened[-1] == "case":
             self.opened.pop()
         return m.group()
+
+    def _empty_case(self, i: int) -> bool:
+        """Whether the ``esac`` at ``i`` follows the ``in`` of the open ``case`` last begun, which has no pattern yet
+        (``case x in esac``): a ``case`` with a pattern or a ``case`` inside it comes after the ``in``."""
+        return self.opened[-1] == "case" and self.pattern_end < self.case_at and bool(_IN_END.search(self.script[self.case_at:i].rstrip(" \t")))
 
     def _command_word(self, i: int) -> bool:
         """Whether the word at ``i`` is a command word: first in a list (``$(case``, ``;; esac``), after a ``case``

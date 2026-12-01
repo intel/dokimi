@@ -131,6 +131,17 @@ def test_a_nested_and_an_unclosed_substitution_in_a_probe_part_are_read_as_befor
     assert probes._substitutions("echo $(unclosed && rm y") == (["unclosed && rm y"], "echo _substitution_")
 
 
+def test_an_empty_case_closes_at_the_esac_after_its_in_and_the_substitution_at_the_next_paren() -> None:
+    assert [p.text for p in split_script("echo $(case x in esac) && rm y")] == ["echo $(case x in esac)", "rm y"]
+    assert [p.text for p in split_script("echo $(case x in a) b;; esac; case y in esac) && rm y")] == [
+        "echo $(case x in a) b;; esac; case y in esac)",
+        "rm y",
+    ]
+    assert [p.text for p in split_script("echo $(case x esac) && rm y")] == ["echo $(case x esac) && rm y"]
+    assert substitution_end("$(case x in esac) rest", 2) == len("$(case x in esac)")
+    assert [p.text for p in split_script("echo $(case x in a) echo in esac) && rm y")] == ["echo $(case x in a) echo in esac) && rm y"]
+
+
 def test_the_word_case_after_a_command_in_a_substitution_opens_no_case() -> None:
     assert [p.text for p in split_script("echo $(echo case x) && rm y")] == ["echo $(echo case x)", "rm y"]
 
