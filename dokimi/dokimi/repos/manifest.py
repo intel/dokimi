@@ -564,8 +564,10 @@ def _check_task(tree: RepoTree, task_dir: str, report: RepoCheckReport) -> None:
         problem = _path_problem(patch)
         if problem:
             problems.append(f"patch {patch!r}: {problem}")
-        elif not tree.is_file(f"{task_dir}/{patch}"):
-            problems.append(f"patch file does not exist: {patch}")
+        else:
+            problem = _patch_problem(tree, task_dir, patch)
+            if problem:
+                problems.append(problem)
     grader = raw.get("grader")
     if isinstance(grader, str) and grader.startswith(BUILTIN_PREFIX):
         problems += _builtin_problems(tree, task_dir, raw, grader[len(BUILTIN_PREFIX):])
@@ -664,13 +666,26 @@ def _provenance_problems(raw: dict[str, Any]) -> list[str]:
 def _hidden_file_problem(tree: RepoTree, task_dir: str, rel: str) -> str | None:
     """Why ``hidden/<rel>`` is not a file the grade can copy: it is missing, or a symbolic link (contract §4.5)."""
     path = f"{task_dir}/{HIDDEN_DIR}/{rel}"
-    if not tree.is_file(path):
-        return f"hidden file does not exist: {HIDDEN_DIR}/{rel}"
     try:
-        linked = tree.resolve(path) != path
-    except SourceError:
+        if tree.is_file(path):
+            return f"hidden file is a symbolic link: {HIDDEN_DIR}/{rel}" if tree.resolve(path) != path else None
+        linked = path in tree.files()  # listed but not a file: a link that ends at a directory or nothing
+    except SourceError:  # a link loop
         linked = True
-    return f"hidden file is a symbolic link: {HIDDEN_DIR}/{rel}" if linked else None
+    return f"hidden file is a symbolic link: {HIDDEN_DIR}/{rel}" if linked else f"hidden file does not exist: {HIDDEN_DIR}/{rel}"
+
+
+def _patch_problem(tree: RepoTree, task_dir: str, patch: str) -> str | None:
+    """Why ``patch`` is not a file ``repo run`` can apply (#1300): it ends at no file (a link loop included), or a link takes it out of the task directory (#1275)."""
+    path = f"{task_dir}/{patch}"
+    try:
+        if not tree.is_file(path):
+            return f"patch file does not exist: {patch}"
+        if not tree.resolve(path).startswith(f"{task_dir}/"):
+            return f"patch file is not in the task directory: {patch}"
+    except SourceError:
+        return f"patch file does not exist: {patch}"
+    return None
 
 
 def _builtin_problems(tree: RepoTree, task_dir: str, raw: dict[str, Any], name: str) -> list[str]:
