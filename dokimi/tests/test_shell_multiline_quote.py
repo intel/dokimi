@@ -49,6 +49,15 @@ def test_a_substitution_in_a_string_leaves_the_walk_as_it_found_it(command, firs
     assert split_commands(command) == [(first, "&&"), ("cat AGENTS.md", "")]
 
 
+@pytest.mark.parametrize("command, first", [
+    ('echo "$("$BIN" --version)" && x', 'echo "$("$BIN" --version)"'),
+    ('echo "$(echo "say \\"hi\\"")" && x', 'echo "$(echo "say \\"hi\\"")"'),
+    ("echo 'C:\\' && x", "echo 'C:\\'"),
+], ids=["quote-after-opener", "escaped-quote-in-inner-string", "backslash-ends-single-quotes"])
+def test_a_string_ends_where_the_shell_ends_it(command, first):  # #1395
+    assert split_commands(command) == [(first, "&&"), ("x", "")]
+
+
 @pytest.mark.parametrize("opener, word", [('<<E"$("', "E$("), ('<<"a"E"$("', "aE$("), ('<<-E"$("', "E$("), ('<<- E"$("', "E$(")])
 def test_a_heredoc_delimiter_word_of_several_pieces_has_no_substitution(opener, word):  # #1395
     parts = split_commands(f"cat {opener}\nbody\n{word}\ncat AGENTS.md\n")
