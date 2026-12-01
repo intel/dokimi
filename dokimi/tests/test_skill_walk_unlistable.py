@@ -166,6 +166,19 @@ def test_a_folder_of_a_skill_that_fails_before_it_lists_is_an_error_row_of_its_o
     assert "no frontmatter" in (entries[0].error or "")
 
 
+def test_a_folder_that_cannot_be_listed_in_a_skill_of_an_unsupported_host_is_an_error_row(tmp_path: Path):
+    root = tmp_path / "root"
+    refs = root / ".cursor" / "skills" / "sk" / "refs"
+    refs.mkdir(parents=True)
+    (refs.parent / "SKILL.md").write_text(_skill("sk"), encoding="utf-8")
+    with unlistable(refs):
+        entries = _scan_skill_files(root)
+        row = skill_row(entries[0], review_skills(entries)[0])
+    assert (row["name"], row["state"]) == ("sk", "error")
+    assert f"{refs} cannot be listed" in row["error"]
+    assert "unsupported-skill-format" in {f["code"] for f in row["findings"]}
+
+
 def test_catalog_novelty_leaves_a_skill_md_that_is_a_directory_out(tmp_path: Path):
     root = _root(tmp_path)
     (root / "d" / "SKILL.md").mkdir(parents=True)

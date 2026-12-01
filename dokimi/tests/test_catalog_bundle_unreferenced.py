@@ -753,7 +753,7 @@ def test_an_unreadable_named_document_with_every_file_named_gives_no_note(tmp_pa
 
 
 @pytest.mark.skipif(os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0), reason="needs POSIX permissions")
-def test_an_unlistable_hidden_folder_with_every_file_named_gives_no_note(tmp_path):
+def test_an_unlistable_hidden_folder_with_every_file_named_gives_no_bundled_file_note(tmp_path):
     # The document walk reads hidden folders and the counted walk does not: an unlistable one names no counted file.
     skill_dir = _skill(tmp_path / "skills", "kit", name="kit", description="Use when testing.",
                        body="Run `scripts/run.py`.\n")

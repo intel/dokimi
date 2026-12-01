@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Optional
 
 from dokimi.harnesses.tasks import TaskSpec, discover_tasks, is_task_dir, load_task
+from dokimi.external.unlisted import load_error_text
 from dokimi.skills import Skill, load_skill
 from dokimi.skills.loader import TEMPLATE_DIR_NAMES, unlisted_dirs, walk_skill_files
 
@@ -135,7 +136,7 @@ def _scan_skill_files(root: Path, notes: list[str] | None = None) -> list[SkillC
                     status=None,
                     path=skill_file.parent,
                     source_root=root,
-                    error=str(exc),
+                    error=load_error_text(exc),
                 )
             )
             continue

@@ -152,6 +152,11 @@ def test_an_unloaded_skill_reviewed_alone_gets_a_command_and_content_note(tmp_pa
                             "the content check did not read refs: the folder cannot be listed")
 
 
+def test_a_standalone_review_reads_the_bundled_scripts(tmp_path: Path):
+    skill = _skill(tmp_path, **{"scripts__setup.sh": "pip install requests\n"})
+    assert "install-unpinned" in {f.code for f in review_skill_dir(skill).findings}
+
+
 def test_an_unloaded_skill_without_frontmatter_gets_a_content_note(tmp_path: Path):
     skill = tmp_path / "x"
     (skill / "refs").mkdir(parents=True)

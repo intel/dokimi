@@ -17,6 +17,21 @@ from typing import Callable, Optional
 from .findings import Finding
 
 
+LISTING_FAILED = "cannot be listed"  # in the error of a row whose folder, or one inside it, the walk could not list
+
+
+def load_error_text(exc: Exception) -> str:
+    """The error of a skill that failed to load: for an ``OSError`` that names a directory, the folder and
+    :data:`LISTING_FAILED`, so the row is a failed load whatever its review says; else ``str(exc)``."""
+    if isinstance(exc, OSError) and exc.filename is not None:
+        try:
+            if Path(str(exc.filename)).is_dir():
+                return f"{exc.filename} {LISTING_FAILED} ({exc.strerror})"
+        except OSError:  # the stat that tells a folder from a file failed as well: the error stands
+            pass
+    return str(exc)
+
+
 def recorder(skill_dir: Path, folders: Optional[list[str]]) -> Callable[[OSError], None]:
     """An ``os.walk`` ``onerror`` that appends the folder, relative to *skill_dir*, to *folders* (when given)."""
 
