@@ -595,6 +595,33 @@ def test_a_call_whose_other_block_reports_only_zero_counts_is_still_counted():
     assert parse_trace(zeros_only).calls == []  # every block reported usage: still no call yet
 
 
+def test_bare_calls_are_placed_in_one_pass_and_keep_line_order(monkeypatch):
+    """#1278: each bare call is not compared with every earlier call; order stays the trace's."""
+    import dokimi.context.trace as trace_mod
+
+    reads = [0]
+
+    class Counted(dict):
+        def __getitem__(self, key):
+            reads[0] += key == "line"
+            return super().__getitem__(key)
+
+    real = trace_mod._call
+    monkeypatch.setattr(trace_mod, "_call", lambda *a: Counted(real(*a)))
+    n = 200
+    records = []
+    for i in range(n):
+        records.append({"type": "assistant", "message": {"id": f"b{i}", "content": [{"type": "text", "text": "x"}]}})
+        if i % 50 == 0:
+            records.append({"type": "assistant", "message": {"id": f"u{i}", "content": [],
+                                                               "usage": {"input_tokens": 10 + i}}})
+    got = parse_trace(_jsonl(*records)).calls
+    assert len(got) == n + 4
+    assert [c["prompt_tokens"] for c in got if c["prompt_tokens"] is not None] == [10, 60, 110, 160]
+    assert got[0]["prompt_tokens"] is None and got[1]["prompt_tokens"] == 10 and got[2]["prompt_tokens"] is None
+    assert reads[0] < 10 * n
+
+
 def test_a_synthetic_reply_without_usage_is_not_a_model_call():
     """#1278: a reply Claude Code wrote itself (model "<synthetic>") is no model call, so it is not counted."""
     raw = _jsonl(

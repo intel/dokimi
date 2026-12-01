@@ -32,6 +32,7 @@ calls a model or a tokenizer.
 
 from __future__ import annotations
 
+import heapq
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -147,9 +148,9 @@ def parse_trace(raw: str) -> ContextTrace:
             _apply(out, rec, by_message, names, seen, dormant, n)
         except (AttributeError, TypeError, ValueError, OverflowError, RecursionError) as exc:  # valid JSON of an unexpected shape
             out.errors.append(f"line {n}: unexpected shape ({exc})")
-    for key, first in dormant.items():
-        if by_message[key].get("bare"):  # a block of this call had no usage, and none brought counts: a call, prompt unknown
-            out.calls.insert(sum(c["line"] < first for c in out.calls), by_message[key])
+    # a block of such a call had no usage, and none brought counts: a call, prompt unknown; both lists are in line order
+    bare = [by_message[key] for key in dormant if by_message[key].get("bare")]
+    out.calls = list(heapq.merge(out.calls, bare, key=lambda c: c["line"]))
     for compaction in out.compactions:
         at = compaction.pop("line")
         compaction["after_call"] = sum(c["line"] < at for c in out.calls) - 1
