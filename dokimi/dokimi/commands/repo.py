@@ -95,7 +95,11 @@ def cmd_repo_validate(args: argparse.Namespace) -> None:
         report.notes.append("task bases were not checked: the source has no git history")
 
     failed = not report.ok or bool(args.fail_on == "warn" and report.warnings)
-    if args.json:
+    if args.json and failed and report.refused:  # #1275: exit 2 comes with the `input` error document, as elsewhere
+        message = "; ".join(str(e) for e in report.errors)
+        cli_output.emit(cli_output.error_document("eval check", "input", message, run_id=cli_output.current_run_id(),
+                                                  reason=message))
+    elif args.json:
         reason = None if not failed else (f"{len(report.errors)} error(s)" if not report.ok
                                           else f"{len(report.warnings)} warning(s) under --fail-on warn")
         findings = [cli_output.finding("error", "validate-error", str(e), manifest.path) for e in report.errors]
@@ -122,7 +126,7 @@ def cmd_repo_validate(args: argparse.Namespace) -> None:
         for error in report.errors:
             print(f"  error: {error}", file=sys.stderr)
     if failed:
-        sys.exit(1)
+        sys.exit(EXIT_USAGE if report.refused else 1)  # #1275: a patch link no run can open is an input refusal
 
 
 def _read_static(path: str) -> Any:

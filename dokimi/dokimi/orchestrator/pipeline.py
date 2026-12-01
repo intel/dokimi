@@ -14,7 +14,7 @@ from dokimi.process_io import text_file_bytes
 from dokimi.defaults import (ANSWERING_METHOD_VERSION, DEFAULT_ANSWER_MODEL, DEFAULT_ANSWER_PROVIDER, DEFAULT_JUDGE_MODEL, DEFAULT_JUDGE_PROVIDER, DEFAULT_RETRIEVAL_TOP_K,
                              answers_method_version as answers_method_version_of)
 from dokimi.eval.stats import paired_summary
-from dokimi.mcp.factory import create_doc_source_client, resolve_library_id_for_product
+from dokimi.mcp.factory import create_doc_source_client, require_local_doc_source, resolve_library_id_for_product
 from dokimi.utils import InputError, key_bytes, read_json_input, refuse_device, same_evaluator
 
 logger = logging.getLogger(__name__)
@@ -286,7 +286,7 @@ class EvaluationPipeline:
             "repo": self.repo,
             "steps": {}
         }
-        
+        require_local_doc_source(self.doc_source)  # #1368: a missing local:/okf: path is refused before any step
         # Every question set this run reuses is read (and refused, if unusable) before any
         # model call: --questions-from, the cached set, or --questions.
         reused = self._read_question_inputs()

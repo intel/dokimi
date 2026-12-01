@@ -477,8 +477,11 @@ def _is_a_novelty_file(path: Path, out_dir: Path) -> bool:
         return True
     try:  # a skill's directory under --out-dir may be a symlink: its files live where it points
         return any((child / resolved.name).resolve() == resolved for child in out_dir.iterdir() if child.is_dir())
-    except OSError:
+    except FileNotFoundError:  # the sweep creates --out-dir later: no skill directory holds the file yet
         return False
+    except OSError as exc:
+        raise InputError(f"--out-dir {out_dir} cannot be listed, so --summary-out and --jsonl cannot be checked "
+                         f"against its skills' novelty files: {exc}") from exc
 
 
 def _refuse_unsafe_summary_out(args: argparse.Namespace, jsonl: Path, out_dir: Path) -> None:
