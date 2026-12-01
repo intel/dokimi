@@ -384,9 +384,10 @@ class HeredocPattern:
             return self.empty
         return self.full if delimiter == opener.group(self.word) else _closed_by(self.full, self.word, delimiter)
 
-    def matches(self, text: str) -> Iterator[re.Match[str]]:
-        """The matches of ``full``, then ``unclosed`` for the first opener that no line closes, which ends the scan.
+    def matches(self, text: str) -> Iterator[tuple[re.Match[str], int]]:
+        """The matches of ``full``, then ``unclosed`` for the first opener that no line closes, which ends the scan, each with where its cut ends.
 
+        A match's cut runs on through the bodies of the openers after it on its line, read in turn as bash does (``<<A <<B``).
         Only a line that is the opener's whole delimiter, starting ``gap`` past the end of the opener's line, closes it.
         A closing line right after the opener, where ``full`` wants a body line, leaves the opener uncut as it always was.
         The start of the last line of each delimiter is found once; a line that is no opener's delimiter is not kept.
@@ -402,19 +403,23 @@ class HeredocPattern:
             for delimiter in self._closed(line.group(1), cores.get(self._core(line.group(1)), {})):
                 last[delimiter] = line.start()
         pos = 0
-        for o, line_end, delimiter in openers:
+        for i, (o, line_end, delimiter) in enumerate(openers):
             if o.start() < pos:
                 continue
             closing = last[delimiter]
             if closing >= line_end + (0 if not delimiter else self.gap):  # the empty word is closed by the line right after the opener
                 m = self._full_for(o, delimiter).match(text, o.start())
                 assert m is not None  # a closing line past the opener is what ``full`` ends on
-                yield m
-                pos = m.end()
+                j = i + 1
+                while j < len(openers) and openers[j][1] == line_end:
+                    j += 1
+                later = [d for _, _, d in openers[i + 1:j]]
+                pos = self.bodies_end(text, m.end(), later) - 1 if later else m.end()
+                yield m, min(pos, len(text))
             elif closing < line_end:
                 m = self.unclosed.match(text, o.start())
                 assert m is not None  # the opener's line has a newline, so ``unclosed`` reaches the end
-                yield m
+                yield m, m.end()
                 return
             else:
                 pos = o.start() + 1
@@ -517,7 +522,7 @@ class HeredocPattern:
     def sub(self, repl: Callable[[re.Match[str]], str], text: str) -> str:
         """``full.sub(repl, text)``."""
         out, pos = [], 0
-        for m in self.matches(text):
+        for m, end in self.matches(text):
             out += [text[pos:m.start()], repl(m)]
-            pos = m.end()
+            pos = end
         return "".join(out) + text[pos:]

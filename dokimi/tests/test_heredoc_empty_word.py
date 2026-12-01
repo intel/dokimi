@@ -95,6 +95,22 @@ def test_no_word_and_a_here_string_open_no_heredoc(text: str) -> None:
     assert _without_heredoc_bodies(text) == text
 
 
+@pytest.mark.parametrize("text", [": <<'' <<EOF\n\nprintf BODY\nEOF\nprintf AFTER\n", ": <<EOF <<''\nx\nEOF\nprintf BODY\n\nprintf AFTER\n",
+                                  ": <<A <<B\na\nA\nprintf BODY\nB\nprintf AFTER\n", ": <<A <<B <<C\nA\nB\nprintf BODY\nC\nprintf AFTER\n"])
+def test_the_bodies_of_all_openers_on_a_line_are_read_in_turn(text: str) -> None:
+    opener = text.split("\n")[0]  # bash 5.2 runs only ``printf AFTER`` after the header
+    assert _split(text) == [opener, "printf AFTER"]
+    assert "BODY" not in _walk(text) and _walk(text).endswith("\nprintf AFTER\n")
+    assert _without_heredoc_bodies(text) == f"{opener}\nprintf AFTER\n"
+
+
+def test_a_later_opener_on_the_line_that_no_line_closes_takes_the_rest_as_its_body() -> None:
+    text = ": <<A <<B\na\nA\nrm x\n"
+    assert _split(text) == [": <<A <<B"]
+    assert _walk(text) == ":  <<B"
+    assert _without_heredoc_bodies(text) == ": <<A <<B"
+
+
 def test_a_word_that_is_not_empty_keeps_its_closing_line() -> None:
     text = "cat <<'EOF'\nls\n\nrm x\nEOF\nsed -i s/x/y/ f\n"
     assert _split(text) == ["cat <<'EOF'", "sed -i s/x/y/ f"]
