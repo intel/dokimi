@@ -3,7 +3,7 @@
 
 """``eval skill-coverage --dry-run`` prices the two calls and builds no client; a cap is still checked.
 
-Part of #94 (F1b, spend: dry-run on the skill-coverage leaf).
+Part of #94. The preflight cap and its exit code are documented in docs/evaluating-treatments.md:860.
 """
 
 from __future__ import annotations
@@ -179,3 +179,17 @@ def test_a_real_run_still_builds_its_client_without_dry_run(tmp_path, monkeypatc
     assert _cli(monkeypatch, "eval", "skill-coverage", str(_skill(tmp_path)), str(_evals(tmp_path))) == 7
     assert len(built) == 1
     assert not priced["calls"]
+
+
+def test_cap_compares_the_estimate_before_display_rounding(tmp_path, monkeypatch, priced, no_client, capsys):
+    priced["price"] = 0.0200002
+    assert _cli(monkeypatch, "eval", "skill-coverage", str(_skill(tmp_path)), str(_evals(tmp_path)),
+                "--max-usd", "0.04") == 3
+    assert "0.0400004" in capsys.readouterr().err
+
+
+def test_two_decimal_prices_can_add_up_to_the_cap(tmp_path, monkeypatch):
+    prices = iter([0.1, 0.2])
+    monkeypatch.setattr(llm_pricing, "list_cost_usd", lambda *args: next(prices))
+    est = sc.estimate_coverage(sc.read_skill(_skill(tmp_path)), sc.load_checks(_evals(tmp_path)), "anthropic", "m")
+    assert cmd._cap_refusal(0.3, est) is None

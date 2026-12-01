@@ -32,6 +32,7 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -377,7 +378,7 @@ def estimate_coverage(skill: SkillDoc, checks: list[Check], provider: str, model
     prompt_tokens = [len(extract) // 4 + 1, len(mapping) // 4 + 1]
     prices = [list_cost_usd(model, provider, tokens, ESTIMATE_REPLY_TOKENS) for tokens in prompt_tokens]
     priced = [p for p in prices if p is not None]
-    usd = round(sum(priced), 6) if len(priced) == len(prices) else None
+    usd = float(sum(Decimal(str(price)) for price in priced)) if len(priced) == len(prices) else None
     return {"calls": len(prompt_tokens), "prompt_tokens": sum(prompt_tokens),
             "reply_tokens": ESTIMATE_REPLY_TOKENS * len(prompt_tokens), "usd": usd}
 
