@@ -325,8 +325,23 @@ def test_import_refuses_a_different_run_with_the_same_run_id(src, dst, tmp_path,
     code, _, err = _import(monkeypatch, capsysbinary, dst, path)
 
     assert code == 2
-    assert err.startswith(f"Error: run {RUN} is already under the runs root (")
+    assert err == (f"Error: run {RUN} is already under the runs root, and its nightly-7/arms.v1.json differs "
+                   "from the bundle's: an import never replaces a run (runs rm removes it)\n")
     assert json.loads(changed.read_text(encoding="utf-8"))["model"] == "another"
+
+
+def test_import_into_the_root_it_came_from_names_the_artifact_left_out(src, tmp_path, monkeypatch, capsysbinary):
+    # docs/runs.md: another run with the bundle's run_id "in another place" is refused, and named
+    monkeypatch.setenv("DOKIMI_RUN_ID", RUN)
+    save_artifact("eval", _fixture("eval.v1"), src / "loose" / "eval.json")
+    monkeypatch.delenv("DOKIMI_RUN_ID")
+    path = _export(monkeypatch, capsysbinary, tmp_path)
+
+    monkeypatch.setenv("DOKIMI_RUNS_DIR", str(src))
+    code, _, err = _run(monkeypatch, capsysbinary, "import", str(path))
+
+    assert (code, err) == (2, f"Error: run {RUN} is already under the runs root, and its loose/eval.json is "
+                              "not in the bundle: an import never replaces a run (runs rm removes it)\n")
 
 
 def test_import_refuses_a_directory_another_run_holds(src, dst, tmp_path, monkeypatch, capsysbinary):

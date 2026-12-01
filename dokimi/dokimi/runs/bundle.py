@@ -396,15 +396,16 @@ class Installed:
     written: bool
 
 
-def _holds(directory: Path, bundle: Bundle) -> bool:
-    """Whether every file of ``bundle`` is a regular file in ``directory`` with the same bytes."""
-    for path, data in bundle.files.items():
+def _first_difference(directory: Path, bundle: Bundle) -> str | None:
+    """The first file of ``bundle`` (by path) that is not a regular file in ``directory`` with the same
+    bytes; ``None`` when there is none."""
+    for path, data in sorted(bundle.files.items()):
         try:
             if not stat.S_ISREG(os.lstat(directory / path).st_mode) or (directory / path).read_bytes() != data:
-                return False
+                return path
         except OSError:
-            return False
-    return True
+            return path
+    return None
 
 
 def _is_empty_dir(path: Path) -> bool:
@@ -447,7 +448,11 @@ def install(root: Path, bundle: Bundle) -> Installed:
         _publish(target, bundle)
         return Installed(target.relative_to(root), True)
     held = {Path(bundle.directory) / path for path in bundle.files}
-    if _holds(target, bundle) and all(path in held for path in carried):
+    stray = next((path for path in carried if path not in held), None)
+    differs = _first_difference(target, bundle)
+    if stray is None and differs is None:
         return Installed(target.relative_to(root), False)
-    raise InputError(f"run {bundle.run_id} is already under the runs root ({plain(carried[0].as_posix())}) and "
-                     "differs from the bundle's: an import never replaces a run (runs rm removes it)")
+    where = (stray or Path(bundle.directory) / str(differs)).as_posix()
+    why = "is not in the bundle" if stray else "differs from the bundle's"
+    raise InputError(f"run {bundle.run_id} is already under the runs root, and its {plain(where)} {why}: an "
+                     "import never replaces a run (runs rm removes it)")
