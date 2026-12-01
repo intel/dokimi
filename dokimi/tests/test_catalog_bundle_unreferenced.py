@@ -764,7 +764,8 @@ def test_an_unlistable_hidden_folder_with_every_file_named_gives_no_note(tmp_pat
         [review] = review_skills(read_skill_manifest(tmp_path / "skills"))
     finally:
         cache.chmod(0o755)
-    assert "bundle-file-unchecked" not in _codes(review)
+    # The unreferenced check gives no note; the script check's (#1209) is in test_bundled_checks_unlistable.py.
+    assert not [f for f in review.findings if f.code == "bundle-file-unchecked" and "bundled-file check" in f.message]
 
 
 @pytest.mark.parametrize("locale_file", ["SKILL.ru.md", "SKILL.zh-CN.md", "SKILL.pt_BR.md", "skill.ja.MD"])
