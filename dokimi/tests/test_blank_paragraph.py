@@ -126,7 +126,7 @@ def _closed_link_below_the_top(k: int) -> str:
 
 
 def _closed_link_below_the_top_each_row(k: int) -> str:
-    return "intro\n" + "[x](<y>) z\n" * k
+    return "intro\n" + "[x](<y>) z `a`\n" * k
 
 
 def _closed_title_at_the_top(k: int) -> str:
@@ -166,6 +166,13 @@ def test_a_link_is_settled_from_its_own_row_not_from_the_start_of_the_paragraph(
     tally = Tally()
     monkeypatch.setattr(store, "_ANGLE_LINK", _WholeText(store._ANGLE_LINK, tally))
     assert work_ratio(tally, lambda n: prose_lines(_closed_link_below_the_top_each_row(n)), 60) < WORK_LIMIT
+
+
+def test_a_line_with_no_backtick_does_not_read_the_link_left_open_above_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    tally = Tally()
+    monkeypatch.setattr(store, "_ANGLE_LINK", _WholeText(store._ANGLE_LINK, tally))
+    assert prose_lines("[x](<y>\n" + "word word\n" * 50) == ["[x](<y>"] + ["word word"] * 50 + [""]
+    assert tally.calls == 0  # each plain line would join the rows from the open link on
 
 
 def test_a_link_still_open_in_the_rows_above_is_read_from_its_own_row_on(monkeypatch: pytest.MonkeyPatch) -> None:

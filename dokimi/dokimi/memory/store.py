@@ -14,6 +14,7 @@ import re
 from bisect import bisect_right
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import cached_property
 from html import unescape
 from pathlib import Path
 from typing import Protocol
@@ -284,8 +285,8 @@ class _Above:
         self.rows = rows
         self.start = 0
         self.begins = [0]  # the offset of each row scanned in the text, then of the line after them
-        self.last_open: int | None = None  # the offset of the last ``](`` in the rows scanned, unless its link is settled
-        self._open_row = 0  # its row, counted from ``start``  # mutation-ok[bump-int,delete-statement]: read only once last_open is set, with the row
+        self._open: int | None = None  # the offset of the last ``](`` in the rows scanned, until a read settles its link
+        self._open_row = 0  # its row, counted from ``start``  # mutation-ok[bump-int,delete-statement]: read only once _open is set, with the row
 
     @classmethod
     def of(cls, before: str) -> _Above:
@@ -304,7 +305,7 @@ class _Above:
         if i and (not lines[i - 1].strip() or _FENCE.match(lines[i - 1])):  # mutation-ok[drop-clause]: a reset at line 0 changes nothing
             self.start = i
             self.begins = [0]
-            self.last_open = None
+            self._open = None
         self.sync()
 
     def sync(self) -> None:
@@ -312,10 +313,18 @@ class _Above:
         for j in range(self.start + len(self.begins) - 1, len(self.rows)):
             row = self.rows[j]
             if (k := row.rfind("](")) >= 0:
-                self.last_open = self.begins[-1] + k
+                self._open = self.begins[-1] + k
                 self._open_row = j - self.start
             self.begins.append(self.begins[-1] + len(row) + 1)
+
+    @property
+    def last_open(self) -> int | None:
+        """The offset of the last ``](`` in the rows whose link they do not settle, or ``None``.
+
+        A line that reads no link (no backtick, no ``](``) never asks, so it never joins the rows.
+        """
         self._settle()
+        return self._open
 
     def _settle(self) -> None:
         """Drop the last ``](`` once the rows alone decide its link: it closes in them, or what follows the ``](`` is no ``<``.
@@ -323,14 +332,14 @@ class _Above:
         Text added after the rows cannot change either answer, and a link that ends in the rows ends before any line
         below them, so no line reads it again. A link still open stays, and is read from its own row on.
         """
-        if self.last_open is None:
+        if self._open is None:
             return
         tail = "\n".join(self.rows[self.start + self._open_row:])
-        i = self.last_open - self.begins[self._open_row]
+        i = self._open - self.begins[self._open_row]
         if _ANGLE_LINK.match(tail, i):
-            self.last_open = None
+            self._open = None
         elif (j := _BLANKS.match(tail, i + 2).end()) < len(tail) and tail[j] != "<":  # type: ignore[union-attr]  # _BLANKS matches the empty string
-            self.last_open = None
+            self._open = None
 
 
 def _above(before: str | _Above) -> _Above:
@@ -404,6 +413,8 @@ class _LinkCache:
 
 def _unpaired_run(line: str, before: str | _Above = "") -> re.Match | None:
     """The first backtick run left on ``line`` whose first backtick is not escaped and not in a ``<...>`` destination."""
+    if "`" not in line:
+        return None
     above = _above(before)
     text = _Text(above, line)
     opens = ([] if above.last_open is None else [above.last_open]) + [above.head + m.start() for m in re.finditer(r"\]\(", line)]
@@ -491,13 +502,18 @@ class _BlankedLine:
         self.above = above
         self.ranges: list[tuple[int, int]] = []
         self._head = above.head
-        self._found = ([] if above.last_open is None else [above.last_open]) + [self._head + m.start() for m in re.finditer(r"\]\(", line)]
         self._next = 0
         self._last: int | None = None  # the last ``](`` before the scan point that no blank touched
         self._links = _LinkCache(final=False)
         self._prefix = ""  # the blanked line up to ``_ends``, for the ranges before ``_seen``
         self._ends = 0
         self._seen = 0
+
+    @cached_property
+    def _found(self) -> list[int]:
+        """The offsets of the ``](`` the scan may need, read only when a span is found: the open one above, then the line's."""
+        above = self.above.last_open
+        return ([] if above is None else [above]) + [self._head + m.start() for m in re.finditer(r"\]\(", self.line)]
 
     def _advance(self, upto: int) -> None:
         while self._next < len(self._found) and self._found[self._next] + 2 <= upto + self._head:
