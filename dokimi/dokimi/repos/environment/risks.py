@@ -520,7 +520,7 @@ def _terminators(lines: list[str], wanted: set[str]) -> dict[str, list[int]]:
     """For each label in ``wanted``, the lines that close it: equal to it, or to it once stripped (``<<-`` tabs, trailing blanks)."""
     found: dict[str, list[int]] = {}
     for idx, line in enumerate(lines):
-        for closer in {line, line.strip()}:
+        for closer in {line, line.strip(), line.lstrip("\t")}:
             if closer in wanted:
                 found.setdefault(closer, []).append(idx)
     return found

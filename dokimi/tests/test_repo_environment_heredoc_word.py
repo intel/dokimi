@@ -19,6 +19,11 @@ def test_a_heredoc_word_of_several_pieces_closes_on_its_text_without_quotes(star
     assert [["npm", "ci"], ["rm", "-rf", "/"]] == [argv for argv in got if argv[0] in ("rm", "npm")]
 
 
+def test_a_tab_indented_closer_closes_a_dash_heredoc_whose_word_ends_in_a_space():
+    got = _segments("cat <<-'EOF '\n\tbody\n\tEOF \nbash <<END\nnpm ci\nEND\n")
+    assert ["npm", "ci"] in got
+
+
 @pytest.mark.parametrize("shift", ["echo $((1 << 2))", "((x = 1 << 2))", "echo $((1 << 2)) $((3 << 4))"])
 def test_a_shift_in_arithmetic_opens_no_heredoc(shift):
     got = _segments(f"{shift}\nbash <<EOF\nrm -rf /\nEOF\n")
