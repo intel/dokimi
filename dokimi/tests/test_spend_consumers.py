@@ -123,3 +123,11 @@ def test_the_probe_usage_of_no_priced_call_has_no_dollar_total(doc):
         "n_calls": 1, "prompt_tokens": 3, "completion_tokens": 1, "cost_usd": None, "cost_known_calls": 0}
     assert _probe_usage(doc, []) == {
         "n_calls": 0, "prompt_tokens": 0, "completion_tokens": 0, "cost_usd": None, "cost_known_calls": 0}
+
+
+def test_the_probe_usage_reads_a_provider_count_as_spend_reads_it(doc):
+    # A provider may send a count as a string (spend._count); one past the float range is no count.
+    replies = [{"usage": {"prompt_tokens": "12", "completion_tokens": None, "cost_usd": 0.5}},
+               {"usage": {"prompt_tokens": float("inf"), "completion_tokens": 10 ** 400, "cost_usd": 0.25}}]
+    assert _probe_usage(doc, replies) == {
+        "n_calls": 2, "prompt_tokens": 12, "completion_tokens": 0, "cost_usd": 0.75, "cost_known_calls": 2}

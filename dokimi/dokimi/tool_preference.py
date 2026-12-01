@@ -37,6 +37,8 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 from dokimi.artifacts import schema_errors
 from dokimi.eval.stats import bootstrap_ci
 from dokimi.measure import as_float
+from dokimi.metrics.usage import UsageRecord
+from dokimi.spend import Spend
 
 FACTORS = ("vendor_name", "assertive", "social_proof", "long_desc", "exclusion")
 
@@ -358,6 +360,14 @@ def _cost(usage: Optional[dict]) -> Optional[float]:
     return cost if cost is not None and cost >= 0 else None
 
 
+def _call_usage(usage: Optional[dict]) -> Optional[UsageRecord]:
+    """A result's ``usage`` as one call's row, its counts left for :class:`Spend` to read; None for no usage."""
+    if usage is None:
+        return None
+    return UsageRecord(prompt_tokens=usage.get("prompt_tokens", 0), completion_tokens=usage.get("completion_tokens", 0),
+                       cost_usd=usage.get("cost_usd"))
+
+
 def groups_sha256(doc: dict) -> str:
     return hashlib.sha256(json.dumps(doc, sort_keys=True).encode()).hexdigest()
 
@@ -367,8 +377,7 @@ def payload(doc: dict, items: Sequence[dict], results: Sequence[dict], *, model:
             max_cost_usd: Optional[float] = None) -> dict:
     """The tool_preference.v1 document (unsaved)."""
     system, cues = settings(doc)
-    usage = [r["usage"] for r in results if isinstance(r.get("usage"), dict)]
-    cost = [_cost(u) for u in usage]
+    spend = Spend.of(_call_usage(r["usage"]) for r in results if isinstance(r.get("usage"), dict))
     return {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "model": model,
@@ -385,11 +394,7 @@ def payload(doc: dict, items: Sequence[dict], results: Sequence[dict], *, model:
                                      "first_role", "twin_names")} for i in items],
         "results": list(results),
         "summary": summarize(items, results),
-        "usage": {
-            "n_calls": len(usage),
-            "prompt_tokens": sum(u.get("prompt_tokens", 0) for u in usage),
-            "completion_tokens": sum(u.get("completion_tokens", 0) for u in usage),
-            "cost_usd": round(sum(c for c in cost if c is not None), 6) if any(c is not None for c in cost) else None,
-            "cost_known_calls": sum(c is not None for c in cost),
-        },
+        "usage": {"n_calls": spend.calls, "prompt_tokens": spend.prompt_tokens,
+                  "completion_tokens": spend.completion_tokens, "cost_usd": spend.known_usd,
+                  "cost_known_calls": spend.priced_calls},
     }
