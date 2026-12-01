@@ -36,7 +36,6 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from dokimi.artifacts import schema_errors
 from dokimi.eval.stats import bootstrap_ci
-from dokimi.measure import as_float
 from dokimi.metrics.usage import UsageRecord
 from dokimi.spend import Spend
 
@@ -307,12 +306,11 @@ def run_probe(items: Sequence[dict], call: Caller, reps: int = 1, concurrency: i
     results: List[dict] = [{} for _ in jobs]
     taken = [0]
     done = [0]
-    spent = [0.0]
-    blind = [False]
+    spend = Spend()
     lock = threading.Lock()
 
     def capped() -> bool:
-        return max_cost_usd is not None and (blind[0] or spent[0] >= max_cost_usd)
+        return max_cost_usd is not None and bool(spend.unpriced_calls or spend.spent_usd >= max_cost_usd)
 
     def one(_: int) -> None:
         # The next job and its skip decision come under one lock: a worker held between
@@ -341,9 +339,7 @@ def run_probe(items: Sequence[dict], call: Caller, reps: int = 1, concurrency: i
         res["elapsed_sec"] = round(time.time() - t0, 3)
         with lock:
             if billed:
-                cost = _cost(res["usage"])
-                blind[0] = blind[0] or cost is None
-                spent[0] += cost or 0.0
+                spend.add(_call_usage(res["usage"]))
             done[0] += 1
             if on_progress:
                 on_progress(done[0], len(jobs))
@@ -352,12 +348,6 @@ def run_probe(items: Sequence[dict], call: Caller, reps: int = 1, concurrency: i
     with ThreadPoolExecutor(max_workers=max(1, concurrency)) as ex:
         list(ex.map(one, range(len(jobs))))
     return results
-
-
-def _cost(usage: Optional[dict]) -> Optional[float]:
-    """A call's ``cost_usd`` when it is a finite number of at least 0; None when unknown."""
-    cost = as_float(usage.get("cost_usd")) if isinstance(usage, dict) else None
-    return cost if cost is not None and cost >= 0 else None
 
 
 def _call_usage(usage: Optional[dict]) -> Optional[UsageRecord]:
