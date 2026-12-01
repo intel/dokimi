@@ -234,7 +234,7 @@ class _RoutingLLM(_FakeLLM):
         return super().invoke(text, draw, cache_if)
 
 
-def test_evaluate_answers_routes_each_record_and_stores_its_outcome():
+def test_evaluate_answers_routes_each_record_and_stores_its_outcome(capsys):
     judge = _judge(_ask_reply())
     judge.llm = _RoutingLLM(None)
     rows = judge.evaluate_answers("lib", [_answers_record("q1", ASK_QUESTION, "ask"),
@@ -245,6 +245,9 @@ def test_evaluate_answers_routes_each_record_and_stores_its_outcome():
     assert by_id["q1"]["with_docs"]["judge_prompt_sha256"] == ASK_JUDGE_PROMPT_SHA256
     assert by_id["q2"]["expected_outcome"] == "answer"
     assert "judge_prompt_sha256" not in by_id["q2"]["with_docs"]
+    assert "Ask questions left out (graded by the ask rubric): 1" in capsys.readouterr().out
+    judge.evaluate_answers("lib", [_answers_record("q2", "How do I fit?")])
+    assert "Ask questions left out" not in capsys.readouterr().out
 
 
 def test_score_answer_takes_the_outcome():

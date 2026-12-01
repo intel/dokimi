@@ -26,12 +26,16 @@ def _ask_question(qid):
     return {**_question(qid, baseline=_cell(kind="baseline"), docs=_cell(kind="docs")), "expected_outcome": "ask"}
 
 
-def test_to_binary_leaves_ask_questions_out_of_both_payloads():
+def test_to_binary_leaves_ask_questions_out_of_both_payloads(caplog):
     answers, evaluation = to_binary(_arms(
         _question("q1", baseline=_cell(kind="baseline"), docs=_cell(kind="docs")), _ask_question("k1"),
         evaluations=[_scores("q1", baseline={"aggregate": 60.0}, docs={"aggregate": 70.0}),
                      {**_scores("k1", baseline={"aggregate": 10.0}, docs={"aggregate": 90.0}),
                       "expected_outcome": "ask"}]))
+    assert "1 ask question(s) left out" in caplog.text
+    caplog.clear()
+    to_binary(_arms(_question("q1", baseline=_cell(kind="baseline"), docs=_cell(kind="docs"))))
+    assert "ask question(s) left out" not in caplog.text
     assert [a["question_id"] for a in answers["answers"]] == ["q1"]
     assert [e["question_id"] for e in evaluation["evaluations"]] == ["q1"]
 
