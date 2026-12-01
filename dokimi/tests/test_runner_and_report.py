@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 from pathlib import Path
 from unittest.mock import patch
@@ -124,6 +125,71 @@ def test_compare_snapshots_optional_example_pass_rate(tmp_path):
     result = compare_snapshots(base, cand)
     assert "example_pass_rate" in result["diff"]
     assert abs(result["diff"]["example_pass_rate"] - (-0.05)) < 1e-4
+
+
+def test_compare_snapshots_shows_a_metric_only_the_candidate_has(tmp_path):
+    """#1307: docs/contributing-metric.md says compare picks up a new metric; the base lacking it counts as 0."""
+    s2 = _snapshot()
+    s2["summary"]["link_validity"] = 0.5
+    base = _write_snapshot(tmp_path / "base.json", _snapshot())
+    cand = _write_snapshot(tmp_path / "cand.json", s2)
+    assert compare_snapshots(base, cand)["diff"]["link_validity"] == 0.5
+
+
+def test_compare_snapshots_diffs_a_new_metric_in_both(tmp_path):
+    s1, s2 = _snapshot(), _snapshot()
+    s1["summary"]["link_validity"], s2["summary"]["link_validity"] = 0.9, 0.4
+    base = _write_snapshot(tmp_path / "base.json", s1)
+    cand = _write_snapshot(tmp_path / "cand.json", s2)
+    assert compare_snapshots(base, cand)["diff"]["link_validity"] == -0.5
+
+
+def test_compare_snapshots_ignores_a_non_numeric_extra_metric(tmp_path):
+    s2 = _snapshot()
+    s2["summary"]["note"] = "x"
+    s2["summary"]["flag"] = True
+    base = _write_snapshot(tmp_path / "base.json", _snapshot())
+    cand = _write_snapshot(tmp_path / "cand.json", s2)
+    assert not {"note", "flag"} & set(compare_snapshots(base, cand)["diff"])
+
+
+def test_snapshot_with_a_registered_metric_is_accepted(tmp_path):
+    """#1307: a metric registered per docs/contributing-metric.md passes the docs_run schema, in summary and rows."""
+    from dokimi.runner.run import run_benchmark, save_snapshot
+
+    (tmp_path / "docs").mkdir()
+    for n in range(10):  # the shipped spec's min_docs
+        (tmp_path / "docs" / f"{n}.md").write_text("# A\n\nSee [x](#a).\n")
+    spec = Path(__file__).resolve().parents[1] / "benchmarks" / "spec.v1.yaml"
+    snap = run_benchmark(tmp_path, spec)
+    snap["summary"]["link_validity"] = 0.5
+    snap["docs"][0]["link_validity"] = 0.5
+    save_snapshot(snap, tmp_path / "current.json")
+    saved = json.loads((tmp_path / "current.json").read_text(encoding="utf-8"))
+    assert saved["summary"]["link_validity"] == 0.5 and saved["docs"][0]["link_validity"] == 0.5
+
+
+def test_contributing_metric_guide_matches_the_code(tmp_path):
+    """#1307: the guide's example scores intra-doc links only, and its jq selector names a real snapshot key."""
+    import re
+
+    from dokimi.runner.run import run_benchmark
+
+    guide = (Path(__file__).resolve().parents[1] / "docs" / "contributing-metric.md").read_text(encoding="utf-8")
+    module_path = tmp_path / "link_validity.py"
+    module_path.write_text(re.search(r"^```python\n(.*?)^```", guide, re.M | re.S)[1], encoding="utf-8")
+    spec = importlib.util.spec_from_file_location("link_validity_example", module_path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    score, anchor = module.score, "[local](#known)"
+    assert score(anchor, known_anchors={"known"}) == 1.0
+    assert score(anchor + " [external](https://example.invalid/)", known_anchors={"known"}) == 1.0
+    assert score("[external](https://example.invalid/)", known_anchors={"known"}) == 1.0
+    (tmp_path / "docs").mkdir()
+    for n in range(10):
+        (tmp_path / "docs" / f"{n}.md").write_text("# A\n\nText.\n")
+    snap = run_benchmark(tmp_path, Path(__file__).resolve().parents[1] / "benchmarks" / "spec.v1.yaml")
+    assert re.search(r"jq '\.(\w+)\[0\]", guide)[1] in snap
 
 
 def test_compare_snapshots_no_example_pass_rate_when_missing(tmp_path):
