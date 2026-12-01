@@ -434,10 +434,51 @@ def test_tokens_leave_a_word_shaped_like_a_placeholder_alone(mark):
 
 
 def test_tokens_and_written_files_survive_a_segment_holding_every_private_use_character_of_the_old_search():
-    """Review of #1450: the placeholder mark is lengthened, not searched for, so a segment holding all of U+E000..U+F8FE still reads."""
+    """Review of #1450: the placeholder mark is a private-use character the segment lacks, so a segment holding all of U+E000..U+F8FE still reads."""
     held = "".join(map(chr, range(0xE000, 0xF8FF)))
     command = f"printf '%s' '{held}' $'a b' > out.txt"
     assert shell.tokens(command) == ["printf", "%s", held, "$'a b'", ">", "out.txt"]
+    assert written_files(command) == ["out.txt"]
+
+
+@pytest.mark.parametrize(("command", "files"), [
+    ("echo hi > \ue000''\ue0000\ue000''\ue000", ["\ue000\ue0000\ue000\ue000"]),
+    ("echo $'a' > \ue000''\ue0000\ue000''\ue000", ["\ue000\ue0000\ue000\ue000"]),
+])
+def test_quote_removal_cannot_make_a_placeholder_of_a_filename(command, files):
+    """Review of #1450: empty quotes between private-use characters joined the placeholder's shape after shlex, so a held string replaced the filename or its index raised."""
+    assert written_files(command) == files
+    assert shell.tokens(command)[-1] == files[0]
+
+
+@pytest.mark.parametrize("command", [
+    "echo $( [[ ( case == case ) ]]; echo inner) > out.txt",
+    "echo $( [[ ( a ) && ( ( case ) ) ]]; echo inner) > out.txt",
+    "echo $( [[ ( a ) ]] && case x in x) echo a;; esac; echo inner) > out.txt",
+    "echo $( [[ ( $(case x in x) echo a;; esac) ) ]]; echo inner) > out.txt",
+])
+def test_a_grouping_paren_in_a_conditional_keeps_case_an_operand(command):
+    """Review of #1450: the ``(`` of ``[[ ( ... ) ]]`` is grouping, not a nested ``$(``, so ``case`` inside it opens no block."""
+    assert shell._mask(command) == "echo SUBST > out.txt"
+    assert written_files(command) == ["out.txt"]
+
+
+@pytest.mark.parametrize("command", [
+    "echo $(case x in $(case y in y) echo x;; esac)) echo hit;; esac) > out.txt",
+    "echo $(case x in ($(case y in y) echo x;; esac)) echo hit;; esac) > out.txt",
+    "echo $(case x in a|$(case y in y) echo x;; esac)) echo hit;; esac) > out.txt",
+])
+def test_a_case_in_a_substitution_in_a_pattern_opens_a_block(command):
+    """Review of #1450: a ``$(`` inside a ``case`` pattern is a nested substitution, not the optional ``(`` before a pattern, so its own ``case`` opens a block."""
+    assert shell._mask(command) == "echo SUBST > out.txt"
+    assert written_files(command) == ["out.txt"]
+    assert shell.segments(command) == [command]
+
+
+def test_a_closing_bracket_pair_with_no_conditional_open_is_a_plain_word():
+    """A ``]]`` argument closes no ``[[``: the ``case`` after it still opens a block, and the substitution ends at its own ``)``."""
+    command = "echo $(echo ]] ; case x in x) echo a;; esac) > out.txt"
+    assert shell._mask(command) == "echo SUBST > out.txt"
     assert written_files(command) == ["out.txt"]
 
 
