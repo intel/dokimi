@@ -760,3 +760,11 @@ def test_replay_toolkit_preserves_checker_failures_and_missing_sessions(tmp_path
     (duplicate / "session.json").write_bytes((run / "session.json").read_bytes())
     with pytest.raises(InputError, match="cannot read the toolkit-manager"):
         replay(tmp_path, "toolkit-manager")
+
+
+def test_claude_litellm_session_gets_its_endpoint_and_key(tmp_path, monkeypatch):
+    monkeypatch.setenv("LITELLM_KEY", "test-route-credential")
+    _, env = ClaudeCode().launch("prompt", "model", tmp_path,
+                                 Route("litellm", "https://gw.example", "LITELLM_KEY"))
+    assert env["ANTHROPIC_BASE_URL"] == "https://gw.example"
+    assert env["ANTHROPIC_AUTH_TOKEN"] == "test-route-credential"
