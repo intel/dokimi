@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from functools import partial
 
 # Ordered: the first matching rule names the tag, but a span can carry several.
 _PROTECTION_RULES: list[tuple[str, re.Pattern[str]]] = [
@@ -42,9 +43,10 @@ _PROTECTION_RULES: list[tuple[str, re.Pattern[str]]] = [
 # The whole run of fence characters: a fence closes only on a run at least as long.
 # A backtick run followed by another backtick on its line is inline code, not a fence.
 _FENCE = re.compile(r"^\s*(`{3,}(?!.*`)|~{3,})")
-_HEADING = re.compile(r"^(#{1,6})\s+(.*)$")
-# A Setext underline: `=` for a level 1 heading, `-` (two or more, a lone `-` is a list item) for level 2.
-_SETEXT = re.compile(r"^ {0,3}(=+|-{2,})\s*$")
+_HEADING = re.compile(r"^ {0,3}(#{1,6})\s+(.*)$")
+# A Setext underline: `=` for a level 1 heading, `-` for level 2; one character is enough, and under a paragraph
+# line a lone `-` underlines it (an empty list item cannot interrupt a paragraph).
+_SETEXT = re.compile(r"^ {0,3}(=+|-+)\s*$")
 _INDENTED = re.compile(r"^(?: {4}|\t)")
 _COMMENT_OPEN = re.compile(r"^ {0,3}<!--")
 _QUOTE = re.compile(r"^ {0,3}>")
@@ -150,20 +152,14 @@ def _closes(line: str, fence: str) -> bool:
 def dangling_fence(text: str) -> str | None:
     """The marker of a code fence ``text`` opens and never closes, or ``None``.
 
-    Same rule as :func:`segment`: a fence closes only on a line holding nothing but a run
-    of the marker's character at least as long as the marker, so ```` ``` ```` inside a
-    ``~~~`` block or a ```` ```` ```` block, or ```` ```python ```` in any block, is
-    content. Anything that concatenates texts (the bundle renderer) must use this, not
-    fence-line parity, or the two disagree and the next text is swallowed into one code span.
+    It reads ``text`` the way :func:`segment` does, so a fence line inside indented code, a
+    comment or a list item is content, and a fence closes only on a line holding nothing but
+    a run of the marker's character at least as long as the marker (```` ``` ```` inside a
+    ``~~~`` block, or ```` ```python ```` in any block, is content). Anything that
+    concatenates texts (the bundle renderer) must use this, not fence-line parity, or the two
+    disagree and the next text is swallowed into one code span.
     """
-    marker: str | None = None
-    for line in text.splitlines():
-        if marker is None:
-            opened = _FENCE.match(line)
-            marker = opened.group(1) if opened else None
-        elif _closes(line, marker):
-            marker = None
-    return marker
+    return _scan(text)[1]
 
 
 def _frontmatter_end(lines: list[str]) -> int:
@@ -309,19 +305,33 @@ def _emit_pieces(kind: str, chunk: str, start: int, hidden_from: int, emit) -> N
         emit(item_kind, text, start + at, whole)
 
 
-def _scaffold(lines: list[str], i: int, spans: list[Span], in_list: bool) -> tuple[str, int, int] | None:
+def _opens_code(lines: list[str], i: int, in_list: bool, fresh: int) -> bool:
+    """Whether line ``i`` opens indented code: indented, outside a list, after a blank line or where a block ended."""
+    return bool(_INDENTED.match(lines[i])) and not in_list and (i in (0, fresh) or not lines[i - 1].strip())
+
+
+def _fence_block(lines: list[str], i: int, fence: str) -> tuple[int, bool]:
+    """``(end, closed)``: the index after the fenced block opened by ``fence`` on line ``i``, and whether it closed."""
+    for n in range(i + 1, len(lines)):
+        if _closes(lines[n], fence):
+            return n + 1, True
+    return len(lines), False
+
+
+def _scaffold(lines: list[str], i: int, spans: list[Span], in_list: bool, fresh: int = -1) -> tuple[str, int, int] | None:
     """The Markdown block that starts at line ``i`` and is not prose, as ``(kind, end line, heading level)``, or ``None``.
 
     A ``#`` heading, an indented code block (after a blank line, and not the continuation of a list item), an
     HTML comment that closes, or a Setext heading. A comment closing mid-line splits that line (in place) in two.
     ``in_list``: the line is inside a list item. A line directly under a list item continues it and underlines
-    into no heading.
+    into no heading. ``fresh``: the line where the last fence, heading or code block ended, which may open a block
+    without a blank line before it.
     """
     line = lines[i]
     atx = _HEADING.match(line)
     if atx:
         return "heading", i + 1, len(atx.group(1))
-    if _INDENTED.match(line) and (i == 0 or not lines[i - 1].strip()) and not in_list:
+    if _opens_code(lines, i, in_list, fresh):
         return "code", _block_end(lines, i, _INDENTED.match), 0
     if _COMMENT_OPEN.match(line):
         end = _comment_end(lines, i)
@@ -340,6 +350,32 @@ def segment(text: str) -> list[Span]:
     Table rows and list items are one span each, a Setext heading (a line underlined by
     ``===`` or ``---``) is a ``heading``, and prose paragraphs are split into sentences.
     """
+    return _scan(text)[0]
+
+
+def _emit_span(spans: list[Span], heading_path: list[str], kind: str, chunk: str, start: int,
+               read: str | None = None) -> None:
+    """Append the span of ``chunk`` (trimmed, offsets exact) to ``spans``; ``read`` is the text its rules are read from."""
+    stripped = chunk.strip()
+    if not stripped:
+        return
+    begin = start + len(chunk) - len(chunk.lstrip())
+    spans.append(Span(
+        id=f"s{len(spans) + 1:04d}",
+        kind=kind,
+        text=stripped,
+        start=begin,
+        end=begin + len(stripped),
+        heading_path=tuple(heading_path),
+        # a comment, or one inside a sentence or list item, is not read as a rule
+        protection=() if kind == "comment" else protection_tags(_blank_comments(read or stripped, " ")),
+    ))
+
+
+def _scan(text: str) -> tuple[list[Span], str | None]:
+    """:func:`segment`'s spans and the marker of the fence left open at the end (see :func:`dangling_fence`)."""
+    dangling: str | None = None
+    fresh = -1  # the line where the last fence, heading or code block ended
     spans: list[Span] = []
     heading_path: list[str] = []
     lines = text.splitlines(keepends=True)
@@ -348,23 +384,7 @@ def segment(text: str) -> list[Span]:
     in_list = False  # inside a list item: indented lines are its content until a line that is not indented
     after_comment = -1  # the line holding the text that followed a closing ``-->``: prose, whatever it starts with
 
-    def emit(kind: str, chunk: str, start: int, read: str | None = None) -> None:
-        stripped = chunk.strip()
-        if not stripped:
-            return
-        # Anchor the trimmed text inside the raw chunk so offsets stay exact.
-        lead = len(chunk) - len(chunk.lstrip())
-        begin = start + lead
-        spans.append(Span(
-            id=f"s{len(spans) + 1:04d}",
-            kind=kind,
-            text=stripped,
-            start=begin,
-            end=begin + len(stripped),
-            heading_path=tuple(heading_path),
-            # a comment, or one inside a sentence or list item, is not read as a rule
-            protection=() if kind == "comment" else protection_tags(_blank_comments(read or stripped, " ")),
-        ))
+    emit = partial(_emit_span, spans, heading_path)
 
     while i < len(lines):
         line = lines[i]
@@ -372,18 +392,16 @@ def segment(text: str) -> list[Span]:
 
         prose_only = i == after_comment and not _COMMENT_OPEN.match(line)
 
-        if not prose_only and _FENCE.match(line):
-            fence = _FENCE.match(line).group(1)  # type: ignore[union-attr]
-            block = [line]
-            offset += len(line)
-            i += 1
-            while i < len(lines):
-                block.append(lines[i])
-                offset += len(lines[i])
-                closed = _closes(lines[i], fence)
-                i += 1
-                if closed:
-                    break
+        # Indented code is read before a fence: ``    ```\n`` after a blank line is code, not an opener.
+        opener = None if prose_only or _opens_code(lines, i, in_list, fresh) else _FENCE.match(line)
+        if opener:
+            in_list = in_list and line.startswith((" ", "\t"))
+            fence = opener.group(1)
+            end, closed = _fence_block(lines, i, fence)
+            dangling = None if closed else fence
+            block = lines[i:end]
+            offset += sum(len(x) for x in block)
+            i = fresh = end
             emit("code", "".join(block), start)
             continue
 
@@ -394,13 +412,15 @@ def segment(text: str) -> list[Span]:
 
         n_lines = len(lines)
         in_list = in_list and line.startswith((" ", "\t"))
-        scaffold = None if prose_only else _scaffold(lines, i, spans, in_list)
+        scaffold = None if prose_only else _scaffold(lines, i, spans, in_list, fresh)
         if scaffold:
             kind, end, level = scaffold
             if len(lines) > n_lines:
                 after_comment = end
             chunk = "".join(lines[i:end])
             _enter_heading(heading_path, level, chunk)
+            if kind != "comment":
+                fresh = end
             emit(kind, chunk, start)
             offset += len(chunk)
             i = end
@@ -442,7 +462,7 @@ def segment(text: str) -> list[Span]:
         # Split on the paragraph with each closed comment blanked (same length), so no cut falls inside one.
         _emit_pieces("sentence", paragraph, start, hidden_from, emit)
 
-    return spans
+    return spans, dangling
 
 
 def index_atoms(spans: list[Span], atoms: list) -> None:
