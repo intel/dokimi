@@ -1,13 +1,14 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""The command rules of ``repo security`` read a line of repeated keywords in linear time, and read the same lines as before.
+"""The command rules of ``repo security`` and the probes' shell ``-c`` word read a line of repeated keywords in linear time, and read the same lines as before.
 
 Each rule's pattern is checked against a copy of the pattern before the change: a table of lines and a random-lines comparison. Growth is measured as in tests/test_linear_scan_sites.py.
 """
 
 from __future__ import annotations
 
+import itertools
 import random
 import re
 from collections.abc import Callable
@@ -603,6 +604,37 @@ def test_the_push_and_commit_alternatives_scan_a_chain_after_a_newline_in_linear
     _linear(security._rx(security._COMMIT_NO_VERIFY).search, lambda n: "git\n" + "-C commit " * n, n=150)
 
 
+# --- probes: the shell's -c flag word is taken whole after a look for its `c` (#1431) ------------------------
+
+_SHELL_C_TABLE = [
+    ("-c", True), ("-lc", True), ("-cl", True), ("-cc", True), ("-xcx", True), ("-lcx", True),
+    ("-ccc1", False), ("-c_", False), ("-cc-x", False), ("-C", False), ("-l", False), ("-", False),
+    ("-c1", False), ("-ab-c", False), ("", False), ("c", False),
+]
+
+
+@pytest.mark.parametrize(("word", "expected"), _SHELL_C_TABLE)
+def test_the_shell_c_flag_word_accepts_the_words_it_always_did(word: str, expected: bool) -> None:
+    from dokimi.repos import probes
+
+    assert (probes._SHELL_C.fullmatch(word) is not None) is expected
+
+
+def test_the_shell_c_flag_word_accepts_the_same_words_as_the_old_pattern() -> None:
+    from dokimi.repos import probes
+
+    old = re.compile(r"-[a-z]*c[a-z]*")
+    words = ["".join(w) for k in range(7) for w in itertools.product("-clC1_", repeat=k)]
+    assert [w for w in words if (old.fullmatch(w) is None) != (probes._SHELL_C.fullmatch(w) is None)] == []
+
+
+@pytest.mark.parametrize("shape", [lambda n: "-" + "c" * n + "1", lambda n: "-" + "c" * n + "_"])
+def test_the_shell_c_flag_word_is_matched_in_linear_time(shape: Callable[[int], str]) -> None:
+    from dokimi.repos import probes
+
+    _linear(probes._SHELL_C.fullmatch, shape, n=150)
+
+
 # --- destructive-delete: a short flag word with an `r` is taken whole (#1350) --------------------------------
 
 _BASE_RM_FLAG = r"(?:-[a-z]*r[a-z]*|--recursive)"
@@ -741,6 +773,43 @@ def test_destructive_delete_matches_the_old_pattern_on_random_lines_of_flag_word
 )
 def test_destructive_delete_scans_rm_words_that_end_flag_words_in_linear_time(shape: Callable[[int], str]) -> None:
     _linear(partial(_security_search, "destructive-delete"), shape, n=150)
+
+
+# --- destructive-delete: the recursive flags after a separator word try the target once per run (#1432) -----
+
+_RM_SEPARATED_RUNS_TABLE = [
+    ("rm -a;b -r -r;x -r /", True),
+    ("rm -a;b -r -r /", True),
+    ("rm -a;b -r x -r /", True),
+    ("rm -a;b -r;x /", False),
+    ("rm -a;b -x -r /", True),
+    ("rm -a;b -r -x /", True),
+    ("rm -a;b -r -r;x -r y", False),
+]
+
+
+@pytest.mark.parametrize(("text", "expected"), _RM_SEPARATED_RUNS_TABLE)
+def test_recursive_flags_after_a_separator_word_are_read_as_the_old_pattern_did(text: str, expected: bool) -> None:
+    assert (_BASE_RM_RECURSIVE.search(text) is not None) is expected
+    assert (_security_search("destructive-delete", text) is not None) is expected
+
+
+def test_destructive_delete_matches_the_old_pattern_on_every_sequence_of_flag_words_after_a_separator_word() -> None:
+    words = ["-r", "-x", "-r;x", "-a;b", "/", "x", "~"]
+    hits = 0
+    level: list[list[str]] = [[]]
+    for _ in range(6):
+        for seq in level:
+            text = "rm -a;b " + " ".join(seq)
+            new_match = _security_search("destructive-delete", text) is not None
+            assert new_match == (_BASE_RM_RECURSIVE.search(text) is not None), text
+            hits += new_match
+        level = [[*seq, word] for seq in level for word in words]
+    assert hits > 1000, hits
+
+
+def test_destructive_delete_scans_recursive_flags_after_a_separator_word_in_linear_time() -> None:
+    _linear(partial(_security_search, "destructive-delete"), lambda n: "rm -a;b " + "-r " * n + "x", n=150)
 
 
 # --- pipe-to-shell: the path before the shell is read one component at a time (#1352) ------------------------

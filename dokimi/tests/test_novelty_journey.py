@@ -128,8 +128,9 @@ def test_the_authoring_path_runs_end_to_end(tmp_path, skill, stub_models, capsys
 
     # 7. The full run, and the views and artifact it writes.
     out_dir = tmp_path / "run"
+    # --include-resources, as the atoms were extracted: step 8 refuses atoms of another text (#1305).
     _run("skill", "novelty", "analyze", "--artifact", f"skill:{skill}", "--tier", "study",
-         "--model", "model-a", "--judge-model", "judge-m", "--out-dir", str(out_dir))
+         "--include-resources", "--model", "model-a", "--judge-model", "judge-m", "--out-dir", str(out_dir))
     novelty_json = out_dir / "novelty.json"
     artifact = json.loads(novelty_json.read_text(encoding="utf-8"))
     assert artifact["schema_version"] == "novelty.v1"

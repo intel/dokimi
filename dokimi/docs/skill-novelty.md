@@ -1352,7 +1352,8 @@ each finishes, so a killed sweep keeps what it paid for. An `ok` skill also gets
   `--tier`, `--max-atoms`, `--token-budgets`, `--arms`, `--include-resources`, ...); the rest keep their
   `skill novelty analyze` defaults. `--judge2` and a judge panel (`--judge` more than once, `--judge-aggregate`) are not part of
   the sweep, which refuses them: run them on one skill.
-- **Summary.** The first line of the summary is the share the model already knew without the
+- **Summary.** The first line of the summary is the count of measured, partial and error skills
+  and the spend. The second line is the share the model already knew without the
   skill, `k0.lenient`, and the share it did not know (`1 - known`): the new-to-the-model share.
   Each interval is a 95% percentile bootstrap over the skills (2000 resamples,
   `--bootstrap-resamples`). `--strata CSV` adds one line per stratum: the CSV has a `skill`
