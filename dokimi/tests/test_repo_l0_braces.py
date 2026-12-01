@@ -5,12 +5,13 @@
 
 from __future__ import annotations
 
-import time
 import tracemalloc
+from functools import partial
 
 import pytest
 
 from dokimi.repos.l0 import braces
+from tests.growth_timing import GROWTH_LIMIT, growth
 from tests.test_repo_l0_cases import _by_file, _scan, _verdicts
 
 _LINES = ("### Layout\n\n- `gone.h` is a header.\n- `gone.{h,cpp}` is a header and its source.\n"
@@ -138,16 +139,9 @@ def test_a_pytest_node_missing_from_a_class_with_base_classes_is_unresolved_and_
 
 
 def test_expanding_a_span_of_many_braces_after_a_long_prefix_grows_linearly():
-    def best(n: int) -> float:
-        span = ("x" * 50 + "{b}") * n
-        runs = []
-        for _ in range(3):
-            start = time.perf_counter()
-            assert braces.expand(span) is None
-            runs.append(time.perf_counter() - start)
-        return min(runs)
-
-    assert best(16000) < 8 * best(4000)  # a prefix copied at each group would be 16 times
+    ratio, result = growth(lambda k: partial(braces.expand, ("x" * 50 + "{b}") * k), 1000)
+    assert ratio < GROWTH_LIMIT  # a prefix copied at each group is quadratic: 90 to 200 on a copy of the previous head
+    assert result is None
 
 
 def test_a_brace_of_complete_filenames_is_judged_per_alternative(tmp_path):
