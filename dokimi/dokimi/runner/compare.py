@@ -39,7 +39,7 @@ def _check_summary(path: Path, payload: object, role: str) -> None:
     for key in sorted(_REQUIRED_SUMMARY_KEYS | {"example_pass_rate"}):
         value = summary.get(key)
         if key in summary and not _valid_number(key, value):
-            kind = "an integer" if key == "docs" else "a finite number"
+            kind = "a non-negative integer" if key == "docs" else "a finite number"
             raise CompareInputError(f"Invalid {role} snapshot {path}: summary `{key}` must be {kind}, got {value!r}")
 
 
@@ -47,7 +47,7 @@ def _valid_number(key: str, value: object) -> bool:
     if isinstance(value, bool):
         return False
     if key == "docs":
-        return isinstance(value, int)
+        return isinstance(value, int) and value >= 0
     return isinstance(value, (int, float)) and _is_finite(value)
 
 
