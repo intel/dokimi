@@ -227,6 +227,22 @@ def test_export_refuses_a_listed_file_it_cannot_take_and_writes_nothing(src, tmp
     assert err == f"Error: run {RUN}: {message}\n"
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="a path over 260 characters")
+def test_export_refuses_a_run_whose_bundle_json_import_would_refuse(src, monkeypatch, capsysbinary):
+    # run_bundle.v1 caps a path at 1024 characters: such a run would export, and no import could read it
+    deep = Path(*(["d" * 180] * 6)) / "arms.v1.json"
+    run_dir = src / "nightly-7"
+    (run_dir / deep).parent.mkdir(parents=True)
+    (run_dir / deep).write_bytes((run_dir / "arms.v1.json").read_bytes())
+    _relist(run_dir, {**LISTED, deep.as_posix(): "arms"})
+
+    code, out, err = _run(monkeypatch, capsysbinary, "export", RUN)
+
+    assert (code, out) == (2, b"")
+    assert err.startswith(f"Error: run {RUN}: bundle.json is not a run_bundle.v1 manifest: files/1/path: ")
+    assert "is too long" in err
+
+
 def test_export_refuses_a_run_over_the_cap(src, monkeypatch, capsysbinary):
     monkeypatch.setattr(bundle, "MAX_BYTES", 3000)  # run.json and the plan fit, arms.v1.json does not
 

@@ -270,6 +270,7 @@ def collect(root: Path, run_id: str) -> Collected:
     for path in paths:
         files[path] = _read_file(directory, path, MAX_BYTES - sum(map(len, files.values())), where)
     bundle = verified(files, where)
+    _check_manifest(manifest(bundle), where)  # what import checks first: past its caps no import could read it
     held = {record.parent / path for path in bundle.files}
     return Collected(bundle, record.parent, [p for p in carried if p not in held])
 
@@ -311,16 +312,21 @@ def _member_bytes(tar: tarfile.TarFile, member: tarfile.TarInfo, budget: int, wh
     return cast(IO[bytes], tar.extractfile(member)).read()  # a regular member always has its data
 
 
+def _check_manifest(document: object, where: str) -> None:
+    """Raise ``InputError`` when ``document`` is not a ``run_bundle.v1`` manifest (its item and length caps too)."""
+    errors = schema_errors(SCHEMA, document)
+    if errors:
+        more = f" (and {len(errors) - 1} more)" if len(errors) > 1 else ""
+        raise InputError(f"{where}: {MANIFEST} is not a {SCHEMA} manifest: {plain(errors[0])}{more}")
+
+
 def _read_manifest(data: bytes, where: str) -> dict[str, Any]:
     """``bundle.json``, a ``run_bundle.v1`` document with paths a bundle may hold. Raises ``InputError``."""
     try:
         document = json.loads(data.decode("utf-8"))
     except (ValueError, RecursionError) as exc:
         raise InputError(f"{where}: {MANIFEST}: {read_error_reason(exc)}") from exc
-    errors = schema_errors(SCHEMA, document)
-    if errors:
-        more = f" (and {len(errors) - 1} more)" if len(errors) > 1 else ""
-        raise InputError(f"{where}: {MANIFEST} is not a {SCHEMA} manifest: {plain(errors[0])}{more}")
+    _check_manifest(document, where)
     _check_paths([entry["path"] for entry in document["files"]], where)
     return dict(document)
 
