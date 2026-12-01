@@ -14,9 +14,7 @@ clean tree, 33 skills. The repo's own checks passed at that commit (`validate_sk
 structurally valid corpus, not a broken one.
 
 **Provenance:** run with a prototype outside this repository, against a LiteLLM proxy in front of
-Bedrock. Nothing in the subject repository was modified. Reimplementing that pipeline inside
-`dokimi/novelty/` is what makes the measurement reproducible from this repo; until it
-lands, treat the tables below as evidence for the design, not as a regression baseline.
+Bedrock. Nothing in the subject repository was modified. The [current novelty workflow](skill-novelty-walkthrough.md) implements the measurement in Dokimi. The tables below record the original prototype study and its model and grader choices.
 
 **Model scope:** current-generation models only. Two previous-generation models were measured early
 and are excluded from every table here, because "what does this artifact add" is only interesting for

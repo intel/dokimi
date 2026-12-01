@@ -15,6 +15,8 @@ SPDX-License-Identifier: Apache-2.0
 
 # Repository evaluation contract
 
+For a first evaluation, [scan your repository and probe which instructions reach the agent](start/repositories.md). To build a repeatable suite, start with [what the repository provides](#1-what-the-repository-provides). If you already have a suite, go straight to [running and reporting](#9-running).
+
 > **Status: implemented core with scoped extensions.** Validation, static scanning,
 > reach, task execution, reporting and arm comparison are available. Individual
 > sections describe their limits and proposed extensions. The rationale is recorded

@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0
 
 # Feature tree
 
-Start with the question you want to answer. Each leaf below links to one feature card with an illustration, working path, availability and limits. The detailed guides remain authoritative for command syntax and schemas.
+If an agent ignores a skill, rewriting its contents may solve the wrong problem. Start with discovery to see whether the agent can find it, selection to see whether the agent chooses it, and a task comparison to see what changes when it does. Each illustrated card links to the workflow for that question.
 
 **Availability lives in each card:** “Available on main” means implemented in the reviewed source, not verified in every published release. “Partial” names the implemented portion and its unfinished extension. “Open PR” and “Research” describe development work, not shipped interfaces. An open umbrella issue may contain already implemented pieces.
 
@@ -61,6 +61,15 @@ Reviewed against [ae08a920](https://github.com/intel/dokimi/tree/ae08a92063d4bd1
     - [Compare unsafe behaviour](continuous-evaluation.md#41-compare-unsafe-behaviour)
     - [Close the improvement loop](continuous-evaluation.md#42-close-the-improvement-loop)
     - [Publish evidence with a skill](continuous-evaluation.md#48-publish-evidence-with-a-skill)
+
+## Start from an artifact you already have
+
+| In hand | What you can learn |
+|---|---|
+| A set of questions from users | [Measure what a model knows before you give it documentation](../knowledge-runs.md). Use the per-question results to find gaps to investigate. |
+| A Claude Code memory directory | [Check the memory index](../memory.md#memory-lint) for broken links, unlisted files and entries beyond the startup loading limit. |
+| A release candidate and a consumer project | [Exercise the shipped product](../delivery.md) in a pinned environment. Check whether the installer, consumer and documented examples work together. |
+| Reports from previous checks | [Rank the findings](../opportunities.md) to choose the next fix without another model run. |
 
 ## Read a card
 

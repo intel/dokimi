@@ -3,9 +3,18 @@ Copyright (C) 2026 Intel Corporation
 SPDX-License-Identifier: Apache-2.0
 -->
 
-# Dokimi: find out what helps your agent
+# Dokimi: see what your agent does differently
 
-Dokimi evaluates skills, documentation and repository instructions. Check that the content is usable, compare agent outcomes with and without it, and use the evidence to decide what to improve.
+Should you ship the new skill, shorten it, or spend the next afternoon fixing a misleading instruction? Dokimi runs your agent on the same questions or coding tasks with and without the change. You can see which answers improved, which tests started passing, and what the extra context cost.
+
+**One example from a real repository.** On eight oneDAL coding tasks run twice with Haiku 4.5, the agent passed the formatting check in **5 of 16 runs** with the original setup. With named formatting and check commands plus one line in the repository instructions, it passed **12 of 16**. Hidden-test passes moved from **11 to 12**. That gives a maintainer a specific reason to keep the change: it helped this agent produce patches that met the formatting requirement. [See the experiment, controls and newer-model results](preparing-a-repository-evidence.md#e1).
+
+## What could you change next?
+
+- **Help the agent find the right skill.** Two skills in your catalog might both sound right for a request. Test them alongside the actual alternatives, see which one gets picked, then try a different description on the same requests. [Test skill selection](features/discovery.md#14-will-it-choose-the-right-skill) · [Find the sentence that changes selection](skill-sensitivity.md).
+- **Trim a skill without guessing what to cut.** Start from a passage the model appears to know already. Compare the full skill with a shorter candidate and check what the model loses before you adopt the edit. [Follow one skill from its first probe through shortening](skill-novelty-walkthrough.md).
+- **Find out why a repository rule had no effect.** A coding agent missed the build instruction again. Check whether the harness loaded the file, fetched it later or truncated it. Then compare task results under different guidance. [Probe your own repository](start/repositories.md#2-check-that-instructions-reach-the-agent) · [Run a repository evaluation](repo-evaluation-contract.md).
+- **Turn a pile of reports into a fix list.** Bring existing catalog, documentation or evaluation findings together. Dokimi ranks the fixes so you can choose the first change to make, using the evidence you already collected. [Build a ranked list of opportunities](opportunities.md).
 
 ## Start with your task
 
@@ -47,9 +56,7 @@ The illustrations explain examples, not measured results. Feature cards distingu
 <a id="example-results"></a>
 <a id="explore"></a>
 
-How the evaluation flows, what each part answers and why it matters: [how the evaluation works](how-evaluation-works.md).
-
-Earlier overview topics now live in [measurement concepts](what-it-measures.md), [results](start/results.md), and the [complete guide index](documentation-index.md).
+[Follow a question from generation through judging and reporting](how-evaluation-works.md).
 
 <a id="dokimi-measure-what-actually-helps-an-agent"></a>
 <a id="content-novelty-which-parts-help"></a>
