@@ -382,6 +382,25 @@ def test_a_work_path_symlinked_into_an_earlier_run_is_refused_before_any_cell_ru
     assert sorted((p.as_posix(), p.read_bytes()) for p in (tmp_path / "results").rglob("*") if p.is_file()) == earlier
 
 
+def test_a_harness_file_linked_into_an_earlier_run_from_a_symlinked_cell_is_refused(subject, tmp_path, monkeypatch):
+    """A harness writes its files in the cell directory a symlink leads to, so the links there are checked too."""
+    _with_a_passing_task(subject, tmp_path, monkeypatch)
+    monkeypatch.setenv("DOKIMI_RUN_ID", "run-a")
+    _run(monkeypatch, "subjects", "run", str(subject), "--work-harnesses", "codex")
+    earlier = sorted((p.as_posix(), p.read_bytes()) for p in (tmp_path / "results").rglob("*") if p.is_file())
+    (tmp_path / "elsewhere").mkdir()
+    (tmp_path / "elsewhere" / "run.log").symlink_to(tmp_path / "results" / "run-a" / "run.json")
+    (tmp_path / "scratch" / "task-one" / "codex").mkdir(parents=True)
+    (tmp_path / "scratch" / "task-one" / "codex" / "run1").symlink_to(tmp_path / "elsewhere")
+    monkeypatch.setenv("DOKIMI_RUN_ID", "run-new")
+
+    with refusal() as out:
+        _run(monkeypatch, "subjects", "run", str(subject), "--work-harnesses", "codex", "--work-output-dir", "scratch")
+
+    assert out.code == 2 and "--work-output-dir scratch is in another run's directory" in out.err
+    assert sorted((p.as_posix(), p.read_bytes()) for p in (tmp_path / "results").rglob("*") if p.is_file()) == earlier
+
+
 def test_a_symlink_inside_an_earlier_cells_workspace_is_no_refusal(subject, tmp_path, monkeypatch):
     """Only the paths the work writes are checked: a reused --work-output-dir whose old cell workspace links out
     into a run, or has an unreadable directory, still runs."""

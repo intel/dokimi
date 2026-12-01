@@ -319,8 +319,9 @@ def _work_paths(work_dir: Path, tasks: list, args: argparse.Namespace) -> list[P
 
 def _links_in_cell(cell: Path) -> list[Path]:
     """The symlinks in an earlier cell's directory outside its agent workspace ``work/``: a harness opens its
-    files there (run.log, prompt.txt, ...) through them. ``work/`` is the agent's, removed before a cell reuses it."""
-    if not cell.is_dir() or cell.is_symlink():  # a symlinked cell is resolved as a whole
+    files there (run.log, prompt.txt, ...) through them. ``work/`` is the agent's, removed before a cell reuses it.
+    A symlinked cell is walked where it leads: the harness writes its files there."""
+    if not cell.is_dir():
         return []
     links = []
     for root, dirs, files in os.walk(cell):  # does not follow a symlinked directory: lists it in dirs
