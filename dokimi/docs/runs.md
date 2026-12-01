@@ -337,16 +337,18 @@ saved baseline main -> 20261123T101500Z-1a2b3c4d; before: none
   machines is one file.
 - **`runs import BUNDLE`** reads the bundle into memory and checks all of it before it writes
   anything:
-  - the members: only regular files, `bundle.json` first, then exactly the files it lists, each
-    with its sha256 and size. A symlink, a hard link, a directory, a FIFO or a device member, an
-    absolute path, a `..` segment, a `\` or `:`, a segment that ends in `.` or a space, and two
-    paths that differ only in case (one file on Windows and macOS) are refused;
-  - the size: the files together are at most 256 MiB once unpacked, and reading stops there, so
-    a small file that unpacks to much more is refused, not read;
-  - the run: `run.json` is a valid `run.v1` with a `run_id` and lists exactly the bundle's
-    files; each is a valid artifact of the kind it is listed as and carries the run's `run_id`
-    (an input kind carries none); the result's `plan_digest` is the digest of the plan beside it;
-    and `bundle.json`'s run and address are the run's.
+
+    - the members: only regular files, `bundle.json` first, then exactly the files it lists, each
+      with its sha256 and size. A symlink, a hard link, a directory, a FIFO or a device member, an
+      absolute path, a `..` segment, a `\` or `:`, a segment that ends in `.` or a space, and two
+      paths that differ only in case (one file on Windows and macOS) are refused;
+    - the size: the files together are at most 256 MiB once unpacked, and reading stops there, so
+      a small file that unpacks to much more is refused, not read;
+    - the run: `run.json` is a valid `run.v1` with a `run_id` and lists exactly the bundle's
+      files; each is a valid artifact of the kind it is listed as and carries the run's `run_id`
+      (an input kind carries none); the result's `plan_digest` is the digest of the plan beside it;
+      and `bundle.json`'s run and address are the run's.
+
 - **Where it goes**: `<runs root>/<name>`, or `<runs root>/<run_id>` for a run with no name,
   as [a run's own directory](run-directories.md#layout) is named. The run is written to a
   directory beside it, then renamed into place, so a reader sees all of it or none. `results/`
