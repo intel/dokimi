@@ -9,7 +9,7 @@ them before the main lock and in no constraint order, so on its branch they disa
 with the main lock. This script runs each header command from the locks' directory, a
 lock after every lock it is constrained to, and never adds ``--upgrade``: uv keeps the
 pins it can and moves only those the constraints or an exact pin in the input force.
-A lock whose versions come out the same, each pin applying to the same environments (the supported Pythons and the platforms its markers name), keeps its original bytes.
+A lock whose versions come out the same, each pin applying to the same environments (Python 3.11 to 3.14, the minors above 3.14 its markers name, a far later one, and the platforms its markers name), keeps its original bytes.
 
 Standard library only: it runs before any lock is installed.
 """
@@ -94,6 +94,7 @@ def run_order(directory: Path, locks: dict[str, list[str]]) -> list[str]:
 
 TOKEN = re.compile(r"\s*(?:(\()|(\))|'([^']*)'|\"([^\"]*)\"|(not\s+in\b|in\b|and\b|or\b|===|==|!=|<=|>=|~=|<|>)|([A-Za-z_][A-Za-z0-9_.]*))")
 MARKER_VERSIONS = ((3, 11), (3, 12), (3, 13), (3, 14))
+UNBOUNDED = (3, 999)
 PLATFORM_VARS = ("sys_platform", "os_name", "platform_system")
 PLATFORMS = (("linux", "posix", "Linux"), ("win32", "nt", "Windows"), ("darwin", "posix", "Darwin"), ("other", "other", "other"))
 MARKER_ENV = {
@@ -238,8 +239,9 @@ def _environments(markers: list[str]) -> list[dict[str, str]]:
     for name in sorted(set(literals) - set(PLATFORM_VARS)):
         combos = [{**c, name: value} for c in combos for value in sorted(literals[name])]
     boundaries = {_version(text)[:3] for text in re.findall(r"['\"](\d+(?:\.\d+)+)['\"]", " ".join(markers))}
+    beyond = {(major, minor + step) for major, minor, *_ in boundaries if (major, minor) > MARKER_VERSIONS[-1] for step in (-1, 0)}
     environments = []
-    for major, minor in MARKER_VERSIONS:
+    for major, minor in sorted({*MARKER_VERSIONS, *beyond, UNBOUNDED}):
         patches = {0, 99}
         for bound in boundaries:
             if bound[:2] == (major, minor) and len(bound) == 3:

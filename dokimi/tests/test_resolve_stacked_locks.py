@@ -251,6 +251,33 @@ def test_a_side_of_and_or_that_the_other_decides_is_read_but_not_evaluated(old: 
     assert rsl.same_marker(old, new) is same
 
 
+@pytest.mark.parametrize(("old", "new", "same"), [
+    ("python_full_version < '3.15'", None, False),
+    ("python_version < '3.15'", "python_version < '3.16'", False),
+    ("python_version >= '3.11' and python_version < '3.20'", "python_version >= '3.11'", False),
+    ("python_full_version < '3.15.2'", "python_full_version < '3.15.3'", False),
+    ("python_version >= '3.15'", "python_version >= '3.15' and python_version < '3.9999'", False),
+    ("python_version >= '3.15'", "python_version > '3.14'", True),
+])
+def test_a_marker_is_compared_beyond_the_newest_python_with_a_test_run(old: str, new: str | None, same: bool) -> None:
+    """The locks are universal from 3.11 with no upper bound: a restriction above 3.14, or its removal, applies to environments the sampled minors 3.11 to 3.14 do not reach."""
+    assert rsl.same_marker(old, new) is same
+
+
+def test_a_removed_upper_bound_keeps_the_new_lock(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """uv dropping `python_version < '3.15'` from a pin makes the dependency apply to 3.15: the compiled lock is kept."""
+    _lock(tmp_path, "requirements.lock.txt")
+    old = "a==1.0 ; python_version < '3.15' \\\n    --hash=sha256:aa\n"
+    path = _lock(tmp_path, "requirements-ci.lock.txt", "requirements.lock.txt", body=old)
+
+    def solve(lock: Path) -> None:
+        lock.write_text(lock.read_text(encoding="utf-8").replace(" ; python_version < '3.15'", ""), encoding="utf-8")
+
+    assert rsl.main(["--dir", str(tmp_path)], Runner({path.name: solve})) == 0
+    assert "a==1.0 \\" in path.read_text(encoding="utf-8")
+    assert "requirements-ci.lock.txt: re-solved" in capsys.readouterr().out
+
+
 def test_a_string_belongs_to_the_variable_it_is_compared_with() -> None:
     """In `os_name == 'posix' and sys_platform == 'linux'` the 'posix' is no value of sys_platform: sampling it would add environments no marker names."""
     literals = rsl._named_values(["os_name == 'posix' and sys_platform == 'linux'", "'riscv64' == platform_machine or 'nt' == os_name"])
