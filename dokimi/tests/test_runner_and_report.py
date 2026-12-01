@@ -114,6 +114,64 @@ def test_compare_snapshots_missing_summary_keys_raises(tmp_path):
         compare_snapshots(incomplete, good)
 
 
+def _docs_snapshots(tmp_path, base_docs, cand_docs):
+    base = _write_snapshot(tmp_path / "base.json", _snapshot(docs=base_docs))
+    cand = _write_snapshot(tmp_path / "cand.json", _snapshot(docs=cand_docs))
+    return base, cand
+
+
+def test_compare_snapshots_negative_docs_raises(tmp_path):
+    """#1299: a negative docs count is refused, naming `docs`."""
+    base, cand = _docs_snapshots(tmp_path, 1, -5)
+    with pytest.raises(ValueError, match="Invalid candidate snapshot.*`docs`.*non-negative integer"):
+        compare_snapshots(base, cand)
+
+
+def test_compare_snapshots_negative_base_docs_raises(tmp_path):
+    """#1299: the check covers the baseline too."""
+    base, cand = _docs_snapshots(tmp_path, -1, 1)
+    with pytest.raises(ValueError, match="Invalid base snapshot.*`docs`"):
+        compare_snapshots(base, cand)
+
+
+def test_compare_snapshots_zero_docs_is_valid(tmp_path):
+    """#1299: zero is the boundary and stays valid."""
+    base, cand = _docs_snapshots(tmp_path, 0, 0)
+    assert compare_snapshots(base, cand)["diff"]["docs"] == 0
+
+
+def _run_compare_cli(tmp_path, base_docs, cand_docs):
+    import subprocess
+    import sys
+
+    base, cand = _docs_snapshots(tmp_path, base_docs, cand_docs)
+    out = tmp_path / "o.json"
+    root = Path(__file__).resolve().parents[1]
+    run = subprocess.run(
+        [sys.executable, "cli.py", "docs", "compare", "--baseline", str(base), "--candidate", str(cand),
+         "--out", str(out)],
+        capture_output=True, text=True, cwd=root,
+    )
+    return run, out
+
+
+def test_docs_compare_cli_refuses_negative_docs(tmp_path):
+    """#1299: `docs compare` exits 2 for a negative docs count and writes no file."""
+    run, out = _run_compare_cli(tmp_path, 1, -5)
+    assert run.returncode == 2, run.stdout + run.stderr
+    assert "docs" in run.stdout + run.stderr
+    assert not out.exists()
+
+
+def test_docs_compare_cli_refuses_huge_opposite_docs(tmp_path):
+    """#1299: counts of 4300 digits and opposite signs end in exit 2, not a traceback."""
+    run, out = _run_compare_cli(tmp_path, -9 * 10**4299, 9 * 10**4299)
+    assert "Traceback" not in run.stderr, run.stderr
+    assert run.returncode == 2, run.stderr
+    assert "docs" in run.stdout + run.stderr
+    assert not out.exists()
+
+
 def test_compare_snapshots_optional_example_pass_rate(tmp_path):
     s1 = _snapshot()
     s1["summary"]["example_pass_rate"] = 0.9
