@@ -319,29 +319,36 @@ def spend_fields(spend: Spend) -> Dict[str, Any]:
             "total_tokens": spend.total_tokens}
 
 
-def row_spend(row: Mapping[str, Any]) -> Optional[Spend]:
-    """An arm's ``cost_summary`` row read back as a :class:`Spend`; ``None`` when it lacks a count.
+def row_cost(row: Mapping[str, Any]) -> Optional[Spend]:
+    """The calls and dollars of an arm's ``cost_summary`` row as a :class:`Spend`; ``None`` when it lacks a count.
 
     A row with no dollar total has every call unpriced, as :attr:`Spend.known_usd` writes none then.
+    The token counts are not read: they pool apart (:func:`pooled_spend_fields`).
     """
-    counts = [c for c in map(row.get, SPEND_FIELDS[1:]) if isinstance(c, int) and not isinstance(c, bool)]
-    if len(counts) < len(SPEND_FIELDS) - 1:
+    counts = [c for c in map(row.get, SPEND_FIELDS[1:3]) if isinstance(c, int) and not isinstance(c, bool)]
+    if len(counts) < 2:
         return None
-    priced, calls, prompt, completion, total = counts
+    priced, calls = counts
     usd = as_float(row.get("total_cost_usd"))
-    return Spend(calls=calls, unpriced_calls=calls - priced if usd is not None else calls, spent_usd=usd or 0.0,
-                 prompt_tokens=prompt, completion_tokens=completion, total_tokens=total)
+    return Spend(calls=calls, unpriced_calls=calls - priced if usd is not None else calls, spent_usd=usd or 0.0)
 
 
 def pooled_spend_fields(rows: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
-    """The :data:`SPEND_FIELDS` of rows pooled: their :class:`Spend` sum when each reads back as one.
+    """The :data:`SPEND_FIELDS` of rows pooled, each total ``None`` where a row lacks what it needs.
 
-    Else each field is summed apart, ``None`` where a row lacks it, so a row lacking one count keeps the others.
+    The dollars and calls are the rows' :class:`Spend` sum when each has both call counts, so an
+    unpriced row counts as unpriced calls; each token count is summed apart, so a row lacking one
+    leaves only that total unknown.
     """
-    spends = [spend for spend in map(row_spend, rows) if spend is not None]
-    if len(spends) == len(rows):
-        return spend_fields(sum(spends, Spend()))
-    return {f: sum(r[f] for r in rows) if all(r.get(f) is not None for r in rows) else None for f in SPEND_FIELDS}
+    def summed(f: str) -> Any:
+        return sum(r[f] for r in rows) if all(r.get(f) is not None for r in rows) else None
+
+    costs = [cost for cost in map(row_cost, rows) if cost is not None]
+    if len(costs) == len(rows):
+        cost_part = {f: v for f, v in spend_fields(sum(costs, Spend())).items() if f in SPEND_FIELDS[:3]}
+    else:
+        cost_part = {f: summed(f) for f in SPEND_FIELDS[:3]}
+    return {**cost_part, **{f: summed(f) for f in SPEND_FIELDS[3:]}}
 
 
 def unjudged_cell(answer: Optional[Answer]) -> Optional[Dict[str, str]]:

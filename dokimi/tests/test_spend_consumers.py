@@ -18,7 +18,8 @@ import pytest
 from dokimi import tool_preference as tp
 from dokimi.eval.arm_summary import cost_summary
 from dokimi.metrics.usage import UsageRecord
-from dokimi.report.model_compare import pool_cost_summaries
+from dokimi.report.model_compare import generate_section_report, pool_cost_summaries
+from tests.test_model_compare import _costed_run, _resource_row
 
 PRICED = UsageRecord(prompt_tokens=10, completion_tokens=2, total_tokens=12, cache_read_tokens=4, cost_usd=0.25)
 PRICED_2 = UsageRecord(prompt_tokens=5, completion_tokens=1, total_tokens=6, cost_usd=0.125)
@@ -63,13 +64,26 @@ def test_a_replicate_without_the_arm_leaves_every_pooled_total_unknown(missing):
             **dict.fromkeys(("n", *SPEND_FIELDS)), "mean_latency_sec": None, "cache_hit_ratio": None}}
 
 
-def test_a_replicate_lacking_one_count_leaves_only_that_pooled_total_unknown():
+@pytest.mark.parametrize("count", ["completion_tokens", "cost_known_n"])
+def test_a_replicate_lacking_one_count_leaves_only_that_pooled_total_unknown(count):
     lacking = cost_summary(_answers(PRICED_2))
-    del lacking["skill"]["completion_tokens"]
+    del lacking["skill"][count]
     pooled = pool_cost_summaries([cost_summary(_answers(PRICED)), lacking])["skill"]
     assert _spend_part(pooled) == {"total_cost_usd": 0.375, "cost_known_n": 2, "total_llm_calls": 2,
-                                   "prompt_tokens": 15, "completion_tokens": None, "total_tokens": 18}
+                                   "prompt_tokens": 15, "completion_tokens": 3, "total_tokens": 18, count: None}
     assert pooled["n"] == 2
+
+
+def test_a_replicate_lacking_a_token_count_keeps_the_priced_subtotal_beside_an_unpriced_one():
+    unpriced, lacking = _costed_run(None), _costed_run(2.0)
+    unpriced["cost_summary"]["baseline"]["cost_known_n"] = 0
+    del lacking["cost_summary"]["baseline"]["completion_tokens"]
+    runs = [("rep1", _costed_run(1.0)), ("rep2", unpriced), ("rep3", lacking)]
+    pooled = pool_cost_summaries([data["cost_summary"] for _, data in runs])["baseline"]
+    assert _spend_part(pooled) == {"total_cost_usd": 3.0, "cost_known_n": 8, "total_llm_calls": 12,
+                                   "prompt_tokens": 300, "completion_tokens": None, "total_tokens": 450}
+    text = "\n".join(generate_section_report(runs, ["rep1", "rep2", "rep3"], "Golden", pool_replicates=True))
+    assert _resource_row(text, "rep[n=3]").startswith("| **rep[n=3]** | $3.0000 (8/12) | 300 | \u2014 | 450 |")
 
 
 def test_no_replicate_has_no_pooled_arm():
