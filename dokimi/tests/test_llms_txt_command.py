@@ -120,3 +120,20 @@ def test_utf8_bom_does_not_hide_the_title(tmp_path, monkeypatch, capsys):
     path.write_text(GOOD, encoding="utf-8-sig")
     assert _main(monkeypatch, [str(path)]) == 0
     assert "(0 fail, 0 warn)" in capsys.readouterr().out
+
+
+_HEAD = "# Product\n> Product documentation.\n\n## When to use\nFor development.\n\n## When not to use\nFor unrelated tasks.\n\n"
+
+
+def test_an_escaped_comment_opener_does_not_hide_a_link(monkeypatch, tmp_path):
+    """#1317 review: `\\<!-- [Guide](...) -->` is visible text, so the link counts and the check exits 0."""
+    path = tmp_path / "llms.txt"
+    path.write_text(_HEAD + "\\<!-- [Guide](https://example.com/guide): documentation -->\n", encoding="utf-8")
+    assert _main(monkeypatch, [str(path)]) == 0
+
+
+def test_a_comment_between_link_text_and_target_does_not_make_a_link(monkeypatch, tmp_path):
+    """#1317 review: `[Guide]<!-- separator -->(url)` is no link, so the links check fails."""
+    path = tmp_path / "llms.txt"
+    path.write_text(_HEAD + "[Guide]<!-- separator -->(https://example.com/guide)\n", encoding="utf-8")
+    assert _main(monkeypatch, [str(path)]) == 1
