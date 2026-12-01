@@ -220,6 +220,7 @@ def test_a_code_span_before_an_angle_destination_is_not_whitespace(line: str, ou
     ("[x]( `a` <y ` z>)\nfoo` bar", ["[x](     <y      ", "     bar"]),  # no link: the lone backtick opens a span that closes on line 2
     ("[x](\n<y `b`>)", ["[x](", "<y `b`>)"]),
     ("[x](<a\n`b`>) `c`", ["[x](<a", "   >)    "]),
+    ("~~~\nx\n~~~\n[x](\n<y `b`>)", ["   ", " ", "   ", "[x](", "<y `b`>)"]),  # a fence above: the paragraph above starts after it
 ])
 def test_a_code_span_on_the_line_above_an_angle_destination_is_not_whitespace(text: str, lines: list[str]) -> None:
     assert prose_lines(text) == lines
@@ -235,6 +236,8 @@ def test_a_code_span_on_the_line_above_an_angle_destination_is_not_whitespace(te
     ("[x](foo`(bar`)", []),  # the parenthesis of the span is a parenthesis of the destination, which is never closed
     ("[x](`(`a)", []),
     ("[x](a`(b`)c)", [(1, "a`(b`)c", True)]),  # balanced in the raw text: the destination runs past the span
+    ("~~~\nx\n~~~\n[x](\n<y `b`>)", [(4, "y `b`", True)]),  # a link after a block blanked whole is still checked
+    ("<!--\nc\n-->\n[x](\n<y `b`>)", [(4, "y `b`", True)]),
 ])
 def test_index_targets_reject_a_link_whose_destination_follows_a_code_span(text: str, targets: list[tuple[int, str, bool]]) -> None:
     index = MemoryEntry("MEMORY.md", text, text, None)
