@@ -40,6 +40,7 @@ _ENV_ERROR = re.compile(
     re.IGNORECASE,
 )
 _SECRET_NAME = re.compile(r"TOKEN|PASSWORD|PASSWD|AUTH|SECRET|KEY|PROXY", re.IGNORECASE)
+_HOST_CAPTURE_LIMIT = 16 * 1024 * 1024
 TASK_LABELS = {"real", "modified real", "synthetic"}
 
 
@@ -136,9 +137,12 @@ class Run:
         self._create_venv(workspace, venv, plain_env)
         try:
             proc = self.runner(cmd, cwd=workspace, timeout=task.timeout_sec or 1500,
-                               env=process.Env.only(SYSTEM_ENV, {**plain_env, **route_env}), capture_limit=None)
+                               env=process.Env.only(SYSTEM_ENV, {**plain_env, **route_env}), capture_limit=_HOST_CAPTURE_LIMIT)
         except FileNotFoundError:
             raise Unavailable(f"agent executable {Path(cmd[0]).name!r} was not found") from None
+        if proc.truncated:
+            return {**inconclusive("host agent output exceeded the 16 MiB per-stream limit"),
+                    "agent_exit": proc.returncode, "agent_timeout": proc.timed_out}
         secrets = [v for k, v in route_env.items() if _SECRET_NAME.search(k)] + _environment_secrets()
         trace_path = output / "transcript.jsonl"
         trace_path.write_text(redact(proc.stdout, secrets), encoding="utf-8")

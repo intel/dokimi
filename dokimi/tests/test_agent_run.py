@@ -808,3 +808,22 @@ def test_claude_litellm_session_gets_its_endpoint_and_key(tmp_path, monkeypatch)
                                  Route("litellm", "https://gw.example", "LITELLM_KEY"))
     assert env["ANTHROPIC_BASE_URL"] == "https://gw.example"
     assert env["ANTHROPIC_AUTH_TOKEN"] == "test-route-credential"
+
+
+def test_host_output_limit_keeps_incomplete_evidence_out_of_usage(tmp_path, monkeypatch):
+    monkeypatch.setenv("LITELLM_KEY", "test-route-credential")
+
+    def execute(argv, **kwargs):
+        if argv[1:3] == ["-m", "venv"]:
+            return _done(argv)
+        assert argv[0] == "claude", "incomplete evidence cannot go to the checker"
+        assert 0 < kwargs["capture_limit"] <= 16 * 1024 * 1024
+        return replace(_done(argv, {"type": "result", "result": "DONE"}), truncated=True)
+
+    data = Run([_task(tmp_path / "tasks")], [Agent("claude-code", "m")], Route("litellm", None, None),
+               "host", 1, tmp_path / "runs", runner=execute).execute()
+    [row] = data["sessions"]
+    assert row["verdict"] == "INCONCLUSIVE"
+    assert row["claimed"] is None
+    assert row["tokens_in"] is None
+    assert data["usage"][0]["coverage"] == 0

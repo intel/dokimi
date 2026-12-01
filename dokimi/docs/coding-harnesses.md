@@ -1458,7 +1458,9 @@ object with integer scores up to `friction` 12, `speed` 10, `efficiency` 10,
 
 The artifact records checked verdicts, the agent's explicit `DONE` claim,
 false success, available cost and token totals, wall time, and the path to
-its transcript. After each session finishes, its evidence is also written as
+its transcript. Host sessions that exceed 16 MiB on either output stream are
+`INCONCLUSIVE`. They record the exit status and omit the incomplete transcript.
+After each session finishes, its evidence is also written as
 `session.json` beside its transcript, using the same session record as the
 aggregate. If interrupted, completed sessions remain readable there.
 Artifacts saved under the runs root appear in `dokimi runs list`
