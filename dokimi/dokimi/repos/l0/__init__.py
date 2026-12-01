@@ -57,11 +57,13 @@ def _is_build_input(path: str) -> bool:
 
 def scan_repo(tree: RepoTree, manifest: RepoManifest, static: dict[str, Any] | None = None,
               typecheck: Check | None = None, also: tuple[str, ...] = (),
-              not_counted: tuple[str, ...] = ()) -> dict[str, Any]:
+              not_counted: tuple[str, ...] = (), manifest_files: tuple[str, ...] = ()) -> dict[str, Any]:
     """The ``repo_readiness.v1`` payload (without ``schema_version``) for ``tree``.
 
     ``also`` names more files to scan as guidance, by path rather than glob: a file named so that matches nothing
     is no coverage warning.
+    ``manifest_files`` are the tree paths a ``--manifest-file`` was read from, when it lies in the tree: like the
+    manifest's own path, they are not code for the identifier check.
     ``not_counted`` are the warnings of the rules the tree cannot list (a link to a directory): the scan is incomplete.
 
     ``static`` is the document the repository's ``static`` entry point wrote.
@@ -71,7 +73,7 @@ def scan_repo(tree: RepoTree, manifest: RepoManifest, static: dict[str, Any] | N
     """
     files = guidance_files(tree, manifest, also)
     scan = Scan(tree, frozenset(manifest.build_systems), repo_url=manifest.source_url, guidance=tuple(files),
-                guidance_globs=manifest.guidance_globs, manifest_path=manifest.path)
+                guidance_globs=manifest.guidance_globs, manifest_paths=(manifest.path, *manifest_files))
     detected = not manifest.build_systems
     if detected:
         scan.adapters = frozenset(detect(scan))

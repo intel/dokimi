@@ -27,8 +27,8 @@ def _write(root: Path, files: dict[str, str]) -> Path:
     return root
 
 
-def _scan(capsys, root: Path, *argv: str) -> dict:
-    args = build_parser().parse_args(["repo", "scan", str(root), "--manifest", MANIFEST, *argv, "--json"])
+def _scan(capsys, root: Path, *argv: str, manifest: tuple[str, ...] = ("--manifest", MANIFEST)) -> dict:
+    args = build_parser().parse_args(["repo", "scan", str(root), *manifest, *argv, "--json"])
     try:
         args.func(args)
     except SystemExit:
@@ -82,6 +82,27 @@ def test_the_manifest_is_not_read_as_code(tmp_path, capsys):
     root = _write(tmp_path / "repo", TREE)
     (root / "AGENTS.md").write_text("Use `repo_manifest`.\n", encoding="utf-8")
     assert _status(_scan(capsys, root), "repo_manifest") == "unresolved_identifier"
+
+
+def test_a_manifest_file_inside_the_tree_is_not_read_as_code(tmp_path, capsys):
+    files = {k: v for k, v in TREE.items() if k != MANIFEST}
+    root = _write(tmp_path / "repo", {**files, "config/eval.yaml": TREE[MANIFEST], "AGENTS.md": "Use `repo_manifest`.\n"})
+    data = _scan(capsys, root, manifest=("--manifest-file", str(root / "config/eval.yaml")))
+    assert _status(data, "repo_manifest") == "unresolved_identifier"
+
+
+def test_a_manifest_named_with_a_dot_prefix_is_not_read_as_code(tmp_path, capsys):
+    root = _write(tmp_path / "repo", TREE)
+    (root / "AGENTS.md").write_text("Use `repo_manifest`.\n", encoding="utf-8")
+    data = _scan(capsys, root, manifest=("--manifest", "./.github//dokimi/./repo.yaml"))
+    assert _status(data, "repo_manifest") == "unresolved_identifier"
+
+
+def test_a_deeply_nested_data_file_is_read_as_code(tmp_path, capsys):
+    root = _tree(tmp_path, FAIL)
+    nested = '{"note":"repo_readiness.v1","items":' + "[" * 200_000 + "0" + "]" * 200_000 + ', "n": "old_helper"}'
+    _write(root, {"data/deep.json": nested})
+    assert _status(_scan(capsys, root), "old_helper") == "ok"
 
 
 def test_other_files_still_resolve_a_name(tmp_path, capsys):
