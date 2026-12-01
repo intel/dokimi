@@ -173,6 +173,54 @@ def test_the_backtick_runs_of_one_destination_are_checked_against_one_lookup_of_
     assert len(calls) == 1
 
 
+def test_the_opener_of_a_link_in_the_rows_above_is_looked_up_without_reading_each_character(monkeypatch: pytest.MonkeyPatch) -> None:
+    read: list[int] = []
+    real = store._Text.__getitem__
+
+    def counting(self: store._Text, i: int) -> str:
+        read.append(i)
+        return real(self, i)
+
+    monkeypatch.setattr(store._Text, "__getitem__", counting)
+    above = store._Above.of("\n".join("a](b" for _ in range(300)))
+    assert not store._has_opener(store._Text(above, "x"), 1001)
+    assert len(read) < 10  # each row is scanned whole: only the characters before the ``]`` itself are read
+
+
+@pytest.mark.parametrize("above, line, close, expected", [
+    ("[a", "b]", 1, True),
+    ("[a\nb", "c](x", 1, True),
+    ("[a\n\nb", "c]", 1, False),
+    ("[a\n", "b]", 1, False),
+    ("\\[a", "b]", 1, False),
+    ("[a]\nb", "c]", 1, False),
+    ("[[a]\nb", "c]", 1, True),
+    ("[a\nb\\", "]", 0, True),
+])
+def test_a_close_bracket_finds_its_opener_across_the_rows_above(above: str, line: str, close: int, expected: bool) -> None:
+    text = store._Text(store._Above.of(above), line)
+    joined = above + "\n" + line
+    assert store._has_opener(text, len(above) + 1 + close) is expected
+    assert store._has_opener(joined, len(above) + 1 + close) is expected
+
+
+def test_the_text_of_the_rows_above_and_the_line_reads_as_the_joined_text() -> None:
+    lines = ["o]ld", "", "a[b", "c]", "d]ef", "gh"]
+    above = store._Above(lines[:5])
+    for i in range(6):
+        above.reach(lines, i)
+    assert above.start == 2  # the raw blank line above ends the paragraph
+    text = store._Text(above, lines[5])
+    joined = "\n".join(lines[2:])
+    assert [text[i] for i in range(len(joined))] == list(joined)
+    for i in range(len(joined)):
+        tail, shift = text.tail(i)
+        assert shift == joined.rfind("\n", 0, i) + 1  # the offset of the row that holds ``i``
+        assert tail == joined[shift:]
+        assert store._has_opener(text, i) == store._has_opener(joined, i)
+    assert [i for i in range(len(joined)) if store._has_opener(text, i)] == [2, 3, 4, 5]  # ``a[`` opens until the ``]`` after the row break closes it
+
+
 def test_an_opener_blanked_inside_a_code_span_no_longer_opens_the_link() -> None:
     assert _blank_inline("`[`](<`a`>) `b`", False) == ("   ](<   >)    ", "", None)
     assert _blank_inline("[`[`](<`a`>) `b`", False) == ("[   ](<`a`>)    ", "", None)

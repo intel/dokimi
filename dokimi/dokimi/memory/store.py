@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import re
 from bisect import bisect_right
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from functools import cached_property
 from html import unescape
@@ -45,6 +45,7 @@ _LIST_ITEM = re.compile(r" *(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)")
 _BLOCK_START = re.compile(r" {0,3}(?:#{1,6}(?:[ \t]|$)|>)")
 _BACKTICK_RUN = re.compile(r"(?<!`)`+(?!`)")
 _BLANKS = re.compile(_WS)
+_BRACKET = re.compile(r"[\[\]]")
 _ANGLE_LINK = re.compile(r"\]\(" + _WS + r"<[^<>\n]*>(?:\s+(?:\"[^\"]*\"|'[^']*'|\([^()]*\)))?" + _WS + r"\)")  # the title grammar of _MD_LINK
 _TITLE_CLOSED = re.compile(r"[ \t]+(?:\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|\((?:\\.|[^()\\])*\))\s*$")
 _TITLE_CLOSER = {'"': '"', "'": "'", "(": ")"}
@@ -369,6 +370,18 @@ class _Text:
         t = bisect_right(above.begins, i) - 1
         return "\n".join(above.rows[above.start + t:]) + "\n" + self.line, above.begins[t]
 
+    def pieces(self, close: int) -> Iterator[str]:
+        """The text before offset ``close``, one row at a time, the last first; the row ``close`` is on stops at it."""
+        above = self.above
+        if close >= above.head:
+            yield self.line[:close - above.head]
+            t = len(above.begins) - 1
+        else:
+            t = bisect_right(above.begins, close) - 1
+            yield above.rows[above.start + t][:close - above.begins[t]]
+        for j in range(above.start + t - 1, above.start - 1, -1):
+            yield above.rows[j]
+
 
 class _LinkCache:
     """What is known of each ``](`` in a paragraph: whether it closes an opener, and the link it starts.
@@ -659,21 +672,35 @@ def _escaped(text: _Chars, i: int) -> bool:
     return n % 2 == 1
 
 
-def _has_opener(text: _Chars, close: int) -> bool:
+def _pieces(text: str | _Text, close: int) -> Iterator[str]:
+    """The text before offset ``close``, one line at a time, the last first: the line ``close`` is on stops at it."""
+    if isinstance(text, _Text):
+        yield from text.pieces(close)
+        return
+    end = close
+    while (nl := text.rfind("\n", 0, end)) >= 0:
+        yield text[nl + 1:end]
+        end = nl
+    yield text[:end]
+
+
+def _has_opener(text: str | _Text, close: int) -> bool:
     """Whether the ``]`` at ``close`` closes a ``[`` in its paragraph: an escaped ``\\[`` or ``\\]`` is literal text."""
     if _escaped(text, close):
         return False
     depth = 0
-    for i in range(close - 1, -1, -1):
-        c = text[i]
-        if c == "\n" and (i == 0 or text[i - 1] == "\n"):
+    for k, piece in enumerate(_pieces(text, close)):
+        if k and not piece:
             return False  # a blank line ends the paragraph
-        if c == "]" and not _escaped(text, i):
-            depth += 1
-        elif c == "[" and not _escaped(text, i):
-            if depth == 0:
+        for m in reversed(list(_BRACKET.finditer(piece))):
+            if _escaped(piece, m.start()):
+                continue
+            if m.group() == "]":
+                depth += 1
+            elif depth == 0:
                 return True
-            depth -= 1
+            else:
+                depth -= 1
     return False
 
 
