@@ -157,7 +157,7 @@ def _run_subject(run, descriptor, args: argparse.Namespace, *, baseline_arm: str
     from dokimi.eval.cells import load_matrix_cells
     from dokimi.subjects import build_subject_scorecard
     from dokimi.subjects.loader import awareness_arm_specs
-    from dokimi.subjects.run_plan import record_awareness, record_work, subject_plan
+    from dokimi.subjects.run_plan import record_work, subject_plan
 
     out_dir = run.path
     matrix_path = out_dir / "matrix.cells.json"
@@ -179,12 +179,15 @@ def _run_subject(run, descriptor, args: argparse.Namespace, *, baseline_arm: str
         run_dir = out_dir / _safe_name(product)
         rollup_json = run_dir / "matrix-rollup.json"
         rollup_md = run_dir / "matrix-rollup.md"
-        run_matrix(
-            run_config_from_args(args, product=product, baseline_arm=baseline_arm),
-            arms=",".join(awareness_arm_specs(descriptor)), questions=questions_path,
-            matrix_cells=str(matrix_path), out_dir=run_dir, out_json=rollup_json, out_md=rollup_md,
-            plugin_deltas=not args.no_plugin_deltas,
-        )
+        try:
+            run_matrix(
+                run_config_from_args(args, product=product, baseline_arm=baseline_arm),
+                arms=",".join(awareness_arm_specs(descriptor)), questions=questions_path,
+                matrix_cells=str(matrix_path), out_dir=run_dir, out_json=rollup_json, out_md=rollup_md,
+                plugin_deltas=not args.no_plugin_deltas,
+            )
+        finally:  # a stop in a later matrix cell keeps the cells saved before it measured and listed
+            _record_product(run, product, cells, arms, run_dir)
         rollup = load_artifact("matrix_rollup", rollup_json)
         awareness_runs.append({
             "product": product,
@@ -192,8 +195,6 @@ def _run_subject(run, descriptor, args: argparse.Namespace, *, baseline_arm: str
             "matrix_rollup": str(rollup_json),
             "rollup": rollup,
         })
-        record_awareness(run, product, cells, arms, rollup)
-        _list_awareness_artifacts(run, rollup_json, rollup)
 
     work_run = _run_subject_work(descriptor, args, out_dir=out_dir, tasks=work_tasks)
     if work is not None and work_run and work_run.get("status") == "run":
@@ -212,14 +213,19 @@ def _run_subject(run, descriptor, args: argparse.Namespace, *, baseline_arm: str
     _save_scorecard(run, scorecard, args)
 
 
-def _list_awareness_artifacts(run, rollup_json: Path, rollup: dict) -> None:
-    """List one product's rollup, its cells' `arms.v1` files and its plugin deltas in run.json."""
-    run.add_artifact("matrix_rollup", rollup_json)
-    for cell in rollup.get("cells", []):
-        run.add_artifact("arms", cell["artifact"])
-    for row in rollup.get("plugin_deltas", []):
-        if row.get("artifact"):
-            run.add_artifact("plugin_delta", row["artifact"])
+def _record_product(run, product: str, cells: list, arms: list[str], product_dir: Path) -> None:
+    """Give one product's awareness cells the status of the `arms.v1` files its matrix saved, and list
+    those, a stopped cell's partial file, the rollup and the plugin deltas in run.json."""
+    from dokimi.commands.arms import _safe_name
+    from dokimi.subjects.run_plan import record_awareness
+
+    saved = {cell.name: product_dir / "cells" / f"{_safe_name(cell.name)}.json" for cell in cells}
+    record_awareness(run, product, cells, arms, {name: path for name, path in saved.items() if path.is_file()})
+    run.add_artifact("matrix_rollup", product_dir / "matrix-rollup.json")
+    for path in sorted((product_dir / "cells").glob("*.json")):  # finished cells and a stopped one's partial file
+        run.add_artifact("arms", path)
+    for path in sorted(product_dir.glob("plugin-delta-*.json")):
+        run.add_artifact("plugin_delta", path)
 
 
 def _save_scorecard(run, scorecard: dict, args: argparse.Namespace) -> None:

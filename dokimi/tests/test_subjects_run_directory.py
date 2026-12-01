@@ -131,6 +131,36 @@ def test_a_stopped_run_leaves_run_json_incomplete_and_a_result(subject, tmp_path
     assert not (tmp_path / "out" / "subject_scorecard.v2.json").exists()
 
 
+def test_a_stop_inside_a_products_matrix_keeps_the_cells_saved_before_it(subject, tmp_path, monkeypatch):
+    """docs/run-directories.md: a stop leaves "the cells left" not_run, so a matrix cell saved before it
+    keeps its status and stays listed."""
+    subject.write_text(subject.read_text(encoding="utf-8") + """
+[[matrix.cells]]
+id = "cell-b"
+model = "m-b"
+provider = "openai"
+harness = "arms-runner"
+plugins = []
+""", encoding="utf-8")
+
+    def fake_call(prompt, model, provider="openai", api_key=None, system=None, **kw):
+        if model == "m-b":
+            raise KeyboardInterrupt
+        return "use parallel_for", {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}
+
+    monkeypatch.setattr(arm_runner_mod, "llm_call_with_usage", fake_call)
+    with pytest.raises(KeyboardInterrupt):
+        _run(monkeypatch, "subjects", "run", str(subject), "--out-dir", "out")
+
+    plan, result = _result(tmp_path / "out")
+    statuses = {(c["arm"], c["task"]): r["status"] for c, r in zip(plan["cells"], result["cells"], strict=True)}
+    assert {k for k, v in statuses.items() if v != "not_run"} == {
+        ("cell-a/baseline", PRODUCTS[0]), ("cell-a/docs", PRODUCTS[0])}
+    assert statuses[("cell-a/docs", PRODUCTS[0])] == "inconclusive"
+    listed = {a["path"] for a in load_artifact("run", tmp_path / "out" / "run.json")["artifacts"]}
+    assert f"{PRODUCTS[0]}/cells/cell-a.json" in listed
+
+
 def test_runs_list_show_and_rm_treat_the_directory_as_one_run(subject, tmp_path, monkeypatch, capsys):
     """docs/run-directories.md: artifacts "carry the run's envelope like any artifact, so runs list groups
     them, with run.json, as one run"."""
@@ -211,21 +241,38 @@ def test_an_arm_that_answered_nothing_is_an_infra_error(subject, tmp_path):
 
     cell = MatrixCellDescriptor(name="cell-a", model="m", provider="openai", harness="arms-runner")
     arms = tmp_path / "arms.json"
-    arms.write_text(json.dumps({"answers": [
+    arms.write_text(json.dumps({"model": "m-resolved", "answers": [
         {"question_id": "q1", "arms": {"baseline": {"answer": "x"}, "docs": {"answer": None, "error": "429"}}},
         {"question_id": "q2", "arms": {"baseline": {"answer": "y"}, "docs": {"answer": "", "error": None}}},
     ]}), encoding="utf-8")
     with open_run(tmp_path, out_dir=tmp_path / "r") as run:
         plan = run.write_plan(subject_plan(load_subject(subject), questions=["q.json"] * 2, cells=[cell],
                                            arms=["baseline", "docs"], judge=None, work=None))
-        record_awareness(run, PRODUCTS[0], [cell], ["baseline", "docs"],
-                         {"cells": [{"matrix_cell": "cell-a", "artifact": str(arms), "model": "m-resolved"}]})
+        record_awareness(run, PRODUCTS[0], [cell], ["baseline", "docs"], {"cell-a": arms})
     result = load_artifact("result", tmp_path / "r" / "result.v1.json")
 
     statuses = [(c["arm"], c["task"], r["status"], r["model"])
                 for c, r in zip(plan["cells"], result["cells"], strict=True)][:2]
     assert statuses == [("cell-a/baseline", PRODUCTS[0], "inconclusive", "m-resolved"),
                         ("cell-a/docs", PRODUCTS[0], "infra_error", "m-resolved")]
+
+
+def test_a_cell_stopped_by_a_run_wide_failure_is_an_infra_error(subject, tmp_path):
+    """docs/run-directories.md: a cell that "stopped on a run-wide failure" (arms.v1 terminated) is infra_error."""
+    from dokimi.eval.cells import MatrixCellDescriptor
+
+    cell = MatrixCellDescriptor(name="cell-a", model="m", provider="openai", harness="arms-runner")
+    arms = tmp_path / "arms.json"
+    arms.write_text(json.dumps({"model": "m", "terminated": {"reason": "usage limit"}, "answers": [
+        {"question_id": "q1", "arms": {"baseline": {"answer": "x"}, "docs": {"answer": "y"}}}]}), encoding="utf-8")
+    with open_run(tmp_path, out_dir=tmp_path / "r") as run:
+        run.write_plan(subject_plan(load_subject(subject), questions=["q.json"] * 2, cells=[cell],
+                                    arms=["baseline", "docs"], judge=None, work=None))
+        record_awareness(run, PRODUCTS[0], [cell], ["baseline", "docs"], {"cell-a": arms})
+    cells = load_artifact("result", tmp_path / "r" / "result.v1.json")["cells"][:2]
+
+    assert [(c["status"], c["detail"]) for c in cells] == [
+        ("infra_error", "1 of 1 questions answered; the cell stopped: usage limit")] * 2
 
 
 @pytest.mark.parametrize("path", ["../elsewhere.json", "/abs/elsewhere.json", "."])

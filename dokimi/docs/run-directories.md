@@ -119,7 +119,9 @@ A planned cell is one awareness arm of one matrix cell over one product's
 questions (arm `<matrix cell>/<arm>`, task the product), and one work harness
 on one task and rep (arm `work/<harness>`). An awareness arm has no verdict of
 its own, so a cell whose arm answered a question is `inconclusive` and one that
-answered none is `infra_error`. A work cell is `pass` or `fail` by its
+answered none, or whose matrix cell stopped on a run-wide failure, is
+`infra_error`. Each matrix cell is recorded once its file is saved, so a stop in
+a later cell keeps it. A work cell is `pass` or `fail` by its
 verifier, `infra_error` when the row has no verdict, `not_run` under
 `--work-dry-run`. A run-wide failure in an arms cell (a usage limit, no login)
 exits 1, so the run ends `incomplete` by its cells, with no `stop`.

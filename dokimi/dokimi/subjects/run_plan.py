@@ -10,6 +10,7 @@ harness on one task and rep (arm ``work/<harness>``). Layout: ``docs/run-directo
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -83,23 +84,27 @@ def subject_plan(descriptor: SubjectDescriptor, *, questions: list[str], cells: 
 
 
 def record_awareness(run: RunDir, product: str, cells: list[MatrixCellDescriptor], arms: list[str],
-                     rollup: dict[str, Any]) -> None:
-    """Give each awareness cell of ``product`` the status its matrix cell's ``arms.v1`` file shows:
-    ``inconclusive`` (measured, no verdict) when the arm answered a question, ``infra_error`` when
-    it answered none. A matrix cell the rollup does not name stays ``not_run``."""
-    from dokimi.records import load
+                     saved: dict[str, Path]) -> None:
+    """Give each awareness cell of ``product`` the status its matrix cell's ``arms.v1`` file (``saved``, by
+    matrix cell name) shows: ``inconclusive`` (measured, no verdict) when the arm answered a question,
+    ``infra_error`` when it answered none or the cell stopped on a run-wide failure. A matrix cell with
+    no file stays ``not_run``."""
+    from dokimi.records import read
 
-    ran = {row.get("matrix_cell"): row for row in rollup.get("cells", [])}
     for cell in cells:
-        row = ran.get(cell.name)
-        if row is None:
+        path = saved.get(cell.name)
+        if path is None:
             continue
-        answers = list(load(row["artifact"], section="answers"))
+        data = json.loads(path.read_text(encoding="utf-8"))
+        answers = list(read(data, source=str(path), section="answers"))
+        stopped = data.get("terminated")
         for arm in arms:
             answered = sum(1 for rec in answers if (a := rec.answer(arm)) is not None and a.text and not a.error)
-            status = "inconclusive" if answered else "infra_error"
-            run.record_cell(_awareness_cell(cell, arm, product)["cell_id"], status, model=row.get("model"),
-                            detail=f"{answered} of {len(answers)} questions answered; {NO_VERDICT}")
+            status = "inconclusive" if answered and not stopped else "infra_error"
+            detail = f"{answered} of {len(answers)} questions answered; " + (
+                f"the cell stopped: {stopped.get('reason')}" if stopped else NO_VERDICT)
+            run.record_cell(_awareness_cell(cell, arm, product)["cell_id"], status, model=data.get("model"),
+                            detail=detail)
 
 
 def record_work(run: RunDir, task_runs: dict[str, Any], model: str | None, *, dry_run: bool) -> None:
