@@ -36,6 +36,7 @@ _NAME = re.compile(rf"{_SEGMENT}(?:/{_SEGMENT})*")
 MAX_NAME = 128
 _DEVICES = frozenset({"CON", "PRN", "AUX", "NUL", *(f"{p}{d}" for p in ("COM", "LPT") for d in range(10))})
 _HEAD = 256  # a pointer is one run id (at most 128 characters) and a newline
+_CANNOT_MAKE = frozenset({errno.EROFS, errno.EACCES, errno.EPERM})  # a store no save can lock either
 
 
 def check_name(name: str) -> str:
@@ -94,18 +95,27 @@ def locked(root: Path) -> Iterator[None]:
 
 
 @contextlib.contextmanager
-def read_locked(root: Path) -> Iterator[None]:
-    """Hold the lock shared (POSIX; exclusive on Windows) once a save has made it, and make no file:
-    Windows refuses to replace or remove a pointer a reader holds open, so a read must not overlap
-    a save or rm. Raises ``InputError`` as :func:`locked` does."""
+def read_locked(root: Path) -> Iterator[bool]:
+    """Yield whether there is a store to read, holding its lock shared (POSIX; exclusive on Windows)
+    while it is read: Windows refuses to replace or remove a pointer a reader holds open, so a read
+    must not overlap a save or rm. With no store it yields ``False`` and makes nothing: the store is
+    empty then, before the first save. A store with no ``.lock`` (written by hand) gets one, so no
+    first save slips in while it is read; where none can be made (a read-only store) it is read
+    without one, as no save can lock it either. Raises ``InputError`` as :func:`locked` does."""
     directory = store(root)
     fd: int | None
     try:
         fd = _take(directory, os.O_RDONLY, shared=True)
-    except FileNotFoundError:  # no save yet, or no store
-        fd = None
+    except FileNotFoundError:
+        try:
+            fd = _take(directory, os.O_RDWR | os.O_CREAT, shared=True, passed=_CANNOT_MAKE)
+        except FileNotFoundError:  # no store: O_CREAT makes no directory
+            yield False
+            return
+        except OSError:
+            fd = None
     try:
-        yield
+        yield True
     finally:
         if fd is not None:
             _release(fd)
@@ -118,14 +128,17 @@ def _cannot_lock(directory: Path, exc: OSError) -> InputError:
     return InputError(f"{plain(directory.as_posix())}/: cannot lock: {reason}")
 
 
-def _take(directory: Path, flags: int, shared: bool) -> int:
+def _take(directory: Path, flags: int, shared: bool, passed: frozenset[int] = frozenset()) -> int:
     """Open ``directory/.lock`` with ``flags`` and lock it. Raises ``FileNotFoundError`` for a missing
-    one, the caller's to judge, and ``InputError`` (:func:`_cannot_lock`) for any other failure."""
+    one and ``OSError`` when opening fails with an errno in ``passed``, the caller's to judge, and
+    ``InputError`` (:func:`_cannot_lock`) for any other failure."""
     try:  # O_NONBLOCK: a FIFO would wait for a writer; flock blocks regardless of it
         fd = _open_unlinked(directory / LOCK, flags | getattr(os, "O_NONBLOCK", 0))
     except FileNotFoundError:
         raise
     except OSError as exc:
+        if exc.errno in passed:
+            raise
         raise _cannot_lock(directory, exc) from exc
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
@@ -275,11 +288,12 @@ def read_all(root: Path) -> Listing:
 
 
 def listed(root: Path) -> Listing:
-    """:func:`read_all` holding the lock once a save has made it: Windows refuses to replace or
-    remove a pointer a reader holds open, so a list must not overlap a save or rm. It makes no file.
-    Raises ``InputError`` as :func:`read_all` does, and when the lock cannot be taken."""
-    with read_locked(root):
-        return read_all(root)
+    """:func:`read_all` under :func:`read_locked`: Windows refuses to replace or remove a pointer a
+    reader holds open, so a list must not overlap a save or rm. It makes ``.lock`` in a store that
+    has none, and nothing where there is no store. Raises ``InputError`` as :func:`read_all` does,
+    and when the lock cannot be taken."""
+    with read_locked(root) as present:
+        return read_all(root) if present else Listing()
 
 
 def held_runs(root: Path) -> dict[str, str]:

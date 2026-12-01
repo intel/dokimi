@@ -198,12 +198,48 @@ def test_list_does_not_wait_for_another_reader_of_the_lock(root):
     assert f"main  {A}" in out
 
 
-def test_list_takes_no_lock_before_a_save_made_one_and_makes_no_file(root, monkeypatch, capsys):
-    # docs/runs.md: list reads only; a store written by hand has no .lock yet
+def test_list_in_a_store_written_by_hand_makes_the_lock_it_reads_under(root, monkeypatch, capsys):
+    # docs/runs.md: a store written by hand has no .lock yet; without one a first save could
+    # replace a pointer while list holds it open
     (root / ".baselines").mkdir()
     (root / ".baselines" / "main").write_text(A + "\n", encoding="utf-8")
 
-    assert _run(monkeypatch, capsys, "baseline", "list")[0] == 0
+    code, out, _ = _run(monkeypatch, capsys, "baseline", "list")
+
+    assert code == 0 and f"main  {A}" in out
+    assert sorted(os.listdir(root / ".baselines")) == [".lock", "main"]
+
+
+@pytest.mark.parametrize("argv, said", [
+    (["baseline", "list"], "0 baselines under results/\n"),
+    (["gc", "--older-than", "0d", "--keep-baselines", "--dry-run"], "would remove 2 runs older than 0d"),
+])
+def test_a_read_with_no_store_reads_no_pointer_and_makes_nothing(root, monkeypatch, capsys, argv, said):
+    # docs/runs.md: before the first save there is nothing to read; a pointer a save makes meanwhile
+    # is not read without the lock
+    def forbidden(path):
+        raise AssertionError("read the store before it was there")
+    monkeypatch.setattr(baseline, "read_all", forbidden)
+
+    code, out, _ = _run(monkeypatch, capsys, *argv)
+
+    assert code == 0 and said in out
+    assert not (root / ".baselines").exists()
+
+
+@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0,
+                    reason="root writes into a read-only directory; Windows has no such mode")
+def test_list_reads_a_read_only_store_without_a_lock(root, monkeypatch, capsys):
+    # docs/runs.md: where no .lock can be made no save can lock either, so list reads without one
+    (root / ".baselines").mkdir()
+    (root / ".baselines" / "main").write_text(A + "\n", encoding="utf-8")
+    (root / ".baselines").chmod(0o555)
+    try:
+        code, out, _ = _run(monkeypatch, capsys, "baseline", "list")
+    finally:
+        (root / ".baselines").chmod(0o755)
+
+    assert code == 0 and f"main  {A}" in out
     assert os.listdir(root / ".baselines") == ["main"]
 
 

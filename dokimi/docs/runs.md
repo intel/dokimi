@@ -209,7 +209,7 @@ answers.v1  onetbb   gpt-6.1-sol        2026-10-28 09:40  onetbb_r7/answers/onet
   holds is not known. While it removes, `gc` holds the baselines' lock
   (`.baselines/.lock`, made if missing), so a `runs baseline save` waits and then
   finds the run gone instead of pointing at it. With `--dry-run` it reads the
-  pointers under the lock as `runs baseline list` does, and makes no file.
+  pointers under the lock as `runs baseline list` does.
 - An entry under the root that cannot be read may be the newest artifact of a run,
   so while one is there `runs gc` removes nothing and exits 2, naming the first. `runs
   rm RUN_ID` removes the run and leaves such an entry in place, counted as `runs list`
@@ -286,9 +286,12 @@ saved baseline skill/a@main -> 20261029T140211Z-3f9a0c1e (1 artifact); before: 2
   `run_id`; a file over 256 bytes cannot be read. `SAVED` is its mtime. A save replaces the file in one step, and saves and
   removals hold `.baselines/.lock`, so the compare and the swap are one step for every
   process on the machine (on a network file system only as far as it honours
-  `flock`). `list` holds it too once a save has made it (shared, where the platform
-  allows), since Windows refuses to replace or remove a pointer a reader holds open;
-  it makes no file. A `.baselines` that is a link (a symlink or a junction) is neither read
+  `flock`). `list` holds it too (shared, where the platform allows), since Windows
+  refuses to replace or remove a pointer a reader holds open: in a store with no
+  `.lock` (one written by hand) it makes it, so no first save can replace a pointer
+  it reads. With no `.baselines/` it reads nothing and makes nothing; in one where
+  no `.lock` can be made (read-only) it reads without one, as no save can lock
+  there either. A `.baselines` that is a link (a symlink or a junction) is neither read
   nor changed, wherever it leads: every `runs baseline` command, and `runs gc
   --keep-baselines`, exits 2. Through a link out of the root, to the root or to a
   run's directory, `save` and `rm` would write or remove files there.
@@ -318,8 +321,8 @@ saved baseline skill/a@main -> 20261029T140211Z-3f9a0c1e (1 artifact); before: 2
 
 On a file system that does not lock (`flock` fails with `ENOLCK`, as on an NFS
 mount with no lock daemon), every command that takes `.baselines/.lock` exits 2
-(`cannot lock: No locks available`): `save` and `rm`, and once a save has made
-the lock, `list` and `runs gc --keep-baselines`, `--dry-run` too. `list` refuses
+(`cannot lock: No locks available`): `save` and `rm`, and while a `.baselines/`
+is there, `list` and `runs gc --keep-baselines`, `--dry-run` too. `list` refuses
 rather than read without the lock, since a read it does not hold the lock for
-is the one a save on Windows fails on; before the first save there is no lock
-and it reads as on any file system.
+is the one a save on Windows fails on; with no `.baselines/` there is nothing to
+read and it lists no baseline.

@@ -349,10 +349,10 @@ def cmd_runs_rm(args: argparse.Namespace) -> None:
             lambda verb: _rm_text(removal, verb, run_id))
 
 
-def _baselines_held(root: Path) -> dict[str, str]:
-    """The runs the pointers under ``root`` hold and, after them, those of the copies ``baseline
-    save`` listed in its manifest."""
-    held = baseline.held_runs(root)
+def _baselines_held(root: Path, pointers: bool) -> dict[str, str]:
+    """The runs the pointers under ``root`` hold (with ``pointers``: there is a store to read) and,
+    after them, those of the copies ``baseline save`` listed in its manifest."""
+    held = baseline.held_runs(root) if pointers else {}
     for run_id, name in _manifest_held().items():
         held.setdefault(run_id, name)
     return held
@@ -390,15 +390,15 @@ def cmd_runs_gc(args: argparse.Namespace) -> None:
     exists = root.exists()
     # a save waits for the lock, so it cannot point at a run gc is removing; a dry run only reads
     # the pointers, under the shared lock, as list does (docs/runs.md)
-    lock: contextlib.AbstractContextManager = contextlib.nullcontext()
+    lock: contextlib.AbstractContextManager[bool | None] = contextlib.nullcontext(exists)
     if exists and args.keep_baselines:
         lock = baseline.read_locked(root.path) if args.dry_run else baseline.locked(root.path)
-    with lock:
-        _gc(args, root.path, exists)
+    with lock as pointers:  # locked() makes the store; read_locked() says if there is one
+        _gc(args, root.path, exists, pointers is not False)
 
 
-def _gc(args: argparse.Namespace, root: Path, exists: bool) -> None:
-    held = _baselines_held(root) if args.keep_baselines else {}
+def _gc(args: argparse.Namespace, root: Path, exists: bool, pointers: bool) -> None:
+    held = _baselines_held(root, pointers) if args.keep_baselines else {}
     cutoff = time.time() - args.older_than.total_seconds()
     removal = plan_gc(root, cutoff, held) if exists else Removal(root=root)
     age = f"{args.older_than.days}d"
