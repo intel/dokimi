@@ -262,6 +262,66 @@ def test_blocked_stop_hook_is_not_a_tool_call():
     assert (only.calls(), only.failed_calls()) == (0, 0) and only.kinds() == ["Hook:Stop"]
 
 
+def _stop_feedback():
+    return json.dumps({"type": "user", "parent_tool_use_id": None, "message": {
+        "content": [{"type": "text", "text": "Stop hook feedback:\n[sh hook]: Not done"}]}})
+
+
+STOP_ERROR = json.dumps({"type": "system", "subtype": "notification", "key": "stop-hook-error",
+                         "text": "stop hook problem \u00b7 ctrl+o to see"})
+
+
+def test_stop_hook_that_could_not_run_is_a_failed_error_step():
+    """The Stop hook command did not start (a path that does not resolve from the shell's cwd):
+    no feedback reaches the agent, only the stop-hook-error notification. Counted as a failed step,
+    not as a hook that passed."""
+    run = parse_run(_trace(EDIT) + "\n" + STOP_ERROR)
+    assert run.kinds() == ["Edit", "Hook:Stop-error"] and run.events[-1].failed
+    assert (run.calls(), run.failed_calls()) == (1, 0)
+
+
+def test_blocked_stop_notification_is_not_an_error():
+    """A blocking hook prints its feedback and then the same notification: one Hook:Stop step only."""
+    run = parse_run(_trace(EDIT) + "\n" + _stop_feedback() + "\n" + STOP_ERROR)
+    assert run.kinds() == ["Edit", "Hook:Stop"]
+
+
+def test_error_in_a_later_stop_is_its_own_step():
+    """A stop that was blocked, then a later stop where the hook could not run."""
+    raw = "\n".join([_trace(EDIT), _stop_feedback(), STOP_ERROR,
+                     json.dumps({"type": "assistant", "parent_tool_use_id": None, "message": {
+                         "content": [{"type": "text", "text": "ok"}]}}), STOP_ERROR])
+    assert parse_run(raw).kinds() == ["Edit", "Hook:Stop", "Hook:Stop-error"]
+
+
+def test_subagent_message_does_not_end_a_blocked_stop():
+    """A background Task still writing between the feedback and its notification: one step only."""
+    sub = json.dumps({"type": "assistant", "parent_tool_use_id": "toolu_task", "message": {
+        "content": [{"type": "text", "text": "still working"}]}})
+    raw = "\n".join([_trace(EDIT), _stop_feedback(), sub, STOP_ERROR])
+    assert parse_run(raw).kinds() == ["Edit", "Hook:Stop"]
+
+
+def test_subagent_stop_hook_error_is_not_a_main_step():
+    sub_error = json.dumps({**json.loads(STOP_ERROR), "parent_tool_use_id": "toolu_task"})
+    assert parse_run(_trace(EDIT) + "\n" + sub_error).kinds() == ["Edit"]
+
+
+def test_main_message_ends_a_blocked_stop_without_its_notification():
+    """A blocked stop with no notification, then the agent answers: the next stop's error is a step."""
+    main_msg = json.dumps({"type": "assistant", "parent_tool_use_id": None, "message": {
+        "content": [{"type": "text", "text": "ok"}]}})
+    raw = "\n".join([_trace(EDIT), _stop_feedback(), main_msg, STOP_ERROR])
+    assert parse_run(raw).kinds() == ["Edit", "Hook:Stop", "Hook:Stop-error"]
+
+
+def test_subagent_message_does_not_hide_a_lone_stop_error():
+    sub = json.dumps({"type": "assistant", "parent_tool_use_id": "toolu_task", "message": {
+        "content": [{"type": "text", "text": "still working"}]}})
+    raw = "\n".join([_trace(EDIT), sub, STOP_ERROR])
+    assert parse_run(raw).kinds() == ["Edit", "Hook:Stop-error"]
+
+
 def test_quoted_newlines_stay_one_command():
     cmd = 'cd /w && python3 -c "\nfrom a import b\n# note\nprint(b(1); 2)\n" && make check \\\n  -j2\n# done'
     assert _run("r", ("Bash", {"command": cmd})).kinds() == ["Bash:python3", "Bash:make"]

@@ -451,6 +451,21 @@ def test_a_help_flag_that_is_the_value_of_env_u_does_not_hide_the_install():
     assert _choice_of("sudo env --help pip install scipy") == []
 
 
+def test_a_name_plus_assignment_before_the_install_is_recorded():
+    assert _choice_of("PATH+=:/opt/bin pip install scipy") == [("scipy", "install", None)]
+    assert _choice_of("env PATH+=:/opt/bin pip install scipy") == [("scipy", "install", None)]
+    assert _choice_of("X+=1 py -m pip install scipy") == [("scipy", "install", None)]
+
+
+def test_a_name_plus_assignment_before_exit_still_ends_the_shell():
+    assert _choice_of("X+=1 exit && pip install scipy") == []
+
+
+@pytest.mark.parametrize("text", ["py -m pip install scipy", "pypy3 -m pip install scipy"])
+def test_python_m_pip_names_the_same_manager_for_every_launcher(text):
+    assert _choice_of(text) == [("scipy", "install", None)]
+
+
 def test_xargs_with_an_arg_file_runs_pip_even_with_r():
     event = {"kind": "command", "text": "xargs -r -a packages.txt pip install scipy", "rc": 0}
     out = with_choices([event], {"scipy": {"install": ["scipy"]}}, [])
