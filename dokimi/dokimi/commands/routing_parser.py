@@ -69,16 +69,17 @@ def add_skill_sensitivity(skill_sub, positive_int) -> None:
     sens_p.add_argument("--model", default=None, required=True,
                         help="The model that picks from the cards (required: the sentence effect is measured "
                              "through its choice)")
-    sens_p.add_argument("--provider", default=DEFAULT_ANSWER_PROVIDER, choices=PROVIDERS)
+    sens_p.add_argument("--provider", default=DEFAULT_ANSWER_PROVIDER, choices=PROVIDERS,
+                        help="Provider for the model that selects a skill")
     cli_flags.add(sens_p, "tokens", "--max-output-tokens", metavar="N", type=positive_int, default=None,
-                  dest="max_tokens")
+                  dest="max_tokens", help="Maximum output tokens per selection call")
     sens_p.add_argument("--seed", type=int, default=0,
                         help="Seeds the card order (the same permutation in every arm) and the bootstrap")
     cli_flags.add(sens_p, "reps", "--reps", type=positive_int, default=1, dest="repeats", metavar="N",
                   help="Ask the model N times per query per arm; N times the calls")
     cli_flags.add(sens_p, "dry_run", "--dry-run", action="store_true", dest="estimate_only",
                   help="Print the calls and list-price expected_usd of the run, as JSON, and make no call")
-    sens_p.add_argument("--out", default=None)
+    sens_p.add_argument("--out", default=None, help="Path for the sentence sensitivity result JSON")
     add_spend_cap(sens_p)
     # Not offered here (headings would set the skill's own relevance); routing_queries reads the attribute.
     sens_p.set_defaults(func=stops_at_cap(cmd_skill_sensitivity), queries_from_headings=False)
