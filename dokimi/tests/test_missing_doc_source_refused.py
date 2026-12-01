@@ -10,6 +10,7 @@ exit 2 through `cli.main`, before a client, an `Answerer` or a pipeline step is 
 from __future__ import annotations
 
 import argparse
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -106,6 +107,62 @@ def test_evaluate_exits_2_on_a_missing_doc_source_before_any_step(tmp_path, monk
     assert f"Error: doc source path does not exist: local:{missing}" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize(("prefix", "sub"), [("local", ""), ("okf", ""), ("local", "/questions"), ("okf", "/reports")])
+def test_evaluate_refuses_a_missing_doc_source_that_the_output_directory_would_create(tmp_path, monkeypatch, capsys,
+                                                                                      prefix, sub):
+    monkeypatch.setattr(pipeline_mod, "create_doc_source_client", _unreached("a doc-source client"))
+    out_dir = tmp_path / "run"
+
+    code = _main(monkeypatch, "evaluate", "--product", "Lib", "--description", "d",
+                 "--out-dir", str(out_dir), "--doc-source", f"{prefix}:{out_dir}{sub}")
+
+    assert code == 2
+    assert "doc source path does not exist" in capsys.readouterr().err
+    assert not out_dir.exists()
+
+
+def test_pipeline_run_refuses_a_missing_doc_source_before_any_step(tmp_path, monkeypatch):
+    monkeypatch.setattr(pipeline_mod.EvaluationPipeline, "_read_question_inputs", _unreached("the first step"))
+    missing = tmp_path / "nope"
+    pipeline = pipeline_mod.EvaluationPipeline(product="Lib", description="d", output_dir=tmp_path / "run",
+                                               doc_source=f"local:{missing}")
+
+    with pytest.raises(InputError, match=re.escape(f"doc source path does not exist: local:{missing}")):
+        pipeline.run(concurrency=1)
+
+
+def test_evaluate_exits_2_on_an_input_error_from_the_pipeline(tmp_path, monkeypatch, capsys):
+    docs = tmp_path / "docs"
+    docs.mkdir()
+
+    def run(self, **kwargs):
+        raise InputError("No questions to answer")
+
+    monkeypatch.setattr(pipeline_mod.EvaluationPipeline, "run", run)
+
+    code = _main(monkeypatch, "evaluate", "--product", "Lib", "--description", "d",
+                 "--out-dir", str(tmp_path / "run"), "--doc-source", f"local:{docs}")
+
+    assert code == 2
+    assert "Error: No questions to answer" in capsys.readouterr().err
+
+
+def test_evaluate_exits_1_on_a_plain_value_error_from_the_pipeline(tmp_path, monkeypatch, capsys):
+    docs = tmp_path / "docs"
+    docs.mkdir()
+
+    def run(self, **kwargs):
+        raise ValueError("bad artifact")
+
+    monkeypatch.setattr(pipeline_mod.EvaluationPipeline, "run", run)
+
+    code = _main(monkeypatch, "evaluate", "--product", "Lib", "--description", "d",
+                 "--out-dir", str(tmp_path / "run"), "--doc-source", f"local:{docs}")
+
+    assert code == 1
+    assert "Pipeline failed: bad artifact" in capsys.readouterr().err
+
+
 def test_evaluate_runs_its_first_step_on_an_existing_doc_source(tmp_path, monkeypatch):
     class Reached(Exception):
         pass
@@ -129,7 +186,7 @@ def test_a_local_arm_with_a_missing_path_is_refused_when_built(tmp_path, monkeyp
     missing = tmp_path / "nope"
     source = spec.split(":", 1)[1] + str(missing)
 
-    with pytest.raises(InputError, match=f"doc source path does not exist: {source}"):
+    with pytest.raises(InputError, match=re.escape(f"doc source path does not exist: {source}")):
         create_treatment(spec + str(missing))
 
 

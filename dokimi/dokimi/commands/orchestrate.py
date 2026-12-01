@@ -28,6 +28,7 @@ from dokimi.utils import InputError
 
 def cmd_evaluate(args: argparse.Namespace) -> None:
     """Run full evaluation pipeline (orchestrator)."""
+    from dokimi.mcp.factory import require_local_doc_source
     from dokimi.orchestrator import EvaluationPipeline
 
     if not getattr(args, "repo", None) and not getattr(args, "description", None):
@@ -58,6 +59,8 @@ def cmd_evaluate(args: argparse.Namespace) -> None:
         context="evaluate",
     )
 
+    # #1368: before the pipeline creates the output directories, one of which may be the source path
+    require_local_doc_source(getattr(args, "doc_source", "context7"))
     # Create pipeline; it checks --questions and creates the output directories
     try:
         pipeline = EvaluationPipeline(
