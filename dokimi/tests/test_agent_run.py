@@ -231,6 +231,22 @@ def test_unusable_checker_output_leaves_no_points(tmp_path, monkeypatch, checker
     assert session["points"] is None and not session["false_success"]
 
 
+def test_runner_permission_error_is_inconclusive(tmp_path, monkeypatch):
+    monkeypatch.setenv("LITELLM_KEY", "test-route-credential")
+
+    def execute(argv, **kwargs):
+        if argv[1:3] == ["-m", "venv"]:
+            return _done(argv)
+        raise PermissionError("agent executable is not executable")
+
+    output = Run([_task(tmp_path / "tasks")], [Agent("codex", "m")],
+                 Route("litellm", None, "LITELLM_KEY"), "host", 1, tmp_path / "runs",
+                 runner=execute).execute()
+    [session] = output["sessions"]
+    assert session["verdict"] == "INCONCLUSIVE"
+    assert session["reason"] == "runner could not prepare or launch the session"
+
+
 def test_bedrock_and_responses_routes_keep_keys_out_of_config_and_arguments(tmp_path, monkeypatch):
     token = "test-bedrock-credential"
     monkeypatch.setenv("TEST_KEY", token)
