@@ -70,6 +70,17 @@ def test_a_json_envelope_report_in_the_tree_is_skipped_too(tmp_path, capsys):
     assert _status(_scan(capsys, root), "old_helper") == "fail"
 
 
+def test_a_report_whose_version_is_json_escaped_is_skipped(tmp_path, capsys):
+    root = _tree(tmp_path, FAIL)
+    first = _scan(capsys, root, "--out", str(root / "reports/bare.json"))
+    escaped = json.dumps({"schema_version": "dokimi.cli.v1", "data": first}).replace("repo_readiness.v1", "repo_readiness\\u002ev1")
+    assert "repo_readiness.v1" not in escaped
+    (root / "reports/bare.json").write_text(
+        (root / "reports/bare.json").read_text(encoding="utf-8").replace("repo_readiness.v1", "repo_readiness\\u002ev1"), encoding="utf-8")
+    (root / "reports/env.json").write_text(escaped, encoding="utf-8")
+    assert _status(_scan(capsys, root), "old_helper") == "fail"
+
+
 def test_an_uncommitted_report_does_not_change_the_next_scan(tmp_path, capsys):
     root = _tree(tmp_path, FAIL)
     first = _scan(capsys, root, "--out", str(root / "out.json"))
@@ -96,6 +107,23 @@ def test_a_manifest_named_with_a_dot_prefix_is_not_read_as_code(tmp_path, capsys
     (root / "AGENTS.md").write_text("Use `repo_manifest`.\n", encoding="utf-8")
     data = _scan(capsys, root, manifest=("--manifest", "./.github//dokimi/./repo.yaml"))
     assert _status(data, "repo_manifest") == "unresolved_identifier"
+
+
+def test_a_dotdot_after_a_link_in_manifest_file_does_not_exclude_the_file_beside_the_link(tmp_path, capsys):
+    files = {k: v for k, v in TREE.items() if k != MANIFEST}
+    root = _write(tmp_path / "repo", {**files, "dir/sub/keep.txt": "x\n", "dir/eval.yaml": TREE[MANIFEST],
+                                      "eval.yaml": "old_helper = 1\n", "AGENTS.md": "Use `old_helper`.\n"})
+    (root / "link").symlink_to("dir/sub", target_is_directory=True)
+    data = _scan(capsys, root, manifest=("--manifest-file", str(root / "link/../eval.yaml")))
+    assert _status(data, "old_helper") == "ok"
+
+
+def test_a_manifest_that_is_a_link_in_the_tree_is_skipped_through_its_target(tmp_path, capsys):
+    files = {k: v for k, v in TREE.items() if k != MANIFEST}
+    root = _write(tmp_path / "repo", {**files, "config/eval.yaml": TREE[MANIFEST], "AGENTS.md": "Use `repo_manifest`.\n"})
+    (root / ".github/dokimi").mkdir(parents=True)
+    (root / MANIFEST).symlink_to("../../config/eval.yaml")
+    assert _status(_scan(capsys, root), "repo_manifest") == "unresolved_identifier"
 
 
 def test_a_deeply_nested_data_file_is_read_as_code(tmp_path, capsys):

@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import argparse
-import os
 import re
 import sys
 from pathlib import Path
@@ -371,7 +370,7 @@ def _manifest_file_in_tree(tree, args: argparse.Namespace) -> tuple[str, ...]:
         return ()
     named = Path(args.manifest_file)
     found = []
-    for candidate in (Path(os.path.abspath(named)), named.resolve()):
+    for candidate in (named if named.is_absolute() else Path.cwd() / named, named.resolve()):  # no `..` collapsing: after a link it names another file
         try:
             found.append(candidate.relative_to(root).as_posix())
         except ValueError:

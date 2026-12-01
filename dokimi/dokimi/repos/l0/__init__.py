@@ -55,6 +55,14 @@ def _is_build_input(path: str) -> bool:
             or name in ("BUILD", "BUILD.bazel", "WORKSPACE", "WORKSPACE.bazel", "MODULE.bazel"))
 
 
+def _link_target(tree: RepoTree, path: str) -> tuple[str, ...]:
+    """The file ``path`` names once links are followed, when the tree has one: a manifest that is a link is read through its target."""
+    try:
+        return (tree.resolve(path),)
+    except SourceError:
+        return ()
+
+
 def scan_repo(tree: RepoTree, manifest: RepoManifest, static: dict[str, Any] | None = None,
               typecheck: Check | None = None, also: tuple[str, ...] = (),
               not_counted: tuple[str, ...] = (), manifest_files: tuple[str, ...] = ()) -> dict[str, Any]:
@@ -73,7 +81,8 @@ def scan_repo(tree: RepoTree, manifest: RepoManifest, static: dict[str, Any] | N
     """
     files = guidance_files(tree, manifest, also)
     scan = Scan(tree, frozenset(manifest.build_systems), repo_url=manifest.source_url, guidance=tuple(files),
-                guidance_globs=manifest.guidance_globs, manifest_paths=(manifest.path, *manifest_files))
+                guidance_globs=manifest.guidance_globs,
+                manifest_paths=(manifest.path, *_link_target(tree, manifest.path), *manifest_files))
     detected = not manifest.build_systems
     if detected:
         scan.adapters = frozenset(detect(scan))

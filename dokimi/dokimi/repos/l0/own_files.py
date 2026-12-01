@@ -25,7 +25,7 @@ def is_own_file(path: str, manifest_paths: frozenset[str]) -> bool:
 def is_scan_report(text: str) -> bool:
     """A ``repo_readiness`` report, bare (``--out``) or inside the CLI envelope (``--json``), wherever it lies."""
     version = SCHEMA_VERSIONS["repo_readiness"]
-    if version not in text or not text.lstrip().startswith("{"):
+    if (version not in text and "\\u" not in text) or not text.lstrip().startswith("{"):  # `.` spells the dot of the version
         return False
     try:
         doc = json.loads(text)
