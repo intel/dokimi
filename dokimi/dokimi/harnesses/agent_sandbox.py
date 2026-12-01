@@ -32,6 +32,7 @@ import logging
 import os
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 from dataclasses import dataclass, field
@@ -234,7 +235,25 @@ class AgentWorkspace:
             return True, exc
 
     def cleanup(self) -> None:
-        shutil.rmtree(self.root, ignore_errors=True)
+        """Remove the root, never raising (it runs in ``finally`` paths): a directory the agent made unlistable or
+        read-only is made searchable and writable first; a tree that is still there is logged with the reason."""
+        pending = [str(self.root)]
+        while pending:
+            here = pending.pop()
+            try:
+                if not stat.S_ISDIR(os.lstat(here).st_mode):  # a symlink is not followed, so never chmod-ed
+                    continue
+                os.chmod(here, 0o700)
+                with os.scandir(here) as entries:
+                    pending.extend(e.path for e in entries if e.is_dir(follow_symlinks=False))
+            except OSError:  # gone, or not ours to change: rmtree below reports what stays
+                continue
+        try:
+            shutil.rmtree(self.root)
+        except FileNotFoundError:
+            pass
+        except OSError as exc:
+            _LOG.warning("work tree %s was not removed: %s", self.root, exc)
 
 
 def default_forbidden(task_path: Path, skill_dirs: Iterable[Path] = (),
