@@ -48,6 +48,8 @@ class _Scan:
         self.text, self.i = command, 0
         self.cur: list[str] = []
         self.quote, self.depth, self.tick, self.test = "", 0, False, 0
+        self.outer: list[tuple[str, int, int]] = []  # the string a `$(` opened in, with the depth and `[[` depth before it
+        self.word, self.word_end = False, -1  # the open quote is in a heredoc delimiter word; where its last quoted piece ended
         self.tick_depth = 0  # the ``$(`` depth the open backtick started at  # mutation-ok[delete-statement]: read only while tick is set, and tick is set together with it
 
     def eat(self, n: int = 1, keep: bool = True) -> None:
@@ -59,16 +61,12 @@ class _Scan:
         """Consume the next piece; return the separator it was, if it was one."""
         ch, nxt = self.text[self.i], self.text[self.i + 1:self.i + 2]
         if self.quote:
-            if ch == "\\" and self.quote == '"' and nxt:
-                self.eat(2)
-            else:
-                self.quote = "" if ch == self.quote else self.quote
-                self.eat()
+            self.in_quote(ch, nxt)
         elif ch == "\\":  # a continued line is dropped; an escaped character is a word character
-            self.eat(2, keep=nxt != "\n")
+            self.eat(2, keep=nxt != "\n" or bool(self.outer))  # inside a string a continued line stays as written
         elif self.comment(ch, nxt):
             pass
-        elif ch in "'\"`" or (ch == "$" and nxt in ("(", "'")) or (self.depth and ch in "()"):
+        elif ch in "'\"`" or (ch == "$" and nxt in ("(", "'")) or (self.depth and (ch in "()" or ch + nxt == "${")):
             self.open_close(ch, nxt)
         elif self.bracket(ch + nxt):
             pass
@@ -83,9 +81,24 @@ class _Scan:
             self.eat()
         return ""
 
+    def in_quote(self, ch: str, nxt: str) -> None:
+        """The next piece of an open string. A ``$(`` in a double-quoted string opens a substitution whose quotes are its own
+        (``"$(echo "a\\nb")"``), unless the string is a heredoc delimiter word."""
+        if ch == "\\" and self.quote == '"' and nxt:
+            self.eat(2)
+        elif ch == "$" and nxt == "(" and self.quote == '"' and not self.word:
+            self.outer.append((self.quote, self.depth, self.test))
+            self.quote, self.depth, self.test = "", self.depth + 1, 0
+            self.eat(2)
+        else:
+            if ch == self.quote and self.word:
+                self.word_end = self.i + 1
+            self.quote = "" if ch == self.quote else self.quote
+            self.eat()
+
     def comment(self, ch: str, nxt: str) -> bool:
         """A ``#`` that starts a word inside ``$(...)`` or backticks: keep the comment up to the newline (up to the closing backtick in backticks), reading no quote or parenthesis in it."""
-        last = self.cur[-1] if self.cur else ""
+        last = next((c for c in reversed(self.cur) if c != "\\\n"), "")  # a continued line kept in a string leaves the word boundary as it was
         starts = last and (last[-1] in _BLANKS or (last == "`" and self.tick)) and last[0] != "\\"  # an escaped blank is a word character; an opening backtick starts a word
         if not (ch == "#" and nxt != ")" and (self.depth or self.tick) and starts):
             return False
@@ -109,7 +122,10 @@ class _Scan:
     def open_close(self, ch: str, nxt: str) -> None:
         """A quote, a backtick, ``$(`` or a parenthesis inside ``$(...)``: track it, keep it."""
         if ch in "'\"":
-            self.quote = ch
+            self.quote, self.word = ch, self.in_delimiter()
+        elif ch == "$" and nxt == "{":  # `${v:-(}`: kept whole, its parenthesis is no substitution's
+            self.eat(_param_end(self.text, self.i) - self.i)
+            return
         elif ch == "`":
             self.tick, self.tick_depth = not self.tick, self.depth
         elif ch == "$" and nxt == "'":  # `$'...'`: kept whole, a backslash escapes the next character
@@ -121,7 +137,51 @@ class _Scan:
             return
         else:
             self.depth += 1 if ch == "(" else -1
+            if self.outer and self.depth == self.outer[-1][1]:  # the `)` that closes a `$(` opened inside a string: back in the string
+                (self.quote, _, self.test), self.word = self.outer.pop(), False
         self.eat()
+
+    def in_delimiter(self) -> bool:
+        """Whether the quote opening here is a piece of a heredoc delimiter word: the word starts at ``<<``,
+        or the quoted piece before it ended where the unquoted ones before this quote start (``<<"a"E"$("``)."""
+        j = self.i
+        while j and self.text[j - 1] not in " \t\n;&|<>()\"'":
+            j -= 1
+        return j == self.word_end or _after_heredoc_operator(self.text, j)
+
+
+def _param_end(text: str, i: int) -> int:
+    """Where the ``${`` that starts at ``i`` ends: past its ``}``, with quotes and nested ``${`` read whole."""
+    d, j, quote = 1, i + 2, ""
+    while j < len(text) and d:
+        ch = text[j]
+        if ch == "\\" and quote != "'":
+            j += 1
+        elif quote != "'" and text[j:j + 2] == "$(":  # `${v:-$(printf })}`: the `}` is the substitution's
+            j = _substitution_end(text, j + 2) - 1
+        elif quote != "'" and ch == "`":
+            j += 1
+            while j < len(text) and text[j] != "`":  # a backslash escapes the next character
+                j += 2 if text[j] == "\\" else 1
+        elif quote:
+            quote = "" if ch == quote else quote
+        elif ch in "'\"":
+            quote = ch
+        elif text[j:j + 2] == "$'":  # `$'\''`: its escaped apostrophe does not close it
+            j = _ansi_c_end(text, j) - 1
+        else:
+            d += (text[j:j + 2] == "${") - (ch == "}")
+            j += text[j:j + 2] == "${"
+        j += 1
+    return min(j, len(text))
+
+
+def _after_heredoc_operator(text: str, i: int) -> bool:
+    """Whether ``<<`` or ``<<-``, not ``<<<``, and blanks come right before ``i``."""
+    while i and text[i - 1] in " \t":
+        i -= 1
+    i -= 1 if text[i - 1:i] == "-" else 0
+    return text[i - 2:i] == "<<" and text[i - 3:i - 2] != "<"
 
 
 def _ansi_c_end(text: str, i: int) -> int:
@@ -217,10 +277,14 @@ def _substitution_end(text: str, j: int) -> int:
         ch = text[j]
         if escaped:
             escaped, blank = False, blank and ch == "\n"  # a continued line leaves the word boundary as it was
+            j += 1
+            continue  # an escaped parenthesis is a word character
         elif ch == "\\" and quote != "'":
             escaped = True
         elif quote:
             quote, blank = ("" if ch == quote else quote), False
+            j += 1
+            continue  # a parenthesis in a string is no closer
         elif ch == "$" and text[j + 1:j + 2] == "'":
             j, blank = _ansi_c_end(text, j), False
             continue
