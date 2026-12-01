@@ -43,14 +43,25 @@ NOT_PATHS: set[tuple[str, str]] = {
     ("arms matrix-run", "--arm"),
     ("arms run", "--arm"),
     ("report eval", "--name"),
+    ("skill novelty analyze", "--model"),
     ("tasks run", "--command-template"),
     ("tasks run", "--tasks"),
     ("trace consistency", "--arm"),
 }
 
+# A path parameter whose declaration says nothing of a path (no name, help, metavar, type or default).
+PATHS: set[tuple[str, str]] = {
+    ("docs compare", "--candidate"),
+}
+
 # A parameter the words of its name and help put in the wrong role: (command, option) -> role.
+# `--artifact` is a bare text file unless it is written `skill:<dir>`, and the harness gives it a bare path.
 ROLES: dict[tuple[str, str], str] = {
     ("eval inspect", "path"): "dir-reader",
+    ("skill novelty analyze", "--artifact"): "file-reader",
+    ("skill novelty atoms", "--artifact"): "file-reader",
+    ("skill novelty probe", "--artifact"): "file-reader",
+    ("skill shorten", "--artifact"): "file-reader",
 }
 
 # What a good file of a reader holds when `{}` is refused first: (command, option) -> text.
@@ -58,11 +69,18 @@ GOOD_CONTENT: dict[tuple[str, str], str] = {
     ("report eval", "--eval"): '{"evaluations": [{"question_id": "q1"}]}',
     ("report generate", "--eval"): '{"evaluations": [{"question_id": "q1"}]}',
     ("report generate", "--questions"): "[]",
+    ("skill novelty probe", "--atoms"): '{"atoms": []}',
+}
+
+# Files a good directory of a reader must hold to be accepted: (command, option) -> {file name: text}.
+GOOD_TREE: dict[tuple[str, str], dict[str, str]] = {
+    ("explore run", "--tasks-root"): {
+        "t.yaml": "id: t\nquery: q\nreferences:\n  - path: a.py\nrepo_root: .\n"},
 }
 
 # The allowlist only shrinks: any row added, deleted or swapped changes this count or digest (#1294), so review sees it.
-ALLOWLIST_ROWS = 51
-ALLOWLIST_DIGEST = "62b8fdc74091"
+ALLOWLIST_ROWS = 48
+ALLOWLIST_DIGEST = "98d781d77eb6"
 
 # Commands whose input refusals are not all exit 2 (docs/quickstart.md, "Exit codes"): they may also exit 1.
 OWN_CODES: dict[str, frozenset[int]] = {
@@ -138,23 +156,38 @@ def _name(action: argparse.Action) -> str:
     return action.option_strings[0] if action.option_strings else action.dest
 
 
+_FILE_SUFFIXES = {".yaml", ".yml", ".json", ".jsonl", ".md", ".toml", ".txt"}
+
+
+def _path_default(default: object) -> bool:
+    """A default such as ``benchmarks/spec.v1.yaml``: a string with a directory part and a file suffix."""
+    return isinstance(default, str) and "/" in default and Path(default).suffix in _FILE_SUFFIXES
+
+
+def _name_words(action: argparse.Action) -> set[str]:
+    """The words of every spelling of the option (``-o`` and ``--out``), or of the operand's name."""
+    return _tokens(" ".join(action.option_strings or [action.dest]).replace("-", " ").replace("_", " "))
+
+
 def _is_path(command: str, action: argparse.Action) -> bool:
     if isinstance(action, (argparse._HelpAction, argparse._VersionAction)) or action.nargs == 0:
         return False
     if action.choices is not None or (command, _name(action)) in NOT_PATHS:
         return False
+    if (command, _name(action)) in PATHS or _path_default(action.default):
+        return True
     if action.type in (int, float) or getattr(action.type, "__name__", "") in {"positive_int", "float", "int"}:
         return False
     if action.type is Path or str(action.metavar).upper() in {"FILE", "PATH", "DIR", "DIRECTORY", "DIR...", "JSON", "YAML", "TOML", "JSONL"}:
         return True
-    if _tokens(_name(action).replace("-", " ").replace("_", " ")) & _NAME_WORDS:
+    if _name_words(action) & _NAME_WORDS:
         return True
     return bool(_HELP_PATH.search(action.help or ""))
 
 
 def _param(command: str, action: argparse.Action) -> Param:
     name = _name(action)
-    words = _tokens(name.replace("-", " ").replace("_", " "))
+    words = _name_words(action)
     text = " ".join(map(str, (action.help, action.metavar, action.default)))
     help_ = (action.help or "").lower()
     writer = bool(words & _WRITER_WORDS) or bool(re.match(r"\s*(write|save|output)", help_)) or "written" in help_
@@ -285,6 +318,8 @@ def _good_value(param: Param, root: Path) -> str:
         target = root / "good" / stem
         if kind == "dir":
             target.mkdir(parents=True, exist_ok=True)
+            for name, text in GOOD_TREE.get((param.command, param.name), {}).items():
+                (target / name).write_text(text, encoding="utf-8")
         else:
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(GOOD_CONTENT.get((param.command, param.name), "{}"), encoding="utf-8")
@@ -293,13 +328,14 @@ def _good_value(param: Param, root: Path) -> str:
     return str(root / "good" / f"{stem}_out")
 
 
-def _outside(fault: str, kind: str, root: Path, outside: Path) -> str:
+def _outside(fault: str, param: Param, root: Path, outside: Path) -> str:
     """A path that leads out of ``root`` to a valid target: a link, a `..` path or an absolute one."""
+    kind = param.role.split("-")[0]
     target = outside / ("t" if kind == "dir" else "t.json")
     if kind == "dir":
         target.mkdir()
     else:
-        target.write_text("{}", encoding="utf-8")
+        target.write_text(GOOD_CONTENT.get((param.command, param.name), "{}"), encoding="utf-8")
     if fault == "link-out-of-root":
         (root / "bad").symlink_to(target)
         return str(root / "bad")
@@ -311,7 +347,7 @@ def _bad_value(case: Case, root: Path, outside: Path) -> str:
     fault, kind = case.fault, case.param.role.split("-")[0]
     bad = root / "bad"
     if fault in {"link-out-of-root", "dotdot", "absolute"}:
-        return _outside(fault, kind, root, outside)
+        return _outside(fault, case.param, root, outside)
     if fault == "directory":
         bad.mkdir()
     elif fault == "not-a-directory":
@@ -384,16 +420,20 @@ def run(command: str, case: Case | None, param: Param | None = None) -> Result:
     for d in (root, outside, home, tools):
         d.mkdir()
     git = shutil.which("git")
-    if git:
-        (tools / "git").symlink_to(git)
     adapter = llm.FakeAdapter(respond=lambda _request: "{}")
     try:
+        if git:
+            try:
+                (tools / "git").symlink_to(git)
+            except (OSError, NotImplementedError):  # no symlink privilege: a copy of the executable serves
+                shutil.copy2(git, tools / Path(git).name)
         value = _bad_value(case, root, outside) if case else (_good_value(param, root) if param else None)
         argv = _argv(command, param, value, root)
         before = _snapshot(base)
         with pytest.MonkeyPatch.context() as patch:
             for key in [k for k in os.environ if _ISOLATED_ENV_DROP.search(k)]:
                 patch.delenv(key)
+            patch.delenv("DOKIMI_RESPONSE_CACHE", raising=False)  # a cached reply hides the request and lands outside
             patch.setenv("PATH", str(tools))
             patch.setenv("HOME", str(home))
             patch.setenv("USERPROFILE", str(home))
@@ -420,7 +460,8 @@ def run(command: str, case: Case | None, param: Param | None = None) -> Result:
 
 
 def _normal(text: str) -> str:
-    return re.sub(r"/[^\s:'\"]*dokimi-faults-[^/\s]*", "<tmp>", text)
+    """``text`` with the temporary directory of a run (``/tmp/...`` or ``C:\\...``) replaced by ``<tmp>``."""
+    return re.sub(r"(?:[A-Za-z]:)?[\\/][^\s:'\"]*dokimi-faults-[^/\\\s]*", "<tmp>", text)
 
 
 def reached(case_result: Result, good: Result) -> bool:

@@ -17,6 +17,8 @@ A case the command answers in the same words as a good value is skipped as not r
 from __future__ import annotations
 
 import hashlib
+import os
+import shutil
 from functools import cache
 from pathlib import Path
 
@@ -120,9 +122,9 @@ def test_the_names_kept_by_hand_still_name_a_command_and_an_option():
     tests/cli_faults.py; a rename of a command or option fails here, on the pull request that renames it."""
     known = faults.commands()
     stale = []
-    for table in (faults.FILLERS, faults.ROLES, faults.GOOD_CONTENT):
+    for table in (faults.FILLERS, faults.ROLES, faults.GOOD_CONTENT, faults.GOOD_TREE):
         stale += [f"{c} {o}" for (c, o) in table if c not in known or o not in faults.options_of(c)]
-    for pair in (*faults.NOT_PATHS, *faults.CONFINED):
+    for pair in (*faults.NOT_PATHS, *faults.CONFINED, *faults.PATHS):
         if pair[0] not in known or pair[1] not in faults.options_of(pair[0]):
             stale.append(" ".join(pair))
     stale += [c for c in (*faults.OWN_CODES, *faults.DOCUMENTED) if c not in known]
@@ -135,13 +137,15 @@ def test_the_commands_the_docs_name_most_often_reach_a_path_parameter():
     assert not [c for c in faults.DOCUMENTED if c not in PARAMS or c in unreached]
 
 
-def test_a_case_is_made_for_each_role():
+def test_a_case_is_made_for_each_role(monkeypatch):
     """#1294: a file reader gets the file faults, a directory reader the directory ones, a writer its own."""
+    monkeypatch.setattr(faults, "SYMLINKS_WORK", True)
+    monkeypatch.setattr(faults, "MODES_ENFORCED", True)
     def faults_of(role: str, *, structured: bool = False, confined: bool = False) -> list[str]:
         return [c.fault for c in faults.cases(Param("c", "--p", False, role, structured, confined))]
 
     reader = faults_of("file-reader")
-    assert {"missing", "directory", "dangling-link", "link-out-of-root", "dotdot", "absolute"} <= set(reader) | {"unreadable"}
+    assert {"missing", "directory", "dangling-link", "link-out-of-root", "dotdot", "absolute"} <= set(reader)
     assert "empty" not in reader and "empty" in faults_of("file-reader", structured=True)
     assert "directory" not in faults_of("dir-reader") and "not-a-directory" in faults_of("dir-reader")
     assert "dotdot" not in faults_of("dir-reader") and "dotdot" in faults_of("dir-reader", confined=True)
@@ -240,3 +244,42 @@ def test_a_good_row_that_no_longer_crashes_is_stale():
     rows = {("report summary", "inputs", "good"): ("formerly crashed", "on")}
     problems, _ = _check_param("report summary", param, rows)
     assert any("no longer crashes" in p for p in problems)
+
+
+def test_a_path_named_by_its_default_or_its_second_spelling_is_found():
+    """#1294: `docs check --spec` has only a path default; `-o/--out` is a writer by its second spelling."""
+    assert "--spec" in {p.name for p in PARAMS["docs check"]}
+    assert "--candidate" in {p.name for p in PARAMS["docs compare"]}
+    for command in ("eval import", "eval score reference"):
+        out = next(p for p in PARAMS[command] if p.name == "-o")
+        assert out.role.endswith("writer"), (command, out.role)
+
+
+def test_the_normaliser_reads_a_windows_temporary_path():
+    """#1294: two runs that differ only in their temporary directory give the same answer on Windows too."""
+    one = Result(2, "", "Error: no spec C:\\Users\\a\\Temp\\dokimi-faults-x1\\root\\s.yaml\n", 0, [])
+    two = Result(2, "", "Error: no spec C:\\Users\\a\\Temp\\dokimi-faults-y2\\root\\s.yaml\n", 0, [])
+    assert not faults.reached(one, two)
+
+
+def test_a_run_without_symlinks_still_finds_git_and_cleans_up(monkeypatch, tmp_path):
+    """#1294: where a symlink cannot be made the run copies `git` and still removes its temporary directory."""
+    def refuse(self, *_a, **_k):
+        raise OSError("A required privilege is not held by the client")
+
+    monkeypatch.setattr(Path, "symlink_to", refuse)
+    monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
+    found = []
+    monkeypatch.setattr(faults.cli, "main", lambda: found.append(shutil.which("git")))
+    faults.run("repo scan", None)
+    assert found and found[0] and Path(found[0]).name.startswith("git")
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_run_ignores_an_inherited_response_cache(monkeypatch, tmp_path):
+    """#1294: `DOKIMI_RESPONSE_CACHE` would hide a model request and write outside the sandbox."""
+    seen = []
+    monkeypatch.setenv("DOKIMI_RESPONSE_CACHE", str(tmp_path))
+    monkeypatch.setattr(faults.cli, "main", lambda: seen.append(os.environ.get("DOKIMI_RESPONSE_CACHE")))
+    faults.run("repo scan", None)
+    assert seen == [None]

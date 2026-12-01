@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
 # Known failures of the bad-path contract (tests/test_cli_fault_contract.py, issue #1294).
 #
 # One row per case: `command | parameter | fault | what fails`. The list only shrinks: a row
@@ -34,7 +37,7 @@ repo hits judge | --labels | dangling-link | exit 2 but leaves the batch's _eval
 repo hits judge | --labels | link-out-of-root | exit 2 but leaves the batch's _eval directory behind
 repo hits judge | --labels | dotdot | exit 2 but leaves the batch's _eval directory behind
 repo hits judge | --labels | absolute | exit 2 but leaves the batch's _eval directory behind
-repo hits sheet | batch_dir | unreadable | exit 5 with a traceback (PermissionError)
+repo hits sheet | batch_dir | unreadable | python <3.14: exit 5 with a traceback (PermissionError)
 repo report | batch_dir | unreadable | exit 5 with a traceback (PermissionError)
 repo skill-reach | --work-dir | unreadable | exit 5 with a traceback (PermissionError)
 report opportunities | inputs | empty | exit 0, nothing on stderr
@@ -43,10 +46,8 @@ report summary | inputs | empty | exit 0, nothing on stderr
 report summary | inputs | invalid-utf8 | exit 0, nothing on stderr
 report summary | inputs | truncated-json | exit 0, nothing on stderr
 skill check | --root | unreadable | python <3.14: exit 5 with a traceback (PermissionError)
-skill novelty analyze | --artifact | not-a-directory | exit 1 after a model call
-skill novelty atoms | --artifact | not-a-directory | exit 1 after a model call
-skill novelty probe | --artifact | not-a-directory | exit 5 with a traceback (KeyError)
-skill shorten | --artifact | not-a-directory | exit 0, nothing on stderr
+skill novelty probe | --out | directory | exit 5 with a traceback (IsADirectoryError)
+skill novelty probe | --out | unwritable-parent | exit 5 with a traceback (PermissionError)
 
 # Commands none of whose path parameters the harness reaches yet.
 catalog repair-receipt | * | unreached | needs a `catalog check --format json` report as its input
@@ -54,7 +55,6 @@ catalog routing | * | unreached | needs --queries-by-skill and --out together, a
 catalog routing-compare | * | unreached | both operands must be saved routing results
 data import docling | * | unreached | needs the ocr extra
 delivery scan | * | unreached | needs --manifest and --tasks together, and files of the right shape
-docs check | * | unreached | needs the benchmark spec file under the working directory
 eval personas discover | * | unreached | needs --repo or --description
 eval score ragas | * | unreached | needs the ragas extra
 evaluate | * | unreached | needs --repo or --description
