@@ -91,10 +91,14 @@ _RM_TARGET = (
 _RM_OPEN = r"\brm" + BLANKS + r"(?:-[^\s;&|]+" + BLANKS + r")*?" + _RM_FLAG + BLANKS
 # `rm` and the flag words after it, none of which holds a `;`, `&` or `|`: an `rm` that ends one of these words (`-x-rm`) reads the words after it, which the first `rm` has read (#1351)
 _RM_CHAIN = r"\brm" + BLANKS + r"(?:-[^\s;&|]+" + BLANKS + r")*+"
+# a flag word with no `;`, `&` or `|`, and one that holds one
+_RM_PLAIN_WORD = r"-[^\s;&|]+" + BLANKS
+_RM_SEPARATOR_WORD = r"-[^\s;&|]*[;&|]\S*" + BLANKS
 # `rm`, flags up to one that holds a `;`, `&` or `|`, then flag words of any kind up to the first recursive one and a target
+# a target starts with no `-`, so none lies among flag words: the flags before the last separator word of that run find none, and the first recursive flag after it tries the target once (#1432)
 _RM_SEPARATED_FLAG = (
     r"\brm" + BLANKS + r"(?>(?:-[^\s;&|]+" + BLANKS + r")*)(?=-[^\s;&|]*[;&|])-\S+" + BLANKS
-    + r"(?:-\S+" + BLANKS + r")*?" + _RM_FLAG + BLANKS + _RM_TARGET)
+    + r"(?:(?:" + _RM_PLAIN_WORD + r")*+" + _RM_SEPARATOR_WORD + r")*+(?:(?!" + _RM_FLAG + BLANKS + r")" + _RM_PLAIN_WORD + r")*+" + _RM_FLAG + BLANKS + _RM_TARGET)
 #: ``rm`` with a recursive flag, then a target among the words. A later `rm` of a segment finds its target only where the first `rm` that has a recursive flag does,
 #: so the scan starts there and no later; a flag word that holds a `;`, `&` or `|` ends the segment inside the flags, which the second branch reads from the `rm` words a chain has not read (#688, #1351).
 RM_RECURSIVE = (
