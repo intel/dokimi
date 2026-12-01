@@ -15,13 +15,21 @@ SPDX-License-Identifier: Apache-2.0
 
 # Content novelty: what does this skill actually *add*?
 
-The arm comparison answers *does this artifact help?* This layer answers the two questions an author
-asks next: **which parts of it help, and which parts are the model repeating back to you?**
+Before editing a long skill, find one passage worth investigating. Dokimi asks a model the same question with and without the skill, grades both answers, and traces the probe back to the passage that supplied it.
 
-Both matter because a skill is not homogeneous. Measured on 33 skills (see
-[skill-novelty-evidence.md](skill-novelty-evidence.md)): for `claude-opus-5`, **70% of what a skill
-says is something the model already produces unprompted**, 21% is genuinely new, and 2% is knowledge
-the model had and the skill destroyed. A single delta cannot separate those three.
+## Plan a first measurement
+
+From the `dokimi/` project directory in a source checkout, estimate a run on the bundled `fastcontext` skill. This step needs no provider credentials.
+
+```bash
+python cli.py skill novelty analyze --artifact skill:data/skills/fastcontext --tier triage --include-resources --dry-run
+```
+
+Read `estimate.paired_probes` for the planned comparisons and `estimate.by_role` for the calls the extractor, answerer and judge would make. The triage tier samples claims and skips shortening. If the estimate fits your budget, [configure the measurement and its spending cap](skill-novelty-walkthrough.md). Once you have graded answers, use [the four outcomes](#the-four-outcomes) to choose a passage. For a degraded answer, inspect the question, both answers and the source wording before proposing an edit. Re-run the same probes on the revision and check important edits on representative tasks.
+
+## Read a measured example
+
+In the 33-skill prototype study, `claude-opus-5` received a passing grade both with and without the skill on **70.0% of 573 paired probes** under lenient grading. Under strict grading that share was **21.6%** on the same probes. The grading rule changes which answers count as already known, so retain the model, probe set and rule when quoting a result. [Study data and grading definitions](skill-novelty-evidence.md#3-what-the-skill-added).
 
 ```mermaid
 flowchart LR

@@ -32,9 +32,9 @@ The checker reads the skill locally and prints `description-no-when` for this fi
 |---|---|
 | [Did documentation quality change?](benchmarking-and-comparison.md#static-documentation-benchmark) | Score a local documentation tree for coverage, freshness, readability and runnable examples. Save the snapshot to compare the next revision. |
 | [Do docs, an MCP source or a skill improve answers?](evaluating-treatments.md) | Give the same questions to a model with and without the context. Compare the judged answers against baseline. |
-| [Which passages in a skill are worth revisiting?](features/skills.md#07-what-did-the-skill-teach) | Probe a model with and without the skill. Inspect the annotated passages where answers improved or degraded. |
-| [Does guidance improve coding task completion?](features/experiments.md#05-run-real-coding-tasks) | Run the same executable tasks under each condition and compare verifier pass rates. |
-| [Do repository instructions match the code?](features/repositories.md#19-check-repository-claims) | Scan the paths, symbols and commands named in guidance files and review findings at their source. |
+| [Which passages in a skill are worth revisiting?](skill-novelty.md#plan-a-first-measurement) | Probe a model with and without the skill. Inspect the annotated passages where answers improved or degraded. |
+| [Does guidance improve coding task completion?](coding-harnesses.md#plan-one-run-from-a-source-checkout) | Run the same executable tasks under each condition and compare verifier pass rates. |
+| [Do repository instructions match the code?](start/repositories.md#follow-one-finding-through-a-fix) | Scan the paths, symbols and commands named in guidance files and review findings at their source. |
 | [What filled the agent’s context window?](features/traces.md#35-inspect-the-context-window) | Inspect a recorded Claude Code trace to see startup load, tool results and compaction. |
 
 [Install Dokimi](start/README.md#install) · [Bring your own evaluation content](external-content.md) · [Browse all features](features/README.md)
