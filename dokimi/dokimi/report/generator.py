@@ -233,7 +233,9 @@ class ReportGenerator:
         q_lookup: Dict[Any, Dict]
     ) -> List[Dict[str, Any]]:
         """
-        Cluster questions by topic (extracted from persona + keywords).
+        Cluster questions by the first ``topics`` and ``personas`` entries of the
+        question file, labelled ``topic / persona``; a question with neither falls
+        back to ``persona_id``, then ``unknown``.
         
         Returns list of clusters with stats.
         """
@@ -243,14 +245,12 @@ class ReportGenerator:
         for e in evaluations:
             q = q_lookup.get(e.question_id, {})
             
-            # Use persona as primary cluster
-            persona_id = q.get("persona_id", "unknown")
-            topic_map[persona_id].append(e)
+            topic_map[_cluster_key(q)].append(e)
         
         # Compute stats per cluster
         clusters = []
         for topic, evals in topic_map.items():
-            clusters.append({"topic": topic, **_arm_means(evals)})
+            clusters.append({"topic": " / ".join(t for t in topic if t), **_arm_means(evals)})
         
         # Sort by delta (worst first)
         clusters.sort(key=lambda x: (x["delta_avg"] is None, x["delta_avg"] or 0.0))
@@ -530,6 +530,20 @@ def _overall_advice(stats: Dict[str, Any]) -> List[str]:
     return ["⚪ **Overall:** Documentation has minimal impact. Consider:",
             "- Improving doc discoverability",
             "- Adding more practical examples"]
+
+
+def _first(value: Any) -> str:
+    """The first entry of a list-valued question field, or "" when there is none."""
+    if isinstance(value, (list, tuple)) and value:
+        return str(value[0])
+    return ""
+
+
+def _cluster_key(question: Dict[str, Any]) -> tuple[str, ...]:
+    """``(topic, persona)`` from the question's lists, kept apart even when one is empty;
+    ``(persona_id,)``, then ``("unknown",)`` when it has neither."""
+    key = (_first(question.get("topics")), _first(question.get("personas")))
+    return key if any(key) else (str(question.get("persona_id") or "unknown"),)
 
 
 def _arm_means(evaluations: Sequence[Record]) -> Dict[str, Any]:

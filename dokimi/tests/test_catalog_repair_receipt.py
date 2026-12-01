@@ -232,6 +232,29 @@ def test_online_fail_on_code_gates_on_the_reported_warning_and_keeps_the_row(tmp
     assert gated["skills"] == plain["skills"] == other_report["skills"]
 
 
+def test_fixing_a_skill_load_error_clears_its_load_error_row(tmp_path, capsys):
+    """A skill missing `description` fails to load (`error` set, no findings); adding it clears a `load-error` row."""
+    skill = tmp_path / "skills" / "demo" / "SKILL.md"
+    skill.parent.mkdir(parents=True)
+    reports = []
+    for text in ("---\nname: demo\n---\nBody.\n", "---\nname: demo\ndescription: Use when testing.\n---\nBody.\n"):
+        skill.write_text(text, encoding="utf-8")
+        args = build_parser().parse_args(
+            ["catalog", "check", "--root", str(tmp_path), "--kind", "skills", "--format", "json"])
+        try:
+            args.func(args)
+        except SystemExit:
+            pass
+        reports.append(tmp_path / f"r{len(reports)}.json")
+        reports[-1].write_text(capsys.readouterr().out, encoding="utf-8")
+
+    _cmd([str(reports[0]), str(reports[1]), "skills/demo/SKILL.md"])
+
+    receipt = json.loads(capsys.readouterr().out)
+    assert [row["code"] for row in receipt["cleared"]] == ["load-error"], receipt
+    assert receipt["counts"] == {"cleared": 1, "added": 0, "retained": 0}
+
+
 def test_a_link_to_a_file_named_like_a_line_number_is_a_different_finding_when_the_name_changes():
     """`line 1.md` and `line 2.md` are file names, not line numbers: the first finding is cleared, the second added."""
     msg = "link '{}' names no file relative to the skill directory; fix the link or add the file"
@@ -258,3 +281,11 @@ def test_a_link_through_a_directory_named_like_a_line_number_is_a_different_find
     assert [r["message"] for r in receipt["cleared"]] == [first]
     assert [r["message"] for r in receipt["added"]] == [second]
     assert receipt["retained"] == []
+
+
+def test_a_skill_error_that_is_not_a_string_is_not_a_report():
+    """`error` is the text of a load failure; a number or object is refused, not turned into a row with `str()`."""
+    bad = {"skills": [{"relpath": "s", "findings": [], "error": {"code": 1}}]}
+
+    with pytest.raises(ValueError, match="not a `catalog check"):
+        repair_receipt(bad, {"skills": []}, "s")
