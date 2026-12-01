@@ -5,8 +5,8 @@
   that made it. `runs export RUN|baseline:NAME > bundle.tgz` writes `run.json`,
   the plan, the result and the run's artifacts as a gzipped tar led by
   `bundle.json` (new schema `run_bundle.v1`), addressed by the plan's
-  `plan_digest` and the result's sha256; one run always exports to the same
-  bytes. `runs import bundle.tgz` writes nothing until every member is a
+  `plan_digest` and the result's sha256, which `bundle.json` gives the same
+  on every machine. `runs import bundle.tgz` writes nothing until every member is a
   regular file at a path `bundle.json` lists with its sha256, under a 256 MiB
   cap, and the run passes its schemas and its plan digest; links, devices,
   FIFOs, absolute and `..` paths are refused. The run goes to

@@ -178,14 +178,15 @@ def manifest(bundle: Bundle) -> dict[str, Any]:
 
 
 def _add(tar: tarfile.TarFile, name: str, data: bytes) -> None:
-    info = tarfile.TarInfo(name)  # mtime 0, owner 0, no names: the same run makes the same bytes
+    info = tarfile.TarInfo(name)  # mtime 0, owner 0, no names: the same run makes the same tar
     info.size, info.mode = len(data), 0o644
     tar.addfile(info, io.BytesIO(data))
 
 
 def write(bundle: Bundle, out: IO[bytes]) -> None:
     """Write ``bundle`` to ``out``: ``bundle.json``, then the run's files by path, with no time, owner
-    or mode of their own, so one run always makes the same bytes."""
+    or mode of their own, so one run always makes the same tar (the gzip bytes are zlib's: another
+    zlib build may compress it to others; ``bundle.json`` stays the same)."""
     text = json.dumps(manifest(bundle), indent=2) + "\n"
     with gzip.GzipFile(filename="", mode="wb", fileobj=out, mtime=0) as zipped, \
             tarfile.open(fileobj=zipped, mode="w|", format=tarfile.PAX_FORMAT) as tar:

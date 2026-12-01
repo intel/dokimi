@@ -334,8 +334,10 @@ saved baseline main -> 20261123T101500Z-1a2b3c4d; before: none
   `dokimi/schemas/run_bundle.v1.json`), then the run's files under `run/`. `bundle.json` names
   the run (`run_id`, `name`), its address, which is the plan's `plan_digest` and the sha256 of
   `result.v1.json` (`result_sha256`), and the sha256 and size of every file. It holds no time,
-  owner or mode, so a run always exports to the same bytes: the same run exported on two
-  machines is one file.
+  owner or mode, so the tar of a run is the same each time. The `.tgz` is the same bytes
+  where the same zlib compresses it; another build (zlib-ng in CPython's Windows builds) may
+  compress it to other bytes. What stays the same on every machine is `bundle.json`: the
+  address and each file's sha256.
 - **`runs import BUNDLE`** reads the bundle into memory and checks all of it before it writes
   anything:
 
