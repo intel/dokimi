@@ -207,14 +207,17 @@ def tokens(segment: str) -> list[str]:
     """Shell words with unquoted operators (``|``, ``>``, ``>>``, ``2>&1``) as their own tokens, so a
     ``>`` or ``|`` inside quotes stays part of a word."""
     held: list[str] = []  # shlex has no ANSI-C quoting: a `$'...'` string is one placeholder word for it, put back after
-    lex = shlex.shlex(_mask(segment, held), posix=True, punctuation_chars=True)
+    mark = next(c for c in map(chr, range(0xE000, 0xF8FF)) if c not in segment)  # a private-use character the segment does not hold, so no word of it reads as a placeholder  # mutation-ok[bump-int]: the range only bounds the search for an unused character
+    masked = _mask(segment, held, mark)
+    lex = shlex.shlex(masked, posix=True, punctuation_chars=True)
     lex.whitespace_split = True
     lex.commenters = ""  # `$#` and `${#x}` are words; comments were already cut by split_commands
     try:
         words = list(lex)
     except ValueError:
-        return segment.split()
-    return [_HELD.sub(lambda m: held[int(m[1])] if int(m[1]) < len(held) else m[0], w) for w in words]
+        words = masked.split()  # an unbalanced quote elsewhere: still one word for each `$'...'` string
+    placeholder = re.compile(f"{mark}(\\d+){mark}")
+    return [placeholder.sub(lambda m: held[int(m[1])], w) for w in words]
 
 
 class _Cases:
@@ -226,20 +229,27 @@ class _Cases:
         self.depths: list[int] = []
         self.patterns: list[bool] = []  # per open block: reading patterns (after `in` or `;;`), not an arm's commands
         self.command = True
+        self.test = False  # inside `[[ ... ]]`, where `case` is an operand
 
     def word(self, text: str, j: int, d: int) -> int:
         """Read the plain word at ``j``, opening a ``case`` or closing one at ``esac``; where it ends (``j``: no word)."""
         m = _PLAIN_WORD.match(text, j)
-        if not m or self.arith:
+        if not m:
             return j
-        after = text[m.end():m.end() + 1]
-        if self.command and m.group() == "case" and after in " \t\n":
+        word, after = m.group(), text[m.end():m.end() + 1]
+        if self.arith or (self.test and word != "]]"):  # `case` is a variable in `$((...))` and an operand in `[[ ... ]]`
+            pass
+        elif self.command and word == "[[" and after in " \t\n":
+            self.test = True
+        elif word == "]]":
+            self.test = False
+        elif self.command and word == "case" and after in " \t\n":
             self.depths.append(d)
             self.patterns.append(True)
-        elif self.command and m.group() == "esac" and self.depths[-1:] == [d] and after in " \t\n;&|<>)`":
+        elif self.command and word == "esac" and self.depths[-1:] == [d] and after in " \t\n;&|<>)`":
             self.depths.pop()
             self.patterns.pop()
-        self.command = self.command and m.group() in _AFTER_KEYWORD
+        self.command = self.command and word in _AFTER_KEYWORD
         return m.end()
 
     def start(self, text: str, j: int) -> None:
@@ -250,8 +260,8 @@ class _Cases:
     def paren(self, text: str, j: int, d: int) -> int:
         """How the character at ``j`` changes the depth ``d`` (a ``case`` pattern's ``)`` changes none), and what a command word follows."""
         ch, prev = text[j], text[j - 1]
-        if ch == "(" and text[j - 2:j] == "$(":
-            self.arith.append(d + 1)  # `$((`: the depth its two parens reach
+        if ch == "(" and prev == "(":
+            self.arith.append(d + 1)  # `$((` or a command's `((`: the depth its two parens reach
         in_case = bool(self.depths) and self.depths[-1] == d
         pattern = bool(self.depths) and self.patterns[-1] and d - self.depths[-1] in (0, 1)  # a `|` here separates patterns
         self.command = ch in ";&(\n`" or (ch == "|" and not pattern) or (self.command and ch.isspace()) or (ch == ")" and in_case)
@@ -304,21 +314,18 @@ def _substitution_end(text: str, j: int, drops: list[int]) -> int:
     return j
 
 
-_HELD = re.compile("\\ue000(\\d+)\\ue001")  # a held `$'...'` string: its index in the list `_mask` was given, between two private-use characters
-
-
-def _hold(piece: str, held: list[str] | None) -> str:
-    """``piece`` as it is, or when ``held`` is given, one placeholder word for it, with the piece appended to ``held``."""
+def _hold(piece: str, held: list[str] | None, mark: str) -> str:
+    """``piece`` as it is, or when ``held`` is given, one placeholder word for it (its index in ``held`` between two ``mark``), with the piece appended to ``held``."""
     if held is None:
         return piece
     held.append(piece)
-    return f"\ue000{len(held) - 1}\ue001"
+    return f"{mark}{len(held) - 1}{mark}"
 
 
-def _mask(text: str, held: list[str] | None = None) -> str:
+def _mask(text: str, held: list[str] | None = None, mark: str = "\ue000") -> str:
     """``text`` with each ``$(...)`` and backtick substitution replaced by one word, so its inner
     spaces, ``;`` and ``&&`` are not read as this command's. With ``held``, each ``$'...'`` string is replaced by
-    one placeholder word too, and appended to ``held``."""
+    one placeholder word too (see `_hold`), and appended to ``held``."""
     out, i, depth, quote = [], 0, 0, ""
     while i < len(text):
         ch = text[i]
@@ -330,7 +337,7 @@ def _mask(text: str, held: list[str] | None = None) -> str:
             quote = "" if ch == quote else quote
         elif ch == "$" and text[i + 1:i + 2] == "'":
             end = _ansi_c_end(text, i)
-            out.append(_hold(text[i:end], held))
+            out.append(_hold(text[i:end], held, mark))
             i = end
             continue
         elif ch in "'\"" and not depth:

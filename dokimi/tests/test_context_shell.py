@@ -174,6 +174,27 @@ def test_a_pattern_esac_keeps_the_substitution_in_one_command_and_a_continued_es
     assert written_files(shell._mask("echo $((case + 1)) > out.txt")) == ["out.txt"]
 
 
+@pytest.mark.parametrize("command", [
+    "echo $( [[ x == x && case == case ]]; echo inner) > out.txt",
+    "echo $( [[ case == x ]]; echo inner) > out.txt",
+    "echo $( ((case + 1)); echo inner) > out.txt",
+    "echo $( (( case + 1 )); echo inner) > out.txt",
+    "echo $( [[ x ]]; case x in x) echo a;; esac; echo inner) > out.txt",
+    "echo $(case x in x) [[ a && case ]] && echo b;; esac) > out.txt",
+    "echo $([[$x; case y in y) echo a;; esac) > out.txt",
+])
+def test_case_in_a_conditional_or_a_bare_arithmetic_command_opens_no_block(command):
+    """Review of #1450: ``case`` is an operand in ``[[ ... ]]`` and a variable in ``((...))``, so no pattern ``)`` is read from the real closer."""
+    assert shell._mask(command) == "echo SUBST > out.txt"
+    assert written_files(command) == ["out.txt"]
+    assert shell.parens(command) == (0, 0)
+
+
+def test_a_long_word_in_an_arithmetic_substitution_is_read_in_linear_time():
+    ratio, result = growth(lambda k: partial(shell._mask, "echo $((" + "a" * k + ")) > out.txt"), 500)
+    assert ratio < GROWTH_LIMIT and result == "echo SUBST > out.txt"
+
+
 def test_a_case_after_a_pipe_in_an_arm_is_a_command_word():
     """In an arm's commands ``|`` is a pipe: the ``case`` after it opens a block whose pattern ``)`` is no closer."""
     command = "echo $(case x in x) echo a | case y in y) echo b;; esac;; z) echo c;; esac) && rm y"
@@ -361,10 +382,20 @@ def test_a_quoted_parenthesis_in_a_substitution_hides_no_redirect():
     ("printf $'a\\\\' $'b' >> out.txt", ["printf", "$'a\\\\'", "$'b'", ">>", "out.txt"]),
     ("printf \"$'a b\" 'c d'", ["printf", "$'a b", "c d"]),
     ("echo \ue0007\ue001 $'a'", ["echo", "\ue0007\ue001", "$'a'"]),
+    ("echo \ue0000\ue001 $'a'", ["echo", "\ue0000\ue001", "$'a'"]),
+    ("echo $'a b' 'unbalanced", ["echo", "$'a b'", "'unbalanced"]),
+    ("echo $'a\\'b' $(c d) 'x", ["echo", "$'a\\'b'", "SUBST", "'x"]),
 ])
 def test_tokens_read_an_ansi_c_string_as_one_word_with_its_text(command, words):
     """#1376: shlex has no ANSI-C quoting, so the escaped apostrophe left a quote open and ``tokens`` fell back to ``str.split``."""
     assert shell.tokens(command) == words
+
+
+@pytest.mark.parametrize("mark", [chr(0xE000), chr(0xE001), chr(0xE002)])
+def test_tokens_leave_a_word_shaped_like_a_placeholder_alone(mark):
+    """Review of #1450: a word the segment already holds in the placeholder's shape is not rewritten into a held string."""
+    word = f"{mark}0{mark}"
+    assert shell.tokens(f"echo {word} $'a b'") == ["echo", word, "$'a b'"]
 
 
 def test_a_shell_write_is_an_edit_for_edit_matchers_only():
