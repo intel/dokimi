@@ -16,6 +16,16 @@ Should you ship the new skill, shorten it, or spend the next afternoon fixing a 
 - **Find out why a repository rule had no effect.** A coding agent missed the build instruction again. Check whether the harness loaded the file, fetched it later or truncated it. Then compare task results under different guidance. [Probe your own repository](start/repositories.md#2-check-that-instructions-reach-the-agent) · [Run a repository evaluation](repo-evaluation-contract.md).
 - **Turn a pile of reports into a fix list.** Bring existing catalog, documentation or evaluation findings together. Dokimi ranks the fixes so you can choose the first change to make, using the evidence you already collected. [Build a ranked list of opportunities](opportunities.md).
 
+## Try a check on a bundled skill
+
+From the `dokimi/` project directory in a source checkout, run:
+
+```bash
+python cli.py skill check --root data/skills fastcontext
+```
+
+The checker reads the skill locally and prints `description-no-when` for this fixture. Its description names the capability but gives the agent no explicit cue for when to select it. You can act on that finding without an API key. To find out whether a revised description changes real selections, [test it against competing skills](features/discovery.md#14-will-it-choose-the-right-skill).
+
 ## Start with your task
 
 | What do you want to find out? | What you need and what you get |
