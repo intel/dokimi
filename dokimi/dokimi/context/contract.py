@@ -107,7 +107,7 @@ def parse_contract(data: Any, where: str = "contract") -> dict[str, Any]:
 
 
 def _unlabelled_write(event: Event) -> bool:
-    return (event.write == "replace" and not event.change and event.directory is None
+    return (event.write == "replace" and not event.change and (event.directory is None or event.dynamic_path)
             and (not event.failed or event.tool not in _WRITE_TOOLS)
             and bool(event.input.get("file_path") or event.input.get("notebook_path")))
 

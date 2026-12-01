@@ -56,10 +56,13 @@ def test_contract_distinguishes_unlabelled_writes_from_verdicts(rule, labelled, 
 
 
 @pytest.mark.parametrize("as_json", [False, True])
-def test_cli_reports_a_contract_it_could_not_check(tmp_path, capsys, monkeypatch, as_json):
+@pytest.mark.parametrize("steps", [
+    [("Bash", {"command": "cd elsewhere"}), ("Bash", {"command": "echo > tests/new.py"})],
+    [("Bash", {"command": 'name=test_new; echo > "tests/$name.py"'})],
+])
+def test_cli_reports_a_contract_it_could_not_check(tmp_path, capsys, monkeypatch, as_json, steps):
     trace = tmp_path / "run.jsonl"
-    trace.write_text(_trace_in_workspace(("Bash", {"command": "cd elsewhere"}),
-                                         ("Bash", {"command": "echo > tests/new.py"})))
+    trace.write_text(_trace_in_workspace(*steps))
     contract = tmp_path / "contract.yaml"
     contract.write_text("actions:\n  new_test: {change: add, file_path: 'tests/'}\nrules:\n  - forbids: new_test\n")
     monkeypatch.setattr(sys, "argv", ["dokimi", "trace", "consistency", str(trace), "--contract", str(contract),
