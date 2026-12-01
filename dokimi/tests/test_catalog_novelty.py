@@ -883,3 +883,22 @@ def test_a_version_change_requires_opt_in_before_replacing_paid_rows(tmp_path, m
     assert rows.read_bytes() == before
     _sweep(root, out, "--max-usd", "5", "--resume", "--rerun-changed")
     assert {row["dokimi_version"] for row in _rows(rows)} == {"changed-version"}
+
+
+def test_the_guide_puts_the_sweep_shares_on_the_line_the_summary_prints_them():
+    """#1305: docs/skill-novelty.md says which summary line holds the known and new shares."""
+    import re
+
+    from dokimi.novelty.sweep import summarize, summary_lines
+
+    rows = [
+        {"key": "a", "name": "a", "status": "ok", "usd": 0.25, "new_lenient": 0.25, "new_strict": 0.5,
+         "tokens": 100, "n_paired": 4},
+        {"key": "b", "name": "b", "status": "partial", "usd": 0.125},
+    ]
+    lines = summary_lines(summarize(rows, None, resamples=50))
+    assert lines[0].startswith("# novelty sweep:") and lines[1].startswith("already known by the model:")
+    text = (Path(__file__).resolve().parent.parent / "docs" / "skill-novelty.md").read_text()
+    bullet = re.search(r"- \*\*Summary\.\*\*(.*?)\n- \*\*", text, re.S).group(1)
+    assert "first line" in bullet and "second line" in bullet
+    assert bullet.index("first line") < bullet.index("count") < bullet.index("second line") < bullet.index("k0.lenient")
