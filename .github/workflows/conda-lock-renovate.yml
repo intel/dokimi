@@ -15,6 +15,10 @@ on:
 permissions:
   contents: read
 
+env:
+  # The paths the solve may change and the push commits: one list for both jobs (the artifact's `path:` globs below name the same files).
+  LOCK_PATHS: ci/conda-lock dokimi/requirements-ci.lock.txt dokimi/requirements-docs.lock.txt dokimi/requirements-mutation.lock.txt dokimi/requirements-fuzz.lock.txt
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -65,7 +69,8 @@ jobs:
       - name: Find the changed locks
         id: changed
         run: |
-          if [ -n "$(git status --porcelain -- ci/conda-lock dokimi/requirements-ci.lock.txt dokimi/requirements-docs.lock.txt dokimi/requirements-mutation.lock.txt dokimi/requirements-fuzz.lock.txt)" ]; then
+          read -ra PATHS <<< "$LOCK_PATHS"
+          if [ -n "$(git status --porcelain -- "${PATHS[@]}")" ]; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
 
@@ -119,7 +124,7 @@ jobs:
             echo "::error::CONDA_LOCK_TOKEN is not set: locks pushed with GITHUB_TOKEN would get no Intel CI run."
             exit 1
           fi
-          PATHS=(ci/conda-lock dokimi/requirements-ci.lock.txt dokimi/requirements-docs.lock.txt dokimi/requirements-mutation.lock.txt dokimi/requirements-fuzz.lock.txt)
+          read -ra PATHS <<< "$LOCK_PATHS"
           mkdir -p ci/conda-lock
           rm -f ci/conda-lock/linux-64-py*.txt
           find "$LOCKS/ci/conda-lock" -maxdepth 1 -type f -name 'linux-64-py*.txt' -exec cp {} ci/conda-lock/ \;

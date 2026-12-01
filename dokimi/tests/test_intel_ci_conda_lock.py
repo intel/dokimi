@@ -525,6 +525,17 @@ def test_the_renovate_workflow_runs_on_every_push_to_renovate_branches() -> None
     assert triggers["push"] == {"branches": ["renovate/**"]}
 
 
+def test_the_changed_and_push_steps_read_one_list_of_lock_paths() -> None:
+    """One `LOCK_PATHS` names what the solve may change and what the push commits: the two steps cannot drift apart."""
+    workflow = _renovate_workflow()
+    paths = workflow["env"]["LOCK_PATHS"].split()
+    assert paths[0] == "ci/conda-lock" and sorted(paths[1:]) == [f"dokimi/{name}" for name in _STACKED]
+    steps = {s["name"]: s for job in workflow["jobs"].values() for s in job["steps"] if "name" in s}
+    for name in ("Find the changed locks", _PUSH_STEP):
+        assert "$LOCK_PATHS" in steps[name]["run"]
+        assert not [p for p in paths[1:] if p in steps[name]["run"]]
+
+
 def _stage_locks(change: str, work: Path, artifact: Path, git, branch: str) -> None:
     """The branch holds linux-64-py3.12.txt and requirements-ci.lock.txt; the artifact (ci/conda-lock/ and dokimi/, as the upload lays it out) holds what the solve job made of them, as `change` says."""
     conda, stacked = artifact / "ci" / "conda-lock", artifact / "dokimi"
@@ -609,7 +620,7 @@ def test_the_renovate_push_commits_only_the_locks_and_never_forces(change: str, 
         git("commit", "-q", "-m", "Renovate rebased", cwd=other)
         git("push", "-q", "origin", f"HEAD:{branch}", cwd=other)
     env = {**base, "PATH": f"{bin_dir}:/usr/bin:/bin", "GH_TOKEN": "" if change == "no token" else "token", "BRANCH": branch,
-           "LOCKS": str(artifact)}
+           "LOCKS": str(artifact), "LOCK_PATHS": _renovate_workflow()["env"]["LOCK_PATHS"]}
     done = subprocess.run(["/bin/bash", "-e", "-c", step["run"]], cwd=work, env=env, capture_output=True, text=True,
                           check=False)
     calls = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
