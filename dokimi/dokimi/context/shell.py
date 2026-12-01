@@ -166,7 +166,7 @@ def _param_end(text: str, i: int) -> int:
         if ch == "\\" and quote != "'":
             j += 1
         elif quote != "'" and text[j:j + 2] == "$(":  # `${v:-$(printf })}`: the `}` is the substitution's
-            j = _substitution_end(text, j + 2) - 1
+            j = _substitution_end(text, j + 2, []) - 1
         elif quote != "'" and ch == "`":
             j += 1
             while j < len(text) and text[j] != "`":  # a backslash escapes the next character

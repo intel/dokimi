@@ -419,6 +419,13 @@ def test_tokens_read_an_ansi_c_string_as_one_word_with_its_text(command, words):
     assert shell.tokens(command) == words
 
 
+def test_a_substitution_in_a_parameter_expansion_in_a_string_is_read_whole():
+    """The `}` inside ``$(printf })`` in ``${v:-...}`` is the substitution's, so the words after it are kept."""
+    assert split_commands('echo "$(echo ${v:-$(printf })})" b; echo c') == [
+        ('echo "$(echo ${v:-$(printf })})" b', ";"), ("echo c", "")]
+    assert written_files('echo "$(echo ${v:-$(printf })})" b > out.txt') == ["out.txt"]
+
+
 @pytest.mark.parametrize("mark", [chr(0xE000), chr(0xE001), chr(0xE002)])
 def test_tokens_leave_a_word_shaped_like_a_placeholder_alone(mark):
     """Review of #1450: a word the segment already holds in the placeholder's shape is not rewritten into a held string."""
