@@ -49,6 +49,13 @@ def test_a_substitution_in_a_string_leaves_the_walk_as_it_found_it(command, firs
     assert split_commands(command) == [(first, "&&"), ("cat AGENTS.md", "")]
 
 
+@pytest.mark.parametrize("default", ["$(printf })", "`printf }`", '"$(printf })"', '"`printf }`"', "'$('", "$(printf '}')"],
+                         ids=["substitution", "backticks", "quoted-substitution", "quoted-backticks", "single-quoted", "quoted-brace-in-substitution"])
+def test_a_brace_in_a_substitution_in_an_expansion_does_not_close_it(default):  # #1395
+    command = f"echo $(echo ${{v:-{default}}}; printf x) && printf DONE"
+    assert split_commands(command) == [(f"echo $(echo ${{v:-{default}}}; printf x)", "&&"), ("printf DONE", "")]
+
+
 @pytest.mark.parametrize("command, first", [
     ('echo "$("$BIN" --version)" && x', 'echo "$("$BIN" --version)"'),
     ('echo "$(echo "say \\"hi\\"")" && x', 'echo "$(echo "say \\"hi\\"")"'),
