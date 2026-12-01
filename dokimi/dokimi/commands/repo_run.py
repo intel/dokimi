@@ -669,7 +669,7 @@ _SOURCE_EXIT = (
     "(clone, fetch, revision) and "
 )
 CHECK_EXIT = _SOURCE_EXIT + "for a task that fails the check, or when no task was checked (every one a suite gap)."
-RUN_EXIT = _SOURCE_EXIT + "for a cell that crashed, a batch budget stop or an incomplete batch."
+RUN_EXIT = _SOURCE_EXIT + "for a cell that crashed or an incomplete batch; exit 3 when the batch budget alone left cells not started."
 
 
 def register(repo_sub, eval_sub, positive_int, source_help: str, cache_help: str) -> None:

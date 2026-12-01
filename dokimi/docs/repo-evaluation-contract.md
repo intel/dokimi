@@ -2619,8 +2619,8 @@ python cli.py repo compare repo-runs/authoring --baseline guidance:none --metric
   once the batch has spent that much, earlier invocations included (kept in
   `_eval/spend.json`), counting the budget of each cell in flight. When the
   batch budget is the only reason a cell was not started, the finished cells
-  keep their `result.json` and the command exits 3 (inconclusive); with a crashed
-  cell or a failed probe too it exits 1 (5 for a cell that crashed of the machinery).
+  keep their `result.json` and the command exits 3 (inconclusive); with a cell
+  error or a failed probe too it exits 1 (5 for a cell that crashed of the machinery).
 - Every container runs with `--security-opt no-new-privileges`, `--cap-drop
   ALL` and a `--pids-limit`, as the caller's uid and gid.
 - `--agent-network` is required while the egress proxy is missing: it gives the
