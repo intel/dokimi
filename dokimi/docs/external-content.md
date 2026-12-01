@@ -427,7 +427,10 @@ numbers in the message left out. A finding that only moved lines is therefore re
 shown at its new line, and a message that changed wording is one cleared row and one
 added row. `counts` are rows, not files: one script with two warnings counts two. A row
 that occurs twice before and once after is cleared once and retained once; among such
-identical findings the receipt does not say which copy cleared. A file that is not a
+identical findings the receipt does not say which copy cleared. A skill that failed to load
+has no findings; its `error` text counts as one `error` row with the code `load-error`, so
+fixing the load failure clears that row. A skill whose `error` is not a string makes the file
+not a report. A file that is not a
 `catalog check` report is a usage error.
 
 ### Network checks (`--online`, opt in)

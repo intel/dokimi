@@ -903,6 +903,19 @@ def test_patch_link_a_run_would_refuse_exits_2_from_eval_check(tmp_path, rev, ta
     assert "p.patch" in exc.err, exc.err
 
 
+@pytest.mark.parametrize("target", ["../../../../../toy/dev/evals/real.patch", "../../real.patch"])
+def test_patch_link_a_run_would_refuse_gives_an_input_error_document_with_json(tmp_path, capsys, target):
+    # #1275: exit 2 reads `error.code` ``input`` in the document, as other exit 2 refusals do
+    root = _patch_link_repo(tmp_path, target)
+    with refusal() as exc:
+        _run_cli(["eval", "check", "--schema-only", "--json", str(root), "--manifest", "dev/evals/repo-eval.yaml"])
+    doc = json.loads(capsys.readouterr().out)
+    assert exc.code == 2
+    assert doc["status"] == "failed"
+    assert doc["error"]["code"] == "input"
+    assert "p.patch" in doc["error"]["message"]
+
+
 def test_patch_link_inside_the_task_directory_is_accepted(tmp_path):
     root = _patch_link_repo(tmp_path, "real.patch")
     _write(root, "dev/evals/tasks/linked/real.patch", "--- a\n+++ b\n")

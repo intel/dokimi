@@ -281,3 +281,11 @@ def test_a_link_through_a_directory_named_like_a_line_number_is_a_different_find
     assert [r["message"] for r in receipt["cleared"]] == [first]
     assert [r["message"] for r in receipt["added"]] == [second]
     assert receipt["retained"] == []
+
+
+def test_a_skill_error_that_is_not_a_string_is_not_a_report():
+    """`error` is the text of a load failure; a number or object is refused, not turned into a row with `str()`."""
+    bad = {"skills": [{"relpath": "s", "findings": [], "error": {"code": 1}}]}
+
+    with pytest.raises(ValueError, match="not a `catalog check"):
+        repair_receipt(bad, {"skills": []}, "s")
