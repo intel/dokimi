@@ -448,7 +448,7 @@ def _substitutions(part: str) -> tuple[list[str], str]:
             i = end + 2
         elif part.startswith("$(", i):
             end = _close_of(part, i + 2)  # counts parentheses: fast, stops at too deep a nesting
-            end = substitution_end(padded, i + 2) - 1 if "case" in part[i + 2:end] else end  # skips a ``case`` pattern's ``)``, so only a body holding ``case`` asks it (always: the 1500-deep nesting test takes 21 s, not 3)
+            end = substitution_end(padded, i + 2) - 1 if "case" in part[i + 2:end] else end  # skips a ``case`` pattern's ``)``, so only a body holding ``case`` asks it
             codes.append(part[i + 2:end])
             rest.append("_substitution_")
             i = end + 1

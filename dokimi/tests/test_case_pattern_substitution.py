@@ -129,3 +129,11 @@ def test_a_case_after_an_arithmetic_expansion_in_a_substitution_is_still_a_case(
 def test_a_nested_and_an_unclosed_substitution_in_a_probe_part_are_read_as_before() -> None:
     assert probes._substitutions("echo $(echo $(echo a)) && rm y") == (["echo $(echo a)"], "echo _substitution_ && rm y")
     assert probes._substitutions("echo $(unclosed && rm y") == (["unclosed && rm y"], "echo _substitution_")
+
+
+def test_the_word_case_after_a_command_in_a_substitution_opens_no_case() -> None:
+    assert [p.text for p in split_script("echo $(echo case x) && rm y")] == ["echo $(echo case x)", "rm y"]
+
+
+def test_an_empty_substitution_ends_at_its_own_paren_in_a_probe_part() -> None:
+    assert probes._substitutions("echo $() && rm y") == ([""], "echo _substitution_ && rm y")

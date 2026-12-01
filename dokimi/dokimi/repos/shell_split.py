@@ -119,9 +119,11 @@ class _Splitter:
     def _case_word(self, i: int) -> str:
         """``case`` or ``esac`` at ``i`` as a command word inside a ``$(``, which opens or closes a ``case`` there;
         ``""`` for any other text."""
+        m = _CASE_WORD.match(self.script, i)
+        if not m or "$(" not in self.opened:  # the text is checked before the open stack, which costs its depth
+            return ""  # mutation-ok[return-none]: the one caller tests the word for truth, and ``None`` and ``""`` are both false
         inner = [frame for frame in self.opened if frame != "("][-1:]
-        m = _CASE_WORD.match(self.script, i) if "$(" in self.opened and inner != ["(("] else None
-        if not m or not self._command_word(i):
+        if inner == ["(("] or not self._command_word(i):
             return ""
         if m.group() == "case":
             self.opened.append("case")
