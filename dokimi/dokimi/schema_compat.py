@@ -91,6 +91,30 @@ def _unconstrained(schema: Any) -> bool:
                               | {"description"})
 
 
+@dataclass
+class _Walk:
+    """State one comparison shares across its nodes: the findings so far, and ``refs``, the
+    fixture values that reach each ``$defs`` entry through a ``$ref``, so a definition is
+    checked against what flows into it."""
+
+    diff: Diff
+    refs: dict[str, list[Any]]
+
+
+@dataclass(frozen=True)
+class _Node:
+    """One ``(old, new)`` pair under ``path``. ``seen``: the fixture's values at this node."""
+
+    path: str
+    old: Any
+    new: Any
+    seen: list[Any]
+
+    @property
+    def where(self) -> str:
+        return self.path or "<root>"
+
+
 def compare(old: Any, new: Any, path: str = "", diff: Diff | None = None, *,
             fixture: Any = _NO_FIXTURE) -> Diff:
     """Every way ``new`` rejects something ``old`` accepted, plus description notes.
@@ -100,20 +124,15 @@ def compare(old: Any, new: Any, path: str = "", diff: Diff | None = None, *,
     that key) or a warning (it does not, or there is no fixture).
     """
     diff = diff if diff is not None else Diff()
-    _compare(old, new, path, diff, [] if fixture is _NO_FIXTURE else [fixture], {})
+    _compare(_Walk(diff, {}), _Node(path, old, new, [] if fixture is _NO_FIXTURE else [fixture]))
     return diff
 
 
-def _compare(old: Any, new: Any, path: str, diff: Diff, seen: list[Any],
-             refs: dict[str, list[Any]]) -> None:
-    """``seen``: the fixture's values at this node; ``refs``: values reaching each $defs
-    entry through a ``$ref``, so a definition is checked against what flows into it."""
-    where = path or "<root>"
+def _compare(walk: _Walk, node: _Node) -> None:
+    """Run each keyword's check on one pair of nodes, in the order their findings are reported."""
+    old, new = node.old, node.new
     if isinstance(old, bool) or isinstance(new, bool):
-        if new is False and old is not False:
-            diff.breaking.append(f"{where}: now rejects everything")
-        elif old is True and isinstance(new, dict) and new:
-            diff.breaking.append(f"{where}: was unconstrained, now constrained")
+        _check_bool(walk, node)
         return
     if not isinstance(old, dict) or not isinstance(new, dict):
         return
@@ -121,109 +140,199 @@ def _compare(old: Any, new: Any, path: str, diff: Diff, seen: list[Any],
     if isinstance(ref, str):
         for prefix in ("#/$defs/", "#/definitions/"):
             if ref.startswith(prefix):
-                refs.setdefault(ref[len(prefix):], []).extend(seen)
+                walk.refs.setdefault(ref[len(prefix):], []).extend(node.seen)
+    _check_description(walk, node)
+    _check_type(walk, node)
+    _check_enum(walk, node)
+    _check_fixed(walk, node)
+    _check_bounds(walk, node)
+    _check_unique_items(walk, node)
+    _check_required(walk, node)
+    _check_dependent_required(walk, node)
+    _check_properties(walk, node)
+    _check_additional_properties(walk, node)
+    _check_items(walk, node)
+    _check_defs(walk, node)
+    _check_any_of(walk, node)
+    _check_all_of(walk, node)
+    _check_unmodelled(walk, node)
 
+
+def _objects(values: list[Any]) -> list[dict]:
+    return [v for v in values if isinstance(v, dict)]
+
+
+def _values(objs: list[dict], name: str) -> list[Any]:
+    return [o[name] for o in objs if name in o]
+
+
+def _check_bool(walk: _Walk, node: _Node) -> None:
+    old, new = node.old, node.new
+    if new is False and old is not False:
+        walk.diff.breaking.append(f"{node.where}: now rejects everything")
+    elif old is True and isinstance(new, dict) and new:
+        walk.diff.breaking.append(f"{node.where}: was unconstrained, now constrained")
+
+
+def _check_description(walk: _Walk, node: _Node) -> None:
+    old, new = node.old, node.new
     if old.get("description") != new.get("description") and "description" in new:
-        diff.notes.append(f"{where}: description {'changed' if 'description' in old else 'added'}")
+        walk.diff.notes.append(
+            f"{node.where}: description {'changed' if 'description' in old else 'added'}")
 
-    old_types, new_types = _types(old), _types(new)
+
+def _check_type(walk: _Walk, node: _Node) -> None:
+    old_types, new_types = _types(node.old), _types(node.new)
     if new_types is not None and (old_types is None or not old_types <= new_types):
-        diff.breaking.append(
-            f"{where}: type narrowed from {sorted(old_types) if old_types else 'any'} "
+        walk.diff.breaking.append(
+            f"{node.where}: type narrowed from {sorted(old_types) if old_types else 'any'} "
             f"to {sorted(new_types)}"
         )
+
+
+def _check_enum(walk: _Walk, node: _Node) -> None:
+    old, new = node.old, node.new
     if "enum" in new:
         dropped = (
             ["(was unrestricted)"] if "enum" not in old
             else [v for v in old["enum"] if v not in new["enum"]]
         )
         if dropped:
-            diff.breaking.append(f"{where}: enum no longer accepts {dropped}")
+            walk.diff.breaking.append(f"{node.where}: enum no longer accepts {dropped}")
+
+
+def _check_fixed(walk: _Walk, node: _Node) -> None:
+    old, new = node.old, node.new
     for key in _FIXED:
         if key in new and old.get(key) != new[key]:
-            diff.breaking.append(f"{where}: {key} changed from {old.get(key)!r} to {new[key]!r}")
+            walk.diff.breaking.append(
+                f"{node.where}: {key} changed from {old.get(key)!r} to {new[key]!r}")
+
+
+def _check_bounds(walk: _Walk, node: _Node) -> None:
+    old, new = node.old, node.new
     for keys, tighter, verb in ((_LOWER, lambda n, o: n > o, "raised"),
                                 (_UPPER, lambda n, o: n < o, "lowered")):
         for key in keys:
             if key not in new:
                 continue
             if key not in old:
-                diff.breaking.append(f"{where}: {key} {new[key]} added")
+                walk.diff.breaking.append(f"{node.where}: {key} {new[key]} added")
             elif tighter(new[key], old[key]):
-                diff.breaking.append(f"{where}: {key} {verb} from {old[key]} to {new[key]}")
-    if new.get("uniqueItems") and not old.get("uniqueItems"):
-        diff.breaking.append(f"{where}: uniqueItems now required")
+                walk.diff.breaking.append(
+                    f"{node.where}: {key} {verb} from {old[key]} to {new[key]}")
 
+
+def _check_unique_items(walk: _Walk, node: _Node) -> None:
+    old, new = node.old, node.new
+    if new.get("uniqueItems") and not old.get("uniqueItems"):
+        walk.diff.breaking.append(f"{node.where}: uniqueItems now required")
+
+
+def _check_required(walk: _Walk, node: _Node) -> None:
+    old, new = node.old, node.new
     for name in sorted(set(new.get("required", [])) - set(old.get("required", []))):
-        diff.breaking.append(f"{where}: {name!r} is now required")
+        walk.diff.breaking.append(f"{node.where}: {name!r} is now required")
+
+
+def _check_dependent_required(walk: _Walk, node: _Node) -> None:
     # `key` present requires `deps`: it rejects nothing the old schema accepted when each dep
     # was required outright there, or already required by the same key.
+    old, new = node.old, node.new
     old_required, old_deps = set(old.get("required", [])), old.get("dependentRequired", {})
     for key, deps in sorted(new.get("dependentRequired", {}).items()):
         added = sorted(set(deps) - old_required - set(old_deps.get(key, [])))
         if added:
-            diff.breaking.append(f"{where}: {key!r} now requires {added}")
+            walk.diff.breaking.append(f"{node.where}: {key!r} now requires {added}")
+
+
+def _check_properties(walk: _Walk, node: _Node) -> None:
+    old, new, path = node.old, node.new, node.path
     old_props, new_props = old.get("properties", {}), new.get("properties", {})
     old_extra = old.get("additionalProperties", True)
     new_extra = new.get("additionalProperties", True)
-    objs = [v for v in seen if isinstance(v, dict)]
-
-    def values(name: str) -> list[Any]:
-        return [o[name] for o in objs if name in o]
-
+    objs = _objects(node.seen)
     for name in sorted(old_props):
         if name in new_props:
-            _compare(old_props[name], new_props[name], f"{path}/{name}", diff, values(name), refs)
+            _compare(walk, _Node(f"{path}/{name}", old_props[name], new_props[name],
+                                 _values(objs, name)))
         elif new_extra is False:
-            diff.breaking.append(f"{where}: property {name!r} removed")
+            walk.diff.breaking.append(f"{node.where}: property {name!r} removed")
         else:
             # Still accepted, now as an additional property.
-            _compare(old_props[name], new_extra, f"{path}/{name}", diff, values(name), refs)
-            diff.warnings.append(f"{where}: property {name!r} removed from an open object; "
-                                 "artifacts may still carry it")
+            _compare(walk, _Node(f"{path}/{name}", old_props[name], new_extra,
+                                 _values(objs, name)))
+            walk.diff.warnings.append(f"{node.where}: property {name!r} removed from an open "
+                                      "object; artifacts may still carry it")
     for name in sorted(set(new_props) - set(old_props)):
         if old_extra is False or _unconstrained(new_props[name]):
             continue  # a closed object never accepted the key; an empty schema rejects nothing
         sub = Diff()
-        _compare(old_extra, new_props[name], f"{path}/{name}", sub, values(name), {})
+        _compare(_Walk(sub, {}), _Node(f"{path}/{name}", old_extra, new_props[name],
+                                       _values(objs, name)))
         for line in sub.breaking:
-            if values(name):
-                diff.breaking.append(f"{line} (new property on an open object, and the base "
-                                     f"fixture writes {name!r})")
+            if _values(objs, name):
+                walk.diff.breaking.append(f"{line} (new property on an open object, and the base "
+                                          f"fixture writes {name!r})")
             else:
-                diff.warnings.append(f"{line} (new property on an open object; no base "
-                                     f"fixture writes {name!r})")
-    extra_seen = [v for o in objs for k, v in o.items() if k not in old_props]
-    _compare(old_extra, new_extra, f"{path}/<additionalProperties>", diff, extra_seen, refs)
-    if "items" in old or "items" in new:
-        items_seen = [x for v in seen if isinstance(v, list) for x in v]
-        _compare(old.get("items", True), new.get("items", True), f"{path}[]", diff,
-                 items_seen, refs)
+                walk.diff.warnings.append(f"{line} (new property on an open object; no base "
+                                          f"fixture writes {name!r})")
 
+
+def _check_additional_properties(walk: _Walk, node: _Node) -> None:
+    old, new = node.old, node.new
+    old_props = old.get("properties", {})
+    extra_seen = [v for o in _objects(node.seen) for k, v in o.items() if k not in old_props]
+    _compare(walk, _Node(f"{node.path}/<additionalProperties>",
+                         old.get("additionalProperties", True),
+                         new.get("additionalProperties", True), extra_seen))
+
+
+def _check_items(walk: _Walk, node: _Node) -> None:
+    old, new = node.old, node.new
+    if "items" in old or "items" in new:
+        items_seen = [x for v in node.seen if isinstance(v, list) for x in v]
+        _compare(walk, _Node(f"{node.path}[]", old.get("items", True), new.get("items", True),
+                             items_seen))
+
+
+def _check_defs(walk: _Walk, node: _Node) -> None:
+    old, new = node.old, node.new
     for defs in ("$defs", "definitions"):
         old_defs, new_defs = old.get(defs, {}), new.get(defs, {})
         for name in sorted(old_defs):
             if name not in new_defs:
-                diff.breaking.append(f"{where}: {defs}/{name} removed")
+                walk.diff.breaking.append(f"{node.where}: {defs}/{name} removed")
             else:
-                _compare(old_defs[name], new_defs[name], f"{path}/{defs}/{name}", diff,
-                         refs.get(name, []), refs)
+                _compare(walk, _Node(f"{node.path}/{defs}/{name}", old_defs[name],
+                                     new_defs[name], walk.refs.get(name, [])))
+
+
+def _check_any_of(walk: _Walk, node: _Node) -> None:
     # anyOf only: widening a oneOf branch, or adding one, can make a value match two and so
     # reject it. oneOf is left unmodelled, so any change to it fails closed.
-    old_opts, new_opts = old.get("anyOf", []), new.get("anyOf", [])
+    old_opts, new_opts = node.old.get("anyOf", []), node.new.get("anyOf", [])
     if len(new_opts) < len(old_opts) or (new_opts and not old_opts):
-        diff.breaking.append(f"{where}: anyOf has fewer alternatives")
+        walk.diff.breaking.append(f"{node.where}: anyOf has fewer alternatives")
     for i, (o, n) in enumerate(zip(old_opts, new_opts, strict=False)):
-        _compare(o, n, f"{path}/anyOf[{i}]", diff, seen, refs)
-    old_all, new_all = old.get("allOf", []), new.get("allOf", [])
+        _compare(walk, _Node(f"{node.path}/anyOf[{i}]", o, n, node.seen))
+
+
+def _check_all_of(walk: _Walk, node: _Node) -> None:
+    old_all, new_all = node.old.get("allOf", []), node.new.get("allOf", [])
     if len(new_all) > len(old_all):
-        diff.breaking.append(f"{where}: allOf gained a constraint")
+        walk.diff.breaking.append(f"{node.where}: allOf gained a constraint")
     for i, (o, n) in enumerate(zip(old_all, new_all, strict=False)):
-        _compare(o, n, f"{path}/allOf[{i}]", diff, seen, refs)
+        _compare(walk, _Node(f"{node.path}/allOf[{i}]", o, n, node.seen))
+
+
+def _check_unmodelled(walk: _Walk, node: _Node) -> None:
+    old, new = node.old, node.new
     for key in sorted(set(new) - _MODELLED - _ANNOTATIONS):
         if old.get(key) != new[key]:
-            diff.breaking.append(f"{where}: {key} {'changed' if key in old else 'added'} "
-                                 "(not modelled here, so it cannot be shown to widen)")
+            walk.diff.breaking.append(
+                f"{node.where}: {key} {'changed' if key in old else 'added'} "
+                "(not modelled here, so it cannot be shown to widen)")
 
 
 class GitError(RuntimeError):
