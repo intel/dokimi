@@ -292,8 +292,8 @@ def _refuse_work_in_another_run(args: argparse.Namespace, tasks: list) -> None:
     except (OSError, RuntimeError) as exc:
         raise InputError(f"cannot resolve --work-output-dir {work_dir}: {exc}") from exc
     own = _run_own_names() - {"work"}  # <run directory>/work is the work's default place
-    taken = sorted({real.relative_to(home).parts[0] for real in reals
-                    if real != home and real.is_relative_to(home)} & own)
+    taken = sorted({part for real in reals if real != home and real.is_relative_to(home)
+                    if (part := real.relative_to(home).parts[0]).casefold() in own})
     if taken:
         raise InputError(f"--work-output-dir {work_dir} would write over this run's {', '.join(taken)}; leave it out "
                          "(the work goes to <run directory>/work) or give another directory")
@@ -521,13 +521,15 @@ def _questions_for_products(products: tuple[str, ...], questions: tuple[str, ...
 
 
 def _run_own_names() -> set[str]:
-    """What `_run_subject` keeps in the run directory next to the product directories."""
+    """What `_run_subject` keeps in the run directory next to the product directories, case-folded: on a
+    case-insensitive filesystem (Windows, macOS) ``RESULT.v1.json`` is ``result.v1.json``."""
     from dokimi.artifacts import SCHEMA_VERSIONS
     from dokimi.runs.rundir import RUN_FILE
 
     scorecard = SCHEMA_VERSIONS["subject_scorecard"]
-    return {RUN_FILE, f"{SCHEMA_VERSIONS['plan']}.json", f"{SCHEMA_VERSIONS['result']}.json",
-            "matrix.cells.json", f"{scorecard}.json", f"{scorecard}.md", "work"}
+    names = {RUN_FILE, f"{SCHEMA_VERSIONS['plan']}.json", f"{SCHEMA_VERSIONS['result']}.json",
+             "matrix.cells.json", f"{scorecard}.json", f"{scorecard}.md", "work"}
+    return {name.casefold() for name in names}
 
 
 def _validate_unique_product_output_dirs(products: tuple[str, ...]) -> None:
@@ -540,7 +542,7 @@ def _validate_unique_product_output_dirs(products: tuple[str, ...]) -> None:
             "suite.products must not resolve to '.' or '..' output directories: "
             + ", ".join(dot_names)
         )
-    taken = [product for product, safe in zip(products, safe_names, strict=True) if safe in _run_own_names()]
+    taken = [product for product, safe in zip(products, safe_names, strict=True) if safe.casefold() in _run_own_names()]
     if taken:
         raise ValueError(
             "suite.products must not resolve to a name the run directory keeps for itself: "

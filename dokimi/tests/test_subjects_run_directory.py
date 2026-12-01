@@ -243,7 +243,8 @@ def test_a_non_empty_out_dir_is_refused_before_any_cell_runs(subject, tmp_path, 
     assert [p.name for p in (tmp_path / "out").iterdir()] == ["mine.txt"]
 
 
-@pytest.mark.parametrize("product", ["result.v1.json", "run.json", "plan.v1.json", "subject_scorecard.v2.md", "work"])
+@pytest.mark.parametrize("product", ["result.v1.json", "run.json", "plan.v1.json", "subject_scorecard.v2.md", "work",
+                                     "RESULT.v1.json", "Work"])  # one file on a case-insensitive filesystem
 def test_a_product_named_like_a_runs_own_file_is_refused_before_the_run(subject, tmp_path, monkeypatch, product):
     """A product's directory sits next to the run's own files: result.v1.json as a directory left run.json running."""
     subject.write_text(subject.read_text(encoding="utf-8").replace('"oneDPL"', json.dumps(product)), encoding="utf-8")
@@ -340,7 +341,8 @@ def test_a_work_output_dir_in_an_earlier_run_is_refused_before_any_cell_runs(sub
     assert sorted((p.as_posix(), p.read_bytes()) for p in (tmp_path / "results").rglob("*") if p.is_file()) == earlier
 
 
-@pytest.mark.parametrize("work_dir", ["out/result.v1.json", "out/run.json/x", "out/../out/plan.v1.json"])
+@pytest.mark.parametrize("work_dir", ["out/result.v1.json", "out/run.json/x", "out/../out/plan.v1.json",
+                                      "out/Result.V1.json"])  # one file on a case-insensitive filesystem
 def test_a_work_output_dir_at_this_runs_own_file_is_refused_before_the_run(subject, tmp_path, monkeypatch, work_dir):
     """A work directory at the run's result.v1.json (or under its run.json) would leave the run without its result."""
     _with_a_passing_task(subject, tmp_path, monkeypatch)
