@@ -129,6 +129,7 @@ def test_subjects_run_writes_the_scorecard_report(tmp_path, monkeypatch, name, w
     descriptor.write_text(
         'baseline = "baseline"\n[subject]\nid = "s"\nkind = "doc-source"\nref = "local:docs"\n'
         '[suite]\nproducts = ["a"]\nquestions = ["q.json"]\n', encoding="utf-8")
+    (tmp_path / "docs").mkdir()  # the subject's doc source must exist (#1368)
     monkeypatch.chdir(tmp_path)
     md = tmp_path / "card.md"
     args = build_parser().parse_args(

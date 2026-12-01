@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 from pathlib import Path
 from unittest.mock import patch
@@ -114,6 +115,64 @@ def test_compare_snapshots_missing_summary_keys_raises(tmp_path):
         compare_snapshots(incomplete, good)
 
 
+def _docs_snapshots(tmp_path, base_docs, cand_docs):
+    base = _write_snapshot(tmp_path / "base.json", _snapshot(docs=base_docs))
+    cand = _write_snapshot(tmp_path / "cand.json", _snapshot(docs=cand_docs))
+    return base, cand
+
+
+def test_compare_snapshots_negative_docs_raises(tmp_path):
+    """#1299: a negative docs count is refused, naming `docs`."""
+    base, cand = _docs_snapshots(tmp_path, 1, -5)
+    with pytest.raises(ValueError, match="Invalid candidate snapshot.*`docs`.*non-negative integer"):
+        compare_snapshots(base, cand)
+
+
+def test_compare_snapshots_negative_base_docs_raises(tmp_path):
+    """#1299: the check covers the baseline too."""
+    base, cand = _docs_snapshots(tmp_path, -1, 1)
+    with pytest.raises(ValueError, match="Invalid base snapshot.*`docs`"):
+        compare_snapshots(base, cand)
+
+
+def test_compare_snapshots_zero_docs_is_valid(tmp_path):
+    """#1299: zero is the boundary and stays valid."""
+    base, cand = _docs_snapshots(tmp_path, 0, 0)
+    assert compare_snapshots(base, cand)["diff"]["docs"] == 0
+
+
+def _run_compare_cli(tmp_path, base_docs, cand_docs):
+    import subprocess
+    import sys
+
+    base, cand = _docs_snapshots(tmp_path, base_docs, cand_docs)
+    out = tmp_path / "o.json"
+    root = Path(__file__).resolve().parents[1]
+    run = subprocess.run(
+        [sys.executable, "cli.py", "docs", "compare", "--baseline", str(base), "--candidate", str(cand),
+         "--out", str(out)],
+        capture_output=True, text=True, cwd=root,
+    )
+    return run, out
+
+
+def test_docs_compare_cli_refuses_negative_docs(tmp_path):
+    """#1299: `docs compare` exits 2 for a negative docs count and writes no file."""
+    run, out = _run_compare_cli(tmp_path, 1, -5)
+    assert run.returncode == 2, run.stdout + run.stderr
+    assert "docs" in run.stdout + run.stderr
+    assert not out.exists()
+
+
+def test_docs_compare_cli_refuses_huge_opposite_docs(tmp_path):
+    """#1299: counts of 4300 digits and opposite signs end in exit 2, not a traceback."""
+    run, out = _run_compare_cli(tmp_path, -9 * 10**4299, 9 * 10**4299)
+    assert "Traceback" not in run.stderr, run.stderr
+    assert run.returncode == 2, run.stderr
+    assert "docs" in run.stdout + run.stderr
+    assert not out.exists()
+
+
 def test_compare_snapshots_optional_example_pass_rate(tmp_path):
     s1 = _snapshot()
     s1["summary"]["example_pass_rate"] = 0.9
@@ -126,11 +185,85 @@ def test_compare_snapshots_optional_example_pass_rate(tmp_path):
     assert abs(result["diff"]["example_pass_rate"] - (-0.05)) < 1e-4
 
 
+def test_compare_snapshots_shows_a_metric_only_the_candidate_has(tmp_path):
+    """#1307: docs/contributing-metric.md says compare picks up a new metric; the base lacking it counts as 0."""
+    s2 = _snapshot()
+    s2["summary"]["link_validity"] = 0.5
+    base = _write_snapshot(tmp_path / "base.json", _snapshot())
+    cand = _write_snapshot(tmp_path / "cand.json", s2)
+    assert compare_snapshots(base, cand)["diff"]["link_validity"] == 0.5
+
+
+def test_compare_snapshots_diffs_a_new_metric_in_both(tmp_path):
+    s1, s2 = _snapshot(), _snapshot()
+    s1["summary"]["link_validity"], s2["summary"]["link_validity"] = 0.9, 0.4
+    base = _write_snapshot(tmp_path / "base.json", s1)
+    cand = _write_snapshot(tmp_path / "cand.json", s2)
+    assert compare_snapshots(base, cand)["diff"]["link_validity"] == -0.5
+
+
+def test_compare_snapshots_ignores_a_non_numeric_extra_metric(tmp_path):
+    s2 = _snapshot()
+    s2["summary"]["note"] = "x"
+    s2["summary"]["flag"] = True
+    base = _write_snapshot(tmp_path / "base.json", _snapshot())
+    cand = _write_snapshot(tmp_path / "cand.json", s2)
+    assert not {"note", "flag"} & set(compare_snapshots(base, cand)["diff"])
+
+
+def test_snapshot_with_a_registered_metric_is_accepted(tmp_path):
+    """#1307: a metric registered per docs/contributing-metric.md passes the docs_run schema, in summary and rows."""
+    from dokimi.runner.run import run_benchmark, save_snapshot
+
+    (tmp_path / "docs").mkdir()
+    for n in range(10):  # the shipped spec's min_docs
+        (tmp_path / "docs" / f"{n}.md").write_text("# A\n\nSee [x](#a).\n")
+    spec = Path(__file__).resolve().parents[1] / "benchmarks" / "spec.v1.yaml"
+    snap = run_benchmark(tmp_path, spec)
+    snap["summary"]["link_validity"] = 0.5
+    snap["docs"][0]["link_validity"] = 0.5
+    save_snapshot(snap, tmp_path / "current.json")
+    saved = json.loads((tmp_path / "current.json").read_text(encoding="utf-8"))
+    assert saved["summary"]["link_validity"] == 0.5 and saved["docs"][0]["link_validity"] == 0.5
+
+
+def test_contributing_metric_guide_matches_the_code(tmp_path):
+    """#1307: the guide's example scores intra-doc links only, and its jq selector names a real snapshot key."""
+    import re
+
+    from dokimi.runner.run import run_benchmark
+
+    guide = (Path(__file__).resolve().parents[1] / "docs" / "contributing-metric.md").read_text(encoding="utf-8")
+    module_path = tmp_path / "link_validity.py"
+    module_path.write_text(re.search(r"^```python\n(.*?)^```", guide, re.M | re.S)[1], encoding="utf-8")
+    spec = importlib.util.spec_from_file_location("link_validity_example", module_path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    score, anchor = module.score, "[local](#known)"
+    assert score(anchor, known_anchors={"known"}) == 1.0
+    assert score(anchor + " [external](https://example.invalid/)", known_anchors={"known"}) == 1.0
+    assert score("[external](https://example.invalid/)", known_anchors={"known"}) == 1.0
+    (tmp_path / "docs").mkdir()
+    for n in range(10):
+        (tmp_path / "docs" / f"{n}.md").write_text("# A\n\nText.\n")
+    snap = run_benchmark(tmp_path, Path(__file__).resolve().parents[1] / "benchmarks" / "spec.v1.yaml")
+    assert re.search(r"jq '\.(\w+)\[0\]", guide)[1] in snap
+
+
 def test_compare_snapshots_no_example_pass_rate_when_missing(tmp_path):
     base = _write_snapshot(tmp_path / "base.json", _snapshot())
     cand = _write_snapshot(tmp_path / "cand.json", _snapshot())
     result = compare_snapshots(base, cand)
     assert "example_pass_rate" not in result["diff"]
+
+
+def test_compare_snapshots_candidate_only_example_rate_is_not_diffed(tmp_path):
+    """A base without examples has no baseline, so a candidate's rate is not reported as a gain."""
+    cand_snap = _snapshot()
+    cand_snap["summary"]["example_pass_rate"] = 0.8
+    base = _write_snapshot(tmp_path / "base.json", _snapshot())
+    cand = _write_snapshot(tmp_path / "cand.json", cand_snap)
+    assert "example_pass_rate" not in compare_snapshots(base, cand)["diff"]
 
 
 # ── write_run_report ──────────────────────────────────────────────────────────

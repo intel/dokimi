@@ -1,0 +1,3 @@
+### Fixed
+
+- **`answers generate`, `evaluate` and a `local:`/`okf:` treatment arm refuse a doc-source path that does not exist.** Each exits 2 with `Error: doc source path does not exist: <source>`, as `eval questions generate` does, before an `Answerer`, a pipeline step or an arm is built (`subjects run` builds its arms the same way, so a `doc-source` subject with a missing path exits 2 too). Before, the run went on with no documents: every question was answered with `retrieval_failed` in its metadata and the run exited 0. `evaluate` also lets an input error raised inside the pipeline exit 2, where it had printed `Pipeline failed` and exited 1. `context7`, `url:`, `mcp:` and `none` sources, and a path that exists, run as before.
