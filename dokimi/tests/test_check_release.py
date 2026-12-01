@@ -185,6 +185,16 @@ def test_a_comment_opened_on_the_heading_hides_the_section_body(tmp_path):
     assert any("no entries under '## [0.2.0]'" in p for p in found)
 
 
+@pytest.mark.parametrize("empty", ["<!-->", "<!--->"])
+def test_an_empty_html_comment_does_not_open_a_comment(tmp_path, empty):
+    """#1290: ``<!-->`` and ``<!--->`` are complete comments, so the next line stays visible."""
+    text = f"## [0.2.0]\n{empty}\n- Real entry\n\n## [0.1.0]\n- Old entry\n"
+    assert cr._section_has_entry(text, "0.2.0")
+    assert cr.release_notes(text, "0.2.0") == f"{empty}\n- Real entry"
+    found, _ = cr.problems("v0.2.0", _project(tmp_path, changelog=text))
+    assert found == []
+
+
 def test_a_code_span_does_not_cross_a_heading_or_comment_block(tmp_path):
     """#1290: a tick on the heading cannot pair with one inside the next comment."""
     text = "## [0.2.0] `\n<!-- `\n- Hidden entry\n-->\n"

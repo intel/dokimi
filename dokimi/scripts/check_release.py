@@ -32,6 +32,7 @@ _ITEM = r"(?:[-*+]|\d{1,9}[.)])"
 _FENCE = re.compile(rf"^ {{0,3}}(?:{_ITEM} {{1,4}})?(`{{3,}}(?=[^`]*$)|~{{3,}})")
 _LIST = re.compile(rf"^ {{0,3}}{_ITEM} ")
 _TICKS = re.compile(r"`+")
+_EMPTY = re.compile(r"<!---?>")
 _THEMATIC = re.compile(r"^ {0,3}([-*_])(?: *\1){2,} *$")
 _HEADING = re.compile(r"^ {0,3}#{1,6}(?:\s|$)")
 _MARKER = re.compile(rf"( {{0,3}}{_ITEM})( +)")
@@ -98,7 +99,8 @@ def _inline(lines: list[str], row: int, in_comment: bool, span: int) -> tuple[st
                 break
             col, span = match.end(), 0
         elif line.startswith("<!--", col):
-            col, in_comment = col + 4, True
+            empty = _EMPTY.match(line, col)   # ``<!-->`` and ``<!--->`` end where they open
+            col, in_comment = (empty.end(), False) if empty else (col + 4, True)
         elif line[col] == "\\":
             text.append(line[col:col + 2])
             col += 2
