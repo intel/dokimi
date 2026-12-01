@@ -9,6 +9,7 @@ import itertools
 import random
 import re
 from functools import partial
+from pathlib import Path
 
 import pytest
 
@@ -247,3 +248,86 @@ def test_scanning_past_many_comment_openers_with_no_close_grows_linearly() -> No
     ratio, result = growth(lambda k: partial(_blank_inline, _unclosed(k), False), 2000)
     assert ratio < GROWTH_LIMIT
     assert result[0] == _unclosed(32000)
+
+
+def _index(text: str) -> store.MemoryStore:
+    return store.MemoryStore(Path("."), store.MemoryEntry("MEMORY.md", text, text, None), [])
+
+
+def _shapes() -> list[str]:
+    fixed = ["[a](b)", "a](b)", "[[a]](b)", "\\[a](b)", "[a\\](b)", "[a\n](b)", "[a\n\n](b)", "\n[a](b)", "[a](b) [c](d)\n\n[e](f) ](g)",
+             "[a](b) ](c) [d](e)", "]](x) [[[y]](z)", "\\\\[a](b)", "\\\\\\[a](b)", "[a]\n\n[b](c)"]
+    rng = random.Random(1262)
+    return fixed + ["".join(rng.choice("[]()\\\na") for _ in range(rng.randint(1, 40))) for _ in range(400)]
+
+
+def test_the_closes_found_in_one_pass_are_those_the_backward_scan_finds() -> None:
+    """``index_targets`` must give the same links as before: each ``]`` it asks about is answered as ``_has_opener`` does."""
+    for text in _shapes():
+        closes = {m.start() for m in re.finditer(r"\]", text)}
+        assert store._closing_openers(text, closes) == {i for i in closes if store._has_opener(text, i)}, text
+
+
+@pytest.mark.parametrize(("text", "found"), [
+    ("[a](b)", ["b"]), ("a](b)", []), ("[[a]](b)", ["b"]), ("\\[a](b)", []), ("[a\\](b)", []), ("[a\n](b)", ["b"]),
+    ("[a\n\n](b)", []), ("\n[a](b)", ["b"]), ("[a](b) ](c) [d](e)", ["b", "e"]),
+    ('[a](b)\n\n[d]: x "see [e](f)"\n', ["b", "x"]),
+])
+def test_the_index_links_are_as_before(text: str, found: list[str]) -> None:
+    assert [t for _, t, _ in _index(text).index_targets()] == found
+
+
+def test_title_spans_are_sorted_and_the_overlapping_ones_joined() -> None:
+    assert store._merged([(5, 9), (1, 3), (2, 6), (20, 21)]) == ([1, 20], [9, 21])
+    assert store._merged([(4, 5), (1, 2)]) == ([1, 4], [2, 5])
+
+
+def test_index_targets_asks_no_opener_per_link(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple] = []
+
+    def has_opener(*args) -> bool:
+        calls.append(args)
+        return True
+
+    monkeypatch.setattr(store, "_has_opener", has_opener)
+    assert len(_index("[a](b) " * 50).index_targets()) == 50
+    assert calls == []
+
+
+def _spaced(n: int) -> str:
+    return "[ " + "a](b) " * n  # one opener, then links with none: each scan back ran to the paragraph's start
+
+
+def _lined(n: int) -> str:
+    return "[\n" + "a](b)\n" * n
+
+
+def _slashed(n: int) -> str:
+    return "\\[a](b) " * n
+
+
+@pytest.mark.parametrize(("text", "used"), [
+    ("[a](<b [c]>)", []), ('[a](b "see [c]") [d]', ["d"]), ("[a](b) [c](d) [e]", ["e"]), ("[a](b)[c]", ["c"]),
+    ("[x] [a](b [c]) [y]", ["a", "c", "x", "y"]), ("[a](b) x [c] [d](e)", ["c"]),
+])
+def test_a_label_inside_a_link_destination_or_title_is_no_use(text: str, used: list[str]) -> None:
+    lines = text.split("\n")
+    assert sorted(store._used_labels(lines, lines, store._definitions(lines))) == used
+
+
+def test_index_targets_of_many_links_on_one_line_grows_linearly() -> None:
+    ratio, result = growth(lambda k: _index("[a](b) " * k).index_targets, 500)
+    assert ratio < GROWTH_LIMIT
+    assert len(result) == 8000
+
+
+@pytest.mark.parametrize("shape", [_spaced, _lined, _slashed])
+def test_finding_the_openers_of_many_links_grows_linearly(shape) -> None:
+    def timed(k: int):
+        text = shape(k)
+        closes = {m.start() for m in re.finditer(r"\]\(", text)}
+        return partial(store._closing_openers, text, closes)
+
+    ratio, result = growth(timed, 2000)
+    assert ratio < GROWTH_LIMIT
+    assert len(result) == (0 if shape is _slashed else 1)
