@@ -653,3 +653,22 @@ def test_applies_to_is_a_when_cue(description):
 def test_applies_to_inside_a_word_is_not_a_cue():
     """#1330: the cue is the phrase, not a substring of ``reapplies to``."""
     assert when_clause_found("Formats code. It reapplies to every file.") is False
+
+
+@pytest.mark.parametrize("description", [
+    "Formats code. The MIT license applies to this skill.",
+    "Formats code. It applies to every file.",
+])
+def test_applies_to_in_the_middle_of_a_sentence_is_not_a_cue(description):
+    """#1330: only a sentence that starts with ``Applies to`` lists the requests that route to the skill."""
+    assert when_clause_found(description) is False
+
+
+@pytest.mark.parametrize("description", [
+    "Formats code. **Applies to** Python formatting requests.",
+    "**Applies to** Python formatting requests.",
+    "Formats code. ~~Applies to~~ Python formatting requests.",
+])
+def test_applies_to_in_emphasis_at_a_sentence_start_is_a_cue(description):
+    """#1330: ``**Applies to**`` starts the sentence as ``Applies to`` does."""
+    assert when_clause_found(description) is True

@@ -814,6 +814,8 @@ def test_a_prohibition_in_emphasis_and_a_quote_still_reads(tmp_path):
 @pytest.mark.parametrize("purpose", [
     "To avoid import errors, run `pip install flask`.",
     "To avoid import errors run `pip install flask`.",
+    "To **avoid** import errors run `pip install flask`.",
+    "To\navoid import errors run `pip install flask`.",
 ])
 def test_a_purpose_clause_with_avoid_does_not_hide_an_install(tmp_path, purpose):
     """#1330: ``to avoid X`` is a purpose, so its span is an install; the prohibited span next to it is not."""
@@ -838,3 +840,71 @@ def test_a_negated_omission_asks_for_the_install(tmp_path, prose):
     body = f"# Tool\n\nDo not `pip install lemonade-sdk`.\n\n{prose}\n"
     [finding] = _found(_review(tmp_path, body), "install-unpinned")
     assert finding.message.startswith("1 install name no version (pip flask)")
+
+
+@pytest.mark.parametrize("prose", [
+    "Avoid version conflicts by running `pip install flask`.",
+    "Never use sudo with `pip install flask`.",
+    "Do not run the tool without `pip install flask` first.",
+    "Do not panic: run `pip install flask`.",
+    "Do not install this package globally by running `pip install flask`.",
+])
+def test_a_negation_that_does_not_govern_the_span_leaves_it_an_install(tmp_path, prose):
+    """#1330: a prohibition hides a span only when it governs it: the negation, at most one verb, then the span."""
+    assert len(_found(_review(tmp_path, f"# Tool\n\n{prose}\n"), "install-unpinned")) == 1
+
+
+def test_a_prohibition_does_not_reach_the_next_list_item(tmp_path):
+    """#1330: ``Do not use system Python`` and ``Run `pip install flask` `` are two instructions."""
+    body = "# Tool\n\n- Do not use system Python\n- Run `pip install flask`\n"
+    assert len(_found(_review(tmp_path, body), "install-unpinned")) == 1
+    body = "# Tool\n\n- Do not\n- `pip install flask`\n"
+    assert len(_found(_review(tmp_path, body), "install-unpinned")) == 1
+
+
+def test_a_prohibition_reads_past_a_long_earlier_span(tmp_path):
+    """#1330: an earlier span of the same list is read whole, however long it is."""
+    body = "# Tool\n\nDo not run `" + "x" * 200 + "` or `pip install flask`.\n"
+    assert _found(_review(tmp_path, body), "install-unpinned") == []
+
+
+def test_a_comma_after_the_first_package_ends_the_install(tmp_path):
+    """#1330: the sentence goes on after ``, ``; ``changes`` is no package."""
+    [finding] = _found(_review(tmp_path, _fenced("pip install flask, changes x")), "install-unpinned")
+    assert finding.message.startswith("1 install name no version (pip flask)")
+
+
+def test_a_comma_after_an_option_ends_the_install(tmp_path):
+    """#1330: ``-U, changes x`` names no package."""
+    assert _found(_review(tmp_path, _fenced("pip install -U, changes x")), "install-unpinned") == []
+
+
+def test_an_escaped_quote_does_not_end_a_quote_before_a_comma(tmp_path):
+    """#1330: the comma in ``"a\\"b, c"`` is quoted, so ``flask`` after it is still a package."""
+    [finding] = _found(_review(tmp_path, _fenced('pip install --target "a\\"b, c" flask')), "install-unpinned")
+    assert "pip flask" in finding.message
+
+
+def test_every_double_backtick_span_of_a_prohibited_list_is_skipped(tmp_path):
+    """#1330: ``Do not run ``a`` or ``b`` `` prohibits both spans, whatever the length of their backtick runs."""
+    body = "# Tool\n\nDo not run ``pip install flask`` or ``npm install foo``.\n"
+    assert _found(_review(tmp_path, body), "install-unpinned") == []
+
+
+def test_a_comma_after_an_option_value_does_not_end_the_install(tmp_path):
+    """#1330: ``build,`` is the value of ``--target`` in a script, so ``flask`` after it is still a package."""
+    review = _review(tmp_path, "# Tool\n", {"setup.sh": "#!/bin/sh\npip install --target build, flask\n"})
+    [finding] = _found(review, "install-unpinned")
+    assert "pip flask" in finding.message
+
+
+def test_a_purpose_clause_with_a_span_before_the_comma_leaves_an_install(tmp_path):
+    """#1330: ``To avoid `ImportError`, `pip install flask`.`` asks for the install."""
+    body = "# Tool\n\nTo avoid `ImportError`, `pip install flask`.\n"
+    assert len(_found(_review(tmp_path, body), "install-unpinned")) == 1
+
+
+def test_a_repeated_verb_after_or_keeps_the_list_prohibited(tmp_path):
+    """#1330: ``Do not run `a` or run `b` `` prohibits both spans."""
+    body = "# Tool\n\nDo not run `pip install flask` or run `npm install foo`.\n"
+    assert _found(_review(tmp_path, body), "install-unpinned") == []

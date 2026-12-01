@@ -129,15 +129,18 @@ ECHO_COMMAND = re.compile(
     r"|[A-Za-z_]\w*=(?:'[^'\n]*'|\"[^\"\n]*\"|[^\s;&|()'\"`]*)[ \t]+)*(?:echo|printf)(?![\w.-])")
 # ``|`` at the end of a command that feeds a shell: what the command printed is run
 PIPED_SHELL = re.compile(_PIPE_TO + r"(?:(?:ba|z|da|k)?sh|fish)(?![\w.-])")
-# A prohibition in the same sentence before a code span: the span names what not to run, so it is not an install.
-# ``Do **not**``, a quoted ``> Do not`` read as the prohibition; ``to avoid errors, run`` is a purpose, not one.
+# A prohibition governs a span directly: the negation, at most one verb, then the span (more spans after ``or``/``and``/a comma).
+# ``Do not `x` `` hides it; ``Never use sudo with `x` `` does not. Read on text without emphasis marks (#1330).
 PROHIBITED = re.compile(
-    r"\b(?:do[\s*_>]+not|don['\u2019]t|never|(?<!to )avoid)\b"
-    # ``do not forget to run`...` `` asks for the command: a negated verb of omission is no prohibition
-    r"(?![\s*_>]+(?:forget|fail|hesitate|neglect|omit|skip|miss)\b)"
-    r"(?:`[^`]*`|[^.;!?,`]){0,40}$",  # earlier spans of the same sentence are read through: ``not run `a` or `b` ``
+    r"\b(?:do not|don['\u2019]t|never|(?<!\bto )avoid)\b"  # ``to avoid X, run `y` `` is a purpose
+    # ``do not forget to run `...` `` asks for the command: a negated verb of omission is no prohibition
+    r"(?! (?:forget|fail|hesitate|neglect|omit|skip|miss)\b)"
+    r"(?: (?:run|use|install|execute|type|call))?"
+    r"(?: ?(?P<tick>`+)(?:(?!(?P=tick)).)+?(?P=tick)(?!`)(?: ?,)?"
+    r"(?: (?:or|and|nor)(?: (?:run|use|install|execute|type|call))?)?)* ?$",
     re.I,
 )
+LIST_ITEM = re.compile(r"\n[ \t]*(?:[-*+]|\d+[.)]|#+)[ \t]+")  # a list item or heading starts a new instruction
 FENCE_OPEN = re.compile(r"^[ \t]{0,3}(`{3,}|~{3,})")
 
 
@@ -148,6 +151,13 @@ def _lines_of(text: str, matches: Iterator[re.Match]) -> list[int]:
 
 MAX_NESTING = 50  # substitutions entered inside one another; deeper ones are stepped over, so the stack stays bounded
 BLOCK_END = "\0"  # ends a fenced block or code span: a quote an ``echo`` opens in one never closes in the next
+
+
+def _prohibited(before: str) -> bool:
+    """Whether the paragraph text before a code span prohibits it (see ``PROHIBITED``)."""
+    before = LIST_ITEM.split(before)[-1]
+    before = re.sub(r"(?m)^[ \t]*>+", "", before)  # a block quote's marker
+    return PROHIBITED.search(re.sub(r"\s+", " ", re.sub(r"[*_~]+", "", before))) is not None
 
 
 def _code_text(text: str, markdown: bool) -> str:
@@ -176,7 +186,7 @@ def _code_text(text: str, markdown: bool) -> str:
     paragraphs = re.split(r"\n[ \t]*\n", "\n".join(prose))
     spans = [
         m.group(2) for para in paragraphs for m in code_spans(para)
-        if not PROHIBITED.search(para[:m.start()][-120:])
+        if not _prohibited(para[:m.start()])
     ]
     return "\n".join(code + [part for span in spans for part in (span, BLOCK_END)])
 
@@ -186,8 +196,6 @@ def _words(rest: str, value_options: frozenset[str]) -> list[str]:
 
     A word that is only a version number (``30``, ``2.0``) is not a package name, so it is dropped here too.
     """
-    if rest.lstrip(" \t").startswith(","):  # "pip install, changes X" is a sentence: the verb has no package
-        return []
     rest = re.sub(r"\\\r?\n", " ", rest)  # a continued line is the same command
     try:
         # punctuation_chars: an unquoted ``>`` or ``<`` is a token of its own, so ``numpy>install.log`` is
@@ -207,6 +215,11 @@ def _words(rest: str, value_options: frozenset[str]) -> list[str]:
             take_value = False
         elif REDIRECT.match(word):  # ``>log``, ``2>&1``: one token; ``>`` alone takes the next word too
             skip_target = REDIRECT.fullmatch(word) is not None
+        elif word.startswith(",") or word.endswith(","):  # ``pip install flask, changes X`` is a sentence
+            word = word.strip(",")
+            if word and word not in value_options and not VERSION_ONLY.fullmatch(word):
+                words.append(word)
+            break
         elif word in value_options:
             take_value = True
         elif not VERSION_ONLY.fullmatch(word):

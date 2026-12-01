@@ -28,6 +28,9 @@ _DE_USE_PARTICLE_RES = (
     (re.compile(r"\bsetz(?:e|en|t)?\b", re.I), re.compile(r"\bein\b", re.I)),
 )
 
+# The start of a sentence, or of one after ``**`` (``_`` is a word character, so the cue's ``\b`` fails after it);
+# a lookbehind is fixed-width, so each width is its own branch.
+_SENTENCE_START = r"(?:^|(?<=^[*~])|(?<=^[*~]{2})|(?<=[.!?:;] )|(?<=[.!?:;] [*~])|(?<=[.!?:;] [*~]{2}))"
 # A "when" clause or use phrase per language: the model chooses a skill from its description alone.
 # Latin cues take word boundaries, CJK cues are substrings; bare 使用 (use) or 用于 (for) are too broad.
 WHEN_CUES = {
@@ -36,7 +39,7 @@ WHEN_CUES = {
           # "Use after sglang-xpu-run." names a skill, not a situation: 2+ hyphens, no of/the/and/or/to/in/on/for part.
           # A dot ends the name only before a space or the end, so "pre-commit-hooks.sh" stays a cue (#969).
           r"use (?:it |this |these )?(?:before|after)\b(?!\s*(?:[.;!?)]|$)|\s+`?\w+(?:-(?!(?:of|the|and|or|to|in|on|for)\b)\w+){2,}`?\s*(?:[;!?)]|\.(?!\w)|$))|"
-          r"whenever\b|applies to\b)",
+          r"whenever\b|" + _SENTENCE_START + r"applies to\b)",
     "es": r"(?<!vez en )\bcuando\b|\bcuándo\b|\bsiempre que\b|\bcada vez que\b|\ben caso de\b|\bal (?:usar|utilizar|invocar|ejecutar)\b",
     "fr": r"\bquand\b(?!\s+même)|\blorsqu\w*|\bdès que\b|\bchaque fois que\b|\ben cas de\b|\blors (?:de|d')",
     "de": r"\bwenn\b|\bsobald\b|\bimmer dann\b",
