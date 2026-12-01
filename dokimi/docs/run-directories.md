@@ -124,7 +124,8 @@ answered none, or whose matrix cell stopped on a run-wide failure, is
 `infra_error`. Each matrix cell is recorded once its file is saved, so a stop in
 a later cell keeps it. A work cell is `pass` or `fail` by its
 verifier, `infra_error` when the row has no verdict, `not_run` under
-`--work-dry-run`. A harness named twice in `--work-harnesses` runs once, and
+`--work-dry-run`, and is recorded once it ends, so a stop in a later one
+keeps it too. A harness named twice in `--work-harnesses` runs once, and
 two `suite.tasks` with one name are refused (exit 2), since a plan's cell ids
 are unique. A run-wide failure in an arms cell (a usage limit, no login)
 exits 1, so the run ends `incomplete` by its cells, with no `stop`.

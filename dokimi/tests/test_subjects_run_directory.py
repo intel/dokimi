@@ -308,6 +308,33 @@ def test_the_work_cells_take_their_verdicts_and_the_task_runs_are_listed(subject
     assert (tmp_path / "out" / "subject_scorecard.v2.json").is_file()
 
 
+def test_a_stop_during_the_work_keeps_the_verdicts_of_the_cells_before_it(subject, tmp_path, monkeypatch):
+    """docs/run-directories.md: a stop leaves "the cells left" not_run, so a work cell that finished before it
+    keeps its verdict."""
+    import dokimi.harnesses.runner
+    from dokimi.harnesses.models import HarnessResult
+
+    _with_a_passing_task(subject, tmp_path, monkeypatch)
+
+    class StopOnTheSecondRep:
+        def run(self, task, *, model, output_dir, dry_run):
+            if output_dir.name == "run2":
+                raise KeyboardInterrupt
+            return HarnessResult(harness="codex", task=task.name, command=[], returncode=0, elapsed_sec=0.0,
+                                 reward=0.0, passed=False)
+
+    monkeypatch.setattr(dokimi.harnesses.runner, "create_harness", lambda harness_id, **kw: StopOnTheSecondRep())
+    with pytest.raises(KeyboardInterrupt):
+        _run(monkeypatch, "subjects", "run", str(subject), "--out-dir", "out", "--work-harnesses", "codex",
+             "--reps", "2")
+
+    plan, result = _result(tmp_path / "out")
+    work = [(c["rep"], r["status"]) for c, r in zip(plan["cells"], result["cells"], strict=True)
+            if c["arm"] == "work/codex"]
+    assert work == [(1, "fail"), (2, "not_run")]
+    assert load_artifact("run", tmp_path / "out" / "run.json")["status"] == "incomplete"
+
+
 def test_a_harness_named_twice_runs_its_cells_once(subject, tmp_path, monkeypatch):
     """docs/run-directories.md: "A harness named twice in --work-harnesses runs once" (plan.v1 cell ids are unique)."""
     _with_a_passing_task(subject, tmp_path, monkeypatch)
@@ -340,7 +367,8 @@ def _work_run(tmp_path, subject, rows: list[dict], *, dry_run: bool = False) -> 
     with open_run(tmp_path, out_dir=tmp_path / "w") as run:
         plan = run.write_plan(subject_plan(descriptor, questions=["q.json"] * 2, cells=[], arms=[], judge=None,
                                            work=work))
-        record_work(run, {"results": rows}, "m", dry_run=dry_run)
+        for row in rows:
+            record_work(run, row, "m", dry_run=dry_run)
     result = load_artifact("result", tmp_path / "w" / "result.v1.json")
     return [(c["task"], r["status"]) for c, r in zip(plan["cells"], result["cells"], strict=True)]
 

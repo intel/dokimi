@@ -201,10 +201,14 @@ def _run_subject(run, descriptor, args: argparse.Namespace, *, baseline_arm: str
             "rollup": rollup,
         })
 
-    work_run = _run_subject_work(descriptor, args, out_dir=out_dir, tasks=work_tasks)
-    if work is not None and work_run and work_run.get("status") == "run":
+    work_model = work.model if work is not None else None
+
+    def on_row(row: dict) -> None:  # each work cell once it ends, so a stop keeps the verdicts before it
+        record_work(run, row, work_model, dry_run=args.work_dry_run)
+
+    work_run = _run_subject_work(descriptor, args, out_dir=out_dir, tasks=work_tasks, on_row=on_row)
+    if work_run and work_run.get("status") == "run":
         task_runs = Path(work_run["task_runs"])
-        record_work(run, load_artifact("task_runs", task_runs), work.model, dry_run=args.work_dry_run)
         found, home = task_runs.resolve(), out_dir.resolve()  # resolved: a '..' may still land inside
         if found.is_relative_to(home):  # --work-output-dir may put the work elsewhere
             run.add_artifact("task_runs", out_dir / found.relative_to(home))
@@ -545,8 +549,10 @@ def _planned_work(args: argparse.Namespace, tasks: list):
                 tasks={task.name: task.path for task in tasks}, repeats=args.work_repeats)
 
 
-def _run_subject_work(descriptor, args: argparse.Namespace, *, out_dir: Path, tasks: list | None = None) -> dict | None:
-    """Run executable task suites for a subject when explicitly requested."""
+def _run_subject_work(descriptor, args: argparse.Namespace, *, out_dir: Path, tasks: list | None = None,
+                      on_row=lambda row: None) -> dict | None:
+    """Run executable task suites for a subject when explicitly requested; ``on_row`` gets each
+    ``task_runs.v1`` row once its cell ends."""
     if not descriptor.suite.tasks:
         return None
     if args.skip_work:
@@ -575,6 +581,7 @@ def _run_subject_work(descriptor, args: argparse.Namespace, *, out_dir: Path, ta
         command_template=args.work_command_template,
         dry_run=args.work_dry_run,
         repeats=args.work_repeats,
+        on_row=on_row,
     )
     try:
         runner.validate_harnesses()

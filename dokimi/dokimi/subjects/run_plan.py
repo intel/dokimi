@@ -130,19 +130,18 @@ def record_awareness(run: RunDir, product: str, cells: list[MatrixCellDescriptor
                             detail=detail)
 
 
-def record_work(run: RunDir, task_runs: dict[str, Any], model: str | None, *, dry_run: bool) -> None:
-    """Give each work cell the verdict of its ``task_runs.v1`` row: ``pass`` or ``fail``,
+def record_work(run: RunDir, row: dict[str, Any], model: str | None, *, dry_run: bool) -> None:
+    """Give a work cell the verdict of its ``task_runs.v1`` row: ``pass`` or ``fail``,
     ``infra_error`` for a row with no verdict (the harness raised, the solver made no attempt),
     ``not_run`` for a dry run's."""
     from dokimi.harnesses.runner import is_errored
 
-    for row in task_runs.get("results", []):
-        cid = _work_cell(row["harness"], model, row["task"], row.get("repeat", 1))["cell_id"]
-        if dry_run:
-            run.record_cell(cid, "not_run", detail="--work-dry-run: no agent ran")
-        elif is_errored(row):
-            metrics = row.get("metrics", {})
-            run.record_cell(cid, "infra_error", model=model,
-                            detail=str(metrics.get("error") or metrics.get("solver_error")))
-        else:
-            run.record_cell(cid, "pass" if row.get("passed") else "fail", model=model)
+    cid = _work_cell(row["harness"], model, row["task"], row.get("repeat", 1))["cell_id"]
+    if dry_run:
+        run.record_cell(cid, "not_run", detail="--work-dry-run: no agent ran")
+    elif is_errored(row):
+        metrics = row.get("metrics", {})
+        run.record_cell(cid, "infra_error", model=model,
+                        detail=str(metrics.get("error") or metrics.get("solver_error")))
+    else:
+        run.record_cell(cid, "pass" if row.get("passed") else "fail", model=model)

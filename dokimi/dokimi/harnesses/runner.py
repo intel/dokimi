@@ -11,6 +11,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from statistics import mean
+from collections.abc import Callable
 from typing import Any
 
 from dokimi import process
@@ -46,6 +47,8 @@ class TaskSuiteRunner:
     network: tuple[str, ...] = ()  # --network [PHASE=]MODE overrides, docker-* harnesses only
     # Starts the processes of every harness except the `docker-*` ones (docker_solver spawns its own).
     runner: process.Runner = field(default=process.run, repr=False)
+    # Called with each results[] row once its cell ends, so a caller keeps the verdicts of a sweep that stops.
+    on_row: Callable[[dict[str, Any]], None] = field(default=lambda row: None, repr=False)
 
     def validate_harnesses(self) -> None:
         """Build every harness id once; a bad id (e.g. a missing skill path)
@@ -99,6 +102,7 @@ class TaskSuiteRunner:
                     if repeats > 1:
                         row["repeat"] = rep
                     rows.append(row)
+                    self.on_row(row)
 
         summary = summarize_task_results(rows, baseline_harness=self.baseline_harness)
         return {
