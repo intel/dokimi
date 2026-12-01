@@ -49,7 +49,8 @@ def require_judgeable_outcome(records: Iterable[Mapping[str, Any]], path: str, *
     """Refuse an ask record on a path that has no ask rubric, before any judge call.
 
     Only a record with an answer to judge is refused; one the path would skip anyway
-    is not. ``path`` names the judge in the message.
+    is not. ``path`` names the judge in the message. A record that is not a readable answers
+    record raises :class:`~dokimi.records.RecordError`; both errors are an ``InputError`` (exit 2).
     """
     for i, record in enumerate(records, start=start):
         if outcome_of(record, i) == ASK and _has_answer_to_judge(record):
