@@ -92,3 +92,17 @@ def test_ragas_commands_exit_before_any_work_without_the_extra(monkeypatch, tmp_
     with pytest.raises(SystemExit) as exc:
         run(args)
     assert "pip install 'dokimi[ragas]'" in str(exc.value)
+
+
+def test_ragas_runtime_failure_is_reported_and_skipped(monkeypatch, tmp_path, capsys):
+    from unittest.mock import Mock
+
+    from dokimi.commands._shared import run_ragas_eval
+    from dokimi.eval import ragas_eval
+
+    evaluator = Mock()
+    evaluator.evaluate.side_effect = RuntimeError("judge returned nothing")
+    monkeypatch.setattr(ragas_eval, "RagasEvaluator", lambda **kwargs: evaluator)
+    run_ragas_eval([], tmp_path / "answers.json", argparse.Namespace())
+    assert "RAGAS evaluation failed: judge returned nothing" in capsys.readouterr().out
+    assert not (tmp_path / "answers_ragas.json").exists()
