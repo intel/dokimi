@@ -43,7 +43,12 @@ def cmd_subjects_list(args: argparse.Namespace) -> None:
         is_dir = False
     if not is_dir:
         raise InputError(f"--subjects-root is not a directory: {root}")
-    paths = sorted([*root.glob("*.toml"), *root.glob("*.json")])
+    from dokimi.digest_entries import children_matching
+
+    try:
+        paths = sorted([*children_matching(root, "*.toml"), *children_matching(root, "*.json")])
+    except OSError as exc:  # a directory that cannot be listed would read as one with no subjects
+        raise InputError(f"--subjects-root cannot be listed: {root}: {exc.strerror or exc}") from exc
     for path in paths:
         try:
             from dokimi.subjects import load_subject
