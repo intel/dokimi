@@ -317,7 +317,7 @@ def test_run_query_kills_what_the_run_left_in_its_workspace_only(tmp_path):
 
 
 def _cli(tmp_path, monkeypatch, *extra, init_skills=("sum-fast", "io-read"), expected="sum-fast", known_passed=True,
-         known_error=None):
+         known_error=None, outcomes=None):
     from dokimi.commands import catalog_probe
 
     seen = {}
@@ -336,10 +336,15 @@ def _cli(tmp_path, monkeypatch, *extra, init_skills=("sum-fast", "io-read"), exp
         seen.setdefault("queries", []).extend(q.id for q in queries)
         skill = tp.parse_stream(_stream(["sum-fast"]).replace(
             '["sum-fast", "io-read", "dataviz"]', json.dumps(list(init_skills))))
-        return [{"question_id": q.id, "question_text": q.text, "expected_skill": q.expected_skill,
-                 "arms": {"claude_code#1": {"answer": None, "error": None, "tool_usage": {"skill": skill},
-                                            "metrics": {"cost_usd": 0.01, "num_turns": 3,
-                                                        "result_subtype": "error_max_turns"}}}} for q in queries]
+        recs = []
+        for q in queries:
+            subtype, loaded = (outcomes or {}).get(q.id, ("error_max_turns", True))
+            run_skill = skill if loaded else {**skill, "first_turn_loaded": []}
+            recs.append({"question_id": q.id, "question_text": q.text, "expected_skill": q.expected_skill,
+                         "arms": {"claude_code#1": {"answer": None, "error": None, "tool_usage": {"skill": run_skill},
+                                                    "metrics": {"cost_usd": 0.01, "num_turns": 3,
+                                                                "result_subtype": subtype}}}})
+        return recs
 
     class Pool(catalog_probe.ThreadPoolExecutor):
         def __init__(self, n):
@@ -378,6 +383,16 @@ def test_cli_passes_every_flag_to_the_probe(tmp_path, monkeypatch):
     out = json.loads((tmp_path / "probe.json").read_text(encoding="utf-8"))
     assert not (tmp_path / "probe.json.partial").exists()
     assert out["mode"] == "sealed" and out["max_turns_hit"] == 2 and out["not_listed"] == []
+    assert out["max_turns_no_load"] == 0  # both capped runs had called a Skill
+
+
+def test_max_turns_no_load_counts_only_capped_runs_without_a_skill_call(tmp_path, monkeypatch, capsys):
+    _cli(tmp_path, monkeypatch, "--out", "probe.json", outcomes={
+        "a": ("error_max_turns", True), "b": ("error_max_turns", False), "c": ("success", True)})
+    out = json.loads((tmp_path / "probe.json").read_text(encoding="utf-8"))
+    assert out["max_turns_hit"] == 2 and out["max_turns_no_load"] == 1
+    printed = json.loads(capsys.readouterr().out.rsplit("\nwrote", 1)[0])
+    assert printed["max_turns_hit"] == 2 and printed["max_turns_no_load"] == 1
 
 
 def test_cli_refuses_a_bad_out_or_target_before_any_run(tmp_path, monkeypatch):
@@ -568,7 +583,7 @@ def test_the_refusal_output_has_the_probe_keys_of_an_unrun_probe(tmp_path, monke
     with pytest.raises(SystemExit):
         _cli(tmp_path, monkeypatch, "--out", "probe.json", known_passed=False, init_skills=("sum-fast",))
     out = json.loads((tmp_path / "probe.json").read_text(encoding="utf-8"))
-    assert out["max_turns_hit"] == 0 and out["not_listed"] == [] and out["skill_selection_summary"] == {}
+    assert out["max_turns_hit"] == 0 and out["max_turns_no_load"] == 0 and out["not_listed"] == [] and out["skill_selection_summary"] == {}
 
 
 def test_a_refusal_removes_the_stale_partial_of_an_earlier_run(tmp_path, monkeypatch):
