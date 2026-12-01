@@ -36,7 +36,8 @@ def split_script(script: str) -> list[Part]:
 
 
 def substitution_end(text: str, at: int) -> int:
-    """The index past the ``)`` that closes a ``$(`` just before ``at``, as :func:`split_script` reads it: nested
+    """The index past the ``)`` that closes a ``$(`` just before ``at``, as :func:`split_script` reads it (the ``$(`` is
+    taken as open, at ``at - 2``, and ``text[at - 2:at]`` is not checked, so ``at`` may be 0): nested
     parentheses counted, a ``case`` pattern's ``)`` not (``$(case $x in a) echo;; esac)``), a ``$(`` in double quotes
     read as a substitution of its own (``$(echo "$(echo ")")")``); the end if none does."""
     splitter = _Splitter(text)

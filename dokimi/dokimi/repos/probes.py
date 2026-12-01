@@ -440,15 +440,15 @@ def _substitutions(part: str) -> tuple[list[str], str]:
     """The code of each ``$( )`` (balanced parentheses, a ``case`` pattern's ``)`` not counted) and backtick substitution of a masked part, and the part without them: a substitution is no word of this one."""
     codes: list[str] = []
     rest: list[str] = []
-    i, padded = 0, part.translate({ord(_ESC[c]): c for c in ";&|"}) + ")"  # a ``;`` in double quotes is masked, but ``esac`` follows a ``;``; a ``$(`` that only the added ``)`` closes ends at ``len(part)``
+    i, padded = 0, part.translate({ord(_ESC[c]): c for c in ";&|"}) + ")" if "case" in part else ""  # only a part holding ``case`` asks ``substitution_end``; a ``;`` in double quotes is masked, but ``esac`` follows a ``;``; a ``$(`` that only the added ``)`` closes ends at ``len(part)``  # mutation-ok[take-branch]: only saves building the text, which ``substitution_end`` reads when a body holds ``case``
     while i < len(part):
         if part.startswith("$((", i):
             end = _close_of(part, i + 3)
             codes.extend(_substitutions(part[i + 3:end])[0])
             i = end + 2
         elif part.startswith("$(", i):
-            # ``_close_of`` counts parentheses (fast, stops at too deep a nesting); ``substitution_end`` also skips a ``case`` pattern's ``)``, so only a body holding ``case`` asks it (always: the 1500-deep nesting test takes 21 s, not 3)
-            end = substitution_end(padded, i + 2) - 1 if "case" in part[i + 2:(end := _close_of(part, i + 2))] else end
+            end = _close_of(part, i + 2)  # counts parentheses: fast, stops at too deep a nesting
+            end = substitution_end(padded, i + 2) - 1 if "case" in part[i + 2:end] else end  # skips a ``case`` pattern's ``)``, so only a body holding ``case`` asks it (always: the 1500-deep nesting test takes 21 s, not 3)
             codes.append(part[i + 2:end])
             rest.append("_substitution_")
             i = end + 1
