@@ -221,7 +221,7 @@ class _NewlineSearches(str):
 def test_the_openers_on_one_line_search_for_its_newline_once() -> None:
     """A search per opener is quadratic, yet memchr keeps it too fast for the timing tests at a size CI runs (#1359)."""
     text = _NewlineSearches("<<A " * 1_000 + "\nbody\nA\n")
-    assert _cli_heredocs(text) == " " + "<<A " * 999 + "\n"
+    assert _cli_heredocs(text) == " " + "<<A " * 999  # the second ``<<A`` is never closed: the rest is its body
     assert text.searches <= 1
 
 

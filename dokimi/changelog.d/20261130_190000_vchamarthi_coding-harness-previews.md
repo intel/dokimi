@@ -1,0 +1,3 @@
+### Fixed
+
+- **Coding harness previews and wrappers now match a run.** An unquoted `{task_path}`, `{output_dir}`, `{model}`, `{task}` or `{harness}` in a `--command-template` stays one argument when its value holds a space. Only a line that starts with `DOKIMI_OP` is an operation marker, so a sentence that mentions it no longer adds a `log_parse_error`. `tasks run --dry-run` refuses a skill whose `SKILL.md` sets `model:` for `docker-claude-skill`, and its unrun cells no longer count in the McNemar pairs (`n_both_failed`). `docs/coding-harnesses.md` now says that an empty `task.md` mapping does not take precedence over `task.toml`, that `--tasks` checks only the selected SWE-bench rows, and that a tree scan of `eval inspect` leaves out unclaimed files that read fine.

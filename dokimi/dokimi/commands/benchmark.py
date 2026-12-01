@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any, Callable, List, cast
 
@@ -377,7 +378,11 @@ def cmd_benchmark_preflight(args: argparse.Namespace) -> None:
         errors.append(message)
 
     try:
-        Path(plan["output_dir"]).mkdir(parents=True, exist_ok=True)
+        out_dir = Path(plan["output_dir"])
+        out_dir.mkdir(parents=True, exist_ok=True)
+        # #1309: an existing directory passes mkdir; creating a file in it shows it takes files.
+        with tempfile.TemporaryFile(dir=out_dir):
+            pass
     except OSError as exc:
         refuse(f"output dir not writable: {plan['output_dir']} ({exc})")
 

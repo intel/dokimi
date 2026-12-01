@@ -62,9 +62,9 @@ _COMMAND = ("(", "`", "C", "D")  # the top of a stack where the shell reads comm
 _COMMAND_KEYWORDS = ("then", "do", "else", "elif", "if", "while", "until")
 
 #: The delimiter of a heredoc after ``<<``: group 1 is the quote of a word that is one quoted piece (group 2 is then its text), else empty and group 2 is the word as written, unquoted and quoted pieces side by side (``EOF"-END"``, ``'A''B'``).
-#: A word with a backslash, a ``(`` after it, or a double-quoted piece with a backslash opens nothing (``<<EOF\-END``, ``<<$(printf EOF)``, ``<<"a\$b"``); a quote that never closes is no part of the word (``<<AB'``).
-HEREDOC_WORD = (r"(['\"]?)(?!(?<=\")[^\"\n]*\\)((?<=['\"])(?:(?!\1)[^\n])+(?=\1(?![^\s;&|<>()\\]))"
-                r"|(?<!['\"])(?!(?:''|\"\")+(?![^\s;&|<>()\\]))(?:'[^'\n]*'|\"[^\"\\\n]*\"|[^\s;&|<>()'\"\\-])(?:'[^'\n]*'|\"[^\"\\\n]*\"|[^\s;&|<>()'\"\\]++)*+)(?!['\"]?[\\(])\1")
+#: A word with a backslash, a ``(`` after it, or a double-quoted piece with a backslash opens nothing (``<<EOF\-END``, ``<<$(printf EOF)``, ``<<"a\$b"``); a quote that never closes is no part of the word (``<<AB'``). Quotes only are the empty word (``<<''``, #1381): an empty line closes it.
+HEREDOC_WORD = (r"(['\"]?)(?!(?<=\")[^\"\n]*\\)((?<=['\"])(?:(?!\1)[^\n])*(?=\1(?![^\s;&|<>()\\]))"
+                r"|(?<!['\"])(?:'[^'\n]*'|\"[^\"\\\n]*\"|[^\s;&|<>()'\"\\-])(?:'[^'\n]*'|\"[^\"\\\n]*\"|[^\s;&|<>()'\"\\]++)*+)(?!['\"]?[\\(])\1")
 _QUOTED_PIECE = re.compile(r"'([^']*)'|\"([^\"]*)\"")
 
 
@@ -359,12 +359,14 @@ class HeredocPattern:
     runs to the end of the input, as in a shell. ``gap`` is the number of characters the closing line
     must start past the end of the opener's line (1 when ``full`` wants a body line first). ``before`` and ``after``
     are the characters ``full`` allows ahead of and after the delimiter on its closing line (all whitespace when None).
+    ``empty`` is ``full`` for the empty word (``<<''``): its closing line is an empty one, or only tabs and a carriage return, and may be the line right after the opener.
     """
 
     full: re.Pattern[str]
     opener: re.Pattern[str]
     lines: re.Pattern[str]
     unclosed: re.Pattern[str]
+    empty: re.Pattern[str]
     word: int
     gap: int = 0
     before: str | None = None
@@ -378,11 +380,14 @@ class HeredocPattern:
 
     def _full_for(self, opener: re.Match[str], delimiter: str) -> re.Pattern[str]:
         """``full``, or when the closing line is not the word as written, the pattern of ``full`` with its backreference to the word replaced by the closing line."""
+        if not delimiter:
+            return self.empty
         return self.full if delimiter == opener.group(self.word) else _closed_by(self.full, self.word, delimiter)
 
-    def matches(self, text: str) -> Iterator[re.Match[str]]:
-        """The matches of ``full``, then ``unclosed`` for the first opener that no line closes, which ends the scan.
+    def matches(self, text: str) -> Iterator[tuple[re.Match[str], int]]:
+        """The matches of ``full``, then ``unclosed`` for the first opener that no line closes, which ends the scan, each with where its cut ends.
 
+        A match's cut runs on through the bodies of the openers after it on its line, read in turn as bash does (``<<A <<B``).
         Only a line that is the opener's whole delimiter, starting ``gap`` past the end of the opener's line, closes it.
         A closing line right after the opener, where ``full`` wants a body line, leaves the opener uncut as it always was.
         The start of the last line of each delimiter is found once; a line that is no opener's delimiter is not kept.
@@ -398,19 +403,23 @@ class HeredocPattern:
             for delimiter in self._closed(line.group(1), cores.get(self._core(line.group(1)), {})):
                 last[delimiter] = line.start()
         pos = 0
-        for o, line_end, delimiter in openers:
+        for i, (o, line_end, delimiter) in enumerate(openers):
             if o.start() < pos:
                 continue
             closing = last[delimiter]
-            if closing >= line_end + self.gap:
+            if closing >= line_end + (0 if not delimiter else self.gap):  # the empty word is closed by the line right after the opener
                 m = self._full_for(o, delimiter).match(text, o.start())
                 assert m is not None  # a closing line past the opener is what ``full`` ends on
-                yield m
-                pos = m.end()
+                j = i + 1
+                while j < len(openers) and openers[j][1] == line_end:
+                    j += 1
+                later = [d for _, _, d in openers[i + 1:j]]
+                pos = self.bodies_end(text, m.end(), later) - 1 if later else m.end()
+                yield m, min(pos, len(text))
             elif closing < line_end:
                 m = self.unclosed.match(text, o.start())
                 assert m is not None  # the opener's line has a newline, so ``unclosed`` reaches the end
-                yield m
+                yield m, m.end()
                 return
             else:
                 pos = o.start() + 1
@@ -429,6 +438,10 @@ class HeredocPattern:
         end = len(line.rstrip(self.after))
         lead = len(line) - len(line.lstrip(self.before))
         for size, delimiters in by_size.items():
+            if not size:  # the empty word: an empty line closes it, a line of spaces does not
+                if not line.strip("\t\r"):
+                    yield ""
+                continue
             first, last = max(0, end - size), min(lead, len(line) - size)
             if len(delimiters) < last - first + 1:
                 yield from (d for d in delimiters if line.find(d, first, last + size) >= 0)
@@ -509,7 +522,7 @@ class HeredocPattern:
     def sub(self, repl: Callable[[re.Match[str]], str], text: str) -> str:
         """``full.sub(repl, text)``."""
         out, pos = [], 0
-        for m in self.matches(text):
+        for m, end in self.matches(text):
             out += [text[pos:m.start()], repl(m)]
-            pos = m.end()
+            pos = end
         return "".join(out) + text[pos:]
