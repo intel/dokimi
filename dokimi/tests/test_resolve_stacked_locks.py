@@ -186,6 +186,8 @@ def test_a_resolve_with_the_same_versions_and_markers_keeps_the_original_bytes(m
     (" ; python_full_version >= '3.12.1'", " ; python_full_version >= '3.12.2'"),
     (" ; platform_machine in 'riscv64,loongarch64'", " ; platform_machine == 'riscv64,loongarch64'"),
     (" ; os_name == 'posix'", " ; os_name == 'posix' and sys_platform != 'aix'"),
+    (" ; sys_platform == 'linux' or sys_platform == 'darwin'", " ; os_name == 'posix'"),
+    (" ; python_version < '4'", ""),
     (" ; python_version === '3.12.0'", " ; python_version == '3.12'"),
     (" ; platform_machine > 'AMD64'", " ; platform_machine > 'AMD64' or platform_machine == 'arm64'"),
     (" ; platform_machine < 'x86_64'", " ; platform_machine < 'x86_64' or platform_machine == 'x86_64'"),
@@ -260,6 +262,9 @@ def test_a_side_of_and_or_that_the_other_decides_is_read_but_not_evaluated(old: 
     ("python_version >= '3.15'", "python_version > '3.14'", True),
     ("python_version <= '4.0'", None, False),
     ("python_full_version <= '4.0.2'", None, False),
+    ("python_version < '4'", None, False),
+    ("python_full_version < '4'", None, False),
+    ("python_version < '4'", "python_version < '4.0'", True),
 ])
 def test_a_marker_is_compared_beyond_the_newest_python_with_a_test_run(old: str, new: str | None, same: bool) -> None:
     """The locks are universal from 3.11 with no upper bound: a restriction above 3.14, or its removal, applies to environments the sampled minors 3.11 to 3.14 do not reach."""

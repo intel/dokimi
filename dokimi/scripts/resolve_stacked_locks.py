@@ -222,9 +222,11 @@ def _named_values(markers: list[str]) -> dict[str, set[str]]:
 
 
 def _platforms(literals: dict[str, set[str]]) -> list[dict[str, str]]:
-    """The known operating systems as one value for each of sys_platform, os_name and platform_system, which move together; a value the markers name that is no known system's is crossed with every value of the other variables, since its correlations are unknown."""
+    """The known operating systems as one value for each of sys_platform, os_name and platform_system, which move together; a value the markers name that is no known system's is crossed with every value of the other variables, since its correlations are unknown; and a system no marker names (FreeBSD: its own sys_platform, `posix` for os_name) with each os_name value."""
     used = [name for name in PLATFORM_VARS if name in literals]
     found = {tuple(zip(PLATFORM_VARS, p, strict=True)) for p in PLATFORMS}
+    for os_value in {"posix", "nt"} | literals.get("os_name", set()):
+        found.add((("sys_platform", "other"), ("os_name", os_value), ("platform_system", "other")))
     for name in used:
         for value in literals[name] - {p[PLATFORM_VARS.index(name)] for p in PLATFORMS}:
             others = [sorted(literals.get(v, set()) | {p[PLATFORM_VARS.index(v)] for p in PLATFORMS}) if v != name else [value] for v in PLATFORM_VARS]
@@ -238,8 +240,8 @@ def _environments(markers: list[str]) -> list[dict[str, str]]:
     combos = _platforms(literals)
     for name in sorted(set(literals) - set(PLATFORM_VARS)):
         combos = [{**c, name: value} for c in combos for value in sorted(literals[name])]
-    boundaries = {_version(text)[:3] for text in re.findall(r"['\"](\d+(?:\.\d+)+)['\"]", " ".join(markers))}
-    beyond = {(major, minor + step) for major, minor, *_ in boundaries if (major, minor) > MARKER_VERSIONS[-1] for step in (-1, 0, 1)}
+    boundaries = {(_version(text) + (0,))[:3] if "." not in text else _version(text)[:3] for text in re.findall(r"['\"](\d+(?:\.\d+)*)['\"]", " ".join(markers))}
+    beyond = {(major, max(minor + step, 0)) for major, minor, *_ in boundaries if (major, minor) > MARKER_VERSIONS[-1] for step in (-1, 0, 1)}
     environments = []
     for major, minor in sorted({*MARKER_VERSIONS, *beyond, UNBOUNDED}):
         patches = {0, 99}
