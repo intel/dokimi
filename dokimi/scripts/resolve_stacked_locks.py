@@ -252,11 +252,14 @@ def same_marker(old: str | None, new: str | None) -> bool:
 
 
 def pins(text: str) -> dict[tuple[str, str], str | None]:
-    """Every (canonical name, version) of a lock with its marker: hashes and comments do not count."""
+    """Every (canonical name, version) of a lock with its marker: hashes and comments do not count. Lines of one pin with different markers apply where either does, so their markers are joined with `or` (no marker applies everywhere)."""
     found: dict[tuple[str, str], str | None] = {}
     for line in text.splitlines():
         if m := PIN.match(line):
-            found[(re.sub(r"[-_.]+", "-", m[1]).lower(), m[2])] = m[3] or None
+            key, marker = (re.sub(r"[-_.]+", "-", m[1]).lower(), m[2]), m[3] or None
+            if key in found:
+                marker = None if found[key] is None or marker is None else f"{found[key]} or {marker}"
+            found[key] = marker
     return found
 
 
@@ -286,6 +289,9 @@ def main(argv: list[str] | None = None, runner: Runner = subprocess.run) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else None)
     parser.add_argument("--dir", type=Path, default=Path(__file__).resolve().parents[1], help="the directory of the locks")
     args = parser.parse_args(argv)
+    if not args.dir.is_dir():
+        print(f"error: {args.dir} is not a directory", file=sys.stderr)
+        return 1
     try:
         locks = stacked_locks(args.dir)
         order = run_order(args.dir, locks)

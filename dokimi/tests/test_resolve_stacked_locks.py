@@ -155,6 +155,7 @@ def _marker_rewrite(old: str, new: str) -> Effect:
     (" ; sys_platform == 'linux'", _marker_rewrite(" ; sys_platform == 'linux'", " ; os_name != 'nt' and sys_platform == 'linux'")),
     (" ; python_version < '3.12'", _marker_rewrite(" ; python_version < '3.12'", " ; python_version <= '3.11' and (os_name == 'nt' or os_name != 'nt')")),
     (" ; python_version == '3.12'", _marker_rewrite(" ; python_version == '3.12'", " ; python_version == '3.12.0'")),
+    (" ; python_version === '3.12'", _marker_rewrite(" ; python_version === '3.12'", " ; python_version == '3.12'")),
     (" ; 'riscv64' == platform_machine", _marker_rewrite(" ; 'riscv64' == platform_machine", " ; platform_machine == 'riscv64'")),
 ])
 def test_a_resolve_with_the_same_versions_and_markers_keeps_the_original_bytes(marker: str, effect: Effect, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -205,6 +206,36 @@ def test_a_resolve_that_changes_a_pin_keeps_the_new_file(old: str, new: str, tmp
     assert rsl.main(["--dir", str(tmp_path)], Runner({path.name: solve})) == 0
     assert new in path.read_text(encoding="utf-8") and path.read_text(encoding="utf-8").endswith("# new comment\n")
     assert "requirements-ci.lock.txt: re-solved" in capsys.readouterr().out
+
+
+SPLIT = "a==1.0 ; python_version < '3.12' \\\n    --hash=sha256:aa\na==1.0 ; python_version >= '3.12' \\\n    --hash=sha256:aa\n"
+
+
+@pytest.mark.parametrize(("old", "new", "status"), [
+    (SPLIT, "a==1.0 ; python_version >= '3.12' \\\n    --hash=sha256:aa\n", "re-solved"),
+    (SPLIT, "a==1.0 \\\n    --hash=sha256:aa\n", "unchanged"),
+    ("a==1.0 \\\n    --hash=sha256:aa\n", SPLIT, "unchanged"),
+])
+def test_lines_of_one_pin_with_different_markers_apply_where_either_does(old: str, new: str, status: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Dropping one of two lines of a pin narrows it, so the new file is kept; two lines that together cover every environment equal the pin without a marker."""
+    _lock(tmp_path, "requirements.lock.txt")
+    path = _lock(tmp_path, "requirements-ci.lock.txt", "requirements.lock.txt", body=old)
+    before = path.read_bytes()
+
+    def solve(lock: Path) -> None:
+        lock.write_text(lock.read_text(encoding="utf-8").replace(old, new), encoding="utf-8")
+
+    assert rsl.main(["--dir", str(tmp_path)], Runner({path.name: solve})) == 0
+    assert (path.read_bytes() == before) == (status == "unchanged")
+    assert f"requirements-ci.lock.txt: {status}" in capsys.readouterr().out
+
+
+def test_a_directory_that_does_not_exist_exits_1_naming_it(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    runner = Runner()
+    assert rsl.main(["--dir", str(tmp_path / "nowhere")], runner) == 1
+    captured = capsys.readouterr()
+    assert "nowhere" in captured.err and "not a directory" in captured.err and captured.out == ""
+    assert runner.calls == []
 
 
 def test_a_failing_compile_exits_1_naming_the_lock_with_uvs_stderr(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
