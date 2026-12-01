@@ -739,7 +739,7 @@ repo's procedure is met gave haiku 5 of 6 done right in the repeat series, again
 of 12 runs, against 0 of 12 with no guidance (p = 0.037). On the degrade task it was
 5 of 6 against 0 of 7 (p = 0.005). Pooled over both tasks, 10 of 18 against 0 of 19
 (p < 0.001). Against the prose skill the hook was not clearly better: rename 5 of 12
-against 2 of 12 (p = 0.36), degrade 5 of 6 against 3 of 6 (p = 0.55), pooled 10 of 18
+against 2 of 12 (p = 0.37), degrade 5 of 6 against 3 of 6 (p = 0.55), pooled 10 of 18
 against 5 of 18 (p = 0.18). So the hook beats no guidance on both real tasks, and a
 prose skill vs the hook is not shown either way.
 
