@@ -185,6 +185,18 @@ def test_list_waits_while_a_save_or_rm_holds_the_lock(root):
     assert f"main  {A}" in out and out.endswith(f"1 baseline under {root.as_posix()}/\n")
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="readers share the lock on POSIX only")
+def test_list_does_not_wait_for_another_reader_of_the_lock(root):
+    """docs/runs.md: readers share the lock, so a list runs while another reader holds it."""
+    baseline.save(root, "main", A, None)
+    with baseline.read_locked(root):
+        with _cli(root, ["baseline", "list"]) as (listing,):
+            out, err = listing.communicate(timeout=60)
+
+    assert listing.returncode == 0, err
+    assert f"main  {A}" in out
+
+
 def test_list_takes_no_lock_before_a_save_made_one_and_makes_no_file(root, monkeypatch, capsys):
     # docs/runs.md: list reads only; a store written by hand has no .lock yet
     (root / ".baselines").mkdir()
