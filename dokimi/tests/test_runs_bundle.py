@@ -185,6 +185,104 @@ def test_export_refuses_a_terminal_and_a_missing_baseline(src, monkeypatch, caps
     assert "which is a terminal here: redirect it (runs export RUN > bundle.tgz)" in err
 
 
+def _relist(run_dir: Path, paths: dict[str, str]) -> None:
+    """Rewrite run.json's ``artifacts`` to ``paths`` (path -> kind), as a hand edit would."""
+    record = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+    record["artifacts"] = [{"kind": kind, "path": path} for path, kind in paths.items()]
+    (run_dir / "run.json").write_text(json.dumps(record, indent=2), encoding="utf-8")
+
+
+LISTED = {"plan.v1.json": "plan", "result.v1.json": "result", "arms.v1.json": "arms"}
+
+
+def _link_out(run_dir: Path, outside: Path) -> None:
+    (outside / "arms.v1.json").write_bytes((run_dir / "arms.v1.json").read_bytes())
+    (run_dir / "sub").symlink_to(outside, target_is_directory=True)
+    _relist(run_dir, {**LISTED, "sub/arms.v1.json": "arms"})
+
+
+def _fifo(run_dir: Path, outside: Path) -> None:
+    os.mkfifo(run_dir / "f.json")
+    _relist(run_dir, {**LISTED, "f.json": "arms"})
+
+
+@pytest.mark.parametrize("make, message", [
+    (lambda d, o: (d / "arms.v1.json").unlink(), "run.json lists arms.v1.json, which is not there"),
+    (_link_out, "sub/arms.v1.json leads out of the run directory"),
+    (lambda d, o: ((d / "arms.v1.json").unlink(), (d / "arms.v1.json").symlink_to(d / "plan.v1.json")),
+     "arms.v1.json is not a regular file (a link, a FIFO or a device)"),
+    pytest.param(_fifo, "f.json is not a regular file (a link, a FIFO or a device)",
+                 marks=pytest.mark.skipif(sys.platform == "win32", reason="no FIFO on Windows")),
+], ids=["missing", "link-out", "symlink", "fifo"])
+def test_export_refuses_a_listed_file_it_cannot_take_and_writes_nothing(src, tmp_path, monkeypatch, capsysbinary,
+                                                                        make, message):
+    # docs/runs.md: export refuses a listed file that is missing, is not a regular file or leads out
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    make(src / "nightly-7", outside)
+
+    code, out, err = _run(monkeypatch, capsysbinary, "export", RUN)
+
+    assert (code, out) == (2, b"")
+    assert err == f"Error: run {RUN}: {message}\n"
+
+
+def test_export_refuses_a_run_over_the_cap(src, monkeypatch, capsysbinary):
+    monkeypatch.setattr(bundle, "MAX_BYTES", 3000)  # run.json and the plan fit, arms.v1.json does not
+
+    code, out, err = _run(monkeypatch, capsysbinary, "export", RUN)
+
+    assert (code, out) == (2, b"")
+    assert err == f"Error: run {RUN}: the run's files are over 3,000 bytes, the cap of a bundle\n"
+
+
+@pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="POSIX modes; root reads anyway")
+def test_export_refuses_a_listed_file_it_cannot_read(src, monkeypatch, capsysbinary):
+    arms = src / "nightly-7" / "arms.v1.json"
+    arms.chmod(0)
+    try:
+        code, out, err = _run(monkeypatch, capsysbinary, "export", RUN)
+    finally:
+        arms.chmod(0o644)
+
+    assert (code, out) == (2, b"")
+    assert err == f"Error: run {RUN}: arms.v1.json: cannot read: Permission denied\n"
+
+
+def test_a_bundle_whose_run_has_no_result_is_refused(src, dst, tmp_path, monkeypatch, capsysbinary):
+    # #94 §2.3: a bundle is addressed by the plan's digest and its result's sha, so it holds one of each
+    found = bundle.read(_export(monkeypatch, capsysbinary, tmp_path))
+    record = json.loads(found.files["run.json"])
+    record["artifacts"] = [a for a in record["artifacts"] if a["kind"] != "result"]
+    files = {p: d for p, d in found.files.items() if p != "result.v1.json"}
+    files["run.json"] = json.dumps(record).encode()
+    path = tmp_path / "noresult.tgz"
+    path.write_bytes(_rebuilt(found, files))
+
+    code, _, err = _import(monkeypatch, capsysbinary, dst, path)
+
+    assert code == 2
+    assert err == (f"Error: {path.as_posix()}: run.json lists 0 result artifacts: a bundle moves a run with "
+                   "one plan and its result\n")
+    assert not (dst / "results").exists()
+
+
+def test_a_run_with_no_name_goes_to_its_run_id_and_json_names_the_baseline(tmp_path, dst, monkeypatch,
+                                                                            capsysbinary):
+    # docs/runs.md: <runs root>/<run_id> for a run with no name; --json gives baseline {name, previous}
+    results = tmp_path / "src"
+    _make_run(results, monkeypatch, name=None)
+    monkeypatch.setenv("DOKIMI_RUNS_DIR", str(results))
+    path = _export(monkeypatch, capsysbinary, tmp_path)
+
+    code, out, _ = _import(monkeypatch, capsysbinary, dst, path, "--as", "skill/a@main", "--json")
+
+    data = json.loads(out)["data"]
+    assert (code, data["path"], data["written"]) == (0, RUN, True)
+    assert data["baseline"] == {"name": "skill/a@main", "previous": None}
+    assert _tree(dst / "results" / RUN) == _tree(results / RUN)
+
+
 def test_import_of_the_run_already_there_writes_nothing(src, dst, tmp_path, monkeypatch, capsysbinary):
     # docs/runs.md: a run that is there, identical, is a no-op that exits 0
     path = _export(monkeypatch, capsysbinary, tmp_path)
