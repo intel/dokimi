@@ -222,29 +222,49 @@ class _Cases:
     command word. A ``)`` at the depth of the innermost block ends a pattern; it closes nothing."""
 
     def __init__(self) -> None:
+        self.arith: list[int] = []  # the depth inside each arithmetic `$((` open, where `case` is a variable
         self.depths: list[int] = []
+        self.patterns: list[bool] = []  # per open block: reading patterns (after `in` or `;;`), not an arm's commands
         self.command = True
 
     def word(self, text: str, j: int, d: int) -> int:
         """Read the plain word at ``j``, opening a ``case`` or closing one at ``esac``; where it ends (``j``: no word)."""
         m = _PLAIN_WORD.match(text, j)
-        if not m:
+        if not m or self.arith:
             return j
         after = text[m.end():m.end() + 1]
         if self.command and m.group() == "case" and after in " \t\n":
             self.depths.append(d)
+            self.patterns.append(True)
         elif self.command and m.group() == "esac" and self.depths[-1:] == [d] and after in " \t\n;&|<>)`":
             self.depths.pop()
+            self.patterns.pop()
         self.command = self.command and m.group() in _AFTER_KEYWORD
         return m.end()
 
-    def paren(self, ch: str, d: int) -> int:
-        """How ``ch`` changes the depth ``d`` (a ``case`` pattern's ``)`` changes none), and what a command word follows."""
+    def start(self, text: str, j: int) -> None:
+        """Note the character at ``j``: a command word starts with no backslash, quote or ``$``, but a continued line changes nothing."""
+        if text[j] in "\\'\"$" and text[j:j + 2] != "\\\n":
+            self.command = False
+
+    def paren(self, text: str, j: int, d: int) -> int:
+        """How the character at ``j`` changes the depth ``d`` (a ``case`` pattern's ``)`` changes none), and what a command word follows."""
+        ch, prev = text[j], text[j - 1]
+        if ch == "(" and text[j - 2:j] == "$(":
+            self.arith.append(d + 1)  # `$((`: the depth its two parens reach
         in_case = bool(self.depths) and self.depths[-1] == d
-        self.command = ch in ";&|(\n`" or (self.command and ch.isspace()) or (ch == ")" and in_case)
+        pattern = bool(self.depths) and self.patterns[-1] and d - self.depths[-1] in (0, 1)  # a `|` here separates patterns
+        self.command = ch in ";&(\n`" or (ch == "|" and not pattern) or (self.command and ch.isspace()) or (ch == ")" and in_case)
         if ch == ")" and self.depths[-1:] == [d - 1]:
             self.command = True  # after a pattern `(x)` a command word follows
-        return 0 if ch == ")" and in_case else (ch == "(") - (ch == ")")
+        if ch == ")" and pattern:
+            self.patterns[-1] = False
+        elif ch == ";" and prev == ";" and in_case:
+            self.patterns[-1] = True  # `;;` ends an arm: patterns follow
+        step = 0 if ch == ")" and in_case else (ch == "(") - (ch == ")")
+        if self.arith and d + step < self.arith[-1]:
+            self.arith.pop()
+        return step
 
 
 def _substitution_end(text: str, j: int, drops: list[int]) -> int:
@@ -255,7 +275,7 @@ def _substitution_end(text: str, j: int, drops: list[int]) -> int:
     d, quote, escaped, blank, tick, tick_d, cases = 1, "", False, True, False, 0, _Cases()
     while j < len(text) and d:
         ch = text[j]
-        cases.command &= ch not in "\\'\"$"  # a command word starts with none of these
+        cases.start(text, j)
         if escaped:
             drops.extend([j - 1] if ch == "\n" and not quote else [])
             escaped, blank = False, blank and ch == "\n"  # a continued line leaves the word boundary as it was
@@ -279,7 +299,7 @@ def _substitution_end(text: str, j: int, drops: list[int]) -> int:
                 tick_d = d
             tick = tick != (ch == "`")
             blank = ch in _BLANKS or (ch == "`" and tick)  # an opening backtick starts a word
-            d += cases.paren(ch, d)
+            d += cases.paren(text, j, d)
         j += 1
     return j
 

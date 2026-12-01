@@ -149,6 +149,37 @@ def test_a_case_after_a_keyword_opens_a_case(keyword):
     assert shell._mask(command) == "echo SUBST && rm y"
 
 
+@pytest.mark.parametrize("command", [
+    "echo $((case + 1)) && rm y",
+    "echo $(echo $((case + 1))) && rm y",
+    "echo $(case x in x) echo $((case + 1));; esac) && rm y",
+    "echo $(case x in a|esac) echo inner;; esac) && rm y",
+    "echo $(case x in a|b|esac) echo inner;; esac) && rm y",
+    "echo $(case x in (a|esac) echo inner;; esac) && rm y",
+    "echo $(case x in x) echo a;; a|esac) echo b;; esac) && rm y",
+    "echo $(case x in x) echo a;; \\\nesac) && rm y",
+    "echo $(case x in x) echo a; \\\nesac) && rm y",
+])
+def test_an_arithmetic_case_a_pattern_esac_and_a_continued_line_leave_the_substitution_whole(command):
+    """Review of #1450: ``case`` in ``$((...))`` is a variable, an ``esac`` after ``|`` in a pattern list is a pattern, and a backslash-newline keeps the command position."""
+    assert shell._mask(command) == "echo SUBST && rm y"
+    assert shell.parens(command) == (0, 0)
+
+
+def test_a_pattern_esac_keeps_the_substitution_in_one_command_and_a_continued_esac_the_redirect():
+    pattern = "echo $(case x in a|esac) echo inner;; esac) && rm y"
+    assert split_commands(pattern) == [("echo $(case x in a|esac) echo inner;; esac)", "&&"), ("rm y", "")]
+    assert shell._mask("echo $((case + 1)) > out.txt") == "echo SUBST > out.txt"
+    assert shell._mask("echo $(case x in x) echo a;; \\\nesac) > out.txt") == "echo SUBST > out.txt"
+    assert written_files(shell._mask("echo $((case + 1)) > out.txt")) == ["out.txt"]
+
+
+def test_a_case_after_a_pipe_in_an_arm_is_a_command_word():
+    """In an arm's commands ``|`` is a pipe: the ``case`` after it opens a block whose pattern ``)`` is no closer."""
+    command = "echo $(case x in x) echo a | case y in y) echo b;; esac;; z) echo c;; esac) && rm y"
+    assert shell._mask(command) == "echo SUBST && rm y"
+
+
 @pytest.mark.parametrize("command, file", [
     ("sed -i s/a/b/ f", "f"), ("FOO=1 sed -i s/a/b/ f", "f"), ("sudo sed -i s/a/b/ f", "f"),
     ("env FOO=1 sed -i s/a/b/ f", "f"), ("uv run sed -i s/a/b/ f", "f"), ("sed --in-place s/a/b/ f", "f"),
