@@ -245,3 +245,15 @@ def test_model_compare_excludes_ask_rows_with_legacy_inline_evaluations():
     }}
     rows = extract_scores({"baseline_arm": "baseline", "answers": [answer, ask]})
     assert [(row["question_id"], row["delta"]) for row in rows] == [("q1", 10)]
+
+
+@pytest.mark.parametrize("writer", [generate_report, write_eval_report])
+def test_ask_from_another_library_preserves_the_answer_prefix(tmp_path, writer):
+    source = tmp_path / "eval.json"
+    rows = [{"question_id": "other-Q001", "question_text": "Which?", "expected_outcome": "ask"},
+            {"question_id": "onedal-Q001", "question_text": "How?"}]
+    source.write_text(json.dumps({"run_intent": "knowledge", "evaluations": rows}))
+    out = tmp_path / "report.md"
+    writer(str(source), str(out))
+    answer = json.loads(out.with_suffix(".qa.json").read_text())["records"][1]
+    assert answer["source"] == "static"

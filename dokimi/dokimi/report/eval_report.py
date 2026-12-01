@@ -185,14 +185,17 @@ def fmt_question(text: str | None) -> str:
 
 def detect_static_prefix(evals):
     """Detect the prefix used for static/golden questions (e.g. 'onedal-Q', 'onetbb-Q')."""
+    ask_prefix = None
     for e in evals:
         qid = e.question_id
         # Static questions typically look like 'onedal-Q001', 'onetbb-Q001', etc.
         import re
         m = re.match(r"^([a-zA-Z]+-Q)\d+$", str(qid))
         if m:
-            return m.group(1)
-    return None
+            if e.expected_outcome != ASK:
+                return m.group(1)
+            ask_prefix = ask_prefix or m.group(1)
+    return ask_prefix
 
 
 def _is_static(prefix: str | None, e: Record) -> bool:
