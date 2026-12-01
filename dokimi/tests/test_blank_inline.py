@@ -8,6 +8,7 @@ from __future__ import annotations
 import itertools
 import random
 import re
+from collections.abc import Callable
 from functools import partial
 from pathlib import Path
 
@@ -73,6 +74,7 @@ SHAPES = [
     "`a` `",
     "a ` b `` c ``` d",
     "<!--> `a` <!---> `b`",
+    "](<`a`>) `b`",
 ]
 
 
@@ -146,23 +148,19 @@ def test_the_opener_of_a_link_is_looked_up_once_not_once_per_span(monkeypatch: p
     assert len(calls) == 2  # once while the spans are blanked, once for the unpaired run left at the end
 
 
-class _CountingBefore(str):
-    """A paragraph above that counts how often a newline is appended to it, as a copy of the paragraph."""
+def test_the_paragraph_above_is_not_copied_for_a_link_on_the_line(monkeypatch: pytest.MonkeyPatch) -> None:
+    read: list[int] = []
+    real = store._Text.tail
 
-    appended = 0
+    def counting(self: store._Text, i: int) -> tuple[str, int]:
+        text, shift = real(self, i)
+        read.append(len(text) - len(self.line))  # what the text read holds beyond the line
+        return text, shift
 
-    def __add__(self, other: str) -> str:
-        if other == "\n":
-            type(self).appended += 1
-        return str.__add__(self, other)
-
-
-def test_the_paragraph_above_is_copied_with_its_newline_once_not_once_per_span() -> None:
-    _CountingBefore.appended = 0
-    before = _CountingBefore("[open " + "x" * 1000)
-    out, _, _ = _blank_inline("](<y>) " + _ticks(500) + "`b", False, 0, before)
+    monkeypatch.setattr(store._Text, "tail", counting)
+    out, _, _ = _blank_inline("](<y>) " + _ticks(500) + "`b", False, 0, "[open " + "x" * 1000)
     assert out.startswith("](<y>) ")
-    assert _CountingBefore.appended == 2  # one for the blanked line, one for the unpaired run left at the end
+    assert read and set(read) == {0}  # a link on the line is read from the line: no row above is joined to it
 
 
 def test_the_backtick_runs_of_one_destination_are_checked_against_one_lookup_of_its_opener(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -178,6 +176,66 @@ def test_the_backtick_runs_of_one_destination_are_checked_against_one_lookup_of_
     run = _unpaired_run(line)
     assert run is not None and run.start() == len(line) - 1
     assert len(calls) == 1
+
+
+def test_the_opener_of_a_link_in_the_rows_above_is_looked_up_without_reading_each_character(monkeypatch: pytest.MonkeyPatch) -> None:
+    read: list[int] = []
+    real = store._Text.__getitem__
+
+    def counting(self: store._Text, i: int) -> str:
+        read.append(i)
+        return real(self, i)
+
+    monkeypatch.setattr(store._Text, "__getitem__", counting)
+    above = store._Above.of("\n".join("a](b" for _ in range(300)))
+    assert not store._has_opener(store._Text(above, "x"), 1001)
+    assert len(read) < 10  # each row is scanned whole: only the characters before the ``]`` itself are read
+
+
+def test_the_opener_of_each_link_of_one_row_is_found_without_reading_the_brackets_before_it() -> None:
+    def every_link(k: int) -> Callable[[], list[bool]]:
+        row = "[x](a.md) " * k
+        text = store._Text(store._Above.of(""), row)
+        closes = [i for i, c in enumerate(row) if c == "]"]
+        return lambda: [store._has_opener(text, i) for i in closes]
+
+    ratio, result = growth(every_link, 2000)
+    assert ratio < GROWTH_LIMIT
+    assert all(result)
+
+
+@pytest.mark.parametrize("above, line, close, expected", [
+    ("[a", "b]", 1, True),
+    ("[a\nb", "c](x", 1, True),
+    ("[a\n\nb", "c]", 1, False),
+    ("[a\n", "b]", 1, False),
+    ("\\[a", "b]", 1, False),
+    ("[a]\nb", "c]", 1, False),
+    ("[[a]\nb", "c]", 1, True),
+    ("[a\nb\\", "]", 0, True),
+])
+def test_a_close_bracket_finds_its_opener_across_the_rows_above(above: str, line: str, close: int, expected: bool) -> None:
+    text = store._Text(store._Above.of(above), line)
+    joined = above + "\n" + line
+    assert store._has_opener(text, len(above) + 1 + close) is expected
+    assert store._has_opener(joined, len(above) + 1 + close) is expected
+
+
+def test_the_text_of_the_rows_above_and_the_line_reads_as_the_joined_text() -> None:
+    lines = ["o]ld", "", "a[b", "c]", "d]ef", "gh"]
+    above = store._Above(lines[:5])
+    for i in range(6):
+        above.reach(lines, i)
+    assert above.start == 2  # the raw blank line above ends the paragraph
+    text = store._Text(above, lines[5])
+    joined = "\n".join(lines[2:])
+    assert [text[i] for i in range(len(joined))] == list(joined)
+    for i in range(len(joined)):
+        tail, shift = text.tail(i)
+        assert shift == joined.rfind("\n", 0, i) + 1  # the offset of the row that holds ``i``
+        assert tail == joined[shift:]
+        assert store._has_opener(text, i) == store._has_opener(joined, i)
+    assert [i for i in range(len(joined)) if store._has_opener(text, i)] == [2, 3, 4, 5]  # ``a[`` opens until the ``]`` after the row break closes it
 
 
 def test_an_opener_blanked_inside_a_code_span_no_longer_opens_the_link() -> None:
