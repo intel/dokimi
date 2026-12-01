@@ -399,3 +399,15 @@ def test_a_call_kept_for_a_missing_usage_next_to_zero_counts_writes_no_turn():
         {"type": "assistant", "timestamp": "2026-11-14T10:00:00Z", "message": {"id": "a1", "content": []}},
     )
     assert _turns(convert("claude-stream-json", raw).events) == []
+
+
+def test_first_prompt_is_null_when_the_first_call_has_no_usage_even_if_a_later_one_has():
+    """#1278: a later call's prompt is not the first-call baseline; result.json agrees with trace inspect."""
+    raw = _lines(
+        {"type": "assistant", "timestamp": "2026-11-14T10:00:00Z", "message": {"id": "a1", "content": []}},
+        {"type": "assistant", "timestamp": "2026-11-14T10:00:01Z",
+         "message": {"id": "a2", "content": [], "usage": {"input_tokens": 300, "output_tokens": 1}}},
+    )
+    transcript = convert("claude-stream-json", raw)
+    assert transcript.first_prompt_tokens is None
+    assert [t["turn"] for t in _turns(transcript.events)] == [0]
