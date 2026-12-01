@@ -41,7 +41,7 @@ def _tree(root: Path) -> None:
 
 
 PATTERNS = ["docs/**/*.md", "docs/**", "docs/**/", "**", "**/*.md", "*/docs/*.md", "docs/*.md", "docs/.*",
-            "docs/.*/*.md", "docs/sub/a.md", "docs/sub/", "docs/s*/", "docs/*/a.md", "a/*/c.txt", "a/b?/c.txt",
+            "docs/.*/*.md", "docs/sub/a.md", "docs/sub/", "docs/s*/", "docs/*/a.md", "a/*/c.txt", "a/*/d.txt", "a/b?/c.txt",
             "docs/[st]*/*.md", "inc[[]1]/*.h", "inc[1]/h.h", "*", "docs//top.md", "docs/**/deep/*.md",
             "docs/**/**/*.md", "nope/**/*.md", "docs/nope*", "docs/top.md/*", "./docs/*.md", "**/", "**/top.*", "**/**/*.md",
             "*/**/*.md", "nope/", "top.txt/", "docs/top.md/", "nope.md"]
@@ -149,6 +149,35 @@ def test_a_hidden_directory_the_double_star_skips_is_not_listed(tmp_path: Path):
         assert expand(f"{tmp_path}/docs/**/*.md") == sorted(set(glob.glob(f"{tmp_path}/docs/**/*.md", recursive=True)))
         with pytest.raises(PermissionError):
             expand(f"{tmp_path}/docs/.*/*.md")
+
+
+@needs_modes
+def test_a_link_the_pattern_leaves_out_is_not_looked_at(tmp_path: Path):
+    (tmp_path / "runs" / "open").mkdir(parents=True)
+    (tmp_path / "runs" / "open" / "a.jsonl").write_text("x", encoding="utf-8")
+    (tmp_path / "private" / "sub").mkdir(parents=True)
+    os.symlink(tmp_path / "private" / "sub", tmp_path / "runs" / ".hidden")  # skipped by ``**``
+    os.symlink(tmp_path / "private" / "sub", tmp_path / "runs" / "other")  # no match for ``open*``
+    with _mode(tmp_path / "private", 0o000):
+        assert expand(f"{tmp_path}/runs/open*/*.jsonl") == [str(tmp_path / "runs/open/a.jsonl")]
+        (tmp_path / "runs" / "other").unlink()
+        assert expand(f"{tmp_path}/runs/**/*.jsonl") == [str(tmp_path / "runs/open/a.jsonl")]
+        os.symlink(tmp_path / "private" / "sub", tmp_path / "runs" / "other")
+        with pytest.raises(PermissionError):  # the same link, matched by the pattern, is looked at
+            expand(f"{tmp_path}/runs/o*/*.jsonl")
+
+
+@needs_modes
+def test_a_literal_segment_below_a_directory_the_user_cannot_search_raises(tmp_path: Path):
+    for name in ("open", "private"):
+        (tmp_path / "runs" / name / "sub").mkdir(parents=True)
+        (tmp_path / "runs" / name / "sub" / "a.jsonl").write_text("x", encoding="utf-8")
+    pattern = f"{tmp_path}/runs/*/sub/*.jsonl"
+    with _mode(tmp_path / "runs" / "private", 0o000):
+        with pytest.raises(PermissionError):
+            expand(pattern)
+    with _mode(tmp_path / "runs" / "private", 0o111):  # searchable: ``sub`` is statted, and listed
+        assert expand(pattern) == sorted(set(glob.glob(pattern)))
 
 
 def test_a_directory_that_is_not_there_lists_nothing(tmp_path: Path):

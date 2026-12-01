@@ -11,7 +11,7 @@ import fnmatch
 import os
 import re
 import stat
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 _MAGIC = re.compile(r"[*?\[]")
 #: Errors of a path that is not there (or not a directory, or a link that loops): ``glob`` lists nothing for it too.
@@ -23,12 +23,13 @@ def has_magic(text: str) -> bool:
     return _MAGIC.search(text) is not None
 
 
-def _names(directory: str, dironly: bool) -> list[str]:
-    """The names in ``directory`` (directories only when ``dironly``, a link to one counted). A directory that is not
+def _names(directory: str, dironly: bool, keep: Callable[[str], bool]) -> list[str]:
+    """The names in ``directory`` that ``keep`` accepts (directories only when ``dironly``, a link to one counted):
+    a name ``keep`` drops is not looked at, so a link the pattern leaves out never raises. A directory that is not
     there lists nothing, as for ``glob``; one that cannot be listed raises its OSError."""
     try:
         with os.scandir(directory or os.curdir) as entries:
-            return [entry.name for entry in entries if not dironly or _is_dir(entry)]
+            return [entry.name for entry in entries if keep(entry.name) and (not dironly or _is_dir(entry))]
     except OSError as exc:
         if exc.errno in _ABSENT:
             return []
@@ -55,11 +56,21 @@ def _isdir(path: str) -> bool:
         raise
 
 
+def _lexists(path: str) -> bool:
+    """True when ``path`` is there, a broken link included. A path that is not there is False; one that cannot be
+    looked at (a directory on the way that the user cannot search) raises its OSError."""
+    try:
+        os.lstat(path)
+    except OSError as exc:
+        if exc.errno in _ABSENT:
+            return False
+        raise
+    return True
+
+
 def _below(directory: str, dironly: bool) -> Iterator[str]:
     """Every name below ``directory``, as paths relative to it, hidden names and what is under them left out."""
-    for name in _names(directory, dironly):
-        if name.startswith("."):
-            continue
+    for name in _names(directory, dironly, lambda name: not name.startswith(".")):
         yield name
         path = os.path.join(directory, name) if directory else name
         if _isdir(path):
@@ -105,14 +116,12 @@ def _in_directory(directory: str, basename: str, dironly: bool) -> list[str]:
         return _matching(directory, basename, dironly)
     if not basename:
         return [basename] if os.path.isdir(directory) else []
-    return [basename] if os.path.lexists(os.path.join(directory, basename)) else []
+    return [basename] if _lexists(os.path.join(directory, basename)) else []
 
 
 def _matching(directory: str, pattern: str, dironly: bool) -> list[str]:
-    names = _names(directory, dironly)
-    if not pattern.startswith("."):
-        names = [name for name in names if not name.startswith(".")]
-    return fnmatch.filter(names, pattern)
+    hidden = pattern.startswith(".")
+    return _names(directory, dironly, lambda name: (hidden or not name.startswith(".")) and fnmatch.fnmatch(name, pattern))
 
 
 def expand(pattern: str) -> list[str]:
