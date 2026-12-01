@@ -46,6 +46,7 @@ def test_a_case_pattern_paren_does_not_end_a_substitution_in_a_command_line() ->
         ("echo $((1+2)) && rm y", "echo $_ && rm y"),
         ("echo $(a; (b)) && rm y", "echo $_ && rm y"),
         ("echo ${a:-b} && rm y", "echo $_ && rm y"),
+        ("echo $HOME && rm y", "echo $HOME && rm y"),
         ("echo ${a:-${b}} && rm y", "echo $_ && rm y"),
         ("echo ${a:-b && rm y", "echo ${a:-b && rm y"),
         ("echo `a b` && rm y", "echo $_ && rm y"),

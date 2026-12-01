@@ -437,8 +437,7 @@ def _close_of(part: str, j: int) -> int:
 
 
 def _substitutions(part: str) -> tuple[list[str], str]:
-    """The code of each ``$( )`` (balanced parentheses) and backtick substitution of a masked part, and the part without
-    them: a substitution runs as its own command, so it is no word of this one."""
+    """The code of each ``$( )`` (balanced parentheses, a ``case`` pattern's ``)`` not counted) and backtick substitution of a masked part, and the part without them: a substitution is no word of this one."""
     codes: list[str] = []
     rest: list[str] = []
     i, padded = 0, part.translate({ord(_ESC[c]): c for c in ";&|"}) + ")"  # a ``;`` in double quotes is masked, but ``esac`` follows a ``;``; a ``$(`` that only the added ``)`` closes ends at ``len(part)``
@@ -448,7 +447,8 @@ def _substitutions(part: str) -> tuple[list[str], str]:
             codes.extend(_substitutions(part[i + 3:end])[0])
             i = end + 2
         elif part.startswith("$(", i):
-            end = substitution_end(padded, i + 2) - 1 if "case" in part[i + 2:(end := _close_of(part, i + 2))] else end  # only a ``case`` can move the end; ``_close_of`` stops at too deep a nesting
+            # ``_close_of`` counts parentheses (fast, stops at too deep a nesting); ``substitution_end`` also skips a ``case`` pattern's ``)``, so only a body holding ``case`` asks it (always: the 1500-deep nesting test takes 21 s, not 3)
+            end = substitution_end(padded, i + 2) - 1 if "case" in part[i + 2:(end := _close_of(part, i + 2))] else end
             codes.append(part[i + 2:end])
             rest.append("_substitution_")
             i = end + 1
