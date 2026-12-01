@@ -134,6 +134,49 @@ def test_select_docs_min_docs_names_a_symlinked_directory_under_a_wildcard(tmp_p
     assert "matched 0" in str(exc.value)
 
 
+def _link_layout(tmp_path):
+    root, outside = tmp_path / "root", tmp_path / "outside"
+    root.mkdir()
+    outside.mkdir()
+    (outside / "a.md").write_text("a")
+    return root, outside
+
+
+def test_select_docs_min_docs_names_an_outside_link_below_an_inside_alias(tmp_path):
+    """A link inside ``docs -> real`` that leaves the root is still named."""
+    root, outside = _link_layout(tmp_path)
+    (root / "real").mkdir()
+    (root / "real" / "imported").symlink_to(outside, target_is_directory=True)
+    (root / "docs").symlink_to(root / "real", target_is_directory=True)
+    with pytest.raises(ValueError, match="docs/imported is a symlink"):
+        select_docs(root, _min_docs_manifest())
+
+
+@pytest.mark.parametrize("include, exclude", [
+    (["docs/release-*/**/*.md"], []),
+    (["docs/**/*.md"], ["docs/unrelated/**"]),
+])
+def test_select_docs_min_docs_ignores_links_on_branches_that_cannot_match(tmp_path, include, exclude):
+    root, outside = _link_layout(tmp_path)
+    (root / "docs" / "release-1").mkdir(parents=True)
+    (root / "docs" / "unrelated").mkdir()
+    (root / "docs" / "unrelated" / "x").symlink_to(outside, target_is_directory=True)
+    (root / "docs" / "release-1" / "y").symlink_to(outside, target_is_directory=True)
+    with pytest.raises(ValueError, match="min_docs") as exc:
+        select_docs(root, {"include": include, "exclude": exclude, "min_docs": 10})
+    msg = str(exc.value)
+    assert "docs/release-1/y is a symlink" in msg
+    assert "docs/unrelated/x is a symlink" not in msg
+
+
+def test_select_docs_min_docs_does_not_blame_an_excluded_symlinked_include_directory(tmp_path):
+    root, outside = _link_layout(tmp_path)
+    (root / "docs").symlink_to(outside, target_is_directory=True)
+    with pytest.raises(ValueError, match="min_docs=1") as exc:
+        select_docs(root, {"include": ["docs/**/*.md"], "exclude": ["docs/**"], "min_docs": 1})
+    assert "symlink" not in str(exc.value)
+
+
 def test_select_docs_min_docs_does_not_blame_a_symlink_that_stays_inside_the_root(tmp_path):
     """#1307: a link whose target is under the root is followed, so the refusal must not say its files were skipped."""
     (tmp_path / "real").mkdir()

@@ -112,32 +112,55 @@ def _literal_prefix(root: Path, pattern: str) -> Path:
     return base
 
 
-def _outside_links(root: Path, include: list[str]) -> list[str]:
-    """Directory links that lead out of ``root`` where an include pattern looks: they are never entered."""
+def _could_match(parts: tuple[str, ...], pattern_parts: tuple[str, ...]) -> bool:
+    """Whether files below the directory ``parts`` can match the include pattern."""
+    if not parts:
+        return bool(pattern_parts)
+    if not pattern_parts:
+        return False
+    if pattern_parts[0] == "**":
+        return True
+    return fnmatch.fnmatch(parts[0], pattern_parts[0]) and _could_match(parts[1:], pattern_parts[1:])
+
+
+def _outside_links(root: Path, include: list[str], exclude: list[str]) -> list[str]:
+    """Directory links that lead out of ``root`` where an include pattern looks: they are never entered.
+
+    Only links on a branch the pattern can match and the exclude list leaves in are reported.
+    """
     root_resolved = root.resolve()
     links: list[str] = []
+
+    def leaves_root(path: Path) -> bool:
+        return path.is_symlink() and not path.resolve().is_relative_to(root_resolved)
+
     for pattern in include:
+        pattern_parts = Path(pattern).parts
         base = _literal_prefix(root, pattern)
         if (root / base).is_symlink():
-            if not (root / base).resolve().is_relative_to(root_resolved):
-                links.append(base.as_posix())
-            continue
+            if leaves_root(root / base):
+                if not _is_excluded(base.as_posix(), exclude):
+                    links.append(base.as_posix())
+                continue
+            # a link that stays inside the root is followed, so look below it too
         for here, dirs, _files in os.walk(root / base):  # a wildcard does not descend into directory links
-            links += [
-                (Path(here) / d).relative_to(root).as_posix() for d in dirs
-                if (Path(here) / d).is_symlink() and not (Path(here) / d).resolve().is_relative_to(root_resolved)
-            ]
+            for d in list(dirs):
+                rel = (Path(here) / d).relative_to(root)
+                if _is_excluded(rel.as_posix(), exclude) or not _could_match(rel.parts, pattern_parts):
+                    dirs.remove(d)
+                elif leaves_root(Path(here) / d):
+                    links.append(rel.as_posix())
     return sorted(set(links))[:3]
 
 
-def _symlink_note(root: Path, include: list[str], escaped: list[str]) -> str:
+def _symlink_note(root: Path, include: list[str], exclude: list[str], escaped: list[str]) -> str:
     """Why existing Markdown files may not have matched: links that leave ``root`` are never scored (#1307)."""
     notes = []
     if escaped:
         shown = ", ".join(escaped[:3]) + (", ..." if len(escaped) > 3 else "")
         notes.append(f"{len(escaped)} symlinked file(s) skipped, e.g. {shown}")
     notes += [f"{link} is a symlink to a path outside the root, so its files are skipped"
-              for link in _outside_links(root, include)]
+              for link in _outside_links(root, include, exclude)]
     return (" " + "; ".join(notes) + ".") if notes else ""
 
 
@@ -181,7 +204,7 @@ def select_docs(root: Path, manifest: dict) -> list[Path]:
         raise DocSelectionError(
             f"golden_manifest violation: matched {n} document(s) under {root}, "
             f"fewer than min_docs={min_docs}. include={include} exclude={exclude}"
-            + _symlink_note(root, include, sorted(set(escaped)))
+            + _symlink_note(root, include, exclude, sorted(set(escaped)))
         )
     if max_docs is not None and n > max_docs:
         raise DocSelectionError(

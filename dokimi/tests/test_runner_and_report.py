@@ -199,6 +199,15 @@ def test_compare_snapshots_no_example_pass_rate_when_missing(tmp_path):
     assert "example_pass_rate" not in result["diff"]
 
 
+def test_compare_snapshots_candidate_only_example_rate_is_not_diffed(tmp_path):
+    """A base without examples has no baseline, so a candidate's rate is not reported as a gain."""
+    cand_snap = _snapshot()
+    cand_snap["summary"]["example_pass_rate"] = 0.8
+    base = _write_snapshot(tmp_path / "base.json", _snapshot())
+    cand = _write_snapshot(tmp_path / "cand.json", cand_snap)
+    assert "example_pass_rate" not in compare_snapshots(base, cand)["diff"]
+
+
 # ── write_run_report ──────────────────────────────────────────────────────────
 
 def _run_data(score=0.75, with_gate=False, gate_passed=True):
