@@ -133,7 +133,7 @@ def _pnpm_options(value_options: frozenset[str]) -> str:
 
 # ``npm`` with options before the subcommand (``npm --no-audit install``)
 NPM = re.compile(
-    r"(?<![\w.-])npm" + _pnpm_options(NPM_VALUE_OPTIONS) + r"[ \t]+(?:install|i|add)\b" + WORDS)
+    r"(?<![\w.-])npm" + _pnpm_options(NPM_VALUE_OPTIONS) + _SEP + r"(?:install|i|add)\b" + WORDS)
 PNPM = re.compile(r"(?<![\w.-])pnpm" + _pnpm_options(PNPM_VALUE_OPTIONS) + r"[ \t]+(?:install|i|add)\b" + WORDS)
 # ``pnpm dlx`` and ``pnpx`` run a package as ``npx`` does; ``--package`` before ``dlx`` is a selection (group 1)
 PNPM_DLX = re.compile(
@@ -191,33 +191,45 @@ def _code_text(text: str, markdown: bool) -> str:
     return "\n".join(code + [part for span in spans for part in (span, BLOCK_END)])
 
 
-def _tokens(rest: str) -> list[str]:
-    rest = re.sub(r"\\\r?\n", " ", rest)  # a continued line is the same command
+PRIVATE_USE = 0xE000  # 6400 code points from here: one per character of a command's rest
+SHELL_SPECIAL = frozenset(" \t\r\n'\"\\();<>|&")  # what the shell lexer reads as a separator, quote or escape
+
+
+def _tokens(rest: str, raw: str | None = None) -> list[tuple[str, str]]:
+    """``(word, as written)`` for each shell word of ``rest``. ``raw`` is ``rest`` before folding, of the same
+    length: each character the lexer keeps in a word is tracked to its place in ``raw``, so a quote, an escape or a
+    separator that folding made does not shift the words (#1303). Without ``raw`` the word is its own spelling."""
+    tracked = (raw is not None and len(raw) == len(rest) <= 0xF8FF - PRIVATE_USE
+               and not any(PRIVATE_USE <= ord(c) <= 0xF8FF for c in rest))
+    text = "".join(c if c in SHELL_SPECIAL else chr(PRIVATE_USE + i) for i, c in enumerate(rest)) if tracked else rest
+    text = re.sub(r"\\\r?\n", " ", text)  # a continued line is the same command
     try:
         # punctuation_chars: an unquoted ``>`` or ``<`` is a token of its own, so ``numpy>install.log`` is
         # ``numpy`` and a redirect; a quoted one stays inside its word
-        lexer = shlex.shlex(rest, posix=True, punctuation_chars=True)
+        lexer = shlex.shlex(text, posix=True, punctuation_chars=True)
         lexer.whitespace_split = True
         lexer.commenters = ""
-        return list(lexer)
+        tokens = list(lexer)
     except ValueError:  # an unbalanced quote: split on whitespace, as the words are written
-        return rest.split()
+        tokens = text.split()
+    if not tracked:
+        return [(t, t) for t in tokens]
+
+    def spelled(token: str, source: str) -> str:
+        return "".join(source[ord(c) - PRIVATE_USE] if PRIVATE_USE <= ord(c) <= 0xF8FF else c for c in token)
+
+    return [(spelled(t, rest), spelled(t, raw or "")) for t in tokens]
 
 
 def _words(rest: str, value_options: frozenset[str], raw: str | None = None) -> list[tuple[str, str]]:
     """The words of a command's rest: shell-split (quotes kept whole), without an option's value.
 
     A word that is only a version number (``30``, ``2.0``) is not a package name, so it is dropped here too.
-    ``raw`` is the same text before folding: the words are then ``(folded, as written)`` pairs when both split
-    into the same number of tokens, else the folded word twice (#1303).
+    ``raw`` is the same text before folding: each word is then a ``(folded, as written)`` pair (#1303).
     """
-    tokens = _tokens(rest)
-    written = _tokens(raw) if raw is not None else tokens
-    if len(written) != len(tokens):
-        written = tokens
     words: list[tuple[str, str]] = []
     take_value = skip_target = False
-    for word, was in zip(tokens, written, strict=True):
+    for word, was in _tokens(rest, raw):
         if skip_target:  # the file a redirection writes to or reads from is not a package
             skip_target = False
         elif take_value:  # the value of an option is never a package, even a bare number
@@ -232,8 +244,10 @@ def _words(rest: str, value_options: frozenset[str], raw: str | None = None) -> 
 
 
 def _label(name: str, was: str, lower: bool = False) -> str:
-    """The package ``name`` found in a folded word, as its word ``was`` written: a look-alike name is its own package."""
-    return was[:len(name)] if not was.isascii() else name.lower() if lower else name
+    """The package ``name`` found at the start of a folded word, as its word ``was`` written: a name written with a
+    look-alike character is its own package, and an ASCII name is not changed by what follows it."""
+    spelled = was[:len(name)]
+    return spelled if not spelled.isascii() else name.lower() if lower else name
 
 
 def _unpinned_pip(rest: str, raw: str | None = None) -> list[str]:
@@ -301,8 +315,9 @@ def _unpinned_npx(
             break
         i += 1
     names = []
-    # a program an installed package provides is not a package of its own; a selection names the package itself
-    skip = None if selected or executable is None else BIN_PROVIDERS.get(executable[0])
+    # a program an installed package provides is not a package of its own; a selection names the package itself.
+    # The program is looked up as written: a look-alike spelling of ``tsc`` is another program (#1303)
+    skip = None if selected or executable is None else BIN_PROVIDERS.get(executable[1])
     for spec, was in selected or ([executable] if executable else []):
         if skip is not None and skip in installed:
             continue
@@ -312,13 +327,14 @@ def _unpinned_npx(
     return names
 
 
-def _installed_npm(rest: str, value_options: frozenset[str]) -> set[str]:
-    """The package names an ``npm``/``pnpm`` install names, pinned or not."""
+def _installed_npm(rest: str, value_options: frozenset[str], raw: str | None = None) -> set[str]:
+    """The package names an ``npm``/``pnpm`` install names, pinned or not, as written: a look-alike name provides
+    no program of the package it resembles (#1303)."""
     names = set()
-    for word in _words(rest, value_options):
+    for word, was in _words(rest, value_options, raw):
         match = NPM_NAME.fullmatch(word.rstrip("\"')")) if word and not word.startswith("-") else None
         if match and not (match.group(2) or "").startswith("npm:"):  # an alias installs another package
-            names.add(match.group(1))
+            names.add(_label(match.group(1), was))
     return names
 
 
@@ -574,6 +590,10 @@ def _unpinned_at(code: str, raw: str | None = None) -> list[tuple[int, str, int,
     (``ｕｖ pip``) does not move. The quoted text of an ``echo`` or ``printf`` is blanked first, in place, so no
     offset moves. ``raw`` is ``code`` as written, before folding: a package name is then labelled as written (#1303)."""
     code = _without_printed(code)
+
+    def written(m: re.Match) -> str | None:
+        return raw[m.start(1):m.end(1)] if raw is not None else None
+
     installers = [(NPM, NPM_VALUE_OPTIONS, False), (PNPM, PNPM_VALUE_OPTIONS, True)]
     track = cwds(code)
     installs = []  # (offset, directory the packages land in or None, names)
@@ -585,10 +605,7 @@ def _unpinned_at(code: str, raw: str | None = None) -> list[tuple[int, str, int,
             target = None if here else _install_dir(m.group(0))
             root = target if target and target.startswith(("~", "$")) else None  # a root, as ``cd $P`` records it
             where = base if here else (root or (join_dir(base, target) if base and target else None))
-            installs.append((m.end(), where, _installed_npm(m.group(1), options)))
-    def written(m: re.Match) -> str | None:
-        return raw[m.start(1):m.end(1)] if raw is not None else None
-
+            installs.append((m.end(), where, _installed_npm(m.group(1), options, written(m))))
     found = [(m.start(1), "pip", m.end(1), [f"pip {n}" for n in _unpinned_pip(m.group(1), written(m))])
              for m in PIP.finditer(code)]
     found += [(m.start(1), "npm", m.end(1), [f"npm {n}" for n in _unpinned_npm(m.group(1), raw=written(m))])
