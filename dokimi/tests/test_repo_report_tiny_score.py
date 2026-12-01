@@ -70,6 +70,16 @@ def test_a_cost_mean_below_5e_5_is_not_rounded_to_zero(tmp_path, cost, total):
     assert summary["total_cost_usd"] == total
 
 
+@pytest.mark.parametrize(("cost", "text"), [(4e-5, "0.0000"), (4.99e-5, "0.0001")])
+def test_the_text_table_prints_the_two_digit_cost_mean_at_four_places(tmp_path, cost, text):
+    # #1440: the table formats the stored mean, so 4.99e-5 (stored 5e-05) prints 0.0001 where the 4-place mean printed 0.0000.
+    batch = tmp_path / "b1"
+    for rep in range(3):
+        _cell(batch, "t", "guidance:raw", rep, cost=cost)
+    row = next(ln for ln in format_report(summarize(batch)).splitlines() if ln.startswith("t "))
+    assert text in row.split()
+
+
 @pytest.mark.parametrize(("cost", "mean"), [(0.0123456, 0.0123), (0.0, 0.0)])
 def test_a_cost_mean_that_four_places_show_as_non_zero_or_zero_is_unchanged(tmp_path, cost, mean):
     batch = tmp_path / "b1"
