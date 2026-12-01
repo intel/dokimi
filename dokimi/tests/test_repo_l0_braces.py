@@ -104,6 +104,13 @@ def test_a_pytest_node_is_checked_in_every_file_a_brace_names(tmp_path):
     assert got[("AGENTS.md", "tests/{test_a,test_b}.py::test_y")] == ("ok", "defined in tests/test_a.py, tests/test_b.py")
 
 
+def test_a_pytest_node_of_a_brace_with_no_file_found_is_not_judged_in_any_file(tmp_path):
+    cmd = "```bash\npytest tests/{test_c,test_d}.py::test_x\n```\n"
+    got = _by_file(_scan(tmp_path, cmd, {"tests/test_a.py": "def test_x(): pass\n"}))
+    assert ("AGENTS.md", "tests/{test_c,test_d}.py::test_x") not in got
+    assert got[("AGENTS.md", "tests/{test_c,test_d}.py")][0] == "fail"
+
+
 @pytest.mark.parametrize("cmd", ["pytest {test_a,tests/test_b}.py::test_x", "pytest {tests/test_b,test_a}.py::test_x"])
 def test_a_pytest_node_is_checked_in_a_file_found_beside_one_found_by_its_name(tmp_path, cmd):
     files = {"tests/test_a.py": "def test_x(): pass\n", "tests/test_b.py": "def test_y(): pass\n"}
