@@ -313,7 +313,7 @@ def test_two_tasks_with_one_name_are_refused_before_the_run(subject, tmp_path, m
 def _work_run(tmp_path, subject, rows: list[dict], *, dry_run: bool = False) -> list[tuple[str, str]]:
     """The (task, status) of each work cell after ``record_work`` reads ``rows``."""
     descriptor = load_subject(subject)
-    work = Work(harnesses=["codex"], model="m", tasks=["t1", "t2", "t3"], repeats=1)
+    work = Work(harnesses=["codex"], model="m", tasks={t: tmp_path / t for t in ("t1", "t2", "t3")}, repeats=1)
     with open_run(tmp_path, out_dir=tmp_path / "w") as run:
         plan = run.write_plan(subject_plan(descriptor, questions=["q.json"] * 2, cells=[], arms=[], judge=None,
                                            work=work))
@@ -338,6 +338,23 @@ def test_a_dry_run_measures_no_work_cell(subject, tmp_path):
 
     assert _work_run(tmp_path, subject, rows, dry_run=True) == [("t1", "not_run"), ("t2", "not_run"),
                                                                  ("t3", "not_run")]
+
+
+def test_the_tasks_suite_hash_follows_the_tasks_content(subject, tmp_path):
+    """plan.v1 suites[].hash: "digest of the suite's task/question content"."""
+    task = tmp_path / "t1"
+    task.mkdir()
+    (task / "instruction.md").write_text("Edit the code.", encoding="utf-8")
+
+    def tasks_hash() -> str:
+        work = Work(harnesses=["codex"], model="m", tasks={"t1": task}, repeats=1)
+        plan = subject_plan(load_subject(subject), questions=["q.json"] * 2, cells=[], arms=[], judge=None,
+                            work=work)
+        return next(suite["hash"] for suite in plan["suites"] if suite["id"] == "suite.tasks")
+
+    before = tasks_hash()
+    (task / "instruction.md").write_text("Edit the other code.", encoding="utf-8")
+    assert tasks_hash() != before
 
 
 def test_an_arm_that_answered_nothing_is_an_infra_error(subject, tmp_path):

@@ -519,7 +519,7 @@ def _planned_work(args: argparse.Namespace, tasks: list):
     if not tasks:
         return None
     return Work(harnesses=_work_harnesses(args), model=args.work_model or args.model,
-                tasks=[task.name for task in tasks], repeats=args.work_repeats)
+                tasks={task.name: task.path for task in tasks}, repeats=args.work_repeats)
 
 
 def _run_subject_work(descriptor, args: argparse.Namespace, *, out_dir: Path, tasks: list | None = None) -> dict | None:

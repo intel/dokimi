@@ -10,6 +10,7 @@ harness on one task and rep (arm ``work/<harness>``). Layout: ``docs/run-directo
 
 from __future__ import annotations
 
+import hashlib
 import json
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,7 +19,7 @@ from typing import TYPE_CHECKING, Any
 from dokimi.runner.plan import cell_id
 
 from .models import SubjectDescriptor
-from .scorecard import _digest_ref, _digest_values
+from .scorecard import _digest_ref, _digest_values, _field
 
 if TYPE_CHECKING:
     from dokimi.eval.cells import MatrixCellDescriptor
@@ -34,7 +35,7 @@ class Work:
 
     harnesses: list[str]
     model: str | None
-    tasks: list[str]
+    tasks: dict[str, Path]  # each task's name -> its directory
     repeats: int
 
 
@@ -47,6 +48,15 @@ def _awareness_cell(matrix_cell: MatrixCellDescriptor, arm: str, product: str) -
 def _work_cell(harness: str, model: str | None, task: str, rep: int) -> dict[str, Any]:
     arm_id = f"work/{harness}"
     return {"cell_id": cell_id(arm_id, model, task, rep), "arm": arm_id, "model": model, "task": task, "rep": rep}
+
+
+def _tasks_digest(tasks: dict[str, Path]) -> str:
+    """Of each task, its name and its directory's content (instruction, verifier, environment)."""
+    h = hashlib.sha256()
+    for name, path in tasks.items():
+        h.update(_field(name))
+        h.update(_field(str(_digest_ref(str(path), base=Path.cwd()))))
+    return "sha256:" + h.hexdigest()
 
 
 def subject_plan(descriptor: SubjectDescriptor, *, questions: list[str], cells: list[MatrixCellDescriptor],
@@ -64,7 +74,7 @@ def subject_plan(descriptor: SubjectDescriptor, *, questions: list[str], cells: 
     if work is not None:
         planned += [_work_cell(harness, work.model, task, rep) for harness in work.harnesses
                     for task in work.tasks for rep in range(1, work.repeats + 1)]
-        suites.append({"id": "suite.tasks", "hash": str(_digest_values(descriptor.suite.tasks)),
+        suites.append({"id": "suite.tasks", "hash": _tasks_digest(work.tasks),
                        "reasons": ["suite.tasks, run with --work-harnesses"]})
         models.append(work.model)
         harnesses += work.harnesses
