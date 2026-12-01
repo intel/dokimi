@@ -85,3 +85,36 @@ def test_run_task_json_not_an_object_is_refused(tmp_path):
     """#1301: a task.json that is not a JSON object is refused with a message, not a traceback."""
     run, out = _cli(tmp_path, "[]")
     _refused(run, out, "must be a JSON object")
+
+
+def test_task_key_problems_rule():
+    """#1301: a non-string or blank key and an id that differs from the directory are each reported."""
+    from dokimi.repos.manifest import TASK_REQUIRED, task_key_problems
+
+    ok = {k: "v" for k in TASK_REQUIRED} | {"id": "t"}
+    assert task_key_problems(ok, "t") == []
+    assert task_key_problems({**ok, "base": 5}, "t") == ["missing or empty required key 'base'"]
+    assert task_key_problems({**ok, "base": " "}, "t") == ["missing or empty required key 'base'"]
+    assert task_key_problems({**ok, "id": "x"}, "t") == ["id 'x' does not equal the directory name 't'"]
+    assert task_key_problems({k: v for k, v in ok.items() if k != "id"}, "t") == ["missing or empty required key 'id'"]
+
+
+def _tasks_dir(tmp_path, body):
+    from types import SimpleNamespace
+
+    d = tmp_path / "tasks" / "t"
+    d.mkdir(parents=True)
+    (d / "task.json").write_text(body)
+    manifest = SimpleNamespace(tasks="ev/tasks", run_paths=lambda: ("ev", "ev/tasks"))
+    return tmp_path, manifest
+
+
+@pytest.mark.parametrize("body", ["[]", '{"id": "t"}'], ids=["not-object", "missing-keys"])
+def test_load_tasks_refuses_bad_task_unless_keys_unchecked(tmp_path, body):
+    """#1301: `load_tasks` refuses a bad task.json, and `check_keys=False` (the grader scan) reads it as is."""
+    from dokimi.repos.workspace import PrepError, load_tasks
+
+    content, manifest = _tasks_dir(tmp_path, body)
+    with pytest.raises(PrepError, match="task.json"):
+        load_tasks(content, manifest)
+    assert [t.id for t in load_tasks(content, manifest, check_keys=False)] == ["t"]
