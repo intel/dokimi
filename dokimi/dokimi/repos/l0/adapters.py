@@ -705,7 +705,7 @@ def _pytest(scan: Scan, file: str, line: int, toks: list[str], text: str) -> Non
         if r is None:
             continue
         scan.add(file, line, kind, path, r[0], r[1], text)
-        if node and r[0] == "ok" and not dynamic(node):
+        if node and not dynamic(node):
             # `tests/{a,b}.py::test_x` names the node in each file: every one that is found must define it
             vs = [r] if (alts := braces.expand(path)) is None else [scan.resolve_path(file, a, alt=True) for a in alts]
             if hits := [v[1] for v in vs if v and v[0] == "ok" and v[1] in scan.file_set]:

@@ -104,6 +104,26 @@ def test_a_pytest_node_is_checked_in_every_file_a_brace_names(tmp_path):
     assert got[("AGENTS.md", "tests/{test_a,test_b}.py::test_y")] == ("ok", "defined in tests/test_a.py, tests/test_b.py")
 
 
+@pytest.mark.parametrize("cmd", ["pytest {test_a,tests/test_b}.py::test_x", "pytest {tests/test_b,test_a}.py::test_x"])
+def test_a_pytest_node_is_checked_in_a_file_found_beside_one_found_by_its_name(tmp_path, cmd):
+    files = {"tests/test_a.py": "def test_x(): pass\n", "tests/test_b.py": "def test_y(): pass\n"}
+    got = _by_file(_scan(tmp_path, f"```bash\n{cmd}\n```\n", files))
+    assert got[("AGENTS.md", cmd.split()[1])] == ("fail", "not defined in tests/test_b.py")
+
+
+def test_a_brace_of_complete_filenames_is_judged_per_alternative(tmp_path):
+    got = _verdicts(_scan(tmp_path, "`{a.h,b.h}` `{a.h,c.h}` `{a.h}` `{a,b.h}`\n", {"src/a.h": "", "src/c.h": ""}))
+    assert got[("path", "{a.h,b.h}")] == "unresolved"
+    assert got[("path", "{a.h,c.h}")] == "ok_basename"
+    assert ("path", "{a,b.h}") not in got
+
+
+def test_a_brace_of_missing_configuration_paths_is_a_fail_like_each_path_alone(tmp_path):
+    got = _verdicts(_scan(tmp_path, "`config/app.yaml` `settings/app.yaml` `{config,settings}/app.yaml`\n", {"src/a.c": ""}))
+    assert got == {("path", "config/app.yaml"): "fail", ("path", "settings/app.yaml"): "fail",
+                   ("path", "{config,settings}/app.yaml"): "fail"}
+
+
 def test_a_brace_without_a_comma_stays_a_template_and_a_comma_outside_a_brace_is_no_path(tmp_path):
     got = _verdicts(_scan(tmp_path, "`{run}/x.json` `a,b/c` `{a,b/c` `x,y.h` `x.{h,foo}`\n", {"out/x.json": ""}))
     assert got == {("path", "{run}/x.json"): "ok"}

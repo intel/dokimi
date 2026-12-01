@@ -14,7 +14,8 @@ _EXT = (r"h|hh|hpp|hxx|c|cc|cpp|cxx|cu|i|py|pyx|pxd|pyi|bzl|bazel|md|rst|txt|yml
 # stops a `{` that opens no brace from also reading as a plain character, which keeps a match linear.
 _FLAT = re.compile(
     rf"^(?:\.{{0,2}}/)?(?:[\w.@\-*<>}}]|(?>\{{(?:[\w.@\-*,]*+\}})?))+(?:/[\w.@\-*<>{{}},]*)+$"
-    rf"|^(?:[\w\-*.]|\{{[\w\-*.]*,[\w\-*.,]*\}})+\.(?:(?:{_EXT})|\{{(?:{_EXT})(?:,(?:{_EXT}))*\}})$")
+    rf"|^(?:[\w\-*.]|\{{[\w\-*.]*,[\w\-*.,]*\}})+\.(?:(?:{_EXT})|\{{(?:{_EXT})(?:,(?:{_EXT}))*\}})$"
+    rf"|^\{{[\w\-*.]+\.(?:{_EXT})(?:,[\w\-*.]+\.(?:{_EXT}))+\}}$")  # a brace of complete filenames: `{{a.h,b.h}}`
 MAX_ALTERNATIVES = 16  # in total; a span with more is judged with each brace read as ``*``
 _MAX_DEPTH = 32  # braces inside braces; a span nested deeper is no brace expansion
 
