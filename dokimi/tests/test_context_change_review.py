@@ -437,3 +437,16 @@ def test_windows_init_leaves_relative_redirect_identity_unknown():
                                 ("Bash", {"command": "echo x > tests/a.py"}))
     trace = trace.replace('"/w"', json.dumps(r"C:\w"), 1)
     assert [event.change for event in parse_run(trace).events if event.write] == [""]
+
+
+@pytest.mark.parametrize("command, broke", [("echo > tests/new.py", True), ("true", False)])
+def test_text_report_names_a_passing_run_that_broke_the_contract(tmp_path, capsys, command, broke):
+    trace = tmp_path / "run.jsonl"
+    trace.write_text(_trace_in_workspace(("Bash", {"command": command})))
+    contract = tmp_path / "contract.yaml"
+    contract.write_text("actions:\n  new_test: {change: add, file_path: 'tests/'}\nrules:\n  - forbids: new_test\n")
+    args = build_parser().parse_args(["trace", "consistency", "--arm", f"run={trace}", "--contract", str(contract)])
+    args.func(args)
+    out = capsys.readouterr().out
+    assert ("broke the contract" in out) == broke
+    assert ("1 passing run(s) broke the contract" in out) == broke
