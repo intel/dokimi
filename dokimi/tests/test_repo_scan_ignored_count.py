@@ -65,6 +65,12 @@ def test_a_repository_with_no_ignore_entry_has_no_ignored_key(tmp_path, capsys):
     assert "claims: 2 (ok 0, unresolved 2, fail 0)" in _scan(root, capsys)
 
 
+def test_a_v1_document_with_ignored_zero_still_validates(tmp_path, capsys):
+    data = json.loads(_scan(_repo(tmp_path, None), capsys, "--json"))["data"]
+    data["counts"]["ignored"] = 0
+    assert schema_errors("repo_readiness.v1", data) == []
+
+
 def test_the_console_line_shows_the_ignored_count_inside_unresolved(tmp_path, capsys):
     out = _scan(_repo(tmp_path, IGNORE), capsys)
     assert "claims: 2 (ok 0, unresolved 2 (1 ignored), fail 0)" in out
