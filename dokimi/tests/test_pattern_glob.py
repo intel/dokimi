@@ -34,7 +34,7 @@ def _mode(path: Path, mode: int) -> Iterator[None]:
 
 def _tree(root: Path) -> None:
     for name in ("docs/top.md", "docs/sub/a.md", "docs/sub/deep/b.md", "docs/.hid/c.md", "docs/.dot.md",
-                 "x/docs/y.md", "inc[1]/h.h", "a/b/c.txt", "a/b2/c.txt", "top.txt"):
+                 "x/docs/y.md", "inc[1]/h.h", "a/b/c.txt", "a/b2/c.txt", "top.txt", "top.md"):
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("x", encoding="utf-8")
@@ -43,7 +43,8 @@ def _tree(root: Path) -> None:
 PATTERNS = ["docs/**/*.md", "docs/**", "docs/**/", "**", "**/*.md", "*/docs/*.md", "docs/*.md", "docs/.*",
             "docs/.*/*.md", "docs/sub/a.md", "docs/sub/", "docs/s*/", "docs/*/a.md", "a/*/c.txt", "a/b?/c.txt",
             "docs/[st]*/*.md", "inc[[]1]/*.h", "inc[1]/h.h", "*", "docs//top.md", "docs/**/deep/*.md",
-            "docs/**/**/*.md", "nope/**/*.md", "docs/nope*", "docs/top.md/*", "./docs/*.md"]
+            "docs/**/**/*.md", "nope/**/*.md", "docs/nope*", "docs/top.md/*", "./docs/*.md", "**/", "**/top.*", "**/**/*.md",
+            "*/**/*.md", "nope/", "top.txt/", "docs/top.md/", "nope.md"]
 
 
 @pytest.mark.parametrize("pattern", PATTERNS)
@@ -62,6 +63,38 @@ def test_a_linked_directory_is_followed_as_glob_follows_it(tmp_path: Path):
     for pattern in (f"{tmp_path}/docs/**/*.md", f"{tmp_path}/docs/link/*.md", f"{tmp_path}/docs/dangling*"):
         assert expand(pattern) == sorted(set(glob.glob(pattern, recursive=True)))
     assert str(tmp_path / "docs/link/a.md") in expand(f"{tmp_path}/docs/**/*.md")
+
+
+def test_a_leading_double_star_also_matches_the_working_directory_itself(tmp_path: Path, monkeypatch):
+    _tree(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    assert "top.md" in expand("**/*.md") and "docs/top.md" in expand("**/*.md")
+    assert expand("**/*.md") == sorted(set(glob.glob("**/*.md", recursive=True)))
+
+
+def test_a_link_that_loops_or_dangles_is_no_directory_and_lists_nothing(tmp_path: Path):
+    _tree(tmp_path)
+    os.symlink(tmp_path / "docs" / "loop", tmp_path / "docs" / "loop")
+    os.symlink(tmp_path / "nowhere", tmp_path / "docs" / "dangling")
+    for pattern in (f"{tmp_path}/docs/**/*.md", f"{tmp_path}/docs/*/a.md", f"{tmp_path}/docs/**"):
+        assert expand(pattern) == sorted(set(glob.glob(pattern, recursive=True)))
+
+
+@needs_modes
+def test_a_link_into_a_directory_the_user_cannot_search_raises_not_skips(tmp_path: Path):
+    (tmp_path / "runs").mkdir()
+    (tmp_path / "runs" / "top.jsonl").write_text("x", encoding="utf-8")
+    (tmp_path / "private" / "sub").mkdir(parents=True)
+    (tmp_path / "private" / "sub" / "a.jsonl").write_text("x", encoding="utf-8")
+    os.symlink(tmp_path / "private" / "sub", tmp_path / "runs" / "link")
+    with _mode(tmp_path / "private", 0o000):
+        assert glob.glob(f"{tmp_path}/runs/**/*.jsonl", recursive=True) == [str(tmp_path / "runs/top.jsonl")]
+        with pytest.raises(PermissionError):  # walked below ``**``
+            expand(f"{tmp_path}/runs/**/*.jsonl")
+        with pytest.raises(PermissionError):  # a final ``**`` stats each name it walks
+            expand(f"{tmp_path}/runs/**")
+        with pytest.raises(PermissionError):  # listed by a directory-only ``*``
+            expand(f"{tmp_path}/runs/*/a.jsonl")
 
 
 def test_has_magic_is_glob_s_wildcard_set():

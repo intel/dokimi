@@ -10,6 +10,7 @@ import errno
 import fnmatch
 import os
 import re
+import stat
 from collections.abc import Iterator
 
 _MAGIC = re.compile(r"[*?\[]")
@@ -37,8 +38,21 @@ def _names(directory: str, dironly: bool) -> list[str]:
 def _is_dir(entry: os.DirEntry[str]) -> bool:
     try:
         return entry.is_dir()
-    except OSError:
-        return False
+    except OSError as exc:
+        if exc.errno in _ABSENT:
+            return False
+        raise
+
+
+def _isdir(path: str) -> bool:
+    """True for a directory or a link to one. A path that is not there is no directory; one that cannot be looked at
+    (a link into a directory the user cannot search) raises its OSError."""
+    try:
+        return stat.S_ISDIR(os.stat(path).st_mode)
+    except OSError as exc:
+        if exc.errno in _ABSENT:
+            return False
+        raise
 
 
 def _below(directory: str, dironly: bool) -> Iterator[str]:
@@ -48,22 +62,28 @@ def _below(directory: str, dironly: bool) -> Iterator[str]:
             continue
         yield name
         path = os.path.join(directory, name) if directory else name
-        if os.path.isdir(path):
+        if _isdir(path):
             for rest in _below(path, dironly):
                 yield os.path.join(name, rest)
+
+
+def _literal(pattern: str, dirname: str, basename: str) -> Iterator[str]:
+    if basename:
+        if os.path.lexists(pattern):
+            yield pattern
+    elif os.path.isdir(dirname):  # a trailing slash: only a directory
+        yield pattern
 
 
 def _expand(pattern: str, dironly: bool) -> Iterator[str]:
     dirname, basename = os.path.split(pattern)
     if not has_magic(pattern):
-        if basename:
-            if os.path.lexists(pattern):
-                yield pattern
-        elif os.path.isdir(dirname):  # a trailing slash: only a directory
-            yield pattern
+        yield from _literal(pattern, dirname, basename)
         return
     if not dirname:
         if basename == "**":
+            if dironly:  # a leading ``**/`` also matches no directory at all
+                yield ""
             yield from _below("", dironly)
         else:
             yield from _matching("", basename, dironly)
