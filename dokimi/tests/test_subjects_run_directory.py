@@ -380,6 +380,39 @@ def test_the_tasks_suite_hash_follows_the_tasks_content(subject, tmp_path):
     assert tasks_hash() != before
 
 
+def test_a_bundles_fingerprint_follows_its_members_content(subject, tmp_path):
+    """plan.v1 subjects[].fingerprint: the subject's content digest; a bundle may have no ref, so its members'
+    kinds, refs and content make it."""
+    from dokimi.subjects.scorecard import _digest_ref
+
+    def fingerprint() -> str:
+        plan = subject_plan(load_subject(subject), questions=["q.json"] * 2, cells=[], arms=[], judge=None,
+                            work=None)
+        return plan["subjects"][0]["fingerprint"]
+
+    def edit(old: str, new: str) -> None:
+        subject.write_text(subject.read_text(encoding="utf-8").replace(old, new), encoding="utf-8")
+
+    assert fingerprint() == _digest_ref("local:docs.md", base=tmp_path)
+    for name in ("skill", "renamed"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "SKILL.md").write_text("Use the first API.", encoding="utf-8")
+    edit('kind = "doc-source"\nref = "local:docs.md"', """\
+kind = "bundle"
+members = [{kind = "skill", ref = "skill"}, {kind = "mcp", ref = "mcp:http=https://mcp.example/mcp"}]""")
+    seen = [fingerprint()]
+    (tmp_path / "skill" / "SKILL.md").write_text("Use the second API.", encoding="utf-8")
+    seen.append(fingerprint())
+    edit('ref = "skill"', 'ref = "renamed"')  # the same content under another path
+    (tmp_path / "renamed" / "SKILL.md").write_text("Use the second API.", encoding="utf-8")
+    seen.append(fingerprint())
+    edit('kind = "skill"', 'kind = "doc-source"')
+    seen.append(fingerprint())
+    edit("mcp.example", "mcp.example.org")
+    seen.append(fingerprint())
+    assert len(set(seen)) == len(seen)
+
+
 def test_an_arm_that_answered_nothing_is_an_infra_error(subject, tmp_path):
     """result.v1: infra_error is recorded but not a measurement; an arm with no answer measured nothing."""
     from dokimi.eval.cells import MatrixCellDescriptor

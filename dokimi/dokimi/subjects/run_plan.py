@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 from dokimi.runner.plan import cell_id
 
-from .models import SubjectDescriptor
+from .models import SubjectArtifact, SubjectDescriptor
 from .scorecard import _digest_ref, _digest_values, _field
 
 if TYPE_CHECKING:
@@ -59,6 +59,19 @@ def _tasks_digest(tasks: dict[str, Path]) -> str:
     return "sha256:" + h.hexdigest()
 
 
+def _subject_fingerprint(subject: SubjectArtifact) -> str | None:
+    """The digest of the subject's ref; a bundle's also covers each member's kind, ref and content,
+    since a bundle may have no ref of its own."""
+    if not subject.members:
+        return _digest_ref(subject.ref, base=Path.cwd())
+    h = hashlib.sha256()
+    h.update(_field(str(_digest_ref(subject.ref, base=Path.cwd()))))
+    for member in subject.members:
+        for value in (member.kind, member.ref, str(_digest_ref(member.ref, base=Path.cwd()))):
+            h.update(_field(value))
+    return "sha256:" + h.hexdigest()
+
+
 def subject_plan(descriptor: SubjectDescriptor, *, questions: list[str], cells: list[MatrixCellDescriptor],
                  arms: list[str], judge: str | None, work: Work | None) -> dict[str, Any]:
     """The plan of a run: every product x matrix cell x awareness arm, then every work harness x
@@ -82,7 +95,7 @@ def subject_plan(descriptor: SubjectDescriptor, *, questions: list[str], cells: 
     subject = descriptor.subject
     return {
         "subjects": [{"id": subject.id, "kind": subject.kind, "sha": None,
-                      "fingerprint": _digest_ref(subject.ref, base=Path.cwd())}],
+                      "fingerprint": _subject_fingerprint(subject)}],
         "suites": suites,
         "models": list(dict.fromkeys(models)),
         "harnesses": list(dict.fromkeys(harnesses)),
