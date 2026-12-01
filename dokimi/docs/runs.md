@@ -327,6 +327,10 @@ $ python cli.py report eval --product onetbb --eval nightly-7
 - A run that has not ended `complete` (`running`, `incomplete` after a stop, `failed`)
   exits 2, since its artifacts may cover only part of it. The error names the file,
   and its path reads it anyway, as a stopped run's file could always be read.
+- A directory without a `run.json` does not hide a run of its name: `--eval eval`
+  reads the run named `eval` under the root, not the `eval/` directory that
+  `eval score` writes to in the working directory. With no such run, the command
+  gets the directory and the error it got before.
 - A `run_id` or name that no run directory under the root has exits 2, and so does
   one that two runs have (two `--out-dir` runs that shared a `DOKIMI_RUN_ID`). A path
   that cannot be a run id (`eval/x.json`) gets the error it got before.

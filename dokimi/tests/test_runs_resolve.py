@@ -107,6 +107,14 @@ def test_a_directory_that_is_no_run_is_left_to_the_reader_when_there_is_no_runs_
     assert resolve("eval", "eval", flag="--eval") == "eval"
 
 
+def test_a_directory_without_a_run_json_does_not_hide_the_run_of_its_name(root):
+    """docs/runs.md: "A directory without a run.json does not hide a run of its name"."""
+    Path("eval").mkdir()
+    path = _run(root, "r-1", "eval", name="eval")
+
+    assert resolve("eval", "eval", flag="--eval") == str(path / "eval.v1.json")
+
+
 def test_an_unknown_run_id_says_there_is_no_such_file_or_run(root):
     """docs/runs.md: "A run_id or name that no run directory under the root has exits 2"."""
     _run(root, "r-1", "eval")
@@ -240,6 +248,17 @@ def test_a_run_json_that_does_not_meet_run_v1_is_refused(root):
 
     with pytest.raises(InputError, match=r"run\.json does not meet run\.v1: "):
         resolve(str(path), "eval", flag="--eval")
+
+
+def test_a_run_json_found_by_run_id_that_does_not_meet_run_v1_is_refused(root):
+    """docs/runs.md exit codes: "a run.json that cannot be read or does not meet run.v1" exits 2."""
+    path = _run(root, "r-1", "eval")
+    record = json.loads((path / "run.json").read_text(encoding="utf-8"))
+    record["status"] = "done"
+    (path / "run.json").write_text(json.dumps(record), encoding="utf-8")
+
+    with pytest.raises(InputError, match=r"^--eval r-1: results/r-1/run\.json does not meet run\.v1: "):
+        resolve("r-1", "eval", flag="--eval")
 
 
 def test_an_unreadable_run_json_of_another_run_does_not_stop_the_lookup(root):

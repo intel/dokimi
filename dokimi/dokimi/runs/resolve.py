@@ -46,8 +46,9 @@ def resolve(ref: str, kind: str, *, flag: str) -> str:
 
     A file at ``ref`` wins, so a path reads as before; so does a missing path that cannot be a
     run id (``eval/x.json``), for the reader's own error. A directory holding a ``run.json`` is
-    that run. Any other ``ref`` with a run id's characters names the run under the runs root
-    whose ``run.json`` has it as ``run_id`` or ``name``; a directory that is no run is ``ref``.
+    that run. Any other ``ref`` with a run id's characters, a directory without ``run.json``
+    too (the ``eval/`` writers make), names the run under the runs root whose ``run.json`` has
+    it as ``run_id`` or ``name``; when no run has it, such a directory is returned as ``ref``.
 
     Raises:
         InputError: no run has that ``run_id`` or name (or there is no runs root, or it cannot be
