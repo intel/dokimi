@@ -463,3 +463,11 @@ def test_cli_json_is_partial_and_exits_1_when_a_trace_cannot_be_read(tmp_path, c
     doc = json.loads(capsys.readouterr().out)
     assert doc["status"] == "partial"
     assert doc["reason"] == "one or more traces could not be read (see stderr)"
+
+
+def test_an_edit_after_an_unknown_directory_is_a_modify_that_meets_the_contract():
+    contract = parse_contract({"actions": {"edit_test": {"change": "modify", "file_path": "tests/"}},
+                               "rules": [{"requires": "edit_test"}]})
+    run = parse_run(_trace(("Bash", {"command": "cd /w; sed -i s/a/b/ tests/x.py"})), "r")
+    assert [e.change for e in run.events if e.write] == ["modify"]
+    assert profile([run], contract)["contract"]["per_run"] == {"r": []}
