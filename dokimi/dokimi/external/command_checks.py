@@ -180,6 +180,21 @@ def _prohibited(before: str) -> bool:
     return PROHIBITED.search(re.sub(r"\s+", " ", re.sub(r"[*_~]+", "", before))) is not None
 
 
+def _unprohibited_spans(para: str) -> list[str]:
+    """The code spans of one paragraph that no prohibition governs, reading each stretch of text once."""
+    spans: list[str] = []
+    end = 0
+    carried = ""  # a prohibition that reached the previous span stands before this one as ``never `x` ``
+    for m in code_spans(para):
+        if _prohibited(carried + para[end:m.start()]):
+            carried = "never `x`"
+        else:
+            carried = ""
+            spans.append(m.group(2))
+        end = m.end()
+    return spans
+
+
 def _code_text(text: str, markdown: bool) -> str:
     """The text an install is read from: all of it, or for Markdown its fenced blocks and code spans."""
     if not markdown:
@@ -204,10 +219,7 @@ def _code_text(text: str, markdown: bool) -> str:
             code.append(line)
     # a code span does not run across a paragraph break
     paragraphs = re.split(r"\n[ \t]*\n", "\n".join(prose))
-    spans = [
-        m.group(2) for para in paragraphs for m in code_spans(para)
-        if not _prohibited(para[:m.start()])
-    ]
+    spans = [span for para in paragraphs for span in _unprohibited_spans(para)]
     return "\n".join(code + [part for span in spans for part in (span, BLOCK_END)])
 
 
