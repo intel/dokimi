@@ -401,15 +401,15 @@ def _segments(command: str, depth: int = 0) -> list[list[str]]:
     sep = ""
     heredocs: list[str] = []
     in_heredoc: str | None = None
-    line: list[str] = []
+    lines = text.split("\n")
+    ended = 0  # the lines the tokens read so far have ended, a quoted newline inside a word included
     for token in _tokens(text):
+        ended += token.count("\n")
         if in_heredoc is not None:
             if token == "\n":
-                if line == in_heredoc.split():  # the blanks of a delimiter are not told apart here; the closing line is read exactly below
+                raw = lines[ended - 1]
+                if in_heredoc in (raw, raw.strip(), raw.lstrip("\t")):  # the closing line `_terminators` reads, not its tokens
                     in_heredoc = heredocs.pop(0) if heredocs else None
-                line = []
-            elif token:
-                line.append(token)
             continue
         if token == "&" and current and current[-1].endswith((">", "<")):  # 2>&1
             current[-1] += token
@@ -423,7 +423,6 @@ def _segments(command: str, depth: int = 0) -> list[list[str]]:
             sep = token
             if token == "\n" and heredocs:
                 in_heredoc = heredocs.pop(0)
-                line = []
         elif token:
             delimiter = _heredoc_start(token)
             if delimiter is not None:

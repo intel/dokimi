@@ -37,6 +37,12 @@ def test_a_tab_indented_closer_closes_a_dash_heredoc_whose_word_ends_in_a_space(
     assert ["npm", "ci"] in got
 
 
+@pytest.mark.parametrize(("word", "decoy"), [("A  B", "A B"), ("A\tB", "A B"), ("A B", "A  B"), ("A B", "A\tB")])
+def test_a_body_line_that_differs_from_the_delimiter_in_its_blanks_does_not_close_the_heredoc(word, decoy):
+    got = _segments(f"cat <<'{word}'\n{decoy}\nnpm ci\n{word}\necho done\n")
+    assert [["cat", f"<<{word}"], ["echo", "done"]] == got
+
+
 @pytest.mark.parametrize("shift", ["echo $((1 << 2))", "((x = 1 << 2))", "echo $((1 << 2)) $((3 << 4))"])
 def test_a_shift_in_arithmetic_opens_no_heredoc(shift):
     got = _segments(f"{shift}\nbash <<EOF\nrm -rf /\nEOF\n")
