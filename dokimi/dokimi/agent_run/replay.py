@@ -101,7 +101,8 @@ def _toolkit(folder: Path) -> list[dict[str, Any]]:
         key = data["agent"], data["task"], int(label)
         if key in rows:
             raise ValueError("duplicate pilot session")
-        result = _row(data, tasks[data["task"]], source, data["check"]["correct"] and data["check"]["integrity"])
+        passed = not (data.get("envfail") or data.get("env")) and data["check"]["correct"] and data["check"]["integrity"]
+        result = _row(data, tasks[data["task"]], source, passed)
         transcript = source.with_name("transcript.jsonl")
         result.update(wall_s=data["wall_s"], tokens_in=data["tokens_in"], tokens_out=data["tokens_out"],
                       transcript=str(transcript) if transcript.is_file() else None)

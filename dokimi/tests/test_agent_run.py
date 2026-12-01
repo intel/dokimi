@@ -749,6 +749,10 @@ def test_replay_toolkit_preserves_checker_failures_and_missing_sessions(tmp_path
     payload = json.loads(capsys.readouterr().out)
     assert payload["verdict"] is None and payload["status"] == "complete"
     assert [row["verdict"] for row in payload["data"]["sessions"]] == ["FAIL", "INCONCLUSIVE", "INCONCLUSIVE"]
+    record = run / "session.json"
+    record.write_text(json.dumps({**json.loads(record.read_text()), "envfail": True, "check": None}))
+    unavailable = replay(tmp_path, "toolkit-manager")["sessions"][0]
+    assert unavailable["verdict"] == "INCONCLUSIVE" and unavailable["points"] is None
     duplicate = runs / "duplicate"
     duplicate.mkdir()
     (duplicate / "session.json").write_bytes((run / "session.json").read_bytes())
