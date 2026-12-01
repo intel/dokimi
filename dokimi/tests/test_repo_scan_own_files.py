@@ -1,0 +1,92 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""#1487: the identifier check does not read dokimi's own files (scan.toml, manifest, scan reports) as code."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from dokimi.cli import build_parser
+
+MANIFEST = ".github/dokimi/repo.yaml"
+TREE = {
+    MANIFEST: "schema: repo_manifest.v1\nid: own-files\nsource: {url: https://github.com/example/own-files}\n"
+              'guidance:\n  globs: ["**/AGENTS.md"]\n',
+    "AGENTS.md": "### Notes\n\n- `sibling_pkg` is a sibling package.\n- `old_helper` parses the config.\n",
+    "src/real.py": "def real_name(): ...\n",
+}
+
+
+def _write(root: Path, files: dict[str, str]) -> Path:
+    for rel, text in files.items():
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    return root
+
+
+def _scan(capsys, root: Path, *argv: str) -> dict:
+    args = build_parser().parse_args(["repo", "scan", str(root), "--manifest", MANIFEST, *argv, "--json"])
+    try:
+        args.func(args)
+    except SystemExit:
+        pass
+    return json.loads(capsys.readouterr().out)["data"]
+
+
+def _status(data: dict, claim: str) -> str:
+    return next(c["status"] for c in data["claims"] if c["claim"] == claim)
+
+
+def _tree(tmp_path: Path, config: str) -> Path:
+    return _write(tmp_path / "repo", {**TREE, ".dokimi/scan.toml": config})
+
+
+FAIL = 'identifiers = "fail"\n'
+
+
+def test_an_ignore_with_a_literal_name_matches_its_claim(tmp_path, capsys):
+    root = _tree(tmp_path, '[[ignore]]\npattern = "sibling_pkg"\nkind = "identifier"\nreason = "a sibling package"\n')
+    data = _scan(capsys, root)
+    assert _status(data, "sibling_pkg") == "unresolved_ignored"
+    assert data["scan_config"]["ignore"][0]["hits"] == 1
+
+
+def test_a_baseline_elsewhere_in_the_tree_does_not_resolve_its_claims(tmp_path, capsys):
+    root = _tree(tmp_path, FAIL)
+    _scan(capsys, root, "--out", str(root / "reports/base.json"))
+    data = _scan(capsys, root, "--baseline", str(root / "reports/base.json"))
+    assert _status(data, "old_helper") == "fail"
+    assert data["baseline"]["known"] == 2 and data["baseline"]["fixed"] == 0
+
+
+def test_a_json_envelope_report_in_the_tree_is_skipped_too(tmp_path, capsys):
+    root = _tree(tmp_path, FAIL)
+    first = _scan(capsys, root)
+    (root / "reports").mkdir()
+    (root / "reports/scan.json").write_text(json.dumps({"schema_version": "dokimi.cli.v1", "data": first}), encoding="utf-8")
+    assert _status(_scan(capsys, root), "old_helper") == "fail"
+
+
+def test_an_uncommitted_report_does_not_change_the_next_scan(tmp_path, capsys):
+    root = _tree(tmp_path, FAIL)
+    first = _scan(capsys, root, "--out", str(root / "out.json"))
+    second = _scan(capsys, root)
+    assert [c["status"] for c in first["claims"]] == [c["status"] for c in second["claims"]]
+    assert _status(second, "old_helper") == "fail"
+
+
+def test_the_manifest_is_not_read_as_code(tmp_path, capsys):
+    root = _write(tmp_path / "repo", TREE)
+    (root / "AGENTS.md").write_text("Use `repo_manifest`.\n", encoding="utf-8")
+    assert _status(_scan(capsys, root), "repo_manifest") == "unresolved_identifier"
+
+
+def test_other_files_still_resolve_a_name(tmp_path, capsys):
+    root = _tree(tmp_path, FAIL)
+    _write(root, {"data/other.json": json.dumps({"schema_version": "other.v1", "name": "old_helper"}),
+                  "data/broken.json": '{"schema_version": "repo_readiness.v1", sibling_pkg'})
+    data = _scan(capsys, root)
+    assert _status(data, "old_helper") == _status(data, "sibling_pkg") == "ok"

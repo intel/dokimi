@@ -24,6 +24,7 @@ from .gitignore import GitIgnore, Rule
 from .held import held_dirs
 from .identifiers import is_identifier
 from .markdown import PYTHON_LANGS, SHELL_LANGS, STARLARK_LANGS, Fence, split
+from .own_files import code_words, is_own_file
 from .rule_links import loaded_text, rule_link_targets
 
 # Identifiers found only in prose are not in the code.
@@ -127,6 +128,7 @@ class Scan:
     repo_url: str | None = None
     guidance: tuple[str, ...] = ()
     guidance_globs: tuple[str, ...] = ()
+    manifest_path: str = ""
     claims: list[Claim] = field(default_factory=list)
 
     def __post_init__(self) -> None:
@@ -176,12 +178,10 @@ class Scan:
     def words(self) -> set[str]:
         """Every word in tracked non-doc text files, for identifier claims."""
         if self._words is None:
-            corpus = [f for f in self.files if not is_doc(f) and f not in self.guidance]
+            corpus = [f for f in self.files if not is_doc(f) and f not in self.guidance
+                      and not is_own_file(f, self.manifest_path)]
             self.preload(corpus)
-            words: set[str] = set()
-            for f in corpus:
-                words.update(re.findall(r"\w+", self._texts.get(f, "")))
-            self._words = words
+            self._words = set[str]().union(*(code_words(self._texts.get(f, "")) for f in corpus))
         return self._words
 
     def cached(self, key: str, make: Any) -> Any:

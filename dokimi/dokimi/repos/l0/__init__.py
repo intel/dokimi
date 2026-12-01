@@ -71,7 +71,7 @@ def scan_repo(tree: RepoTree, manifest: RepoManifest, static: dict[str, Any] | N
     """
     files = guidance_files(tree, manifest, also)
     scan = Scan(tree, frozenset(manifest.build_systems), repo_url=manifest.source_url, guidance=tuple(files),
-                guidance_globs=manifest.guidance_globs)
+                guidance_globs=manifest.guidance_globs, manifest_path=manifest.path)
     detected = not manifest.build_systems
     if detected:
         scan.adapters = frozenset(detect(scan))
