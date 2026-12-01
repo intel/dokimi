@@ -213,14 +213,23 @@ class WorkTree:
         except (LinkLoop, _NoSuchPath):
             return False
 
+    def _loop_checked(self, path: str) -> Path:
+        """:meth:`_resolve`, with a link loop (RuntimeError before Python 3.13, ELOOP after) as :class:`LinkLoopError`,
+        so `repo budget` names it (#1331); any other OSError is a :class:`SourceArgumentError` with its own cause."""
+        try:
+            return self._resolve(path)
+        except RuntimeError as exc:
+            raise LinkLoopError(f"too many levels of symbolic links: {path}") from exc
+        except OSError as exc:
+            if exc.errno == errno.ELOOP:
+                raise LinkLoopError(f"too many levels of symbolic links: {path}") from exc
+            raise SourceArgumentError(f"{path}: {exc.strerror or exc}") from exc
+
     def _readable(self, path: str) -> Path:
         """The file or directory ``path`` names; :class:`NotRegularFileError` if it is a FIFO, socket or device, as
         opening a FIFO waits for a writer (#1272). A directory is let through so that opening it reports its own error;
         a link to one is :class:`LinkToDirectoryError` (#1331)."""
-        try:
-            target = self._resolve(path)
-        except RuntimeError as exc:  # a link loop before Python 3.13: typed so `repo budget` names it (#1331)
-            raise LinkLoopError(f"too many levels of symbolic links: {path}") from exc
+        target = self._loop_checked(path)
         try:
             mode = os.stat(target).st_mode
         except OSError:

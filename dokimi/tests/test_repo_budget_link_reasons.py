@@ -27,7 +27,7 @@ budget = partial(_budget, claude_displaces_agents=True)
 def _link(path, target):
     path.parent.mkdir(parents=True, exist_ok=True)
     try:
-        path.symlink_to(target)
+        path.symlink_to(target, target_is_directory=(path.parent / target).is_dir())
     except OSError:
         pytest.skip("symlinks unavailable")
 
@@ -39,8 +39,9 @@ def _write(root, files):
 
 
 def _commit(root):
-    git = lambda *a: subprocess.run(["git", "-C", str(root), *a], check=True, capture_output=True,  # noqa: E731
-                                    text=True).stdout.strip()
+    def git(*a):
+        return subprocess.run(["git", "-C", str(root), *a], check=True, capture_output=True, text=True).stdout.strip()
+
     git("init", "-q")
     git("add", "-A")
     git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "case")
@@ -68,7 +69,7 @@ def test_a_guidance_junction_to_a_directory_is_named_as_such(tmp_path, monkeypat
     junction = SimpleNamespace(st_mode=stat.S_IFDIR, st_reparse_tag=0xA0000003)
     monkeypatch.setattr(os, "lstat", lambda p, **kw: junction if Path(p).name == "AGENTS.md" else real_lstat(p, **kw))
     monkeypatch.setattr(os, "readlink", lambda p, **kw: "d" if Path(p).name == "AGENTS.md" else real_readlink(p, **kw))
-    warnings = budget(WorkTree(tmp_path), NAMES)["warnings"]
+    warnings = budget(WorkTree(tmp_path, files=["AGENTS.md", "d/x"]), NAMES)["warnings"]  # listed by hand, as below
     assert "AGENTS.md: not readable (links to a directory), counted as 0" in warnings, warnings
 
 
@@ -128,7 +129,22 @@ def test_only_an_eloop_while_resolving_is_a_link_loop(tmp_path, monkeypatch, cod
     def unreadable(path):
         raise OSError(code, os.strerror(code), str(path))
 
-    monkeypatch.setattr(links, "_link_target", unreadable)
+    monkeypatch.setattr(links, "link_text", unreadable)
     with pytest.raises(SourceArgumentError) as err:
         WorkTree(tmp_path).resolve("AGENTS.md")
+    assert isinstance(err.value, LinkLoopError) is loop, err.value
+
+
+@pytest.mark.parametrize(("code", "loop"), [(errno.ELOOP, True), (errno.EACCES, False)])
+def test_reading_a_link_names_only_eloop_as_a_loop(tmp_path, monkeypatch, code, loop):
+    """#1331: `read_text` types an ELOOP as a loop as `resolve` does; another OSError keeps its own cause."""
+    _write(tmp_path, {"d/x": "hi\n"})
+    _link(tmp_path / "AGENTS.md", "d/x")
+
+    def unreadable(path):
+        raise OSError(code, os.strerror(code), str(path))
+
+    monkeypatch.setattr(links, "link_text", unreadable)
+    with pytest.raises(SourceArgumentError) as err:
+        WorkTree(tmp_path).read_text("AGENTS.md")
     assert isinstance(err.value, LinkLoopError) is loop, err.value
