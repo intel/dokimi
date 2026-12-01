@@ -39,10 +39,9 @@ from dokimi import atomic_write, process_io
 from dokimi.records import Record, arm_answers, arm_names, arm_scores, profile_prompt_digests, read
 from dokimi.eval.judge_context import PROTOCOL_MIXED as JUDGE_CONTEXT_MIXED
 from dokimi.eval import finite_delta, stats as arm_stats
-from dokimi.eval.arm_summary import SPEND_FIELDS, row_spend, spend_fields
+from dokimi.eval.arm_summary import pooled_spend_fields
 from dokimi.report import fmt
 from dokimi.report.compare_limits import no_delta_limitation
-from dokimi.spend import Spend
 from dokimi.utils import InputError, read_json_input
 
 try:
@@ -202,7 +201,7 @@ def replicate_label(run_ids: list[str]) -> str:
 def pool_cost_summaries(summaries: list[dict | None]) -> dict:
     """Per-arm resource totals over replicates: their calls summed as one :class:`Spend`, latency averaged.
 
-    The counts stay None when any replicate lacks one, so a partial total is never shown as a full one.
+    A count any replicate lacks stays None, so a partial total is never shown as a full one.
     """
     present = [s or {} for s in summaries]
     pooled: dict = {}
@@ -210,9 +209,7 @@ def pool_cost_summaries(summaries: list[dict | None]) -> dict:
         rows = [s.get(arm) or {} for s in present]
         known = {f: [r[f] for r in rows] for f in ("n", "mean_latency_sec", "cache_hit_ratio", "prompt_tokens")
                  if all(r.get(f) is not None for r in rows)}
-        spends = [spend for spend in map(row_spend, rows) if spend is not None]
-        out: dict = {"n": sum(known["n"]) if "n" in known else None,
-                     **(spend_fields(sum(spends, Spend())) if len(spends) == len(rows) else dict.fromkeys(SPEND_FIELDS))}
+        out: dict = {"n": sum(known["n"]) if "n" in known else None, **pooled_spend_fields(rows)}
         out["mean_latency_sec"] = sum(known["mean_latency_sec"]) / len(rows) if "mean_latency_sec" in known else None
         ratios, prompts = known.get("cache_hit_ratio"), known.get("prompt_tokens")
         out["cache_hit_ratio"] = (sum(r * p for r, p in zip(ratios, prompts, strict=True)) / sum(prompts)

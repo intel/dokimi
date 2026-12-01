@@ -333,6 +333,17 @@ def row_spend(row: Mapping[str, Any]) -> Optional[Spend]:
                  prompt_tokens=prompt, completion_tokens=completion, total_tokens=total)
 
 
+def pooled_spend_fields(rows: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
+    """The :data:`SPEND_FIELDS` of rows pooled: their :class:`Spend` sum when each reads back as one.
+
+    Else each field is summed apart, ``None`` where a row lacks it, so a row lacking one count keeps the others.
+    """
+    spends = [spend for spend in map(row_spend, rows) if spend is not None]
+    if len(spends) == len(rows):
+        return spend_fields(sum(spends, Spend()))
+    return {f: sum(r[f] for r in rows) if all(r.get(f) is not None for r in rows) else None for f in SPEND_FIELDS}
+
+
 def unjudged_cell(answer: Optional[Answer]) -> Optional[Dict[str, str]]:
     """The cell of an answer that is not judged: an error for an errored or empty one, ``None`` for none."""
     if answer is None:

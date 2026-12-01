@@ -63,6 +63,15 @@ def test_a_replicate_without_the_arm_leaves_every_pooled_total_unknown(missing):
             **dict.fromkeys(("n", *SPEND_FIELDS)), "mean_latency_sec": None, "cache_hit_ratio": None}}
 
 
+def test_a_replicate_lacking_one_count_leaves_only_that_pooled_total_unknown():
+    lacking = cost_summary(_answers(PRICED_2))
+    del lacking["skill"]["completion_tokens"]
+    pooled = pool_cost_summaries([cost_summary(_answers(PRICED)), lacking])["skill"]
+    assert _spend_part(pooled) == {"total_cost_usd": 0.375, "cost_known_n": 2, "total_llm_calls": 2,
+                                   "prompt_tokens": 15, "completion_tokens": None, "total_tokens": 18}
+    assert pooled["n"] == 2
+
+
 def test_no_replicate_has_no_pooled_arm():
     assert pool_cost_summaries([]) == {}
     assert pool_cost_summaries([None, {}]) == {}
