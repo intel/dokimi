@@ -269,22 +269,34 @@ def _refuse_copies_into_a_run(args: argparse.Namespace) -> None:
 
 def _refuse_work_in_another_run(args: argparse.Namespace) -> None:
     """A --work-output-dir in (or under) a directory holding a ``run.json`` would replace that run's listed task_runs;
-    so would a ``task-runs.json`` / ``.md`` in it that is a symlink into one (the save follows it)."""
+    so would a symlink anywhere in it into one (task-runs.json, a cell directory: the writes follow it)."""
     from dokimi.runs.rundir import RUN_FILE
 
     if not args.work_output_dir:
         return
     work_dir = Path(args.work_output_dir)
     try:
-        # resolved: a '..' or a symlink may lead into one
-        reals = [path.resolve() for path in (work_dir, work_dir / TASK_RUNS_FILE, work_dir / TASK_RUNS_REPORT)]
-        inside = any((parent / RUN_FILE).exists() for real in reals for parent in (real, *real.parents))
+        inside = any((parent / RUN_FILE).exists()
+                     for real in _resolved_tree(work_dir) for parent in (real, *real.parents))
     # A symlink loop raises RuntimeError before Python 3.13.
     except (OSError, RuntimeError) as exc:
         raise InputError(f"cannot resolve --work-output-dir {work_dir}: {exc}") from exc
     if inside:
         raise InputError(f"--work-output-dir {work_dir} is in another run's directory; leave it out (the work goes "
                          "to <run directory>/work) or give a directory outside every run directory")
+
+
+def _resolved_tree(root: Path):
+    """``root`` and every path reachable under it, resolved (a '..' or a symlink may lead elsewhere); each
+    directory once, so a symlink loop ends."""
+    seen: set[Path] = set()
+    todo = [root.resolve()]
+    while todo:
+        real = todo.pop()
+        yield real
+        if real.is_dir() and real not in seen:
+            seen.add(real)
+            todo.extend(child.resolve() for child in real.iterdir())
 
 
 def _save_scorecard(scorecard: dict, out_json: Path | None, out_md: Path | None) -> None:

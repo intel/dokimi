@@ -327,15 +327,18 @@ def test_a_work_output_dir_in_an_earlier_run_is_refused_before_any_cell_runs(sub
     assert sorted((p.as_posix(), p.read_bytes()) for p in (tmp_path / "results").rglob("*") if p.is_file()) == earlier
 
 
-@pytest.mark.parametrize(("name", "target"), [("task-runs.json", "run.json"), ("task-runs.md", "result.v1.json")])
-def test_a_work_file_symlinked_into_an_earlier_run_is_refused_before_any_cell_runs(subject, tmp_path, monkeypatch,
+@pytest.mark.parametrize(("name", "target"), [("task-runs.json", "run.json"), ("task-runs.md", "result.v1.json"),
+                                              ("task-one", "."), ("task-one", "work/task-one"),
+                                              ("task-one/codex", "work/task-one/codex")])
+def test_a_work_path_symlinked_into_an_earlier_run_is_refused_before_any_cell_runs(subject, tmp_path, monkeypatch,
                                                                                   name, target):
-    """The save follows a symlinked task-runs file, so one that points into an earlier run is refused too."""
+    """The writes follow a symlinked task-runs file or cell directory, so one that points into an earlier run is
+    refused too."""
     _with_a_passing_task(subject, tmp_path, monkeypatch)
     monkeypatch.setenv("DOKIMI_RUN_ID", "run-a")
     _run(monkeypatch, "subjects", "run", str(subject), "--work-harnesses", "codex")
     earlier = sorted((p.as_posix(), p.read_bytes()) for p in (tmp_path / "results").rglob("*") if p.is_file())
-    (tmp_path / "scratch").mkdir()
+    (tmp_path / "scratch" / name).parent.mkdir(parents=True)
     (tmp_path / "scratch" / name).symlink_to(tmp_path / "results" / "run-a" / target)
     monkeypatch.setenv("DOKIMI_RUN_ID", "run-new")
     monkeypatch.setattr(arm_runner_mod, "llm_call_with_usage", lambda *a, **k: pytest.fail("a cell ran"))
