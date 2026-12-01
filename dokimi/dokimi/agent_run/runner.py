@@ -145,7 +145,14 @@ class Run:
         trace_format = adapter.trace_format
         trace = convert(trace_format, proc.stdout, workdir=str(workspace))
         reason = _unavailable(proc, trace)
-        verdict = (inconclusive(reason) if reason else check(task, workspace, venv, home, trace_path, runner=self.runner))
+        if reason:
+            verdict = inconclusive(reason)
+        else:
+            with tempfile.TemporaryDirectory(prefix="dokimi-checker-", ignore_cleanup_errors=True) as scratch:
+                checker_home = Path(scratch)
+                checker_venv = checker_home / "venv"
+                self._create_venv(checker_home, checker_venv, session_env(checker_home, checker_venv))
+                verdict = check(task, workspace, checker_venv, checker_home, trace_path, runner=self.runner)
         activity = model_activity(trace) or (trace_format == "text" and proc.ok and bool(trace.answer))
         return {**verdict, "claimed": claim(trace.answer), "cost_usd": trace.cost_usd,
                 "tokens_in": _input_tokens(trace, trace_format), "tokens_out": trace.output_tokens,

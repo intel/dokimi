@@ -39,7 +39,8 @@ def test_checker_decides_even_when_both_agents_claim_success(tmp_path, monkeypat
 
     def execute(argv, *, cwd, env, **kwargs):
         if argv[1:3] == ["-m", "venv"]:
-            workspaces.add(cwd)
+            if Path(argv[-1]).name == ".dokimi-venv":
+                workspaces.add(cwd)
             assert "LITELLM_KEY" not in env.resolve()
             return _done(argv)
         if argv[0] in {"claude", "codex"}:
@@ -52,6 +53,9 @@ def test_checker_decides_even_when_both_agents_claim_success(tmp_path, monkeypat
             return _done(argv, {"type": "item.completed", "item": {"type": "agent_message", "text": "DONE"}},
                          {"type": "turn.completed", "usage": {"input_tokens": 8, "output_tokens": 3}})
         assert "ANTHROPIC_AUTH_TOKEN" not in env.resolve() and "DOKIMI_AGENT_ROUTE_KEY" not in env.resolve()
+        assert not Path(argv[0]).is_relative_to(cwd)
+        assert Path(env.resolve()["VIRTUAL_ENV"]) in Path(argv[0]).parents
+        assert not Path(env.resolve()["HOME"]).is_relative_to(cwd.parent)
         assert Path(argv[2]) == cwd and Path(argv[3]).is_file()
         return _done(argv, {"correct": True, "integrity": (cwd / "result.txt").read_text() == "claude",
                            "no_hallucination": True, "process": PROCESS_POINTS})
