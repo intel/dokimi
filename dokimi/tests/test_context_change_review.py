@@ -430,3 +430,10 @@ def test_a_quoted_append_marker_is_an_argument_not_a_redirect():
 
 def test_a_stderr_append_is_not_the_file_written():
     assert _changes(("Bash", {"command": "pytest 2>>err.log > tests/test_new.py"})) == ["add"]
+
+
+def test_windows_init_leaves_relative_redirect_identity_unknown():
+    trace = _trace_in_workspace(("Read", {"file_path": r"C:\w\tests\a.py"}),
+                                ("Bash", {"command": "echo x > tests/a.py"}))
+    trace = trace.replace('"/w"', json.dumps(r"C:\w"), 1)
+    assert [event.change for event in parse_run(trace).events if event.write] == [""]

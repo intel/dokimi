@@ -203,8 +203,8 @@ def _result(run: Run, rec: dict[str, Any]) -> None:
 def _trace_directory(record: dict[str, Any], current: str | None) -> str | None:
     cwd = record.get("cwd")
     if (record.get("type") == "system" and record.get("subtype") == "init"
-            and isinstance(cwd, str) and posixpath.isabs(cwd)):
-        return cwd
+            and isinstance(cwd, str)):
+        return cwd if posixpath.isabs(cwd) else None
     return current
 
 
