@@ -173,7 +173,7 @@ The label is made from the trace alone, in the order its calls were made:
 * A path is compared after `./` and `..` are resolved. Symlinks, `~`, and an absolute
   and a relative spelling of one file are not matched up unless the trace gives a directory
   for the relative path. A recorded starting directory or a literal `cd <path> &&` can
-  identify Bash writes while `file_path` still matches the captured spelling. A relative replacement after
+  identify Bash writes while `file_path` still matches the captured spelling. A relative replacement without a recorded starting directory or after
   an unresolved directory change receives no label. A later Bash call starts at an
   unknown directory if an earlier call may have moved its shell. An explicit `CDPATH`
   that may search other directories makes a bare relative `cd` target unknown.

@@ -77,7 +77,7 @@ class Event:
     write: str = ""  # "replace" or "modify" for a step that writes its file (see `write_mode`); "" for none
     change: str = ""  # "add" or "modify" for a write to a file the trace can place (see `label_changes`); "" for none
     dynamic_path: bool = False  # shell expansion may change the displayed file name
-    directory: str | None = ""  # shell directory for file identity; None when it cannot be placed
+    directory: str | None = None  # shell directory for file identity; None when it cannot be placed
 
 
 @dataclass
@@ -148,7 +148,7 @@ def parse_run(raw: str, name: str = "", grain: str = "split") -> Run:
     run = Run(name)
     by_id: dict[str, list[Event]] = {}
     seen_messages: dict[str, int] = {}
-    directory: str | None = ""
+    directory: str | None = None
     stop_blocked = False  # a Stop hook blocked since the last assistant message: its notification is its own
     for line in raw.split(chr(10)):
         rec = _record(line)
@@ -330,7 +330,7 @@ def _text(block: Any) -> str:
 
 
 def _events(tool: str, args: Any, grain: str = "split") -> list[Event]:
-    events, _ = _call_events(tool, args, grain, "")
+    events, _ = _call_events(tool, args, grain, None)
     return events
 
 

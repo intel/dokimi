@@ -178,7 +178,7 @@ OLD_TEST = ("Edit", {"file_path": "/w/tests/test_old.py", "old_string": "a", "ne
 
 def _changes(*steps):
     """The ``change`` label of each write, in order (reads and other steps have none)."""
-    return [e.change for e in _run("r", *steps).events if e.change]
+    return [e.change for e in parse_run(_trace_in_workspace(*steps)).events if e.change]
 
 
 def test_a_write_to_an_unseen_file_is_an_add_and_to_a_seen_one_a_modify():
@@ -278,8 +278,8 @@ def test_an_external_command_or_lookup_does_not_move_the_shell(command):
     "'X=1'", "'X'=1", r"X\=1", r"\X=1", "Y=2 'X=1'", "time 'X=1'", "$'X'=1", "$'X=1'",
 ])
 def test_quoted_or_escaped_assignment_spelling_does_not_hide_a_modification(prefix):
-    run = _run("r", ("Read", {"file_path": "tests/a.py"}),
-               ("Bash", {"command": f"{prefix} cd /w/two; echo x > tests/a.py"}))
+    run = parse_run(_trace_in_workspace(("Read", {"file_path": "tests/a.py"}),
+                                       ("Bash", {"command": f"{prefix} cd /w/two; echo x > tests/a.py"})))
     contract = parse_contract({"actions": {"edit": {"change": "modify", "file_path": r"^tests/"}},
                                "rules": [{"forbids": "edit"}]})
     assert check_contract(run, contract) == ["forbids: edit"]
@@ -354,7 +354,7 @@ def test_a_contract_can_forbid_new_tests_and_allow_editing_old_ones():
 
 def test_cli_refuses_change_contract_at_call_grain(tmp_path, capsys, monkeypatch):
     trace = tmp_path / "run.jsonl"
-    trace.write_text(_trace(("Bash", {"command": "echo x > tests/a.py"})), encoding="utf-8")
+    trace.write_text(_trace_in_workspace(("Bash", {"command": "echo x > tests/a.py"})), encoding="utf-8")
     contract = tmp_path / "contract.yaml"
     argv = ["trace", "consistency", str(trace), "--contract", str(contract), "--json"]
     contract.write_text("actions: {test: {change: add, file_path: 'tests/'}}\nrules: [{forbids: test}]\n",
@@ -481,3 +481,12 @@ def test_redirect_identity_respects_shell_variable_expansion(target, expected):
     trace = _trace_in_workspace(("Read", {"file_path": "/w/tests/test_old.py"}),
                                 ("Bash", {"command": f"name=test_old; printf x > {target}"}))
     assert [event.change for event in parse_run(trace).events if event.write] == [expected]
+
+
+def test_relative_replacement_without_an_init_cwd_is_inconclusive():
+    run = parse_run(_trace(("Read", {"file_path": "/w/tests/x.py"}),
+                           ("Bash", {"command": "echo > tests/x.py"})), "run")
+    assert run.events[-1].change == ""
+    contract = parse_contract({"actions": {"added": {"change": "add", "file_path": "tests/"}},
+                               "rules": [{"forbids": "added"}]})
+    assert profile([run], contract)["contract"]["inconclusive_runs"] == 1
