@@ -130,6 +130,7 @@ def test_a_real_run_whose_estimate_is_over_max_usd_is_refused_before_any_client(
                 "--max-usd", "0.01") == 3
     err = capsys.readouterr().err
     assert "--max-usd 0.01" in err and "~$0.040000" in err and "no call was made" in err
+    assert "stops it before the first call" in err  # the command makes two calls
     assert "Estimate: two model calls" in err and "prompt + 8000 reply tokens" in err
 
 

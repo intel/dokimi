@@ -112,7 +112,7 @@ def _cap_refusal(max_usd: float | None, est: dict) -> str | None:
         return None
     if est["usd"] is None:
         return f"--max-usd {max_usd:g} cannot be enforced: the model has no list price"
-    return f"--max-usd {max_usd:g} stops it before the call: the estimated cost (${est['usd']}) exceeds the cap"
+    return f"--max-usd {max_usd:g} stops it before the first call: the estimated cost (${est['usd']}) exceeds the cap"
 
 
 def _price_first(args: argparse.Namespace, skill, checks) -> bool:
