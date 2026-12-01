@@ -244,6 +244,17 @@ def test_index_targets_reject_a_link_whose_destination_follows_a_code_span(text:
     assert MemoryStore(Path("/x"), index, []).index_targets() == targets
 
 
+@pytest.mark.parametrize("text, targets", [
+    ("[x]( `a` <y b>)\n\n[x]: missing.md", [(3, "missing.md", True)]),  # no inline link, so [x] uses the definition
+    ("[x](a`b`c)\n\n[x]: missing.md", [(1, "a`b`c", True), (3, "missing.md", False)]),  # an inline link: no use
+    ("[x](foo`(bar`)\n\n[x]: missing.md", [(3, "missing.md", True)]),  # never closed in the raw text: a use
+    ("[x](a`(`b)[y](z))", [(1, "a`(`b)[y](z)", True)]),  # [y](z) is inside the destination, no link of its own
+])
+def test_a_label_and_a_link_are_read_as_index_targets_reads_a_destination(text: str, targets: list[tuple[int, str, bool]]) -> None:
+    index = MemoryEntry("MEMORY.md", text, text, None)
+    assert MemoryStore(Path("/x"), index, []).index_targets() == targets
+
+
 def test_the_filled_lines_keep_every_line_of_the_text_and_its_columns() -> None:
     lines = ["[x]( `a` <y `b`>)", "```", "code", "```"]
     blanked, filled = store._blank_blocks(lines)

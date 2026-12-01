@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import re
 from bisect import bisect_right
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from functools import cache, partial
 from html import unescape
@@ -118,7 +118,7 @@ class MemoryStore:
         source = self.index.text.split("\n")
         lines, filled = _blank_blocks(source)  # blanked to the same columns, so a label is read from the raw text
         defs = _definitions(lines)
-        used = _used_labels(lines, source, defs)
+        used = _used_labels(filled, source, defs)
         found: list[tuple[int, str, bool]] = []
         text = "\n".join(filled)  # a blanked span is text to a link, not a space that ends its destination
         raw = "\n".join(source)
@@ -128,12 +128,13 @@ class MemoryStore:
         matches = list(_MD_LINK.finditer(text))
         opened = _closing_openers(text, {m.start() for m in matches})
         title_starts, title_ends = _merged(titles)
-        for m in matches:
-            i = bisect_right(title_starts, m.start()) - 1
-            if m.start() in opened and not (i >= 0 and m.start() < title_ends[i]):
-                link = _MD_LINK.match(raw, m.start())  # a span is text to the match above, but its backticks are plain characters of a destination
-                if link is not None:
-                    found.append((bisect_right(starts, m.start()) + 1, link.group(1), True))
+
+        def live(at: int) -> bool:
+            i = bisect_right(title_starts, at) - 1
+            return at in opened and not (i >= 0 and at < title_ends[i])
+
+        for link in _links(matches, raw, live):
+            found.append((bisect_right(starts, link.start()) + 1, link.group(1), True))
         defined: set[str] = set()
         for k, m in sorted(defs.items()):  # the first definition of a label is the one Markdown uses
             label = _label(source[k][m.start(1):m.end(1)])
@@ -214,6 +215,21 @@ def _blank_blocks(lines: list[str]) -> tuple[list[str], list[str]]:
         filled.append(_fill_blanks(source, line))
     filled.extend(out[len(filled):])
     return out, filled
+
+
+def _links(matches: Iterable[re.Match], raw: str, live: Callable[[int], bool] = lambda _: True) -> list[re.Match]:
+    """The links of ``matches`` (read on the filled text) that ``raw`` holds at the same offset, each matched on ``raw``.
+
+    A span is text to the filled match, but its backticks are plain characters of a destination. A raw link may
+    run past its filled match: a later match inside it is part of that destination, not a link.
+    """
+    out: list[re.Match] = []
+    end = 0
+    for m in matches:
+        if m.start() >= end and live(m.start()) and (link := _MD_LINK.match(raw, m.start())) is not None:
+            out.append(link)
+            end = link.end()
+    return out
 
 
 def _fill_blanks(source: str, blanked: str) -> str:
@@ -533,11 +549,14 @@ def _blank_inline(
 
 
 def _used_labels(lines: list[str], source: list[str], defs: dict[int, re.Match]) -> set[str]:
-    """The labels some link uses: ``[label]``, ``[label][]``, ``[text][label]`` (only ``label``). A label is read from ``source``."""
+    """The labels some link uses: ``[label]``, ``[label][]``, ``[text][label]`` (only ``label``). A label is read from ``source``.
+
+    ``lines`` are the filled lines: an inline link is read on them and on ``source``, as ``index_targets`` reads it.
+    """
     used: set[str] = set()  # the label that opens a definition is not a use of itself
     for k, line in enumerate(lines):
         d = defs.get(k)
-        span_starts, span_ends = _merged([m.span() for m in _MD_LINK.finditer(line)])  # a label inside a destination or title is no use
+        span_starts, span_ends = _merged([m.span() for m in _links(_MD_LINK.finditer(line), source[k])])  # a label inside a destination or title is no use
         begin = d.end() if d else 0
         if d and d.end() > len(line):  # the destination is on the next line: the label line holds no use
             begin = len(line)
@@ -549,15 +568,16 @@ def _used_labels(lines: list[str], source: list[str], defs: dict[int, re.Match])
             inside = at >= 0 and m.start() < span_ends[at]
             text_of_explicit = j + 1 < len(labels) and labels[j + 1].start() == m.end()  # [text][label]: text is no use
             two = line + "\n" + lines[k + 1] if k + 1 < len(lines) else line  # a destination may start on the next line
+            raw = source[k] + "\n" + source[k + 1] if k + 1 < len(lines) else source[k]
             escaped = _escaped(line, m.start())  # \[label] opens no reference
-            if not inside and not escaped and not text_of_explicit and not _inline_link_at(two, m.end()):  # [t](...) with no valid destination is [t]
+            if not inside and not escaped and not text_of_explicit and not _inline_link_at(two, raw, m.end()):  # [t](...) with no valid destination is [t]
                 used.add(_label(source[k][m.start(1):m.end(1)]))
     for k, (a, b) in enumerate(zip(lines, lines[1:], strict=False)):  # a label may wrap onto the next line
         pair = f"{a}\n{b}"
         source_pair = f"{source[k]}\n{source[k + 1]}"
         for m in _LABEL_ACROSS_LINES.finditer(pair):
             explicit = pair.startswith("[", m.end()) and not pair.startswith("[]", m.end())
-            if "\n" in m.group(1) and not explicit and not _escaped(pair, m.start()) and not _inline_link_at(pair, m.end()):
+            if "\n" in m.group(1) and not explicit and not _escaped(pair, m.start()) and not _inline_link_at(pair, source_pair, m.end()):
                 used.add(_label(source_pair[m.start(1):m.end(1)]))
     return used
 
@@ -658,9 +678,12 @@ def _label(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip().casefold()
 
 
-def _inline_link_at(line: str, end: int) -> bool:
-    """Whether the ``[label]`` ending at ``end`` is followed by a valid inline destination ``(...)``."""
-    return line.startswith("(", end) and (_MD_LINK.match(line, end - 1) or _EMPTY_LINK.match(line, end - 1)) is not None
+def _inline_link_at(line: str, raw: str, end: int) -> bool:
+    """Whether the ``[label]`` ending at ``end`` of the filled ``line`` is followed by a valid inline destination ``(...)``."""
+    if not line.startswith("(", end):
+        return False
+    link = _MD_LINK.match(line, end - 1)
+    return bool(link and _links([link], raw)) or _EMPTY_LINK.match(line, end - 1) is not None
 
 
 def slug(name: str) -> str:
