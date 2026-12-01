@@ -250,9 +250,9 @@ def pool_replicate_scores(
         rows = per_q[qid]
         if len(run_ids) > 1:
             rows = [r for r in rows if r.get("with_docs") is not None and r.get("without_docs") is not None]
-            if len(rows) < len(run_ids):
-                continue
-        merged = dict(rows[0])
+            if len(rows) < len(run_ids) or len({r["question_text"] for r in rows if r.get("question_text")}) > 1:
+                continue  # unscored in a replicate, or the id names different questions (#1308)
+        merged = {**rows[0], "question_text": next((r["question_text"] for r in rows if r.get("question_text")), "")}
         for field in ("with_docs", "without_docs", "delta"):
             vals = [r[field] for r in rows if r.get(field) is not None]
             merged[field] = finite_delta.checked_mean(vals, InputError, f"question '{qid}'") if vals else None
@@ -758,11 +758,10 @@ def _pool_section(
 def _common_scores(
     raw_scores: dict[str, list[dict]], run_ids: list[str]
 ) -> tuple[set[str], dict[str, list[dict]]]:
-    """The question ids every run scored, and each run's scores cut to them.
-
-    All metrics of a section use this common-question subset exclusively."""
-    question_sets = [set(s["question_id"] for s in scores) for scores in raw_scores.values()]
-    common = set.intersection(*question_sets) if question_sets else set()
+    """The question ids every run scored with the same text (#1308), and each run's scores cut to them."""
+    common = set.intersection(*({s["question_id"] for s in sc} for sc in raw_scores.values())) if raw_scores else set()
+    pairs = {(s["question_id"], s["question_text"]) for sc in raw_scores.values() for s in sc if s.get("question_text")}
+    common -= {q for q, _ in pairs if sum(q == q2 for q2, _ in pairs) > 1}
     return common, {
         run_id: [s for s in raw_scores.get(run_id, []) if s["question_id"] in common] for run_id in run_ids
     }
