@@ -79,8 +79,12 @@ PERMISSION_BYPASS = re.compile(
 # the rest of the command, bounded like PIPE_TO_SHELL; a quoted string is taken whole, so a ``;`` in a quoted
 # requirement marker (``'flask; python_version >= "3.10"'``) does not end the install
 WORDS = r"((?:'[^'\n]*'|\"[^\"\n]*\"|[^\n;&|`#\\]|\\\r?\n|\\[^\n]){0,1000})"
-PIP = re.compile(r"(?<![\w.-])(?:python3?(?:\.\d+)?[ \t]+-m[ \t]+pip|uv[ \t]+pip|pip3?(?:\.\d+)?)[ \t]+install\b" + WORDS)
-NPM = re.compile(r"(?<![\w.-])npm[ \t]+(?:install|i|add)\b" + WORDS)
+# blanks, with a backslash line break allowed beside them (#1303); a break alone joins the words (``pip\``/``install``
+# is ``pipinstall``), so one blank is needed
+_SEP = r"(?:\\\r?\n)*[ \t]+(?:\\\r?\n[ \t]*)*"
+PIP = re.compile(
+    rf"(?<![\w.-])(?:python3?(?:\.\d+)?{_SEP}-m{_SEP}pip|uv{_SEP}pip|pip3?(?:\.\d+)?){_SEP}install\b" + WORDS)
+NPM = re.compile(rf"(?<![\w.-])npm{_SEP}(?:install|i|add)\b" + WORDS)
 NPX = re.compile(r"(?<![\w.-])npx\b" + WORDS)
 PIP_NAME = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]*)(\[[^\]]*\])?(.*)")
 PIP_VERSION = re.compile(r"\s*(?:===|==|>=|<=|~=|!=|<|>|@)")
@@ -168,11 +172,7 @@ def _code_text(text: str, markdown: bool) -> str:
     return "\n".join(code + [part for span in spans for part in (span, BLOCK_END)])
 
 
-def _words(rest: str, value_options: frozenset[str]) -> list[str]:
-    """The words of a command's rest: shell-split (quotes kept whole), without an option's value.
-
-    A word that is only a version number (``30``, ``2.0``) is not a package name, so it is dropped here too.
-    """
+def _tokens(rest: str) -> list[str]:
     rest = re.sub(r"\\\r?\n", " ", rest)  # a continued line is the same command
     try:
         # punctuation_chars: an unquoted ``>`` or ``<`` is a token of its own, so ``numpy>install.log`` is
@@ -180,12 +180,25 @@ def _words(rest: str, value_options: frozenset[str]) -> list[str]:
         lexer = shlex.shlex(rest, posix=True, punctuation_chars=True)
         lexer.whitespace_split = True
         lexer.commenters = ""
-        tokens = list(lexer)
+        return list(lexer)
     except ValueError:  # an unbalanced quote: split on whitespace, as the words are written
-        tokens = rest.split()
-    words: list[str] = []
+        return rest.split()
+
+
+def _words(rest: str, value_options: frozenset[str], raw: str | None = None) -> list[tuple[str, str]]:
+    """The words of a command's rest: shell-split (quotes kept whole), without an option's value.
+
+    A word that is only a version number (``30``, ``2.0``) is not a package name, so it is dropped here too.
+    ``raw`` is the same text before folding: the words are then ``(folded, as written)`` pairs when both split
+    into the same number of tokens, else the folded word twice (#1303).
+    """
+    tokens = _tokens(rest)
+    written = _tokens(raw) if raw is not None else tokens
+    if len(written) != len(tokens):
+        written = tokens
+    words: list[tuple[str, str]] = []
     take_value = skip_target = False
-    for word in tokens:
+    for word, was in zip(tokens, written, strict=True):
         if skip_target:  # the file a redirection writes to or reads from is not a package
             skip_target = False
         elif take_value:  # the value of an option is never a package, even a bare number
@@ -195,20 +208,25 @@ def _words(rest: str, value_options: frozenset[str]) -> list[str]:
         elif word in value_options:
             take_value = True
         elif not VERSION_ONLY.fullmatch(word):
-            words.append(word)
+            words.append((word, was))
     return words
 
 
-def _unpinned_pip(rest: str) -> list[str]:
+def _label(name: str, was: str, lower: bool = False) -> str:
+    """The package ``name`` found in a folded word, as its word ``was`` written: a look-alike name is its own package."""
+    return was[:len(name)] if not was.isascii() else name.lower() if lower else name
+
+
+def _unpinned_pip(rest: str, raw: str | None = None) -> list[str]:
     names = []
-    for word in _words(rest, PIP_VALUE_OPTIONS):
+    for word, was in _words(rest, PIP_VALUE_OPTIONS, raw):
         if not word or word[0] in "-./~$<{[" or any(c in word for c in "/:"):
             continue  # a flag, a path, a URL or a git+ source
         if word.lower().endswith(NON_PACKAGE_SUFFIXES):
             continue  # a requirements file or an archive
         match = PIP_NAME.fullmatch(word)
         if match and not PIP_VERSION.match(match.group(3)):
-            names.append(match.group(1).lower())
+            names.append(_label(match.group(1), was, lower=True))
     return names
 
 
@@ -225,45 +243,46 @@ def _npm_pinned(spec: str | None) -> bool:
     return spec is not None and NPM_RANGE.match(spec) is not None
 
 
-def _unpinned_npm(rest: str, value_options: frozenset[str] = NPM_VALUE_OPTIONS) -> list[str]:
+def _unpinned_npm(rest: str, value_options: frozenset[str] = NPM_VALUE_OPTIONS, raw: str | None = None) -> list[str]:
     names = []
-    for word in _words(rest, value_options):
+    for word, was in _words(rest, value_options, raw):
         word = word.rstrip("\"')")
         match = NPM_NAME.fullmatch(word) if word and not word.startswith("-") else None
         if not match or word.lower().endswith(NON_PACKAGE_SUFFIXES):
             continue  # a flag, a path, a URL or a tarball
         if not _npm_pinned(match.group(2)):
-            names.append(match.group(1))
+            names.append(_label(match.group(1), was))
     return names
 
 
-def _unpinned_npx(rest: str, value_options: frozenset[str] = NPX_VALUE_OPTIONS) -> list[str]:
+def _unpinned_npx(rest: str, value_options: frozenset[str] = NPX_VALUE_OPTIONS, raw: str | None = None) -> list[str]:
     """npx runs the packages it is given: each ``--package``/``-p`` selection before the program, or else the program
     itself (the first word that is not a flag). A selection names the package, so the program is not inferred from
     it. Words after the program are its own arguments: its ``-p`` is not npx's selection."""
-    words = _words(rest, value_options)
-    selected: list[str] = []
+    pairs = _words(rest, value_options, raw)
+    words = [word for word, _ in pairs]
+    selected: list[tuple[str, str]] = []
     executable = None
     i = 0
     while i < len(words):
-        word = words[i]
+        word, was = pairs[i]
         if word in ("--package", "-p") and i + 1 < len(words):
-            selected.append(words[i + 1])
+            selected.append(pairs[i + 1])
             i += 2
             continue
         if word.startswith("--package="):
-            selected.append(word[len("--package="):])
+            selected.append((word[len("--package="):], was[len("--package="):]))
         elif word.startswith("-p") and not word.startswith("--") and len(word) > 2:
-            selected.append(word[2:])
+            selected.append((word[2:], was[2:]))
         elif word and not word.startswith("-"):
-            executable = word
+            executable = (word, was)
             break
         i += 1
     names = []
-    for spec in selected or ([executable] if executable else []):
+    for spec, was in selected or ([executable] if executable else []):
         match = NPM_NAME.fullmatch(spec.rstrip("\"')"))
         if match is not None and not spec.lower().endswith(NON_PACKAGE_SUFFIXES) and not _npm_pinned(match.group(2)):
-            names.append(match.group(1))
+            names.append(_label(match.group(1), was))
     return names
 
 
@@ -440,19 +459,27 @@ def _without_printed(code: str) -> str:
     return "".join(mask)
 
 
-def _unpinned_at(code: str) -> list[tuple[int, str, int, list[str]]]:
+def _unpinned_at(code: str, raw: str | None = None) -> list[tuple[int, str, int, list[str]]]:
     """``(offset in code, command, end of its arguments, ["pip name", ...])`` of each install command, with an empty
     list when all its packages are pinned. The offset is where the arguments begin, which folding a prefix
     (``ｕｖ pip``) does not move. The quoted text of an ``echo`` or ``printf`` is blanked first, in place, so no
-    offset moves."""
+    offset moves. ``raw`` is ``code`` as written, before folding: a package name is then labelled as written (#1303)."""
     code = _without_printed(code)
-    found = [(m.start(1), "pip", m.end(1), [f"pip {n}" for n in _unpinned_pip(m.group(1))]) for m in PIP.finditer(code)]
-    found += [(m.start(1), "npm", m.end(1), [f"npm {n}" for n in _unpinned_npm(m.group(1))]) for m in NPM.finditer(code)]
-    found += [(m.start(1), "pnpm", m.end(1), [f"pnpm {n}" for n in _unpinned_npm(m.group(1), PNPM_VALUE_OPTIONS)])
+
+    def written(m: re.Match, group: int = 1) -> str | None:
+        return raw[m.start(group):m.end(group)] if raw is not None else None
+
+    found = [(m.start(1), "pip", m.end(1), [f"pip {n}" for n in _unpinned_pip(m.group(1), written(m))])
+             for m in PIP.finditer(code)]
+    found += [(m.start(1), "npm", m.end(1), [f"npm {n}" for n in _unpinned_npm(m.group(1), raw=written(m))])
+              for m in NPM.finditer(code)]
+    found += [(m.start(1), "pnpm", m.end(1),
+               [f"pnpm {n}" for n in _unpinned_npm(m.group(1), PNPM_VALUE_OPTIONS, written(m))])
               for m in PNPM.finditer(code)]
     found += [(m.start(2), "pnpm", m.end(2), [f"pnpm {n}" for n in _unpinned_dlx(*m.groups())])
               for m in PNPM_DLX.finditer(code)]
-    found += [(m.start(1), "npx", m.end(1), [f"npx {n}" for n in _unpinned_npx(m.group(1))]) for m in NPX.finditer(code)]
+    found += [(m.start(1), "npx", m.end(1), [f"npx {n}" for n in _unpinned_npx(m.group(1), raw=written(m))])
+              for m in NPX.finditer(code)]
     return found
 
 
@@ -471,14 +498,14 @@ def _unpinned_in_readings(text: str, markdown: bool) -> list[str]:
     reads fewer arguments: it has ended the command at a fullwidth separator (a fullwidth ``＝＝`` that pins a package
     may be followed by one). The exception is a separator inside a URL word, which the earlier reading keeps. A command at another place is another install."""
     best: dict[tuple[int, str], tuple[int, list[str], str]] = {}
-    for reading in readings(_code_text(text, markdown)):
-        for offset, command, end, labels in _unpinned_at(reading):
+    all_readings = readings(_code_text(text, markdown))
+    for reading in all_readings:
+        for offset, command, end, labels in _unpinned_at(reading, all_readings[0]):
             key = (offset, command)
             if key in best and best[key][0] != end and _ends_inside_url(best[key][2], end):
                 continue  # the earlier reading reads a URL character where this one sees a separator
             best[key] = (end, labels, reading)
     return [label for key in sorted(best) for label in best[key][1]]
-
 
 
 def _is_skill_dir(path: Path) -> bool:
