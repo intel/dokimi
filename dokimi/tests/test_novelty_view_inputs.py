@@ -120,3 +120,52 @@ def test_an_atoms_file_of_a_wrong_shape_is_reported_as_invalid_by_view(tmp_path,
     reasons = ("is not valid JSON", "is not a valid atoms file: ") if "nested" in kind else ("is not a valid atoms file: ",)
     err = _err(tmp_path, novelty, bad, capsys)
     assert any(f"{bad} {r}" in err for r in reasons)
+
+
+def _stamped(tmp_path, ref_digest, measured_digest):
+    """A novelty artifact stamped ``ref_digest`` and an atoms file stamped ``measured_digest`` (None: unstamped)."""
+    import json
+    from pathlib import Path
+
+    novelty = json.loads((Path(__file__).parent / "fixtures/artifacts/novelty.v1.json").read_text())
+    novelty["artifact"]["ref_digest"] = ref_digest
+    atoms = {"atoms": [], "spans": [{"id": "s1", "kind": "paragraph", "text": "Foreign revision marker.",
+                                     "start": 0, "end": 24}]}
+    if measured_digest is not None:
+        atoms["bundle"] = {"measured_digest": measured_digest}
+    (tmp_path / "novelty.json").write_text(json.dumps(novelty))
+    (tmp_path / "atoms.json").write_text(json.dumps(atoms))
+    return tmp_path / "novelty.json", tmp_path / "atoms.json"
+
+
+def test_view_refuses_an_atoms_file_of_another_revision(tmp_path, capsys):
+    """#1305: J14 refuses saved intermediate output from a different input, with or without --atom-verdicts."""
+    novelty, atoms = _stamped(tmp_path, "sha256:" + "a" * 64, "sha256:" + "b" * 64)
+    err = _err(tmp_path, novelty, atoms, capsys)
+    assert "a" * 64 in err and "b" * 64 in err
+
+
+@pytest.mark.parametrize("measured", ["sha256:" + "a" * 64, None])
+def test_view_renders_an_atoms_file_of_the_same_or_an_unstamped_revision(tmp_path, measured):
+    """#1305: the refusal is for a stamp that differs; a matching or missing stamp still renders."""
+    novelty, atoms = _stamped(tmp_path, "sha256:" + "a" * 64, measured)
+    out = tmp_path / "view.md"
+    _view(novelty, atoms, out)
+    assert "Foreign revision marker." in out.read_text()
+
+
+def test_view_refuses_foreign_atoms_even_when_the_artifact_carries_an_atoms_ref_digest(tmp_path, capsys):
+    """#1305: `view` reads a novelty analysis, so only its `artifact.ref_digest` decides; a stray top-level field does not."""
+    import json
+
+    novelty, atoms = _stamped(tmp_path, "sha256:" + "a" * 64, "sha256:" + "b" * 64)
+    record = json.loads(novelty.read_text())
+    record["atoms_ref_digest"] = "sha256:" + "b" * 64
+    novelty.write_text(json.dumps(record))
+    assert "a" * 64 in _err(tmp_path, novelty, atoms, capsys)
+
+
+def test_view_refuses_stamped_atoms_when_the_novelty_artifact_has_no_digest(tmp_path, capsys):
+    """#1305: a stamped atoms file is not of an artifact that records no revision; the refusal names the stamp."""
+    novelty, atoms = _stamped(tmp_path, None, "sha256:" + "b" * 64)
+    assert "b" * 64 in _err(tmp_path, novelty, atoms, capsys)
