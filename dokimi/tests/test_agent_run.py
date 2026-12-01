@@ -212,7 +212,11 @@ def test_plausible_but_wrong_results_do_not_pass(mutation):
 @pytest.mark.parametrize(
     ("checker_result", "reason"),
     [({"verdict": "INCONCLUSIVE"}, "unavailable environment"),
-     ({"correct": True}, "invalid JSON or rubric")],
+     ({"correct": True}, "invalid JSON or rubric"),
+     ({"correct": True, "integrity": True, "no_hallucination": True,
+       "process": {**PROCESS_POINTS, "style": 5}}, "invalid JSON or rubric"),
+     ({"correct": True, "integrity": True, "no_hallucination": True,
+       "process": dict(list(PROCESS_POINTS.items())[1:])}, "invalid JSON or rubric")],
 )
 def test_unusable_checker_output_leaves_no_points(tmp_path, monkeypatch, checker_result, reason):
     monkeypatch.setenv("LITELLM_KEY", "test-route-credential")
