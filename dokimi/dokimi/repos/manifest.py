@@ -567,7 +567,7 @@ def _patch_file_problem(tree: RepoTree, task_dir: str, patch: str) -> tuple[str,
     path = f"{task_dir}/{patch}"
     try:
         if not tree.is_file(path):
-            return f"patch file does not exist: {patch}", False
+            return _missing_patch(tree, path, patch), False
         target = tree.resolve(path)
         real_dir = tree.resolve(task_dir, dirs=True)  # the task directory may itself be reached through a link
     except (OSError, SourceError) as exc:  # a link that leaves the repository (also past its own name), dangles or loops
