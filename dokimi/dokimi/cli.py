@@ -417,9 +417,9 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
 
 def _warn_extractor_provider(args: argparse.Namespace) -> None:
     provider = getattr(args, "extract_provider", None)
-    if args.judge_provider_named and getattr(args, "judge_provider", None) == "openrouter" and provider in (
-        "anthropic", "openai",
-    ):
+    judges = getattr(args, "judges", None)
+    judge_provider = judges[0].partition("/")[0] if judges else getattr(args, "judge_provider", None)
+    if (judges or args.judge_provider_named) and judge_provider == "openrouter" and provider in ("anthropic", "openai"):
         ref = args.extract_model
         if not ref.startswith(f"{provider}/"):
             ref = f"{provider}/{ref}"

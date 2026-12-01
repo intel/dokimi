@@ -77,12 +77,15 @@ def test_delivery_scan_keeps_its_adapter_choices(adapter, model, provider, fixtu
     ("anthropic/claude-haiku-4", "claude-haiku-4", "anthropic", True),
     ("openrouter/anthropic/claude-haiku-4", "anthropic/claude-haiku-4", "openrouter", False),
 ])
-def test_openrouter_judge_warns_about_an_ambiguous_extractor_ref(ref, model, provider, warning, capsys):
+@pytest.mark.parametrize("judge_args", [
+    ["--judge-provider", "openrouter", "--judge-model", "anthropic/claude-sonnet-4"],
+    ["--judge", "openrouter/anthropic/claude-sonnet-4"],
+])
+def test_openrouter_judge_warns_about_an_ambiguous_extractor_ref(ref, model, provider, warning, judge_args, capsys):
     from dokimi.novelty.cost import role_models
 
     args = parse_args(["skill", "novelty", "analyze", "--artifact", "skill:x",
-                       "--judge-provider", "openrouter", "--judge-model", "anthropic/claude-sonnet-4",
-                       "--extract-model", ref])
+                       *judge_args, "--extract-model", ref])
     assert role_models(args)["extractor"] == (model, provider)
     stderr = capsys.readouterr().err
     if warning:
