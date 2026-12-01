@@ -89,16 +89,19 @@ def safe_path(path: str) -> bool:
 
 
 def _check_paths(paths: Iterable[str], where: str) -> None:
-    """Raise ``InputError`` for a path :func:`safe_path` refuses, and for two that differ only in case:
-    Windows and macOS would write both to one file, after both were checked."""
+    """Raise ``InputError`` for a path :func:`safe_path` refuses, one listed twice, and two that differ
+    only in case: Windows and macOS would write both to one file, after both were checked."""
     folded: dict[str, str] = {}
     for path in paths:
         if not safe_path(path):
             raise InputError(f"{where}: the path {plain(path)!r} would leave the run directory or cannot name "
                              "a file on every platform: a bundle holds relative paths joined by '/', with no "
                              "'.' or '..' segment (docs/runs.md)")
-        other = folded.setdefault(path.casefold(), path)
-        if other != path:
+        other = folded.get(path.casefold())
+        if other == path:
+            raise InputError(f"{where}: {plain(path)} is listed twice")
+        folded[path.casefold()] = path
+        if other is not None:
             raise InputError(f"{where}: {plain(path)} and {plain(other)} differ only in case, which Windows "
                              "and macOS read as one file")
 

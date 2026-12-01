@@ -482,6 +482,20 @@ def test_a_file_past_the_cap_names_the_cap(src, dst, tmp_path, monkeypatch, caps
     assert "member run/arms.v1.json (3,5" in err and "past the cap of 2,000 bytes" in err
 
 
+def test_bundle_json_that_lists_a_path_twice_is_refused(src, dst, tmp_path, monkeypatch, capsysbinary):
+    # the module's contract: bundle.json is the list of the bundle's files, each once
+    found = bundle.read(_export(monkeypatch, capsysbinary, tmp_path))
+    listing = bundle.manifest(found)
+    listing["files"].insert(0, {**listing["files"][0], "sha256": "0" * 64})
+    path = tmp_path / "twice.tgz"
+    path.write_bytes(_tar([(bundle.MANIFEST, json.dumps(listing).encode(), tarfile.REGTYPE)]
+                          + [(bundle.PREFIX + p, d, tarfile.REGTYPE) for p, d in sorted(found.files.items())]))
+
+    code, _, err = _import(monkeypatch, capsysbinary, dst, path)
+
+    assert (code, err) == (2, f"Error: {path.as_posix()}: arms.v1.json is listed twice\n")
+
+
 @pytest.mark.parametrize("data, message", [
     (b"not a tar", "not a run bundle (a gzipped tar)"),
     (gzip.compress(b"\0" * 1024, mtime=0), "an empty tar, with no bundle.json"),
