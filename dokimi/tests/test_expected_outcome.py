@@ -516,3 +516,13 @@ def test_ragas_cli_refuses_ask_answers_before_grading(monkeypatch, capsys, tmp_p
     assert "question 'k1' expects an ask" in capsys.readouterr().err
     assert not path.with_name("mixed_ragas.json").exists()
     evaluate_ragas.assert_not_called()
+
+
+def test_join_takes_the_evaluations_ask_when_the_answers_record_has_no_outcome():
+    """`join` falls back to the evaluation's metadata where the answers record has none."""
+    from dokimi.records import join
+
+    evaluated = {"question_id": "q1", "expected_outcome": "ask", "scores": {"baseline": {"aggregate": 90}}}
+    assert join([{"question_id": "q1"}], [evaluated])[0].expected_outcome == "ask"
+    stamped = {"question_id": "q1", "expected_outcome": "answer"}
+    assert join([stamped], [evaluated])[0].expected_outcome == "answer"
