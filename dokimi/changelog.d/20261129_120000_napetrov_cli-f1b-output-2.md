@@ -1,0 +1,3 @@
+### Changed
+
+- **Output flags: one spelling for the primary file.** `--output FILE` is now `--out FILE` on `answers generate`, `eval import`, `eval judge agreement|validate|wording`, `eval personas discover`, `eval questions analyze|generate|refine|review`, `eval score checklist|grounding|pairwise|panel|pointwise|reference` and `report generate`. `-o` stays as the short form of `--out` on `eval import` and `eval score reference`. `--view-format html|md` is now `--format html|md` on `skill novelty analyze`, as `skill novelty view` already takes it. The old spellings print the new command and exit 2, so scripts and CI that pass them must change the flag. `--out-md`, `--items-out`, `--no-json` and `--results-dir` are unchanged.

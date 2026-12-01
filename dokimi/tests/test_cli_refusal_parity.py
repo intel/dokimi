@@ -46,7 +46,7 @@ def _assert_helper_matches_main(argv, monkeypatch, capsys, expect):
     (lambda d: ["catalog", "check", "--root", str(d / "missing")], "--root is not a directory"),
     (lambda d: ["catalog", "list", "--kind", "subject", "--subjects-root", str(d / "missing")],
      "--subjects-root is not a directory"),
-    (lambda d: ["eval", "personas", "validate", "--file", str(d / "missing.json")], "File not found"),
+    (lambda d: ["eval", "personas", "validate", "--file", str(d / "missing.json")], "No such file or directory"),
     (lambda d: ["catalog", "list", "--kind", "product", "--registry", str(d / "missing.yaml")], "not a file"),
 ], ids=["data-export-missing-input", "judge-validate-escalation-needs-pairwise", "eval-tasks-list-root",
         "explore-list-root", "catalog-check-root", "catalog-list-subject-root", "personas-validate-missing-file",
@@ -118,7 +118,7 @@ def _subject_run(d):
     (_subject_run, "no-such-harness"),
     (lambda d: ["catalog", "trigger-probe", "--catalog", str(_skill_catalog(d)), "--trigger-set",
                 str(d / "missing.json"), "--claude", "python3", "--out", str(d / "probe.json")],
-     "--trigger-set: "),
+     "--trigger-set "),
 ], ids=["catalog-formats-root", "explore-run-command-arm-without-template", "explore-run-unknown-arm",
         "explore-run-no-arms", "explore-run-empty-arm", "tasks-run-no-tasks", "tasks-run-swebench-no-tasks", "tasks-run-no-harnesses", "subjects-run-unknown-work-harness",
         "trigger-probe-unreadable-trigger-set"])

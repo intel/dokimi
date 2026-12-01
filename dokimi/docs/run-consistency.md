@@ -17,6 +17,8 @@ python cli.py trace consistency \
   --outcomes verdicts.json --contract contract.yaml
 ```
 
+An `--arm` glob that matches nothing is read as the path itself. A directory the glob has to list but cannot is a bad input (exit 2), not an arm of fewer runs.
+
 | Axis | Question | Numbers |
 |---|---|---|
 | Result | Does it solve the task every time? | `success_rate`, `pass@k` (any of k), `pass^k` (all of k, τ-bench) |
@@ -54,9 +56,19 @@ syntax, `( )` and case labels are peeled off; `sudo`, `env`, `time`, `nohup`,
 `tool_calls_*` and `failed_calls_mean` count tool calls, so one chained command is
 one call however many steps it has; the JSON records the `shell` grain.
 
-A Stop hook that blocked the stop is a failed `Hook:Stop` step. A hook that
-passed leaves nothing in the trace, so a check the harness enforces is not
-visible as a step; count it from the harness configuration.
+A Stop hook that blocked the stop is a failed `Hook:Stop` step. A Stop hook
+that failed without blocking (it could not start, exited non-zero other than 2,
+timed out) leaves no feedback, only a `stop-hook-error` notification, and is a
+failed `Hook:Stop-error` step: the stop passed without the check passing. A
+hook that passed leaves nothing in the trace, so a check the harness enforces
+is not visible as a step; count it from the harness configuration.
+
+Write the hook command with an absolute path, for example
+`sh "$CLAUDE_PROJECT_DIR"/.claude/hooks/stop.sh`, and call scripts from the hook
+the same way. A relative path (`sh .claude/hooks/stop.sh`) resolves from the
+shell's current directory, which follows the agent's own `cd`: once the agent
+has run `cd subdir`, the hook fails to start and the stop passes unchecked. The
+`Hook:Stop-error` step is how such a run shows up here.
 
 ## Where the outcome comes from
 

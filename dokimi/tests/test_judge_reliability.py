@@ -421,7 +421,7 @@ def test_cross_judge_rescoring_shows_the_judge_each_arms_context(tmp_path, monke
                       "context_chunks": [{"snippet": "first"}, {"snippet": "second"}]},
         }}]}), encoding="utf-8")
     args = build_parser().parse_args(["eval", "judge", "agreement", "--answers", str(answers), "--no-stored",
-                                      "--judges", "amazon-bedrock/m", "--output", str(tmp_path / "cj.json")])
+                                      "--judges", "amazon-bedrock/m", "--out", str(tmp_path / "cj.json")])
     args.func(args)
     assert seen == {"skill answer": "first\nsecond", "base answer": "(No documentation retrieved)"}
 
@@ -483,7 +483,7 @@ def _cross_judge(tmp_path, monkeypatch, data, *extra, judges=True):
     monkeypatch.setattr(judge_mod, "Judge", FakeJudge)
     path = tmp_path / "run.json"
     path.write_text(json.dumps(data), encoding="utf-8")
-    argv = ["eval", "judge", "agreement", "--answers", str(path), "--output", str(tmp_path / "cj.json")]
+    argv = ["eval", "judge", "agreement", "--answers", str(path), "--out", str(tmp_path / "cj.json")]
     if judges:
         argv += ["--judges", "amazon-bedrock/m"]
     args = build_parser().parse_args(argv + list(extra))
@@ -604,7 +604,7 @@ def test_cross_judge_refuses_to_rescore_against_unreproducible_stored_scores(tmp
     answers = tmp_path / "run.json"
     answers.write_text(json.dumps(_stamped_run()), encoding="utf-8")
     argv = ["eval", "judge", "agreement", "--answers", str(answers), "--judges", "amazon-bedrock/m",
-            "--output", str(tmp_path / "cj.json")]
+            "--out", str(tmp_path / "cj.json")]
     args = build_parser().parse_args(argv)
     with refusal() as exc:
         args.func(args)
@@ -646,7 +646,7 @@ def test_cross_judge_judges_with_intact_materials_runs_end_to_end(tmp_path, monk
     answers = tmp_path / "run.json"
     answers.write_text(json.dumps(data), encoding="utf-8")
     argv = ["eval", "judge", "agreement", "--answers", str(answers), "--judges", "amazon-bedrock/m",
-            "--output", str(tmp_path / "cj.json")]
+            "--out", str(tmp_path / "cj.json")]
     args = build_parser().parse_args(argv)
     # Should not raise SystemExit; gate should pass because materials are intact.
     args.func(args)
@@ -683,7 +683,7 @@ def test_cross_judge_judges_refuses_file_without_materials(tmp_path, monkeypatch
     answers = tmp_path / "run.json"
     answers.write_text(json.dumps(data), encoding="utf-8")
     argv = ["eval", "judge", "agreement", "--answers", str(answers), "--judges", "amazon-bedrock/m",
-            "--output", str(tmp_path / "cj.json")]
+            "--out", str(tmp_path / "cj.json")]
     args = build_parser().parse_args(argv)
     with refusal() as exc:
         args.func(args)
@@ -723,7 +723,7 @@ def test_cross_judge_judges_with_int_question_ids(tmp_path, monkeypatch, capsys)
     answers = tmp_path / "run.json"
     answers.write_text(json.dumps(data), encoding="utf-8")
     argv = ["eval", "judge", "agreement", "--answers", str(answers), "--judges", "amazon-bedrock/m",
-            "--output", str(tmp_path / "cj.json")]
+            "--out", str(tmp_path / "cj.json")]
     args = build_parser().parse_args(argv)
     args.func(args)
     assert (tmp_path / "cj.json").exists()
@@ -762,7 +762,7 @@ def test_cross_judge_judges_and_pairwise_refuse_together(tmp_path, monkeypatch, 
     answers = tmp_path / "run.json"
     answers.write_text(json.dumps(data), encoding="utf-8")
     argv = ["eval", "judge", "agreement", "--answers", str(answers), "--judges", "amazon-bedrock/m",
-            "--pairwise", str(pairwise), "--output", str(tmp_path / "cj.json")]
+            "--pairwise", str(pairwise), "--out", str(tmp_path / "cj.json")]
     args = build_parser().parse_args(argv)
     with refusal() as exc:
         args.func(args)
@@ -797,7 +797,7 @@ def test_cross_judge_judges_refuses_altered_material_text(tmp_path, monkeypatch,
     answers = tmp_path / "run.json"
     answers.write_text(json.dumps(data), encoding="utf-8")
     argv = ["eval", "judge", "agreement", "--answers", str(answers), "--judges", "amazon-bedrock/m",
-            "--output", str(tmp_path / "cj.json")]
+            "--out", str(tmp_path / "cj.json")]
     args = build_parser().parse_args(argv)
     with refusal() as exc:
         args.func(args)
@@ -835,7 +835,7 @@ def test_cross_judge_judges_refuses_records_without_digest(tmp_path, monkeypatch
     answers = tmp_path / "run.json"
     answers.write_text(json.dumps(data), encoding="utf-8")
     argv = ["eval", "judge", "agreement", "--answers", str(answers), "--judges", "amazon-bedrock/m",
-            "--output", str(tmp_path / "cj.json")]
+            "--out", str(tmp_path / "cj.json")]
     args = build_parser().parse_args(argv)
     with refusal() as exc:
         args.func(args)
@@ -871,7 +871,7 @@ def test_cross_judge_judges_refuses_mismatched_digest_between_arms_and_scores(tm
     answers = tmp_path / "run.json"
     answers.write_text(json.dumps(data), encoding="utf-8")
     argv = ["eval", "judge", "agreement", "--answers", str(answers), "--judges", "amazon-bedrock/m",
-            "--output", str(tmp_path / "cj.json")]
+            "--out", str(tmp_path / "cj.json")]
     args = build_parser().parse_args(argv)
     with refusal() as exc:
         args.func(args)
@@ -900,7 +900,7 @@ def test_cross_judge_pairwise_with_materials_refuses_comparison(tmp_path, monkey
     answers = tmp_path / "run.json"
     answers.write_text(json.dumps(data), encoding="utf-8")
     argv = ["eval", "judge", "agreement", "--answers", str(answers), "--pairwise", str(pairwise),
-            "--output", str(tmp_path / "cj.json")]
+            "--out", str(tmp_path / "cj.json")]
     args = build_parser().parse_args(argv)
     with refusal() as exc:
         args.func(args)
@@ -929,7 +929,7 @@ def test_cross_judge_checklist_with_materials_refuses_comparison(tmp_path, monke
     answers = tmp_path / "run.json"
     answers.write_text(json.dumps(data), encoding="utf-8")
     argv = ["eval", "judge", "agreement", "--answers", str(answers), "--checklist", str(checklist),
-            "--output", str(tmp_path / "cj.json")]
+            "--out", str(tmp_path / "cj.json")]
     args = build_parser().parse_args(argv)
     with refusal() as exc:
         args.func(args)
@@ -973,7 +973,7 @@ def test_cross_judge_refuses_stored_scores_against_pairwise_and_checklist_too(tm
             {"question_id": q, "arms": {"baseline": {"coverage": 0.8}, "skill": {"coverage": 0.2}}}
             for q in qids]}), encoding="utf-8")
     argv = ["eval", "judge", "agreement", "--answers", str(answers), measure_flag, str(other),
-            "--output", str(tmp_path / "cj.json")]
+            "--out", str(tmp_path / "cj.json")]
     with refusal() as exc:
         args = build_parser().parse_args(argv)
         args.func(args)
@@ -1356,7 +1356,7 @@ def test_eval_pairwise_writes_the_errors_when_every_comparison_fails(tmp_path, m
     answers.write_text(json.dumps({"answers": [{"question_id": "Q1", "question_text": "q", "arms": {
         "baseline": {"answer": "b"}, "skill": {"answer": "s"}}}]}), encoding="utf-8")
     out = tmp_path / "pw.json"
-    args = build_parser().parse_args(["eval", "score", "pairwise", "--answers", str(answers), "--output", str(out)])
+    args = build_parser().parse_args(["eval", "score", "pairwise", "--answers", str(answers), "--out", str(out)])
     with refusal() as exc:
         args.func(args)
     assert exc.code == 1  # a run failure (every comparison failed), not bad input
@@ -1528,7 +1528,7 @@ def test_eval_checklist_writes_the_json_before_rendering(tmp_path, monkeypatch):
         "baseline": {"answer": "b"}, "skill": {"answer": "s"}}}]}), encoding="utf-8")
     questions.write_text(json.dumps({"questions": [{"id": "Q1", "expected_topics": ["p"]}]}), encoding="utf-8")
     args = build_parser().parse_args(["eval", "score", "checklist", "--answers", str(answers),
-                                      "--questions", str(questions), "--output", str(out)])
+                                      "--questions", str(questions), "--out", str(out)])
     with pytest.raises(RuntimeError, match="render failed"):
         args.func(args)
     assert json.loads(out.read_text(encoding="utf-8"))["summary"]["n_questions"] == 1
@@ -1604,7 +1604,7 @@ def _cross_judge_args(tmp_path, data, *extra):
     answers = tmp_path / "run.json"
     answers.write_text(json.dumps(data), encoding="utf-8")
     return build_parser().parse_args(["eval", "judge", "agreement", "--answers", str(answers),
-                                      "--output", str(tmp_path / "cj.json"), *extra])
+                                      "--out", str(tmp_path / "cj.json"), *extra])
 
 
 def _recording_judge(monkeypatch, seen):

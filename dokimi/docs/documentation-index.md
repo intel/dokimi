@@ -68,7 +68,8 @@ The [feature tree](features/README.md) links to all 39 cards, grouped by the que
   every artifact under `results/` (or `DOKIMI_RUNS_DIR`), one run's together,
   and counts what it skipped, `cli.py runs show` checks one against its schema
   or lists one run, `cli.py runs rm` and `cli.py runs gc --older-than` remove
-  runs. No LLM call.
+  runs, `cli.py runs baseline save|list|rm` names a run (`--expect-previous`
+  for a compare-and-swap). No LLM call.
 - [run-directories.md](run-directories.md) — a run's own directory: `run.json`,
   its plan, its result and its artifacts together, and what a stopped run
   (signal, Ctrl-C, spend cap) still leaves: `run.json` says `incomplete`, and a
@@ -133,6 +134,9 @@ The [feature tree](features/README.md) links to all 39 cards, grouped by the que
   order, one artifact and one model: can it be selected, what will measuring cost, triage,
   extract once and probe per model, read the span view, shorten, re-measure. Says at each
   step what the number refuses to claim.
+- [skill-sensitivity.md](skill-sensitivity.md) — which sentence of a description moves
+  selection: a one-sentence ablation proxy with a paired interval, and the harness check
+  that settles it.
 - [skill-novelty-evidence.md](skill-novelty-evidence.md) — the 33-skill study
   the novelty numbers come from: method, K0 per model, the 2×2, need-graph
   statistics, content categories, shortening with measured behaviour, and the

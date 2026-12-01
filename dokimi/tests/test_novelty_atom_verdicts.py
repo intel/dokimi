@@ -72,7 +72,7 @@ def _analyze(tmp_path, skill, name="run", *extra):
     out_dir = tmp_path / name
     _run("skill", "novelty", "analyze", "--artifact", f"skill:{skill}", "--tier", "study",
          "--model", "model-a", "--judge-model", "judge-m", "--out-dir", str(out_dir),
-         "--view-format", "md", *extra)
+         "--format", "md", *extra)
     return out_dir
 
 

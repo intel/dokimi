@@ -140,6 +140,8 @@ CONCEPTS: tuple[Concept, ...] = (
         canonical=(
             Flag("--baseline", "RUN|baseline:NAME|FILE", "text"),
             Flag("--baseline-arm", "NAME", "text"),
+            Flag("--expect-previous", "RUN_ID", "text",
+                 meaning="save a baseline only while it points to this run (compare-and-swap)"),
         ),
         banned=("--baseline-json", "--plugin-json", "--base"),
     ),
@@ -214,6 +216,7 @@ CONCEPTS: tuple[Concept, ...] = (
         help="where results go, and the machine-readable form",
         canonical=(
             Flag("--out", "FILE", "path", meaning="the primary artifact, always a file"),
+            Flag("-o", "FILE", "path", meaning="short form of --out"),
             Flag("--out-dir", "DIR", "path", meaning="the run directory"),
             Flag("--candidate-dir", "DIR", "path", meaning="a written skill or patch"),
             Flag("--json", kind="flag", meaning="cli_output.v1 on stdout"),
@@ -305,7 +308,7 @@ CONCEPTS: tuple[Concept, ...] = (
         ),
         banned=("--product", "--library", "--libraries", "--target", "--root", "--repo-root",
                 "--tasks-root", "--subjects-root", "--questions-root", "--questions-from",
-                "--custom-questions", "--atoms", "--novelty-artifact", "--from-eval"),
+                "--atoms", "--novelty-artifact", "--from-eval", "--custom-questions"),
         note="The subject is a positional. --product, --library and --target name it, so new "
              "commands do not use them.",
     ),
@@ -452,6 +455,17 @@ FLAG_MOVES: tuple[FlagMove, ...] = (
     # Output concept (F1b): every directory is `--out-dir`, every JSON artifact is `--out`.
     FlagMove("--output-dir", "--out-dir"),
     FlagMove("--out-json", "--out"),
+    # the file every `--output` leaf writes, as `--out` (`-o` stays); other leaves keep their argparse error
+    FlagMove("--output", "--out", leaves=(
+        ("answers", "generate"), ("eval", "import"), ("eval", "judge", "agreement"), ("eval", "judge", "validate"),
+        ("eval", "judge", "wording"), ("eval", "personas", "discover"), ("eval", "questions", "analyze"),
+        ("eval", "questions", "generate"), ("eval", "questions", "refine"), ("eval", "questions", "review"),
+        ("eval", "score", "checklist"), ("eval", "score", "grounding"), ("eval", "score", "pairwise"),
+        ("eval", "score", "panel"), ("eval", "score", "pointwise"), ("eval", "score", "reference"),
+        ("report", "generate"),
+    )),
+    # The view file of `skill novelty analyze` is a render format, as `skill novelty view --format` is.
+    FlagMove("--view-format", "--format", leaves=(("skill", "novelty", "analyze"),)),
     # `--out` names a file everywhere else, so the directory leaves move on their own.
     FlagMove("--out", "--out-dir", leaves=(
         ("repo", "run"), ("repo", "reach"), ("repo", "skill-reach"),
@@ -465,7 +479,7 @@ FLAG_MOVES: tuple[FlagMove, ...] = (
         ("arms", "run"), ("arms", "matrix-run"), ("subjects", "run"), ("tools", "preference"),
         ("skill", "novelty", "analyze"), ("skill", "novelty", "atoms"),
         ("skill", "novelty", "probe"), ("skill", "shorten"),
-        ("skill", "routing"), ("catalog", "routing"), ("catalog", "novelty"),
+        ("skill", "routing"), ("skill", "sensitivity"), ("catalog", "routing"), ("catalog", "novelty"),
     )),
     FlagMove("--budgets", "--token-budgets", leaves=(
         ("skill", "novelty", "analyze"), ("skill", "novelty", "atoms"),
@@ -480,6 +494,9 @@ FLAG_MOVES: tuple[FlagMove, ...] = (
     # Concurrency concept (F1b): how much runs at once; `-j` stays as its short form. The old
     # `--jobs` was on these three leaves only.
     FlagMove("--jobs", "--concurrency", leaves=(("catalog", "check"), ("eval", "check"), ("repo", "run"))),
+    # Inputs concept (F1b): a questions JSON file is `--questions FILE`. `evaluate` only: the other
+    # spellings of a questions file are not this one (`--questions-from` also takes a run directory).
+    FlagMove("--custom-questions", "--questions", leaves=(("evaluate",),)),
     # Fail-on concept (F1b): a gate on warnings or failures is `--fail-on {warn,fail}`. The moved
     # leaves gate on the level their old flag gated on; `--strict` keeps its other meanings.
     FlagMove("--fail-on-warning", "--fail-on=warn", leaves=(("eval", "check"), ("repo", "budget"))),

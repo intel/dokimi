@@ -179,6 +179,10 @@ class DockerSolverHarness:
                 },
             )
 
+        skill_dir = self._resolve_skill_dir()
+        if self.mode == "claude" and skill_dir is not None:
+            check_skill(skill_dir)  # a bad skill fails here, in a dry run too, not after the image and network
+
         if dry_run:
             return HarnessResult(
                 harness=self.harness_id,
@@ -195,10 +199,6 @@ class DockerSolverHarness:
 
         if output_dir is None:
             raise ValueError("DockerSolverHarness requires an output_dir")
-        skill_dir = self._resolve_skill_dir()
-        if self.mode == "claude" and skill_dir is not None:
-            check_skill(skill_dir)  # a bad skill fails here, not after the image and network
-
         log_path = output_dir / "run.log"
         log = log_path.open("w", encoding="utf-8")
         usage: Optional[UsageRecord] = None

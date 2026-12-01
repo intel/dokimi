@@ -56,7 +56,7 @@ class _FakeGenerator:
 def test_personas_discover_next_step_parses(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(personas_cmd, "PersonaGenerator", _FakeGenerator)
     args = cli.parse_args(["eval", "personas", "discover", "--product", "P", "--description", "d",
-                           "--output", str(tmp_path / "P.json")])
+                           "--out", str(tmp_path / "P.json")])
     args.func(args)
     _assert_hints_parse(capsys.readouterr().out)
 

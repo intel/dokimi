@@ -30,7 +30,7 @@ generate_section_report(runs, run_ids, section_name, treatment_arm=None,
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -39,6 +39,7 @@ from dokimi import atomic_write, process_io
 from dokimi.records import Record, arm_answers, arm_names, arm_scores, profile_prompt_digests, read
 from dokimi.eval.judge_context import PROTOCOL_MIXED as JUDGE_CONTEXT_MIXED
 from dokimi.eval import finite_delta, stats as arm_stats
+from dokimi.eval.arm_summary import pooled_spend_fields
 from dokimi.report import fmt
 from dokimi.report.compare_limits import no_delta_limitation
 from dokimi.utils import InputError, read_json_input
@@ -197,25 +198,19 @@ def replicate_label(run_ids: list[str]) -> str:
     return f"{stem}[n={len(run_ids)}]"
 
 
-_SUMMED_COST_FIELDS = ("n", "total_cost_usd", "cost_known_n", "total_llm_calls",
-                       "prompt_tokens", "completion_tokens", "total_tokens")
-
-
 def pool_cost_summaries(summaries: list[dict | None]) -> dict:
-    """Per-arm resource totals over replicates: counts summed, latency averaged.
+    """Per-arm resource totals over replicates: their calls summed as one :class:`Spend`, latency averaged.
 
-    A field any replicate lacks stays None, so a partial total is never shown as a full one.
+    A count any replicate lacks stays None, so a partial total is never shown as a full one.
     """
     present = [s or {} for s in summaries]
     pooled: dict = {}
     for arm in dict.fromkeys(a for s in present for a in s):
         rows = [s.get(arm) or {} for s in present]
-        fields = (*_SUMMED_COST_FIELDS, "mean_latency_sec", "cache_hit_ratio")
-        known = {f: [r[f] for r in rows] for f in fields
+        known = {f: [r[f] for r in rows] for f in ("n", "mean_latency_sec", "cache_hit_ratio", "prompt_tokens")
                  if all(r.get(f) is not None for r in rows)}
-        out: dict = {f: sum(known[f]) if f in known else None for f in _SUMMED_COST_FIELDS}
-        latency = known.get("mean_latency_sec")
-        out["mean_latency_sec"] = sum(latency) / len(latency) if latency else None
+        out: dict = {"n": sum(known["n"]) if "n" in known else None, **pooled_spend_fields(rows)}
+        out["mean_latency_sec"] = sum(known["mean_latency_sec"]) / len(rows) if "mean_latency_sec" in known else None
         ratios, prompts = known.get("cache_hit_ratio"), known.get("prompt_tokens")
         out["cache_hit_ratio"] = (sum(r * p for r, p in zip(ratios, prompts, strict=True)) / sum(prompts)
                                   if ratios and prompts and sum(prompts) else None)
@@ -250,9 +245,9 @@ def pool_replicate_scores(
         rows = per_q[qid]
         if len(run_ids) > 1:
             rows = [r for r in rows if r.get("with_docs") is not None and r.get("without_docs") is not None]
-            if len(rows) < len(run_ids):
-                continue
-        merged = dict(rows[0])
+            if len(rows) < len(run_ids) or len({r["question_text"] for r in rows if r.get("question_text")}) > 1:
+                continue  # unscored in a replicate, or the id names different questions (#1308)
+        merged = {**rows[0], "question_text": next((r["question_text"] for r in rows if r.get("question_text")), "")}
         for field in ("with_docs", "without_docs", "delta"):
             vals = [r[field] for r in rows if r.get(field) is not None]
             merged[field] = finite_delta.checked_mean(vals, InputError, f"question '{qid}'") if vals else None
@@ -749,7 +744,7 @@ def _pool_section(
             dropped = len(seen) - len(pooled_scores[label])
             note.append(
                 f"- **{label}** pools {len(present)} replicates: {', '.join(present)}; "
-                f"{dropped} question(s) dropped for not being scored in every replicate"
+                f"{dropped} question(s) dropped for not being scored in every replicate or having different text"
             )
         pooled_runs.append((label, pooled_run))
     return pooled_runs, [label for label, _ in pooled_runs], pooled_scores, note
@@ -758,11 +753,10 @@ def _pool_section(
 def _common_scores(
     raw_scores: dict[str, list[dict]], run_ids: list[str]
 ) -> tuple[set[str], dict[str, list[dict]]]:
-    """The question ids every run scored, and each run's scores cut to them.
-
-    All metrics of a section use this common-question subset exclusively."""
-    question_sets = [set(s["question_id"] for s in scores) for scores in raw_scores.values()]
-    common = set.intersection(*question_sets) if question_sets else set()
+    """The question ids every run scored with the same text (#1308), and each run's scores cut to them."""
+    common = set.intersection(*({s["question_id"] for s in sc} for sc in raw_scores.values())) if raw_scores else set()
+    pairs = {(s["question_id"], s["question_text"]) for sc in raw_scores.values() for s in sc if s.get("question_text")}
+    common -= {q for q, n in Counter(q for q, _ in pairs).items() if n > 1}
     return common, {
         run_id: [s for s in raw_scores.get(run_id, []) if s["question_id"] in common] for run_id in run_ids
     }

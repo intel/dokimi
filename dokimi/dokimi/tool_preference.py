@@ -28,7 +28,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -37,6 +36,8 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from dokimi.artifacts import schema_errors
 from dokimi.eval.stats import bootstrap_ci
+from dokimi.metrics.usage import UsageRecord
+from dokimi.spend import Spend
 
 FACTORS = ("vendor_name", "assertive", "social_proof", "long_desc", "exclusion")
 
@@ -305,12 +306,11 @@ def run_probe(items: Sequence[dict], call: Caller, reps: int = 1, concurrency: i
     results: List[dict] = [{} for _ in jobs]
     taken = [0]
     done = [0]
-    spent = [0.0]
-    blind = [False]
+    spend = Spend()
     lock = threading.Lock()
 
     def capped() -> bool:
-        return max_cost_usd is not None and (blind[0] or spent[0] >= max_cost_usd)
+        return max_cost_usd is not None and bool(spend.unpriced_calls or spend.spent_usd >= max_cost_usd)
 
     def one(_: int) -> None:
         # The next job and its skip decision come under one lock: a worker held between
@@ -339,9 +339,7 @@ def run_probe(items: Sequence[dict], call: Caller, reps: int = 1, concurrency: i
         res["elapsed_sec"] = round(time.time() - t0, 3)
         with lock:
             if billed:
-                cost = _cost(res["usage"])
-                blind[0] = blind[0] or cost is None
-                spent[0] += cost or 0.0
+                spend.add(_call_usage(res["usage"]))
             done[0] += 1
             if on_progress:
                 on_progress(done[0], len(jobs))
@@ -352,12 +350,12 @@ def run_probe(items: Sequence[dict], call: Caller, reps: int = 1, concurrency: i
     return results
 
 
-def _cost(usage: Optional[dict]) -> Optional[float]:
-    """A call's ``cost_usd`` when it is a finite number of at least 0; None when unknown."""
-    cost = usage.get("cost_usd") if isinstance(usage, dict) else None
-    if isinstance(cost, bool) or not isinstance(cost, (int, float)) or not math.isfinite(cost) or cost < 0:
+def _call_usage(usage: Optional[dict]) -> Optional[UsageRecord]:
+    """A result's ``usage`` as one call's row, its counts left for :class:`Spend` to read; None for no usage."""
+    if usage is None:
         return None
-    return float(cost)
+    return UsageRecord(prompt_tokens=usage.get("prompt_tokens", 0), completion_tokens=usage.get("completion_tokens", 0),
+                       cost_usd=usage.get("cost_usd"))
 
 
 def groups_sha256(doc: dict) -> str:
@@ -369,8 +367,7 @@ def payload(doc: dict, items: Sequence[dict], results: Sequence[dict], *, model:
             max_cost_usd: Optional[float] = None) -> dict:
     """The tool_preference.v1 document (unsaved)."""
     system, cues = settings(doc)
-    usage = [r["usage"] for r in results if isinstance(r.get("usage"), dict)]
-    cost = [_cost(u) for u in usage]
+    spend = Spend.of(_call_usage(r["usage"]) for r in results if isinstance(r.get("usage"), dict))
     return {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "model": model,
@@ -387,11 +384,7 @@ def payload(doc: dict, items: Sequence[dict], results: Sequence[dict], *, model:
                                      "first_role", "twin_names")} for i in items],
         "results": list(results),
         "summary": summarize(items, results),
-        "usage": {
-            "n_calls": len(usage),
-            "prompt_tokens": sum(u.get("prompt_tokens", 0) for u in usage),
-            "completion_tokens": sum(u.get("completion_tokens", 0) for u in usage),
-            "cost_usd": round(sum(c for c in cost if c is not None), 6) if any(c is not None for c in cost) else None,
-            "cost_known_calls": sum(c is not None for c in cost),
-        },
+        "usage": {"n_calls": spend.calls, "prompt_tokens": spend.prompt_tokens,
+                  "completion_tokens": spend.completion_tokens, "cost_usd": spend.known_usd,
+                  "cost_known_calls": spend.priced_calls},
     }

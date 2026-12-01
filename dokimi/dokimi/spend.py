@@ -16,8 +16,11 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Iterable
+import math
 from dataclasses import dataclass, field, fields, replace
 from typing import TYPE_CHECKING, Any
+
+from dokimi.measure import as_float, is_number
 
 if TYPE_CHECKING:
     from dokimi.metrics.usage import UsageRecord
@@ -59,7 +62,10 @@ class Spend:
         if usage.replayed:
             self.replayed_calls += n
             return
-        cost = _price(usage.cost_usd)
+        cost = as_float(usage.cost_usd)
+        # An invalid price must not lower the total or make a finite sum overflow.
+        if cost is not None and (cost < 0 or not math.isfinite(self.spent_usd + cost)):
+            cost = None
         # A row claiming more priced calls than it has must not offset another row's unpriced one.
         priced = 0 if cost is None else min(max(_count(usage.priced_calls), 0), n)
         self.unpriced_calls += n - priced
@@ -77,7 +83,13 @@ class Spend:
         self.add(usage)
 
     def __add__(self, other: Spend) -> Spend:
-        return Spend(**{f.name: getattr(self, f.name) + getattr(other, f.name) for f in fields(Spend)})
+        total = {f.name: getattr(self, f.name) + getattr(other, f.name) for f in fields(Spend)}
+        if not math.isfinite(total["spent_usd"]):
+            # The two dollar totals pass the float range together, so neither side's priced calls
+            # has a known total: each becomes unpriced (a replayed call stays priced, at $0).
+            paid_priced = sum(s.calls - s.replayed_calls - s.unpriced_calls for s in (self, other))
+            total.update(spent_usd=0.0, unpriced_calls=total["unpriced_calls"] + paid_priced)
+        return Spend(**total)
 
     @property
     def priced_calls(self) -> int:
@@ -96,16 +108,17 @@ class Spend:
 
 
 def _count(value: Any, missing: int = 0) -> int:
-    """A usage count as an int: a provider may send ``"12"`` (``_extract_usage`` copies it); what does not convert is ``missing``."""
+    """A usage count as an int: a provider may send ``"12"`` (``_extract_usage`` copies it); what does not convert is ``missing``.
+
+    A number that is not finite (``inf``, ``nan``) or is past the float range (``10 ** 400``) is ``missing``
+    too: ``int(inf)`` raises ``OverflowError``, and a count past the float range is no measurement.
+    """
+    if is_number(value) and as_float(value) is None:
+        return missing
     try:
         return int(value)
     except (TypeError, ValueError):
         return missing
-
-
-def _price(value: object) -> float | None:
-    """A usage row's ``cost_usd`` as a float; ``None`` (unpriced) for one that is not a number."""
-    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
 
 
 class SpendCapReached(BaseException):

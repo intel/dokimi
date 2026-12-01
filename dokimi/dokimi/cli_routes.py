@@ -137,6 +137,7 @@ LEAVES: tuple[Leaf, ...] = (
     Leaf(("skill", "shorten"), PAID),
     Leaf(("skill", "check"), FREE),
     Leaf(("skill", "routing"), PAID),
+    Leaf(("skill", "sensitivity"), PAID),
     Leaf(("catalog", "routing"), PAID),
     Leaf(("catalog", "novelty"), PAID),
     Leaf(("catalog", "routing-compare"), FREE),
@@ -193,6 +194,9 @@ LEAVES: tuple[Leaf, ...] = (
     Leaf(("runs", "show"), FREE),
     Leaf(("runs", "rm"), FREE),
     Leaf(("runs", "gc"), FREE),
+    Leaf(("runs", "baseline", "save"), FREE),
+    Leaf(("runs", "baseline", "list"), FREE),
+    Leaf(("runs", "baseline", "rm"), FREE),
     Leaf(("backends",), FREE),
     Leaf(("data", "schema", "list"), FREE),
     Leaf(("data", "schema", "show"), FREE),
@@ -571,7 +575,23 @@ def _rewrite_moved_token(rewritten: list[str], index: int, move: FlagMove, equal
 
 
 def moved_flags_argv(argv: Sequence[str]) -> list[str] | None:
-    """``argv`` with each moved spelling rewritten to its new one, or None when none moved."""
+    """``argv`` with each moved spelling rewritten to its new one, or None when none moved.
+
+    A move can land on a spelling that moves again (``--out-json`` -> ``--out`` -> ``--out-dir`` on a directory leaf),
+    so the rewrite repeats. A cycle in FLAG_MOVES would repeat forever: the loop stops after one step per move.
+    """
+    rewritten = list(argv)
+    moved = False
+    for _ in range(len(FLAG_MOVES)):
+        step = _move_once(rewritten)
+        if step is None:
+            break
+        rewritten, moved = step, True
+    return rewritten if moved else None
+
+
+def _move_once(argv: list[str]) -> list[str] | None:
+    """``argv`` with each moved spelling rewritten once, or None when none moved."""
     canon = _canonical(tuple(argv))
     leaf = max((leaf.path for leaf in LEAVES if canon[: len(leaf.path)] == leaf.path),
                key=len, default=())

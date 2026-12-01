@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/intel/dokimi/schemas/pairwise.v1.json",
   "title": "Pairwise comparison report v1",
-  "description": "The `--output` of `eval score pairwise` (and its `.md` sidecar): each arm's answer judged against the baseline arm's, in both orders; a verdict counts only when both orders agree. `judge_temperature` is added by the command.",
+  "description": "The `--out` of `eval score pairwise` (and its `.md` sidecar): each arm's answer judged against the baseline arm's, in both orders; a verdict counts only when both orders agree. `judge_temperature` is added by the command.",
   "type": "object",
   "required": ["schema_version"],
   "properties": {

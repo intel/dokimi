@@ -13,7 +13,7 @@ from collections.abc import Container, Sequence
 from typing import Any
 
 from .probes import search_words
-from .shell_words import _ASSIGN, _program
+from .shell_words import ASSIGN, system_program
 from .transcript import relative_path
 
 _SEARCHERS = frozenset({"grep", "egrep", "fgrep", "rg"})
@@ -156,9 +156,9 @@ def cuts_lines(stage: str, functions: Container[str] = ()) -> bool:
         words = shlex.split(stage)
     except ValueError:
         return False
-    while words and _ASSIGN.match(words[0]):  # ``LC_ALL=C head``: a variable set for the command
+    while words and ASSIGN.match(words[0]):  # ``LC_ALL=C head``: a variable set for the command
         words = words[1:]
-    program = _program(words[0]) if words else ""  # ``/usr/bin/head`` is the system's, ``./head`` is not
+    program = system_program(words[0]) if words else ""  # ``/usr/bin/head`` is the system's, ``./head`` is not
     if program not in _CUT_FLAGS or words[0] in functions:
         return False
     words = [program, *words[1:]]

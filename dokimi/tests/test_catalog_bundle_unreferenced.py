@@ -569,12 +569,13 @@ def test_an_unreadable_folder_withholds_the_claim(tmp_path, monkeypatch):
         return real(path)
 
     monkeypatch.setattr(os, "scandir", scandir)
-    review = _review_with_texts(
-        tmp_path,
-        "Read references/guide.md.\n",
-        {"references/guide.md": "Run scripts/run.py.\n", "scripts/run.py": "x\n"},
-    )
-    assert _unreferenced(review) == []
+    skill_dir = _skill(tmp_path / "skills", "kit", name="kit", description="Use when testing.",
+                       body="Read references/guide.md.\n")
+    (skill_dir / "references").mkdir()
+    (skill_dir / "references" / "guide.md").write_text("Run scripts/run.py.\n", encoding="utf-8")
+    [entry] = read_skill_manifest(tmp_path)
+    # the folder cannot be listed: the skill does not load (#1168), so it has no review to claim anything in
+    assert review_skills([entry]) == [None] and "references" in (entry.error or "")
 
 
 @pytest.mark.parametrize("link", ["scripts\\", ".\\scripts\\", "${CLAUDE_SKILL_DIR}\\scripts\\"])
@@ -779,3 +780,15 @@ def test_a_file_that_only_looks_like_a_translation_is_still_unnamed(tmp_path, ot
     review = _review(tmp_path, "Run `python scripts/build.py`.\n", ["scripts/build.py", other_file])
     [finding] = [f for f in review.findings if f.code == "bundle-file-unreferenced"]
     assert finding.message.startswith("1 of 2")
+
+
+def test_the_warning_does_not_claim_the_agent_finds_a_file_only_by_browsing(tmp_path):
+    """#969 scenario 7: a launcher a document names may run the file, so the message says only that no document names it."""
+    files = {
+        "visual.md": "Run `bash scripts/start.sh`.\n",
+        "scripts/start.sh": '#!/bin/sh\ncd "$(dirname "$0")"\nnode server.cjs\n',
+        "scripts/server.cjs": "console.log(1)\n",
+    }
+    review = _review(tmp_path, "# Tool\n\nSee [visual](visual.md).\n", files)
+    [message] = [f.message for f in review.findings if f.code == "bundle-file-unreferenced"]
+    assert "scripts/server.cjs" in message and "browsing" not in message and "no document names them" in message

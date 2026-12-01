@@ -635,8 +635,11 @@ loaded; the model can still read any host path it has access to, the trigger set
 labels included), the query sent verbatim with no notice or task framing, and bundled skills
 left on as a user has them (`--sealed` turns them off). The skill chosen is read from the
 transcript's `Skill` calls, and the output's `skill_selection_summary` is scored by the
-same code as the `skill-catalog:` arm, one column per trial. `max_turns_hit` counts runs
-that ended on `--max-turns` (scored as no load), and the command exits 1 when Claude Code
+same code as the `skill-catalog:` arm, one column per trial. `max_turns_hit` counts every run
+that ended on `--max-turns`, whether or not it had called a `Skill` (one that had keeps that
+call as its choice and is scored as a load), and `max_turns_no_load` counts only those without a
+`Skill` call, which are scored as no load: the runs the cap may have affected. No run is repeated
+with more turns, so neither count shows whether the cap changed a result. The command exits 1 when Claude Code
 did not list a catalog skill (`not_listed`; `status` is then `invalid: skill not listed`, and the labelled results are still written). When no run listed any skill, `not_listed`
 stays empty and a warning on stderr says it was not checked. A trigger set with no
 labelled query exits 2 before any run. Before the labelled queries, one explicit run
@@ -894,7 +897,7 @@ python cli.py eval leak skills/candidate questions.json --split split.json \
   reference (there is no lower weight for a criterion), and only where there is no reference.
   Negated checks are left out.
   The skill's text is every UTF-8 file beside SKILL.md, each cut separately so a run does not
-  span two files. An entry named `evals` directly under the skill (the skill's own `evals/` directory) is not indexed,
+  span two files. A directory of the skill that cannot be listed is an input error (exit 2), not a smaller skill. An entry named `evals` directly under the skill (the skill's own `evals/` directory) is not indexed,
   as the agent's plugin copy leaves it out too, so questions imported from its `evals/evals.json` are not flagged against themselves. Questions are not compared: restating one is fine.
 - **threshold**: 0.10 was set on eight saved unitrace GEPA candidates and their eval items. The
   benign candidates peaked at 0.073 of their runs in common with an item (the

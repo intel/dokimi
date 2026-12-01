@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional, Sequence
 
+from dokimi import cli_flags
 from dokimi.defaults import (
     DEFAULT_CONCURRENCY,
     DEFAULT_JUDGE_PROVIDER,
@@ -479,7 +480,7 @@ def register(score_sub, judge_sub, positive_int) -> None:
     ck.add_argument("--judge-temperature", type=float, default=None, dest="judge_temperature",
                     help="Judge sampling temperature, recorded as judge_temperature in the output")
     ck.add_argument("--concurrency", type=positive_int, default=DEFAULT_CONCURRENCY)
-    ck.add_argument("--output", default=None,
+    cli_flags.add(ck, "output", "--out", dest="output", default=None,
                     help="Output JSON (default: <answers>_checklist.json); Markdown written next to it")
     ck.set_defaults(func=cmd_eval_checklist)
 
@@ -504,7 +505,7 @@ def register(score_sub, judge_sub, positive_int) -> None:
     jw.add_argument("--judge-temperature", type=float, default=None, dest="judge_temperature",
                     help="Judge sampling temperature, recorded as judge_temperature in the output")
     jw.add_argument("--concurrency", type=positive_int, default=DEFAULT_CONCURRENCY)
-    jw.add_argument("--output", default=None, help="Output JSON report path")
+    cli_flags.add(jw, "output", "--out", dest="output", default=None, help="Output JSON report path")
     jw.set_defaults(func=cmd_eval_judge_wording)
 
     cj = judge_sub.add_parser(
@@ -538,7 +539,7 @@ def register(score_sub, judge_sub, positive_int) -> None:
     cj.add_argument("--concurrency", type=positive_int, default=DEFAULT_CONCURRENCY)
     cj.add_argument("--strict", action="store_true",
                     help="Exit 4 when an arm is JUDGE-DEPENDENT; exit 3 when an arm is NOT MEASURED or no arm was compared")
-    cj.add_argument("--output", default=None,
+    cli_flags.add(cj, "output", "--out", dest="output", default=None,
                     help="Output JSON (default: <answers>_crossjudge.json); Markdown written next to it")
     cj.set_defaults(func=cmd_eval_cross_judge)
 
@@ -561,6 +562,6 @@ def register(score_sub, judge_sub, positive_int) -> None:
                     help="Also escalate questions the judge called TIE in both orders (default: only "
                          "order-inconsistent ones)")
     pw.add_argument("--concurrency", type=positive_int, default=DEFAULT_CONCURRENCY)
-    pw.add_argument("--output", default=None,
+    cli_flags.add(pw, "output", "--out", dest="output", default=None,
                     help="Output JSON (default: <answers>_pairwise.json); Markdown written next to it")
     pw.set_defaults(func=cmd_eval_pairwise)
