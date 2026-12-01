@@ -1,0 +1,238 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""`subjects run` writes a run directory (#94 R2, R-4; docs/run-directories.md)."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+import dokimi.eval.arm_runner as arm_runner_mod
+from tests.cli_refusal import refusal
+
+from dokimi import cli
+from dokimi.artifacts import load_artifact
+from dokimi.runner.plan import completeness
+from dokimi.runs.rundir import open_run
+from dokimi.subjects import load_subject
+from dokimi.subjects.run_plan import Work, record_awareness, record_work, subject_plan
+
+PRODUCTS = ("oneTBB", "oneDPL")
+
+
+@pytest.fixture
+def subject(tmp_path, monkeypatch) -> Path:
+    """A doc-source subject over two products, answered by a fake model; cwd is ``tmp_path``."""
+    def fake_call(prompt, model, provider="openai", api_key=None, system=None, **kw):
+        return "use parallel_for", {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}
+
+    monkeypatch.setattr(arm_runner_mod, "llm_call_with_usage", fake_call)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("DOKIMI_RUNS_DIR", raising=False)
+    (tmp_path / "docs.md").write_text("# oneTBB\nUse parallel_for for loops.\n", encoding="utf-8")
+    (tmp_path / "q.json").write_text(json.dumps([{"id": "q1", "question": "What API runs loops?"}]),
+                                     encoding="utf-8")
+    descriptor = tmp_path / "subject.toml"
+    descriptor.write_text(f"""
+[subject]
+id = "docs-subject"
+kind = "doc-source"
+ref = "local:docs.md"
+
+[suite]
+products = {json.dumps(list(PRODUCTS))}
+questions = ["q.json"]
+
+[[matrix.cells]]
+id = "cell-a"
+model = "m"
+provider = "openai"
+harness = "arms-runner"
+plugins = []
+""".strip(), encoding="utf-8")
+    return descriptor
+
+
+def _run(monkeypatch, *argv: str) -> None:
+    monkeypatch.setattr("sys.argv", ["dokimi", *argv])
+    cli.main()
+
+
+def _result(run_dir: Path) -> tuple[dict, dict]:
+    plan = load_artifact("plan", run_dir / "plan.v1.json")
+    return plan, load_artifact("result", run_dir / "result.v1.json")
+
+
+def test_each_run_gets_its_own_directory_under_the_runs_root(subject, tmp_path, monkeypatch):
+    """docs/run-directories.md: "Under the runs root ... in a directory named by ... its run_id"; "A run
+    never writes into another run's directory"."""
+    for run_id in ("run-a", "run-b"):
+        monkeypatch.setenv("DOKIMI_RUN_ID", run_id)
+        _run(monkeypatch, "subjects", "run", str(subject))
+
+    assert sorted(p.name for p in (tmp_path / "results").iterdir()) == ["run-a", "run-b"]
+    record = load_artifact("run", tmp_path / "results" / "run-a" / "run.json")
+    assert (record["run_id"], record["status"], record["stop"]) == ("run-a", "complete", None)
+    assert {(a["kind"], a["path"]) for a in record["artifacts"]} == {
+        ("plan", "plan.v1.json"), ("result", "result.v1.json"),
+        ("subject_scorecard", "subject_scorecard.v2.json"),
+        *(("matrix_rollup", f"{p}/matrix-rollup.json") for p in PRODUCTS),
+        *(("arms", f"{p}/cells/cell-a.json") for p in PRODUCTS),
+    }
+    scorecard = load_artifact("subject_scorecard", tmp_path / "results" / "run-a" / "subject_scorecard.v2.json")
+    assert scorecard["run_id"] == "run-a"
+
+    monkeypatch.setenv("DOKIMI_RUN_ID", "run-a")  # a second command with the same id is refused
+    with refusal() as out:
+        _run(monkeypatch, "subjects", "run", str(subject))
+    assert out.code == 2 and "already exists" in out.err
+    assert load_artifact("run", tmp_path / "results" / "run-a" / "run.json") == record
+
+
+def test_a_finished_run_measures_every_planned_cell(subject, tmp_path, monkeypatch):
+    """docs/run-directories.md: "finishes with every planned cell measured | complete"; an awareness arm
+    has no verdict, so a cell that answered is inconclusive."""
+    _run(monkeypatch, "subjects", "run", str(subject), "--out-dir", "out")
+
+    plan, result = _result(tmp_path / "out")
+    assert {(c["arm"], c["task"]) for c in plan["cells"]} == {
+        (f"cell-a/{arm}", p) for arm in ("baseline", "docs") for p in PRODUCTS}
+    assert [c["status"] for c in result["cells"]] == ["inconclusive"] * 4
+    assert result["cells"][0]["detail"].startswith("1 of 1 questions answered")
+    assert completeness(plan, result).complete
+
+
+def test_a_stopped_run_leaves_run_json_incomplete_and_a_result(subject, tmp_path, monkeypatch):
+    """docs/run-directories.md: "gets Ctrl-C (KeyboardInterrupt) | incomplete | interrupted | the cells
+    left are not_run"."""
+    import dokimi.commands.arms
+
+    real = dokimi.commands.arms.run_matrix
+
+    def stop_at_the_second_product(config, **kw):
+        if config.product == PRODUCTS[1]:
+            raise KeyboardInterrupt
+        real(config, **kw)
+
+    monkeypatch.setattr(dokimi.commands.arms, "run_matrix", stop_at_the_second_product)
+    with pytest.raises(KeyboardInterrupt):
+        _run(monkeypatch, "subjects", "run", str(subject), "--out-dir", "out")
+
+    record = load_artifact("run", tmp_path / "out" / "run.json")
+    assert (record["status"], record["stop"]["reason"]) == ("incomplete", "interrupted")
+    plan, result = _result(tmp_path / "out")
+    by_product = {p: [r["status"] for c, r in zip(plan["cells"], result["cells"], strict=True) if c["task"] == p]
+                  for p in PRODUCTS}
+    assert by_product == {PRODUCTS[0]: ["inconclusive"] * 2, PRODUCTS[1]: ["not_run"] * 2}
+    assert result["cells"][-1]["detail"] == "the run stopped before this cell (interrupted)"
+    assert not (tmp_path / "out" / "subject_scorecard.v2.json").exists()
+
+
+def test_runs_list_show_and_rm_treat_the_directory_as_one_run(subject, tmp_path, monkeypatch, capsys):
+    """docs/run-directories.md: artifacts "carry the run's envelope like any artifact, so runs list groups
+    them, with run.json, as one run"."""
+    monkeypatch.setenv("DOKIMI_RUN_ID", "run-a")
+    _run(monkeypatch, "subjects", "run", str(subject))
+    capsys.readouterr()
+    run_dir = tmp_path / "results" / "run-a"
+    written = sorted(p.relative_to(tmp_path / "results").as_posix() for p in run_dir.rglob("*.json")
+                     if p.name != "matrix.cells.json")
+
+    _run(monkeypatch, "runs", "list", "--json")
+    runs = json.loads(capsys.readouterr().out)["data"]["runs"]
+    assert [r["run_id"] for r in runs] == ["run-a"]
+    _run(monkeypatch, "runs", "show", "run-a", "--json")
+    shown = json.loads(capsys.readouterr().out)["data"]
+    assert sorted(a["path"] for a in shown["artifacts"]) == written
+    _run(monkeypatch, "runs", "rm", "run-a")
+
+    assert sorted(p.name for p in run_dir.rglob("*.json")) == ["matrix.cells.json"]
+
+
+def test_out_still_writes_the_scorecard_and_report_there(subject, tmp_path, monkeypatch):
+    """docs/run-directories.md (R-0): "--out FILE is unchanged: the primary artifact also goes to FILE"."""
+    _run(monkeypatch, "subjects", "run", str(subject), "--out-dir", "out", "--out", "card.json")
+
+    assert json.loads((tmp_path / "card.json").read_text(encoding="utf-8")) == json.loads(
+        (tmp_path / "out" / "subject_scorecard.v2.json").read_text(encoding="utf-8"))
+    assert (tmp_path / "card.md").read_text(encoding="utf-8") == (
+        tmp_path / "out" / "subject_scorecard.v2.md").read_text(encoding="utf-8")
+
+
+def test_a_non_empty_out_dir_is_refused_before_any_cell_runs(subject, tmp_path, monkeypatch):
+    """docs/run-directories.md: "The directory must not exist yet, or be empty"."""
+    (tmp_path / "out").mkdir()
+    (tmp_path / "out" / "mine.txt").write_text("mine", encoding="utf-8")
+    monkeypatch.setattr(arm_runner_mod, "llm_call_with_usage", lambda *a, **k: pytest.fail("a cell ran"))
+
+    with refusal() as out:
+        _run(monkeypatch, "subjects", "run", str(subject), "--out-dir", "out")
+
+    assert out.code == 2 and "already exists" in out.err
+    assert [p.name for p in (tmp_path / "out").iterdir()] == ["mine.txt"]
+
+
+def _work_run(tmp_path, subject, rows: list[dict], *, dry_run: bool = False) -> list[tuple[str, str]]:
+    """The (task, status) of each work cell after ``record_work`` reads ``rows``."""
+    descriptor = load_subject(subject)
+    work = Work(harnesses=["codex"], model="m", tasks=["t1", "t2", "t3"], repeats=1)
+    with open_run(tmp_path, out_dir=tmp_path / "w") as run:
+        plan = run.write_plan(subject_plan(descriptor, questions=["q.json"] * 2, cells=[], arms=[], judge=None,
+                                           work=work))
+        record_work(run, {"results": rows}, "m", dry_run=dry_run)
+    result = load_artifact("result", tmp_path / "w" / "result.v1.json")
+    return [(c["task"], r["status"]) for c, r in zip(plan["cells"], result["cells"], strict=True)]
+
+
+def test_a_work_cell_takes_its_rows_verdict(subject, tmp_path):
+    """docs/run-directories.md: "A work cell is pass or fail by its verifier, infra_error when the row has
+    no verdict" (harnesses/runner.py is_errored)."""
+    rows = [{"task": "t1", "harness": "codex", "passed": True, "metrics": {}},
+            {"task": "t2", "harness": "codex", "passed": False, "metrics": {}},
+            {"task": "t3", "harness": "codex", "passed": False, "metrics": {"error": "docker build failed"}}]
+
+    assert _work_run(tmp_path, subject, rows) == [("t1", "pass"), ("t2", "fail"), ("t3", "infra_error")]
+
+
+def test_a_dry_run_measures_no_work_cell(subject, tmp_path):
+    """docs/run-directories.md: a work cell is "not_run under --work-dry-run"."""
+    rows = [{"task": t, "harness": "codex", "passed": False, "metrics": {"dry_run": True}} for t in ("t1", "t2")]
+
+    assert _work_run(tmp_path, subject, rows, dry_run=True) == [("t1", "not_run"), ("t2", "not_run"),
+                                                                 ("t3", "not_run")]
+
+
+def test_an_arm_that_answered_nothing_is_an_infra_error(subject, tmp_path):
+    """result.v1: infra_error is recorded but not a measurement; an arm with no answer measured nothing."""
+    from dokimi.eval.cells import MatrixCellDescriptor
+
+    cell = MatrixCellDescriptor(name="cell-a", model="m", provider="openai", harness="arms-runner")
+    arms = tmp_path / "arms.json"
+    arms.write_text(json.dumps({"answers": [
+        {"question_id": "q1", "arms": {"baseline": {"answer": "x"}, "docs": {"answer": None, "error": "429"}}},
+        {"question_id": "q2", "arms": {"baseline": {"answer": "y"}, "docs": {"answer": "", "error": None}}},
+    ]}), encoding="utf-8")
+    with open_run(tmp_path, out_dir=tmp_path / "r") as run:
+        plan = run.write_plan(subject_plan(load_subject(subject), questions=["q.json"] * 2, cells=[cell],
+                                           arms=["baseline", "docs"], judge=None, work=None))
+        record_awareness(run, PRODUCTS[0], [cell], ["baseline", "docs"],
+                         {"cells": [{"matrix_cell": "cell-a", "artifact": str(arms), "model": "m-resolved"}]})
+    result = load_artifact("result", tmp_path / "r" / "result.v1.json")
+
+    statuses = [(c["arm"], c["task"], r["status"], r["model"])
+                for c, r in zip(plan["cells"], result["cells"], strict=True)][:2]
+    assert statuses == [("cell-a/baseline", PRODUCTS[0], "inconclusive", "m-resolved"),
+                        ("cell-a/docs", PRODUCTS[0], "infra_error", "m-resolved")]
+
+
+@pytest.mark.parametrize("path", ["../elsewhere.json", "/abs/elsewhere.json", "."])
+def test_an_artifact_outside_the_run_directory_is_not_listed(tmp_path, path):
+    """run.v1: artifact paths are relative to the run directory, with no '..'."""
+    with open_run(tmp_path, out_dir=tmp_path / "r") as run:
+        with pytest.raises(ValueError):
+            run.add_artifact("arms", run.path / path if not path.startswith("/") else path)
+        with pytest.raises(ValueError, match="writes its result itself"):
+            run.add_artifact("result", run.path / "x.json")

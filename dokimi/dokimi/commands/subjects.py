@@ -116,12 +116,10 @@ def resolve_judge(args, descriptor) -> None:
 
 
 def cmd_subjects_run(args: argparse.Namespace) -> None:
-    """Run awareness matrix cells for one subject and write a scorecard."""
-    from dokimi.artifacts import load_artifact, save_artifact
-    from dokimi.commands.arms import _safe_name, run_config_from_args, run_matrix
-    from dokimi.report.subject_report import render_subject_scorecard
-    from dokimi.subjects import build_subject_scorecard, load_subject
-    from dokimi.subjects.loader import awareness_arm_specs
+    """Run awareness matrix cells for one subject into a run directory and write a scorecard there."""
+    from dokimi.runs.rundir import open_run
+    from dokimi.runs.scan import runs_root
+    from dokimi.subjects import load_subject
     from dokimi.subjects.novelty_track import load_novelty_artifacts
 
     try:
@@ -144,13 +142,37 @@ def cmd_subjects_run(args: argparse.Namespace) -> None:
     except (ValueError, FileNotFoundError) as exc:
         raise InputError(f"cannot load subject work: {exc}") from exc
 
-    out_dir, baseline_arm, questions = _run_plan(descriptor, args)
+    baseline_arm, questions = _run_plan(descriptor, args)
+    with open_run(runs_root().path, out_dir=args.out_dir) as run:
+        _run_subject(run, descriptor, args, baseline_arm=baseline_arm, questions=questions, work_tasks=work_tasks,
+                     novelty=(novelty_artifacts, novelty_sources))
+
+
+def _run_subject(run, descriptor, args: argparse.Namespace, *, baseline_arm: str, questions: list[str],
+                 work_tasks: list, novelty: tuple[list[dict], list[str]]) -> None:
+    """The cells of a `subjects run` in its run directory: the plan, the awareness matrix per product,
+    the work, then the scorecard (docs/run-directories.md)."""
+    from dokimi.artifacts import load_artifact
+    from dokimi.commands.arms import _safe_name, run_config_from_args, run_matrix
+    from dokimi.eval.cells import load_matrix_cells
+    from dokimi.subjects import build_subject_scorecard
+    from dokimi.subjects.loader import awareness_arm_specs
+    from dokimi.subjects.run_plan import record_awareness, record_work, subject_plan
+
+    out_dir = run.path
     matrix_path = out_dir / "matrix.cells.json"
     try:
-        out_dir.mkdir(parents=True, exist_ok=True)
         matrix_path.write_text(json.dumps(_matrix_config_for_run(descriptor, args), indent=2), encoding="utf-8")
     except OSError as exc:
         raise InputError(f"cannot write {out_dir}: {exc}") from exc
+    try:
+        cells = load_matrix_cells(matrix_path)
+    except ValueError as exc:
+        raise InputError(f"cannot load matrix run inputs: {exc}") from exc
+    arms = _awareness_arm_names(awareness_arm_specs(descriptor), args)
+    work = _planned_work(args, work_tasks)
+    run.write_plan(subject_plan(descriptor, questions=questions, cells=cells, arms=arms, work=work,
+                                judge=f"{args.judge_provider}/{args.judge_model}" if args.judge else None))
 
     awareness_runs: list[dict] = []
     for product, questions_path in zip(descriptor.suite.products, questions, strict=True):
@@ -163,31 +185,64 @@ def cmd_subjects_run(args: argparse.Namespace) -> None:
             matrix_cells=str(matrix_path), out_dir=run_dir, out_json=rollup_json, out_md=rollup_md,
             plugin_deltas=not args.no_plugin_deltas,
         )
+        rollup = load_artifact("matrix_rollup", rollup_json)
         awareness_runs.append({
             "product": product,
             "questions": questions_path,
             "matrix_rollup": str(rollup_json),
-            "rollup": load_artifact("matrix_rollup", rollup_json),
+            "rollup": rollup,
         })
+        record_awareness(run, product, cells, arms, rollup)
+        _list_awareness_artifacts(run, rollup_json, rollup)
 
     work_run = _run_subject_work(descriptor, args, out_dir=out_dir, tasks=work_tasks)
+    if work is not None and work_run and work_run.get("status") == "run":
+        task_runs = Path(work_run["task_runs"])
+        record_work(run, load_artifact("task_runs", task_runs), work.model, dry_run=args.work_dry_run)
+        if task_runs.is_relative_to(out_dir):  # --work-output-dir may put the work elsewhere
+            run.add_artifact("task_runs", task_runs)
     scorecard = build_subject_scorecard(
         descriptor,
         awareness_runs=awareness_runs,
         work_run=work_run,
         out_dir=out_dir,
-        novelty_artifacts=novelty_artifacts,
-        novelty_sources=novelty_sources,
+        novelty_artifacts=novelty[0],
+        novelty_sources=novelty[1],
     )
-    out_json = Path(args.out_json) if args.out_json else out_dir / "subject-scorecard.json"
-    out_md = Path(args.out_md) if args.out_md else out_json.with_suffix(".md")
-    with exit_on_unwritable(out_json):
-        save_artifact("subject_scorecard", scorecard, out_json)
-    with exit_on_unwritable(out_md):
-        out_md.parent.mkdir(parents=True, exist_ok=True)
-        write_report_text(out_md, render_subject_scorecard(scorecard))
-    print(f"OK Saved subject scorecard: {out_json}")
-    print(f"OK Saved subject report:    {out_md}")
+    _save_scorecard(run, scorecard, args)
+
+
+def _list_awareness_artifacts(run, rollup_json: Path, rollup: dict) -> None:
+    """List one product's rollup, its cells' `arms.v1` files and its plugin deltas in run.json."""
+    run.add_artifact("matrix_rollup", rollup_json)
+    for cell in rollup.get("cells", []):
+        run.add_artifact("arms", cell["artifact"])
+    for row in rollup.get("plugin_deltas", []):
+        if row.get("artifact"):
+            run.add_artifact("plugin_delta", row["artifact"])
+
+
+def _save_scorecard(run, scorecard: dict, args: argparse.Namespace) -> None:
+    """The scorecard and its report in the run directory, and also at --out / --out-md when given."""
+    from dokimi.artifacts import save_artifact
+    from dokimi.report.subject_report import render_subject_scorecard
+
+    in_run = run.artifact_path("subject_scorecard")
+    out_json = Path(args.out_json) if args.out_json else None
+    out_md = Path(args.out_md) if args.out_md else out_json.with_suffix(".md") if out_json else None
+    for path in (in_run, out_json):
+        if path is not None:
+            with exit_on_unwritable(path):
+                save_artifact("subject_scorecard", scorecard, path)
+            print(f"OK Saved subject scorecard: {path}")
+    report = render_subject_scorecard(scorecard)
+    for path in (in_run.with_suffix(".md"), out_md):
+        if path is not None:
+            with exit_on_unwritable(path):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                write_report_text(path, report)
+            print(f"OK Saved subject report:    {path}")
+    print(f"OK Run directory:           {run.path}")
 
 
 def cmd_subjects_evidence(args: argparse.Namespace) -> None:
@@ -336,21 +391,20 @@ def register(sub, positive_int) -> None:
     evidence_p.set_defaults(func=cmd_subjects_evidence)
 
 
-def _run_plan(descriptor, args: argparse.Namespace) -> tuple[Path, str, list[str]]:
-    """The output dir, baseline arm name and per-product questions, or exit 2 when the descriptor cannot run.
+def _run_plan(descriptor, args: argparse.Namespace) -> tuple[str, list[str]]:
+    """The baseline arm name and per-product questions, or exit 2 when the descriptor cannot run.
 
-    Checked before anything is written, so a descriptor that cannot run leaves no output dir behind."""
+    Checked before anything is written, so a descriptor that cannot run leaves no run directory behind."""
     from dokimi.subjects.loader import awareness_arm_specs
 
     try:
-        out_dir = Path(args.out_dir) if args.out_dir else Path("results/subjects") / _safe_subject_id(descriptor.id)
         baseline_arm = _baseline_arm_name(descriptor.baseline, args)
         _validate_unique_awareness_arm_names(awareness_arm_specs(descriptor), args)
         questions = _questions_for_products(descriptor.suite.products, descriptor.suite.questions)
         _validate_unique_product_output_dirs(descriptor.suite.products)
     except ValueError as exc:
         raise InputError(str(exc)) from exc
-    return out_dir, baseline_arm, questions
+    return baseline_arm, questions
 
 
 def _questions_for_products(products: tuple[str, ...], questions: tuple[str, ...]) -> list[str]:
@@ -400,15 +454,6 @@ def _validate_unique_awareness_arm_names(arm_specs: list[str], args: argparse.Na
         ) from exc
 
 
-def _safe_subject_id(subject_id: str) -> str:
-    from dokimi.commands.arms import _safe_name
-
-    safe = _safe_name(subject_id)
-    if safe in {".", ".."}:
-        raise ValueError("subject.id must not resolve to '.' or '..' output directory")
-    return safe
-
-
 def _matrix_config_for_run(descriptor, args: argparse.Namespace) -> dict:
     """Build matrix config, honoring CLI model/provider when descriptor omitted cells."""
     from dokimi.subjects.loader import matrix_config
@@ -440,6 +485,31 @@ def _baseline_arm_name(baseline_spec: str, args: argparse.Namespace) -> str:
     return treatment.name
 
 
+def _awareness_arm_names(arm_specs: list[str], args: argparse.Namespace) -> list[str]:
+    """The runtime names of the awareness arms, as the arms runner names them."""
+    from dokimi.treatments import create_treatments
+
+    return [t.name for t in create_treatments(arm_specs, top_k=args.top_k, rerank_threshold=args.rerank_threshold)]
+
+
+def _work_harnesses(args: argparse.Namespace) -> list[str]:
+    """--work-harnesses, with --work-baseline-harness first when it is not among them."""
+    harnesses = [h.strip() for h in args.work_harnesses.split(",") if h.strip()]
+    if args.work_baseline_harness and args.work_baseline_harness not in harnesses:
+        harnesses.insert(0, args.work_baseline_harness)
+    return harnesses
+
+
+def _planned_work(args: argparse.Namespace, tasks: list):
+    """The work a run plans: none without suite.tasks or with --skip-work (no task is loaded then)."""
+    from dokimi.subjects.run_plan import Work
+
+    if not tasks:
+        return None
+    return Work(harnesses=_work_harnesses(args), model=args.work_model or args.model,
+                tasks=[task.name for task in tasks], repeats=args.work_repeats)
+
+
 def _run_subject_work(descriptor, args: argparse.Namespace, *, out_dir: Path, tasks: list | None = None) -> dict | None:
     """Run executable task suites for a subject when explicitly requested."""
     if not descriptor.suite.tasks:
@@ -452,10 +522,8 @@ def _run_subject_work(descriptor, args: argparse.Namespace, *, out_dir: Path, ta
             "warnings": ["suite.tasks skipped by --skip-work"],
         }
 
-    harnesses = [h.strip() for h in args.work_harnesses.split(",") if h.strip()]
+    harnesses = _work_harnesses(args)
     tasks = tasks if tasks is not None else _validate_subject_work_args(descriptor, args)
-    if args.work_baseline_harness and args.work_baseline_harness not in harnesses:
-        harnesses.insert(0, args.work_baseline_harness)
 
     from dokimi.artifacts import save_artifact
     from dokimi.harnesses import PreflightError, TaskSuiteRunner
