@@ -275,11 +275,11 @@ def baseline_from(args: argparse.Namespace, payload: dict) -> None:
     """--baseline FILE|baseline:NAME: mark the fail claims that earlier report also fails; a file that cannot be read
     is exit 2. A baseline's name reads the repo_readiness.v1 report of the run it points to, and records its path."""
     from dokimi.repos.l0.config import apply_baseline
-    from dokimi.runs.baseline import REF_PREFIX, resolve_ref
+    from dokimi.runs.baseline import is_ref, resolve_ref
 
     if not getattr(args, "baseline", None):
         return
-    named = args.baseline.startswith(REF_PREFIX)
+    named = is_ref(args.baseline)
     source = str(resolve_ref(args.baseline, "repo_readiness")) if named else args.baseline  # a path as given
     doc = read_json_input(source, flag="--baseline")
     doc = doc.get("data", doc) if isinstance(doc, dict) and doc.get("schema_version") == "cli_output.v1" else doc

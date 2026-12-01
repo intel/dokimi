@@ -313,13 +313,9 @@ def _pointed_entry(ref: str) -> Tuple[dict, dict]:
     """``baseline:NAME``: the eval artifact of the run a runs baseline points to (docs/runs.md), as an entry like
     the manifest's, saved when the pointer was, and the eval it holds. The manifest is not read."""
     from dokimi.records import RecordError
-    from dokimi.runs import baseline as pointers
-    from dokimi.runs.scan import existing_root
+    from dokimi.runs.baseline import resolve_pointer
 
-    name = pointers.check_name(ref[len(pointers.REF_PREFIX):])
-    root = existing_root().path
-    pointer = pointers.pointed(root, name)
-    path = pointers.run_artifact(root, pointer, "eval")
+    pointer, path = resolve_pointer(ref, "eval")
     data = _read_json_object(path)
     try:
         summary = _compute_summary(data)
@@ -374,9 +370,9 @@ def cmd_baseline_compare(args: argparse.Namespace) -> None:
     baseline_regression.require_gate_for_min_matched(args)
     eval_path = Path(args.eval)
     eval_data = _read_json_object(eval_path)
-    from dokimi.runs.baseline import REF_PREFIX
+    from dokimi.runs.baseline import is_ref
 
-    if args.baseline and args.baseline.startswith(REF_PREFIX):
+    if args.baseline and is_ref(args.baseline):
         entry, baseline_data = _pointed_entry(args.baseline)
     else:
         entry, baseline_data = _manifest_entry(args, eval_data)

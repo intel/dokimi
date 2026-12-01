@@ -471,13 +471,24 @@ def run_artifact(root: Path, pointer: Pointer, kind: str) -> Path:
                      f"{plain(root.as_posix())}/ carries it{_unread_note(result)}")
 
 
+def is_ref(value: str) -> bool:
+    """Whether a ``--baseline`` value names a baseline (``baseline:NAME``) rather than a path."""
+    return value.startswith(REF_PREFIX)
+
+
+def resolve_pointer(ref: str, kind: str) -> tuple[Pointer, Path]:
+    """For a ``baseline:NAME`` value (:func:`is_ref`): the baseline under the runs root and the
+    ``kind`` artifact of the run it points to (:func:`pointed`, :func:`run_artifact`). Raises
+    ``InputError`` as those do, and when there is no runs root (after a bad name)."""
+    name = check_name(ref.removeprefix(REF_PREFIX))
+    root = existing_root().path
+    pointer = pointed(root, name)
+    return pointer, run_artifact(root, pointer, kind)
+
+
 def resolve_ref(ref: str, kind: str) -> Path:
     """The file a ``--baseline`` value names for a command that reads a ``kind`` artifact: for
     ``baseline:NAME``, that artifact of the run the baseline points to under the runs root
-    (:func:`pointed`, :func:`run_artifact`); any other value is the path it spells. Raises
-    ``InputError`` as those do, and when there is no runs root (after a bad name)."""
-    if not ref.startswith(REF_PREFIX):
-        return Path(ref)
-    name = check_name(ref[len(REF_PREFIX):])
-    root = existing_root().path
-    return run_artifact(root, pointed(root, name), kind)
+    (:func:`resolve_pointer`); any other value is the path it spells. Raises ``InputError`` as
+    :func:`resolve_pointer` does."""
+    return resolve_pointer(ref, kind)[1] if is_ref(ref) else Path(ref)
