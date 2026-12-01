@@ -239,20 +239,46 @@ def walk_skill_files(root: Path, onerror: Optional[Callable[[OSError], object]] 
     return sorted(found)
 
 
+def _load_names(skill_file: Path, directory: Path) -> bool:
+    """Whether :func:`load_skill` of *skill_file* fails because it cannot list *directory*."""
+    try:
+        load_skill(skill_file)
+    except OSError as exc:
+        return exc.filename is not None and Path(str(exc.filename)) == directory
+    except (ValueError, RecursionError):
+        return False
+    return False
+
+
 def unlisted_dirs(failed: List[OSError], skill_files: List[Path], root: Path) -> Dict[Path, OSError]:
     """The directories of *failed* (the ``OSError`` s :func:`walk_skill_files` handed to its *onerror*) that stand for
     skills that may be missing, by path.
 
     One under a ``template`` directory is a scaffold's, and one inside a directory of a skill in *skill_files* is
-    that skill's own: its load error names it, or the checks of its review do (``bundle-file-unchecked``).
+    that skill's own only when that skill's load error names it. A hidden one the loader leaves out, or one under a
+    skill that fails on its frontmatter first, is not named by any row, so it stays.
     """
     dirs = {Path(str(exc.filename)): exc for exc in failed}
-    skill_dirs = [skill_file.parent for skill_file in skill_files]
     return {
         d: exc for d, exc in dirs.items()
-        if not TEMPLATE_DIR_NAMES.intersection(d.relative_to(root).parts)
-        and not any(d.is_relative_to(skill_dir) for skill_dir in skill_dirs)
+        if not _in_template(d, root)
+        and not any(d.is_relative_to(skill_file.parent) and _load_names(skill_file, d) for skill_file in skill_files)
     }
+
+
+def _in_template(directory: Path, root: Path) -> bool:
+    return bool(TEMPLATE_DIR_NAMES.intersection(directory.relative_to(root).parts))
+
+
+def _walk_but_templates(root: Path) -> List[Path]:
+    """:func:`walk_skill_files`, but a directory under a ``template`` directory that cannot be listed is left out:
+    it is a scaffold's, and no skill of :func:`skill_files` could be in it."""
+    failed: List[OSError] = []
+    walked = walk_skill_files(root, onerror=failed.append)
+    for exc in failed:
+        if not _in_template(Path(str(exc.filename)), root):
+            raise exc
+    return walked
 
 
 def discover_skills(root, *, notes: Optional[List[str]] = None) -> List[Skill]:
@@ -282,7 +308,8 @@ def discover_skills(root, *, notes: Optional[List[str]] = None) -> List[Skill]:
         The skills, in path order.
 
     Raises:
-        OSError: a directory under *root* cannot be listed; a skill under it would be missing.
+        OSError: a directory under *root* cannot be listed; a skill under it would be missing. One under a
+            ``template`` directory is not an error: no skill of the result could be in it.
     """
     return [load_skill(f) for f in skill_files(root, notes=notes)]
 
@@ -291,7 +318,7 @@ def skill_files(root, *, notes: Optional[List[str]] = None) -> List[Path]:
     """The ``SKILL.md`` files :func:`discover_skills` loads, in path order, unloaded."""
     root = Path(root)
     found: List[Path] = []
-    for skill_file in walk_skill_files(root):
+    for skill_file in _walk_but_templates(root):
         if not skill_file.is_file():
             continue
         if TEMPLATE_DIR_NAMES.intersection(skill_file.relative_to(root).parts[:-1]):

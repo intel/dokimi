@@ -574,8 +574,10 @@ def test_an_unreadable_folder_withholds_the_claim(tmp_path, monkeypatch):
     (skill_dir / "references").mkdir()
     (skill_dir / "references" / "guide.md").write_text("Run scripts/run.py.\n", encoding="utf-8")
     [entry] = read_skill_manifest(tmp_path)
-    # the folder cannot be listed: the skill does not load (#1168), so it has no review to claim anything in
-    assert review_skills([entry]) == [None] and "references" in (entry.error or "")
+    # the folder cannot be listed: the skill does not load (#1168), so its review claims nothing, it only notes the folder
+    [review] = review_skills([entry])
+    assert "references" in (entry.error or "")
+    assert [(f.code, f.level) for f in (review.findings if review else [])] == [("bundle-file-unchecked", "note")]
 
 
 @pytest.mark.parametrize("link", ["scripts\\", ".\\scripts\\", "${CLAUDE_SKILL_DIR}\\scripts\\"])
@@ -761,7 +763,7 @@ def test_an_unlistable_hidden_folder_with_every_file_named_gives_no_note(tmp_pat
     cache.mkdir()
     cache.chmod(0)
     try:
-        [review] = review_skills(read_skill_manifest(tmp_path / "skills"))
+        [review] = [r for r in review_skills(read_skill_manifest(tmp_path / "skills")) if r is not None]  # not the row of .cache
     finally:
         cache.chmod(0o755)
     # The unreferenced check gives no note; the script check's (#1209) is in test_bundled_checks_unlistable.py.

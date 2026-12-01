@@ -20,10 +20,13 @@ from dokimi.external import review_skill_dir
 from dokimi.external.catalog import _scan_skill_files
 from dokimi.external.command_checks import _bundled_texts, command_findings
 from dokimi.external.content_checks import _text_files, skill_md_content_findings
+from dokimi.external.findings import Finding
+from dokimi.external.unlisted import note_unchecked
 from dokimi.external.script_checks import _bundled_files
 from dokimi.external.validate import review_skills
 
 SKILL = "---\nname: sk\ndescription: Use when testing sk.\n---\nBody.\n"
+SKILL_MD_EMPTY = ""
 
 
 @contextlib.contextmanager
@@ -104,6 +107,20 @@ def test_the_note_names_each_folder_of_a_check_that_could_not_be_listed(tmp_path
 def test_a_review_of_a_listable_skill_has_no_unchecked_note(tmp_path: Path):
     _skill(tmp_path / "root", **{".h__a.sh": "echo a\n", "refs__a.md": "a\n"})
     assert _notes(tmp_path / "root") == []
+
+
+def test_a_note_joins_the_one_already_there_after_other_findings():
+    findings = [Finding("warn", "other", "m"), Finding("note", "bundle-file-unchecked", "first")]
+    note_unchecked(findings, command=["refs"], content=[])
+    assert [(f.code, f.message) for f in findings] == [
+        ("other", "m"), ("bundle-file-unchecked", "first; the command check did not read refs: the folder cannot be listed")]
+
+
+def test_a_skill_that_fails_on_its_frontmatter_before_it_lists_keeps_the_note_of_a_folder_it_cannot_list(tmp_path: Path):
+    skill = _skill(tmp_path / "root", SKILL_MD_EMPTY, refs__a="a\n")
+    with unlistable(skill / "refs"):
+        notes = _notes(skill.parent)
+    assert notes == ["the content check did not read refs: the folder cannot be listed"]
 
 
 def test_the_command_check_names_every_folder_it_could_not_list(tmp_path: Path):

@@ -23,12 +23,7 @@ def recorder(skill_dir: Path, folders: Optional[list[str]]) -> Callable[[OSError
     def record(exc: OSError) -> None:
         if folders is None:
             return
-        try:
-            folder = Path(str(exc.filename)).relative_to(skill_dir).as_posix()
-        except ValueError:
-            folder = str(exc.filename)
-        if folder not in folders:
-            folders.append(folder)
+        folders.append(Path(str(exc.filename)).relative_to(skill_dir).as_posix())  # os.walk errs only below its top
 
     return record
 

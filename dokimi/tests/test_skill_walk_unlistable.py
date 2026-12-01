@@ -120,6 +120,58 @@ def test_the_scan_leaves_a_directory_under_a_template_it_cannot_list_out(tmp_pat
     assert [e.name for e in entries] == ["s", "t"] and notes == []
 
 
+def test_discover_skills_leaves_a_directory_under_a_template_it_cannot_list_out(tmp_path: Path):
+    root = _root(tmp_path)
+    (root / "template" / "inner").mkdir(parents=True)
+    with unlistable(root / "template" / "inner"):
+        assert [s.name for s in discover_skills(root)] == ["s", "t"]
+        with unlistable(root / "sub"), pytest.raises(PermissionError, match="sub"):
+            discover_skills(root)
+
+
+def _root_skill(tmp_path: Path) -> Path:
+    root = tmp_path / "root"
+    (root / ".claude" / "skills" / "x").mkdir(parents=True)
+    (root / "SKILL.md").write_text(_skill("top"), encoding="utf-8")
+    (root / ".claude" / "skills" / "x" / "SKILL.md").write_text(_skill("x"), encoding="utf-8")
+    return root
+
+
+def test_a_hidden_folder_of_a_checkout_root_skill_that_cannot_be_listed_is_an_error_row(tmp_path: Path):
+    root = _root_skill(tmp_path)
+    with unlistable(root / ".claude"):
+        entries = _scan_skill_files(root)
+        items = _items(root, None)
+    assert [(e.name, e.loaded) for e in entries] == [(".claude", False), ("top", True)]
+    assert "skills under it may be missing" in (entries[0].error or "")
+    assert [(i.key, i.error is None) for i in items] == [(".claude", False), (".", True)]
+
+
+def test_a_hidden_folder_of_a_nested_skill_that_cannot_be_listed_is_an_error_row(tmp_path: Path):
+    root = _root(tmp_path)
+    (root / "a" / ".h" / "n").mkdir(parents=True)
+    (root / "a" / ".h" / "n" / "SKILL.md").write_text(_skill("n"), encoding="utf-8")
+    with unlistable(root / "a" / ".h"):
+        entries = _scan_skill_files(root)
+    assert [(e.name, e.loaded) for e in entries] == [(".h", False), ("s", True), ("t", True)]
+
+
+def test_a_folder_of_a_skill_that_fails_before_it_lists_is_an_error_row_of_its_own(tmp_path: Path):
+    root = _root(tmp_path)
+    (root / "a" / "refs").mkdir()
+    (root / "a" / "SKILL.md").write_text("", encoding="utf-8")
+    with unlistable(root / "a" / "refs"):
+        entries = _scan_skill_files(root)
+    assert [(e.name, e.loaded) for e in entries] == [("a", False), ("refs", False), ("t", True)]
+    assert "no frontmatter" in (entries[0].error or "")
+
+
+def test_catalog_novelty_leaves_a_skill_md_that_is_a_directory_out(tmp_path: Path):
+    root = _root(tmp_path)
+    (root / "d" / "SKILL.md").mkdir(parents=True)
+    assert [i.key for i in _items(root, None)] == ["a", "sub/x"]
+
+
 def test_catalog_novelty_gives_an_error_item_for_a_directory_it_cannot_list(tmp_path: Path):
     root = _root(tmp_path)
     with unlistable(root / "sub"):

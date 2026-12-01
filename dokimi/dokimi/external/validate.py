@@ -421,7 +421,7 @@ def _kept_load_error_review(entry: SkillCatalogEntry, candidate: Path, standalon
     """The content findings of a broken skill's bundled files, led by the loader's error when reviewed alone
     (the CLI row carries its own ``load-error``); None when there are none."""
     content = _unloaded_content(candidate, entry.source_root, standalone)
-    if all(f.code == "bundle-file-unchecked" for f in content):  # a folder it cannot list is in the loader's error too
+    if not content:
         return None
     own = [Finding("error", "not-loaded", entry.error or "the skill did not load")] if standalone else []
     return SkillReview(findings=own + content)
