@@ -81,6 +81,15 @@ def compare_snapshots(base_path: Path, cand_path: Path, spec: dict | None = None
             cand["summary"]["example_pass_rate"] - base["summary"]["example_pass_rate"], 4
         )
 
+    # A metric registered after these (docs/contributing-metric.md): a base without it counts as 0, so the diff shows it added.
+    base_summary = base["summary"]
+    for key, value in cand["summary"].items():
+        if key == "example_pass_rate" or key in diff or not _valid_number(key, value):
+            continue  # example_pass_rate is only diffed when both sides measured examples (above)
+        before = base_summary.get(key, 0)
+        if _valid_number(key, before):
+            diff[key] = round(value - before, 4)
+
     result = {"base": base["summary"], "candidate": cand["summary"], "diff": diff}
 
     # Add regression analysis if spec provided
