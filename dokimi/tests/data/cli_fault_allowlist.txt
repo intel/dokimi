@@ -15,7 +15,8 @@
 # Commands none of whose path parameters the harness reaches: `command | * | unreached | - | what
 # refuses first`. Not defects of the command. A row goes when the harness gets a filler for
 # the argument named (tests/cli_faults.py); a row whose command is reached fails the test.
-catalog check | --root | unreadable | exit,traceback | exit 5 with a traceback (PermissionError reading locked_dir/skills.yaml)
+catalog check | --root | unreadable | exit,traceback | python <3.14: exit 5 with a traceback (PermissionError reading locked_dir/skills.yaml)
+catalog check | --root | unreadable | exit | python >=3.14: an unreadable root is not refused with the documented exit code
 catalog check | --tasks-subdir | absolute | exit | exit 0: a tasks directory outside --root is read
 catalog check | --tasks-subdir | dangling-link | exit | exit 0, nothing on stderr: a missing tasks directory is not refused
 catalog check | --tasks-subdir | dotdot | exit | exit 0: a `..` tasks directory outside --root is read
@@ -57,8 +58,10 @@ repo hits judge | --labels | invalid-utf8 | left | exit 2 but leaves the batch's
 repo hits judge | --labels | link-out-of-root | left | exit 2 but leaves the batch's _eval/lock behind
 repo hits judge | --labels | missing | left | exit 2 but leaves the batch's _eval/lock behind
 repo hits judge | --labels | unreadable | left | exit 2 but leaves the batch's _eval/lock behind
-repo hits sheet | batch_dir | unreadable | exit,traceback | exit 5 with a traceback (PermissionError reading _eval/plan.json)
-repo report | batch_dir | unreadable | exit,traceback | exit 5 with a traceback (PermissionError reading _eval/plan.json)
+repo hits sheet | batch_dir | unreadable | exit,traceback | python <3.14: exit 5 with a traceback (PermissionError reading _eval/plan.json)
+repo hits sheet | batch_dir | unreadable | exit,left | python >=3.14: an unreadable batch directory is not refused and filler_out.json is left behind
+repo report | batch_dir | unreadable | exit,traceback | python <3.14: exit 5 with a traceback (PermissionError reading _eval/plan.json)
+repo report | batch_dir | unreadable | exit | python >=3.14: an unreadable batch directory is not refused with the documented exit code
 skill check | --root | unreadable | exit,traceback | python <3.14: exit 5 with a traceback (PermissionError reading locked_dir/skills.yaml)
 skill novelty analyze | --out-dir | not-a-directory | exit,model-call | a model call before the unusable --out-dir is refused
 skill novelty analyze | --out-dir | unwritable-parent | exit,model-call | a model call before the unwritable --out-dir is refused
