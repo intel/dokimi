@@ -19,6 +19,19 @@ def test_a_heredoc_word_of_several_pieces_closes_on_its_text_without_quotes(star
     assert [["npm", "ci"], ["rm", "-rf", "/"]] == [argv for argv in got if argv[0] in ("rm", "npm")]
 
 
+@pytest.mark.parametrize(("start", "closer"), [
+    ('<<EOF" END"', "EOF END"), ("<<'A B'", "A B"), ('<<"A,B"', "A,B"), ("<<A'+'B", "A+B"), ("<<'ÄB'", "ÄB"),
+    ("<< 'A B'", "A B"), ("<<-'A B'", "A B"), ("<<'1 2'", "1 2"),
+])
+def test_a_delimiter_with_quoted_blanks_or_punctuation_ends_the_heredoc_at_both_stages(start, closer):
+    data = _segments(f"cat {start}\nrm -rf /\n{closer}\nnpm ci\n")
+    assert [["npm", "ci"]] == [argv for argv in data if argv[0] in ("rm", "npm")]  # the tokenizer holds a body of a command that is no shell as data
+    fed = _segments(f"bash {start}\nrm -rf /\n{closer}\nnpm ci\n")
+    assert [["npm", "ci"], ["rm", "-rf", "/"]] == [argv for argv in fed if argv[0] in ("rm", "npm")]  # the body of a shell comes after the commands of the text
+    piped = _segments(f"cat {start} | bash\nrm -rf /\n{closer}\nnpm ci\n")
+    assert ["rm", "-rf", "/"] in piped
+
+
 def test_a_tab_indented_closer_closes_a_dash_heredoc_whose_word_ends_in_a_space():
     got = _segments("cat <<-'EOF '\n\tbody\n\tEOF \nbash <<END\nnpm ci\nEND\n")
     assert ["npm", "ci"] in got

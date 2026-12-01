@@ -348,8 +348,28 @@ def _double_quoted_substitutions(text: str) -> list[str]:
 
 
 # A heredoc start word (``<<EOF``, ``<<-'EOF'``); its body is data, not commands.
-_HEREDOC = re.compile(r"^<<-?['\"]?([A-Za-z_][\w.-]*)['\"]?$")
+_HEREDOC = re.compile(r"^<<(?!<)-?(.+)$", re.S)
+_WORD_START = re.compile(r"['\"]?([^\W\d]\S*?)['\"]?")  # a word that starts with a letter or ``_``; the quotes the line-split fallback leaves around it are no part of it
+_QUOTED_ONLY = re.compile(r"[\s;&|<>()]")  # what the tokenizer splits an unquoted word at, so a word holding one came from a quoted piece
 _MAX_SHLEX_LINE = 4096  # shlex is slow on a long unbalanced quote
+
+
+def _heredoc_word(word: str) -> str | None:
+    """The delimiter ``word`` (quotes already removed) is, or None when it is no heredoc word.
+
+    A word that starts with a letter or ``_`` is one, as is a word holding a blank or punctuation that only a quoted piece can carry
+    (``<<'1 2'``); a bare ``2`` is a shift operand (``$((1 <<2))``).
+    """
+    m = _WORD_START.fullmatch(word)
+    if m:
+        return m.group(1)
+    return word if _QUOTED_ONLY.search(word) else None
+
+
+def _heredoc_start(word: str) -> str | None:
+    """The delimiter of a start written as one word, ``<<EOF`` or ``<<-'A B'`` (quotes already removed), or None."""
+    m = _HEREDOC.match(word)
+    return _heredoc_word(m.group(1)) if m else None
 
 
 def _tokens(text: str) -> list[str]:
@@ -385,7 +405,7 @@ def _segments(command: str, depth: int = 0) -> list[list[str]]:
     for token in _tokens(text):
         if in_heredoc is not None:
             if token == "\n":
-                if line == [in_heredoc]:
+                if line == in_heredoc.split():  # the blanks of a delimiter are not told apart here; the closing line is read exactly below
                     in_heredoc = heredocs.pop(0) if heredocs else None
                 line = []
             elif token:
@@ -405,11 +425,11 @@ def _segments(command: str, depth: int = 0) -> list[list[str]]:
                 in_heredoc = heredocs.pop(0)
                 line = []
         elif token:
-            heredoc = _HEREDOC.match(token)
-            if heredoc:
-                heredocs.append(heredoc.group(1))
-            elif current and current[-1] in ("<<", "<<-") and token.isidentifier():
-                heredocs.append(token)
+            delimiter = _heredoc_start(token)
+            if delimiter is not None:
+                heredocs.append(delimiter)
+            elif current and current[-1] in ("<<", "<<-") and (delimiter := _heredoc_word(token)) is not None:
+                heredocs.append(delimiter)
             current.append(token)
     if current:
         out.append(current)
@@ -482,9 +502,9 @@ def _heredoc_labels(argv: list[str]) -> list[str]:
         if word in ("<<", "<<-") and j + 1 < len(argv):
             labels.append(argv[j + 1])
         else:
-            m = _HEREDOC.match(word)
-            if m:
-                labels.append(m.group(1))
+            delimiter = _heredoc_start(word)
+            if delimiter is not None:
+                labels.append(delimiter)
     return labels
 
 
