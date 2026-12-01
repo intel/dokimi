@@ -450,3 +450,16 @@ def test_text_report_names_a_passing_run_that_broke_the_contract(tmp_path, capsy
     out = capsys.readouterr().out
     assert ("broke the contract" in out) == broke
     assert ("1 passing run(s) broke the contract" in out) == broke
+
+
+def test_cli_json_is_partial_and_exits_1_when_a_trace_cannot_be_read(tmp_path, capsys, monkeypatch):
+    good = tmp_path / "good.jsonl"
+    good.write_text(_trace_in_workspace(("Read", {"file_path": "/w/a.py"})))
+    missing = tmp_path / "missing.jsonl"
+    monkeypatch.setattr(sys, "argv", ["dokimi", "trace", "consistency", str(good), str(missing), "--json"])
+    with pytest.raises(SystemExit) as error:
+        main()
+    assert error.value.code == 1
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["status"] == "partial"
+    assert doc["reason"] == "one or more traces could not be read (see stderr)"
