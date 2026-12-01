@@ -45,12 +45,17 @@ def test_a_start_with_no_closing_line_has_no_body_and_the_starts_after_it_are_re
     assert _heredoc_bodies(text, {"2": [False], "EOF": [True]}) == ["rm -rf /"]
 
 
-@pytest.mark.parametrize("script", ["bash <<EOF\nrm -rf /\n", "cat <<A\nbash <<B\nrm -rf /\nB\n"])
+@pytest.mark.parametrize("script", [
+    "bash <<EOF\nrm -rf /\n", "cat <<A\nbash <<B\nrm -rf /\nB\n",
+    "cat << A\nbash <<B\nrm -rf /\nB\n",  # the opener's word is apart from its `<<`
+    "cat <<A; bash <<B\nrm -rf /\nB\n",  # the second start is queued on the opener line of the unterminated one
+])
 def test_an_unterminated_heredoc_is_no_command_and_holds_what_follows_as_data(script):
     assert ["rm", "-rf", "/"] not in _segments(script)
 
 
 @pytest.mark.parametrize("script", [
+    "cat <<A; bash <<B\nx\nA\nrm -rf /\nB\n",  # two starts on one line, the first closed: the second takes its body
     "cat <<'EOF '\nbody\nEOF \nbash <<END\nrm -rf /\nEND\n",  # the delimiter owns its trailing space
     "cat <<' EOF'\nbody\n EOF\nbash <<END\nrm -rf /\nEND\n",  # and its leading one
     "cat <<EOF\nbody\nEOF \nbash <<END\nrm -rf /\nEND\n",  # a closing line with a stray trailing space still closes a plain word

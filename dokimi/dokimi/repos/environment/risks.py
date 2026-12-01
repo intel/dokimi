@@ -379,13 +379,13 @@ def _segments(command: str, depth: int = 0) -> list[list[str]]:
     seps: list[str] = []  # the separator before each segment
     current: list[str] = []
     sep = ""
-    heredocs: list[str] = []
-    in_heredoc: str | None = None
+    heredocs: list[tuple[str, bool]] = []  # (label, written ``<<LABEL`` as one word; ``1 << n`` is also a shift)
+    in_heredoc: tuple[str, bool] | None = None
     line: list[str] = []
     for token in _tokens(text):
         if in_heredoc is not None:
             if token == "\n":
-                if line == [in_heredoc]:
+                if line == [in_heredoc[0]]:
                     in_heredoc = heredocs.pop(0) if heredocs else None
                 line = []
             elif token:
@@ -407,9 +407,9 @@ def _segments(command: str, depth: int = 0) -> list[list[str]]:
         elif token:
             heredoc = _HEREDOC.match(token)
             if heredoc:
-                heredocs.append(heredoc.group(1))
+                heredocs.append((heredoc.group(1), True))
             elif current and current[-1] in ("<<", "<<-") and token.isidentifier():
-                heredocs.append(token)
+                heredocs.append((token, False))
             current.append(token)
     if current:
         out.append(current)
@@ -435,6 +435,7 @@ def _segments(command: str, depth: int = 0) -> list[list[str]]:
                               and _reads_stdin(out[k + 1], next_i))
         for label in _heredoc_labels(argv):
             shell_starts.setdefault(label, []).append(is_shell or piped_to_shell)
+    _drop_queued_starts(shell_starts, heredocs, in_heredoc)
     for body in _heredoc_bodies(text, shell_starts):
         extra += _segments(body, depth + 1)
     for k, argv in enumerate(out):
@@ -453,6 +454,19 @@ def _segments(command: str, depth: int = 0) -> list[list[str]]:
             # Heredoc bodies are already extracted above
             pass
     return out + extra
+
+
+def _drop_queued_starts(shell_starts: dict[str, list[bool]], queued: list[tuple[str, bool]], open_heredoc: tuple[str, bool] | None) -> None:
+    """Take the last start of each ``queued`` label out of ``shell_starts`` when ``open_heredoc`` is still open at the end of the text.
+
+    A heredoc no line closes holds the rest of the text as data, the starts queued behind it on its line included (``cat <<A; bash <<B``).
+    A start written ``1 << n`` may be a shift, so only one written ``<<A`` as a single word counts.
+    """
+    if open_heredoc is None or not open_heredoc[1]:
+        return
+    for label, _ in queued:
+        if shell_starts.get(label):
+            shell_starts[label].pop()
 
 
 def _reads_stdin(argv: list[str], i: int) -> bool:
