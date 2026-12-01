@@ -112,12 +112,11 @@ def skill_row(skill, review, nested_in: Optional[str] = None, outputs: Iterable[
     from dokimi.external.catalog_review import entry_relpath
     from dokimi.external.listing import ENTRY_SEP
     from dokimi.external.skill_format import not_a_failed_load
-    from dokimi.external.unlisted import LISTING_FAILED
     from dokimi.external.findings import state_of
     from dokimi.external.validate import name_risky_commands
 
     # An unloaded SKILL.md that is plain Markdown under OpenCode or an unsupported host is a warning or a note here, not a failed load (skill_format).
-    exempt = (not skill.loaded and LISTING_FAILED not in (skill.error or "")
+    exempt = (not skill.loaded and not skill.unlisted
               and not_a_failed_load([f.code for f in review.findings] if review else []))  # before --ignore; a folder that cannot be listed is never exempt
     read = _listing_source(skill)
     preview = listing_preview(skill, read)

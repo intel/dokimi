@@ -20,15 +20,22 @@ from .findings import Finding
 LISTING_FAILED = "cannot be listed"  # in the error of a row whose folder, or one inside it, the walk could not list
 
 
-def load_error_text(exc: Exception) -> str:
-    """The error of a skill that failed to load: for an ``OSError`` that names a directory, the folder and
-    :data:`LISTING_FAILED`, so the row is a failed load whatever its review says; else ``str(exc)``."""
+def is_listing_failure(exc: Exception) -> bool:
+    """Whether *exc* is an ``OSError`` that names a directory: the skill's folder, or one inside it, cannot be listed."""
     if isinstance(exc, OSError) and exc.filename is not None:
         try:
-            if Path(str(exc.filename)).is_dir():
-                return f"{exc.filename} {LISTING_FAILED} ({exc.strerror})"
+            return Path(str(exc.filename)).is_dir()
         except OSError:  # the stat that tells a folder from a file failed as well: the error stands
-            pass
+            return False
+    return False
+
+
+def load_error_text(exc: Exception) -> str:
+    """The error of a skill that failed to load: for a listing failure (:func:`is_listing_failure`), the folder and
+    :data:`LISTING_FAILED`; else ``str(exc)``. The row's ``unlisted`` flag, not this text, makes it a failed load."""
+    if is_listing_failure(exc):
+        assert isinstance(exc, OSError)
+        return f"{exc.filename} {LISTING_FAILED} ({exc.strerror})"
     return str(exc)
 
 

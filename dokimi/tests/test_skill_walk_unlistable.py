@@ -179,6 +179,15 @@ def test_a_folder_that_cannot_be_listed_in_a_skill_of_an_unsupported_host_is_an_
     assert "unsupported-skill-format" in {f["code"] for f in row["findings"]}
 
 
+def test_a_readable_unsupported_host_skill_in_a_folder_named_cannot_be_listed_is_still_skipped(tmp_path: Path):
+    plain = tmp_path / "cannot be listed" / ".cursor" / "skills" / "sk"
+    plain.mkdir(parents=True)
+    (plain / "SKILL.md").write_text("Plain notes, no frontmatter.\n", encoding="utf-8")
+    entries = _scan_skill_files(tmp_path / "cannot be listed")
+    row = skill_row(entries[0], review_skills(entries)[0])
+    assert (entries[0].loaded, entries[0].unlisted, row["state"]) == (False, False, "skipped")
+
+
 def test_catalog_novelty_leaves_a_skill_md_that_is_a_directory_out(tmp_path: Path):
     root = _root(tmp_path)
     (root / "d" / "SKILL.md").mkdir(parents=True)

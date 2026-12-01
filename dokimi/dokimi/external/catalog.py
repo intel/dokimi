@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Optional
 
 from dokimi.harnesses.tasks import TaskSpec, discover_tasks, is_task_dir, load_task
-from dokimi.external.unlisted import load_error_text
+from dokimi.external.unlisted import is_listing_failure, load_error_text
 from dokimi.skills import Skill, load_skill
 from dokimi.skills.loader import TEMPLATE_DIR_NAMES, unlisted_dirs, walk_skill_files
 
@@ -62,6 +62,7 @@ class SkillCatalogEntry:
     source_root: Path
     skill: Optional[Skill] = None
     error: Optional[str] = None
+    unlisted: bool = False  # the error is a folder the walk could not list: never a skill that merely lacks frontmatter
 
     @property
     def loaded(self) -> bool:
@@ -120,6 +121,7 @@ def _scan_skill_files(root: Path, notes: list[str] | None = None) -> list[SkillC
                     source_root=root,
                     error=f"{skill_file.parent} cannot be listed ({listing_error.strerror}), "
                           "so the skills under it may be missing",
+                    unlisted=True,
                 )
             )
             continue
@@ -137,6 +139,7 @@ def _scan_skill_files(root: Path, notes: list[str] | None = None) -> list[SkillC
                     path=skill_file.parent,
                     source_root=root,
                     error=load_error_text(exc),
+                    unlisted=is_listing_failure(exc),
                 )
             )
             continue
