@@ -7,6 +7,7 @@ of a run directory under the runs root, resolved to the run's artifact of one ki
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -205,6 +206,16 @@ def test_a_listed_path_that_is_a_directory_is_refused(root):
 
     with pytest.raises(InputError, match=r"lists its eval as eval\.v1\.json, which is not a file there$"):
         resolve("r-1", "eval", flag="--eval")
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no FIFOs on this platform")
+def test_a_run_json_that_is_a_fifo_is_refused_without_opening_it(root):
+    """docs/runs.md exit codes: "a run.json that cannot be read" exits 2; opening a FIFO would block."""
+    Path("d").mkdir()
+    os.mkfifo("d/run.json")
+
+    with pytest.raises(InputError, match=r"^--eval d: d/run\.json is not a regular file$"):
+        resolve("d", "eval", flag="--eval")
 
 
 def test_a_run_json_that_does_not_meet_run_v1_is_refused(root):

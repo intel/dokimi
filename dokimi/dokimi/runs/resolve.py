@@ -52,14 +52,18 @@ def resolve(ref: str, kind: str, *, flag: str) -> str:
     Raises:
         InputError: no run has that ``run_id`` or name (or there is no runs root), or two have;
             the run has not ended ``complete`` (its artifacts may cover part of it: their path
-            still reads them); its ``run.json`` cannot be read or does not meet ``run.v1``; it
+            still reads them); its ``run.json`` is not a regular file, cannot be read or does
+            not meet ``run.v1``; it
             lists no ``kind`` artifact, more than one, or one whose file is not there.
     """
     found = _stat(ref)
     if found is not None and not stat.S_ISDIR(found.st_mode):
         return ref
     named = f"{flag} {plain(ref)}"
-    if found is not None and _stat(os.path.join(ref, RUN_FILE)) is not None:
+    record = _stat(os.path.join(ref, RUN_FILE)) if found is not None else None
+    if record is not None:
+        if not stat.S_ISREG(record.st_mode):  # opening a FIFO would block, as runs.scan says
+            raise InputError(f"{named}: {plain(os.path.join(ref, RUN_FILE))} is not a regular file")
         run = _read_run(Path(ref) / RUN_FILE, named)
     elif is_run_id(ref):
         match = _find_run(ref, named, is_dir=found is not None)
