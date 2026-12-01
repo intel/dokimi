@@ -164,3 +164,9 @@ def test_the_probe_usage_reads_a_provider_count_as_spend_reads_it(doc):
                {"usage": {"prompt_tokens": float("inf"), "completion_tokens": 10 ** 400, "cost_usd": 0.25}}]
     assert _probe_usage(doc, replies) == {
         "n_calls": 2, "prompt_tokens": 12, "completion_tokens": 0, "cost_usd": 0.75, "cost_known_calls": 2}
+
+
+def test_the_probe_usage_reads_a_missing_token_count_as_zero(doc):
+    replies = [{"usage": {"completion_tokens": 2, "cost_usd": 0.5}}, {"usage": {"prompt_tokens": 3, "cost_usd": 0.25}}]
+    assert _probe_usage(doc, replies) == {
+        "n_calls": 2, "prompt_tokens": 3, "completion_tokens": 2, "cost_usd": 0.75, "cost_known_calls": 2}
