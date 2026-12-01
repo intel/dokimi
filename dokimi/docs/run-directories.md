@@ -104,7 +104,8 @@ the signal comes is kept: it was decided from cells measured before the signal.
 ## `subjects run`
 
 `subjects run` runs in a run directory: `--out-dir DIR`, else `<runs root>/<run_id>`.
-`--out FILE` and `--out-md FILE` also write the scorecard and its report there.
+`--out FILE` and `--out-md FILE` also write the scorecard and its report there; a `FILE` in this
+run's directory or in another run's (one holding a `run.json`) is refused before any cell runs.
 
 ```text
 results/20261201T101500Z-1a2b3c4d/

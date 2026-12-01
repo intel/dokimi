@@ -207,6 +207,29 @@ def test_an_unwritable_out_exits_2_and_the_run_stays_complete(subject, tmp_path,
     assert (tmp_path / "out" / "subject_scorecard.v2.json").is_file()
 
 
+@pytest.mark.parametrize("argv, copy", [
+    (("--out-dir", "out", "--out", "out/run.json"), "out/run.json"),  # the run's own directory
+    (("--out-dir", "out", "--out-md", "x/../out/result.v1.json"), "x/../out/result.v1.json"),
+    (("--out", "results/run-new/plan.v1.json"), "results/run-new/plan.v1.json"),  # the default one
+    (("--out-dir", "out", "--out", "results/run-a/plan.v1.json"), "results/run-a/plan.v1.json"),  # an earlier run
+])
+def test_a_copy_into_a_run_directory_is_refused_before_any_cell_runs(subject, tmp_path, monkeypatch, argv, copy):
+    """docs/run-directories.md: "A run never writes into another run's directory"; --out is a copy outside
+    the run, so it must not replace a run's run.json, plan or result."""
+    monkeypatch.setenv("DOKIMI_RUN_ID", "run-a")
+    _run(monkeypatch, "subjects", "run", str(subject))
+    earlier = sorted((p.as_posix(), p.read_bytes()) for p in (tmp_path / "results").rglob("*") if p.is_file())
+    monkeypatch.setenv("DOKIMI_RUN_ID", "run-new")
+    monkeypatch.setattr(arm_runner_mod, "llm_call_with_usage", lambda *a, **k: pytest.fail("a cell ran"))
+
+    with refusal() as out:
+        _run(monkeypatch, "subjects", "run", str(subject), *argv)
+
+    assert out.code == 2 and f"{copy} is in a run directory" in out.err
+    assert not (tmp_path / "out").exists() and not (tmp_path / "results" / "run-new").exists()
+    assert sorted((p.as_posix(), p.read_bytes()) for p in (tmp_path / "results").rglob("*") if p.is_file()) == earlier
+
+
 def test_a_non_empty_out_dir_is_refused_before_any_cell_runs(subject, tmp_path, monkeypatch):
     """docs/run-directories.md: "The directory must not exist yet, or be empty"."""
     (tmp_path / "out").mkdir()

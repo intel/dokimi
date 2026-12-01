@@ -143,6 +143,7 @@ def cmd_subjects_run(args: argparse.Namespace) -> None:
         raise InputError(f"cannot load subject work: {exc}") from exc
 
     baseline_arm, questions = _run_plan(descriptor, args)
+    _refuse_copies_into_a_run(args)
     with open_run(runs_root().path, out_dir=args.out_dir) as run:
         scorecard = _run_subject(run, descriptor, args, baseline_arm=baseline_arm, questions=questions,
                                  work_tasks=work_tasks, novelty=(novelty_artifacts, novelty_sources))
@@ -233,6 +234,28 @@ def _record_product(run, product: str, cells: list, arms: list[str], product_dir
         run.add_artifact("arms", path)
     for path in sorted(product_dir.glob("plugin-delta-*.json")):
         run.add_artifact("plugin_delta", path)
+
+
+def _refuse_copies_into_a_run(args: argparse.Namespace) -> None:
+    """--out and --out-md are copies outside every run directory: in this run's (--out-dir, else
+    ``<runs root>/<run_id>``) or one holding a ``run.json`` they could replace its run.json, plan or result."""
+    from dokimi.artifacts import run_id
+    from dokimi.runs.rundir import RUN_FILE
+    from dokimi.runs.scan import runs_root
+
+    out_json = Path(args.out_json) if args.out_json else None
+    out_md = Path(args.out_md) if args.out_md else (out_json.with_suffix(".md") if out_json else None)
+    home = Path(args.out_dir) if args.out_dir else runs_root().path / run_id()
+    for copy in (path for path in (out_json, out_md) if path is not None):
+        try:
+            real, run_home = copy.resolve(), home.resolve()  # resolved: a '..' or a symlink may lead into one
+            inside = real.is_relative_to(run_home) or any((parent / RUN_FILE).exists() for parent in real.parents)
+        # A symlink loop raises RuntimeError before Python 3.13.
+        except (OSError, RuntimeError) as exc:
+            raise InputError(f"cannot resolve {copy}: {exc}") from exc
+        if inside:
+            raise InputError(f"{copy} is in a run directory; the run keeps its scorecard there itself: "
+                             "give --out / --out-md a file outside every run directory")
 
 
 def _save_scorecard(scorecard: dict, out_json: Path | None, out_md: Path | None) -> None:
