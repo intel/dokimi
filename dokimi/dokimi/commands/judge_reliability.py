@@ -289,7 +289,7 @@ def _agreement_judge_specs(args: argparse.Namespace, records):
 
     specs = [j.strip() for j in (args.judges or "").split(",") if j.strip()]
     if not specs:
-        return
+        return []
     _require_arms(args.answers, records, "eval judge agreement --judges")
     jobs = scored_answers(records)  # refuse a blank question before the probe call
     ask_count = sum(row.expected_outcome == ASK for row in records)
@@ -298,12 +298,14 @@ def _agreement_judge_specs(args: argparse.Namespace, records):
         print(f"Skipped {ask_count} ask {noun} in judge agreement (own rubric).", file=sys.stderr)
     _check_judge_temperature([(m, p) for p, _, m in (s.partition("/") for s in specs) if m and p in JUDGE_PROVIDERS],
                              args.judge_temperature)
+    validated = []
     for spec in dict.fromkeys(specs):
         provider, _, model = spec.partition("/")
         if not model or provider not in JUDGE_PROVIDERS:
             raise InputError(f"--judges entry '{spec}' must be provider/model, provider in {JUDGE_PROVIDERS}")
         if jobs or not ask_count:
-            yield spec, provider, model
+            validated.append((spec, provider, model))
+    return validated
 
 
 def cmd_eval_cross_judge(args: argparse.Namespace) -> None:

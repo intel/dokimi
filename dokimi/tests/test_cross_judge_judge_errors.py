@@ -207,3 +207,15 @@ def test_agreement_with_only_ask_rows_refuses_before_building_a_judge(tmp_path, 
     with pytest.raises(InputError, match="nothing to compare"):
         args.func(args)
     assert "Skipped 1 ask question" in capsys.readouterr().err
+
+
+def test_agreement_validates_later_entries_before_building_the_first_judge(tmp_path, monkeypatch):
+    from dokimi.utils import InputError
+
+    monkeypatch.setattr(judge_mod, "Judge", lambda **kwargs: pytest.fail("built a judge before validating entries"))
+    answers = tmp_path / "run.json"
+    answers.write_text(json.dumps({"answers": _records()}), encoding="utf-8")
+    args = build_parser().parse_args(["eval", "judge", "agreement", "--answers", str(answers), "--no-stored",
+                                      "--judges", "anthropic/m,nosuchprovider"])
+    with pytest.raises(InputError, match="nosuchprovider"):
+        args.func(args)
