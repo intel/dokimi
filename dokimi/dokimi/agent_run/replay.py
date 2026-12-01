@@ -40,7 +40,10 @@ def _sklearnex(folder: Path) -> list[dict[str, Any]]:
             if not isinstance(row["run"], str):
                 raise ValueError("invalid pilot repeat label")
             agent = "claude-code" if row["agent"] == "claude" else row["agent"]
-            cells[task, agent, row.get("model", "pilot model"), row["arm"]].append(row)
+            model = row.get("model", "pilot model")
+            if not all(isinstance(value, str) and value for value in (agent, model, row["arm"])):
+                raise ValueError("invalid pilot session identifier")
+            cells[task, agent, model, row["arm"]].append(row)
     rows = [row for (task, _, _, _), group in cells.items() for row in _sklearnex_cell(group, tasks[task], archive)]
     return rows + _missing_sklearnex_rows(rows, tasks, archive)
 

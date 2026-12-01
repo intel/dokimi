@@ -715,7 +715,7 @@ def test_agent_run_schema_rejects_invalid_usage_identifiers(bucket, field, value
 
 
 
-@pytest.mark.parametrize("bad_row", [{"run": 2}, {"task": None}, {"run": ["run1"]}])
+@pytest.mark.parametrize("bad_row", [{"run": 2}, {"task": None}, {"run": ["run1"]}, {"model": None}, {"arm": ""}, {"agent": None}])
 def test_replay_sklearnex_rejects_malformed_task_and_run_types(tmp_path, monkeypatch, capsys, bad_row):
     r2 = tmp_path / "axpilot" / "r2"
     r2.mkdir(parents=True)
