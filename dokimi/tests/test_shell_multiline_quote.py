@@ -56,6 +56,13 @@ def test_a_brace_in_a_substitution_in_an_expansion_does_not_close_it(default):  
     assert split_commands(command) == [(f"echo $(echo ${{v:-{default}}}; printf x)", "&&"), ("printf DONE", "")]
 
 
+@pytest.mark.parametrize("default", ["$(printf '(')", "$(printf ')')", 'a$(printf ")")', "$(printf \\()", "$(printf \\))"],
+                         ids=["quoted-open", "quoted-close", "double-quoted-close", "escaped-open", "escaped-close"])
+def test_a_parenthesis_in_a_substitution_in_an_expansion_is_no_nesting_level(default):  # #1395
+    command = f"echo $(echo ${{v:-{default}}}; printf x) && printf DONE"
+    assert split_commands(command) == [(f"echo $(echo ${{v:-{default}}}; printf x)", "&&"), ("printf DONE", "")]
+
+
 @pytest.mark.parametrize("command, first", [
     ('echo "$("$BIN" --version)" && x', 'echo "$("$BIN" --version)"'),
     ('echo "$(echo "say \\"hi\\"")" && x', 'echo "$(echo "say \\"hi\\"")"'),

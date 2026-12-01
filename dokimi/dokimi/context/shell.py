@@ -277,10 +277,14 @@ def _substitution_end(text: str, j: int) -> int:
         ch = text[j]
         if escaped:
             escaped, blank = False, blank and ch == "\n"  # a continued line leaves the word boundary as it was
+            j += 1
+            continue  # an escaped parenthesis is a word character
         elif ch == "\\" and quote != "'":
             escaped = True
         elif quote:
             quote, blank = ("" if ch == quote else quote), False
+            j += 1
+            continue  # a parenthesis in a string is no closer
         elif ch == "$" and text[j + 1:j + 2] == "'":
             j, blank = _ansi_c_end(text, j), False
             continue
