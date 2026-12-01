@@ -743,6 +743,43 @@ def test_destructive_delete_scans_rm_words_that_end_flag_words_in_linear_time(sh
     _linear(partial(_security_search, "destructive-delete"), shape, n=150)
 
 
+# --- destructive-delete: the recursive flags after a separator word try the target once per run (#1432) -----
+
+_RM_SEPARATED_RUNS_TABLE = [
+    ("rm -a;b -r -r;x -r /", True),
+    ("rm -a;b -r -r /", True),
+    ("rm -a;b -r x -r /", True),
+    ("rm -a;b -r;x /", False),
+    ("rm -a;b -x -r /", True),
+    ("rm -a;b -r -x /", True),
+    ("rm -a;b -r -r;x -r y", False),
+]
+
+
+@pytest.mark.parametrize(("text", "expected"), _RM_SEPARATED_RUNS_TABLE)
+def test_recursive_flags_after_a_separator_word_are_read_as_the_old_pattern_did(text: str, expected: bool) -> None:
+    assert (_BASE_RM_RECURSIVE.search(text) is not None) is expected
+    assert (_security_search("destructive-delete", text) is not None) is expected
+
+
+def test_destructive_delete_matches_the_old_pattern_on_every_sequence_of_flag_words_after_a_separator_word() -> None:
+    words = ["-r", "-x", "-r;x", "-a;b", "/", "x", "~"]
+    hits = 0
+    level: list[list[str]] = [[]]
+    for _ in range(6):
+        for seq in level:
+            text = "rm -a;b " + " ".join(seq)
+            new_match = _security_search("destructive-delete", text) is not None
+            assert new_match == (_BASE_RM_RECURSIVE.search(text) is not None), text
+            hits += new_match
+        level = [[*seq, word] for seq in level for word in words]
+    assert hits > 1000, hits
+
+
+def test_destructive_delete_scans_recursive_flags_after_a_separator_word_in_linear_time() -> None:
+    _linear(partial(_security_search, "destructive-delete"), lambda n: "rm -a;b " + "-r " * n + "x", n=150)
+
+
 # --- pipe-to-shell: the path before the shell is read one component at a time (#1352) ------------------------
 
 _PIPE_PATH_TABLE = [
