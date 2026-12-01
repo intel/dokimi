@@ -15,7 +15,7 @@ import hashlib
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, NoReturn, Optional, Tuple
 
 import yaml
 
@@ -220,17 +220,39 @@ def load_skill(path) -> Skill:
     )
 
 
+def _raise(exc: OSError) -> NoReturn:
+    raise exc
+
+
 def walk_skill_files(root: Path, onerror: Optional[Callable[[OSError], object]] = None) -> List[Path]:
     """Every entry named ``SKILL.md`` below *root*, sorted, without walking :data:`VENDORED_DIR_NAMES`.
 
     A dangling symlink or a directory is kept: ``catalog check`` reports it as an error row.
+    A directory that cannot be listed raises its ``OSError`` (``filename`` names the directory), since a skill under it
+    would be missing from the result; with *onerror* the walk calls that instead and goes on without the directory.
     """
     found: List[Path] = []
-    for dirpath, dirnames, filenames in os.walk(root, onerror=onerror):
+    for dirpath, dirnames, filenames in os.walk(root, onerror=onerror or _raise):
         dirnames[:] = [d for d in dirnames if d not in VENDORED_DIR_NAMES]
         if "SKILL.md" in filenames or "SKILL.md" in dirnames:
             found.append(Path(dirpath) / "SKILL.md")
     return sorted(found)
+
+
+def unlisted_dirs(failed: List[OSError], skill_files: List[Path], root: Path) -> Dict[Path, OSError]:
+    """The directories of *failed* (the ``OSError`` s :func:`walk_skill_files` handed to its *onerror*) that stand for
+    skills that may be missing, by path.
+
+    One under a ``template`` directory is a scaffold's, and one inside a directory of a skill in *skill_files* is
+    that skill's own: its load error names it, or the checks of its review do (``bundle-file-unchecked``).
+    """
+    dirs = {Path(str(exc.filename)): exc for exc in failed}
+    skill_dirs = [skill_file.parent for skill_file in skill_files]
+    return {
+        d: exc for d, exc in dirs.items()
+        if not TEMPLATE_DIR_NAMES.intersection(d.relative_to(root).parts)
+        and not any(d.is_relative_to(skill_dir) for skill_dir in skill_dirs)
+    }
 
 
 def discover_skills(root, *, notes: Optional[List[str]] = None) -> List[Skill]:
@@ -258,6 +280,9 @@ def discover_skills(root, *, notes: Optional[List[str]] = None) -> List[Skill]:
 
     Returns:
         The skills, in path order.
+
+    Raises:
+        OSError: a directory under *root* cannot be listed; a skill under it would be missing.
     """
     return [load_skill(f) for f in skill_files(root, notes=notes)]
 
