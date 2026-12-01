@@ -292,6 +292,7 @@ def test_a_quoted_or_escaped_hash_in_a_substitution_hides_no_redirect(command, f
     ("echo $x) > out.txt", "echo $x > out.txt"),
     ("echo $() x)", "echo $() x"),
     ("echo $(echo # a )\n)) > out.txt", "echo $(echo # a )\n) > out.txt"),
+    ("echo $(echo a #b) c)", "echo $(echo a #b) c)"),
 ])
 def test_clean_keeps_the_paren_that_closes_a_substitution_and_drops_an_unopened_one(command, cleaned):
     """#1394: ``_drop_unopened`` paired the ``)`` of a comment inside ``$(...)`` with the ``(`` of ``$(`` and dropped the real closer."""

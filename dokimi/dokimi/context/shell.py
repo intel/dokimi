@@ -406,7 +406,7 @@ def _drop_unopened(text: str) -> str:
         ch, i = text[i], i + 1
         if quote:
             quote = "" if ch == quote else quote
-        elif ch == "$" and text[i:i + 1] == "(":  # mutation-ok[drop-clause]: a `(` read whole ends where counting it ends
+        elif ch == "$" and text[i:i + 1] == "(":
             end = _substitution_end(text, i + 1, [])
             out.append(text[i - 1:end])
             i = end
