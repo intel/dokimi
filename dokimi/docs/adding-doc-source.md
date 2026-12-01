@@ -58,6 +58,19 @@ doc source against a baseline as treatment arms, see
 
 ## Examples
 
+`answers generate` reads a question set and does not create one. Make
+`questions/oneTBB.json` first (or point `--questions` at a set you already have),
+using the same `--doc-source` you will answer with. The questions come from a
+persona file, so discover one first (see [quickstart.md](quickstart.md)):
+
+```bash
+python cli.py eval personas discover --product oneTBB \
+  --repo uxlfoundation/oneTBB --count 5
+python cli.py eval questions generate --product oneTBB \
+  --personas personas/oneTBB.json --out questions/oneTBB.json \
+  --doc-source local:/path/to/oneTBB/docs/_build/html
+```
+
 ```bash
 # Default — Context7
 python cli.py answers generate --product oneTBB --questions questions/oneTBB.json
@@ -75,7 +88,7 @@ python cli.py evaluate --product oneTBB --repo uxlfoundation/oneTBB \
   --doc-source local:/path/to/docs
 
 # OKF bundle (Markdown + YAML frontmatter)
-python cli.py evaluate --product oneTBB \
+python cli.py evaluate --product oneTBB --repo uxlfoundation/oneTBB \
   --doc-source okf:/path/to/onetbb-okf-bundle
 ```
 
@@ -174,7 +187,7 @@ class ConfluenceClient(MCPClient):
     if doc_source.startswith("confluence:"):
         from .confluence import ConfluenceClient
         import os
-        url, _, space = doc_source[len("confluence:"):].partition("/")
+        url = doc_source[len("confluence:"):]
         return ConfluenceClient(
             base_url=url,
             token=os.environ["CONFLUENCE_TOKEN"],
@@ -182,6 +195,8 @@ class ConfluenceClient(MCPClient):
 ```
 
 ### 3 — Use it
+
+Make `questions/myLib.json` first, as in the examples above.
 
 ```bash
 CONFLUENCE_TOKEN=xxx python cli.py answers generate \
