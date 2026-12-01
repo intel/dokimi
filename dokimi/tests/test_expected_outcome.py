@@ -417,6 +417,19 @@ def test_reference_scoring_refuses_an_ask_record_before_judging():
     ask.assert_not_called()
 
 
+def test_reference_scoring_refuses_a_question_set_ask_on_an_unstamped_answer():
+    from dokimi.eval.reference_run import score
+
+    ask = MagicMock(return_value="yes")
+    data = {"answers": [{"question_id": "q1", "question_text": ASK_QUESTION,
+                         "without_docs": {"answer": "Sure: set workers to 4 in the config file."}}]}
+    questions = [{"id": "q1", "question": ASK_QUESTION, "expected_outcome": "ask", "grading": {"checks": [
+        {"type": "judge", "criterion": "The reply asks which version or platform the user means"}]}}]
+    with pytest.raises(AskOutcomeError, match="'q1'"):
+        score(data, questions, ask=ask)
+    ask.assert_not_called()
+
+
 # ── headline stats exclude ask cells; ask cells get their own block ──────
 
 def _judged_row(qid, outcome, baseline, skill):
