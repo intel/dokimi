@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import re
+from pathlib import Path
 
 import pytest
 
@@ -514,4 +515,21 @@ def test_an_empty_queries_file_is_refused_as_empty(tmp_path, monkeypatch):
     args = _parse("skill", "sensitivity", artifact, "--competitors", *competitors,
                   "--queries", str(empty), "--model", "m")
     with pytest.raises(InputError, match=r"--queries .*empty\.json holds no non-blank query"):
+        args.func(args)
+
+
+def test_a_device_as_queries_is_refused_before_it_is_read(tmp_path, monkeypatch):
+    """``/dev/zero`` as ``--queries`` is an input error, not an unbounded read."""
+    real = Path.read_text
+
+    def read_text(self, *a, **k):
+        if str(self) == "/dev/zero":
+            pytest.fail("read /dev/zero, a device")
+        return real(self, *a, **k)
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+    artifact, competitors, _queries = _field(tmp_path)
+    args = _parse("skill", "sensitivity", artifact, "--competitors", *competitors,
+                  "--queries", "/dev/zero", "--model", "m", "--dry-run")
+    with pytest.raises(InputError, match=r"^cannot read --queries /dev/zero: not a file$"):
         args.func(args)
