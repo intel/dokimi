@@ -1,13 +1,14 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""The command rules of ``repo security`` read a line of repeated keywords in linear time, and read the same lines as before.
+"""The command rules of ``repo security`` and the probes' shell ``-c`` word read a line of repeated keywords in linear time, and read the same lines as before.
 
 Each rule's pattern is checked against a copy of the pattern before the change: a table of lines and a random-lines comparison. Growth is measured as in tests/test_linear_scan_sites.py.
 """
 
 from __future__ import annotations
 
+import itertools
 import random
 import re
 from collections.abc import Callable
@@ -617,6 +618,14 @@ def test_the_shell_c_flag_word_accepts_the_words_it_always_did(word: str, expect
     from dokimi.repos import probes
 
     assert (probes._SHELL_C.fullmatch(word) is not None) is expected
+
+
+def test_the_shell_c_flag_word_accepts_the_same_words_as_the_old_pattern() -> None:
+    from dokimi.repos import probes
+
+    old = re.compile(r"-[a-z]*c[a-z]*")
+    words = ["".join(w) for k in range(7) for w in itertools.product("-clC1_", repeat=k)]
+    assert [w for w in words if (old.fullmatch(w) is None) != (probes._SHELL_C.fullmatch(w) is None)] == []
 
 
 @pytest.mark.parametrize("shape", [lambda n: "-" + "c" * n + "1", lambda n: "-" + "c" * n + "_"])
