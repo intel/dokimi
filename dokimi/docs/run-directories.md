@@ -119,6 +119,9 @@ results/20261201T101500Z-1a2b3c4d/
   work/task-runs.json              when suite.tasks run (not under --work-output-dir)
 ```
 
+A product whose directory name would be one of these names (`result.v1.json`,
+`work`, ...) is refused (exit 2) before the run starts.
+
 A planned cell is one awareness arm of one matrix cell over one product's
 questions (arm `<matrix cell>/<arm>`, task the product), and one work harness
 on one task and rep (arm `work/<harness>`). An awareness arm has no verdict of

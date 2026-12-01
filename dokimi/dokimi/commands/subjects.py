@@ -506,6 +506,16 @@ def _questions_for_products(products: tuple[str, ...], questions: tuple[str, ...
     )
 
 
+def _run_own_names() -> set[str]:
+    """What `_run_subject` keeps in the run directory next to the product directories."""
+    from dokimi.artifacts import SCHEMA_VERSIONS
+    from dokimi.runs.rundir import RUN_FILE
+
+    scorecard = SCHEMA_VERSIONS["subject_scorecard"]
+    return {RUN_FILE, f"{SCHEMA_VERSIONS['plan']}.json", f"{SCHEMA_VERSIONS['result']}.json",
+            "matrix.cells.json", f"{scorecard}.json", f"{scorecard}.md", "work"}
+
+
 def _validate_unique_product_output_dirs(products: tuple[str, ...]) -> None:
     from dokimi.commands.arms import _safe_name
 
@@ -515,6 +525,12 @@ def _validate_unique_product_output_dirs(products: tuple[str, ...]) -> None:
         raise ValueError(
             "suite.products must not resolve to '.' or '..' output directories: "
             + ", ".join(dot_names)
+        )
+    taken = [product for product, safe in zip(products, safe_names, strict=True) if safe in _run_own_names()]
+    if taken:
+        raise ValueError(
+            "suite.products must not resolve to a name the run directory keeps for itself: "
+            + ", ".join(taken)
         )
     collisions = sorted({name for name in safe_names if safe_names.count(name) > 1})
     if collisions:

@@ -243,6 +243,19 @@ def test_a_non_empty_out_dir_is_refused_before_any_cell_runs(subject, tmp_path, 
     assert [p.name for p in (tmp_path / "out").iterdir()] == ["mine.txt"]
 
 
+@pytest.mark.parametrize("product", ["result.v1.json", "run.json", "plan.v1.json", "subject_scorecard.v2.md", "work"])
+def test_a_product_named_like_a_runs_own_file_is_refused_before_the_run(subject, tmp_path, monkeypatch, product):
+    """A product's directory sits next to the run's own files: result.v1.json as a directory left run.json running."""
+    subject.write_text(subject.read_text(encoding="utf-8").replace('"oneDPL"', json.dumps(product)), encoding="utf-8")
+    monkeypatch.setattr(arm_runner_mod, "llm_call_with_usage", lambda *a, **k: pytest.fail("a cell ran"))
+
+    with refusal() as out:
+        _run(monkeypatch, "subjects", "run", str(subject), "--out-dir", "out")
+
+    assert out.code == 2 and "a name the run directory keeps for itself: " + product in out.err
+    assert not (tmp_path / "out").exists()
+
+
 def test_a_plugin_cell_lists_its_plugin_delta(subject, tmp_path, monkeypatch):
     """docs/run-directories.md: a cell's own artifact in a subdirectory is listed (RunDir.add_artifact)."""
     subject.write_text(subject.read_text(encoding="utf-8") + """
