@@ -24,6 +24,16 @@ import yaml
 
 from dokimi.code_spans import LINE_BREAK, CodeSpan, CodeSpanScanner
 from dokimi.digest_entries import listed_entries
+from dokimi.memory.blocks import (
+    FENCE as _FENCE,
+    close_ahead,
+    closes_fence,
+    fence_opener,
+    indented_code,
+    resume_comment,
+    span_closes_ahead,
+    span_end,
+)
 from dokimi.memory.titles import title_spans
 
 INDEX_NAME = "MEMORY.md"
@@ -41,12 +51,8 @@ _ENTITY = re.compile(r"&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]
 _MD_ESCAPE = re.compile(r"\\([!-/:-@\[-`{-~])")
 _WIKILINK = re.compile(r"\[\[([^\]\n]+)\]\]")
 _SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]+:")  # two letters or more, so a drive path like C:\\x is not a scheme
-_FENCE = re.compile(r" {0,3}(`{3,}|~{3,})")
-_LIST_ITEM = re.compile(r" *(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)")
-_BLOCK_START = re.compile(r" {0,3}(?:#{1,6}(?:[ \t]|$)|>)")
 _BACKTICK_RUN = re.compile(r"(?<!`)`+(?!`)")
 _BLANKS = re.compile(_WS)
-_BRACKET = re.compile(r"[\[\]]")
 _FILL = "\x00"  # a blank of the line a link is read on: no space, bracket, parenthesis, quote, backtick or angle bracket, so a blanked span is text there
 _ANGLE_LINK = re.compile(r"\]\(" + _WS + r"<[^<>\n]*>(?:\s+(?:\"[^\"]*\"|'[^']*'|\([^()]*\)))?" + _WS + r"\)")  # the title grammar of _MD_LINK
 _TITLE_CLOSED = re.compile(r"[ \t]+(?:\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|\((?:\\.|[^()\\])*\))\s*$")
@@ -171,20 +177,20 @@ def _blank_blocks(lines: list[str]) -> tuple[list[str], list[str]]:
     span = ""  # the backtick run of a code span that runs on over the line break
     in_list = False
     code = False  # the previous line was an indented code line
-    closes = _close_ahead(lines)
+    closes = close_ahead(lines)
     above = _Above(filled)
     for i, line in enumerate(lines):
         filled.extend(out[len(filled):])  # a line blanked whole keeps its spaces: it starts a block of its own
         above.reach(lines, i)
-        opener = _fence_opener(line)
+        opener = fence_opener(line)
         if fence:
-            if _closes_fence(line, fence):
+            if closes_fence(line, fence):
                 fence = ""
             out.append(" " * len(line))
             continue
         source = line
         if comment:
-            rest, comment, opener = _resume_comment(line, comment, opener)
+            rest, comment, opener = resume_comment(line, comment, opener)
             if rest is None:
                 out.append(" " * len(line))
                 continue
@@ -195,13 +201,13 @@ def _blank_blocks(lines: list[str]) -> tuple[list[str], list[str]]:
             continue
         pos = 0
         if span:
-            pos = _span_end(line, span)
+            pos = span_end(line, span)
             if pos < 0:
                 out.append(" " * len(line))
                 continue
             line = " " * pos + line[pos:]
             span = ""
-        in_list, code, hidden = _indented_code(lines, i, in_list, code and not pos)
+        in_list, code, hidden = indented_code(lines, i, in_list, code and not pos)  # mutation-ok[drop-clause]: a span is open only after a prose line, which clears ``code``
         if hidden and not pos:
             out.append(" " * len(line))
             continue
@@ -437,82 +443,9 @@ def _unpaired_run(line: str, before: str | _Above = "", linked: str | None = Non
 
 def _open_span(lines: list[str], i: int, line: str, run: re.Match | None) -> tuple[str, str]:
     """``(line, span)``: an unpaired backtick run that closes in a later line of its paragraph blanks the rest of ``line``."""
-    if run and _span_closes_ahead(lines, i, run.group()):
+    if run and span_closes_ahead(lines, i, run.group()):
         return line[:run.start()] + " " * (len(line) - run.start()), run.group()
     return line, ""
-
-
-def _fence_opener(line: str) -> str:
-    """The fence marker that ``line`` opens, or ``""``: an info string holds no backtick."""
-    m = _FENCE.match(line)
-    if m and not (m.group(1)[0] == "`" and "`" in line[m.end():]):
-        return m.group(1)
-    return ""
-
-
-def _closes_fence(line: str, fence: str) -> bool:
-    """Whether ``line`` closes the fence ``fence``: the same character, at least as long, nothing after it."""
-    m = _FENCE.match(line)
-    return bool(m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) and not line[m.end():].strip())
-
-
-def _span_end(line: str, span: str) -> int:
-    """The offset just past the backtick run ``span`` that closes a code span on ``line``, or -1."""
-    closer = re.search(r"(?<!`)" + span + r"(?!`)", line)
-    return closer.end() if closer else -1
-
-
-def _indented_code(lines: list[str], i: int, in_list: bool, code: bool) -> tuple[bool, bool, bool]:
-    """``(in_list, code, hidden)`` after line ``i``: an indented line outside a list item, after a blank line or code, is code."""
-    line = lines[i]
-    if not line.strip():
-        return in_list, code, False
-    prev_blank = i == 0 or not lines[i - 1].strip()
-    if _LIST_ITEM.match(line) and (in_list or not line.startswith(("    ", "\t")) or not (prev_blank or code)):
-        in_list = True
-    elif line[0] not in " \t" and (prev_blank or _BLOCK_START.match(line)):
-        in_list = False
-    hidden = not in_list and line.startswith(("    ", "\t")) and (prev_blank or code)
-    return in_list, hidden, hidden
-
-
-def _paragraph_break(line: str) -> bool:
-    """Whether ``line`` ends the paragraph before it: blank, a fence, a list item, a heading or a quote."""
-    return not line.strip() or bool(_fence_opener(line) or _LIST_ITEM.match(line) or _BLOCK_START.match(line))
-
-
-def _close_ahead(lines: list[str]) -> list[bool]:
-    """For each line, whether a ``-->`` follows it in the same paragraph."""
-    ahead = [False] * len(lines)
-    seen = False
-    for i in range(len(lines) - 1, -1, -1):
-        ahead[i] = seen
-        if _paragraph_break(lines[i]):
-            seen = False
-        elif "-->" in lines[i]:
-            seen = True
-    return ahead
-
-
-def _span_closes_ahead(lines: list[str], i: int, run: str) -> bool:
-    """Whether a backtick run of the length of ``run`` closes the code span it opens on line ``i``, within its paragraph."""
-    closer = re.compile(r"(?<!`)" + run + r"(?!`)")
-    for line in lines[i + 1:]:
-        if _paragraph_break(line):
-            return False
-        if closer.search(line):
-            return True
-    return False
-
-
-def _resume_comment(line: str, comment: str, opener: str) -> tuple[str | None, str, str]:
-    """``(line, comment, opener)`` for a line met inside a comment; ``line`` is None while the comment holds all of it."""
-    if comment == "inline" and _paragraph_break(line):  # a blank line, a fence or a block start ends it
-        return line, "", opener
-    end = line.find("-->")
-    if end < 0:
-        return None, comment, opener
-    return " " * (end + 3) + line[end + 3:], "", ""  # the text after the close is prose, not a fence
 
 
 class _BlankedLine:
@@ -709,10 +642,11 @@ def _has_opener(text: str | _Text, close: int) -> bool:
     for k, piece in enumerate(_pieces(text, close)):
         if k and not piece:
             return False  # a blank line ends the paragraph
-        for m in reversed(list(_BRACKET.finditer(piece))):
-            if _escaped(piece, m.start()):
+        for at in range(len(piece) - 1, -1, -1):  # backwards, and stops at the opener: the brackets before it are not read
+            c = piece[at]
+            if c not in "[]" or _escaped(piece, at):
                 continue
-            if m.group() == "]":
+            if c == "]":
                 depth += 1
             elif depth == 0:
                 return True

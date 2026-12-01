@@ -8,6 +8,7 @@ from __future__ import annotations
 import itertools
 import random
 import re
+from collections.abc import Callable
 from functools import partial
 from pathlib import Path
 
@@ -189,6 +190,18 @@ def test_the_opener_of_a_link_in_the_rows_above_is_looked_up_without_reading_eac
     above = store._Above.of("\n".join("a](b" for _ in range(300)))
     assert not store._has_opener(store._Text(above, "x"), 1001)
     assert len(read) < 10  # each row is scanned whole: only the characters before the ``]`` itself are read
+
+
+def test_the_opener_of_each_link_of_one_row_is_found_without_reading_the_brackets_before_it() -> None:
+    def every_link(k: int) -> Callable[[], list[bool]]:
+        row = "[x](a.md) " * k
+        text = store._Text(store._Above.of(""), row)
+        closes = [i for i, c in enumerate(row) if c == "]"]
+        return lambda: [store._has_opener(text, i) for i in closes]
+
+    ratio, result = growth(every_link, 2000)
+    assert ratio < GROWTH_LIMIT
+    assert all(result)
 
 
 @pytest.mark.parametrize("above, line, close, expected", [
