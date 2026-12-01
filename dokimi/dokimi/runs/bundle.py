@@ -368,6 +368,8 @@ def read(path: Path) -> Bundle:
     """
     where = plain(path.as_posix())
     try:
+        if not stat.S_ISREG(os.stat(path).st_mode):  # opening a FIFO would wait for a writer
+            raise InputError(f"{where}: not a regular file (a directory, a FIFO or a device)")
         raw = open(path, "rb")  # noqa: SIM115 - closed by the with below
     except OSError as exc:
         raise InputError(f"{where}: {read_error_reason(exc)}") from exc

@@ -496,6 +496,17 @@ def test_a_file_that_is_no_bundle_is_refused(dst, tmp_path, monkeypatch, capsysb
     assert message in err
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="no FIFO on Windows")
+def test_a_bundle_that_is_not_a_regular_file_is_refused_not_waited_on(dst, tmp_path, monkeypatch, capsysbinary):
+    # as runs show refuses a FIFO (docs/runs.md): opening one would wait for a writer
+    fifo = tmp_path / "bundle.tgz"
+    os.mkfifo(fifo)
+
+    code, _, err = _import(monkeypatch, capsysbinary, dst, fifo)
+
+    assert (code, err) == (2, f"Error: {fifo.as_posix()}: not a regular file (a directory, a FIFO or a device)\n")
+
+
 def test_bundle_json_must_come_first_and_list_every_member(src, dst, tmp_path, monkeypatch, capsysbinary):
     found = bundle.read(_export(monkeypatch, capsysbinary, tmp_path))
     listing = json.dumps(bundle.manifest(found)).encode()
