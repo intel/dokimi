@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import contextlib
+import errno
 import json
 import os
 import re
@@ -596,6 +597,21 @@ def test_a_fifo_lock_exits_2_and_is_never_waited_on(root, monkeypatch, capsys, a
 
     assert _run(monkeypatch, capsys, *argv)[::2] == (
         2, "Error: results/.baselines/: cannot lock: not a regular file\n")
+    assert _pointer(root, "main") == A + "\n" and (root / "b" / "arms.json").exists()
+
+
+@pytest.mark.parametrize("argv", [["baseline", "list"], ["baseline", "save", "main", B],
+                                  ["gc", "--older-than", "0d", "--keep-baselines", "--dry-run"]])
+def test_a_file_system_that_does_not_lock_exits_2(root, monkeypatch, capsys, argv):
+    # docs/runs.md, Exit codes: with no flock (ENOLCK) the readers refuse too, not read unlocked
+    _run(monkeypatch, capsys, "baseline", "save", "main", A)
+
+    def no_locks(fd, shared=False):
+        raise OSError(errno.ENOLCK, os.strerror(errno.ENOLCK))
+    monkeypatch.setattr(baseline, "_lock", no_locks)
+
+    assert _run(monkeypatch, capsys, *argv)[::2] == (
+        2, f"Error: results/.baselines/: cannot lock: {os.strerror(errno.ENOLCK)}\n")
     assert _pointer(root, "main") == A + "\n" and (root / "b" / "arms.json").exists()
 
 

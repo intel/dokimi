@@ -315,3 +315,11 @@ saved baseline skill/a@main -> 20261029T140211Z-3f9a0c1e (1 artifact); before: 2
 | `runs baseline save`, `rm`: no root, a name that is not one or differs from a saved one only in case, a `RUN` or `--expect-previous` that is not a run id, a `RUN` no artifact carries, `rm` of a baseline that does not exist, a `.baselines/` that cannot be locked or listed (a file, no permission) or is a link; `runs baseline list`: a `DOKIMI_RUNS_DIR` that does not exist, or a `.baselines/` that cannot be listed or locked (a file, a `.lock` it may not open or that is a link) or is a link | 2 |
 | `runs baseline save --expect-previous RUN_ID`: the baseline does not point to `RUN_ID` (the pointer is left as it was) | 4 |
 | `runs baseline save`, `rm`: the pointer could not be written or removed | 5 |
+
+On a file system that does not lock (`flock` fails with `ENOLCK`, as on an NFS
+mount with no lock daemon), every command that takes `.baselines/.lock` exits 2
+(`cannot lock: No locks available`): `save` and `rm`, and once a save has made
+the lock, `list` and `runs gc --keep-baselines`, `--dry-run` too. `list` refuses
+rather than read without the lock, since a read it does not hold the lock for
+is the one a save on Windows fails on; before the first save there is no lock
+and it reads as on any file system.
