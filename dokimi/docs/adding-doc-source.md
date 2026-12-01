@@ -24,7 +24,7 @@ With `--doc-source` you can point it at a local directory or any URL instead.
 
 ### What `local:` and `okf:` do with a path they cannot read
 
-- A missing path is refused: `eval questions generate` and `benchmark preflight` exit 2, and retrieval raises `MCPConnectionError`.
+- A missing path is refused: `eval questions generate`, `answers generate`, `evaluate` and `benchmark preflight` exit 2, and so does a command that builds a `docs:local:<path>`, `docs:okf:<path>`, `agent:local:<path>` or `agent:okf:<path>` arm from `--arm`. Retrieval from a client built on a missing path raises `MCPConnectionError`.
 - A directory that cannot be listed, the root or one below it, gets the same refusal and the message names that directory. A tree is never read as a smaller one: on a source holding `a.md` and `sub/b.md` with `sub` unlistable, `eval questions generate` exits 2 rather than using `a.md` alone.
 - A directory with no doc files logs a warning and gives no docs.
 - A file that cannot be read is skipped; the other files are still used.
