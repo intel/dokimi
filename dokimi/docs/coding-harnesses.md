@@ -63,7 +63,7 @@ Both carry the same tables (`metadata`, `verifier`, `agent`, and the sandbox
 table, which BenchFlow schema 1.3 renamed from `environment` to `sandbox`;
 either name is read, and a file declaring both is rejected, as BenchFlow
 rejects it). A directory holding both files loads as `task.md` only when its
-frontmatter is a BenchFlow document: every top-level key is one BenchFlow
+frontmatter is a nonempty BenchFlow document (an empty mapping `{}` is not one): every top-level key is one BenchFlow
 0.7.8 knows (its `TaskConfig` fields, document keys and authoring keys, plus
 the legacy `environment`) and `task`, `metadata`, `agent` and the sandbox
 table are mappings. Any other `task.md` there (no frontmatter, YAML frontmatter from
@@ -119,8 +119,9 @@ version the table lacks. The solve runs offline (see
 step fetches build requirements and the packages a gold patch adds
 (`pylint-dev__pylint-4661`, `astropy__astropy-12907` fail offline).
 `--network verify=none` runs fully offline, `--network verify=public` gives
-the verifier upstream's network. A file is checked row by row before any task
-is written.
+the verifier upstream's network. Before any task is written, the required
+fields are checked on the rows selected: all rows with `--all`, only the named
+ones with `--tasks`, so an incomplete row that is not selected does not stop a run.
 
 `--all` skips the rows in `swebench.KNOWN_BAD`, whose gold patch fails in the
 prebuilt image under that default: `psf__requests-863`, `-1724`, `-1766`,
@@ -140,8 +141,11 @@ can consume it today. It only reads: nothing is run or converted, a Python
 file is scanned as text and never imported, and a file that does not parse is
 a problem on its report, not an error. A directory of a tree it cannot list
 is an `unknown` item with a `cannot read:` problem, and the rest of the tree is
-still reported. A path no format claims is reported as
-`unknown` with its files (or keys) and likely prompt and verifier files; when
+still reported. A path you give directly that no format claims is reported as
+`unknown` with its files (or keys) and likely prompt and verifier files. A tree scan
+reports an unclaimed file only when it cannot be read or parsed; one that reads fine
+(`notes.json` with `{"note":"draft"}`) is left out of the tree's report, though
+inspecting it directly reports it as `unknown`; when
 two formats claim a path about equally, the report lists the other as
 `ambiguous` with its evidence. `--json` prints and `--out` writes the report
 as a `task_inspect.v1` artifact (`schemas/task_inspect.v1.json`); `--json` prints it under `data` of a `cli_output.v1` envelope.
@@ -1322,7 +1326,8 @@ Every run records the top-level harness invocation. Wrappers and adapters can ad
 structured operation telemetry in two ways:
 
 1. Append JSON lines to the path in `DOKIMI_OPERATIONS_FILE`.
-2. Print a line prefixed with `DOKIMI_OP` followed by a JSON object.
+2. Print a line that starts with `DOKIMI_OP` (after optional whitespace) followed by a JSON
+   object. A line that only mentions `DOKIMI_OP` later in its text is not a marker.
 
 Example:
 
