@@ -144,14 +144,18 @@ def cmd_subjects_run(args: argparse.Namespace) -> None:
 
     baseline_arm, questions = _run_plan(descriptor, args)
     with open_run(runs_root().path, out_dir=args.out_dir) as run:
-        _run_subject(run, descriptor, args, baseline_arm=baseline_arm, questions=questions, work_tasks=work_tasks,
-                     novelty=(novelty_artifacts, novelty_sources))
+        scorecard = _run_subject(run, descriptor, args, baseline_arm=baseline_arm, questions=questions,
+                                 work_tasks=work_tasks, novelty=(novelty_artifacts, novelty_sources))
+    # The copies are outside the run: a refused one exits 2, and the run stays recorded by its cells
+    _save_scorecard(scorecard, Path(args.out_json) if args.out_json else None,
+                    Path(args.out_md) if args.out_md else None)
+    print(f"OK Run directory:           {run.path}")
 
 
 def _run_subject(run, descriptor, args: argparse.Namespace, *, baseline_arm: str, questions: list[str],
-                 work_tasks: list, novelty: tuple[list[dict], list[str]]) -> None:
+                 work_tasks: list, novelty: tuple[list[dict], list[str]]) -> dict:
     """The cells of a `subjects run` in its run directory: the plan, the awareness matrix per product,
-    the work, then the scorecard (docs/run-directories.md)."""
+    the work, then the scorecard, saved there and returned (docs/run-directories.md)."""
     from dokimi.artifacts import load_artifact
     from dokimi.commands.arms import _safe_name, run_config_from_args, run_matrix
     from dokimi.eval.cells import load_matrix_cells
@@ -211,7 +215,9 @@ def _run_subject(run, descriptor, args: argparse.Namespace, *, baseline_arm: str
         novelty_artifacts=novelty[0],
         novelty_sources=novelty[1],
     )
-    _save_scorecard(run, scorecard, args)
+    in_run = run.artifact_path("subject_scorecard")
+    _save_scorecard(scorecard, in_run, in_run.with_suffix(".md"))
+    return scorecard
 
 
 def _record_product(run, product: str, cells: list, arms: list[str], product_dir: Path) -> None:
@@ -229,27 +235,21 @@ def _record_product(run, product: str, cells: list, arms: list[str], product_dir
         run.add_artifact("plugin_delta", path)
 
 
-def _save_scorecard(run, scorecard: dict, args: argparse.Namespace) -> None:
-    """The scorecard and its report in the run directory, and also at --out / --out-md when given."""
+def _save_scorecard(scorecard: dict, out_json: Path | None, out_md: Path | None) -> None:
+    """The scorecard at ``out_json`` and its report at ``out_md`` (``out_json`` with ``.md`` when not given)."""
     from dokimi.artifacts import save_artifact
     from dokimi.report.subject_report import render_subject_scorecard
 
-    in_run = run.artifact_path("subject_scorecard")
-    out_json = Path(args.out_json) if args.out_json else None
-    out_md = Path(args.out_md) if args.out_md else out_json.with_suffix(".md") if out_json else None
-    for path in (in_run, out_json):
-        if path is not None:
-            with exit_on_unwritable(path):
-                save_artifact("subject_scorecard", scorecard, path)
-            print(f"OK Saved subject scorecard: {path}")
-    report = render_subject_scorecard(scorecard)
-    for path in (in_run.with_suffix(".md"), out_md):
-        if path is not None:
-            with exit_on_unwritable(path):
-                path.parent.mkdir(parents=True, exist_ok=True)
-                write_report_text(path, report)
-            print(f"OK Saved subject report:    {path}")
-    print(f"OK Run directory:           {run.path}")
+    if out_json is not None:
+        with exit_on_unwritable(out_json):
+            save_artifact("subject_scorecard", scorecard, out_json)
+        print(f"OK Saved subject scorecard: {out_json}")
+    out_md = out_md or (out_json.with_suffix(".md") if out_json else None)
+    if out_md is not None:
+        with exit_on_unwritable(out_md):
+            out_md.parent.mkdir(parents=True, exist_ok=True)
+            write_report_text(out_md, render_subject_scorecard(scorecard))
+        print(f"OK Saved subject report:    {out_md}")
 
 
 def cmd_subjects_evidence(args: argparse.Namespace) -> None:

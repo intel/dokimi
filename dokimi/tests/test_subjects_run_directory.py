@@ -193,6 +193,20 @@ def test_out_still_writes_the_scorecard_and_report_there(subject, tmp_path, monk
         tmp_path / "out" / "subject_scorecard.v2.md").read_text(encoding="utf-8")
 
 
+def test_an_unwritable_out_exits_2_and_the_run_stays_complete(subject, tmp_path, monkeypatch):
+    """docs/run-directories.md: "--out FILE ... also write the scorecard" there; the copy is outside the run,
+    so a refused one does not change how the run ended."""
+    (tmp_path / "blk").write_text("x", encoding="utf-8")
+
+    with refusal() as out:
+        _run(monkeypatch, "subjects", "run", str(subject), "--out-dir", "out", "--out", "blk/card.json")
+
+    assert out.code == 2 and "cannot write blk/card.json" in out.err
+    record = load_artifact("run", tmp_path / "out" / "run.json")
+    assert (record["status"], record["stop"]) == ("complete", None)
+    assert (tmp_path / "out" / "subject_scorecard.v2.json").is_file()
+
+
 def test_a_non_empty_out_dir_is_refused_before_any_cell_runs(subject, tmp_path, monkeypatch):
     """docs/run-directories.md: "The directory must not exist yet, or be empty"."""
     (tmp_path / "out").mkdir()
