@@ -189,7 +189,7 @@ def select_docs(root: Path, manifest: dict) -> list[Path]:
                 continue
             if p.resolve().is_relative_to(root_resolved):
                 selected.add(p)
-            elif p.is_symlink():
+            elif p.is_symlink() and not _is_excluded(p.relative_to(root).as_posix(), exclude):
                 escaped.append(p.relative_to(root).as_posix())
 
     docs = sorted(

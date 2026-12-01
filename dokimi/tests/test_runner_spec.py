@@ -110,6 +110,17 @@ def test_select_docs_min_docs_names_a_skipped_symlinked_file(tmp_path):
         select_docs(tmp_path, _min_docs_manifest(3))
 
 
+def test_select_docs_min_docs_does_not_blame_an_excluded_symlinked_file(tmp_path):
+    (tmp_path / "docs").mkdir()
+    outside = tmp_path.parent / (tmp_path.name + "_outside.md")
+    outside.write_text("o")
+    (tmp_path / "docs" / "ignored.md").symlink_to(outside)
+    manifest = {"include": ["docs/**/*.md"], "exclude": ["docs/ignored.md"], "min_docs": 1}
+    with pytest.raises(ValueError, match="min_docs=1") as exc:
+        select_docs(tmp_path, manifest)
+    assert "symlink" not in str(exc.value)
+
+
 def test_select_docs_min_docs_names_a_symlinked_docs_directory(tmp_path):
     root, real = tmp_path / "root", tmp_path / "real"
     root.mkdir()
