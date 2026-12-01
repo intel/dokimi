@@ -34,9 +34,8 @@ that escapes the tree, dangles or names a directory is listed as ``unresolved``
 and not probed.
 
 The workspace is a skeleton: guidance files, one probe file per guidance
-directory, and a one-commit git repository. Loading depends on paths and
-names, not on the rest of the tree, and a skeleton keeps a blob-less clone
-from fetching the whole repository.
+directory, and a one-commit git repository. Loading depends on paths and names.
+A skeleton keeps a blob-less clone from fetching the whole repository.
 """
 
 from __future__ import annotations
