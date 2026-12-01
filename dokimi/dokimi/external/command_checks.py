@@ -132,7 +132,8 @@ PIPED_SHELL = re.compile(_PIPE_TO + r"(?:(?:ba|z|da|k)?sh|fish)(?![\w.-])")
 # A prohibition governs a span directly: the negation, at most one verb, then the span (more spans after ``or``/``and``/a comma).
 # ``Do not `x` `` hides it; ``Never use sudo with `x` `` does not. Read on text without emphasis marks (#1330).
 PROHIBITED = re.compile(
-    r"\b(?:do not|don['\u2019]t|never|(?<!\bto )avoid)\b"  # ``to avoid X, run `y` `` is a purpose
+    r"\b(?:do not|don['\u2019]t|never|(?<!\bto )(?<!\bnot )(?<!\bnever )(?<!n't )(?<!n\u2019t )avoid)\b"
+    # ``to avoid X, run `y` `` is a purpose; ``do not avoid `x` `` asks for it
     # ``do not forget to run `...` `` asks for the command: a negated verb of omission is no prohibition
     r"(?! (?:forget|fail|hesitate|neglect|omit|skip|miss)\b)"
     r"(?: (?:run|use|install|execute|type|call))?"
@@ -191,11 +192,8 @@ def _code_text(text: str, markdown: bool) -> str:
     return "\n".join(code + [part for span in spans for part in (span, BLOCK_END)])
 
 
-def _words(rest: str, value_options: frozenset[str]) -> list[str]:
-    """The words of a command's rest: shell-split (quotes kept whole), without an option's value.
-
-    A word that is only a version number (``30``, ``2.0``) is not a package name, so it is dropped here too.
-    """
+def _tokens(rest: str, value_options: frozenset[str]) -> list[str]:
+    """The shell tokens of ``rest``, without an attached option value (``--target=build,``: its comma is the value's)."""
     rest = re.sub(r"\\\r?\n", " ", rest)  # a continued line is the same command
     try:
         # punctuation_chars: an unquoted ``>`` or ``<`` is a token of its own, so ``numpy>install.log`` is
@@ -206,6 +204,18 @@ def _words(rest: str, value_options: frozenset[str]) -> list[str]:
         tokens = list(lexer)
     except ValueError:  # an unbalanced quote: split on whitespace, as the words are written
         tokens = rest.split()
+    # a redirect's target stays: ``>--target=build flask`` writes a file of that name and installs ``flask``
+    return [t for prev, t in zip([""] + tokens, tokens, strict=False)
+            if not (t.startswith("-") and t.split("=")[0] in value_options and "=" in t
+                    and not (REDIRECT.fullmatch(prev) and prev))]
+
+
+def _words(rest: str, value_options: frozenset[str]) -> list[str]:
+    """The words of a command's rest: shell-split (quotes kept whole), without an option's value.
+
+    A word that is only a version number (``30``, ``2.0``) is not a package name, so it is dropped here too.
+    """
+    tokens = _tokens(rest, value_options)
     words: list[str] = []
     take_value = skip_target = False
     for word in tokens:

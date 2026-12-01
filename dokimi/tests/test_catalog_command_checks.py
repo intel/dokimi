@@ -908,3 +908,31 @@ def test_a_repeated_verb_after_or_keeps_the_list_prohibited(tmp_path):
     """#1330: ``Do not run `a` or run `b` `` prohibits both spans."""
     body = "# Tool\n\nDo not run `pip install flask` or run `npm install foo`.\n"
     assert _found(_review(tmp_path, body), "install-unpinned") == []
+
+
+@pytest.mark.parametrize("prose", [
+    "Do not avoid `pip install flask`.",
+    "Never avoid `pip install flask`.",
+    "Don't avoid `pip install flask`.",
+    "Don’t avoid `pip install flask`.",
+])
+def test_a_negated_avoid_does_not_hide_an_install(tmp_path, prose):
+    """#1330: ``Do not avoid `x` `` asks for the install, so it is still counted."""
+    [finding] = _found(_review(tmp_path, f"# Tool\n\n{prose}\n"), "install-unpinned")
+    assert "pip flask" in finding.message
+
+
+@pytest.mark.parametrize("line, name", [
+    ("pip install --target=build, flask", "pip flask"),
+    ("npm install --prefix=build, flask", "npm flask"),
+])
+def test_an_attached_option_value_with_a_comma_does_not_hide_the_package(tmp_path, line, name):
+    """#1330: the comma in ``--target=build,`` belongs to the value, not the sentence."""
+    [finding] = _found(_review(tmp_path, _fenced(line)), "install-unpinned")
+    assert name in finding.message
+
+
+def test_a_redirect_target_that_looks_like_an_option_does_not_hide_the_package(tmp_path):
+    """#1330: ``>--target=build`` is a file name; ``flask`` after it is still installed."""
+    [finding] = _found(_review(tmp_path, _fenced("pip install >--target=build flask")), "install-unpinned")
+    assert "pip flask" in finding.message
