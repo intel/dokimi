@@ -339,7 +339,8 @@ def _cli(tmp_path, monkeypatch, *extra, init_skills=("sum-fast", "io-read"), exp
         recs = []
         for q in queries:
             subtype, loaded = (outcomes or {}).get(q.id, ("error_max_turns", True))
-            run_skill = skill if loaded else {**skill, "first_turn_loaded": []}
+            run_skill = skill if loaded else {**skill, "selected": None, "first_turn_loaded": [], "loaded": [],
+                                              "loaded_ok": []}
             recs.append({"question_id": q.id, "question_text": q.text, "expected_skill": q.expected_skill,
                          "arms": {"claude_code#1": {"answer": None, "error": None, "tool_usage": {"skill": run_skill},
                                                     "metrics": {"cost_usd": 0.01, "num_turns": 3,
@@ -388,9 +389,11 @@ def test_cli_passes_every_flag_to_the_probe(tmp_path, monkeypatch):
 
 def test_max_turns_no_load_counts_only_capped_runs_without_a_skill_call(tmp_path, monkeypatch, capsys):
     _cli(tmp_path, monkeypatch, "--out", "probe.json", outcomes={
-        "a": ("error_max_turns", True), "b": ("error_max_turns", False), "c": ("success", True)})
+        "a": ("error_max_turns", True), "b": ("error_max_turns", False), "c": ("success", False)})
     out = json.loads((tmp_path / "probe.json").read_text(encoding="utf-8"))
     assert out["max_turns_hit"] == 2 and out["max_turns_no_load"] == 1
+    # b and c are the runs the summary scores as no load; only b hit the cap
+    assert out["skill_selection_summary"]["claude_code#1"]["confusion"] == {"sum-fast": {"sum-fast": 1, "(none)": 2}}
     printed = json.loads(capsys.readouterr().out.rsplit("\nwrote", 1)[0])
     assert printed["max_turns_hit"] == 2 and printed["max_turns_no_load"] == 1
 
