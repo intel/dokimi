@@ -401,8 +401,10 @@ def _masks(parts: list[tuple[str, str]]) -> list[bool]:
     errexit = pipefail = False
     out, loops = [], 0
     outer: list[tuple[bool, bool]] = []  # the options each open subshell started from
-    backgrounded = {j for k, (_, sep) in enumerate(parts) if sep == "&"
-                    for j in range(shell.background_start(parts, k), k + 1)}
+    background_ends: dict[int, int] = {}
+    for end, start in shell.background_starts(parts).items():
+        background_ends[start] = end
+    last_background = -1
     for i, (seg, sep) in enumerate(parts):
         opens, closes = shell.parens(seg)
         outer += [(errexit, pipefail)] * opens
@@ -414,8 +416,9 @@ def _masks(parts: list[tuple[str, str]]) -> list[bool]:
         loops -= bool(loops and re.match(r"^done\b", seg))
         # `done`, `fi` after the last command close it: its status is the call's
         sep = sep if sep == "&" or any(shell.clean(later) for later, _ in parts[i + 1:]) else ""
+        last_background = max(last_background, background_ends.get(i, -1))
         out.append(piped or _hides_status(sep, errexit)
-                   or _list_hides(parts, i) or i in backgrounded or (loops > 0 and not errexit))
+                   or _list_hides(parts, i) or i <= last_background or (loops > 0 and not errexit))
     return out
 
 

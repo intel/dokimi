@@ -17,6 +17,7 @@ from __future__ import annotations
 import posixpath
 import re
 import shlex
+from bisect import bisect_right
 from pathlib import Path
 
 from dokimi.context.shell_edit import OPERATORS, edited_files
@@ -499,17 +500,28 @@ def _group_balance(seg: str) -> int:
     return keywords + closes - opens
 
 
-def background_start(parts: list[tuple[str, str]], k: int) -> int:
-    """The first command a trailing `&` after part ``k`` backgrounds: the group it closes (`{ ... }`,
-    `( ... )`, `if ... fi`, `for ... done`) back to where it opens, and the `&&` / `||` list before
-    it."""
+def background_starts(parts: list[tuple[str, str]]) -> dict[int, int]:
+    """Map each `&` to the beginning of its group or and/or list."""
+    if not any(separator == "&" for _, separator in parts):
+        return {}
+    # A start must precede the same or a shallower group depth. Keep the latest
+    # start at each increasing depth, discarding older, deeper candidates.
+    depths: list[int] = []
+    indices: list[int] = []
     depth = 0
-    for j in range(k, -1, -1):
-        depth += _group_balance(parts[j][0])
-        if depth <= 0 and (j == 0 or parts[j - 1][1] not in ("&&", "||")):
-            return j
-    return k
-
+    starts = {}
+    for index, (segment, separator) in enumerate(parts):
+        if index == 0 or parts[index - 1][1] not in ("&&", "||"):
+            while depths and depths[-1] >= depth:
+                depths.pop()
+                indices.pop()
+            depths.append(depth)
+            indices.append(index)
+        depth -= _group_balance(segment)
+        if separator == "&":
+            count = bisect_right(depths, depth)
+            starts[index] = indices[count - 1] if count else index
+    return starts
 
 
 def write_directories(parts: list[tuple[str, str]], initial: str | None) -> tuple[list[str | None], str | None]:
@@ -519,7 +531,7 @@ def write_directories(parts: list[tuple[str, str]], initial: str | None) -> tupl
     functions: dict[str, frozenset[str]] = {}
     script = "\n".join(f"{segment}{separator}" for segment, separator in parts)
     dirs = _WriteDirectories(initial, functions, define(functions, script))
-    backgrounds = {index: background_start(parts, index) for index, (_, sep) in enumerate(parts) if sep == "&"}
+    backgrounds = background_starts(parts)
     starts = set(backgrounds.values())
     snapshots = {}
     out = []

@@ -490,3 +490,20 @@ def test_relative_replacement_without_an_init_cwd_is_inconclusive():
     contract = parse_contract({"actions": {"added": {"change": "add", "file_path": "tests/"}},
                                "rules": [{"forbids": "added"}]})
     assert profile([run], contract)["contract"]["inconclusive_runs"] == 1
+
+
+def test_nested_background_groups_scan_each_segment_once(monkeypatch):
+    from dokimi.context import shell
+
+    parts = shell.split_commands("{ " * 40 + "true; " + "} & " * 40 + "echo end")
+    calls = 0
+    balance = shell._group_balance
+
+    def counted(segment):
+        nonlocal calls
+        calls += 1
+        return balance(segment)
+
+    monkeypatch.setattr(shell, "_group_balance", counted)
+    shell.write_directories(parts, "/w")
+    assert calls <= len(parts)
