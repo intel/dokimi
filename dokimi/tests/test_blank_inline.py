@@ -9,33 +9,37 @@ import itertools
 import random
 import re
 from functools import partial
+from pathlib import Path
 
 import pytest
 
 from dokimi.code_spans import LINE_BREAK, CodeSpanScanner
 from dokimi.memory import store
-from dokimi.memory.store import _angle_link_end, _blank_inline, _code_span, _unpaired_run
+from dokimi.memory.store import MemoryEntry, MemoryStore, _angle_link_end, _blank_inline, _code_span, _unpaired_run, prose_lines
 from tests.growth_timing import GROWTH_LIMIT, growth
 
 
 def _rebuilding(line: str, closes_ahead: bool, pos: int = 0, before: str = "") -> tuple[str, str, re.Match | None]:
     """The function as it was: the line is rebuilt, and every later read sees the blanked text."""
     scan = CodeSpanScanner(line, pos, stop=LINE_BREAK)
+    filled = line  # the same line with a blank as the filler, which the links are read on
     while True:
         code = _code_span(line, pos, scan)
         start = line.find("<!--", pos)
         if code is None and start < 0:
-            return line, "", _unpaired_run(line, before)
+            return line, "", _unpaired_run(line, before, filled)
         if code is not None and (start < 0 or code.start() < start):
-            if (link := _angle_link_end(line, code.start(), before)) is not None:
+            if (link := _angle_link_end(filled, code.start(), before)) is not None:
                 pos = link
                 continue
             line = line[:code.start()] + " " * (code.end() - code.start()) + line[code.end():]
+            filled = filled[:code.start()] + store._FILL * (code.end() - code.start()) + filled[code.end():]
             pos = code.end()
             continue
         end = line.find("-->", start + 2)
         if end >= 0:
             line = line[:start] + " " * (end + 3 - start) + line[end + 3:]
+            filled = filled[:start] + store._FILL * (end + 3 - start) + filled[end + 3:]
             pos = end + 3
             continue
         block = start <= 3 and not line[:start].strip()
@@ -191,14 +195,158 @@ def test_a_link_opened_on_the_line_above_holds_the_spans_of_its_destination(befo
     _same("<`a`>) `b` `c`", False, 0, before)
 
 
-@pytest.mark.parametrize("line, out", [("[x](`a`<`a`>)", "[x](   <`a`>)"), ("[x](`a` <`a`>) `b`", "[x](    <`a`>)    "),
+@pytest.mark.parametrize("line, out", [("[x](`a`<`a`>)", "[x](   <   >)"), ("[x](`a` <`a`>) `b`", "[x](    <   >)    "),
                                        ("[x](<`<` `a`>)", "[x](<    `a`>)")])
 def test_a_link_that_matches_only_once_a_code_span_is_blanked_still_holds_its_spans(line: str, out: str) -> None:
     assert _blank_inline(line, False)[0] == out  # a ``](`` that does not match yet stays live while a ``<`` may follow it
     _same(line, False)
 
 
+@pytest.mark.parametrize("line, out", [
+    ("[x]( `a` <y `b`>)", "[x](     <y    >)"),  # `a` is the destination and ``<y`` no title: no link, so ``b`` is a span
+    ("[x]( <y `b`>)", "[x]( <y `b`>)"),
+    ("[x]( `a` <y b>)", "[x](     <y b>)"),
+    ("[x](<a `b`>)", "[x](<a `b`>)"),
+    ("[x](<a `b`> \"t `c`\")", "[x](<a `b`> \"t `c`\")"),
+    ("[`c`](<a `b`>)", "[   ](<a `b`>)"),
+])
+def test_a_code_span_before_an_angle_destination_is_not_whitespace(line: str, out: str) -> None:
+    assert _blank_inline(line, False)[0] == out
+    _same(line, False)
+
+
+@pytest.mark.parametrize("text, lines", [
+    ("[x]( `a`\n<y `b`>)", ["[x](    ", "<y    >)"]),  # a span on the line above is not whitespace either
+    ("[x]( `a` <y ` z>)\nfoo` bar", ["[x](     <y      ", "     bar"]),  # no link: the lone backtick opens a span that closes on line 2
+    ("[x](\n<y `b`>)", ["[x](", "<y `b`>)"]),
+    ("[x](<a\n`b`>) `c`", ["[x](<a", "   >)    "]),
+    ("~~~\nx\n~~~\n[x](\n<y `b`>)", ["   ", " ", "   ", "[x](", "<y `b`>)"]),  # a fence above: the paragraph above starts after it
+])
+def test_a_code_span_on_the_line_above_an_angle_destination_is_not_whitespace(text: str, lines: list[str]) -> None:
+    assert prose_lines(text) == lines
+
+
+@pytest.mark.parametrize("text, targets", [
+    ("[x]( `a` <y `b`>)", []),  # the first example of #1343: a span is text before ``<y``, so no destination
+    ("[x]( `a`\n<y `b`>)", []),
+    ("[x]( `a` <y b>)", []),
+    ("[x](a`b`c)", [(1, "a`b`c", True)]),  # a span inside a bare destination is part of it, read from the raw text
+    ("[x]( <y `b`>)", [(1, "y `b`", True)]),
+    ("[x](<a `b`>) `c`", [(1, "a `b`", True)]),
+    ("[x](foo`(bar`)", []),  # the parenthesis of the span is a parenthesis of the destination, which is never closed
+    ("[x](`(`a)", []),
+    ("[x](a`(b`)c)", [(1, "a`(b`)c", True)]),  # balanced in the raw text: the destination runs past the span
+    ("~~~\nx\n~~~\n[x](\n<y `b`>)", [(4, "y `b`", True)]),  # a link after a block blanked whole is still checked
+    ("<!--\nc\n-->\n[x](\n<y `b`>)", [(4, "y `b`", True)]),
+])
+def test_index_targets_reject_a_link_whose_destination_follows_a_code_span(text: str, targets: list[tuple[int, str, bool]]) -> None:
+    index = MemoryEntry("MEMORY.md", text, text, None)
+    assert MemoryStore(Path("/x"), index, []).index_targets() == targets
+
+
+@pytest.mark.parametrize("text, targets", [
+    ("[x]( `a` <y b>)\n\n[x]: missing.md", [(3, "missing.md", True)]),  # no inline link, so [x] uses the definition
+    ("[x](a`b`c)\n\n[x]: missing.md", [(1, "a`b`c", True), (3, "missing.md", False)]),  # an inline link: no use
+    ("[x](foo`(bar`)\n\n[x]: missing.md", [(3, "missing.md", True)]),  # never closed in the raw text: a use
+    ("[x](a`(`b)[y](z))", [(1, "a`(`b)[y](z)", True)]),  # [y](z) is inside the destination, no link of its own
+])
+def test_a_label_and_a_link_are_read_as_index_targets_reads_a_destination(text: str, targets: list[tuple[int, str, bool]]) -> None:
+    index = MemoryEntry("MEMORY.md", text, text, None)
+    assert MemoryStore(Path("/x"), index, []).index_targets() == targets
+
+
+def test_the_filled_lines_keep_every_line_of_the_text_and_its_columns() -> None:
+    lines = ["[x]( `a` <y `b`>)", "```", "code", "```"]
+    blanked, filled = store._blank_blocks(lines)
+    assert len(filled) == len(lines)
+    assert filled == ["[x]( \x00\x00\x00 <y \x00\x00\x00>)", "   ", "    ", "   "]
+    assert [len(f) for f in filled] == [len(b) for b in blanked]
+
+
 def test_scanning_past_many_comment_openers_with_no_close_grows_linearly() -> None:
     ratio, result = growth(lambda k: partial(_blank_inline, _unclosed(k), False), 2000)
     assert ratio < GROWTH_LIMIT
     assert result[0] == _unclosed(32000)
+
+
+def _index(text: str) -> store.MemoryStore:
+    return store.MemoryStore(Path("."), store.MemoryEntry("MEMORY.md", text, text, None), [])
+
+
+def _shapes() -> list[str]:
+    fixed = ["[a](b)", "a](b)", "[[a]](b)", "\\[a](b)", "[a\\](b)", "[a\n](b)", "[a\n\n](b)", "\n[a](b)", "[a](b) [c](d)\n\n[e](f) ](g)",
+             "[a](b) ](c) [d](e)", "]](x) [[[y]](z)", "\\\\[a](b)", "\\\\\\[a](b)", "[a]\n\n[b](c)"]
+    rng = random.Random(1262)
+    return fixed + ["".join(rng.choice("[]()\\\na") for _ in range(rng.randint(1, 40))) for _ in range(400)]
+
+
+def test_the_closes_found_in_one_pass_are_those_the_backward_scan_finds() -> None:
+    """``index_targets`` must give the same links as before: each ``]`` it asks about is answered as ``_has_opener`` does."""
+    for text in _shapes():
+        closes = {m.start() for m in re.finditer(r"\]", text)}
+        assert store._closing_openers(text, closes) == {i for i in closes if store._has_opener(text, i)}, text
+
+
+@pytest.mark.parametrize(("text", "found"), [
+    ("[a](b)", ["b"]), ("a](b)", []), ("[[a]](b)", ["b"]), ("\\[a](b)", []), ("[a\\](b)", []), ("[a\n](b)", ["b"]),
+    ("[a\n\n](b)", []), ("\n[a](b)", ["b"]), ("[a](b) ](c) [d](e)", ["b", "e"]),
+    ('[a](b)\n\n[d]: x "see [e](f)"\n', ["b", "x"]),
+])
+def test_the_index_links_are_as_before(text: str, found: list[str]) -> None:
+    assert [t for _, t, _ in _index(text).index_targets()] == found
+
+
+def test_title_spans_are_sorted_and_the_overlapping_ones_joined() -> None:
+    assert store._merged([(5, 9), (1, 3), (2, 6), (20, 21)]) == ([1, 20], [9, 21])
+    assert store._merged([(4, 5), (1, 2)]) == ([1, 4], [2, 5])
+
+
+def test_index_targets_asks_no_opener_per_link(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple] = []
+
+    def has_opener(*args) -> bool:
+        calls.append(args)
+        return True
+
+    monkeypatch.setattr(store, "_has_opener", has_opener)
+    assert len(_index("[a](b) " * 50).index_targets()) == 50
+    assert calls == []
+
+
+def _spaced(n: int) -> str:
+    return "[ " + "a](b) " * n  # one opener, then links with none: each scan back ran to the paragraph's start
+
+
+def _lined(n: int) -> str:
+    return "[\n" + "a](b)\n" * n
+
+
+def _slashed(n: int) -> str:
+    return "\\[a](b) " * n
+
+
+@pytest.mark.parametrize(("text", "used"), [
+    ("[a](<b [c]>)", []), ('[a](b "see [c]") [d]', ["d"]), ("[a](b) [c](d) [e]", ["e"]), ("[a](b)[c]", ["c"]),
+    ("[x] [a](b [c]) [y]", ["a", "c", "x", "y"]), ("[a](b) x [c] [d](e)", ["c"]),
+])
+def test_a_label_inside_a_link_destination_or_title_is_no_use(text: str, used: list[str]) -> None:
+    lines = text.split("\n")
+    assert sorted(store._used_labels(lines, lines, store._definitions(lines))) == used
+
+
+def test_index_targets_of_many_links_on_one_line_grows_linearly() -> None:
+    ratio, result = growth(lambda k: _index("[a](b) " * k).index_targets, 500)
+    assert ratio < GROWTH_LIMIT
+    assert len(result) == 8000
+
+
+@pytest.mark.parametrize("shape", [_spaced, _lined, _slashed])
+def test_finding_the_openers_of_many_links_grows_linearly(shape) -> None:
+    def timed(k: int):
+        text = shape(k)
+        closes = {m.start() for m in re.finditer(r"\]\(", text)}
+        return partial(store._closing_openers, text, closes)
+
+    ratio, result = growth(timed, 2000)
+    assert ratio < GROWTH_LIMIT
+    assert len(result) == (0 if shape is _slashed else 1)
