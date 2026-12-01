@@ -124,6 +124,19 @@ def test_an_unknown_run_id_with_no_runs_root_names_the_missing_root(root):
         resolve("r-2", "eval", flag="--eval")
 
 
+@pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="needs POSIX permissions, not root")
+def test_a_runs_root_that_cannot_be_listed_is_not_read_as_no_run(root):
+    """docs/runs.md exit codes: "or a runs root that cannot be listed" exits 2, saying so."""
+    root.chmod(0)
+    try:
+        with pytest.raises(InputError, match=r"^--eval nightly-7: no file of that name, and the runs root "
+                                             r"results/ cannot be listed, so no run can be looked up "
+                                             r"\(cannot list: Permission denied\)$"):
+            resolve("nightly-7", "eval", flag="--eval")
+    finally:
+        root.chmod(0o755)
+
+
 def test_a_run_id_two_runs_have_names_both(root):
     """docs/runs.md: "and so does one that two runs have (two --out-dir runs that shared a DOKIMI_RUN_ID)"."""
     _run(root, "r-1", "eval", out_dir=root / "a")

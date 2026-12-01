@@ -50,7 +50,8 @@ def resolve(ref: str, kind: str, *, flag: str) -> str:
     whose ``run.json`` has it as ``run_id`` or ``name``; a directory that is no run is ``ref``.
 
     Raises:
-        InputError: no run has that ``run_id`` or name (or there is no runs root), or two have;
+        InputError: no run has that ``run_id`` or name (or there is no runs root, or it cannot be
+            listed), or two have;
             the run has not ended ``complete`` (its artifacts may cover part of it: their path
             still reads them); its ``run.json`` is not a regular file, cannot be read or does
             not meet ``run.v1``; it
@@ -127,6 +128,10 @@ def _find_run(ref: str, named: str, *, is_dir: bool) -> _Run | None:
         return _checked(*matches[0], named)
     if is_dir:
         return None
+    unlisted = next((u for u in result.unreadable if u.path == Path(".")), None)
+    if unlisted:  # the scan saw nothing at all, as runs show RUN_ID says
+        raise InputError(f"{named}: no file of that name, and the runs root {plain(str(root))}/ cannot "
+                         f"be listed, so no run can be looked up ({plain(unlisted.reason)})")
     where = f"no file of that name, and no run under {plain(str(root))}/ has it as its run_id or name"
     if result.unreadable:
         first = result.unreadable[0]
