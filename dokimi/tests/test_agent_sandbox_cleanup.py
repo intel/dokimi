@@ -90,8 +90,8 @@ def test_cleanup_on_a_platform_without_descriptor_walks_still_removes_the_tree(m
     ws = AgentWorkspace.create()
     (ws.work / "sub").mkdir()
     (ws.work / "sub" / "a.txt").write_text("a", encoding="utf-8")
-    monkeypatch.delattr(os, "O_NOFOLLOW")
-    monkeypatch.delattr(os, "O_DIRECTORY")
+    monkeypatch.delattr(os, "O_NOFOLLOW", raising=False)
+    monkeypatch.delattr(os, "O_DIRECTORY", raising=False)
     try:
         ws.cleanup()
         assert not ws.root.exists()
