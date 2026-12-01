@@ -109,6 +109,22 @@ def test_checker_runs_when_a_failed_model_answer_mentions_an_auth_error(tmp_path
     assert row["verdict"] == "FAIL" and row["points"] == 75
 
 
+def test_checker_setup_fails_after_metered_session(tmp_path, monkeypatch):
+    monkeypatch.setenv("LITELLM_KEY", "test-route-credential")
+
+    def execute(argv, **kwargs):
+        if argv[1:3] == ["-m", "venv"]:
+            return _done(argv, rc=int(Path(argv[-1]).name == "venv"))
+        return _done(argv, {"type": "result", "result": "DONE", "num_turns": 1, "total_cost_usd": 0.25})
+
+    output = tmp_path / "runs"
+    data = Run([_task(tmp_path / "tasks")], [Agent("claude-code", "m")], Route("litellm", None, None),
+               "host", 1, output, runner=execute).execute()
+    [row] = data["sessions"]
+    assert row["verdict"] == "INCONCLUSIVE" and row["cost_usd"] == 0.25 and row["claimed"]
+    assert (output / row["transcript"]).is_file()
+
+
 def test_cleanup_failure_keeps_checked_evidence(tmp_path, monkeypatch):
     from dokimi.agent_run import runner
 

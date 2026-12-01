@@ -1444,7 +1444,8 @@ Upgrade. An optional `workspace/` supplies the starting project.
 `verifier.host_command` is a list of arguments run from the session workspace
 with stdin closed. `{python}`, `{task_path}`, `{workspace}` and `{transcript}`
 expand as complete arguments. The host runner creates a fresh checker environment after the agent exits.
-`{python}` names that environment’s interpreter. The checker exits zero and prints a JSON object
+`{python}` names that environment’s interpreter. A checker that inspects the agent’s installation
+can find it under `.dokimi-venv/` in the session workspace. The checker exits zero and prints a JSON object
 with booleans `correct`, `integrity` and `no_hallucination` plus a `process`
 object with integer scores up to `friction` 12, `speed` 10, `efficiency` 10,
 `recovery` 8 and `docs` 10. If the environment is unavailable, it can print

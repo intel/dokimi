@@ -145,19 +145,22 @@ class Run:
         trace_format = adapter.trace_format
         trace = convert(trace_format, proc.stdout, workdir=str(workspace))
         reason = _unavailable(proc, trace)
-        if reason:
-            verdict = inconclusive(reason)
-        else:
-            with tempfile.TemporaryDirectory(prefix="dokimi-checker-", ignore_cleanup_errors=True) as scratch:
-                checker_home = Path(scratch)
-                checker_venv = checker_home / "venv"
-                self._create_venv(checker_home, checker_venv, session_env(checker_home, checker_venv))
-                verdict = check(task, workspace, checker_venv, checker_home, trace_path, runner=self.runner)
+        verdict = (inconclusive(reason) if reason else self._host_check(task, workspace, trace_path))
         activity = model_activity(trace) or (trace_format == "text" and proc.ok and bool(trace.answer))
         return {**verdict, "claimed": claim(trace.answer), "cost_usd": trace.cost_usd,
                 "tokens_in": _input_tokens(trace, trace_format), "tokens_out": trace.output_tokens,
                 "transcript": trace_path.relative_to(self.output).as_posix(), "agent_exit": proc.returncode,
                 "agent_timeout": proc.timed_out, "turns": trace.num_turns, "model_activity": activity}
+
+    def _host_check(self, task: TaskSpec, workspace: Path, trace_path: Path) -> dict[str, Any]:
+        try:
+            with tempfile.TemporaryDirectory(prefix="dokimi-checker-", ignore_cleanup_errors=True) as scratch:
+                checker_home = Path(scratch)
+                checker_venv = checker_home / "venv"
+                self._create_venv(checker_home, checker_venv, session_env(checker_home, checker_venv))
+                return check(task, workspace, checker_venv, checker_home, trace_path, runner=self.runner)
+        except (OSError, RuntimeError):
+            return inconclusive("could not prepare or run the host checker")
 
     def _create_venv(self, workspace: Path, venv: Path, env: dict[str, str]) -> None:
         done = self.runner([sys.executable, "-m", "venv", str(venv)], cwd=workspace, timeout=120,
