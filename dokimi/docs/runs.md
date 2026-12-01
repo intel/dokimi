@@ -301,6 +301,34 @@ saved baseline skill/a@main -> 20261029T140211Z-3f9a0c1e (1 artifact); before: 2
   store: `runs baseline` does not read or change them. `runs gc --keep-baselines`
   keeps the runs of both.
 
+### Reading a baseline: `baseline:NAME`
+
+A command that reads a baseline file takes `baseline:NAME` in its place
+([#94](https://github.com/intel/dokimi/issues/94) §2.3). It reads the artifact of
+the command's kind in the run the baseline points to, under the runs root:
+
+| Command | Reads from the run |
+| --- | --- |
+| `arms plugin-delta --baseline` | the `arms.v1` artifact |
+| `docs compare --baseline` | the `docs_run.v1` snapshot (`docs check` writes it to `baselines/` unless `--out` puts it under the root) |
+| `repo scan --baseline` | the `repo_readiness.v1` report; the report's `baseline.source` is its path |
+| `baseline compare --baseline` | the `eval.v1` artifact; `baselines/eval/manifest.json` is not read, and `saved` is when the pointer was saved |
+
+```text
+$ python cli.py runs baseline save main 20261028T093512Z-77c2e0b4
+$ python cli.py arms plugin-delta --baseline baseline:main --plugin-json results/arms/plugin.json
+```
+
+- It exits 2 when there is no runs root, the name is not a baseline name, no
+  baseline has that name (one that matches a saved one only in case is named, as `rm`
+  names it), or the pointer cannot be read or holds no run id. It exits 2 as well when
+  the run has no artifact of that kind (removed since the save, say) or more than one:
+  the message names up to three of them, and the one to compare against is then given
+  by its path.
+- A value without the prefix is a path, as before; a file whose name starts with
+  `baseline:` is given as `./baseline:...`.
+- A run id (`--baseline RUN`, the registry's `RUN|baseline:NAME|FILE`) is not read yet.
+
 ## Exit codes
 
 | Case | Exit |

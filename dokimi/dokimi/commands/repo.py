@@ -448,9 +448,10 @@ def register(sub, positive_int, eval_sub) -> None:
                         "are checked against its site-packages. Needs --typecheck")
     scan_p.add_argument("--out", default=None, help="Write the repo_readiness.v1 report to this file")
     scan_p.add_argument("--json", action="store_true", help="Print cli_output.v1 on stdout (the full report under data)")
-    scan_p.add_argument("--baseline", default=None, metavar="FILE",
-                        help="An earlier repo_readiness.v1 report (--out): --fail-on fail then fails only on a "
-                        "claim that report does not also fail")
+    scan_p.add_argument("--baseline", default=None, metavar="baseline:NAME|FILE",
+                        help="An earlier repo_readiness.v1 report (--out), or baseline:NAME for the one of the run "
+                        "a runs baseline points to: --fail-on fail then fails only on a claim that report does "
+                        "not also fail")
     cli_flags.add(scan_p, "fail_on", "--fail-on", choices=("fail",), default=None,
                   help="fail: exit 1 when any claim fails, an also_scan file is missing, a guidance file "
                   "or Bazel build input cannot be read, or no guidance file matched (for a CI gate)")

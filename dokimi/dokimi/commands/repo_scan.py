@@ -272,18 +272,22 @@ def _scan_gate(payload: dict, gate: bool) -> None:
 
 
 def baseline_from(args: argparse.Namespace, payload: dict) -> None:
-    """--baseline FILE: mark the fail claims that earlier report also fails; a file that cannot be read is exit 2."""
+    """--baseline FILE|baseline:NAME: mark the fail claims that earlier report also fails; a file that cannot be read
+    is exit 2. A baseline's name reads the repo_readiness.v1 report of the run it points to, and records its path."""
     from dokimi.repos.l0.config import apply_baseline
+    from dokimi.runs.baseline import REF_PREFIX, resolve_ref
 
     if not getattr(args, "baseline", None):
         return
-    doc = read_json_input(args.baseline, flag="--baseline")
+    named = args.baseline.startswith(REF_PREFIX)
+    source = str(resolve_ref(args.baseline, "repo_readiness")) if named else args.baseline  # a path as given
+    doc = read_json_input(source, flag="--baseline")
     doc = doc.get("data", doc) if isinstance(doc, dict) and doc.get("schema_version") == "cli_output.v1" else doc
     if not isinstance(doc, dict) or not isinstance(doc.get("claims"), list):
-        raise InputError(f"--baseline {args.baseline}: not a repo_readiness.v1 report (no claims list)")
+        raise InputError(f"--baseline {source}: not a repo_readiness.v1 report (no claims list)")
     if not all(isinstance(c, dict) for c in doc["claims"]):
-        raise InputError(f"--baseline {args.baseline}: every entry of claims must be an object")
-    apply_baseline(payload, doc, args.baseline)
+        raise InputError(f"--baseline {source}: every entry of claims must be an object")
+    apply_baseline(payload, doc, source)
 
 
 def scan_subjects(payload: dict) -> list[dict]:

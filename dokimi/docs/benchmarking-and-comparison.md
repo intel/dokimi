@@ -57,6 +57,9 @@ python cli.py docs compare \
   --out-md reports/compare.md
 ```
 
+`--baseline baseline:NAME` reads the `docs_run.v1` snapshot of the run a
+[runs baseline](runs.md#reading-a-baseline-baselinename) points to.
+
 The compare command computes candidate-minus-baseline deltas and, when `--spec`
 is passed, applies configured regression thresholds. Both snapshots must come
 from the same docs corpus definition, otherwise the deltas are meaningless.
@@ -897,6 +900,10 @@ python cli.py baseline compare \
   --baseline onetbb-gpt55-docs \
   --eval results/onetbb_candidate/eval/onetbb.json
 ```
+
+`--baseline baseline:NAME` compares against the `eval.v1` artifact of the run a
+[runs baseline](runs.md#reading-a-baseline-baselinename) points to instead of an entry of
+the manifest.
 
 When the answer or judge model recorded in the baseline differs from the
 current eval's, `compare` prints a warning naming both before the table: the score changes then
