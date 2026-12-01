@@ -148,7 +148,7 @@ def cmd_subjects_run(args: argparse.Namespace) -> None:
 
     baseline_arm, questions = _run_plan(descriptor, args)
     _refuse_copies_into_a_run(args)
-    _refuse_work_in_another_run(args)
+    _refuse_work_in_another_run(args, work_tasks)
     with open_run(runs_root().path, out_dir=args.out_dir) as run:
         scorecard = _run_subject(run, descriptor, args, baseline_arm=baseline_arm, questions=questions,
                                  work_tasks=work_tasks, novelty=(novelty_artifacts, novelty_sources))
@@ -267,17 +267,18 @@ def _refuse_copies_into_a_run(args: argparse.Namespace) -> None:
                              "give --out / --out-md a file outside every run directory")
 
 
-def _refuse_work_in_another_run(args: argparse.Namespace) -> None:
+def _refuse_work_in_another_run(args: argparse.Namespace, tasks: list) -> None:
     """A --work-output-dir in (or under) a directory holding a ``run.json`` would replace that run's listed task_runs;
-    so would a symlink anywhere in it into one (task-runs.json, a cell directory: the writes follow it)."""
+    so would a path the work writes there (task-runs.json, a cell directory) that is a symlink into one."""
     from dokimi.runs.rundir import RUN_FILE
 
     if not args.work_output_dir:
         return
     work_dir = Path(args.work_output_dir)
     try:
-        inside = any((parent / RUN_FILE).exists()
-                     for real in _resolved_tree(work_dir) for parent in (real, *real.parents))
+        # resolved: a '..' or a symlink may lead into one
+        reals = [path.resolve() for path in _work_paths(work_dir, tasks, args)]
+        inside = any((parent / RUN_FILE).exists() for real in reals for parent in (real, *real.parents))
     # A symlink loop raises RuntimeError before Python 3.13.
     except (OSError, RuntimeError) as exc:
         raise InputError(f"cannot resolve --work-output-dir {work_dir}: {exc}") from exc
@@ -286,17 +287,18 @@ def _refuse_work_in_another_run(args: argparse.Namespace) -> None:
                          "to <run directory>/work) or give a directory outside every run directory")
 
 
-def _resolved_tree(root: Path):
-    """``root`` and every path reachable under it, resolved (a '..' or a symlink may lead elsewhere); each
-    directory once, so a symlink loop ends."""
-    seen: set[Path] = set()
-    todo = [root.resolve()]
-    while todo:
-        real = todo.pop()
-        yield real
-        if real.is_dir() and real not in seen:
-            seen.add(real)
-            todo.extend(child.resolve() for child in real.iterdir())
+def _work_paths(work_dir: Path, tasks: list, args: argparse.Namespace) -> list[Path]:
+    """The paths the work writes under ``work_dir``: its task_runs files and each cell's directory with the
+    directories leading to it (not what a cell finds inside an earlier cell's directory)."""
+    from dokimi.harnesses.runner import cell_output_dir
+
+    paths = [work_dir, work_dir / TASK_RUNS_FILE, work_dir / TASK_RUNS_REPORT]
+    for task in tasks:
+        for harness in _work_harnesses(args):
+            for rep in range(1, max(1, args.work_repeats) + 1):
+                cell = cell_output_dir(work_dir, task.name, harness, rep)
+                paths += [cell.parent.parent, cell.parent, cell]
+    return paths
 
 
 def _save_scorecard(scorecard: dict, out_json: Path | None, out_md: Path | None) -> None:

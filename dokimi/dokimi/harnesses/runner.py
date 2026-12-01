@@ -85,7 +85,7 @@ class TaskSuiteRunner:
             for harness_id in self.harnesses:
                 for rep in range(1, repeats + 1):
                     harness = self._create(harness_id)
-                    output_dir = self.output_root / task.name / _safe_id(harness_id) / f"run{rep}"
+                    output_dir = cell_output_dir(self.output_root, task.name, harness_id, rep)
                     # Isolate each cell: a harness crash (docker build/exec error,
                     # bad config) must not abort the whole sweep and discard every
                     # completed cell — record it as a failed row and continue.
@@ -577,6 +577,11 @@ def _error_result(harness_id: str, task: TaskSpec, output_dir: Path, exc: Except
                                     metadata={"task": task.name})],
         metrics={"error": f"{type(exc).__name__}: {exc}"},
     )
+
+
+def cell_output_dir(output_root: Path, task_name: str, harness_id: str, rep: int) -> Path:
+    """Where one work cell (a task, a harness, a repeat) writes, under ``output_root``."""
+    return output_root / task_name / _safe_id(harness_id) / f"run{rep}"
 
 
 def _safe_id(value: str) -> str:

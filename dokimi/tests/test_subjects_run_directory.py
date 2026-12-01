@@ -351,6 +351,26 @@ def test_a_work_path_symlinked_into_an_earlier_run_is_refused_before_any_cell_ru
     assert sorted((p.as_posix(), p.read_bytes()) for p in (tmp_path / "results").rglob("*") if p.is_file()) == earlier
 
 
+def test_a_symlink_inside_an_earlier_cells_workspace_is_no_refusal(subject, tmp_path, monkeypatch):
+    """Only the paths the work writes are checked: a reused --work-output-dir whose old cell workspace links out
+    to a tree holding a run, or has an unreadable directory, still runs."""
+    _with_a_passing_task(subject, tmp_path, monkeypatch)
+    monkeypatch.setenv("DOKIMI_RUN_ID", "run-a")
+    _run(monkeypatch, "subjects", "run", str(subject), "--work-harnesses", "codex")
+    workspace = tmp_path / "scratch" / "task-one" / "codex" / "run1" / "work"
+    (workspace / "locked").mkdir(parents=True)
+    (workspace / "ref").symlink_to(tmp_path / "results")
+    (workspace / "locked").chmod(0)
+    monkeypatch.setenv("DOKIMI_RUN_ID", "run-new")
+    try:
+        _run(monkeypatch, "subjects", "run", str(subject), "--work-harnesses", "codex", "--work-output-dir", "scratch")
+    finally:
+        (workspace / "locked").chmod(0o700)
+
+    assert load_artifact("run", tmp_path / "results" / "run-new" / "run.json")["status"] == "complete"
+    assert (tmp_path / "scratch" / "task-runs.json").is_file()
+
+
 def test_a_stop_during_the_work_keeps_the_verdicts_of_the_cells_before_it(subject, tmp_path, monkeypatch):
     """docs/run-directories.md: a stop leaves "the cells left" not_run, so a work cell that finished before it
     keeps its verdict."""
