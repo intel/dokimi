@@ -364,7 +364,7 @@ def test_an_arm_that_answered_nothing_is_an_infra_error(subject, tmp_path):
     cell = MatrixCellDescriptor(name="cell-a", model="m", provider="openai", harness="arms-runner")
     arms = tmp_path / "arms.json"
     arms.write_text(json.dumps({"model": "m-resolved", "answers": [
-        {"question_id": "q1", "arms": {"baseline": {"answer": "x"}, "docs": {"answer": None, "error": "429"}}},
+        {"question_id": "q1", "arms": {"baseline": {"answer": "x"}, "docs": {"answer": "partial", "error": "429"}}},
         {"question_id": "q2", "arms": {"baseline": {"answer": "y"}, "docs": {"answer": "", "error": None}}},
     ]}), encoding="utf-8")
     with open_run(tmp_path, out_dir=tmp_path / "r") as run:
