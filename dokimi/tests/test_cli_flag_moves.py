@@ -563,3 +563,9 @@ def test_migrated_answer_provider_hints_cover_the_model_reference_leaves():
                     yield from model_ref_leaves(child, (*path, name))
 
     assert set(cli_flags.MODEL_MOVED_LEAVES) == set(model_ref_leaves(cli.build_parser()))
+
+
+@pytest.mark.parametrize("next_option", ["--model", "--", "-h"])
+def test_a_provider_without_a_value_does_not_absorb_the_next_option(next_option):
+    argv = ["answers", "generate", "--provider", next_option, "gpt-4o"]
+    assert cli_routes.moved_flags_argv(argv) is None

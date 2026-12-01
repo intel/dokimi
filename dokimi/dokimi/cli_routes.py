@@ -569,7 +569,7 @@ def _joined_flag_spans(tokens: list[str], join: FlagJoin) -> list[tuple[int, int
             if equals:
                 spans.append((i, 1, name, value))
                 i += 1
-            elif i + 1 < len(tokens):
+            elif i + 1 < len(tokens) and _is_plain(tokens[i + 1]):
                 spans.append((i, 2, name, tokens[i + 1]))
                 i += 2
             else:
