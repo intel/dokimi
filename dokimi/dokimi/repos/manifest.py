@@ -157,7 +157,7 @@ class RepoManifest:
         return self.eval_dir, self.tasks
 
     def in_eval_dir(self, path: str) -> bool:
-        return self.eval_dir is not None and _is_within(path, self.eval_dir)
+        return self.eval_dir is not None and is_within(path, self.eval_dir)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -426,7 +426,7 @@ def _check_eval_paths(tree: RepoTree, manifest: RepoManifest, report: RepoCheckR
         return
     if not tree.is_dir(eval_dir):
         report.errors.append(f"eval_dir does not exist: {eval_dir}")
-    elif not _is_within(manifest.path, eval_dir):
+    elif not is_within(manifest.path, eval_dir):
         report.warnings.append(
             f"manifest {manifest.path} is outside eval_dir {eval_dir}, "
             "so it stays visible to the agent"
@@ -435,7 +435,7 @@ def _check_eval_paths(tree: RepoTree, manifest: RepoManifest, report: RepoCheckR
         report.errors.append(f"image/dockerfile does not exist: {manifest.image.dockerfile}")
     if manifest.explore_tasks and not tree.is_dir(manifest.explore_tasks):
         report.errors.append(f"explore_tasks does not exist: {manifest.explore_tasks}")
-    elif manifest.explore_tasks and not _is_within(manifest.explore_tasks, eval_dir):
+    elif manifest.explore_tasks and not is_within(manifest.explore_tasks, eval_dir):
         report.errors.append(
             f"explore_tasks {manifest.explore_tasks} is outside eval_dir {eval_dir}; "
             "its reference answers would be visible to the agent"
@@ -464,7 +464,7 @@ def _check_guidance(tree: RepoTree, manifest: RepoManifest, report: RepoCheckRep
 
 def _check_tasks(tree: RepoTree, manifest: RepoManifest, files: list[str], report: RepoCheckReport) -> None:
     eval_dir, tasks = manifest.run_paths()
-    if not _is_within(tasks, eval_dir):
+    if not is_within(tasks, eval_dir):
         report.errors.append(
             f"tasks {manifest.tasks} is outside eval_dir {manifest.eval_dir}; "
             "task content would be visible to the agent"
@@ -723,5 +723,5 @@ def _norm(path: str) -> str:
     return PurePosixPath(path).as_posix().removeprefix("./").rstrip("/") or "."
 
 
-def _is_within(path: str, directory: str) -> bool:
+def is_within(path: str, directory: str) -> bool:
     return directory == "." or path == directory or path.startswith(directory.rstrip("/") + "/")

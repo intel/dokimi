@@ -450,7 +450,7 @@ def test_an_answers_file_of_a_knowledge_run_stamps_its_run_intent(tmp_path):
     out = tmp_path / "answers.json"
     args = build_parser().parse_args(["answers", "generate", "--product", "oneTBB", "--questions",
                                       str(questions), "--doc-source", "none", "--provider", "amazon-bedrock",
-                                      "--model", "claude-haiku-5-5", "--output", str(out)])
+                                      "--model", "claude-haiku-5-5", "--out", str(out)])
     with mock.patch("dokimi.eval.answerer.Answerer.generate_answers", return_value=[]):
         args.func(args)
     assert json.loads(out.read_text(encoding="utf-8"))["run_intent"] == "knowledge"

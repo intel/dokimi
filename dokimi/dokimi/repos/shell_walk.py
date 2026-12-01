@@ -20,7 +20,7 @@ import shlex
 from collections.abc import Sequence
 from typing import NamedTuple
 
-from dokimi.text_spans import HeredocPattern
+from dokimi.text_spans import HEREDOC_WORD, HeredocPattern
 
 from .event_format import plain_path
 from .shell_functions import Functions, define, may_change_posix
@@ -30,16 +30,16 @@ from .shell_redirects import (
 from .shell_search import Searched, cuts_lines, passes_through, prints_nothing, search_program, searched_files
 from .shell_sed import sed_files
 from .shell_split import split_script
-from .shell_words import (_ASSIGN, _DIRS, _KEYWORDS, _case_closes, _case_opens, _cd, _command_words, _loses, _past_time_options, _run_name,
+from .shell_words import (ASSIGN, _DIRS, _KEYWORDS, _case_closes, _case_opens, _cd, _command_words, _loses, _past_time_options, _run_name,
                           _runs_dir, _time_keyword, _unquoted, _stdout_after_stderr)
 
 _BASH_WRAP = re.compile(r"^(?:/\S*/)?(?:ba|z)?sh -lc (.+)$", re.S)
 _PRINTERS = {"cat", "head", "tail", "nl", "sed"}
 _CONTINUATION = re.compile(r"\\\n")
-_HEREDOC_DELIMITER = r"(?<!<)<<-?[ \t]*(['\"]?)(?!(?<=\")[^\"\n]*\\)((?<=['\"])(?:(?!\1)[^\n])+|[^\s;&|<>()'\"\\-][^\s;&|<>()'\"\\]*+)(?!['\"]?[\\(])\1"  # a whole shell word, or a quoted one up to its closing quote (``<<EOF\-END``, ``<<$(printf EOF)`` and ``<<"a\$b"`` open nothing); not ``<<<``, a here-string
+_HEREDOC_DELIMITER = r"(?<!<)<<-?[ \t]*" + HEREDOC_WORD  # not ``<<<``, a here-string
 _HEREDOC = HeredocPattern(re.compile(_HEREDOC_DELIMITER + r"([^\n]*)\n.*?^[ \t]*\2[ \t\r]*$", re.S | re.M), re.compile(_HEREDOC_DELIMITER),
                           re.compile(r"^(.+)$", re.M), re.compile(_HEREDOC_DELIMITER + r"([^\n]*)\n.*", re.S), word=2,
-                          before=" \t", after=" \t\r")
+                          before=" \t", after=" \t\r", quote=1)
 _GLOB = re.compile(r"[*?\[]|\{[^\s{}]*(?:,|\.\.)[^\s{}]*\}")  # a pathname or brace expansion, unquoted
 _PIPE = re.compile(r"(?<!\|)\|(?!\|)")  # a pipe, not ||
 _GROUP_OPEN = re.compile(r"(?:^|[\s;&|(])\{(?=\s|$)")  # a brace group opens: ``{`` as a word
@@ -502,10 +502,10 @@ def _posix_after(words: list[str], functions: Functions, state: _PosixState, tim
     environment, whatever exports it, until it is unset. A word that expands (``export POSIXLY_CORRECT="$X"``) is read as written."""
     name, is_set, exported, allexport, readonly, array = "POSIXLY_CORRECT", *state
     words = _untimed(words, timed)
-    if all(_ASSIGN.match(w) for w in words):
+    if all(ASSIGN.match(w) for w in words):
         valued = any(w.startswith(_POSIX_ASSIGN) for w in words) and not readonly  # a readonly variable refuses a value
         return frozenset({(is_set or valued, exported or (allexport and valued), allexport, readonly, array)})
-    prefix = list(itertools.takewhile(_ASSIGN.match, words))
+    prefix = list(itertools.takewhile(ASSIGN.match, words))
     called = words[len(prefix):][:1]
     words = _builtin_run(words, functions)
     if not words:
@@ -577,7 +577,7 @@ def _builtin_run(words: list[str], functions: Functions) -> list[str]:
     """``words`` from the ``export`` or ``unset`` the command runs in this shell, past ``NAME=value`` words and
     ``builtin`` / ``command`` (which run the builtin here, also past a function of their own name once an outer
     one has bypassed the functions); empty when it runs no such builtin."""
-    while _ASSIGN.match(words[0]):  # ``X=1 command export``: ``command`` runs the builtin here, so not _command_words
+    while ASSIGN.match(words[0]):  # ``X=1 command export``: ``command`` runs the builtin here, so not _command_words
         words = words[1:]
     bypassed = False
     while words and words[0] in ("builtin", "command") and (bypassed or words[0] not in functions):

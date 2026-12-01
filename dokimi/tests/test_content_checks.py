@@ -12,12 +12,14 @@ from __future__ import annotations
 import os
 import sys
 import tomllib
+from functools import partial
 from pathlib import Path
 
 import pytest
 
 from dokimi.external import read_skill_manifest, review_skill_dir, review_skills
 from dokimi.external.content_checks import DATA_FILE, MAX_BYTES, _text_files
+from tests.growth_timing import GROWTH_LIMIT, growth
 
 
 def _skill(root: Path, rel: str, body: str = "# Body\n", files: dict[str, str] | None = None) -> Path:
@@ -927,3 +929,12 @@ def test_front_matter_of_a_bundled_file_is_not_decoded(tmp_path):
     (skill_dir / "SKILL.md").write_text(f"---\nname: s1\n{_DESC}\n---\n# Body\n", encoding="utf-8")
     (skill_dir / "reference.md").write_text(f'---\nnote: "a{_BS}u200bb"\n---\n# Ref\n', encoding="utf-8")
     assert _messages(tmp_path, "hidden-unicode") == []
+
+
+def test_a_long_run_of_blank_braille_patterns_is_scanned_in_linear_time():
+    """#1285: 20000 U+2800 in one line took about 20 s, because each one walked its whole run to find the neighbours."""
+    from dokimi.external.content_checks import _hidden_indices
+
+    ratio, found = growth(lambda k: partial(_hidden_indices, "x" + "\u2800" * k), 500)
+    assert found == list(range(1, 8001))
+    assert ratio < GROWTH_LIMIT

@@ -199,7 +199,7 @@ def test_withheld_scores_can_be_compared_with_answers_only_results(
         monkeypatch.setattr(judge_module, "Judge", lambda **kwargs: judge)
     value = "amazon-bedrock/m" if measure_flag == "--judges" else str(other)
     args = build_parser().parse_args(["eval", "judge", "agreement", "--answers", str(answers),
-                                      measure_flag, value, "--output", str(out)])
+                                      measure_flag, value, "--out", str(out)])
 
     with refusal() as response:
         args.func(args)
@@ -235,7 +235,7 @@ def test_a_withheld_run_without_answer_digests_is_rescored_by_another_judge(
     out = tmp_path / "agreement.json"
     monkeypatch.setattr(judge_module, "Judge", lambda **kwargs: judge)
     args = build_parser().parse_args(["eval", "judge", "agreement", "--answers", str(answers),
-                                      "--judges", "amazon-bedrock/m", "--output", str(out)])
+                                      "--judges", "amazon-bedrock/m", "--out", str(out)])
 
     with refusal() as response:
         args.func(args)

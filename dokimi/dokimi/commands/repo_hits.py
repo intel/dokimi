@@ -16,7 +16,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Callable, NoReturn
 
-from dokimi.exit_codes import EXIT_FAILURE, EXIT_USAGE
+from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE, EXIT_USAGE
 from dokimi.utils import InputError
 
 from ._output import exit_on_unwritable
@@ -160,8 +160,8 @@ def _judge(batch_dir: Path, args: argparse.Namespace) -> None:
                              cost=_cost(done.meter, args.max_usd))
     else:
         print(format_summary(result))
-    if done.stopped:  # as repo run: a cap that left work undone is not a finished run
-        sys.exit(EXIT_FAILURE)
+    if done.stopped:  # a cap that left work undone: inconclusive, the judged cells keep their files
+        sys.exit(EXIT_INCONCLUSIVE)
 
 
 def cmd_repo_hits_sheet(args: argparse.Namespace) -> None:
@@ -209,7 +209,7 @@ def register(repo_sub, positive_int, usd: Callable[[str], float]) -> None:
                          help="A `repo hits sheet` file with `label` filled in: report agreement and Cohen's kappa "
                          "per arm and answer model between the person and the judge")
     judge_p.add_argument("--max-usd", type=usd, default=None, dest="max_usd", metavar="X",
-                         help="Start no new judge call once this much has been spent (exit 1 if a cell was left); "
+                         help="Start no new judge call once this much has been spent (exit 3 if a cell was left); "
                          "after a judge reply with no known price no further call starts, since the cap cannot "
                          "be enforced (drop --max-usd to run unmetered)")
     judge_p.add_argument("--dry-run", action="store_true", dest="dry_run",
