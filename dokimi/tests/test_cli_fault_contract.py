@@ -54,10 +54,12 @@ def _check_param(command: str, param: Param, rows: dict) -> tuple[list[str], boo
     good = faults.run(command, None, param)
     crashed = "Traceback (most recent call last)" in good.err
     good_row = rows.get((command, param.name, "good"))
+    if good_row and good_row[1] != "on":
+        good_row = None  # an inactive row is no exemption
     if crashed and not good_row:
         problems.append(f"{command} | {param.name} | good | a good value crashes: "
                         f"{faults.fault_of(Case(param, 'good', True), good)}")
-    elif good_row and good_row[1] == "on" and not crashed:
+    elif good_row and not crashed:
         problems.append(f"{command} | {param.name} | good: a good value no longer crashes, delete its row")
     for case in faults.cases(param):
         row = rows.get((command, param.name, case.fault))
@@ -244,6 +246,22 @@ def test_a_good_row_that_no_longer_crashes_is_stale():
     rows = {("report summary", "inputs", "good"): ("formerly crashed", "on")}
     problems, _ = _check_param("report summary", param, rows)
     assert any("no longer crashes" in p for p in problems)
+
+
+def test_an_inactive_good_row_does_not_hide_a_crashing_good_value(monkeypatch):
+    """An off row (another interpreter's crash) is no exemption on this one."""
+    param = next(p for p in PARAMS["report summary"] if p.name == "inputs")
+    real = faults.run
+
+    def run(command, case, param=None):
+        if case is None:
+            return Result(5, "", "Traceback (most recent call last)\nboom", 0, [])
+        return real(command, case, param)
+
+    monkeypatch.setattr(faults, "run", run)
+    rows = {("report summary", "inputs", "good"): ("crashed elsewhere", "off")}
+    problems, _ = _check_param("report summary", param, rows)
+    assert any("a good value crashes" in p for p in problems)
 
 
 def test_a_path_named_by_its_default_or_its_second_spelling_is_found():
