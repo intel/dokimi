@@ -280,7 +280,7 @@ def baseline_from(args: argparse.Namespace, payload: dict) -> None:
     if not getattr(args, "baseline", None):
         return
     named = is_ref(args.baseline)
-    source = str(resolve_ref(args.baseline, "repo_readiness")) if named else args.baseline  # a path as given
+    source = resolve_ref(args.baseline, "repo_readiness").as_posix() if named else args.baseline  # a path as given
     doc = read_json_input(source, flag="--baseline")
     doc = doc.get("data", doc) if isinstance(doc, dict) and doc.get("schema_version") == "cli_output.v1" else doc
     if not isinstance(doc, dict) or not isinstance(doc.get("claims"), list):
