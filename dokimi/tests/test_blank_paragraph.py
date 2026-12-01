@@ -36,14 +36,15 @@ def _ref_angle_link_end(line: str, pos: int, before: str = "") -> int | None:
     return m.end() - len(head) if m and m.end() > len(head) + pos else None
 
 
-def _ref_unpaired_run(line: str, before: str = ""):
+def _ref_unpaired_run(line: str, before: str = "", linked: str | None = None):
+    read = line if linked is None else linked
     for m in store._BACKTICK_RUN.finditer(line):
-        if not store._escaped(line, m.start()) and _ref_angle_link_end(line, m.start(), before) is None:
+        if not store._escaped(line, m.start()) and _ref_angle_link_end(read, m.start(), before) is None:
             return m
     return None
 
 
-def _reference(lines: list[str], monkeypatch: pytest.MonkeyPatch) -> list[str]:
+def _reference(lines: list[str], monkeypatch: pytest.MonkeyPatch) -> tuple[list[str], list[str]]:
     """``_blank_blocks`` with the paragraph above joined for every line and scanned as text, with no cache."""
 
     def blank_inline(line, closes_ahead, pos, above):
@@ -84,7 +85,7 @@ COUNTEREXAMPLES = [
 
 @pytest.mark.parametrize("text", COUNTEREXAMPLES)
 def test_a_paragraph_blanks_as_the_joined_paragraph_above_did(text: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    assert prose_lines(text) == _reference(text.split("\n"), monkeypatch)
+    assert _blank_blocks(text.split("\n")) == _reference(text.split("\n"), monkeypatch)
 
 
 def test_the_paragraph_above_is_the_lines_after_the_last_raw_blank_line_or_fence() -> None:
@@ -102,7 +103,7 @@ def test_the_blanked_lines_match_on_short_seeded_random_texts(monkeypatch: pytes
     pieces = ["`", "``", "`a`", "<!--", "-->", "[a](<", ">)", "](", "[", "]", " ", "\\", "x", "\n", "\n", "\n\n", "```\n", "~~~\n", "    ", "- ", "# "]
     for _ in range(2500):
         text = "".join(rng.choice(pieces) for _ in range(rng.randrange(1, 24)))
-        assert prose_lines(text) == _reference(text.split("\n"), monkeypatch), text
+        assert _blank_blocks(text.split("\n")) == _reference(text.split("\n"), monkeypatch), text
 
 
 def _ticks(k: int) -> str:
