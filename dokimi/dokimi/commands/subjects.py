@@ -249,13 +249,11 @@ def _record_product(run, product: str, cells: list, arms: list[str], product_dir
 def _refuse_copies_into_a_run(args: argparse.Namespace) -> None:
     """--out and --out-md are copies outside every run directory: in this run's (--out-dir, else
     ``<runs root>/<run_id>``) or one holding a ``run.json`` they could replace its run.json, plan or result."""
-    from dokimi.artifacts import run_id
     from dokimi.runs.rundir import RUN_FILE
-    from dokimi.runs.scan import runs_root
 
     out_json = Path(args.out_json) if args.out_json else None
     out_md = Path(args.out_md) if args.out_md else (out_json.with_suffix(".md") if out_json else None)
-    home = Path(args.out_dir) if args.out_dir else runs_root().path / run_id()
+    home = _run_home(args)
     for copy in (path for path in (out_json, out_md) if path is not None):
         try:
             real, run_home = copy.resolve(), home.resolve()  # resolved: a '..' or a symlink may lead into one
@@ -268,9 +266,18 @@ def _refuse_copies_into_a_run(args: argparse.Namespace) -> None:
                              "give --out / --out-md a file outside every run directory")
 
 
+def _run_home(args: argparse.Namespace) -> Path:
+    """The directory `open_run` gives this run: --out-dir, else ``<runs root>/<run_id>``."""
+    from dokimi.artifacts import run_id
+    from dokimi.runs.scan import runs_root
+
+    return Path(args.out_dir) if args.out_dir else runs_root().path / run_id()
+
+
 def _refuse_work_in_another_run(args: argparse.Namespace, tasks: list) -> None:
     """A --work-output-dir in (or under) a directory holding a ``run.json`` would replace that run's listed task_runs;
-    so would a path the work writes there (task-runs.json, a cell directory) that is a symlink into one."""
+    so would a path the work writes there (task-runs.json, a cell directory) that is a symlink into one. In this
+    run's directory, a work path at one of the run's own names (result.v1.json, ...) would take that file's place."""
     from dokimi.runs.rundir import RUN_FILE
 
     if not args.work_output_dir:
@@ -280,9 +287,16 @@ def _refuse_work_in_another_run(args: argparse.Namespace, tasks: list) -> None:
         # resolved: a '..' or a symlink may lead into one
         reals = [path.resolve() for path in _work_paths(work_dir, tasks, args)]
         inside = any((parent / RUN_FILE).exists() for real in reals for parent in (real, *real.parents))
+        home = _run_home(args).resolve()
     # A symlink loop raises RuntimeError before Python 3.13.
     except (OSError, RuntimeError) as exc:
         raise InputError(f"cannot resolve --work-output-dir {work_dir}: {exc}") from exc
+    own = _run_own_names() - {"work"}  # <run directory>/work is the work's default place
+    taken = sorted({real.relative_to(home).parts[0] for real in reals
+                    if real != home and real.is_relative_to(home)} & own)
+    if taken:
+        raise InputError(f"--work-output-dir {work_dir} would write over this run's {', '.join(taken)}; leave it out "
+                         "(the work goes to <run directory>/work) or give another directory")
     if inside:
         raise InputError(f"--work-output-dir {work_dir} is in another run's directory; leave it out (the work goes "
                          "to <run directory>/work) or give a directory outside every run directory")

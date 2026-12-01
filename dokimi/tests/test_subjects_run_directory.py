@@ -340,6 +340,20 @@ def test_a_work_output_dir_in_an_earlier_run_is_refused_before_any_cell_runs(sub
     assert sorted((p.as_posix(), p.read_bytes()) for p in (tmp_path / "results").rglob("*") if p.is_file()) == earlier
 
 
+@pytest.mark.parametrize("work_dir", ["out/result.v1.json", "out/run.json/x", "out/../out/plan.v1.json"])
+def test_a_work_output_dir_at_this_runs_own_file_is_refused_before_the_run(subject, tmp_path, monkeypatch, work_dir):
+    """A work directory at the run's result.v1.json (or under its run.json) would leave the run without its result."""
+    _with_a_passing_task(subject, tmp_path, monkeypatch)
+    monkeypatch.setattr(arm_runner_mod, "llm_call_with_usage", lambda *a, **k: pytest.fail("a cell ran"))
+
+    with refusal() as out:
+        _run(monkeypatch, "subjects", "run", str(subject), "--out-dir", "out", "--work-harnesses", "codex",
+             "--work-output-dir", work_dir)
+
+    assert out.code == 2 and f"--work-output-dir {work_dir} would write over this run's" in out.err
+    assert not (tmp_path / "out").exists()
+
+
 @pytest.mark.parametrize(("name", "target"), [("task-runs.json", "run.json"), ("task-runs.md", "result.v1.json"),
                                               ("task-one", "."), ("task-one", "work/task-one"),
                                               ("task-one/codex", "work/task-one/codex"),
