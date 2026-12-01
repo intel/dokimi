@@ -48,3 +48,60 @@ def test_report_generator_uses_context_arm_labels():
     assert ("WITH" + " Avg") not in md
     assert ("WITHOUT" + " Avg") not in md
     assert ("WITH" + "-docs") not in md
+
+
+def _topic_rows(questions, evals=None):
+    evals = evals or [
+        {"question_id": q["id"], "question_text": q["id"], "delta": 20,
+         "with_docs": {"aggregate": 80}, "without_docs": {"aggregate": 60}}
+        for q in questions
+    ]
+    md = ReportGenerator().generate_report({"evaluations": evals}, {"questions": questions})
+    return md.split("Performance by Topic/Persona")[1].split("\n---")[0]
+
+
+def test_topic_persona_rows_follow_the_question_file():
+    """#1308: topics and personas of the question file label the rows, not `unknown`."""
+    rows = _topic_rows([
+        {"id": "q1", "personas": ["new_adopter"], "topics": ["ranges"]},
+        {"id": "q2", "personas": ["new_adopter"], "topics": ["cancellation"]},
+    ])
+    assert "| ranges / new_adopter | 1 |" in rows
+    assert "| cancellation / new_adopter | 1 |" in rows
+    assert "unknown" not in rows
+
+
+def test_topic_persona_rows_fall_back():
+    """#1308: one list alone, `persona_id`, then `unknown` (also empty lists, no entry)."""
+    rows = _topic_rows([
+        {"id": "q1", "topics": ["ranges"]},
+        {"id": "q2", "personas": ["expert"]},
+        {"id": "q3", "persona_id": "legacy", "topics": []},
+        {"id": "q4", "personas": []},
+    ], evals=[
+        {"question_id": q, "question_text": q, "delta": 20,
+         "with_docs": {"aggregate": 80}, "without_docs": {"aggregate": 60}}
+        for q in ("q1", "q2", "q3", "q4", "q5")
+    ])
+    for label in ("| ranges | 1 |", "| expert | 1 |", "| legacy | 1 |", "| unknown | 2 |"):
+        assert label in rows
+
+
+def test_topic_persona_rows_keep_distinct_pairs_apart():
+    """#1308: topic/persona pairs that print alike are still separate rows."""
+    rows = _topic_rows([
+        {"id": "q1", "topics": ["a / b"], "personas": ["c"]},
+        {"id": "q2", "topics": ["a"], "personas": ["b / c"]},
+    ])
+    assert rows.count("| a / b / c | 1 |") == 2
+
+
+def test_topic_only_and_persona_only_questions_stay_apart():
+    """#1308: a topic `expert` and a persona `expert` are different groups."""
+    questions = [{"id": "q1", "topics": ["expert"], "personas": []},
+                 {"id": "q2", "topics": [], "personas": ["expert"]}]
+    evals = [{"question_id": "q1", "question_text": "q1", "delta": 40,
+              "with_docs": {"aggregate": 90}, "without_docs": {"aggregate": 50}},
+             {"question_id": "q2", "question_text": "q2", "delta": -40,
+              "with_docs": {"aggregate": 10}, "without_docs": {"aggregate": 50}}]
+    assert _topic_rows(questions, evals).count("| expert | 1 |") == 2
