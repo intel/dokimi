@@ -32,6 +32,7 @@ questions = {questions}
 """.strip(),
         encoding="utf-8",
     )
+    (tmp_path / "docs").mkdir(exist_ok=True)  # the subject's doc source must exist (#1368)
     monkeypatch.chdir(tmp_path)
     args = build_parser().parse_args(["subjects", "run", str(descriptor), *extra_args])
     with refusal() as out:
