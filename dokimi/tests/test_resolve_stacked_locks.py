@@ -288,9 +288,37 @@ def test_a_removed_upper_bound_keeps_the_new_lock(tmp_path: Path, capsys: pytest
 def test_a_string_belongs_to_the_variable_it_is_compared_with() -> None:
     """In `os_name == 'posix' and sys_platform == 'linux'` the 'posix' is no value of sys_platform: sampling it would add environments no marker names."""
     literals = rsl._named_values(["os_name == 'posix' and sys_platform == 'linux'", "'riscv64' == platform_machine or 'nt' == os_name"])
-    assert literals["sys_platform"] == {"linux", "other"}
-    assert literals["os_name"] == {"posix", "nt", "other"}
-    assert literals["platform_machine"] == set(rsl.MARKER_ENV["platform_machine"]) | {"other", "riscv64"}
+    assert literals["sys_platform"] == {"linux", rsl.OTHER}
+    assert literals["os_name"] == {"posix", "nt", rsl.OTHER}
+    assert literals["platform_machine"] == set(rsl.MARKER_ENV["platform_machine"]) | {rsl.OTHER, "riscv64"}
+
+
+@pytest.mark.parametrize(("old", "new", "same"), [
+    ("sys_platform == 'linux' or sys_platform == 'win32' or sys_platform == 'darwin' or sys_platform == 'other'", None, False),
+    ("os_name == 'posix' or os_name == 'nt' or os_name == 'other'", None, False),
+    ("platform_system == 'Linux' or platform_system == 'Windows' or platform_system == 'Darwin' or platform_system == 'other'", None, False),
+    ("platform_machine == 'x86_64' or platform_machine == 'other'", "platform_machine != 'riscv64'", False),
+    ("implementation_name == 'cpython' or implementation_name == 'pypy' or implementation_name == 'other'", None, False),
+    ("sys_platform != 'other'", None, False),
+    ("sys_platform != 'linux'", "sys_platform != 'linux' and sys_platform != 'other'", False),
+])
+def test_a_marker_naming_the_string_other_is_not_the_one_for_a_system_it_does_not_name(old: str, new: str | None, same: bool) -> None:
+    """The stand-in for an environment no marker names is no string a marker can spell: a marker restricted to the literal values, 'other' among them, differs from no marker on FreeBSD."""
+    assert rsl.same_marker(old, new) is same
+
+
+def test_a_lock_restricted_to_four_platform_names_is_kept_when_uv_drops_the_restriction(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """The restriction names 'other' besides three systems; removing it makes the dependency apply on FreeBSD, so the compiled lock is kept, not the old bytes."""
+    _lock(tmp_path, "requirements.lock.txt")
+    marker = " ; sys_platform == 'linux' or sys_platform == 'win32' or sys_platform == 'darwin' or sys_platform == 'other'"
+    path = _lock(tmp_path, "requirements-ci.lock.txt", "requirements.lock.txt", body=f"a==1.0{marker} \\\n    --hash=sha256:aa\n")
+
+    def solve(lock: Path) -> None:
+        lock.write_text(lock.read_text(encoding="utf-8").replace(marker, ""), encoding="utf-8")
+
+    assert rsl.main(["--dir", str(tmp_path)], Runner({path.name: solve})) == 0
+    assert "sys_platform" not in path.read_text(encoding="utf-8")
+    assert "requirements-ci.lock.txt: re-solved" in capsys.readouterr().out
 
 
 def test_a_header_with_the_output_file_before_other_options_is_run_and_its_lock_judged(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

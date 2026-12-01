@@ -96,7 +96,8 @@ TOKEN = re.compile(r"\s*(?:(\()|(\))|'([^']*)'|\"([^\"]*)\"|(not\s+in\b|in\b|and
 MARKER_VERSIONS = ((3, 11), (3, 12), (3, 13), (3, 14))
 UNBOUNDED = (3, 999)
 PLATFORM_VARS = ("sys_platform", "os_name", "platform_system")
-PLATFORMS = (("linux", "posix", "Linux"), ("win32", "nt", "Windows"), ("darwin", "posix", "Darwin"), ("other", "other", "other"))
+OTHER = "'\""
+PLATFORMS = (("linux", "posix", "Linux"), ("win32", "nt", "Windows"), ("darwin", "posix", "Darwin"), (OTHER, OTHER, OTHER))
 MARKER_ENV = {
     "platform_machine": ("x86_64", "AMD64", "arm64", "aarch64", "ppc64le", "s390x"),
     "platform_python_implementation": ("CPython", "PyPy"),
@@ -208,13 +209,13 @@ def _holds(marker: str, env: dict[str, str]) -> bool:
 
 
 def _named_values(markers: list[str]) -> dict[str, set[str]]:
-    """Per environment variable the markers use: the values it can take, the strings they compare it with, and "other"."""
+    """Per environment variable the markers use: the values it can take, the strings they compare it with, and OTHER: a string holding both quote characters, which no marker literal can spell, so it equals none of them."""
     literals: dict[str, set[str]] = {}
     for marker in markers:
         tokens = _tokens(marker)
         for i, (kind, text) in enumerate(tokens):
             if kind == "var" and (text in MARKER_ENV or text in PLATFORM_VARS):
-                literals.setdefault(text, set(MARKER_ENV.get(text, ())) | {"other"})
+                literals.setdefault(text, set(MARKER_ENV.get(text, ())) | {OTHER})
                 for window in (tokens[i + 1 : i + 3], tokens[max(i - 2, 0) : i][::-1]):
                     if len(window) == 2 and window[0][0] == "op" and window[0][1] not in ("and", "or") and window[1][0] == "str":
                         literals[text].add(window[1][1])
@@ -226,7 +227,7 @@ def _platforms(literals: dict[str, set[str]]) -> list[dict[str, str]]:
     used = [name for name in PLATFORM_VARS if name in literals]
     found = {tuple(zip(PLATFORM_VARS, p, strict=True)) for p in PLATFORMS}
     for os_value in {"posix", "nt"} | literals.get("os_name", set()):
-        found.add((("sys_platform", "other"), ("os_name", os_value), ("platform_system", "other")))
+        found.add((("sys_platform", OTHER), ("os_name", os_value), ("platform_system", OTHER)))
     for name in used:
         for value in literals[name] - {p[PLATFORM_VARS.index(name)] for p in PLATFORMS}:
             others = [sorted(literals.get(v, set()) | {p[PLATFORM_VARS.index(v)] for p in PLATFORMS}) if v != name else [value] for v in PLATFORM_VARS]
