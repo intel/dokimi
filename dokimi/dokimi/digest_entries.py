@@ -3,8 +3,9 @@
 
 """The digest of one entry a repo config subject walks: a file by its content and executable bit, a link by
 its target text. ``repo_config._digest_files`` digests each entry with these. :func:`listed_entries` lists the entries
-a digest of a tree walks."""
+a digest of a tree walks; :func:`children_matching` and :func:`pack_files` list one directory."""
 
+import fnmatch
 import hashlib
 import os
 import stat
@@ -19,6 +20,25 @@ def listed_entries(root: Path, drop: Callable[[Path], bool] | None = None) -> li
     followed), in no set order; a directory that cannot be listed raises its OSError where ``rglob`` skips it. An
     entry ``drop`` names is left out and, when a directory, not listed, so it cannot raise."""
     return _entries(root, (), strict=True, drop=drop)
+
+
+def children_matching(directory: Path, pattern: str) -> list[Path]:
+    """The entries directly in ``directory`` whose name ``pattern`` matches, sorted: ``directory.glob(pattern)`` for a
+    single ``*`` pattern, except that a directory that cannot be listed raises its OSError where ``glob`` gives nothing.
+    A directory that is missing, or is not a directory, has no entries."""
+    try:
+        with os.scandir(directory) as it:
+            names = [entry.name for entry in it]
+    except (FileNotFoundError, NotADirectoryError):
+        return []
+    return sorted(directory / name for name in names if fnmatch.fnmatch(name, pattern))
+
+
+def pack_files(directory: Path, filename: str) -> list[Path]:
+    """``directory/<child>/filename`` for each child that holds the file, sorted: ``directory.glob("*/" + filename)``
+    where a directory that cannot be listed raises its OSError. A child is only searched, never listed, so a child that
+    can be searched but not listed still has its file found."""
+    return [path for path in (child / filename for child in children_matching(directory, "*")) if path.is_file()]
 
 
 def target_digest(target: Path, root_real: Path, modes: Mapping[str, bool] | None, holds: Mapping[Path, bytes]) -> str:
