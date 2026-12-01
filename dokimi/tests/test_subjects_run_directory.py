@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -268,6 +269,31 @@ def test_the_work_cells_take_their_verdicts_and_the_task_runs_are_listed(subject
     task_runs = [a["path"] for a in record["artifacts"] if a["kind"] == "task_runs"]
     assert task_runs == ([listed] if listed else [])
     assert (tmp_path / "out" / "subject_scorecard.v2.json").is_file()
+
+
+def test_a_harness_named_twice_runs_its_cells_once(subject, tmp_path, monkeypatch):
+    """docs/run-directories.md: "A harness named twice in --work-harnesses runs once" (plan.v1 cell ids are unique)."""
+    _with_a_passing_task(subject, tmp_path, monkeypatch)
+    _run(monkeypatch, "subjects", "run", str(subject), "--out-dir", "out", "--work-harnesses", "codex,codex")
+
+    plan, result = _result(tmp_path / "out")
+    assert [c["arm"] for c in plan["cells"]].count("work/codex") == 1
+    assert completeness(plan, result).complete
+
+
+def test_two_tasks_with_one_name_are_refused_before_the_run(subject, tmp_path, monkeypatch):
+    """docs/run-directories.md: "two suite.tasks with one name are refused" (their cell ids would repeat)."""
+    _with_a_passing_task(subject, tmp_path, monkeypatch)
+    (tmp_path / "other").mkdir()
+    shutil.copytree(tmp_path / "task-one", tmp_path / "other" / "task-one")
+    subject.write_text(subject.read_text(encoding="utf-8").replace(
+        'tasks = ["task-one"]', 'tasks = ["task-one", "other/task-one"]'), encoding="utf-8")
+
+    with refusal() as out:
+        _run(monkeypatch, "subjects", "run", str(subject), "--out-dir", "out", "--work-harnesses", "codex")
+
+    assert out.code == 2 and "names more than one task task-one" in out.err
+    assert not (tmp_path / "out").exists()
 
 
 def _work_run(tmp_path, subject, rows: list[dict], *, dry_run: bool = False) -> list[tuple[str, str]]:

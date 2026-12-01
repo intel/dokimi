@@ -499,9 +499,14 @@ def _awareness_arm_names(arm_specs: list[str], args: argparse.Namespace) -> list
     return [t.name for t in create_treatments(arm_specs, top_k=args.top_k, rerank_threshold=args.rerank_threshold)]
 
 
+def _named_work_harnesses(args: argparse.Namespace) -> list[str]:
+    """--work-harnesses, each once: a repeated one would plan its cells twice (plan.v1 cell ids are unique)."""
+    return list(dict.fromkeys(h.strip() for h in args.work_harnesses.split(",") if h.strip()))
+
+
 def _work_harnesses(args: argparse.Namespace) -> list[str]:
     """--work-harnesses, with --work-baseline-harness first when it is not among them."""
-    harnesses = [h.strip() for h in args.work_harnesses.split(",") if h.strip()]
+    harnesses = _named_work_harnesses(args)
     if args.work_baseline_harness and args.work_baseline_harness not in harnesses:
         harnesses.insert(0, args.work_baseline_harness)
     return harnesses
@@ -582,8 +587,7 @@ def _work_arm_specs(descriptor) -> list[str]:
 def _validate_subject_work_args(descriptor, args: argparse.Namespace) -> list:
     if not descriptor.suite.tasks or args.skip_work:
         return []
-    harnesses = [h.strip() for h in args.work_harnesses.split(",") if h.strip()]
-    if not harnesses:
+    if not _named_work_harnesses(args):
         raise ValueError(
             "suite.tasks declared; pass --work-harnesses <harness[,harness]> "
             "to run them, or --skip-work to leave work.status=skipped"
@@ -591,4 +595,9 @@ def _validate_subject_work_args(descriptor, args: argparse.Namespace) -> list:
     from dokimi.harnesses import load_task
 
     root = getattr(args, "tasks_root", None)
-    return [load_task(task, root=Path(root) if root else None) for task in descriptor.suite.tasks]
+    tasks = [load_task(task, root=Path(root) if root else None) for task in descriptor.suite.tasks]
+    names = [task.name for task in tasks]
+    repeated = sorted({name for name in names if names.count(name) > 1})
+    if repeated:  # their cells would share ids in plan.v1, and their outputs one directory
+        raise ValueError(f"suite.tasks names more than one task {', '.join(repeated)}; give each task a distinct name")
+    return tasks
