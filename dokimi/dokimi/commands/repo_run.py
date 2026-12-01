@@ -507,9 +507,9 @@ def _exit_of_batch(summary: dict) -> None:
         sys.exit(EXIT_INFRA)
     if summary["errors"] or summary["probe_failed"]:
         sys.exit(1)
-    if summary["budget_stopped"]:
+    if summary["budget_stopped"] and (summary["ran"] or summary["skipped"]):
         sys.exit(EXIT_INCONCLUSIVE)
-    if not summary["ran"] and not summary["skipped"]:  # every cell unsupported: the batch holds no result
+    if not summary["ran"] and not summary["skipped"]:  # every cell unsupported or not started: the batch holds no result
         print(f"✗ incomplete: no cell has a result ({summary['cells']} cells, {summary['unsupported']} unsupported)",
               file=sys.stderr)
         sys.exit(1)
