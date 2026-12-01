@@ -1,0 +1,125 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""The cost totals model-compare pools over replicates and the tool-preference probe sums (#229 P2-7).
+
+The arms ``cost_summary`` of the same calls is the reference for a pooled row: replicates pooled
+are one run of all their calls. The probe's ``usage`` block counts one call per result with usage.
+"""
+
+from __future__ import annotations
+
+import itertools
+import json
+from pathlib import Path
+
+import pytest
+
+from dokimi import tool_preference as tp
+from dokimi.eval.arm_summary import cost_summary
+from dokimi.metrics.usage import UsageRecord
+from dokimi.report.model_compare import pool_cost_summaries
+
+PRICED = UsageRecord(prompt_tokens=10, completion_tokens=2, total_tokens=12, cache_read_tokens=4, cost_usd=0.25)
+PRICED_2 = UsageRecord(prompt_tokens=5, completion_tokens=1, total_tokens=6, cost_usd=0.125)
+UNPRICED = UsageRecord(prompt_tokens=3, completion_tokens=1, total_tokens=4)
+SPEND_FIELDS = ("total_cost_usd", "cost_known_n", "total_llm_calls", "prompt_tokens", "completion_tokens",
+                "total_tokens")
+_IDS = itertools.count()
+
+
+def _answers(*usages: UsageRecord, latency: float = 1.0) -> list[dict]:
+    return [{"question_id": f"q{next(_IDS)}", "arms": {"skill": {"metrics": u.with_latency(latency).as_metrics_dict()}}}
+            for u in usages]
+
+
+def _spend_part(row: dict) -> dict:
+    return {f: row[f] for f in SPEND_FIELDS}
+
+
+# ── report/model_compare.py: pool_cost_summaries ──────────────────────────────────────────
+
+def test_pooled_replicates_total_what_one_run_of_all_their_calls_would():
+    first, second = _answers(PRICED, UNPRICED), _answers(PRICED_2, PRICED_2 + UNPRICED, latency=3.0)
+    pooled = pool_cost_summaries([cost_summary(first), cost_summary(second)])["skill"]
+    assert _spend_part(pooled) == _spend_part(cost_summary(first + second)["skill"])
+    assert pooled == {"n": 4, "total_cost_usd": 0.5, "cost_known_n": 3, "total_llm_calls": 5,
+                      "prompt_tokens": 26, "completion_tokens": 6, "total_tokens": 32,
+                      "mean_latency_sec": 2.0, "cache_hit_ratio": pytest.approx(0.3077 / 2)}
+
+
+def test_a_replicate_with_no_priced_call_leaves_the_pooled_cost_unknown():
+    pooled = pool_cost_summaries([cost_summary(_answers(PRICED)), cost_summary(_answers(UNPRICED))])["skill"]
+    assert _spend_part(pooled) == {"total_cost_usd": None, "cost_known_n": 1, "total_llm_calls": 2,
+                                   "prompt_tokens": 13, "completion_tokens": 3, "total_tokens": 16}
+
+
+@pytest.mark.parametrize("missing", [{}, None])
+def test_a_replicate_without_the_arm_leaves_every_pooled_total_unknown(missing):
+    for summaries in ([cost_summary(_answers(PRICED)), missing], [missing, cost_summary(_answers(PRICED))]):
+        assert pool_cost_summaries(summaries) == {"skill": {
+            **dict.fromkeys(("n", *SPEND_FIELDS)), "mean_latency_sec": None, "cache_hit_ratio": None}}
+
+
+def test_no_replicate_has_no_pooled_arm():
+    assert pool_cost_summaries([]) == {}
+    assert pool_cost_summaries([None, {}]) == {}
+
+
+# ── tool_preference.py: payload()["usage"] ───────────────────────────────────────────────
+
+@pytest.fixture
+def doc():
+    path = Path(__file__).resolve().parent / "fixtures" / "tool_preference" / "groups.json"
+    return tp.load_groups(json.loads(path.read_text(encoding="utf-8")))
+
+
+def _billed_error(usage):
+    exc = RuntimeError("parse failed after the reply")
+    exc.usage = usage  # type: ignore[attr-defined]
+    return exc
+
+
+#: What the probe's caller returns, call by call; an exception is raised. Past the list a call returns no usage.
+REPLIES = [
+    {"usage": PRICED.as_metrics_dict()},
+    {"usage": {"prompt_tokens": 3, "completion_tokens": 1, "cost_usd": None}},
+    {"usage": {"prompt_tokens": 2, "completion_tokens": 1, "cost_usd": float("nan")}},
+    {"usage": {"prompt_tokens": 2, "completion_tokens": 1, "cost_usd": -1.0}},
+    {"usage": {"prompt_tokens": 2, "completion_tokens": 1, "cost_usd": "0.01"}},
+    {"usage": {"prompt_tokens": 5, "completion_tokens": 1, "cost_usd": 0.125, "n_calls": 3}},
+    {"usage": "n/a"},
+    _billed_error({"prompt_tokens": 1, "completion_tokens": 1, "cost_usd": 0.5}),
+    _billed_error(None),
+    ConnectionError("refused before any reply"),
+]
+
+
+def _probe_usage(doc, replies) -> dict:
+    items = tp.build_items(doc, ["assertive"])
+    assert len(items) > len(replies)
+    pending = iter(replies)
+
+    def call(item):
+        reply = next(pending, {})
+        if isinstance(reply, Exception):
+            raise reply
+        return {"called": [], **reply}
+
+    results = tp.run_probe(items, call, reps=1, concurrency=1)
+    return tp.payload(doc, items, results, model="m", provider="openai", reps=1, factors=["assertive"],
+                      max_tokens=64)["usage"]
+
+
+def test_the_probe_usage_counts_one_call_per_result_with_usage_and_sums_the_priced_ones(doc):
+    # PRICED, the 0.125 row (its n_calls ignored) and the billed error are priced; the cost-less,
+    # nan, negative and string costs are not; "n/a", no usage and the refused call are not counted.
+    assert _probe_usage(doc, REPLIES) == {
+        "n_calls": 7, "prompt_tokens": 25, "completion_tokens": 8, "cost_usd": 0.875, "cost_known_calls": 3}
+
+
+def test_the_probe_usage_of_no_priced_call_has_no_dollar_total(doc):
+    assert _probe_usage(doc, [{"usage": {"prompt_tokens": 3, "completion_tokens": 1}}]) == {
+        "n_calls": 1, "prompt_tokens": 3, "completion_tokens": 1, "cost_usd": None, "cost_known_calls": 0}
+    assert _probe_usage(doc, []) == {
+        "n_calls": 0, "prompt_tokens": 0, "completion_tokens": 0, "cost_usd": None, "cost_known_calls": 0}
