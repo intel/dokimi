@@ -205,6 +205,26 @@ def test_a_non_empty_out_dir_is_refused_before_any_cell_runs(subject, tmp_path, 
     assert [p.name for p in (tmp_path / "out").iterdir()] == ["mine.txt"]
 
 
+def test_a_plugin_cell_lists_its_plugin_delta(subject, tmp_path, monkeypatch):
+    """docs/run-directories.md: a cell's own artifact in a subdirectory is listed (RunDir.add_artifact)."""
+    subject.write_text(subject.read_text(encoding="utf-8") + """
+[[matrix.cells]]
+id = "cell-p"
+model = "m"
+provider = "openai"
+harness = "arms-runner"
+plugins = ["plugin:truncate:800"]
+""", encoding="utf-8")
+
+    _run(monkeypatch, "subjects", "run", str(subject), "--out-dir", "out")
+
+    listed = [a["path"] for a in load_artifact("run", tmp_path / "out" / "run.json")["artifacts"]
+              if a["kind"] == "plugin_delta"]
+    assert [path.rsplit("/", 1)[0] for path in listed] == list(PRODUCTS)
+    assert all(path.split("/")[-1].startswith("plugin-delta-cell-a-to-cell-p-") for path in listed)
+    assert all((tmp_path / "out" / path).is_file() for path in listed)
+
+
 def _with_a_passing_task(subject, tmp_path, monkeypatch) -> None:
     """Give the subject one Harbor task, run by a fake harness whose verifier passes."""
     import dokimi.harnesses.runner
