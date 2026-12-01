@@ -50,6 +50,20 @@ def pathlike(span: str) -> bool:
     return _FLAT.match("".join(out)) is not None
 
 
+def starred(path: str) -> str:
+    """``path`` with each outermost closed brace, the braces inside it too, read as ``*``."""
+    pairs = _pairs(path)
+    out, i = [], 0
+    while i < len(path):
+        if i in pairs:
+            out.append("*")
+            i = pairs[i] + 1
+        else:
+            out.append(path[i])
+            i += 1
+    return "".join(out)
+
+
 def expand(path: str) -> list[str] | None:
     """The alternatives ``path`` spells with its comma braces (left to right, nested ones in place), or ``None``.
 

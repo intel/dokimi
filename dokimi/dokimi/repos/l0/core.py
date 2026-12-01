@@ -390,7 +390,7 @@ class Scan:
     def _glob(self, bases: list[str], rel: str) -> tuple[str, str]:
         """A glob is judged like the plain path it generalises (see :meth:`resolve_path`)."""
         template = re.search(r"<[^>]+>|\{[^},]*\}", rel) is not None  # `<run>`: a name to fill in, maybe no instance yet
-        pat = posixpath.normpath(re.sub(r"\{[^}]*\}", "*", re.sub(r"<[^>]+>", "*", rel)).rstrip("/"))
+        pat = posixpath.normpath(braces.starred(re.sub(r"<[^>]+>", "*", rel)).rstrip("/"))
         is_dir = rel.endswith("/")
         for b in bases:
             full = posixpath.normpath(posixpath.join(b, pat))

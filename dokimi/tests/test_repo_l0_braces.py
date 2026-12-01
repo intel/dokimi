@@ -45,6 +45,15 @@ def test_a_nested_brace_is_expanded_and_one_past_the_cap_is_a_glob(tmp_path):
     assert got[("path", many)] == "ok"  # past 16 alternatives: each brace reads as `*`
 
 
+def test_a_nested_brace_past_the_cap_is_one_star_in_the_glob(tmp_path):
+    names = [f"{c}{s}" for c in "abcdefghi" for s in ("", "2")]
+    nested = "src/{" + ",".join(f"{{{c},{c}2}}" for c in "abcdefghi") + "}.h"
+    got = _verdicts(_scan(tmp_path, f"`{nested}`\n", {f"src/{n}.h": "" for n in names}))
+    assert got[("path", nested)] == "ok"
+    assert braces.starred("src/{a,{b,c}}/x.{h,c}") == "src/*/x.*"
+    assert braces.starred("src/{a,b/x.h") == "src/{a,b/x.h"  # a brace with no partner is a plain character
+
+
 def test_braces_inside_braces_are_alternatives_counted_once(tmp_path):
     names = "abcdefgh"
     siblings = "src/{{a,b},{c,d},{e,f},{g,h}}.h"
