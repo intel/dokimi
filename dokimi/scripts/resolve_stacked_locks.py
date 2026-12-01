@@ -139,7 +139,7 @@ class _Marker:
     """A PEP 508 marker (and/or, parentheses, comparisons) read over its tokens; ValueError or IndexError for what it cannot read."""
 
     def __init__(self, marker: str, env: dict[str, str]) -> None:
-        self.marker, self.env, self.tokens, self.index = marker, env, _tokens(marker), 0
+        self.marker, self.env, self.tokens, self.index, self.skipped = marker, env, _tokens(marker), 0, 0
 
     def holds(self) -> bool:
         result = self.either()
@@ -157,7 +157,7 @@ class _Marker:
 
     def operand(self) -> tuple[str, bool]:
         kind, text = self.take()
-        if kind == "str":
+        if kind == "str" or (kind == "var" and self.skipped):
             return text, False
         if kind == "var" and text in self.env:
             return self.env[text], text in ("python_version", "python_full_version")
@@ -175,20 +175,28 @@ class _Marker:
         if kind != "op" or op in ("and", "or"):
             raise ValueError("no comparison in marker")
         right, right_version = self.operand()
-        return _compare(left, op, right, left_version or right_version)
+        return False if self.skipped else _compare(left, op, right, left_version or right_version)
+
+    def unless(self, decided: bool, read: Callable[[], bool]) -> bool:
+        """Read an operand of and/or; when the left side already decides the result it is only read, so a variable or operator it cannot evaluate does not matter (PEP 508 evaluates lazily)."""
+        self.skipped += decided
+        try:
+            return read()
+        finally:
+            self.skipped -= decided
 
     def both(self) -> bool:
         value = self.atom()
         while self.at("and"):
             self.index += 1
-            value = self.atom() and value
+            value = self.unless(not value, self.atom) and value
         return value
 
     def either(self) -> bool:
         value = self.both()
         while self.at("or"):
             self.index += 1
-            value = self.both() or value
+            value = self.unless(value, self.both) or value
         return value
 
 
@@ -204,9 +212,9 @@ def _named_values(markers: list[str]) -> dict[str, set[str]]:
         for i, (kind, text) in enumerate(tokens):
             if kind == "var" and (text in MARKER_ENV or text in PLATFORM_VARS):
                 literals.setdefault(text, set(MARKER_ENV.get(text, ())) | {"other"})
-                for other in (tokens[i - 2] if i >= 2 else None, tokens[i + 2] if i + 2 < len(tokens) else None):
-                    if other and other[0] == "str":
-                        literals[text].add(other[1])
+                for window in (tokens[i + 1 : i + 3], tokens[max(i - 2, 0) : i][::-1]):
+                    if len(window) == 2 and window[0][0] == "op" and window[0][1] not in ("and", "or") and window[1][0] == "str":
+                        literals[text].add(window[1][1])
     return literals
 
 

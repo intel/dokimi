@@ -34,6 +34,12 @@ def _lock(directory: Path, name: str, *constraints: str, body: str = "a==1.0 \\\
     return path
 
 
+def _output_name(command: list[str]) -> str:
+    """The lock a header command writes, wherever its `--output-file=` stands."""
+    (output,) = [arg for arg in command if arg.startswith("--output-file=")]
+    return output.removeprefix("--output-file=")
+
+
 class Runner:
     """Stands in for subprocess.run: records each call, runs `effect` on the lock it names, never starts uv."""
 
@@ -43,7 +49,7 @@ class Runner:
 
     def __call__(self, command: list[str], *, cwd: Path, **_: object) -> subprocess.CompletedProcess[str]:
         self.calls.append((command, cwd))
-        name = command[-1].removeprefix("--output-file=")
+        name = _output_name(command)
         if name == self.fail:
             return subprocess.CompletedProcess(command, 2, "", "you require x==1 and x==2")
         if name in self.effects:
@@ -62,7 +68,7 @@ def _tree(directory: Path) -> None:
 
 
 def _names(runner: Runner) -> list[str]:
-    return [c[0][-1].removeprefix("--output-file=") for c in runner.calls]
+    return [_output_name(c[0]) for c in runner.calls]
 
 
 def test_a_lock_runs_after_every_lock_it_is_constrained_to_whatever_the_names_sort_as(tmp_path: Path) -> None:
@@ -95,7 +101,7 @@ def test_each_command_runs_as_the_headers_argv_in_the_locks_directory_without_up
     runner = Runner()
     rsl.main(["--dir", str(tmp_path)], runner)
     for command, cwd in runner.calls:
-        name = command[-1].removeprefix("--output-file=")
+        name = _output_name(command)
         assert cwd == tmp_path
         assert command == rsl.header_command(tmp_path / name)
         assert not [a for a in command if a.startswith("--upgrade")]
@@ -228,6 +234,43 @@ def test_lines_of_one_pin_with_different_markers_apply_where_either_does(old: st
     assert rsl.main(["--dir", str(tmp_path)], Runner({path.name: solve})) == 0
     assert (path.read_bytes() == before) == (status == "unchanged")
     assert f"requirements-ci.lock.txt: {status}" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("old", "new", "same"), [
+    ("python_version >= '3.11' or platform_release == 'x'", "python_version >= '3.10'", True),
+    ("python_version < '3.0' and platform_release == 'x'", "python_version < '3.1'", True),
+    ("(python_version >= '3.11' or platform_release == 'x') and os_name != 'nt'", "os_name != 'nt'", True),
+    ("python_version >= '3.11' or platform_release", "python_version >= '3.10'", False),
+    ("python_version >= '3.11' or platform_release == 'x'", "python_version >= '3.12'", False),
+    ("python_version < '3.12' or platform_release == 'x'", "python_version < '3.12'", False),
+])
+def test_a_side_of_and_or_that_the_other_decides_is_read_but_not_evaluated(old: str, new: str, same: bool) -> None:
+    """PEP 508 evaluates `or` and `and` lazily: a variable the resolver does not know, on a side no environment reaches, does not make the markers differ."""
+    assert rsl.same_marker(old, new) is same
+
+
+def test_a_string_belongs_to_the_variable_it_is_compared_with() -> None:
+    """In `os_name == 'posix' and sys_platform == 'linux'` the 'posix' is no value of sys_platform: sampling it would add environments no marker names."""
+    literals = rsl._named_values(["os_name == 'posix' and sys_platform == 'linux'", "'riscv64' == platform_machine or 'nt' == os_name"])
+    assert literals["sys_platform"] == {"linux", "other"}
+    assert literals["os_name"] == {"posix", "nt", "other"}
+    assert literals["platform_machine"] == set(rsl.MARKER_ENV["platform_machine"]) | {"other", "riscv64"}
+
+
+def test_a_header_with_the_output_file_before_other_options_is_run_and_its_lock_judged(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """The output file is found by its flag, wherever uv wrote it in the header."""
+    _lock(tmp_path, "requirements.lock.txt")
+    command = "uv pip compile requirements-ci.txt --output-file=requirements-ci.lock.txt --constraint=requirements.lock.txt --generate-hashes"
+    path = _lock(tmp_path, "requirements-ci.lock.txt", command=command)
+
+    def bump(lock: Path) -> None:
+        lock.write_text(lock.read_text(encoding="utf-8").replace("a==1.0", "a==1.1"), encoding="utf-8")
+
+    runner = Runner({path.name: bump})
+    assert rsl.main(["--dir", str(tmp_path)], runner) == 0
+    assert _names(runner) == ["requirements-ci.lock.txt"]
+    assert "a==1.1" in path.read_text(encoding="utf-8")
+    assert "requirements-ci.lock.txt: re-solved" in capsys.readouterr().out
 
 
 def test_a_directory_that_does_not_exist_exits_1_naming_it(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
