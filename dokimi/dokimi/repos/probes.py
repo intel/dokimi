@@ -281,7 +281,8 @@ def _without_heredocs(script: str) -> str:
         expansions = []
         openers, quote = _openers(line, quote)
         for match in openers:
-            quoted, text = match.group(1) or match.group("literal"), match.group(2) or match.group("other") or match.group("escaped") or match.group("literal")
+            quoted = match.group(1) or match.group("literal")
+            text = next(part for part in (match.group(2), match.group("other"), match.group("escaped"), match.group("literal")) if part is not None)  # ``''`` is an empty text, not none
             delimiter = text if quoted else dequote_word(text)
             body = []
             for data in lines:

@@ -513,9 +513,11 @@ def _heredoc_labels(argv: list[str]) -> list[str]:
 _HEREDOC_START = re.compile(r"(?<!<)<<-?[ \t]*" + HEREDOC_WORD)
 
 
+# Only its ``openers`` is used: the starts that are no quote, comment or arithmetic.
 _OPENERS = HeredocPattern(re.compile(_HEREDOC_START.pattern + r"([^\n]*)\n.*?^[ \t]*\2[ \t\r]*$", re.S | re.M), _HEREDOC_START,
                           re.compile(r"^(.+)$", re.M), re.compile(_HEREDOC_START.pattern + r"([^\n]*)\n.*", re.S), word=2,
-                          before=" \t", after=" \t\r", quote=1)  # only its ``openers`` is used: the starts that are no quote, comment or arithmetic
+                          before=" \t", after=" \t\r", quote=1,
+                          empty=re.compile(_HEREDOC_START.pattern + r"([^\n]*)\n(?:[^\n]*\n)*?^[\t\r]*$", re.M))
 
 
 def _written_as_opener(text: str, start: re.Match[str]) -> bool:
