@@ -1,0 +1,441 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""`runs export | import` (#94 §2.3, R3): a run directory moves between machines as one bundle,
+and import checks it before it writes anything (docs/runs.md, "Moving a run")."""
+
+from __future__ import annotations
+
+import dataclasses
+import gzip
+import io
+import json
+import os
+import sys
+import tarfile
+from pathlib import Path
+
+import pytest
+
+from dokimi import cli
+from dokimi.artifacts import save_artifact
+from dokimi.runs import bundle
+from dokimi.runs.rundir import open_run
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures" / "artifacts"
+RUN = "20261123T101500Z-1a2b3c4d"
+OTHER = "20261124T101500Z-0000000b"
+
+
+def _fixture(version: str) -> dict:
+    return json.loads((FIXTURES / f"{version}.json").read_text(encoding="utf-8"))
+
+
+def _make_run(results: Path, monkeypatch, run_id: str = RUN, name: str | None = "nightly-7",
+              plan: bool = True) -> Path:
+    """A run directory as docs/run-directories.md lays it out: run.json, plan, result, arms."""
+    monkeypatch.setenv("DOKIMI_RUN_ID", run_id)
+    with open_run(results, name=name) as run:
+        if plan:
+            planned = run.write_plan(_fixture("plan.v1"))
+            for cell in planned["cells"]:
+                run.record_cell(cell["cell_id"], "pass")
+        save_artifact("arms", _fixture("arms.v1"), run.artifact_path("arms"))
+    monkeypatch.delenv("DOKIMI_RUN_ID")
+    return run.path
+
+
+@pytest.fixture
+def src(tmp_path, monkeypatch):
+    """A runs root with the run ``RUN`` in ``nightly-7/``; DOKIMI_RUNS_DIR names it."""
+    results = tmp_path / "src"
+    _make_run(results, monkeypatch)
+    monkeypatch.setenv("DOKIMI_RUNS_DIR", str(results))
+    return results
+
+
+@pytest.fixture
+def dst(tmp_path):
+    """A fresh working directory, as on a new CI runner: no ``results/`` yet."""
+    work = tmp_path / "dst"
+    work.mkdir()
+    return work
+
+
+def _run(monkeypatch, capsysbinary, *argv: str) -> tuple[int, bytes, str]:
+    monkeypatch.setattr("sys.argv", ["dokimi", "runs", *argv])
+    code = 0
+    try:
+        cli.main()
+    except SystemExit as exc:
+        code = exc.code if isinstance(exc.code, int) else 1
+    captured = capsysbinary.readouterr()
+    return code, captured.out, captured.err.decode("utf-8")
+
+
+def _export(monkeypatch, capsysbinary, tmp_path, target: str = RUN) -> Path:
+    code, out, err = _run(monkeypatch, capsysbinary, "export", target)
+    assert code == 0, err
+    path = tmp_path / "bundle.tgz"
+    path.write_bytes(out)
+    return path
+
+
+def _import(monkeypatch, capsysbinary, dst: Path, path: Path, *flags: str) -> tuple[int, bytes, str]:
+    monkeypatch.delenv("DOKIMI_RUNS_DIR", raising=False)
+    monkeypatch.chdir(dst)
+    return _run(monkeypatch, capsysbinary, "import", str(path), *flags)
+
+
+def _tree(directory: Path) -> dict[str, bytes]:
+    return {p.relative_to(directory).as_posix(): p.read_bytes() for p in sorted(directory.rglob("*")) if p.is_file()}
+
+
+Member = tuple[str, bytes, bytes]  # name, data, tar type
+
+
+def _tar(members: list[Member], links: dict[str, str] | None = None) -> bytes:
+    """A gzipped tar of ``members`` as given, with no check: what a hostile bundle can hold."""
+    out = io.BytesIO()
+    with gzip.GzipFile(fileobj=out, mode="wb", mtime=0) as zipped, \
+            tarfile.open(fileobj=zipped, mode="w|", format=tarfile.PAX_FORMAT) as tar:
+        for name, data, kind in members:
+            info = tarfile.TarInfo(name)
+            info.type = kind
+            info.linkname = (links or {}).get(name, "")
+            info.size = len(data) if kind == tarfile.REGTYPE else 0
+            tar.addfile(info, io.BytesIO(data) if kind == tarfile.REGTYPE else None)
+    return out.getvalue()
+
+
+def _rebuilt(found: bundle.Bundle, files: dict[str, bytes], extra: list[Member] = ()) -> bytes:
+    """A bundle of ``files`` whose bundle.json lists them with their own hashes: one re-signed
+    after an edit, so only the checks past the hashes can catch it."""
+    listing = bundle.manifest(dataclasses.replace(found, files=files))
+    members = [(bundle.MANIFEST, json.dumps(listing).encode(), tarfile.REGTYPE)]
+    members += [(bundle.PREFIX + path, data, tarfile.REGTYPE) for path, data in sorted(files.items())]
+    return _tar(members + list(extra))
+
+
+def test_a_run_round_trips_and_its_bundle_is_the_same_bytes_again(src, dst, tmp_path, monkeypatch,
+                                                                   capsysbinary):
+    # docs/runs.md "Moving a run": export, import on a runner with no results/, --as names it; one run, one bundle
+    path = _export(monkeypatch, capsysbinary, tmp_path)
+
+    code, out, err = _import(monkeypatch, capsysbinary, dst, path, "--as", "main")
+
+    assert code == 0, err
+    lines = out.decode().splitlines()
+    assert lines[0].startswith(f"imported run {RUN} into results/nightly-7/: 4 files, ")
+    assert lines[1] == f"saved baseline main -> {RUN}; before: none"
+    assert _tree(dst / "results" / "nightly-7") == _tree(src / "nightly-7")
+    assert (dst / "results" / ".baselines" / "main").read_text(encoding="utf-8") == RUN + "\n"
+    monkeypatch.setenv("DOKIMI_RUNS_DIR", str(dst / "results"))
+    assert _run(monkeypatch, capsysbinary, "export", "baseline:main")[1] == path.read_bytes()
+
+
+def test_export_prints_the_address_on_stderr_and_keeps_stdout_for_the_bundle(src, monkeypatch, capsysbinary):
+    code, out, err = _run(monkeypatch, capsysbinary, "export", RUN)
+
+    found = bundle.collect(src, RUN).bundle
+    assert code == 0
+    assert out[:2] == b"\x1f\x8b"  # gzip
+    assert err == (f"exported run {RUN} from nightly-7/: 4 files, {found.size_bytes:,} bytes; plan "
+                   f"{found.plan_digest}, result sha256:{found.result_sha256}\n")
+    assert found.plan_digest == json.loads((src / "nightly-7" / "result.v1.json").read_text())["plan_digest"]
+
+
+def test_export_names_the_artifacts_of_the_run_it_leaves_out(src, monkeypatch, capsysbinary):
+    # docs/runs.md: an artifact with the run_id that run.json does not list is not moved, and is named
+    monkeypatch.setenv("DOKIMI_RUN_ID", RUN)
+    save_artifact("eval", _fixture("eval.v1"), src / "loose" / "eval.json")
+    monkeypatch.delenv("DOKIMI_RUN_ID")
+
+    code, _, err = _run(monkeypatch, capsysbinary, "export", RUN)
+
+    assert code == 0
+    assert err.splitlines()[1] == "left out: 1 artifact with this run_id that run.json does not list (first: loose/eval.json)"
+
+
+@pytest.mark.parametrize("make, message", [
+    (lambda root, mp: save_artifact("arms", _fixture("arms.v1"), root / "arms.json"),
+     f"run {OTHER} has no run directory: none of its 1 artifacts is a run.json"),
+    (lambda root, mp: _make_run(root, mp, run_id=OTHER, name="planless", plan=False),
+     f"run {OTHER}: run.json lists 0 plan artifacts: a bundle moves a run with one plan and its result"),
+])
+def test_export_refuses_a_run_a_bundle_cannot_address(src, monkeypatch, capsysbinary, make, message):
+    # #94 §2.3: a bundle is a run directory, addressed by its plan_digest and its result's sha
+    monkeypatch.setenv("DOKIMI_RUN_ID", OTHER)
+    make(src, monkeypatch)
+    monkeypatch.delenv("DOKIMI_RUN_ID", raising=False)
+
+    code, out, err = _run(monkeypatch, capsysbinary, "export", OTHER)
+
+    assert (code, out) == (2, b"")
+    assert err.startswith(f"Error: {message}")
+
+
+def test_export_refuses_a_terminal_and_a_missing_baseline(src, monkeypatch, capsysbinary):
+    code, _, err = _run(monkeypatch, capsysbinary, "export", "baseline:main")
+    assert (code, err) == (2, f"Error: no baseline main under the runs root {src.as_posix()}/\n")
+
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    code, out, err = _run(monkeypatch, capsysbinary, "export", RUN)
+    assert (code, out) == (2, b"")
+    assert "which is a terminal here: redirect it (runs export RUN > bundle.tgz)" in err
+
+
+def test_import_of_the_run_already_there_writes_nothing(src, dst, tmp_path, monkeypatch, capsysbinary):
+    # docs/runs.md: a run that is there, identical, is a no-op that exits 0
+    path = _export(monkeypatch, capsysbinary, tmp_path)
+    _import(monkeypatch, capsysbinary, dst, path)
+    before = {p: p.stat().st_mtime_ns for p in (dst / "results" / "nightly-7").iterdir()}
+
+    code, out, _ = _import(monkeypatch, capsysbinary, dst, path, "--json")
+
+    doc = json.loads(out)
+    assert (code, doc["kind"], doc["status"]) == (0, "runs import", "complete")
+    assert (doc["data"]["written"], doc["data"]["path"]) == (False, "nightly-7")
+    assert {p: p.stat().st_mtime_ns for p in (dst / "results" / "nightly-7").iterdir()} == before
+    assert sorted(os.listdir(dst / "results")) == ["nightly-7"]  # no staging directory left
+
+
+def test_import_refuses_a_different_run_with_the_same_run_id(src, dst, tmp_path, monkeypatch, capsysbinary):
+    # #94 R3: an import never overwrites a run; one that differs keeps its files
+    path = _export(monkeypatch, capsysbinary, tmp_path)
+    _import(monkeypatch, capsysbinary, dst, path)
+    changed = dst / "results" / "nightly-7" / "arms.v1.json"
+    arms = json.loads(changed.read_text(encoding="utf-8"))
+    changed.write_text(json.dumps({**arms, "model": "another"}, indent=2), encoding="utf-8")
+
+    code, _, err = _import(monkeypatch, capsysbinary, dst, path)
+
+    assert code == 2
+    assert err.startswith(f"Error: run {RUN} is already under the runs root (")
+    assert json.loads(changed.read_text(encoding="utf-8"))["model"] == "another"
+
+
+def test_import_refuses_a_directory_another_run_holds(src, dst, tmp_path, monkeypatch, capsysbinary):
+    path = _export(monkeypatch, capsysbinary, tmp_path)
+    taken = _make_run(dst / "results", monkeypatch, run_id=OTHER)  # also named nightly-7
+    held = _tree(taken)
+
+    code, _, err = _import(monkeypatch, capsysbinary, dst, path)
+
+    assert code == 2
+    assert "results/nightly-7 already exists: an import never writes into another run's directory" in err
+    assert _tree(taken) == held
+
+
+def test_a_tampered_member_is_refused_and_nothing_is_written(src, dst, tmp_path, monkeypatch, capsysbinary):
+    # #94 §2.3: import verifies the hash; the member changed, bundle.json did not
+    found = bundle.read(_export(monkeypatch, capsysbinary, tmp_path))
+    files = dict(found.files)
+    listing = json.dumps(bundle.manifest(found)).encode()
+    files["result.v1.json"] = files["result.v1.json"].replace(b'"pass"', b'"fail"', 1)
+    path = tmp_path / "tampered.tgz"
+    path.write_bytes(_tar([(bundle.MANIFEST, listing, tarfile.REGTYPE)]
+                          + [(bundle.PREFIX + p, d, tarfile.REGTYPE) for p, d in sorted(files.items())]))
+
+    code, _, err = _import(monkeypatch, capsysbinary, dst, path)
+
+    assert code == 2
+    assert err == (f"Error: {path.as_posix()}: member run/result.v1.json does not match its sha256 and size "
+                   "in bundle.json: it changed since the export\n")
+    assert not (dst / "results").exists()
+
+
+@pytest.mark.parametrize("member, links, message", [
+    (("/etc/cron.d/x", b"x", tarfile.REGTYPE), None, "member /etc/cron.d/x would leave the run directory"),
+    (("run/../../x.json", b"x", tarfile.REGTYPE), None, "member run/../../x.json would leave the run directory"),
+    (("run/sub\\..\\x.json", b"x", tarfile.REGTYPE), None, "would leave the run directory"),
+    (("run/link.json", b"", tarfile.SYMTYPE), {"run/link.json": "/etc/passwd"}, "is a symlink, not a regular file"),
+    (("run/hard.json", b"", tarfile.LNKTYPE), {"run/hard.json": "run/run.json"}, "is a hard link, not a regular file"),
+    (("run/fifo", b"", tarfile.FIFOTYPE), None, "member run/fifo is a FIFO, not a regular file"),
+    (("run/dev", b"", tarfile.CHRTYPE), None, "member run/dev is a device, not a regular file"),
+    (("run/sub", b"", tarfile.DIRTYPE), None, "member run/sub is a directory, not a regular file"),
+    (("run/extra.json", b"{}", tarfile.REGTYPE), None, "member run/extra.json is not a file bundle.json lists"),
+])
+def test_a_malicious_member_is_refused_and_nothing_is_written(src, dst, tmp_path, monkeypatch, capsysbinary,
+                                                              member, links, message):
+    # docs/runs.md: only regular files at the paths bundle.json lists; nothing may leave the run directory
+    found = bundle.read(_export(monkeypatch, capsysbinary, tmp_path))
+    path = tmp_path / "hostile.tgz"
+    listing = json.dumps(bundle.manifest(found)).encode()
+    path.write_bytes(_tar([(bundle.MANIFEST, listing, tarfile.REGTYPE), member], links))
+
+    code, _, err = _import(monkeypatch, capsysbinary, dst, path)
+
+    assert code == 2
+    assert message in err
+    assert not (dst / "results").exists()
+    assert not (tmp_path / "x.json").exists()
+
+
+def test_an_artifact_that_fails_its_schema_is_refused(src, dst, tmp_path, monkeypatch, capsysbinary):
+    # #94 §2.3: import verifies each artifact's schema, also when bundle.json was re-signed to match
+    found = bundle.read(_export(monkeypatch, capsysbinary, tmp_path))
+    arms = json.loads(found.files["arms.v1.json"])
+    del arms["arms"]
+    path = tmp_path / "invalid.tgz"
+    path.write_bytes(_rebuilt(found, {**found.files, "arms.v1.json": json.dumps(arms).encode()}))
+
+    code, _, err = _import(monkeypatch, capsysbinary, dst, path)
+
+    assert code == 2
+    assert err.startswith(f"Error: {path.as_posix()}: arms.v1.json is not a valid arms artifact: ")
+    assert "'arms' is a required property" in err
+    assert not (dst / "results").exists()
+
+
+@pytest.mark.parametrize("edit, message", [
+    (lambda r: {**r, "plan_digest": "sha256:" + "0" * 64},
+     "result.v1.json is the result of the plan sha256:0000"),
+    (lambda r: {**r, "run_id": OTHER}, f"result.v1.json carries the run_id {OTHER}, not the run's {RUN}"),
+])
+def test_a_result_of_another_plan_or_run_is_refused(src, dst, tmp_path, monkeypatch, capsysbinary, edit, message):
+    # docs/run-directories.md: a result is tied to its plan by plan_digest; a run's files share its envelope
+    found = bundle.read(_export(monkeypatch, capsysbinary, tmp_path))
+    result = edit(json.loads(found.files["result.v1.json"]))
+    files = {**found.files, "result.v1.json": json.dumps(result).encode()}
+    path = tmp_path / "other.tgz"
+    path.write_bytes(_rebuilt(dataclasses.replace(found, result_sha256=bundle._sha256(files["result.v1.json"])), files))
+
+    code, _, err = _import(monkeypatch, capsysbinary, dst, path)
+
+    assert code == 2
+    assert message in err
+
+
+def test_bundle_json_that_names_another_address_is_refused(src, dst, tmp_path, monkeypatch, capsysbinary):
+    found = bundle.read(_export(monkeypatch, capsysbinary, tmp_path))
+    path = tmp_path / "address.tgz"
+    path.write_bytes(_rebuilt(dataclasses.replace(found, plan_digest="sha256:" + "1" * 64), found.files))
+
+    code, _, err = _import(monkeypatch, capsysbinary, dst, path)
+
+    assert code == 2
+    assert err == (f"Error: {path.as_posix()}: bundle.json gives plan_digest sha256:{'1' * 64}, but the run in "
+                   f"the bundle has {found.plan_digest}\n")
+
+
+def test_paths_that_differ_only_in_case_are_refused(src, dst, tmp_path, monkeypatch, capsysbinary):
+    # Windows and macOS would write both to one file after both were checked
+    found = bundle.read(_export(monkeypatch, capsysbinary, tmp_path))
+    path = tmp_path / "case.tgz"
+    path.write_bytes(_rebuilt(found, {**found.files, "ARMS.v1.json": found.files["arms.v1.json"]}))
+
+    code, _, err = _import(monkeypatch, capsysbinary, dst, path)
+
+    assert code == 2
+    assert "arms.v1.json and ARMS.v1.json differ only in case, which Windows and macOS read as one file" in err
+
+
+def test_a_bundle_past_the_cap_once_unpacked_is_refused(src, dst, tmp_path, monkeypatch, capsysbinary):
+    # docs/runs.md: the stream itself is capped, so a gzip bomb stops at the cap, not at the end of memory
+    path = _export(monkeypatch, capsysbinary, tmp_path)
+    monkeypatch.setattr(bundle, "MAX_BYTES", 100)
+    monkeypatch.setattr(bundle, "_SLACK", 0)
+
+    code, _, err = _import(monkeypatch, capsysbinary, dst, path)
+
+    assert (code, err) == (2, f"Error: {path.as_posix()}: over 100 bytes once unpacked, the cap of a bundle\n")
+    assert not (dst / "results").exists()
+
+
+def test_a_file_past_the_cap_names_the_cap(src, dst, tmp_path, monkeypatch, capsysbinary):
+    path = _export(monkeypatch, capsysbinary, tmp_path)
+    monkeypatch.setattr(bundle, "MAX_BYTES", 2000)  # bundle.json fits; arms.v1.json (3.5 kB) does not
+
+    code, _, err = _import(monkeypatch, capsysbinary, dst, path)
+
+    assert code == 2
+    assert "member run/arms.v1.json (3,5" in err and "past the cap of 2,000 bytes" in err
+
+
+@pytest.mark.parametrize("data, message", [
+    (b"not a tar", "not a run bundle (a gzipped tar)"),
+    (gzip.compress(b"\0" * 1024, mtime=0), "an empty tar, with no bundle.json"),
+], ids=["not-gzip", "empty-tar"])
+def test_a_file_that_is_no_bundle_is_refused(dst, tmp_path, monkeypatch, capsysbinary, data, message):
+    path = tmp_path / "x.tgz"
+    path.write_bytes(data)
+
+    code, _, err = _import(monkeypatch, capsysbinary, dst, path)
+
+    assert code == 2
+    assert message in err
+
+
+def test_bundle_json_must_come_first_and_list_every_member(src, dst, tmp_path, monkeypatch, capsysbinary):
+    found = bundle.read(_export(monkeypatch, capsysbinary, tmp_path))
+    listing = json.dumps(bundle.manifest(found)).encode()
+    first = tmp_path / "first.tgz"
+    first.write_bytes(_tar([("run/run.json", found.files["run.json"], tarfile.REGTYPE),
+                            (bundle.MANIFEST, listing, tarfile.REGTYPE)]))
+    short = tmp_path / "short.tgz"
+    short.write_bytes(_tar([(bundle.MANIFEST, listing, tarfile.REGTYPE),
+                            ("run/run.json", found.files["run.json"], tarfile.REGTYPE)]))
+
+    assert "the first member is run/run.json, not bundle.json" in _import(
+        monkeypatch, capsysbinary, dst, first)[2]
+    assert "bundle.json lists run/arms.v1.json, which the bundle does not hold" in _import(
+        monkeypatch, capsysbinary, dst, short)[2]
+
+
+def test_expect_previous_that_does_not_hold_exits_4_with_the_run_imported(src, dst, tmp_path, monkeypatch,
+                                                                         capsysbinary):
+    # docs/runs.md: --expect-previous is the pointer's compare-and-swap, as in runs baseline save
+    path = _export(monkeypatch, capsysbinary, tmp_path)
+
+    code, out, _ = _import(monkeypatch, capsysbinary, dst, path, "--as", "main", "--expect-previous", OTHER,
+                           "--json")
+
+    doc = json.loads(out)
+    assert (code, doc["status"], doc["verdict"], doc["reason"]) == (4, "failed", "invalid", "stale_baseline")
+    assert (doc["data"]["expected"], doc["data"]["found"], doc["data"]["written"]) == (OTHER, None, True)
+    assert (dst / "results" / "nightly-7" / "run.json").is_file()
+    assert not (dst / "results" / ".baselines" / "main").exists()
+
+
+@pytest.mark.parametrize("flags, message", [
+    (("--expect-previous", RUN), "--expect-previous needs --as NAME"),
+    (("--as=bad.",), "'bad.' is not a baseline name: a segment ends in '.'"),
+    (("--as", "main", "--expect-previous", "not/a run"), "--expect-previous 'not/a run' is not a run id"),
+])
+def test_bad_baseline_flags_are_refused_before_anything_is_written(src, dst, tmp_path, monkeypatch, capsysbinary,
+                                                                   flags, message):
+    path = _export(monkeypatch, capsysbinary, tmp_path)
+
+    code, _, err = _import(monkeypatch, capsysbinary, dst, path, *flags)
+
+    assert code == 2
+    assert message in err
+    assert not (dst / "results").exists()
+
+
+def test_a_missing_runs_dir_is_refused_not_made(src, dst, tmp_path, monkeypatch, capsysbinary):
+    # docs/runs.md: only the default results/ is made; a DOKIMI_RUNS_DIR that does not exist is refused
+    path = _export(monkeypatch, capsysbinary, tmp_path)
+    monkeypatch.setenv("DOKIMI_RUNS_DIR", str(tmp_path / "nowhere"))
+
+    code, _, err = _run(monkeypatch, capsysbinary, "import", str(path))
+
+    assert code == 2
+    assert "does not exist" in err
+    assert not (tmp_path / "nowhere").exists()
+
+
+def test_a_write_that_fails_exits_5_and_leaves_no_staging_directory(src, dst, tmp_path, monkeypatch,
+                                                                     capsysbinary):
+    path = _export(monkeypatch, capsysbinary, tmp_path)
+
+    def full(self, data):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(Path, "write_bytes", full)
+    code, _, err = _import(monkeypatch, capsysbinary, dst, path)
+
+    assert code == 5
+    assert err == f"Error: run {RUN}: cannot write: No space left on device\n"
+    assert os.listdir(dst / "results") == []

@@ -194,6 +194,8 @@ LEAVES: tuple[Leaf, ...] = (
     Leaf(("runs", "show"), FREE),
     Leaf(("runs", "rm"), FREE),
     Leaf(("runs", "gc"), FREE),
+    Leaf(("runs", "export"), FREE),
+    Leaf(("runs", "import"), FREE),
     Leaf(("runs", "baseline", "save"), FREE),
     Leaf(("runs", "baseline", "list"), FREE),
     Leaf(("runs", "baseline", "rm"), FREE),

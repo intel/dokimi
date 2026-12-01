@@ -16,7 +16,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from dokimi import cli_flags
-from dokimi.commands import runs_baseline
+from dokimi.commands import runs_baseline, runs_bundle
 from dokimi.artifacts import INPUT_KINDS, SCHEMA_VERSIONS
 from dokimi.exit_codes import EXIT_INFRA
 from dokimi.runs import baseline
@@ -478,4 +478,5 @@ def register(sub: argparse._SubParsersAction, positive_int) -> None:
                   help="Print cli_output.v1 on stdout (the runs removed and kept under data)")
     gc_p.set_defaults(func=cmd_runs_gc, emits_cli_output=True, cli_kind="runs gc")
 
+    runs_bundle.register(runs_sub)
     runs_baseline.register(runs_sub)
