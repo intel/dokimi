@@ -323,8 +323,9 @@ def _text_problems(text: str, paths: bool = False, modules: bool = False) -> lis
         # `dokimi x y --flag`, or a bare `x y --flag` whose first word is a command root.
         for cmd in COMMAND.finditer(span):
             found += _check_command(cmd.group(1), retired=True)
-        words = span.split()
-        # A lone operator in a span is arithmetic (`context - baseline`), not a command line.
+        # A lone operator in a span is arithmetic (`context - baseline`), not a command line;
+        # a redirection or pipe after the command is not an operator of the command itself.
+        words = re.split(r"\s(?:\||&&|;|#|>)", span)[0].split()
         if words and words[0] in roots and not COMMAND.match(span) and not OPERATORS.intersection(words):
             found += _check_command(span, retired=True)
         if paths and (PATH.match(span) and not PLACEHOLDER.search(span) and not SKILL_SCRIPT.match(span)
@@ -495,6 +496,8 @@ def test_a_flag_pair_and_arithmetic_in_a_span_are_not_misread():
     assert _text_problems("`eval questions generate --personas/--nonexistent-1295`") == [
         "unknown flag: eval questions generate --nonexistent-1295"]
     assert _text_problems("(`context - baseline`)") == []
+    assert _text_problems("`repo scan . --nonexistent-1295 > report.json`") == [
+        "unknown flag: repo scan --nonexistent-1295"]
     assert _module_exists("dokimi.records.Record.key")
     assert not _module_exists("dokimi.records.Record.nope_1295")
 
