@@ -17,7 +17,8 @@ from pathlib import Path
 import pytest
 
 from dokimi.memory import store
-from dokimi.memory.store import MemoryEntry, MemoryStore, _definitions, _title_spans
+from dokimi.memory.store import MemoryEntry, MemoryStore, _definitions
+from dokimi.memory.titles import title_spans
 from tests.work_count import WORK_LIMIT, count_calls, count_pattern, work_ratio
 
 
@@ -67,7 +68,7 @@ def _spans_both(text: str, every: bool = False) -> tuple[list[tuple[int, int]], 
     for line in lines:
         begin.append(begin[-1] + len(line) + 1)
     defs = _every_definition(lines) if every else _definitions(lines)
-    return _title_spans(lines, begin, defs), _old_title_spans(lines, begin, defs)
+    return title_spans(lines, begin, defs), _old_title_spans(lines, begin, defs)
 
 
 AWKWARD = [

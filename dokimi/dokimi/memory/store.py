@@ -24,6 +24,7 @@ import yaml
 
 from dokimi.code_spans import LINE_BREAK, CodeSpan, CodeSpanScanner
 from dokimi.digest_entries import listed_entries
+from dokimi.memory.titles import title_spans
 
 INDEX_NAME = "MEMORY.md"
 ARCHIVE_DIR = "archive"
@@ -48,12 +49,6 @@ _BLANKS = re.compile(_WS)
 _BRACKET = re.compile(r"[\[\]]")
 _ANGLE_LINK = re.compile(r"\]\(" + _WS + r"<[^<>\n]*>(?:\s+(?:\"[^\"]*\"|'[^']*'|\([^()]*\)))?" + _WS + r"\)")  # the title grammar of _MD_LINK
 _TITLE_CLOSED = re.compile(r"[ \t]+(?:\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|\((?:\\.|[^()\\])*\))\s*$")
-_TITLE_CLOSER = {'"': '"', "'": "'", "(": ")"}
-_TITLE_BODY = {  # what _TITLE_CLOSED reads between the opener and the closer, one line at a time
-    '"': re.compile(r"(?:\\.|[^\"\\])*"),
-    "'": re.compile(r"(?:\\.|[^'\\])*"),
-    "(": re.compile(r"(?:\\.|[^()\\])*"),
-}
 
 
 class MemoryStoreError(ValueError):
@@ -124,7 +119,7 @@ class MemoryStore:
         text = "\n".join(lines)
         starts = [m.start() for m in re.finditer("\n", text)]  # a link may run over a line break: find its line by offset
         begin = [0, *(s + 1 for s in starts)]
-        titles = _title_spans(lines, begin, defs)  # a closed title holds no link
+        titles = title_spans(lines, begin, defs)  # a closed title holds no link
         matches = list(_MD_LINK.finditer(text))
         opened = _closing_openers(text, {m.start() for m in matches})
         title_starts, title_ends = _merged(titles)
@@ -228,39 +223,6 @@ def _code_span(line: str, pos: int, scan: CodeSpanScanner | None = None) -> Code
             return m
         pos = m.start() + 1
     return None
-
-
-def _title_spans(lines: list[str], begin: list[int], defs: dict[int, re.Match]) -> list[tuple[int, int]]:
-    """The offsets in the joined text of each definition's title, for a title closed on its line or the next."""
-    out = []
-    for k, d in defs.items():
-        joined = d.end() > len(lines[k])  # the destination, and so the title, is on line k + 1
-        col = d.end(2) - (len(lines[k]) + 1 if joined else 0)
-        if (last := _title_last_line(lines, k + joined, col)) is not None:
-            out.append((begin[k] + d.end(2), begin[last] + len(lines[last])))
-    return out
-
-
-def _title_last_line(lines: list[str], row: int, col: int) -> int | None:
-    """The line where the title that starts after ``col`` on ``lines[row]`` closes, as ``_TITLE_CLOSED`` reads it.
-
-    Each line is read once, up to a blank line. The first closer decides: only blanks may follow it on its line.
-    """
-    rest = lines[row][col:]
-    text = rest.lstrip(" \t")  # the destination ends at a blank, so the opener follows one
-    if text[:1] not in _TITLE_CLOSER:
-        return None
-    body, closer = _TITLE_BODY[text[0]], _TITLE_CLOSER[text[0]]
-    pos = col + len(rest) - len(text) + 1
-    while True:
-        line = lines[row]
-        stop = body.match(line, pos).end()  # type: ignore[union-attr]  # the body may be empty: it always matches
-        if stop < len(line):  # a closer, or what no title holds: a `(`, or a backslash that ends the line
-            return row if line[stop] == closer and not line[stop + 1:].strip() else None
-        row += 1
-        if row == len(lines) or not lines[row].strip():
-            return None
-        pos = 0
 
 
 def _angle_link_end(line: str, pos: int, before: str | _Above = "") -> int | None:
