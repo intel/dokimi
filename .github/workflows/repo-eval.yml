@@ -21,8 +21,8 @@ on:
       dokimi-repository:
         description: >-
           Repository the dokimi package is installed from (owner/name). Empty means the called
-          workflow's own repository (`job.workflow_repository`), which GitHub Enterprise Server
-          does not have: set it there.
+          workflow's own repository (`job.workflow_repository`), or `intel/dokimi` where the
+          context has none (GitHub Enterprise Server).
         required: false
         type: string
         default: ''
@@ -30,7 +30,8 @@ on:
         description: >-
           Repository the setup action is checked out from (owner/name). It holds the commit
           `dokimi-ref` names. Empty means the called workflow's own repository
-          (`job.workflow_repository`), which GitHub Enterprise Server does not have: set it there.
+          (`job.workflow_repository`), or `intel/dokimi` where the context has none (GitHub
+          Enterprise Server).
         required: false
         type: string
         default: ''
@@ -123,19 +124,19 @@ jobs:
         shell: bash
         env:
           REF: ${{ inputs.dokimi-ref || job.workflow_sha }}
-          ACTION_REPO: ${{ inputs.dokimi-action-repository || job.workflow_repository }}
-          PACKAGE_REPO: ${{ inputs.dokimi-repository || job.workflow_repository }}
+          ACTION_REPO: ${{ inputs.dokimi-action-repository || job.workflow_repository || 'intel/dokimi' }}
+          PACKAGE_REPO: ${{ inputs.dokimi-repository || job.workflow_repository || 'intel/dokimi' }}
         run: |
+          if [ -z "$REF" ]; then
+            echo "::error title=dokimi-ref::the called workflow's commit is not available here (GitHub Enterprise Server): set dokimi-ref, and dokimi-repository and dokimi-action-repository when dokimi is not intel/dokimi"
+            exit 1
+          fi
           if ! [[ "$ACTION_REPO" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]]; then
             echo "::error title=dokimi-action-repository::dokimi-action-repository is not owner/name"
             exit 1
           fi
           if ! [[ "$PACKAGE_REPO" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]]; then
             echo "::error title=dokimi-repository::dokimi-repository is not owner/name"
-            exit 1
-          fi
-          if [ -z "$REF" ]; then
-            echo "::error title=dokimi-ref::the called workflow's commit is not available here (GitHub Enterprise Server): set dokimi-ref"
             exit 1
           fi
           sha=

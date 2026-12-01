@@ -3031,7 +3031,8 @@ that runs the no-LLM checks on the caller's checkout and needs no secret.
   `dokimi-action-repository` (where the setup action is checked out, at
   `dokimi-ref`). Both default to the called workflow's repository
   (`job.workflow_repository`), so a caller of a fork's workflow gets the fork's action and
-  package without setting either; an explicit value wins.
+  package without setting either; an explicit value wins. Where the context has no workflow
+  repository (GitHub Enterprise Server), both default to `intel/dokimi`, as before.
 
 ```yaml
 # .github/workflows/agent-evals.yml in the repository

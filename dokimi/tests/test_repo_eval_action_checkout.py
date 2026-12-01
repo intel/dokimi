@@ -84,8 +84,8 @@ def test_the_called_workflows_own_commit_and_repository_are_the_fallback() -> No
     resolve = next(s for s in _validate_steps() if s.get("id") == "action-ref")
     assert resolve["env"] == {
         "REF": "${{ inputs.dokimi-ref || job.workflow_sha }}",
-        "ACTION_REPO": "${{ inputs.dokimi-action-repository || job.workflow_repository }}",
-        "PACKAGE_REPO": "${{ inputs.dokimi-repository || job.workflow_repository }}"}
+        "ACTION_REPO": "${{ inputs.dokimi-action-repository || job.workflow_repository || 'intel/dokimi' }}",
+        "PACKAGE_REPO": "${{ inputs.dokimi-repository || job.workflow_repository || 'intel/dokimi' }}"}
     outputs = workflow["jobs"]["validate"]["outputs"]
     assert outputs["action-repository"] == "${{ steps.action-ref.outputs.action-repository }}"
     assert outputs["package-repository"] == "${{ steps.action-ref.outputs.package-repository }}"
@@ -158,6 +158,11 @@ def test_the_setup_action_commit_resolver_takes_a_tag_as_its_peeled_commit(tmp_p
     assert result.returncode == 1 and written == ""
     assert "title=dokimi-ref::" in result.stdout and "GitHub Enterprise Server" in result.stdout
     assert "set dokimi-ref" in result.stdout
+    # All three empty (Enterprise Server, no inputs): the ref diagnostic comes first, naming the overrides.
+    result, written = run_step("", action_repo="", package_repo="")
+    assert result.returncode == 1 and written == ""
+    assert "title=dokimi-ref::" in result.stdout and "dokimi-action-repository" in result.stdout
+    assert "not owner/name" not in result.stdout
     result, written = run_step("3" * 40, package_repo="")
     assert result.returncode == 1 and written == ""
     assert "title=dokimi-repository::dokimi-repository is not owner/name" in result.stdout
