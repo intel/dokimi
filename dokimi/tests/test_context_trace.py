@@ -622,6 +622,30 @@ def test_bare_calls_are_placed_in_one_pass_and_keep_line_order(monkeypatch):
     assert reads[0] < 10 * n
 
 
+def test_calls_that_gain_usage_on_a_later_block_are_placed_in_one_pass(monkeypatch):
+    """#1278: a bare block followed by a measured block of one id is not compared with every earlier call."""
+    import dokimi.context.trace as trace_mod
+
+    reads = [0]
+
+    class Counted(dict):
+        def __getitem__(self, key):
+            reads[0] += key == "line"
+            return super().__getitem__(key)
+
+    real = trace_mod._call
+    monkeypatch.setattr(trace_mod, "_call", lambda *a: Counted(real(*a)))
+    n = 100
+    records = []
+    for i in range(n):
+        records.append({"type": "assistant", "message": {"id": f"c{i}", "content": [{"type": "text", "text": "x"}]}})
+        records.append({"type": "assistant", "message": {"id": f"c{i}", "content": [],
+                                                           "usage": {"input_tokens": 10 + i}}})
+    got = parse_trace(_jsonl(*records)).calls
+    assert [c["prompt_tokens"] for c in got] == [10 + i for i in range(n)]
+    assert reads[0] < 10 * n
+
+
 def test_a_synthetic_reply_without_usage_is_not_a_model_call():
     """#1278: a reply Claude Code wrote itself (model "<synthetic>") is no model call, so it is not counted."""
     raw = _jsonl(

@@ -149,7 +149,7 @@ def parse_trace(raw: str) -> ContextTrace:
         except (AttributeError, TypeError, ValueError, OverflowError, RecursionError) as exc:  # valid JSON of an unexpected shape
             out.errors.append(f"line {n}: unexpected shape ({exc})")
     # a block of such a call had no usage, and none brought counts: a call, prompt unknown; both lists are in line order
-    bare = [by_message[key] for key in dormant if by_message[key].get("bare")]
+    bare = [by_message[key] for key in dormant if by_message[key].get("bare") or by_message[key].get("late")]
     out.calls = list(heapq.merge(out.calls, bare, key=lambda c: c["line"]))
     for compaction in out.compactions:
         at = compaction.pop("line")
@@ -158,6 +158,7 @@ def parse_trace(raw: str) -> ContextTrace:
         call["i"] = i
         del call["line"]
         call.pop("bare", None)
+        call.pop("late", None)
     return out
 
 
@@ -230,9 +231,7 @@ def _add_call(out: ContextTrace, call: dict[str, Any], key: Any, by_message: dic
     if key and key in by_message:
         _merge(by_message[key], call)  # a later block of the same call: same prompt, fuller output
         if key in dormant and any(by_message[key][k] for k in _PARTS):
-            first = dormant.pop(key)  # the call sits where its first block was, not where it became real
-            at = sum(c["line"] < first for c in out.calls)
-            out.calls.insert(at, by_message[key])
+            by_message[key]["late"] = True  # placed at its first block's line in the end-of-trace merge
     elif any(call[k] for k in _PARTS):  # an all-zero block carries no call yet
         out.calls.append(call)
         if key:
