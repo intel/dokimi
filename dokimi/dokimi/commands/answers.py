@@ -76,6 +76,7 @@ def cmd_answers_generate(args: argparse.Namespace) -> None:
     from dokimi.eval import Answerer
     from dokimi.mcp.factory import (
         create_doc_source_client,
+        require_local_doc_source,
         resolve_library_id_for_product,
     )
 
@@ -99,6 +100,7 @@ def cmd_answers_generate(args: argparse.Namespace) -> None:
         refuse_knowledge_provider(args.provider)
         mcp_client, library_id = None, args.product
     else:
+        require_local_doc_source(doc_source)
         mcp_client = create_doc_source_client(doc_source)
         if context7_id:
             print(f"Using explicit Context7 library ID: {context7_id}")

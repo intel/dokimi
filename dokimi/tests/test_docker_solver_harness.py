@@ -302,8 +302,8 @@ def test_registry_builds_docker_harnesses(tmp_path):
 @pytest.mark.outcome("cjm-skill-discover")
 @pytest.mark.parametrize("prefix", ["docker-claude", "docker-claude-host"])
 def test_registry_builds_the_discover_arm_beside_the_skill_arm(tmp_path, prefix):
-    skill_md = tmp_path / "SKILL.md"
-    skill_md.write_text("x", encoding="utf-8")
+    skill_md = tmp_path / "SKILL.md"  # a dry run now loads the skill, so it needs a name and description
+    skill_md.write_text("---\nname: x\ndescription: Use when x.\n---\nx\n", encoding="utf-8")
     skill = create_harness(f"{prefix}-skill:{skill_md}")
     discover = create_harness(f"{prefix}-skill-discover:{skill_md}")
     assert skill.skill_notice is True and discover.skill_notice is False
@@ -412,6 +412,22 @@ def test_dry_run_skips_docker(tmp_path):
     result = create_harness("docker-claude").run(task, output_dir=tmp_path / "out", dry_run=True)
     assert result.metrics["dry_run"] is True
     assert result.passed is False
+
+
+def test_dry_run_refuses_a_skill_with_a_model_key(tmp_path):
+    """#1306: the skill arm refuses ``model:`` before the image build, so a dry run must too."""
+    task = load_task(_fixture_task(tmp_path))
+    skill = tmp_path / "counting"
+    skill.mkdir()
+    (skill / "SKILL.md").write_text(
+        "---\nname: counting\ndescription: Use when asked to count values.\nmodel: sonnet\n---\nCount.\n",
+        encoding="utf-8")
+    harness = create_harness(f"docker-claude-skill:{skill}/SKILL.md")
+    with pytest.raises(ValueError, match="model: sonnet"):
+        harness.run(task, output_dir=tmp_path / "out", dry_run=True)
+    (skill / "SKILL.md").write_text(
+        "---\nname: counting\ndescription: Use when asked to count values.\n---\nCount.\n", encoding="utf-8")
+    assert harness.run(task, output_dir=tmp_path / "ok", dry_run=True).metrics["dry_run"] is True
 
 
 # ── summary rollup: cost, per-task, repeats ───────────────────────────────────

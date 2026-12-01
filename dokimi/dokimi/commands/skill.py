@@ -148,8 +148,8 @@ def register_skill(skill_sub, positive_int) -> None:
     ground_p.add_argument("--tool-version", default=None, dest="tool_version",
                           help="Version recorded with the help snapshot")
     ground_p.add_argument("--header", action="append", default=None, metavar="PATH",
-                          help="C header whose API names are known (glob ok). Repeatable; "
-                               "needs --prefix")
+                          help="C header whose API names are known (glob ok; a directory it cannot "
+                               "list is an error). Repeatable; needs --prefix")
     ground_p.add_argument("--shared-lib", action="append", default=None, dest="shared_lib", metavar="PATH",
                           help="Shared library whose exported symbols (nm -D) are known. "
                                "Repeatable; needs --prefix")
