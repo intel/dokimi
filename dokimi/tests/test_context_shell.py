@@ -190,6 +190,33 @@ def test_case_in_a_conditional_or_a_bare_arithmetic_command_opens_no_block(comma
     assert shell.parens(command) == (0, 0)
 
 
+@pytest.mark.parametrize("command", [
+    "echo $( [[ $(case x in x) echo a;; esac) == a ]]; echo inner) > out.txt",
+    "echo $( (( $(case x in x) echo a;; esac) + 1 )); echo inner) > out.txt",
+    "echo $(( $(echo $((1+2))) + 1 )) > out.txt",
+    "echo $(( $(case x in x) echo a;; esac) + case )) > out.txt",
+    "echo $(( $(echo a) +\ncase 1 )) > out.txt",
+    "echo $( $([[ x ) ; echo $(case x in x) echo a;; esac); echo inner) > out.txt",
+])
+def test_a_case_in_a_substitution_nested_in_a_conditional_or_arithmetic_opens_a_block(command):
+    """Review of #1450: ``[[`` and ``((`` make ``case`` an operand only at their own depth, not inside a ``$(...)`` within them."""
+    assert shell._mask(command) == "echo SUBST > out.txt"
+    assert written_files(command) == ["out.txt"]
+    assert shell.segments(command) == [command]
+
+
+@pytest.mark.parametrize("command", [
+    "echo $(case x in x) :;; case ) echo inner;; esac) > out.txt",
+    "echo $(case x in x) :;; (case) echo inner;; esac) > out.txt",
+    "echo $(case x in case) echo inner;; esac) > out.txt",
+    "echo $(case x in x) :;; x) case y in y) echo a;; esac;; esac) > out.txt",
+])
+def test_a_pattern_named_case_opens_no_block_and_an_arm_s_case_does(command):
+    """Review of #1450: a ``case`` read as a pattern is a word; the one in an arm's commands opens a block."""
+    assert shell._mask(command) == "echo SUBST > out.txt"
+    assert written_files(command) == ["out.txt"]
+
+
 def test_a_long_word_in_an_arithmetic_substitution_is_read_in_linear_time():
     ratio, result = growth(lambda k: partial(shell._mask, "echo $((" + "a" * k + ")) > out.txt"), 500)
     assert ratio < GROWTH_LIMIT and result == "echo SUBST > out.txt"
@@ -397,6 +424,14 @@ def test_tokens_leave_a_word_shaped_like_a_placeholder_alone(mark):
     """Review of #1450: a word the segment already holds in the placeholder's shape is not rewritten into a held string."""
     word = f"{mark}0{mark}"
     assert shell.tokens(f"echo {word} $'a b'") == ["echo", word, "$'a b'"]
+
+
+def test_tokens_and_written_files_survive_a_segment_holding_every_private_use_character_of_the_old_search():
+    """Review of #1450: the placeholder mark is lengthened, not searched for, so a segment holding all of U+E000..U+F8FE still reads."""
+    held = "".join(map(chr, range(0xE000, 0xF8FF)))
+    command = f"printf '%s' '{held}' $'a b' > out.txt"
+    assert shell.tokens(command) == ["printf", "%s", held, "$'a b'", ">", "out.txt"]
+    assert written_files(command) == ["out.txt"]
 
 
 def test_a_shell_write_is_an_edit_for_edit_matchers_only():

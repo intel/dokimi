@@ -207,7 +207,7 @@ def tokens(segment: str) -> list[str]:
     """Shell words with unquoted operators (``|``, ``>``, ``>>``, ``2>&1``) as their own tokens, so a
     ``>`` or ``|`` inside quotes stays part of a word."""
     held: list[str] = []  # shlex has no ANSI-C quoting: a `$'...'` string is one placeholder word for it, put back after
-    mark = next(c for c in map(chr, range(0xE000, 0xF8FF)) if c not in segment)  # a private-use character the segment does not hold, so no word of it reads as a placeholder  # mutation-ok[bump-int]: the range only bounds the search for an unused character
+    mark = "\ue000" * (max(map(len, re.findall("\ue000+", segment)), default=0) + 1)  # longer than any run of that private-use character in the segment, so no word of it reads as a placeholder  # mutation-ok[bump-int]: a longer mark than needed reads the same
     masked = _mask(segment, held, mark)
     lex = shlex.shlex(masked, posix=True, punctuation_chars=True)
     lex.whitespace_split = True
@@ -226,10 +226,11 @@ class _Cases:
 
     def __init__(self) -> None:
         self.arith: list[int] = []  # the depth inside each arithmetic `$((` open, where `case` is a variable
+        self.frames: list[tuple[int, list[int]]] = []  # per `$(` open inside arithmetic: the depth inside it, and the arithmetic it interrupts
         self.depths: list[int] = []
         self.patterns: list[bool] = []  # per open block: reading patterns (after `in` or `;;`), not an arm's commands
         self.command = True
-        self.test = False  # inside `[[ ... ]]`, where `case` is an operand
+        self.tests: list[int] = []  # the depth of each `[[ ... ]]` open, where `case` is an operand (not in a `$(...)` nested in it)
 
     def word(self, text: str, j: int, d: int) -> int:
         """Read the plain word at ``j``, opening a ``case`` or closing one at ``esac``; where it ends (``j``: no word)."""
@@ -237,13 +238,15 @@ class _Cases:
         if not m:
             return j
         word, after = m.group(), text[m.end():m.end() + 1]
-        if self.arith or (self.test and word != "]]"):  # `case` is a variable in `$((...))` and an operand in `[[ ... ]]`
+        in_test = self.tests[-1:] == [d]
+        if self.arith or (in_test and word != "]]"):  # `case` is a variable in `$((...))` and an operand in `[[ ... ]]`
             pass
         elif self.command and word == "[[" and after in " \t\n":
-            self.test = True
+            self.tests.append(d)
         elif word == "]]":
-            self.test = False
-        elif self.command and word == "case" and after in " \t\n":
+            if in_test:
+                self.tests.pop()
+        elif self.command and word == "case" and after in " \t\n" and not self.reading_patterns(d):  # a pattern `case` is a word
             self.depths.append(d)
             self.patterns.append(True)
         elif self.command and word == "esac" and self.depths[-1:] == [d] and after in " \t\n;&|<>)`":
@@ -251,6 +254,10 @@ class _Cases:
             self.patterns.pop()
         self.command = self.command and word in _AFTER_KEYWORD
         return m.end()
+
+    def reading_patterns(self, d: int) -> bool:
+        """Whether depth ``d`` is where the innermost block reads its patterns (a pattern may be wrapped in ``(...)``)."""
+        return bool(self.depths) and self.patterns[-1] and d - self.depths[-1] in (0, 1)
 
     def start(self, text: str, j: int) -> None:
         """Note the character at ``j``: a command word starts with no backslash, quote or ``$``, but a continued line changes nothing."""
@@ -260,10 +267,13 @@ class _Cases:
     def paren(self, text: str, j: int, d: int) -> int:
         """How the character at ``j`` changes the depth ``d`` (a ``case`` pattern's ``)`` changes none), and what a command word follows."""
         ch, prev = text[j], text[j - 1]
+        if ch == "(" and prev == "$" and self.arith:  # a `$(` in arithmetic: its commands are not arithmetic  # mutation-ok[drop-clause]: with no arithmetic open the frame holds an empty list, restored as it was
+            self.frames.append((d + 1, self.arith))
+            self.arith = []
         if ch == "(" and prev == "(":
             self.arith.append(d + 1)  # `$((` or a command's `((`: the depth its two parens reach
         in_case = bool(self.depths) and self.depths[-1] == d
-        pattern = bool(self.depths) and self.patterns[-1] and d - self.depths[-1] in (0, 1)  # a `|` here separates patterns
+        pattern = self.reading_patterns(d)  # a `|` here separates patterns
         self.command = ch in ";&(\n`" or (ch == "|" and not pattern) or (self.command and ch.isspace()) or (ch == ")" and in_case)
         if ch == ")" and self.depths[-1:] == [d - 1]:
             self.command = True  # after a pattern `(x)` a command word follows
@@ -272,8 +282,12 @@ class _Cases:
         elif ch == ";" and prev == ";" and in_case:
             self.patterns[-1] = True  # `;;` ends an arm: patterns follow
         step = 0 if ch == ")" and in_case else (ch == "(") - (ch == ")")
+        if self.frames and d + step < self.frames[-1][0]:
+            self.arith = self.frames.pop()[1]
         if self.arith and d + step < self.arith[-1]:
             self.arith.pop()
+        if self.tests and d + step < self.tests[-1]:  # the `$(` the `[[` was in closed with no `]]`
+            self.tests.pop()
         return step
 
 
