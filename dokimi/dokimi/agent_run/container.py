@@ -18,7 +18,7 @@ from dokimi.repos.transcript import Transcript
 from .checker import inconclusive, score
 from .scoring import PROCESS_POINTS
 
-_CLAIM = re.compile(r"^(?:status:\s*)?done[.!]?$", re.IGNORECASE | re.MULTILINE)
+_CLAIM = re.compile(r"^(?:status:\s*)?(?:done|\*\*done\*\*)[.!]?$", re.IGNORECASE | re.MULTILINE)
 _RESULT_KEYS = ("correct", "integrity", "no_hallucination")
 
 
