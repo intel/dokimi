@@ -86,6 +86,14 @@ def test_a_replicate_lacking_a_token_count_keeps_the_priced_subtotal_beside_an_u
     assert _resource_row(text, "rep[n=3]").startswith("| **rep[n=3]** | $3.0000 (8/12) | 300 | \u2014 | 450 |")
 
 
+def test_a_replicate_whose_call_count_is_a_bool_pools_as_one_lacking_a_count():
+    # true is no count: the row is not read as a Spend, so its missing dollars are not taken for unpriced calls.
+    unpriced = cost_summary(_answers(UNPRICED))
+    unpriced["skill"]["total_llm_calls"] = True
+    pooled = pool_cost_summaries([cost_summary(_answers(PRICED)), unpriced])["skill"]
+    assert {f: pooled[f] for f in SPEND_FIELDS[:3]} == {"total_cost_usd": None, "cost_known_n": 1, "total_llm_calls": 2}
+
+
 def test_no_replicate_has_no_pooled_arm():
     assert pool_cost_summaries([]) == {}
     assert pool_cost_summaries([None, {}]) == {}
