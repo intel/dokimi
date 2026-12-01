@@ -736,8 +736,8 @@ A gate does not depend on invocation. A Stop hook that blocks the stop until the
 repo's procedure is met gave haiku 5 of 6 done right in the repeat series, against
 0 of 6 with a script-only skill (permutation p = 0.015); across the three toy series
 14 of 18 hook runs were done right. On the rename task the hook was done right in 5
-of 12 runs, against 0 of 12 with no guidance (p = 0.037). On the degrade task it was
-5 of 6 against 0 of 7 (p = 0.005). Pooled over both tasks, 10 of 18 against 0 of 19
+of 12 runs, against 0 of 12 with no guidance (p = 0.037). In the degrade rerun with the hook path fixed, it was
+5 of 6 against 0 of 7 (p = 0.005). Pooling the rename runs with that rerun gives 10 of 18 against 0 of 19
 (p < 0.001). Against the prose skill the hook was not clearly better: rename 5 of 12
 against 2 of 12 (p = 0.37), degrade 5 of 6 against 3 of 6 (p = 0.55), pooled 10 of 18
 against 5 of 18 (p = 0.18). So the hook beats no guidance on both real tasks, and a
