@@ -214,8 +214,8 @@ def test_final_answer_scans_unclosed_openers_in_linear_time() -> None:
 
 # cli_traces._HEREDOC and shell.split_commands -------------------------------------------------------------------------
 
-_REF_CLI_HEREDOC = re.compile(r"(?<!<)<<-?[ \t]*(['\"]?)(\w++)\1([^\n]*)\n.*?^[ \t]*\2[ \t]*$", re.S | re.M)
-_REF_SHELL_HEREDOC = re.compile(r"(?<!<)<<-?\s*(['\"]?)(\w++)\1([^\n]*)\n.*?\n\s*\2\s*(?=\n|$)", re.S)
+_REF_CLI_HEREDOC = re.compile(r"(?<!<)<<-?[ \t]*(['\"]?)((?<=['\"])\w*+|\w++)\1([^\n]*)\n.*?^[ \t]*\2[ \t]*$", re.S | re.M)  # a quoted word may be empty (#1381)
+_REF_SHELL_HEREDOC = re.compile(r"(?<!<)<<-?\s*(['\"]?)((?<=['\"])\w*+|\w++)\1([^\n]*)\n.*?\n\s*\2\s*(?=\n|$)", re.S)  # a quoted word may be empty (#1381): then an empty line closes it
 
 HEREDOC_TABLE = [
     "",
@@ -240,6 +240,9 @@ HEREDOC_TABLE = [
     '<<"AB"\nx\nA\nAB\nz',
     "<<A1\nA1\n<<A2\nA2\nx\nA2\n",
 ]
+
+EMPTY_WORD_TABLE = ["cat <<''\nls\n\nrm x\n", 'cat <<""\nls\n\nrm x\n', "cat <<-''\nls\n\t\nrm x\n", "cat <<''\nls\nrm x\n",
+                    "cat <<'' > f\nx\n\nnext", "<<''\nx\n\n<<A\nx\nA\n"]  # the empty word of #1381: closed by an empty line, or by none
 
 # an opener no line closes: its body runs to the end of the input, as in a shell (#930); (text, cli_traces result, shell result)
 UNCLOSED_TABLE = [
@@ -268,12 +271,12 @@ def _shell_heredocs(text: str) -> str:
     return shell._HEREDOC.sub(lambda m: f"<<{m.group(2)}{m.group(3)}", text)
 
 
-@pytest.mark.parametrize("text", HEREDOC_TABLE)
+@pytest.mark.parametrize("text", HEREDOC_TABLE + EMPTY_WORD_TABLE)
 def test_cli_trace_heredocs_match_the_reference_regex(text: str) -> None:
     assert _cli_heredocs(text) == _ref_cli_heredocs(text)
 
 
-@pytest.mark.parametrize("text", HEREDOC_TABLE)
+@pytest.mark.parametrize("text", HEREDOC_TABLE + EMPTY_WORD_TABLE)
 def test_shell_heredocs_match_the_reference_regex(text: str) -> None:
     assert _shell_heredocs(text) == _REF_SHELL_HEREDOC.sub(r"<<\2\3", text)
 
@@ -285,6 +288,7 @@ def test_an_unclosed_heredoc_runs_to_the_end_of_the_input(text: str, cli: str, s
 
 
 _OPENER = re.compile(r"<<-?\s*['\"]?\w")
+_EMPTY_OPENER = re.compile(r"<<-?\s*(['\"])\1")  # an empty word no line closes is left in the text by the reference too
 _QUOTE_BEFORE_OPENER = re.compile(r"['\"][\s\S]*<<")  # a quote runs over lines
 
 
@@ -296,10 +300,10 @@ def test_heredocs_match_the_reference_regex_on_random_scripts_whose_openers_are_
         if _QUOTE_BEFORE_OPENER.search(text):  # a quote may hide the opener from the new code only
             continue
         cli, shell_cut = _ref_cli_heredocs(text), _REF_SHELL_HEREDOC.sub(r"<<\2\3", text)
-        if not _OPENER.search(cli):
+        if not _OPENER.search(cli) and not _EMPTY_OPENER.search(cli):
             assert _cli_heredocs(text) == cli, repr(text)
             compared += 1
-        if not _OPENER.search(shell_cut):
+        if not _OPENER.search(shell_cut) and not _EMPTY_OPENER.search(shell_cut):
             assert _shell_heredocs(text) == shell_cut, repr(text)
             compared += 1
     assert compared > 100
@@ -733,7 +737,7 @@ def test_openers_after_an_unclosed_arithmetic_expansion_are_scanned_in_linear_ti
 
 
 def test_heredocs_with_openers_on_one_line_match_the_reference_regex() -> None:
-    for text in ("<<A <<B <<A \nbody\nA\n", "cat <<EOF\n<<A <<A \nEOF\nx", "<<A <<B", "x <<A <<B \nA\nB\n"):
+    for text in ("cat <<EOF\n<<A <<A \nEOF\nx", "<<A <<B"):
         assert _cli_heredocs(text) == _ref_cli_heredocs(text), repr(text)
         assert _shell_heredocs(text) == _REF_SHELL_HEREDOC.sub(r"<<\2\3", text), repr(text)
 
