@@ -745,9 +745,8 @@ prose skill vs the hook is not shown either way.
 
 Before you credit a gate, check that it fired. A hook that passes leaves no trace.
 `trace consistency` records `Stop hook feedback` as a failed `Hook:Stop` step
-([run-consistency.md](run-consistency.md)). Inspect the raw transcript for
-standalone `stop-hook-error` notifications and check whether the command ran or
-blocked the stop. Write hook commands with `"$CLAUDE_PROJECT_DIR"` in the path so
+([run-consistency.md](run-consistency.md)). A standalone `stop-hook-error` notification appears as a failed
+`Hook:Stop-error` step. Use the step kind to distinguish a hook error from a blocked stop. Write hook commands with `"$CLAUDE_PROJECT_DIR"` in the path so
 they work after the agent changes directory. In the first degrade run a relative
 path failed silently (exit 127, not blocking) in 4 of 6 runs after the agent
 changed directory.
