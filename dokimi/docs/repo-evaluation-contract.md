@@ -2337,7 +2337,7 @@ The report keeps observations apart from findings:
   with its `scope` (`root`, `path-specific`, `mode-specific`, `local-private`,
   `legacy`, `capability`, `unknown`), `activation`, the `directory` it applies to
   (for a record whose scope is `unknown`, the one it would apply to) and its size
-  (for a link, the size of the file it names). This is what each
+  (for a link, the size of the file it names). A link that loops, dangles, escapes the tree or names a directory is left out, with an `instructions.unusable` warning. This is what each
   harness documents; which files a given harness version loads is measured by
   the reach probe (§7).
 - `checks`: ways to build, test, lint and type-check, per project root (the
@@ -2617,7 +2617,10 @@ python cli.py repo compare repo-runs/authoring --baseline guidance:none --metric
   then the CLI's process group is killed, the container is killed by name,
   and the cell is still graded. `--max-usd` starts no new cell
   once the batch has spent that much, earlier invocations included (kept in
-  `_eval/spend.json`), counting the budget of each cell in flight.
+  `_eval/spend.json`), counting the budget of each cell in flight. When the
+  batch budget is the only reason a cell was not started, the finished cells
+  keep their `result.json` and the command exits 3 (inconclusive); with a cell
+  error or a failed probe too it exits 1 (5 for a cell that crashed of the machinery).
 - Every container runs with `--security-opt no-new-privileges`, `--cap-drop
   ALL` and a `--pids-limit`, as the caller's uid and gid.
 - `--agent-network` is required while the egress proxy is missing: it gives the
@@ -2712,14 +2715,14 @@ python cli.py repo compare repo-runs/authoring --baseline guidance:none --metric
   call. `--dry-run` writes nothing and takes no lock.
   `--max-usd X` starts no new call once X is spent: a cell not fully judged
   gets no `hits_judged.json` (one an earlier run wrote is removed), and the
-  command exits 1. After a live judge reply with no known price, such a run
+  command exits 3 (inconclusive; the cells judged keep their files). After a live judge reply with no known price, such a run
   starts no further live call, as `novelty`'s spend cap does: the cap cannot
   be enforced on spend it cannot see. That reply still labels its pair when
   it parses (a redraw would be a further call), and pairs replayed from the
   response cache still finish; when
   pairs are left, the cells they are in get no file, the line naming those
   cells says why (`--json`, under `data`: `budget_stop`; drop `--max-usd` to run
-  unmetered), and the command exits 1. When none is left, the run ends as
+  unmetered), and the command exits 3. When none is left, the run ends as
   one with no cap does (exit 0, `budget_stop` null). Without
   `--max-usd` an unpriced call counts as 0, and the spend line says how many
   calls had no price and that the spend is not known (`--json`, under `data`:
@@ -3009,18 +3012,27 @@ that runs the no-LLM checks on the caller's checkout and needs no secret.
   a deleted task) does too. On a push it diffs against the previous tip, on any other event
   it checks every task. `all` or a list of
   task ids selects directly; `exclude-tasks` always drops tasks.
-- Pin dokimi by a commit SHA or a release tag, the same one in `uses:` and in
-  `dokimi-ref` (a branch is refused). It installs
+- Pin dokimi once, in `uses:`, by a commit SHA or a release tag. `dokimi-ref` is empty by
+  default, which means the commit of the called workflow (`job.workflow_sha`), so a bot that
+  bumps the `uses:` line, such as Dependabot (which names a reusable workflow by its path,
+  `intel/dokimi/.github/workflows/repo-eval.yml`), bumps dokimi whole. An explicit
+  `dokimi-ref` (a SHA or a tag; a branch is refused) is still taken; it is required on
+  GitHub Enterprise Server, which has no called-workflow commit. The workflow installs
   `dokimi @ git+https://github.com/intel/dokimi@<sha>#subdirectory=dokimi` with
   that commit's `requirements.lock.txt` as constraints, so a rerun checks with the
   same framework and dependencies. Moving the pin is a change to the calling
   workflow, so it runs the smoke set. The ref must contain `actions/setup`: a
-  ref from before that action fails at "Set up dokimi".
+  ref from before that action fails at "Set up dokimi". actionlint 1.7.12 reports
+  `job.workflow_sha` and `job.workflow_repository` as not defined, which matters only to a
+  repository that lints a copy of this workflow.
 - Other inputs: `manifest`, `max-parallel` (4), `warm` (`--warm`, for a cache that
   starts empty on every runner), `runs-on` (`ubuntu-latest`), `timeout-minutes`
-  (180, per task), `dokimi-repository` (`intel/dokimi`, the package installed) and
-  `dokimi-action-repository` (`intel/dokimi`, where the setup action is checked out, at
-  `dokimi-ref`). Testing a fork's commit sets both to the fork.
+  (180, per task), `dokimi-repository` (the package installed) and
+  `dokimi-action-repository` (where the setup action is checked out, at
+  `dokimi-ref`). Both default to the called workflow's repository
+  (`job.workflow_repository`), so a caller of a fork's workflow gets the fork's action and
+  package without setting either; an explicit value wins. Where the context has no workflow
+  repository (GitHub Enterprise Server), both default to `intel/dokimi`, as before.
 
 ```yaml
 # .github/workflows/agent-evals.yml in the repository
@@ -3038,7 +3050,6 @@ jobs:
       contents: read
     uses: intel/dokimi/.github/workflows/repo-eval.yml@<sha>  # vX.Y.Z
     with:
-      dokimi-ref: <sha>
       manifest: dev/agent_evals/repo-eval.yaml
       smoke-tasks: build_kmeans_host fix_finiteness_mut review_seeded_fc
       max-parallel: 4
@@ -3046,4 +3057,4 @@ jobs:
 ```
 
 dokimi runs the workflow on its own `.agent-eval/` (`repo-eval-self.yml`), with
-the commit under test as `dokimi-ref`.
+the commit under test as `dokimi-ref`, and its own repository for both repository inputs.

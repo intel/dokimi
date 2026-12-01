@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import argparse
-import glob
 import os
 import sys
 from pathlib import Path
@@ -91,19 +90,27 @@ def _table(rows: list[dict], window: int | None) -> str:
 
 def _trace_arms(args: argparse.Namespace) -> dict[str, list[str]]:
     """``label -> trace paths`` from ``--arm LABEL=GLOB`` and the positional traces."""
-    import glob
-
     arms: dict[str, list[str]] = {}
     for spec in args.arm or []:
         label, sep, pattern = spec.partition("=")
         if not sep or not label:
             _refuse(f"--arm wants LABEL=GLOB, got {spec!r}")
-        arms.setdefault(label, []).extend(sorted(glob.glob(pattern, recursive=True)) or [pattern])
+        arms.setdefault(label, []).extend(_expand_pattern(pattern, "--arm") or [pattern])
     if args.traces:
         arms.setdefault("runs", []).extend(args.traces)
     if not arms:
         _refuse("give traces, or --arm LABEL=GLOB")
     return arms
+
+
+def _expand_pattern(pattern: str, what: str) -> list[str]:
+    """The sorted matches of a glob ``pattern``; a directory it has to list but cannot is a bad input (exit 2), not a smaller set."""
+    from dokimi.pattern_glob import expand
+
+    try:
+        return expand(pattern)
+    except OSError as exc:
+        _refuse(f"{what} {pattern!r}: cannot list the directory {exc.filename}: {exc.strerror or exc}")
 
 
 def _refuse(message: str) -> NoReturn:
@@ -263,7 +270,7 @@ def _session_paths(names: list[str]) -> list[str]:
     paths, seen = [], set()
     for name in names:
         expanded = os.path.expanduser(name)  # a literal file is checked after ~ is expanded, before any glob
-        matches = [expanded] if os.path.exists(expanded) else sorted(glob.glob(expanded, recursive=True))
+        matches = [expanded] if os.path.exists(expanded) else _expand_pattern(expanded, "session path")
         for path in matches or [expanded]:
             real = os.path.realpath(path)
             if real in seen:
@@ -349,7 +356,8 @@ def register(sub, positive_int) -> None:
     )
     cons_p.add_argument("traces", nargs="*", help="Traces of one arm (or use --arm)")
     cons_p.add_argument("--arm", action="append", metavar="LABEL=GLOB",
-                        help="An arm to compare, e.g. no-skill='runs/base/*.jsonl'; repeatable")
+                        help="An arm to compare, e.g. no-skill='runs/base/*.jsonl'; repeatable. A directory "
+                        "the glob cannot list is an error")
     cons_p.add_argument("--outcomes", metavar="JSON",
                         help="Verifier verdicts, trace -> true/false; without it a run passes "
                         "when the harness ended cleanly, which is not task success")
