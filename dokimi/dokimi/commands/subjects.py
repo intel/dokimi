@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -288,8 +289,9 @@ def _refuse_work_in_another_run(args: argparse.Namespace, tasks: list) -> None:
 
 
 def _work_paths(work_dir: Path, tasks: list, args: argparse.Namespace) -> list[Path]:
-    """The paths the work writes under ``work_dir``: its task_runs files and each cell's directory with the
-    directories leading to it (not what a cell finds inside an earlier cell's directory)."""
+    """The paths the work writes under ``work_dir``: its task_runs files, each cell's directory with the
+    directories leading to it, and the symlinks a harness would write through in an earlier cell's directory
+    (not what a cell finds inside its agent workspace)."""
     from dokimi.harnesses.runner import cell_output_dir
 
     paths = [work_dir, work_dir / TASK_RUNS_FILE, work_dir / TASK_RUNS_REPORT]
@@ -297,8 +299,22 @@ def _work_paths(work_dir: Path, tasks: list, args: argparse.Namespace) -> list[P
         for harness in _work_harnesses(args):
             for rep in range(1, max(1, args.work_repeats) + 1):
                 cell = cell_output_dir(work_dir, task.name, harness, rep)
-                paths += [cell.parent.parent, cell.parent, cell]
+                paths += [cell.parent.parent, cell.parent, cell, *_links_in_cell(cell)]
     return paths
+
+
+def _links_in_cell(cell: Path) -> list[Path]:
+    """The symlinks in an earlier cell's directory outside its agent workspace ``work/``: a harness opens its
+    files there (run.log, prompt.txt, ...) through them. ``work/`` is the agent's, removed before a cell reuses it."""
+    if not cell.is_dir() or cell.is_symlink():  # a symlinked cell is resolved as a whole
+        return []
+    links = []
+    for root, dirs, files in os.walk(cell):  # does not follow a symlinked directory: lists it in dirs
+        here = Path(root)
+        if here == cell and "work" in dirs:
+            dirs.remove("work")
+        links += [here / name for name in (*dirs, *files) if (here / name).is_symlink()]
+    return links
 
 
 def _save_scorecard(scorecard: dict, out_json: Path | None, out_md: Path | None) -> None:

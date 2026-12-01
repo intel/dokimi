@@ -329,11 +329,13 @@ def test_a_work_output_dir_in_an_earlier_run_is_refused_before_any_cell_runs(sub
 
 @pytest.mark.parametrize(("name", "target"), [("task-runs.json", "run.json"), ("task-runs.md", "result.v1.json"),
                                               ("task-one", "."), ("task-one", "work/task-one"),
-                                              ("task-one/codex", "work/task-one/codex")])
+                                              ("task-one/codex", "work/task-one/codex"),
+                                              ("task-one/codex/run1/run.log", "run.json"),
+                                              ("task-one/codex/run1/jobs/out.json", "plan.v1.json")])
 def test_a_work_path_symlinked_into_an_earlier_run_is_refused_before_any_cell_runs(subject, tmp_path, monkeypatch,
                                                                                   name, target):
-    """The writes follow a symlinked task-runs file or cell directory, so one that points into an earlier run is
-    refused too."""
+    """The writes follow a symlinked task-runs file, cell directory or file a harness writes in a cell, so one that
+    points into an earlier run is refused too."""
     _with_a_passing_task(subject, tmp_path, monkeypatch)
     monkeypatch.setenv("DOKIMI_RUN_ID", "run-a")
     _run(monkeypatch, "subjects", "run", str(subject), "--work-harnesses", "codex")
@@ -353,13 +355,13 @@ def test_a_work_path_symlinked_into_an_earlier_run_is_refused_before_any_cell_ru
 
 def test_a_symlink_inside_an_earlier_cells_workspace_is_no_refusal(subject, tmp_path, monkeypatch):
     """Only the paths the work writes are checked: a reused --work-output-dir whose old cell workspace links out
-    to a tree holding a run, or has an unreadable directory, still runs."""
+    into a run, or has an unreadable directory, still runs."""
     _with_a_passing_task(subject, tmp_path, monkeypatch)
     monkeypatch.setenv("DOKIMI_RUN_ID", "run-a")
     _run(monkeypatch, "subjects", "run", str(subject), "--work-harnesses", "codex")
     workspace = tmp_path / "scratch" / "task-one" / "codex" / "run1" / "work"
     (workspace / "locked").mkdir(parents=True)
-    (workspace / "ref").symlink_to(tmp_path / "results")
+    (workspace / "ref").symlink_to(tmp_path / "results" / "run-a")
     (workspace / "locked").chmod(0)
     monkeypatch.setenv("DOKIMI_RUN_ID", "run-new")
     try:
