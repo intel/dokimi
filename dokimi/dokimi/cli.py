@@ -41,6 +41,7 @@ from dokimi.commands import (
     tools,
 )
 from dokimi import __version__, cli_routes, llm_cli, process
+from dokimi.cli_types import positive_int
 from dokimi.console import tolerate_console_encoding
 from dokimi.defaults import JUDGE_MODEL_FOR_PROVIDER
 from dokimi.exit_codes import EXIT_INFRA
@@ -279,16 +280,6 @@ class _LeafParser(argparse.ArgumentParser):
 
 def build_parser() -> argparse.ArgumentParser:
     """Build CLI argument parser."""
-
-    def positive_int(value: str) -> int:
-        """Argparse type that rejects non-positive integers."""
-        try:
-            ivalue = int(value)
-        except ValueError:
-            raise argparse.ArgumentTypeError(f"expected an integer, got '{value}'") from None
-        if ivalue < 1:
-            raise argparse.ArgumentTypeError(f"must be >= 1, got {value}")
-        return ivalue
 
     p = _RoutedParser(prog="dokimi")
     p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")

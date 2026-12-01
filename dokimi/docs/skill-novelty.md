@@ -1391,7 +1391,9 @@ each finishes, so a killed sweep keeps what it paid for. An `ok` skill also gets
   `partial` or `error` row never sits beside a file from an older run. `--summary-out` may not be the
   `--jsonl` file, and neither may be a skill's `novelty.json` or `novelty.md` under `--out-dir` (a symlinked
   skill directory counts), and neither `--out-dir` nor `--jsonl` may be inside a skill directory (its files
-  would change the skill's digest, so each `--resume` would measure it again).
+  would change the skill's digest, so each `--resume` would measure it again). An existing `--out-dir`
+  that cannot be listed makes `--summary-out` and `--jsonl` an input error (exit 2), since the skill
+  directories that are symlinks cannot be checked; a missing `--out-dir` is not an error.
 
 ```bash
 dokimi catalog novelty skills/ --out-dir out/sweep --max-usd 20 --max-usd-per-skill 1 \

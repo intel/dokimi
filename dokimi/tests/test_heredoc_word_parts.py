@@ -69,7 +69,8 @@ def test_a_quote_that_never_closes_is_no_piece_of_the_word() -> None:
     assert _without_heredoc_bodies(text) == f"cat <<AB'\n{SED}\n"
 
 
-def test_a_word_of_empty_quotes_opens_nothing() -> None:
-    text = "cat <<''\nls\n"
-    assert _split(text) == ["cat <<''", "ls"]
-    assert _walk(text) == text
+def test_a_word_of_empty_quotes_opens_a_heredoc_that_runs_to_the_end() -> None:
+    text = "cat <<''\nls\n"  # #1381: bash takes the empty word as the delimiter, so ``ls`` is body
+    assert _split(text) == ["cat <<''"]
+    assert _walk(text) == "cat "
+    assert _without_heredoc_bodies(text) == "cat <<''"

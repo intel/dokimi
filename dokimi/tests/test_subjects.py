@@ -659,7 +659,7 @@ def test_subjects_default_out_dir_sanitizes_subject_id(tmp_path: Path, monkeypat
 [subject]
 id = "../unsafe"
 kind = "doc-source"
-ref = "local:docs"
+ref = "local:{tmp_path.as_posix()}"
 
 [suite]
 products = ["oneTBB"]
