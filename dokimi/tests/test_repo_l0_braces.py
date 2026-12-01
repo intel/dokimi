@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import time
 import tracemalloc
 
 import pytest
@@ -116,6 +117,37 @@ def test_a_pytest_node_is_checked_in_a_file_found_beside_one_found_by_its_name(t
     files = {"tests/test_a.py": "def test_x(): pass\n", "tests/test_b.py": "def test_y(): pass\n"}
     got = _by_file(_scan(tmp_path, f"```bash\n{cmd}\n```\n", files))
     assert got[("AGENTS.md", cmd.split()[1])] == ("fail", "not defined in tests/test_b.py")
+
+
+@pytest.mark.parametrize("cmd", ["pytest tests/{test_a,test_b}.py::TestApi::test_x", "pytest tests/test_b.py::TestApi::test_x"])
+def test_a_class_qualified_pytest_node_is_read_in_the_body_of_its_class(tmp_path, cmd):
+    files = {"tests/test_a.py": "class TestApi:\n    def test_x(self): pass\n",
+             "tests/test_b.py": "class TestApi:\n    def test_y(self): pass\n\n\nclass TestOther:\n    def test_x(self): pass\n"}
+    got = _by_file(_scan(tmp_path, f"```bash\n{cmd}\n```\n", files))
+    assert got[("AGENTS.md", cmd.split()[1])] == ("fail", "not defined in tests/test_b.py")
+
+
+def test_a_pytest_node_missing_from_a_class_with_base_classes_is_unresolved_and_a_nested_one_is_found(tmp_path):
+    cmd = "```bash\npytest tests/{test_a,test_b}.py::TestApi::test_x\npytest tests/test_a.py::TestApi::Inner::test_z\n```\n"
+    files = {"tests/test_a.py": "class TestApi:\n    def test_x(self): pass\n\n    class Inner:\n        def test_z(self): pass\n",
+             "tests/test_b.py": "class TestApi(Base):\n    def test_y(self): pass\n"}
+    got = _by_file(_scan(tmp_path, cmd, files))
+    status, why = got[("AGENTS.md", "tests/{test_a,test_b}.py::TestApi::test_x")]
+    assert (status, "tests/test_b.py" in why) == ("unresolved", True)
+    assert got[("AGENTS.md", "tests/test_a.py::TestApi::Inner::test_z")] == ("ok", "defined in tests/test_a.py")
+
+
+def test_expanding_a_span_of_many_braces_after_a_long_prefix_grows_linearly():
+    def best(n: int) -> float:
+        span = ("x" * 50 + "{b}") * n
+        runs = []
+        for _ in range(3):
+            start = time.perf_counter()
+            assert braces.expand(span) is None
+            runs.append(time.perf_counter() - start)
+        return min(runs)
+
+    assert best(16000) < 8 * best(4000)  # a prefix copied at each group would be 16 times
 
 
 def test_a_brace_of_complete_filenames_is_judged_per_alternative(tmp_path):

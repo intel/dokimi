@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import itertools
 import re
 from typing import Callable
 
@@ -82,17 +83,22 @@ def _sequence(text: str, pairs: dict[int, int], lo: int, hi: int, depth: int) ->
     """The alternatives of ``text[lo:hi]``, and whether a brace in it has a comma; the count is checked before a string is built."""
     if depth > _MAX_DEPTH:
         raise _TooMany
-    acc, has_comma, i, run = [""], False, lo, lo
+    parts: list[list[str]] = []  # a literal run, or the options of a brace, in order; joined once at the end
+    count, has_comma, i, run = 1, False, lo, lo
     while i < hi:
         if i not in pairs:
             i += 1
             continue
         end = pairs[i]
         options, comma = _group(text, pairs, i + 1, end, depth)
-        acc = _times([a + text[run:i] for a in acc], options)
+        count *= len(options)
+        if count > MAX_ALTERNATIVES:
+            raise _TooMany
+        parts += [[text[run:i]], options]
         has_comma, i = has_comma or comma, end + 1
         run = i
-    return [a + text[run:hi] for a in acc], has_comma
+    parts.append([text[run:hi]])
+    return ["".join(p) for p in itertools.product(*parts)], has_comma
 
 
 def _group(text: str, pairs: dict[int, int], lo: int, hi: int, depth: int) -> tuple[list[str], bool]:
@@ -116,24 +122,54 @@ def _group(text: str, pairs: dict[int, int], lo: int, hi: int, depth: int) -> tu
     return options, True
 
 
-def _times(left: list[str], right: list[str]) -> list[str]:
-    if len(left) * len(right) > MAX_ALTERNATIVES:
-        raise _TooMany
-    return [a + b for a in left for b in right]
-
-
 def judge(alts: list[str], resolve: Callable[[str], tuple[str, str] | None]) -> tuple[str, str] | None:
     """:func:`combine` of ``resolve`` on each alternative, or ``None`` when one is no path claim (then none is claimed ``ok``)."""
     got = [(a, resolve(a)) for a in alts]
     return None if any(r is None for _, r in got) else combine([(a, *r) for a, r in got if r])
 
 
+_DEF = re.compile(r"^(\s*)(?:async\s+)?(def|class)\s+(\w+)\s*(\((?!\s*\))[^\n]*)?")
+
+
+def _defines(lines: list[str], lo: int, hi: int, floor: int, chain: list[str]) -> str:
+    """``ok``, ``fail`` or ``unresolved`` for ``chain`` (``Class::Inner::name``) defined in ``lines[lo:hi]``, indented past ``floor``.
+
+    A class that has base classes may inherit the name it lacks, so a name missing from its body is ``unresolved``.
+    """
+    best = "fail"
+    for i in range(lo, hi):
+        m = _DEF.match(lines[i])
+        if not m or m[3] != chain[0] or len(m[1]) <= floor:
+            continue
+        if len(chain) == 1:
+            return "ok"
+        if m[2] != "class":
+            continue
+        end = i + 1
+        while end < hi and (not lines[end].strip() or len(lines[end]) - len(lines[end].lstrip()) > len(m[1])):
+            end += 1
+        got = _defines(lines, i + 1, end, len(m[1]), chain[1:])
+        if got == "ok":
+            return got
+        if got == "unresolved" or m[4]:
+            best = "unresolved"
+    return best
+
+
 def defined_in(files: list[str], read: Callable[[str], str], node: str) -> tuple[str, str]:
-    """``(status, why)`` for a pytest ``node`` that every one of ``files`` must define (``tests/{a,b}.py::test_x``)."""
-    name = node.split("[")[0].split("::")[-1]  # a parameter id may hold `::`
-    pat = re.compile(rf"^\s*(?:async\s+)?(?:def|class)\s+{re.escape(name)}\b", re.M)
-    missing = [f for f in files if not pat.search(read(f))]
-    return ("fail", f"not defined in {', '.join(missing)}") if missing else ("ok", f"defined in {', '.join(files)}")
+    """``(status, why)`` for a pytest ``node`` that every one of ``files`` must define (``tests/{a,b}.py::test_x``).
+
+    ``TestApi::test_x`` is the ``test_x`` in the body of ``TestApi``, not one of another class.
+    """
+    chain = node.split("[")[0].split("::")  # a parameter id may hold `::`
+    got = {f: _defines(src := read(f).splitlines(), 0, len(src), -1, chain) for f in files}
+    missing = [f for f, s in got.items() if s == "fail"]
+    open_ = [f for f, s in got.items() if s == "unresolved"]
+    if missing:
+        return "fail", f"not defined in {', '.join(missing)}"
+    if open_:
+        return "unresolved", f"{'::'.join(chain)} is not in the body of a class with base classes in {', '.join(open_)}; it may be inherited"
+    return "ok", f"defined in {', '.join(files)}"
 
 
 def combine(verdicts: list[tuple[str, str, str]]) -> tuple[str, str]:
