@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import os
+import stat
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -13,6 +14,7 @@ import pytest
 
 from dokimi.agent_profiles import discover_agent_profiles
 from dokimi.cli import build_parser
+from dokimi.digest_entries import pack_files
 from dokimi.harnesses import load_task
 from dokimi.harnesses.benchflow import treatment_names
 from dokimi.harnesses.registry import create_harness
@@ -32,6 +34,21 @@ def unlistable(path: Path):
             yield
         else:
             pytest.skip("this process lists a mode 111 directory (root)")
+    finally:
+        path.chmod(0o700)
+
+
+@contextmanager
+def unsearchable(path: Path):
+    """``path`` at mode 0 for the block: a process that is not root cannot look a name up in it."""
+    path.chmod(0)
+    try:
+        try:
+            os.stat(path / "SKILL.md")
+        except PermissionError:
+            yield
+        else:
+            pytest.skip("this process searches a mode 0 directory (root)")
     finally:
         path.chmod(0o700)
 
@@ -70,6 +87,27 @@ def test_benchflow_treatment_names_still_find_a_pack_in_a_child_directory_that_c
     root = _packs(tmp_path / "skills")
     with unlistable(root / "a"):
         assert treatment_names(root) == frozenset({"a", "alpha", "b", "beta"})
+
+
+def test_a_pack_in_a_child_that_cannot_be_searched_is_refused_not_dropped(tmp_path: Path, monkeypatch):
+    root = _packs(tmp_path / "skills")
+    (root / "loop").mkdir()
+    (root / "loop" / "SKILL.md").symlink_to("SKILL.md")
+    (root / "empty").mkdir()
+    (root / "file-child").write_text("x", encoding="utf-8")
+
+    def is_file_as_python_3_14(self: Path) -> bool:  # 3.14 gives False for any OSError
+        try:
+            return stat.S_ISREG(self.stat().st_mode)
+        except OSError:
+            return False
+
+    monkeypatch.setattr(Path, "is_file", is_file_as_python_3_14)
+    assert [p.parent.name for p in pack_files(root, "SKILL.md")] == ["a", "b"]
+    with unsearchable(root / "a"), pytest.raises(PermissionError, match="SKILL.md"):
+        pack_files(root, "SKILL.md")
+    with unsearchable(root / "a"), pytest.raises(PermissionError, match="a"):
+        treatment_names(root)
 
 
 def test_benchflow_pack_check_says_the_root_cannot_be_listed(tmp_path: Path):
@@ -138,6 +176,17 @@ def test_report_summary_exits_2_naming_an_input_directory_it_cannot_list(tmp_pat
     with unlistable(directory), refusal() as out:
         args.func(args)
     assert out.code == 2 and f"cannot list {directory}: Permission denied" in out.err
+
+
+def test_report_summary_exits_2_for_only_directories_with_no_json_file_and_reads_one_beside_a_file(tmp_path: Path):
+    empty = tmp_path / "e"
+    empty.mkdir()
+    args = build_parser().parse_args(["report", "summary", str(empty)])
+    with refusal() as out:
+        args.func(args)
+    assert out.code == 2 and f"no *.json file to summarize in {empty}" in out.err
+    document = _write(tmp_path, "d.json", "{}")
+    assert [p.name for p in expand_inputs([str(empty), str(document)])] == ["e", "d.json"]
 
 
 def test_agent_profiles_refuse_a_directory_they_cannot_list(tmp_path: Path):

@@ -211,11 +211,7 @@ def _skill_dirs(base: Path, entries, problems: list[str]) -> set[Path]:
         except (OSError, RuntimeError) as exc:
             problems.append(f"skills path {entry!r} cannot be resolved: {exc}")
             continue
-        for pack in [d] if single else [p.parent for p in pack_files(d, "SKILL.md")] if listed else []:
-            try:
-                found.add(pack.resolve())
-            except (OSError, RuntimeError) as exc:
-                problems.append(f"skills path {entry!r} cannot be resolved: {exc}")
+        found.update([d] if single else [p.parent.resolve() for p in pack_files(d, "SKILL.md")] if listed else [])
     return found
 
 
