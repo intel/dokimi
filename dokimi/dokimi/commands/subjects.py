@@ -144,6 +144,7 @@ def cmd_subjects_run(args: argparse.Namespace) -> None:
 
     baseline_arm, questions = _run_plan(descriptor, args)
     _refuse_copies_into_a_run(args)
+    _refuse_work_in_another_run(args)
     with open_run(runs_root().path, out_dir=args.out_dir) as run:
         scorecard = _run_subject(run, descriptor, args, baseline_arm=baseline_arm, questions=questions,
                                  work_tasks=work_tasks, novelty=(novelty_artifacts, novelty_sources))
@@ -260,6 +261,24 @@ def _refuse_copies_into_a_run(args: argparse.Namespace) -> None:
         if inside:
             raise InputError(f"{copy} is in a run directory; the run keeps its scorecard there itself: "
                              "give --out / --out-md a file outside every run directory")
+
+
+def _refuse_work_in_another_run(args: argparse.Namespace) -> None:
+    """A --work-output-dir in (or under) a directory holding a ``run.json`` would replace that run's listed task_runs."""
+    from dokimi.runs.rundir import RUN_FILE
+
+    if not args.work_output_dir:
+        return
+    work_dir = Path(args.work_output_dir)
+    try:
+        real = work_dir.resolve()  # resolved: a '..' or a symlink may lead into one
+        inside = any((parent / RUN_FILE).exists() for parent in (real, *real.parents))
+    # A symlink loop raises RuntimeError before Python 3.13.
+    except (OSError, RuntimeError) as exc:
+        raise InputError(f"cannot resolve --work-output-dir {work_dir}: {exc}") from exc
+    if inside:
+        raise InputError(f"--work-output-dir {work_dir} is in another run's directory; leave it out (the work goes "
+                         "to <run directory>/work) or give a directory outside every run directory")
 
 
 def _save_scorecard(scorecard: dict, out_json: Path | None, out_md: Path | None) -> None:
