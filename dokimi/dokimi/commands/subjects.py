@@ -200,8 +200,9 @@ def _run_subject(run, descriptor, args: argparse.Namespace, *, baseline_arm: str
     if work is not None and work_run and work_run.get("status") == "run":
         task_runs = Path(work_run["task_runs"])
         record_work(run, load_artifact("task_runs", task_runs), work.model, dry_run=args.work_dry_run)
-        if task_runs.is_relative_to(out_dir):  # --work-output-dir may put the work elsewhere
-            run.add_artifact("task_runs", task_runs)
+        found, home = task_runs.resolve(), out_dir.resolve()  # resolved: a '..' may still land inside
+        if found.is_relative_to(home):  # --work-output-dir may put the work elsewhere
+            run.add_artifact("task_runs", out_dir / found.relative_to(home))
     scorecard = build_subject_scorecard(
         descriptor,
         awareness_runs=awareness_runs,

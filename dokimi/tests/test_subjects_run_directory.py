@@ -205,6 +205,51 @@ def test_a_non_empty_out_dir_is_refused_before_any_cell_runs(subject, tmp_path, 
     assert [p.name for p in (tmp_path / "out").iterdir()] == ["mine.txt"]
 
 
+def _with_a_passing_task(subject, tmp_path, monkeypatch) -> None:
+    """Give the subject one Harbor task, run by a fake harness whose verifier passes."""
+    import dokimi.harnesses.runner
+    from dokimi.harnesses.models import HarnessResult
+
+    task = tmp_path / "task-one"
+    (task / "environment").mkdir(parents=True)
+    (task / "tests").mkdir()
+    (task / "tests" / "test.sh").write_text("#!/bin/bash\n", encoding="utf-8")
+    (task / "instruction.md").write_text("Edit the code.", encoding="utf-8")
+    (task / "task.toml").write_text('[metadata]\ndifficulty = "smoke"\n', encoding="utf-8")
+    subject.write_text(subject.read_text(encoding="utf-8").replace(
+        'questions = ["q.json"]', 'questions = ["q.json"]\ntasks = ["task-one"]'), encoding="utf-8")
+
+    class Passing:
+        def run(self, task, *, model, output_dir, dry_run):
+            return HarnessResult(harness="codex", task=task.name, command=[], returncode=0, elapsed_sec=0.0,
+                                 reward=1.0, passed=True)
+
+    monkeypatch.setattr(dokimi.harnesses.runner, "create_harness", lambda harness_id, **kw: Passing())
+
+
+@pytest.mark.parametrize("work_dir, listed", [
+    (None, "work/task-runs.json"),
+    ("out/../out/w", "w/task-runs.json"),  # a '..' that lands inside the run directory
+    ("elsewhere", None),  # outside it: run.json cannot list it
+])
+def test_the_work_cells_take_their_verdicts_and_the_task_runs_are_listed(subject, tmp_path, monkeypatch,
+                                                                         work_dir, listed):
+    """docs/run-directories.md: "A work cell is pass or fail by its verifier"; run.json lists the
+    work's task_runs when it is in the run directory."""
+    _with_a_passing_task(subject, tmp_path, monkeypatch)
+    extra = ("--work-output-dir", work_dir) if work_dir else ()
+    _run(monkeypatch, "subjects", "run", str(subject), "--out-dir", "out", "--work-harnesses", "codex", *extra)
+
+    plan, result = _result(tmp_path / "out")
+    work = [r["status"] for c, r in zip(plan["cells"], result["cells"], strict=True) if c["arm"] == "work/codex"]
+    assert work == ["pass"]
+    record = load_artifact("run", tmp_path / "out" / "run.json")
+    assert record["status"] == "complete"
+    task_runs = [a["path"] for a in record["artifacts"] if a["kind"] == "task_runs"]
+    assert task_runs == ([listed] if listed else [])
+    assert (tmp_path / "out" / "subject_scorecard.v2.json").is_file()
+
+
 def _work_run(tmp_path, subject, rows: list[dict], *, dry_run: bool = False) -> list[tuple[str, str]]:
     """The (task, status) of each work cell after ``record_work`` reads ``rows``."""
     descriptor = load_subject(subject)
