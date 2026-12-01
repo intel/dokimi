@@ -1,0 +1,470 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""The bad-path cases of ``tests/test_cli_fault_contract.py`` (#1294), generated from ``cli.build_parser()``.
+
+``docs/quickstart.md`` ("Exit codes") says a missing, unreadable or malformed input file, or an output
+file that cannot be written, is a bad invocation and exits 2, and a crash is exit 5. This module finds
+every path parameter of the parser tree, builds the bad paths each role gets, runs a command in-process
+as ``cli.main`` runs it, and says what broke the contract. The names kept by hand (the fillers, the
+paths that are not paths, the commands with their own exit codes, the confined parameters) are the
+constants below; ``test_cli_fault_contract.py`` fails when one no longer names a command or option.
+"""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import os
+import re
+import shutil
+import sys
+import tempfile
+from collections.abc import Iterator
+from dataclasses import dataclass
+from pathlib import Path
+
+import pytest
+
+from dokimi import cli, llm
+from tests.cli_refusal import refusal
+
+# ---- Names kept by hand -------------------------------------------------------------------------
+
+# Words for an argument the harness cannot guess, always given: (command, option or operand) -> argv words.
+FILLERS: dict[tuple[str, str], list[str]] = {
+    ("explore run", "--all"): [],
+    ("repo hits judge", "--judge"): ["openai/gpt-4o-mini"],
+    ("tasks run", "--all"): [],
+}
+
+# A word the heuristics read as a path although the option holds something else: (command, option).
+NOT_PATHS: set[tuple[str, str]] = {
+    ("arms matrix-run", "--arm"),
+    ("arms run", "--arm"),
+    ("report eval", "--name"),
+    ("tasks run", "--command-template"),
+    ("tasks run", "--tasks"),
+    ("trace consistency", "--arm"),
+}
+
+# A parameter the words of its name and help put in the wrong role: (command, option) -> role.
+ROLES: dict[tuple[str, str], str] = {
+    ("eval inspect", "path"): "dir-reader",
+}
+
+# What a good file of a reader holds when `{}` is refused first: (command, option) -> text.
+GOOD_CONTENT: dict[tuple[str, str], str] = {
+    ("report eval", "--eval"): '{"evaluations": [{"question_id": "q1"}]}',
+    ("report generate", "--eval"): '{"evaluations": [{"question_id": "q1"}]}',
+    ("report generate", "--questions"): "[]",
+}
+
+# The allowlist only shrinks: any row added, deleted or swapped changes this count or digest (#1294), so review sees it.
+ALLOWLIST_ROWS = 51
+ALLOWLIST_DIGEST = "62b8fdc74091"
+
+# Commands whose input refusals are not all exit 2 (docs/quickstart.md, "Exit codes"): they may also exit 1.
+OWN_CODES: dict[str, frozenset[int]] = {
+    "repo run": frozenset({1, 2}),
+    "eval check": frozenset({1, 2}),
+}
+
+# Parameters whose help confines them to a root: they also get `..`, absolute and out-of-root paths.
+CONFINED: set[tuple[str, str]] = {
+    ("catalog check", "--tasks-subdir"),
+}
+
+# Commands the docs name most often: they must keep a reached path parameter.
+DOCUMENTED = ("catalog check", "eval native-import", "repo report", "repo scan", "report summary", "skill check")
+
+_ISOLATED_ENV_DROP = re.compile(r"(KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL)", re.I)
+_NAME_WORDS = {"path", "paths", "file", "files", "dir", "dirs", "directory", "root", "out", "output",
+               "md", "json", "log", "logs", "checkout", "folder", "traces"}
+_HELP_PATH = re.compile(r"\b(file|files|path|paths|dir|directory|directories|folder|checkout|json|jsonl)\b", re.I)
+_DIR_WORDS = {"dir", "dirs", "directory", "root", "folder", "checkout", "source"}
+_WRITER_WORDS = {"out", "output", "save", "dest", "destination"}
+_STRUCTURED = re.compile(r"json|ya?ml|toml", re.I)
+
+
+@dataclass(frozen=True)
+class Param:
+    """One path parameter: ``command`` (``"repo scan"``), ``name`` (the option, or the operand's dest)."""
+
+    command: str
+    name: str
+    positional: bool
+    role: str  # file-reader | dir-reader | file-writer | dir-writer
+    structured: bool
+    confined: bool
+
+
+@dataclass(frozen=True)
+class Case:
+    """One bad path given to one parameter. ``fault`` names the kind (``missing``, ``unreadable`` ...)."""
+
+    param: Param
+    fault: str
+    refuse: bool  # the command must refuse it (exit 2); otherwise it may accept it, but not crash
+
+    @property
+    def id(self) -> str:
+        return f"{self.param.command} | {self.param.name} | {self.fault}"
+
+
+@dataclass
+class Result:
+    code: int
+    out: str
+    err: str
+    calls: int
+    left: list[str]
+
+
+def _tokens(text: str) -> set[str]:
+    return {t for t in re.split(r"[^a-z]+", text.lower()) if t}
+
+
+def _leaves(parser: argparse.ArgumentParser, path: tuple[str, ...] = ()) -> Iterator[tuple[tuple[str, ...], argparse.ArgumentParser]]:
+    subs = [a for a in parser._actions if isinstance(a, argparse._SubParsersAction)]
+    if not subs:
+        yield path, parser
+    for sub in subs:
+        for name, child in sorted(sub.choices.items()):
+            yield from _leaves(child, (*path, name))
+
+
+def _name(action: argparse.Action) -> str:
+    return action.option_strings[0] if action.option_strings else action.dest
+
+
+def _is_path(command: str, action: argparse.Action) -> bool:
+    if isinstance(action, (argparse._HelpAction, argparse._VersionAction)) or action.nargs == 0:
+        return False
+    if action.choices is not None or (command, _name(action)) in NOT_PATHS:
+        return False
+    if action.type in (int, float) or getattr(action.type, "__name__", "") in {"positive_int", "float", "int"}:
+        return False
+    if action.type is Path or str(action.metavar).upper() in {"FILE", "PATH", "DIR", "DIRECTORY", "DIR...", "JSON", "YAML", "TOML", "JSONL"}:
+        return True
+    if _tokens(_name(action).replace("-", " ").replace("_", " ")) & _NAME_WORDS:
+        return True
+    return bool(_HELP_PATH.search(action.help or ""))
+
+
+def _param(command: str, action: argparse.Action) -> Param:
+    name = _name(action)
+    words = _tokens(name.replace("-", " ").replace("_", " "))
+    text = " ".join(map(str, (action.help, action.metavar, action.default)))
+    help_ = (action.help or "").lower()
+    writer = bool(words & _WRITER_WORDS) or bool(re.match(r"\s*(write|save|output)", help_)) or "written" in help_
+    directory = bool(words & _DIR_WORDS) or str(action.metavar).upper().startswith("DIR") or (
+        "director" in help_ and "file" not in help_)
+    kind = "dir" if directory else "file"
+    role = ROLES.get((command, name), f"{kind}-{'writer' if writer else 'reader'}")
+    kind = role.split("-")[0]
+    return Param(command, name, not action.option_strings, role,
+                 bool(_STRUCTURED.search(text + " " + name)) and kind == "file" and not writer,
+                 (command, name) in CONFINED)
+
+
+def path_params() -> dict[str, list[Param]]:
+    """Every path parameter of every command, from ``cli.build_parser()``: ``{"repo scan": [Param, ...]}``."""
+    found: dict[str, list[Param]] = {}
+    for path, leaf in _leaves(cli.build_parser()):
+        command = " ".join(path)
+        params = [_param(command, a) for a in leaf._actions if _is_path(command, a)]
+        if params:
+            found[command] = params
+    return found
+
+
+def _leaf(command: str) -> argparse.ArgumentParser:
+    return next(leaf for path, leaf in _leaves(cli.build_parser()) if " ".join(path) == command)
+
+
+def commands() -> set[str]:
+    """Every leaf command of the parser tree."""
+    return {" ".join(p) for p, _ in _leaves(cli.build_parser())}
+
+
+def options_of(command: str) -> set[str]:
+    """The option strings and operand names of one leaf command."""
+    return {s for a in _leaf(command)._actions for s in (a.option_strings or [a.dest])}
+
+
+def _platform_notes() -> tuple[bool, bool]:
+    """Whether a mode 000 file refuses a read here, and whether symlinks can be made."""
+    base = Path(tempfile.mkdtemp(prefix="dokimi-faults-probe-"))
+    try:
+        probe = base / "p"
+        probe.write_text("x", encoding="utf-8")
+        probe.chmod(0)
+        try:
+            probe.read_text(encoding="utf-8")
+            modes = False
+        except OSError:
+            modes = True
+        probe.chmod(0o600)
+        try:
+            (base / "l").symlink_to(probe)
+            links = True
+        except (OSError, NotImplementedError):
+            links = False
+        return modes, links
+    finally:
+        shutil.rmtree(base, ignore_errors=True)
+
+
+MODES_ENFORCED, SYMLINKS_WORK = _platform_notes()
+
+_CONTENT = {
+    "empty": (b"", True),
+    "invalid-utf8": (b"\xff\xfe\x00{", True),
+    "truncated-json": (b'{"a": [1, 2', True),
+    "json-list": (b"[]", False),
+    "json-null": (b"null", False),
+    "json-string": (b'"text"', False),
+}
+
+
+def cases(param: Param) -> list[Case]:
+    """The bad paths ``param`` gets, by its role (``#1294``)."""
+    reader = param.role.endswith("reader")
+    kind = param.role.split("-")[0]
+    out: list[Case] = []
+
+    def add(fault: str, refuse: bool = True) -> None:
+        out.append(Case(param, fault, refuse))
+
+    if reader:
+        add("missing")
+        add("directory" if kind == "file" else "not-a-directory")
+        add("unreadable")
+        add("dangling-link")
+        if param.confined or kind == "file":
+            add("link-out-of-root", param.confined)
+            add("dotdot", param.confined)
+            add("absolute", param.confined)
+        if param.structured:
+            for fault, (_, refuse) in _CONTENT.items():
+                add(fault, refuse)
+    else:
+        add("directory" if kind == "file" else "not-a-directory")
+        add("unwritable-parent")
+        if param.confined:
+            add("link-out-of-root")
+            add("dotdot")
+            add("absolute")
+    return [c for c in out if _applicable(c)]
+
+
+def _applicable(case: Case) -> bool:
+    """A case needing mode bits or symlinks is dropped where the platform does not honour them."""
+    if case.fault in {"unreadable", "unwritable-parent"} and not MODES_ENFORCED:
+        return False
+    return not (case.fault in {"dangling-link", "link-out-of-root"} and not SYMLINKS_WORK)
+
+
+# ---- Running a command ---------------------------------------------------------------------------
+
+
+def _snapshot(*roots: Path) -> set[str]:
+    seen: set[str] = set()
+    for root in roots:
+        for here, dirs, files in os.walk(root, onerror=lambda _e: None):
+            seen.update(os.path.join(here, n) for n in (*dirs, *files))
+    return seen
+
+
+def _good_value(param: Param, root: Path) -> str:
+    """A value that reads (or writes) fine: a ``{}`` JSON file, an empty directory, a fresh output path."""
+    stem = re.sub(r"\W+", "_", param.name).strip("_")
+    kind, role = param.role.split("-")
+    if role == "reader":
+        target = root / "good" / stem
+        if kind == "dir":
+            target.mkdir(parents=True, exist_ok=True)
+        else:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(GOOD_CONTENT.get((param.command, param.name), "{}"), encoding="utf-8")
+        return str(target)
+    (root / "good").mkdir(parents=True, exist_ok=True)
+    return str(root / "good" / f"{stem}_out")
+
+
+def _outside(fault: str, kind: str, root: Path, outside: Path) -> str:
+    """A path that leads out of ``root`` to a valid target: a link, a `..` path or an absolute one."""
+    target = outside / ("t" if kind == "dir" else "t.json")
+    if kind == "dir":
+        target.mkdir()
+    else:
+        target.write_text("{}", encoding="utf-8")
+    if fault == "link-out-of-root":
+        (root / "bad").symlink_to(target)
+        return str(root / "bad")
+    return os.path.join("..", outside.name, target.name) if fault == "dotdot" else str(target)
+
+
+def _bad_value(case: Case, root: Path, outside: Path) -> str:
+    """Build the bad path under ``root`` (the working directory) or ``outside`` it, and return it as typed."""
+    fault, kind = case.fault, case.param.role.split("-")[0]
+    bad = root / "bad"
+    if fault in {"link-out-of-root", "dotdot", "absolute"}:
+        return _outside(fault, kind, root, outside)
+    if fault == "directory":
+        bad.mkdir()
+    elif fault == "not-a-directory":
+        bad.write_text("x", encoding="utf-8")
+    elif fault == "unreadable":
+        if kind == "dir":
+            bad.mkdir()
+            (bad / "x").write_text("{}", encoding="utf-8")
+        else:
+            bad.write_text("{}", encoding="utf-8")
+        bad.chmod(0)
+    elif fault == "dangling-link":
+        bad.symlink_to(root / "nothing-here")
+    elif fault == "unwritable-parent":
+        bad = root / "ro" / "child"
+        bad.parent.mkdir()
+        bad.parent.chmod(0o500)
+    elif fault != "missing":  # a content fault
+        bad.write_bytes(_CONTENT[fault][0])
+    return str(bad)
+
+
+def _filler(command: str, action: argparse.Action, params: dict[str, Param], root: Path) -> list[str]:
+    """The words that satisfy a required argument the case is not about."""
+    name = _name(action)
+    if (command, name) in FILLERS:
+        return list(FILLERS[(command, name)])
+    if name in params:
+        return [_good_value(params[name], root)]
+    if action.choices:
+        return [str(next(iter(action.choices)))]
+    if action.nargs == 0:
+        return []
+    if action.type in (int, float) or getattr(action.type, "__name__", "") in {"positive_int", "float", "int"}:
+        return ["1"]
+    return ["x"]
+
+
+def _argv(command: str, target: Param | None, value: str | None, root: Path) -> list[str]:
+    """``command`` with every required argument filled; ``target`` gets ``value``."""
+    params = {p.name: p for p in path_params().get(command, [])}
+    options: list[str] = []
+    operands: list[str] = []
+    for action in _leaf(command)._actions:
+        if isinstance(action, (argparse._HelpAction, argparse._VersionAction)):
+            continue
+        name = _name(action)
+        is_target = target is not None and name == target.name
+        required = action.required if action.option_strings else action.nargs not in ("?", "*")
+        if not (required or is_target or (command, name) in FILLERS):
+            continue
+        words = [str(value)] if is_target else _filler(command, action, params, root)
+        if action.option_strings:
+            options.extend([action.option_strings[0], *words])
+        else:
+            operands.extend(words)
+    return [*command.split(), *options, *operands]
+
+
+def run(command: str, case: Case | None, param: Param | None = None) -> Result:
+    """Run ``command`` in-process as ``cli.main`` runs it: offline, a recording fake for every model call.
+
+    ``case`` is the bad path to give ``param`` (the case's own parameter by default); with no case,
+    ``param`` gets a good value. Provider keys are unset, ``PATH`` holds only ``git``, and the working
+    directory, ``HOME`` and a sibling directory are snapshotted to see what a refusal leaves behind.
+    """
+    param = param or (case.param if case else None)
+    base = Path(tempfile.mkdtemp(prefix="dokimi-faults-"))
+    root, outside, home, tools = base / "root", base / "outside", base / "home", base / "bin"
+    for d in (root, outside, home, tools):
+        d.mkdir()
+    git = shutil.which("git")
+    if git:
+        (tools / "git").symlink_to(git)
+    adapter = llm.FakeAdapter(respond=lambda _request: "{}")
+    try:
+        value = _bad_value(case, root, outside) if case else (_good_value(param, root) if param else None)
+        argv = _argv(command, param, value, root)
+        before = _snapshot(base)
+        with pytest.MonkeyPatch.context() as patch:
+            for key in [k for k in os.environ if _ISOLATED_ENV_DROP.search(k)]:
+                patch.delenv(key)
+            patch.setenv("PATH", str(tools))
+            patch.setenv("HOME", str(home))
+            patch.setenv("USERPROFILE", str(home))
+            patch.chdir(root)
+            patch.setattr(sys, "argv", ["dokimi", *argv])
+            with llm.use_adapter(adapter), refusal() as outcome:
+                handler = logging.StreamHandler(sys.stderr)  # warnings reach stderr as they do outside pytest
+                handler.setLevel(logging.WARNING)
+                logging.getLogger().addHandler(handler)
+                try:
+                    cli.main()
+                finally:
+                    logging.getLogger().removeHandler(handler)
+        left = sorted(os.path.relpath(p, base) for p in _snapshot(base) - before)
+        return Result(outcome.code, outcome.out, outcome.err, len(adapter.requests), left)
+    finally:
+        for here, dirs, _files in os.walk(base):
+            for name in dirs:
+                try:
+                    os.chmod(os.path.join(here, name), 0o700)
+                except OSError:
+                    pass
+        shutil.rmtree(base, ignore_errors=True)
+
+
+def _normal(text: str) -> str:
+    return re.sub(r"/[^\s:'\"]*dokimi-faults-[^/\s]*", "<tmp>", text)
+
+
+def reached(case_result: Result, good: Result) -> bool:
+    """A case counts only when the command answered it differently from the good value."""
+    return (case_result.code, _normal(case_result.out), _normal(case_result.err)) != (
+        good.code, _normal(good.out), _normal(good.err))
+
+
+def fault_of(case: Case, result: Result) -> str:
+    """What broke the contract, or "" when the command held to it."""
+    allowed = {2} | set(OWN_CODES.get(case.param.command, ()))
+    if "Traceback (most recent call last)" in result.err or result.code == 5:
+        last = [ln for ln in result.err.strip().splitlines() if ln.strip()]
+        return f"exit {result.code} with a traceback ({last[-1][:90] if last else 'no message'})"
+    if result.code == 0 and not case.refuse:
+        return ""
+    if result.code == 0:
+        return "exit 0" + ("" if result.err.strip() else ", nothing on stderr")
+    if result.code not in allowed and case.refuse:
+        return f"exit {result.code}" + (" after a model call" if result.calls else "")
+    if result.calls and case.refuse:
+        return "a model call before the refusal"
+    if result.left:
+        return f"exit {result.code} but leaves {result.left[0]} behind"
+    return ""
+
+
+# ---- The allowlist ----------------------------------------------------------------------------------
+
+
+def load_allowlist(path: Path) -> list[tuple[str, str, str, str, str]]:
+    """Rows ``(command, parameter, fault, reason, interpreter_gate)``; ``#`` starts a comment line.
+
+    A reason starting ``python <3.14:`` or ``python >=3.14:`` applies on those interpreters only: a row
+    for the other side is returned with the gate ``off``.
+    """
+    rows = []
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        if not raw.strip() or raw.lstrip().startswith("#"):
+            continue
+        command, name, fault, reason = (part.strip() for part in raw.split("|", 3))
+        gate = "on"
+        match = re.match(r"python (<|>=)3\.14:", reason)
+        if match and (sys.version_info >= (3, 14)) != (match.group(1) == ">="):
+            gate = "off"
+        rows.append((command, name, fault, reason, gate))
+    return rows
