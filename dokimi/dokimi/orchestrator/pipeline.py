@@ -17,6 +17,8 @@ from dokimi.eval.stats import paired_summary
 from dokimi.mcp.factory import create_doc_source_client, resolve_library_id_for_product
 from dokimi.utils import InputError, key_bytes, read_json_input, refuse_device, same_evaluator
 
+from dokimi.orchestrator.question_source import warn_unpinned_questions
+
 logger = logging.getLogger(__name__)
 
 
@@ -218,12 +220,7 @@ class EvaluationPipeline:
         else:
             self.custom_questions_path = None
             if questions_from is None and self.questions_root is None:
-                logger.warning(
-                    "no questions root given; questions will be generated for "
-                    f"{self.product_key.lower()} instead of read from a curated golden "
-                    "set. Pass --questions-root <checkout>/questions, or reuse an "
-                    "earlier run's set, to measure against a fixed set"
-                )
+                warn_unpinned_questions(self.output_dir / "questions" / f"{self.product_key}.json", force_regen, self.product_key)
 
         self.model = model
         self.provider = provider
