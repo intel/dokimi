@@ -8,7 +8,8 @@ eval set's checks that would detect a violation of each. It prints a Markdown ta
 ``skill_coverage.v1`` artifact. The result is a list of candidate checks, not a score: the command exits 0
 whenever the map was made, and no flag turns it into a gate. Exits 2 on an unreadable input or an ``--out``
 that would overwrite one, 3 when ``--max-usd`` refuses the run before its first call, 1 when the model gives
-no usable reply or the cap is reached mid-run. ``--dry-run`` prices the two calls at list prices, exits 0 and makes none.
+no usable reply or the cap is reached mid-run. ``--dry-run`` prints a list-price estimate of the two calls
+and exits 0 without calling a model.
 """
 
 from __future__ import annotations
