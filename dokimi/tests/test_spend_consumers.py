@@ -48,9 +48,11 @@ def test_pooled_replicates_total_what_one_run_of_all_their_calls_would():
                       "mean_latency_sec": 2.0, "cache_hit_ratio": pytest.approx(0.3077 / 2)}
 
 
-def test_a_replicate_with_no_priced_call_leaves_the_pooled_cost_unknown():
-    pooled = pool_cost_summaries([cost_summary(_answers(PRICED)), cost_summary(_answers(UNPRICED))])["skill"]
-    assert _spend_part(pooled) == {"total_cost_usd": None, "cost_known_n": 1, "total_llm_calls": 2,
+def test_a_replicate_with_no_priced_call_pools_as_unpriced_calls():
+    first, second = _answers(PRICED), _answers(UNPRICED)
+    pooled = pool_cost_summaries([cost_summary(first), cost_summary(second)])["skill"]
+    assert _spend_part(pooled) == _spend_part(cost_summary(first + second)["skill"])
+    assert _spend_part(pooled) == {"total_cost_usd": 0.25, "cost_known_n": 1, "total_llm_calls": 2,
                                    "prompt_tokens": 13, "completion_tokens": 3, "total_tokens": 16}
 
 

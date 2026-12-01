@@ -213,8 +213,6 @@ def pool_cost_summaries(summaries: list[dict | None]) -> dict:
         spends = [spend for spend in map(row_spend, rows) if spend is not None]
         out: dict = {"n": sum(known["n"]) if "n" in known else None,
                      **(spend_fields(sum(spends, Spend())) if len(spends) == len(rows) else dict.fromkeys(SPEND_FIELDS))}
-        if any(r.get("total_cost_usd") is None for r in rows):
-            out["total_cost_usd"] = None
         out["mean_latency_sec"] = sum(known["mean_latency_sec"]) / len(rows) if "mean_latency_sec" in known else None
         ratios, prompts = known.get("cache_hit_ratio"), known.get("prompt_tokens")
         out["cache_hit_ratio"] = (sum(r * p for r, p in zip(ratios, prompts, strict=True)) / sum(prompts)

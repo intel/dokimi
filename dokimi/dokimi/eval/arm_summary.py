@@ -320,12 +320,16 @@ def spend_fields(spend: Spend) -> Dict[str, Any]:
 
 
 def row_spend(row: Mapping[str, Any]) -> Optional[Spend]:
-    """An arm's ``cost_summary`` row read back as a :class:`Spend`; ``None`` when it lacks a count."""
+    """An arm's ``cost_summary`` row read back as a :class:`Spend`; ``None`` when it lacks a count.
+
+    A row with no dollar total has every call unpriced, as :attr:`Spend.known_usd` writes none then.
+    """
     counts = [c for c in map(row.get, SPEND_FIELDS[1:]) if isinstance(c, int) and not isinstance(c, bool)]
     if len(counts) < len(SPEND_FIELDS) - 1:
         return None
     priced, calls, prompt, completion, total = counts
-    return Spend(calls=calls, unpriced_calls=calls - priced, spent_usd=as_float(row.get("total_cost_usd")) or 0.0,
+    usd = as_float(row.get("total_cost_usd"))
+    return Spend(calls=calls, unpriced_calls=calls - priced if usd is not None else calls, spent_usd=usd or 0.0,
                  prompt_tokens=prompt, completion_tokens=completion, total_tokens=total)
 
 
