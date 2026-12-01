@@ -414,6 +414,39 @@ def test_bad_baseline_flags_are_refused_before_anything_is_written(src, dst, tmp
     assert not (dst / "results").exists()
 
 
+def test_as_a_name_that_differs_only_in_case_is_refused_before_the_run_is_written(
+        src, dst, tmp_path, monkeypatch, capsysbinary):
+    # docs/runs.md: a bad --as name exits 2 before anything is written; runs baseline save refuses Main beside main
+    path = _export(monkeypatch, capsysbinary, tmp_path)
+    _import(monkeypatch, capsysbinary, dst, path, "--as", "main")
+    (dst / "results" / "nightly-7").rename(dst / "moved")
+
+    code, _, err = _import(monkeypatch, capsysbinary, dst, path, "--as", "Main")
+
+    assert (code, err) == (2, "Error: baseline Main differs from baseline main only in case, which Windows "
+                              "and macOS read as one name\n")
+    assert not (dst / "results" / "nightly-7").exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="POSIX modes; root writes anyway")
+def test_a_store_save_cannot_lock_says_the_run_is_imported(src, dst, tmp_path, monkeypatch, capsysbinary):
+    # docs/runs.md: a read-only .baselines/ is read without a lock, so only the save after the write refuses
+    path = _export(monkeypatch, capsysbinary, tmp_path)
+    store = dst / "results" / ".baselines"
+    store.mkdir(parents=True)
+    store.chmod(0o555)
+    try:
+        code, out, _ = _import(monkeypatch, capsysbinary, dst, path, "--as", "main", "--json")
+    finally:
+        store.chmod(0o755)
+
+    doc = json.loads(out)
+    assert (code, doc["status"], doc["error"]["code"]) == (2, "failed", "input")
+    assert doc["error"]["message"].startswith(f"run {RUN} is imported, but ")
+    assert "cannot lock" in doc["error"]["message"]
+    assert (doc["data"]["written"], doc["data"]["path"]) == (True, "nightly-7")
+
+
 def test_a_missing_runs_dir_is_refused_not_made(src, dst, tmp_path, monkeypatch, capsysbinary):
     # docs/runs.md: only the default results/ is made; a DOKIMI_RUNS_DIR that does not exist is refused
     path = _export(monkeypatch, capsysbinary, tmp_path)

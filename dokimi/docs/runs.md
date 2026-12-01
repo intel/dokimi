@@ -362,8 +362,11 @@ saved baseline main -> 20261123T101500Z-1a2b3c4d; before: none
   does, also after an import that wrote nothing. **`--expect-previous RUN_ID`** (with `--as`
   only) makes that a compare-and-swap: when `NAME` does not point to `RUN_ID` it exits 4
   (`invalid`, `stale_baseline`, with `expected` and `found` under `data`), the pointer is left as
-  it was, and the run stays imported. A bad `--as` name, an `--expect-previous` that is not a run
-  id or comes without `--as` exit 2 before anything is written.
+  it was, and the run stays imported. A bad `--as` name, one that differs from a saved baseline
+  only in case, a `.baselines/` that is a link or cannot be locked, and an `--expect-previous`
+  that is not a run id or comes without `--as` exit 2 before anything is written. A save that
+  fails only once the run is written (a read-only `.baselines/`, which is read without a lock)
+  exits 2 too, and says the run is imported (`run ... is imported, but ...`).
 - `--json` prints one `cli_output.v1` document (`kind` `runs import`) with `root`, `run_id`,
   `path` (the run's directory, relative to the root), `written`, `files`, `size_bytes`,
   `plan_digest`, `result_sha256` and `baseline` (`name` and `previous`, `null` without `--as`)

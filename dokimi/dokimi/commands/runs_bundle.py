@@ -14,7 +14,7 @@ from typing import Any, NoReturn
 
 from dokimi import cli_flags
 from dokimi.artifacts import is_run_id
-from dokimi.exit_codes import EXIT_INFRA, EXIT_INVALID
+from dokimi.exit_codes import EXIT_INFRA, EXIT_INVALID, EXIT_USAGE
 from dokimi.runs import baseline, bundle
 from dokimi.runs.scan import existing_root, plain, runs_root
 from dokimi.utils import InputError
@@ -64,6 +64,20 @@ def _check_baseline_flags(args: argparse.Namespace) -> None:
         raise InputError(f"--expect-previous {plain(args.expect_previous)!r} is not a run id")
 
 
+def _check_store(args: argparse.Namespace) -> None:
+    """``--as``: refuse before the run is written what ``baseline.save`` refuses by the store: a name
+    that differs from a saved one only in case, a ``.baselines/`` that is a link or cannot be locked."""
+    root = runs_root()
+    if args.as_name is None or not root.exists():  # no root yet: no store either
+        return
+    folded = args.as_name.casefold()
+    other = next((p.name for p in baseline.listed(root.path).pointers
+                  if p.name != args.as_name and p.name.casefold() == folded), None)
+    if other is not None:
+        raise InputError(f"baseline {args.as_name} differs from baseline {plain(other)} only in case, "
+                         "which Windows and macOS read as one name")
+
+
 def _fail(args: argparse.Namespace, data: dict, message: str, code: int, **status: object) -> NoReturn:
     from dokimi import cli_output
     if args.json:
@@ -81,6 +95,7 @@ def _infra(args: argparse.Namespace, data: dict, message: str) -> NoReturn:
 
 def _point(args: argparse.Namespace, root: Path, run_id: str, data: dict) -> baseline.Saved | None:
     """``--as``: point the baseline at the run, a compare-and-swap with ``--expect-previous``."""
+    from dokimi import cli_output
     if args.as_name is None:
         return None
     try:
@@ -88,6 +103,9 @@ def _point(args: argparse.Namespace, root: Path, run_id: str, data: dict) -> bas
     except baseline.Conflict as conflict:  # exit 4, a stale baseline, as `runs baseline save` (§2.6)
         _fail(args, {**data, "expected": conflict.expected, "found": conflict.found},
               f"run {run_id} is imported, but {conflict}", EXIT_INVALID, verdict="invalid", reason="stale_baseline")
+    except InputError as exc:  # a store that changed since _check_store, or cannot be locked for a write
+        message = f"run {run_id} is imported, but {exc}"
+        _fail(args, data, message, EXIT_USAGE, reason=message, error=cli_output.error_object("input", message))
     except OSError as exc:
         _infra(args, data, f"run {run_id} is imported, but baseline {args.as_name}: cannot write: "
                            f"{exc.strerror or exc}")
@@ -98,6 +116,7 @@ def cmd_runs_import(args: argparse.Namespace) -> None:
     with ``--as`` point a baseline at it."""
     _check_baseline_flags(args)
     found = bundle.read(Path(args.bundle))  # before the root is made: a refused bundle writes nothing
+    _check_store(args)
     root = _import_root()
     data: dict[str, Any] = {
         "root": root.as_posix(), "run_id": found.run_id, "path": None, "written": False,
