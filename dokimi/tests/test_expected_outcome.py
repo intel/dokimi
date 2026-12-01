@@ -70,7 +70,10 @@ class _FakeLLM:
 def _judge(reply):
     judge = Judge.__new__(Judge)
     judge.llm = _FakeLLM(reply)
-    judge.temperature = judge.seed = None
+    from dokimi.spend import Spend
+
+    judge._spend = Spend()
+    judge.temperature = judge.seed = judge.unsupported_seed = None
     judge.prompt_template = None
     judge.model, judge.provider = "fake-judge", "openai"
     judge.run_metadata, judge.answers_method_version, judge.judge_placeholder = {}, 2, False
@@ -248,6 +251,25 @@ def test_evaluate_answers_routes_each_record_and_stores_its_outcome(capsys):
     assert "Ask questions left out (graded by the ask rubric): 1" in capsys.readouterr().out
     judge.evaluate_answers("lib", [_answers_record("q2", "How do I fit?")])
     assert "Ask questions left out" not in capsys.readouterr().out
+
+
+def test_failed_ask_pair_is_saved_and_the_next_answer_is_judged(tmp_path, monkeypatch):
+    judge = _judge(_ask_reply())
+    judge.llm = _RoutingLLM(None)
+    evaluate_pair = judge._evaluate_answer_pair
+
+    def fail_ask(library, row):
+        if row.expected_outcome == ASK:
+            raise RuntimeError("ask judge down")
+        return evaluate_pair(library, row)
+
+    monkeypatch.setattr(judge, "_evaluate_answer_pair", fail_ask)
+    path = tmp_path / "eval.json"
+    judge.evaluate_answers("lib", [_answers_record("q1", ASK_QUESTION, ASK), _answers_record("q2", "How?")],
+                           output_path=path)
+    ask, answer = json.loads(path.read_text())["evaluations"]
+    assert (ask["expected_outcome"], ask["error"]) == (ASK, "ask judge down")
+    assert answer["question_id"] == "q2" and answer["with_docs"]["aggregate"] is not None
 
 
 def test_score_answer_takes_the_outcome():
