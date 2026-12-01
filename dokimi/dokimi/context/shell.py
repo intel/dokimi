@@ -268,7 +268,7 @@ def tokens(segment: str) -> list[str]:
     """Shell words with unquoted operators (``|``, ``>``, ``>>``, ``2>&1``) as their own tokens, so a
     ``>`` or ``|`` inside quotes stays part of a word."""
     held: list[str] = []  # shlex has no ANSI-C quoting: a `$'...'` string is one placeholder word for it, put back after
-    mark = next((c for c in map(chr, range(0xE000, 0xF900)) if c not in segment), "\ue000")  # a private-use character the segment lacks: quote removal cannot join one from other characters
+    mark = next((c for c in map(chr, range(0xE000, 0x110000)) if c not in segment), "\ue000")  # a character the segment lacks, from the private-use area on: quote removal cannot join one from other characters
     masked = _mask(segment, held, mark)
     lex = shlex.shlex(masked, posix=True, punctuation_chars=True)
     lex.whitespace_split = True
@@ -291,6 +291,8 @@ class _Cases:
         self.depths: list[int] = []
         self.patterns: list[bool] = []  # per open block: reading patterns (after `in` or `;;`), not an arm's commands
         self.command = True
+        self.first = False  # the last word read was the `in` that opens a block's patterns: an `esac` next is no pattern
+        self.timing = False  # the last word read was a command-position `time`: `-p` keeps the command position
         self.tests: list[int] = []  # the depth of each `[[ ... ]]` open, where `case` is an operand (not in a `$(...)` nested in it)
         self.groups: list[int] = []  # per `[[ ... ]]`: the grouping `(` open in it, where `case` is an operand still
         self.subs: list[int] = []  # the depth inside each `$(` open
@@ -301,6 +303,8 @@ class _Cases:
         if not m:
             return j
         word, after = m.group(), text[m.end():m.end() + 1]
+        first, self.first = self.first, False
+        timing, self.timing = self.timing, self.command and word == "time"
         in_test = bool(self.tests) and d - self.tests[-1] == self.groups[-1]
         if self.arith or (in_test and word != "]]"):  # `case` is a variable in `$((...))` and an operand in `[[ ... ]]`
             pass
@@ -314,10 +318,12 @@ class _Cases:
         elif self.command and word == "case" and after in " \t\n" and not self.reading_patterns(d):  # a pattern `case` is a word
             self.depths.append(d)
             self.patterns.append(True)
-        elif self.command and word == "esac" and self.depths[-1:] == [d] and after in " \t\n;&|<>)`":
-            self.depths.pop()
+        elif (self.command or first) and word == "esac" and self.depths[-1:] == [d] and after in " \t\n;&|<>)`":
+            self.depths.pop()  # `first`: `case x in esac` has no arm, and the first word after `in` ends it
             self.patterns.pop()
-        self.command = self.command and word in _AFTER_KEYWORD
+        elif word == "in" and self.depths[-1:] == [d] and self.patterns[-1]:
+            self.first = True
+        self.command = self.command and (word in _AFTER_KEYWORD or (timing and word == "-p"))
         return m.end()
 
     def reading_patterns(self, d: int) -> bool:
@@ -327,7 +333,7 @@ class _Cases:
     def start(self, text: str, j: int) -> None:
         """Note the character at ``j``: a command word starts with no backslash, quote or ``$``, but a continued line changes nothing."""
         if text[j] in "\\'\"$" and text[j:j + 2] != "\\\n":
-            self.command = False
+            self.command = self.first = False
 
     def nest(self, ch: str, prev: str, d: int) -> None:
         """Note a ``$(`` (the depth inside it) and a grouping paren of the ``[[ ... ]]`` open at depth ``d``."""

@@ -441,6 +441,52 @@ def test_tokens_and_written_files_survive_a_segment_holding_every_private_use_ch
     assert written_files(command) == ["out.txt"]
 
 
+def test_tokens_find_a_mark_when_the_segment_holds_the_whole_private_use_block():
+    """Review of #1450: with every character of U+E000..U+F8FF in the segment the mark came from beyond the block, not a character the segment holds, so a filename shaped like a placeholder stays a filename."""
+    held = "".join(map(chr, range(0xE000, 0xF900)))
+    command = f"echo '{held}' $'a b' > \ue0000\ue000"
+    assert shell.tokens(command) == ["echo", held, "$'a b'", ">", "\ue0000\ue000"]
+    assert written_files(command) == ["\ue0000\ue000"]
+
+
+@pytest.mark.parametrize("command", [
+    "echo $(case x in esac) > out.txt && rm y",
+    "echo $(case x in\nesac\n) > out.txt && rm y",
+    "echo $(case x in   esac) > out.txt && rm y",
+    "echo $(case x in x) echo $(case y in esac);; esac) > out.txt && rm y",
+])
+def test_an_empty_case_ends_at_its_esac(command):
+    """Review of #1450: ``case x in esac`` has no arm, so its ``esac`` closes the block and the ``)`` after it ends the substitution."""
+    assert shell._mask(command) == "echo SUBST > out.txt && rm y"
+    assert [seg for seg, _ in split_commands(command)] == [command.split(" && ")[0], "rm y"]
+    assert shell.parens(command) == (0, 0)
+
+
+@pytest.mark.parametrize("command", [
+    "echo $(case x in a|esac) echo inner;; esac) > out.txt && rm y",
+    "echo $(case x in (a|esac) echo inner;; esac) > out.txt && rm y",
+    "echo $(case x in 'esac') echo inner;; esac) > out.txt && rm y",
+    "echo $(case x in 'a'esac) echo inner;; esac) > out.txt && rm y",
+    "echo $(case x in \"a\"esac) echo inner;; esac) > out.txt && rm y",
+    "echo $(case x in x) for i in esac; do echo $i; done;; y) echo b;; esac) > out.txt && rm y",
+])
+def test_a_pattern_esac_after_in_still_opens_no_end(command):
+    """Review of #1450: only the bare first word after ``in`` is the closing ``esac``; one in a pattern list or quoted is a pattern."""
+    assert shell._mask(command) == "echo SUBST > out.txt && rm y"
+
+
+@pytest.mark.parametrize("command", [
+    "echo $(time -p case x in x) echo a;; esac) > out.txt && rm y",
+    "echo $(time case x in x) echo a;; esac) > out.txt && rm y",
+    "echo $(time -p time -p case x in x) echo a;; esac) > out.txt && rm y",
+])
+def test_time_p_keeps_the_command_position_for_a_case(command):
+    """Review of #1450: ``-p`` of the ``time`` prefix leaves the next word a command word, so ``case`` opens a block and its pattern's ``)`` ends nothing."""
+    assert shell._mask(command) == "echo SUBST > out.txt && rm y"
+    assert [seg for seg, _ in split_commands(command)] == [command.split(" && ")[0], "rm y"]
+    assert written_files(command) == ["out.txt"]
+
+
 @pytest.mark.parametrize(("command", "files"), [
     ("echo hi > \ue000''\ue0000\ue000''\ue000", ["\ue000\ue0000\ue000\ue000"]),
     ("echo $'a' > \ue000''\ue0000\ue000''\ue000", ["\ue000\ue0000\ue000\ue000"]),
