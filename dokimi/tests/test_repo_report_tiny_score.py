@@ -58,13 +58,24 @@ def test_a_mean_four_places_show_as_non_zero_or_zero_is_unchanged(tmp_path, scor
     assert summarize(batch)["rows"][0]["score"] == mean
 
 
-def test_a_cost_mean_below_5e_5_keeps_its_four_places_while_the_total_keeps_the_sum(tmp_path):
+@pytest.mark.parametrize(("cost", "total"), [(4e-5, 0.00012), (1e-12, 0.0)])
+def test_a_cost_mean_below_5e_5_is_not_rounded_to_zero(tmp_path, cost, total):
+    # Test-narrowed: renamed from test_a_cost_mean_below_5e_5_keeps_its_four_places_while_the_total_keeps_the_sum, which pinned the 0.0 this fixes; the total assert stays.
+    # #1440: "Either changes the stored JSON only on rows below 5e-5"; the total keeps its 6 places.
     batch = tmp_path / "b1"
     for rep in range(3):
-        _cell(batch, "t", "guidance:raw", rep, cost=4e-5)
+        _cell(batch, "t", "guidance:raw", rep, cost=cost)
     summary = summarize(batch)
-    assert summary["rows"][0]["cost_usd"] == 0.0
-    assert summary["total_cost_usd"] == 0.00012
+    assert summary["rows"][0]["cost_usd"] == round_off_zero(cost, 4) == cost
+    assert summary["total_cost_usd"] == total
+
+
+@pytest.mark.parametrize(("cost", "mean"), [(0.0123456, 0.0123), (0.0, 0.0)])
+def test_a_cost_mean_that_four_places_show_as_non_zero_or_zero_is_unchanged(tmp_path, cost, mean):
+    batch = tmp_path / "b1"
+    for rep in range(3):
+        _cell(batch, "t", "guidance:raw", rep, cost=cost)
+    assert str(summarize(batch)["rows"][0]["cost_usd"]) == str(mean)
 
 
 @pytest.mark.parametrize(("score", "text"), [(0.5, "score 0.50"), (0.0, "score 0.00"), (1.0, "score 1.00"),
