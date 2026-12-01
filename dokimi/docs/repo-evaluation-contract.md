@@ -2126,7 +2126,11 @@ when its literal parent directory exists there and nothing in it matches
 directory (`type_dispatch*.hpp`), and `unresolved` otherwise (`build/*.o`, `out/<run>/grade.json`). A `<placeholder>`
 or a wildcard in the directory part is never `fail`. A `*` may span
 directories and `**/` matches zero or more. A trailing slash on a file
-(`src/mod.py/`) is `fail`, and a glob ending in `/` (`src/m*/`) matches only a directory. A GitHub Action reference (`actions/checkout@v6`) is not a
+(`src/mod.py/`) is `fail`, and a glob ending in `/` (`src/m*/`) matches only a directory. A brace with a comma, in the name
+or in any segment (`src/a.{h,cpp}`, `{lib,include}/a.h`), is read as its alternatives, each judged on its own: all `ok*` gives
+the first one's verdict, else the first `fail` (or, with none, the first alternative that is not `ok*`) gives its
+verdict, naming that alternative in the reason. More than 16 alternatives in all read each brace as `*`, and a brace without a comma
+(`{run_dir}`) is a placeholder. A GitHub Action reference (`actions/checkout@v6`) is not a
 path claim. An Action named without its ref (`actions/checkout`, `owner/repo/path`)
 that the tree does not hold at the file's directory or an ancestor is `ok` when a
 job or step uses it as `uses: <name>@<ref>` (or, for a local reference, `uses: ./<name>`

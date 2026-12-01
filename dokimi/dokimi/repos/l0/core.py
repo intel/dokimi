@@ -19,7 +19,7 @@ from typing import Any
 
 from ..project_markers import MAKEFILE_NAMES, PYTHON_MANIFESTS
 from ..source import GitTree, RepoTree, SourceError
-from . import branches, own_repo, workflows
+from . import branches, braces, own_repo, workflows
 from .gitignore import GitIgnore, Rule
 from .held import held_dirs
 from .identifiers import is_identifier
@@ -37,9 +37,6 @@ ROOT_FILES = frozenset({
 # Names of naming conventions: guidance mentions them, code never needs to.
 CONVENTION_WORDS = frozenset({"CamelCase", "camelCase", "PascalCase", "snake_case", "kebab_case",
                               "SCREAMING_SNAKE_CASE", "UPPER_CASE", "UPPER_SNAKE_CASE", "lower_case"})
-_EXT = (r"h|hh|hpp|hxx|c|cc|cpp|cxx|cu|i|py|pyx|pxd|pyi|bzl|bazel|md|rst|txt|yml|yaml|json|toml|cfg|ini|"
-        r"mk|cmake|in|sh|bat|ps1|ver|js|ts|go|rs|java")
-_PATHLIKE = re.compile(rf"^(?:\.{{0,2}}/)?[\w.@\-*<>{{}}]+(?:/[\w.@\-*<>{{}},]*)+$|^[\w\-*.]+\.(?:{_EXT})$")
 _LITERAL_CONFIG = re.compile(r"/?(?:[\w.-]+/)+[\w.-]+\.(?:ya?ml|toml|cfg|ini)$", re.IGNORECASE)
 _ALLCAPS = re.compile(r"^[A-Z][A-Z0-9_]{3,}$")
 _ENV_ASSIGN = re.compile(r"^[A-Za-z_]\w*\+?=")
@@ -284,6 +281,9 @@ class Scan:
         p = raw.strip().rstrip(".,:;")
         if not p or own_repo.is_url_start(p, self._own_slug, prose) or p.startswith(("~", "-", "%")) or dynamic(p) or "=" in p or " " in p:
             return None
+        if alts := braces.expand(p):  # `src/a.{h,cpp}`: each alternative on its own
+            found = [(a, *r) for a in alts if (r := self.resolve_path(file, a, prose=prose))]
+            return braces.combine(found) if found else None
         bases = ancestors(file)
         head, _, rest = p.partition("/")
         if rest and _PLACEHOLDER.match(head):
@@ -560,7 +560,7 @@ class Scan:
             return
         if "//" in span and adapters.label_claims(self, file, line, span):
             return
-        if _PATHLIKE.match(span) or span in ROOT_FILES:
+        if braces.PATHLIKE.match(span) or span in ROOT_FILES:
             r = self.resolve_path(file, span, prose=True)
             if r:
                 if r[0] == "unresolved" and r[1].startswith("tried ") and ";" not in r[1] and _LITERAL_CONFIG.fullmatch(span) and (
