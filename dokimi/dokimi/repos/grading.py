@@ -82,6 +82,7 @@ from .graders.mutation import task_problems as mutation_task_problems
 from .graders.mutation import why_not_run as mutation_why_not_run
 from .graders.hidden_tests import task_problems as hidden_task_problems
 from .manifest import RepoManifest
+from .mutation_workspace import linked, overlay_authored, read_start_sha
 from .source import isolated_git_env
 from .shell_walk import unwrap_shell
 from .workspace import Task, checkout_tree
@@ -430,18 +431,6 @@ def _git_ws(ws: Path, *args: str) -> process.Completed:
     return result
 
 
-def _mutation_start(run_dir: Path) -> str:
-    path = run_dir / "meta.json"
-    try:
-        meta = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        raise ContainerError(f"cannot read the mutation workspace's meta.json: {exc}") from exc
-    start = meta.get("start_sha") if isinstance(meta, dict) else None
-    if not isinstance(start, str) or not re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", start):
-        raise ContainerError("mutation workspace meta.json has no valid start_sha")
-    return start
-
-
 def _run_mutation(ctx: EvalContext, task: Task, run_dir: Path, network: str, name: str | None) -> None:
     """Grade tests in a disposable checkout of the task-start commit, applying only the agent's test/build changes."""
     _clear(run_dir / MUTATION_RECORD)
@@ -449,7 +438,7 @@ def _run_mutation(ctx: EvalContext, task: Task, run_dir: Path, network: str, nam
     ws = run_dir / "workspace"
     if ws.is_symlink() or not ws.is_dir() or (ws / ".git").is_symlink() or not (ws / ".git").is_dir():
         raise ContainerError("mutation workspace has no local .git directory")
-    base = _mutation_start(run_dir)
+    base = read_start_sha(run_dir)
     patches = _mutant_patches(task)
     answer_path = run_dir / "answer.txt"
     answer = answer_path.read_text(encoding="utf-8", errors="replace") if answer_path.is_file() else ""
@@ -467,7 +456,7 @@ def _run_mutation(ctx: EvalContext, task: Task, run_dir: Path, network: str, nam
         "problem": None, "why": why, "targets": targets, "steps": {},
         "authored_files": authored, "src_modified": src,
         "n_tests": sum(mutation_count_tests((ws / f).read_text(encoding="utf-8", errors="replace"))
-                       for f in authored if f.endswith((".cpp", ".cc", ".hpp")) and not _linked(ws, f)
+                       for f in authored if f.endswith((".cpp", ".cc", ".hpp")) and not linked(ws, f)
                        and (ws / f).is_file()),
         "diff_lines": _diff_lines(ws, base, authored, untracked),
         "mutants": [{"name": rel} for rel, _ in patches],
@@ -480,7 +469,7 @@ def _run_mutation(ctx: EvalContext, task: Task, run_dir: Path, network: str, nam
             template.mkdir()
             logs.mkdir()
             checkout_tree(ws / ".git", base, template)
-            _overlay_authored(ws, template, authored)
+            overlay_authored(ws, template, authored)
 
             @contextlib.contextmanager
             def trial_steps(label: str) -> Iterator[_Steps]:
@@ -505,27 +494,6 @@ def _run_mutation(ctx: EvalContext, task: Task, run_dir: Path, network: str, nam
             finally:
                 shutil.move(str(logs), str(run_dir / MUTATION_LOG_DIR))
     _write_record(run_dir / MUTATION_RECORD, record)
-
-
-def _overlay_authored(ws: Path, trial: Path, authored: list[str]) -> None:
-    """Remove deleted paths before copying changed test/build files, including file/directory replacements."""
-    added = []
-    for rel in authored:
-        src, dest = ws / rel, trial / rel
-        if _linked(trial, rel):
-            raise ContainerError(f"symbolic link in the mutation start tree: {rel}")
-        if src.is_file():
-            added.append((src, dest))
-        elif dest.is_file():
-            dest.unlink()
-    for src, dest in added:
-        try:
-            if dest.is_dir():
-                dest.rmdir()  # a nonempty directory still contains paths the overlay may not remove
-            dest.parent.mkdir(parents=True, exist_ok=True)
-        except OSError as exc:
-            raise ContainerError(f"authored path {dest.relative_to(trial)} conflicts with the starting library: {exc}") from exc
-        shutil.copy2(src, dest)
 
 
 def _run_mutants(trial_steps: Callable[[str], contextlib.AbstractContextManager[_Steps]],
@@ -562,20 +530,10 @@ def _mutant_patches(task: Task) -> list[tuple[str, bytes]]:
     return patches
 
 
-def _linked(ws: Path, rel: str) -> bool:
-    """Whether ``rel``, or a directory above it in the tree, is a symbolic link: reading it would follow the link out."""
-    path = ws
-    for part in PurePosixPath(rel).parts:
-        path = path / part
-        if path.is_symlink():
-            return True
-    return False
-
-
 def _link_why(ws: Path, changed: list[str]) -> str | None:
     """Why the run is refused when a changed path is a symbolic link: restoring or saving it would follow the link out
     of the tree, reading a host file into the workspace."""
-    links = [f for f in changed if _linked(ws, f)]
+    links = [f for f in changed if linked(ws, f)]
     return f"symbolic link in the agent's tree: {links[0]}" if links else None
 
 
@@ -589,7 +547,7 @@ def _diff_lines(ws: Path, base: str, files: list[str], untracked: set[str]) -> i
         if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
             n += int(parts[0]) + int(parts[1])
     for f in files:
-        if f in untracked and not _linked(ws, f) and (ws / f).is_file():
+        if f in untracked and not linked(ws, f) and (ws / f).is_file():
             n += len((ws / f).read_bytes().splitlines())
     return n
 

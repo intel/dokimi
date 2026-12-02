@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from dokimi.repos import grading
+from dokimi.repos import grading, mutation_workspace
 from dokimi.repos.container import CONTENT_DIR
 from dokimi.repos.graders import main, mutation
 from dokimi.repos.grading import EvalContext, _run_mutation
@@ -481,7 +481,7 @@ def test_an_authored_path_can_change_between_a_file_and_directory(tmp_path, new_
     new, removed = (child, old) if new_is_dir else (old, child)
     write(src, new, "new test fixture")
     write(trial, removed, "old test fixture")
-    grading._overlay_authored(src, trial, [old, child])
+    mutation_workspace.overlay_authored(src, trial, [old, child])
     assert (trial / new).read_text() == "new test fixture"
     assert not (trial / removed).is_file()
 
@@ -519,7 +519,7 @@ def test_a_test_directory_may_not_replace_a_starting_library_file(tmp_path):
     write(src, test, "test\n")
     write(trial, lib, "library\n")
     with pytest.raises(grading.ContainerError, match="conflicts with the starting library"):
-        grading._overlay_authored(src, trial, [test])
+        mutation_workspace.overlay_authored(src, trial, [test])
     assert (trial / lib).read_text() == "library\n"
 
 
