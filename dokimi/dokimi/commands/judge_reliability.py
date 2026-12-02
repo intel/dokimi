@@ -71,11 +71,11 @@ def _load_answers(path: str):
 
 
 def _load_points(path: str):
-    """question_id -> required points from a questions file, or an InputError naming the file."""
-    from dokimi.eval.checklist import load_points
+    """(question_id -> required points, ask question ids) from a questions file, or an InputError naming it."""
+    from dokimi.eval.checklist import load_points_and_asks
 
     try:
-        return load_points(path)
+        return load_points_and_asks(path)
     except (OSError, ValueError) as exc:  # ValueError covers bad JSON, bad UTF-8 and a refused set
         raise InputError(f"cannot read questions {path}: {exc}") from exc
 
@@ -198,11 +198,11 @@ def cmd_eval_checklist(args: argparse.Namespace) -> None:
     from dokimi.eval.judge import Judge
 
     data, records = _load_answers(args.answers)
-    points = _load_points(args.questions)
+    points, asks = _load_points(args.questions)
     baseline = args.baseline_arm or (data.get("baseline_arm") if isinstance(data, dict) else None) or "baseline"
     arms = [a.strip() for a in args.arms.split(",")] if args.arms else None
     _require_arms(args.answers, records, "eval score checklist")
-    checklist_jobs(records, points, arms=arms)  # refuse a blank question before the probe call
+    checklist_jobs(records, points, arms=arms, asks=asks)  # refuse a blank question before the probe call
     _check_judge_temperature([(args.judge_model, args.judge_provider)], args.judge_temperature)
     warn_recorded_self_judge(data, [(args.judge_model, args.judge_provider)], "eval score checklist")
     llm = Judge(model=args.judge_model, provider=args.judge_provider, temperature=args.judge_temperature).llm
@@ -213,7 +213,7 @@ def cmd_eval_checklist(args: argparse.Namespace) -> None:
         records, points,
         lambda prompt, draw=0, cache_if=None: llm.invoke(prompt, draw=draw, cache_if=cache_if).content,
         judge=label,
-        baseline_arm=baseline, arms=arms, concurrency=args.concurrency, progress=_progress(),
+        baseline_arm=baseline, arms=arms, concurrency=args.concurrency, progress=_progress(), asks=asks,
     )
     if not report.verdicts:
         raise InputError("no question in the answers file has expected_topics in --questions")
@@ -322,7 +322,7 @@ def cmd_eval_cross_judge(args: argparse.Namespace) -> None:
     if args.grounded:
         if not args.questions:
             raise InputError("--grounded needs --questions (their expected_topics are the ground truth)")
-        truth = {q: t for q, pts in _load_points(args.questions).items()
+        truth = {q: t for q, pts in _load_points(args.questions)[0].items()
                  if (t := ground_truth_from_topics({"expected_topics": pts}))}
 
     def scorer_of(judge):

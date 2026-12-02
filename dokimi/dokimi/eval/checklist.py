@@ -32,13 +32,13 @@ import ast
 import logging
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import AbstractSet, Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from dokimi.eval.binary_stats import exact_binomial_two_sided
 from dokimi.eval.pairwise import standalone_verdict
 from dokimi.llm import Unparseable
 from dokimi.judged import judged_reply
-from dokimi.eval.ask_outcome import require_judgeable_outcome
+from dokimi.eval.ask_outcome import ASK, outcome_of, require_judgeable_outcome
 from dokimi.eval.question_text import require_question_text
 from dokimi.records import RecordLike, arm_answers, records as as_records
 from dokimi.eval.stats import mean_ci
@@ -290,13 +290,15 @@ def checklist_jobs(
     *,
     arms: Optional[Sequence[str]] = None,
     report: Optional["ChecklistReport"] = None,
+    asks: AbstractSet[Any] = frozenset(),
 ) -> List[Tuple[Any, str, str, str, List[str]]]:
     """The (question_id, arm, question, answer, points) checks to judge.
 
     Pure apart from filling *report*'s questions and ``n_without_points``: no
     judge call. Raises :class:`EmptyQuestionError` for a record that would be
     checked and has no question text; a record without expected points is
-    skipped, not refused.
+    skipped, not refused. A question id in *asks* (an ask in the question set) is
+    refused like a record stamped ``expected_outcome: ask``.
     """
     jobs: List[Tuple[Any, str, str, str, List[str]]] = []
     for i, rec in enumerate(as_records(records, source="answers", kind="answers")):
@@ -310,7 +312,8 @@ def checklist_jobs(
                    if a.text and (arms is None or arm in arms)]
         # Only a record that would be judged must carry a question; the others keep what they have.
         if pending:
-            require_judgeable_outcome([rec.raw], "checklist", start=i)
+            raw = {**rec.raw, "expected_outcome": ASK} if qid in asks else rec.raw
+            require_judgeable_outcome([raw], "checklist", start=i)
         question = require_question_text(rec.raw, i) if pending else rec.question_text
         if report is not None:
             report.questions[qid] = question
@@ -329,6 +332,7 @@ def run_checklist(
     arms: Optional[Sequence[str]] = None,
     concurrency: int = 1,
     progress: Optional[Callable[[int, int], None]] = None,
+    asks: AbstractSet[Any] = frozenset(),
 ) -> ChecklistReport:
     """Check every (question, arm) answer in an arms run against its points.
 
@@ -338,7 +342,7 @@ def run_checklist(
     tied) and the skill effect vanished (p 0.06 -> 0.36).
     """
     report = ChecklistReport(judge=judge, baseline_arm=baseline_arm)
-    jobs = checklist_jobs(records, points_by_qid, arms=arms, report=report)
+    jobs = checklist_jobs(records, points_by_qid, arms=arms, report=report, asks=asks)
 
     def one(job):
         qid, arm, question, answer, points = job
@@ -354,8 +358,14 @@ def run_checklist(
 
 def load_points(path: str) -> Dict[str, List[str]]:
     """question_id -> required points, from a questions file."""
+    return load_points_and_asks(path)[0]
+
+
+def load_points_and_asks(path: str) -> Tuple[Dict[str, List[str]], frozenset]:
+    """question_id -> required points, and the ids of the ``expected_outcome: ask`` questions."""
     from dokimi.questions.artifact import load_questions
 
-    # Only ids and points are read here, so a record without question text is no fault.
-    questions = load_questions(path, validate=False).questions
-    return {question_id(q): points_of(q) for q in questions if question_id(q) is not None}
+    # Only ids, points and outcomes are read here, so a record without question text is no fault.
+    questions = [q for q in load_questions(path, validate=False).questions if question_id(q) is not None]
+    return ({question_id(q): points_of(q) for q in questions},
+            frozenset(question_id(q) for q in questions if outcome_of(q) == ASK))

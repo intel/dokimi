@@ -356,6 +356,36 @@ def test_checklist_refuses_an_ask_record_before_judging():
     ask.assert_not_called()
 
 
+def test_checklist_refuses_a_question_set_ask_on_an_unstamped_record():
+    ask = MagicMock()
+    with pytest.raises(AskOutcomeError, match="'q1'"):
+        run_checklist([_arms_record("q1", ASK_QUESTION)], {"q1": ["fit"]}, ask, asks={"q1"})
+    ask.assert_not_called()
+
+
+def test_checklist_cli_refuses_a_question_set_ask_before_any_judge_call(tmp_path, monkeypatch, capsys):
+    from dokimi import cli
+    import dokimi.commands.judge_reliability as judge_reliability
+    import dokimi.eval.judge as judge_module
+
+    answers, questions, out = tmp_path / "arms.json", tmp_path / "questions.json", tmp_path / "out.json"
+    answers.write_text(json.dumps({"answers": [_arms_record("q1", ASK_QUESTION)]}), encoding="utf-8")
+    questions.write_text(json.dumps({"questions": [{"id": "q1", "question": ASK_QUESTION, "expected_outcome": "ask",
+                                                    "expected_topics": ["asks which version"]}]}), encoding="utf-8")
+    judge, probe = MagicMock(), MagicMock()
+    monkeypatch.setattr(judge_module, "Judge", judge)
+    monkeypatch.setattr(judge_reliability, "_check_judge_temperature", probe)
+    monkeypatch.setattr("sys.argv", ["dokimi", "eval", "score", "checklist", "--answers", str(answers),
+                                     "--questions", str(questions), "--out", str(out)])
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+    assert exc.value.code == 2
+    assert "'q1' expects an ask" in capsys.readouterr().err
+    probe.assert_not_called()
+    judge.assert_not_called()
+    assert not out.exists()
+
+
 def test_score_measure_only_scores_answer_questions():
     scorer = MagicMock(return_value=50.0)
     measure = score_measure([_arms_record("k1", ASK_QUESTION, "ask"),
