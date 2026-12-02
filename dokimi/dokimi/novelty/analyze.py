@@ -281,7 +281,7 @@ class _Measured:
 
 @dataclass
 class _Classified:
-    """Content categories, conflicts and attribution, with the retention oracle they share."""
+    """Content categories, conflicts and attribution, and the retention oracle later stages call."""
 
     categories: dict[str, str]
     verdicts: dict[str, classify.AtomVerdict]
