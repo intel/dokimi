@@ -78,6 +78,10 @@ points up:
 So `report` (a track) can call `gate` (a component), and `gate` cannot import
 `report`. The sections below follow the tracks, not the layers.
 
+`dokimi.utils` keeps public import aliases. Import private helpers and patch
+moved helpers in their defining modules, for example `dokimi.digest` for
+`tree_digest`.
+
 ## Static documentation track
 
 Lives under `dokimi/{ingest,metrics,gate,runner,report}`. `gate/` and

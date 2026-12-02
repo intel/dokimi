@@ -1,7 +1,12 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""Compatibility imports for callers that still use ``dokimi.utils``."""
+"""Compatibility imports for the public utilities formerly defined here.
+
+Private helpers and test patch targets live in their defining modules, such as
+``dokimi.digest`` and ``dokimi.files``. Reassigning a public name here only
+changes this module's alias.
+"""
 
 from dokimi.digest import GitDigestTree, digest_text, file_contents, file_digest, git_tree, key_bytes, link_text, tree_digest
 from dokimi.files import InputError, is_symlink_loop, read_json_input, read_json_input_bytes, refuse_device, retry_writable
