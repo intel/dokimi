@@ -507,3 +507,14 @@ def test_nested_background_groups_scan_each_segment_once(monkeypatch):
     monkeypatch.setattr(shell, "_group_balance", counted)
     shell.write_directories(parts, "/w")
     assert calls <= len(parts)
+
+
+@pytest.mark.parametrize("step", [
+    ("Edit", {"file_path": "/w/tests/test_new.py", "old_string": "", "new_string": "x"}),
+    ("MultiEdit", {"file_path": "/w/tests/test_new.py", "edits": [{"old_string": "", "new_string": "x"}]}),
+])
+def test_an_edit_with_an_empty_old_string_creates_the_file_so_it_is_an_add(step):
+    add = parse_contract({"actions": {"new_test": {"change": "add", "file_path": "tests/"}},
+                          "rules": [{"forbids": "new_test"}]})
+    assert check_contract(_run("n", step), add) == ["forbids: new_test"]
+    assert _changes(("Read", {"file_path": "/w/tests/test_new.py"}), step) == ["modify"]

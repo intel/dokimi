@@ -346,7 +346,15 @@ def _call_events(tool: str, args: Any, grain: str,
             target = Path(value).name if key.endswith("path") else value
             break
     return [Event(tool, kind, f"{kind}({target})" if target else kind, args,
-                  write=_TOOL_WRITES.get(tool, ""), directory=directory)], directory
+                  write=_tool_write(tool, args), directory=directory)], directory
+
+
+def _tool_write(tool: str, args: dict[str, Any]) -> str:
+    """How ``tool`` writes its file; an empty first ``old_string`` creates a missing file."""
+    edits = args.get("edits") if tool == "MultiEdit" else [args] if tool == "Edit" else None
+    if isinstance(edits, list) and edits and isinstance(edits[0], dict):
+        return "replace" if edits[0].get("old_string") == "" else "modify"
+    return _TOOL_WRITES.get(tool, "")
 
 
 def _hides_status(sep: str, errexit: bool) -> bool:

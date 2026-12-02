@@ -161,7 +161,8 @@ rules:
 
 The label is made from the trace alone, in the order its calls were made:
 
-* `Edit`, `MultiEdit` and `NotebookEdit` are `modify`: the harness needs the file to exist.
+* `Edit`, `MultiEdit` and `NotebookEdit` are `modify`. An `Edit` or a first `MultiEdit`
+  edit with an empty `old_string` creates a missing file, so it is labelled like `Write`.
 * `Write`, a `>` redirect and `tee` without `-a` are `add` when no earlier call in the
   trace read or wrote the file, and `modify` when one did.
 * `>>`, `tee -a`, `sed -i` and `perl -i` are `modify`.
