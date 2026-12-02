@@ -325,6 +325,9 @@ $ python cli.py report eval --product onetbb --eval nightly-7
 - The run's `run.json` lists its artifacts by kind, and the command reads the one of
   the kind it reads (`eval`, `answers`). A run that lists none of that kind, or more
   than one, exits 2 and says what it lists: give the file's path instead.
+- `report eval --eval RUN` takes the answers for its Q&A sidecar (`.qa.json`) from the
+  `answers` the run lists, where a file's report looks for them in `answers/` next to
+  `eval/`. A run that lists no answers gets a sidecar without them, as a file does.
 - A run that has not ended `complete` (`running`, `incomplete` after a stop, `failed`)
   exits 2, since its artifacts may cover only part of it. The error names the file,
   and its path reads it anyway, as a stopped run's file could always be read.

@@ -16,7 +16,7 @@ import pytest
 
 from dokimi import cli
 from dokimi.artifacts import RUN_ID_ENV, save_artifact
-from dokimi.runs.resolve import resolve
+from dokimi.runs.resolve import resolve, resolve_with
 from dokimi.runs.rundir import Status, open_run
 from dokimi.utils import InputError
 
@@ -302,6 +302,56 @@ def test_report_eval_reads_a_run_by_its_name(root, capsys, monkeypatch):
     cli.main()
 
     assert "How do I install the library?" in out.read_text(encoding="utf-8")
+
+
+def test_report_eval_of_a_run_puts_the_runs_answers_in_its_sidecar(root, capsys, monkeypatch):
+    """A run keeps its answers beside its eval, not in the answers/ next to eval/ that the Q&A sidecar
+    reads for a file: the sidecar of a run's report holds the run's answer text."""
+    _run(root, "r-1", "eval", "answers", name="nightly-7")
+    monkeypatch.setattr(sys, "argv", ["dokimi", "report", "eval", "--product", "P", "--eval", "nightly-7",
+                                      "--out", "r.md"])
+    cli.main()
+
+    records = json.loads(Path("r.qa.json").read_text(encoding="utf-8"))["records"]
+    expected = {a["question_id"]: a["with_docs"]["answer"] for a in _fixture("answers.v1")["answers"]}
+    assert {r["question_id"]: r["with_docs_answer"] for r in records} == expected
+
+
+def test_report_eval_of_a_knowledge_run_puts_the_runs_answers_in_its_sidecar(root, capsys, monkeypatch):
+    """The one-condition page of a knowledge run reads the run's answers for its sidecar too."""
+    path = _run(root, "r-1", "eval", "answers", name="nightly-7")
+    data = _fixture("eval.v1")
+    del data["evaluations"][0]["with_docs"], data["evaluations"][0]["delta"]
+    data["run_metadata"] = {"run_intent": "knowledge"}
+    save_artifact("eval", data, path / "eval.v1.json")
+    monkeypatch.setattr(sys, "argv", ["dokimi", "report", "eval", "--product", "P", "--eval", "nightly-7",
+                                      "--out", "r.md"])
+    cli.main()
+
+    assert "one condition: without_docs" in capsys.readouterr().out
+    records = json.loads(Path("r.qa.json").read_text(encoding="utf-8"))["records"]
+    assert [r["without_docs_answer"] for r in records] == ["unsure"]
+
+
+def test_a_run_gives_the_artifact_beside_the_one_read_or_none_when_it_lists_none(root):
+    """resolve_with: the run's ``beside`` artifact with its ``kind`` one; a file has none."""
+    path = _run(root, "r-1", "eval", "answers")
+    _run(root, "r-2", "eval")
+    Path("e.json").write_text("{}", encoding="utf-8")
+
+    assert resolve_with("r-1", "eval", flag="--eval", beside="answers") == (
+        str(path / "eval.v1.json"), str(path / "answers.v1.json"))
+    assert resolve_with("r-2", "eval", flag="--eval", beside="answers")[1] is None
+    assert resolve_with("e.json", "eval", flag="--eval", beside="answers") == ("e.json", None)
+
+
+def test_a_run_whose_listed_beside_file_is_gone_is_refused(root):
+    """A run listing answers that are not there exits 2 rather than reporting without them."""
+    path = _run(root, "r-1", "eval", "answers")
+    (path / "answers.v1.json").unlink()
+
+    with pytest.raises(InputError, match=r"lists its answers as answers\.v1\.json, which is not a file there$"):
+        resolve_with("r-1", "eval", flag="--eval", beside="answers")
 
 
 def test_report_eval_exits_2_on_a_run_without_an_eval(root, capsys, monkeypatch):

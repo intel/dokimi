@@ -626,7 +626,10 @@ def _qa_records(r: _Report, answers_by_id: dict[str, Record]) -> list[dict]:
     return qa_records
 
 
-def generate_report(eval_path: str, out_path: str, qa_json_out: str | None = None):
+def generate_report(eval_path: str, out_path: str, qa_json_out: str | None = None,
+                    answers_path: str | None = None):
+    """The report of ``eval_path`` and its Q&A sidecar, whose answers come from ``answers_path``
+    (a run's answers), else from the answers file next to the eval file."""
     r = _report_context(eval_path)
     report = "\n".join(_report_lines(r))
 
@@ -639,7 +642,7 @@ def generate_report(eval_path: str, out_path: str, qa_json_out: str | None = Non
     if qa_json_out is None:
         qa_json_out = os.path.splitext(out_path)[0] + ".qa.json"
 
-    answers_by_id = _answers_by_id(_sibling_answers_path(eval_path))
+    answers_by_id = _answers_by_id(answers_path or _sibling_answers_path(eval_path))
     qa_records = _qa_records(r, answers_by_id)
     _write_qa_json(qa_json_out, {
         "eval_path": eval_path,

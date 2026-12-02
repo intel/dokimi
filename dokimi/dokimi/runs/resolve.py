@@ -41,6 +41,11 @@ class _Run:
 
 
 def resolve(ref: str, kind: str, *, flag: str) -> str:
+    """The path a command reads for ``ref``: :func:`resolve_with` without a second kind."""
+    return resolve_with(ref, kind, flag=flag)[0]
+
+
+def resolve_with(ref: str, kind: str, *, flag: str, beside: str | None = None) -> tuple[str, str | None]:
     """The path a command reads for ``ref``, given to ``flag``: its ``kind`` artifact when ``ref``
     names a run, else ``ref`` itself.
 
@@ -50,31 +55,43 @@ def resolve(ref: str, kind: str, *, flag: str) -> str:
     too (the ``eval/`` writers make), names the run under the runs root whose ``run.json`` has
     it as ``run_id`` or ``name``; when no run has it, such a directory is returned as ``ref``.
 
+    The second path is the run's ``beside`` artifact (the answers an eval judged), ``None`` when
+    ``ref`` names no run or the run lists none: a reader that looks for it next to the file
+    (``eval/`` and ``answers/``) cannot find it in a run directory.
+
     Raises:
         InputError: no run has that ``run_id`` or name (or there is no runs root, or it cannot be
             listed), or two have;
             the run has not ended ``complete`` (its artifacts may cover part of it: their path
             still reads them); its ``run.json`` is not a regular file, cannot be read or does
             not meet ``run.v1``; it
-            lists no ``kind`` artifact, more than one, or one whose file is not there.
+            lists no ``kind`` artifact, more than one, or one whose file is not there; it lists
+            more than one ``beside`` artifact, or one whose file is not there.
     """
+    run = _run_of(ref, flag)
+    if run is None:
+        return ref, None
+    named = f"{flag} {plain(ref)}"
+    path = str(_artifact(run, kind, named))
+    if beside is None or not any(a["kind"] == beside for a in run.record["artifacts"]):
+        return path, None
+    return path, str(_artifact(run, beside, named))
+
+
+def _run_of(ref: str, flag: str) -> _Run | None:
+    """The run ``ref`` names, ``None`` when it is a file or names none (see :func:`resolve_with`)."""
     found = _stat(ref)
     if found is not None and not stat.S_ISDIR(found.st_mode):
-        return ref
+        return None
     named = f"{flag} {plain(ref)}"
     record = _stat(os.path.join(ref, RUN_FILE)) if found is not None else None
     if record is not None:
         if not stat.S_ISREG(record.st_mode):  # opening a FIFO would block, as runs.scan says
             raise InputError(f"{named}: {plain(os.path.join(ref, RUN_FILE))} is not a regular file")
-        run = _read_run(Path(ref) / RUN_FILE, named)
-    elif is_run_id(ref):
-        match = _find_run(ref, named, is_dir=found is not None)
-        if match is None:
-            return ref
-        run = match
-    else:
-        return ref
-    return str(_artifact(run, kind, named))
+        return _read_run(Path(ref) / RUN_FILE, named)
+    if is_run_id(ref):
+        return _find_run(ref, named, is_dir=found is not None)
+    return None
 
 
 def _stat(path: str) -> os.stat_result | None:
