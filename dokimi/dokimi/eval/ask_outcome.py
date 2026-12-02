@@ -98,7 +98,7 @@ __CONTEXT__
 **Instructions:**
 - Replace every N with an integer 0-100, picked from the levels above
 - Score each dimension independently; do not round them toward each other
-- Python computes the aggregate — do NOT compute it yourself, set aggregate=0
+- Python computes the aggregate — do NOT compute it yourself, set aggregate=0 (a reply that asks nothing, clarifying_question=0, gets aggregate 0 whatever the other two scores are)
 - Provide brief reasoning for each score
 
 **Output format (JSON only, no other text):**
@@ -120,7 +120,14 @@ ASK_JUDGE_PROMPT_SHA256 = "sha256:" + hashlib.sha256(ASK_JUDGE_PROMPT.encode("ut
 
 
 def ask_weighted_aggregate(scores: Mapping[str, float]) -> float:
-    """The ask rubric's aggregate: a weighted mean, computed in Python, never by the judge."""
+    """The ask rubric's aggregate: a weighted mean, computed in Python, never by the judge.
+
+    A reply that asks nothing (``clarifying_question`` 0) scores 0: asking is what the rubric
+    measures, so a refusal or a stated assumption must not outscore a silent guess. The
+    dimension scores are kept as the judge gave them.
+    """
+    if float(scores["clarifying_question"]) == 0:
+        return 0.0
     total = sum(ASK_WEIGHTS.values())
     return round(sum(float(scores[d]) * w for d, w in ASK_WEIGHTS.items()) / total, 1)
 

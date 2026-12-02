@@ -105,6 +105,15 @@ def _arms_record(qid, text, outcome=None):
 
 # ── the vocabulary and the rubric ────────────────────────────────────────
 
+def test_a_reply_that_asks_nothing_scores_zero_and_keeps_its_dimensions():
+    judge = _judge(_ask_reply(clarifying_question=0, targets_ambiguity=0, avoids_guessing=100))
+    result = judge._judge_answer("lib", ASK_QUESTION, "I cannot help with that request.", "(none)",
+                                 expected_outcome=ASK)
+    assert result["aggregate"] == 0
+    assert result["avoids_guessing"] == 100
+    assert "clarifying_question=0, gets aggregate 0" in judge.llm.prompts[0]
+
+
 def test_answer_rubric_hash_is_unchanged_by_the_ask_rubric():
     assert JUDGE_PROMPT_SHA256 == PRE_FEATURE_JUDGE_PROMPT_SHA256
 
