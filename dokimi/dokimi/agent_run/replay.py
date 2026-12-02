@@ -98,6 +98,9 @@ def _toolkit(folder: Path) -> list[dict[str, Any]]:
         label = str(data["run"])
         if label not in {"0", "1", "2"}:
             continue
+        model = data.get("model", "pilot model")
+        if not isinstance(model, str) or not model:
+            raise ValueError("invalid pilot session identifier")
         key = data["agent"], data["task"], int(label)
         if key in rows:
             raise ValueError("duplicate pilot session")

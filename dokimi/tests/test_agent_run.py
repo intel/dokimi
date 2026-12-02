@@ -857,6 +857,11 @@ def test_replay_toolkit_preserves_checker_failures_and_missing_sessions(tmp_path
     record.write_text(json.dumps({**json.loads(record.read_text()), "envfail": True, "check": None}))
     unavailable = replay(tmp_path, "toolkit-manager")["sessions"][0]
     assert unavailable["verdict"] == "INCONCLUSIVE" and unavailable["points"] is None
+    original = json.loads(record.read_text())
+    record.write_text(json.dumps({**original, "model": None}))
+    with pytest.raises(InputError, match="cannot read the toolkit-manager"):
+        replay(tmp_path, "toolkit-manager")
+    record.write_text(json.dumps(original))
     duplicate = runs / "duplicate"
     duplicate.mkdir()
     (duplicate / "session.json").write_bytes((run / "session.json").read_bytes())
