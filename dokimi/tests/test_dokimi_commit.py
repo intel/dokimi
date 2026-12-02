@@ -10,6 +10,7 @@ HEAD of a source checkout, else ``None``; ``repo scan`` writes it and ``report s
 from __future__ import annotations
 
 import json
+import subprocess
 from importlib import metadata
 from pathlib import Path
 
@@ -24,23 +25,29 @@ CHECKOUT_SHA = "1234567890abcdef1234567890abcdef12345678"
 
 
 class _Dist:
-    def __init__(self, text: str | None):
+    def __init__(self, text: str | None, package: Path | None = None):
         self._text = text
+        self._package = package or Path(resolver.__file__).parent
+
+    def locate_file(self, name: str) -> Path:
+        assert name == "dokimi"
+        return self._package
 
     def read_text(self, name: str) -> str | None:
         assert name == "direct_url.json"
         return self._text
 
 
-def _install(monkeypatch, record: object, *, git: str | None = None) -> list[str]:
-    """Patch the installed distribution's record (a str, None, or an exception) and the checkout's HEAD."""
+def _install(monkeypatch, record: object, *, git: str | None = None, package: Path | None = None) -> list[str]:
+    """Patch the installed distribution's record (a str, None, or an exception), the directory of its
+    ``dokimi`` package (the running module's by default) and the checkout's HEAD."""
     calls: list[str] = []
 
     def distribution(name: str):
         assert name == "dokimi"
         if isinstance(record, Exception):
             raise record
-        return _Dist(record if record is None or isinstance(record, str) else json.dumps(record))
+        return _Dist(record if record is None or isinstance(record, str) else json.dumps(record), package)
 
     def checkout() -> str | None:
         calls.append("git")
@@ -64,6 +71,39 @@ def test_a_vcs_install_gives_its_commit_and_runs_no_git(monkeypatch):
         "vcs": "git", "commit_id": SHA}}, git=CHECKOUT_SHA)
     assert resolver.dokimi_commit() == SHA
     assert calls == []
+
+
+def test_an_install_of_another_dokimi_is_not_the_running_ones_commit(monkeypatch, tmp_path):
+    """A checkout run in an environment that has a VCS install of another commit: the install's record
+    describes the installed package, not the code that was imported."""
+    record = {"url": "u", "vcs_info": {"vcs": "git", "commit_id": SHA}}
+    calls = _install(monkeypatch, record, git=CHECKOUT_SHA, package=tmp_path / "site-packages" / "dokimi")
+    assert resolver.install_commit() is None
+    assert resolver.dokimi_commit() == CHECKOUT_SHA
+    assert calls == ["git"]
+
+
+def _not_installed(name: str):
+    raise metadata.PackageNotFoundError(name)
+
+
+def _sha256_checkout(root: Path) -> str:
+    root.mkdir()
+    git = ["git", "-C", str(root)]
+    for args in (["init", "-q", "--object-format=sha256"], ["config", "user.email", "t@example.invalid"],
+                 ["config", "user.name", "t"], ["commit", "-q", "--allow-empty", "-m", "c"]):
+        subprocess.run([*git, *args], check=True, capture_output=True)
+    return subprocess.run([*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+
+
+def test_a_sha256_checkout_names_no_commit_but_novelty_still_reads_its_hash(monkeypatch, tmp_path):
+    head = _sha256_checkout(tmp_path / "src")
+    assert len(head) == 64
+    monkeypatch.setattr(metadata, "distribution", _not_installed)
+    monkeypatch.setattr(resolver, "source_root", lambda module_file, depth: tmp_path / "src")
+    resolver.dokimi_commit.cache_clear()
+    assert resolver.dokimi_commit() is None
+    assert resolver.checkout_commit(tmp_path / "src") == head
 
 
 def test_a_directory_install_falls_back_to_the_checkout(monkeypatch):

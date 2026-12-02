@@ -64,11 +64,16 @@ def checkout_commit(root: Path | None) -> str | None:
 def install_commit() -> str | None:
     """The commit in the installed distribution's PEP 610 record (``vcs_info.commit_id``), or ``None``
     when the install records none: no ``direct_url.json``, a malformed one, a ``dir_info`` (local
-    directory) record, a ``commit_id`` that is not 40 hex digits, or no installed distribution."""
+    directory) record, a ``commit_id`` that is not 40 hex digits, no installed distribution, or an
+    installed distribution whose package is not the one running (a checkout run in an environment that
+    has another dokimi installed)."""
     try:
-        text = metadata.distribution("dokimi").read_text("direct_url.json")
+        dist = metadata.distribution("dokimi")
     except metadata.PackageNotFoundError:
         return None
+    if not _installed_here(dist):
+        return None
+    text = dist.read_text("direct_url.json")
     if text is None:
         return None
     try:
@@ -82,7 +87,19 @@ def install_commit() -> str | None:
 
 
 def _own_checkout_commit() -> str | None:
-    return checkout_commit(source_root(__file__, 1))
+    """The HEAD of this source checkout when it is a 40-digit id: the envelope's schemas accept no other
+    (a ``--object-format=sha256`` checkout has 64 digits, so it names no commit)."""
+    sha = checkout_commit(source_root(__file__, 1))
+    return sha if is_commit(sha) else None
+
+
+def _installed_here(dist: metadata.Distribution) -> bool:
+    """Whether the installed distribution's ``dokimi`` package is the one this module was imported from
+    (not a checkout run with another installation in the environment)."""
+    try:
+        return Path(str(dist.locate_file("dokimi"))).resolve() == Path(__file__).resolve().parent
+    except OSError:
+        return False
 
 
 @functools.lru_cache(maxsize=1)
