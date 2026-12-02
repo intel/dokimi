@@ -101,6 +101,11 @@ def test_an_empty_value_inside_a_run_directory_is_left_to_the_reader(root, monke
     assert resolve("", "eval", flag="--eval") == ""
 
 
+def test_a_path_that_cannot_be_looked_at_is_left_to_the_reader(root):
+    """A NUL in the value makes looking at it fail: the reader reports that path, as before."""
+    assert resolve("r-1\0", "eval", flag="--eval") == "r-1\0"
+
+
 def test_a_directory_that_is_no_run_is_left_to_the_reader(root):
     """docs/runs.md: "a run's directory, one that holds a run.json": any other directory reads as before."""
     Path("eval").mkdir()
