@@ -37,6 +37,19 @@ def _ttest_note(results: List[Dict[str, Any]]) -> List[str]:
     return ["", _TTEST_NOTE] if any(_is_ttest_p(r) for r in results) else []
 
 
+#: The Sig. cell of a single run. One run cannot tell an effect from run-to-run noise: on one
+#: question set a docs arm was -5.6 points at p 0.025 in one run, and -0.5 and -2.0 in the next two.
+ONE_RUN = "1 run"
+_ONE_RUN_NOTE = (f"_**Sig.** reads `{ONE_RUN}` where p < 0.05 could be claimed: one run gives no verdict, since "
+                 "the answers and the judge vary from run to run. `arms run --reps N` (N >= 2) pools the "
+                 "repetitions per question and gives one against their noise floor._")
+
+
+def _one_run_verdict(result: Dict[str, Any]) -> str:
+    """The Sig. cell of one run: never ``yes`` or ``no``, only that there is no verdict, or ``—`` without a p."""
+    return fmt.DASH if result.get("significant_adjusted") is None else ONE_RUN
+
+
 def _significance_lines(
     summary: Dict[str, Any], arms: List[str], baseline: str
 ) -> List[str]:
@@ -82,9 +95,10 @@ def _significance_lines(
             f"{fmt.ci(sig.get('ci_lo'), sig.get('ci_hi'))} | "
             f"{fmt.signed(sig.get('cohens_d'), 2)} | {sig.get('effect', '—')} | "
             f"{_raw_p(sig)} | {fmt.p_value(sig.get('p_adjusted'))} | "
-            f"{fmt.verdict(sig.get('significant_adjusted'))} | {sig.get('n', 0)} |"
+            f"{_one_run_verdict(sig)} | {sig.get('n', 0)} |"
         )
     lines += _ttest_note([sig for _, sig in rows])
+    lines += ["", _ONE_RUN_NOTE]
     lines.append("")
     return lines + notes
 
@@ -124,9 +138,10 @@ def _interaction_lines(summary: Dict[str, Any]) -> List[str]:
             f"**{fmt.ci_end(it.get('interaction'))}** | "
             f"{fmt.ci(it.get('ci_lo'), it.get('ci_hi'))} | "
             f"{_raw_p(it)} | {fmt.p_value(it.get('p_adjusted'))} | "
-            f"{fmt.verdict(it.get('significant_adjusted'))} | {it.get('n', 0)} |"
+            f"{_one_run_verdict(it)} | {it.get('n', 0)} |"
         )
     lines += _ttest_note(interactions)
+    lines += ["", _ONE_RUN_NOTE]
     lines.append("")
     return lines
 

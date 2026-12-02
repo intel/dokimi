@@ -50,6 +50,7 @@ CONTENTS = {
     "report_summary.v1": {"checks": 1, "subjects": 1},
     "repo_ledger.v1": {"rules": 2},
     "headroom.v1": {"items": 2, "inputs": 1},
+    "arms_reps.v1": {"arms": 2, "inputs": 2},
     "redteam.v1": {"violations": 2, "questions": 2},
     "skill_coverage.v1": {"requirements": 3, "candidate_checks": 1},
     "leak.v1": {"violations": 1, "items": 2},

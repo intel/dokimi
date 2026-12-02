@@ -1,0 +1,27 @@
+{
+  "arms": ["baseline", "docs"],
+  "baseline_arm": "baseline",
+  "comparisons": {
+    "docs": {
+      "noise_floor": 7.0,
+      "per_rep_delta": [7.5, 0.5],
+      "question_agreement": 0.5,
+      "questions": [
+        {"agree": true, "delta_mean": 6.5, "deltas": [10.0, 3.0], "question_id": "q1", "reps": 2},
+        {"agree": false, "delta_mean": 1.5, "deltas": [5.0, -2.0], "question_id": "q2", "reps": 2}
+      ],
+      "rep_sign_agreement": true,
+      "test": {"n": 2, "delta_mean": 4.0, "p": 0.5, "n_changed": 2, "significant": null,
+               "p_adjusted": null, "significant_adjusted": null},
+      "verdict": "inconclusive"
+    }
+  },
+  "inputs": ["arms.rep1.json", "arms.rep2.json"],
+  "library_name": "onetbb",
+  "per_arm": {
+    "baseline": {"mean": 46.75, "per_rep_mean": [45.0, 48.5]},
+    "docs": {"mean": 50.75, "per_rep_mean": [52.5, 49.0]}
+  },
+  "reps": 2,
+  "schema_version": "arms_reps.v1"
+}
