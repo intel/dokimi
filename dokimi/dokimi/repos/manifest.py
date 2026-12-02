@@ -474,7 +474,7 @@ def unreadable_guidance(tree: RepoTree, path: str) -> str | None:
     """Why a guidance glob match is no file to read (a link to a directory, a loop), or None (#1304)."""
     try:
         tree.resolve(path)  # as `repo scan` does
-    except SourceError as exc:
+    except (OSError, SourceError) as exc:  # a stat on an unsearchable directory raises PermissionError
         return str(exc)
     return None
 

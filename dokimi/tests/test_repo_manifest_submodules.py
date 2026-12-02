@@ -121,3 +121,20 @@ def test_patch_under_a_gitlink_reached_through_a_directory_link_names_the_submod
     tree = GitTree(root / ".git", _git_run(root, "rev-parse", "HEAD"))
     report = check_repo(tree, load_manifest(tree, "dev/evals/repo-eval.yaml"))
     assert any("alias/bug.patch" in e and "dev/evals/tasks/fix_one/sub is a submodule" in e for e in report.errors), report.errors
+
+
+def test_guidance_resolve_oserror_is_a_warning_not_a_crash(tmp_path, monkeypatch):
+    """A stat that fails (a directory without search permission) is reported like any unreadable guidance file."""
+    root = tmp_path / "perm"
+    _write(root, "docs/ok.md", "ok\n")
+    _write(root, ".agent-eval/repo-eval.yaml",
+           'schema: repo_manifest.v1\nid: toy\nsource: {url: "https://example.invalid/toy"}\n'
+           'guidance: {globs: ["docs/*.md"]}\n')
+
+    def denied(self, path):
+        raise PermissionError(13, "Permission denied", path)
+
+    monkeypatch.setattr(WorkTree, "resolve", denied)
+    report = check_repo(WorkTree(root), load_manifest(WorkTree(root)))
+    assert any(w.startswith("guidance file not scanned: docs/ok.md") and "Permission denied" in w
+               for w in report.warnings), report.warnings
