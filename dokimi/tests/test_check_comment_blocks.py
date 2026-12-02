@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))  # the script imports its sibling _git_z
 _SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "check_comment_blocks.py"
 _spec = importlib.util.spec_from_file_location("check_comment_blocks", _SCRIPT)
 assert _spec and _spec.loader

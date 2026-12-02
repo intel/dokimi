@@ -25,13 +25,14 @@ cannot diff ``--base``/``--head``.
 from __future__ import annotations
 
 import argparse
-import os
 import re
 import subprocess
 import sys
 import tomllib
 from pathlib import Path
 from typing import Any
+
+from _git_z import git_z
 
 REPO = Path(__file__).resolve().parents[2]
 PACKAGE = "dokimi/dokimi/"
@@ -51,16 +52,6 @@ def _git(*args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(["git", *args], cwd=REPO, capture_output=True, text=True, check=False)
 
 
-def _git_z(*args: str) -> list[str]:
-    """The NUL-separated fields of a ``-z`` listing, each read with ``os.fsdecode``: a path
-    holding a CR or a byte that is not UTF-8 comes back as the name of the file."""
-    result = subprocess.run(["git", *args], cwd=REPO, capture_output=True, check=False)
-    if result.returncode:
-        raise subprocess.CalledProcessError(result.returncode, result.args,
-                                            stderr=result.stderr.decode("utf-8", errors="replace"))
-    return [os.fsdecode(field) for field in result.stdout.split(b"\0")]
-
-
 def changed_files(base: str, head: str) -> list[tuple[str, str]]:
     """(status, path) pairs from ``base...head``, deletions included.
 
@@ -69,8 +60,8 @@ def changed_files(base: str, head: str) -> list[tuple[str, str]]:
     """
     # -z: status NUL path NUL ..., and a non-ASCII path comes back as itself,
     # not quoted as "caf\303\251".
-    fields = _git_z("diff", "-z", "--no-renames", "--name-status", "--diff-filter=ACDM",
-                    f"{base}...{head}")
+    fields = git_z("diff", "-z", "--no-renames", "--name-status", "--diff-filter=ACDM",
+                   f"{base}...{head}", cwd=REPO)
     return list(zip(fields[0:-1:2], fields[1::2], strict=True))
 
 

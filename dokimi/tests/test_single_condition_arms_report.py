@@ -8,7 +8,8 @@ import json
 import pytest
 
 from dokimi.records import is_knowledge_run, is_single_condition, records
-from dokimi.report.single_condition_report import _sibling_answers_path, write_eval_report
+from dokimi.report.eval_io import sibling_answers_path
+from dokimi.report.single_condition_report import write_eval_report
 
 
 def _arms_eval(scores: dict[str, float | None], arm: str = "baseline") -> dict:
@@ -64,7 +65,7 @@ def test_a_two_arm_run_whose_second_arm_failed_everywhere_is_not_one_condition()
     ("eval/x/eval/demo.json", "eval/x/answers/demo.json"),
 ])
 def test_the_sibling_answers_file_swaps_the_eval_directory_not_a_substring(eval_path, answers_path):
-    assert _sibling_answers_path(eval_path) == answers_path
+    assert sibling_answers_path(eval_path) == answers_path
 
 
 def test_report_eval_on_a_relative_eval_path_exports_the_answer_text(tmp_path, monkeypatch):
@@ -105,7 +106,5 @@ def test_a_legacy_eval_with_an_unscored_context_block_is_a_paired_run_not_a_know
 
 
 def test_the_paired_report_and_the_one_condition_page_find_the_same_answers_file():
-    from dokimi.report.eval_report import _sibling_answers_path
-
-    assert _sibling_answers_path("eval/demo.json") == "answers/demo.json"
-    assert _sibling_answers_path("/x/eval/demo.json") == "/x/answers/demo.json"
+    assert sibling_answers_path("eval/demo.json") == "answers/demo.json"
+    assert sibling_answers_path("/x/eval/demo.json") == "/x/answers/demo.json"

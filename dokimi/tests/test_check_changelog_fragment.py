@@ -17,6 +17,7 @@ import pytest
 
 PROJECT = Path(__file__).resolve().parents[1]
 PYPROJECT = PROJECT / "pyproject.toml"
+sys.path.insert(0, str(PROJECT / "scripts"))  # the script imports its sibling _git_z
 _SCRIPT = PROJECT / "scripts" / "check_changelog_fragment.py"
 _spec = importlib.util.spec_from_file_location("check_changelog_fragment", _SCRIPT)
 assert _spec and _spec.loader
