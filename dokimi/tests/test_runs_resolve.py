@@ -216,7 +216,8 @@ def test_a_running_run_is_refused(root, monkeypatch):
     monkeypatch.setenv(RUN_ID_ENV, "r-1")
     open_run(root)
 
-    with pytest.raises(InputError, match=r"is not complete \(running\)"):
+    with pytest.raises(InputError, match=r"is not complete \(running\), so its eval may cover only part of it: "
+                                         r"give the file's path to read it anyway$"):
         resolve("r-1", "eval", flag="--eval")
 
 
