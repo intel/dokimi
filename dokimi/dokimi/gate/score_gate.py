@@ -13,7 +13,8 @@ from __future__ import annotations
 
 from typing import Literal
 
-from dokimi.gate.verdict import Check, Verdict, as_number
+from dokimi.gate._numbers import as_number
+from dokimi.gate.verdict import Check, Verdict
 
 GateKind = Literal["soft", "hard"]
 
