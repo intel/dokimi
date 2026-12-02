@@ -22,6 +22,7 @@ from dokimi import cli
 from dokimi.artifacts import save_artifact
 from dokimi.runs import bundle
 from dokimi.runs.rundir import open_run
+from dokimi.runs.scan import RunsRoot
 from dokimi.utils import InputError
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "artifacts"
@@ -838,3 +839,20 @@ def test_an_import_that_cannot_lock_the_root_writes_nothing(src, dst, tmp_path, 
     assert code == 2
     assert err == "Error: results/.baselines/: cannot lock: not a directory\n"
     assert sorted(p.name for p in (dst / "results").iterdir()) == [".baselines"]
+
+
+def test_a_runs_root_another_import_makes_meanwhile_is_taken(src, dst, tmp_path, monkeypatch, capsysbinary):
+    # two imports on a fresh runner: both find no results/, the other one makes it first
+    path = _export(monkeypatch, capsysbinary, tmp_path)
+    real_exists = RunsRoot.exists
+
+    def made_by_another(self):
+        found = real_exists(self)
+        (dst / "results").mkdir(exist_ok=True)
+        return found
+
+    monkeypatch.setattr(RunsRoot, "exists", made_by_another)
+    code, _, err = _import(monkeypatch, capsysbinary, dst, path)
+
+    assert code == 0, err
+    assert (dst / "results" / "nightly-7" / "run.json").is_file()

@@ -363,7 +363,7 @@ saved baseline main -> 20261123T101500Z-1a2b3c4d; before: none
   directory beside it, then renamed into place, so a reader sees all of it or none. From the
   look for its `run_id` to the rename it holds `.baselines/.lock` (made when missing), so of two
   imports of one run at once the second finds the first's run. `results/`
-  is made when it is missing (a fresh runner); a `DOKIMI_RUNS_DIR` that does not exist is
+  is made when it is missing (a fresh runner; also when another import makes it meanwhile); a `DOKIMI_RUNS_DIR` that does not exist is
   refused. When the run is there already with the same files, nothing is written and the exit
   code is 0 (`nothing written`). An import never replaces a run: another run with the bundle's
   `run_id` under the root (a file that differs, or one in another place) or a directory of that

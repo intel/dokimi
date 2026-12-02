@@ -53,7 +53,7 @@ def _import_root(args: argparse.Namespace) -> Path:
     root = runs_root()
     if not root.exists():
         try:
-            root.path.mkdir()
+            root.path.mkdir(exist_ok=True)  # another import may make it since exists(); a file there still fails
         except OSError as exc:  # exit 5, as a run that cannot be written: one line, no traceback
             where = root.path.as_posix()
             _infra(args, {"root": where}, f"runs root {plain(where)}: cannot make it: {exc.strerror or exc}")
