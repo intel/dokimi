@@ -30,7 +30,7 @@ def check_gate(summary: dict, spec: dict, kind: GateKind) -> Verdict:
     gate_cfg = spec.get("future", {}).get(f"{kind}_gate", {})
     enabled = bool(gate_cfg.get("enabled", False))
     # A disabled gate does not check min_score's range (a non-numeric value still raises): only an enabled gate refuses NaN or an infinite floor.
-    min_score = as_number(gate_cfg.get("min_score", 0.0), f"future.{kind}_gate.min_score", threshold=enabled)
+    min_score = as_number(gate_cfg.get("min_score", 0.0), f"future.{kind}_gate.min_score", finite=enabled)
     actual = as_number(summary.get("score", 0.0), "summary score")
 
     return Verdict(

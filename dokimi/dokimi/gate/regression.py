@@ -10,6 +10,7 @@ from typing import Literal
 
 from dokimi.gate._numbers import as_number
 from dokimi.gate.verdict import Check, Verdict
+from dokimi.utils import InputError
 
 Severity = Literal["OK", "WARN", "CRITICAL"]
 
@@ -20,7 +21,7 @@ def _classify_regression(
     """Classify a negative delta by threshold.
 
     Delta is expected to be negative for regressions.
-    Thresholds are positive (how much drop is allowed). A NaN delta is no measurement the gate can pass,
+    Thresholds measure how much drop is allowed. A NaN delta is no measurement the gate can pass,
     so it grades CRITICAL, as ``critical_bands`` treats NaN as a violation.
     """
     if math.isnan(delta):
@@ -56,18 +57,28 @@ def _regression_check(
     )
 
 
+def _drop_limit(thresholds: dict, key: str, default: float) -> float:
+    field = f"thresholds.regressions.{key}"
+    raw = thresholds.get(key, default)
+    limit = as_number(raw, field)
+    if math.isnan(limit) or limit < 0:
+        raise InputError(f"{field} must be a non-negative number, got {raw!r}")
+    return limit
+
+
 def detect_regressions(diff: dict, spec: dict) -> Verdict:
     """Analyze compare diff for regressions.
 
     Returns a Verdict whose first check is ``score``, followed by one check per metric present in the diff.
-    A non-numeric or NaN threshold, or a non-numeric diff value, raises :class:`~dokimi.utils.InputError`; an
-    infinite drop limit is accepted (it switches that grade off).
+    Drop limits must be non-negative. Negative limits (including ``-inf``), NaN and non-numeric values raise
+    :class:`~dokimi.utils.InputError`. Callers can use ``+inf`` to skip the grade for finite drops.
+    A non-numeric diff value also raises ``InputError``.
     """
     thresholds = spec.get("thresholds", {}).get("regressions", {})
-    score_warn = as_number(thresholds.get("score_drop_warn", 0.03), "thresholds.regressions.score_drop_warn", threshold=True, allow_inf=True)
-    score_crit = as_number(thresholds.get("score_drop_critical", 0.08), "thresholds.regressions.score_drop_critical", threshold=True, allow_inf=True)
-    metric_warn = as_number(thresholds.get("metric_drop_warn", 0.05), "thresholds.regressions.metric_drop_warn", threshold=True, allow_inf=True)
-    metric_crit = as_number(thresholds.get("metric_drop_critical", 0.12), "thresholds.regressions.metric_drop_critical", threshold=True, allow_inf=True)
+    score_warn = _drop_limit(thresholds, "score_drop_warn", 0.03)
+    score_crit = _drop_limit(thresholds, "score_drop_critical", 0.08)
+    metric_warn = _drop_limit(thresholds, "metric_drop_warn", 0.05)
+    metric_crit = _drop_limit(thresholds, "metric_drop_critical", 0.12)
 
     checks = [_regression_check("score", as_number(diff.get("score", 0.0), "diff score"), score_warn, score_crit,
                                 measured="score" in diff)]

@@ -300,3 +300,10 @@ def test_an_infinite_drop_limit_switches_that_grade_off(key, name, drop, level):
     result = detect_regressions(diff, {"thresholds": {"regressions": {key: float("inf")}}})
 
     assert result.check(name).level == level
+
+
+@pytest.mark.parametrize("key", ["score_drop_warn", "score_drop_critical", "metric_drop_warn", "metric_drop_critical"])
+def test_a_negative_drop_limit_is_refused_by_name(key):
+    spec = {"thresholds": {"regressions": {key: -0.1}}}
+    with pytest.raises(InputError, match=rf"thresholds\.regressions\.{key} must be a non-negative number"):
+        detect_regressions({"score": -0.01, "coverage": -0.01}, spec)
