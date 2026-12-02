@@ -3,6 +3,8 @@
 
 """Tests for the soft and hard score gates."""
 
+import math
+
 import pytest
 
 from dokimi.gate.score_gate import check_gate
@@ -131,11 +133,16 @@ def test_input_error_is_a_value_error():
 
 @pytest.mark.parametrize("kind", KINDS)
 @pytest.mark.parametrize("threshold", [float("inf"), float("-inf"), float("nan")])
-def test_a_disabled_gate_never_reads_its_threshold_so_a_non_finite_one_is_not_refused(kind, threshold):
-    """A disabled gate ignores min_score, so an infinite or NaN value that loaded before still loads and the run goes on."""
+def test_a_disabled_gate_allows_and_reports_its_non_finite_floor(kind, threshold):
+    """A disabled gate still reads its floor and skips the finite-number check."""
     result = check_gate({"score": 0.5}, _spec(kind, enabled=False, min_score=threshold), kind)
 
     assert (result.enabled, result.passed, result.status) == (False, True, "DISABLED")
+    reported_floor = result.require("score").threshold
+    if math.isnan(threshold):
+        assert math.isnan(reported_floor)
+    else:
+        assert reported_floor == threshold
 
 
 @pytest.mark.parametrize("kind", KINDS)
