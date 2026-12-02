@@ -108,6 +108,7 @@ from .listing import entry_chars, in_field
 from .no_frontmatter import NO_FRONTMATTER, no_frontmatter_message
 from .skill_format import FORMAT_AGENT_SKILL, FORMAT_OPENCODE, FORMAT_UNSUPPORTED, format_findings, opencode_hidden, skill_format
 from .script_checks import script_findings
+from .unlisted import note_unchecked
 from .skill_markdown import QUOTE_MARK_RE
 from .upstream_codes import UPSTREAM_FINDING_CODES
 from .when_cues import when_clause_found
@@ -394,16 +395,26 @@ def _unloaded_safety(candidate: Path, meta: dict, root: Path, standalone: bool) 
     unrestricted-Bash grant of an unloaded ``SKILL.md``,
     so ``--strict`` fails it as it fails a loaded skill."""
     at_root = candidate.parent.resolve() == root.resolve() and not standalone
-    found = [Finding("warn", code, message) for code, message in command_findings(candidate, at_root=at_root)]
-    found += [Finding("warn", code, message) for code, message in skill_md_content_findings(candidate, at_root=at_root)]
+    command_unlisted: list[str] = []
+    content_unlisted: list[str] = []
+    found = [Finding("warn", code, message)
+             for code, message in command_findings(candidate, at_root=at_root, unlisted=command_unlisted)]
+    found += [Finding("warn", code, message)
+              for code, message in skill_md_content_findings(candidate, at_root=at_root, unlisted=content_unlisted)]
     found += [f for f in _tool_findings(meta.get("allowed-tools")) if f.code == "allowed-tools-unrestricted-bash"]
-    return name_risky_commands(found)
+    found = name_risky_commands(found)
+    note_unchecked(found, command=command_unlisted, content=content_unlisted)
+    return found
 
 
 def _unloaded_content(candidate: Path, root: Path, standalone: bool) -> list[Finding]:
     """The content findings of an unloaded ``SKILL.md`` and its bundled files (#1089)."""
     at_root = candidate.parent.resolve() == root.resolve() and not standalone
-    return [Finding("warn", code, message) for code, message in skill_md_content_findings(candidate, at_root=at_root)]
+    unlisted: list[str] = []
+    found = [Finding("warn", code, message)
+             for code, message in skill_md_content_findings(candidate, at_root=at_root, unlisted=unlisted)]
+    note_unchecked(found, content=unlisted)
+    return found
 
 
 def _kept_load_error_review(entry: SkillCatalogEntry, candidate: Path, standalone: bool) -> Optional[SkillReview]:
@@ -693,18 +704,22 @@ def review_skills(
             review = SkillReview(findings=findings, disable_model_invocation=hidden)
             review.findings += bundle_findings(skill, entry.source_root)
             review.findings += _body_findings(skill)
+            unlisted: dict[str, list[str]] = {"command": [], "content": [], "script": []}
             review.findings += [
                 Finding("warn", code, message)
-                for code, message in command_findings(skill.path, at_root=at_root and not standalone)
+                for code, message in command_findings(skill.path, at_root=at_root and not standalone,
+                                                      unlisted=unlisted["command"])
             ]
             review.findings = name_risky_commands(review.findings)
             review.findings += [
                 Finding("warn", code, message)
-                for code, message in content_findings(skill, at_root=at_root and not standalone)
+                for code, message in content_findings(skill, at_root=at_root and not standalone,
+                                                      unlisted=unlisted["content"])
             ]
             review.findings += _unreferenced_findings(skill, at_root=at_root and not standalone)
             review.findings += [Finding(*item, path=item[3]) for item in script_findings(
-                skill.path.parent, checkout=None if standalone else entry.source_root)]
+                skill.path.parent, checkout=None if standalone else entry.source_root, unlisted=unlisted["script"])]
+            note_unchecked(review.findings, **unlisted)
             if not hidden and fmt != FORMAT_UNSUPPORTED:
                 review.findings += _description_findings(skill)
             review.content_sha256 = _skill_digest(skill)

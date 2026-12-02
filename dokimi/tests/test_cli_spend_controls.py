@@ -27,6 +27,7 @@ _spec.loader.exec_module(scs)
 # Delivery scan records usage after each paid call.
 UNCAPPED = frozenset(
     """
+agent run
 answers generate
 arms matrix-run
 arms run

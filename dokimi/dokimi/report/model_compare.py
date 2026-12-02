@@ -39,6 +39,7 @@ from dokimi import atomic_write, process_io
 from dokimi.records import Record, arm_answers, arm_names, arm_scores, profile_prompt_digests, read
 from dokimi.eval.judge_context import PROTOCOL_MIXED as JUDGE_CONTEXT_MIXED
 from dokimi.eval import finite_delta, stats as arm_stats
+from dokimi.eval.arm_summary import pooled_spend_fields
 from dokimi.report import fmt
 from dokimi.report.compare_limits import no_delta_limitation
 from dokimi.utils import InputError, read_json_input
@@ -197,25 +198,19 @@ def replicate_label(run_ids: list[str]) -> str:
     return f"{stem}[n={len(run_ids)}]"
 
 
-_SUMMED_COST_FIELDS = ("n", "total_cost_usd", "cost_known_n", "total_llm_calls",
-                       "prompt_tokens", "completion_tokens", "total_tokens")
-
-
 def pool_cost_summaries(summaries: list[dict | None]) -> dict:
-    """Per-arm resource totals over replicates: counts summed, latency averaged.
+    """Per-arm resource totals over replicates: their calls summed as one :class:`Spend`, latency averaged.
 
-    A field any replicate lacks stays None, so a partial total is never shown as a full one.
+    A count any replicate lacks stays None, so a partial total is never shown as a full one.
     """
     present = [s or {} for s in summaries]
     pooled: dict = {}
     for arm in dict.fromkeys(a for s in present for a in s):
         rows = [s.get(arm) or {} for s in present]
-        fields = (*_SUMMED_COST_FIELDS, "mean_latency_sec", "cache_hit_ratio")
-        known = {f: [r[f] for r in rows] for f in fields
+        known = {f: [r[f] for r in rows] for f in ("n", "mean_latency_sec", "cache_hit_ratio", "prompt_tokens")
                  if all(r.get(f) is not None for r in rows)}
-        out: dict = {f: sum(known[f]) if f in known else None for f in _SUMMED_COST_FIELDS}
-        latency = known.get("mean_latency_sec")
-        out["mean_latency_sec"] = sum(latency) / len(latency) if latency else None
+        out: dict = {"n": sum(known["n"]) if "n" in known else None, **pooled_spend_fields(rows)}
+        out["mean_latency_sec"] = sum(known["mean_latency_sec"]) / len(rows) if "mean_latency_sec" in known else None
         ratios, prompts = known.get("cache_hit_ratio"), known.get("prompt_tokens")
         out["cache_hit_ratio"] = (sum(r * p for r, p in zip(ratios, prompts, strict=True)) / sum(prompts)
                                   if ratios and prompts and sum(prompts) else None)

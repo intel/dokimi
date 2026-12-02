@@ -5,7 +5,7 @@
 
 The walk covers every parser of ``dokimi.cli.build_parser()``. An action with no help fails
 unless its command and primary option (or positional name) are in ``DEFERRED``. The rows cover
-the model and judge family that #1197 owns and the remaining input and output renames.
+the model and judge options left after #1197 and the remaining input and output renames.
 ``argparse.SUPPRESS`` tombstones stay hidden. Remove a row when its command or option
 is removed or when it gains help.
 """
@@ -23,61 +23,24 @@ _OUTPUT = "output family, renamed by the output sibling"
 _INPUT = "inputs family, renamed by the inputs sibling"
 
 DEFERRED: dict[tuple[str, str], str] = {
-    ("answers generate", "--provider"): _MODEL,
     ("arms matrix-run", "--judge-provider"): _MODEL,
-    ("arms matrix-run", "--provider"): _MODEL,
     ("arms plugin-delta", "--out-md"): _OUTPUT,
     ("arms run", "--judge-provider"): _MODEL,
-    ("arms run", "--provider"): _MODEL,
-    ("benchmark batch", "--judge-provider"): _MODEL,
     ("benchmark batch", "--model"): _MODEL,
-    ("benchmark batch", "--provider"): _MODEL,
-    ("benchmark preflight", "--judge-provider"): _MODEL,
     ("benchmark preflight", "--model"): _MODEL,
-    ("benchmark preflight", "--provider"): _MODEL,
-    ("benchmark run", "--judge-provider"): _MODEL,
     ("benchmark run", "--model"): _MODEL,
-    ("benchmark run", "--provider"): _MODEL,
-    ("catalog novelty", "--extract-provider"): _MODEL,
-    ("catalog novelty", "--provider"): _MODEL,
-    ("catalog routing", "--provider"): _MODEL,
-    ("delivery scan", "--provider"): _MODEL,
     ("docs check", "--out-md"): _OUTPUT,
     ("docs check", "--root"): _INPUT,
     ("docs compare", "--out-md"): _OUTPUT,
-    ("eval judge validate", "--judge-provider"): _MODEL,
-    ("eval judge wording", "--judge-provider"): _MODEL,
-    ("eval personas discover", "--provider"): _MODEL,
-    ("eval questions analyze", "--provider"): _MODEL,
-    ("eval questions generate", "--provider"): _MODEL,
     ("eval questions refine", "--fill-model"): _MODEL,
     ("eval questions refine", "--fill-provider"): _MODEL,
     ("eval questions review", "--model"): _MODEL,
-    ("eval questions review", "--provider"): _MODEL,
-    ("eval score checklist", "--judge-provider"): _MODEL,
     ("eval score pairwise", "--escalate-provider"): _MODEL,
-    ("eval score pairwise", "--judge-provider"): _MODEL,
-    ("eval score panel", "--provider"): _MODEL,
-    ("eval score pointwise", "--judge-provider"): _MODEL,
-    ("eval score reference", "--judge-provider"): _MODEL,
-    ("evaluate", "--judge-provider"): _MODEL,
-    ("evaluate", "--provider"): _MODEL,
     ("explore run", "--model"): _MODEL,
-    ("skill novelty analyze", "--extract-provider"): _MODEL,
-    ("skill novelty analyze", "--provider"): _MODEL,
-    ("skill novelty atoms", "--extract-model"): _MODEL,
-    ("skill novelty atoms", "--provider"): _MODEL,
-    ("skill novelty probe", "--extract-provider"): _MODEL,
-    ("skill novelty probe", "--provider"): _MODEL,
-    ("skill routing", "--provider"): _MODEL,
-    ("skill shorten", "--extract-model"): _MODEL,
-    ("skill shorten", "--provider"): _MODEL,
     ("subjects run", "--judge"): _MODEL,
     ("subjects run", "--judge-provider"): _MODEL,
     ("subjects run", "--out-md"): _OUTPUT,
-    ("subjects run", "--provider"): _MODEL,
     ("subjects run", "--work-model"): _MODEL,
-    ("tools preference", "--provider"): _MODEL,
 }
 
 def _actions(parser: argparse.ArgumentParser):
