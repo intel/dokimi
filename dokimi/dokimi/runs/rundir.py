@@ -106,12 +106,31 @@ def _release(path: Path, *, made: bool) -> None:
             path.rmdir()
 
 
+def refuse_taken(path: Path) -> None:
+    """Refuse ``path`` as :func:`open_run` does when it exists and is not an empty directory, so a command
+    can check it before it writes anything; the claim in :func:`open_run` still decides a race.
+
+    Raises:
+        InputError: ``path`` exists and is not an empty directory, or cannot be listed.
+    """
+    try:
+        free = not path.exists() or (path.is_dir() and not any(path.iterdir()))
+    except OSError as exc:
+        raise InputError(f"cannot make run directory {path}: {exc.strerror or exc}") from exc
+    if not free:
+        raise InputError(_taken(path))
+
+
+def _taken(path: Path) -> str:
+    return f"run directory {path} already exists: a run never writes into another run's directory"
+
+
 def _claim(path: Path) -> bool:
     """Create ``path`` (or take an empty directory there), then create its
     ``run.json`` exclusively: the file, not the directory, decides which run owns it. Whether
     the directory was made here."""
     made = False
-    taken = f"run directory {path} already exists: a run never writes into another run's directory"
+    taken = _taken(path)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)  # a parent that is a file raises FileExistsError here
     except OSError as exc:

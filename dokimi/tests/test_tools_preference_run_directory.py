@@ -208,6 +208,19 @@ def test_a_file_in_a_run_directory_is_refused_before_any_call(cwd, monkeypatch, 
     assert (cwd / "old" / "run.json").read_text(encoding="utf-8") == "{}"
 
 
+def test_a_taken_out_dir_is_refused_before_anything_is_written(cwd, monkeypatch):
+    """docs/run-directories.md, `tools preference`: "An `--out-dir` that exists and is not an empty directory
+    ... (is) refused (exit 2) before anything is written"."""
+    monkeypatch.setattr(llm, "chat_completion", lambda *a, **k: pytest.fail("called the model"))
+    (cwd / "out").mkdir()
+    (cwd / "out" / "x").write_text("x", encoding="utf-8")
+    with refusal() as out:
+        _run(monkeypatch, "--reps", "1", "--out-dir", "out", "--items-out", "items.json", "--out", "a/b/copy.json")
+
+    assert out.code == 2 and "run directory out already exists" in out.err
+    assert sorted(p.name for p in cwd.iterdir()) == ["out"]
+
+
 def test_the_plans_suite_hash_covers_the_system_prompt_and_cues_sent():
     """plan.v1: a suite's hash is the digest of its content; the system prompt and the cues a document
     overrides are sent with the items, so two runs with another of either do not share a plan digest."""

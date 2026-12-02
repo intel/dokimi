@@ -141,9 +141,10 @@ exits 1, so the run ends `incomplete` by its cells, with no `stop`.
 `tools preference --out-dir DIR` runs in the run directory `DIR`; without
 `--out-dir` it writes `tool_preference.json` (or `--out FILE`) as before, and
 `--dry-run` makes no directory. With `--out-dir`, `--out FILE` gets a copy of
-the artifact, written after the run has ended. A `--out` or `--items-out` file
-in this run's directory or in another's (one holding a `run.json`) is refused
-(exit 2) before any call.
+the artifact, written after the run has ended. An `--out-dir` that exists and
+is not an empty directory, and a `--out` or `--items-out` file in this run's
+directory or in another's (one holding a `run.json`), are refused (exit 2)
+before anything is written.
 
 ```text
 out/

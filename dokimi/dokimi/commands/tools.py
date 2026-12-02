@@ -282,12 +282,14 @@ def _report(args: argparse.Namespace, data: dict, where: str, *, also: str | Non
 
 
 def _refuse_files_in_a_run(args: argparse.Namespace) -> None:
-    """With --out-dir, --out and --items-out are files outside every run directory: in this run's or in one
-    holding a ``run.json`` they could replace its run.json, plan or result (docs/run-directories.md)."""
-    from dokimi.runs.rundir import in_a_run
+    """With --out-dir, before anything is written: the directory must be new or empty, and --out and --items-out
+    are files outside every run directory: in this run's or in one holding a ``run.json`` they could replace
+    its run.json, plan or result (docs/run-directories.md)."""
+    from dokimi.runs.rundir import in_a_run, refuse_taken
 
     if args.out_dir is None:
         return
+    refuse_taken(Path(args.out_dir))
     for flag, path in (("--out", args.out_json), ("--items-out", args.items_out)):
         if path is None:
             continue
