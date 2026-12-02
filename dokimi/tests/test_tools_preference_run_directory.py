@@ -185,13 +185,15 @@ def test_a_file_in_a_run_directory_is_refused_before_any_call(cwd, monkeypatch, 
     assert (cwd / "old" / "run.json").read_text(encoding="utf-8") == "{}"
 
 
-def test_the_plans_suite_hash_covers_the_cues_sent():
-    """plan.v1: a suite's hash is the digest of its content; the cues a document overrides are sent with
-    the items, so two runs with other cues do not share a plan digest."""
+def test_the_plans_suite_hash_covers_the_system_prompt_and_cues_sent():
+    """plan.v1: a suite's hash is the digest of its content; the system prompt and the cues a document
+    overrides are sent with the items, so two runs with another of either do not share a plan digest."""
     from dokimi import tool_preference as tp
 
     doc = tp.load_groups(json.loads(GROUPS.read_text(encoding="utf-8")))
     cued = {**doc, "cues": {"assertive": "Use this one."}}
+    prompted = {**doc, "system": "Answer directly unless a tool is needed."}
     hashes = [tp.plan(tp.build_items(d, ["assertive"]), model="m", reps=1, max_cost_usd=None)["suites"][0]["hash"]
-              for d in (doc, doc, cued)]
-    assert hashes[0] == hashes[1] != hashes[2]
+              for d in (doc, doc, cued, prompted)]
+    assert hashes[0] == hashes[1]
+    assert len({hashes[0], hashes[2], hashes[3]}) == 3
