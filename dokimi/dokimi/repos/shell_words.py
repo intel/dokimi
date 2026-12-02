@@ -13,6 +13,7 @@ import re
 import shlex
 from collections.abc import Collection, Iterator, Sequence
 
+from .shell_option_names import BASH_SET_OPTIONS, BASH_SHOPT_OPTIONS, SH_SET_OPTIONS, ZSH_OPTIONS
 from .shell_split import substitution_end
 
 _SYSTEM_BIN = {"/bin", "/usr/bin", "/usr/local/bin"}
@@ -411,10 +412,10 @@ def _case_closes(text: str) -> bool:
 _SHELL_SHORT_FLAGS = re.compile(r"[-+][abcefhiklmnoprstuvxBCDEHOPT]+")
 _ZSH_SHORT_FLAGS = re.compile(r"[-+]([abcefhiklmnprstuvxBCDEHOPTX]*)(?:o(.*))?")
 _SHELL_LONG_FLAGS = {"--login", "--noprofile", "--norc", "--posix", "--restricted", "--verbose"}
-_ZSH_LONG_FLAGS = {"exec", "noexec", "login", "restricted", "verbose", "pipefail"}
+_SHELL_STARTUP_OPTIONS = {"bash": BASH_SET_OPTIONS, "sh": SH_SET_OPTIONS}
 
 
-def _shell_flags(arg: str, options: Iterator[str], noexec: bool) -> bool | None:
+def _shell_flags(arg: str, options: Iterator[str], noexec: bool, set_options: frozenset[str]) -> bool | None:
     """The no-execute setting after one short option group, or None if the group stops parsing."""
     enabled = arg[0] == "-"
     for flag in arg[1:]:
@@ -424,26 +425,35 @@ def _shell_flags(arg: str, options: Iterator[str], noexec: bool) -> bool | None:
             return None
         elif flag in ("o", "O"):
             value = next(options, "")
-            if not value or value.startswith(("-", "+")):
+            if value not in (set_options if flag == "o" else BASH_SHOPT_OPTIONS):
                 return None
             if flag == "o" and value == "noexec":
                 noexec = enabled
     return noexec
 
 
+def _zsh_option_name(name: str) -> str | None:
+    normalized = name.lower().replace("_", "")
+    if normalized in ZSH_OPTIONS or normalized.removeprefix("no") in ZSH_OPTIONS:
+        return normalized
+    return None
+
+
 def _zsh_flags(arg: str, options: Iterator[str]) -> tuple[str, str] | None:
-    """The short flags and optional named option, whose value can follow ``o`` in the same word."""
+    """The short flags and optional named option, or None for an invalid option."""
     if arg.startswith("--"):
-        name = arg[2:].lower().replace("_", "")
-        return ("", name) if name in _ZSH_LONG_FLAGS else None
-    if (match := _ZSH_SHORT_FLAGS.fullmatch(arg)) is None:
-        return None
-    flags, name = match.groups()
-    if name == "":
-        name = next(options, "")
-        if not name or name.startswith(("-", "+")):
+        flags, name = "", arg[2:]
+    else:
+        match = _ZSH_SHORT_FLAGS.fullmatch(arg)
+        if match is None:
             return None
-    return flags, (name or "").lower().replace("_", "")
+        flags, name = match.groups()
+        if name is None:
+            return flags, ""
+        if not name:
+            name = next(options, "")
+    normalized = _zsh_option_name(name)
+    return (flags, normalized) if normalized is not None else None
 
 
 def _zsh_script(args: Sequence[str]) -> str | None:
@@ -468,7 +478,8 @@ def literal_shell_script(name: str, args: Sequence[str]) -> str | None:
     """The command string of a literal shell invocation with ``-c``, past options and before positional arguments."""
     if name == "zsh":
         return _zsh_script(args)
-    if name not in {"sh", "bash"}:
+    set_options = _SHELL_STARTUP_OPTIONS.get(name)
+    if set_options is None:
         return None
     use_command = noexec = False
     options = iter(args)
@@ -480,7 +491,7 @@ def literal_shell_script(name: str, args: Sequence[str]) -> str | None:
         if not _SHELL_SHORT_FLAGS.fullmatch(arg):
             return arg if use_command and not noexec and not arg.startswith(("-", "+")) else None
         use_command |= "c" in arg
-        setting = _shell_flags(arg, options, noexec)
+        setting = _shell_flags(arg, options, noexec, set_options)
         if setting is None:
             return None
         noexec = setting

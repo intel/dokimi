@@ -507,6 +507,20 @@ def test_argv_keeps_empty_arguments_but_requires_an_executable(argv, valid):
     ("zsh --NO_EXEC --EXEC -c 'bazel test //a:b'", False, True),
     ("zsh -oPIPE_FAIL -c 'bazel test //a:b'", False, True),
     ("zsh -D -c 'bazel test //a:b'", False, True),
+    ("zsh -oNOT_A_REAL_OPTION -c 'bazel test //a:b'", False, False),
+    ("zsh -o NOT_A_REAL_OPTION -c 'bazel test //a:b'", False, False),
+    ("zsh +oNOT_A_REAL_OPTION -c 'bazel test //a:b'", False, False),
+    ("zsh -o NO_NO_EXEC -c 'bazel test //a:b'", False, False),
+    ("zsh -o NO_PIPE_FAIL --HASH_ALL -c 'bazel test //a:b'", False, True),
+    ("zsh -oBRACE_EXPAND -c 'bazel test //a:b'", False, True),
+    ("zsh -onot_a_real_option -c 'bazel test //a:b'; bazel test //a:b", False, True),
+    ("bash -o not_a_real_option -c 'bazel test //a:b'", False, False),
+    ("bash -O not_a_real_option -c 'bazel test //a:b'", False, False),
+    ("bash -o extglob -c 'bazel test //a:b'", False, False),
+    ("bash -O pipefail -c 'bazel test //a:b'", False, False),
+    ("bash -O '' -c 'bazel test //a:b'", False, False),
+    ("bash -O extglob +o noclobber -c 'bazel test //a:b'", False, True),
+    ("sh -o noclobber -c 'bazel test //a:b'", False, True),
 ])
 def test_forbidden_command_matching_uses_executable_positions(tmp_path, text, denied, forbidden):
     task = _hidden_task(tmp_path, commands=[{"argv": ["true"]}], forbid_commands=["bazel"])
