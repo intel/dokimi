@@ -186,7 +186,11 @@ def _refuse_absent_inputs(paths: list[str]) -> None:
             raise InputError(f"cannot access {raw!r}: {reason}") from exc
     if missing:
         raise InputError(f"no such file or directory: {', '.join(missing)}")
-    if all(p.is_dir() for p in expand_inputs(paths)):  # a file, a pipe or a FIFO is read, whatever it holds
+    try:
+        expanded = expand_inputs(paths)
+    except OSError as exc:  # a directory that cannot be listed would read as one with no *.json file
+        raise InputError(f"cannot list {exc.filename or 'an input directory'}: {exc.strerror or exc}") from exc
+    if all(p.is_dir() for p in expanded):  # a file, a pipe or a FIFO is read, whatever it holds
         raise InputError(f"no *.json file to summarize in {', '.join(paths)}")
 
 

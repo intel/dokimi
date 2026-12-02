@@ -814,13 +814,14 @@ def test_an_unreadable_suite_directory_is_a_config_error_naming_it(tmp_path):
 
 
 @pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="permissions are not enforced on Windows or for root")
-def test_an_unreadable_directory_under_a_skills_glob_matches_nothing(tmp_path):
+def test_an_unreadable_directory_under_a_skills_glob_is_a_config_error_naming_it(tmp_path):
     body = HEADER + "defaults:\n  skills: locked/skills\n"
     root = _tree(tmp_path / "repo", {".github/dokimi/config.yaml": body, "locked/skills/a/SKILL.md": "a\n"})
     locked = root / "locked"
     locked.chmod(0)
     try:
-        assert load_repo_config(root).subjects(hashes=False) == []
+        with pytest.raises(ConfigError, match=r"cannot read .*locked"):
+            load_repo_config(root).subjects(hashes=False)
     finally:
         locked.chmod(0o755)
 
