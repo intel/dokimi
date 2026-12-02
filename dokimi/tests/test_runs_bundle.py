@@ -830,6 +830,7 @@ def test_names_that_only_start_like_a_windows_device_are_taken(path):
     assert bundle.safe_path(path)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows cannot make the run's directory 'con'")
 def test_a_run_named_as_a_windows_device_is_refused_at_export(tmp_path, monkeypatch, capsysbinary):
     # the run's name names its directory: CON is one run.v1 allows and Windows cannot make
     _make_run(tmp_path / "src", monkeypatch, name="con")
