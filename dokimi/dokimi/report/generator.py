@@ -381,8 +381,7 @@ def _md_top_scores(top_with: List[Dict]) -> List[str]:
         "| Question ID | Score | Question Text |",
         "|-------------|-------|---------------|",
     ]
-    for item in top_with:
-        lines.append(f"| {item['question_id']} | {fmt.fixed(item['score'])} | {item['question_text']}... |")
+    lines += _score_rows(top_with)
     return lines
 
 
@@ -397,8 +396,7 @@ def _md_bottom_scores(bottom_with: List[Dict]) -> List[str]:
         "| Question ID | Score | Question Text |",
         "|-------------|-------|---------------|",
     ]
-    for item in bottom_with:
-        lines.append(f"| {item['question_id']} | {fmt.fixed(item['score'])} | {item['question_text']}... |")
+    lines += _score_rows(bottom_with)
     return lines
 
 
@@ -432,6 +430,14 @@ def _md_bottom_deltas(bottom_deltas: List[Dict]) -> List[str]:
     return lines
 
 
+def _score_rows(items: List[Dict]) -> List[str]:
+    """One row per question with its context-arm score."""
+    return [
+        f"| {item['question_id']} | {fmt.fixed(item['score'])} | {item['question_text']}... |"
+        for item in items
+    ]
+
+
 def _delta_rows(items: List[Dict]) -> List[str]:
     """One row per question: its delta, the two arm scores and the question text."""
     return [
@@ -453,12 +459,7 @@ def _md_topics(clusters: List[Dict]) -> List[str]:
         "| Topic | Count | Context Arm Avg | Baseline Avg | Delta |",
         "|-------|-------|----------|-------------|-------|",
     ]
-    for cluster in clusters:
-        lines.append(
-            f"| {cluster['topic']} | {_count_cell(cluster)} | "
-            f"{fmt.fixed(cluster['with_avg'])} | {fmt.fixed(cluster['without_avg'])} | "
-            f"**{fmt.signed(cluster['delta_avg'])}** |"
-        )
+    lines += _means_rows(clusters, "topic")
     return lines
 
 
@@ -473,13 +474,18 @@ def _md_sources(sources_summary: List[Dict]) -> List[str]:
         "| Source Type | Count | Context Arm Avg | Baseline Avg | Delta |",
         "|-------------|-------|----------|-------------|-------|",
     ]
-    for src in sources_summary:
-        lines.append(
-            f"| {src['source_type']} | {_count_cell(src)} | "
-            f"{fmt.fixed(src['with_avg'])} | {fmt.fixed(src['without_avg'])} | "
-            f"**{fmt.signed(src['delta_avg'])}** |"
-        )
+    lines += _means_rows(sources_summary, "source_type")
     return lines
+
+
+def _means_rows(entries: List[Dict], label_key: str) -> List[str]:
+    """One row per group with its counts and arm means."""
+    return [
+        f"| {entry[label_key]} | {_count_cell(entry)} | "
+        f"{fmt.fixed(entry['with_avg'])} | {fmt.fixed(entry['without_avg'])} | "
+        f"**{fmt.signed(entry['delta_avg'])}** |"
+        for entry in entries
+    ]
 
 
 def _md_failures(failure_summary: Dict) -> List[str]:
