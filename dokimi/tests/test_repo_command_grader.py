@@ -13,7 +13,9 @@ from pathlib import Path
 
 import pytest
 
-from dokimi.repos.container import RUN_DIR, ContainerError, ContainerResult, DockerError, Mount
+from dokimi import process
+
+from dokimi.repos.container import RUN_DIR, ContainerError, ContainerResult, ContainerSpec, DockerError, DockerRunner, Mount
 from dokimi.repos.graders import command, main
 from dokimi.repos.grading import EvalContext, _apply_reference, _run_commands, _stashed, _Steps
 from dokimi.repos.manifest import parse_manifest
@@ -482,3 +484,14 @@ def test_forbidden_command_matching_uses_executable_positions(tmp_path, text, de
     doc = _grade(tmp_path, rd)
     assert doc["metrics"]["forbidden_run"] is forbidden
     assert doc["pass"] is (not forbidden)
+
+
+def test_docker_session_requires_its_mount_source(tmp_path):
+    docker = DockerRunner(runner=process.FakeRunner())
+    out, err = tmp_path / "stdout", tmp_path / "stderr"
+    missing = ContainerSpec("image", ["sleep"], mounts=[Mount(tmp_path / "missing", "/m")])
+    with pytest.raises(DockerError, match="mount source does not exist"), docker.session(missing, stdout=out, stderr=err):
+        pytest.fail("a session started without its mount source")
+    present = ContainerSpec("image", ["sleep"], mounts=[Mount(tmp_path, "/m")])
+    with docker.session(present, stdout=out, stderr=err):
+        pass
