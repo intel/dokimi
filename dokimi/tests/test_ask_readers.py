@@ -257,3 +257,37 @@ def test_ask_from_another_library_preserves_the_answer_prefix(tmp_path, writer):
     writer(str(source), str(out))
     answer = json.loads(out.with_suffix(".qa.json").read_text())["records"][1]
     assert answer["source"] == "static"
+
+
+def _binary(qid, with_docs, without_docs, outcome=None):
+    row = {"question_id": qid, "question_text": "How?",
+           "with_docs": {"aggregate": with_docs}, "without_docs": {"aggregate": without_docs}}
+    if outcome is not None:
+        row["expected_outcome"] = outcome
+    return row
+
+
+def test_report_generate_trust_verdict_is_the_verdict_of_the_answer_rows():
+    from dokimi.report.generator import ReportGenerator
+
+    def trust(rows):
+        report = ReportGenerator().generate_report({"evaluations": rows}, {"questions": []}, output_format="json")
+        return json.loads(report)["trust"]
+
+    answers = [_binary(f"q{i}", 80.0, 70.0) for i in range(10)]
+    mixed = trust(answers + [_binary(f"k{i}", 0.0, 0.0, "ask") for i in range(10)])
+    assert mixed["trusted"] is True
+    assert mixed == trust(answers)
+
+
+def test_arm_summary_interactions_are_over_answer_rows_only():
+    from dokimi.eval.arm_runner import ArmRunner
+    from dokimi.treatments import BaselineTreatment
+
+    runner = ArmRunner([BaselineTreatment(name) for name in ("baseline", "a", "b", "a+b")])
+    answers = [_ev(f"q{i}", {"baseline": 50.0 + i, "a": 60.0 + i, "b": 55.0 + i, "a+b": 70.0 + i % 3})
+               for i in range(8)]
+    asks = [_ev(f"k{i}", {"baseline": 0.0, "a": 0.0, "b": 0.0, "a+b": 100.0}, "ask") for i in range(8)]
+    mixed = runner._summarize(answers + asks, "baseline")
+    assert mixed["interactions"]
+    assert mixed["interactions"] == runner._summarize(answers, "baseline")["interactions"]
