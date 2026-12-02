@@ -562,20 +562,24 @@ def _task_repo(tmp_path: Path, entries: dict[str, str]) -> Path:
     return root
 
 
-@pytest.mark.parametrize("name, expected", [
-    ("own.patch", None),
-    ("outside.patch", "patch file is not in the task directory: outside.patch"),
-    ("a.patch", "patch file does not exist: a.patch"),
-    ("dir.patch", "patch file does not exist: dir.patch"),
-    ("missing.patch", "patch file does not exist: missing.patch"),
+@pytest.mark.parametrize("name, needle, refused", [
+    ("own.patch", None, False),
+    ("outside.patch", "is not a file in the task directory", True),
+    ("a.patch", "a.patch", False),  # a loop: reported, not raised (a work tree before Python 3.13 raised RuntimeError)
+    ("dir.patch", "patch file does not exist: dir.patch", False),
+    ("missing.patch", "patch file does not exist: missing.patch", False),
 ])
-def test_a_patch_link_is_judged_alike_in_both_trees(tmp_path, name, expected):
+def test_a_patch_link_is_judged_alike_in_both_trees(tmp_path, name, needle, refused):
     """#1300, #1275: a patch that is a link loop, ends at no file, or leaves the task directory is reported, not raised."""
-    from dokimi.repos.manifest import _patch_problem
+    from dokimi.repos.manifest import _patch_file_problem
     root = _task_repo(tmp_path, {"outside.patch": "../shared.patch", "a.patch": "b.patch", "b.patch": "a.patch",
                                  "dir.patch": "hidden"})
     for tree in _trees(root):
-        assert _patch_problem(tree, "t", name) == expected, type(tree).__name__
+        found = _patch_file_problem(tree, "t", name)
+        if needle is None:
+            assert found is None, type(tree).__name__
+        else:
+            assert found is not None and needle in found[0] and found[1] is refused, (type(tree).__name__, found)
 
 
 @pytest.mark.parametrize("name, expected", [
@@ -590,9 +594,12 @@ def test_a_hidden_file_problem_names_a_link_only_for_a_link_in_both_trees(tmp_pa
     from dokimi.repos.manifest import _hidden_file_problem
     root = _task_repo(tmp_path, {})
     (root / "t/hidden/ok.py").write_text("x\n", encoding="utf-8")
-    os.symlink("nowhere", root / "t/hidden/dangling.py")
-    os.symlink("loop.py", root / "t/hidden/loop.py")
-    os.symlink("ok.py", root / "t/hidden/real.py")
+    try:
+        os.symlink("nowhere", root / "t/hidden/dangling.py")
+        os.symlink("loop.py", root / "t/hidden/loop.py")
+        os.symlink("ok.py", root / "t/hidden/real.py")
+    except OSError:
+        pytest.skip("this file system cannot hold a symlink")
     subprocess.run(["git", "add", "-A"], cwd=root, check=True)
     subprocess.run(["git", "-c", "user.name=n", "-c", "user.email=a@b", "commit", "-qm", "d"], cwd=root, check=True)
     for tree in _trees(root):
