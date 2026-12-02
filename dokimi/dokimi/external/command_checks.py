@@ -44,6 +44,7 @@ from dokimi.skills.loader import VENDORED_DIR_NAMES
 from .command_dirs import cwd_at, cwds, join_dir, provided
 from .lookalikes import readings
 from .skill_markdown import code_spans
+from .unlisted import recorder
 
 BUNDLED_MAX_BYTES = 256 * 1024
 BUNDLED_MAX_FILES = 200
@@ -649,15 +650,16 @@ def _is_skill_dir(path: Path) -> bool:
         return False
 
 
-def _bundled_texts(skill_dir: Path) -> Iterator[tuple[str, str]]:
+def _bundled_texts(skill_dir: Path, unlisted: list[str] | None = None) -> Iterator[tuple[str, str]]:
     """(path relative to the skill, text) of each bundled text file, sorted; SKILL.md is not one of them.
 
     Symlinks, hidden directories, :data:`VENDORED_DIR_NAMES`, another skill's directory, files over
     :data:`BUNDLED_MAX_BYTES` are not read; a binary file (a NUL byte in the first 8 KiB) is read but not yielded.
     Every file read counts toward :data:`BUNDLED_MAX_FILES`, text or not, so the limit bounds the I/O.
+    A folder that cannot be listed is not read; its path relative to the skill is added to *unlisted* (#1209).
     """
     read = 0
-    for dirpath, dirnames, filenames in os.walk(skill_dir):
+    for dirpath, dirnames, filenames in os.walk(skill_dir, onerror=recorder(skill_dir, unlisted)):
         here = Path(dirpath)
         dirnames[:] = sorted(
             d for d in dirnames
@@ -682,15 +684,15 @@ def _bundled_texts(skill_dir: Path) -> Iterator[tuple[str, str]]:
             yield path.relative_to(skill_dir).as_posix(), text
 
 
-def command_findings(skill_path: Path, *, at_root: bool) -> list[tuple[str, str]]:
+def command_findings(skill_path: Path, *, at_root: bool, unlisted: list[str] | None = None) -> list[tuple[str, str]]:
     """``(code, message)`` for each command check that fires on the skill whose ``SKILL.md`` is ``skill_path``.
 
     The whole file is read, so a line number is the line in the file. ``at_root``: the ``SKILL.md``
-    sits in the scanned root, so no bundled file is read.
+    sits in the scanned root, so no bundled file is read. *unlisted* gets each folder that cannot be listed.
     """
     sources = [("SKILL.md", skill_path.read_text(encoding="utf-8-sig"))]
     if not at_root:
-        sources += list(_bundled_texts(skill_path.parent))
+        sources += list(_bundled_texts(skill_path.parent, unlisted))
     return _findings_in(sources)
 
 
