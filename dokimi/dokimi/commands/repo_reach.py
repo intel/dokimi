@@ -22,8 +22,9 @@ from dokimi.utils import InputError
 
 # The probe's flags, unset by default: --from refuses any of them given, even at its default value.
 _PROBE_ONLY = {"only": None, "salt": None, "work_dir": None, "keep": False, "bin": None, "dry_run": False,
-               "model": None, "scenarios": None, "max_turns": None, "budget": None, "timeout": None, "out": None}
-_PROBE_DEFAULTS = {"scenarios": "root,cwd,read", "max_turns": 4, "budget": 0.10, "timeout": 300}
+               "model": None, "scenarios": None, "max_turns": None, "budget": None, "timeout": None, "out": None,
+               "reps": None, "approve_external_imports": False, "confirm_surprises": False}
+_PROBE_DEFAULTS = {"scenarios": "root,cwd,read", "max_turns": 4, "budget": 0.10, "timeout": 300, "reps": 1}
 
 
 def _reach_entry(args: argparse.Namespace, *, open_tree: Callable, load_manifest: Callable) -> None:
@@ -172,6 +173,8 @@ def cmd_repo_reach(args: argparse.Namespace, open_tree: Callable, load_manifest:
     from dokimi.repos import RepoSource, SourceError
     from dokimi.repos.harness_profile import ProfileError, load_profile
     from dokimi.repos.reach import ReachError, check_flags, check_kinds, check_shadow, run_reach, save_reach
+    from dokimi.repos.reach_held import ApprovalError, check_approval
+    from dokimi.repos.reach_reps import checks_surprises
 
     kinds = tuple(k.strip() for k in args.scenarios.split(",") if k.strip())
     only = tuple(args.only or ())
@@ -180,13 +183,18 @@ def cmd_repo_reach(args: argparse.Namespace, open_tree: Callable, load_manifest:
         profile = load_profile(args.harness)
         check_kinds(profile, kinds)
         check_shadow(profile, kinds)
+        check_approval(profile, args.approve_external_imports)
+        if args.confirm_surprises and not checks_surprises(profile.guidance):
+            raise ReachError(f"--confirm-surprises judges cells against an ancestors-of-cwd resolution; "
+                             f"{profile.name} declares {profile.guidance.get('resolution')!r}")
         source = RepoSource.parse(args.source)
-    except (SourceError, ProfileError, ReachError) as exc:
+    except (SourceError, ProfileError, ReachError, ApprovalError) as exc:
         raise InputError(str(exc)) from exc
     tree = open_tree(source, args)
     manifest, files, planned_count = _reach_plan(args, tree, profile, kinds, only, load_manifest)
     if not args.dry_run:
-        print(f"{len(files)} guidance files, {planned_count} scenarios, "
+        reps = f" x {args.reps} reps" if args.reps > 1 else ""
+        print(f"{len(files)} guidance files, {planned_count} scenarios{reps}, "
               f"at most ${args.budget:g} each", file=sys.stderr)
     out_dir = Path(args.out or "reach-out")
     _refuse_receipt_over_probe(args, out_dir)
@@ -195,7 +203,8 @@ def cmd_repo_reach(args: argparse.Namespace, open_tree: Callable, load_manifest:
             tree=tree, manifest=manifest, profile=profile, model=args.model, out_dir=out_dir,
             bin_path=args.bin, work_dir=Path(args.work_dir) if args.work_dir else None, kinds=kinds,
             only=only, salt=args.salt, max_turns=args.max_turns, budget_usd=args.budget,
-            timeout_s=args.timeout, keep=args.keep, dry_run=args.dry_run,
+            timeout_s=args.timeout, keep=args.keep, dry_run=args.dry_run, reps=args.reps,
+            approve_external_imports=args.approve_external_imports, confirm_surprises=args.confirm_surprises,
         )
     except (SourceError, ProfileError, ReachError) as exc:  # ProfileError: --bin cannot run its version command
         print(f"✗ {exc}", file=sys.stderr)
@@ -309,6 +318,17 @@ def add_reach_parser(repo_sub, positive_int, source_help: str, cache_help: str, 
                   help="Per-scenario USD cap (default: 0.10)")
     reach_p.add_argument("--timeout", type=positive_int, default=None, help="Per-scenario seconds (default: 300)")
     reach_p.add_argument("--keep", action="store_true", help="Keep the temporary workspace")
+    cli_flags.add(reach_p, "reps", "--reps", type=positive_int, default=None, metavar="N",
+                  help="Run each scenario N times; a cell's class is the majority of its reps, with every rep's "
+                  "class and the agreement kept in reach.json (default: 1). Costs N calls per scenario")
+    reach_p.add_argument("--approve-external-imports", action="store_true", dest="approve_external_imports",
+                         help="Pre-approve, in each scenario's config dir, the one-time approval the harness asks "
+                         "before it loads an @import from outside the working directory (profile "
+                         "external_import_approval). Without it such a file is reported held, not not_loaded")
+    reach_p.add_argument("--confirm-surprises", action="store_true", dest="confirm_surprises",
+                         help="Run a scenario 2 more times when one of its cells contradicts the profile's declared "
+                         "rules (a truncated file, or a guidance file loaded outside the cwd's ancestors, the read "
+                         "path and the imports), and vote those cells over every run. Ancestors-of-cwd profiles only")
     reach_p.add_argument("--format", choices=["matrix", "receipt"], default="matrix",
                          help="matrix: the table (default). receipt: print the effective-instructions/v0 receipt as JSON and "
                          "write it to effective_instructions.json in --out-dir (docs/repo-evaluation-contract.md §7.1)")

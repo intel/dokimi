@@ -254,3 +254,5 @@
 --label-host  # host label mode (contract §4.3) has no registry concept yet; F1b moves it with --allow-unsupported
 --no-label-host  # the negation of --label-host (BooleanOptionalAction, manifest label_host override); F1b moves it with --label-host
 --fail-on-code  # catalog check (#942): selects finding codes, not the {warn,fail} severity of the fail_on concept
+--approve-external-imports  # repo reach: pre-seeds the harness's one-time external-import approval; no registry concept covers it
+--confirm-surprises  # repo reach: re-runs scenarios whose cells contradict the profile; no registry concept covers it

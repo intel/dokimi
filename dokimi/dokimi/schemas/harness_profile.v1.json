@@ -46,6 +46,16 @@
     "bin_companions": {"type": "array", "items": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"}, "description": "File names the harness executable needs beside it (a helper it starts from its own directory). `repo run` mounts each, from beside --bin, read-only next to the executable in the agent's container."},
     "native_prompt": {"type": "boolean", "description": "The harness runs its own built-in prompt (a native review mode such as `codex exec review --commit HEAD`): `invoke` need not pass {prompt}, the task prompt is not given to the agent, and `repo reach` refuses the profile. Default false."},
     "answer_format": {"enum": ["codex-review"], "description": "Converts the final answer before grading: `codex-review` appends a ```json block of findings parsed from Codex's native review text (`- [P1] title — path:12-14` plus a body)."},
+    "external_import_approval": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["file", "flags"],
+      "description": "The harness holds a guidance file @-imported from outside the working directory until a one-time per-project approval. `file` is the config file, relative to the per-run config dir, that holds `{\"projects\": {<path>: {<flag>: true}}}`; `flags` are the per-project flags. `repo reach --approve-external-imports` writes them for the workspace and the scenario cwd; without it such a file reads `held`. Absent: the harness has no such gate.",
+      "properties": {
+        "file": {"type": "string", "pattern": "^[^/{}][^{}]*$"},
+        "flags": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}}
+      }
+    },
     "guidance": {
       "type": "object",
       "additionalProperties": false,
