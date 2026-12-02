@@ -283,3 +283,13 @@ def test_run_refuses_a_nan_soft_floor_before_scoring(tmp_path, monkeypatch, caps
     assert code == 2
     assert capsys.readouterr().err == f"Error: {spec.resolve()}: future.soft_gate.min_score must be a finite number, got nan\n"
     assert not (tmp_path / "o.json").exists()
+
+
+def test_strict_run_names_the_file_with_a_bad_hard_floor(tmp_path, monkeypatch, capsys):
+    spec = tmp_path / "spec.yaml"
+    spec.write_text(_STRICT_BANDS.format(condition="coverage_below") +
+                    "future: {hard_gate: {enabled: true, min_score: high}}\n", encoding="utf-8")
+    code = _main(monkeypatch, "docs", "check", "--strict", "--root", str(tmp_path), "--spec", str(spec),
+                 "--out", str(tmp_path / "o.json"), "--out-md", str(tmp_path / "o.md"))
+    assert code == 2
+    assert capsys.readouterr().err == f"Error: {spec.resolve()}: future.hard_gate.min_score must be a number, got 'high'\n"

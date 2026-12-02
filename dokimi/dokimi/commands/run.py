@@ -102,12 +102,12 @@ def cmd_run(args: argparse.Namespace) -> None:
         from dokimi.gate.score_gate import check_gate
         from dokimi.gate.critical_bands import check_critical_bands
 
-        hard_gate = check_gate(result["summary"], spec, "hard")
-        hard_score = hard_gate.require("score")
         try:
+            hard_gate = check_gate(result["summary"], spec, "hard")
             bands = check_critical_bands(result["summary"], spec)
-        except ValueError as exc:  # a band the gate cannot read: a bad spec, named, not a traceback
+        except ValueError as exc:
             raise InputError(f"{spec_path}: {exc}") from exc
+        hard_score = hard_gate.require("score")
 
         # Exit 1 if hard gate fails
         if hard_gate.enabled and not hard_gate.passed:
