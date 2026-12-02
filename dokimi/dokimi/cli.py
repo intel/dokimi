@@ -15,6 +15,7 @@ from collections.abc import Sequence
 from typing import NoReturn
 
 from dokimi.commands import (
+    agent_run,
     answers,
     arms,
     backends,
@@ -298,6 +299,7 @@ def build_parser() -> argparse.ArgumentParser:
     dashboard.register(sub, positive_int)       # dashboard
     arms.register(sub, positive_int)            # arms
     subjects.register(sub, positive_int)        # subjects (scorecards)
+    agent_run.register(sub, positive_int)
     tasks.register(sub, positive_int, eval_sub)  # tasks; eval tasks list, eval inspect
     catalog.register(sub, positive_int, eval_sub)  # catalog; eval triggers generate; catalog intents
     explore.register(sub, positive_int)         # explore (ExploreBench)

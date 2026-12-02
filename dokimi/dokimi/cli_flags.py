@@ -83,6 +83,17 @@ CONCEPTS: tuple[Concept, ...] = (
         banned=("--provider", "--work-model"),
     ),
     Concept(
+        name="coding_agent",
+        help="the coding agent, its model route, and the archived run to replay",
+        canonical=(
+            Flag("--agent", "AGENT=MODEL", repeatable=True),
+            Flag("--route", "litellm|bedrock", "choice"),
+            Flag("--endpoint", "URL"),
+            Flag("--key-env", "ENV_VAR"),
+            Flag("--profile", "PROFILE", "choice", meaning="the archived pilot product"),
+        ),
+    ),
+    Concept(
         name="role_models",
         help="the model a role runs on: judge, extractor, escalation, fill, RAGAS",
         canonical=(
