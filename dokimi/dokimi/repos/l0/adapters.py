@@ -706,11 +706,11 @@ def _pytest(scan: Scan, file: str, line: int, toks: list[str], text: str) -> Non
             continue
         scan.add(file, line, kind, path, r[0], r[1], text)
         if node and not dynamic(node):
-            # `tests/{a,b}.py::test_x` names the node in each file: every one that is found, by path or by bare name, must define it
+            # `tests/{a,b}.py::test_x` names the node in each file: every one that is found, by path, by bare name or below a directory the text does not name, must define it
             alts = braces.expand(path)
             vs = [r] if alts is None else [scan.resolve_path(file, a, alt=True) for a in alts]
             hits = [v[1] for v in vs if v and v[0] == "ok" and v[1] in scan.file_set]
-            hits += [f for a, v in zip(alts or [], vs, strict=False) if v and v[0] == "ok_basename" for f in scan.by_name.get(posixpath.basename(a), []) if f in scan.file_set]
+            hits += [f for a, v in zip(alts or [], vs, strict=False) if v and v[0] in ("ok_basename", "ok_suffix") for f in scan.by_name.get(posixpath.basename(a), []) if f in scan.file_set and (v[0] == "ok_basename" or f.endswith("/" + posixpath.normpath(a.lstrip("/"))))]
             if hits:
                 scan.add(file, line, "pytest_node", t, *braces.defined_in(hits, scan.text, node), text)
 

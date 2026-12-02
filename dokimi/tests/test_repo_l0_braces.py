@@ -138,6 +138,12 @@ def test_a_pytest_node_missing_from_a_class_with_base_classes_is_unresolved_and_
     assert got[("AGENTS.md", "tests/test_a.py::TestApi::Inner::test_z")] == ("ok", "defined in tests/test_a.py")
 
 
+def test_a_pytest_node_below_a_function_is_not_defined(tmp_path):
+    cmd = "```bash\npytest tests/test_a.py::test_x::test_y\n```\n"
+    got = _by_file(_scan(tmp_path, cmd, {"tests/test_a.py": "def test_x(): pass\n"}))
+    assert got[("AGENTS.md", "tests/test_a.py::test_x::test_y")] == ("fail", "not defined in tests/test_a.py")
+
+
 def test_a_class_scope_is_read_as_python_does_not_by_indentation(tmp_path):
     cmd = "```bash\npytest tests/{test_a,test_b}.py::TestApi::test_x\n```\n"
     files = {"tests/test_a.py": "class TestApi:\n    def test_w(self): pass\n# a comment at column zero\n    def test_x(self): pass\n",
@@ -164,6 +170,26 @@ def test_a_pytest_node_is_checked_in_a_file_found_by_its_bare_name_beside_a_path
     files = {"tests/test_a.py": "def test_y(): pass\n", "tests/test_b.py": "def test_x(): pass\n"}
     got = _by_file(_scan(tmp_path, f"```bash\n{cmd}\n```\n", files))
     assert got[("AGENTS.md", cmd.split()[1])] == ("fail", "not defined in tests/test_a.py")
+
+
+@pytest.mark.parametrize("cmd", ["pytest {test_a,tests/test_b}.py::test_x", "pytest {tests/test_b,test_a}.py::test_x"])
+def test_a_pytest_node_is_checked_in_a_file_found_below_a_directory_the_text_does_not_name(tmp_path, cmd):
+    files = {"test_a.py": "def test_x(): pass\n", "pkg/tests/test_b.py": "def test_y(): pass\n"}
+    got = _by_file(_scan(tmp_path, f"```bash\n{cmd}\n```\n", files))
+    assert got[("AGENTS.md", cmd.split()[1])] == ("fail", "not defined in pkg/tests/test_b.py")
+
+
+@pytest.mark.parametrize(("span", "files", "status"), [
+    ("{a.{h,c},b.h}", {"a.h": "", "a.c": ""}, "unresolved"),
+    ("{{a,b}.h,c.h}", {"a.h": "", "b.h": ""}, "unresolved"),
+    ("{a.{h,c},b.h}", {"a.h": "", "a.c": "", "b.h": ""}, "ok"),
+], ids=["inner brace, one missing", "outer brace of filenames", "all present"])
+def test_a_nested_brace_of_complete_filenames_is_judged_per_alternative(tmp_path, span, files, status):
+    assert _verdicts(_scan(tmp_path, f"`{span}` is a list.\n", files))[("path", span)] == status
+
+
+def test_a_nested_brace_that_expands_to_no_path_makes_no_claim(tmp_path):
+    assert ("path", "{a.{h,c},b}") not in _verdicts(_scan(tmp_path, "`{a.{h,c},b}`\n", {"a.h": ""}))
 
 
 def test_a_closing_brace_with_no_opening_one_is_a_plain_character():

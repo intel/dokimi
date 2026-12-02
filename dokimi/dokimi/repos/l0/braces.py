@@ -43,15 +43,19 @@ def pathlike(span: str) -> bool:
     """Whether ``span`` has the shape of a path claim, the braces inside a brace (``{src,{lib,include}}/a.h``) read as one level."""
     pairs = _pairs(span)
     closes = set(pairs.values())
-    out, depth = [], 0
+    out, depth, nested = [], 0, False
     for i, c in enumerate(span):
         if i in closes:
             depth -= 1
         if depth == 0 or (i not in pairs and i not in closes):  # a brace inside a closed brace is dropped
             out.append(c)
         if i in pairs:
+            nested = nested or depth > 0
             depth += 1
-    return _FLAT.match("".join(out)) is not None
+    if _FLAT.match("".join(out)):
+        return True
+    alts = expand(span) if nested else None  # `{a.{h,c},b.h}`: dropping the inner braces loses the filenames, so each alternative is read
+    return alts is not None and all(_FLAT.match(a) is not None for a in alts)
 
 
 def starred(path: str) -> str:
