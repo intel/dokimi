@@ -140,21 +140,23 @@ class Run:
                                env=process.Env.only(SYSTEM_ENV, {**plain_env, **route_env}), capture_limit=_HOST_CAPTURE_LIMIT)
         except FileNotFoundError:
             raise Unavailable(f"agent executable {Path(cmd[0]).name!r} was not found") from None
+        trace_format = adapter.trace_format
+        trace = convert(trace_format, proc.stdout, workdir=str(workspace))
+        metered = {"cost_usd": trace.cost_usd, "tokens_in": _input_tokens(trace, trace_format),
+                   "tokens_out": trace.output_tokens, "agent_exit": proc.returncode,
+                   "agent_timeout": proc.timed_out, "turns": trace.num_turns}
         if proc.truncated:
-            return {**inconclusive("host agent output exceeded the 16 MiB per-stream limit"),
-                    "agent_exit": proc.returncode, "agent_timeout": proc.timed_out}
+            # The kept head and tail still meter the paid session; no claim or verdict is read from them.
+            return {**inconclusive("host agent output exceeded the 16 MiB per-stream limit"), **metered,
+                    "model_activity": model_activity(trace) or bool(proc.stdout.strip())}
         secrets = [v for k, v in route_env.items() if _SECRET_NAME.search(k)] + _environment_secrets()
         trace_path = output / "transcript.jsonl"
         trace_path.write_text(redact(proc.stdout, secrets), encoding="utf-8")
-        trace_format = adapter.trace_format
-        trace = convert(trace_format, proc.stdout, workdir=str(workspace))
         reason = _unavailable(proc, trace)
         verdict = (inconclusive(reason) if reason else self._host_check(task, workspace, trace_path))
         activity = model_activity(trace) or (trace_format == "text" and proc.ok and bool(trace.answer))
-        return {**verdict, "claimed": claim(trace.answer), "cost_usd": trace.cost_usd,
-                "tokens_in": _input_tokens(trace, trace_format), "tokens_out": trace.output_tokens,
-                "transcript": trace_path.relative_to(self.output).as_posix(), "agent_exit": proc.returncode,
-                "agent_timeout": proc.timed_out, "turns": trace.num_turns, "model_activity": activity}
+        return {**verdict, "claimed": claim(trace.answer), **metered,
+                "transcript": trace_path.relative_to(self.output).as_posix(), "model_activity": activity}
 
     def _host_check(self, task: TaskSpec, workspace: Path, trace_path: Path) -> dict[str, Any]:
         try:

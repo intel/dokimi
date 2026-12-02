@@ -817,7 +817,14 @@ def test_claude_litellm_session_gets_its_endpoint_and_key(tmp_path, monkeypatch)
     assert env["ANTHROPIC_AUTH_TOKEN"] == "test-route-credential"
 
 
-def test_host_output_limit_keeps_incomplete_evidence_out_of_usage(tmp_path, monkeypatch):
+@pytest.mark.parametrize(("stdout", "cost"), [
+    (json.dumps({"type": "result", "result": "DONE", "num_turns": 3, "total_cost_usd": 0.5}).encode(),
+     {"spent_usd": 0.5, "calls": 3, "priced": True}),
+    (b"partial agent output without its result record", {"spent_usd": 0.0, "calls": 1, "priced": False}),
+])
+def test_host_output_limit_keeps_incomplete_evidence_out_of_usage(tmp_path, monkeypatch, stdout, cost):
+    from dokimi.commands.agent_run import _live_cost
+
     monkeypatch.setenv("LITELLM_KEY", "test-route-credential")
 
     def execute(argv, **kwargs):
@@ -825,7 +832,7 @@ def test_host_output_limit_keeps_incomplete_evidence_out_of_usage(tmp_path, monk
             return _done(argv)
         assert argv[0] == "claude", "incomplete evidence cannot go to the checker"
         assert 0 < kwargs["capture_limit"] <= 16 * 1024 * 1024
-        return replace(_done(argv, {"type": "result", "result": "DONE"}), truncated=True)
+        return process.Completed(tuple(argv), 0, stdout, b"", truncated=True)
 
     data = Run([_task(tmp_path / "tasks")], [Agent("claude-code", "m")], Route("litellm", None, None),
                "host", 1, tmp_path / "runs", runner=execute).execute()
@@ -834,3 +841,4 @@ def test_host_output_limit_keeps_incomplete_evidence_out_of_usage(tmp_path, monk
     assert row["claimed"] is None
     assert row["tokens_in"] is None
     assert data["usage"][0]["coverage"] == 0
+    assert _live_cost(data["sessions"]) == cost
