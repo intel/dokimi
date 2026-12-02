@@ -133,6 +133,26 @@ def test_a_record_that_names_no_commit_gives_none_and_never_raises(monkeypatch, 
     assert calls == ["git"]
 
 
+@pytest.mark.parametrize("vcs", ["hg", "svn", None])
+def test_a_record_of_another_vcs_names_no_commit(monkeypatch, vcs):
+    calls = _install(monkeypatch, {"url": "u", "vcs_info": {"vcs": vcs, "commit_id": SHA}}, git=None)
+    assert resolver.install_commit() is None
+    assert resolver.dokimi_commit() is None
+    assert calls == ["git"]
+
+
+def test_a_record_that_is_not_utf8_gives_none_and_never_raises(monkeypatch):
+    class _Undecodable(_Dist):
+        def read_text(self, name: str) -> str | None:
+            b"\xff".decode("utf-8")
+            return None
+
+    monkeypatch.setattr(metadata, "distribution", lambda name: _Undecodable(None))
+    monkeypatch.setattr(resolver, "_own_checkout_commit", lambda: CHECKOUT_SHA)
+    assert resolver.install_commit() is None
+    assert resolver.dokimi_commit() == CHECKOUT_SHA
+
+
 def test_the_commit_is_resolved_once_per_process(monkeypatch):
     calls = _install(monkeypatch, None, git=CHECKOUT_SHA)
     assert resolver.dokimi_commit() == resolver.dokimi_commit() == CHECKOUT_SHA

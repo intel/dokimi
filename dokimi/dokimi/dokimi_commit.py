@@ -63,8 +63,8 @@ def checkout_commit(root: Path | None) -> str | None:
 
 def install_commit() -> str | None:
     """The commit in the installed distribution's PEP 610 record (``vcs_info.commit_id``), or ``None``
-    when the install records none: no ``direct_url.json``, a malformed one, a ``dir_info`` (local
-    directory) record, a ``commit_id`` that is not 40 hex digits, no installed distribution, or an
+    when the install records none: no ``direct_url.json``, a malformed or undecodable one, a ``dir_info``
+    (local directory) record, a ``vcs`` other than ``git``, a ``commit_id`` that is not 40 hex digits, no installed distribution, or an
     installed distribution whose package is not the one running (a checkout run in an environment that
     has another dokimi installed)."""
     try:
@@ -73,16 +73,16 @@ def install_commit() -> str | None:
         return None
     if not _installed_here(dist):
         return None
-    text = dist.read_text("direct_url.json")
-    if text is None:
-        return None
     try:
-        record = json.loads(text)
-    except ValueError:
-        logger.debug("dokimi's direct_url.json is not JSON")
+        text = dist.read_text("direct_url.json")
+        record = json.loads(text) if text is not None else None
+    except ValueError:  # not JSON, or not UTF-8 (UnicodeDecodeError is a ValueError)
+        logger.debug("dokimi's direct_url.json is not readable JSON")
         return None
     vcs = record.get("vcs_info") if isinstance(record, dict) else None
-    commit = vcs.get("commit_id") if isinstance(vcs, dict) else None
+    if not isinstance(vcs, dict) or vcs.get("vcs") != "git":
+        return None
+    commit = vcs.get("commit_id")
     return commit if is_commit(commit) else None
 
 
