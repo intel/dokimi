@@ -1,0 +1,69 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""A table cell holding a pipe or a line break stays one cell: the row keeps its column count."""
+
+from __future__ import annotations
+
+import re
+
+from dokimi.report.generator import ReportGenerator
+
+_UNESCAPED_PIPE = re.compile(r"(?<!\\)\|")
+
+
+def _tables(md: str) -> list[list[str]]:
+    """Each Markdown table as its lines: a header row, its separator row, then the body rows."""
+    tables: list[list[str]] = []
+    lines = md.splitlines()
+    for i, line in enumerate(lines[:-1]):
+        if line.startswith("|") and lines[i + 1].startswith("|---"):
+            table = [line, lines[i + 1]]
+            for body in lines[i + 2:]:
+                if not body.startswith("|"):
+                    break
+                table.append(body)
+            tables.append(table)
+    return tables
+
+
+def _report(question_text: str, topic: str) -> str:
+    evals = [
+        {"question_id": f"q{n}", "question_text": question_text if n == 1 else f"plain {n}", "delta": 20 - n,
+         "with_docs": {"aggregate": 80 - n}, "without_docs": {"aggregate": 60}}
+        for n in (1, 2)
+    ]
+    questions = [
+        {"id": "q1", "topics": [topic], "personas": ["expert"]},
+        {"id": "q2", "topics": ["plain"], "personas": ["expert"]},
+    ]
+    return ReportGenerator().generate_report({"evaluations": evals}, {"questions": questions})
+
+
+def test_question_text_and_topic_with_pipe_and_newline_keep_every_row_whole():
+    md = _report("How is a|b split\nacross lines?", "ranges|x")
+
+    tables = _tables(md)
+    assert tables, "the report has tables"
+    for table in tables:
+        width = len(_UNESCAPED_PIPE.findall(table[0]))
+        for row in table[1:]:
+            assert len(_UNESCAPED_PIPE.findall(row)) == width, row
+
+    assert r"How is a\|b split across lines?" in md
+    assert r"ranges\|x" in md
+
+
+def test_question_id_with_pipe_is_escaped():
+    evals = [
+        {"question_id": qid, "question_text": f"plain {qid}", "delta": 20 - n,
+         "with_docs": {"aggregate": 80 - n}, "without_docs": {"aggregate": 60}}
+        for n, qid in enumerate(["q|1", "q2"])
+    ]
+    questions = [{"id": "q|1"}, {"id": "q2"}]
+    md = ReportGenerator().generate_report({"evaluations": evals}, {"questions": questions})
+
+    assert r"| q\|1 |" in md
+    for table in _tables(md):
+        width = len(_UNESCAPED_PIPE.findall(table[0]))
+        assert all(len(_UNESCAPED_PIPE.findall(row)) == width for row in table[1:])
