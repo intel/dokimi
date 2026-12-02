@@ -189,7 +189,7 @@ def _dirname(key: str) -> str:
 
 def _fingerprint(args: argparse.Namespace, placebo_text: Optional[str]) -> dict[str, Any]:
     """The settings a measured row was made under; a resumed run keeps a row only when these are unchanged."""
-    from dokimi.commands._shared import settings_from_args
+    from dokimi.commands.novelty_flags import settings_from_args
     from dokimi.novelty import cost
 
     fingerprint = {
@@ -218,7 +218,7 @@ def _analyze_skill(args: argparse.Namespace, placebo_text: Optional[str], cache_
 
     Returns the :class:`~dokimi.novelty.analyze.AnalyzeResult`; the caller decides what to save.
     """
-    from dokimi.commands._shared import arms_from_spec, bundle_from_args, settings_from_args
+    from dokimi.commands.novelty_flags import arms_from_spec, bundle_from_args, settings_from_args
     from dokimi.commands.novelty import stamp
     from dokimi.novelty import cost
     from dokimi.novelty.analyze import AnalyzeConfig, analyze
@@ -428,7 +428,7 @@ def _emit_summary(summary: dict, args: argparse.Namespace) -> None:
 
 def cmd_catalog_novelty(args: argparse.Namespace) -> None:
     from dokimi.commands.inputs import placebo_text_for_arms_or_exit
-    from dokimi.commands._shared import arms_from_spec
+    from dokimi.commands.novelty_flags import arms_from_spec
     from dokimi.commands.novelty_run import usable_cache_dir
     from dokimi.novelty.client import SpendCap
     from dokimi.novelty.sweep import load_strata
@@ -661,7 +661,7 @@ RUN_WIDE_STOPS = ("no_price", "permanent_error")
 
 def register(catalog_sub, positive_int) -> None:
     """Add ``catalog novelty``: the corpus sweep, a catalog verb like ``catalog routing``."""
-    from dokimi.commands._shared import add_bundle_args, add_model_args
+    from dokimi.commands.novelty_flags import add_bundle_args, add_model_args
     from dokimi.cli_types import positive_usd
     from dokimi.novelty.sweep import RESAMPLES
     from dokimi.novelty.tiers import TIERS

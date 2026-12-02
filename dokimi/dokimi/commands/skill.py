@@ -60,7 +60,7 @@ def register_check(skill_sub) -> None:
 
 def register_skill(skill_sub, positive_int) -> None:
     """Add `skill novelty` (analyze, atoms, probe, ground, items, view) and `skill shorten` (#94 M2)."""
-    from dokimi.commands._shared import (
+    from dokimi.commands.novelty_flags import (
         add_bundle_args,
         add_cache_dir_arg,
         add_common_args,

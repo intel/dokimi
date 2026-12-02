@@ -21,7 +21,7 @@ from dokimi.commands.novelty_run import (attach_panel, exit_if_analyze_partial,
                                          judge2_client, panel_clients, save_panel_verdicts, stamp,
                                          usable_cache_dir)
 from dokimi.utils import InputError
-from dokimi.commands._shared import arms_from_spec, bundle_from_args, settings_from_args
+from dokimi.commands.novelty_flags import arms_from_spec, bundle_from_args, settings_from_args
 
 
 def cmd_novelty_analyze(args: argparse.Namespace) -> None:
