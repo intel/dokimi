@@ -39,7 +39,7 @@ def node_files(scan: Scan, file: str, alts: list[str], verdicts: Sequence[tuple[
     """
     hits = [v[1] for v in verdicts if v and v[0] == "ok" and v[1] in scan.file_set]
     for alt, v in zip(alts, verdicts, strict=False):
-        if v and v[0].startswith("ok") and any(c in alt for c in "*?<>"):  # `_glob` names one match; the node is read in each
+        if v and v[0].startswith("ok") and any(c in alt for c in "*?<>{"):  # `_glob` names one match; the node is read in each
             hits += _matches(scan, file, alt, ancestors, glob_regex)
         elif v and v[0] in ("ok_basename", "ok_suffix"):
             hits += [f for f in scan.by_name.get(posixpath.basename(alt), []) if f in scan.file_set

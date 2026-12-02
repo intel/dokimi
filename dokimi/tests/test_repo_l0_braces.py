@@ -7,10 +7,13 @@ from __future__ import annotations
 
 import tracemalloc
 from functools import partial
+from types import SimpleNamespace
+from typing import cast
 
 import pytest
 
-from dokimi.repos.l0 import braces
+from dokimi.repos.l0 import braces, node_files
+from dokimi.repos.l0.core import Scan, ancestors, glob_regex
 from tests.growth_timing import GROWTH_LIMIT, growth
 from tests.test_repo_l0_cases import _by_file, _scan, _verdicts
 
@@ -213,6 +216,34 @@ def test_a_pytest_node_is_checked_in_every_file_a_wildcard_alternative_matches(t
     files["tests/test_a1.py"] = "def test_x(): pass\n"
     got = _by_file(_scan(tmp_path, cmd, files))
     assert got[("AGENTS.md", "tests/{test_a*,test_b}.py::test_x")] == ("ok", "defined in tests/test_b.py, tests/test_a1.py")
+
+
+def test_a_pytest_node_past_the_cap_is_checked_in_every_file_the_starred_path_matches(tmp_path):
+    names = [f"test_{c}" for c in "abcdefghijklmnopq"]
+    sel = "tests/{" + ",".join(names) + "}.py::test_x"
+    files = {f"tests/{n}.py": "def test_x(): pass\n" for n in names}
+    assert braces.expand(sel) is None
+    assert _by_file(_scan(tmp_path, f"```bash\npytest {sel}\n```\n", files))[("AGENTS.md", sel)][0] == "ok"
+    files["tests/test_a.py"] = "def test_y(): pass\n"
+    assert _by_file(_scan(tmp_path, f"```bash\npytest {sel}\n```\n", files))[("AGENTS.md", sel)] == ("fail", "not defined in tests/test_a.py")
+
+
+def test_a_pytest_node_is_checked_in_every_file_a_placeholder_alternative_matches(tmp_path):
+    sel = "tests/{test_a,{name}}.py::test_x"
+    files = {"tests/test_a.py": "def test_x(): pass\n", "tests/test_b.py": "def test_y(): pass\n"}
+    got = _by_file(_scan(tmp_path, f"```bash\npytest {sel}\n```\n", files))
+    assert got[("AGENTS.md", sel)] == ("fail", "not defined in tests/test_b.py")
+
+
+@pytest.mark.parametrize(("files", "found"), [
+    ({"pkg/tests/test_a1.py"}, ["pkg/tests/test_a1.py"]),
+    ({"tests/test_a1.py", "pkg/tests/test_a2.py"}, ["tests/test_a1.py"]),
+    ({"tests/test_b.py"}, []),
+], ids=["below a directory the text does not name", "at the directory first", "no file of the tree"])
+def test_the_files_of_a_wildcard_alternative_are_those_of_the_first_directory_that_has_one(files, found):
+    scan = cast("Scan", SimpleNamespace(file_set=files, cd_dirs=None, by_name={}))
+    hits = node_files.node_files(scan, "AGENTS.md", ["tests/test_a*.py"], [("ok", "glob tests/test_a*.py -> e.g. x")], ancestors, glob_regex)
+    assert hits == found
 
 
 def test_a_closing_brace_with_no_opening_one_is_a_plain_character():

@@ -105,6 +105,15 @@ def expand(path: str) -> list[str] | None:
     return list(dict.fromkeys(alts)) if has_comma else None
 
 
+def over_cap(path: str) -> bool:
+    """Whether ``path`` has a comma brace that would spell more than :data:`MAX_ALTERNATIVES` alternatives."""
+    try:
+        _sequence(path, _pairs(path), 0, len(path), 0)
+    except _TooMany:
+        return True
+    return False
+
+
 def _sequence(text: str, pairs: dict[int, int], lo: int, hi: int, depth: int) -> tuple[list[str], bool]:
     """The alternatives of ``text[lo:hi]``, and whether a brace in it has a comma; the count is checked before a string is built."""
     if depth > _MAX_DEPTH:
