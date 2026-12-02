@@ -21,6 +21,7 @@ from pathlib import Path
 
 from dokimi import cli_flags
 from dokimi.cli_types import positive_usd
+from dokimi.commands.novelty_run import add_call_cap
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE
 from dokimi.utils import InputError
 
@@ -38,7 +39,8 @@ def _client(args: argparse.Namespace):
     from dokimi.novelty.client import LLMClient, SpendCap
 
     provider, model = args.model
-    cap = SpendCap(limit_usd=args.max_usd) if args.max_usd is not None else None
+    max_calls = getattr(args, "max_calls", None)
+    cap = SpendCap(limit_usd=args.max_usd, max_calls=max_calls) if args.max_usd is not None or max_calls else None
     # The client's default output ceiling: a reasoning model spends part of it on hidden reasoning, so a smaller
     # one can return no text. This command always uses that default.
     return LLMClient(model=model, provider=provider, role="coverage", cap=cap, output_limit_configurable=False)
@@ -109,8 +111,12 @@ def _print_estimate(est: dict, max_usd: float | None, refusal: str | None) -> No
     print("The estimate is not the bill. Dry run: no model was called and nothing was written.")
 
 
-def _cap_refusal(max_usd: float | None, est: dict) -> str | None:
+def _cap_refusal(max_usd: float | None, est: dict, provider: str = "") -> str | None:
     """Why a real run is refused before its first call under ``--max-usd``, or None when it may proceed."""
+    from dokimi.novelty.cost import usd_cap_refusal
+
+    if (cli := usd_cap_refusal(max_usd, [provider])) is not None:  # no price per call: the cap would stop at call 1
+        return cli
     if max_usd is None or (est["usd"] is not None and est["usd"] <= max_usd):
         return None
     if est["usd"] is None:
@@ -128,7 +134,7 @@ def _price_first(args: argparse.Namespace, skill, checks) -> bool:
 
     provider, model = args.model
     est = sc.estimate_coverage(skill, checks, provider, model)
-    refusal = _cap_refusal(args.max_usd, est)
+    refusal = _cap_refusal(args.max_usd, est, provider)
     if args.dry_run:
         _print_estimate(est, args.max_usd, refusal)
         return True
@@ -167,7 +173,8 @@ def cmd_eval_skill_coverage(args: argparse.Namespace) -> None:
         requirements, requirements_dropped, requirements_unusable = extract_requirements(skill, client)
         links = map_requirements(requirements, checks, client)
     except SpendCapReached as exc:
-        print(f"Error: the --max-usd cap was reached: {exc}", file=sys.stderr)
+        flag = "--max-calls" if exc.reason == "call_cap" else "--max-usd"
+        print(f"Error: the {flag} cap was reached: {exc}", file=sys.stderr)
         sys.exit(EXIT_FAILURE)
     except SkillCoverageError as exc:
         print(f"Error: {exc}", file=sys.stderr)
@@ -197,7 +204,8 @@ def register_eval(eval_sub) -> None:
                    metavar="PROVIDER/MODEL",
                    help=f"Model that lists and maps the requirements (default {DEFAULT_JUDGE_PROVIDER}/{DEFAULT_JUDGE_MODEL})")
     p.add_argument("--max-usd", type=positive_usd, default=None, dest="max_usd", metavar="X",
-                   help="Refuse before the first call when the estimated list-price cost is over this, or the model has no list price (USD, exit 3); a real run also stops at the cap mid-run (exit 1)")
+                   help="Refuse before the first call when the estimated list-price cost is over this, or the model has no list price, or the provider is a CLI login, which reports no price: use --max-calls (USD, exit 3); a real run also stops at the cap mid-run (exit 1)")
+    add_call_cap(p)
     cli_flags.add(p, "dry_run", "--dry-run", action="store_true", dest="dry_run",
                   help="Price the two model calls at list prices and print the estimate; call no model, "
                        "build no client, write nothing. Inputs and --out are still checked")

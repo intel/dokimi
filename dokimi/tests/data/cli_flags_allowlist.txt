@@ -254,3 +254,4 @@
 --label-host  # host label mode (contract §4.3) has no registry concept yet; F1b moves it with --allow-unsupported
 --no-label-host  # the negation of --label-host (BooleanOptionalAction, manifest label_host override); F1b moves it with --label-host
 --fail-on-code  # catalog check (#942): selects finding codes, not the {warn,fail} severity of the fail_on concept
+--no-preflight  # turns off the sign-in check before the first paid call; also DOKIMI_NO_PREFLIGHT=1

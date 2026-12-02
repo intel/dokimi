@@ -50,6 +50,7 @@ from typing import Any
 
 from dokimi.provenance import UNKNOWN, status_of
 
+from .agent_env import add_harness_env
 from .container import (
     HARNESS_DIR,
     RUN_DIR,
@@ -96,8 +97,6 @@ from .workspace import OVERLAY_ARM, PrepError, Task, parse_arm, prepare_workspac
 
 SUPPORT_HOST = Path(__file__).resolve().parent / "support"
 CONFIG_DIR = f"{RUN_DIR}/config"
-# Host values that mean nothing inside the image: the image's PATH and the per-run HOME win.
-_HOST_ONLY_ENV = frozenset({"PATH", "HOME", "SYSTEMROOT"})
 _MOUNTED_ENTRIES = frozenset({"workspace", "home", "config"})  # mounted whatever image.env says
 
 
@@ -270,11 +269,7 @@ def run_cell(ctx: EvalContext, task: Task, arm: str, rep: int, batch_dir: Path, 
     mounts, env = agent_layout(ctx, rd, task)
     bin_in = f"{HARNESS_DIR}/{opts.harness_bin.name}"
     mounts += [*harness_mounts(opts), Mount(SUPPORT_HOST, SUPPORT_DIR, read_only=True)]
-    harness_env = opts.profile.env(Path(CONFIG_DIR)).resolve()
-    # Allow-listed host values (credentials among them) go by name only; the rest are the framework's.
-    passed = tuple(k for k in opts.profile.env_allow
-                   if k in harness_env and k not in _HOST_ONLY_ENV and harness_env[k] == os.environ.get(k))
-    env.update({k: v for k, v in harness_env.items() if k not in _HOST_ONLY_ENV and k not in passed})
+    passed = add_harness_env(opts.profile, env, CONFIG_DIR)  # credentials by name only
     env["DOKIMI_HOOK_LOG"] = f"{CONFIG_DIR}/hook.log"
     opts.profile.write_config(rd / "config", {"config_dir": CONFIG_DIR, "support_dir": SUPPORT_DIR})
     config_sha = run_context.config_digests(rd, opts.profile, present)  # before the agent can change them

@@ -68,6 +68,7 @@ from .manifest import RepoManifest, check_repo
 from .overlays import overlay_of
 from .reach_overlays import native_in_probe, overlay_report
 from .runner import SUPPORT_HOST
+from .sign_in import checked_version
 from .source import RepoTree, SourceError
 
 TOKEN_RE = re.compile(r"\bRC[0-9A-F]{6}\b")
@@ -547,8 +548,7 @@ def run_reach(
         if dry_run:
             return {"files": files, "runs": planned(probed, profile, model, kinds, only, bin_path, max_turns,
                                                     budget_usd, shadows)}
-        version_env = profile.env(base / "cfg-version")
-        version = profile.version(version_env, bin_path)
+        version = checked_version(profile, profile.env(base / "cfg-version"), model, bin_path, timeout_s)  # then the sign-in check
         trace_dir = out_dir / "traces"
         trace_dir.mkdir(parents=True, exist_ok=True)
         for old in trace_dir.iterdir():  # traces/ is the record of this run only

@@ -641,3 +641,25 @@ def _login_source(method: str) -> str:
     ``claude auth status`` reports as ``third_party`` can only come from ``settings.json``.
     """
     return "settings file" if method.startswith("third_party") else ""
+
+
+class NotSignedInError(ValueError):
+    """A CLI provider says it is not signed in, before any call (a usage refusal, exit 2)."""
+
+
+def check_signed_in(providers, detect_status: Optional[Callable[[str], AuthStatus]] = None) -> None:
+    """Refuse a run whose CLI provider is not signed in: ``<cli> auth status`` under the calls' environment.
+
+    No model call. A CLI that cannot tell, or is not installed, passes: the first call reports it.
+    ``DOKIMI_NO_PREFLIGHT=1`` (or a command's ``--no-preflight``) skips the check.
+    """
+    if os.environ.get("DOKIMI_NO_PREFLIGHT", "").strip() not in ("", "0"):
+        return
+    detect_status = detect_status or detect
+    for provider in dict.fromkeys(p for p in providers if p and backend(p) is not None):
+        status = detect_status(provider)
+        if status.installed and status.authenticated is False:
+            raise NotSignedInError(
+                f"{provider} is not signed in for the calls Dokimi makes ({status.binary} auth status says so); "
+                f"nothing was run. Sign in: {status.hint or 'see the CLI docs'}. "
+                "--no-preflight or DOKIMI_NO_PREFLIGHT=1 skips this check")

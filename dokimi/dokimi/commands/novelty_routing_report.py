@@ -687,8 +687,8 @@ class PartialStop(SystemExit):
 
 def partial_exit_code(reason: str) -> int:
     """The exit code of a stop that kept its partial result (docs/quickstart.md, exit codes): 3 for a budget
-    stop (``spend_cap``, ``no_price``), 1 for a runtime failure (``permanent_error``) or any other reason."""
-    return EXIT_INCONCLUSIVE if reason in ("spend_cap", "no_price") else EXIT_FAILURE
+    stop (``spend_cap``, ``call_cap``, ``no_price``), 1 for a runtime failure (``permanent_error``) or any other reason."""
+    return EXIT_INCONCLUSIVE if reason in ("spend_cap", "call_cap", "no_price") else EXIT_FAILURE
 
 
 def stop_partial(message: str, reason: str) -> NoReturn:

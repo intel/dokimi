@@ -19,6 +19,7 @@ from typing import Any, NoReturn
 from dokimi import cli_flags
 from dokimi.exit_codes import EXIT_USAGE
 from dokimi.utils import InputError
+from dokimi.repos.sign_in import add_flag as add_preflight_flag, apply_flag as apply_preflight_flag
 
 # The probe's flags, unset by default: --from refuses any of them given, even at its default value.
 _PROBE_ONLY = {"only": None, "salt": None, "work_dir": None, "keep": False, "bin": None, "dry_run": False,
@@ -169,8 +170,10 @@ def _reach_plan(args: argparse.Namespace, tree, profile, kinds: tuple[str, ...],
 
 def cmd_repo_reach(args: argparse.Namespace, open_tree: Callable, load_manifest: Callable) -> None:
     """L1 reach probe: which guidance files one harness/version/model loads."""
+    apply_preflight_flag(args)
     from dokimi.repos import RepoSource, SourceError
     from dokimi.repos.harness_profile import ProfileError, load_profile
+    from dokimi.repos.sign_in import NotSignedIn
     from dokimi.repos.reach import ReachError, check_flags, check_kinds, check_shadow, run_reach, save_reach
 
     kinds = tuple(k.strip() for k in args.scenarios.split(",") if k.strip())
@@ -197,6 +200,8 @@ def cmd_repo_reach(args: argparse.Namespace, open_tree: Callable, load_manifest:
             only=only, salt=args.salt, max_turns=args.max_turns, budget_usd=args.budget,
             timeout_s=args.timeout, keep=args.keep, dry_run=args.dry_run,
         )
+    except NotSignedIn as exc:  # the sign-in preflight: a missing credential, exit 2, no scenario run
+        raise InputError(str(exc)) from exc
     except (SourceError, ProfileError, ReachError) as exc:  # ProfileError: --bin cannot run its version command
         print(f"✗ {exc}", file=sys.stderr)
         sys.exit(1)
@@ -316,4 +321,5 @@ def add_reach_parser(repo_sub, positive_int, source_help: str, cache_help: str, 
                          help="Print the files and the exact argv of every scenario; run no harness. It makes the "
                          "checks a run makes before its first harness call, so it builds the workspace and removes it")
     reach_p.add_argument("--cache-dir", default=None, dest="cache_dir", help=cache_help)
+    add_preflight_flag(reach_p)
     reach_p.set_defaults(func=functools.partial(_reach_entry, open_tree=open_tree, load_manifest=load_manifest))

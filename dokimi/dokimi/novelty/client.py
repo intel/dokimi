@@ -71,7 +71,7 @@ class NestedSpendCap(SpendCap):
     # Set to stop this unit at once: the call in flight ends on its own, and no later call starts.
     hard_stop: threading.Event | None = field(default=None, repr=False, compare=False)
 
-    def __init__(self, limit_usd: float, spent_usd: float = 0.0, calls: int = 0, *,
+    def __init__(self, limit_usd: float | None, spent_usd: float = 0.0, calls: int = 0, *,
                  parent: SpendCap | None = None, hard_stop: threading.Event | None = None,
                  **counts: int) -> None:
         super().__init__(limit_usd, spent_usd, calls, **counts)
@@ -82,7 +82,12 @@ class NestedSpendCap(SpendCap):
             raise SpendCapReached(f"stopped by a second signal; not calling {model}", reason="stopped")
         super().before_call(model)
         if self.parent is not None:
-            self.parent.before_call(model)
+            try:
+                self.parent.before_call(model)
+            except SpendCapReached:
+                with self._lock:
+                    self.release_call()  # the call is not made: its slot here is free again
+                raise
 
     def record(self, usage: UsageRecord | None, model: str) -> None:
         if self.parent is not None:

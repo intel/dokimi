@@ -11,6 +11,7 @@ this module inside their functions, since importing it loads the novelty package
 from __future__ import annotations
 
 import argparse
+from collections.abc import Iterable
 import sys
 
 from dokimi.utils import InputError
@@ -201,15 +202,42 @@ def clients(args: argparse.Namespace):
     )
 
 
-def spend_cap(args: argparse.Namespace):
-    """The invocation's one ``--max-usd`` cap, shared by every role client."""
+def usd_cap_refusal(max_usd: float | None, providers: Iterable[str]) -> str | None:
+    """Why ``--max-usd`` cannot be enforced on these providers, before any call; ``None`` when it can.
+
+    A CLI login (``claude-cli``, ``codex-cli``, ...) reports no charged price for a call, so a USD cap
+    would stop the run after its first call. The refusal says so and names ``--max-calls``.
+    """
+    if max_usd is None:
+        return None
+    from dokimi.llm_cli import backend as cli_backend
+
+    cli = sorted({p for p in providers if cli_backend(p) is not None})
+    if not cli:
+        return None
+    return (f"--max-usd {max_usd:g} cannot be enforced on {', '.join(cli)}: a CLI login reports no charged "
+            "price per call. Cap the run with --max-calls N instead, or use an API provider")
+
+
+def spend_cap(args: argparse.Namespace, provider: str | None = None):
+    """The invocation's one cap (``--max-usd``, ``--max-calls`` or both), shared by every role client.
+
+    ``provider`` is the client's: a ``--max-usd`` that cannot be enforced on it (a CLI login reports
+    no charged price) is refused here, before any call, with exit 2 and a pointer to ``--max-calls``.
+    A cap a caller set itself (``args._spend_cap``, a catalog sweep) is used as it is.
+    """
     from dokimi.novelty.client import SpendCap
 
+    if getattr(args, "_spend_cap", None) is not None:
+        return args._spend_cap
     limit = getattr(args, "max_usd", None)
-    if limit is None:
+    max_calls = getattr(args, "max_calls", None)
+    refusal = usd_cap_refusal(limit, [provider] if provider else [])
+    if refusal:
+        raise InputError(refusal)
+    if limit is None and max_calls is None:
         return None
-    if getattr(args, "_spend_cap", None) is None:
-        args._spend_cap = SpendCap(limit_usd=limit)
+    args._spend_cap = SpendCap(limit_usd=limit, max_calls=max_calls)
     return args._spend_cap
 
 
@@ -220,5 +248,5 @@ def client(model: str, provider: str, role: str, args: argparse.Namespace):
     return LLMClient(
         model=model, provider=provider, role=role,
         max_tokens=getattr(args, "max_tokens", None),
-        cap=spend_cap(args),
+        cap=spend_cap(args, provider),
     )

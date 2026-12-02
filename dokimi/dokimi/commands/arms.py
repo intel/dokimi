@@ -12,6 +12,7 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from dokimi.repos.sign_in import add_flag as add_preflight_flag, apply_flag as apply_preflight_flag
 from dokimi.cli_model_ref import add_model_flag
 from dokimi import cli_flags
 from dokimi.commands.novelty_budget import fresh_partial_destination
@@ -85,6 +86,7 @@ def _print_ask_block(output: dict) -> None:
 
 def cmd_arms_run(args: argparse.Namespace) -> None:
     """Run an N-arm treatment comparison and optionally judge it."""
+    apply_preflight_flag(args)
     from dokimi.eval.arms_run import LibraryIdError, ProbeError, prepare_arms, run_prepared
 
     config = _flags_config(args)
@@ -406,6 +408,7 @@ def register(sub, positive_int) -> None:
                   help="Output JSON path (default: results/arms/{product}.json)")
     arms_run_p.add_argument("--out-md", default=None, dest="out_md",
                             help="Output Markdown report path (default: results/arms/{product}.md)")
+    add_preflight_flag(arms_run_p)
     arms_run_p.set_defaults(func=cmd_arms_run)
 
     matrix_run_p = arms_sub.add_parser(

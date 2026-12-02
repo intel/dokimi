@@ -31,7 +31,7 @@ from dokimi.eval.cells import HARNESS_ARMS_RUNNER, MatrixCellDescriptor
 from dokimi.eval.judge_context import JUDGE_CONTEXT_ARM
 from dokimi.eval.question_text import EmptyQuestionError
 from dokimi.judge_rule import JudgeIsAnswerer, default_judge
-from dokimi.llm_cli import backend as cli_backend
+from dokimi.llm_cli import backend as cli_backend, check_signed_in as check_clis_signed_in
 from dokimi.utils import InputError, check_bedrock_model, question_id, same_model, warn_judge_independence
 
 if TYPE_CHECKING:
@@ -482,6 +482,7 @@ def prepare_arms(config: ArmsRunConfig, specs: list[str], questions: list[dict])
         check_session_questions(questions, config.session_turns)
     treatments, library_id, plugin_set = _treatments(config, specs, questions)
     refuse_cli_arms(config, treatments)
+    check_clis_signed_in((config.provider, config.judge_provider if config.judge else None))
     config = check_sampling_support(config)
     judge = None
     if config.judge:

@@ -37,7 +37,7 @@ Status = Literal["complete", "incomplete", "failed"]
 _OWN_KINDS = ("plan", "result", "run")
 #: ``sys.exit`` codes of a run that ran (exit_codes.py: a verdict, inconclusive): its cells decide how it ended.
 _RAN_EXITS = (None, 0, EXIT_FAILURE, EXIT_INCONCLUSIVE)
-StopReason = Literal["interrupted", "terminated", "spend_cap", "no_price", "run_stopped", "error"]
+StopReason = Literal["interrupted", "terminated", "spend_cap", "call_cap", "no_price", "run_stopped", "error"]
 
 
 def _now() -> str:
@@ -331,7 +331,7 @@ def _ending(exc: BaseException) -> tuple[Status, dict[str, str | None]]:
 
     detail = str(exc) or None
     if isinstance(exc, SpendCapReached):
-        return "incomplete", {"reason": "no_price" if exc.reason == "no_price" else "spend_cap", "detail": detail}
+        return "incomplete", {"reason": exc.reason if exc.reason in ("no_price", "call_cap") else "spend_cap", "detail": detail}
     stops: tuple[tuple[type[BaseException], StopReason], ...] = (
         (KeyboardInterrupt, "interrupted"), (process.ShuttingDown, "terminated"), (RunStopped, "run_stopped"))
     for kind, reason in stops:
