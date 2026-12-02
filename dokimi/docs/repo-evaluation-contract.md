@@ -1078,7 +1078,8 @@ Test files include paths under `test/` or `tests/` and names ending in `_test.cp
 include `BUILD`, `BUILD.bazel`, and `.bzl` files. The session sees the disposable workspace without `.git` or
 access to the task's mutant files. The host streams each patch to `git apply` in that session. A test that
 compares the library's bytes can still distinguish a mutated tree from the baseline. A patch that does not
-apply is an error in the task. This is checked once the targets pass on the pristine library. A mutant that
+apply is an error in the task. Applicability is checked once the targets pass on the pristine library.
+`eval check` requires at least one mutant patch and reference files under `oracle/`. A mutant that
 does not build is a `build_error`, and one whose test run exits 3 is killed. An unsuccessful apply or
 revert ends the sequence and leaves the grade incomplete. Zero applicable mutants never
 pass. The oracle copies `oracle/` into the workspace and answers with `oracle_targets`.

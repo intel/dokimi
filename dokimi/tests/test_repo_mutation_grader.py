@@ -16,7 +16,8 @@ from dokimi.repos import grading
 from dokimi.repos.container import CONTENT_DIR
 from dokimi.repos.graders import main, mutation
 from dokimi.repos.grading import EvalContext, _run_mutation
-from dokimi.repos.manifest import parse_manifest
+from dokimi.repos.manifest import _builtin_problems, parse_manifest
+from dokimi.repos.source import WorkTree
 from dokimi.repos.workspace import Task
 from repo_eval_fixture import FakeRunner, write
 
@@ -411,3 +412,26 @@ def test_mutants_with_the_same_basename_are_counted_separately(tmp_path, monkeyp
     doc = _grade(tmp_path, rd)
     assert doc["kill_rate"] == 0.5 and doc["n_mutants"] == 2 and doc["pass"] is False
     assert doc["survived"] == [first]
+
+
+def test_eval_check_requires_mutants_and_oracle_files(tmp_path):
+    tree = WorkTree(tmp_path)
+    problems = _builtin_problems(tree, "t", _raw(), "mutation")
+    assert problems == ["no mutant patch files", "no oracle/ directory with reference files"]
+    write(tmp_path, "t/mutants/a.patch", "patch\n")
+    write(tmp_path, f"t/oracle/{PKG}/test/ref.cpp", "TEST(a, b) {}\n")
+    tree = WorkTree(tmp_path)
+    assert not _builtin_problems(tree, "t", _raw(), "mutation")
+    assert _builtin_problems(tree, "t", _raw(mutants=["mutants/missing.patch"]), "mutation") == [
+        "mutant patch file does not exist: mutants/missing.patch"]
+
+
+def test_a_missing_mutant_set_is_a_task_error_before_any_session(tmp_path):
+    ws, base = _ws_with_agent_work(tmp_path)
+    task = Task(id="t", raw=_raw(base=base), dir=tmp_path / "content/t")
+    runner = FakeRunner()
+    ctx = EvalContext(manifest=parse_manifest(MANIFEST), git_dir=tmp_path, content_dir=task.dir.parent,
+                      image="img", runner=runner)
+    with pytest.raises(grading.ContainerError, match="no mutant patch files"):
+        _run_mutation(ctx, task, ws.parent, "none", None)
+    assert not runner.specs

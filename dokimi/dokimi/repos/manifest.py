@@ -728,6 +728,24 @@ def _hidden_file_problem(tree: RepoTree, task_dir: str, rel: str) -> str | None:
     return f"hidden file is a symbolic link: {HIDDEN_DIR}/{rel}" if linked else None
 
 
+def _mutation_file_problems(tree: RepoTree, task_dir: str, raw: dict[str, Any]) -> list[str]:
+    paths = tree.files()
+    prefix = f"{task_dir}/mutants/"
+    declared = raw.get("mutants")
+    if declared:
+        mutants = [PurePosixPath(path).as_posix() for path in declared]
+    else:
+        mutants = [f"mutants/{path.removeprefix(prefix)}" for path in paths if path.startswith(prefix)
+                   and "/" not in path.removeprefix(prefix) and path.endswith(".patch")]
+    problems = [f"mutant patch file does not exist: {path}" for path in mutants
+                if not tree.is_file(f"{task_dir}/{path}")]
+    if not mutants:
+        problems.append("no mutant patch files")
+    if not any(p.startswith(f"{task_dir}/oracle/") and tree.is_file(p) for p in paths):
+        problems.append("no oracle/ directory with reference files")
+    return problems
+
+
 def _builtin_problems(tree: RepoTree, task_dir: str, raw: dict[str, Any], name: str) -> list[str]:
     """A ``dokimi:`` grader must be one the framework has, and its data file must be in the task directory."""
     if name not in BUILTIN_NAMES:
@@ -737,6 +755,8 @@ def _builtin_problems(tree: RepoTree, task_dir: str, raw: dict[str, Any], name: 
         problems = TASK_PROBLEMS[name](raw)
         if name in ("hidden_tests", "command") and not problems:  # the files the grade copies into the workspace
             problems = [q for p in hidden_files(raw) if (q := _hidden_file_problem(tree, task_dir, p))]
+        if name == "mutation" and not problems:
+            problems = _mutation_file_problems(tree, task_dir, raw)
         return problems
     key, default = DATA_FILES[name]
     path = raw.get(key, default)
