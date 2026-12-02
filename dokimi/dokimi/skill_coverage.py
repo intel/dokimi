@@ -32,6 +32,7 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -355,6 +356,31 @@ def check_budget(checks: list[Check]) -> None:
     if size > MAX_CATALOGUE_CHARS:
         raise ValueError(f"the eval set's checks are {size} characters, over the {MAX_CATALOGUE_CHARS} "
                          "one mapping call takes; map a smaller set")
+
+
+#: Reply tokens assumed per call. JSON for 80 short requirements is roughly 3,500 tokens.
+# 4,000 allows some room for each reply.
+ESTIMATE_REPLY_TOKENS = 4000
+
+
+def estimate_coverage(skill: SkillDoc, checks: list[Check], provider: str, model: str) -> dict[str, Any]:
+    """The two calls' token counts and list-price cost, priced before any call is made.
+
+    The first prompt is exact. Until extraction returns, estimate the requirement listing from the skill text
+    capped at 200 characters per requirement. The estimate uses four characters per token and 4,000 reply tokens
+    per call. ``usd`` is ``None`` when the model has no list price.
+    """
+    from dokimi.llm_pricing import list_cost_usd
+
+    extract = _EXTRACT_SYSTEM + _EXTRACT_PROMPT.format(skill=skill.text)
+    listing = skill.text[:MAX_REQUIREMENTS * 200]
+    mapping = _MAP_SYSTEM + _MAP_PROMPT.format(requirements=listing, checks=catalogue_text(checks))
+    prompt_tokens = [len(extract) // 4 + 1, len(mapping) // 4 + 1]
+    prices = [list_cost_usd(model, provider, tokens, ESTIMATE_REPLY_TOKENS) for tokens in prompt_tokens]
+    priced = [p for p in prices if p is not None]
+    usd = float(sum(Decimal(str(price)) for price in priced)) if len(priced) == len(prices) else None
+    return {"calls": len(prompt_tokens), "prompt_tokens": sum(prompt_tokens),
+            "reply_tokens": ESTIMATE_REPLY_TOKENS * len(prompt_tokens), "usd": usd}
 
 
 def map_requirements(requirements: list[Requirement], checks: list[Check], client: LLMClient) -> Links:
