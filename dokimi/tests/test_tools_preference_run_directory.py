@@ -270,3 +270,42 @@ def test_the_plans_suite_hash_covers_the_system_prompt_and_cues_sent():
               for d in (doc, doc, cued, prompted)]
     assert hashes[0] == hashes[1]
     assert len({hashes[0], hashes[2], hashes[3]}) == 3
+
+
+class _PoolWhoseWorkerTookTheNextJob:
+    """A pool in which a worker had taken the next job when the stop came: its shutdown runs that job."""
+
+    def __init__(self, max_workers: int) -> None:
+        self.fn, self.left = None, []
+
+    def map(self, fn, indexes):
+        self.fn, self.left = fn, list(indexes)
+        while self.left:
+            yield fn(self.left.pop(0))
+
+    def shutdown(self, wait: bool = True, cancel_futures: bool = False) -> None:
+        if cancel_futures and self.left:
+            self.fn(self.left.pop(0))
+
+
+def test_a_job_taken_after_the_stop_is_not_called(monkeypatch):
+    """tool_preference.run_probe: a stop goes on at once, "no queued call starts"; docs/run-directories.md:
+    "On Ctrl-C or a signal no queued call starts"."""
+    from dokimi import tool_preference as tp
+
+    items = tp.build_items(tp.load_groups(json.loads(GROUPS.read_text(encoding="utf-8"))), ["assertive"])[:3]
+    called = []
+
+    def call(item):
+        called.append(item["id"])
+        if len(called) == 1:
+            raise KeyboardInterrupt
+        return {"called": []}
+
+    monkeypatch.setattr(tp, "ThreadPoolExecutor", _PoolWhoseWorkerTookTheNextJob)
+    kept = []
+    with pytest.raises(KeyboardInterrupt):
+        tp.run_probe(items, call, concurrency=2, on_stop=kept.extend)
+
+    assert called == [items[0]["id"]]
+    assert [r["skipped"] for r in kept] == [True] * 3
