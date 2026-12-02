@@ -14,6 +14,7 @@ SPDX-License-Identifier: Apache-2.0
   `oracle_patch` or reverses the setup patches. `entry_points.grade` is not needed for such a task. Its grade adds
   `commands_pass`, `regress_pass`, `strict_pass`, `artifact_ok`, `forbidden_run`, `answer_ok` and `root_cause_fixed`.
 - **`dokimi:mutation`: a test-writing task graded by seeded bugs.** The agent's targets (its final answer's
-  `{"targets": [...]}`) must pass on the pristine library, and each `mutants` patch must be killed (its test run
-  exits 3). Library sources are restored from the task base around the run. Metrics: `baseline_pass`, `kill_rate`,
-  `n_mutants`, `n_killed`, `n_build_error`, `n_apply_error`, `incomplete`. `min_kill` defaults to 0.6.
+  `{"targets": [...]}`) must pass against the starting library in a disposable workspace. A mutant counts as
+  killed when its test exits 3 and the patch reverts successfully. The workspace has the submitted test and build
+  changes. Metrics include `baseline_pass`, `kill_rate`, `n_mutants`, `n_killed`, `n_build_error`, `n_apply_error`,
+  and `incomplete`. `min_kill` defaults to 0.6.
