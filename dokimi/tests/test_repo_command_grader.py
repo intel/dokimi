@@ -495,3 +495,18 @@ def test_docker_session_requires_its_mount_source(tmp_path):
     present = ContainerSpec("image", ["sleep"], mounts=[Mount(tmp_path, "/m")])
     with docker.session(present, stdout=out, stderr=err):
         pass
+
+
+def test_docker_session_streams_input_only_for_steps_that_supply_it(tmp_path):
+    runner = process.FakeRunner()
+    docker = DockerRunner(runner=runner)
+    out, err = tmp_path / "stdout", tmp_path / "stderr"
+    spec = ContainerSpec("image", ["sleep"], name="test-session")
+    with docker.session(spec, stdout=out, stderr=err) as box:
+        box.exec(["git", "apply", "-"], stdout=out, stderr=err, timeout_s=1, input=b"patch\n")
+        box.exec(["true"], stdout=out, stderr=err, timeout_s=1)
+    _, patch, regular, _ = runner.calls
+    assert patch.argv[1:] == ("exec", "-i", "test-session", "git", "apply", "-")
+    assert patch.input == b"patch\n"
+    assert regular.argv[1:] == ("exec", "test-session", "true")
+    assert regular.input is None
