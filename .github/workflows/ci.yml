@@ -639,4 +639,4 @@ jobs:
       - name: Run a few fast tests
         run: |
           pytest -q tests/test_cli_help.py tests/test_console_encoding.py tests/test_runs_scan.py tests/test_runs_show.py
-          pytest -q tests/test_agent_run.py -k windows_agent
+          pytest -q tests/test_agent_run.py

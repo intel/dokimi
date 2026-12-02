@@ -27,6 +27,14 @@ def _done(argv, *records, rc=0, stderr=""):
     return process.Completed(tuple(map(str, argv)), rc, stdout, stderr.encode())
 
 
+@pytest.fixture(autouse=True)
+def _posix_agent_launch(monkeypatch):
+    # The fake runners expect bare `claude` / `codex`; the windows_agent tests switch the Windows lookup back on.
+    from dokimi.agent_run import adapters
+
+    monkeypatch.setattr(adapters, "_WINDOWS", False)
+
+
 def _task(root):
     root.mkdir(parents=True, exist_ok=True)
     return TaskSpec("first-result", root, "Run a fit", {"usage_group": "Core"},
@@ -977,7 +985,10 @@ def test_checker_import_and_cache_configuration(tmp_path, flags, module_flag):
         assert config["PYTHONDONTWRITEBYTECODE"] == "1"
         assert "PYTHONSAFEPATH" not in config and "PYTHONPATH" not in config
         assert config["PYTEST_ADDOPTS"] == "-p no:cacheprovider"
-        assert argv[1:] == ([*flags, "-P", module_flag, "checker"] if flags is not None else [str(script)])
+        if flags is not None:
+            assert argv[1:] == [*flags, "-P", module_flag, "checker"]
+        else:
+            assert [Path(arg) for arg in argv[1:]] == [script]
         return _done(argv, {"verdict": "INCONCLUSIVE"})
 
     check(task, tmp_path, tmp_path, tmp_path, tmp_path / "trace", runner=execute)
