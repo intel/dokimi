@@ -336,6 +336,7 @@ def _with_a_passing_task(subject, tmp_path, monkeypatch) -> None:
 @pytest.mark.parametrize("work_dir, listed", [
     (None, "work/task-runs.json"),
     ("out/../out/w", "w/task-runs.json"),  # a '..' that lands inside the run directory
+    ("out", "task-runs.json"),  # the run directory itself
     ("elsewhere", None),  # outside it: run.json cannot list it
 ])
 def test_the_work_cells_take_their_verdicts_and_the_task_runs_are_listed(subject, tmp_path, monkeypatch,
