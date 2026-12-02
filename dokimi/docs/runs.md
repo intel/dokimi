@@ -380,9 +380,10 @@ saved baseline main -> 20261123T101500Z-1a2b3c4d; before: none
   under `data`.
 
 The bundle proves that its files are the ones the export read, and that they make one valid
-run; it does not prove who exported it. A workflow that needs that compares the address an
-import prints with the one its export printed, or keeps the bundle where a pull request cannot
-write.
+run; it does not prove who exported it. The address an import prints covers only the plan and
+the result: a bundle whose `run.json` or other artifacts were edited and `bundle.json` re-signed
+prints the same one. A workflow that needs to know who exported it keeps the bundle where a
+pull request cannot write.
 
 ## Exit codes
 
