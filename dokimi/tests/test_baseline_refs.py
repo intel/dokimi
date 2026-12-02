@@ -174,6 +174,18 @@ def test_a_run_with_several_artifacts_of_the_kind_names_them_and_picks_none(resu
     assert baseline.resolve_ref("results/a/c1.json", "arms").is_file()  # the path it names can be given
 
 
+def test_three_artifacts_of_the_kind_are_all_named_with_no_count(results, monkeypatch):
+    for cell in ("c1", "c2", "c3"):
+        _saved(monkeypatch, results, A, "arms", _fixture("arms.v1"), f"a/{cell}.json")
+    baseline.save(results, "main", A, None)
+    with pytest.raises(InputError) as exc:
+        baseline.resolve_ref("baseline:main", "arms")
+    assert str(exc.value) == (f"baseline main points to run {A}, which has 3 arms artifacts "
+                              "under the runs root results/ (results/a/c1.json, "
+                              "results/a/c2.json, results/a/c3.json): give the one to compare "
+                              "against by its path")
+
+
 def test_a_pointer_that_holds_no_run_id_is_an_input_error(results, monkeypatch):
     _saved(monkeypatch, results, A, "arms", _fixture("arms.v1"), "a/arms.json")
     baseline.save(results, "main", A, None)
