@@ -294,6 +294,7 @@ class _Cases:
         self.headed: list[bool] = []  # per open block: its header's `in` was read
         self.subjects: list[bool] = []  # per open block: its subject word is not read yet, so an `in` is the subject
         self.first = False  # the last word read was the `in` that opens a block's patterns: an `esac` next is no pattern
+        self.tick = False  # a backtick substitution is open: its closing backtick is no command position
         self.timing = False  # the last word read was a command-position `time`: `-p` keeps the command position
         self.tests: list[int] = []  # the depth of each `[[ ... ]]` open, where `case` is an operand (not in a `$(...)` nested in it)
         self.groups: list[int] = []  # per `[[ ... ]]`: the grouping `(` open in it, where `case` is an operand still
@@ -310,6 +311,7 @@ class _Cases:
         if subject:
             self.subjects[-1] = False
         timing, self.timing = self.timing, self.command and word == "time"
+        word = "" if self.glued(text, j) else word  # the rest of a word that began with a quote, expansion or closing backtick: `in` of `"x"in`
         in_test = bool(self.tests) and d - self.tests[-1] == self.groups[-1]
         if self.arith or (in_test and word != "]]"):  # `case` is a variable in `$((...))` and an operand in `[[ ... ]]`
             pass
@@ -334,6 +336,11 @@ class _Cases:
             self.first = self.headed[-1] = True  # only the header's `in`: a pattern named `in` is a word
         self.command = self.command and (word in _AFTER_KEYWORD or (timing and word == "-p"))
         return m.end()
+
+    def glued(self, text: str, j: int) -> bool:
+        """Whether the word at ``j`` continues the word before it, which ends in a quote, an expansion or a closing backtick."""
+        prev = text[j - 1] if j else " "
+        return not (prev.isspace() or prev in ";&|()<>" or (prev == "`" and self.tick))
 
     def reading_patterns(self, d: int) -> bool:
         """Whether depth ``d`` is where the innermost block reads its patterns (a pattern may be wrapped in ``(...)``)."""
@@ -364,7 +371,8 @@ class _Cases:
             self.arith.append(d + 1)  # `$((` or a command's `((`: the depth its two parens reach
         in_case = bool(self.depths) and self.depths[-1] == d
         pattern = self.reading_patterns(d)  # a `|` here separates patterns
-        self.command = ch in ";&(\n`" or (ch == "|" and not pattern) or (self.command and ch.isspace()) or (ch == ")" and in_case)
+        self.tick = self.tick != (ch == "`")
+        self.command = ch in ";&(\n" or (ch == "`" and self.tick) or (ch == "|" and not pattern) or (self.command and ch.isspace()) or (ch == ")" and in_case)
         if ch == ")" and self.depths[-1:] == [d - 1] and d not in self.subs:  # not the `)` of a `$(` nested in an arm
             self.command = True  # after a pattern `(x)` a command word follows
         if ch == ")" and pattern:

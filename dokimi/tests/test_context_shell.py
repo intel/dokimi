@@ -492,6 +492,19 @@ def test_a_case_subject_named_in_is_not_the_header_in(command):
 
 
 @pytest.mark.parametrize("command", [
+    "echo $(case \"x\"in in esac) > out.txt && rm y",
+    "echo $(case $x\"in\" in esac) > out.txt && rm y",
+    "echo $(echo `printf x` case x in x) > out.txt && rm y",
+    "echo $(echo `printf x`case x in x) > out.txt && rm y",
+])
+def test_a_glued_word_and_a_closing_backtick_are_no_case_syntax(command):
+    """Review of #1450: the subject ``"x"in`` is one word, so the next ``in`` opens the patterns; the backtick that closes a substitution leaves the command position."""
+    assert shell._mask(command) == "echo SUBST > out.txt && rm y"
+    assert written_files(command) == ["out.txt"]
+    assert shell.parens(command) == (0, 0)
+
+
+@pytest.mark.parametrize("command", [
     "echo $(case x in a|esac) echo inner;; esac) > out.txt && rm y",
     "echo $(case x in (a|esac) echo inner;; esac) > out.txt && rm y",
     "echo $(case x in 'esac') echo inner;; esac) > out.txt && rm y",
