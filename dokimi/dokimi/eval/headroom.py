@@ -14,6 +14,12 @@ no-skill arm scored on the item and at least one arm other than the no-skill arm
 the no-skill arm alone at zero shows nothing about a skill, and an unscored no-skill arm shows
 nothing either.
 
+An item is **no gap** (``no_gap`` true, beside ``flag``) when it is neither, the no-skill arm scored it, and no other arm's mean beats the
+no-skill arm's by ``min_gap`` or more (default 0.05: five points of 0-100). A judge rarely gives a
+baseline the ceiling, so a judge-graded set can sit at 0.5-0.9 with the skill arm level with the
+baseline: the ceiling rule says nothing there, this rule says the skill made no difference. ``min_gap``
+0 turns the rule off.
+
 An item with fewer than ``min_reps`` runs behind it is ``provisional``: one run's flag may be
 noise. Its reps are the number of runs in which the no-skill arm scored it, so a single artifact
 gives every item one rep. Each arm's score is the mean over the runs that scored it.
@@ -44,6 +50,7 @@ from dokimi.records import Record, Run
 DEFAULT_CEILING = 0.9
 DEFAULT_FLOOR = 0.0
 DEFAULT_MIN_REPS = 3
+DEFAULT_MIN_GAP = 0.05
 
 # The smallest positive threshold: far below a score step (tenths of a point on 0-100 is 0.001), so a
 # threshold this small still compares what it is given. Comparisons are exact (Fraction), so no tolerance.
@@ -62,6 +69,7 @@ class ItemHeadroom:
     arms: Dict[str, Optional[float]]
     unscored_arms: List[str]
     flag: Optional[str]
+    no_gap: bool
 
     def as_dict(self) -> Dict[str, Any]:
         return {
@@ -72,11 +80,14 @@ class ItemHeadroom:
             "arms": dict(self.arms),
             "unscored_arms": list(self.unscored_arms),
             "flag": self.flag,
+            "no_gap": self.no_gap,
         }
 
 
-def check_thresholds(ceiling: float, floor: float, min_reps: int) -> None:
+def check_thresholds(ceiling: float, floor: float, min_reps: int, min_gap: float = DEFAULT_MIN_GAP) -> None:
     """Refuse thresholds that cannot flag anything sensibly (ValueError)."""
+    if not 0.0 <= min_gap < 1.0:
+        raise ValueError(f"min_gap must be in [0, 1), not {min_gap!r}")
     if not 0.0 < ceiling <= 1.0:
         raise ValueError(f"ceiling must be in (0, 1], not {ceiling!r}")
     if not 0.0 <= floor < ceiling:
@@ -107,6 +118,12 @@ def _flag(
     return None
 
 
+def _no_gap(no_skill: Optional[Fraction], arms: Dict[str, Optional[Fraction]], control: str, min_gap: Fraction) -> bool:
+    """True when the no-skill arm scored the item, another arm did too, and none beats it by ``min_gap``."""
+    others = [v for arm, v in arms.items() if arm != control and v is not None]
+    return min_gap > 0 and no_skill is not None and bool(others) and max(others) - no_skill < min_gap
+
+
 def headroom(
     runs: Sequence[Run],
     *,
@@ -114,6 +131,7 @@ def headroom(
     ceiling: float = DEFAULT_CEILING,
     floor: float = DEFAULT_FLOOR,
     min_reps: int = DEFAULT_MIN_REPS,
+    min_gap: float = DEFAULT_MIN_GAP,
 ) -> Dict[str, Any]:
     """Flag every item of ``runs`` (arms runs of one question set) by its headroom.
 
@@ -122,7 +140,7 @@ def headroom(
     arms run, a question id repeated within a run, an unknown no-skill arm, no score at all for
     the no-skill arm (when there are items), or runs that disagree on the baseline when none is given.
     """
-    check_thresholds(ceiling, floor, min_reps)
+    check_thresholds(ceiling, floor, min_reps, min_gap)
     control = _no_skill_arm(runs, no_skill_arm)
     scores, arms_of, replayed_repeats = _collect(runs)
     if scores and not any(control in per_arm for per_arm in scores.values()):
@@ -138,6 +156,7 @@ def headroom(
         arms = {arm: None if value is None else float(value) for arm, value in exact.items()}
         reps = len(per_arm.get(control, []))
         no_skill = arms.get(control)
+        flag = _flag(exact.get(control), exact, control, Fraction(str(ceiling)), Fraction(str(floor)))
         items.append(ItemHeadroom(
             question_id=qid,
             reps=reps,
@@ -145,13 +164,15 @@ def headroom(
             no_skill=no_skill,
             arms=arms,
             unscored_arms=[arm for arm, value in arms.items() if value is None],
-            flag=_flag(exact.get(control), exact, control, Fraction(str(ceiling)), Fraction(str(floor))),
+            flag=flag,
+            no_gap=flag is None and _no_gap(exact.get(control), exact, control, Fraction(str(min_gap))),
         ))
 
     summary = {
         "items": len(items),
         "ceiling": sum(1 for i in items if i.flag == CEILING),
         "floor": sum(1 for i in items if i.flag == FLOOR),
+        "no_gap": sum(1 for i in items if i.no_gap),
         "provisional": sum(1 for i in items if i.provisional),
         "flagged_provisional": sum(1 for i in items if i.flag and i.provisional),
         # Not measured is not "no headroom": an item with no no-skill score is counted apart from no_flag.
@@ -161,7 +182,7 @@ def headroom(
     }
     return {
         "no_skill_arm": control,
-        "thresholds": {"ceiling": ceiling, "floor": floor, "min_reps": min_reps},
+        "thresholds": {"ceiling": ceiling, "floor": floor, "min_reps": min_reps, "min_gap": min_gap},
         "runs": len(runs),
         "items": [i.as_dict() for i in items],
         "summary": summary,
@@ -294,20 +315,25 @@ def format_table(result: Dict[str, Any]) -> str:
     control = result["no_skill_arm"]
     arm_names_ = sorted({a for item in result["items"] for a in item["arms"]} - {control})
     head = ["question", "reps", "no-skill", *arm_names_, "flag", "provisional"]
+    # no_gap is absent from items written before the rule
     rows = []
     for item in result["items"]:
-        if item["flag"] is None and not item["provisional"]:
+        no_gap = item.get("no_gap", False)
+        if item["flag"] is None and not item["provisional"] and not no_gap:
             continue
         cells = [
             str(item["question_id"]), str(item["reps"]), _fmt(item["no_skill"]),
             *[_fmt(item["arms"].get(a)) for a in arm_names_],
-            item["flag"] or "-", "yes" if item["provisional"] else "no",
+            item["flag"] or ("no_gap" if no_gap else "-"), "yes" if item["provisional"] else "no",
         ]
         rows.append(cells)
     widths = [max(len(r[c]) for r in [head, *rows]) for c in range(len(head))] if rows else [len(h) for h in head]
     lines = [_line(head, widths)] + [_line(r, widths) for r in rows]
     if not rows:
         lines.append("(no item is flagged or provisional)")
+    if result["summary"].get("no_gap"):
+        lines.append(f"note: no_gap: no arm beats the no-skill arm by {result['thresholds'].get('min_gap', 0):g} on these "
+                     "items, so the skill made no measured difference there (pass --min-gap 0 to turn this off)")
     unscored: Dict[str, int] = {}
     for item in result["items"]:
         for arm in item["unscored_arms"]:
@@ -325,9 +351,10 @@ def format_table(result: Dict[str, Any]) -> str:
     lines.append("")
     lines.append(
         f"{s['items']} items; no-skill arm {result['no_skill_arm']!r}; ceiling >= {th['ceiling']:g}, "
-        f"floor <= {th['floor']:g}, provisional below {th['min_reps']} reps")
+        f"floor <= {th['floor']:g}, no gap below {th.get('min_gap', 0):g} over no-skill, "
+        f"provisional below {th['min_reps']} reps")
     lines.append(
-        f"ceiling {s['ceiling']}, floor {s['floor']}, provisional {s['provisional']} "
+        f"ceiling {s['ceiling']}, floor {s['floor']}, no gap {s.get('no_gap', 0)}, provisional {s['provisional']} "
         f"({s['flagged_provisional']} of them flagged), unflagged {s['no_flag']}, unmeasured {s['unmeasured']}")
     return "\n".join(lines)
 
