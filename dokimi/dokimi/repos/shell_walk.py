@@ -71,6 +71,29 @@ def unwrap_shell(command: str) -> str:
     return parts[0] if len(parts) == 1 else m.group(1)
 
 
+_SHELL_SHORT_FLAGS = re.compile(r"-[abcefhiklmnprstuvxBCDEHPT]+")
+_SHELL_LONG_FLAGS = {"--login", "--noprofile", "--norc", "--posix", "--restricted", "--verbose"}
+
+
+def literal_shell_script(name: str, args: Sequence[str]) -> str | None:
+    """The command string of a literal shell invocation with ``-c``, past options and before positional arguments."""
+    if name not in {"sh", "bash", "zsh"}:
+        return None
+    use_command = False
+    for i, arg in enumerate(args):
+        if arg == "--":
+            return args[i + 1] if use_command and i + 1 < len(args) else None
+        if arg in _SHELL_LONG_FLAGS:
+            continue
+        if _SHELL_SHORT_FLAGS.fullmatch(arg):
+            if "n" in arg or "D" in arg:  # syntax check or dump strings
+                return None
+            use_command |= "c" in arg
+            continue
+        return arg if use_command and not arg.startswith("-") else None
+    return None
+
+
 def shell_reads(script: str, cwd: str = "") -> list[str]:
     """Files a command only prints: ``cat a b``, ``head -n 5 a``, ``sed -n '1,80p' a``, ``nl -ba a``.
 

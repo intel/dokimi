@@ -84,7 +84,7 @@ from .graders.hidden_tests import task_problems as hidden_task_problems
 from .manifest import RepoManifest
 from .mutation_workspace import linked, overlay_authored, read_start_sha
 from .source import isolated_git_env
-from .shell_walk import unwrap_shell
+from .shell_walk import literal_shell_script
 from .workspace import Task, checkout_tree
 
 GRADE_SCHEMA = "repo_grade.v1"
@@ -294,6 +294,17 @@ def _clear(path: Path) -> None:
         shutil.rmtree(path)
 
 
+def _executable_names(script: str) -> Iterator[str]:
+    pending = [script]
+    while pending:
+        for argv in command_words(pending.pop()):
+            if argv:
+                name = posixpath.basename(argv[0])
+                yield name
+                if (inner := literal_shell_script(name, argv[1:])) is not None:
+                    pending.append(inner)
+
+
 def _forbidden_run(run_dir: Path, words: list[str]) -> bool:
     """Check literal executable basenames in command events that were not denied."""
     path = run_dir / "events.jsonl"
@@ -307,7 +318,7 @@ def _forbidden_run(run_dir: Path, words: list[str]) -> bool:
             continue
         if (isinstance(event, dict) and event.get("kind") == "command" and not event.get("denied")
                 and isinstance(event.get("text"), str)):
-            if any(argv and posixpath.basename(argv[0]) in banned for argv in command_words(unwrap_shell(event["text"]))):
+            if any(name in banned for name in _executable_names(event["text"])):
                 return True
     return False
 

@@ -1065,7 +1065,8 @@ timed-out result. Every group runs whatever an earlier argv exited with; the hos
 (`{"problem", "groups"}`) from those results. An argv is a list of words, not a
 shell line: nothing is expanded or substituted in it. `forbid_commands` names command words (such as `bazel`) that
 the agent's own trace (`events.jsonl`) must not show in executable position. The host compares literal
-executable basenames, accounts for shell quoting and common wrappers, and skips denied events. `answer_must_contain` lists
+executable basenames, including inside literal `sh -c` and `bash -lc` scripts, accounts for shell quoting
+and common wrappers, and skips denied events. `answer_must_contain` lists
 strings that the agent's final answer must contain; `oracle_answer` is the answer the oracle writes. `artifact` is
 a workspace-relative glob that must match a regular file that resolves inside the run directory. Before the oracle
 runs, the host applies `oracle_patch` with `git apply`, or reverses the `setup_patch` files when there is none; a

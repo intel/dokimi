@@ -475,6 +475,17 @@ def test_argv_keeps_empty_arguments_but_requires_an_executable(argv, valid):
     ("echo bazel", False, False), ("'bazel' test //a:b", False, True),
     ("env -u A /usr/bin/bazel test //a:b", False, True), ("bazel test //a:b", True, False),
     ('printf "%s\\n" "x; bazel"', False, False),
+    ("sh -c 'bazel test //a:b'", False, True),
+    ("cd x && bash -lc 'bazel test //a:b'", False, True),
+    ("env /bin/bash -l -c \"sh -c 'bazel test //a:b'\"", False, True),
+    ("""sh -c 'echo "bazel test //a:b"'""", False, False),
+    ("bash -lc 'echo ok' bazel 'bazel test //a:b'", False, False),
+    ("bash script.sh -c 'bazel test //a:b'", False, False),
+    ("echo sh -c 'bazel test //a:b'", False, False),
+    ("bash -n -c 'bazel test //a:b'", False, False),
+    ("bash --noprofile -c -- 'bazel test //a:b' task", False, True),
+    ("bash -lc 'echo ok' && bazel test //a:b", False, True),
+    ("bash -c", False, False),
 ])
 def test_forbidden_command_matching_uses_executable_positions(tmp_path, text, denied, forbidden):
     task = _hidden_task(tmp_path, commands=[{"argv": ["true"]}], forbid_commands=["bazel"])
