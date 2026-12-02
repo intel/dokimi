@@ -49,6 +49,7 @@ NOT_PATHS: set[tuple[str, str]] = {
     ("arms matrix-run", "--arm"),
     ("arms run", "--arm"),
     ("report eval", "--name"),
+    ("runs export", "run"),
     ("skill novelty analyze", "--model"),
     ("tasks run", "--command-template"),
     ("tasks run", "--tasks"),
