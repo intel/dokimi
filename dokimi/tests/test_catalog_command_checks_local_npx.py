@@ -154,17 +154,34 @@ def test_npx_exempts_only_the_declared_executable_spelling(tmp_path):
     assert "npx localcli" in finding.message
 
 
-@pytest.mark.parametrize("option", ["--workspaces", "--workspaces=true", "-ws"])
+@pytest.mark.parametrize("option", [
+    "--workspaces", "--workspaces=true", "-ws", "--ws",
+    "--no-workspaces=false", "--no-workspaces false", "--workspaces=false --workspaces",
+])
 def test_npx_checks_an_executable_selected_across_workspaces(tmp_path, option):
     files = {"package.json": '{"name": "mytool", "bin": "./cli.js"}'}
     [finding] = _found(_review(tmp_path, _fenced(f"npx {option} mytool init"), files), "install-unpinned")
     assert "npx mytool" in finding.message
 
 
-@pytest.mark.parametrize("option", ["--workspaces=false", "--no-workspaces", ""])
+@pytest.mark.parametrize("option", [
+    "--workspaces=false", "--no-workspaces", "--no-workspaces=true", "--no-workspaces true", "",
+    "--workspaces --workspaces=false", "--workspaces --no-workspaces",
+])
 def test_npx_keeps_the_local_exemption_without_workspace_selection(tmp_path, option):
     files = {"package.json": '{"name": "mytool", "bin": "./cli.js"}'}
     assert not _found(_review(tmp_path, _fenced(f"npx {option} mytool init"), files), "install-unpinned")
+
+
+@pytest.mark.parametrize(("option", "executable"), [
+    ("--workspaces false", "false"), ("-ws=false", "false"), ("--ws=false", "false"),
+    ("--workspaces=False", "False"),
+])
+def test_npx_reports_the_positional_word_used_as_a_workspace_value(tmp_path, option, executable):
+    files = {"package.json": '{"name": "mytool", "bin": "./cli.js"}'}
+    [finding] = _found(_review(tmp_path, _fenced(f"npx {option} mytool"), files), "install-unpinned")
+    assert f"npx {executable}" in finding.message
+    assert "npx mytool" not in finding.message
 
 
 @pytest.mark.parametrize("body", [

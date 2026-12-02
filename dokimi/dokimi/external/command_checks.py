@@ -113,6 +113,8 @@ NPM_VALUE_OPTIONS = frozenset({
 # here, since their value is a selection
 NPX_VALUE_OPTIONS = NPM_VALUE_OPTIONS | frozenset({"-c", "--call"})
 _NPX_PROJECT_OPTIONS = frozenset({"--prefix", "--workspace", "-w"})
+_NPX_WORKSPACE_ALIASES = frozenset({"-ws", "--ws"})
+_NPX_WORKSPACE_FLAGS = _NPX_WORKSPACE_ALIASES | {"--workspaces", "--no-workspaces"}
 # pnpm's value options: npm's, less ``-w``/``--workspace`` (flags in pnpm), plus a workspace filter, a directory, the
 # store and a catalog name
 PNPM_VALUE_OPTIONS = (NPM_VALUE_OPTIONS - {"-w", "--workspace"}) | frozenset(
@@ -317,6 +319,20 @@ def _unpinned_npm(rest: str, value_options: frozenset[str] = NPM_VALUE_OPTIONS) 
     return names
 
 
+def _workspace_flags(words: list[str], i: int) -> tuple[bool, str, int]:
+    """Return workspace selection, any positional value, and the next word index."""
+    option, attached, value = words[i].partition("=")
+    if option in _NPX_WORKSPACE_ALIASES:
+        return True, value, i + 1  # npx expands a shorthand's attached value as a separate word
+    negative = option == "--no-workspaces"
+    if attached and value in {"true", "false"}:
+        return (value == "true") != negative, "", i + 1
+    # npx treats a word after --workspaces as positional, but forwards a value after --no-workspaces.
+    if negative and not attached and i + 1 < len(words) and words[i + 1] in {"true", "false"}:
+        return words[i + 1] == "false", "", i + 2
+    return not negative, value, i + 1
+
+
 def _unpinned_npx(
     rest: str, value_options: frozenset[str] = NPX_VALUE_OPTIONS, *,
     own: frozenset[str] = frozenset(), installed: frozenset[str] | set[str] = frozenset(),
@@ -328,12 +344,16 @@ def _unpinned_npx(
     project_options = value_options & _NPX_PROJECT_OPTIONS
     words = _words(rest, value_options, project_options)
     selected: list[str] = []
-    executable = None
+    executable = ""
+    workspaces = False
     i = 0
-    while i < len(words):
+    while i < len(words) and not executable:
         word = words[i]
-        option, _, setting = word.partition("=")
-        if option in project_options or (option in ("--workspaces", "-ws") and setting.lower() != "false"):
+        option = word.partition("=")[0]
+        if option in _NPX_WORKSPACE_FLAGS:
+            workspaces, executable, i = _workspace_flags(words, i)
+            continue
+        if option in project_options:
             own = frozenset()
             i += 1
             continue
@@ -349,14 +369,18 @@ def _unpinned_npx(
             executable = word
             break
         i += 1
-    if executable is not None and not selected:
-        provider = BIN_PROVIDERS.get(executable)
-        if provider is not None and provider in installed:
-            return []
-        selected = [executable]
-    else:
-        own = frozenset()
-    return _unpinned_npx_specs(selected, own)
+    if selected or not executable:
+        return _unpinned_npx_specs(selected, frozenset())
+    return _unpinned_npx_executable(executable, frozenset() if workspaces else own, installed)
+
+
+def _unpinned_npx_executable(
+    executable: str, own: frozenset[str], installed: frozenset[str] | set[str],
+) -> list[str]:
+    provider = BIN_PROVIDERS.get(executable)
+    if provider is not None and provider in installed:
+        return []
+    return _unpinned_npx_specs([executable], own)
 
 
 def _unpinned_npx_specs(specs: list[str], own: frozenset[str]) -> list[str]:
