@@ -10,9 +10,14 @@ import pytest
 from dokimi.repos import arms, load_manifest, source, suite, workspace
 from repo_eval_fixture import git, make_repo, write
 
+_OVERRIDES = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE")
+
 
 @pytest.fixture
-def repositories(tmp_path):
+def repositories(tmp_path, monkeypatch):
+    # Fixture Git commands must only write to the repositories created here.
+    for key in _OVERRIDES:
+        monkeypatch.delenv(key, raising=False)
     cache, other = tmp_path / "cache", tmp_path / "other"
     for root, text in ((cache, "cache"), (other, "unrelated")):
         root.mkdir()
@@ -23,7 +28,7 @@ def repositories(tmp_path):
     return cache, other
 
 
-@pytest.mark.parametrize("override", ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"])
+@pytest.mark.parametrize("override", _OVERRIDES)
 def test_workspace_git_calls_ignore_an_inherited_repository_override(repositories, monkeypatch, override):
     cache, other = repositories
     cache_sha, other_sha = git(cache, "rev-parse", "HEAD"), git(other, "rev-parse", "HEAD")
