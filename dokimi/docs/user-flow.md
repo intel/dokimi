@@ -90,7 +90,7 @@ results/<target>_final/
 ```bash
 python cli.py benchmark run --target onetbb --questions-root "<content-checkout>/questions" --out-dir results/onetbb_seed
 python cli.py benchmark run --target onetbb --questions-from results/onetbb_seed --model gpt-6-astra --out-dir results/onetbb_gpt-6-astra
-python cli.py benchmark run --target onetbb --questions-from results/onetbb_seed --model claude-opus-5-5 --provider anthropic --out-dir results/onetbb_claude-opus-5-5
+python cli.py benchmark run --target onetbb --questions-from results/onetbb_seed --model anthropic/claude-opus-5-5 --out-dir results/onetbb_claude-opus-5-5
 ```
 
 Each comparison run has its own `--out-dir`, so its answers, scores and report do not overwrite another model's.

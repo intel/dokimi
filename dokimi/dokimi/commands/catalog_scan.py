@@ -116,7 +116,8 @@ def skill_row(skill, review, nested_in: Optional[str] = None, outputs: Iterable[
     from dokimi.external.validate import name_risky_commands
 
     # An unloaded SKILL.md that is plain Markdown under OpenCode or an unsupported host is a warning or a note here, not a failed load (skill_format).
-    exempt = not skill.loaded and not_a_failed_load([f.code for f in review.findings] if review else [])  # before --ignore
+    exempt = (not skill.loaded and not skill.unlisted
+              and not_a_failed_load([f.code for f in review.findings] if review else []))  # before --ignore; a folder that cannot be listed is never exempt
     read = _listing_source(skill)
     preview = listing_preview(skill, read)
     listing_chars = listed_chars(review)

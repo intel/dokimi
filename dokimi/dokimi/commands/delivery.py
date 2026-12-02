@@ -7,6 +7,7 @@ import math
 from pathlib import Path
 
 from dokimi import artifacts, cli_output
+from dokimi.cli_model_ref import add_model_flag
 from dokimi.gate.delivery import evaluate
 from dokimi.llm import ANSWER_PROVIDERS
 from dokimi.harnesses.delivery import run
@@ -94,12 +95,11 @@ def register(sub: argparse._SubParsersAction) -> None:
             parser.add_argument("--" + flag, required=True, type=Path)
         if mode == "scan":
             adapter = parser.add_mutually_exclusive_group(required=True)
-            adapter.add_argument("--model", help="Pinned model for a one-turn shell consumer")
+            add_model_flag(adapter, "--model", dest="model", provider_dest="provider",
+                           providers=ANSWER_PROVIDERS, default_model=None, default_provider="openai",
+                           help="Pinned model for a one-turn shell consumer")
             adapter.add_argument(
                 "--fixture",
                 action="store_true",
                 help="Use recorded responses from the task catalog",
-            )
-            parser.add_argument(
-                "--provider", choices=ANSWER_PROVIDERS, default="openai"
             )

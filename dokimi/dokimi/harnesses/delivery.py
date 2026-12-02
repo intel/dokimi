@@ -21,6 +21,7 @@ from dokimi import docker_cmd, llm_cli, process
 from dokimi.container_policy import ContainerPolicy
 from dokimi.gate.delivery import compare_pairs, evaluate, score
 from dokimi.llm_json import extract_json_object
+from dokimi.llm_providers import ANSWER_PROVIDERS, PROVIDER_ALIASES
 from dokimi.files import InputError, read_json_input_bytes
 
 
@@ -347,6 +348,13 @@ def _scan_weights(catalog: dict, profile: str, tasks: dict, repeats: int) -> dic
     return weights
 
 
+def _scan_model_ref(model: str, provider: str | None) -> str:
+    prefix, slash, _ = model.partition("/")
+    if provider is None or (provider == "openai" and not (slash and prefix in (*ANSWER_PROVIDERS, *PROVIDER_ALIASES))):
+        return model  # OpenAI is the default and preserves bare LiteLLM routes such as deepseek/x.
+    return f"{provider}/{model}"
+
+
 def run(args: argparse.Namespace) -> dict:
     manifest, manifest_id = document(args.manifest)
     catalog, catalog_id = document(args.tasks)
@@ -432,7 +440,7 @@ def run(args: argparse.Namespace) -> dict:
     argv += ["--policy", str(args.policy)] if release else ["--corpus", str(args.corpus)]
     if not release:
         argv += (
-            ["--model", args.model, "--provider", args.provider] if args.model else ["--fixture"]
+            [f"--model={_scan_model_ref(args.model, args.provider)}"] if args.model else ["--fixture"]
         )
     return {
         "required": required if release else [],
