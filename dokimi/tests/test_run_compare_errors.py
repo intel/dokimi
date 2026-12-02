@@ -267,3 +267,19 @@ def test_strict_run_exits_2_when_a_band_metric_is_none(tmp_path, monkeypatch, ca
     assert code == 2
     err = capsys.readouterr().err
     assert err.startswith("Error: ") and "coverage" in err and "Traceback" not in err
+
+
+def test_run_refuses_a_nan_soft_floor_before_scoring(tmp_path, monkeypatch, capsys):
+    spec = tmp_path / "spec.yaml"
+    spec.write_text(_STRICT_BANDS.format(condition="coverage_below") +
+                    "future: {soft_gate: {enabled: true, min_score: .nan}}\n", encoding="utf-8")
+
+    def fail_if_run_started(*args, **kwargs):
+        pytest.fail("a bad soft floor should stop the run before discovering documents")
+
+    monkeypatch.setattr("dokimi.runner.run.discover_markdown", fail_if_run_started)
+    code = _main(monkeypatch, "docs", "check", "--root", str(tmp_path), "--spec", str(spec),
+                 "--out", str(tmp_path / "o.json"), "--out-md", str(tmp_path / "o.md"))
+    assert code == 2
+    assert capsys.readouterr().err == f"Error: {spec.resolve()}: future.soft_gate.min_score must be a finite number, got nan\n"
+    assert not (tmp_path / "o.json").exists()
