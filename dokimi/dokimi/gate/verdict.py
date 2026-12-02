@@ -159,12 +159,14 @@ class Verdict:
 def as_number(value: Any, where: str, *, threshold: bool = False, allow_inf: bool = False) -> float:
     """``value`` as a float, or :class:`~dokimi.utils.InputError` naming ``where`` (the spec key or diff field).
 
-    A non-numeric or null value is refused. A threshold (``threshold``) is also refused when NaN, since NaN
+    A non-numeric, null or boolean value is refused. A threshold (``threshold``) is also refused when NaN, since NaN
     compares false with everything and would pass a gate silently. An infinite threshold is refused unless
     ``allow_inf``, which accepts +inf only: a drop limit of +inf is one no drop reaches, so that grade is off,
     while -inf would grade every drop (a drop limit of -inf reads CRITICAL for any delta). A numeric string
     reads as its number, as ``float()`` always did.
     """
+    if isinstance(value, bool):
+        raise InputError(f"{where} must be a number, got {value!r}")
     try:
         number = float(value)
     except (TypeError, ValueError, OverflowError):

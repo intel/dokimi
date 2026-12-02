@@ -100,7 +100,7 @@ def test_a_disabled_gate_lists_a_carried_score_as_measured(kind):
 
 
 @pytest.mark.parametrize("kind", KINDS)
-@pytest.mark.parametrize("bad", ["high", None, [0.5], {"v": 0.5}, float("nan"), float("inf"), float("-inf")])
+@pytest.mark.parametrize("bad", ["high", None, [0.5], {"v": 0.5}, False, True, float("nan"), float("inf"), float("-inf")])
 def test_a_non_numeric_or_non_finite_min_score_is_refused_by_name(kind, bad):
     """A bad threshold is a spec error: InputError names the key, never a bare TypeError or a silent fail-closed."""
     with pytest.raises(InputError, match=rf"future\.{kind}_gate\.min_score must be"):
@@ -108,7 +108,7 @@ def test_a_non_numeric_or_non_finite_min_score_is_refused_by_name(kind, bad):
 
 
 @pytest.mark.parametrize("kind", KINDS)
-@pytest.mark.parametrize("bad", ["n/a", None, [0.5]])
+@pytest.mark.parametrize("bad", ["n/a", None, [0.5], False, True])
 def test_a_non_numeric_summary_score_is_refused_by_name(kind, bad):
     with pytest.raises(InputError, match="summary score must be a number"):
         check_gate({"score": bad}, _spec(kind), kind)

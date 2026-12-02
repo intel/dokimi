@@ -272,14 +272,14 @@ def test_a_nan_delta_grades_critical_not_ok(key):
 
 
 @pytest.mark.parametrize("key", ["score_drop_warn", "score_drop_critical", "metric_drop_warn", "metric_drop_critical"])
-@pytest.mark.parametrize("bad", ["high", None, float("nan"), float("-inf")])
+@pytest.mark.parametrize("bad", ["high", None, False, True, float("nan"), float("-inf")])
 def test_a_bad_regression_threshold_is_refused_by_name(key, bad):
     with pytest.raises(InputError, match=rf"thresholds\.regressions\.{key} must be"):
         detect_regressions({"score": -0.2}, {"thresholds": {"regressions": {key: bad}}})
 
 
 @pytest.mark.parametrize("key", ["score", "coverage"])
-@pytest.mark.parametrize("bad", ["bad", None, [0.1]])
+@pytest.mark.parametrize("bad", ["bad", None, [0.1], False, True])
 def test_a_non_numeric_diff_value_is_refused_by_name(key, bad):
     with pytest.raises(InputError, match=rf"diff {key} must be a number"):
         detect_regressions({key: bad}, {})
