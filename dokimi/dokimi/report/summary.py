@@ -18,6 +18,8 @@ import re
 from pathlib import Path
 from typing import Any
 
+from dokimi.dokimi_commit import is_commit
+
 SCHEMA_VERSION = "cli_output.v1"
 SUMMARY_SCHEMA = "report_summary.v1"
 _VERDICTS = ("pass", "fail", "inconclusive", "invalid", "infra_error")
@@ -125,15 +127,18 @@ def load(path: Path) -> tuple[dict[str, Any], dict[str, Any] | None]:
     row = _row(source, state, kind=doc["kind"], status=doc.get("status"), verdict=verdict, reason=reason,
                cost=cost, subjects=len(doc.get("subjects") or []))
     row["summary"] = _flat(doc.get("summary"))
+    commit = doc["summary"].get("dokimi_commit") if isinstance(doc.get("summary"), dict) else None
+    if is_commit(commit):
+        row["dokimi_commit"] = commit
     return row, doc
 
 
 def _flat(summary: Any, prefix: str = "") -> dict[str, Any]:
-    """The scalar values of a document's ``summary``, nested keys joined by ``.``; ``dokimi_version`` left out."""
+    """The scalar values of a document's ``summary``, nested keys joined by ``.``; ``dokimi_version`` and ``dokimi_commit`` left out."""
     out: dict[str, Any] = {}
     for key, value in (summary.items() if isinstance(summary, dict) else ()):
         name = f"{prefix}{key}"
-        if name == "dokimi_version":
+        if name in ("dokimi_version", "dokimi_commit"):
             continue
         if isinstance(value, dict):
             out.update(_flat(value, name + "."))
@@ -196,8 +201,11 @@ def _cell(value: Any) -> str:
 
 
 def render_markdown(summary: dict[str, Any]) -> str:
-    lines = [f"## dokimi summary: {summary['overall']}", "",
-             "| Check | Source | State | Verdict | Subjects | Spent / cap USD | Summary | Reason |",
+    commits = sorted({c["dokimi_commit"][:12] for c in summary["checks"] if c.get("dokimi_commit")})
+    lines = [f"## dokimi summary: {summary['overall']}", ""]
+    if commits:
+        lines += ["written by dokimi commit " + ", ".join(f"`{c}`" for c in commits), ""]
+    lines += ["| Check | Source | State | Verdict | Subjects | Spent / cap USD | Summary | Reason |",
              "|---|---|---|---|---|---|---|---|"]
     for c in summary["checks"]:
         money = "—" if c["spent_usd"] is None else (

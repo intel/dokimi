@@ -986,8 +986,19 @@ An artifact of a registered run kind carries the run's envelope right after its
 `schema_version` ([#277](https://github.com/intel/dokimi/issues/277)):
 
 ```json
-{"schema_version": "arms.v1", "run_id": "20261104T153012Z-1a2b3c4d", "dokimi_version": "0.1.0", ...}
+{"schema_version": "arms.v1", "run_id": "20261104T153012Z-1a2b3c4d", "dokimi_version": "0.1.0",
+ "dokimi_commit": "00a761c118c40cb92af62a419c9be6f528cd50d7", ...}
 ```
+
+- `dokimi_commit` is the 40-digit commit of the dokimi that wrote the file, so two reports of one
+  version (a `main` install is `0.2.0` before and after a release) say which dokimi wrote each
+  ([#1531](https://github.com/intel/dokimi/issues/1531)). It is the commit in the PEP 610
+  `direct_url.json` of an install from a VCS URL (`pip install "dokimi @ git+...@<sha>"`), else the
+  HEAD of the git checkout a source tree runs from (the `git_commit` of a `novelty` provenance
+  block), else `null`: an install from an index (PyPI) names none. The key is never required, so a
+  file written before it is valid. `plan_digest`, `headroom` and `novelty view` leave it out as they
+  leave out `run_id`. `--json` documents carry it as `summary.dokimi_commit`, and `report summary`
+  shows its first 12 digits above the table.
 
 - `run_id` is made once per process, when it is first needed (a CLI command makes it at start),
   from the UTC time and 8 random hex digits. So every artifact one process writes that carries the
