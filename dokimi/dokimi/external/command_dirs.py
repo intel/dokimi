@@ -60,6 +60,8 @@ def cwds(code: str) -> tuple[list[int], list[str | None]]:
     ``message="cd tools"`` and a ``#`` comment are data; a quote ends with its block, not its line. A subshell's
     ``cd`` and ``pushd`` end at its ``)``, and so do those of the program of ``sh -c '...'``, which is read as one.
     A ``)`` or a ``cd`` to an absolute, ``~`` or ``$VAR`` target makes an unknown directory known."""
+    # Inline spans share a directory but never share an open quote, like fenced blocks.
+    code = code.replace("\x01", "\0")
     code = SHELL_C.sub(r"\1(\3)", code)  # same length: the quotes become the subshell's parentheses
     ends: list[int] = []
     dirs: list[str | None] = ["."]
