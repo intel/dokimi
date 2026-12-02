@@ -717,6 +717,24 @@ def test_paths_that_are_one_name_once_unicode_normalized_are_refused(src, dst, t
     assert not (dst / "results").exists()
 
 
+@pytest.mark.parametrize("first, second", [("Sub/a.json", "sub/b.json"), ("d/\u00e9/a.json", "d/e\u0301/b.json")],
+                         ids=["case", "normalization"])
+def test_two_spellings_of_one_directory_are_refused(src, dst, tmp_path, monkeypatch, capsysbinary, first, second):
+    # macOS and Windows write both into one directory, so a second import would find a file it does not list
+    found = bundle.read(_export(monkeypatch, capsysbinary, tmp_path))
+    arms = found.files["arms.v1.json"]
+    bad = tmp_path / "spellings.tgz"
+    bad.write_bytes(_resigned(found, [{"kind": "arms", "path": first}, {"kind": "arms", "path": second}],
+                              {first: arms, second: arms}))
+
+    code, _, err = _import(monkeypatch, capsysbinary, dst, bad)
+
+    assert code == 2
+    one, two = sorted(path.rsplit("/", 1)[0] for path in (first, second))  # a bundle lists its files sorted
+    assert f"spells the directory {one} as {two}, which Windows and macOS read as one directory" in err
+    assert not (dst / "results").exists()
+
+
 def test_a_runs_root_that_cannot_be_made_exits_5_with_one_line(src, dst, tmp_path, monkeypatch, capsysbinary):
     # docs/runs.md exit codes: a run that could not be written exits 5 with a message, not a traceback
     path = _export(monkeypatch, capsysbinary, tmp_path)

@@ -119,6 +119,22 @@ def _check_paths(paths: Iterable[str], where: str) -> None:
         parent = next((folded[p] for p in parents if p in folded), None)
         if parent is not None:
             raise InputError(f"{where}: {plain(parent)} is a file, so {plain(path)} cannot be a file under it")
+    _check_directories(folded.values(), where)
+
+
+def _check_directories(paths: Iterable[str], where: str) -> None:
+    """Raise ``InputError`` for two spellings of one directory (``Sub/a.json``, ``sub/b.json``):
+    Windows and macOS make one directory of them, so the run read back would not have the bundle's
+    paths, and importing it again would refuse it."""
+    spelled: dict[str, str] = {}
+    for path in paths:
+        parts = path.split("/")[:-1]
+        for end in range(1, len(parts) + 1):
+            directory = "/".join(parts[:end])
+            other = spelled.setdefault(unicodedata.normalize("NFC", directory).casefold(), directory)
+            if other != directory:
+                raise InputError(f"{where}: {plain(path)} spells the directory {plain(other)} as "
+                                 f"{plain(directory)}, which Windows and macOS read as one directory")
 
 
 def _document(files: Mapping[str, bytes], path: str, kind: str, where: str) -> dict[str, Any]:
