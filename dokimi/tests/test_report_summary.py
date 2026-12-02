@@ -283,6 +283,62 @@ def test_repo_scan_subjects_put_each_failing_claim_at_its_file_and_line():
     assert [s["subject"] for s in subjects] == ["AGENTS.md", "CLAUDE.md"]
     (f,) = subjects[0]["findings"]
     assert (f["file"], f["line"], f["code"]) == ("AGENTS.md", 4, "fail_missing") and subjects[1]["findings"] == []
+    assert f["level"] == "warn"
+
+
+def _claim(status: str, line: int = 4, **extra) -> dict:
+    return {"file": "AGENTS.md", "line": line, "status": status, "kind": "path", "claim": "dist/x", "why": "tried dist/x",
+            **extra}
+
+
+def test_an_unresolved_claim_is_an_info_finding_with_a_failing_claims_message_and_code():
+    from dokimi.commands.repo_scan import scan_subjects
+
+    long = "p/" * 60
+    claims = [_claim("unresolved"), _claim("unresolved_identifier", 5, kind="identifier", claim=long, why="not in tree"),
+              _claim("unresolved_ignored", 6), _claim("ok", 7), _claim("ok_stem", 8),
+              _claim("fail_missing", 9), _claim("fail_missing", 10, baselined=True)]
+    (subject,) = scan_subjects({"files": ["AGENTS.md"], "claims": claims})
+    got = [(f["level"], f["code"], f["line"], f["message"]) for f in subject["findings"]]
+    assert subject["verdict"] is None
+    assert got == [
+        ("info", "unresolved", 4, "path: `dist/x`: tried dist/x"),
+        ("info", "unresolved_identifier", 5, f"identifier: `{long[:80]}`: not in tree"),
+        ("warn", "fail_missing", 9, "path: `dist/x`: tried dist/x"),
+        ("info", "fail_missing", 10, "path: `dist/x`: tried dist/x (known: in the baseline)")]
+
+
+def _scan_doc(tmp_path, claims):
+    from dokimi.commands.repo_scan import scan_subjects
+
+    payload = {"files": ["AGENTS.md"], "claims": claims}
+    doc = cli_output.envelope("repo scan", subjects=scan_subjects(payload))
+    assert schema_errors("cli_output.v1", doc) == []
+    p = tmp_path / "scan.json"
+    p.write_text(json.dumps(doc), encoding="utf-8")
+    return summarize([str(p)])
+
+
+def test_unresolved_findings_render_as_notice_and_note_and_change_no_verdict(tmp_path):
+    summary = _scan_doc(tmp_path, [_claim("unresolved")])
+    bare = _scan_doc(tmp_path, [])
+    assert "::notice file=AGENTS.md,line=4,title=repo scan unresolved::AGENTS.md: path: `dist/x`: tried dist/x" in \
+        render(summary, "annotations").splitlines()
+    (result,) = json.loads(render(summary, "sarif"))["runs"][0]["results"]
+    assert result["level"] == "note" and result["ruleId"].endswith("/unresolved")
+    assert "| AGENTS.md | repo scan | info | AGENTS.md:4 | unresolved |" in render(summary, "markdown")
+    assert (summary["overall"], [c["state"] for c in summary["checks"]]) == (bare["overall"], [c["state"] for c in bare["checks"]])
+    assert [s["verdicts"] for s in summary["subjects"]] == [s["verdicts"] for s in bare["subjects"]]
+
+
+def test_a_long_list_of_unresolved_claims_is_capped_by_the_summary(tmp_path):
+    from dokimi.report.summary import MAX_LISTED
+
+    n = MAX_LISTED + 3
+    summary = _scan_doc(tmp_path, [_claim("unresolved", i + 1) for i in range(n)])
+    md = render(summary, "markdown")
+    assert md.count("| unresolved |") == MAX_LISTED and "3 more findings" in md
+    assert render(summary, "annotations").count("::notice") == n
 
 
 # --- review round: what a bad input or a second document of one kind must not hide ---

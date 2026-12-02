@@ -287,21 +287,36 @@ def baseline_from(args: argparse.Namespace, payload: dict) -> None:
     apply_baseline(payload, doc, args.baseline)
 
 
+def _claim_finding(claim: dict, severity: str) -> dict:
+    """The finding of one claim: its status as the code, `<kind>: `<claim>`: <why>` as the message, at its file and line."""
+    from dokimi.cli_output import finding
+
+    line = claim.get("line") if isinstance(claim.get("line"), int) and claim["line"] >= 1 else None
+    message = f"{claim.get('kind')}: `{str(claim.get('claim'))[:80]}`: {claim.get('why')}"
+    if claim.get("baselined"):
+        message += " (known: in the baseline)"
+    return finding(severity, str(claim.get("status")), message, str(claim.get("file")), line)
+
+
 def scan_subjects(payload: dict) -> list[dict]:
-    """One report-only subject per guidance file; each failing claim is a finding at its file and line."""
+    """One report-only subject per guidance file; a failing claim is a `warn` finding at its file and line.
+
+    A claim that is `unresolved` and not `unresolved_ignored` is an `info` finding, so the summary and the annotations
+    name it; no verdict follows from either.
+    """
     from dokimi.cli_output import finding
 
     by_file: dict[str, list[dict]] = {}
     for claim in payload.get("claims") or []:
-        if str(claim.get("status", "")).split("_", 1)[0] != "fail":
+        status = str(claim.get("status", ""))
+        cls = status.split("_", 1)[0]
+        if cls == "fail":
+            severity = "info" if claim.get("baselined") else "warn"
+        elif cls == "unresolved" and status != "unresolved_ignored":
+            severity = "info"
+        else:
             continue
-        file = str(claim.get("file"))
-        line = claim.get("line") if isinstance(claim.get("line"), int) and claim["line"] >= 1 else None
-        message = f"{claim.get('kind')}: `{str(claim.get('claim'))[:80]}`: {claim.get('why')}"
-        if claim.get("baselined"):
-            message += " (known: in the baseline)"
-        by_file.setdefault(file, []).append(
-            finding("info" if claim.get("baselined") else "warn", str(claim.get("status")), message, file, line))
+        by_file.setdefault(str(claim.get("file")), []).append(_claim_finding(claim, severity))
     files = [str(f.get("path", f)) if isinstance(f, dict) else str(f) for f in payload.get("files") or []]
     names = sorted(set(files) | set(by_file))
     if names:
