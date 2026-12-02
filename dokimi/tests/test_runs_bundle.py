@@ -711,3 +711,29 @@ def test_export_refuses_a_run_whose_bundle_json_is_past_the_size_import_reads(sr
     monkeypatch.setattr(bundle, "_MAX_MANIFEST", size)  # at the cap, export and import both take it
     code, _, err = _import(monkeypatch, capsysbinary, dst, _export(monkeypatch, capsysbinary, tmp_path))
     assert code == 0, err
+
+
+def _rekinded(found: bundle.Bundle, kind: str) -> bytes:
+    record = json.loads(found.files["run.json"])
+    record["artifacts"] = [{**a, "kind": kind} if a["kind"] == "arms" else a for a in record["artifacts"]]
+    return _rebuilt(found, {**found.files, "run.json": json.dumps(record).encode()})
+
+
+@pytest.mark.parametrize("make, message", [
+    (lambda found: _rebuilt(found, {**found.files, "notes.sh": b"#!/bin/sh\necho unchecked\n"}),
+     "notes.sh is not an artifact run.json lists"),
+    (lambda found: _rekinded(found, "nonesuch"), "run.json lists an artifact of the unknown kind 'nonesuch'"),
+    (lambda found: _resigned(found, [{"kind": "arms", "path": "arms.v1.json"}]), "run.json lists one path twice"),
+])
+def test_a_resigned_run_json_that_does_not_match_its_files_is_refused(src, dst, tmp_path, monkeypatch,
+                                                                       capsysbinary, make, message):
+    # docs/runs.md: run.json lists exactly the bundle's files, each a valid artifact of a known kind
+    found = bundle.read(_export(monkeypatch, capsysbinary, tmp_path))
+    bad = tmp_path / "relisted.tgz"
+    bad.write_bytes(make(found))
+
+    code, _, err = _import(monkeypatch, capsysbinary, dst, bad)
+
+    assert code == 2
+    assert message in err
+    assert not (dst / "results").exists()
