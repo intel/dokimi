@@ -90,6 +90,8 @@ Registries, bundled in the package (`dokimi/dokimi/`) so they ship in the wheel:
 - `dokimi/dokimi/config/products.yaml`: LLM/runtime config for the eval track;
   its product identity follows `products.yaml` (`config_check` fails on drift).
 
+`dokimi/docs/coding-harnesses.md` describes the external task and checker contract of `dokimi agent run`. `dokimi agent replay --help` describes the offline November pilot replay.
+
 ## Persisted formats
 
 - Every artifact format is a versioned JSON Schema in

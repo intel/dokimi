@@ -12,17 +12,29 @@ from __future__ import annotations
 
 import re
 from bisect import bisect_right
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
-from functools import cache, partial
+from functools import cached_property
 from html import unescape
 from pathlib import Path
+from typing import Protocol
 from urllib.parse import unquote
 
 import yaml
 
 from dokimi.code_spans import LINE_BREAK, CodeSpan, CodeSpanScanner
 from dokimi.digest_entries import listed_entries
+from dokimi.memory.blocks import (
+    FENCE as _FENCE,
+    close_ahead,
+    closes_fence,
+    fence_opener,
+    indented_code,
+    resume_comment,
+    span_closes_ahead,
+    span_end,
+)
+from dokimi.memory.titles import title_spans
 
 INDEX_NAME = "MEMORY.md"
 ARCHIVE_DIR = "archive"
@@ -38,20 +50,12 @@ _EMPTY_LINK = re.compile(r"\]\(\s*(?:<>\s*)?\)")  # [t]() is an inline link with
 _ENTITY = re.compile(r"&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});")  # a reference ends in a semicolon
 _MD_ESCAPE = re.compile(r"\\([!-/:-@\[-`{-~])")
 _WIKILINK = re.compile(r"\[\[([^\]\n]+)\]\]")
-_FENCE = re.compile(r" {0,3}(`{3,}|~{3,})")
 _SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]+:")  # two letters or more, so a drive path like C:\\x is not a scheme
-_LIST_ITEM = re.compile(r" *(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)")
-_BLOCK_START = re.compile(r" {0,3}(?:#{1,6}(?:[ \t]|$)|>)")
 _BACKTICK_RUN = re.compile(r"(?<!`)`+(?!`)")
 _BLANKS = re.compile(_WS)
+_FILL = "\x00"  # a blank of the line a link is read on: no space, bracket, parenthesis, quote, backtick or angle bracket, so a blanked span is text there
 _ANGLE_LINK = re.compile(r"\]\(" + _WS + r"<[^<>\n]*>(?:\s+(?:\"[^\"]*\"|'[^']*'|\([^()]*\)))?" + _WS + r"\)")  # the title grammar of _MD_LINK
 _TITLE_CLOSED = re.compile(r"[ \t]+(?:\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|\((?:\\.|[^()\\])*\))\s*$")
-_TITLE_CLOSER = {'"': '"', "'": "'", "(": ")"}
-_TITLE_BODY = {  # what _TITLE_CLOSED reads between the opener and the closer, one line at a time
-    '"': re.compile(r"(?:\\.|[^\"\\])*"),
-    "'": re.compile(r"(?:\\.|[^'\\])*"),
-    "(": re.compile(r"(?:\\.|[^()\\])*"),
-}
 
 
 class MemoryStoreError(ValueError):
@@ -114,18 +118,26 @@ class MemoryStore:
         """
         if self.index is None:
             return []
-        lines = prose_lines(self.index.text)  # blanked to the same columns, so a label is read from the raw text
         source = self.index.text.split("\n")
+        lines, filled = _blank_blocks(source)  # blanked to the same columns, so a label is read from the raw text
         defs = _definitions(lines)
-        used = _used_labels(lines, source, defs)
+        used = _used_labels(filled, source, defs)
         found: list[tuple[int, str, bool]] = []
-        text = "\n".join(lines)
+        text = "\n".join(filled)  # a blanked span is text to a link, not a space that ends its destination
+        raw = "\n".join(source)
         starts = [m.start() for m in re.finditer("\n", text)]  # a link may run over a line break: find its line by offset
         begin = [0, *(s + 1 for s in starts)]
-        titles = _title_spans(lines, begin, defs)  # a closed title holds no link
-        for m in _MD_LINK.finditer(text):
-            if _has_opener(text, m.start()) and not any(lo <= m.start() < hi for lo, hi in titles):
-                found.append((bisect_right(starts, m.start()) + 1, m.group(1), True))
+        titles = title_spans(lines, begin, defs)  # a closed title holds no link
+        matches = list(_MD_LINK.finditer(text))
+        opened = _closing_openers(text, {m.start() for m in matches})
+        title_starts, title_ends = _merged(titles)
+
+        def live(at: int) -> bool:
+            i = bisect_right(title_starts, at) - 1
+            return at in opened and not (i >= 0 and at < title_ends[i])
+
+        for link in _links(matches, raw, live):
+            found.append((bisect_right(starts, link.start()) + 1, link.group(1), True))
         defined: set[str] = set()
         for k, m in sorted(defs.items()):  # the first definition of a label is the one Markdown uses
             label = _label(source[k][m.start(1):m.end(1)])
@@ -146,34 +158,39 @@ class MemoryStore:
 
 def prose_lines(text: str) -> list[str]:
     """The lines of ``text`` with fenced blocks, HTML comments and code spans blanked: no link lives there."""
-    return _blank_blocks(text.split("\n"))
+    return _blank_blocks(text.split("\n"))[0]
 
 
-def _blank_blocks(lines: list[str]) -> list[str]:
-    """The lines with fenced and indented code, HTML comments and code spans blanked to spaces, so every column keeps its place.
+def _blank_blocks(lines: list[str]) -> tuple[list[str], list[str]]:
+    """``(blanked, filled)``: the lines with fenced and indented code, HTML comments and code spans blanked to spaces, so every column keeps its place.
+
+    ``filled`` is the same with each blank inside a line as ``_FILL``: the text a link is matched on, where a blanked span is text.
 
     One scan, so whichever opens first holds the lines after it. A comment that opens a line (up to three
     spaces in) runs to its ``-->``, blank lines included, or to the end of the text. One opened mid-line
     needs a ``-->`` in its paragraph and ends at a blank line, a fence or the next block start.
     """
     out: list[str] = []
+    filled: list[str] = []  # the same lines with a blanked span as ``_FILL``, the paragraph above that a link is read on
     fence = ""
     comment = ""  # "", or the kind of the comment the scan is inside: "block" or "inline"
     span = ""  # the backtick run of a code span that runs on over the line break
     in_list = False
     code = False  # the previous line was an indented code line
-    close_ahead = _close_ahead(lines)
-    start = 0  # the line the paragraph of line i begins at
+    closes = close_ahead(lines)
+    above = _Above(filled)
     for i, line in enumerate(lines):
-        start = _paragraph_start(lines, i, start)
-        opener = _fence_opener(line)
+        filled.extend(out[len(filled):])  # a line blanked whole keeps its spaces: it starts a block of its own
+        above.reach(lines, i)
+        opener = fence_opener(line)
         if fence:
-            if _closes_fence(line, fence):
+            if closes_fence(line, fence):
                 fence = ""
             out.append(" " * len(line))
             continue
+        source = line
         if comment:
-            rest, comment, opener = _resume_comment(line, comment, opener)
+            rest, comment, opener = resume_comment(line, comment, opener)
             if rest is None:
                 out.append(" " * len(line))
                 continue
@@ -184,31 +201,44 @@ def _blank_blocks(lines: list[str]) -> list[str]:
             continue
         pos = 0
         if span:
-            pos = _span_end(line, span)
+            pos = span_end(line, span)
             if pos < 0:
                 out.append(" " * len(line))
                 continue
             line = " " * pos + line[pos:]
             span = ""
-        in_list, code, hidden = _indented_code(lines, i, in_list, code and not pos)
+        in_list, code, hidden = indented_code(lines, i, in_list, code and not pos)  # mutation-ok[drop-clause]: a span is open only after a prose line, which clears ``code``
         if hidden and not pos:
             out.append(" " * len(line))
             continue
-        above = cache(partial(_paragraph_above, out, start, i))  # joined only when a link check reads it, and once
-        line, comment, run = _blank_inline(line, close_ahead[i], pos, above)
+        line, comment, run = _blank_inline(line, closes[i], pos, above)
         line, span = _open_span(lines, i, line, run)
         out.append(line)
+        filled.append(_fill_blanks(source, line))
+    filled.extend(out[len(filled):])
+    return out, filled
+
+
+def _links(matches: Iterable[re.Match], raw: str, live: Callable[[int], bool] = lambda _: True) -> list[re.Match]:
+    """The links of ``matches`` (read on the filled text) that ``raw`` holds at the same offset, each matched on ``raw``.
+
+    A span is text to the filled match, but its backticks are plain characters of a destination. A raw link may
+    run past its filled match: a later match inside it is part of that destination, not a link.
+    """
+    out: list[re.Match] = []
+    end = 0
+    for m in matches:
+        if m.start() >= end and live(m.start()) and (link := _MD_LINK.match(raw, m.start())) is not None:
+            out.append(link)
+            end = link.end()
     return out
 
 
-def _resume_comment(line: str, comment: str, opener: str) -> tuple[str | None, str, str]:
-    """``(line, comment, opener)`` for a line met inside a comment; ``line`` is None while the comment holds all of it."""
-    if comment == "inline" and _paragraph_break(line):  # a blank line, a fence or a block start ends it
-        return line, "", opener
-    end = line.find("-->")
-    if end < 0:
-        return None, comment, opener
-    return " " * (end + 3) + line[end + 3:], "", ""  # the text after the close is prose, not a fence
+def _fill_blanks(source: str, blanked: str) -> str:
+    """``blanked`` with each space that replaced a non-space of ``source`` as ``_FILL``."""
+    if blanked == source:
+        return blanked
+    return "".join(_FILL if b == " " and not s.isspace() else b for s, b in zip(source, blanked, strict=True))
 
 
 def _code_span(line: str, pos: int, scan: CodeSpanScanner | None = None) -> CodeSpan | None:
@@ -225,50 +255,128 @@ def _code_span(line: str, pos: int, scan: CodeSpanScanner | None = None) -> Code
     return None
 
 
-def _title_spans(lines: list[str], begin: list[int], defs: dict[int, re.Match]) -> list[tuple[int, int]]:
-    """The offsets in the joined text of each definition's title, for a title closed on its line or the next."""
-    out = []
-    for k, d in defs.items():
-        joined = d.end() > len(lines[k])  # the destination, and so the title, is on line k + 1
-        col = d.end(2) - (len(lines[k]) + 1 if joined else 0)
-        if (last := _title_last_line(lines, k + joined, col)) is not None:
-            out.append((begin[k] + d.end(2), begin[last] + len(lines[last])))
-    return out
-
-
-def _title_last_line(lines: list[str], row: int, col: int) -> int | None:
-    """The line where the title that starts after ``col`` on ``lines[row]`` closes, as ``_TITLE_CLOSED`` reads it.
-
-    Each line is read once, up to a blank line. The first closer decides: only blanks may follow it on its line.
-    """
-    rest = lines[row][col:]
-    text = rest.lstrip(" \t")  # the destination ends at a blank, so the opener follows one
-    if text[:1] not in _TITLE_CLOSER:
-        return None
-    body, closer = _TITLE_BODY[text[0]], _TITLE_CLOSER[text[0]]
-    pos = col + len(rest) - len(text) + 1
-    while True:
-        line = lines[row]
-        stop = body.match(line, pos).end()  # type: ignore[union-attr]  # the body may be empty: it always matches
-        if stop < len(line):  # a closer, or what no title holds: a `(`, or a backslash that ends the line
-            return row if line[stop] == closer and not line[stop + 1:].strip() else None
-        row += 1
-        if row == len(lines) or not lines[row].strip():
-            return None
-        pos = 0
-
-
-def _angle_link_end(line: str, pos: int, before: str = "") -> int | None:
+def _angle_link_end(line: str, pos: int, before: str | _Above = "") -> int | None:
     """End, on ``line``, of the ``](<...>)`` link whose destination holds ``pos``: a backtick there is text, and opens no span.
 
     Its ``]`` must close an opener in the paragraph, which may begin on the lines above (``before``).
     """
-    head = before + "\n" if before else ""
-    text = head + line
-    p = len(head) + pos
-    i = text.rfind("](", 0, p)
-    end = _LinkCache(final=True).end(lambda: text, i, p) if i >= 0 else None
-    return end - len(head) if end is not None else None
+    above = _above(before)
+    found = line.rfind("](", 0, pos)
+    at = above.head + found if found >= 0 else above.last_open
+    if at is None:
+        return None
+    # mutation-ok[flip-bool]: the cache lives for this one call, and ``final`` only marks a ``](`` dead for the next
+    end = _LinkCache(final=True).end(lambda: _Text(above, line), at, above.head + pos)
+    return end - above.head if end is not None else None
+
+
+class _Above:
+    """The blanked lines above a line in its paragraph: the shared list ``rows``, which ends there, from ``start``.
+
+    The text a link check reads is ``"\\n".join(rows)``, a newline and the line. This keeps what a check needs of
+    it as the scan goes (the offset of each row, the last ``](`` whose link the rows have not settled), so the
+    rows are never joined or scanned per line.
+    """
+
+    def __init__(self, rows: list[str]) -> None:
+        self.rows = rows
+        self.start = 0
+        self.begins = [0]  # the offset of each row scanned in the text, then of the line after them
+        self._open: int | None = None  # the offset of the last ``](`` in the rows scanned, until a read settles its link
+        self._open_row = 0  # its row, counted from ``start``  # mutation-ok[bump-int,delete-statement]: read only once _open is set, with the row
+
+    @classmethod
+    def of(cls, before: str) -> _Above:
+        # mutation-ok[take-branch]: a leading empty row only moves every offset by one
+        above = cls(before.split("\n") if before else [])
+        above.sync()
+        return above
+
+    @property
+    def head(self) -> int:
+        """The offset of the line in the text."""
+        return self.begins[-1]
+
+    def reach(self, lines: list[str], i: int) -> None:
+        """Move to line ``i``: a raw blank line or a fence line above it ends the paragraph; a line blanked to spaces does not."""
+        if i and (not lines[i - 1].strip() or _FENCE.match(lines[i - 1])):  # mutation-ok[drop-clause]: a reset at line 0 changes nothing
+            self.start = i
+            self.begins = [0]
+            self._open = None
+        self.sync()
+
+    def sync(self) -> None:
+        """Scan the rows not scanned yet, once each."""
+        for j in range(self.start + len(self.begins) - 1, len(self.rows)):
+            row = self.rows[j]
+            if (k := row.rfind("](")) >= 0:
+                self._open = self.begins[-1] + k
+                self._open_row = j - self.start
+            self.begins.append(self.begins[-1] + len(row) + 1)
+
+    @property
+    def last_open(self) -> int | None:
+        """The offset of the last ``](`` in the rows whose link they do not settle, or ``None``.
+
+        A line that reads no link (no backtick, no ``](``) never asks, so it never joins the rows.
+        """
+        self._settle()
+        return self._open
+
+    def _settle(self) -> None:
+        """Drop the last ``](`` once the rows alone decide its link: it closes in them, or what follows the ``](`` is no ``<``.
+
+        Text added after the rows cannot change either answer, and a link that ends in the rows ends before any line
+        below them, so no line reads it again. A link still open stays, and is read from its own row on.
+        """
+        if self._open is None:
+            return
+        tail = "\n".join(self.rows[self.start + self._open_row:])
+        i = self._open - self.begins[self._open_row]
+        if _ANGLE_LINK.match(tail, i):
+            self._open = None
+        elif (j := _BLANKS.match(tail, i + 2).end()) < len(tail) and tail[j] != "<":  # type: ignore[union-attr]  # _BLANKS matches the empty string
+            self._open = None
+
+
+def _above(before: str | _Above) -> _Above:
+    return before if isinstance(before, _Above) else _Above.of(before)
+
+
+class _Text:
+    """The text of the paragraph above and ``line``, read by offset without joining the rows."""
+
+    def __init__(self, above: _Above, line: str) -> None:
+        self.above = above
+        self.line = line
+
+    def __getitem__(self, i: int) -> str:
+        above = self.above
+        if i >= above.head:
+            return self.line[i - above.head]
+        t = bisect_right(above.begins, i) - 1
+        row = above.rows[above.start + t]
+        return row[i - above.begins[t]] if i - above.begins[t] < len(row) else "\n"
+
+    def tail(self, i: int) -> tuple[str, int]:
+        """The text from the row that holds offset ``i`` to the end of the line, and the offset of that row."""
+        above = self.above
+        if i >= above.head:
+            return self.line, above.head
+        t = bisect_right(above.begins, i) - 1
+        return "\n".join(above.rows[above.start + t:]) + "\n" + self.line, above.begins[t]
+
+    def pieces(self, close: int) -> Iterator[str]:
+        """The text before offset ``close``, one row at a time, the last first; the row ``close`` is on stops at it."""
+        above = self.above
+        if close >= above.head:
+            yield self.line[:close - above.head]
+            t = len(above.begins) - 1
+        else:
+            t = bisect_right(above.begins, close) - 1
+            yield above.rows[above.start + t][:close - above.begins[t]]
+        for j in range(above.start + t - 1, above.start - 1, -1):
+            yield above.rows[j]
 
 
 class _LinkCache:
@@ -286,7 +394,7 @@ class _LinkCache:
         self._opened: set[int] = set()
         self._ends: dict[int, int] = {}
 
-    def end(self, text_of: Callable[[], str], i: int, p: int) -> int | None:
+    def end(self, text_of: Callable[[], _Text], i: int, p: int) -> int | None:
         """The end of the link the ``](`` at ``i`` starts when it is past ``p``; ``text_of`` builds the text, only when it is read."""
         if i in self._dead:
             return None
@@ -298,39 +406,35 @@ class _LinkCache:
                 self._dead.add(i)
                 return None
             self._opened.add(i)
-        m = _ANGLE_LINK.match(text, i)
+        tail, shift = text.tail(i)  # the ``](`` and what follows it: the rows above it are not read
+        m = _ANGLE_LINK.match(tail, i - shift)
         if m:
-            self._ends[i] = m.end()
-            return m.end() if m.end() > p else None
-        blanks = _BLANKS.match(text, i + 2)
-        j = blanks.end() if blanks else i + 2
-        if self.final or (j < p and not text.startswith("<", j)):
+            self._ends[i] = m.end() + shift
+            return self._ends[i] if self._ends[i] > p else None
+        blanks = _BLANKS.match(tail, i - shift + 2)  # mutation-ok[swap-addsub]: a wrong j only marks the ``](`` dead later or never
+        # mutation-ok[take-branch]: _BLANKS matches the empty string, so there is always a match
+        j = blanks.end() if blanks else i - shift + 2
+        # mutation-ok[drop-clause]: a ``](`` not marked dead is read again, with the same answer
+        if self.final or (j + shift < p and not tail.startswith("<", j)):
             self._dead.add(i)
         return None
 
 
-def _paragraph_start(lines: list[str], i: int, start: int) -> int:
-    """The line the paragraph of line ``i`` begins at, given ``start`` for line ``i - 1``: a raw blank line or fence ends one."""
-    return i if i and (not lines[i - 1].strip() or _FENCE.match(lines[i - 1])) else start
+def _unpaired_run(line: str, before: str | _Above = "", linked: str | None = None) -> re.Match | None:
+    """The first backtick run left on ``line`` whose first backtick is not escaped and not in a ``<...>`` destination.
 
-
-def _paragraph_above(out: list[str], start: int, i: int) -> str:
-    """The blanked lines of the paragraph that starts at line ``start``, up to line ``i``, joined."""
-    return "\n".join(out[start:i])
-
-
-def _unpaired_run(line: str, before: str | Callable[[], str] = "") -> re.Match | None:
-    """The first backtick run left on ``line`` whose first backtick is not escaped and not in a ``<...>`` destination."""
-    if not _BACKTICK_RUN.search(line):
-        return None  # the paragraph above is read only for a run
-    before = before() if callable(before) else before
-    head = before + "\n" if before else ""
-    text = head + line
-    opens = [m.start() for m in re.finditer(r"\]\(", text)]
+    The links are read on ``linked``, the line with a blank as ``_FILL``, not as a space (``line`` when None).
+    """
+    if "`" not in line:
+        return None
+    above = _above(before)
+    read = line if linked is None else linked
+    text = _Text(above, read)
+    opens = ([] if above.last_open is None else [above.last_open]) + [above.head + m.start() for m in re.finditer(r"\]\(", read)]
     links = _LinkCache(final=True)
 
     def in_link(pos: int) -> bool:
-        p = len(head) + pos
+        p = above.head + pos
         k = bisect_right(opens, p - 2) - 1
         return k >= 0 and links.end(lambda: text, opens[k], p) is not None
 
@@ -339,64 +443,9 @@ def _unpaired_run(line: str, before: str | Callable[[], str] = "") -> re.Match |
 
 def _open_span(lines: list[str], i: int, line: str, run: re.Match | None) -> tuple[str, str]:
     """``(line, span)``: an unpaired backtick run that closes in a later line of its paragraph blanks the rest of ``line``."""
-    if run and _span_closes_ahead(lines, i, run.group()):
+    if run and span_closes_ahead(lines, i, run.group()):
         return line[:run.start()] + " " * (len(line) - run.start()), run.group()
     return line, ""
-
-
-def _span_end(line: str, span: str) -> int:
-    """The offset just past the backtick run ``span`` that closes a code span on ``line``, or -1."""
-    closer = re.search(r"(?<!`)" + span + r"(?!`)", line)
-    return closer.end() if closer else -1
-
-
-def _indented_code(lines: list[str], i: int, in_list: bool, code: bool) -> tuple[bool, bool, bool]:
-    """``(in_list, code, hidden)`` after line ``i``: an indented line outside a list item, after a blank line or code, is code."""
-    line = lines[i]
-    if not line.strip():
-        return in_list, code, False
-    prev_blank = i == 0 or not lines[i - 1].strip()
-    if _LIST_ITEM.match(line) and (in_list or not line.startswith(("    ", "\t")) or not (prev_blank or code)):
-        in_list = True
-    elif line[0] not in " \t" and (prev_blank or _BLOCK_START.match(line)):
-        in_list = False
-    hidden = not in_list and line.startswith(("    ", "\t")) and (prev_blank or code)
-    return in_list, hidden, hidden
-
-
-def _paragraph_break(line: str) -> bool:
-    """Whether ``line`` ends the paragraph before it: blank, a fence, a list item, a heading or a quote."""
-    return not line.strip() or bool(_fence_opener(line) or _LIST_ITEM.match(line) or _BLOCK_START.match(line))
-
-
-def _close_ahead(lines: list[str]) -> list[bool]:
-    """For each line, whether a ``-->`` follows it in the same paragraph."""
-    ahead = [False] * len(lines)
-    seen = False
-    for i in range(len(lines) - 1, -1, -1):
-        ahead[i] = seen
-        if _paragraph_break(lines[i]):
-            seen = False
-        elif "-->" in lines[i]:
-            seen = True
-    return ahead
-
-
-def _span_closes_ahead(lines: list[str], i: int, run: str) -> bool:
-    """Whether a backtick run of the length of ``run`` closes the code span it opens on line ``i``, within its paragraph."""
-    closer = re.compile(r"(?<!`)" + run + r"(?!`)")
-    for line in lines[i + 1:]:
-        if _paragraph_break(line):
-            return False
-        if closer.search(line):
-            return True
-    return False
-
-
-def _closes_fence(line: str, fence: str) -> bool:
-    """Whether ``line`` closes the fence ``fence``: the same character, at least as long, nothing after it."""
-    m = _FENCE.match(line)
-    return bool(m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) and not line[m.end():].strip())
 
 
 class _BlankedLine:
@@ -406,13 +455,11 @@ class _BlankedLine:
     reads the text before it, and it builds the blanked line when a ``](`` the blanks left may open a link.
     """
 
-    def __init__(self, line: str, before: str | Callable[[], str]) -> None:
+    def __init__(self, line: str, above: _Above) -> None:
         self.line = line
-        self.before = before
+        self.above = above
         self.ranges: list[tuple[int, int]] = []
-        self._prefix_text = ""  # the paragraph above, newline-terminated, built once, when a blank or a link check first reads it
-        self._head = 0
-        self._found: list[int] | None = None
+        self._head = above.head
         self._next = 0
         self._last: int | None = None  # the last ``](`` before the scan point that no blank touched
         self._links = _LinkCache(final=False)
@@ -420,39 +467,35 @@ class _BlankedLine:
         self._ends = 0
         self._seen = 0
 
-    def _opens(self) -> list[int]:
-        if self._found is None:
-            before = self.before() if callable(self.before) else self.before
-            self._prefix_text = before + "\n" if before else ""
-            self._head = len(self._prefix_text)
-            self._found = [m.start() for m in re.finditer(r"\]\(", self._prefix_text + self.line)]
-        return self._found
+    @cached_property
+    def _found(self) -> list[int]:
+        """The offsets of the ``](`` the scan may need, read only when a span is found: the open one above, then the line's."""
+        above = self.above.last_open
+        return ([] if above is None else [above]) + [self._head + m.start() for m in re.finditer(r"\]\(", self.line)]
 
     def _advance(self, upto: int) -> None:
-        found = self._opens()
-        while self._next < len(found) and found[self._next] + 2 <= upto + self._head:
-            self._last = found[self._next]
+        while self._next < len(self._found) and self._found[self._next] + 2 <= upto + self._head:
+            self._last = self._found[self._next]
             self._next += 1
 
     def blank(self, start: int, end: int) -> None:
         self._advance(start)
-        found = self._opens()
-        while self._next < len(found) and found[self._next] < end + self._head:
+        while self._next < len(self._found) and self._found[self._next] < end + self._head:
             self._next += 1  # a ``](`` the blank touches is gone
         self.ranges.append((start, end))
 
-    def text(self, upto: int | None = None) -> str:
-        """The blanked line, or its first ``upto`` characters, joined from the ranges in one pass."""
+    def text(self, upto: int | None = None, fill: str = " ") -> str:
+        """The blanked line, or its first ``upto`` characters, joined from the ranges in one pass; a blank is ``fill`` per column."""
         line = self.line if upto is None else self.line[:upto]
         chunks, prev = [], 0
         for a, b in self.ranges:
-            chunks += [line[prev:a], " " * (b - a)]
+            chunks += [line[prev:a], fill * (b - a)]
             prev = b
         return "".join(chunks) + line[prev:]
 
     def _so_far(self) -> str:
         for a, b in self.ranges[self._seen:]:  # the ranges blanked since the last call extend the prefix
-            self._prefix += self.line[self._ends:a] + " " * (b - a)
+            self._prefix += self.line[self._ends:a] + _FILL * (b - a)
             self._ends = b
         self._seen = len(self.ranges)
         return self._prefix + self.line[self._ends:]
@@ -462,23 +505,22 @@ class _BlankedLine:
         self._advance(pos)
         if self._last is None:
             return None
-        end = self._links.end(lambda: self._prefix_text + self._so_far(), self._last, self._head + pos)
+        end = self._links.end(lambda: _Text(self.above, self._so_far()), self._last, self._head + pos)
         return end - self._head if end is not None else None
 
 
-def _blank_inline(
-    line: str, closes_ahead: bool, pos: int = 0, before: str | Callable[[], str] = ""
-) -> tuple[str, str, re.Match | None]:
+def _blank_inline(line: str, closes_ahead: bool, pos: int = 0, before: str | _Above = "") -> tuple[str, str, re.Match | None]:
     """Blank the code spans and the comments of ``line``, left to right: whichever starts first holds the text after it.
 
-    ``before`` is the paragraph above, or a call that builds it: it is called only when a link check needs it.
+    ``before`` is the paragraph above, as a string or an ``_Above``.
 
     Returns the line, the kind of a comment it leaves open, and a backtick run left unpaired on the line (its
     span may close on a later line). A comment opened mid-line with no ``-->`` in its paragraph
     (``closes_ahead`` False) is plain text, as Markdown reads it, so the scan goes on past it.
     """
     scan = CodeSpanScanner(line, pos, stop=LINE_BREAK)
-    blanked = _BlankedLine(line, before)
+    above = _above(before)
+    blanked = _BlankedLine(line, above)
     start = line.find("<!--", pos)
     closed = True  # False once no ``-->`` is left from a comment start on: none is left from a later one
     while True:
@@ -487,7 +529,7 @@ def _blank_inline(
             start = line.find("<!--", pos)  # a start the scan has passed; -1 stays -1, as no later read finds one
         if code is None and start < 0:
             out = blanked.text()
-            return out, "", _unpaired_run(out, before)
+            return out, "", _unpaired_run(out, above, blanked.text(fill=_FILL))
         if code is not None and (start < 0 or code.start() < start):
             if (link := blanked.angle_link_end(code.start())) is not None:  # a backtick in the destination is text
                 pos = link
@@ -508,11 +550,14 @@ def _blank_inline(
 
 
 def _used_labels(lines: list[str], source: list[str], defs: dict[int, re.Match]) -> set[str]:
-    """The labels some link uses: ``[label]``, ``[label][]``, ``[text][label]`` (only ``label``). A label is read from ``source``."""
+    """The labels some link uses: ``[label]``, ``[label][]``, ``[text][label]`` (only ``label``). A label is read from ``source``.
+
+    ``lines`` are the filled lines: an inline link is read on them and on ``source``, as ``index_targets`` reads it.
+    """
     used: set[str] = set()  # the label that opens a definition is not a use of itself
     for k, line in enumerate(lines):
         d = defs.get(k)
-        spans = [m.span() for m in _MD_LINK.finditer(line)]  # a label inside a destination or title is no use
+        span_starts, span_ends = _merged([m.span() for m in _links(_MD_LINK.finditer(line), source[k])])  # a label inside a destination or title is no use
         begin = d.end() if d else 0
         if d and d.end() > len(line):  # the destination is on the next line: the label line holds no use
             begin = len(line)
@@ -520,18 +565,20 @@ def _used_labels(lines: list[str], source: list[str], defs: dict[int, re.Match])
             begin = above.end() - len(lines[k - 1]) - 1  # the rest of that definition's line is its title
         labels = list(_MD_LABEL.finditer(line, begin))
         for j, m in enumerate(labels):
-            inside = any(start <= m.start() < end for start, end in spans)
+            at = bisect_right(span_starts, m.start()) - 1
+            inside = at >= 0 and m.start() < span_ends[at]
             text_of_explicit = j + 1 < len(labels) and labels[j + 1].start() == m.end()  # [text][label]: text is no use
             two = line + "\n" + lines[k + 1] if k + 1 < len(lines) else line  # a destination may start on the next line
+            raw = source[k] + "\n" + source[k + 1] if k + 1 < len(lines) else source[k]
             escaped = _escaped(line, m.start())  # \[label] opens no reference
-            if not inside and not escaped and not text_of_explicit and not _inline_link_at(two, m.end()):  # [t](...) with no valid destination is [t]
+            if not inside and not escaped and not text_of_explicit and not _inline_link_at(two, raw, m.end()):  # [t](...) with no valid destination is [t]
                 used.add(_label(source[k][m.start(1):m.end(1)]))
     for k, (a, b) in enumerate(zip(lines, lines[1:], strict=False)):  # a label may wrap onto the next line
         pair = f"{a}\n{b}"
         source_pair = f"{source[k]}\n{source[k + 1]}"
         for m in _LABEL_ACROSS_LINES.finditer(pair):
             explicit = pair.startswith("[", m.end()) and not pair.startswith("[]", m.end())
-            if "\n" in m.group(1) and not explicit and not _escaped(pair, m.start()) and not _inline_link_at(pair, m.end()):
+            if "\n" in m.group(1) and not explicit and not _escaped(pair, m.start()) and not _inline_link_at(pair, source_pair, m.end()):
                 used.add(_label(source_pair[m.start(1):m.end(1)]))
     return used
 
@@ -563,7 +610,11 @@ def _title_closes_below(lines: list[str], k: int, closer: str) -> bool:
     return False
 
 
-def _escaped(text: str, i: int) -> bool:
+class _Chars(Protocol):
+    def __getitem__(self, i: int, /) -> str: ...
+
+
+def _escaped(text: _Chars, i: int) -> bool:
     """Whether the character at ``i`` follows an odd number of backslashes."""
     n = 0
     while i - n - 1 >= 0 and text[i - n - 1] == "\\":
@@ -571,30 +622,67 @@ def _escaped(text: str, i: int) -> bool:
     return n % 2 == 1
 
 
-def _has_opener(text: str, close: int) -> bool:
+def _pieces(text: str | _Text, close: int) -> Iterator[str]:
+    """The text before offset ``close``, one line at a time, the last first: the line ``close`` is on stops at it."""
+    if isinstance(text, _Text):
+        yield from text.pieces(close)
+        return
+    end = close
+    while (nl := text.rfind("\n", 0, end)) >= 0:
+        yield text[nl + 1:end]
+        end = nl
+    yield text[:end]
+
+
+def _has_opener(text: str | _Text, close: int) -> bool:
     """Whether the ``]`` at ``close`` closes a ``[`` in its paragraph: an escaped ``\\[`` or ``\\]`` is literal text."""
     if _escaped(text, close):
         return False
     depth = 0
-    for i in range(close - 1, -1, -1):
-        c = text[i]
-        if c == "\n" and (i == 0 or text[i - 1] == "\n"):
+    for k, piece in enumerate(_pieces(text, close)):
+        if k and not piece:
             return False  # a blank line ends the paragraph
-        if c == "]" and not _escaped(text, i):
-            depth += 1
-        elif c == "[" and not _escaped(text, i):
-            if depth == 0:
+        for at in range(len(piece) - 1, -1, -1):  # backwards, and stops at the opener: the brackets before it are not read
+            c = piece[at]
+            if c not in "[]" or _escaped(piece, at):
+                continue
+            if c == "]":
+                depth += 1
+            elif depth == 0:
                 return True
-            depth -= 1
+            else:
+                depth -= 1
     return False
 
 
-def _fence_opener(line: str) -> str:
-    """The fence marker that ``line`` opens, or ``""``: an info string holds no backtick."""
-    m = _FENCE.match(line)
-    if m and not (m.group(1)[0] == "`" and "`" in line[m.end():]):
-        return m.group(1)
-    return ""
+def _merged(spans: list[tuple[int, int]]) -> tuple[list[int], list[int]]:
+    """The starts and ends of ``spans`` (half-open) with the overlapping ones joined, sorted, for a bisect lookup."""
+    starts: list[int] = []
+    ends: list[int] = []
+    for lo, hi in sorted(spans):
+        if ends and lo <= ends[-1]:
+            ends[-1] = max(ends[-1], hi)
+        else:
+            starts.append(lo)
+            ends.append(hi)
+    return starts, ends
+
+
+def _closing_openers(text: str, closes: set[int]) -> set[int]:
+    """The offsets in ``closes`` for which ``_has_opener`` is true, from one left-to-right pass over ``text`` (#1262)."""
+    found: set[int] = set()
+    open_count = 0
+    for i, c in enumerate(text):
+        if c == "\n" and (i == 0 or text[i - 1] == "\n"):
+            open_count = 0  # a blank line ends the paragraph
+        elif c == "[" and not _escaped(text, i):
+            open_count += 1
+        elif c == "]" and not _escaped(text, i):
+            if open_count:
+                if i in closes:
+                    found.add(i)
+                open_count -= 1
+    return found
 
 
 def _label(text: str) -> str:
@@ -602,9 +690,12 @@ def _label(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip().casefold()
 
 
-def _inline_link_at(line: str, end: int) -> bool:
-    """Whether the ``[label]`` ending at ``end`` is followed by a valid inline destination ``(...)``."""
-    return line.startswith("(", end) and (_MD_LINK.match(line, end - 1) or _EMPTY_LINK.match(line, end - 1)) is not None
+def _inline_link_at(line: str, raw: str, end: int) -> bool:
+    """Whether the ``[label]`` ending at ``end`` of the filled ``line`` is followed by a valid inline destination ``(...)``."""
+    if not line.startswith("(", end):
+        return False
+    link = _MD_LINK.match(line, end - 1)
+    return bool(link and _links([link], raw)) or _EMPTY_LINK.match(line, end - 1) is not None
 
 
 def slug(name: str) -> str:

@@ -36,7 +36,7 @@ def test_arguments_are_stripped_and_local_is_a_prefix_of_the_ref():
     assert parse_part("agent:locale:x").content_ref is None
 
 
-def test_builders_pass_options_through_and_mark_mcp_arms(monkeypatch):
+def test_builders_pass_options_through_and_mark_mcp_arms(monkeypatch, tmp_path):
     calls = []
 
     def fake_client(source, cache_dir=None):
@@ -47,12 +47,12 @@ def test_builders_pass_options_through_and_mark_mcp_arms(monkeypatch):
     cache = Path("cache-dir")
     docs = create_treatment("docs", top_k=7, rerank_threshold=0.25, cache_dir=cache)
     mcp = create_treatment("mcp:http=x", top_k=7, rerank_threshold=0.25, cache_dir=cache)
-    agent = create_treatment("agent:local:./d", top_k=7, cache_dir=cache)
+    agent = create_treatment(f"agent:local:{tmp_path}", top_k=7, cache_dir=cache)
     assert (docs.arm_kind, mcp.arm_kind) == ("docs", "mcp_doc")
     assert (docs.top_k, mcp.top_k) == (7, 7)
     assert docs.reranker.threshold == mcp.reranker.threshold == 0.25
     assert agent.max_results == 7
-    assert calls == [("context7", cache), ("mcp:http=x", cache), ("local:./d", cache)]
+    assert calls == [("context7", cache), ("mcp:http=x", cache), (f"local:{tmp_path}", cache)]
 
 
 def test_catalog_digest_follows_catalog_content_and_mcp_parts_have_none(tmp_path):

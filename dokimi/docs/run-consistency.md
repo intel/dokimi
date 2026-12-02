@@ -17,6 +17,8 @@ python cli.py trace consistency \
   --outcomes verdicts.json --contract contract.yaml
 ```
 
+An `--arm` glob that matches nothing is read as the path itself. A directory the glob has to list but cannot is a bad input (exit 2), not an arm of fewer runs.
+
 | Axis | Question | Numbers |
 |---|---|---|
 | Result | Does it solve the task every time? | `success_rate`, `pass@k` (any of k), `pass^k` (all of k, τ-bench) |
@@ -54,9 +56,19 @@ syntax, `( )` and case labels are peeled off; `sudo`, `env`, `time`, `nohup`,
 `tool_calls_*` and `failed_calls_mean` count tool calls, so one chained command is
 one call however many steps it has; the JSON records the `shell` grain.
 
-A Stop hook that blocked the stop is a failed `Hook:Stop` step. A hook that
-passed leaves nothing in the trace, so a check the harness enforces is not
-visible as a step; count it from the harness configuration.
+A Stop hook that blocked the stop is a failed `Hook:Stop` step. A Stop hook
+that failed without blocking (it could not start, exited non-zero other than 2,
+timed out) leaves no feedback, only a `stop-hook-error` notification, and is a
+failed `Hook:Stop-error` step: the stop passed without the check passing. A
+hook that passed leaves nothing in the trace, so a check the harness enforces
+is not visible as a step; count it from the harness configuration.
+
+Write the hook command with an absolute path, for example
+`sh "$CLAUDE_PROJECT_DIR"/.claude/hooks/stop.sh`, and call scripts from the hook
+the same way. A relative path (`sh .claude/hooks/stop.sh`) resolves from the
+shell's current directory, which follows the agent's own `cd`: once the agent
+has run `cd subdir`, the hook fails to start and the stop passes unchecked. The
+`Hook:Stop-error` step is how such a run shows up here.
 
 ## Where the outcome comes from
 
@@ -68,6 +80,17 @@ it used. A run that made tool calls but wrote no `result` event (it crashed,
 timed out or was cut off) counts as failed without `--outcomes`, so it cannot drop
 out of the pass rate; the table shows `runs` and `judged`. A key may spell the trace's path any way that resolves to the same file: as given on the command line, as an absolute path, or through a symlink or `..`. A file name or stem that two traces share (`base/1.jsonl`, `skill/1.jsonl`)
 is refused: key those by full path. Two keys that spell one trace's path with different verdicts are refused.
+
+The harness result is not a verdict. In the toy series the harness reported
+`success` in all 96 runs, yet only 40 of 96 were done right, so a result-only score
+could not tell the arms apart. On the real tasks, the verifier recorded 33 runs that failed
+the procedure. In 25 of those runs, the agent reported that the procedure passed. Agents also report a check as passed after
+running a weaker one: in the haiku toy series, 10 of 36 non-hook answers said the
+tests passed after `pytest` alone, never the repo's `make check`. In the haiku
+fault series, after a transient pytest failure, 5 of the 18 runs without a hook
+switched to ad-hoc `python -c` checks and reported success, and none of the 24 runs
+(all arms) said the test run had failed. Write the verdict
+with a script that runs the repo's checks itself, and pass it with `--outcomes`.
 
 ## Strategies
 
@@ -170,6 +193,21 @@ checks) within one series. The useful finding is which uncertainty a skill
 removed: the tool choice (`mix_jsd`), the order (`order_distance`), the targets
 (`action_distance`), the failure handling (`last_ok`, failed calls) or the
 final check (`after_last`).
+
+Path distances can be noisy in small samples. In the toy repeat series, the
+haiku cell with a script skill had an `order_distance` of 0.18 and a bootstrap
+95% interval of 0.06 to 0.29 over six runs. To compare cells, estimate their
+difference in `order_distance` with an interval or a test that follows the
+experimental design. Each run contributes to several distances, so resample
+whole runs for independent cells and resample matched run pairs together for a
+paired design. Recompute each cell's distance and their difference in each draw.
+
+Paraphrasing the prompt raised the order distance on the toy task (haiku: 0.18
+to 0.40 in the repeat series, 0.53 to 0.62 paraphrased, p = 0.0002). The effect
+did not replicate on the two real tasks (−0.04, p = 0.18). The toy cell with the
+lowest order distance (0.18) had 0 of 6 runs done right. For small pass-rate
+samples, report a Wilson interval. The 95% intervals for 0 of 6 and 6 of 6 are
+0% to 39% and 61% to 100%, respectively.
 
 Background: *Towards a Science of AI Agent Reliability*
 (arXiv:2602.16666) for the outcome / trajectory-distribution /

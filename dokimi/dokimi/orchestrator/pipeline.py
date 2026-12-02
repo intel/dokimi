@@ -16,9 +16,11 @@ from dokimi.process_io import text_file_bytes
 from dokimi.defaults import (DEFAULT_ANSWER_MODEL, DEFAULT_ANSWER_PROVIDER, DEFAULT_JUDGE_MODEL, DEFAULT_JUDGE_PROVIDER,
                              DEFAULT_RETRIEVAL_TOP_K)
 from dokimi.eval.stats import paired_summary
-from dokimi.mcp.factory import create_doc_source_client, resolve_library_id_for_product
+from dokimi.mcp.factory import create_doc_source_client, require_local_doc_source, resolve_library_id_for_product
 from dokimi.orchestrator.arm_answering import Checkpoint, PipelineArms
 from dokimi.utils import InputError, key_bytes, read_json_input, refuse_device
+
+from dokimi.orchestrator.question_source import warn_unpinned_questions
 
 logger = logging.getLogger(__name__)
 
@@ -242,12 +244,7 @@ class EvaluationPipeline:
         else:
             self.custom_questions_path = None
             if questions_from is None and self.questions_root is None:
-                logger.warning(
-                    "no questions root given; questions will be generated for "
-                    f"{self.product_key.lower()} instead of read from a curated golden "
-                    "set. Pass --questions-root <checkout>/questions, or reuse an "
-                    "earlier run's set, to measure against a fixed set"
-                )
+                warn_unpinned_questions(self.output_dir / "questions" / f"{self.product_key}.json", force_regen, self.product_key)
 
         self.model = model
         self.provider = provider
@@ -310,7 +307,7 @@ class EvaluationPipeline:
             "repo": self.repo,
             "steps": {}
         }
-        
+        require_local_doc_source(self.doc_source)  # #1368: a missing local:/okf: path is refused before any step
         # Every question set this run reuses is read (and refused, if unusable) before any
         # model call: --questions-from, the cached set, or --questions.
         reused = self._read_question_inputs()

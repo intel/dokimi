@@ -5,13 +5,12 @@
 
 from __future__ import annotations
 
-from functools import partial
-
 import pytest
 
+from dokimi.context import prefilter
 from dokimi.context.prefilter import _without_heredoc_bodies
-from tests.growth_timing import GROWTH_LIMIT, growth
 from tests.test_context_prefilter import CI, _prompt, _report, _row, _session, _tool
+from tests.work_count import WORK_LIMIT, count_calls, work_ratio
 
 
 def test_a_stop_word_only_rule_with_an_unmatchable_key_is_a_claim_that_is_not_measurable():
@@ -127,19 +126,18 @@ def test_a_quote_that_closes_on_a_later_line_hides_the_heredoc_sign_inside_it():
     assert _row(_report([session]), CI)["acted"] == 1
 
 
-def test_the_heredoc_scan_takes_linear_time_in_the_lines_with_a_heredoc_sign():
+def test_the_heredoc_scan_takes_linear_time_in_the_lines_with_a_heredoc_sign(monkeypatch):
+    """The characters `_heredoc_words` reads (a line and the lines before it that a backslash continues) grow with the command: a re-scan per line was quadratic (counted, #1454)."""
     def command(k):
         return "\n".join([": <<< x"] * k + ["cat <<EOF", "body", "EOF", "make ci-local"])
 
-    ratio, kept = growth(lambda k: partial(_without_heredoc_bodies, command(k)), 375)  # a re-scan per line was quadratic
-    assert ratio < GROWTH_LIMIT
-    assert kept.endswith("cat <<EOF\nmake ci-local")
+    read, kept = count_calls(monkeypatch, prefilter, "_heredoc_words", lambda line, quote, scopes="", prior="": len(line) + len(prior)), []
+    assert work_ratio(read, lambda k: kept.append(_without_heredoc_bodies(command(k))), 375) < WORK_LIMIT
+    assert kept[-1].endswith("cat <<EOF\nmake ci-local")
 
 
 def test_the_heredoc_scan_masks_each_line_once(monkeypatch):
     """The characters masked grow with the command: no line is masked again for the quote state (#1061)."""
-    from dokimi.context import prefilter
-    from tests.work_count import WORK_LIMIT, count_calls, work_ratio
     masked = count_calls(monkeypatch, prefilter, "_masked_line")
     command = lambda k: "\n".join([": <<< x"] * k + ["cat <<EOF", "body", "EOF", "make ci-local"])
     assert work_ratio(masked, lambda k: _without_heredoc_bodies(command(k)), 375) <= WORK_LIMIT

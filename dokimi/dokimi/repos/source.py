@@ -28,8 +28,14 @@ from pathlib import Path, PurePosixPath
 from typing import Callable, Protocol
 
 from dokimi import process
-from dokimi.repos.links import LinkLoop, names_dir, require_dir, walk_links
-from dokimi.repos.source_errors import SourceArgumentError, SourceError, _NoSuchPath
+from dokimi.repos.links import LinkLoop, _is_link, names_dir, require_dir, walk_links
+from dokimi.repos.source_errors import (
+    LinkLoopError,
+    LinkToDirectoryError,
+    SourceArgumentError,
+    SourceError,
+    _NoSuchPath,
+)
 from dokimi.utils import key_bytes
 
 # A revision is a SHA, tag or branch (a "/" is allowed: origin/main, refs/heads/x), optionally
@@ -125,6 +131,7 @@ class WorkTree:
         self._files: list[str] | None = sorted(files) if files is not None else None
         self.skipped: list[str] = []  # warnings for listed paths left out of ``files()`` because they could not be looked at
         self.skipped_paths: list[str] = []  # those paths, parallel to ``skipped`` (a path may hold ``": "``)
+        self.not_regular: list[str] = []  # the paths the plain-directory listing left out: not a file or a link (#1273)
         self.skipped_dirs: set[str] = set()  # the skipped paths that are directories whose content could not be listed
 
     def _resolve(self, path: str) -> Path:
@@ -180,7 +187,17 @@ class WorkTree:
                 rel = Path(dirpath).relative_to(self.root)
                 # A link to a directory is an entry, as in git, though walk lists it as a directory.
                 links = [d for d in dirnames if (Path(dirpath) / d).is_symlink()]
-                out.extend((rel / name).as_posix() for name in filenames + links)
+                # A FIFO, socket or device is no file to read (a read of a FIFO with no writer blocks), as in git (#1273).
+                paths = [(rel / name).as_posix().removeprefix("./") for name in filenames]
+                for p in paths:
+                    seen = len(self.skipped)
+                    if self._is_entry(p):
+                        out.append(p)
+                    elif len(self.skipped) == seen:  # one that could not be looked at is in ``skipped``, not here
+                        self.not_regular.append(p)  # named in ``skipped`` too, so scan and budget report it (#1272)
+                        self.skipped.append(f"{p}: not a regular file; the file and anything it leads to are not counted")
+                        self.skipped_paths.append(p)
+                out.extend((rel / name).as_posix() for name in links)
             self._files = sorted(p.removeprefix("./") for p in out)
         return self._files
 
@@ -196,16 +213,31 @@ class WorkTree:
         except (LinkLoop, _NoSuchPath):
             return False
 
+    def _loop_checked(self, path: str) -> Path:
+        """:meth:`_resolve`, with a link loop (RuntimeError before Python 3.13, ELOOP after) as :class:`LinkLoopError`,
+        so `repo budget` names it (#1331); any other OSError is a :class:`SourceArgumentError` with its own cause."""
+        try:
+            return self._resolve(path)
+        except RuntimeError as exc:
+            raise LinkLoopError(f"too many levels of symbolic links: {path}") from exc
+        except OSError as exc:
+            if exc.errno == errno.ELOOP:
+                raise LinkLoopError(f"too many levels of symbolic links: {path}") from exc
+            raise SourceArgumentError(f"{path}: {exc.strerror or exc}") from exc
+
     def _readable(self, path: str) -> Path:
         """The file or directory ``path`` names; :class:`NotRegularFileError` if it is a FIFO, socket or device, as
-        opening a FIFO waits for a writer (#1272). A directory is let through so that opening it reports its own error."""
-        target = self._resolve(path)
+        opening a FIFO waits for a writer (#1272). A directory is let through so that opening it reports its own error;
+        a link to one is :class:`LinkToDirectoryError` (#1331)."""
+        target = self._loop_checked(path)
         try:
             mode = os.stat(target).st_mode
         except OSError:
             return target  # the open reports it
         if not stat.S_ISREG(mode) and not stat.S_ISDIR(mode):
             raise NotRegularFileError(f"{path} is not a regular file (#1272: opening a FIFO waits for a writer)")
+        if stat.S_ISDIR(mode) and _is_link(self.root / path):  # a symlink or a junction, as GitTree.resolve names it (#1331)
+            raise LinkToDirectoryError(f"{path} links to a directory: {target.relative_to(self.root).as_posix()}")
         return target
 
     def read_text(self, path: str) -> str:
@@ -215,14 +247,11 @@ class WorkTree:
         return self._readable(path).read_bytes()
 
     def resolve(self, path: str, dirs: bool = False) -> str:
-        try:
-            target = self._resolve(path)
-        except (RuntimeError, OSError) as exc:  # a link loop (RuntimeError before Python 3.13)
-            raise SourceArgumentError(f"too many levels of symbolic links: {path}") from exc
+        target = self._loop_checked(path)
         if target.is_dir() and dirs:
             return target.relative_to(self.root).as_posix()
         if target.is_dir():
-            raise SourceArgumentError(f"{path} links to a directory: {target.relative_to(self.root).as_posix()}")
+            raise LinkToDirectoryError(f"{path} links to a directory: {target.relative_to(self.root).as_posix()}")
         if not target.is_file():
             rel = target.relative_to(self.root).as_posix()
             if target.exists():  # a FIFO, socket or device: present, but not a file to read (#1272)
@@ -357,8 +386,8 @@ class GitTree:
             if posixpath.isabs(text):
                 raise SourceArgumentError(f"path escapes the repository: {here} -> {text}")
             hops += 1
-            if hops > 40:
-                raise SourceArgumentError(f"too many levels of symbolic links: {path}")
+            if hops > 40:  # ELOOP as in a checkout; typed so `repo budget` names it (#1331)
+                raise LinkLoopError(f"too many levels of symbolic links: {path}")
             walked.pop()
             pending = [(piece, f"{here} -> {text}") for piece in text.split("/")] + pending
         require_dir(need_dir, lambda: "/".join(walked) in self._dir_set(), path, walked)
@@ -370,8 +399,9 @@ class GitTree:
         if real in self._dir_set() and dirs:
             return real
         if real in self._dir_set():
-            raise SourceArgumentError(f"{start} links to a directory: {real}" if real != start
-                                      else f"{real} is a directory")
+            if real != start:  # typed so `repo budget` says "links to a directory" (#1331)
+                raise LinkToDirectoryError(f"{start} links to a directory: {real}")
+            raise SourceArgumentError(f"{real} is a directory")  # unchanged message of the old conditional (#1331)
         if real != start and real not in self.files():
             raise SourceArgumentError(f"{start} links to nothing: {real}")
         return real

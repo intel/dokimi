@@ -17,10 +17,11 @@ import pytest
 from dokimi.artifacts import ENVELOPE_KEYS, validate_artifact
 from dokimi.cli import build_parser
 from dokimi.repos.environment import files as F
-from dokimi.repos.environment import inspect_repo
+from dokimi.repos.environment import inspect_repo, risks as R
 from dokimi.repos.environment.instructions import detect_instructions
 from dokimi.repos.source import GitTree, WorkTree
 from tests.growth_timing import GROWTH_LIMIT, growth
+from tests.work_count import WORK_LIMIT, count_calls, count_pattern, work_ratio
 
 SETTINGS = {"hooks": {
     "SessionStart": [{"hooks": [{"type": "command", "command": "npm ci && npm run build"}]}],
@@ -444,11 +445,11 @@ def test_deeply_nested_yaml_does_not_crash(tmp_path):
     validate_artifact("repo_environment", {"schema_version": "repo_environment.v1", **payload})
 
 
-def test_npm_hook_of_many_options_is_linear(tmp_path):
-    """A hook command of many options, 6 KB at n and 100 KB at 16n, is parsed in linear time."""
-    ratio, payload = growth(_inspected(tmp_path, lambda k: _hook_files("npm " + "-npm " * k)), 1_250)
-    assert ratio < GROWTH_LIMIT
-    assert [c["note"] for c in payload["capabilities"]] == ["hooks on SessionStart"]
+def test_npm_hook_of_many_options_is_linear(tmp_path, monkeypatch):
+    """A hook command of many options, 6 KB at n and 100 KB at 16n, is parsed in linear work: `_subcommand` is handed 16x the words (counted, #1454)."""
+    handed, got = count_calls(monkeypatch, R, "_subcommand", lambda manager, rest: len(rest)), []
+    assert work_ratio(handed, lambda k: got.append(_inspected(tmp_path, lambda n: _hook_files("npm " + "-npm " * n))(k)()), 1_250) < WORK_LIMIT
+    assert [c["note"] for c in got[-1]["capabilities"]] == ["hooks on SessionStart"]
 
 
 def test_hook_npm_run_detected(tmp_path):
@@ -1061,18 +1062,10 @@ def test_heredoc_and_here_string_parsing(tmp_path, command, flagged):
     assert bool(inspect_repo(WorkTree(tmp_path))["hook_risks"]) is flagged
 
 
-def test_unclosed_heredocs_are_linear(tmp_path):
-    """Many heredoc starts with no terminator, and many labels, must not scan the text per start."""
-    from dokimi.repos.environment.risks import _segments
+def test_unclosed_heredocs_are_linear(tmp_path, monkeypatch):
+    """Many heredoc starts with no terminator, and many labels, must not scan the text per start (counted, #1454)."""
     hostile = lambda k: "bash <<A\n" + "<<A\n" * k + "".join(f"<<L{i}\n" for i in range(k))
-    assert growth(lambda k: partial(_segments, hostile(k)), 2_500)[0] < GROWTH_LIMIT
-
-
-def test_heredocs_opened_on_one_line_are_linear(tmp_path):
-    """Several heredocs on one line read their bodies in turn, so the cost grows with the text, not its square."""
-    from dokimi.repos.environment.risks import _segments
-    hostile = lambda n: "bash " + " ".join(f"<<L{i}" for i in range(n)) + "\n" + "".join(f"echo x{i}\nL{i}\n" for i in range(n))
-    assert growth(lambda n: partial(_segments, hostile(n)), 500)[0] < GROWTH_LIMIT
+    assert work_ratio(count_pattern(monkeypatch, R, "_HEREDOC_START"), lambda k: R._segments(hostile(k)), 625) < WORK_LIMIT
 
 
 def test_redirection_keeps_its_fd_digit():

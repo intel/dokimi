@@ -206,7 +206,10 @@ class CommandHarness:
         context["prompt"] = prompt
         context["prompt_escaped"] = prompt.replace("{", "{{").replace("}", "}}")
         context["prompt_quoted"] = shlex.quote(prompt)
-        rendered = _render_template(self.command_template, context)
+        template, held = _hold_unquoted(self.command_template, context)
+        rendered = _render_template(template, context)
+        for token, value in held.items():
+            rendered = rendered.replace(token, shlex.quote(value))
         return shlex.split(rendered)
 
 
@@ -288,18 +291,30 @@ def read_harbor_job(jobs_dir: Path | None, returncode: int) -> tuple[float | Non
     # beside a real failure does not hide it.
     exception = next((i for i in raised if not _is_verifier_timeout(i)), None)
     if exception:
-        info = exception if isinstance(exception, dict) else {}
-        kind = str(info.get("exception_type") or "unknown")
-        message = str(info.get("exception_message") or "").strip().splitlines()
-        metrics["harbor_exception"] = kind
-        metrics["error"] = f"harbor: {kind}" + (f": {message[0][:200]}" if message else "")
-        if reward is not None:
-            metrics["reward_after_exception"] = reward
+        metrics.update(_harbor_exception_metrics(exception, raised, steps, reward))
         return None, metrics
     if reward is None:
         metrics["error"] = "harbor: trial result.json has no verifier_result.rewards.reward"
         return None, metrics
     return reward, metrics
+
+
+def _harbor_exception_metrics(exception: Any, raised: list[Any], steps: list[dict],
+                              reward: float | None) -> dict[str, Any]:
+    info = exception if isinstance(exception, dict) else {}
+    kind = str(info.get("exception_type") or "unknown")
+    message = str(info.get("exception_message") or "").strip().splitlines()
+    metrics: dict[str, Any] = {"harbor_exception": kind, "error": f"harbor: {kind}"}
+    if message:
+        metrics["error"] += f": {message[0][:200]}"
+    if all(isinstance(item, dict) and item.get("exception_type") == "AgentTimeoutError" for item in raised):
+        metrics["solver_timeout"] = True
+        if any(_harbor_reward(step) is None for step in steps):
+            # The top-level reward can average only the steps that reached verification.
+            metrics["missing_step_verdict"] = True
+    if reward is not None:
+        metrics["reward_after_exception"] = reward
+    return metrics
 
 
 def harbor_usage(agent_result: Any) -> dict[str, Any]:
@@ -375,6 +390,44 @@ def _count(value: Any) -> int | None:
     if number is None or (isinstance(number, float) and not number.is_integer()):
         return None
     return int(number)
+
+
+# Values that are one argument: a space in one (a checkout path) must not split it (#1306).
+_ONE_ARGUMENT = ("harness", "task", "task_path", "model", "output_dir")
+
+
+def _hold_unquoted(template: str, context: dict[str, Any]) -> tuple[str, dict[str, str]]:
+    """``template`` with each unquoted ``{task_path}``-like placeholder swapped for a token.
+
+    The token is replaced by the shell-quoted value after rendering, so a value with a space stays
+    one argument. A placeholder the author put inside quotes, or whose value is empty, is left alone.
+    """
+    out: list[str] = []
+    held: dict[str, str] = {}
+    quote = ""
+    i = 0
+    while i < len(template):
+        char = template[i]
+        if char == "\\" and quote != "'":
+            out.append(template[i:i + 2])
+            i += 2
+            continue
+        if quote:
+            quote = "" if char == quote else quote
+        elif char in "'\"":
+            quote = char
+        elif char == "{":
+            end = template.find("}", i)
+            key = template[i + 1:end] if end > 0 else ""
+            if key in _ONE_ARGUMENT and context.get(key):
+                token = f"\x00{len(held)}\x00"
+                held[token] = str(context[key])
+                out.append(token)
+                i = end + 1
+                continue
+        out.append(char)
+        i += 1
+    return "".join(out), held
 
 
 def _render_template(template: str, context: dict[str, Any]) -> str:
