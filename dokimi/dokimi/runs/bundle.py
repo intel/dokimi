@@ -129,6 +129,8 @@ def _listed(run: dict[str, Any], files: Mapping[str, bytes], where: str) -> dict
     unknown = sorted(kind for kind in listed.values() if kind not in SCHEMA_VERSIONS)
     if unknown:
         raise InputError(f"{where}: run.json lists an artifact of the unknown kind {plain(unknown[0])!r}")
+    if "run" in listed.values():  # rundir._OWN_KINDS: export could never write it back
+        raise InputError(f"{where}: run.json lists a run record: a run directory holds one, its {RUN_FILE}")
     missing = sorted(set(listed) - set(files))
     if missing:
         raise InputError(f"{where}: run.json lists {plain(missing[0])}, which the run does not hold")

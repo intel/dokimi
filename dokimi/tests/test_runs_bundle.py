@@ -626,3 +626,26 @@ def test_a_write_that_fails_exits_5_and_leaves_no_staging_directory(src, dst, tm
     assert code == 5
     assert err == f"Error: run {RUN}: cannot write: No space left on device\n"
     assert os.listdir(dst / "results") == []
+
+
+def _resigned(found: bundle.Bundle, artifacts: list[dict] | None = None,
+              files: dict[str, bytes] | None = None) -> bytes:
+    """``found`` with ``artifacts`` added to run.json and ``files`` to the run, bundle.json re-signed."""
+    record = json.loads(found.files["run.json"])
+    record["artifacts"] += artifacts or []
+    return _rebuilt(found, {**found.files, **(files or {}), "run.json": json.dumps(record).encode()})
+
+
+@pytest.mark.parametrize("path", ["sub/run.json", "copy.json"])
+def test_a_run_json_that_lists_a_second_run_record_is_refused(src, dst, tmp_path, monkeypatch, capsysbinary,
+                                                              path):
+    # rundir writes one run record, run.json: a second one is a run export could never write again
+    found = bundle.read(_export(monkeypatch, capsysbinary, tmp_path))
+    bad = tmp_path / "two-records.tgz"
+    bad.write_bytes(_resigned(found, [{"kind": "run", "path": path}], {path: found.files["run.json"]}))
+
+    code, _, err = _import(monkeypatch, capsysbinary, dst, bad)
+
+    assert code == 2
+    assert "run.json lists a run record: a run directory holds one, its run.json" in err
+    assert not (dst / "results").exists()
