@@ -170,11 +170,15 @@ def test_the_oracle_copies_its_tests_and_names_the_targets(tmp_path):
     task_dir = tmp_path / "task"
     write(task_dir, f"oracle/{PKG}/test/ref.cpp", "int x;\n")
     write(task_dir, f"oracle/{PKG}/BUILD.oracle", "cc_test()\n")
+    helper = task_dir / f"oracle/{PKG}/test/helper.sh"
+    write(task_dir, f"oracle/{PKG}/test/helper.sh", "#!/bin/sh\n")
+    helper.chmod(0o755)
     rd = tmp_path / "run"
     (rd / "workspace").mkdir(parents=True)
     answer = mutation.oracle(_raw(), task_dir, rd)
     assert (rd / "workspace" / PKG / "test/ref.cpp").read_text() == "int x;\n"
     assert (rd / "workspace" / PKG / "BUILD").read_text() == "cc_test()\n"  # stored with .oracle, placed without
+    assert (rd / "workspace" / PKG / "test/helper.sh").stat().st_mode & 0o111
     assert json.loads(answer.split("```json")[1].split("```")[0]) == {"targets": [TARGET]}
 
 

@@ -202,7 +202,7 @@ def oracle(task: dict[str, Any], task_dir: Path, run_dir: Path | None = None) ->
             rel = f.relative_to(src)
             dst = ws / (rel.with_suffix("") if rel.suffix == ".oracle" else rel)
             dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(f, dst)
+            shutil.copy(f, dst)
     return "```json\n" + json.dumps({"targets": task["oracle_targets"]}) + "\n```"
 
 
