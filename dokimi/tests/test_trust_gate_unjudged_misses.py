@@ -159,11 +159,14 @@ def test_a_judged_miss_counts_as_unusable_whatever_its_score():
     assert check.message.split(" ")[0] == "3/11"
 
 
-def test_a_judged_miss_whose_baseline_judge_failed_counts_as_unusable():
+@pytest.mark.parametrize("error", [{"error": "baseline: judge call failed"}, {}],
+                         ids=["baseline-judge-failed", "baseline-answer-failed"])
+def test_a_judged_miss_without_a_baseline_score_counts_as_unusable(error):
     """#228 step 4c: ArmRunner judges the arms apart, so a miss can keep its context score while its
-    baseline call fails. It is outside the both-arms rows, and it is still a question with no document."""
+    baseline has none: its judge call failed, or its answer did (the answers file has that error, the
+    eval row none). It is outside the both-arms rows, and it is still a question with no document."""
     rows = [_row(f"q{i}", 70, 60, True) for i in range(10)]
-    rows += [{**_row(f"m{i}", 60, None, False), "error": "baseline: judge call failed"} for i in range(3)]
+    rows += [{**_row(f"m{i}", 60, None, False), **error} for i in range(3)]
 
     check = _zero_check(evaluate_trust(rows))
 
