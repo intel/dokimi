@@ -190,7 +190,7 @@ or `modify` is refused. A matcher with `change` and no `tool` matches any write
 with that label, shell writes included. Contracts using `change` require `--shell split`
 (the default).
 
-Shell variable expansion can leave the target of a replacement unknown, even in a known directory.
+Shell variable, glob (`*`, `?`, `[...]`) and leading `~` expansion can leave the target of a replacement unknown, even in a known directory.
 The trace retains the captured path for matching input filters.
 When a replacement has no label, the report counts it for each rule action
 whose tool and input filters it matches. A rule is inconclusive if assigning

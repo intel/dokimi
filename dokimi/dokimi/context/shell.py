@@ -319,7 +319,8 @@ def _mask(text: str, *, mark_expansions: bool = False) -> str:
             out.append(text[i:i + 2])
             i += 2
             continue
-        if mark_expansions and quote != "'" and ch in "$`":
+        glob = not quote and (ch in "*?[" or ch == "~" and text[i - 1:i] in ("", *" \t=>:"))
+        if mark_expansions and (glob or quote != "'" and ch in "$`"):
             out.append("EXPANSION")
         if quote:
             quote = "" if ch == quote else quote
@@ -744,7 +745,7 @@ def _stages(words: list[str]) -> list[list[str]]:
 def write_targets(segment: str) -> list[tuple[str, bool]]:
     """Pair each displayed path with whether shell expansion can change its identity."""
     paths = written_files(segment)
-    if "$" not in segment and "`" not in segment:
+    if not any(ch in segment for ch in "$`*?[~"):
         return [(path, False) for path in paths]
     marked = written_files(_mask(segment, mark_expansions=True))
     return [(path, i >= len(marked) or path != marked[i]) for i, path in enumerate(paths)]

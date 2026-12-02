@@ -518,3 +518,14 @@ def test_an_edit_with_an_empty_old_string_creates_the_file_so_it_is_an_add(step)
                           "rules": [{"forbids": "new_test"}]})
     assert check_contract(_run("n", step), add) == ["forbids: new_test"]
     assert _changes(("Read", {"file_path": "/w/tests/test_new.py"}), step) == ["modify"]
+
+
+@pytest.mark.parametrize("command, expected", [
+    ("echo x > tests/test_ol?.py", ""), ("echo x > tests/test_o*.py", ""), ("echo x > tests/test_ol[d].py", ""),
+    ("echo x | tee tests/test_ol?.py", ""), ("echo x > ~/tests/test_old.py", ""),
+    ("echo x > 'tests/test_ol?.py'", "add"), ('echo x > "tests/test_o*.py"', "add"),
+    ("ls *.py ~ > tests/test_old.py", "modify"),
+])
+def test_a_glob_or_tilde_target_is_an_expanded_path_with_no_label(command, expected):
+    trace = _trace_in_workspace(("Read", {"file_path": "/w/tests/test_old.py"}), ("Bash", {"command": command}))
+    assert [event.change for event in parse_run(trace).events if event.write] == [expected]
