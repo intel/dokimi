@@ -40,6 +40,11 @@ def test_correct_family_just_above_alpha_is_not_significant():
     assert out == [(0.05, False)] * 3
 
 
+def test_correct_family_at_exactly_alpha_is_not_significant():
+    # Significant means adjusted p < 0.05, so 0.05 itself is not.
+    assert stats.correct_family([0.05]) == [(0.05, False)]
+
+
 def test_correct_family_untested_entries_are_none_and_not_in_the_family():
     out = stats.correct_family([None, BOUNDARY_IN, None], method="holm")
     # The family is one test, so its Holm p is the raw p itself.
