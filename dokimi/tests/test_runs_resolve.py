@@ -433,8 +433,7 @@ def test_eval_score_pointwise_judges_the_answers_of_a_run(root, monkeypatch):
     monkeypatch.setattr(Judge, "save_evaluations", lambda self, evaluations, path: None)
     _run(root, "r-1", "answers")
     monkeypatch.setattr(sys, "argv", ["dokimi", "eval", "score", "pointwise", "--product", "P", "--answers", "r-1",
-                                      "--out", "e.json", "--judge-provider", "amazon-bedrock",
-                                      "--judge-model", "us.anthropic.x"])
+                                      "--out", "e.json", "--judge", "amazon-bedrock/us.anthropic.x"])
     cli.main()
 
     expected = _fixture("answers.v1")["answers"]
