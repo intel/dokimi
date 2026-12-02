@@ -265,6 +265,8 @@ def _words(rest: str, value_options: frozenset[str]) -> list[str]:
             take_value = False
         elif REDIRECT.match(word):  # ``>log``, ``2>&1``: one token; ``>`` alone takes the next word too
             skip_target = REDIRECT.fullmatch(word) is not None
+        elif word.endswith(",") and re.match(r"[^@]*[<>=!~]", word):  # ``'requests>=2.30,' urllib3``: a pip specifier's comma (npm's ``pkg@~1.2,`` is prose)
+            words.append(word.rstrip(","))
         elif word.startswith(",") or word.endswith(","):  # ``pip install flask, changes X`` is a sentence
             word = word.strip(",")
             if word and word not in value_options and not VERSION_ONLY.fullmatch(word):

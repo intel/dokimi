@@ -143,6 +143,18 @@ def test_a_comma_after_the_first_package_ends_the_install(tmp_path):
     assert finding.message.startswith("1 install name no version (pip flask)")
 
 
+def test_a_trailing_comma_in_a_version_specifier_keeps_the_next_operand(tmp_path):
+    """A quoted ``'requests>=2.30,'`` is a valid specifier; ``urllib3`` after it is still an unpinned install."""
+    [finding] = _found(_review(tmp_path, _fenced("pip install 'requests>=2.30,' urllib3")), "install-unpinned")
+    assert "pip urllib3" in finding.message
+
+
+def test_a_comma_after_an_npm_range_ends_the_install(tmp_path):
+    """``npm install lodash@~4.17.21, changes configuration`` is a sentence: ``changes`` is no package."""
+    found = _found(_review(tmp_path, _fenced("npm install lodash@~4.17.21, changes configuration")), "install-unpinned")
+    assert found == []
+
+
 def test_a_comma_after_an_option_ends_the_install(tmp_path):
     """#1330: ``-U, changes x`` names no package."""
     assert _found(_review(tmp_path, _fenced("pip install -U, changes x")), "install-unpinned") == []
