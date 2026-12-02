@@ -134,7 +134,7 @@ class RunDir:
     def __init__(self, path: Path, record: dict[str, Any]) -> None:
         self.path = path
         self._record = record
-        self._kinds: dict[str, str] = {}  # kind -> path relative to the directory
+        self._listed: dict[str, str] = {}  # path relative to the directory -> its kind
         self._plan: dict[str, Any] | None = None
         self._planned: dict[str, None] = {}  # the plan's cell ids, in its order
         self._cells: dict[str, dict[str, Any]] = {}
@@ -159,8 +159,24 @@ class RunDir:
     def _own_path(self, kind: str) -> Path:
         name = f"{SCHEMA_VERSIONS[kind]}.json"
         with self._lock:
-            self._kinds.setdefault(kind, name)
+            self._listed.setdefault(name, kind)
         return self.path / name
+
+    def add_artifact(self, kind: str, path: Path | str) -> None:
+        """List ``path``, a ``kind`` artifact the run saved below its directory (a cell's own file in a
+        subdirectory), in ``run.json`` once the run ends and the file is there, as :meth:`artifact_path` does.
+
+        Raises:
+            ValueError: a kind the run writes itself, or a path that is not below the directory (``..``
+                included): ``run.json`` lists paths relative to the directory (run.v1).
+        """
+        if kind in _OWN_KINDS:
+            raise ValueError(f"run {self.path} writes its {kind} itself")
+        rel = Path(path).relative_to(self.path)  # ValueError for a path elsewhere
+        if ".." in rel.parts or not rel.parts:
+            raise ValueError(f"{path} is not below run directory {self.path}")
+        with self._lock:
+            self._listed.setdefault(rel.as_posix(), kind)
 
     def write_plan(self, plan: dict[str, Any]) -> dict[str, Any]:
         """Save ``plan`` (``plan.v1``) as the run's plan, whose cells a stop marks ``not_run``;
@@ -244,7 +260,7 @@ class RunDir:
         return {"generated_at": _now(), "plan_digest": plan_digest(plan), "cells": cells}
 
     def _save(self, record: dict[str, Any]) -> None:
-        listed = [{"kind": kind, "path": rel} for kind, rel in self._kinds.items() if (self.path / rel).is_file()]
+        listed = [{"kind": kind, "path": rel} for rel, kind in self._listed.items() if (self.path / rel).is_file()]
         save_artifact("run", {**record, "artifacts": listed}, self.path / RUN_FILE)
 
     def __enter__(self) -> RunDir:

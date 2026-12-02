@@ -39,6 +39,7 @@ from dokimi.skills import Skill
 from dokimi.skills.loader import VENDORED_DIR_NAMES
 
 from .lookalikes import fold, readings
+from .unlisted import recorder
 
 DATA_FILE = Path(__file__).with_name("legacy_models.toml")
 TEXT_SUFFIXES = frozenset(
@@ -461,11 +462,11 @@ def _holds_skill(folder: Path) -> bool:
         return False
 
 
-def _text_files(skill_dir: Path) -> list[Path]:
+def _text_files(skill_dir: Path, unlisted: list[str] | None = None) -> list[Path]:
     """The text files under ``skill_dir``, in walk order; hidden folders, symlinks, non-regular files and
-    oversize files are left out."""
+    oversize files are left out. A folder that cannot be listed is left out too, and added to *unlisted* (#1209)."""
     found: list[Path] = []
-    for dirpath, dirnames, filenames in os.walk(skill_dir):  # does not descend into symlinked folders
+    for dirpath, dirnames, filenames in os.walk(skill_dir, onerror=recorder(skill_dir, unlisted)):  # not into symlinked folders
         here = Path(dirpath)
         dirnames[:] = sorted(
             d
@@ -486,20 +487,21 @@ def _text_files(skill_dir: Path) -> list[Path]:
     return found
 
 
-def content_findings(skill: Skill, *, at_root: bool = False) -> list[Hit]:
+def content_findings(skill: Skill, *, at_root: bool = False, unlisted: list[str] | None = None) -> list[Hit]:
     """``(code, message)`` for each content check that fails on ``skill``'s ``SKILL.md`` and bundled text files.
 
     ``at_root``: the ``SKILL.md`` sits at the checkout root, so only that file is read (see the module docstring).
+    *unlisted* gets each folder that cannot be listed.
     """
-    return skill_md_content_findings(skill.path, at_root=at_root)
+    return skill_md_content_findings(skill.path, at_root=at_root, unlisted=unlisted)
 
 
-def skill_md_content_findings(skill_md: Path, *, at_root: bool = False) -> list[Hit]:
+def skill_md_content_findings(skill_md: Path, *, at_root: bool = False, unlisted: list[str] | None = None) -> list[Hit]:
     """:func:`content_findings` for a ``SKILL.md`` path, so a skill that did not load is checked too (#1089)."""
     skill_dir = skill_md.parent
     paths = [skill_md]
     if not at_root:
-        paths += [p for p in _text_files(skill_dir) if p != skill_md]
+        paths += [p for p in _text_files(skill_dir, unlisted) if p != skill_md]
     hits: list[Hit] = []
     for path in paths:
         try:
