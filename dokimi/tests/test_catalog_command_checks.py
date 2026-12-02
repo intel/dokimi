@@ -1202,3 +1202,9 @@ def test_a_quoted_cd_target_is_followed_to_its_closing_quote():
 def test_an_unclosed_inline_quote_does_not_hide_a_cd_from_installed_npx_tracking():
     prose = "Run `cd tools`, `npm install typescript@5.9.3`, `echo '`, `cd ..`, `npx tsc`, and `echo '`."
     assert any("npx tsc" in message for _, message in _findings_in([("SKILL.md", prose)]))
+
+
+def test_npx_reports_the_package_name_if_it_declares_no_executable(tmp_path):
+    files = {"package.json": '{"name": "mytool"}'}
+    [finding] = _found(_review(tmp_path, _fenced("npx mytool"), files), "install-unpinned")
+    assert "npx mytool" in finding.message

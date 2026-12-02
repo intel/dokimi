@@ -16,8 +16,8 @@ each a ``warn`` in :mod:`dokimi.external.validate`:
   shown twice is one, and a command inside the quoted text of an ``echo`` or ``printf`` is not an install, nor is a
   code span that ``do not``, ``don't``, ``never`` or ``avoid`` governs directly, nor the words after an unquoted ``, ``.
   A requirements file, a local path, a URL and a ``git+`` source are not named packages, so they are not counted.
-  A bare ``npx`` of the skill's own package or declared bin is exempt when the example assumes
-  the skill's directory. Explicit package selections and version tags are still checked.
+  A bare ``npx`` of a bin the skill declares, or of the skill's own package when it declares a bin, is exempt
+  when the example assumes the skill's directory. Explicit package selections and version tags are still checked.
 
 Where each check reads: ``pipe-to-shell`` and ``permission-bypass-flag`` read every line of the
 text, since their tokens are distinctive. Installs are read from code only: the fenced blocks and
@@ -829,12 +829,14 @@ def _own_names(skill_dir: Path) -> frozenset[str]:
         return frozenset()
     name = data.get("name") if isinstance(data.get("name"), str) else ""
     bins = data.get("bin")
-    names = {name} if name else set()
-    if isinstance(bins, dict):
-        names.update(k for k in bins if isinstance(k, str))
-    elif isinstance(bins, str) and name:
-        names.add(name.rsplit("/", 1)[-1])  # a string bin is named for the unscoped package
-    return frozenset(n for n in names if n)
+    if isinstance(bins, str) and bins and name:
+        return frozenset({name, name.rsplit("/", 1)[-1]})  # a string bin uses the unscoped package name
+    if not isinstance(bins, dict):
+        return frozenset()
+    names = {key for key, executable in bins.items() if key and isinstance(executable, str) and executable}
+    if names and name:
+        names.add(name)
+    return frozenset(names)
 
 
 def _is_skill_dir(path: Path) -> bool:

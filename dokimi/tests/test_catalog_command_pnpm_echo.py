@@ -335,3 +335,5 @@ def test_code_spans_of_prose_come_from_the_linear_scanner_and_each_ends_a_block(
     code = command_checks._code_text(body, True)
     block, span = command_checks.BLOCK_END, command_checks.SPAN_END
     assert code == f"{block}\necho 'it\n{span}\npip install requests\n{span}\necho 'done\n{span}\n{block}"
+    double_tick = command_checks._code_text("Run `echo it's` then ``pip install a`b``.\n", True)
+    assert double_tick == f"{block}\necho it's\n{span}\npip install a`b\n{span}\n{block}"
