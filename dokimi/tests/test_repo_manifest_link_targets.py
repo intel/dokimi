@@ -59,3 +59,16 @@ def test_scan_with_a_dangling_manifest_link_is_an_error_not_a_default_scan(tmp_p
     err = capsys.readouterr().err
     assert "no .agent-eval/repo-eval.yaml" not in err
     assert "links to nothing: .agent-eval/nowhere" in err and "manifest not found" not in err, err
+
+
+def test_a_failed_read_of_a_link_is_not_reported_as_a_missing_file():
+    # a plain SourceError (git show failed, origin unavailable) is operational: it propagates, as for task.json
+    from dokimi.repos import manifest
+    from dokimi.repos.source import SourceError
+
+    class _Tree:
+        def is_file(self, path):
+            raise SourceError("git show failed: origin unavailable")
+
+    with pytest.raises(SourceError, match="origin unavailable"):
+        manifest._file_problem(_Tree(), "x", "image/dockerfile", "x", None)

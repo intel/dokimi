@@ -246,7 +246,7 @@ def _file_problem(tree: RepoTree, path: str, what: str, name: str, report: RepoC
     try:
         if _is_file(tree, path):
             return None
-    except (OSError, SourceError) as exc:  # a link that leaves the repository, also past its own name
+    except (OSError, SourceArgumentError, _NoSuchPath) as exc:  # a link that leaves the repository, dangles or loops; a failed git show propagates
         if report is not None and str(exc).startswith("path escapes the repository: "):
             report.refused = True
         return f"{what} {name!r}: {exc}"
