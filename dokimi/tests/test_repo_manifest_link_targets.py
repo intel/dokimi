@@ -1,14 +1,17 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""`eval check` over a Dockerfile or grader data file that links out of the repository (#1300)."""
+"""`eval check` and `repo scan` over a Dockerfile, grader data file or manifest that links out of the repository
+or to nothing (#1300)."""
 
 from __future__ import annotations
 
 import pytest
 
+from dokimi.cli import build_parser
 from dokimi.repos import GitTree, WorkTree, check_repo, load_manifest
-from tests.test_repo_manifest import _git_commit, _repo, _task
+from tests.cli_refusal import refusal
+from tests.test_repo_manifest import _git_commit, _repo, _task, _write
 
 
 @pytest.mark.parametrize("rev", [False, True], ids=["tree", "at-head"])
@@ -35,3 +38,22 @@ def test_a_dockerfile_or_data_file_link_out_of_the_repo_is_refused_not_raised(tm
     assert any(needle in e and "escapes the repository" in e for e in report.errors), report.errors
     assert report.refused
 
+
+@pytest.mark.parametrize("rev", [False, True], ids=["tree", "at-head"])
+def test_scan_with_a_dangling_manifest_link_is_an_error_not_a_default_scan(tmp_path, capsys, rev):
+    # is_file follows the last link, so a manifest linked to nothing read as no manifest
+    root = tmp_path / "plain"
+    _write(root, "AGENTS.md", "# guidance\n")
+    link = root / ".agent-eval/repo-eval.yaml"
+    link.parent.mkdir()
+    try:
+        link.symlink_to("nowhere")
+    except OSError:
+        pytest.skip("this file system cannot hold a symlink")
+    if rev:
+        _git_commit(root)
+    args = build_parser().parse_args(["repo", "scan", f"{root}@HEAD" if rev else str(root)])
+    with refusal() as exc:
+        args.func(args)
+    assert exc.code == 2
+    assert "no .agent-eval/repo-eval.yaml" not in capsys.readouterr().err
