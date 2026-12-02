@@ -452,7 +452,8 @@ def _run_mutation(ctx: EvalContext, task: Task, run_dir: Path, network: str, nam
     answer_path = run_dir / "answer.txt"
     answer = answer_path.read_text(encoding="utf-8", errors="replace") if answer_path.is_file() else ""
     targets = mutation_targets_of(answer)
-    untracked = set(_git_ws(ws, "ls-files", "--others", "-z").nul_fields())
+    # The trial only receives the authored overlay, so ignored workspace outputs stay out of it.
+    untracked = set(_git_ws(ws, "ls-files", "--others", "--exclude-standard", "-z").nul_fields())
     tracked = _git_ws(ws, "diff", "--no-renames", "--no-ext-diff", "--name-only", "-z", base, "--").nul_fields()
     changed = sorted((set(tracked) | untracked) - {""})
     authored = [f for f in changed if mutation_is_test_file(f) or mutation_is_build_file(f)]

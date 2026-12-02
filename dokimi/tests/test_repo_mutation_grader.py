@@ -194,7 +194,7 @@ def _ws_with_agent_work(tmp_path: Path) -> tuple[Path, str]:
     git = ["git", "-C", str(ws), "-c", "user.name=t", "-c", "user.email=t@t"]
     subprocess.run(["git", "init", "-q", str(ws)], check=True)
     write(ws, f"{PKG}/src.txt", "good\n")
-    write(ws, ".gitignore", "*.ignored\n")
+    write(ws, ".gitignore", "*.ignored\nbazel-bin\n")
     subprocess.run([*git, "add", "-A"], check=True)
     subprocess.run([*git, "commit", "-qm", "base"], check=True)
     base = subprocess.run(["git", "-C", str(ws), "rev-parse", "HEAD"], check=True, capture_output=True,
@@ -343,6 +343,7 @@ def test_mutation_uses_snapshot_metadata_and_a_disposable_tree(tmp_path, monkeyp
     write(ws.parent, "meta.json", json.dumps({"start_sha": start}))
     write(ws, f"{PKG}/source file.txt", "agent source\n")
     write(ws, f"{PKG}/config.ignored", "agent generated source\n")
+    (ws / "bazel-bin").symlink_to(".bazel-local-output", target_is_directory=True)
     content = tmp_path / "content"
     task_dir = content / "t"
     write(task_dir, "mutants/m1.patch", f"--- a/{PKG}/src.txt\n+++ b/{PKG}/src.txt\n@@ -1 +1 @@\n-good\n+bad\n")
@@ -350,6 +351,7 @@ def test_mutation_uses_snapshot_metadata_and_a_disposable_tree(tmp_path, monkeyp
 assert not pathlib.Path('.git').exists()
 assert pathlib.Path('cpp/pkg/source file.txt').read_text() == 'pristine\\n'
 assert not pathlib.Path('cpp/pkg/config.ignored').exists()
+assert not pathlib.Path('bazel-bin').is_symlink()
 """ + FAKE_BAZEL)
     monkeypatch.setattr(grading, "MUTATION_BAZEL", [PY, str(tmp_path / "fake_bazel.py")])
     rd = ws.parent
@@ -360,10 +362,11 @@ assert not pathlib.Path('cpp/pkg/config.ignored').exists()
     _run_mutation(ctx, task, rd, "none", None)
     record = json.loads((rd / mutation.RECORD).read_text())
     assert record["steps"]["baseline"]["rc"] == 0 and record["steps"]["test-0"]["rc"] == 3
-    assert record["src_modified"] == [f"{PKG}/config.ignored", f"{PKG}/source file.txt"]
+    assert record["src_modified"] == [f"{PKG}/source file.txt"]
     assert all(m.container != CONTENT_DIR and m.host != rd for m in runner.specs[0].mounts)
     assert (ws / f"{PKG}/source file.txt").read_text() == "agent source\n"
     assert (ws / f"{PKG}/config.ignored").is_file()
+    assert (ws / "bazel-bin").is_symlink()
     assert (ws / ".git").is_dir()
 
 
