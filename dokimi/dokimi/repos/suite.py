@@ -149,7 +149,7 @@ def _checkout(source: RepoSource, cache_dir: Path | None, refresh: bool = False)
 def _resolve_base(source: RepoSource, git_dir: Path, base: str) -> str:
     """``base`` in ``git_dir``. A remote's cached clone may predate it, so a miss fetches it once before it is a gap."""
     try:
-        return resolve_rev(git_dir, base, env=process.git_env_unpinned())
+        return resolve_rev(git_dir, base)
     except SourceError:
         commit = re.split(r"[\^~]", base, maxsplit=1)[0]  # a parent (``<sha>^``) is fetched by its commit
         if not source.remote or not (_SHA_RE.match(commit) or _ABBREV_RE.match(commit)):
@@ -161,7 +161,7 @@ def _resolve_base(source: RepoSource, git_dir: Path, base: str) -> str:
         # no --filter here: on the full clone it would make every later fetch partial
         process.git("-C", str(git_dir), "fetch", "origin",
                     "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*", env=process.git_env_unpinned())
-    return resolve_rev(git_dir, base, env=process.git_env_unpinned())
+    return resolve_rev(git_dir, base)
 
 
 def resolve_suite(suite: SuiteManifest, bases: Mapping[str, str], cache_dir: Path | None = None) -> SuiteBases:

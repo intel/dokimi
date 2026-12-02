@@ -672,10 +672,10 @@ GIT_ENV = Env.inherit({"GIT_TERMINAL_PROMPT": "0"})
 GIT_REPO_OVERRIDES = frozenset({"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"})
 
 
-def git_env_unpinned() -> Env:
+def git_env_unpinned(*, extra: Mapping[str, str] | None = None) -> Env:
     """:data:`GIT_ENV` without the :data:`GIT_REPO_OVERRIDES`, for a git call that names its repository
     itself (``-C``): an inherited ``GIT_DIR`` must not point that call at another repository."""
-    return Env.only([k for k in os.environ if k not in GIT_REPO_OVERRIDES], {"GIT_TERMINAL_PROMPT": "0"})
+    return Env.only([k for k in os.environ if k not in GIT_REPO_OVERRIDES], {**(extra or {}), **GIT_ENV.set})
 
 
 def git(*args: str, cwd: str | os.PathLike[str] | None = None, timeout: float = GIT_TIMEOUT_SEC,

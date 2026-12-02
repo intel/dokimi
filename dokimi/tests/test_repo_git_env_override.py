@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import pytest
 
-from dokimi.repos import load_manifest, source, suite, workspace
+from dokimi.repos import arms, load_manifest, source, suite, workspace
 from repo_eval_fixture import git, make_repo, write
 
 
@@ -80,3 +80,50 @@ def test_prepare_workspace_reads_the_named_task_base(repositories, tmp_path, mon
     meta = workspace.prepare_workspace(root / ".git", manifest, task, "guidance:raw", run_dir)
     assert meta["base_sha"] == base
     assert "a - b" in (run_dir / "workspace/src/calc.py").read_text(encoding="utf-8")
+
+
+def test_pinned_local_source_reads_its_own_commit_and_files(repositories, monkeypatch):
+    cache, other = repositories
+    expected = git(cache, "rev-parse", "HEAD")
+    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
+    tree = source.open_source(source.RepoSource.parse(f"{cache}@HEAD"))
+    assert isinstance(tree, source.GitTree)
+    assert tree.sha == expected
+    assert tree.files() == ["a.txt"]
+    assert tree.read_text("a.txt") == "cache"
+    assert tree.read_many(["a.txt"]) == {"a.txt": "cache"}
+
+
+def test_remote_suite_checkout_fetches_into_its_own_cache(repositories, tmp_path, monkeypatch):
+    origin, other = repositories
+    cache_dir = tmp_path / "remote-caches"
+    remote = source.RepoSource.parse(f"{origin.as_uri()}@main")
+    old = git(origin, "rev-parse", "HEAD")
+    assert isinstance(suite._checkout(remote, cache_dir), tuple)
+    write(origin, "a.txt", "updated")
+    git(origin, "commit", "-qam", "update pin")
+    current = git(origin, "rev-parse", "HEAD")
+    assert current != old
+    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
+    checkout = suite._checkout(remote, cache_dir)
+    assert isinstance(checkout, tuple), checkout
+    assert checkout[1] == current
+
+
+def test_shallow_check_reads_the_named_clone(repositories, tmp_path, monkeypatch):
+    origin, other = repositories
+    shallow = tmp_path / "shallow"
+    git(tmp_path, "clone", "-q", "--depth", "1", origin.as_uri(), str(shallow))
+    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
+    assert source.is_shallow(shallow)
+
+
+def test_arm_preflight_reads_skills_from_the_named_base(repositories, monkeypatch):
+    cache, other = repositories
+    skill = ".claude/skills/example/SKILL.md"
+    write(cache, skill, "# Example skill\n")
+    git(cache, "add", skill)
+    git(cache, "commit", "-qm", "track example skill")
+    base = git(cache, "rev-parse", "HEAD")
+    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
+    assert arms._base_skill_files(cache, base) == ([skill], [])

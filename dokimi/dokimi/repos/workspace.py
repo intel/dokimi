@@ -403,7 +403,7 @@ def prepare_workspace(git_dir: Path, manifest: RepoManifest, task: Task, arm: st
         raise PrepError(f"guidance:overlay: overlay {overlay!r} is not a builtin overlay name ({names})")
     base_dir = base_git_dir or git_dir
     try:
-        base_sha = resolve_rev(base_dir, task.base, env=process.git_env_unpinned())
+        base_sha = resolve_rev(base_dir, task.base)
     except SourceError as exc:
         raise PrepError(f"task {task.id}: base {task.base!r} is not in {base_dir}: {exc}") from exc
     base_date = _run(["git", "-C", str(base_dir), "log", "-1", "--format=%cI", base_sha]).strip()
