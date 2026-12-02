@@ -95,6 +95,7 @@ def run_order(directory: Path, locks: dict[str, list[str]]) -> list[str]:
 TOKEN = re.compile(r"\s*(?:(\()|(\))|'([^']*)'|\"([^\"]*)\"|(not\s+in\b|in\b|and\b|or\b|===|==|!=|<=|>=|~=|<|>)|([A-Za-z_][A-Za-z0-9_.]*))")
 MARKER_VERSIONS = ((3, 11), (3, 12), (3, 13), (3, 14))
 UNBOUNDED = (3, 999)
+MIRROR = {"<": ">", "<=": ">=", ">": "<", ">=": "<="}
 PLATFORM_VARS = ("sys_platform", "os_name", "platform_system")
 OTHER = "'\""
 PLATFORMS = (("linux", "posix", "Linux"), ("win32", "nt", "Windows"), ("darwin", "posix", "Darwin"), (OTHER, OTHER, OTHER))
@@ -132,6 +133,12 @@ def _compare(left: str, op: str, right: str, version: bool) -> bool:
     if not version and op not in ("==", "!="):
         raise ValueError(f"the {op} operator orders only versions, not {left!r} and {right!r}")
     candidate = re.fullmatch(r"([\d.]+)rc\d+", left) if version else None
+    if version and right.endswith(".*"):
+        if op not in ("==", "!="):
+            raise ValueError(f"the {op} operator takes no prefix match: {right!r}")
+        prefix = _version(right[:-2])
+        head = _version(candidate[1] if candidate else left)[: len(prefix)]
+        return ((head + (0,) * (len(prefix) - len(head))) == prefix) == (op == "==")
     a: Any = _version(candidate[1] if candidate else left) if version else left
     b: Any = _version(right) if version else right
     if version:
@@ -182,6 +189,9 @@ class _Marker:
         if kind != "op" or op in ("and", "or"):
             raise ValueError("no comparison in marker")
         right, right_version = self.operand()
+        if right_version and not left_version:
+            left, right, op = right, left, MIRROR.get(op, op)
+            left_version, right_version = right_version, left_version
         return False if self.skipped else _compare(left, op, right, left_version or right_version)
 
     def unless(self, decided: bool, read: Callable[[], bool]) -> bool:
@@ -244,7 +254,7 @@ def _environments(markers: list[str]) -> list[dict[str, str]]:
     combos = _platforms(literals)
     for name in sorted(set(literals) - set(PLATFORM_VARS)):
         combos = [{**c, name: value} for c in combos for value in sorted(literals[name])]
-    boundaries = {(_version(text) + (0,))[:3] if "." not in text else _version(text)[:3] for text in re.findall(r"['\"](\d+(?:\.\d+)*)['\"]", " ".join(markers))}
+    boundaries = {(_version(text) + (0,))[:3] if "." not in text else _version(text)[:3] for text in re.findall(r"['\"](\d+(?:\.\d+)*)(?:\.\*)?['\"]", " ".join(markers))}
     beyond = {(major, max(minor + step, 0)) for major, minor, *_ in boundaries if (major, minor) > MARKER_VERSIONS[-1] for step in (-1, 0, 1)}
     environments = []
     for major, minor in sorted({*MARKER_VERSIONS, *beyond, UNBOUNDED}):

@@ -9,11 +9,13 @@ CONTRIBUTING.md's lock paragraph says a lock constrained to the main lock is reg
 from __future__ import annotations
 
 import importlib.util
+import re
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+import yaml
 
 _SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "resolve_stacked_locks.py"
 _spec = importlib.util.spec_from_file_location("resolve_stacked_locks", _SCRIPT)
@@ -279,6 +281,35 @@ def test_a_marker_is_compared_beyond_the_newest_python_with_a_test_run(old: str,
 def test_a_release_candidate_python_has_the_minor_for_python_version_and_sorts_below_its_release(old: str, new: str, same: bool) -> None:
     """On 3.14.0rc1 `python_version` is 3.14 and `python_full_version` is below 3.14: markers that agree on every final release differ there."""
     assert rsl.same_marker(old, new) is same
+
+
+@pytest.mark.parametrize(("old", "new", "same"), [
+    ("'3.12' <= python_full_version", "python_full_version >= '3.12'", True),
+    ("'3.12' <= python_full_version", "python_full_version <= '3.12'", False),
+    ("'3.12' < python_version", "python_version > '3.12'", True),
+    ("'3.13' == python_version", "python_version == '3.13'", True),
+    ("python_full_version == '3.13.*'", "python_version == '3.13'", True),
+    ("python_full_version == '3.13.*'", "python_full_version >= '3.13' and python_full_version < '3.14'", False),
+    ("python_full_version != '3.13.*'", "python_full_version != '3.13.*' and os_name != 'xx'", False),
+    ("python_full_version != '3.13.*'", "python_version != '3.13'", True),
+    ("'3.13.*' == python_full_version", "python_full_version == '3.13.*'", True),
+    ("python_full_version == '3.13.*'", "python_full_version == '3.14.*'", False),
+    ("python_full_version == '3.15.*'", "python_full_version == '3.16.*'", False),
+])
+def test_a_full_version_marker_is_read_with_the_variable_on_either_side_and_a_dot_star_as_a_prefix(old: str, new: str, same: bool) -> None:
+    """`'3.12' <= python_full_version` means `python_full_version >= '3.12'`, release candidate included, and `== '3.13.*'` matches every 3.13 release: the markers are compared, not read as different."""
+    assert rsl.same_marker(old, new) is same
+
+
+def test_the_workflow_lists_every_stacked_lock_where_it_uploads_and_pushes_them() -> None:
+    """The script finds the stacked locks by their headers; the workflow names them in LOCK_PATHS, the artifact's `path:` and the push step's `-name` list, which must be that same set."""
+    workflow = yaml.safe_load((_SCRIPT.parents[2] / ".github" / "workflows" / "conda-lock-renovate.yml").read_text(encoding="utf-8"))
+    steps = {s["name"]: s for job in workflow["jobs"].values() for s in job["steps"] if "name" in s}
+    stacked = sorted(rsl.stacked_locks(_SCRIPT.parents[1]))
+    paths = [p for p in workflow["env"]["LOCK_PATHS"].split() if p.startswith("dokimi/")]
+    uploaded = [p for p in steps["Hand the locks to the push job"]["with"]["path"].split() if p.startswith("dokimi/")]
+    pushed = re.findall(r"-name (requirements-\S+)", steps["Push the re-solved locks to the branch"]["run"])
+    assert sorted(Path(p).name for p in paths) == sorted(Path(p).name for p in uploaded) == sorted(pushed) == stacked
 
 
 def test_a_removed_upper_bound_keeps_the_new_lock(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
