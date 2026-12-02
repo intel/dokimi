@@ -400,9 +400,8 @@ class _Cases:
         """At a backtick, enter a substitution with no ``case`` open, or leave it for the blocks of the text around it."""
         if ch != "`":
             return
-        if self.tick:
-            if self.saved:
-                (self.depths, self.patterns, self.headed, self.subjects, self.tests, self.groups, self.arith, self.frames), self.first = self.saved.pop()
+        if self.tick:  # an open backtick pushed the blocks around it, so `saved` is not empty
+            (self.depths, self.patterns, self.headed, self.subjects, self.tests, self.groups, self.arith, self.frames), self.first = self.saved.pop()
         else:
             self.saved.append(((self.depths, self.patterns, self.headed, self.subjects, self.tests, self.groups, self.arith, self.frames), self.first))
             self.depths, self.patterns, self.headed, self.subjects, self.tests, self.groups, self.arith, self.frames, self.first = [], [], [], [], [], [], [], [], False
