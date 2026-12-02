@@ -67,3 +67,20 @@ def test_question_id_with_pipe_is_escaped():
     for table in _tables(md):
         width = len(_UNESCAPED_PIPE.findall(table[0]))
         assert all(len(_UNESCAPED_PIPE.findall(row)) == width for row in table[1:])
+
+
+def test_failure_rows_escape_the_label_and_evidence():
+    """The Failure Analysis rows (description, diagnosis label, evidence) keep a pipe inside its cell."""
+    from dokimi.report.generator import _md_failures
+
+    failure_summary = {
+        "counts": {},
+        "total": 1,
+        "failures": [{
+            "question_id": "q|1",
+            "delta": -2,
+            "diagnosis": {"label": "a|b", "evidence": {"note": "x|y"}},
+        }],
+    }
+    rows = [line for line in _md_failures(failure_summary) if line.startswith("| q")]
+    assert rows == [r"| q\|1 | **-2.0** | a\|b | note=x\|y |"], rows

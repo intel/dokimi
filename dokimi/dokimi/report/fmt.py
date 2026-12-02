@@ -20,7 +20,8 @@ DASH = "—"
 
 
 def cell(value: Any) -> str:
-    """A value as one Markdown table cell: a pipe is escaped and a line break becomes a space, so no value splits its row."""
+    """A value as one Markdown table cell: a pipe is escaped and a line break becomes
+    a space, so no value splits its row."""
     return str(value).replace("\r\n", " ").replace("\r", " ").replace("\n", " ").replace("|", r"\|")
 
 
