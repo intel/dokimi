@@ -129,6 +129,17 @@ def test_a_windows_alias_leads_to_the_held_file_through_the_drive(monkeypatch):
     assert held.resolved("ext/AGENTS.md") is None and "ext/AGENTS.md" not in held  # D: has no path from C:\repo\workspace
 
 
+@pytest.mark.skipif(os.name == "nt", reason="on Windows the prefix is the long-path prefix and is dropped")
+def test_a_posix_link_text_that_starts_with_the_long_path_prefix_leads_to_that_file(tmp_path):
+    """On POSIX ``\\\\?\\AGENTS.md`` is a file name: a link to it does not lead to the held ``AGENTS.md``."""
+    (tmp_path / "AGENTS.md").write_text("held\n")
+    (tmp_path / "\\\\?\\AGENTS.md").write_text("other\n")
+    (tmp_path / "AGENTS.claude.md").symlink_to("\\\\?\\AGENTS.md")
+    held = HeldGuidance(tmp_path, ["AGENTS.md"])
+    assert held.resolved("AGENTS.claude.md") == "\\\\?\\AGENTS.md"
+    assert "AGENTS.claude.md" not in held and "AGENTS.md" in held
+
+
 def test_the_metrics_count_a_search_and_a_read_through_a_directory_link_but_not_a_dangling_one(tmp_path):
     ctx = SimpleNamespace(manifest=parse_manifest(MANIFEST))
     events = [{"kind": "read", "path": "alias/AGENTS.md", "rc": 0},

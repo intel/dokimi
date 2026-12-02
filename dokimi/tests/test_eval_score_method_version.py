@@ -18,7 +18,7 @@ ANSWERS = [{"question_id": "Q1", "question_text": "q", "question": "q",
             "with_docs": {"answer": "an answer", "doc_source": "x", "retrieved_docs": ["d"]},
             "without_docs": {"answer": "without docs"}}]
 
-JUDGE = ["--judge-provider", "amazon-bedrock", "--judge-model", "us.anthropic.x"]
+JUDGE = ["--judge", "amazon-bedrock/us.anthropic.x"]
 
 
 @pytest.fixture
@@ -41,7 +41,7 @@ def _eval_score(tmp_path, answers_doc):
     answers.write_text(json.dumps(answers_doc), encoding="utf-8")
     out = tmp_path / "eval.json"
     args = build_parser().parse_args(["eval", "score", "pointwise", "--product", "L", "--answers", str(answers),
-                                      "--output", str(out), "--concurrency", "1", *JUDGE])
+                                      "--out", str(out), "--concurrency", "1", *JUDGE])
     args.func(args)
     return json.loads(out.read_text(encoding="utf-8"))
 

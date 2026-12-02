@@ -51,7 +51,7 @@ LAYERS: tuple[tuple[str, tuple[str, ...]], ...] = (
     # Whole tracks and the tools beside them: static run, novelty, executable tasks,
     # repositories, subjects, reports, dashboards, the one-command pipeline.
     ("tracks", (
-        "dokimi.config_check", "dokimi.context", "dokimi.coverage", "dokimi.dashboard",
+        "dokimi.agent_run", "dokimi.config_check", "dokimi.context", "dokimi.coverage", "dokimi.dashboard",
         "dokimi.datasets_export", "dokimi.eval_coverage", "dokimi.explore", "dokimi.external", "dokimi.harnesses",
         "dokimi.memory",
         "dokimi.novelty", "dokimi.opportunities", "dokimi.orchestrator", "dokimi.report", "dokimi.repos",
@@ -75,13 +75,14 @@ LAYERS: tuple[tuple[str, tuple[str, ...]], ...] = (
     # process chokepoints, console output.
     ("foundation", (
         "dokimi", "dokimi._version", "dokimi.artifacts", "dokimi.caching", "dokimi.cli_flags",
-        "dokimi.cli_output", "dokimi.cli_types", "dokimi.exit_codes", "dokimi.config", "dokimi.console",
+        "dokimi.cli_model_ref", "dokimi.cli_output", "dokimi.cli_types", "dokimi.exit_codes", "dokimi.config", "dokimi.console",
         "dokimi.container_policy", "dokimi.defaults", "dokimi.docker_cmd",
         "dokimi.intents", "dokimi.judged", "dokimi.llm", "dokimi.llm_cli", "dokimi.llm_json",
-        "dokimi.llm_sampling", "dokimi.llm_turn",
+        "dokimi.llm_providers", "dokimi.llm_sampling", "dokimi.llm_turn",
         "dokimi.llm_pricing", "dokimi.measure", "dokimi.process", "dokimi.process_hooks", "dokimi.process_io",
-        "dokimi.atomic_write", "dokimi.provenance", "dokimi.records", "dokimi.registry", "dokimi.utils", "dokimi.model_identity", "dokimi.write_probe",
-        "dokimi.yaml_unique",
+        "dokimi.atomic_write", "dokimi.model_identity", "dokimi.provenance", "dokimi.records",
+        "dokimi.registry", "dokimi.utils", "dokimi.write_probe",
+        "dokimi.yaml_unique", "dokimi.pattern_glob",
         "dokimi.judge_rule", "dokimi.spend", "dokimi.text_spans",
         "dokimi.code_spans",
         # Token/cost record the LLM chokepoint fills; it lives under metrics/ but

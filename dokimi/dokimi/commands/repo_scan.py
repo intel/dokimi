@@ -7,16 +7,14 @@ report, and the reason and gate of a failed --json or --fail-on fail run."""
 from __future__ import annotations
 
 import argparse
-import json
 import os
-from pathlib import Path
 import posixpath
 import re
 import sys
 import shutil
 
 from dokimi.repos.l0.config import new_failures
-from dokimi.utils import InputError
+from dokimi.utils import InputError, read_json_input
 
 
 def _typecheck_or_exit(args: argparse.Namespace):
@@ -221,7 +219,8 @@ def _print_scan_text(manifest, payload: dict, out: str | None) -> None:
     detected = " (detected)" if payload["adapters_detected"] else ""
     print(f"{manifest.id}: {len(payload['files'])} guidance files in {payload['repo']['tree']}; "
           f"adapters: {', '.join(payload['adapters']) or 'none'}{detected}")
-    print(f"  claims: {c['total']} (ok {c['ok']}, unresolved {c['unresolved']}, fail {c['fail']})")
+    ignored = f" ({c['ignored']} ignored)" if c.get("ignored") else ""
+    print(f"  claims: {c['total']} (ok {c['ok']}, unresolved {c['unresolved']}{ignored}, fail {c['fail']})")
     for warning in payload["warnings"]:
         print(f"  warning: {warning}")
     if payload["incomplete"]:
@@ -279,10 +278,7 @@ def baseline_from(args: argparse.Namespace, payload: dict) -> None:
 
     if not getattr(args, "baseline", None):
         return
-    try:
-        doc = json.loads(Path(args.baseline).read_text(encoding="utf-8"))
-    except (OSError, ValueError, RecursionError) as exc:  # RecursionError: nesting past the decoder's limit
-        raise InputError(f"--baseline {args.baseline}: {exc}") from None
+    doc = read_json_input(args.baseline, flag="--baseline")
     doc = doc.get("data", doc) if isinstance(doc, dict) and doc.get("schema_version") == "cli_output.v1" else doc
     if not isinstance(doc, dict) or not isinstance(doc.get("claims"), list):
         raise InputError(f"--baseline {args.baseline}: not a repo_readiness.v1 report (no claims list)")

@@ -151,6 +151,7 @@ def test_an_option_value_or_a_redirection_target_is_no_file_the_command_reads(co
     ("sudo -E lscpu", "lscpu"),
     ("nice -n 5 nproc", "nproc"),
     ("sudo -u root nproc", "nproc"),
+    ("X+=1 nproc", "nproc"),
 ])
 def test_a_wrappers_options_do_not_hide_the_program_it_runs(command, pattern):
     events = _claude(_claude_call("a", command, "2026-01-01T00:00:05Z"), _claude_result("a"))
@@ -644,6 +645,43 @@ def test_a_shell_with_its_own_script_treats_stdin_as_data(invocation):
 ])
 def test_only_a_real_heredoc_masks_its_body(script, expected):
     assert _probes(script) == expected
+
+
+@pytest.mark.parametrize(("script", "expected"), [
+    ('cat <<EOF"-END"\nnproc\nEOF-END\nnproc', ["nproc"]),  # the body is data and the line after the closing line is read
+    ("cat <<'EOF'-END\nnproc\nEOF-END\nnproc", ["nproc"]),
+    ('cat <<-EOF"x"y\n\tnproc\n\tEOFxy\nnproc', ["nproc"]),  # ``<<-`` strips the tabs of the closing line
+    ('cat <<EOF"-END"\n$(nproc)\nEOF-END', []),  # a quoted piece makes the whole word quoted: the body is not expanded
+    ("cat <<EOF-END\n$(nproc)\nEOF-END", ["nproc"]),
+    ('cat <<EOF"-END"\nnproc\nEOF', []),  # a line naming the first piece closes nothing: the heredoc runs to the end
+    ('bash <<EOF"-END"\nnproc\nEOF-END', ["nproc"]),  # a shell reads the body
+    ("cat <<'a\"b\"c'\nnproc\na\"b\"c\nnproc", ["nproc"]),  # one quoted piece keeps its inner quotes
+    ("cat <<\\EOF-END\n$(nproc)\nEOF-END", []),  # an escaped word is the text after the backslash, and quoted
+    ("cat <<'A'\nx\nA\ncat <<'B'\nnproc\nB", []),  # the quote of a delimiter is no quote left open for the next line
+    ("cat <<''\nnproc\n\n", []),  # an empty word is closed by an empty line, and quoted
+    ('cat <<""\n$(nproc)\n\n', []),
+    ("cat <<''\nnproc\n\nlscpu", ["lscpu"]),
+    ("cat << -END\nnproc\n-END\n", []),  # a word with a leading hyphen after a space
+    ("cat <<--END\n$(nproc)\n-END", ["nproc"]),  # ``<<-`` then ``-END``: expansions are read
+])
+def test_a_heredoc_word_of_several_pieces_closes_on_its_text_without_quotes(script, expected):
+    assert _probes(script) == expected
+
+
+@pytest.mark.parametrize(("script", "expected"), [
+    ('cat <<"E\\OF"\nnproc\nE\\OF\n', []),  # in double quotes a backslash before a letter stays: the delimiter is E\OF and the body is data
+    ('cat <<"E\\OF"\n$(nproc)\nE\\OF\nnproc', ["nproc"]),  # a quoted word expands nothing
+    ('cat <<"E\\OF$HOME"\nnproc\nE\\OF$HOME\n', []),  # a `$` or a backtick in the word is text too
+    ('cat <<"E\\OF`x`"\nnproc\nE\\OF`x`\n', []),
+])
+def test_a_double_quoted_heredoc_word_keeps_a_backslash_before_a_letter(script, expected):
+    assert _probes(script) == expected
+
+
+def test_an_escaped_heredoc_word_closes_on_the_text_after_the_backslash():
+    from dokimi.repos.probes import _without_heredocs
+
+    assert _without_heredocs("cat <<\\EOF-END\n$(nproc)\nEOF-END\nnproc") == "cat <<\\EOF-END\nnproc"
 
 
 @pytest.mark.parametrize("text", ["stdbuf -oL nproc", "stdbuf -o L nproc", "doas -u user nproc",

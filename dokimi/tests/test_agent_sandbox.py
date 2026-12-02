@@ -889,9 +889,12 @@ def test_a_solve_that_leaves_a_directory_unlistable_is_a_run_error_that_keeps_th
     try:
         result = create_harness("docker-claude-host", runner=_docker_cli(solver=claude)).run(
             task, output_dir=tmp_path / "out")
+        if sandbox._can_unlock():  # #1385: where the repair runs, the solve's own cleanup removed the tree
+            assert not held[0].exists()
     finally:
-        (held[0] / "work" / "sub").chmod(0o700)
-        shutil.rmtree(held[0])
+        if held[0].exists():
+            (held[0] / "work" / "sub").chmod(0o700)
+            shutil.rmtree(held[0])
     assert result.returncode == 1 and result.reward is None and result.passed is False
     assert result.metrics["error"].startswith("PermissionError: ") and "sub" in result.metrics["error"]
     assert result.metrics["cost_usd"] == 0.1

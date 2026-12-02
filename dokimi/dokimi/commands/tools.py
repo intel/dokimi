@@ -13,12 +13,13 @@ import sys
 import time
 from pathlib import Path
 
+from dokimi.cli_model_ref import add_model_flag
 from dokimi import cli_flags
 from dokimi.llm import PROVIDERS as API_PROVIDERS
 from dokimi.cli_types import positive_usd
 from dokimi.defaults import DEFAULT_ANSWER_PROVIDER
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE, EXIT_USAGE
-from dokimi.utils import InputError
+from dokimi.utils import InputError, read_json_input
 
 PROVIDERS = list(API_PROVIDERS)  # tool calling: no CLI backend
 
@@ -143,9 +144,10 @@ def _check_out_json_writable(path: str) -> None:
 def cmd_tools_preference(args: argparse.Namespace) -> None:
     from dokimi import tool_preference as tp
 
+    data = read_json_input(args.groups, flag="--groups")  # InputError names the file
     try:
-        doc = tp.load_groups(json.loads(Path(args.groups).read_text(encoding="utf-8")))
-    except (OSError, RecursionError, ValueError, tp.GroupsError) as exc:
+        doc = tp.load_groups(data)
+    except (ValueError, tp.GroupsError) as exc:
         raise InputError(f"--groups {args.groups}: {exc}") from exc
     factors = list(dict.fromkeys(f for f in args.factors.split(",") if f)) if args.factors else list(tp.FACTORS)
     unknown = sorted(set(factors) - set(tp.FACTORS))
@@ -209,8 +211,11 @@ def register(sub: argparse._SubParsersAction, positive_int) -> None:
     )
     pref_p.add_argument("--groups", required=True,
                         help="tool_preference_groups.v1 JSON: requests with twin tools and distractors")
-    pref_p.add_argument("--model", help="Model under test")
-    pref_p.add_argument("--provider", default=DEFAULT_ANSWER_PROVIDER, choices=PROVIDERS)
+    add_model_flag(
+        pref_p, "--model", dest="model", provider_dest="provider",
+        providers=PROVIDERS, default_model=None, default_provider=DEFAULT_ANSWER_PROVIDER,
+        help="Model under test",
+    )
     pref_p.add_argument("--factors", default=None,
                         help="Comma list of factors (default: vendor_name,assertive,social_proof,long_desc,exclusion)")
     pref_p.add_argument("--reps", type=positive_int, default=3,

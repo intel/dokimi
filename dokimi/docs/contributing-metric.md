@@ -25,7 +25,7 @@ This guide shows how to add a new one end-to-end.
 # dokimi/metrics/link_validity.py
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-"""Fraction of intra-doc links that resolve to a known anchor."""
+"""Fraction of intra-doc (``#anchor``) links that resolve to a known anchor; other links are ignored."""
 
 from __future__ import annotations
 
@@ -35,12 +35,12 @@ LINK_RE = re.compile(r"\[[^\]]+\]\(([^)]+)\)")
 
 
 def score(text: str, *, known_anchors: set[str] | None = None) -> float:
-    links = LINK_RE.findall(text)
+    links = [href for href in LINK_RE.findall(text) if href.startswith("#")]
     if not links:
         return 1.0
     if known_anchors is None:
         return 1.0
-    good = sum(1 for href in links if href.lstrip("#") in known_anchors)
+    good = sum(1 for href in links if href[1:] in known_anchors)
     return round(good / len(links), 4)
 ```
 
@@ -94,6 +94,11 @@ Update `dokimi/runner/spec.schema.json` to declare any new config keys your
 metric reads — the runner validates the spec against the schema and will
 refuse to start if required keys are missing.
 
+The snapshot is validated against `dokimi/schemas/docs_run.v1.json`, which
+accepts any extra numeric property on `summary` and on each `docs` row, so a
+new metric's score needs no change there. Write it on each row and its mean
+in `summary`.
+
 ## 4 — Tests
 
 Add a focused unit test under `tests/`:
@@ -132,11 +137,12 @@ python cli.py docs check \
   --out baselines/current.json \
   --out-md reports/current.md
 
-jq '.documents[0].metrics' baselines/current.json
+jq '.docs[0] | {path, coverage, score}' baselines/current.json
 ```
 
-The new metric should appear with a score in `[0, 1]` and contribute to the
-weighted total. The compare command picks it up automatically, against a base
+Add your metric's name to that selector. The new metric should appear with a score in `[0, 1]` and contribute to the
+weighted total. The compare command picks it up automatically (a metric only the candidate has
+shows in `diff` as its value, the base counting as 0), against a base
 snapshot you took before the change (there is no committed baseline — see
 [`benchmarking-and-comparison.md`](benchmarking-and-comparison.md#static-documentation-benchmark)):
 

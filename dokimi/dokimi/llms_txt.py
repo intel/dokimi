@@ -162,6 +162,7 @@ class _InlineText:
         self.last_close = text.rfind("-->")
         self.comment = self._opener(0)
         self.in_comment = False
+        self.after_bracket = False
 
     def find(self, pos: int) -> CodeSpan | None:
         """The first code span from ``pos``; a query before that span reuses it, so no run is read twice."""
@@ -174,10 +175,14 @@ class _InlineText:
     def _opener(self, pos: int) -> int:
         """The next ``<!--`` that opens a comment: a ``-->`` follows it, or it starts an HTML block."""
         at = self.text.find("<!--", pos)
-        while 0 <= at and self.last_close < at + 4:
+        while 0 <= at:
+            back = at
+            while back > 0 and self.text[back - 1] == "\\":
+                back -= 1
             line = self.text.rfind("\n", 0, at) + 1
-            if at - line <= 3 and self.text[line:at] == " " * (at - line):
-                break
+            if (at - back) % 2 == 0 and (self.last_close >= at + 4 or (
+                    at - line <= 3 and self.text[line:at] == " " * (at - line))):
+                break  # a backslash before ``<`` escapes it: the text is visible, not a comment
             at = self.text.find("<!--", at + 4)
         return at
 
@@ -206,6 +211,8 @@ class _InlineText:
                     break
                 self.in_comment = False
                 pos = close + 3
+                if self.after_bracket and self.text.startswith("(", pos):
+                    parts.append(" ")  # ``[text]<!-- x -->(url)`` is not a link: the comment still separates them
                 self.span = self.find(pos)
                 continue
             if self.span and self.span.end() <= pos:
@@ -216,6 +223,7 @@ class _InlineText:
             if pos <= self.comment < stop:
                 parts.append(self.text[pos:self.comment])
                 self.in_comment = True
+                self.after_bracket = self.text[self.comment - 1:self.comment] == "]"
                 pos = self.comment + 4
             elif self.span and self.span.start() < end:
                 pos = self._code(pos, end, parts, keep_code)

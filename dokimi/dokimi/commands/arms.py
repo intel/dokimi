@@ -12,11 +12,12 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from dokimi.cli_model_ref import add_model_flag
 from dokimi import cli_flags
 from dokimi.commands.novelty_budget import fresh_partial_destination
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_USAGE
 from dokimi.llm import ANSWER_PROVIDERS
-from dokimi.utils import InputError, question_id
+from dokimi.utils import InputError, question_id, read_json_input
 from dokimi.write_probe import can_write
 from dokimi.eval.judge import JUDGE_PROVIDERS
 from dokimi.defaults import (
@@ -85,8 +86,8 @@ def cmd_arms_run(args: argparse.Namespace) -> None:
         questions = _load_questions(args.questions)
         config = _with_named_cell(config, args.matrix_cells, args.matrix_cell)
         prepared = prepare_arms(config, specs, questions)
-    except EmptyQuestionError:
-        raise  # a bad input record, not an arm setup error: cli.main reports it (exit 2)
+    except InputError:  # EmptyQuestionError is one
+        raise  # a bad input record or an unreadable file, not an arm setup error: cli.main reports it (exit 2)
     except ProbeError as exc:
         print(f"Error running arms: {exc}", file=sys.stderr)
         sys.exit(EXIT_FAILURE)
@@ -320,9 +321,11 @@ def register(sub, positive_int) -> None:
     arms_run_p.add_argument("--questions", required=True, help="Path to questions JSON file")
     cli_flags.add(arms_run_p, "arm", "--arm", required=True, dest="arms", action=cli_flags.JoinedValues,
                   metavar="SPEC", help=_ARM_HELP)
-    arms_run_p.add_argument("--model", default=DEFAULT_ANSWER_MODEL, help="LLM for answering")
-    arms_run_p.add_argument("--provider", default=DEFAULT_ANSWER_PROVIDER,
-                            choices=ANSWER_PROVIDERS)
+    add_model_flag(
+        arms_run_p, "--model", dest="model", provider_dest="provider",
+        providers=ANSWER_PROVIDERS, default_model=DEFAULT_ANSWER_MODEL, default_provider=DEFAULT_ANSWER_PROVIDER,
+        help="LLM for answering",
+    )
     arms_run_p.add_argument("--harness", default="arms-runner",
                             help="Execution harness label stamped into output (default: arms-runner)")
     arms_run_p.add_argument("--plugins", default="",
@@ -438,9 +441,11 @@ def _add_common_run_args(parser, positive_int, *, matrix_required: bool = False)
     parser.add_argument("--questions", required=True, help="Path to questions JSON file")
     cli_flags.add(parser, "arm", "--arm", required=True, dest="arms", action=cli_flags.JoinedValues,
                   metavar="SPEC", help=_ARM_HELP)
-    parser.add_argument("--model", default=DEFAULT_ANSWER_MODEL, help="LLM for answering")
-    parser.add_argument("--provider", default=DEFAULT_ANSWER_PROVIDER,
-                        choices=ANSWER_PROVIDERS)
+    add_model_flag(
+        parser, "--model", dest="model", provider_dest="provider",
+        providers=ANSWER_PROVIDERS, default_model=DEFAULT_ANSWER_MODEL, default_provider=DEFAULT_ANSWER_PROVIDER,
+        help="LLM for answering",
+    )
     parser.add_argument("--harness", default="arms-runner",
                         help="Execution harness label stamped into output (default: arms-runner)")
     parser.add_argument("--plugins", default="",
@@ -521,7 +526,7 @@ def _load_questions(path: str) -> list[dict]:
     from dokimi.questions.artifact import load_questions
 
     _refuse_external_trigger_set(path)
-    questions = load_questions(path).questions
+    questions = load_questions(path, flag="--questions").questions  # a device is refused here, not read whole
     ids = [question_id(q) for q in questions]
     for i, qid in enumerate(ids):
         # The records reader refuses any other id, so a run with one would be paid for and lost.
@@ -538,13 +543,11 @@ def _refuse_external_trigger_set(path: str) -> None:
     lints them against the catalog the arm will offer; a questions loader that
     guessed at them would drop that lint and, for skill-creator, the target skill.
     """
-    import json
-
     from dokimi.external.trigger_set import FORMAT_QUESTIONS, detect_trigger_format
 
     try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError, RecursionError):
+        data = read_json_input(path)
+    except InputError:
         return  # the questions loader reports it
     fmt = detect_trigger_format(data)
     if fmt and fmt != FORMAT_QUESTIONS:

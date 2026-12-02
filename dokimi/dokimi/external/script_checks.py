@@ -26,6 +26,8 @@ from typing import Callable, NamedTuple, Optional
 from dokimi import process
 from dokimi.skills.loader import TEMPLATE_DIR_NAMES, VENDORED_DIR_NAMES
 
+from .unlisted import recorder
+
 ScriptFinding = tuple[str, str, str, Optional[str]]  # (level, code, message, script), as ``validate.Finding`` takes them
 Which = Callable[[str], Optional[str]]
 
@@ -68,10 +70,12 @@ def script_findings(
     which: Optional[Which] = None,
     runner: Optional[process.Runner] = None,
     checkout: Optional[Path] = None,
+    unlisted: Optional[list[str]] = None,
 ) -> list[ScriptFinding]:
     """The findings on the scripts under ``skill_dir``; ``which`` and ``runner`` default to PATH and :func:`process.run`.
 
     A skill at the root of ``checkout`` bundles the whole checkout, tests and fixtures included, so it has no script bundle.
+    *unlisted* gets each folder that cannot be listed, whose scripts are not checked (#1209).
     """
     which = which or shutil.which
     runner = runner or process.run
@@ -82,7 +86,7 @@ def script_findings(
     findings: list[ScriptFinding] = []
     python_files: list[Path] = []
     shell_files: list[Path] = []
-    for path in _bundled_files(skill_dir, base):
+    for path in _bundled_files(skill_dir, base, unlisted):
         data = _script_bytes(path)
         if data is None:
             continue
@@ -126,11 +130,14 @@ def _holds_skill(folder: Path) -> bool:
         return False
 
 
-def _bundled_files(skill_dir: Path, base: Path) -> list[Path]:
-    """Every regular file under ``skill_dir`` that resolves inside ``base``, in path order; no link is followed out."""
+def _bundled_files(skill_dir: Path, base: Path, unlisted: Optional[list[str]] = None) -> list[Path]:
+    """Every regular file under ``skill_dir`` that resolves inside ``base``, in path order; no link is followed out.
+
+    A folder that cannot be listed is left out, and its path relative to ``skill_dir`` is added to *unlisted* (#1209).
+    """
     found: list[Path] = []
     considered = 0
-    for root, dirnames, filenames in os.walk(skill_dir):
+    for root, dirnames, filenames in os.walk(skill_dir, onerror=recorder(skill_dir, unlisted)):
         dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS and not _holds_skill(Path(root) / d))
         for name in sorted(filenames):
             if considered >= MAX_FILES:

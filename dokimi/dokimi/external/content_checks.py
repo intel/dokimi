@@ -39,6 +39,7 @@ from dokimi.skills import Skill
 from dokimi.skills.loader import VENDORED_DIR_NAMES
 
 from .lookalikes import readings
+from .unlisted import recorder
 
 DATA_FILE = Path(__file__).with_name("legacy_models.toml")
 TEXT_SUFFIXES = frozenset(
@@ -169,17 +170,29 @@ def _is_hangul(cp: int) -> bool:
     return 0x1100 <= cp <= 0x11FF or 0x3130 <= cp <= 0x318F or 0xA960 <= cp <= 0xA97F or 0xAC00 <= cp <= 0xD7FF or 0xFFA0 <= cp <= 0xFFDC
 
 
-def _filler_exempt(text: str, index: int) -> bool:
+def _braille_runs(text: str) -> dict[int, tuple[int, int]]:
+    """Index of each U+2800 -> ``(start, end)`` of the run of U+2800 it is in, found in one pass."""
+    runs: dict[int, tuple[int, int]] = {}
+    i = 0
+    while i < len(text):
+        if text[i] != "\u2800":
+            i += 1
+            continue
+        j = i
+        while j < len(text) and text[j] == "\u2800":
+            j += 1
+        runs.update(dict.fromkeys(range(i, j), (i, j)))
+        i = j
+    return runs
+
+
+def _filler_exempt(text: str, index: int, runs: dict[int, tuple[int, int]] | None = None) -> bool:
     """U+034F, U+115F, U+1160 and U+2800 are text in Greek or other non-ASCII script, Hangul and Braille."""
     cp = ord(text[index])
     near = [ord(text[j]) for j in (index - 1, index + 1) if 0 <= j < len(text) and ord(text[j]) not in BLANK_FILLERS]
     if cp == 0x2800:  # a run of blank patterns is Braille when a pattern borders it
-        for step in (-1, 1):
-            j = index + step
-            while 0 <= j < len(text) and text[j] == "\u2800":
-                j += step
-            if 0 <= j < len(text):
-                near.append(ord(text[j]))
+        start, end = (runs or _braille_runs(text))[index]
+        near += [ord(text[j]) for j in (start - 1, end) if 0 <= j < len(text)]
     if cp in (0x115F, 0x1160):
         return any(_is_hangul(n) for n in near)
     if cp == 0x2800:
@@ -189,14 +202,14 @@ def _filler_exempt(text: str, index: int) -> bool:
     return False
 
 
-def _is_hidden(text: str, index: int, bidi_exempt: set[int]) -> bool:
+def _is_hidden(text: str, index: int, bidi_exempt: set[int], runs: dict[int, tuple[int, int]]) -> bool:
     cp = ord(text[index])
     if cp == SOFT_HYPHEN or cp in INVISIBLE_FORMAT:
         return True
     if cp in VARIATION_SELECTORS:
         return _selector_stray(text, index)
     if cp in BLANK_FILLERS:
-        return not _filler_exempt(text, index)
+        return not _filler_exempt(text, index, runs)
     if cp in BIDI_MARKS:
         return index not in bidi_exempt
     if cp in BIDI_CONTROLS or cp in TAG_CHARACTERS:
@@ -214,7 +227,8 @@ def _hidden_indices(text: str) -> list[int]:
     """Indexes of the hidden characters of ``text``: each hidden one, and every filler of a line that holds
     more than :data:`FILLERS_PER_LINE` exempt ones."""
     bidi_exempt = _bidi_mark_exempt(text)
-    found = [i for i in range(len(text)) if _is_hidden(text, i, bidi_exempt)]
+    runs = _braille_runs(text)
+    found = [i for i in range(len(text)) if _is_hidden(text, i, bidi_exempt, runs)]
     kept: dict[int, list[int]] = {}  # line number -> fillers exempt as script text (not Braille: a run of blanks is normal)
     line_no = 0
     for i, ch in enumerate(text):
@@ -421,11 +435,11 @@ def _holds_skill(folder: Path) -> bool:
         return False
 
 
-def _text_files(skill_dir: Path) -> list[Path]:
+def _text_files(skill_dir: Path, unlisted: list[str] | None = None) -> list[Path]:
     """The text files under ``skill_dir``, in walk order; hidden folders, symlinks, non-regular files and
-    oversize files are left out."""
+    oversize files are left out. A folder that cannot be listed is left out too, and added to *unlisted* (#1209)."""
     found: list[Path] = []
-    for dirpath, dirnames, filenames in os.walk(skill_dir):  # does not descend into symlinked folders
+    for dirpath, dirnames, filenames in os.walk(skill_dir, onerror=recorder(skill_dir, unlisted)):  # not into symlinked folders
         here = Path(dirpath)
         dirnames[:] = sorted(
             d
@@ -446,20 +460,21 @@ def _text_files(skill_dir: Path) -> list[Path]:
     return found
 
 
-def content_findings(skill: Skill, *, at_root: bool = False) -> list[Hit]:
+def content_findings(skill: Skill, *, at_root: bool = False, unlisted: list[str] | None = None) -> list[Hit]:
     """``(code, message)`` for each content check that fails on ``skill``'s ``SKILL.md`` and bundled text files.
 
     ``at_root``: the ``SKILL.md`` sits at the checkout root, so only that file is read (see the module docstring).
+    *unlisted* gets each folder that cannot be listed.
     """
-    return skill_md_content_findings(skill.path, at_root=at_root)
+    return skill_md_content_findings(skill.path, at_root=at_root, unlisted=unlisted)
 
 
-def skill_md_content_findings(skill_md: Path, *, at_root: bool = False) -> list[Hit]:
+def skill_md_content_findings(skill_md: Path, *, at_root: bool = False, unlisted: list[str] | None = None) -> list[Hit]:
     """:func:`content_findings` for a ``SKILL.md`` path, so a skill that did not load is checked too (#1089)."""
     skill_dir = skill_md.parent
     paths = [skill_md]
     if not at_root:
-        paths += [p for p in _text_files(skill_dir) if p != skill_md]
+        paths += [p for p in _text_files(skill_dir, unlisted) if p != skill_md]
     hits: list[Hit] = []
     for path in paths:
         try:

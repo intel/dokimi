@@ -1,0 +1,3 @@
+### Fixed
+
+- **`docs check` and `docs compare` follow the metric guide, and a `min_docs` refusal explains skipped links.** A snapshot with an extra numeric metric on `summary` or a `docs` row (a metric registered per `docs/contributing-metric.md`) is no longer refused by the `docs_run` schema. `docs compare` shows a metric only the candidate snapshot has in `diff`, the base counting as 0. When `min_docs` is not met, the message says how many symlinked Markdown files were skipped (naming the first ones) and when an include path such as `docs` is a symlink out of the root. The guide's `link_validity` example no longer counts external links, and its `jq` selector reads `.docs[0]` (#1473).

@@ -1,0 +1,535 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""`skill sensitivity`: the one-sentence ablation proxy, its paired interval, and the command."""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+import pytest
+
+from dokimi import llm
+from dokimi.cli import build_parser
+from dokimi.metrics.usage import UsageRecord
+from dokimi.novelty import cost as novelty_cost
+from dokimi.novelty.client import LLMClient
+from dokimi.novelty.routing import Candidate
+from dokimi.novelty.sensitivity import (
+    ablations,
+    arm_plan,
+    paired_delta,
+    run_sensitivity,
+    split_sentences,
+)
+from dokimi.utils import InputError
+
+GOLD_DESCRIPTION = ("Triage a failing build log. Use when CI fails on a merge request. "
+                    "Never for runtime profiling.")
+KEY_SENTENCE = 1  # the only sentence that carries the selection signal in the fake selector
+RIVALS = [Candidate(name="rival-a", description="Profile a slow binary with perf"),
+          Candidate(name="rival-b", description="Tune a slow database query")]
+GOLD = Candidate(name="gold-skill", description=GOLD_DESCRIPTION)
+QUERIES = ["CI failed on my merge request, why?", "my merge request pipeline is red",
+           "the merge request build broke after the rebase"]
+
+
+def _signal_transport(prompt: str, system: str | None):
+    """Picks the gold card when it still carries the key sentence, else the first rival."""
+    cards = re.findall(r"^(\d+)\. (.+)$", prompt.split("TOOLS:", 1)[1], re.M)
+    gold_pos = next(int(n) for n, card in cards if card.startswith("gold-skill "))
+    gold_card = next(card for _n, card in cards if card.startswith("gold-skill "))
+    if "merge request" in gold_card:
+        return json.dumps({"pick": gold_pos}), None
+    rival_pos = next(int(n) for n, card in cards if card.startswith("rival-a "))
+    return json.dumps({"pick": rival_pos}), None
+
+
+def _client(transport=_signal_transport):
+    return LLMClient(model="selector-m", role="selector", transport=transport)
+
+
+def _row(query, correct=None, error=None):
+    row = {"query": query, "repeat": 0}
+    if error:
+        row["error"] = error
+    elif correct is None:
+        row.update(picked=None, abstained=True)
+    else:
+        row.update(picked="x", correct=correct)
+    return row
+
+
+# --- sentences and ablations -------------------------------------------------------------------
+
+def test_sentences_split_at_terminal_punctuation_and_keep_each_whole():
+    assert split_sentences(GOLD_DESCRIPTION) == [
+        "Triage a failing build log.", "Use when CI fails on a merge request.",
+        "Never for runtime profiling.",
+    ]
+
+
+def test_an_abbreviation_does_not_end_a_sentence():
+    assert split_sentences("Use for PDFs, e.g. forms. Not for slides.") == [
+        "Use for PDFs, e.g. forms.", "Not for slides."]
+
+
+@pytest.mark.parametrize("ending", ["envs.", "devs.", "pcf."])
+def test_a_word_ending_like_an_abbreviation_still_ends_a_sentence(ending):
+    assert split_sentences(f"Manages Python {ending} Use when a venv breaks.") == [
+        f"Manages Python {ending}", "Use when a venv breaks."]
+
+
+@pytest.mark.parametrize("abbreviation", ['"e.g."', '“e.g.”', '“‘e.g.’”'])
+def test_quoted_abbreviation_stays_in_the_sentence(abbreviation):
+    first = f"Use {abbreviation} when introducing examples."
+    second = "Never use for profiling."
+    gold = Candidate("gold-skill", f"{first} {second}")
+    assert split_sentences(gold.description) == [first, second]
+    assert [field[0].description for _, field in arm_plan(gold, RIVALS)[1:]] == [second, first]
+
+
+@pytest.mark.parametrize("sentence", ['"Fix failing builds."', '“Fix failing builds.”', '“Did it say ‘builds fail?’”'])
+def test_sentence_boundaries_keep_closing_quotes(sentence):
+    assert split_sentences(f"{sentence} Never use for profiling.") == [
+        sentence, "Never use for profiling.",
+    ]
+    gold = Candidate("gold-skill", f"{sentence} Never use for profiling.")
+    assert arm_plan(gold, RIVALS)[2][1][0].description == sentence
+
+
+def test_whitespace_runs_collapse_and_an_empty_description_has_no_sentence():
+    assert split_sentences("  One   line\n with  breaks. Two. ") == ["One line with breaks.", "Two."]
+    assert split_sentences("   ") == []
+
+
+def test_each_ablation_removes_exactly_one_sentence_and_keeps_the_order():
+    cards = [(a.index, a.description) for a in ablations(GOLD_DESCRIPTION)]
+    assert cards == [
+        (0, "Use when CI fails on a merge request. Never for runtime profiling."),
+        (1, "Triage a failing build log. Never for runtime profiling."),
+        (2, "Triage a failing build log. Use when CI fails on a merge request."),
+    ]
+
+
+def test_a_one_sentence_description_ablates_to_the_bare_name():
+    (only,) = ablations("Triage a failing build log.")
+    assert only.description == ""
+    assert Candidate(name="gold-skill", description=only.description).card == "gold-skill"
+
+
+def test_the_arms_differ_only_in_the_gold_card():
+    plan = arm_plan(GOLD, RIVALS)
+    assert [label for label, _ in plan] == ["baseline", "sentence 0", "sentence 1", "sentence 2"]
+    for _label, field in plan:
+        assert field[1:] == RIVALS
+    assert plan[0][1][0] == GOLD
+
+
+def test_every_arm_uses_the_same_whitespace_for_remaining_text():
+    gold = Candidate(name="gold-skill", description="First  sentence.\nSecond sentence.\nThird sentence.")
+    plan = arm_plan(gold, RIVALS)
+    assert plan[0][1][0].description == "First sentence. Second sentence. Third sentence."
+    assert plan[3][1][0].description == "First sentence. Second sentence."
+    result = run_sensitivity(gold, RIVALS, QUERIES[:1], client=_client())
+    assert result["baseline_card"] == plan[0][1][0].card
+    assert result["sentences"][2]["ablated_card"] == plan[3][1][0].card
+
+
+# --- the paired interval -----------------------------------------------------------------------
+
+def test_identical_arms_have_no_delta_and_an_interval_around_zero():
+    rows = [_row(q, correct=True) for q in ["a", "b", "c", "d"]] + [
+        _row("e", correct=False), _row("e", correct=True)]
+    result = paired_delta(rows, rows)
+    assert result["delta"] == 0.0
+    assert result["ci_low"] <= 0 <= result["ci_high"]
+    assert result["significant"] is False
+    assert (result["queries_worse"], result["queries_better"]) == (0, 0)
+
+
+def test_an_arm_that_loses_every_query_is_a_significant_negative_delta():
+    base = [_row(f"q{i}", correct=True) for i in range(12)]
+    arm = [_row(f"q{i}", correct=False) for i in range(12)]
+    result = paired_delta(base, arm)
+    assert result["delta"] == -1.0
+    assert (result["baseline_rate"], result["ablated_rate"]) == (1.0, 0.0)
+    assert result["significant"] is True
+    assert result["queries_worse"] == 12
+
+
+def test_a_single_query_moving_is_not_called_significant_with_few_queries():
+    base = [_row("q1", correct=True), _row("q2", correct=True), _row("q3", correct=True)]
+    arm = [_row("q1", correct=False), _row("q2", correct=True), _row("q3", correct=True)]
+    result = paired_delta(base, arm)
+    assert result["delta"] == pytest.approx(-1 / 3, abs=1e-4)
+    assert result["significant"] is False
+    assert result["queries_worse"] == 1
+
+
+def test_a_failed_call_is_no_attempt_and_its_query_is_dropped_when_nothing_is_left():
+    base = [_row("q1", correct=True), _row("q2", error="timeout")]
+    arm = [_row("q1", correct=True), _row("q2", correct=False)]
+    result = paired_delta(base, arm)
+    assert (result["n_queries"], result["n_queries_dropped"]) == (1, 1)
+    assert result["delta"] == 0.0
+
+
+def test_queries_with_only_errors_in_both_arms_are_counted_as_dropped():
+    rows = [_row("q1", correct=True), _row("q2", error="timeout")]
+    result = paired_delta(rows, rows)
+    assert (result["n_queries"], result["n_queries_dropped"]) == (1, 1)
+    assert result["delta"] == 0.0
+
+
+def test_failed_repeats_do_not_weight_queries_differently_across_arms():
+    base = [_row("q1", correct=True), _row("q1", correct=True),
+            _row("q2", correct=False), _row("q2", error="timeout")]
+    arm = [_row("q1", correct=True), _row("q1", error="timeout"),
+           _row("q2", correct=False), _row("q2", correct=False)]
+    result = paired_delta(base, arm)
+    assert result["delta"] == result["ci_low"] == result["ci_high"] == 0.0
+    assert result["baseline_rate"] == result["ablated_rate"] == 0.5
+    assert (result["queries_worse"], result["queries_better"]) == (0, 0)
+
+
+def test_an_abstention_counts_as_a_miss_in_the_denominator():
+    base = [_row("q1", correct=True)]
+    arm = [_row("q1", correct=None)]
+    assert paired_delta(base, arm)["delta"] == -1.0
+
+
+def test_no_shared_query_gives_no_delta_rather_than_a_zero():
+    result = paired_delta([_row("a", correct=True)], [_row("b", correct=True)])
+    assert result["n_queries"] == 0
+    assert result["delta"] is None and result["ci_low"] is None
+
+
+def test_one_shared_query_is_never_called_significant():
+    base = [_row("q1", correct=True)]
+    arm = [_row("q1", correct=False)]
+    result = paired_delta(base, arm)
+    assert result["delta"] == -1.0 and result["ci_low"] == result["ci_high"] == -1.0
+    assert result["significant"] is False
+
+
+def test_the_interval_is_reproducible_under_one_seed():
+    base = [_row(f"q{i}", correct=i % 3 != 0) for i in range(9)]
+    arm = [_row(f"q{i}", correct=i % 2 == 0) for i in range(9)]
+    assert paired_delta(base, arm, seed=5) == paired_delta(base, arm, seed=5)
+
+
+# --- the run, with a mocked selector -----------------------------------------------------------
+
+def test_the_key_sentence_is_the_largest_effect_and_the_others_are_not():
+    five = QUERIES + ["profiling a slow binary", "tune a slow query"]  # significance needs five queries
+    result = run_sensitivity(GOLD, RIVALS, five, client=_client(), seed=0, repeats=1)
+    assert result["baseline"]["selection_rate"] == 1.0
+    by_index = {s["index"]: s for s in result["sentences"]}
+    assert by_index[KEY_SENTENCE]["delta"] == -1.0
+    assert by_index[KEY_SENTENCE]["significant"] is True
+    assert by_index[0]["delta"] == 0.0 and by_index[2]["delta"] == 0.0
+    assert result["largest"][0] == KEY_SENTENCE
+    assert by_index[KEY_SENTENCE]["sentence"] == "Use when CI fails on a merge request."
+    assert "merge request" not in by_index[KEY_SENTENCE]["ablated_card"]
+
+
+def test_the_selector_sees_the_same_competitors_in_every_arm():
+    seen: list[str] = []
+
+    def recording(prompt, system):
+        seen.append(prompt)
+        return _signal_transport(prompt, system)
+
+    run_sensitivity(GOLD, RIVALS, QUERIES[:1], client=_client(recording), seed=0, repeats=1)
+    assert len(seen) == 4  # baseline and three ablations, one query each
+    for prompt in seen:
+        assert "rival-a Profile a slow binary with perf" in prompt
+        assert "rival-b Tune a slow database query" in prompt
+
+
+def test_a_spend_cap_stop_keeps_the_finished_arms_and_says_so(monkeypatch):
+    import dokimi.novelty.sensitivity as sensitivity
+
+    real = sensitivity.model_routing
+    calls = {"n": 0}
+
+    def capped_after_baseline(*args, **kwargs):
+        calls["n"] += 1
+        if calls["n"] == 2:  # the first ablation is refused
+            return {"n_calls": 0, "selection_rate": None, "selection_rate_among_answered": None,
+                    "n_abstained": 0, "n_failed": 0, "noise": {}, "per_query": [],
+                    "cap_stop": "spend cap reached", "stop_reason": "spend_cap"}
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(sensitivity, "model_routing", capped_after_baseline)
+    result = run_sensitivity(GOLD, RIVALS, QUERIES, client=_client(), seed=0, repeats=1)
+    assert result["sentences"] == []
+    assert result["partial"]["reason"] == "spend_cap"
+    assert result["partial"]["calls_done"] == len(QUERIES)
+    assert result["partial"]["calls_planned"] == 4 * len(QUERIES)
+    assert result["largest"] == []
+
+
+def test_a_cap_on_the_baseline_stops_before_any_ablation(monkeypatch):
+    import dokimi.novelty.sensitivity as sensitivity
+
+    def capped_at_once(*args, **kwargs):
+        return {"n_calls": 0, "selection_rate": None, "selection_rate_among_answered": None,
+                "n_abstained": 0, "n_failed": 0, "noise": {}, "per_query": [],
+                "cap_stop": "spend cap reached", "stop_reason": "spend_cap"}
+
+    monkeypatch.setattr(sensitivity, "model_routing", capped_at_once)
+    result = run_sensitivity(GOLD, RIVALS, QUERIES, client=_client(), seed=0, repeats=1)
+    assert result["sentences"] == [] and result["largest"] == []
+    assert result["partial"]["reason"] == "spend_cap"
+
+
+def test_a_capped_run_ranks_the_arms_that_finished(monkeypatch):
+    import dokimi.novelty.sensitivity as sensitivity
+
+    real = sensitivity.model_routing
+    calls = {"n": 0}
+
+    def capped_after_first_ablation(*args, **kwargs):
+        calls["n"] += 1
+        if calls["n"] == 4:  # baseline and sentences 0 and 1 finish; sentence 2 is refused
+            return {"n_calls": 0, "selection_rate": None, "selection_rate_among_answered": None,
+                    "n_abstained": 0, "n_failed": 0, "noise": {}, "per_query": [],
+                    "cap_stop": "spend cap reached", "stop_reason": "spend_cap"}
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(sensitivity, "model_routing", capped_after_first_ablation)
+    result = run_sensitivity(GOLD, RIVALS, QUERIES, client=_client(), seed=0, repeats=1)
+    assert [s["index"] for s in result["sentences"]] == [0, 1]
+    assert result["largest"] == [1]  # the key sentence; sentence 0 has no effect
+    assert result["partial"]["reason"] == "spend_cap"
+
+
+# --- the command -------------------------------------------------------------------------------
+
+def _parse(*argv):
+    return build_parser().parse_args(list(argv))
+
+
+def _skill(tmp_path, name, description):
+    root = tmp_path / name
+    root.mkdir()
+    (root / "SKILL.md").write_text(
+        f"---\nname: {name}\ndescription: {description}\n---\n\n# Body\n\n## A section\n",
+        encoding="utf-8")
+    return f"skill:{root}"
+
+
+def _field(tmp_path):
+    artifact = _skill(tmp_path, "gold-skill", GOLD_DESCRIPTION)
+    competitors = [_skill(tmp_path, r.name, r.description) for r in RIVALS]
+    queries = tmp_path / "queries.json"
+    queries.write_text(json.dumps(QUERIES), encoding="utf-8")
+    return artifact, competitors, queries
+
+
+def test_the_command_writes_the_sensitivity_record(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(novelty_cost, "client", lambda model, provider, role, args: _client())
+    artifact, competitors, queries = _field(tmp_path)
+    out = tmp_path / "sensitivity.json"
+    args = _parse("skill", "sensitivity", artifact, "--competitors", *competitors,
+                  "--queries", str(queries), "--model", "selector-m", "--out", str(out))
+    args.func(args)
+    saved = json.loads(out.read_text(encoding="utf-8"))
+    assert saved["status"] == "ok"
+    assert saved["sensitivity"]["largest"][0] == KEY_SENTENCE
+    assert saved["sensitivity"]["sentences"][KEY_SENTENCE]["delta"] == -1.0
+    assert saved["field"]["competitors"] == ["rival-a", "rival-b"]
+    assert "sentence" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("failed_repeats", [1, 2])
+def test_the_command_reports_ablation_transport_failures(tmp_path, monkeypatch, capsys, failed_repeats):
+    artifact = _skill(tmp_path, "gold-skill", "Fix failing builds.")
+    rival = _skill(tmp_path, "rival-a", "Profile a slow binary.")
+    queries = tmp_path / "queries.json"
+    queries.write_text(json.dumps(QUERIES[:1]), encoding="utf-8")
+    out = tmp_path / "sensitivity.json"
+    replies = iter([False, False, *([True] * failed_repeats), *([False] * (2 - failed_repeats))])
+
+    def provider(prompt, model, **kwargs):
+        if next(replies):
+            raise TimeoutError("selector timed out")
+        position = re.search(r"(?m)^(\d+)\. gold-skill\b", prompt).group(1)
+        return json.dumps({"pick": int(position)}), UsageRecord(cost_usd=0.01)
+
+    monkeypatch.setattr(llm, "llm_call_with_usage", provider)
+    args = _parse("skill", "sensitivity", artifact, "--competitors", rival, "--queries", str(queries),
+                  "--model", "selector-m", "--out", str(out), "--reps", "2")
+    if failed_repeats == 2:
+        with pytest.raises(SystemExit, match="no shared queries"):
+            args.func(args)
+    else:
+        args.func(args)
+
+    saved = json.loads(out.read_text(encoding="utf-8"))
+    (sentence,) = saved["sensitivity"]["sentences"]
+    assert sentence["n_failed"] == failed_repeats
+    assert [row["repeat"] for row in sentence["errors"]] == list(range(failed_repeats))
+    assert all(row["query"] == QUERIES[0] and "selector timed out" in row["error"]
+               for row in sentence["errors"])
+    printed = capsys.readouterr()
+    assert "selector timed out" in printed.err
+    if failed_repeats == 2:
+        assert saved["status"] == "failed"
+        assert "OK Saved" not in printed.out
+        assert sentence["delta"] is None
+    else:
+        assert saved["status"] == "ok"
+        assert sentence["delta"] == 0.0
+
+
+def test_a_baseline_with_no_reply_runs_no_ablation(tmp_path, monkeypatch, capsys):
+    artifact, competitors, queries = _field(tmp_path)
+    out = tmp_path / "sensitivity.json"
+    calls = []
+
+    def provider(prompt, model, **kwargs):
+        calls.append(prompt)
+        raise RuntimeError("503 Service Unavailable")
+
+    monkeypatch.setattr(llm, "llm_call_with_usage", provider)
+    args = _parse("skill", "sensitivity", artifact, "--competitors", *competitors,
+                  "--queries", str(queries), "--model", "selector-m", "--out", str(out),
+                  "--reps", "2", "--max-usd", "1")
+    with pytest.raises(SystemExit, match="no shared queries"):
+        args.func(args)
+
+    saved = json.loads(out.read_text(encoding="utf-8"))
+    assert len(calls) == len(QUERIES) * 2  # the baseline only
+    assert saved["status"] == "failed"
+    assert "partial" not in saved and "partial" not in saved["sensitivity"]
+    assert saved["sensitivity"]["baseline"]["selection_rate"] is None
+    assert saved["sensitivity"]["baseline"]["n_failed"] == len(QUERIES) * 2
+    assert saved["sensitivity"]["sentences"] == []
+    assert "503" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("n_sentences", [1, 2])
+def test_a_final_unpriced_reply_is_kept_in_its_completed_ablation(tmp_path, monkeypatch, n_sentences):
+    description = "Fix failed builds." + (" Read the CI log." if n_sentences == 2 else "")
+    artifact = _skill(tmp_path, "gold-skill", description)
+    rival = _skill(tmp_path, "rival-a", "Profile a slow binary.")
+    queries = tmp_path / "queries.json"
+    queries.write_text(json.dumps(QUERIES[:1]), encoding="utf-8")
+    out = tmp_path / "sensitivity.json"
+    calls = []
+
+    def provider(prompt, model, **kwargs):
+        calls.append(prompt)
+        position = re.search(r"(?m)^(\d+)\. gold-skill\b", prompt).group(1)
+        if len(calls) == 1:
+            return json.dumps({"pick": int(position)}), UsageRecord(cost_usd=0.01)
+        return '{"pick": 0}', None
+
+    monkeypatch.setattr(llm, "llm_call_with_usage", provider)
+    args = _parse("skill", "sensitivity", artifact, "--competitors", rival,
+                  "--queries", str(queries), "--model", "selector-m", "--out", str(out),
+                  "--max-usd", "1")
+    if n_sentences == 1:
+        args.func(args)
+    else:
+        with pytest.raises(SystemExit, match="partial result, 2 of 3 model calls"):
+            args.func(args)
+
+    saved = json.loads(out.read_text(encoding="utf-8"))
+    result = saved["sensitivity"]
+    assert len(calls) == 2
+    assert [row["index"] for row in result["sentences"]] == [0]
+    assert result["sentences"][0]["delta"] == -1.0
+    assert result["largest"] == [0]
+    if n_sentences == 1:
+        assert "partial" not in saved and "partial" not in result
+    else:
+        assert saved["partial"]["reason"] == "no_price"
+        assert saved["partial"]["calls_done"] == 2
+        assert saved["partial"]["calls_planned"] == 3
+
+
+def test_the_dry_run_counts_one_arm_per_sentence_and_sends_nothing(tmp_path, monkeypatch, capsys):
+    import dokimi.llm_pricing as pricing
+
+    monkeypatch.setattr(LLMClient, "text",
+                        lambda self, *a, **k: pytest.fail("the estimate made a model call"))
+    monkeypatch.setattr(pricing, "list_cost_usd",
+                        lambda model, provider, prompt, completion: prompt * 1e-6 + completion * 2e-6)
+    artifact, competitors, queries = _field(tmp_path)
+    args = _parse("skill", "sensitivity", artifact, "--competitors", *competitors,
+                  "--queries", str(queries), "--model", "selector-m", "--reps", "2", "--dry-run")
+    args.func(args)
+    estimate = json.loads(capsys.readouterr().out)
+    assert estimate["estimate_only"] is True
+    assert estimate["arms"] == 4  # baseline + 3 sentences
+    assert estimate["n_calls"] == 4 * len(QUERIES) * 2
+    assert estimate["expected_usd"] > 0
+
+
+def test_a_model_is_required(tmp_path):
+    artifact, competitors, queries = _field(tmp_path)
+    with pytest.raises(SystemExit):
+        _parse("skill", "sensitivity", artifact, "--competitors", *competitors, "--queries", str(queries))
+
+
+def test_headings_are_not_a_query_source(tmp_path):
+    artifact, competitors, _queries = _field(tmp_path)
+    with pytest.raises(SystemExit):
+        _parse("skill", "sensitivity", artifact, "--competitors", *competitors,
+               "--queries-from-headings", "--model", "m")
+
+
+def test_a_field_with_no_competitor_is_refused_before_any_call(tmp_path, monkeypatch):
+    monkeypatch.setattr(novelty_cost, "client",
+                        lambda *a, **k: pytest.fail("a model call was made on an empty field"))
+    artifact, _competitors, queries = _field(tmp_path)
+    args = _parse("skill", "sensitivity", artifact, "--queries", str(queries), "--model", "m")
+    with pytest.raises(Exception, match="no competitor|competitors|No competitors"):
+        args.func(args)
+
+
+def test_queries_with_no_content_word_are_refused(tmp_path, monkeypatch):
+    monkeypatch.setattr(novelty_cost, "client",
+                        lambda *a, **k: pytest.fail("a model call was made with no usable query"))
+    artifact, competitors, _queries = _field(tmp_path)
+    bad = tmp_path / "bad.json"
+    bad.write_text(json.dumps(["the and of", "a an the"]), encoding="utf-8")
+    args = _parse("skill", "sensitivity", artifact, "--competitors", *competitors,
+                  "--queries", str(bad), "--model", "m")
+    with pytest.raises(InputError, match="no usable queries"):
+        args.func(args)
+
+
+def test_an_empty_queries_file_is_refused_as_empty(tmp_path, monkeypatch):
+    monkeypatch.setattr(novelty_cost, "client",
+                        lambda *a, **k: pytest.fail("a model call was made with no query"))
+    artifact, competitors, _queries = _field(tmp_path)
+    empty = tmp_path / "empty.json"
+    empty.write_text("[]", encoding="utf-8")
+    args = _parse("skill", "sensitivity", artifact, "--competitors", *competitors,
+                  "--queries", str(empty), "--model", "m")
+    with pytest.raises(InputError, match=r"--queries .*empty\.json holds no non-blank query"):
+        args.func(args)
+
+
+def test_a_device_as_queries_is_refused_before_it_is_read(tmp_path, monkeypatch):
+    """``/dev/zero`` as ``--queries`` is an input error, not an unbounded read."""
+    real = Path.read_text
+
+    def read_text(self, *a, **k):
+        if str(self) == "/dev/zero":
+            pytest.fail("read /dev/zero, a device")
+        return real(self, *a, **k)
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+    artifact, competitors, _queries = _field(tmp_path)
+    args = _parse("skill", "sensitivity", artifact, "--competitors", *competitors,
+                  "--queries", "/dev/zero", "--model", "m", "--dry-run")
+    with pytest.raises(InputError, match=r"^cannot read --queries /dev/zero: not a file$"):
+        args.func(args)

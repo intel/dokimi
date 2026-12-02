@@ -96,6 +96,7 @@ def load_agent_profile(path) -> AgentProfile:
 
 
 def discover_agent_profiles(root) -> List[AgentProfile]:
-    """Load every ``.md`` agent profile under *root*."""
-    root = Path(root)
-    return [load_agent_profile(p) for p in sorted(root.glob("*.md"))]
+    """Load every ``.md`` agent profile under *root*. Raises OSError when *root* cannot be listed."""
+    from dokimi.digest_entries import children_matching
+
+    return [load_agent_profile(p) for p in children_matching(Path(root), "*.md")]

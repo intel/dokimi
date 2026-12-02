@@ -10,6 +10,7 @@ the same argv both ways and require the same exit code, stdout and stderr, so th
 from __future__ import annotations
 
 import json
+import shutil
 import sys
 from pathlib import Path
 
@@ -19,11 +20,13 @@ from dokimi import cli
 from tests.cli_refusal import refusal
 
 
-def _assert_helper_matches_main(argv, monkeypatch, capsys, expect):
+def _assert_helper_matches_main(argv, monkeypatch, capsys, expect, between=None):
     with refusal() as outcome:
         args = cli.parse_args(argv)
         args.func(args)
     capsys.readouterr()  # drop the output the helper re-emitted
+    if between is not None:
+        between()
     monkeypatch.setattr(sys, "argv", ["dokimi", *argv])
     code = 0
     try:
@@ -46,7 +49,7 @@ def _assert_helper_matches_main(argv, monkeypatch, capsys, expect):
     (lambda d: ["catalog", "check", "--root", str(d / "missing")], "--root is not a directory"),
     (lambda d: ["catalog", "list", "--kind", "subject", "--subjects-root", str(d / "missing")],
      "--subjects-root is not a directory"),
-    (lambda d: ["eval", "personas", "validate", "--file", str(d / "missing.json")], "File not found"),
+    (lambda d: ["eval", "personas", "validate", "--file", str(d / "missing.json")], "No such file or directory"),
     (lambda d: ["catalog", "list", "--kind", "product", "--registry", str(d / "missing.yaml")], "not a file"),
 ], ids=["data-export-missing-input", "judge-validate-escalation-needs-pairwise", "eval-tasks-list-root",
         "explore-list-root", "catalog-check-root", "catalog-list-subject-root", "personas-validate-missing-file",
@@ -118,7 +121,7 @@ def _subject_run(d):
     (_subject_run, "no-such-harness"),
     (lambda d: ["catalog", "trigger-probe", "--catalog", str(_skill_catalog(d)), "--trigger-set",
                 str(d / "missing.json"), "--claude", "python3", "--out", str(d / "probe.json")],
-     "--trigger-set: "),
+     "--trigger-set "),
 ], ids=["catalog-formats-root", "explore-run-command-arm-without-template", "explore-run-unknown-arm",
         "explore-run-no-arms", "explore-run-empty-arm", "tasks-run-no-tasks", "tasks-run-swebench-no-tasks", "tasks-run-no-harnesses", "subjects-run-unknown-work-harness",
         "trigger-probe-unreadable-trigger-set"])
@@ -133,4 +136,6 @@ def test_helper_matches_cli_main_for_the_remaining_converted_refusals(
         }), encoding="utf-8")
 
     monkeypatch.setattr("dokimi.commands.arms.run_matrix", fake_matrix_run)
-    _assert_helper_matches_main(argv_for(tmp_path), monkeypatch, capsys, expect)
+    # subjects run never reuses the run directory the first call made (docs/run-directories.md)
+    _assert_helper_matches_main(argv_for(tmp_path), monkeypatch, capsys, expect,
+                                between=lambda: shutil.rmtree(tmp_path / "out", ignore_errors=True))
