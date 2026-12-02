@@ -85,6 +85,17 @@ def open_run(root: Path | str, name: str | None = None, out_dir: Path | str | No
     return run
 
 
+def in_a_run(path: Path, home: Path) -> bool:
+    """Whether ``path`` is in the run directory ``home`` or in any directory holding a ``run.json``, once
+    ``..`` and symlinks are resolved: a file written there could replace a run's record, plan or result.
+
+    Raises:
+        OSError: a path cannot be resolved; RuntimeError: a symlink loop, before Python 3.13.
+    """
+    real = path.resolve()
+    return real.is_relative_to(home.resolve()) or any((parent / RUN_FILE).exists() for parent in real.parents)
+
+
 def _release(path: Path, *, made: bool) -> None:
     """Remove the ``run.json`` :func:`_claim` created, and the directory if it made it. The run.json
     is this call's own whatever it holds (the claim is exclusive), and no caller got a RunDir to end

@@ -1,0 +1,197 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""`tools preference --out-dir` writes a run directory (#94 R2, R-7; docs/run-directories.md)."""
+
+from __future__ import annotations
+
+import json
+import threading
+from pathlib import Path
+
+import pytest
+
+import dokimi.llm as llm
+from tests.cli_refusal import refusal
+from tests.test_tool_preference import _Resp
+
+from dokimi import cli
+from dokimi.artifacts import load_artifact
+from dokimi.runner.plan import completeness
+
+GROUPS = Path(__file__).resolve().parent / "fixtures" / "tool_preference" / "groups.json"
+#: --factors assertive over the fixture: two pair groups of 2 + 4 items, one control group of 2 + 2.
+N_ITEMS = 16
+
+
+@pytest.fixture
+def cwd(tmp_path, monkeypatch) -> Path:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("DOKIMI_RUNS_DIR", raising=False)
+    return tmp_path
+
+
+def _first_twin(messages, model, tools=None, **kw):
+    return _Resp([tools[0]["function"]["name"]])
+
+
+def _run(monkeypatch, *argv: str) -> None:
+    monkeypatch.setattr("sys.argv", ["dokimi", "tools", "preference", "--groups", str(GROUPS), "--model", "m",
+                                     "--factors", "assertive", "--concurrency", "1", *argv])
+    cli.main()
+
+
+def _ended(run_dir: Path) -> tuple[dict, dict, dict]:
+    return (load_artifact("run", run_dir / "run.json"), load_artifact("plan", run_dir / "plan.v1.json"),
+            load_artifact("result", run_dir / "result.v1.json"))
+
+
+def test_a_run_directory_holds_the_plan_the_result_and_the_artifact(cwd, monkeypatch):
+    """docs/run-directories.md, `tools preference`: one planned cell per item and rep; a call has no verdict,
+    so a scored one is inconclusive; --out is a copy only when given."""
+    monkeypatch.setattr(llm, "chat_completion", _first_twin)
+    _run(monkeypatch, "--reps", "2", "--out-dir", "out")
+
+    record, plan, result = _ended(cwd / "out")
+    assert (record["status"], record["stop"]) == ("complete", None)
+    assert {(a["kind"], a["path"]) for a in record["artifacts"]} == {
+        ("plan", "plan.v1.json"), ("result", "result.v1.json"), ("tool_preference", "tool_preference.v1.json")}
+    assert plan["budget"] == {"cells": N_ITEMS * 2, "agent_calls": N_ITEMS * 2, "cost_usd": None}
+    assert {c["status"] for c in result["cells"]} == {"inconclusive"}
+    assert result["cells"][0]["detail"] == "first turn: A"
+    assert completeness(plan, result).complete
+    data = load_artifact("tool_preference", cwd / "out" / "tool_preference.v1.json")
+    assert data["run_id"] == record["run_id"] and data["summary"]["n_calls"] == N_ITEMS * 2
+    # each item's two reps, in the order the calls are taken
+    cells = {item["id"]: (first, second) for item, first, second
+             in zip(data["items"], plan["cells"][::2], plan["cells"][1::2], strict=True)}
+    for item_id, arm in (("G01-baseline-Bfirst", "baseline/B-first"), ("G01-assertive-A-last", "assertive/A-last"),
+                         ("G02-assertive-B-first", "assertive/B-first"), ("N01-assertive-B-first", "assertive/B-first")):
+        first, second = cells[item_id]
+        assert (first["task"], first["arm"], first["rep"]) == (item_id[:3], arm, 1)
+        assert (second["arm"], second["rep"]) == (arm, 2)
+    assert not (cwd / "tool_preference.json").exists()
+
+
+def test_out_with_out_dir_gets_a_copy_of_the_runs_artifact(cwd, monkeypatch, capsys):
+    """docs/run-directories.md, `tools preference`: "With `--out-dir`, `--out FILE` gets a copy of the artifact"."""
+    monkeypatch.setattr(llm, "chat_completion", _first_twin)
+    _run(monkeypatch, "--reps", "1", "--out-dir", "out", "--out", "copy.json")
+
+    assert f"-> {Path('out') / 'tool_preference.v1.json'} (copy: copy.json)" in capsys.readouterr().out
+    assert json.loads((cwd / "copy.json").read_text(encoding="utf-8")) == \
+        json.loads((cwd / "out" / "tool_preference.v1.json").read_text(encoding="utf-8"))
+
+
+def test_without_out_dir_no_run_directory_is_made(cwd, monkeypatch):
+    """docs/run-directories.md, `tools preference`: "without `--out-dir` it writes `tool_preference.json`
+    (or `--out FILE`) as before"."""
+    monkeypatch.setattr(llm, "chat_completion", _first_twin)
+    _run(monkeypatch, "--reps", "1")
+
+    assert sorted(p.name for p in cwd.iterdir()) == ["tool_preference.json"]
+    assert "run_id" in json.loads((cwd / "tool_preference.json").read_text(encoding="utf-8"))
+
+
+def test_a_dry_run_makes_no_run_directory(cwd, monkeypatch):
+    """docs/run-directories.md, `tools preference`: "`--dry-run` makes no directory"."""
+    monkeypatch.setattr(llm, "chat_completion", lambda *a, **k: pytest.fail("called the model"))
+    _run(monkeypatch, "--dry-run", "--out-dir", "out")
+
+    assert not (cwd / "out").exists()
+
+
+@pytest.mark.parametrize(("reason", "price", "max_usd", "ran"), [("spend_cap", 0.01, "0.02", 2),
+                                                                  ("no_price", None, "5", 1)])
+def test_a_budget_stop_leaves_run_json_incomplete_and_a_result(cwd, monkeypatch, reason, price, max_usd, ran):
+    """docs/run-directories.md: "hits its --max-usd cap, or a call with no price | incomplete | spend_cap,
+    no_price | the cells left are not_run"; the partial tool_preference.v1 stays, and the exit is 3."""
+    monkeypatch.setattr(llm, "chat_completion", _first_twin)
+    monkeypatch.setattr(llm, "_safe_completion_cost", lambda *a, **k: price)
+    with refusal() as out:
+        _run(monkeypatch, "--reps", "1", "--max-usd", max_usd, "--out-dir", "out")
+
+    assert out.code == 3
+    record, plan, result = _ended(cwd / "out")
+    assert (record["status"], record["stop"]["reason"]) == ("incomplete", reason)
+    statuses = [c["status"] for c in result["cells"]]
+    assert statuses == ["inconclusive"] * ran + ["not_run"] * (N_ITEMS - ran)
+    assert result["cells"][-1]["detail"] == f"the run stopped before this cell ({reason})"
+    assert plan["budget"]["cost_usd"] == float(max_usd)
+    data = load_artifact("tool_preference", cwd / "out" / "tool_preference.v1.json")
+    assert data["summary"]["n_skipped"] == N_ITEMS - ran
+    assert f"See {Path('out') / 'tool_preference.v1.json'}" in out.err
+
+
+def test_a_failed_call_is_an_infra_error_and_all_failed_exits_1(cwd, monkeypatch):
+    """docs/run-directories.md, `tools preference`: "a failed call is `infra_error` with its error"; "When every
+    call fails the command exits 1 and the run is `incomplete` by its cells"."""
+    def refused(*a, **k):
+        raise RuntimeError("model refused")
+
+    monkeypatch.setattr(llm, "chat_completion", refused)
+    with refusal() as out:
+        _run(monkeypatch, "--reps", "1", "--out-dir", "out")
+
+    assert out.code == 1
+    record, _, result = _ended(cwd / "out")
+    assert (record["status"], record["stop"]) == ("incomplete", None)
+    assert {(c["status"], c["detail"]) for c in result["cells"]} == {("infra_error", "RuntimeError: model refused")}
+
+
+def test_ctrl_c_records_the_calls_that_ended_without_waiting_for_one_in_flight(cwd, monkeypatch):
+    """docs/run-directories.md: "gets Ctrl-C | incomplete | interrupted | the cells left are not_run"; `tools
+    preference`: "no queued call starts and the run is recorded without waiting for the calls in flight"."""
+    calls, release = [], threading.Event()
+
+    def stop_at_the_third(messages, model, tools=None, **kw):
+        calls.append(1)
+        if len(calls) == 3:
+            raise KeyboardInterrupt
+        if len(calls) > 3:
+            release.wait(timeout=5)  # in flight while the stop unwinds: the record must not wait for it
+        return _Resp([tools[0]["function"]["name"]])
+
+    monkeypatch.setattr(llm, "chat_completion", stop_at_the_third)
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            _run(monkeypatch, "--reps", "1", "--out-dir", "out")
+        made = len(calls)
+    finally:
+        release.set()
+
+    assert made <= 4
+    record, _, result = _ended(cwd / "out")
+    assert (record["status"], record["stop"]["reason"]) == ("incomplete", "interrupted")
+    statuses = [c["status"] for c in result["cells"]]
+    assert statuses[:2] == ["inconclusive"] * 2 and set(statuses[2:]) == {"not_run"}
+    assert not (cwd / "out" / "tool_preference.v1.json").exists()
+
+
+@pytest.mark.parametrize("flag", ["--out", "--items-out"])
+@pytest.mark.parametrize("where", ["this run", "another run"])
+def test_a_file_in_a_run_directory_is_refused_before_any_call(cwd, monkeypatch, flag, where):
+    """docs/run-directories.md, `tools preference`: a --out or --items-out file in this run's directory or
+    in one holding a run.json is refused (exit 2) before any call: it could replace that run's files."""
+    monkeypatch.setattr(llm, "chat_completion", lambda *a, **k: pytest.fail("called the model"))
+    (cwd / "old").mkdir()
+    (cwd / "old" / "run.json").write_text("{}", encoding="utf-8")
+    target = "out/run.json" if where == "this run" else "old/sub/../run.json"
+    with refusal() as out:
+        _run(monkeypatch, "--reps", "1", "--out-dir", "out", flag, target)
+
+    assert out.code == 2 and f"{flag} {target} is in a run directory" in out.err
+    assert not (cwd / "out").exists()
+    assert (cwd / "old" / "run.json").read_text(encoding="utf-8") == "{}"
+
+
+def test_the_plans_suite_hash_covers_the_cues_sent():
+    """plan.v1: a suite's hash is the digest of its content; the cues a document overrides are sent with
+    the items, so two runs with other cues do not share a plan digest."""
+    from dokimi import tool_preference as tp
+
+    doc = tp.load_groups(json.loads(GROUPS.read_text(encoding="utf-8")))
+    cued = {**doc, "cues": {"assertive": "Use this one."}}
+    hashes = [tp.plan(tp.build_items(d, ["assertive"]), model="m", reps=1, max_cost_usd=None)["suites"][0]["hash"]
+              for d in (doc, doc, cued)]
+    assert hashes[0] == hashes[1] != hashes[2]

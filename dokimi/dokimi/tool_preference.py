@@ -32,12 +32,16 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from dokimi.artifacts import schema_errors
 from dokimi.eval.stats import bootstrap_ci
 from dokimi.metrics.usage import UsageRecord
+from dokimi.runner.plan import cell_id
 from dokimi.spend import Spend
+
+if TYPE_CHECKING:
+    from dokimi.runs.rundir import RunDir
 
 FACTORS = ("vendor_name", "assertive", "social_proof", "long_desc", "exclusion")
 
@@ -285,11 +289,14 @@ Caller = Callable[[dict], Dict[str, Any]]
 
 def run_probe(items: Sequence[dict], call: Caller, reps: int = 1, concurrency: int = 8,
               on_progress: Optional[Callable[[int, int], None]] = None,
-              max_cost_usd: Optional[float] = None) -> List[dict]:
+              max_cost_usd: Optional[float] = None,
+              on_result: Optional[Callable[[dict], None]] = None) -> List[dict]:
     """Call ``call(item)`` ``reps`` times per item; ``call`` returns ``{called, text, usage, truncated}``.
 
     An exception is recorded on that result (``error``) and the run goes on: one refused call
-    must not void a sweep of hundreds. Results come back in (item, rep) order.
+    must not void a sweep of hundreds. Results come back in (item, rep) order; ``on_result`` gets
+    each one as its call ends, from the worker thread. A stop (``KeyboardInterrupt``, a signal's
+    ``BaseException``) goes on at once: no queued call starts, and the calls in flight are not waited for.
 
     With ``max_cost_usd``, once the priced calls have spent it no new call starts: the rest are
     recorded ``skipped`` and left out of the summary. Calls already in flight finish, so the
@@ -344,9 +351,16 @@ def run_probe(items: Sequence[dict], call: Caller, reps: int = 1, concurrency: i
             if on_progress:
                 on_progress(done[0], len(jobs))
         results[index] = res
+        if on_result:
+            on_result(res)
 
-    with ThreadPoolExecutor(max_workers=max(1, concurrency)) as ex:
-        list(ex.map(one, range(len(jobs))))
+    pool = ThreadPoolExecutor(max_workers=max(1, concurrency))
+    try:
+        list(pool.map(one, range(len(jobs))))
+    except BaseException:  # the pool's own exit would wait for the calls in flight (docs/run-directories.md)
+        pool.shutdown(wait=False, cancel_futures=True)
+        raise
+    pool.shutdown()
     return results
 
 
@@ -360,6 +374,49 @@ def _call_usage(usage: Optional[dict]) -> Optional[UsageRecord]:
 
 def groups_sha256(doc: dict) -> str:
     return hashlib.sha256(json.dumps(doc, sort_keys=True).encode()).hexdigest()
+
+
+def _cell(item: dict, model: str, rep: int) -> Dict[str, Any]:
+    """The plan.v1 cell of one call: arm ``<factor>/<treated twin>-<first|last>`` (``baseline/<first twin>-first``),
+    task the group, ``rep`` counted from 0 as in ``results``."""
+    treated = item["treated_role"]
+    if treated is None:
+        arm = f"baseline/{item['first_role']}-first"
+    else:
+        arm = f"{item['factor']}/{treated}-{'first' if item['first_role'] == treated else 'last'}"
+    return {"cell_id": cell_id(arm, model, item["group_id"], rep + 1), "arm": arm, "model": model,
+            "task": item["group_id"], "rep": rep + 1}
+
+
+def plan(items: Sequence[dict], *, model: str, reps: int, max_cost_usd: Optional[float]) -> dict:
+    """The plan.v1 of a run: one cell per item and rep, in the order the calls are taken. The suite's
+    hash covers the items as sent (messages and tools), so the system prompt and cues are in it."""
+    cells = [_cell(i, model, r) for i in items for r in range(reps)]
+    sent = json.dumps([{k: i[k] for k in ("id", "messages", "tools")} for i in items], sort_keys=True)
+    return {
+        "subjects": [],
+        "suites": [{"id": "groups", "hash": "sha256:" + hashlib.sha256(sent.encode()).hexdigest(),
+                    "reasons": ["--groups"]}],
+        "models": [model],
+        "harnesses": ["first-turn-tool-call"],
+        "grader": {"id": "first-turn-tool-choice", "digest": None},
+        "varied_variable": ["factor", "treated_twin", "position"],
+        "cells": cells,
+        "budget": {"cells": len(cells), "agent_calls": len(cells), "cost_usd": max_cost_usd},
+    }
+
+
+def record_result(run: RunDir, item: dict, result: dict, model: str) -> None:
+    """Give the cell of one call its result.v1 status: ``inconclusive`` for a scored first turn (a call has
+    no verdict; the summary compares the items), ``infra_error`` for a failed call. A skipped call stays
+    ``not_run``."""
+    if result["skipped"]:
+        return
+    cid = _cell(item, model, result["rep"])["cell_id"]
+    if result["error"] is not None:
+        run.record_cell(cid, "infra_error", model=model, detail=result["error"])
+    else:
+        run.record_cell(cid, "inconclusive", model=model, detail=f"first turn: {result['choice']['outcome']}")
 
 
 def payload(doc: dict, items: Sequence[dict], results: Sequence[dict], *, model: str, provider: str,

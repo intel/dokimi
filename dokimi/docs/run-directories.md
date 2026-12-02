@@ -13,9 +13,9 @@ SPDX-License-Identifier: Apache-2.0
 A run directory keeps one run's record, plan, result and artifacts together, and
 it still holds a result when the run is stopped part way: a signal, Ctrl-C or
 the spend cap ([#94](https://github.com/intel/dokimi/issues/94) §2.3, stage R2).
-The module that writes it is `dokimi/runs/rundir.py`. `subjects run` writes
-one (see below); the other command families move to it one by one in later
-PRs, each with its `--out-dir` and a run name.
+The module that writes it is `dokimi/runs/rundir.py`. `subjects run` and
+`tools preference --out-dir` write one (see below); the other command families
+move to it one by one in later PRs, each with its `--out-dir` and a run name.
 
 ## Layout
 
@@ -135,6 +135,34 @@ keeps it too. A harness named twice in `--work-harnesses` runs once, and
 two `suite.tasks` with one name are refused (exit 2), since a plan's cell ids
 are unique. A run-wide failure in an arms cell (a usage limit, no login)
 exits 1, so the run ends `incomplete` by its cells, with no `stop`.
+
+## `tools preference`
+
+`tools preference --out-dir DIR` runs in the run directory `DIR`; without
+`--out-dir` it writes `tool_preference.json` (or `--out FILE`) as before, and
+`--dry-run` makes no directory. With `--out-dir`, `--out FILE` gets a copy of
+the artifact, written after the run has ended. A `--out` or `--items-out` file
+in this run's directory or in another's (one holding a `run.json`) is refused
+(exit 2) before any call.
+
+```text
+out/
+  run.json, plan.v1.json, result.v1.json
+  tool_preference.v1.json          every call, the summary and the spend
+```
+
+A planned cell is one call: one item and rep (arm `<factor>/<treated twin>-<first|last>`,
+or `baseline/<first twin>-first`; task the group). A call has no verdict of its own, so
+a scored first turn is `inconclusive`, its detail the outcome (`first turn: A`),
+and a failed call is `infra_error` with its error. Each call is recorded once it
+ends. When `--max-usd` leaves calls unrun, `tool_preference.v1.json` keeps the
+calls that ran, `run.json` is `incomplete` with `stop.reason` `spend_cap` (or
+`no_price` for a call with no price), the calls left are `not_run`, and the
+command exits 3. On Ctrl-C or a signal no queued call starts and the run is
+recorded without waiting for the calls in flight: `result.v1.json` keeps the
+calls that ended before the stop, and no `tool_preference.v1.json` is written.
+When every call fails the command exits 1 and the run is
+`incomplete` by its cells.
 
 ## In code
 
