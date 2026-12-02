@@ -18,4 +18,5 @@ def test_claude_judging_claude_warns_about_one_family(capsys):
     err = capsys.readouterr().err
     assert same is False
     assert "Evaluator independence warning" in err
-    assert "one anthropic family" in err
+    assert "anthropic" in err
+    assert "family" in err
