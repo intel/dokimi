@@ -1,0 +1,127 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""legacy-model-id reads a retired ID spelled with a typographic dash, wrapped after a hyphen, or split by backticks (#1298)."""
+
+from __future__ import annotations
+
+import pytest
+
+from tests.test_content_checks import _messages, _skill
+
+_RETIRED = "claude-3-opus-20240229"
+
+
+@pytest.mark.parametrize("dash", ["\u2010", "\u2011", "\u2012", "\u2013", "\u2014", "\u2212", "\ufe63", "\uff0d"])
+def test_typographic_dash_in_a_retired_model_id_is_flagged(tmp_path, dash):
+    """#1298: a retired ID spelled with a look-alike hyphen is a legacy-model-id, in SKILL.md and a bundled file."""
+    spelled = _RETIRED.replace("-", dash)
+    _skill(tmp_path, "h", body=f"# h\nCall {spelled} now.\n", files={"references/n.md": f"\n{spelled}\n"})
+    messages = _messages(tmp_path, "legacy-model-id")
+    assert sorted(m.split(":")[0] for m in messages) == ["SKILL.md line 6", "references/n.md line 2"]
+
+
+def test_spaced_dash_in_prose_is_not_a_retired_model_id(tmp_path):
+    """#1298: a dash with spaces round it does not join the words of an ID."""
+    _skill(tmp_path, "s", body="# s\nclaude \u2014 3 \u2014 opus \u2014 20240229\n")
+    assert _messages(tmp_path, "legacy-model-id") == []
+
+
+def test_dash_fold_keeps_length():
+    """#1298: the dash table maps one character to one, so offsets stay valid."""
+    from dokimi.external.lookalikes import fold
+
+    text = "a\u2010b\u2011c\u2212d\uff0de\ufe63f"
+    assert fold(text, nfkc="") == "a-b-c-d-e-f"
+
+
+@pytest.mark.parametrize("body, line", [
+    ("# w\nCall claude-3-opus-\n20240229 now.\n", 6),
+    ("# w\nCall claude-3-\nopus-20240229 now.\n", 6),
+    ("# w\n> Call claude-3-opus-  \n>   20240229 now.\n", 6),
+    ("# w\n\nCall claude-3-opus-\r\n    20240229 now.\n", 7),
+])
+def test_retired_model_id_wrapped_after_a_hyphen_is_flagged(tmp_path, body, line):
+    """#1298: a line break after a hyphen inside an ID is read as no break; the hit is on the line the ID starts."""
+    _skill(tmp_path, "w", body=body)
+    [message] = _messages(tmp_path, "legacy-model-id")
+    assert f"SKILL.md line {line}:" in message
+    assert f"'{_RETIRED}'" in message
+
+
+def test_retired_model_id_wrapped_in_a_bundled_file_is_flagged(tmp_path):
+    """#1298: the wrap is read in a bundled .md too."""
+    _skill(tmp_path, "wb", files={"notes.md": "Use claude-3-\nopus-20240229 here.\n"})
+    [message] = _messages(tmp_path, "legacy-model-id")
+    assert message.startswith("notes.md line 1:")
+
+
+@pytest.mark.parametrize("body", [
+    "# n\n`claude-3-opus-`\nnotes about x\n",
+    "# n\n`claude-3-opus-`\n\n`20240229`\n",
+    "# n\nclaude-3-opus-\n\n20240229\n",
+    "# n\nclaude-3-opus\n20240229\n",
+])
+def test_hyphen_ending_line_without_a_continuation_is_not_a_retired_id(tmp_path, body):
+    """#1298: a blank line, or a line that does not complete an ID, is never joined."""
+    _skill(tmp_path, "n", body=body)
+    assert _messages(tmp_path, "legacy-model-id") == []
+
+
+@pytest.mark.parametrize("body", [
+    "# t\nCall `claude-3-opus-``20240229` now.\n",
+    "# t\nCall `claude-3-opus``-20240229` now.\n",
+    "# t\nCall `claude-3``-opus``-20240229` now.\n",
+])
+def test_retired_model_id_split_by_backticks_is_flagged(tmp_path, body):
+    """#1298: backticks closed and reopened inside an ID are read as no break."""
+    _skill(tmp_path, "t", body=body)
+    [message] = _messages(tmp_path, "legacy-model-id")
+    assert "SKILL.md line 6:" in message
+
+
+def test_retired_model_id_split_by_backticks_in_a_bundled_file_is_flagged(tmp_path):
+    """#1298: the split is read in a bundled .md too."""
+    _skill(tmp_path, "tb", files={"notes.md": "Use `claude-3-opus``-20240229` here.\n"})
+    [message] = _messages(tmp_path, "legacy-model-id")
+    assert message.startswith("notes.md line 1:")
+
+
+def test_backticks_between_two_words_are_not_a_retired_id(tmp_path):
+    """#1298: backticks beside a space or round a listed ID change nothing."""
+    _skill(tmp_path, "b", body="# b\n`claude-3-opus` `20240229` and `claude-3-opus-20240229`\n")
+    [message] = _messages(tmp_path, "legacy-model-id")
+    assert "line 6:" in message
+
+
+def test_retired_model_id_in_code_spans_across_a_line_break_is_flagged():
+    """#1298: closed and reopened code spans on two lines are one ID, reported on the line it starts."""
+    from dokimi.external.content_checks import _legacy_hits
+
+    [(_, message)] = _legacy_hits("SKILL.md", "`claude-3-opus-`\n`20240229`")
+    assert "SKILL.md line 1:" in message
+
+
+@pytest.mark.parametrize("text", ["gpt-\n4²", "gpt-``4²", "gpt‐\n4²"])
+def test_joined_id_before_a_superscript_is_flagged(text):
+    """#1298: a footnote mark after a joined ID does not hide it (the superscript stays a superscript)."""
+    from dokimi.external.content_checks import _legacy_hits
+
+    [(_, message)] = _legacy_hits("SKILL.md", text)
+    assert "'gpt-4'" in message
+
+
+@pytest.mark.parametrize("text", ["`claude-3-opus`\n`-20240229`", "claude-3-opus\n-20240229"])
+def test_retired_model_id_broken_before_a_hyphen_is_flagged(text):
+    """#1298: a line break right before a hyphen inside an ID (code spans or plain) is read as no break."""
+    from dokimi.external.content_checks import _legacy_hits
+
+    [(_, message)] = _legacy_hits("SKILL.md", text)
+    assert "SKILL.md line 1:" in message
+
+
+def test_line_before_a_list_item_is_not_joined_to_it():
+    """#1298: `- item` after a line that ends in an ID word is not a hyphen inside an ID."""
+    from dokimi.external.content_checks import _legacy_hits
+
+    assert _legacy_hits("SKILL.md", "claude-3-opus\n- 20240229\n") == []
