@@ -78,11 +78,13 @@ from .graders.mutation import is_build_file as mutation_is_build_file
 from .graders.mutation import is_test_file as mutation_is_test_file
 from .graders.mutation import packages as mutation_packages
 from .graders.mutation import targets_of as mutation_targets_of
+from .graders.mutation import task_problems as mutation_task_problems
 from .graders.mutation import why_not_run as mutation_why_not_run
 from .graders.hidden_tests import task_problems as hidden_task_problems
 from .manifest import RepoManifest
+from .source import isolated_git_env
 from .shell_walk import unwrap_shell
-from .workspace import Task
+from .workspace import Task, checkout_tree
 
 GRADE_SCHEMA = "repo_grade.v1"
 _PLACEHOLDER_RE = re.compile(r"\{([a-z_]+)\}")
@@ -204,7 +206,7 @@ def run_entry(ctx: EvalContext, kind: str, task: Task, run_dir: Path, network: s
         if builtin == "command" and kind == "grade":
             _run_commands(ctx, task, run_dir, network, mounts, name)
         if builtin == "mutation" and kind == "grade":
-            _run_mutation(ctx, task, run_dir, network, mounts, name)
+            _run_mutation(ctx, task, run_dir, network, name)
         if builtin == "command" and kind == "oracle":
             _apply_reference(task, run_dir)
         spec = ContainerSpec(image=ctx.image, argv=argv, workdir=WORKSPACE, mounts=mounts + extra + ctx.cache_mounts(),
@@ -343,13 +345,13 @@ def _write_record(path: Path, record: dict[str, Any]) -> None:
 
 @contextlib.contextmanager
 def _grading_container(ctx: EvalContext, task: Task, run_dir: Path, network: str, mounts: list[Mount],
-                       name: str | None, log_dir: str) -> Iterator[_Steps]:
+                       name: str | None, log_dir: str, *, log_root: Path | None = None) -> Iterator[_Steps]:
     """One grading container for the steps of a grade, which the host drives. The container starts idle (its argv
     is :data:`IDLE_ARGV`), and each step is one ``docker exec`` whose exit status the host reads from that call; the
     container is one per grade, so a server a step starts (Bazel) is still there for the next. No file is mounted
     for the steps' results: the agent's code runs in this container with the run dir writable, so the run dir's
     framework files are moved out of it for the steps (:func:`_stashed`) and the step logs are published to
-    ``run_dir/log_dir`` only after the container is gone."""
+    ``(log_root or run_dir)/log_dir`` only after the container is gone."""
     with tempfile.TemporaryDirectory(prefix="dokimi-steps-") as tmp, _stashed(run_dir):
         logs = Path(tmp) / "logs"
         logs.mkdir()
@@ -358,8 +360,9 @@ def _grading_container(ctx: EvalContext, task: Task, run_dir: Path, network: str
                              name=name and f"{name}-{log_dir}", survives_halt=True)
         with ctx.runner.session(spec, stdout=Path(tmp) / "start.log", stderr=Path(tmp) / "start.err") as box:
             yield _Steps(box, logs, int(ctx.entry_timeout_s))
-        _clear(run_dir / log_dir)
-        shutil.move(str(logs), str(run_dir / log_dir))
+        destination = (log_root or run_dir) / log_dir
+        _clear(destination)
+        shutil.move(str(logs), str(destination))
 
 
 class _Steps:
@@ -371,10 +374,10 @@ class _Steps:
         self._box, self._logs, self._limit_s = box, logs, limit_s
         self.results: dict[str, dict[str, Any]] = {}
 
-    def __call__(self, label: str, argv: list[str]) -> int | None:
+    def __call__(self, label: str, argv: list[str], *, input: bytes | None = None) -> int | None:
         r = self._box.exec([STEP_TIMEOUT, "-k", str(STEP_KILL_S), str(self._limit_s), *argv],
                            stdout=self._logs / f"{label}.out", stderr=self._logs / f"{label}.err",
-                           timeout_s=self._limit_s + STEP_KILL_S + STEP_BACKSTOP_S)
+                           timeout_s=self._limit_s + STEP_KILL_S + STEP_BACKSTOP_S, input=input)
         rc = r.returncode
         if rc != 0 and not self._box.alive():  # the container is gone: no exit of its steps is a result to grade
             raise DockerError(f"step {label} exited {rc} and its container is no longer running: no result")
@@ -409,77 +412,115 @@ def _stashed(run_dir: Path) -> Iterator[None]:
             put_back()
 
 
-def _git(ws: Path, *args: str) -> str | None:
-    """stdout of ``git -C ws args``, or ``None`` when git fails: the host's git, with no environment but PATH."""
-    done = process.run(["git", "-C", str(ws), *args], timeout=120, env=process.Env.only(("PATH",)))
-    return done.stdout if done.returncode == 0 else None
+def _git_ws(ws: Path, *args: str) -> process.Completed:
+    """Read Git data without truncating filenames or treating a failed command as an empty result."""
+    env = process.Env.only((), isolated_git_env())
+    result = process.git("--no-replace-objects", "--literal-pathspecs", "-c", "core.fsmonitor=false", *args,
+                         cwd=ws, timeout=120, env=env)
+    if result.returncode != 0:
+        raise ContainerError(f"cannot read the mutation workspace with git {args[0]}: {process.git_failure(result)}")
+    return result
 
 
-def _run_mutation(ctx: EvalContext, task: Task, run_dir: Path, network: str, mounts: list[Mount],
-                  name: str | None) -> None:
-    """For ``dokimi:mutation``: record what the agent changed and what it answered, restore the library sources to
-    the task base for the run, run the targets and each mutant in one container, and put the agent's tree back
-    (``dokimi.repos.graders.mutation`` reads the record). A tree the agent left unusable is refused, not graded."""
+def _mutation_start(run_dir: Path) -> str:
+    path = run_dir / "meta.json"
+    try:
+        meta = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ContainerError(f"cannot read the mutation workspace's meta.json: {exc}") from exc
+    start = meta.get("start_sha") if isinstance(meta, dict) else None
+    if not isinstance(start, str) or not re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", start):
+        raise ContainerError("mutation workspace meta.json has no valid start_sha")
+    return start
+
+
+def _run_mutation(ctx: EvalContext, task: Task, run_dir: Path, network: str, name: str | None) -> None:
+    """Grade tests in a disposable checkout of the task-start commit, applying only the agent's test/build changes."""
     _clear(run_dir / MUTATION_RECORD)
     _clear(run_dir / MUTATION_LOG_DIR)
     ws = run_dir / "workspace"
-    base = str(task.raw["base"])
-    record: dict[str, Any] = {"problem": None, "why": None, "targets": None, "steps": {}}
-    answer = (run_dir / "answer.txt").read_text(encoding="utf-8", errors="replace") if (run_dir / "answer.txt").is_file() else ""
+    if ws.is_symlink() or not ws.is_dir() or (ws / ".git").is_symlink() or not (ws / ".git").is_dir():
+        raise ContainerError("mutation workspace has no local .git directory")
+    base = _mutation_start(run_dir)
+    patches = _mutant_patches(task)
+    answer_path = run_dir / "answer.txt"
+    answer = answer_path.read_text(encoding="utf-8", errors="replace") if answer_path.is_file() else ""
     targets = mutation_targets_of(answer)
-    untracked = set((_git(ws, "ls-files", "--others", "--exclude-standard") or "").split())
-    changed = sorted((set((_git(ws, "diff", "--name-only", base) or "").split()) | untracked) - {""})
-    src = [f for f in changed if not mutation_is_test_file(f) and not mutation_is_build_file(f)]
+    untracked = set(_git_ws(ws, "ls-files", "--others", "-z").nul_fields())
+    tracked = _git_ws(ws, "diff", "--no-renames", "--no-ext-diff", "--name-only", "-z", base, "--").nul_fields()
+    changed = sorted((set(tracked) | untracked) - {""})
+    authored = [f for f in changed if mutation_is_test_file(f) or mutation_is_build_file(f)]
+    src = sorted(set(changed) - set(authored))
     pkgs = mutation_packages(task.raw)
-    authored = [f for f in changed if f not in src and (mutation_is_test_file(f) or any(
-        f.startswith(p + "/") for p in pkgs))]
-    patches = _mutant_patches(task, ctx)
-    record.update(targets=targets, authored_files=authored, src_modified=src,
-                  n_tests=sum(mutation_count_tests((ws / f).read_text(encoding="utf-8", errors="replace"))
-                              for f in authored if f.endswith((".cpp", ".cc", ".hpp")) and (ws / f).is_file()
-                              and not _linked(ws, f)),
-                  diff_lines=_diff_lines(ws, base, authored, untracked),
-                  mutants=[{"name": Path(rel).stem} for rel, _ in patches],
-                  why=mutation_why_not_run(targets, task.raw, authored) or _link_why(ws, changed))
-    if record["why"] is None and isinstance(targets, list):  # why_not_run: no targets means no list
+    package_files = [f for f in authored if any(f.startswith(p + "/") for p in pkgs) and (ws / f).is_file()]
+    why = _link_why(ws, changed) or mutation_why_not_run(targets, task.raw, package_files)
+    record: dict[str, Any] = {
+        "problem": None, "why": why, "targets": targets, "steps": {},
+        "authored_files": authored, "src_modified": src,
+        "n_tests": sum(mutation_count_tests((ws / f).read_text(encoding="utf-8", errors="replace"))
+                       for f in authored if f.endswith((".cpp", ".cc", ".hpp")) and not _linked(ws, f)
+                       and (ws / f).is_file()),
+        "diff_lines": _diff_lines(ws, base, authored, untracked),
+        "mutants": [{"name": rel} for rel, _ in patches],
+    }
+    if why is None and isinstance(targets, list):  # why_not_run: no targets means no list
         test = [*MUTATION_BAZEL, "test", *targets, "--nocache_test_results", "--test_output=errors"]
-        saved = {f: (ws / f).read_bytes() if (ws / f).is_file() else None for f in src}
-        try:  # from here the agent's tree is put back, even if a step or the restore below fails
-            _restore_library(ws, base, src)
-            with _grading_container(ctx, task, run_dir, network, mounts, name, MUTATION_LOG_DIR) as steps:
-                if steps("baseline", test) == 0:  # a mutant runs only on a pristine library whose targets pass
-                    for i, (_rel, container_path) in enumerate(patches):
-                        if steps(f"check-{i}", ["git", "apply", "--check", container_path]) == 0:
-                            steps(f"apply-{i}", ["git", "apply", container_path])
-                            steps(f"test-{i}", test)
-                            steps(f"revert-{i}", ["git", "apply", "-R", container_path])
+        with tempfile.TemporaryDirectory(prefix=".mutation-", dir=run_dir.parent) as temp:
+            scratch = Path(temp)
+            trial, runtime = scratch / "workspace", scratch / "run"
+            trial.mkdir()
+            (runtime / GRADE_HOME).mkdir(parents=True)
+            checkout_tree(ws / ".git", base, trial)
+            _overlay_authored(ws, trial, authored)
+            mounts = [Mount(runtime, RUN_DIR), Mount(trial, WORKSPACE)]
+            with _grading_container(ctx, task, runtime, network, mounts, name, MUTATION_LOG_DIR,
+                                    log_root=run_dir) as steps:
+                if steps("baseline", test) == 0:
+                    _run_mutants(steps, patches, test)
             record["steps"] = steps.results
-        finally:
-            for f, data in saved.items():
-                if data is None:
-                    (ws / f).unlink(missing_ok=True)
-                else:
-                    (ws / f).write_bytes(data)
     _write_record(run_dir / MUTATION_RECORD, record)
 
 
-def _restore_library(ws: Path, base: str, src: list[str]) -> None:
-    """The library sources the agent changed go back to the task base, or are removed when the base has no such file."""
-    in_base = [f for f in src if process.run(["git", "-C", str(ws), "cat-file", "-e", f"{base}:{f}"], timeout=120,
-                                             env=process.Env.only(("PATH",))).returncode == 0]
-    if in_base and _git(ws, "checkout", base, "--", *in_base) is None:
-        raise ContainerError(f"the library sources the agent changed cannot be restored to {base}")
-    for f in src:
-        if f not in in_base:
-            (ws / f).unlink(missing_ok=True)
+def _overlay_authored(ws: Path, trial: Path, authored: list[str]) -> None:
+    """Apply changed test/build paths to the prepared tree while neither tree is running user code."""
+    for rel in authored:
+        src, dest = ws / rel, trial / rel
+        if _linked(trial, rel):
+            raise ContainerError(f"symbolic link in the mutation start tree: {rel}")
+        if src.is_file():
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dest)
+        else:  # deleted from the submission
+            dest.unlink(missing_ok=True)
 
 
-def _mutant_patches(task: Task, ctx: EvalContext) -> list[tuple[str, str]]:
-    """``(task-relative patch, container path)`` for each mutant, in order: ``mutants`` or ``mutants/*.patch``."""
-    rel_task = task.dir.resolve().relative_to(ctx.content_dir.resolve()).as_posix()
-    rels = task.raw["mutants"] if task.raw.get("mutants") else [
-        p.relative_to(task.dir).as_posix() for p in sorted((task.dir / "mutants").glob("*.patch"))]
-    return [(rel, f"{CONTENT_DIR}/{rel_task}/{rel}") for rel in rels]
+def _run_mutants(steps: _Steps, patches: list[tuple[str, bytes]], test: list[str]) -> None:
+    """Stream one patch at a time into the sandbox. Abort on failed state transitions."""
+    for i, (_rel, data) in enumerate(patches):
+        if steps(f"check-{i}", ["git", "apply", "--check", "-"], input=data) != 0:
+            break
+        if steps(f"apply-{i}", ["git", "apply", "-"], input=data) != 0:
+            break
+        steps(f"test-{i}", test)
+        if steps(f"revert-{i}", ["git", "apply", "-R", "-"], input=data) != 0:
+            break
+
+
+def _mutant_patches(task: Task) -> list[tuple[str, bytes]]:
+    problems = mutation_task_problems(task.raw)
+    if problems:
+        raise ContainerError(f"task {task.id}: {'; '.join(problems)}")
+    rels = task.raw.get("mutants") or [p.relative_to(task.dir).as_posix()
+                                      for p in sorted((task.dir / "mutants").glob("*.patch"))]
+    if not rels:
+        raise ContainerError(f"task {task.id}: no mutant patch files")
+    patches = []
+    for path in rels:
+        rel = PurePosixPath(path).as_posix()
+        if _linked_in_task(task.dir, rel):
+            raise ContainerError(f"task {task.id}: mutant patch {rel} is missing or is a symbolic link")
+        patches.append((rel, (task.dir / rel).read_bytes()))
+    return patches
 
 
 def _linked(ws: Path, rel: str) -> bool:
@@ -503,7 +544,8 @@ def _diff_lines(ws: Path, base: str, files: list[str], untracked: set[str]) -> i
     """Changed lines of ``files`` against ``base``; a new file counts all its lines (``git diff`` ignores it)."""
     n = 0
     tracked = [f for f in files if f not in untracked]
-    for line in (_git(ws, "diff", "--numstat", base, "--", *tracked) or "").splitlines() if tracked else []:
+    for line in _git_ws(ws, "diff", "--no-renames", "--no-ext-diff", "--no-textconv", "--numstat", "-z",
+                        base, "--", *tracked).nul_fields() if tracked else []:
         parts = line.split("\t")
         if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
             n += int(parts[0]) + int(parts[1])

@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from dokimi.repos import grading
-from dokimi.repos.container import CONTENT_DIR, RUN_DIR, Mount
+from dokimi.repos.container import CONTENT_DIR
 from dokimi.repos.graders import main, mutation
 from dokimi.repos.grading import EvalContext, _run_mutation
 from dokimi.repos.manifest import parse_manifest
@@ -189,10 +189,12 @@ def _ws_with_agent_work(tmp_path: Path) -> tuple[Path, str]:
     git = ["git", "-C", str(ws), "-c", "user.name=t", "-c", "user.email=t@t"]
     subprocess.run(["git", "init", "-q", str(ws)], check=True)
     write(ws, f"{PKG}/src.txt", "good\n")
+    write(ws, ".gitignore", "*.ignored\n")
     subprocess.run([*git, "add", "-A"], check=True)
     subprocess.run([*git, "commit", "-qm", "base"], check=True)
     base = subprocess.run(["git", "-C", str(ws), "rev-parse", "HEAD"], check=True, capture_output=True,
                           text=True).stdout.strip()
+    write(ws.parent, "meta.json", json.dumps({"start_sha": base}))
     write(ws, f"{PKG}/src.txt", "edited by the agent\n")  # a library edit: restored to base for the run
     write(ws, f"{PKG}/test/t.cpp", "TEST(a, b) {}\n")
     return ws, base
@@ -220,8 +222,7 @@ def test_the_library_is_restored_for_the_run_and_the_agent_tree_is_put_back(tmp_
     write(rd, "answer.txt", "```json\n" + json.dumps({"targets": [TARGET]}) + "\n```\n")
     ctx = EvalContext(manifest=parse_manifest(MANIFEST), git_dir=tmp_path, content_dir=content, image="img",
                       runner=FakeRunner())
-    mounts = [Mount(rd.resolve(), RUN_DIR), Mount(content.resolve(), CONTENT_DIR, read_only=True)]
-    _run_mutation(ctx, task, rd, "none", mounts, None)
+    _run_mutation(ctx, task, rd, "none", None)
     record = json.loads((rd / mutation.RECORD).read_text())
     assert record["why"] is None and record["src_modified"] == [f"{PKG}/src.txt"]
     assert record["steps"]["baseline"]["rc"] == 0  # the pristine library passes the targets
@@ -261,8 +262,7 @@ def test_a_symbolic_link_in_the_agents_tree_is_refused_and_no_host_file_is_read(
     write(rd, "answer.txt", "```json\n" + json.dumps({"targets": [TARGET]}) + "\n```\n")
     ctx = EvalContext(manifest=parse_manifest(MANIFEST), git_dir=tmp_path, content_dir=content, image="img",
                       runner=FakeRunner())
-    mounts = [Mount(rd.resolve(), RUN_DIR), Mount(content.resolve(), CONTENT_DIR, read_only=True)]
-    _run_mutation(ctx, task, rd, "none", mounts, None)
+    _run_mutation(ctx, task, rd, "none", None)
     record = json.loads((rd / mutation.RECORD).read_text())
     assert record["why"] and "symbolic link" in record["why"] and record["steps"] == {}
     assert "host-only" not in (rd / mutation.RECORD).read_text()
@@ -284,8 +284,7 @@ def test_a_symbolic_link_authored_test_is_refused_without_being_read(tmp_path, m
     write(rd, "answer.txt", "```json\n" + json.dumps({"targets": [TARGET]}) + "\n```\n")
     ctx = EvalContext(manifest=parse_manifest(MANIFEST), git_dir=tmp_path, content_dir=content, image="img",
                       runner=FakeRunner())
-    mounts = [Mount(rd.resolve(), RUN_DIR), Mount(content.resolve(), CONTENT_DIR, read_only=True)]
-    _run_mutation(ctx, task, rd, "none", mounts, None)
+    _run_mutation(ctx, task, rd, "none", None)
     record = json.loads((rd / mutation.RECORD).read_text())
     assert record["why"] and "symbolic link" in record["why"]
     assert record["n_tests"] == 0  # the link is not followed to count the host file's tests
@@ -302,6 +301,7 @@ def test_a_test_under_a_linked_directory_is_refused_without_being_read(tmp_path,
     subprocess.run([*git, "commit", "-qm", "base"], check=True)
     base = subprocess.run(["git", "-C", str(ws), "rev-parse", "HEAD"], check=True, capture_output=True,
                           text=True).stdout.strip()
+    write(ws.parent, "meta.json", json.dumps({"start_sha": base}))
     host = tmp_path / "host"  # a directory outside the tree, reached through the agent's link
     write(host, "t.cpp", "TEST(x, y) {}\nTEST(x, z) {}\n")
     subprocess.run(["rm", "-r", str(ws / PKG / "test")], check=True)
@@ -315,8 +315,7 @@ def test_a_test_under_a_linked_directory_is_refused_without_being_read(tmp_path,
     write(rd, "answer.txt", "```json\n" + json.dumps({"targets": [TARGET]}) + "\n```\n")
     ctx = EvalContext(manifest=parse_manifest(MANIFEST), git_dir=tmp_path, content_dir=content, image="img",
                       runner=FakeRunner())
-    mounts = [Mount(rd.resolve(), RUN_DIR), Mount(content.resolve(), CONTENT_DIR, read_only=True)]
-    _run_mutation(ctx, task, rd, "none", mounts, None)
+    _run_mutation(ctx, task, rd, "none", None)
     record = json.loads((rd / mutation.RECORD).read_text())
     assert record["why"] and "symbolic link" in record["why"]
     assert record["n_tests"] == 0  # the file behind the linked directory is not read
@@ -325,3 +324,38 @@ def test_a_test_under_a_linked_directory_is_refused_without_being_read(tmp_path,
 @pytest.mark.parametrize("rel", ["cpp/pkg/widget_test.cc", "cpp/pkg/tests/more.cpp"])
 def test_cpp_test_paths_are_recognized(rel):
     assert mutation.is_test_file(rel)
+
+
+def test_mutation_uses_snapshot_metadata_and_a_disposable_tree(tmp_path, monkeypatch):
+    ws, _ = _ws_with_agent_work(tmp_path)
+    git = ["git", "-C", str(ws), "-c", "user.name=t", "-c", "user.email=t@t"]
+    write(ws, f"{PKG}/src.txt", "good\n")
+    write(ws, f"{PKG}/source file.txt", "pristine\n")
+    subprocess.run([*git, "add", f"{PKG}/source file.txt"], check=True)
+    subprocess.run([*git, "commit", "-qm", "snapshot"], check=True)
+    start = subprocess.check_output([*git, "rev-parse", "HEAD"], text=True).strip()
+    write(ws.parent, "meta.json", json.dumps({"start_sha": start}))
+    write(ws, f"{PKG}/source file.txt", "agent source\n")
+    write(ws, f"{PKG}/config.ignored", "agent generated source\n")
+    content = tmp_path / "content"
+    task_dir = content / "t"
+    write(task_dir, "mutants/m1.patch", f"--- a/{PKG}/src.txt\n+++ b/{PKG}/src.txt\n@@ -1 +1 @@\n-good\n+bad\n")
+    write(tmp_path, "fake_bazel.py", """import pathlib
+assert not pathlib.Path('.git').exists()
+assert pathlib.Path('cpp/pkg/source file.txt').read_text() == 'pristine\\n'
+assert not pathlib.Path('cpp/pkg/config.ignored').exists()
+""" + FAKE_BAZEL)
+    monkeypatch.setattr(grading, "MUTATION_BAZEL", [PY, str(tmp_path / "fake_bazel.py")])
+    rd = ws.parent
+    task = Task(id="t", raw=_raw(base="a" * 40), dir=task_dir)
+    write(rd, "answer.txt", "```json\n" + json.dumps({"targets": [TARGET]}) + "\n```\n")
+    runner = FakeRunner()
+    ctx = EvalContext(manifest=parse_manifest(MANIFEST), git_dir=tmp_path, content_dir=content, image="img", runner=runner)
+    _run_mutation(ctx, task, rd, "none", None)
+    record = json.loads((rd / mutation.RECORD).read_text())
+    assert record["steps"]["baseline"]["rc"] == 0 and record["steps"]["test-0"]["rc"] == 3
+    assert record["src_modified"] == [f"{PKG}/config.ignored", f"{PKG}/source file.txt"]
+    assert all(m.container != CONTENT_DIR and m.host != rd for m in runner.specs[0].mounts)
+    assert (ws / f"{PKG}/source file.txt").read_text() == "agent source\n"
+    assert (ws / f"{PKG}/config.ignored").is_file()
+    assert (ws / ".git").is_dir()

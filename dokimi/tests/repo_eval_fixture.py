@@ -320,7 +320,7 @@ class FakeRunner:
         return self._host_process(spec, argv, stdout, stderr, timeout_s)
 
     def _host_process(self, spec: ContainerSpec, argv: list[str], stdout: Path, stderr: Path,
-                      timeout_s: float) -> ContainerResult:
+                      timeout_s: float, input: bytes | None = None) -> ContainerResult:
         """Run ``argv`` (already mapped to host paths) on the host, with the spec's environment and working directory."""
         host = partial(self._host, spec)
         if argv[0] == "python3":
@@ -334,7 +334,7 @@ class FakeRunner:
         cwd = Path(host(spec.workdir))
         if not cwd.is_dir():
             cwd = stdout.parent
-        return run_process(argv, env=env, stdout=stdout, stderr=stderr, timeout_s=timeout_s, cwd=cwd)
+        return run_process(argv, env=env, stdout=stdout, stderr=stderr, timeout_s=timeout_s, cwd=cwd, input=input)
 
 
 class _FakeSession:
@@ -343,10 +343,11 @@ class _FakeSession:
     def __init__(self, runner: FakeRunner, spec: ContainerSpec):
         self.runner, self.spec = runner, spec
 
-    def exec(self, argv: list[str], *, stdout: Path, stderr: Path, timeout_s: float) -> ContainerResult:
+    def exec(self, argv: list[str], *, stdout: Path, stderr: Path, timeout_s: float,
+             input: bytes | None = None) -> ContainerResult:
         self.runner.execs.append(list(argv))
         host = [FakeRunner._host(self.spec, a) for a in argv]
-        return self.runner._host_process(self.spec, host, stdout, stderr, timeout_s)
+        return self.runner._host_process(self.spec, host, stdout, stderr, timeout_s, input)
 
     def alive(self) -> bool:
         return True

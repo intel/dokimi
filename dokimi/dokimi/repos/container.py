@@ -185,7 +185,8 @@ class ContainerSession(Protocol):
     """A running container the host executes commands in: each :meth:`exec` is one command, and its result is the
     exit status the host got from that call, not anything the command wrote."""
 
-    def exec(self, argv: list[str], *, stdout: Path, stderr: Path, timeout_s: float) -> ContainerResult: ...
+    def exec(self, argv: list[str], *, stdout: Path, stderr: Path, timeout_s: float,
+             input: bytes | None = None) -> ContainerResult: ...
 
     def alive(self) -> bool:
         """Whether the container is still running: asked after a command exits non-zero, because docker's own
@@ -355,9 +356,11 @@ class _DockerSession:
     def __init__(self, docker: str, name: str, runner: process.Runner):
         self._docker, self._name, self._runner = docker, name, runner
 
-    def exec(self, argv: list[str], *, stdout: Path, stderr: Path, timeout_s: float) -> ContainerResult:
-        return run_process([self._docker, "exec", self._name, *argv], env=process.Env.inherit(), stdout=stdout,
-                           stderr=stderr, timeout_s=timeout_s, runner=self._runner)
+    def exec(self, argv: list[str], *, stdout: Path, stderr: Path, timeout_s: float,
+             input: bytes | None = None) -> ContainerResult:
+        interactive = ["-i"] if input is not None else []
+        return run_process([self._docker, "exec", *interactive, self._name, *argv], env=process.Env.inherit(),
+                           stdout=stdout, stderr=stderr, timeout_s=timeout_s, runner=self._runner, input=input)
 
     def alive(self) -> bool:
         try:
@@ -395,7 +398,7 @@ def _warn_credential_build_args(dockerfile: Path) -> None:
 
 def run_process(argv: list[str], *, env: process.Env | dict[str, str], stdout: Path, stderr: Path,
                 timeout_s: float, cwd: Path | None = None, on_timeout: Callable[[], None] | None = None,
-                runner: process.Runner = process.run) -> ContainerResult:
+                runner: process.Runner = process.run, input: bytes | None = None) -> ContainerResult:
     """Run ``argv`` with its output in the files ``stdout`` and ``stderr``. On a timeout or an
     interrupt its process group gets SIGTERM, then SIGKILL after :data:`dokimi.docker_cmd.STOP_GRACE_S`; after a
     timeout ``on_timeout`` runs. A ``dict`` ``env`` is exactly the child's environment.
@@ -403,7 +406,7 @@ def run_process(argv: list[str], *, env: process.Env | dict[str, str], stdout: P
     When the command exits, whatever it left running in its group is killed."""
     policy = env if isinstance(env, process.Env) else process.Env.only((), env)
     done = runner(argv, env=policy, cwd=cwd, timeout=timeout_s, stdout_to=stdout, stderr_to=stderr,
-                  term_grace=docker_cmd.STOP_GRACE_S)
+                  term_grace=docker_cmd.STOP_GRACE_S, input=input)
     if done.timed_out and on_timeout is not None:
         on_timeout()
     return ContainerResult(returncode=None if done.timed_out else done.returncode, timed_out=done.timed_out,

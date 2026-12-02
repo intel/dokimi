@@ -309,7 +309,7 @@ class _Box:
     def __init__(self, *rcs, up=True):
         self.rcs, self.calls, self.up = list(rcs), [], up
 
-    def exec(self, argv, *, stdout, stderr, timeout_s):
+    def exec(self, argv, *, stdout, stderr, timeout_s, input=None):
         self.calls.append(list(argv))
         rc = self.rcs.pop(0)
         return ContainerResult(returncode=rc, timed_out=rc is None, wall_s=0.0)
