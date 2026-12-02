@@ -486,6 +486,15 @@ def test_argv_keeps_empty_arguments_but_requires_an_executable(argv, valid):
     ("bash --noprofile -c -- 'bazel test //a:b' task", False, True),
     ("bash -lc 'echo ok' && bazel test //a:b", False, True),
     ("bash -c", False, False),
+    ("bash -o pipefail -c 'bazel test //a:b'", False, True),
+    ("bash -O extglob -c 'bazel test //a:b'", False, True),
+    ("/bin/bash -clo pipefail 'bazel test //a:b' -n", False, True),
+    ("bash -ec +O extglob - 'bazel test //a:b'", False, True),
+    ("bash -o noexec -c 'bazel test //a:b'", False, False),
+    ("bash -n +o noexec -c 'bazel test //a:b'", False, True),
+    ("bash -oc 'bazel test //a:b'", False, False),
+    ("bash -o -c 'bazel test //a:b'", False, False),
+    ("bash -o pipefail -c 'echo ok' -O 'bazel test //a:b'", False, False),
 ])
 def test_forbidden_command_matching_uses_executable_positions(tmp_path, text, denied, forbidden):
     task = _hidden_task(tmp_path, commands=[{"argv": ["true"]}], forbid_commands=["bazel"])

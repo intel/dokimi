@@ -17,7 +17,7 @@ import itertools
 import posixpath
 import re
 import shlex
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from typing import NamedTuple
 
 from dokimi.text_spans import HEREDOC_WORD, HeredocPattern
@@ -71,26 +71,45 @@ def unwrap_shell(command: str) -> str:
     return parts[0] if len(parts) == 1 else m.group(1)
 
 
-_SHELL_SHORT_FLAGS = re.compile(r"-[abcefhiklmnprstuvxBCDEHPT]+")
+_SHELL_SHORT_FLAGS = re.compile(r"[-+][abcefhiklmnoprstuvxBCDEHOPT]+")
 _SHELL_LONG_FLAGS = {"--login", "--noprofile", "--norc", "--posix", "--restricted", "--verbose"}
+
+
+def _shell_flags(name: str, arg: str, options: Iterator[str], noexec: bool) -> bool | None:
+    """The no-execute setting after one short option group, or None if the group stops parsing."""
+    enabled = arg[0] == "-"
+    for flag in arg[1:]:
+        if flag == "n":
+            noexec = enabled
+        elif flag == "D":  # dump strings
+            return None
+        elif flag in ("o", "O"):
+            value = next(options, "")
+            if not value or value.startswith(("-", "+")) or (flag == "O" and name == "zsh"):
+                return None
+            if flag == "o" and value == "noexec":
+                noexec = enabled
+    return noexec
 
 
 def literal_shell_script(name: str, args: Sequence[str]) -> str | None:
     """The command string of a literal shell invocation with ``-c``, past options and before positional arguments."""
     if name not in {"sh", "bash", "zsh"}:
         return None
-    use_command = False
-    for i, arg in enumerate(args):
-        if arg == "--":
-            return args[i + 1] if use_command and i + 1 < len(args) else None
+    use_command = noexec = False
+    options = iter(args)
+    for arg in options:
+        if arg in ("-", "--"):
+            return next(options, None) if use_command and not noexec else None
         if arg in _SHELL_LONG_FLAGS:
             continue
-        if _SHELL_SHORT_FLAGS.fullmatch(arg):
-            if "n" in arg or "D" in arg:  # syntax check or dump strings
-                return None
-            use_command |= "c" in arg
-            continue
-        return arg if use_command and not arg.startswith("-") else None
+        if not _SHELL_SHORT_FLAGS.fullmatch(arg):
+            return arg if use_command and not noexec and not arg.startswith(("-", "+")) else None
+        use_command |= "c" in arg
+        setting = _shell_flags(name, arg, options, noexec)
+        if setting is None:
+            return None
+        noexec = setting
     return None
 
 
