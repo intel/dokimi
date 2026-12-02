@@ -122,6 +122,7 @@ def test_checker_setup_fails_after_metered_session(tmp_path, monkeypatch):
                "host", 1, output, runner=execute).execute()
     [row] = data["sessions"]
     assert row["verdict"] == "INCONCLUSIVE" and row["cost_usd"] == 0.25 and row["claimed"]
+    assert row["reason"] == "could not prepare or run the host checker"
     assert (output / row["transcript"]).is_file()
 
 
@@ -903,3 +904,37 @@ def test_host_output_limit_keeps_incomplete_evidence_out_of_usage(tmp_path, monk
     assert row["tokens_in"] is None
     assert data["usage"][0]["coverage"] == 0
     assert _live_cost(data["sessions"]) == cost
+
+
+@pytest.mark.parametrize(("cannot_start", "reason"), [(True, "checker could not start"),
+                                                    (False, "checker returned invalid JSON or rubric")])
+def test_host_checker_error_reason(tmp_path, cannot_start, reason):
+    from dokimi.agent_run.checker import check
+
+    def execute(argv, **kwargs):
+        if cannot_start:
+            raise OSError("fixture")
+        return process.Completed(tuple(argv), 0, b"broken JSON")
+
+    row = check(_task(tmp_path), tmp_path, tmp_path, tmp_path, tmp_path / "trace", runner=execute)
+    assert row == {"verdict": "INCONCLUSIVE", "points": None, "reason": reason}
+
+
+def test_invalid_container_rubric_and_trajectory(tmp_path):
+    from dokimi.agent_run.container import container_evidence
+
+    output = tmp_path / "out"
+    output.mkdir()
+    (tmp_path / "reward.json").write_text("[]")
+    (tmp_path / "trajectory.json").write_text("{")
+    result = HarnessResult("docker-claude", "task", [], 0, 1, 1, True)
+    row = container_evidence(result, tmp_path, output, [])
+    assert row["verdict"] == "INCONCLUSIVE" and row["reason"] == "container verifier returned invalid rubric"
+    assert row["claimed"] is None and row["model_activity"] is False
+
+
+def test_cost_totals_survive_an_unrepresentable_price():
+    from dokimi.commands.agent_run import _live_cost
+
+    rows = [{"turns": 1, "cost_usd": 0.25}, {"turns": 1, "cost_usd": 10**400}]
+    assert _live_cost(rows) == {"spent_usd": 0.25, "calls": 2, "priced": False}
