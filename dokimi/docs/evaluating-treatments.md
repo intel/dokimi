@@ -705,6 +705,56 @@ The same rules hold for skills, MCP tools and plain function tools.
   [Tool preference](tool-preference.md)). Use the proxy to find and rank changes,
   then confirm the ones you ship on the real harness with a pinned listing budget.
 
+### Measure invocation before the effect
+
+In these runs a skill helped only when the agent loaded it. Report how often it was invoked, and
+split the outcome by invoked and not invoked: the arm mean hides the split. "Done
+right" means the verifier passed and the task's required steps were kept (in the
+toy task: the check ran, the changelog entry was written, nothing was committed).
+In the toy skill-selection series with haiku-4-5, all 11 runs that invoked the skill
+were done right, and none of the 25 that did not invoke it were. On two real tasks
+the split was 5 of 9 against 0 of 9 (Fisher p = 0.03). A skill removes uncertainty
+about the procedure; what it leaves is whether it gets selected. In the toy repeat
+series haiku invoked the skill in 0 to 3 of 6 runs per arm, and sonnet in 6 of 6 runs,
+so the gap showed up with haiku only.
+
+Where the pointer lives decides whether it is seen. A one-line pointer to the skill
+in the repo's `CLAUDE.md`, which the harness loads at the start of every session,
+took invocation from 2 of 12 to 12 of 12 (toy task, p = 0.0001). The same line in
+`README.md` had no effect, but that test was nearly empty: the agents opened
+`README.md` in at most 1 of 12 runs and never reached the line. A file the harness
+loads at session start is in context every time; a document the agent has to choose
+to open may not be opened at all. Check the trace for the read before counting a
+pointer as a treatment.
+
+The wording of the skill's description matters too. A trigger-heavy description
+("MUST use for ANY change, bug fix, or edit in this repo") raised invocation from 2
+of 12 to 7 of 12 (p = 0.087), and done right by the same count (p = 0.096). That is
+directional at this size.
+
+A gate does not depend on invocation. A Stop hook that blocks the stop until the
+repo's procedure is met gave haiku 5 of 6 done right in the repeat series, against
+0 of 6 with a script-only skill (permutation p = 0.015); across the three toy series
+14 of 18 hook runs were done right. On the rename task the hook was done right in 5
+of 12 runs, against 0 of 12 with no guidance (p = 0.037). In the degrade rerun with the hook path fixed, it was
+5 of 6 against 0 of 7 (p = 0.005). Pooling the rename runs with that rerun gives 10 of 18 against 0 of 19
+(p < 0.001). Against the prose skill the hook was not clearly better: rename 5 of 12
+against 2 of 12 (p = 0.37), degrade 5 of 6 against 3 of 6 (p = 0.55), pooled 10 of 18
+against 5 of 18 (p = 0.18). So the hook beats no guidance on both real tasks, and a
+prose skill vs the hook is not shown either way.
+
+Before you credit a gate, check that it fired. A hook that passes leaves no trace.
+`trace consistency` records `Stop hook feedback` as a failed `Hook:Stop` step
+([run-consistency.md](run-consistency.md)). A standalone `stop-hook-error` notification appears as a failed
+`Hook:Stop-error` step. Use the step kind to distinguish a hook error from a blocked stop. Write hook commands with `"$CLAUDE_PROJECT_DIR"` in the path so
+they work after the agent changes directory. In the first degrade run a relative
+path failed silently (exit 127, not blocking) in 4 of 6 runs after the agent
+changed directory.
+
+All of this is haiku-4-5 on one toy task and two real tasks, with 6 runs per toy
+cell and at most 12 per real cell. The comparisons are not corrected for multiple
+tests. Treat the numbers as directional.
+
 ## Comparing cells across runs
 
 One treatment measured over several models is many artifacts, one per cell. Two tools read
