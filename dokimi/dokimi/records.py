@@ -446,9 +446,10 @@ def join(
             diagnosis=e.diagnosis or a.diagnosis,
             retrieval_hit=e.retrieval_hit if e.retrieval_hit is not None else a.retrieval_hit,
             expected_skills=a.expected_skills if a.expected_skills is not None else e.expected_skills,
-            # The answers record copies its question's outcome; an unstamped one takes the evaluation's.
+            # The answers record copies its question's outcome; an unstamped (absent or null) one takes
+            # the evaluation's, in raw too, since the no-ask-rubric refusals read raw.
             expected_outcome=a.expected_outcome if a.raw.get("expected_outcome") is not None else e.expected_outcome,
-            raw={**e.raw, **a.raw},
+            raw={**e.raw, **{k: v for k, v in a.raw.items() if v is not None or k != "expected_outcome"}},
         ))
     out.extend(e for e in evs if e.key not in seen)
     return out

@@ -566,3 +566,20 @@ def test_join_takes_the_evaluations_ask_when_the_answers_record_has_no_outcome()
     assert join([{"question_id": "q1"}], [evaluated])[0].expected_outcome == "ask"
     stamped = {"question_id": "q1", "expected_outcome": "answer"}
     assert join([stamped], [evaluated])[0].expected_outcome == "answer"
+
+
+def test_a_null_answers_outcome_joined_to_an_ask_evaluation_is_refused_before_judging():
+    """A null outcome reads as unstamped (questions.v2): the joined raw record keeps the evaluation's ask."""
+    from dokimi.records import join
+
+    answers = {**_arms_record("q1", ASK_QUESTION), "expected_outcome": None}
+    evaluated = {"question_id": "q1", "expected_outcome": "ask", "scores": {"baseline": {"aggregate": 90}}}
+    joined = join([answers], [evaluated])
+    assert joined[0].raw["expected_outcome"] == "ask"
+    judge, ask = MagicMock(), MagicMock()
+    with pytest.raises(AskOutcomeError, match="'q1'"):
+        run_arm_pairwise(joined, judge)
+    judge.compare.assert_not_called()
+    with pytest.raises(AskOutcomeError, match="'q1'"):
+        run_checklist(joined, {"q1": ["fit"]}, ask)
+    ask.assert_not_called()
