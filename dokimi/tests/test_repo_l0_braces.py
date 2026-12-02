@@ -138,6 +138,45 @@ def test_a_pytest_node_missing_from_a_class_with_base_classes_is_unresolved_and_
     assert got[("AGENTS.md", "tests/test_a.py::TestApi::Inner::test_z")] == ("ok", "defined in tests/test_a.py")
 
 
+def test_a_class_scope_is_read_as_python_does_not_by_indentation(tmp_path):
+    cmd = "```bash\npytest tests/{test_a,test_b}.py::TestApi::test_x\n```\n"
+    files = {"tests/test_a.py": "class TestApi:\n    def test_w(self): pass\n# a comment at column zero\n    def test_x(self): pass\n",
+             "tests/test_b.py": "class TestApi:\n    def test_x(self): pass\n"}
+    assert _by_file(_scan(tmp_path, cmd, files))[("AGENTS.md", "tests/{test_a,test_b}.py::TestApi::test_x")][0] == "ok"
+    helper = {"tests/test_a.py": "class TestApi:\n    def helper(self):\n        def test_x(): pass\n", "tests/test_b.py": files["tests/test_b.py"]}
+    assert _by_file(_scan(tmp_path, cmd, helper))[("AGENTS.md", "tests/{test_a,test_b}.py::TestApi::test_x")] == ("fail", "not defined in tests/test_a.py")
+
+
+def test_a_pytest_node_defined_under_an_if_or_a_try_of_the_module_is_found(tmp_path):
+    src = "import sys\nif sys.platform:\n    def test_x(): pass\ntry:\n    pass\nexcept OSError:\n    def test_y(): pass\n"
+    cmd = "```bash\npytest tests/test_a.py::test_x\npytest tests/test_a.py::test_y\npytest tests/test_a.py::test_z\n```\n"
+    got = _by_file(_scan(tmp_path, cmd, {"tests/test_a.py": src}))
+    assert [got[("AGENTS.md", f"tests/test_a.py::test_{n}")][0] for n in "xyz"] == ["ok", "ok", "fail"]
+
+
+def test_a_pytest_node_is_unresolved_in_a_file_that_does_not_parse(tmp_path):
+    got = _by_file(_scan(tmp_path, "```bash\npytest tests/test_a.py::test_x\n```\n", {"tests/test_a.py": "def test_x(:\n"}))
+    assert got[("AGENTS.md", "tests/test_a.py::test_x")][0] == "unresolved"
+
+
+def test_a_pytest_node_is_checked_in_a_file_found_by_its_bare_name_beside_a_path(tmp_path):
+    cmd = "pytest {test_a,tests/test_b}.py::test_x"
+    files = {"tests/test_a.py": "def test_y(): pass\n", "tests/test_b.py": "def test_x(): pass\n"}
+    got = _by_file(_scan(tmp_path, f"```bash\n{cmd}\n```\n", files))
+    assert got[("AGENTS.md", cmd.split()[1])] == ("fail", "not defined in tests/test_a.py")
+
+
+def test_a_closing_brace_with_no_opening_one_is_a_plain_character():
+    assert braces.pathlike("a}") is False
+    assert braces.starred("a}b") == "a}b"
+    assert braces.expand("src/a}.{h,c}") == ["src/a}.h", "src/a}.c"]
+
+
+def test_a_pytest_node_with_a_shell_expansion_makes_no_node_claim(tmp_path):
+    got = _by_file(_scan(tmp_path, "```bash\npytest tests/test_a.py::test_$i\n```\n", {"tests/test_a.py": "def test_x(): pass\n"}))
+    assert [k for k in got if k[1].endswith("test_$i")] == []
+
+
 def test_expanding_a_span_of_many_braces_after_a_long_prefix_grows_linearly():
     ratio, result = growth(lambda k: partial(braces.expand, ("x" * 50 + "{b}") * k), 1000)
     assert ratio < GROWTH_LIMIT  # a prefix copied at each group is quadratic: 90 to 200 on a copy of the previous head

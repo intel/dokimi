@@ -5,8 +5,10 @@
 
 from __future__ import annotations
 
+import ast
 import itertools
 import re
+from collections.abc import Iterator, Sequence
 from typing import Callable
 
 _EXT = (r"h|hh|hpp|hxx|c|cc|cpp|cxx|cu|i|py|pyx|pxd|pyi|bzl|bazel|md|rst|txt|yml|yaml|json|toml|cfg|ini|"
@@ -128,47 +130,59 @@ def judge(alts: list[str], resolve: Callable[[str], tuple[str, str] | None]) -> 
     return None if any(r is None for _, r in got) else combine([(a, *r) for a, r in got if r])
 
 
-_DEF = re.compile(r"^(\s*)(?:async\s+)?(def|class)\s+(\w+)\s*(\((?!\s*\))[^\n]*)?")
+def _definitions(body: Sequence[ast.AST]) -> Iterator[ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef]:
+    """The functions and classes a scope defines: its own statements and those of its ``if``, ``try``, ``with`` and loops, not the ones inside a function."""
+    for stmt in body:
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            yield stmt
+        else:
+            for child in ast.iter_child_nodes(stmt):
+                if isinstance(child, (ast.stmt, ast.excepthandler, ast.match_case)):
+                    yield from _definitions([child])
 
 
-def _defines(lines: list[str], lo: int, hi: int, floor: int, chain: list[str]) -> str:
-    """``ok``, ``fail`` or ``unresolved`` for ``chain`` (``Class::Inner::name``) defined in ``lines[lo:hi]``, indented past ``floor``.
+def _defines(body: list[ast.stmt], chain: list[str]) -> str:
+    """``ok``, ``fail`` or ``unresolved`` for ``chain`` (``Class::Inner::name``) defined in the scope ``body``.
 
     A class that has base classes may inherit the name it lacks, so a name missing from its body is ``unresolved``.
     """
     best = "fail"
-    for i in range(lo, hi):
-        m = _DEF.match(lines[i])
-        if not m or m[3] != chain[0] or len(m[1]) <= floor:
+    for node in _definitions(body):
+        if node.name != chain[0]:
             continue
         if len(chain) == 1:
             return "ok"
-        if m[2] != "class":
+        if not isinstance(node, ast.ClassDef):
             continue
-        end = i + 1
-        while end < hi and (not lines[end].strip() or len(lines[end]) - len(lines[end].lstrip()) > len(m[1])):
-            end += 1
-        got = _defines(lines, i + 1, end, len(m[1]), chain[1:])
+        got = _defines(node.body, chain[1:])
         if got == "ok":
             return got
-        if got == "unresolved" or m[4]:
+        if got == "unresolved" or node.bases or node.keywords:
             best = "unresolved"
     return best
+
+
+def _module_defines(source: str, chain: list[str]) -> str:
+    """:func:`_defines` for a module's source; ``unresolved`` when it does not parse."""
+    try:
+        return _defines(ast.parse(source).body, chain)
+    except (SyntaxError, ValueError, RecursionError):
+        return "unresolved"
 
 
 def defined_in(files: list[str], read: Callable[[str], str], node: str) -> tuple[str, str]:
     """``(status, why)`` for a pytest ``node`` that every one of ``files`` must define (``tests/{a,b}.py::test_x``).
 
-    ``TestApi::test_x`` is the ``test_x`` in the body of ``TestApi``, not one of another class.
+    ``TestApi::test_x`` is the ``test_x`` in the body of ``TestApi``, not one of another class or of a function.
     """
     chain = node.split("[")[0].split("::")  # a parameter id may hold `::`
-    got = {f: _defines(src := read(f).splitlines(), 0, len(src), -1, chain) for f in files}
+    got = {f: _module_defines(read(f), chain) for f in files}
     missing = [f for f, s in got.items() if s == "fail"]
     open_ = [f for f, s in got.items() if s == "unresolved"]
     if missing:
         return "fail", f"not defined in {', '.join(missing)}"
     if open_:
-        return "unresolved", f"{'::'.join(chain)} is not in the body of a class with base classes in {', '.join(open_)}; it may be inherited"
+        return "unresolved", f"{'::'.join(chain)} may be inherited from a base class, or the file does not parse, in {', '.join(open_)}"
     return "ok", f"defined in {', '.join(files)}"
 
 
