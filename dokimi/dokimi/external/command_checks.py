@@ -42,6 +42,7 @@ from typing import Iterator, Sequence
 
 from dokimi.skills.loader import VENDORED_DIR_NAMES
 
+from .command_words import _tokens, _words
 from .command_dirs import cwd_at, cwds, join_dir, provided
 from .lookalikes import readings
 from .skill_markdown import code_spans
@@ -102,8 +103,6 @@ NPX = re.compile(r"(?<![\w.-])npx\b" + WORDS)
 PIP_NAME = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]*)(\[[^\]]*\])?(.*)")
 PIP_VERSION = re.compile(r"\s*(?:===|==|>=|<=|~=|!=|<|>|@)")
 NPM_NAME = re.compile(r"(@[A-Za-z0-9][\w.-]*/[A-Za-z0-9][\w.-]*|[A-Za-z0-9][\w.-]*)(?:@(.*))?")
-VERSION_ONLY = re.compile(r"v?\d[\d.]*")
-REDIRECT = re.compile(r"(?:\d|&)?(?:>>?|<)")  # a redirection operator, with its file descriptor
 NPM_RANGE = re.compile(r"[\^~<>=]*v?\d")  # a version or a range; a tag such as latest is not one
 # options whose next word is their value, not a package
 PIP_VALUE_OPTIONS = frozenset({
@@ -405,26 +404,28 @@ def _literal(value: str, written: str) -> str | None:
     return value or None
 
 
-def _unpinned_dlx(head: str | None, rest: str) -> list[str]:
-    """``pnpm dlx``: a ``--package``/``-p`` selection before ``dlx`` names the package, as one after it does."""
-    try:
-        words = shlex.split(head or "")
-    except ValueError:  # an unbalanced quote: the words as written
-        words = (head or "").split()
-    selected: list[str] = []
+def _unpinned_dlx(head: str | None, rest: str, raw_head: str | None = None, raw_rest: str | None = None) -> list[str]:
+    """``pnpm dlx``: a ``--package``/``-p`` selection before ``dlx`` names the package, as one after it does.
+    ``raw_head`` and ``raw_rest`` are the two texts as written, so a package is labelled as written (#1303)."""
+    head = head or ""
+    words = _tokens(head, frozenset(), raw_head if raw_head is not None and len(raw_head) == len(head) else None)
+    selected: list[tuple[str, str]] = []
     i = 0
     while i < len(words):  # a value option's value is not read: ``--dir 'a --package=x'`` selects nothing
-        word, i = words[i], i + 1
+        (word, was), i = words[i], i + 1
         if word.startswith("--package="):
-            selected.append(word[len("--package="):])
+            selected.append((word[len("--package="):], was[len("--package="):]))
         elif word in ("--package", "-p") and i < len(words):
             selected.append(words[i])
             i += 1
         elif word in PNPM_VALUE_OPTIONS:
             i += 1
         elif word.startswith("-p") and not word.startswith("--") and len(word) > 2:
-            selected.append(word[2:])
-    return _unpinned_npx(" ".join(f"--package {spec}" for spec in selected) + " " + rest, PNPM_VALUE_OPTIONS)
+            selected.append((word[2:], was[2:]))
+    # the two texts are built alike, so each character keeps its place
+    folded = "".join(f"--package {spec} " for spec, _ in selected) + rest
+    written = "".join(f"--package {was} " for _, was in selected) + (raw_rest if raw_rest is not None else rest)
+    return _unpinned_npx(folded, PNPM_VALUE_OPTIONS, raw=written if len(written) == len(folded) else None)
 
 
 def _blank(mask: list[str], pieces: Sequence[tuple[int, ...]]) -> None:
@@ -585,8 +586,8 @@ def _unpinned_at(code: str, raw: str | None = None) -> list[tuple[int, str, int,
     offset moves. ``raw`` is ``code`` as written, before folding: a package name is then labelled as written (#1303)."""
     code = _without_printed(code)
 
-    def written(m: re.Match) -> str | None:
-        return raw[m.start(1):m.end(1)] if raw is not None else None
+    def written(m: re.Match, group: int = 1) -> str | None:
+        return raw[m.start(group):m.end(group)] if raw is not None else None
 
     installers = [(NPM, NPM_VALUE_OPTIONS, False), (PNPM, PNPM_VALUE_OPTIONS, True)]
     track = cwds(code)
@@ -607,7 +608,8 @@ def _unpinned_at(code: str, raw: str | None = None) -> list[tuple[int, str, int,
     found += [(m.start(1), "pnpm", m.end(1),
                [f"pnpm {n}" for n in _unpinned_npm(m.group(1), PNPM_VALUE_OPTIONS, written(m))])
               for m in PNPM.finditer(code)]
-    found += [(m.start(2), "pnpm", m.end(2), [f"pnpm {n}" for n in _unpinned_dlx(*m.groups())])
+    found += [(m.start(2), "pnpm", m.end(2),
+               [f"pnpm {n}" for n in _unpinned_dlx(m.group(1), m.group(2), written(m) if m.group(1) else None, written(m, 2))])
               for m in PNPM_DLX.finditer(code)]
     found += [(m.start(1), "npx", m.end(1),
                [f"npx {n}" for n in _unpinned_npx(m.group(1), installed=provided(track, m, installs), raw=written(m))])

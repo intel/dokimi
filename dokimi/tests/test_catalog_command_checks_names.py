@@ -149,3 +149,24 @@ def test_a_look_alike_program_is_not_provided_by_the_package_it_resembles():
     """#1303: ``t\u0455c`` (Cyrillic ``\u0455``) is not the ``tsc`` that ``typescript`` provides."""
     found = _findings_in([("run.sh", "npm install typescript@5.9.3\nnpx t\u0455c\n")])
     assert any(code == "install-unpinned" and "npx t\u0455c" in msg for code, msg in found)
+
+
+def test_a_private_use_character_in_a_marker_keeps_the_look_alike_name_distinct():
+    """#1303: a private-use character elsewhere in the text does not turn off the as-written names."""
+    text = "pip install requests\npip install \"rеquests; sys_platform != ''\"\n"
+    found = _findings_in([("run.sh", text)])
+    assert any(code == "install-unpinned" and "pip requests, pip rеquests" in msg for code, msg in found)
+
+
+@pytest.mark.parametrize("second", [
+    "pnpm dlx {name}",
+    "pnpm dlx --package {name} tool",
+    "pnpm --package={name} dlx tool",
+    "pnpx {name}",
+])
+def test_a_fullwidth_pnpm_dlx_package_is_a_distinct_install(second):
+    """#1303: ``pnpm dlx`` shows its package as written, as npm and npx do."""
+    name = _fullwidth("eslint")
+    text = "pnpm dlx eslint\n" + second.format(name=name) + "\n"
+    found = _findings_in([("run.sh", text)])
+    assert any(code == "install-unpinned" and f"pnpm eslint, pnpm {name}" in msg for code, msg in found)
