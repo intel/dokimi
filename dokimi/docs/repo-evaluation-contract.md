@@ -1075,8 +1075,9 @@ patch that does not apply fails the oracle.
 each seeded bug (`mutants`). The agent's final answer ends with a fenced block `{"targets": [...]}`. The host
 copies the workspace's recorded `start_sha` to a disposable tree, then overlays changed test and build files.
 Test files include paths under `test/` or `tests/` and names ending in `_test.cpp` or `_test.cc`. Build files
-include `BUILD`, `BUILD.bazel`, and `.bzl` files. The session sees the disposable workspace without `.git` or
-access to the task's mutant files. The host streams each patch to `git apply` in that session. A test that
+include `BUILD`, `BUILD.bazel`, and `.bzl` files. The baseline and each mutant start from separate writable
+copies in separate container sessions. The sessions have the disposable workspaces without `.git` or access to
+the task's mutant files. The host streams each patch to `git apply` in the mutant session. A test that
 compares the library's bytes can still distinguish a mutated tree from the baseline. A patch that does not
 apply is an error in the task. Applicability is checked once the targets pass on the pristine library.
 `eval check` requires at least one mutant patch and reference files under `oracle/`. A mutant that

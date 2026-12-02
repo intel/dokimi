@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import subprocess
 import sys
@@ -390,7 +391,11 @@ def test_the_runner_stops_after_a_failed_transition(failure, labels):
         seen.append(label)
         return 1 if label == failure else 0
 
-    grading._run_mutants(step, [("one.patch", b"first"), ("two.patch", b"second")], ["bazel", "test"])
+    @contextlib.contextmanager
+    def trial_steps(_label):
+        yield step
+
+    grading._run_mutants(trial_steps, [("one.patch", b"first"), ("two.patch", b"second")], ["bazel", "test"])
     assert seen == labels
 
 
@@ -435,3 +440,44 @@ def test_a_missing_mutant_set_is_a_task_error_before_any_session(tmp_path):
     with pytest.raises(grading.ContainerError, match="no mutant patch files"):
         _run_mutation(ctx, task, ws.parent, "none", None)
     assert not runner.specs
+
+
+def test_mutant_output_cannot_change_the_next_mutants_trial(tmp_path, monkeypatch):
+    ws, base = _ws_with_agent_work(tmp_path)
+    task_dir = tmp_path / "content/t"
+    for index, replacement in enumerate(["first", "second"]):
+        write(task_dir, f"mutants/m{index}.patch",
+              f"--- a/{PKG}/src.txt\n+++ b/{PKG}/src.txt\n@@ -1 +1 @@\n-good\n+{replacement}\n")
+    write(tmp_path, "fake_bazel.py", """from pathlib import Path
+import sys
+seed = Path('cpp/pkg/src.txt').read_text().strip()
+residue = Path('cpp/pkg/residue.txt')
+if seed == 'first':
+    residue.write_text('left by a test')
+    sys.exit(3)
+if seed == 'second' and residue.exists():
+    sys.exit(3)
+print('Executed 1 out of 1 test')
+""")
+    monkeypatch.setattr(grading, "MUTATION_BAZEL", [PY, str(tmp_path / "fake_bazel.py")])
+    rd = ws.parent
+    task = Task(id="t", raw=_raw(base=base), dir=task_dir)
+    write(rd, "answer.txt", "```json\n" + json.dumps({"targets": [TARGET]}) + "\n```\n")
+    ctx = EvalContext(manifest=parse_manifest(MANIFEST), git_dir=tmp_path, content_dir=task_dir.parent,
+                      image="img", runner=FakeRunner())
+    _run_mutation(ctx, task, rd, "none", None)
+    steps = json.loads((rd / mutation.RECORD).read_text())["steps"]
+    assert steps["test-0"]["rc"] == 3 and steps["test-1"]["rc"] == 0
+
+
+@pytest.mark.parametrize("new_is_dir", [False, True])
+def test_an_authored_path_can_change_between_a_file_and_directory(tmp_path, new_is_dir):
+    src, trial = tmp_path / "workspace", tmp_path / "trial"
+    old = f"{PKG}/tests/fixture"
+    child = old + "/example.txt"
+    new, removed = (child, old) if new_is_dir else (old, child)
+    write(src, new, "new test fixture")
+    write(trial, removed, "old test fixture")
+    grading._overlay_authored(src, trial, [old, child])
+    assert (trial / new).read_text() == "new test fixture"
+    assert not (trial / removed).is_file()

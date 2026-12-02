@@ -10,7 +10,8 @@ reference tests' Bazel targets, in ``oracle/<repo path>``; a ``BUILD.oracle`` is
 The agent's final answer ends with ```` ```json {"targets": ["//<package>:<test>", ...]} ```` ````. Library sources
 (anything that is neither a test file nor a BUILD or ``.bzl`` file) are restored from the task base, or removed if the
 agent added them, in a disposable workspace made from ``meta.json.start_sha``. The host sets up the workspace and
-runs the targets and every mutant in one container, a script of gated steps (:func:`dokimi.repos.grading._run_mutation`);
+runs the baseline and every mutant in separate sandbox sessions of gated steps
+(:func:`dokimi.repos.grading._run_mutation`);
 this module reads the record. A mutant is killed when its test run exits 3, a build error when it exits other than
 0 or 3, and a declared mutant that does not apply (``git apply --check`` fails) is a grader error: the task is broken.
 ``kill_rate`` is over the mutants that built.

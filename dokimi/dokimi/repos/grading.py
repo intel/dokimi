@@ -345,24 +345,30 @@ def _write_record(path: Path, record: dict[str, Any]) -> None:
 
 @contextlib.contextmanager
 def _grading_container(ctx: EvalContext, task: Task, run_dir: Path, network: str, mounts: list[Mount],
-                       name: str | None, log_dir: str, *, log_root: Path | None = None) -> Iterator[_Steps]:
+                       name: str | None, log_dir: str) -> Iterator[_Steps]:
     """One grading container for the steps of a grade, which the host drives. The container starts idle (its argv
     is :data:`IDLE_ARGV`), and each step is one ``docker exec`` whose exit status the host reads from that call; the
     container is one per grade, so a server a step starts (Bazel) is still there for the next. No file is mounted
     for the steps' results: the agent's code runs in this container with the run dir writable, so the run dir's
     framework files are moved out of it for the steps (:func:`_stashed`) and the step logs are published to
-    ``(log_root or run_dir)/log_dir`` only after the container is gone."""
+    ``run_dir/log_dir`` only after the container is gone."""
     with tempfile.TemporaryDirectory(prefix="dokimi-steps-") as tmp, _stashed(run_dir):
         logs = Path(tmp) / "logs"
         logs.mkdir()
-        spec = ContainerSpec(image=ctx.image, argv=list(IDLE_ARGV), workdir=WORKSPACE,
-                             mounts=mounts + ctx.cache_mounts(), env=ctx.grade_env(task), network=network,
-                             name=name and f"{name}-{log_dir}", survives_halt=True)
-        with ctx.runner.session(spec, stdout=Path(tmp) / "start.log", stderr=Path(tmp) / "start.err") as box:
-            yield _Steps(box, logs, int(ctx.entry_timeout_s))
-        destination = (log_root or run_dir) / log_dir
-        _clear(destination)
-        shutil.move(str(logs), str(destination))
+        with _container_steps(ctx, task, network, mounts, name and f"{name}-{log_dir}", logs, Path(tmp)) as steps:
+            yield steps
+        _clear(run_dir / log_dir)
+        shutil.move(str(logs), str(run_dir / log_dir))
+
+
+@contextlib.contextmanager
+def _container_steps(ctx: EvalContext, task: Task, network: str, mounts: list[Mount], name: str | None,
+                     logs: Path, startup_logs: Path) -> Iterator[_Steps]:
+    spec = ContainerSpec(image=ctx.image, argv=list(IDLE_ARGV), workdir=WORKSPACE,
+                         mounts=mounts + ctx.cache_mounts(), env=ctx.grade_env(task), network=network,
+                         name=name, survives_halt=True)
+    with ctx.runner.session(spec, stdout=startup_logs / "start.log", stderr=startup_logs / "start.err") as box:
+        yield _Steps(box, logs, int(ctx.entry_timeout_s))
 
 
 class _Steps:
@@ -467,43 +473,63 @@ def _run_mutation(ctx: EvalContext, task: Task, run_dir: Path, network: str, nam
         test = [*MUTATION_BAZEL, "test", *targets, "--nocache_test_results", "--test_output=errors"]
         with tempfile.TemporaryDirectory(prefix=".mutation-", dir=run_dir.parent) as temp:
             scratch = Path(temp)
-            trial, runtime = scratch / "workspace", scratch / "run"
-            trial.mkdir()
-            (runtime / GRADE_HOME).mkdir(parents=True)
-            checkout_tree(ws / ".git", base, trial)
-            _overlay_authored(ws, trial, authored)
-            mounts = [Mount(runtime, RUN_DIR), Mount(trial, WORKSPACE)]
-            with _grading_container(ctx, task, runtime, network, mounts, name, MUTATION_LOG_DIR,
-                                    log_root=run_dir) as steps:
-                if steps("baseline", test) == 0:
-                    _run_mutants(steps, patches, test)
-            record["steps"] = steps.results
+            template, logs = scratch / "template", scratch / "logs"
+            template.mkdir()
+            logs.mkdir()
+            checkout_tree(ws / ".git", base, template)
+            _overlay_authored(ws, template, authored)
+
+            @contextlib.contextmanager
+            def trial_steps(label: str) -> Iterator[_Steps]:
+                with tempfile.TemporaryDirectory(dir=scratch) as case:
+                    case_dir = Path(case)
+                    trial, runtime = case_dir / "workspace", case_dir / "run"
+                    shutil.copytree(template, trial, symlinks=True)
+                    (runtime / GRADE_HOME).mkdir(parents=True)
+                    mounts = [Mount(runtime, RUN_DIR), Mount(trial, WORKSPACE)]
+                    trial_name = name and f"{name}-mutation-{label}"
+                    with _container_steps(ctx, task, network, mounts, trial_name, logs, case_dir) as steps:
+                        yield steps
+                    record["steps"].update(steps.results)
+
+            with trial_steps("baseline") as baseline:
+                passed = baseline("baseline", test) == 0
+            if passed:
+                _run_mutants(trial_steps, patches, test)
+            shutil.move(str(logs), str(run_dir / MUTATION_LOG_DIR))
     _write_record(run_dir / MUTATION_RECORD, record)
 
 
 def _overlay_authored(ws: Path, trial: Path, authored: list[str]) -> None:
-    """Apply changed test/build paths to the prepared tree while neither tree is running user code."""
+    """Remove deleted paths before copying changed test/build files, including file/directory replacements."""
+    added = []
     for rel in authored:
         src, dest = ws / rel, trial / rel
         if _linked(trial, rel):
             raise ContainerError(f"symbolic link in the mutation start tree: {rel}")
         if src.is_file():
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src, dest)
-        else:  # deleted from the submission
-            dest.unlink(missing_ok=True)
+            added.append((src, dest))
+        elif dest.is_file():
+            dest.unlink()
+    for src, dest in added:
+        if dest.is_dir():
+            dest.rmdir()  # a nonempty directory still contains paths the overlay may not remove
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, dest)
 
 
-def _run_mutants(steps: _Steps, patches: list[tuple[str, bytes]], test: list[str]) -> None:
-    """Stream one patch at a time into the sandbox. Abort on failed state transitions."""
+def _run_mutants(trial_steps: Callable[[str], contextlib.AbstractContextManager[_Steps]],
+                 patches: list[tuple[str, bytes]], test: list[str]) -> None:
+    """Use a clean sandbox for each patch. Abort on a failed state transition."""
     for i, (_rel, data) in enumerate(patches):
-        if steps(f"check-{i}", ["git", "apply", "--check", "-"], input=data) != 0:
-            break
-        if steps(f"apply-{i}", ["git", "apply", "-"], input=data) != 0:
-            break
-        steps(f"test-{i}", test)
-        if steps(f"revert-{i}", ["git", "apply", "-R", "-"], input=data) != 0:
-            break
+        with trial_steps(str(i)) as steps:
+            if steps(f"check-{i}", ["git", "apply", "--check", "-"], input=data) != 0:
+                break
+            if steps(f"apply-{i}", ["git", "apply", "-"], input=data) != 0:
+                break
+            steps(f"test-{i}", test)
+            if steps(f"revert-{i}", ["git", "apply", "-R", "-"], input=data) != 0:
+                break
 
 
 def _mutant_patches(task: Task) -> list[tuple[str, bytes]]:
