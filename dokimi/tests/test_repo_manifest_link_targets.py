@@ -56,4 +56,6 @@ def test_scan_with_a_dangling_manifest_link_is_an_error_not_a_default_scan(tmp_p
     with refusal() as exc:
         args.func(args)
     assert exc.code == 2
-    assert "no .agent-eval/repo-eval.yaml" not in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "no .agent-eval/repo-eval.yaml" not in err
+    assert "links to nothing: .agent-eval/nowhere" in err and "manifest not found" not in err, err
