@@ -23,8 +23,6 @@ from dokimi.commands.repo_scan import loaded_with_default
 from dokimi.utils import InputError, read_json_input
 
 
-
-
 def _open_tree(source: RepoSource, args: argparse.Namespace):
     """The source's tree, cloned into ``--cache-dir`` when remote: a bad ``--cache-dir`` or a pinned local path that is not the repository root is a usage error (2); a clone, fetch or pin resolution failure is 1."""
     from dokimi.repos import SourceError, open_source

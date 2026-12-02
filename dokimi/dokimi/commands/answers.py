@@ -12,7 +12,7 @@ from pathlib import Path
 from dokimi.cli_model_ref import add_model_flag
 from dokimi import cli_flags
 from dokimi.llm import CALLER_CHOICES
-from dokimi.commands._shared import require_ragas, run_ragas_eval
+from dokimi.commands._shared import load_runtime_config, require_ragas, run_ragas_eval
 from dokimi.eval.arms_refusals import refuse_knowledge_provider
 from dokimi.records import KNOWLEDGE_INTENT, PAIRED_INTENT
 from dokimi.exit_codes import EXIT_FAILURE
@@ -26,9 +26,6 @@ from dokimi.defaults import (
     DEFAULT_RETRIEVAL_TOP_K,
 )
 from dokimi.utils import InputError
-from dokimi.commands._shared import load_runtime_config
-
-
 
 
 def _load_questions(path: str) -> list:

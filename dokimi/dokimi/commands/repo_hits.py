@@ -23,8 +23,6 @@ from ._output import exit_on_unwritable
 from dokimi.commands._shared import judge_ref
 
 
-
-
 def _batch(args: argparse.Namespace) -> Path:
     batch_dir = Path(args.batch_dir)
     if not batch_dir.is_dir():

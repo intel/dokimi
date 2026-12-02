@@ -392,12 +392,6 @@ def cmd_novelty_view(args: argparse.Namespace) -> None:
         print(shares_text)
 
 
-
-
-
-
-
-
 def default_dir(ref: str) -> Path:
     """Where results land when the caller named no output path."""
     return Path("results/novelty") / _safe(ref)

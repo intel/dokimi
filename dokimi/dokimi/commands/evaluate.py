@@ -41,10 +41,6 @@ def _load_answers(path: str):
     return load(path, section="answers")
 
 
-
-
-
-
 def _print_left_out(rows: list, valid: list) -> None:
     """The mean covers only the questions in `valid`; say how many it leaves out, so it is not read as the whole set."""
     left_out = len(rows) - len(valid)

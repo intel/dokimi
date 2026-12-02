@@ -129,8 +129,6 @@ def _check_judge_temperature(judges: list[tuple[str, str]], temperature) -> None
             raise InputError(f"--judge-temperature {temperature} is rejected by judge {provider}/{model}: {exc}") from exc
 
 
-
-
 def pairwise_judge(args: argparse.Namespace):
     """A both-order pairwise judge from --judge-* and optional --escalate-* args; returns (judge, label)."""
     from dokimi.eval.judge import Judge

@@ -259,8 +259,6 @@ def _progress(line: str) -> None:
     print(line, flush=True)
 
 
-
-
 def cmd_eval_check(args: argparse.Namespace) -> None:
     """`eval check`: the self-check, or with --schema-only the manifest and task checks (`repo validate`, #94 M1)."""
     from .repo import cmd_repo_validate

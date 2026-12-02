@@ -164,8 +164,6 @@ def cache_dir_from_args(args: argparse.Namespace) -> Path | None:
     Without the flag, a non-empty ``$DOKIMI_REPO_CACHE`` is checked and returned the same way (#827); the flag wins.
     A read-only directory passes: a populated one replays without writing; an empty one fails later with exit 1.
     """
-    import os
-
     from dokimi.commands.cache_dir import CLONE_USE, resolved_cache_dir
 
     env = os.environ.get("DOKIMI_REPO_CACHE")
