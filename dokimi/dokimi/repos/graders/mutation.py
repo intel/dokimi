@@ -93,8 +93,11 @@ def task_problems(raw: dict[str, Any]) -> list[str]:
         problems.append("min_kill must be a number in (0, 1]")
     mutants = raw.get("mutants")
     if mutants is not None and (not isinstance(mutants, list) or not mutants or not all(
-            isinstance(m, str) and m and not m.startswith("/") and ".." not in Path(m).parts for m in mutants)):
+            isinstance(m, str) and m and "\0" not in m and not m.startswith("/")
+            and Path(m).parts and ".." not in Path(m).parts for m in mutants)):
         problems.append("mutants must be a non-empty list of task-relative patch files")
+    elif mutants is not None and len({Path(m) for m in mutants}) != len(mutants):
+        problems.append("mutants must name distinct patch files")
     return problems
 
 

@@ -165,6 +165,7 @@ def test_task_problems_for_the_mutation_fields():
     assert any("oracle_targets" in p for p in mutation.task_problems(_raw(oracle_targets=["x"])))
     assert any("min_kill" in p for p in mutation.task_problems(_raw(min_kill=0)))
     assert any("mutants" in p for p in mutation.task_problems(_raw(mutants=["../p.patch"])))
+    assert any("distinct" in p for p in mutation.task_problems(_raw(mutants=["a/./x.patch", "a/x.patch"])))
     assert any("package" in p for p in mutation.task_problems({**_raw(), "package": ""}))
 
 
@@ -390,3 +391,23 @@ def test_the_runner_stops_after_a_failed_transition(failure, labels):
 
     grading._run_mutants(step, [("one.patch", b"first"), ("two.patch", b"second")], ["bazel", "test"])
     assert seen == labels
+
+
+def test_mutants_with_the_same_basename_are_counted_separately(tmp_path, monkeypatch):
+    ws, base = _ws_with_agent_work(tmp_path)
+    task_dir = tmp_path / "content/t"
+    first, second = "mutants/a/bug.patch", "mutants/b/bug.patch"
+    for rel, replacement in [(first, "okay"), (second, "bad")]:
+        write(task_dir, rel, f"--- a/{PKG}/src.txt\n+++ b/{PKG}/src.txt\n@@ -1 +1 @@\n-good\n+{replacement}\n")
+    write(tmp_path, "fake_bazel.py", FAKE_BAZEL)
+    monkeypatch.setattr(grading, "MUTATION_BAZEL", [PY, str(tmp_path / "fake_bazel.py")])
+    rd = ws.parent
+    task = Task(id="t", raw=_raw(base=base, mutants=[first, second]), dir=task_dir)
+    write(rd, "answer.txt", "```json\n" + json.dumps({"targets": [TARGET]}) + "\n```\n")
+    write(rd, "task.json", json.dumps(task.raw))
+    ctx = EvalContext(manifest=parse_manifest(MANIFEST), git_dir=tmp_path, content_dir=task_dir.parent,
+                      image="img", runner=FakeRunner())
+    _run_mutation(ctx, task, rd, "none", None)
+    doc = _grade(tmp_path, rd)
+    assert doc["kill_rate"] == 0.5 and doc["n_mutants"] == 2 and doc["pass"] is False
+    assert doc["survived"] == [first]
