@@ -22,7 +22,7 @@ from dokimi import cli
 from dokimi.artifacts import save_artifact
 from dokimi.runs import baseline, bundle
 from dokimi.runs.rundir import open_run
-from dokimi.runs.scan import RunsRoot
+from dokimi.runs.scan import RunsRoot, scan
 from dokimi.utils import InputError
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "artifacts"
@@ -642,6 +642,23 @@ def test_a_write_that_fails_exits_5_and_leaves_no_staging_directory(src, dst, tm
     assert code == 5
     assert err == f"Error: run {RUN}: cannot write: No space left on device\n"
     assert os.listdir(dst / "results") == [".baselines"]  # the import's lock, and no run
+
+
+def test_a_run_being_imported_is_not_seen_before_it_is_whole(src, dst, tmp_path, monkeypatch, capsysbinary):
+    # docs/runs.md: a reader sees all of an imported run or none, also while the import writes it
+    path = _export(monkeypatch, capsysbinary, tmp_path)
+    rename, seen = os.rename, []
+
+    def scanned_first(staging, target):
+        seen.append(sorted(a.path.as_posix() for a in scan(dst / "results").artifacts))
+        rename(staging, target)
+
+    monkeypatch.setattr(bundle.os, "rename", scanned_first)
+    code, _, _ = _import(monkeypatch, capsysbinary, dst, path)
+
+    assert code == 0
+    assert seen == [[]]
+    assert {a.run_id for a in scan(dst / "results").artifacts} == {RUN}
 
 
 def _resigned(found: bundle.Bundle, artifacts: list[dict] | None = None,

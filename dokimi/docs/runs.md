@@ -371,6 +371,7 @@ saved baseline main -> 20261123T101500Z-1a2b3c4d; before: none
   `run_id` under the root (a file that differs, or one in another place) or a directory of that
   name that holds anything exits 2 and leaves them as they are. An import killed part way can
   leave the directory it was writing, `.<name>.<hex>.import` beside the run's place; remove it.
+  No `runs` command reads such a directory, so a run is listed and exported only once it is whole.
 - **`--as NAME`** then points the baseline `NAME` at the run, as `runs baseline save NAME RUN`
   does, also after an import that wrote nothing. **`--expect-previous RUN_ID`** (with `--as`
   only) makes that a compare-and-swap: when `NAME` does not point to `RUN_ID` it exits 4
