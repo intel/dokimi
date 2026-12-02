@@ -124,7 +124,8 @@ def test_command_checks_the_recorded_model(module, words, tmp_path, monkeypatch)
         raise Stop
 
     monkeypatch.setattr(importlib.import_module(module), "warn_recorded_self_judge", stop)
-    monkeypatch.setattr(importlib.import_module(module), "require_ragas", lambda: None, raising=False)
+    if words == ("eval", "score", "ragas"):
+        monkeypatch.setattr("dokimi.commands.evaluate.require_ragas", lambda: None)
     args = parse_args(argv)
     with pytest.raises(Stop):
         args.func(args)
