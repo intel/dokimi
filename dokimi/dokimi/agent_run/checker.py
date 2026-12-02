@@ -62,13 +62,15 @@ def check(task: TaskSpec, workspace: Path, venv: Path, home: Path, trace: Path, 
              "{python}": str(venv_bin(venv) / ("python.exe" if os.name == "nt" else "python"))}
     placeholder = re.compile("|".join(map(re.escape, names)))
     argv = [placeholder.sub(lambda found: names[found.group(0)], arg) for arg in host_command(task)]
-    env = {**session_env(home, venv), "PYTHONSAFEPATH": "1", "PYTHONDONTWRITEBYTECODE": "1",
-           "PYTEST_ADDOPTS": "-p no:cacheprovider"}
-    # Keep sibling imports available to a Python script explicitly shipped in the task.
-    if len(argv) > 1 and argv[0] == names["{python}"]:
-        script = Path(argv[1])
-        if script.is_absolute() and script.is_file() and script.resolve().is_relative_to(task.path.resolve()):
-            env["PYTHONPATH"] = str(script.resolve().parent)
+    env = {**session_env(home, venv), "PYTHONDONTWRITEBYTECODE": "1", "PYTEST_ADDOPTS": "-p no:cacheprovider"}
+    # -P protects module lookup for this interpreter without changing imports in checker subprocesses.
+    if argv[0] == names["{python}"]:
+        for index, arg in enumerate(argv[1:], 1):
+            if arg == "-m":
+                argv.insert(index, "-P")
+                break
+            if arg in {"-c", "-", "--"} or not arg.startswith("-"):
+                break
     try:
         done = runner(argv, cwd=workspace, timeout=float(task.verifier.get("timeout_sec", 120)),
                       env=process.Env.only(SYSTEM_ENV, env))

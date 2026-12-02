@@ -54,7 +54,6 @@ def test_checker_decides_even_when_both_agents_claim_success(tmp_path, monkeypat
             return _done(argv, {"type": "item.completed", "item": {"type": "agent_message", "text": "DONE"}},
                          {"type": "turn.completed", "usage": {"input_tokens": 8, "output_tokens": 3}})
         assert "ANTHROPIC_AUTH_TOKEN" not in env.resolve() and "DOKIMI_AGENT_ROUTE_KEY" not in env.resolve()
-        assert env.resolve()["PYTHONSAFEPATH"] == "1"
         assert not Path(argv[0]).is_relative_to(cwd)
         assert Path(env.resolve()["VIRTUAL_ENV"]) in Path(argv[0]).parents
         assert not Path(env.resolve()["HOME"]).is_relative_to(cwd.parent)
@@ -974,9 +973,10 @@ def test_checker_import_and_cache_configuration(tmp_path, module):
 
     def execute(argv, *, env, **kwargs):
         config = env.resolve()
-        assert config["PYTHONSAFEPATH"] == config["PYTHONDONTWRITEBYTECODE"] == "1"
+        assert config["PYTHONDONTWRITEBYTECODE"] == "1"
+        assert "PYTHONSAFEPATH" not in config and "PYTHONPATH" not in config
         assert config["PYTEST_ADDOPTS"] == "-p no:cacheprovider"
-        assert config.get("PYTHONPATH") == (None if module else str(script.parent))
+        assert argv[1:] == (["-P", "-m", "checker"] if module else [str(script)])
         return _done(argv, {"verdict": "INCONCLUSIVE"})
 
     check(task, tmp_path, tmp_path, tmp_path, tmp_path / "trace", runner=execute)
