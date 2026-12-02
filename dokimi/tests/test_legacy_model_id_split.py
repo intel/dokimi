@@ -181,3 +181,38 @@ def test_dash_package_name_is_not_taken_from_a_bare_option_value():
     """#1298: `--target foo–bar` is a directory, so the operand `foo-bar` keeps its spelling and both installs are one."""
     [message] = _unpinned_messages("```bash\npip install --target foo–bar foo-bar\npip install foo-bar\n```\n")
     assert "foo–bar" not in message and "pip foo-bar" in message
+
+
+@pytest.mark.parametrize("text", ["gpt‐4``.1", "gpt-4``.1"])
+def test_id_cut_short_by_a_backtick_split_is_not_flagged(text):
+    """#1298: `gpt-4` then a backtick split and `.1` reads gpt-4.1, so the piece `gpt-4` is not a retired ID."""
+    from dokimi.external.content_checks import _legacy_hits
+
+    assert _legacy_hits("SKILL.md", text) == []
+
+
+@pytest.mark.parametrize("body, first, second", [
+    ("npm install foo-bar@latest\nnpm install foo–bar@latest\n", "npm foo-bar", "npm foo–bar"),
+    ("pip install foo-bar[x]\npip install foo–bar[x]\n", "pip foo-bar", "pip foo–bar"),
+    ("pip install --no-cache-dir foo–bar foo-bar\n", "pip foo–bar", "pip foo-bar"),
+    ("pip install foo-bar\npip install Foo–Bar\n", "pip foo-bar", "pip foo–bar"),
+])
+def test_dash_package_names_stay_apart_with_a_suffix_a_boolean_flag_or_capitals(body, first, second):
+    """#1298: a tag, extras, a flag that takes no value and capitals do not make two spellings one package."""
+    from dokimi.external.command_checks import _unpinned_in_readings
+
+    assert _unpinned_in_readings(body, False) == [first, second]
+
+
+def test_quoted_word_ending_in_a_comma_does_not_end_the_install():
+    """#1298 review: `'./local,'` is a quoted path whose comma is its own, so `flask` after it is still read."""
+    from dokimi.external.command_checks import _unpinned_in_readings
+
+    assert _unpinned_in_readings("pip install './local,' flask\n", False) == ["pip flask"]
+
+
+def test_escaped_comma_in_a_path_operand_does_not_end_the_install():
+    """#1298 review: `./local\\,` is a path whose comma is escaped, so `flask` after it is still read."""
+    from dokimi.external.command_checks import _unpinned_in_readings
+
+    assert _unpinned_in_readings("pip install ./local\\, flask\n", False) == ["pip flask"]

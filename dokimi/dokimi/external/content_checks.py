@@ -126,6 +126,10 @@ def _legacy_hits(where: str, text: str) -> list[Hit]:
     # letters-folded text (superscripts kept) ends the ID too: ``gpt-\n4.１`` is gpt-4.1, not gpt-4 (#1298).
     letters, letters_origin = _joined(fold(text, nfkc="letters"))
     valid = {(letters_origin[m.start()], letters_origin[m.end() - 1] + 1) for m in pattern.finditer(letters)}
+    # Where a join was removed, the ID goes on: an earlier match that ends there and is not valid is a piece
+    # (``gpt-4``.1`` reads gpt-4.1, not gpt-4).
+    join_at = {a + 1 for a, b in zip(letters_origin, letters_origin[1:], strict=False) if b != a + 1}
+    found = [span for span in found if span[1] not in join_at or span[:2] in valid]
     for reading in readings(text):
         joined, origin = _joined(reading)
         if len(joined) != len(text):
