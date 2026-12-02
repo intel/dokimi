@@ -377,9 +377,10 @@ saved baseline main -> 20261123T101500Z-1a2b3c4d; before: none
   (`invalid`, `stale_baseline`, with `expected` and `found` under `data`), the pointer is left as
   it was, and the run stays imported. A bad `--as` name, one that differs from a saved baseline
   only in case, a `.baselines/` that is a link or cannot be locked, and an `--expect-previous`
-  that is not a run id or comes without `--as` exit 2 before anything is written. A save that
-  fails only once the run is written (a baseline whose name differs only in case, saved
-  meanwhile) exits 2 too, and says the run is imported (`run ... is imported, but ...`).
+  that is not a run id or comes without `--as` exit 2 before anything is written. Once the run
+  is written, a save the store refuses (a baseline whose name differs only in case, saved
+  meanwhile, or a `.baselines/` that can no longer be locked) exits 2, and a pointer that cannot
+  be written (a full disk) exits 5; both say the run is imported (`run ... is imported, but ...`).
 - `--json` prints one `cli_output.v1` document (`kind` `runs import`) with `root`, `run_id`,
   `path` (the run's directory, relative to the root), `written`, `files`, `size_bytes`,
   `plan_digest`, `result_sha256` and `baseline` (`name` and `previous`, `null` without `--as`)

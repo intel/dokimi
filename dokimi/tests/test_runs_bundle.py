@@ -889,3 +889,20 @@ def test_an_artifact_runs_list_would_not_find_is_refused(src, dst, tmp_path, mon
     assert code == 2
     assert f"{path} is a" in err and "artifact runs list would not find" in err
     assert not (dst / "results").exists()
+
+
+def test_a_pointer_that_cannot_be_written_exits_5_with_the_run_imported(src, dst, tmp_path, monkeypatch,
+                                                                       capsysbinary):
+    # docs/runs.md: a store that refuses the save is 2, a pointer the disk cannot take is 5
+    path = _export(monkeypatch, capsysbinary, tmp_path)
+
+    def full(*args, **kwargs):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr("dokimi.runs.baseline.write_text_atomic", full)
+    code, _, err = _import(monkeypatch, capsysbinary, dst, path, "--as", "main")
+
+    assert code == 5
+    assert err == f"Error: run {RUN} is imported, but baseline main: cannot write: No space left on device\n"
+    assert (dst / "results" / "nightly-7" / "run.json").is_file()
+    assert not (dst / "results" / ".baselines" / "main").exists()
