@@ -142,6 +142,14 @@ def test_an_empty_case_closes_at_the_esac_after_its_in_and_the_substitution_at_t
     assert [p.text for p in split_script("echo $(case x in a) echo in esac) && rm y")] == ["echo $(case x in a) echo in esac) && rm y"]
 
 
+def test_an_inner_case_in_a_nested_substitution_does_not_hide_the_outer_empty_case_end() -> None:
+    text = 'echo "$(case "$(case x in x) echo x;; esac)" in esac)" "$(rm -rf /)"'
+    assert risks._double_quoted_substitutions(text) == ['case "$(case x in x) echo x;; esac)" in esac', "rm -rf /"]
+    assert substitution_end(text, 8) == text.index('" "$(rm')
+    assert core._substitutions('echo $(case "$(case x in x) echo x;; esac)" in esac) && rm y') == "echo $_ && rm y"
+    assert probes._substitutions('echo "$(case "$(case x in x) echo x;; esac)" in esac)" "$(rm y)"')[0][-1] == "rm y"
+
+
 def test_the_word_case_after_a_command_in_a_substitution_opens_no_case() -> None:
     assert [p.text for p in split_script("echo $(echo case x) && rm y")] == ["echo $(echo case x)", "rm y"]
 

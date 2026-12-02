@@ -61,8 +61,7 @@ class _Splitter:
         self.opened: list[str] = []  # the open ``$(``, ``(`` and, inside a ``$(``, ``case``, innermost last
         self.paren = False  # the part being built holds a parenthesis
         self.tick = False  # inside a backtick substitution, a subshell as ``$( )`` is
-        self.case_at = -1  # the index of the last ``case`` word opened  # mutation-ok[delete-statement,bump-int]: read only once a ``case`` has set it
-        self.pattern_end = -1  # the index of the last ``case`` pattern's ``)``, after which a command word starts
+        self.cases: list[list[int]] = []  # per open ``case``, innermost last: where its word is and where its last pattern's ``)`` is (-1 for none), after which a command word starts
         self.nested = False  # read a ``$(`` in double quotes as a substitution, with its own quotes
         self.resume: list[tuple[int, str]] = []  # per such ``$(``: how many were open before it, and the quote to resume
 
@@ -115,7 +114,7 @@ class _Splitter:
             if self.resume and len(self.opened) == self.resume[-1][0]:
                 self.quote = self.resume.pop()[1]
         if self.script[i] == ")" and top != ["$("] and self.opened[-1:] == ["case"]:
-            self.pattern_end = i
+            self.cases[-1][1] = i
         self.cur.append(self.script[i])
 
     def _case_word(self, i: int) -> str:
@@ -129,15 +128,19 @@ class _Splitter:
             return ""
         if m.group() == "case":
             self.opened.append("case")
-            self.case_at = i
+            self.cases.append([i, -1])  # mutation-ok[bump-int]: any value before the ``case`` word reads as no pattern yet
         elif self.opened[-1] == "case":
             self.opened.pop()
+            self.cases.pop()
         return m.group()
 
     def _empty_case(self, i: int) -> bool:
-        """Whether the ``esac`` at ``i`` follows the ``in`` of the open ``case`` last begun, which has no pattern yet
+        """Whether the ``esac`` at ``i`` follows the ``in`` of the innermost open ``case``, which has no pattern yet
         (``case x in esac``): a ``case`` with a pattern or a ``case`` inside it comes after the ``in``."""
-        return self.opened[-1] == "case" and self.pattern_end < self.case_at and bool(_IN_END.search(self.script[self.case_at:i].rstrip(" \t")))
+        if self.opened[-1] != "case":
+            return False
+        case_at, pattern_end = self.cases[-1]
+        return pattern_end < case_at and bool(_IN_END.search(self.script[case_at:i].rstrip(" \t")))
 
     def _command_word(self, i: int) -> bool:
         """Whether the word at ``i`` is a command word: first in a list (``$(case``, ``;; esac``), after a ``case``
@@ -148,7 +151,7 @@ class _Splitter:
             if not rest or rest[-1] in ";&|(`\n":
                 return True
             if rest[-1] == ")":
-                return i - len(before) + len(rest) - 1 == self.pattern_end
+                return bool(self.cases) and i - len(before) + len(rest) - 1 == self.cases[-1][1]
             keyword = _KEYWORD_END.search(rest) if rest != before else None
             if keyword is None:
                 return False
