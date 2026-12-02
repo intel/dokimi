@@ -130,6 +130,22 @@ def test_a_complete_checkout_is_not_deepened(tmp_path: Path) -> None:
 
 
 @needs_git
+def test_a_git_that_cannot_answer_fails_the_step_and_deepens_nothing(tmp_path: Path) -> None:
+    work = tmp_path / "plain"
+    (work / MANIFEST).parent.mkdir(parents=True)
+    (work / MANIFEST).write_text(WITH_TASKS, encoding="utf-8")
+    out = tmp_path / "output"
+    out.write_text("", encoding="utf-8")
+    env = {"PATH": str(Path(shutil.which("git") or "git").parent), "MANIFEST": MANIFEST, "GITHUB_OUTPUT": str(out),
+           "GIT_CEILING_DIRECTORIES": str(tmp_path), "PYTHONPATH": str(Path(__file__).resolve().parents[1])}
+    result = subprocess.run([sys.executable, "-c", _decide_script()], cwd=work, env=env,
+                            capture_output=True, text=True, check=False)
+    assert result.returncode != 0
+    assert "CalledProcessError" in result.stderr
+    assert out.read_text(encoding="utf-8") == ""
+
+
+@needs_git
 @pytest.mark.parametrize("text", [None, "{unclosed: [\n", "- just\n- a list\n", "schema: repo_manifest.v1\n"],
                          ids=["missing", "not-yaml", "wrong-shape", "no-guidance"])
 def test_a_manifest_that_cannot_be_read_keeps_the_shallow_checkout_without_a_traceback(

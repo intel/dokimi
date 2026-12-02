@@ -198,7 +198,8 @@ jobs:
           except Exception as exc:  # whatever is wrong with the manifest is for `eval check` to say
               print(f"manifest not read ({type(exc).__name__}): keeping the shallow checkout")
               tasks = None
-          shallow = subprocess.run(["git", "rev-parse", "--is-shallow-repository"], capture_output=True, text=True).stdout.strip()
+          # check=True: a git that cannot answer fails the step with its own message, not a silent "shallow"
+          shallow = subprocess.run(["git", "rev-parse", "--is-shallow-repository"], stdout=subprocess.PIPE, text=True, check=True).stdout.strip()
           if not tasks:
               print("no tasks in the manifest: no history needed")
           elif shallow == "false":
