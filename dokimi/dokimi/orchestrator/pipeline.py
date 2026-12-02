@@ -426,8 +426,8 @@ class EvaluationPipeline:
         
         # Summary stats over the complete pairs, the numbers the reports print for the same file.
         summary = paired_summary(evaluations)
-        # Questions scored in one arm only (a retrieval miss is left unjudged, a judge may fail)
-        # are in none of the averages: say how many, so the line is not read as covering all.
+        ask_count = len(evaluations) - summary.total
+        ask_note = f" ({ask_count} ask question{'s' if ask_count != 1 else ''} left out, own rubric)" if ask_count else ""
         results["steps"]["evaluation"]["paired"] = summary.paired
         results["steps"]["evaluation"]["unpaired"] = summary.unpaired
 
@@ -444,9 +444,9 @@ class EvaluationPipeline:
                   + ("delta=none (a paired difference leaves the float range)" if delta_avg is None
                      else f"delta={delta_avg:+.1f}")
                   + (f" (over the {summary.paired} scored in both arms; {summary.unpaired} left out)"
-                     if summary.unpaired else ""))
+                     if summary.unpaired else "") + ask_note)
         else:
-            print(f"✓ Evaluated {len(evaluations)} answers (summary unavailable)")
+            print(f"✓ Evaluated {len(evaluations)} answers (summary unavailable){ask_note}")
         
         # Step 6: Generate report
         logger.info("Step 6/6: Generating report...")

@@ -72,11 +72,11 @@ def _load_answers(path: str):
 
 
 def _load_points(path: str):
-    """question_id -> required points from a questions file, or an InputError naming the file."""
-    from dokimi.eval.checklist import load_points
+    """(question_id -> required points, ask question ids) from a questions file, or an InputError naming it."""
+    from dokimi.eval.checklist import load_points_and_asks
 
     try:
-        return load_points(path)
+        return load_points_and_asks(path)
     except (OSError, ValueError) as exc:  # ValueError covers bad JSON, bad UTF-8 and a refused set
         raise InputError(f"cannot read questions {path}: {exc}") from exc
 
@@ -199,11 +199,11 @@ def cmd_eval_checklist(args: argparse.Namespace) -> None:
     from dokimi.eval.judge import Judge
 
     data, records = _load_answers(args.answers)
-    points = _load_points(args.questions)
+    points, asks = _load_points(args.questions)
     baseline = args.baseline_arm or (data.get("baseline_arm") if isinstance(data, dict) else None) or "baseline"
     arms = [a.strip() for a in args.arms.split(",")] if args.arms else None
     _require_arms(args.answers, records, "eval score checklist")
-    checklist_jobs(records, points, arms=arms)  # refuse a blank question before the probe call
+    checklist_jobs(records, points, arms=arms, asks=asks)  # refuse a blank question before the probe call
     _check_judge_temperature([(args.judge_model, args.judge_provider)], args.judge_temperature)
     warn_recorded_self_judge(data, [(args.judge_model, args.judge_provider)], "eval score checklist")
     llm = Judge(model=args.judge_model, provider=args.judge_provider, temperature=args.judge_temperature).llm
@@ -214,7 +214,7 @@ def cmd_eval_checklist(args: argparse.Namespace) -> None:
         records, points,
         lambda prompt, draw=0, cache_if=None: llm.invoke(prompt, draw=draw, cache_if=cache_if).content,
         judge=label,
-        baseline_arm=baseline, arms=arms, concurrency=args.concurrency, progress=_progress(),
+        baseline_arm=baseline, arms=arms, concurrency=args.concurrency, progress=_progress(), asks=asks,
     )
     if not report.verdicts:
         raise InputError("no question in the answers file has expected_topics in --questions")
@@ -283,10 +283,36 @@ def cmd_eval_judge_wording(args: argparse.Namespace) -> None:
         sys.exit(1)
 
 
+def _agreement_judge_specs(args: argparse.Namespace, records):
+    """Validate judges on the CLI and report which questions are outside agreement."""
+    from dokimi.eval.cross_judge import scored_answers
+    from dokimi.records import ASK
+
+    specs = [j.strip() for raw in (args.judges or []) for j in raw.split(",") if j.strip()]
+    if not specs:
+        return []
+    _require_arms(args.answers, records, "eval judge agreement --judge")
+    jobs = scored_answers(records)  # refuse a blank question before the probe call
+    ask_count = sum(row.expected_outcome == ASK for row in records)
+    if ask_count:
+        noun = "question" if ask_count == 1 else "questions"
+        print(f"Skipped {ask_count} ask {noun} in judge agreement (own rubric).", file=sys.stderr)
+    _check_judge_temperature([(m, p) for p, _, m in (s.partition("/") for s in specs) if m and p in JUDGE_PROVIDERS],
+                             args.judge_temperature)
+    validated = []
+    for spec in dict.fromkeys(specs):
+        provider, _, model = spec.partition("/")
+        if not model or provider not in JUDGE_PROVIDERS:
+            raise InputError(f"--judge entry '{spec}' must be provider/model, provider in {JUDGE_PROVIDERS}")
+        if jobs or not ask_count:
+            validated.append((spec, provider, model))
+    return validated
+
+
 def cmd_eval_cross_judge(args: argparse.Namespace) -> None:
     """Score the same arms under several judges and label each arm's verdict."""
     from dokimi.eval.cross_judge import (
-        CrossJudgeReport, coverage_measure, pairwise_measure, score_measure, scored_answers,
+        CrossJudgeReport, coverage_measure, pairwise_measure, score_measure,
         stored_measure, unreproducible_arms,
     )
     from dokimi.eval.question_text import ground_truth_from_topics
@@ -297,7 +323,7 @@ def cmd_eval_cross_judge(args: argparse.Namespace) -> None:
     if args.grounded:
         if not args.questions:
             raise InputError("--grounded needs --questions (their expected_topics are the ground truth)")
-        truth = {q: t for q, pts in _load_points(args.questions).items()
+        truth = {q: t for q, pts in _load_points(args.questions)[0].items()
                  if (t := ground_truth_from_topics({"expected_topics": pts}))}
 
     def scorer_of(judge):
@@ -310,10 +336,11 @@ def cmd_eval_cross_judge(args: argparse.Namespace) -> None:
     library = args.product or (data.get("library_name") if isinstance(data, dict) else None) or "the library"
     report = CrossJudgeReport(baseline_arm=baseline, require_validated=args.require_validated)
     from dokimi.eval.judge_context import JUDGE_CONTEXT_BASELINE, SOURCE_STORED, JudgeContextStore
+    from dokimi.records import ASK, outcome_of
     from dokimi.utils import question_id
 
     # What the arms run's judge saw, when the file keeps it (judge_materials). Built
-    # once and only for --judges: it is the store the gate checks and the judge reads.
+    # once and only for --judge: it is the store the gate checks and the judge reads.
     materials: Optional[JudgeContextStore] = (
         JudgeContextStore.from_artifact(data) if args.judges and isinstance(data, dict) else None
     )
@@ -335,9 +362,8 @@ def cmd_eval_cross_judge(args: argparse.Namespace) -> None:
         if args.pairwise or args.checklist:
             unrepro.update(pair_unrepro)
         elif materials is not None and materials.mode != JUDGE_CONTEXT_BASELINE:
-            # The loop below is the whole --judges gate: it compares each stored score's
-            # digest with what the reader serves, for the questions score_measure scores.
-            # score_measure only scores questions that have an answer record.
+            # Check stored digests only for questions that score_measure can rescore
+            # because they have an answer record.
             answered = {question_id(r) for r in data.get("answers") or []
                         if isinstance(r, dict) and isinstance(question_id(r), (str, int))}
             # The arm exempt from the check is the one whose recorded kind is baseline, as in
@@ -347,7 +373,7 @@ def cmd_eval_cross_judge(args: argparse.Namespace) -> None:
                      if isinstance(r, dict) and isinstance(r.get("arms"), dict)
                      for arm, body in r["arms"].items() if isinstance(body, dict)}
             for ev in data.get("evaluations") or []:
-                if not isinstance(ev, dict):
+                if not isinstance(ev, dict) or outcome_of(ev) == ASK:
                     continue
                 qid = ev.get("question_id")
                 for arm, s in (ev.get("scores") or {}).items():
@@ -390,16 +416,7 @@ def cmd_eval_cross_judge(args: argparse.Namespace) -> None:
                   for p in args.pairwise or []]
     from_files += [_result_measure(p, "questions", list, coverage_measure) for p in args.checklist or []]
     validity = [_load_json_object(v, "summary")["summary"] for v in args.validity or []]
-    specs = [j.strip() for raw in (args.judges or []) for j in raw.split(",") if j.strip()]
-    if specs:
-        _require_arms(args.answers, records, "eval judge agreement --judge")
-        scored_answers(records)  # refuse a blank question before the probe call
-    _check_judge_temperature([(m, p) for p, _, m in (s.partition("/") for s in specs) if m and p in JUDGE_PROVIDERS],
-                             args.judge_temperature)
-    for spec in dict.fromkeys(specs):
-        provider, _, model = spec.partition("/")
-        if not model or provider not in JUDGE_PROVIDERS:
-            raise InputError(f"--judge entry '{spec}' must be provider/model, provider in {JUDGE_PROVIDERS}")
+    for spec, provider, model in _agreement_judge_specs(args, records):
         warn_recorded_self_judge(data, [(model, provider)], "eval judge agreement")
         print(f"Scoring with {spec} ...", flush=True)
         judge = Judge(model=model, provider=provider, temperature=args.judge_temperature)
@@ -433,7 +450,7 @@ def cmd_eval_cross_judge(args: argparse.Namespace) -> None:
 
 
 def _scored_nothing_exit(unscored: Sequence[Measure]) -> None:
-    """Exit 1 (a run failure) when a ``--judges`` judge scored none of its answers.
+    """Exit 1 (a run failure) when a ``--judge`` judge scored none of its answers.
 
     That is a judge that could not run (no key, an unknown model, a dead endpoint),
     not a measurement, so it fails the run even without ``--strict`` and even when

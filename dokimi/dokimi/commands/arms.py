@@ -16,6 +16,7 @@ from dokimi.cli_model_ref import add_model_flag
 from dokimi import cli_flags
 from dokimi.commands.novelty_budget import fresh_partial_destination
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_USAGE
+from dokimi.report.arms_report import ask_summary_lines
 from dokimi.llm import ANSWER_PROVIDERS
 from dokimi.utils import InputError, question_id, read_json_input
 from dokimi.write_probe import can_write
@@ -75,6 +76,12 @@ def _exit_if_terminated(output: dict) -> None:
         sys.exit(EXIT_FAILURE)
 
 
+def _print_ask_block(output: dict) -> None:
+    """The ask questions' own count and means, printed apart from the summary above."""
+    if output.get("summary", {}).get("ask"):
+        print("\n" + "\n".join(ask_summary_lines(output["summary"]["ask"], output["arms"])))
+
+
 def cmd_arms_run(args: argparse.Namespace) -> None:
     """Run an N-arm treatment comparison and optionally judge it."""
     from dokimi.eval.arms_run import LibraryIdError, ProbeError, prepare_arms, run_prepared
@@ -120,6 +127,7 @@ def cmd_arms_run(args: argparse.Namespace) -> None:
                 delta_s = f" (delta not computed: {stats['delta_error']})"
             err_s = f" ({stats['errors']} errors)" if stats.get("errors") else ""
             print(f"  {arm:<24} {avg_s}{delta_s}{err_s}")
+    _print_ask_block(output)
     _exit_if_terminated(output)
 
 
