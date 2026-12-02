@@ -25,7 +25,7 @@ import json
 import re
 import shutil
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable, Iterable
 
 # Bump when a result for the same inputs changes (a metric or ``pass``).
 VERSION = "1"
@@ -99,6 +99,20 @@ def task_problems(raw: dict[str, Any]) -> list[str]:
         problems.append("mutants must be a non-empty list of task-relative patch files")
     elif mutants is not None and len({Path(m) for m in mutants}) != len(mutants):
         problems.append("mutants must name distinct patch files")
+    return problems
+
+
+def file_problems(raw: dict[str, Any], relative_files: Iterable[str], has_file: Callable[[str], bool]) -> list[str]:
+    """Missing inputs in an otherwise valid task, as read by ``eval check`` from a repository snapshot."""
+    paths = list(relative_files)
+    declared = raw.get("mutants")
+    mutants = [Path(path).as_posix() for path in declared] if declared else [
+        path for path in paths if path.startswith("mutants/") and path.count("/") == 1 and path.endswith(".patch")]
+    problems = [f"mutant patch file does not exist: {path}" for path in mutants if not has_file(path)]
+    if not mutants:
+        problems.append("no mutant patch files")
+    if not any(path.startswith("oracle/") and has_file(path) for path in paths):
+        problems.append("no oracle/ directory with reference files")
     return problems
 
 
