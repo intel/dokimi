@@ -41,7 +41,8 @@ run.jsonl: prompt tokens per call: 21390 21673
   blocks of one call add up, each contributing the counts it carries. A call
   whose usage reports none of the three counts (only `output_tokens`) has an
   unknown prompt: `first` shows a dash and `null` in `--json`, and the `--calls`
-  series shows a dash for it. **peak** reads the calls that have a prompt.
+  series shows a dash for it. A call with no `usage` block at all is
+  counted the same way, with an unknown prompt. **peak** reads the calls that have a prompt.
 - **peak**, **growth**: the largest prompt, and how far it rose above
   **first**: what the history added. **fill** is peak over `--window` as a whole
   percent, shown only when you pass the window, because the trace does not say it.
