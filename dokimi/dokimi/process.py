@@ -672,6 +672,12 @@ GIT_ENV = Env.inherit({"GIT_TERMINAL_PROMPT": "0"})
 GIT_REPO_OVERRIDES = frozenset({"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"})
 
 
+def git_env_unpinned() -> Env:
+    """:data:`GIT_ENV` without the :data:`GIT_REPO_OVERRIDES`, for a git call that names its repository
+    itself (``-C``): an inherited ``GIT_DIR`` must not point that call at another repository."""
+    return Env.only([k for k in os.environ if k not in GIT_REPO_OVERRIDES], {"GIT_TERMINAL_PROMPT": "0"})
+
+
 def git(*args: str, cwd: str | os.PathLike[str] | None = None, timeout: float = GIT_TIMEOUT_SEC,
         input: str | bytes | None = None, env: Env = GIT_ENV, runner: Runner = run) -> Completed:
     """``git *args`` that never prompts for credentials and always has a timeout. Its output

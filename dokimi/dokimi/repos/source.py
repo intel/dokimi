@@ -713,11 +713,12 @@ def _is_rev(rev: str) -> bool:
     return bool(_REV_RE.match(rev)) and ".." not in rev and "//" not in rev and not rev.endswith("/")
 
 
-def resolve_rev(git_dir: Path, rev: str) -> str:
-    """Full commit SHA for ``rev``; raises :class:`SourceError` if unknown."""
+def resolve_rev(git_dir: Path, rev: str, env: process.Env = process.GIT_ENV) -> str:
+    """Full commit SHA for ``rev``; raises :class:`SourceError` if unknown. ``env``: git's environment,
+    the caller's by default (a ``GIT_DIR`` in it wins over ``git_dir``)."""
     if not _is_rev(rev):
         raise SourceError(f"invalid revision: {rev!r}")
-    return _git(git_dir, "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}").strip()
+    return _git(git_dir, "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}", env=env).strip()
 
 
 def tree_path(path: str) -> str:

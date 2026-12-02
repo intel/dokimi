@@ -202,7 +202,7 @@ def pin_arm(arm: Arm, git_dir: Path, fetch: bool = False, worktree_dir: Path | N
     # For refs like HEAD that differ per worktree, use the worktree dir if available
     work_dir = worktree_dir or git_dir
     proc = process.git("-C", str(work_dir), "rev-parse", "--verify", "--quiet", f"{arm.rev}^{{commit}}",
-                       timeout=_GIT_TIMEOUT_S)
+                       timeout=_GIT_TIMEOUT_S, env=process.git_env_unpinned())
     if proc.timed_out:
         raise PrepError(f"git rev-parse: timed out after {_GIT_TIMEOUT_S} seconds")
     sha = proc.stdout.strip() if proc.ok else ""
@@ -403,7 +403,7 @@ def prepare_workspace(git_dir: Path, manifest: RepoManifest, task: Task, arm: st
         raise PrepError(f"guidance:overlay: overlay {overlay!r} is not a builtin overlay name ({names})")
     base_dir = base_git_dir or git_dir
     try:
-        base_sha = resolve_rev(base_dir, task.base)
+        base_sha = resolve_rev(base_dir, task.base, env=process.git_env_unpinned())
     except SourceError as exc:
         raise PrepError(f"task {task.id}: base {task.base!r} is not in {base_dir}: {exc}") from exc
     base_date = _run(["git", "-C", str(base_dir), "log", "-1", "--format=%cI", base_sha]).strip()
@@ -734,7 +734,8 @@ def _has_commit(git_dir: Path, sha: str) -> bool:
 
 
 def _has_object(git_dir: Path, rev: str) -> bool:
-    proc = process.git("-C", str(git_dir), "cat-file", "-e", rev, timeout=_GIT_TIMEOUT_S)
+    proc = process.git("-C", str(git_dir), "cat-file", "-e", rev, timeout=_GIT_TIMEOUT_S,
+                       env=process.git_env_unpinned())
     if proc.timed_out:  # a hang is not an answer: "absent" would trigger a fetch or a wrong "not in tree"
         raise PrepError(f"git cat-file: timed out after {_GIT_TIMEOUT_S} seconds")
     return proc.ok
@@ -763,9 +764,11 @@ def _run(argv: list[str], env: dict[str, str] | None = None, check: bool = True)
 
 
 def _run_proc(argv: list[str], env: dict[str, str] | None = None, check: bool = True) -> process.Completed:
-    """``argv`` (a git command) with exactly ``env``, or the caller's env when it is ``None``
-    (a clone or fetch needs its credential helpers); git never prompts either way. :func:`_run` gives its stdout."""
-    policy = process.GIT_ENV if env is None else process.Env.only((), {**env, "GIT_TERMINAL_PROMPT": "0"})
+    """``argv`` (a git command) with exactly ``env``, or the caller's env without the repository overrides
+    when it is ``None`` (a clone or fetch needs its credential helpers); git never prompts either way.
+    :func:`_run` gives its stdout."""
+    policy = (process.git_env_unpinned() if env is None
+              else process.Env.only((), {**env, "GIT_TERMINAL_PROMPT": "0"}))
     try:
         proc = process.run(argv, env=policy, timeout=_GIT_TIMEOUT_S, capture_limit=None)  # e.g. ls-files
     except OSError as exc:
