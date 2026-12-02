@@ -291,7 +291,14 @@ def _claim(status: str, line: int = 4, **extra) -> dict:
             **extra}
 
 
-def test_an_unresolved_claim_is_an_info_finding_with_a_failing_claims_message_and_code():
+def test_a_boolean_line_is_no_line_number():
+    from dokimi.commands.repo_scan import scan_subjects
+
+    (subject,) = scan_subjects({"files": ["AGENTS.md"], "claims": [_claim("fail_missing", True)]})
+    assert [f["line"] for f in subject["findings"]] == [None]
+
+
+def test_an_unresolved_claim_is_an_info_finding_with_the_message_and_code_of_a_failing_claim():
     from dokimi.commands.repo_scan import scan_subjects
 
     long = "p/" * 60

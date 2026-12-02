@@ -291,7 +291,7 @@ def _claim_finding(claim: dict, severity: str) -> dict:
     """The finding of one claim: its status as the code, `<kind>: `<claim>`: <why>` as the message, at its file and line."""
     from dokimi.cli_output import finding
 
-    line = claim.get("line") if isinstance(claim.get("line"), int) and claim["line"] >= 1 else None
+    line = claim.get("line") if type(claim.get("line")) is int and claim["line"] >= 1 else None
     message = f"{claim.get('kind')}: `{str(claim.get('claim'))[:80]}`: {claim.get('why')}"
     if claim.get("baselined"):
         message += " (known: in the baseline)"
@@ -301,8 +301,8 @@ def _claim_finding(claim: dict, severity: str) -> dict:
 def scan_subjects(payload: dict) -> list[dict]:
     """One report-only subject per guidance file; a failing claim is a `warn` finding at its file and line.
 
-    A claim that is `unresolved` and not `unresolved_ignored` is an `info` finding, so the summary and the annotations
-    name it; no verdict follows from either.
+    A claim whose status class is `unresolved` (`unresolved`, `unresolved_identifier`, ...) other than `unresolved_ignored`
+    is an `info` finding, so the summary and the annotations name it; no verdict follows from either.
     """
     from dokimi.cli_output import finding
 
