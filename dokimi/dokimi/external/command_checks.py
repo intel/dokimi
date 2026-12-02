@@ -13,7 +13,8 @@ each a ``warn`` in :mod:`dokimi.external.validate`:
   ``bypassPermissions``, which switch off a coding agent's permission prompts.
 - ``install-unpinned``: a ``pip``, ``npm``, ``pnpm`` or ``npx`` install that names a package with no
   version. One finding per skill, with the count of distinct ``<manager> <name>`` pairs: the same install
-  shown twice is one, and a command inside the quoted text of an ``echo`` or ``printf`` is not an install.
+  shown twice is one, and a command inside the quoted text of an ``echo`` or ``printf`` is not an install, nor is a
+  code span that ``do not``, ``don't``, ``never`` or ``avoid`` governs directly, nor the words after an unquoted ``, ``.
   A requirements file, a local path, a URL and a ``git+`` source are not named packages, so they are not counted.
 
 Where each check reads: ``pipe-to-shell`` and ``permission-bypass-flag`` read every line of the
@@ -148,6 +149,21 @@ ECHO_COMMAND = re.compile(
     r"|[A-Za-z_]\w*=(?:'[^'\n]*'|\"[^\"\n]*\"|[^\s;&|()'\"`]*)[ \t]+)*(?:echo|printf)(?![\w.-])")
 # ``|`` at the end of a command that feeds a shell: what the command printed is run
 PIPED_SHELL = re.compile(_PIPE_TO + r"(?:(?:ba|z|da|k)?sh|fish)(?![\w.-])")
+# A prohibition governs a span directly: the negation, at most one verb, then the span (more spans after ``or``/``and``/a comma).
+# ``Do not `x` `` hides it; ``Never use sudo with `x` `` does not. Read on text without emphasis marks (#1330).
+PROHIBITED = re.compile(
+    r"\b(?:do not|don['\u2019]t|never|(?<!\bto )(?<!\bnot )(?<!\bnever )(?<!n't )(?<!n\u2019t )avoid)\b"
+    # ``to avoid X, run `y` `` is a purpose; ``do not avoid `x` `` asks for it
+    # ``do not forget to run `...` `` asks for the command: a negated verb of omission is no prohibition
+    r"(?! (?:forget|fail|hesitate|neglect|omit|skip|miss)\b)"
+    r"(?: (?:run|use|install|execute|type|call))?"
+    r"(?: ?(?P<tick>`+)(?:(?!(?P=tick)).)+?(?P=tick)(?!`)(?: ?,)?"
+    r"(?: (?:or|and|nor)(?: (?:run|use|install|execute|type|call))?)?)* ?$",
+    re.I,
+)
+NEGATION = re.compile(  # a negation that only adverbs separate from the ``avoid`` after it
+    r"\b(?:do not|don['\u2019]t|never)(?: (?:ever|always|just|even|please|[a-z]+ly))* $", re.I)
+LIST_ITEM = re.compile(r"\n[ \t]*(?:[-*+]|\d+[.)]|#+)[ \t]+")  # a list item or heading starts a new instruction
 FENCE_OPEN = re.compile(r"^[ \t]{0,3}(`{3,}|~{3,})")
 
 
@@ -158,6 +174,35 @@ def _lines_of(text: str, matches: Iterator[re.Match]) -> list[int]:
 
 MAX_NESTING = 50  # substitutions entered inside one another; deeper ones are stepped over, so the stack stays bounded
 BLOCK_END = "\0"  # ends a fenced block or code span: a quote an ``echo`` opens in one never closes in the next
+
+
+def _prohibited(before: str) -> bool:
+    """Whether the paragraph text before a code span prohibits it (see ``PROHIBITED``)."""
+    before = LIST_ITEM.split(before)[-1]
+    before = re.sub(r"(?m)^[ \t]*>+", "", before)  # a block quote's marker
+    text = re.sub(r"\s+", " ", re.sub(r"[*_~]+", "", before))
+    found = PROHIBITED.search(text)
+    if found is None:
+        return False
+    # ``Do not ever avoid `x` `` asks for ``x``: an ``avoid`` that a negation governs through adverbs prohibits nothing
+    if found.group().lower().startswith("avoid") and NEGATION.search(text[:found.start()]):
+        return False
+    return True
+
+
+def _unprohibited_spans(para: str) -> list[str]:
+    """The code spans of one paragraph that no prohibition governs, reading each stretch of text once."""
+    spans: list[str] = []
+    end = 0
+    carried = ""  # a prohibition that reached the previous span stands before this one as ``never `x` ``
+    for m in code_spans(para):
+        if _prohibited(carried + para[end:m.start()]):
+            carried = "never `x`"
+        else:
+            carried = ""
+            spans.append(m.group(2))
+        end = m.end()
+    return spans
 
 
 def _code_text(text: str, markdown: bool) -> str:
@@ -184,15 +229,12 @@ def _code_text(text: str, markdown: bool) -> str:
             code.append(line)
     # a code span does not run across a paragraph break
     paragraphs = re.split(r"\n[ \t]*\n", "\n".join(prose))
-    spans = [m.group(2) for para in paragraphs for m in code_spans(para)]
+    spans = [span for para in paragraphs for span in _unprohibited_spans(para)]
     return "\n".join(code + [part for span in spans for part in (span, BLOCK_END)])
 
 
-def _words(rest: str, value_options: frozenset[str]) -> list[str]:
-    """The words of a command's rest: shell-split (quotes kept whole), without an option's value.
-
-    A word that is only a version number (``30``, ``2.0``) is not a package name, so it is dropped here too.
-    """
+def _tokens(rest: str, value_options: frozenset[str]) -> list[str]:
+    """The shell tokens of ``rest``, without an attached option value (``--target=build,``: its comma is the value's)."""
     rest = re.sub(r"\\\r?\n", " ", rest)  # a continued line is the same command
     try:
         # punctuation_chars: an unquoted ``>`` or ``<`` is a token of its own, so ``numpy>install.log`` is
@@ -203,6 +245,18 @@ def _words(rest: str, value_options: frozenset[str]) -> list[str]:
         tokens = list(lexer)
     except ValueError:  # an unbalanced quote: split on whitespace, as the words are written
         tokens = rest.split()
+    # a redirect's target stays: ``>--target=build flask`` writes a file of that name and installs ``flask``
+    return [t for prev, t in zip([""] + tokens, tokens, strict=False)
+            if not (t.startswith("-") and t.split("=")[0] in value_options and "=" in t
+                    and not (REDIRECT.fullmatch(prev) and prev))]
+
+
+def _words(rest: str, value_options: frozenset[str]) -> list[str]:
+    """The words of a command's rest: shell-split (quotes kept whole), without an option's value.
+
+    A word that is only a version number (``30``, ``2.0``) is not a package name, so it is dropped here too.
+    """
+    tokens = _tokens(rest, value_options)
     words: list[str] = []
     take_value = skip_target = False
     for word in tokens:
@@ -212,6 +266,13 @@ def _words(rest: str, value_options: frozenset[str]) -> list[str]:
             take_value = False
         elif REDIRECT.match(word):  # ``>log``, ``2>&1``: one token; ``>`` alone takes the next word too
             skip_target = REDIRECT.fullmatch(word) is not None
+        elif word.endswith(",") and re.match(r"[^@]*[<>=!~]", word):  # ``'requests>=2.30,' urllib3``: a pip specifier's comma (npm's ``pkg@~1.2,`` is prose)
+            words.append(word.rstrip(","))
+        elif word.startswith(",") or word.endswith(","):  # ``pip install flask, changes X`` is a sentence
+            word = word.strip(",")
+            if word and word not in value_options and not VERSION_ONLY.fullmatch(word):
+                words.append(word)
+            break
         elif word in value_options:
             take_value = True
         elif not VERSION_ONLY.fullmatch(word):
