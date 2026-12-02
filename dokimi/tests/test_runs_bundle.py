@@ -856,3 +856,36 @@ def test_a_runs_root_another_import_makes_meanwhile_is_taken(src, dst, tmp_path,
 
     assert code == 0, err
     assert (dst / "results" / "nightly-7" / "run.json").is_file()
+
+
+def _reordered(found: bundle.Bundle, path: str) -> bytes:
+    """``found`` with the file at ``path`` written with its keys sorted, so it no longer opens with schema_version."""
+    data = json.loads(found.files[path])
+    return _rebuilt(found, {**found.files, path: json.dumps(data, sort_keys=True).encode()})
+
+
+def _renamed_arms(found: bundle.Bundle) -> bytes:
+    record = json.loads(found.files["run.json"])
+    record["artifacts"] = [{**a, "path": "arms.v1.txt"} if a["kind"] == "arms" else a for a in record["artifacts"]]
+    files = {p: d for p, d in found.files.items() if p != "arms.v1.json"}
+    return _rebuilt(found, {**files, "arms.v1.txt": found.files["arms.v1.json"], "run.json": json.dumps(record).encode()})
+
+
+@pytest.mark.parametrize("make, path", [
+    (lambda found: _reordered(found, "run.json"), "run.json"),
+    (lambda found: _reordered(found, "arms.v1.json"), "arms.v1.json"),
+    (lambda found: _rebuilt(found, {**found.files, "arms.v1.json": b" " * 300 + found.files["arms.v1.json"]}),
+     "arms.v1.json"),
+    (_renamed_arms, "arms.v1.txt"),
+])
+def test_an_artifact_runs_list_would_not_find_is_refused(src, dst, tmp_path, monkeypatch, capsysbinary, make, path):
+    # scan() finds an artifact by its name and first bytes: one it skips leaves a run export cannot find
+    found = bundle.read(_export(monkeypatch, capsysbinary, tmp_path))
+    bad = tmp_path / "unfindable.tgz"
+    bad.write_bytes(make(found))
+
+    code, _, err = _import(monkeypatch, capsysbinary, dst, bad)
+
+    assert code == 2
+    assert f"{path} is a" in err and "artifact runs list would not find" in err
+    assert not (dst / "results").exists()

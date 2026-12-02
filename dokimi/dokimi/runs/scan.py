@@ -203,8 +203,19 @@ def plain(text: str) -> str:
 def head_version(path: Path) -> str | None:
     """The ``schema_version`` a file opens with, read from its first bytes; ``None`` if none."""
     with open(path, "rb") as fh:
-        match = _HEAD.match(fh.read(HEAD_BYTES))
+        return leading_version(fh.read(HEAD_BYTES))
+
+
+def leading_version(head: bytes) -> str | None:
+    """The ``schema_version`` that ``head`` opens with within its first :data:`HEAD_BYTES`; ``None`` if none."""
+    match = _HEAD.match(head[:HEAD_BYTES])
     return match.group(1).decode("utf-8", errors="replace") if match else None
+
+
+def artifact_version(name: str, head: bytes) -> str | None:
+    """The ``schema_version`` :func:`scan` reads a file named ``name`` that opens with ``head`` as, or
+    ``None`` when it skips the file (by its name, or bytes that do not open with one)."""
+    return None if _skip_reason(name) else leading_version(head)
 
 
 def load_document(path: Path, version: str) -> dict:

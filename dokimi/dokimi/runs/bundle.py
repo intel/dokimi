@@ -42,7 +42,7 @@ from dokimi.artifacts import (
 from dokimi.runner.plan import plan_digest
 from dokimi.runs import baseline
 from dokimi.runs.rundir import RUN_FILE
-from dokimi.runs.scan import inside, is_link, plain, read_error_reason, scan
+from dokimi.runs.scan import artifact_version, inside, is_link, plain, read_error_reason, scan
 from dokimi.utils import InputError
 
 MANIFEST = "bundle.json"
@@ -131,6 +131,10 @@ def _document(files: Mapping[str, bytes], path: str, kind: str, where: str) -> d
         validate_artifact(kind, data)
     except ArtifactValidationError as exc:
         raise InputError(f"{where}: {plain(path)} is not a valid {kind} artifact: {exc}") from exc
+    if artifact_version(path.rsplit("/", 1)[-1], files[path]) != data["schema_version"]:
+        raise InputError(f"{where}: {plain(path)} is a {kind} artifact runs list would not find, so its run "
+                         "could not be exported again: an artifact's name ends in .json and its JSON opens "
+                         "with its schema_version, as dokimi writes it")
     return data
 
 

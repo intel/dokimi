@@ -355,7 +355,9 @@ saved baseline main -> 20261123T101500Z-1a2b3c4d; before: none
     - the run: `run.json` is a valid `run.v1` with a `run_id`, a name (or `run_id`) that can name
       its directory on every platform (no `con`, nothing that ends in `.`), and lists exactly the bundle's
       files; each is a valid artifact of the kind it is listed as and carries the run's `run_id`
-      (an input kind carries none); the result's `plan_digest` is the digest of the plan beside it;
+      (an input kind carries none), and is one `runs list` finds (a name that ends in `.json`,
+      JSON that opens with its `schema_version`, as dokimi writes it), so the run can be exported
+      again; the result's `plan_digest` is the digest of the plan beside it;
       and `bundle.json`'s run and address are the run's.
 
 - **Where it goes**: `<runs root>/<name>`, or `<runs root>/<run_id>` for a run with no name,
