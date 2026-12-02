@@ -959,3 +959,24 @@ def test_task_fingerprint_mismatch_keeps_metering_and_skips_checker(tmp_path, mo
                "host", 2, tmp_path / "runs", runner=execute).execute()
     for row in data["sessions"]:
         assert row["reason"] == "task files changed during the session" and row["cost_usd"] == 0.25
+
+
+@pytest.mark.parametrize("module", [False, True])
+def test_checker_import_and_cache_configuration(tmp_path, module):
+    from dokimi.agent_run.checker import check
+
+    task = _task(tmp_path / "task")
+    script = task.path / "tests" / "check.py"
+    script.parent.mkdir()
+    script.touch()
+    command = ["{python}", "-m", "checker"] if module else ["{python}", "{task_path}/tests/check.py"]
+    task = replace(task, verifier={"host_command": command})
+
+    def execute(argv, *, env, **kwargs):
+        config = env.resolve()
+        assert config["PYTHONSAFEPATH"] == config["PYTHONDONTWRITEBYTECODE"] == "1"
+        assert config["PYTEST_ADDOPTS"] == "-p no:cacheprovider"
+        assert config.get("PYTHONPATH") == (None if module else str(script.parent))
+        return _done(argv, {"verdict": "INCONCLUSIVE"})
+
+    check(task, tmp_path, tmp_path, tmp_path, tmp_path / "trace", runner=execute)
