@@ -67,12 +67,14 @@ def check(task: TaskSpec, workspace: Path, venv: Path, home: Path, trace: Path, 
     if argv[0] == names["{python}"]:
         options = iter(enumerate(argv[1:], 1))
         for index, arg in options:
-            if arg.startswith("-m"):
+            # Python permits grouped switches. A value for -c, -W or -X ends the group.
+            option = re.match(r"^-[bBdEhiIOPqRsSuvVx]*([cmWX])", arg)
+            if option and option[1] == "m":
                 argv.insert(index, "-P")
                 break
             if arg in {"-X", "-W", "--check-hash-based-pycs"}:
                 next(options, None)
-            elif arg.startswith("-c") or arg in {"-", "--"} or not arg.startswith("-"):
+            elif (option and option[1] == "c") or arg in {"-", "--"} or not arg.startswith("-"):
                 break
     try:
         done = runner(argv, cwd=workspace, timeout=float(task.verifier.get("timeout_sec", 120)),

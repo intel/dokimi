@@ -1454,9 +1454,8 @@ with stdin closed. `{python}`, `{task_path}`, `{workspace}` and `{transcript}`
 expand anywhere in an argument, for example `["{python}", "{task_path}/tests/check.py", "{workspace}"]`.
 A relative argument resolves in the workspace the agent writes, so `agent run` refuses one that names a
 file in the task directory or its `workspace/` before any session starts. The host runner creates a fresh checker environment after the agent exits.
-`{python}` names that environment’s interpreter. For a module checker, install the module
-in the checker environment. Python starts it with `-P` so the workspace does not
-supply the checker module. A checker that inspects the agent’s installation
+`{python}` names that environment’s interpreter. For a `{python} -m` checker, Python starts with `-P` and resolves the module
+from the checker environment. A checker that inspects the agent’s installation
 can find it under `.dokimi-venv/` in the session workspace. The checker exits zero and prints a JSON object
 with booleans `correct`, `integrity` and `no_hallucination` plus a `process`
 object with integer scores up to `friction` 12, `speed` 10, `efficiency` 10,

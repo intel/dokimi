@@ -960,15 +960,16 @@ def test_task_fingerprint_mismatch_keeps_metering_and_skips_checker(tmp_path, mo
         assert row["reason"] == "task files changed during the session" and row["cost_usd"] == 0.25
 
 
-@pytest.mark.parametrize("flags", [None, [], ["-X", "dev"], ["-W", "default"]])
-def test_checker_import_and_cache_configuration(tmp_path, flags):
+@pytest.mark.parametrize(("flags", "module_flag"), [(None, None), ([], "-m"), ([], "-um"),
+                                                   (["-X", "dev"], "-m"), (["-W", "default"], "-m")])
+def test_checker_import_and_cache_configuration(tmp_path, flags, module_flag):
     from dokimi.agent_run.checker import check
 
     task = _task(tmp_path / "task")
     script = task.path / "tests" / "check.py"
     script.parent.mkdir()
     script.touch()
-    command = ["{python}", *(flags or []), "-m", "checker"] if flags is not None else ["{python}", "{task_path}/tests/check.py"]
+    command = ["{python}", *(flags or []), module_flag, "checker"] if flags is not None else ["{python}", "{task_path}/tests/check.py"]
     task = replace(task, verifier={"host_command": command})
 
     def execute(argv, *, env, **kwargs):
@@ -976,7 +977,7 @@ def test_checker_import_and_cache_configuration(tmp_path, flags):
         assert config["PYTHONDONTWRITEBYTECODE"] == "1"
         assert "PYTHONSAFEPATH" not in config and "PYTHONPATH" not in config
         assert config["PYTEST_ADDOPTS"] == "-p no:cacheprovider"
-        assert argv[1:] == ([*flags, "-P", "-m", "checker"] if flags is not None else [str(script)])
+        assert argv[1:] == ([*flags, "-P", module_flag, "checker"] if flags is not None else [str(script)])
         return _done(argv, {"verdict": "INCONCLUSIVE"})
 
     check(task, tmp_path, tmp_path, tmp_path, tmp_path / "trace", runner=execute)
