@@ -60,6 +60,7 @@ CONTENTS = {
     "dokimi_config.v1": {"subjects": 2, "shared": 1},
     "delivery.v1": {"required": 2, "observations": 2},
     "task_runs.v1": {"tasks": 6, "harnesses": 2, "results": 24},
+    "agent_run.v1": {"sessions": 1, "usage": 1},
     "tool_preference.v1": {"items": 16, "results": 16},
     "ragas.v1": {},
     "grounding.v1": {"per_question": 1},
