@@ -443,7 +443,7 @@ def test_container_timeout_before_checker_verdict_is_never_scored(tmp_path):
 @pytest.mark.parametrize(("step_fields", "expected_calls"), [
     ({"llm_call_count": 1}, 1),
     ({"llm_call_count": 0, "message": "Local setup"}, 0),
-    ({"llm_call_count": 1, "is_copied_context": True}, 0),
+    ({"message": "DONE", "llm_call_count": 1, "is_copied_context": True}, 0),
     ({"llm_call_count": True}, 0),
     ({"message": "Model reply"}, 1),
     ({}, 0),

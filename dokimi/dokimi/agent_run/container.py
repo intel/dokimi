@@ -125,7 +125,8 @@ def _harbor_trace(raw: str) -> tuple[str | None, bool]:
         agents = [step for step in steps if isinstance(step, dict) and step.get("source") == "agent"]
     except (ValueError, AttributeError, TypeError):
         return None, False
-    message = next((step["message"] for step in reversed(agents) if isinstance(step.get("message"), str)), None)
+    message = next((step["message"] for step in reversed(agents) if isinstance(step.get("message"), str)
+                    and step.get("is_copied_context") is not True), "" if agents else None)
     return message, any(_harbor_model_activity(step) for step in agents)
 
 
