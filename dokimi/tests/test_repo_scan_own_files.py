@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
 
 from dokimi.cli import build_parser
@@ -140,6 +141,19 @@ def test_a_link_at_the_virtual_manifest_path_does_not_hide_its_code_target(tmp_p
     (root / "virtual.yaml").symlink_to("src/real.py")
     outside = _write(tmp_path / "outside", {"scan.yaml": TREE[MANIFEST]}) / "scan.yaml"
     data = _scan(capsys, root, "--manifest-file", str(outside), manifest=("--manifest", "virtual.yaml"))
+    assert _status(data, "real_name") == "ok"
+
+
+def test_a_pinned_commit_with_an_outside_manifest_file_reads_the_code_at_the_manifest_path(tmp_path, capsys):
+    files = {k: v for k, v in TREE.items() if k != MANIFEST}
+    root = _write(tmp_path / "repo", {**files, "AGENTS.md": "Use `real_name`.\n"})
+    outside = _write(tmp_path / "outside", {"scan.yaml": TREE[MANIFEST]}) / "scan.yaml"
+    git = ["git", "-C", str(root)]
+    subprocess.run([*git, "init", "-q"], check=True)
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init"], check=True)
+    sha = subprocess.run([*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+    data = _scan(capsys, f"{root}@{sha}", "--manifest-file", str(outside), manifest=("--manifest", "src/real.py"))
     assert _status(data, "real_name") == "ok"
 
 
