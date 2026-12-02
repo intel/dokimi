@@ -84,7 +84,7 @@ from .graders.hidden_tests import task_problems as hidden_task_problems
 from .manifest import RepoManifest
 from .mutation_workspace import linked, overlay_authored, read_start_sha
 from .source import isolated_git_env
-from .shell_walk import literal_shell_script
+from .shell_words import literal_shell_script
 from .workspace import Task, checkout_tree
 
 GRADE_SCHEMA = "repo_grade.v1"

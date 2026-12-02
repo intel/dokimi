@@ -1,8 +1,8 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""A shell command's words, for :func:`~dokimi.repos.shell_walk.shell_reads`: the command word past what comes before
-it (``NAME=value``, a redirection, ``builtin``, ``command``, ``time``, ``env``), whether it runs a directory builtin, and
+"""Shell command words and literal shell invocation arguments. For :func:`~dokimi.repos.shell_walk.shell_reads`:
+the command word past ``NAME=value``, a redirection and wrappers, whether it runs a directory builtin, and
 the ``case ... esac`` a part opens or closes. It is also the one home of the shell name rules the probes, the choices and the
 search read (``PYTHON``, ``PIP``, ``ASSIGN``, ``DOTTED``, and the two program names)."""
 
@@ -11,7 +11,7 @@ from __future__ import annotations
 import posixpath
 import re
 import shlex
-from collections.abc import Collection
+from collections.abc import Collection, Iterator, Sequence
 
 from .shell_split import substitution_end
 
@@ -406,3 +406,82 @@ def _case_closes(text: str) -> bool:
     while tokens[:1] and tokens[0] in _LEAD:
         tokens = tokens[1:]
     return tokens[:1] == ["esac"]
+
+
+_SHELL_SHORT_FLAGS = re.compile(r"[-+][abcefhiklmnoprstuvxBCDEHOPT]+")
+_ZSH_SHORT_FLAGS = re.compile(r"[-+]([abcefhiklmnprstuvxBCDEHOPTX]*)(?:o(.*))?")
+_SHELL_LONG_FLAGS = {"--login", "--noprofile", "--norc", "--posix", "--restricted", "--verbose"}
+_ZSH_LONG_FLAGS = {"exec", "noexec", "login", "restricted", "verbose", "pipefail"}
+
+
+def _shell_flags(arg: str, options: Iterator[str], noexec: bool) -> bool | None:
+    """The no-execute setting after one short option group, or None if the group stops parsing."""
+    enabled = arg[0] == "-"
+    for flag in arg[1:]:
+        if flag == "n":
+            noexec = enabled
+        elif flag == "D":  # dump strings
+            return None
+        elif flag in ("o", "O"):
+            value = next(options, "")
+            if not value or value.startswith(("-", "+")):
+                return None
+            if flag == "o" and value == "noexec":
+                noexec = enabled
+    return noexec
+
+
+def _zsh_flags(arg: str, options: Iterator[str]) -> tuple[str, str] | None:
+    """The short flags and optional named option, whose value can follow ``o`` in the same word."""
+    if arg.startswith("--"):
+        name = arg[2:].lower().replace("_", "")
+        return ("", name) if name in _ZSH_LONG_FLAGS else None
+    if (match := _ZSH_SHORT_FLAGS.fullmatch(arg)) is None:
+        return None
+    flags, name = match.groups()
+    if name == "":
+        name = next(options, "")
+        if not name or name.startswith(("-", "+")):
+            return None
+    return flags, (name or "").lower().replace("_", "")
+
+
+def _zsh_script(args: Sequence[str]) -> str | None:
+    use_command = noexec = False
+    options = iter(args)
+    for arg in options:
+        if arg in ("-", "--"):
+            return next(options, None) if use_command and not noexec else None
+        if not arg.startswith(("-", "+")):
+            return arg if use_command and not noexec else None
+        if (group := _zsh_flags(arg, options)) is None:
+            return None
+        flags, name = group
+        enabled = arg[0] == "-"
+        use_command |= "c" in flags
+        if name in {"exec", "noexec"} or "n" in flags:
+            noexec = enabled != (name == "exec")
+    return None
+
+
+def literal_shell_script(name: str, args: Sequence[str]) -> str | None:
+    """The command string of a literal shell invocation with ``-c``, past options and before positional arguments."""
+    if name == "zsh":
+        return _zsh_script(args)
+    if name not in {"sh", "bash"}:
+        return None
+    use_command = noexec = False
+    options = iter(args)
+    for arg in options:
+        if arg in ("-", "--"):
+            return next(options, None) if use_command and not noexec else None
+        if arg in _SHELL_LONG_FLAGS:
+            continue
+        if not _SHELL_SHORT_FLAGS.fullmatch(arg):
+            return arg if use_command and not noexec and not arg.startswith(("-", "+")) else None
+        use_command |= "c" in arg
+        setting = _shell_flags(arg, options, noexec)
+        if setting is None:
+            return None
+        noexec = setting
+    return None

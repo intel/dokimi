@@ -495,6 +495,18 @@ def test_argv_keeps_empty_arguments_but_requires_an_executable(argv, valid):
     ("bash -oc 'bazel test //a:b'", False, False),
     ("bash -o -c 'bazel test //a:b'", False, False),
     ("bash -o pipefail -c 'echo ok' -O 'bazel test //a:b'", False, False),
+    ("zsh -o NO_EXEC -c 'bazel test //a:b'", False, False),
+    ("zsh -o n_o_E_x_e_C -c 'bazel test //a:b'", False, False),
+    ("zsh +o E_X_E_C -c 'bazel test //a:b'", False, False),
+    ("zsh -n -o E_X_E_C -c 'bazel test //a:b'", False, True),
+    ("zsh -n +o NO_EXEC -c 'bazel test //a:b'", False, True),
+    ("zsh -coNO_EXEC 'bazel test //a:b'", False, False),
+    ("zsh -n +oNO_EXEC +c 'bazel test //a:b'", False, True),
+    ("zsh --NO_EXEC -c 'echo ok' && bazel test //a:b", False, True),
+    ("zsh --NO_EXEC -c 'bazel test //a:b'", False, False),
+    ("zsh --NO_EXEC --EXEC -c 'bazel test //a:b'", False, True),
+    ("zsh -oPIPE_FAIL -c 'bazel test //a:b'", False, True),
+    ("zsh -D -c 'bazel test //a:b'", False, True),
 ])
 def test_forbidden_command_matching_uses_executable_positions(tmp_path, text, denied, forbidden):
     task = _hidden_task(tmp_path, commands=[{"argv": ["true"]}], forbid_commands=["bazel"])
