@@ -31,14 +31,20 @@ from dokimi.context.trace import ContextTrace
 from .transcript import _parse_time
 
 
+def measured_call(call: Mapping[str, Any]) -> bool:
+    """A call with some count; one kept with no usage (#1278) measured nothing and has no turn event."""
+    return any(call[k] for k in ("output_tokens", "input_tokens", "cache_read_tokens", "cache_write_tokens"))
+
+
 def claude_events(trace: ContextTrace, start: datetime | None) -> list[dict[str, Any]]:
     """The turn events of every model call (a subagent's carry ``agent``), then the compactions."""
     events: list[dict[str, Any]] = []
-    for call in trace.calls:
+    measured = [c for c in trace.calls if measured_call(c)]  # a message with no usage (#1278) measured nothing: no turn
+    for turn, call in enumerate(measured):
         seen = set(call["reported"])
         prompt = seen & {"input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"}
         event: dict[str, Any] = {
-            "kind": "turn", "t": _seconds(call["at"], start), "turn": call["i"],
+            "kind": "turn", "t": _seconds(call["at"], start), "turn": turn,
             "input": call["input_tokens"] if "input_tokens" in seen else None,
             "output": call["output_tokens"] if "output_tokens" in seen else None,
             "cache_read": call["cache_read_tokens"] if "cache_read_input_tokens" in seen else None,
@@ -50,7 +56,7 @@ def claude_events(trace: ContextTrace, start: datetime | None) -> list[dict[str,
             event["agent"] = str(call["agent"])
         events.append(event)
     for compaction in trace.compactions:
-        after = compaction["after_call"]
+        after = sum(c["i"] <= compaction["after_call"] for c in measured) - 1
         events.append({"kind": "compaction", "t": _seconds(compaction["at"], start),
                        "turn": after if after >= 0 else None})
     return events
