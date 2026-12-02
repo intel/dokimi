@@ -347,7 +347,7 @@ def test_report_eval_of_a_knowledge_run_puts_the_runs_answers_in_its_sidecar(roo
     assert [r["without_docs_answer"] for r in records] == ["unsure"]
 
 
-def test_a_run_gives_the_artifact_beside_the_one_read_or_none_when_it_lists_none(root):
+def test_a_run_gives_the_artifact_beside_the_one_read_or_empty_when_it_lists_none(root):
     """resolve_with: the run's ``beside`` artifact with its ``kind`` one, ``""`` for a run that
     lists none; a file has none (``None``: its reader looks next to it)."""
     path = _run(root, "r-1", "eval", "answers")
@@ -360,7 +360,7 @@ def test_a_run_gives_the_artifact_beside_the_one_read_or_none_when_it_lists_none
     assert resolve_with("e.json", "eval", flag="--eval", beside="answers") == ("e.json", None)
 
 
-def test_a_run_whose_listed_beside_file_is_gone_gives_none(root):
+def test_a_run_whose_listed_beside_file_is_gone_gives_empty(root):
     """A run listing answers that are not there still gives its eval: the report has no flag to
     take the answers' path, so it goes on without them."""
     path = _run(root, "r-1", "eval", "answers")
