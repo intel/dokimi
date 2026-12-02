@@ -750,3 +750,35 @@ def test_a_resigned_run_json_that_does_not_match_its_files_is_refused(src, dst, 
     assert code == 2
     assert message in err
     assert not (dst / "results").exists()
+
+
+@pytest.mark.parametrize("path", ["arms?.json", "a<b>.json", 'a"b.json', "a|b.json", "a*.json", "CON.json",
+                                  "sub/nul.json", "com1.json", "LPT9", "aux .json"])
+def test_a_path_windows_cannot_write_is_refused_before_anything_is_written(src, dst, tmp_path, monkeypatch,
+                                                                           capsysbinary, path):
+    # a bundle made on Linux must unpack on Windows: no character it refuses, no device name (CON, NUL)
+    found = bundle.read(_export(monkeypatch, capsysbinary, tmp_path))
+    bad = tmp_path / "windows.tgz"
+    bad.write_bytes(_resigned(found, [{"kind": "arms", "path": path}], {path: found.files["arms.v1.json"]}))
+
+    code, _, err = _import(monkeypatch, capsysbinary, dst, bad)
+
+    assert code == 2
+    assert f"the path {path!r} would leave the run directory or cannot name a file on every platform" in err
+    assert not (dst / "results").exists()
+
+
+@pytest.mark.parametrize("path", ["CONSOLE.json", "nullable.json", "com10.json", "lpt.json", "sub/aux-1.json"])
+def test_names_that_only_start_like_a_windows_device_are_taken(path):
+    assert bundle.safe_path(path)
+
+
+def test_a_run_named_as_a_windows_device_is_refused_at_export(tmp_path, monkeypatch, capsysbinary):
+    # the run's name names its directory: CON is one run.v1 allows and Windows cannot make
+    _make_run(tmp_path / "src", monkeypatch, name="con")
+    monkeypatch.setenv("DOKIMI_RUNS_DIR", str(tmp_path / "src"))
+
+    code, out, err = _run(monkeypatch, capsysbinary, "export", RUN)
+
+    assert (code, out) == (2, b"")
+    assert f"run {RUN}: the run's directory 'con' cannot be made on every platform" in err

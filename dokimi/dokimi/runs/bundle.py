@@ -53,7 +53,9 @@ MAX_BYTES = 256 * 1024 * 1024
 _MAX_MANIFEST = 1024 * 1024
 _SLACK = 8 * 1024 * 1024  # tar headers and padding read past the files' bytes
 _BASELINE = "baseline:"
-_UNSAFE = re.compile(r"[\\:\x00-\x1f]")  # run.v1's artifact paths have none of them
+_UNSAFE = re.compile(r'[\\:<>"|?*\x00-\x1f]')  # what Windows refuses in a name; run.v1 refuses \ and :
+#: The names Windows reads as a device, with any extension (``CON.json``) and in any case.
+_DEVICES = frozenset({"CON", "PRN", "AUX", "NUL", *(f"{p}{d}" for p in ("COM", "LPT") for d in range(10))})
 _MEMBER_KINDS = {tarfile.SYMTYPE: "a symlink", tarfile.LNKTYPE: "a hard link", tarfile.CHRTYPE: "a device",
                  tarfile.BLKTYPE: "a device", tarfile.FIFOTYPE: "a FIFO", tarfile.DIRTYPE: "a directory"}
 
@@ -84,9 +86,11 @@ def _sha256(data: bytes) -> str:
 
 def safe_path(path: str) -> bool:
     """Whether ``path`` names a file inside a directory on every platform: segments joined by ``/``,
-    none empty, ``..`` or ending in ``.`` or a space (Windows drops those), no ``\\``, ``:`` or control
-    character."""
-    return not _UNSAFE.search(path) and all(part and not part.endswith((".", " ")) for part in path.split("/"))
+    none empty, ``..`` or ending in ``.`` or a space (Windows drops those), none a Windows device name
+    (``CON``, ``nul.json``), and no ``\\``, ``:``, ``<>"|?*`` or control character."""
+    return not _UNSAFE.search(path) and all(
+        part and not part.endswith((".", " ")) and part.split(".")[0].rstrip(" ").upper() not in _DEVICES
+        for part in path.split("/"))
 
 
 def _check_paths(paths: Iterable[str], where: str) -> None:
@@ -168,6 +172,10 @@ def verified(files: Mapping[str, bytes], where: str) -> Bundle:
     run_id = run.get("run_id")
     if not is_run_id(run_id):
         raise InputError(f"{where}: {RUN_FILE} carries no run_id: it was saved before the run envelope")
+    directory = run["name"] or str(run_id)  # what names its directory under the runs root
+    if not safe_path(directory):
+        raise InputError(f"{where}: the run's directory {plain(directory)!r} cannot be made on every "
+                         "platform: Windows reads it as a device or drops its last '.'")
     listed = _listed(run, files, where)
     by_kind: dict[str, dict[str, Any]] = {}
     for path, kind in listed.items():
