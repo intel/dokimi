@@ -159,6 +159,18 @@ def test_a_judged_miss_counts_as_unusable_whatever_its_score():
     assert check.message.split(" ")[0] == "3/11"
 
 
+def test_a_judged_miss_whose_baseline_judge_failed_counts_as_unusable():
+    """#228 step 4c: ArmRunner judges the arms apart, so a miss can keep its context score while its
+    baseline call fails. It is outside the both-arms rows, and it is still a question with no document."""
+    rows = [_row(f"q{i}", 70, 60, True) for i in range(10)]
+    rows += [{**_row(f"m{i}", 60, None, False), "error": "baseline: judge call failed"} for i in range(3)]
+
+    check = _zero_check(evaluate_trust(rows))
+
+    assert (check.value, check.passed) == (round(3 / 13, 3), False)
+    assert check.message.split(" ")[0] == "3/13"
+
+
 def _judged_with_failures(n_hit, n_miss, failing):
     """Judge the answers through ``evaluate_answers``; each question id in ``failing`` raises in the judge."""
     judge = Judge(model="gpt-x", provider="openai")
