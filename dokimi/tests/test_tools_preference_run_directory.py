@@ -162,9 +162,10 @@ def test_a_rejected_artifact_ends_the_run_failed(cwd, monkeypatch):
     assert "ArtifactValidationError" in record["stop"]["detail"]
 
 
-def test_ctrl_c_records_the_calls_that_ended_without_waiting_for_one_in_flight(cwd, monkeypatch):
+def test_ctrl_c_keeps_the_calls_that_ended_without_waiting_for_one_in_flight(cwd, monkeypatch, capsys):
     """docs/run-directories.md: "gets Ctrl-C | incomplete | interrupted | the cells left are not_run"; `tools
-    preference`: "no queued call starts and the run is recorded without waiting for the calls in flight"."""
+    preference`: "the run is recorded without waiting for the calls in flight: result.v1.json and
+    tool_preference.v1.json keep the calls that ended before the stop ... A call in flight ... is left out of both"."""
     calls, release = [], threading.Event()
 
     def stop_at_the_third(messages, model, tools=None, **kw):
@@ -176,19 +177,55 @@ def test_ctrl_c_records_the_calls_that_ended_without_waiting_for_one_in_flight(c
         return _Resp([tools[0]["function"]["name"]])
 
     monkeypatch.setattr(llm, "chat_completion", stop_at_the_third)
+    monkeypatch.setattr(llm, "_safe_completion_cost", lambda *a, **k: 0.01)
     try:
         with pytest.raises(KeyboardInterrupt):
             _run(monkeypatch, "--reps", "1", "--out-dir", "out")
-        made = len(calls)
     finally:
         release.set()
 
-    assert made <= 4
     record, _, result = _ended(cwd / "out")
     assert (record["status"], record["stop"]["reason"]) == ("incomplete", "interrupted")
+    assert ("tool_preference", "tool_preference.v1.json") in {(a["kind"], a["path"]) for a in record["artifacts"]}
     statuses = [c["status"] for c in result["cells"]]
     assert statuses[:2] == ["inconclusive"] * 2 and set(statuses[2:]) == {"not_run"}
-    assert not (cwd / "out" / "tool_preference.v1.json").exists()
+    data = load_artifact("tool_preference", cwd / "out" / "tool_preference.v1.json")
+    assert [r["skipped"] for r in data["results"]] == [False] * 2 + [True] * (N_ITEMS - 2)
+    assert data["summary"]["n_skipped"] == N_ITEMS - 2
+    assert (data["usage"]["n_calls"], data["usage"]["cost_usd"]) == (2, 0.02)
+    assert "The run was stopped: 14 of 16 call(s) not run" in capsys.readouterr().err
+    assert len(calls) <= 4
+
+
+def test_a_call_that_ends_after_a_stop_is_left_out_of_what_the_stop_keeps():
+    """tool_preference.run_probe: "a call that ends after the stop is left out, of them and of on_result";
+    docs/run-directories.md: "A call in flight at the stop is left out of both"."""
+    from dokimi import tool_preference as tp
+
+    items = tp.build_items(tp.load_groups(json.loads(GROUPS.read_text(encoding="utf-8"))), ["assertive"])[:2]
+    second_started, release, worker = threading.Event(), threading.Event(), []
+
+    def call(item):
+        if item is items[0]:
+            second_started.wait(timeout=5)  # the second call is in flight when this one stops the run
+            raise KeyboardInterrupt
+        worker.append(threading.current_thread())
+        second_started.set()
+        release.wait(timeout=5)
+        return {"called": [], "usage": {"cost_usd": 0.01}}
+
+    reported, progress, kept = [], [], []
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            tp.run_probe(items, call, concurrency=2, on_progress=lambda *a: progress.append(a),
+                         on_result=reported.append, on_stop=kept.extend)
+    finally:
+        release.set()
+    worker[0].join(timeout=5)
+
+    assert not worker[0].is_alive()
+    assert (reported, progress) == ([], [])
+    assert [(r["item_id"], r["skipped"]) for r in kept] == [(i["id"], True) for i in items]
 
 
 @pytest.mark.parametrize("flag", ["--out", "--items-out"])

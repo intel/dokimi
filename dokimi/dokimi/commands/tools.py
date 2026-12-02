@@ -205,20 +205,26 @@ def _expand(args: argparse.Namespace) -> tuple[dict, list, list]:
 
 
 def _probe(args: argparse.Namespace, doc: dict, items: list, factors: list,
-           on_result: Callable[[dict], None] | None = None) -> dict:
-    """Run every item ``--reps`` times and return the tool_preference.v1 document, unsaved."""
+           on_result: Callable[[dict], None] | None = None,
+           on_stop: Callable[[dict], None] | None = None) -> dict:
+    """Run every item ``--reps`` times and return the tool_preference.v1 document, unsaved; on a stop,
+    ``on_stop`` gets the document of the calls that ended before it (``tool_preference.run_probe``)."""
     from dokimi import tool_preference as tp
 
     def progress(done: int, total: int) -> None:
         if done % 100 == 0 or done == total:
             print(f"  {done}/{total}", file=sys.stderr, flush=True)
 
+    def payload(results: list) -> dict:
+        return tp.payload(doc, items, results, model=args.model, provider=args.provider,
+                          reps=args.reps, factors=factors, max_tokens=args.max_tokens,
+                          max_cost_usd=args.max_usd)
+
     results = tp.run_probe(items, _first_turn_caller(args.model, args.provider, args.max_tokens),
                            reps=args.reps, concurrency=args.concurrency, on_progress=progress,
-                           max_cost_usd=args.max_usd, on_result=on_result)
-    return tp.payload(doc, items, results, model=args.model, provider=args.provider,
-                      reps=args.reps, factors=factors, max_tokens=args.max_tokens,
-                      max_cost_usd=args.max_usd)
+                           max_cost_usd=args.max_usd, on_result=on_result,
+                           on_stop=(lambda kept: on_stop(payload(kept))) if on_stop else None)
+    return payload(results)
 
 
 def _probe_in_run(args: argparse.Namespace, doc: dict, items: list, factors: list) -> tuple[dict, str]:
@@ -235,9 +241,10 @@ def _probe_in_run(args: argparse.Namespace, doc: dict, items: list, factors: lis
     try:
         with open_run(runs_root().path, out_dir=args.out_dir) as run:
             run.write_plan(tp.plan(items, model=args.model, reps=args.reps, max_cost_usd=args.max_usd))
-            data = _probe(args, doc, items, factors,
-                          on_result=lambda r: tp.record_result(run, by_id[r["item_id"]], r, args.model))
             where = str(run.artifact_path("tool_preference"))
+            data = _probe(args, doc, items, factors,
+                          on_result=lambda r: tp.record_result(run, by_id[r["item_id"]], r, args.model),
+                          on_stop=lambda partial: _keep_stopped(partial, where))
             _write_result(data, where)  # a rejected payload ends the run failed, not by its cells
             stop = _budget_stop(args, data)
             if stop is not None:  # rundir records this stop's reason in run.json; _report exits 3
@@ -247,6 +254,20 @@ def _probe_in_run(args: argparse.Namespace, doc: dict, items: list, factors: lis
     except ArtifactValidationError as exc:
         _rejected(exc)
     return data, where
+
+
+def _keep_stopped(data: dict, path: str) -> None:
+    """Save the tool_preference.v1 of a run a stop ended, the calls not run ``skipped``; a failed save is
+    reported, and the stop goes on (docs/run-directories.md)."""
+    from dokimi.artifacts import save_artifact
+
+    try:
+        save_artifact("tool_preference", data, path)
+    except (OSError, ValueError) as exc:  # a rejected payload (ArtifactValidationError) included
+        print(f"Warning: the run was stopped; cannot save {path}: {exc}", file=sys.stderr)
+        return
+    print(f"The run was stopped: {data['summary']['n_skipped']} of {len(data['results'])} call(s) not run; "
+          f"the calls that ended -> {path}", file=sys.stderr)
 
 
 def _budget_stop(args: argparse.Namespace, data: dict) -> tuple[str, str] | None:

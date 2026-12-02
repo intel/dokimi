@@ -290,13 +290,16 @@ Caller = Callable[[dict], Dict[str, Any]]
 def run_probe(items: Sequence[dict], call: Caller, reps: int = 1, concurrency: int = 8,
               on_progress: Optional[Callable[[int, int], None]] = None,
               max_cost_usd: Optional[float] = None,
-              on_result: Optional[Callable[[dict], None]] = None) -> List[dict]:
+              on_result: Optional[Callable[[dict], None]] = None,
+              on_stop: Optional[Callable[[List[dict]], None]] = None) -> List[dict]:
     """Call ``call(item)`` ``reps`` times per item; ``call`` returns ``{called, text, usage, truncated}``.
 
     An exception is recorded on that result (``error``) and the run goes on: one refused call
     must not void a sweep of hundreds. Results come back in (item, rep) order; ``on_result`` gets
     each one as its call ends, from the worker thread. A stop (``KeyboardInterrupt``, a signal's
     ``BaseException``) goes on at once: no queued call starts, and the calls in flight are not waited for.
+    ``on_stop`` gets, before the stop goes on, the results of the calls that ended before it, the others
+    recorded ``skipped``; a call that ends after the stop is left out, of them and of ``on_result``.
 
     With ``max_cost_usd``, once the priced calls have spent it no new call starts: the rest are
     recorded ``skipped`` and left out of the summary. Calls already in flight finish, so the
@@ -313,6 +316,7 @@ def run_probe(items: Sequence[dict], call: Caller, reps: int = 1, concurrency: i
     results: List[dict] = [{} for _ in jobs]
     taken = [0]
     done = [0]
+    stopped = [False]
     spend = Spend()
     lock = threading.Lock()
 
@@ -325,43 +329,61 @@ def run_probe(items: Sequence[dict], call: Caller, reps: int = 1, concurrency: i
         with lock:
             index = taken[0]
             taken[0] += 1
-            skip = capped()
+            skip = capped() or stopped[0]
         item, rep = jobs[index]
         t0 = time.time()
         res = {"item_id": item["id"], "rep": rep, "choice": None, "text_preview": "", "usage": None,
                "truncated": False, "skipped": skip, "error": None}
-        billed, usage = False, None
-        if not skip:
-            try:
-                out = call(item)
-                billed, usage = True, out.get("usage")
-                res.update(choice=classify(item, out.get("called") or []),
-                           text_preview=(out.get("text") or "")[:200],
-                           truncated=bool(out.get("truncated")))
-            except Exception as exc:  # noqa: BLE001 - recorded, not raised
-                res["error"] = f"{type(exc).__name__}: {exc}"[:300]
-                if hasattr(exc, "usage"):
-                    billed, usage = True, exc.usage
-            res["usage"] = usage if isinstance(usage, dict) else None
+        billed = not skip and _call_into(res, item, call)
         res["elapsed_sec"] = round(time.time() - t0, 3)
-        with lock:
+        with lock:  # on_result under it too: the results a stop keeps are the ones it was given
             if billed:
                 spend.add(_call_usage(res["usage"]))
+            if stopped[0]:
+                return
             done[0] += 1
+            results[index] = res
             if on_progress:
                 on_progress(done[0], len(jobs))
-        results[index] = res
-        if on_result:
-            on_result(res)
+            if on_result:
+                on_result(res)
 
     pool = ThreadPoolExecutor(max_workers=max(1, concurrency))
     try:
         list(pool.map(one, range(len(jobs))))
     except BaseException:  # the pool's own exit would wait for the calls in flight (docs/run-directories.md)
+        with lock:
+            stopped[0] = True
+            kept = [res or _not_run(item, rep) for res, (item, rep) in zip(results, jobs, strict=True)]
         pool.shutdown(wait=False, cancel_futures=True)
+        if on_stop:
+            on_stop(kept)
         raise
     pool.shutdown()
     return results
+
+
+def _call_into(res: dict, item: dict, call: Caller) -> bool:
+    """Make ``call(item)`` and record its choice, or its error, and its usage in ``res``; whether it was billed."""
+    billed, usage = False, None
+    try:
+        out = call(item)
+        billed, usage = True, out.get("usage")
+        res.update(choice=classify(item, out.get("called") or []),
+                   text_preview=(out.get("text") or "")[:200],
+                   truncated=bool(out.get("truncated")))
+    except Exception as exc:  # noqa: BLE001 - recorded, not raised
+        res["error"] = f"{type(exc).__name__}: {exc}"[:300]
+        if hasattr(exc, "usage"):
+            billed, usage = True, exc.usage
+    res["usage"] = usage if isinstance(usage, dict) else None
+    return billed
+
+
+def _not_run(item: dict, rep: int) -> dict:
+    """The result of a call a stop left unrun, ``skipped`` as one the cap left."""
+    return {"item_id": item["id"], "rep": rep, "choice": None, "text_preview": "", "usage": None,
+            "truncated": False, "skipped": True, "error": None, "elapsed_sec": 0.0}
 
 
 def _call_usage(usage: Optional[dict]) -> Optional[UsageRecord]:
