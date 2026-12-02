@@ -477,6 +477,21 @@ def test_an_empty_case_ends_at_its_esac(command):
 
 
 @pytest.mark.parametrize("command", [
+    "echo $(case in in esac) > out.txt && rm y",
+    "echo $(case in in in) echo a;; esac) > out.txt && rm y",
+    "echo $(case in\\\n in esac) > out.txt && rm y",
+    "echo $(case \"in\" in esac) > out.txt && rm y",
+    "echo $(case $(echo in) in esac) > out.txt && rm y",
+    "echo $(case x in x) case in in esac;; esac) > out.txt && rm y",
+])
+def test_a_case_subject_named_in_is_not_the_header_in(command):
+    """Review of #1450: the first word after ``case`` is its subject, also when it reads ``in``; the next ``in`` opens the patterns."""
+    assert shell._mask(command) == "echo SUBST > out.txt && rm y"
+    assert written_files(command) == ["out.txt"]
+    assert shell.parens(command) == (0, 0)
+
+
+@pytest.mark.parametrize("command", [
     "echo $(case x in a|esac) echo inner;; esac) > out.txt && rm y",
     "echo $(case x in (a|esac) echo inner;; esac) > out.txt && rm y",
     "echo $(case x in 'esac') echo inner;; esac) > out.txt && rm y",

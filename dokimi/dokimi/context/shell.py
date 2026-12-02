@@ -292,6 +292,7 @@ class _Cases:
         self.patterns: list[bool] = []  # per open block: reading patterns (after `in` or `;;`), not an arm's commands
         self.command = True
         self.headed: list[bool] = []  # per open block: its header's `in` was read
+        self.subjects: list[bool] = []  # per open block: its subject word is not read yet, so an `in` is the subject
         self.first = False  # the last word read was the `in` that opens a block's patterns: an `esac` next is no pattern
         self.timing = False  # the last word read was a command-position `time`: `-p` keeps the command position
         self.tests: list[int] = []  # the depth of each `[[ ... ]]` open, where `case` is an operand (not in a `$(...)` nested in it)
@@ -305,6 +306,9 @@ class _Cases:
             return j
         word, after = m.group(), text[m.end():m.end() + 1]
         first, self.first = self.first, False
+        subject = bool(self.subjects) and self.depths[-1:] == [d] and self.subjects[-1]  # the word after `case`: `in` there is the subject
+        if subject:
+            self.subjects[-1] = False
         timing, self.timing = self.timing, self.command and word == "time"
         in_test = bool(self.tests) and d - self.tests[-1] == self.groups[-1]
         if self.arith or (in_test and word != "]]"):  # `case` is a variable in `$((...))` and an operand in `[[ ... ]]`
@@ -320,11 +324,13 @@ class _Cases:
             self.depths.append(d)
             self.patterns.append(True)
             self.headed.append(False)
+            self.subjects.append(True)
         elif (self.command or first) and word == "esac" and self.depths[-1:] == [d] and after in " \t\n;&|<>)`":
             self.depths.pop()  # `first`: `case x in esac` has no arm, and the first word after `in` ends it
             self.patterns.pop()
             self.headed.pop()
-        elif word == "in" and self.depths[-1:] == [d] and self.patterns[-1] and not self.headed[-1]:
+            self.subjects.pop()
+        elif word == "in" and not subject and self.depths[-1:] == [d] and self.patterns[-1] and not self.headed[-1]:
             self.first = self.headed[-1] = True  # only the header's `in`: a pattern named `in` is a word
         self.command = self.command and (word in _AFTER_KEYWORD or (timing and word == "-p"))
         return m.end()
@@ -337,6 +343,8 @@ class _Cases:
         """Note the character at ``j``: a command word starts with no backslash, quote or ``$``, but a continued line changes nothing."""
         if text[j] in "\\'\"$" and text[j:j + 2] != "\\\n":
             self.command = self.first = False
+            if self.subjects:
+                self.subjects[-1] = False  # a quoted or expanded subject: `case "in" in`
 
     def nest(self, ch: str, prev: str, d: int) -> None:
         """Note a ``$(`` (the depth inside it) and a grouping paren of the ``[[ ... ]]`` open at depth ``d``."""
