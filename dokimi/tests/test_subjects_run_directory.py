@@ -132,6 +132,23 @@ def test_a_stopped_run_leaves_run_json_incomplete_and_a_result(subject, tmp_path
     assert result["cells"][-1]["detail"] == "the run stopped before this cell (interrupted)"
     assert not (tmp_path / "out" / "subject_scorecard.v2.json").exists()
 
+def test_a_judged_runs_plan_names_its_judge_and_has_its_own_digest(subject, tmp_path, monkeypatch):
+    """A --judge run graded by a judge must not share the plan digest of an unjudged run."""
+    import dokimi.commands.arms
+    from dokimi.runner.plan import plan_digest
+
+    def stop(config, **kw):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(dokimi.commands.arms, "run_matrix", stop)
+    for out_dir, judge in (("plain", ()), ("judged", ("--judge", "--judge-provider", "openai", "--judge-model", "jm"))):
+        with pytest.raises(KeyboardInterrupt):
+            _run(monkeypatch, "subjects", "run", str(subject), "--out-dir", out_dir, *judge)
+
+    plain, judged = (load_artifact("plan", tmp_path / d / "plan.v1.json") for d in ("plain", "judged"))
+    assert (plain["grader"]["id"], judged["grader"]["id"]) == ("unjudged", "judge:openai/jm")
+    assert plan_digest(plain) != plan_digest(judged)
+
 
 def test_a_stop_inside_a_products_matrix_keeps_the_cells_saved_before_it(subject, tmp_path, monkeypatch):
     """docs/run-directories.md: a stop leaves "the cells left" not_run, so a matrix cell saved before it
