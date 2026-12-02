@@ -474,10 +474,11 @@ print('Executed 1 out of 1 test')
 
 
 @pytest.mark.parametrize("new_is_dir", [False, True])
-def test_an_authored_path_can_change_between_a_file_and_directory(tmp_path, new_is_dir):
+@pytest.mark.parametrize("nested", [False, True])
+def test_an_authored_path_can_change_between_a_file_and_directory(tmp_path, new_is_dir, nested):
     src, trial = tmp_path / "workspace", tmp_path / "trial"
     old = f"{PKG}/tests/fixture"
-    child = old + "/example.txt"
+    child = old + ("/nested" if nested else "") + "/example.txt"
     new, removed = (child, old) if new_is_dir else (old, child)
     write(src, new, "new test fixture")
     write(trial, removed, "old test fixture")

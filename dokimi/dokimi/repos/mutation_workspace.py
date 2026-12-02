@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 from pathlib import Path, PurePosixPath
@@ -39,7 +40,9 @@ def overlay_authored(ws: Path, trial: Path, authored: list[str]) -> None:
     for src, dest in added:
         try:
             if dest.is_dir():
-                dest.rmdir()  # a nonempty directory still contains paths the overlay may not remove
+                # Only empty directories may disappear. Leave any unselected files intact.
+                for directory, _, _ in os.walk(dest, topdown=False):
+                    Path(directory).rmdir()
             dest.parent.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
             raise ContainerError(f"authored path {dest.relative_to(trial)} conflicts with the starting library: {exc}") from exc
