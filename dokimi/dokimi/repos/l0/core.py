@@ -348,11 +348,11 @@ class Scan:
         sub = self.submodule_of(cands)
         if sub:
             return "unresolved", f"inside the submodule {sub}, which this snapshot does not hold"
-        used = None
-        if self._reads_as_action(name, cands):
+        used, as_action = None, self._reads_as_action(name, cands)
+        if as_action:
             users = workflows.action_users(self)
             used = users.get(workflows.local_key(name)) if name.startswith("./") else users.get(name) or users.get(workflows.local_key(name))
-        return ("ok", f"used by {used}") if used else None
+        return ("ok", f"used by {used}") if used else workflows.github_own(name, as_action, self._unread_note(name, cands))
 
     def _as_branch(self, name: str, verdict: tuple[str, str]) -> tuple[str, str]:
         """``ok`` for an ``unresolved`` path a name or pattern of :mod:`.branches` names, else ``verdict``.
