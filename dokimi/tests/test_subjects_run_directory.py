@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from pathlib import Path
 
@@ -414,6 +415,34 @@ def test_a_harness_file_linked_into_an_earlier_run_from_a_symlinked_cell_is_refu
         _run(monkeypatch, "subjects", "run", str(subject), "--work-harnesses", "codex", "--work-output-dir", "scratch")
 
     assert out.code == 2 and "--work-output-dir scratch is in another run's directory" in out.err
+    assert sorted((p.as_posix(), p.read_bytes()) for p in (tmp_path / "results").rglob("*") if p.is_file()) == earlier
+
+
+@pytest.mark.parametrize("way", ["unlistable cell", "hard link"])
+def test_a_harness_file_an_earlier_runs_file_reaches_unseen_is_refused(subject, tmp_path, monkeypatch, way):
+    """A cell the check cannot list, or a hard link a harness would write through, may reach an earlier run."""
+    _with_a_passing_task(subject, tmp_path, monkeypatch)
+    monkeypatch.setenv("DOKIMI_RUN_ID", "run-a")
+    _run(monkeypatch, "subjects", "run", str(subject), "--work-harnesses", "codex")
+    earlier = sorted((p.as_posix(), p.read_bytes()) for p in (tmp_path / "results").rglob("*") if p.is_file())
+    cell = tmp_path / "scratch" / "task-one" / "codex" / "run1"
+    cell.mkdir(parents=True)
+    if way == "hard link":
+        os.link(tmp_path / "results" / "run-a" / "run.json", cell / "prompt.txt")
+    else:
+        (cell / "run.log").symlink_to(tmp_path / "results" / "run-a" / "run.json")
+        cell.chmod(0o300)
+    monkeypatch.setenv("DOKIMI_RUN_ID", "run-new")
+    monkeypatch.setattr(arm_runner_mod, "llm_call_with_usage", lambda *a, **k: pytest.fail("a cell ran"))
+    try:
+        with refusal() as out:
+            _run(monkeypatch, "subjects", "run", str(subject), "--work-harnesses", "codex",
+                 "--work-output-dir", "scratch")
+    finally:
+        cell.chmod(0o700)
+
+    assert out.code == 2
+    assert not (tmp_path / "results" / "run-new").exists()
     assert sorted((p.as_posix(), p.read_bytes()) for p in (tmp_path / "results").rglob("*") if p.is_file()) == earlier
 
 

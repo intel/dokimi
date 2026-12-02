@@ -321,14 +321,20 @@ def _links_in_cell(cell: Path) -> list[Path]:
     """The symlinks in an earlier cell's directory outside its agent workspace ``work/``: a harness opens its
     files there (run.log, prompt.txt, ...) through them. ``work/`` is the agent's, removed before a cell reuses it.
     A symlinked cell is walked where it leads: the harness writes its files there."""
+    def unlisted(exc: OSError) -> None:  # an unlisted directory may hold a link: the caller refuses it
+        raise exc
+
     if not cell.is_dir():
         return []
     links = []
-    for root, dirs, files in os.walk(cell):  # does not follow a symlinked directory: lists it in dirs
+    for root, dirs, files in os.walk(cell, onerror=unlisted):  # does not follow a symlinked directory: lists it in dirs
         here = Path(root)
         if here == cell and "work" in dirs:
             dirs.remove("work")
         links += [here / name for name in (*dirs, *files) if (here / name).is_symlink()]
+        if shared := [here / name for name in files if (here / name).lstat().st_nlink > 1]:
+            raise InputError(f"{shared[0]} is a hard link, so a harness writing it would change its other names "
+                             "too; remove it or give another --work-output-dir")
     return links
 
 
