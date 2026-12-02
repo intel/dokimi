@@ -8,7 +8,6 @@ from __future__ import annotations
 import itertools
 import random
 import re
-from collections.abc import Callable
 from functools import partial
 from pathlib import Path
 
@@ -192,16 +191,24 @@ def test_the_opener_of_a_link_in_the_rows_above_is_looked_up_without_reading_eac
     assert len(read) < 10  # each row is scanned whole: only the characters before the ``]`` itself are read
 
 
-def test_the_opener_of_each_link_of_one_row_is_found_without_reading_the_brackets_before_it() -> None:
-    def every_link(k: int) -> Callable[[], list[bool]]:
+def test_the_opener_of_each_link_of_one_row_is_found_without_reading_the_brackets_before_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[int] = []
+    real = store._escaped
+
+    def counting(text: store._Chars, i: int) -> bool:
+        calls.append(i)
+        return real(text, i)
+
+    monkeypatch.setattr(store, "_escaped", counting)
+    per_close = []
+    for k in (100, 1600):
         row = "[x](a.md) " * k
         text = store._Text(store._Above.of(""), row)
         closes = [i for i, c in enumerate(row) if c == "]"]
-        return lambda: [store._has_opener(text, i) for i in closes]
-
-    ratio, result = growth(every_link, 2000)
-    assert ratio < GROWTH_LIMIT
-    assert all(result)
+        calls.clear()
+        assert all(store._has_opener(text, i) for i in closes)
+        per_close.append(len(calls) / len(closes))
+    assert per_close == [2, 2]  # one call for the close, one for the opener the backwards scan stops at
 
 
 @pytest.mark.parametrize("above, line, close, expected", [
