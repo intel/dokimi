@@ -615,7 +615,7 @@ def _tee_files(args: list[str]) -> list[str]:
     files = []
     options = True
     for word in args:
-        if word in OPERATORS:
+        if word in OPERATORS or re.fullmatch(r"[<>|&();]+", word):
             break
         if options and word == "--":
             options = False

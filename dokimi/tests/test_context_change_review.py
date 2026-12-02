@@ -541,3 +541,10 @@ def test_tee_reports_each_file_to_change_contracts(option, label):
     contract = parse_contract({"actions": {"new": {"change": "add", "file_path": "tests/"}},
                                "rules": [{"forbids": "new"}]})
     assert check_contract(run, contract) == (["forbids: new"] if label == "add" else [])
+
+
+@pytest.mark.parametrize("suffix", ["<<< word", ">(cat)", "|& cat"])
+def test_tee_does_not_treat_shell_syntax_as_extra_output_paths(suffix):
+    from dokimi.context import shell
+
+    assert shell.written_files(f"tee tests/existing.py {suffix}") == ["tests/existing.py"]
