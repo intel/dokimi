@@ -54,6 +54,7 @@ from dokimi.context.contract import check_contract as check_contract
 from dokimi.context.contract import contract_report
 from dokimi.context.contract import load_contract as load_contract
 from dokimi.context.contract import parse_contract as parse_contract
+from dokimi.context.shell_directory import write_directories
 from dokimi.context.trace import TraceError
 from dokimi.eval.stats import _mean as stats_mean
 from dokimi.eval.stats import _pow2_scale as pow2_scale
@@ -240,7 +241,7 @@ def _subagent_directory(content: list[Any], current: str | None) -> str | None:
             continue
         args = block.get("input")
         command = args.get("command") if isinstance(args, dict) else None
-        if isinstance(command, str) and shell.write_directories(shell.split_commands(command), current)[1] is None:
+        if isinstance(command, str) and write_directories(shell.split_commands(command), current)[1] is None:
             return None
     return current
 
@@ -435,7 +436,7 @@ def _bash_events(tool: str, args: dict[str, Any], grain: str,
     command = str(args.get("command") or "")
     parts = shell.split_commands(command)
     masks = _masks(parts)
-    directories, after = shell.write_directories(parts, directory)
+    directories, after = write_directories(parts, directory)
     if grain == "split":
         out = []
         for (seg, _), masked, cwd in zip(parts, masks, directories, strict=True):
@@ -444,11 +445,13 @@ def _bash_events(tool: str, args: dict[str, Any], grain: str,
                 continue
             text = shell.step_text(seg)
             # one step per file a command writes (`sed -i s/a/b/ a.py b.py` edits two files)
-            for written, dynamic in shell.write_targets(seg) or [("", False)]:
+            writes = shell.write_targets(seg)
+            mode = shell.write_mode(seg) if writes else ""
+            for written, dynamic in writes or [("", False)]:
                 ev_input = {**args, "command": text, **({"file_path": written} if written else {})}
                 target = Path(written).name if written else text
                 out.append(Event(tool, f"Bash:{prog}", f"Bash:{prog}({target})", ev_input, masked=masked,
-                                 write=shell.write_mode(seg) if written else "", directory=cwd, dynamic_path=dynamic))
+                                 write=mode, directory=cwd, dynamic_path=dynamic))
         if out:
             return out, after
     prog = shell.program(command)

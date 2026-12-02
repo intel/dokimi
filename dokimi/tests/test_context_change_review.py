@@ -420,7 +420,7 @@ def test_tee_append_with_other_options_modifies_its_target(options):
 
 
 def test_tee_append_like_path_after_end_of_options_is_not_a_flag():
-    assert _changes(("Bash", {"command": "printf x | tee -- tests/a.py -a"})) == ["add"]
+    assert _changes(("Bash", {"command": "printf x | tee -- tests/a.py -a"})) == ["add", "add"]
 
 
 def test_a_tee_to_a_new_file_after_an_append_elsewhere_is_an_add():
@@ -494,6 +494,7 @@ def test_relative_replacement_without_an_init_cwd_is_inconclusive():
 
 def test_nested_background_groups_scan_each_segment_once(monkeypatch):
     from dokimi.context import shell
+    from dokimi.context.shell_directory import write_directories
 
     parts = shell.split_commands("{ " * 40 + "true; " + "} & " * 40 + "echo end")
     calls = 0
@@ -505,7 +506,7 @@ def test_nested_background_groups_scan_each_segment_once(monkeypatch):
         return balance(segment)
 
     monkeypatch.setattr(shell, "_group_balance", counted)
-    shell.write_directories(parts, "/w")
+    write_directories(parts, "/w")
     assert calls <= len(parts)
 
 
@@ -529,3 +530,14 @@ def test_an_edit_with_an_empty_old_string_creates_the_file_so_it_is_an_add(step)
 def test_a_glob_or_tilde_target_is_an_expanded_path_with_no_label(command, expected):
     trace = _trace_in_workspace(("Read", {"file_path": "/w/tests/test_old.py"}), ("Bash", {"command": command}))
     assert [event.change for event in parse_run(trace).events if event.write] == [expected]
+
+
+@pytest.mark.parametrize("option, label", [("", "add"), ("-a", "modify")])
+def test_tee_reports_each_file_to_change_contracts(option, label):
+    run = parse_run(_trace_in_workspace(("Read", {"file_path": "/w/tests/old.py"}),
+                                        ("Bash", {"command": f"printf x | tee {option} tests/old.py 2>/dev/null tests/new.py"})))
+    assert [(e.input["file_path"], e.change) for e in run.events if e.write] == [
+        ("tests/old.py", "modify"), ("tests/new.py", label)]
+    contract = parse_contract({"actions": {"new": {"change": "add", "file_path": "tests/"}},
+                               "rules": [{"forbids": "new"}]})
+    assert check_contract(run, contract) == (["forbids: new"] if label == "add" else [])
