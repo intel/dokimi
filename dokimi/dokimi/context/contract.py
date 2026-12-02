@@ -30,14 +30,23 @@ class Matcher:
     def __call__(self, ev: Event) -> bool:
         return (not self.change or self.change == ev.change) and self.matches_input(ev)
 
-    def matches_input(self, ev: Event) -> bool:
+    def matches_input(self, ev: Event, *, possible_write: bool = False) -> bool:
         if self.tools and ev.tool not in self.tools and ev.kind not in self.tools:
             # a shell write (`sed -i`, `echo > f`, `| tee`) is an edit for a matcher of edit tools; a
             # program whose output is saved (`pytest > log`, `ls > f`) did not edit anything
             if not (ev.tool == "Bash" and ev.input.get("file_path") and set(self.tools) & _WRITE_TOOLS
                     and shell.writes_file(ev.kind.removeprefix("Bash:"))):
                 return False
-        return all(p.search(str(ev.input.get(k, ""))) for k, p in self.patterns.items())
+        return all(self._matches_pattern(ev, key, pattern, possible_write) for key, pattern in self.patterns.items())
+
+    def _matches_pattern(self, ev: Event, key: str, pattern: re.Pattern[str], possible_write: bool) -> bool:
+        raw = str(ev.input.get(key, ""))
+        if pattern.search(raw):
+            return True
+        if not self.change or key not in ("file_path", "notebook_path") or not ev.input.get(key):
+            return False
+        resolved = ev.resolved_path(raw)
+        return possible_write if resolved is None else bool(pattern.search(resolved))
 
 
 def load_contract(path: Path) -> dict[str, Any]:
@@ -126,7 +135,7 @@ def _action_hits(run: Run, matcher: Matcher) -> _ActionHits:
     for index, event in enumerate(run.events):
         if matcher(event):
             hits.known.append(index)
-        elif matcher.change and _unlabelled_write(event) and matcher.matches_input(event):
+        elif matcher.change and _unlabelled_write(event) and matcher.matches_input(event, possible_write=True):
             hits.unlabelled.append(index)
     return hits
 

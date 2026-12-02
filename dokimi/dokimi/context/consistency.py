@@ -80,6 +80,12 @@ class Event:
     dynamic_path: bool = False  # shell expansion may change the displayed file name
     directory: str | None = None  # shell directory for file identity; None when it cannot be placed
 
+    def resolved_path(self, raw: str) -> str | None:
+        """Resolve a captured path against the trace directory when its spelling is known."""
+        if self.dynamic_path or (self.directory is None and not posixpath.isabs(raw)):
+            return None
+        return posixpath.normpath(posixpath.join(self.directory or "", raw))
+
 
 @dataclass
 class Run:
@@ -310,10 +316,10 @@ def label_changes(events: list[Event]) -> None:
             continue
         if ev.failed and ev.tool in _TOOL_WRITES:
             continue
-        if ev.dynamic_path or (ev.directory is None and not posixpath.isabs(raw)):
+        path = ev.resolved_path(raw)
+        if path is None:
             ev.change = "modify" if ev.write == "modify" else ""
             continue
-        path = posixpath.normpath(posixpath.join(ev.directory or "", raw))
         if ev.write:
             ev.change = "add" if ev.write == "replace" and path not in seen else "modify"
             seen.add(path)

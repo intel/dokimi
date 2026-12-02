@@ -49,7 +49,7 @@ def test_contract_distinguishes_unlabelled_writes_from_verdicts(rule, labelled, 
         steps.append(("Bash", {"command": "echo > /w/tests/b.py"}))
     run = parse_run(_trace_in_workspace(*steps), "r")
     result = profile([run], contract)["contract"]
-    assert result["unlabelled_writes"] == ({"r": {"new_test": 1}} if "test" not in rule.values() else {})
+    assert result["unlabelled_writes"] == ({"r": {"new_test": 2}} if "test" not in rule.values() else {})
     assert result["inconclusive_runs"] == inconclusive
     assert result["per_run"] == {"r": violations}
     assert result["conformance_rate"] == (None if inconclusive else float(not violations))
@@ -548,3 +548,16 @@ def test_tee_does_not_treat_shell_syntax_as_extra_output_paths(suffix):
     from dokimi.context import shell
 
     assert shell.written_files(f"tee tests/existing.py {suffix}") == ["tests/existing.py"]
+
+
+@pytest.mark.parametrize("steps, violations, uncertain", [
+    (["cd tests", "echo x > test_new.py"], [], 1),
+    (["cd /w/tests && echo x > test_new.py"], ["forbids: new_test"], 0),
+])
+def test_a_contract_uses_known_write_directories_and_counts_unknown_ones(steps, violations, uncertain):
+    contract = parse_contract({"actions": {"new_test": {"change": "add", "file_path": "tests/"}},
+                               "rules": [{"forbids": "new_test"}]})
+    run = parse_run(_trace_in_workspace(*(("Bash", {"command": step}) for step in steps)), "r")
+    result = profile([run], contract)["contract"]
+    assert result["per_run"] == {"r": violations}
+    assert result["inconclusive_runs"] == uncertain

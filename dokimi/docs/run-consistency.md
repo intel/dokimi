@@ -187,7 +187,8 @@ The label is made from the trace alone, in the order its calls were made:
 * A path is compared after `./` and `..` are resolved. Symlinks, `~`, and an absolute
   and a relative spelling of one file are not matched up unless the trace gives a directory
   for the relative path. A recorded starting directory or a literal `cd <path> &&` can
-  identify Bash writes while `file_path` still matches the captured spelling. A relative replacement without a recorded starting directory or after
+  identify Bash writes. Actions with `change` match either the captured or the resolved
+  spelling of a known path. A relative replacement without a recorded starting directory or after
   an unresolved directory change receives no label. A later Bash call starts at an
   unknown directory if an earlier call may have moved its shell. An explicit `CDPATH`
   that may search other directories makes a bare relative `cd` target unknown.
@@ -204,9 +205,9 @@ with that label, shell writes included. Contracts using `change` require `--shel
 (the default).
 
 Shell variable, glob (`*`, `?`, `[...]`) and leading `~` expansion can leave the target of a replacement unknown, even in a known directory.
-The trace retains the captured path for matching input filters.
-When a replacement has no label, the report counts it for each rule action
-whose tool and input filters it matches. A rule is inconclusive if assigning
+The trace retains the captured path for input filters. When a replacement has no label,
+its unknown path could match any path filter. Its tool and other input filters still
+have to match the action. A rule is inconclusive if assigning
 labels to those writes could change its verdict. The JSON reports
 `unlabelled_writes` by run and action and lists `inconclusive_rules` by run.
 A confirmed violation makes its run nonconforming. Runs with an inconclusive
