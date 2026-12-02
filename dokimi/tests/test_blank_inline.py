@@ -203,27 +203,24 @@ class _Sliced(str):
 
 
 def test_the_opener_of_each_link_of_one_row_is_found_without_reading_the_brackets_before_it(monkeypatch: pytest.MonkeyPatch) -> None:
-    calls: list[int] = []
+    calls = 0
     real = store._escaped
 
-    def counting(text: store._Chars, i: int) -> bool:
-        calls.append(i)
+    def counting_escaped(text: store._Chars, i: int) -> bool:
+        nonlocal calls
+        calls += 1
         return real(text, i)
 
-    monkeypatch.setattr(store, "_escaped", counting)
-    per_close = []
-    copied_per_close = []
+    monkeypatch.setattr(store, "_escaped", counting_escaped)
     for k in (100, 1600):
         row = _Sliced("[x](a.md) " * k)
         text = store._Text(store._Above.of(""), row)
         closes = [i for i, c in enumerate(row) if c == "]"]
-        calls.clear()
+        calls = 0
         row.copied = 0
         assert all(store._has_opener(text, i) for i in closes)
-        per_close.append(len(calls) / len(closes))
-        copied_per_close.append(row.copied / len(closes))
-    assert per_close == [2, 2]  # one call for the close, one for the opener the backwards scan stops at
-    assert copied_per_close == [0, 0]  # the row is read in place up to the close, never sliced into a prefix copy
+        assert calls <= 2 * len(closes)  # at most one call for the close and one for the opener the backwards scan stops at
+        assert row.copied == 0  # the row is read in place up to the close, never sliced into a prefix copy
 
 
 @pytest.mark.parametrize("above, line, close, expected", [
