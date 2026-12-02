@@ -9,12 +9,22 @@ Should you ship the new skill, shorten it, or spend the next afternoon fixing a 
 
 **One example from a real repository.** On eight oneDAL coding tasks run twice with Haiku 4.5, the agent passed the formatting check in **5 of 16 runs** with the original setup. With named formatting and check commands plus one line in the repository instructions, it passed **12 of 16**. Hidden-test passes moved from **11 to 12**. That gives a maintainer a specific reason to keep the change: it helped this agent produce patches that met the formatting requirement. [See the experiment, controls and newer-model results](preparing-a-repository-evidence.md#e1).
 
-## What could you change next?
+## Choose the question you need answered
 
-- **Help the agent find the right skill.** Two skills in your catalog might both sound right for a request. Test them alongside the actual alternatives, see which one gets picked, then try a different description on the same requests. [Test skill selection](features/discovery.md#14-will-it-choose-the-right-skill) · [Find the sentence that changes selection](skill-sensitivity.md).
-- **Trim a skill without guessing what to cut.** Start from a passage the model appears to know already. Compare the full skill with a shorter candidate and check what the model loses before you adopt the edit. [Follow one skill from its first probe through shortening](skill-novelty-walkthrough.md).
-- **Find out why a repository rule had no effect.** A coding agent missed the build instruction again. Check whether the harness loaded the file, fetched it later or truncated it. Then compare task results under different guidance. [Probe your own repository](start/repositories.md#2-check-that-instructions-reach-the-agent) · [Run a repository evaluation](repo-evaluation-contract.md).
-- **Turn a pile of reports into a fix list.** Bring existing catalog, documentation or evaluation findings together. Dokimi ranks the fixes so you can choose the first change to make, using the evidence you already collected. [Build a ranked list of opportunities](opportunities.md).
+| When you are deciding… | What Dokimi shows you |
+|---|---|
+| **Should we ship this context?** | Compare [answers with and without docs, MCP, skills or a profile](evaluating-treatments.md#quick-start). Read the changed answers alongside the aggregate score and cost. For code, [run a task verifier](coding-harnesses.md#plan-one-run-from-a-source-checkout). |
+| **What should I change in this skill?** | [Probe and shorten a skill](features/skills.md). See what the model learned, what it already knew and what a shorter version loses. Check bundled scripts and references before a paid run. |
+| **Why did the agent ignore my tool or skill?** | [Test discovery and selection](features/discovery.md) against real alternatives. [Change a sentence in the description](skill-sensitivity.md) and see which requests switch. |
+| **Does the repository give the agent usable instructions?** | [Find and fix a stale instruction](start/repositories.md#follow-one-finding-through-a-fix), then [check what actually loads and compare task outcomes](features/repositories.md). |
+| **What does our eval suite miss?** | [Build cases from real work](features/eval-design.md), find uncovered needs and skill rules, and identify tasks that are already too easy to distinguish variants. |
+| **Can I trust this score?** | [Check the grading method and judges](features/judging.md). Inspect disagreements and test whether the grader catches a known failure before using it to select a winner. |
+| **Why did this run take more work?** | [Inspect the agent’s trace](features/traces.md) for tool calls, context growth and compaction. Compare repeated runs to see where their paths diverged. |
+| **Did a later change undo the improvement?** | [Compare saved results with a baseline](features/continuous-evaluation.md), [run checks on a PR](pr-command.md) and [rank findings](opportunities.md) to choose the next fix. |
+
+**Already have an artifact?** [Check a documentation snapshot](benchmarking-and-comparison.md#static-documentation-benchmark), [test a release candidate as a consumer](delivery.md), [lint a Claude Code memory directory](memory.md), or [measure a model’s starting knowledge](knowledge-runs.md). For a completed or interrupted experiment, [open its plan, recorded cells and scorecard](run-directories.md#subjects-run).
+
+[Browse every illustrated feature and its limits](features/README.md) · [Install Dokimi](start/README.md#install) · [Bring your own evaluation content](external-content.md)
 
 ## Try a check on a bundled skill
 
@@ -26,18 +36,7 @@ python cli.py skill check --root data/skills fastcontext
 
 The checker reads the skill locally and prints `description-no-when` for this fixture. Its description names the capability but gives the agent no explicit cue for when to select it. You can act on that finding without an API key. To find out whether a revised description changes real selections, [test it against competing skills](features/discovery.md#14-will-it-choose-the-right-skill).
 
-## Start with your task
-
-| What do you want to find out? | What you need and what you get |
-|---|---|
-| [Did documentation quality change?](benchmarking-and-comparison.md#static-documentation-benchmark) | Score a local documentation tree for coverage, freshness, readability and runnable examples. Save the snapshot to compare the next revision. |
-| [Do docs, an MCP source or a skill improve answers?](evaluating-treatments.md) | Give the same questions to a model with and without the context. Compare the judged answers against baseline. |
-| [Which passages in a skill are worth revisiting?](skill-novelty.md#plan-a-first-measurement) | Probe a model with and without the skill. Inspect the annotated passages where answers improved or degraded. |
-| [Does guidance improve coding task completion?](coding-harnesses.md#plan-one-run-from-a-source-checkout) | Run the same executable tasks under each condition and compare verifier pass rates. |
-| [Do repository instructions match the code?](start/repositories.md#follow-one-finding-through-a-fix) | Scan the paths, symbols and commands named in guidance files and review findings at their source. |
-| [What filled the agent’s context window?](features/traces.md#35-inspect-the-context-window) | Inspect a recorded Claude Code trace to see startup load, tool results and compaction. |
-
-[Install Dokimi](start/README.md#install) · [Bring your own evaluation content](external-content.md) · [Browse all features](features/README.md)
+<a id="start-with-your-task"></a>
 
 For a workflow from setup through interpretation, choose a guide for [skill authors](start/skills.md), [repository maintainers](start/repositories.md), [evaluators](start/experiments.md), [automation and CI](start/automation.md), or [contributors](start/contributors.md).
 
@@ -79,5 +78,3 @@ The illustrations explain examples, not measured results. Feature cards distingu
 <a id="extending-dokimi"></a>
 
 [Features in development](development/README.md) describes the work underway and its limits; [known limitations](development/limitations.md) helps interpret current results.
-
-[Evaluate a shipped product](delivery.md) covers release contracts and paired AX scans for a binary-only delivery.

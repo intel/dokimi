@@ -20,6 +20,8 @@ When guidance or models change, revisit the evidence behind the last decision. C
 
 Inspect persisted run artifacts, reports and dashboards without rerunning the model, keeping source and configuration provenance; resume and re-render only where the selected track supports them. Gate a Q&A eval file against a saved baseline with `dokimi baseline compare --max-context-drop/--max-lift-drop` in your own CI job, and compare repository task batches with `dokimi repo compare --baseline <arm>` (or `<batch>/<arm>`); the reusable `repo-eval.yml` workflow runs `eval check --schema-only`, `repo scan` and `eval check` only. The broader record/revalidate lifecycle is not one complete shipped workflow.
 
+For a subject with a suite, [open the subject run directory](../run-directories.md#subjects-run). Compare the plan with the recorded cells before reading the scorecard. A finished work cell carries its verifier verdict, a dry-run work cell is `not_run`, and cells already recorded are kept if a later cell stops. This lets you tell an incomplete run from a completed run with failing tasks.
+
 **Input:** Stored run artifacts readable by the selected report reader, a saved baseline, comparable candidate results and explicit regression thresholds.
 
 **Scope and limits:** Support varies by track; unified JSON envelope on main ([#590](https://github.com/intel/dokimi/pull/590) (merged)). Baseline gates and the reusable no-model CI workflow are on main; full record/revalidate in [#318](https://github.com/intel/dokimi/issues/318)/[#121](https://github.com/intel/dokimi/issues/121)/[#138](https://github.com/intel/dokimi/issues/138).

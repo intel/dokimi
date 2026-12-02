@@ -56,6 +56,8 @@ dokimi repo reach /path/to/your/repository --harness claude-code --model YOUR_MO
 
 Prepare the repository's task manifest, environment, reference solutions and graders using the [repository evaluation contract](../repo-evaluation-contract.md). Before paid agent runs, check the manifest with `dokimi eval check --schema-only /path/to/your/repository`, then run `dokimi eval check /path/to/your/repository` (it needs Docker and an `image` in the manifest) to confirm that each task fails untouched and passes with its reference solution. Compare guidance conditions on the same tasks; use the [rule ledger](../rule-ledger.md) to retain reasons for instructions.
 
+If validation reports `guidance file not scanned`, inspect the matched link. A link to a directory or a link loop cannot supply the guidance file the manifest expects. If validation at a pinned commit reports a missing patch beneath a submodule, check where the patch is stored: the parent commit records the submodule revision and does not contain its files.
+
 **Result:** task outcomes and comparison evidence. Without tasks, report a static/loading review, not an outcome improvement.
 
 **Done when:** actionable guidance findings are resolved or explained, loading is tested for the chosen harness, and any claimed improvement is backed by representative task comparisons.
