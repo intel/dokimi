@@ -108,7 +108,7 @@ class _Splitter:
         self.paren = True
         top = self.opened[-1:]
         if self.script[i] == "(":
-            arithmetic = self.script[i - 2:i] == "$("  # ``$((``: its text is an expression, with no ``case``
+            arithmetic = self.script[i - 2:i] == "$(" or self.script[i - 1:i] == "(" and top == ["("]  # ``$((`` and ``((``: the text is an expression, with no ``case``
             self.opened.append("$(" if self.script[i - 1:i] == "$" else "((" if arithmetic else "(")
         elif top not in ([], ["case"]):
             self.opened.pop()

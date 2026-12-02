@@ -146,5 +146,33 @@ def test_the_word_case_after_a_command_in_a_substitution_opens_no_case() -> None
     assert [p.text for p in split_script("echo $(echo case x) && rm y")] == ["echo $(echo case x)", "rm y"]
 
 
+def test_an_arithmetic_command_with_a_variable_named_case_opens_no_case() -> None:
+    text = 'echo "$( ((case + 1)); echo ok)" "$(rm -rf /)"'
+    assert risks._double_quoted_substitutions(text) == [" ((case + 1)); echo ok", "rm -rf /"]
+    assert core._substitutions("echo $( ((case + 1)); echo ok) $(rm y) && ls") == "echo $_ $_ && ls"
+    assert substitution_end("$( ((case + 1)); echo ok) x", 2) == len("$( ((case + 1)); echo ok)")
+    assert probes._substitutions('echo "$( ((case + 1)); echo ok)" "$(rm y)"')[0] == [" ((case + 1)); echo ok", "rm y"]
+
+
+def test_an_escaped_or_single_quoted_semicolon_before_case_opens_no_case_in_a_probe_part() -> None:
+    assert ["nproc"] in probes.command_stages(r"echo $(echo \;case x in x) | nproc")
+    assert ["nproc"] in probes.command_stages("echo $(echo ';case x in x') | nproc")
+    codes, rest = probes._substitutions(probes._mask(r"echo $(echo \;case x in x) && rm y"))
+    assert len(codes) == 1 and "rm y" not in codes[0]
+    assert rest == "echo _substitution_ && rm y"
+
+
+def test_a_semicolon_in_double_quotes_still_opens_the_case_after_it_in_a_probe_part() -> None:
+    assert probes._substitutions('echo "$(echo a;case x in x) echo b;; esac)" && rm y') == (
+        ["echo a;case x in x) echo b;; esac"],
+        'echo "_substitution_" && rm y',
+    )
+
+
+def test_a_masked_semicolon_in_each_kind_of_quote_is_restored() -> None:
+    text = r"""echo "a;b&c|d" 'e;f' g\;h"""
+    assert probes._restore(probes._mask(text)) == text.replace("\\;", ";")
+
+
 def test_an_empty_substitution_ends_at_its_own_paren_in_a_probe_part() -> None:
     assert probes._substitutions("echo $() && rm y") == ([""], "echo _substitution_ && rm y")
