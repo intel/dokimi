@@ -43,6 +43,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterator, Sequence
 
+from dokimi.code_spans import CodeSpan
 from dokimi.skills.loader import VENDORED_DIR_NAMES
 
 from .command_dirs import cwd_at, cwds, join_dir, provided
@@ -215,7 +216,7 @@ def _prohibited(before: str) -> bool:
     return True
 
 
-def _unprohibited_spans(para: str) -> Iterator[re.Match[str]]:
+def _unprohibited_spans(para: str) -> Iterator[CodeSpan]:
     """The code spans of one paragraph that no prohibition governs, reading each stretch of text once."""
     end = 0
     carried = ""  # a prohibition that reached the previous span stands before this one as ``never `x` ``
