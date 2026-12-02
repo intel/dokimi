@@ -102,6 +102,7 @@ from .allowed_tools import RISKY_COMMAND_CODES, tool_names, grants_unrestricted_
 from .content_checks import content_findings, skill_md_content_findings
 from .frontmatter_shape import keeps_load_error, opens_frontmatter
 from .bundle_findings import bundle_findings
+from .eval_naming import eval_naming_findings
 from .finding_lines import key_line
 from .findings import Finding, SkillReview, state_of  # noqa: F401 (state_of: re-exported, it lived here)
 from .listing import entry_chars, in_field
@@ -154,6 +155,7 @@ FINDING_CODES = (
     "description-too-long",
     "description-when-not-checked",
     "duplicate",
+    "evals-name-skill",
     "frontmatter-parse",
     "frontmatter-unknown-key",
     "hidden-unicode",
@@ -704,6 +706,7 @@ def review_skills(
             review = SkillReview(findings=findings, disable_model_invocation=hidden)
             review.findings += bundle_findings(skill, entry.source_root)
             review.findings += _body_findings(skill)
+            review.findings += eval_naming_findings(skill.path.parent, skill.name)
             unlisted: dict[str, list[str]] = {"command": [], "content": [], "script": []}
             review.findings += [
                 Finding("warn", code, message)

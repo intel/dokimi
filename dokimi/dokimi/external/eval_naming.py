@@ -1,0 +1,141 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""Eval prompts that name their own skill, and the implicit queries derived from them.
+
+A skill-creator ``evals/evals.json`` whose prompts say "Use $my-skill to ..." scores what the
+skill's content does once it is loaded, but never whether the agent loads it: the prompt hands
+the agent the answer. :func:`eval_naming_findings` reports such a set on ``catalog check``
+(``evals-name-skill``), and :func:`derive_queries` strips the name and its lead-in so the same
+prompts can probe triggering (``eval triggers derive``). Both are free: no model is called.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Optional
+
+from .findings import Finding
+
+CODE = "evals-name-skill"
+EVALS_FILE = Path("evals") / "evals.json"
+
+
+def _variants(name: str) -> list[str]:
+    """The ways a prompt spells the skill: ``my-skill``, ``my skill``, ``my_skill``."""
+    base = name.strip().lower()
+    return sorted({base, base.replace("-", " "), base.replace("_", " "), base.replace("_", "-")})
+
+
+def _mention(name: str) -> str:
+    """A regex for one mention of *name*: an optional ``$``/``/``/``@`` sigil, whole words only."""
+    alts = "|".join(re.escape(v).replace(r"\ ", r"[\s_-]+") for v in _variants(name))
+    return rf"[$/@]?(?<![\w-])(?:{alts})(?![\w-])"
+
+
+def names_skill(text: str, name: str) -> bool:
+    """Whether *text* names the skill *name* (case-insensitive, whole words)."""
+    return bool(name.strip()) and re.search(_mention(name), text, re.IGNORECASE) is not None
+
+
+_VERBS = r"use|using|invoke|invoking|run|apply|applying|call|load|with|via|through"
+_VERB = rf"(?:please\s+)?(?:{_VERBS})"
+
+
+def strip_skill_name(text: str, name: str) -> str:
+    """*text* with every mention of the skill and its lead-in removed.
+
+    ``Use $my-skill to add a test`` -> ``Add a test``; ``Fix the build using the my-skill skill.``
+    -> ``Fix the build.``. A mention with no lead-in is removed with its ``skill`` suffix.
+    """
+    mention = _mention(name)
+    skill = r"(?:\s+(?:skill|agent\s+skill))?"
+    lead = rf"^\s*{_VERB}\s+(?:the\s+)?{mention}{skill}\s*(?:to\s+|in\s+order\s+to\s+|and\s+|[,:;.-]\s*|$)"
+    out = re.sub(lead, "", text, flags=re.IGNORECASE)  # anchored at ^: one match at most
+    tail = rf"[\s,]*\b(?:{_VERBS})\s+(?:the\s+)?{mention}{skill}"
+    out = re.sub(tail, "", out, flags=re.IGNORECASE)
+    out = re.sub(rf"(?:the\s+)?{mention}{skill}", "", out, flags=re.IGNORECASE)
+    out = re.sub(r"\s+([,.;:!?])", r"\1", re.sub(r"[ \t]{2,}", " ", out)).strip(" ,;:-")
+    return out[:1].upper() + out[1:]
+
+
+@dataclass
+class EvalSet:
+    """The prompts of one ``evals.json`` and the skill it is for."""
+
+    path: Path
+    skill: str
+    prompts: list[tuple[str, str]]  # (eval id, prompt)
+
+    @property
+    def named(self) -> list[tuple[str, str]]:
+        return [(i, p) for i, p in self.prompts if names_skill(p, self.skill)]
+
+
+def read_eval_set(path: Path, skill: Optional[str] = None) -> EvalSet:
+    """Read a skill-creator ``evals.json`` (or a skill directory holding ``evals/evals.json``).
+
+    The skill is *skill*, else the file's ``skill_name``, else the directory above ``evals/``.
+    Raises ``ValueError`` when the file is not an evals.json or names no skill.
+    """
+    path = Path(path)
+    if path.is_dir():
+        path = path / EVALS_FILE
+    try:
+        data: Any = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError) as exc:
+        raise ValueError(f"{path}: cannot read an evals.json ({exc})") from exc
+    if not isinstance(data, dict) or not isinstance(data.get("evals"), list):
+        raise ValueError(f"{path}: not a skill-creator evals.json (no `evals` list)")
+    parent = path.resolve().parent
+    name = skill or str(data.get("skill_name") or "").strip() or (
+        parent.parent.name if parent.name == "evals" else "")
+    if not name:
+        raise ValueError(f"{path}: no skill_name and no <skill>/evals/ directory; cannot tell which skill it tests")
+    prompts = [(str(row.get("id", i)), row["prompt"]) for i, row in enumerate(data["evals"])
+               if isinstance(row, dict) and isinstance(row.get("prompt"), str) and row["prompt"].strip()]
+    return EvalSet(path=path, skill=name, prompts=prompts)
+
+
+def eval_naming_findings(skill_dir: Path, name: str) -> list[Finding]:
+    """``evals-name-skill`` when most prompts of the skill's ``evals/evals.json`` name the skill.
+
+    A set where a few prompts name it still tests triggering with the rest, so the warning fires
+    only when more than half do; the message gives the count. A missing
+    or unreadable file gives no finding (the eval commands report that one).
+    """
+    path = Path(skill_dir) / EVALS_FILE
+    if not path.is_file():
+        return []
+    try:
+        evals = read_eval_set(path, skill=name)
+    except ValueError:
+        return []
+    named, total = len(evals.named), len(evals.prompts)
+    if named * 2 <= total:  # an empty set (0 <= 0) gives no finding
+        return []
+    return [Finding("warn", CODE,
+                    f"{named} of {total} eval prompts in {EVALS_FILE.as_posix()} name the skill; they test "
+                    "explicit invocation only, never whether it triggers. `dokimi eval triggers derive` "
+                    "writes the same prompts with the name stripped (free, no model)",
+                    path=EVALS_FILE.as_posix())]
+
+
+def derive_queries(evals: EvalSet) -> list[dict[str, Any]]:
+    """One implicit query per prompt: ``id``, ``text`` (name stripped), ``source_text``, ``stripped``.
+
+    ``stripped`` is False for a prompt that did not name the skill (kept as written); a prompt
+    that still names it after stripping (a spelling the stripper does not know) has ``still_named``.
+    """
+    rows = []
+    for eid, prompt in evals.prompts:
+        named = names_skill(prompt, evals.skill)
+        text = strip_skill_name(prompt, evals.skill) if named else prompt
+        if not text:
+            continue
+        rows.append({"id": f"{evals.skill}-{eid}", "text": text, "source_text": prompt, "stripped": named,
+                     "still_named": names_skill(text, evals.skill)})
+    return rows

@@ -787,6 +787,8 @@ def register(sub, positive_int, eval_sub) -> None:
                   help="warn: exit 1 if any query names a skill, keeps exam framing, or has an unresolved @field label")
     ts_p.add_argument("--out", required=True, help="Output JSON path")
     ts_p.set_defaults(func=cmd_catalog_trigger_set)
+    from dokimi.commands import eval_triggers_derive
+    eval_triggers_derive.register(triggers_sub)
 
     from dokimi.commands import catalog_probe, catalog_provenance
 

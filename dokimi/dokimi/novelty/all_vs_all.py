@@ -16,6 +16,7 @@ import math
 from collections import Counter
 from pathlib import Path
 
+from .boundaries import boundaries
 from .client import LLMClient
 from .query_overlap import shared_query_counts
 from .routing import (
@@ -159,7 +160,9 @@ def all_vs_all(candidates: list[Candidate], queries_by_skill: dict[str, list[str
         model arm also records ``model``, ``seed``, ``repeats``, ``noise`` (always an object: as
         :func:`dokimi.novelty.routing.repeat_noise` reports it, pooled over every skill's queries,
         with ``n_repeats`` 1 and null agreement for one repeat), ``n_failed``, ``n_abstained`` and
-        ``first_error``. With repeats the model arm's counts are calls, one per query per repeat.
+        ``first_error``. Each arm also holds ``boundaries``
+        (:func:`dokimi.novelty.boundaries.boundaries`): pairs of skills that take a large share of
+        each other's queries, with the words both descriptions use. With repeats the model arm's counts are calls, one per query per repeat.
         When ``acceptable`` names at least one alternative for a query, each arm also holds
         ``acceptable_rate`` per gold skill (a pick that is the gold or one of the query's
         alternatives, over the same scored queries as ``own_rate``), and the rows of such a query
@@ -192,6 +195,10 @@ def all_vs_all(candidates: list[Candidate], queries_by_skill: dict[str, list[str
     if client is not None:
         result["model"] = _model_arm(candidates, queries_by_skill, names, client, seed, repeats,
                                      alternatives)
+    descriptions = {c.name: c.description for c in candidates}
+    for arm in ("lexical", "model"):
+        if arm in result:
+            result[arm]["boundaries"] = boundaries(result[arm]["confusion"], descriptions, result["tied_groups"])
     return result
 
 
