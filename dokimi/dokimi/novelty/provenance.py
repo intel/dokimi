@@ -42,11 +42,12 @@ def same_vendor_warning(record: dict) -> str | None:
 
 def extractor_vendor_warning(extractor_model: str, answerer_model: str) -> str | None:
     """The warning for an answer key written by the answerer's vendor, or ``None``."""
-    record = vendor_record(extractor_model, answerer_model)
-    if not record["same_vendor"]:
+    extractor_vendor = vendor_of(extractor_model)
+    answerer_vendor = vendor_of(answerer_model)
+    if extractor_vendor == UNKNOWN_VENDOR or extractor_vendor != answerer_vendor:
         return None
     return (f"the extractor ({extractor_model}) and the answerer ({answerer_model}) are both "
-            f"{record['answerer_vendor']} models: the answer key may favour answers from the same vendor."
+            f"{extractor_vendor} models: the answer key may favour answers from the same vendor."
             " Pass --extract-model with a model from another vendor.")
 
 
