@@ -294,6 +294,7 @@ class _Cases:
         self.command = True
         self.headed: list[bool] = []  # per open block: its header's `in` was read
         self.subjects: list[bool] = []  # per open block: its subject word is not read yet, so an `in` is the subject
+        self.function = 0  # 2 after a command-position `function`, 1 after the name that follows it
         self.first = False  # the last word read was the `in` that opens a block's patterns: an `esac` next is no pattern
         self.tick = False  # a backtick substitution is open: its closing backtick is no command position
         self.timing = False  # the last word read was a command-position `time`: `-p` keeps the command position
@@ -314,7 +315,9 @@ class _Cases:
         if subject:
             self.subjects[-1] = False
         timing, self.timing = self.timing, self.command and word == "time"
-        word = "" if self.glued(text, j) else word  # the rest of a word that began with a quote, expansion or closing backtick: `in` of `"x"in`
+        word = "" if self.glued(text, j) or (word == "]]" and after not in " \t\n;&|<>()") else word  # the rest of a word that began with a quote, expansion or closing backtick (`in` of `"x"in`), or a `]]` that goes on as `]]$x`
+        defining, self.function = self.function, 2 if self.command and word == "function" else max(self.function - 1, 0)
+        self.command = self.command or (defining == 1 and word == "{")  # `function f {`: the brace after the name opens the body
         in_test = bool(self.tests) and d - self.tests[-1] == self.groups[-1]
         if self.arith or (in_test and word != "]]"):  # `case` is a variable in `$((...))` and an operand in `[[ ... ]]`
             pass
@@ -376,7 +379,7 @@ class _Cases:
         pattern = self.reading_patterns(d)  # a `|` here separates patterns
         self.switch(ch)
         self.tick = self.tick != (ch == "`")
-        self.command = ch in ";&(\n" or (ch == "`" and self.tick) or (ch == "|" and not pattern) or (self.command and ch.isspace()) or (ch == ")" and in_case)
+        self.command = ch in ";&(\n" or (ch == "`" and self.tick) or (ch == "|" and not pattern) or (self.command and ch.isspace()) or (ch == ")" and (in_case or _empty_parens(text, j)))  # `f() { ...; }`: the function body follows
         if ch == ")" and self.depths[-1:] == [d - 1] and d not in self.subs:  # not the `)` of a `$(` nested in an arm
             self.command = True  # after a pattern `(x)` a command word follows
         if ch == ")" and pattern:
@@ -405,6 +408,14 @@ class _Cases:
         else:
             self.saved.append(((self.depths, self.patterns, self.headed, self.subjects, self.tests, self.groups, self.arith, self.frames), self.first))
             self.depths, self.patterns, self.headed, self.subjects, self.tests, self.groups, self.arith, self.frames, self.first = [], [], [], [], [], [], [], [], False
+
+
+def _empty_parens(text: str, j: int) -> bool:
+    """Whether the ``)`` at ``j`` closes a ``(`` with only blanks between and no ``$`` before it, as in ``f()`` or ``f ( )``, not ``$()``."""
+    k = j - 1
+    while k > 0 and text[k] in " \t":
+        k -= 1
+    return text[k] == "(" and text[k - 1:k] != "$"
 
 
 def _quoted_step(text: str, j: int, quote: str) -> int:
