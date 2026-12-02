@@ -482,6 +482,10 @@ deterministic checks on it; `dokimi memory lint`. Guide: [memory.md](memory.md).
   never ends the process. `cli.main` prints `Error: <message>` and exits 2; exit 1 stays
   the verdict of a gate. `tests/test_import_architecture.py` allows an exit only in the
   frontend.
+- `dokimi/pattern_glob.py` — `expand(pattern)`, the one expansion of a path pattern the user gives (`trace
+  consistency --arm`, the session paths of `trace prefilter`, `skill novelty ground --header` and
+  `--shared-lib`). It matches as `glob.glob(pattern, recursive=True)` does, sorted, but a directory the pattern
+  has to list and cannot raises its `OSError` where `glob` skips it; the commands turn that into an `InputError`.
 - `dokimi/llm.py` — the entry point for LLM calls. `LLM` (one model at one provider:
   `complete`/`ask`/`chat`, retry, the response cache, usage) sits on one
   adapter seam: `LiteLLMAdapter` in production, `FakeAdapter` in tests (the

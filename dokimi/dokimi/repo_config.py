@@ -496,7 +496,7 @@ def _skill_dirs(data: dict[str, Any], root: Path) -> list[str]:
     """Repository-relative directories matched by ``defaults.skills``; files do not count."""
     rels: set[str] = set()
     for pattern in _as_list((data.get("defaults") or {}).get("skills")):
-        for match in _glob_paths(root, _glob(pattern, "defaults.skills")):
+        for match in _glob_paths(root, _glob(pattern, "defaults.skills"), strict=True):
             if match.is_dir():  # an OSError here is turned into ConfigError by the caller
                 rels.add(match.relative_to(root).as_posix())
     return sorted(rels)

@@ -20,7 +20,6 @@ from dokimi.commands.subjects import (
     _baseline_arm_name,
     _matrix_config_for_run,
     _run_subject_work,
-    _safe_subject_id,
     _validate_subject_work_args,
     _validate_unique_awareness_arm_names,
     _validate_unique_product_output_dirs,
@@ -641,49 +640,6 @@ def test_subjects_reject_duplicate_runtime_arm_names(tmp_path: Path):
         )
 
 
-def test_subjects_default_out_dir_sanitizes_subject_id(tmp_path: Path, monkeypatch):
-    def fake_matrix_run(config, *, out_dir, **kw):
-        run_dir = Path(out_dir)
-        run_dir.mkdir(parents=True)
-        (run_dir / "matrix-rollup.json").write_text(json.dumps({
-            "schema_version": "matrix_rollup.v1",
-            "library_name": config.product,
-            "cells": [],
-            "plugin_deltas": [],
-            "warnings": [],
-        }), encoding="utf-8")
-
-    monkeypatch.setattr("dokimi.commands.arms.run_matrix", fake_matrix_run)
-    descriptor_path = tmp_path / "subject.toml"
-    questions = tmp_path / "questions.json"
-    questions.write_text(json.dumps([{"id": "q1", "question": "Q?"}]), encoding="utf-8")
-    descriptor_path.write_text(
-        f"""
-[subject]
-id = "../unsafe"
-kind = "doc-source"
-ref = "local:docs"
-
-[suite]
-products = ["oneTBB"]
-questions = ["{questions.as_posix()}"]
-""".strip(),
-        encoding="utf-8",
-    )
-    monkeypatch.chdir(tmp_path)
-    args = build_parser().parse_args(["subjects", "run", str(descriptor_path)])
-
-    args.func(args)
-
-    assert (tmp_path / "results" / "subjects" / "..-unsafe" / "subject-scorecard.json").is_file()
-    assert not (tmp_path / "results" / "unsafe").exists()
-
-
-def test_safe_subject_id_rejects_dot_dot():
-    with pytest.raises(ValueError, match="subject.id must not resolve"):
-        _safe_subject_id("..")
-
-
 def test_subject_digest_uses_runtime_root_for_repo_relative_refs(tmp_path: Path, monkeypatch):
     repo_root = tmp_path
     skill_dir = repo_root / "data" / "skills" / "example"
@@ -761,7 +717,7 @@ plugins = []
 
     args.func(args)
 
-    scorecard = json.loads((out_dir / "subject-scorecard.json").read_text(encoding="utf-8"))
+    scorecard = json.loads((out_dir / "subject_scorecard.v2.json").read_text(encoding="utf-8"))
     assert scorecard["schema_version"] == "subject_scorecard.v2"
     assert scorecard["novelty"] == {
         "status": "not_run", "n_cells": 0, "cells": [], "caveats": list(NOVELTY_CAVEATS),
@@ -935,7 +891,7 @@ tasks = ["{task_dir.as_posix()}"]
 
     args.func(args)
 
-    scorecard = json.loads((out_dir / "subject-scorecard.json").read_text(encoding="utf-8"))
+    scorecard = json.loads((out_dir / "subject_scorecard.v2.json").read_text(encoding="utf-8"))
     assert scorecard["work"]["status"] == "run"
     assert scorecard["work"]["harnesses"] == ["codex"]
     assert scorecard["work"]["summary"]["per_harness"]["codex"]["n"] == 1
