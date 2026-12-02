@@ -141,7 +141,7 @@ def _claude_stream_json(raw: str, workdir: str | None, cwd: str = "") -> Transcr
     _settle_bash(out, stream.bash.values())
     _settle_grep(out, stream)
     trace = parse_trace(raw)
-    main = trace.main_calls()
+    main = trace.main_calls()  # the first call, measured or not: the baseline is never a later prompt
     out.first_prompt_tokens = main[0]["prompt_tokens"] if main else None
     out.events.extend(claude_events(trace, start))
     if out.usage_scope:  # the result's totals, closed against the turns of the same scope
