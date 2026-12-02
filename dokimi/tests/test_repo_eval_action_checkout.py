@@ -198,6 +198,15 @@ def test_scan_and_tasks_check_install_the_package_commit_validate_gated() -> Non
     assert workflow["jobs"]["validate"]["outputs"]["dokimi-sha"] == "${{ steps.dokimi.outputs.sha }}"
 
 
+def test_a_matrix_job_name_holds_no_matrix_expression() -> None:
+    # A job skipped by its `if:` never expands its matrix, and GitHub then lists the raw expression in its name.
+    jobs = _load(REPO_EVAL)["jobs"]
+    matrix_jobs = {job_id: job for job_id, job in jobs.items() if "matrix" in job.get("strategy", {})}
+    assert "tasks-check" in matrix_jobs
+    for job_id, job in matrix_jobs.items():
+        assert "matrix." not in str(job.get("name", "")), job_id
+
+
 def test_every_checkout_in_repo_eval_keeps_no_credentials() -> None:
     # The checkouts sit in jobs that run the checked-out task code: the token must not stay in .git/config.
     checkouts = [(job_id, step) for job_id, job in _load(REPO_EVAL)["jobs"].items()
