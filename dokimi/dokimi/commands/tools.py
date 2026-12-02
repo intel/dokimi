@@ -12,7 +12,7 @@ import os
 import sys
 import time
 from pathlib import Path
-from typing import Callable
+from typing import Callable, NoReturn
 
 from dokimi.cli_model_ref import add_model_flag
 from dokimi import cli_flags
@@ -107,16 +107,31 @@ def _write_items(path: str, items: list) -> None:
 def _save_result(data: dict, path: str) -> None:
     """Save the tool_preference artifact to ``path``. An unwritable path exits 2 naming it; a payload
     the schema rejects exits 1."""
+    from dokimi.artifacts import ArtifactValidationError
+
+    try:
+        _write_result(data, path)
+    except ArtifactValidationError as exc:
+        _rejected(exc)
+
+
+def _write_result(data: dict, path: str) -> None:
+    """Save the tool_preference artifact to ``path``. An unwritable path exits 2 naming it; a payload the
+    schema rejects raises :class:`~dokimi.artifacts.ArtifactValidationError`."""
     from dokimi.artifacts import ArtifactValidationError, save_artifact
 
     try:
         save_artifact("tool_preference", data, path)
-    except ArtifactValidationError as exc:  # the path was writable; the payload failed the schema
-        print(f"Error: tool_preference artifact rejected: {exc}", file=sys.stderr)
-        raise SystemExit(1) from None
+    except ArtifactValidationError:  # the path was writable; the payload failed the schema
+        raise
     except (OSError, ValueError) as exc:  # unwritable path, including an empty one (pathlib ValueError)
         print(f"Error: cannot write {path}: {exc}", file=sys.stderr)
         raise SystemExit(EXIT_USAGE) from None
+
+
+def _rejected(exc: Exception) -> NoReturn:
+    print(f"Error: tool_preference artifact rejected: {exc}", file=sys.stderr)
+    raise SystemExit(1) from None
 
 
 def _check_out_json_writable(path: str) -> None:
@@ -211,6 +226,7 @@ def _probe_in_run(args: argparse.Namespace, doc: dict, items: list, factors: lis
     per call as it ends, the tool_preference.v1 artifact; a --max-usd stop ends the run ``incomplete`` with
     its reason. The document and where it was saved."""
     from dokimi import tool_preference as tp
+    from dokimi.artifacts import ArtifactValidationError
     from dokimi.runs.rundir import open_run
     from dokimi.runs.scan import runs_root
     from dokimi.spend import SpendCapReached
@@ -222,12 +238,14 @@ def _probe_in_run(args: argparse.Namespace, doc: dict, items: list, factors: lis
             data = _probe(args, doc, items, factors,
                           on_result=lambda r: tp.record_result(run, by_id[r["item_id"]], r, args.model))
             where = str(run.artifact_path("tool_preference"))
-            _save_result(data, where)
+            _write_result(data, where)  # a rejected payload ends the run failed, not by its cells
             stop = _budget_stop(args, data)
             if stop is not None:  # rundir records this stop's reason in run.json; _report exits 3
                 raise SpendCapReached(stop[1], reason=stop[0])
     except SpendCapReached:
         pass
+    except ArtifactValidationError as exc:
+        _rejected(exc)
     return data, where
 
 

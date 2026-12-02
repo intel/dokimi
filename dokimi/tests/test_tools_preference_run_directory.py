@@ -139,6 +139,29 @@ def test_a_failed_call_is_an_infra_error_and_all_failed_exits_1(cwd, monkeypatch
     assert {(c["status"], c["detail"]) for c in result["cells"]} == {("infra_error", "RuntimeError: model refused")}
 
 
+def test_a_rejected_artifact_ends_the_run_failed(cwd, monkeypatch):
+    """docs/run-directories.md: "raises any other error, or exits with another code | failed | error"; a
+    tool_preference.v1 the schema rejects leaves no artifact, so the run is not complete by its cells."""
+    import dokimi.artifacts as artifacts
+
+    real = artifacts.save_artifact
+
+    def reject_the_artifact(kind, data, path, **kw):
+        if kind == "tool_preference":
+            raise artifacts.ArtifactValidationError("results: not an array")
+        return real(kind, data, path, **kw)
+
+    monkeypatch.setattr(llm, "chat_completion", _first_twin)
+    monkeypatch.setattr(artifacts, "save_artifact", reject_the_artifact)
+    with refusal() as out:
+        _run(monkeypatch, "--reps", "1", "--out-dir", "out")
+
+    assert out.code == 1 and "Error: tool_preference artifact rejected: results: not an array" in out.err
+    record = load_artifact("run", cwd / "out" / "run.json")
+    assert (record["status"], record["stop"]["reason"]) == ("failed", "error")
+    assert "ArtifactValidationError" in record["stop"]["detail"]
+
+
 def test_ctrl_c_records_the_calls_that_ended_without_waiting_for_one_in_flight(cwd, monkeypatch):
     """docs/run-directories.md: "gets Ctrl-C | incomplete | interrupted | the cells left are not_run"; `tools
     preference`: "no queued call starts and the run is recorded without waiting for the calls in flight"."""
