@@ -309,6 +309,12 @@ def _manifest_entry(args: argparse.Namespace, eval_data: dict) -> Tuple[dict, di
     return entry, _read_json_object(Path(entry["path"]))
 
 
+def _has_entry(name: str) -> bool:
+    """Whether the manifest holds an entry saved under ``name``: one saved as ``baseline:NAME`` before that prefix
+    named a runs baseline is still read by its name."""
+    return any(b["name"] == name for b in _baseline_manifest()["baselines"])
+
+
 def _pointed_entry(ref: str) -> Tuple[dict, dict]:
     """``baseline:NAME``: the eval artifact of the run a runs baseline points to (docs/runs.md), as an entry like
     the manifest's, saved when the pointer was, and the eval it holds. The manifest is not read."""
@@ -372,7 +378,7 @@ def cmd_baseline_compare(args: argparse.Namespace) -> None:
     eval_data = _read_json_object(eval_path)
     from dokimi.runs.baseline import is_ref
 
-    if args.baseline and is_ref(args.baseline):
+    if args.baseline and is_ref(args.baseline) and not _has_entry(args.baseline):
         entry, baseline_data = _pointed_entry(args.baseline)
     else:
         entry, baseline_data = _manifest_entry(args, eval_data)

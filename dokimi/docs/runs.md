@@ -312,7 +312,7 @@ its kind in the run the baseline points to, under the runs root:
 | `arms plugin-delta --baseline` | the `arms.v1` artifact |
 | `docs compare --baseline` | the `docs_run.v1` snapshot (`docs check` writes it to `baselines/` unless `--out` puts it under the root) |
 | `repo scan --baseline` | the `repo_readiness.v1` report; the report's `baseline.source` is its path |
-| `baseline compare --baseline` | the `eval.v1` artifact; `baselines/eval/manifest.json` is not read, and `saved` is when the pointer was saved |
+| `baseline compare --baseline` | the `eval.v1` artifact, and `saved` is when the pointer was saved; an entry of `baselines/eval/manifest.json` saved under that very name (`baseline save --name baseline:main`) is read instead, as before |
 
 ```text
 $ python cli.py runs baseline save main 20261028T093512Z-77c2e0b4

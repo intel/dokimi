@@ -307,6 +307,25 @@ def test_baseline_compare_exits_2_for_a_missing_baseline_even_with_a_manifest(re
     assert "Comparing" not in out
 
 
+def test_baseline_compare_reads_a_manifest_entry_saved_under_a_baseline_name(results, monkeypatch, capsys,
+                                                                            tmp_path):
+    monkeypatch.setattr(manifest_baseline, "BASELINES_DIR", tmp_path / "baselines" / "eval")
+    _saved(monkeypatch, results, A, "eval", _eval(5.0), "a/eval.json")
+    baseline.save(results, "main", A, None)
+    saved = tmp_path / "saved.json"
+    saved.write_text(json.dumps(_eval(20.0)), encoding="utf-8")
+    assert _main(monkeypatch, capsys, "baseline", "save", "--from-eval", str(saved),
+                 "--name", "baseline:main")[0] == 0
+    current = tmp_path / "current.json"
+    current.write_text(json.dumps(_eval(10.0)), encoding="utf-8")
+
+    code, out, err = _main(monkeypatch, capsys, "baseline", "compare", "--baseline", "baseline:main",
+                           "--eval", str(current))
+    assert (code, err) == (0, "")
+    assert out.startswith("Comparing against baseline: baseline:main (saved 20")
+    assert re.search(r"^Avg delta +20\.0 +10\.0 +-10\.00$", out, re.M)  # the entry's 20, not the run's 5
+
+
 def test_baseline_compare_refuses_a_bad_name_before_looking_for_a_runs_root(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("DOKIMI_RUNS_DIR", raising=False)
