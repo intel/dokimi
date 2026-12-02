@@ -696,3 +696,18 @@ def test_a_runs_root_that_cannot_be_made_exits_5_with_one_line(src, dst, tmp_pat
 
     assert code == 5
     assert err == "Error: runs root results: cannot make it: Permission denied\n"
+
+
+def test_export_refuses_a_run_whose_bundle_json_is_past_the_size_import_reads(src, dst, tmp_path, monkeypatch,
+                                                                              capsysbinary):
+    # collect(): an export never writes a bundle.json past the cap import reads it under
+    size = len(bundle._manifest_bytes(bundle.collect(src, RUN).bundle))
+    monkeypatch.setattr(bundle, "_MAX_MANIFEST", size - 1)
+
+    code, out, err = _run(monkeypatch, capsysbinary, "export", RUN)
+
+    assert (code, out) == (2, b"")
+    assert f"its bundle.json would be {size:,} bytes, past the {size - 1:,} an import reads" in err
+    monkeypatch.setattr(bundle, "_MAX_MANIFEST", size)  # at the cap, export and import both take it
+    code, _, err = _import(monkeypatch, capsysbinary, dst, _export(monkeypatch, capsysbinary, tmp_path))
+    assert code == 0, err

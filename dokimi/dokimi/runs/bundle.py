@@ -191,6 +191,10 @@ def manifest(bundle: Bundle) -> dict[str, Any]:
                       for path, data in sorted(bundle.files.items())]}
 
 
+def _manifest_bytes(bundle: Bundle) -> bytes:
+    return (json.dumps(manifest(bundle), indent=2) + "\n").encode("utf-8")
+
+
 def _add(tar: tarfile.TarFile, name: str, data: bytes) -> None:
     info = tarfile.TarInfo(name)  # mtime 0, owner 0, no names: the same run makes the same tar
     info.size, info.mode = len(data), 0o644
@@ -201,10 +205,9 @@ def write(bundle: Bundle, out: IO[bytes]) -> None:
     """Write ``bundle`` to ``out``: ``bundle.json``, then the run's files by path, with no time, owner
     or mode of their own, so one run always makes the same tar (the gzip bytes are zlib's: another
     zlib build may compress it to others; ``bundle.json`` stays the same)."""
-    text = json.dumps(manifest(bundle), indent=2) + "\n"
     with gzip.GzipFile(filename="", mode="wb", fileobj=out, mtime=0) as zipped, \
             tarfile.open(fileobj=zipped, mode="w|", format=tarfile.PAX_FORMAT) as tar:
-        _add(tar, MANIFEST, text.encode("utf-8"))
+        _add(tar, MANIFEST, _manifest_bytes(bundle))
         for path in sorted(bundle.files):
             _add(tar, PREFIX + path, bundle.files[path])
 
@@ -286,6 +289,10 @@ def collect(root: Path, run_id: str) -> Collected:
         files[path] = _read_file(directory, path, MAX_BYTES - sum(map(len, files.values())), where)
     bundle = verified(files, where)
     _check_manifest(manifest(bundle), where)  # what import checks first: past its caps no import could read it
+    size = len(_manifest_bytes(bundle))
+    if size > _MAX_MANIFEST:
+        raise InputError(f"{where}: its {MANIFEST} would be {size:,} bytes, past the {_MAX_MANIFEST:,} "
+                         "an import reads")
     held = {record.parent / path for path in bundle.files}
     return Collected(bundle, record.parent, [p for p in carried if p not in held])
 

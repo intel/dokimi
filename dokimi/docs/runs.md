@@ -329,7 +329,8 @@ saved baseline main -> 20261123T101500Z-1a2b3c4d; before: none
   run with no `run.json`, more than one, a run without exactly one plan and one result (the
   bundle is addressed by them), a listed file that is missing, is not a regular file or leads out
   of the run directory, anything an import would refuse (below), a `bundle.json` past its
-  schema's caps (1000 files, a path of 1024 characters), and a stdout that is a terminal.
+  schema's caps (1000 files, a path of 1024 characters) or over the 1 MiB an import reads, and
+  a stdout that is a terminal.
 - **The bundle** is a gzipped tar: `bundle.json` first (`run_bundle.v1`,
   `dokimi/schemas/run_bundle.v1.json`), then the run's files under `run/`. `bundle.json` names
   the run (`run_id`, `name`), its address, which is the plan's `plan_digest` and the sha256 of
