@@ -17,7 +17,6 @@ import pytest
 
 PROJECT = Path(__file__).resolve().parents[1]
 PYPROJECT = PROJECT / "pyproject.toml"
-sys.path.insert(0, str(PROJECT / "scripts"))  # the script imports its sibling _git_z
 _SCRIPT = PROJECT / "scripts" / "check_changelog_fragment.py"
 _spec = importlib.util.spec_from_file_location("check_changelog_fragment", _SCRIPT)
 assert _spec and _spec.loader
@@ -252,3 +251,10 @@ def test_a_pyproject_without_a_version_is_read(repo):
     _git(repo, "commit", "-qm", "dynamic")
     project, _ = ccf._install_tables("HEAD")
     assert "version" not in project
+
+
+def test_the_script_finds_its_sibling_git_z_with_pythonsafepath():
+    # ci/test.py sets PYTHONSAFEPATH=1, which keeps scripts/ off sys.path.
+    result = subprocess.run([sys.executable, str(_SCRIPT), "--help"], capture_output=True, text=True,
+                            env={**os.environ, "PYTHONSAFEPATH": "1"}, check=False)
+    assert result.returncode == 0, result.stderr

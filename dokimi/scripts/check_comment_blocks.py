@@ -33,7 +33,9 @@ import sys
 import tokenize
 from pathlib import Path
 
-from _git_z import git_z
+# Run as a script, sys.path[0] is scripts/; loaded by path or with PYTHONSAFEPATH, it is not.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _git_z import git_z  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
 MAX_LINES = 2

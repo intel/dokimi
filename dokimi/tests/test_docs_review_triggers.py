@@ -13,7 +13,6 @@ from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))  # the script imports its sibling _git_z
 _SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "check_docs_review_triggers.py"
 _spec = importlib.util.spec_from_file_location("check_docs_review_triggers", _SCRIPT)
 assert _spec and _spec.loader
@@ -242,3 +241,10 @@ def test_a_malformed_page_with_a_non_utf8_name_is_named_escaped(tmp_path, monkey
     monkeypatch.setattr(cdrt, "load_pages", lambda: real(tmp_path))
     assert cdrt.main([]) == 1
     assert capsys.readouterr().out.startswith("::error file=dokimi/docs/bad\\xff.md,title=Docs review::")
+
+
+def test_the_script_finds_its_sibling_git_z_with_pythonsafepath():
+    # ci/test.py sets PYTHONSAFEPATH=1, which keeps scripts/ off sys.path.
+    result = subprocess.run([sys.executable, str(_SCRIPT), "--help"], capture_output=True, text=True,
+                            env={**os.environ, "PYTHONSAFEPATH": "1"}, check=False)
+    assert result.returncode == 0, result.stderr
