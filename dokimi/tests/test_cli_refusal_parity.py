@@ -10,6 +10,7 @@ the same argv both ways and require the same exit code, stdout and stderr, so th
 from __future__ import annotations
 
 import json
+import shutil
 import sys
 from pathlib import Path
 
@@ -19,11 +20,13 @@ from dokimi import cli
 from tests.cli_refusal import refusal
 
 
-def _assert_helper_matches_main(argv, monkeypatch, capsys, expect):
+def _assert_helper_matches_main(argv, monkeypatch, capsys, expect, between=None):
     with refusal() as outcome:
         args = cli.parse_args(argv)
         args.func(args)
     capsys.readouterr()  # drop the output the helper re-emitted
+    if between is not None:
+        between()
     monkeypatch.setattr(sys, "argv", ["dokimi", *argv])
     code = 0
     try:
@@ -133,4 +136,6 @@ def test_helper_matches_cli_main_for_the_remaining_converted_refusals(
         }), encoding="utf-8")
 
     monkeypatch.setattr("dokimi.commands.arms.run_matrix", fake_matrix_run)
-    _assert_helper_matches_main(argv_for(tmp_path), monkeypatch, capsys, expect)
+    # subjects run never reuses the run directory the first call made (docs/run-directories.md)
+    _assert_helper_matches_main(argv_for(tmp_path), monkeypatch, capsys, expect,
+                                between=lambda: shutil.rmtree(tmp_path / "out", ignore_errors=True))

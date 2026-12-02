@@ -68,7 +68,8 @@ The [feature tree](features/README.md) links to all 39 cards, grouped by the que
   every artifact under `results/` (or `DOKIMI_RUNS_DIR`), one run's together,
   and counts what it skipped, `cli.py runs show` checks one against its schema
   or lists one run, `cli.py runs rm` and `cli.py runs gc --older-than` remove
-  runs. No LLM call.
+  runs, `cli.py runs baseline save|list|rm` names a run (`--expect-previous`
+  for a compare-and-swap). No LLM call.
 - [run-directories.md](run-directories.md) — a run's own directory: `run.json`,
   its plan, its result and its artifacts together, and what a stopped run
   (signal, Ctrl-C, spend cap) still leaves: `run.json` says `incomplete`, and a

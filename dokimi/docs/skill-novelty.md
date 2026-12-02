@@ -1512,12 +1512,14 @@ source of dollar error at standard and study, +168% on n13, +104% on n14 and +46
 earlier constants (23 and 0.5); after the refit the 17 projected dollars are within 60% of the
 billed figure (worst n13, +57%; n14 +23%, n06 -1%), the atoms within 45% of the measured count
 and the extractor calls at standard and study within 80% (n13 +74%).
-The measured runs, the tier table above among them, predate the spread cap: their extraction
-stopped at the cap. A capped run now asks every extraction batch, and the projection counts
-one extraction call per batch of 25 spans, as the run asks them, while the probes stay at the
-cap. On an
-artifact with more atoms than the cap that adds extractor calls no measured run has checked
-yet; the held-out figures above are for the runs as they were measured.
+The 25 October runs predate the spread cap: their extraction
+stopped at the cap, and their held-out figures above are for the runs as they were measured.
+A capped run now asks every extraction batch, and the projection counts one extraction call
+per batch of 25 spans, as the run asks them, while the probes stay at the cap. The 17 runs of
+2026-11-28 have the spread cap and asked every batch: 6 of their 7 triage runs (31 to 151
+spans) made exactly one extractor call per batch plus the need graph, 3 to 8 calls, and the
+seventh (148 spans, 6 batches) made 9 against the projected 7. The October rule, one call per
+12 of the 25 capped atoms, counts 3 for each.
 An explicit flag always beats the tier, and the override is recorded — a
 `--tier triage --max-atoms 90` run is not a stock triage run and does not get to be
 read as one.
