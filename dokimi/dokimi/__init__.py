@@ -22,7 +22,8 @@ Tracks and the tools beside them:
   [`dashboard`][dokimi.dashboard] aggregates results across libraries and
   [`orchestrator`][dokimi.orchestrator] runs the one-command pipeline.
 - Executable tasks: [`harnesses`][dokimi.harnesses] runs coding agents on task
-  directories; [`task_formats`][dokimi.task_formats] names the format of other
+  directories. [`agent_run`][dokimi.agent_run] runs and scores AI-Ready agent
+  sessions. [`task_formats`][dokimi.task_formats] names the format of other
   eval-task files and directories (detection only).
 - [`context`][dokimi.context] reads what a run's context window held.
 - [`memory`][dokimi.memory] reads an agent's memory store and lints it.
