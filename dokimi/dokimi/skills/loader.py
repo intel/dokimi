@@ -15,7 +15,7 @@ import hashlib
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, NoReturn, Optional, Tuple
 
 import yaml
 
@@ -220,17 +220,65 @@ def load_skill(path) -> Skill:
     )
 
 
+def _raise(exc: OSError) -> NoReturn:
+    raise exc
+
+
 def walk_skill_files(root: Path, onerror: Optional[Callable[[OSError], object]] = None) -> List[Path]:
     """Every entry named ``SKILL.md`` below *root*, sorted, without walking :data:`VENDORED_DIR_NAMES`.
 
     A dangling symlink or a directory is kept: ``catalog check`` reports it as an error row.
+    A directory that cannot be listed raises its ``OSError`` (``filename`` names the directory), since a skill under it
+    would be missing from the result; with *onerror* the walk calls that instead and goes on without the directory.
     """
     found: List[Path] = []
-    for dirpath, dirnames, filenames in os.walk(root, onerror=onerror):
+    for dirpath, dirnames, filenames in os.walk(root, onerror=onerror or _raise):
         dirnames[:] = [d for d in dirnames if d not in VENDORED_DIR_NAMES]
         if "SKILL.md" in filenames or "SKILL.md" in dirnames:
             found.append(Path(dirpath) / "SKILL.md")
     return sorted(found)
+
+
+def _load_names(skill_file: Path, directory: Path) -> bool:
+    """Whether :func:`load_skill` of *skill_file* fails because it cannot list *directory*."""
+    try:
+        load_skill(skill_file)
+    except OSError as exc:
+        return exc.filename is not None and Path(str(exc.filename)) == directory
+    except (ValueError, RecursionError):
+        return False
+    return False
+
+
+def unlisted_dirs(failed: List[OSError], skill_files: List[Path], root: Path) -> Dict[Path, OSError]:
+    """The directories of *failed* (the ``OSError`` s :func:`walk_skill_files` handed to its *onerror*) that stand for
+    skills that may be missing, by path.
+
+    One under a ``template`` directory is a scaffold's, and one inside a directory of a skill in *skill_files* is
+    that skill's own only when that skill's load error names it. A hidden one the loader leaves out, or one under a
+    skill that fails on its frontmatter first, is not named by any row, so it stays.
+    """
+    dirs = {Path(str(exc.filename)): exc for exc in failed}
+    return {
+        d: exc for d, exc in dirs.items()
+        if not _in_template(d, root)
+        and not any(d.is_relative_to(skill_file.parent) and _load_names(skill_file, d) for skill_file in skill_files)
+    }
+
+
+def _in_template(directory: Path, root: Path) -> bool:
+    return bool(TEMPLATE_DIR_NAMES.intersection(directory.relative_to(root).parts))
+
+
+def _walk_but_templates(root: Path) -> List[Path]:
+    """:func:`walk_skill_files`, but a directory under a ``template`` directory that cannot be listed is left out:
+    it is a scaffold's, and no skill of :func:`skill_files` could be in it."""
+    failed: List[OSError] = []
+    walked = walk_skill_files(root, onerror=failed.append)
+    for exc in failed:
+        if not _in_template(Path(str(exc.filename)), root):
+            raise exc
+    return walked
 
 
 def discover_skills(root, *, notes: Optional[List[str]] = None) -> List[Skill]:
@@ -258,6 +306,10 @@ def discover_skills(root, *, notes: Optional[List[str]] = None) -> List[Skill]:
 
     Returns:
         The skills, in path order.
+
+    Raises:
+        OSError: a directory under *root* cannot be listed; a skill under it would be missing. One under a
+            ``template`` directory is not an error: no skill of the result could be in it.
     """
     return [load_skill(f) for f in skill_files(root, notes=notes)]
 
@@ -266,7 +318,7 @@ def skill_files(root, *, notes: Optional[List[str]] = None) -> List[Path]:
     """The ``SKILL.md`` files :func:`discover_skills` loads, in path order, unloaded."""
     root = Path(root)
     found: List[Path] = []
-    for skill_file in walk_skill_files(root):
+    for skill_file in _walk_but_templates(root):
         if not skill_file.is_file():
             continue
         if TEMPLATE_DIR_NAMES.intersection(skill_file.relative_to(root).parts[:-1]):

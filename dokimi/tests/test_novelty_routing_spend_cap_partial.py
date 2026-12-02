@@ -145,7 +145,7 @@ def test_an_all_vs_all_run_stopped_by_the_cap_scores_the_queries_it_finished(
     with pytest.raises(SystemExit, match=r"\$1\.20 of \$1\.00") as stop:
         args.func(args)
     assert stop.value.code == 3
-    assert str(out) in str(stop.value)
+    assert str(stop.value).endswith(f"is in {out}")  # no failed calls, so no failed-call count
     assert len(calls) == 2
     payload = json.loads(out.read_text(encoding="utf-8"))
     assert payload["partial"]["reason"] == "spend_cap"
