@@ -756,7 +756,8 @@ def test_a_resigned_run_json_that_does_not_match_its_files_is_refused(src, dst, 
 
 
 @pytest.mark.parametrize("path", ["arms?.json", "a<b>.json", 'a"b.json', "a|b.json", "a*.json", "CON.json",
-                                  "sub/nul.json", "com1.json", "LPT9", "aux .json"])
+                                  "sub/nul.json", "com1.json", "LPT9", "aux .json", "CONIN$.json",
+                                  "conout$", "com\u00b9.json", "LPT\u00b3.txt"])
 def test_a_path_windows_cannot_write_is_refused_before_anything_is_written(src, dst, tmp_path, monkeypatch,
                                                                            capsysbinary, path):
     # a bundle made on Linux must unpack on Windows: no character it refuses, no device name (CON, NUL)

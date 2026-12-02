@@ -54,8 +54,10 @@ _MAX_MANIFEST = 1024 * 1024
 _SLACK = 8 * 1024 * 1024  # tar headers and padding read past the files' bytes
 _BASELINE = "baseline:"
 _UNSAFE = re.compile(r'[\\:<>"|?*\x00-\x1f]')  # what Windows refuses in a name; run.v1 refuses \ and :
-#: The names Windows reads as a device, with any extension (``CON.json``) and in any case.
-_DEVICES = frozenset({"CON", "PRN", "AUX", "NUL", *(f"{p}{d}" for p in ("COM", "LPT") for d in range(10))})
+#: The names Windows reads as a device, with any extension (``CON.json``) and in any case: the set of
+#: CPython's ``ntpath.isreserved`` (3.13), and COM0 and LPT0.
+_DEVICES = frozenset({"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
+                      *(f"{p}{d}" for p in ("COM", "LPT") for d in "0123456789\u00b9\u00b2\u00b3")})
 _MEMBER_KINDS = {tarfile.SYMTYPE: "a symlink", tarfile.LNKTYPE: "a hard link", tarfile.CHRTYPE: "a device",
                  tarfile.BLKTYPE: "a device", tarfile.FIFOTYPE: "a FIFO", tarfile.DIRTYPE: "a directory"}
 

@@ -347,7 +347,7 @@ saved baseline main -> 20261123T101500Z-1a2b3c4d; before: none
     - the members: only regular files, `bundle.json` first, then exactly the files it lists, each
       with its sha256 and size. A symlink, a hard link, a directory, a FIFO or a device member, an
       absolute path, a `..` segment, a `\`, `:` or another character Windows refuses in a name
-      (`<>"|?*`), a Windows device name (`CON`, `nul.json`), a segment that ends in `.` or a space, two
+      (`<>"|?*`), a Windows device name (`CON`, `nul.json`, `CONIN$`, `COM¹`), a segment that ends in `.` or a space, two
       paths that differ only in case (one file on Windows and macOS) or in Unicode normalization
       (one file on macOS), and a path under another listed path are refused;
     - the size: the files together are at most 256 MiB once unpacked, and reading stops there, so
