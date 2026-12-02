@@ -103,3 +103,13 @@ def test_skill_sensitivity_requires_a_model_and_keeps_its_named_provider(capsys)
     assert "required: --model" in capsys.readouterr().err
     args = parse_args([*argv, "--model", "amazon-bedrock/claude-haiku-5-5"])
     assert (args.model, args.provider) == ("claude-haiku-5-5", "amazon-bedrock")
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_only_the_first_panel_judge_controls_the_extractor_warning(reverse, capsys):
+    judges = ["anthropic/claude-sonnet-4", "openrouter/anthropic/claude-sonnet-4"]
+    if reverse:
+        judges.reverse()
+    parse_args(["skill", "novelty", "analyze", "--artifact", "skill:x", "--judge", judges[0],
+                "--judge", judges[1], "--extract-model", "anthropic/claude-haiku-4"])
+    assert ("selects anthropic" in capsys.readouterr().err) == reverse
