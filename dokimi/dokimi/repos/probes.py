@@ -31,6 +31,7 @@ from typing import Any
 
 import yaml
 
+from ..text_spans import HEREDOC_WORD, dequote_word
 from .shell_split import split_script, substitution_end
 from .shell_words import ASSIGN, DOTTED, PIP, PYTHON, program_name
 
@@ -98,7 +99,7 @@ _GIT_GREP_LONG = frozenset({
     "max-count"})  # git grep's long options
 _PS_ASSIGN = re.compile(r"\$\w+=")
 _INFO_OPTIONS = frozenset({"--help", "--version", "-V"})  # a wrapper given one prints text and runs nothing
-_HEREDOC = re.compile(r"<<-?[ \t]*(?P<tag>'[^']*'|\"[^\"]*\"|\\?[\w.-]+)")
+_HEREDOC = re.compile(r"<<-?[ \t]*(?:" + HEREDOC_WORD + r"|\\(?P<escaped>[\w.-]+)|\"(?P<literal>(?:[^\"\\\n]|\\[^\"\\$`\n])+)\"(?![^\s;&|<>()\\])|(?P<other>(?:''|\"\")+(?![^\s;&|<>()\\])|-[\w.-]+))")  # groups 1, 2: ``text_spans.HEREDOC_WORD``; ``literal``: a double-quoted word whose backslashes stay (``"E\OF"``); ``other``: an empty word or one with a leading hyphen
 _GROUPED = re.compile(r"[{}()]|\b(?:if|then|else|elif|fi|do|done|while|until|case|esac)\b")  # a group or a block
 _SHELLS = frozenset({"bash", "sh", "zsh", "dash"})
 _SHELL_C = re.compile(r"-(?=[a-z]*c)[a-z]++")  # ``-c``, ``-lc``: the next word is a script
@@ -280,9 +281,9 @@ def _without_heredocs(script: str) -> str:
         expansions = []
         openers, quote = _openers(line, quote)
         for match in openers:
-            tag = match.group("tag")
-            quoted = tag.startswith(("'", '"', "\\"))
-            delimiter = tag[1:-1] if tag.startswith(("'", '"')) else tag.removeprefix("\\")
+            quoted = match.group(1) or match.group("literal")
+            text = next(part for part in (match.group(2), match.group("other"), match.group("escaped"), match.group("literal")) if part is not None)  # ``''`` is an empty text, not none
+            delimiter = text if quoted else dequote_word(text)
             body = []
             for data in lines:
                 if (data.lstrip("\t") if match.group(0).startswith("<<-") else data) == delimiter:
@@ -292,7 +293,7 @@ def _without_heredocs(script: str) -> str:
             words = command_stages(prefix)
             if match is openers[-1] and words and _reads_script_from_stdin(words[-1]):
                 out.extend(body)
-            elif not quoted:
+            elif not (quoted or delimiter != text or match.group("escaped")):  # a quoted or escaped piece makes the body data, not expansions
                 expansions.extend(_expansions("\n".join(body)))
         if expansions:
             at = openers[0].start()

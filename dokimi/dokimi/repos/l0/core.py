@@ -17,6 +17,7 @@ from urllib.parse import unquote
 from dataclasses import dataclass, field
 from typing import Any
 
+from ...text_spans import HEREDOC_WORD, dequote_word
 from ..project_markers import MAKEFILE_NAMES, PYTHON_MANIFESTS
 from ..source import GitTree, RepoTree, SourceError
 from . import branches, own_repo, workflows
@@ -53,7 +54,7 @@ _TRAILING_COMMENT = re.compile(r"(?<!\s)\s+#.*$")  # from the start of the white
 _WRAPPED = re.compile(r"^`([^`]+)`(\s+#.*)?$")  # a whole command in backticks, maybe with a comment
 # `2>&1`, `> log`, `>>log`, `&>/dev/null`, `< in`: a redirection and its target, not arguments.
 _REDIRECT = re.compile(r"(?:(?<=\s)|^)[0-9]?(?:&>>?|>>?|<)(?:&[0-9]+|\s*[^\s|;&<>]+)")
-_HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)")
+_HEREDOC = re.compile(r"<<-?\s*" + HEREDOC_WORD)
 # `<name>`, `<path/to/src>` or `<source dir>`: a placeholder to fill in, not redirections. Its first word is a name
 # (`<in.txt scripts/x.py 2>` is an input redirection: a dot ends the first word), and it does not end in a space, in a
 # file descriptor (`2>`) or before `&` (`2>&1`); a heredoc `<<EOF>` is not a placeholder either.
@@ -675,9 +676,8 @@ def ancestors(file: str) -> list[str]:
     return bases
 
 
-def _heredoc_tag(text: str) -> str:
-    """The delimiter of a heredoc opened on this line, or "". A here-string (<<<), a shift in ``((...))`` and
-    a ``<<`` inside quotes open nothing."""
+def _heredoc_tag(text: str) -> tuple[str, bool]:
+    """The delimiter of a heredoc opened on this line, or "", and whether it is ``<<-``, which lets tabs indent its closing line. A here-string (<<<), a shift in ``((...))`` and a ``<<`` inside quotes open nothing."""
     i, quote = 0, ""
     while i < len(text):
         c = text[i]
@@ -692,9 +692,9 @@ def _heredoc_tag(text: str) -> str:
             i += 2
         elif text.startswith("<<", i):
             m = _HEREDOC.match(text, i)
-            return m.group(2) if m else ""
+            return ((m.group(2) if m.group(1) else dequote_word(m.group(2))), text.startswith("<<-", i)) if m else ("", False)
         i += 1
-    return ""
+    return "", False
 
 
 def logical_lines(lines: list[tuple[int, str]]) -> list[tuple[int, str]]:
@@ -704,10 +704,10 @@ def logical_lines(lines: list[tuple[int, str]]) -> list[tuple[int, str]]:
     """
     out: list[tuple[int, str]] = []
     first, joined = 0, ""
-    heredoc = ""
+    heredoc, dash = "", False
     for n, raw in lines:
         if heredoc:
-            heredoc = "" if raw.strip() == heredoc else heredoc
+            heredoc = "" if heredoc in (raw, raw.strip(), raw.lstrip("\t") if dash else raw) else heredoc
             continue
         code = "" if raw.lstrip().startswith("#") else _TRAILING_COMMENT.sub("", raw)
         if code.rstrip().endswith("\\") and raw.rstrip().endswith("\\"):  # not a backslash then a comment
@@ -717,7 +717,7 @@ def logical_lines(lines: list[tuple[int, str]]) -> list[tuple[int, str]]:
         text = raw if not joined else joined + code
         out.append((first if joined else n, text))
         first, joined = 0, ""
-        heredoc = _heredoc_tag(text)
+        heredoc, dash = _heredoc_tag(text)
     if joined:
         out.append((first, joined))
     return out
