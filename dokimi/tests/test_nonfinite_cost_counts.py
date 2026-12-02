@@ -85,23 +85,28 @@ def test_finite_numbers_are_summed_as_before():
     assert spend.usd == pytest.approx(0.251)
 
 
+def _probe_cost(usage):
+    """One probe call's dollars, as its ``usage`` block and its ``--max-usd`` meter read them."""
+    return Spend.of([tp._call_usage(usage)]).usd
+
+
 @pytest.mark.parametrize("bad", BAD_NUMBERS)
 def test_a_tool_preference_call_with_a_non_finite_or_huge_cost_is_unknown(bad):
-    assert tp._cost({"cost_usd": bad}) is None
+    assert _probe_cost({"cost_usd": bad}) is None
 
 
 @pytest.mark.parametrize("good, expected", [(0, 0.0), (0.25, 0.25), (3, 3.0)])
 def test_a_tool_preference_call_with_a_finite_cost_keeps_it(good, expected):
-    assert tp._cost({"cost_usd": good}) == expected
+    assert _probe_cost({"cost_usd": good}) == expected
 
 
 @pytest.mark.parametrize("bad", [-1.0, True, "0.5", None])
 def test_a_tool_preference_call_with_a_negative_bool_or_text_cost_is_unknown(bad):
-    assert tp._cost({"cost_usd": bad}) is None
+    assert _probe_cost({"cost_usd": bad}) is None
 
 
 def test_a_tool_preference_call_with_no_usage_is_unknown():
-    assert tp._cost(None) is None
+    assert _probe_cost(None) is None
 
 
 # A dollar sum past the float range (two finite prices of 1.5e308) and a nan or infinite

@@ -19,6 +19,7 @@ import statistics
 import time
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
+from dokimi.measure import as_float
 from dokimi.metrics.usage import to_record
 from dokimi.eval.ask_outcome import ASK_JUDGE_PROMPT_SHA256
 from dokimi.records import ASK, Answer, RecordLike
@@ -294,14 +295,7 @@ def cost_summary(records: Iterable[RecordLike]) -> Dict[str, Any]:
         spend = acc["spend"]
         out[arm_name] = {
             "n": acc["n"],
-            "total_cost_usd": spend.known_usd,
-            # How many calls the cost total covers — when < total_llm_calls, the dollar
-            # figure is a partial sum (some LLM calls had no litellm pricing).
-            "cost_known_n": spend.priced_calls,
-            "total_llm_calls": spend.calls,
-            "prompt_tokens": spend.prompt_tokens,
-            "completion_tokens": spend.completion_tokens,
-            "total_tokens": spend.total_tokens,
+            **spend_fields(spend),
             "mean_latency_sec": round(acc["latency_sec"] / n, 4),
             "mean_ttft_sec": (round(acc["ttft_sec_sum"] / acc["ttft_n"], 4)
                               if acc["ttft_n"] else None),
@@ -309,6 +303,54 @@ def cost_summary(records: Iterable[RecordLike]) -> Dict[str, Any]:
                                 if spend.prompt_tokens else None),
         }
     return out
+
+
+#: The fields of an arm's ``cost_summary`` row that its :class:`Spend` writes.
+SPEND_FIELDS = ("total_cost_usd", "cost_known_n", "total_llm_calls", "prompt_tokens", "completion_tokens",
+                "total_tokens")
+
+
+def spend_fields(spend: Spend) -> Dict[str, Any]:
+    """The :data:`SPEND_FIELDS` of an arm's row.
+
+    ``total_cost_usd`` is the priced calls' sum and ``cost_known_n`` the calls it covers: when
+    fewer than ``total_llm_calls``, the dollar figure is a partial sum (some calls had no price).
+    """
+    return {"total_cost_usd": spend.known_usd, "cost_known_n": spend.priced_calls, "total_llm_calls": spend.calls,
+            "prompt_tokens": spend.prompt_tokens, "completion_tokens": spend.completion_tokens,
+            "total_tokens": spend.total_tokens}
+
+
+def row_cost(row: Mapping[str, Any]) -> Optional[Spend]:
+    """The calls and dollars of an arm's ``cost_summary`` row as a :class:`Spend`; ``None`` when it lacks a count.
+
+    A row with no dollar total has every call unpriced, as :attr:`Spend.known_usd` writes none then.
+    The token counts are not read: they pool apart (:func:`pooled_spend_fields`).
+    """
+    counts = [c for c in map(row.get, SPEND_FIELDS[1:3]) if isinstance(c, int) and not isinstance(c, bool)]
+    if len(counts) < 2:
+        return None
+    priced, calls = counts
+    usd = as_float(row.get("total_cost_usd"))
+    return Spend(calls=calls, unpriced_calls=calls - priced if usd is not None else calls, spent_usd=usd or 0.0)
+
+
+def pooled_spend_fields(rows: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
+    """The :data:`SPEND_FIELDS` of rows pooled, each total ``None`` where a row lacks what it needs.
+
+    The dollars and calls are the rows' :class:`Spend` sum when each has both call counts, so an
+    unpriced row counts as unpriced calls; each token count is summed apart, so a row lacking one
+    leaves only that total unknown.
+    """
+    def summed(f: str) -> Any:
+        return sum(r[f] for r in rows) if all(r.get(f) is not None for r in rows) else None
+
+    costs = [cost for cost in map(row_cost, rows) if cost is not None]
+    if len(costs) == len(rows):
+        cost_part = {f: v for f, v in spend_fields(sum(costs, Spend())).items() if f in SPEND_FIELDS[:3]}
+    else:
+        cost_part = {f: summed(f) for f in SPEND_FIELDS[:3]}
+    return {**cost_part, **{f: summed(f) for f in SPEND_FIELDS[3:]}}
 
 
 def unjudged_cell(answer: Optional[Answer]) -> Optional[Dict[str, str]]:
