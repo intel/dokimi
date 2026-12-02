@@ -526,6 +526,24 @@ def test_a_file_that_is_no_bundle_is_refused(dst, tmp_path, monkeypatch, capsysb
     assert message in err
 
 
+def test_a_tar_whose_header_tarfile_cannot_parse_is_an_input_error(dst, tmp_path, monkeypatch, capsysbinary):
+    # tarfile reads a PAX sparse map with int(): a malformed one is a ValueError, not a TarError
+    out = io.BytesIO()
+    with gzip.GzipFile(fileobj=out, mode="wb", mtime=0) as zipped, \
+            tarfile.open(fileobj=zipped, mode="w|", format=tarfile.PAX_FORMAT) as tar:
+        info = tarfile.TarInfo(bundle.MANIFEST)
+        info.size, info.pax_headers = 2, {"GNU.sparse.map": "x"}
+        tar.addfile(info, io.BytesIO(b"{}"))
+    path = tmp_path / "sparse.tgz"
+    path.write_bytes(out.getvalue())
+
+    code, _, err = _import(monkeypatch, capsysbinary, dst, path)
+
+    assert code == 2
+    assert f"Error: {path.as_posix()}: not a run bundle (a gzipped tar): " in err
+    assert "Traceback" not in err
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="no FIFO on Windows")
 def test_a_bundle_that_is_not_a_regular_file_is_refused_not_waited_on(dst, tmp_path, monkeypatch, capsysbinary):
     # as runs show refuses a FIFO (docs/runs.md): opening one would wait for a writer

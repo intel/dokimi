@@ -439,7 +439,10 @@ def read(path: Path) -> Bundle:
             with gzip.GzipFile(fileobj=raw, mode="rb") as unzipped, \
                     tarfile.open(fileobj=cast(IO[bytes], _Capped(unzipped, MAX_BYTES + _SLACK, where)), mode="r|") as tar:
                 listing, files = _members(tar, where)
-        except (OSError, EOFError, zlib.error, tarfile.TarError) as exc:
+        except InputError:
+            raise
+        # tarfile parses some header fields (a PAX sparse map) with int(): a bad one is a ValueError
+        except (OSError, EOFError, ValueError, zlib.error, tarfile.TarError) as exc:
             raise InputError(f"{where}: not a run bundle (a gzipped tar): {exc}") from exc
     bundle = verified(files, where)
     for key, value in (("run_id", bundle.run_id), ("name", bundle.name),
