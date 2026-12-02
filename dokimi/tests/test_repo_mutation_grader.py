@@ -484,3 +484,68 @@ def test_an_authored_path_can_change_between_a_file_and_directory(tmp_path, new_
     grading._overlay_authored(src, trial, [old, child])
     assert (trial / new).read_text() == "new test fixture"
     assert not (trial / removed).is_file()
+
+
+def test_mutation_refuses_a_workspace_link_before_setting_git_config_aside(tmp_path):
+    outside = tmp_path / "outside"
+    write(outside, ".git/config", "[core]\n\tfilemode = true\n")
+    run = tmp_path / "run"
+    run.mkdir()
+    (run / "workspace").symlink_to(outside, target_is_directory=True)
+    task = Task(id="t", raw=_raw(base="a" * 40), dir=tmp_path / "content/t")
+    ctx = EvalContext(manifest=parse_manifest(MANIFEST), git_dir=tmp_path, content_dir=task.dir.parent,
+                      image="img", runner=FakeRunner())
+    with pytest.raises(grading.ContainerError, match="mutation workspace is a symbolic link"):
+        grading.run_entry(ctx, "grade", task, run, "none")
+    assert (outside / ".git/config").read_text() == "[core]\n\tfilemode = true\n"
+    assert not (run / grading.AGENT_GIT).exists()
+
+
+def test_mutation_drops_submitted_git_attributes_before_checking_out_the_start_tree(tmp_path):
+    ws, start = _ws_with_agent_work(tmp_path)
+    write(ws, ".git/info/attributes", f"{PKG}/src.txt text eol=crlf\n")
+    grading._set_git_config_aside(ws.parent, include_info=True)
+    snapshot = tmp_path / "snapshot"
+    snapshot.mkdir()
+    grading.checkout_tree(ws / ".git", start, snapshot)
+    assert (snapshot / PKG / "src.txt").read_bytes() == b"good\n"
+    assert (ws.parent / grading.AGENT_GIT / "info" / "attributes").is_file()
+
+
+def test_a_test_directory_may_not_replace_a_starting_library_file(tmp_path):
+    src, trial = tmp_path / "submission", tmp_path / "trial"
+    lib = f"{PKG}/library-file"
+    test = lib + "/widget_test.cc"
+    write(src, test, "test\n")
+    write(trial, lib, "library\n")
+    with pytest.raises(grading.ContainerError, match="conflicts with the starting library"):
+        grading._overlay_authored(src, trial, [test])
+    assert (trial / lib).read_text() == "library\n"
+
+
+def test_a_mutation_image_without_git_gets_a_dependency_error():
+    @contextlib.contextmanager
+    def trial_steps(_label):
+        yield lambda *args, **kwargs: 127
+
+    with pytest.raises(grading.ContainerError, match="needs git on PATH"):
+        grading._run_mutants(trial_steps, [("one.patch", b"patch")], ["bazel", "test"])
+
+
+def test_a_failed_mutation_session_preserves_its_step_output(tmp_path):
+    class BrokenSessionRunner(FakeRunner):
+        def _host_process(self, spec, argv, stdout, stderr, timeout_s, input=None):
+            stderr.write_text("step died\n")
+            raise grading.DockerError("the test session stopped")
+
+    ws, base = _ws_with_agent_work(tmp_path)
+    rd = ws.parent
+    task_dir = tmp_path / "content/t"
+    write(task_dir, "mutants/m1.patch", "unused by the failing baseline\n")
+    write(rd, "answer.txt", "```json\n" + json.dumps({"targets": [TARGET]}) + "\n```\n")
+    task = Task(id="t", raw=_raw(base=base), dir=task_dir)
+    ctx = EvalContext(manifest=parse_manifest(MANIFEST), git_dir=tmp_path, content_dir=task.dir.parent,
+                      image="img", runner=BrokenSessionRunner())
+    with pytest.raises(grading.DockerError, match="the test session stopped"):
+        _run_mutation(ctx, task, rd, "none", None)
+    assert (rd / mutation.LOG_DIR / "baseline.err").read_text() == "step died\n"

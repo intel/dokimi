@@ -189,13 +189,15 @@ def run_entry(ctx: EvalContext, kind: str, task: Task, run_dir: Path, network: s
     A task whose ``grader`` is ``dokimi:<name>`` runs the framework's built-in grader instead of the
     manifest's entry point, in the same container (contract §4.5)."""
     builtin = builtin_name(task.raw.get("grader"))
+    if builtin == "mutation" and (run_dir / "workspace").is_symlink():
+        raise ContainerError("mutation workspace is a symbolic link")
     with ExitStack() as stack:
         argv, extra = (_builtin_entry(ctx, kind, task, builtin, stack) if builtin is not None
                        else _repo_entry(ctx, kind, task))
         home = run_dir / GRADE_HOME
         shutil.rmtree(home, ignore_errors=True)
         home.mkdir()
-        _set_git_config_aside(run_dir)
+        _set_git_config_aside(run_dir, include_info=builtin == "mutation")
         if kind == "grade":
             (run_dir / "grade.json").unlink(missing_ok=True)  # never read a previous grade as this one
         for log in (f"{kind}.log", f"{kind}.err"):  # an earlier entry point's link would be opened for writing
@@ -489,15 +491,19 @@ def _run_mutation(ctx: EvalContext, task: Task, run_dir: Path, network: str, nam
                     (runtime / GRADE_HOME).mkdir(parents=True)
                     mounts = [Mount(runtime, RUN_DIR), Mount(trial, WORKSPACE)]
                     trial_name = name and f"{name}-mutation-{label}"
-                    with _container_steps(ctx, task, network, mounts, trial_name, logs, case_dir) as steps:
+                    startup = logs / label
+                    startup.mkdir()
+                    with _container_steps(ctx, task, network, mounts, trial_name, logs, startup) as steps:
                         yield steps
                     record["steps"].update(steps.results)
 
-            with trial_steps("baseline") as baseline:
-                passed = baseline("baseline", test) == 0
-            if passed:
-                _run_mutants(trial_steps, patches, test)
-            shutil.move(str(logs), str(run_dir / MUTATION_LOG_DIR))
+            try:
+                with trial_steps("baseline") as baseline:
+                    passed = baseline("baseline", test) == 0
+                if passed:
+                    _run_mutants(trial_steps, patches, test)
+            finally:
+                shutil.move(str(logs), str(run_dir / MUTATION_LOG_DIR))
     _write_record(run_dir / MUTATION_RECORD, record)
 
 
@@ -513,9 +519,12 @@ def _overlay_authored(ws: Path, trial: Path, authored: list[str]) -> None:
         elif dest.is_file():
             dest.unlink()
     for src, dest in added:
-        if dest.is_dir():
-            dest.rmdir()  # a nonempty directory still contains paths the overlay may not remove
-        dest.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            if dest.is_dir():
+                dest.rmdir()  # a nonempty directory still contains paths the overlay may not remove
+            dest.parent.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise ContainerError(f"authored path {dest.relative_to(trial)} conflicts with the starting library: {exc}") from exc
         shutil.copy2(src, dest)
 
 
@@ -524,7 +533,10 @@ def _run_mutants(trial_steps: Callable[[str], contextlib.AbstractContextManager[
     """Use a clean sandbox for each patch. Abort on a failed state transition."""
     for i, (_rel, data) in enumerate(patches):
         with trial_steps(str(i)) as steps:
-            if steps(f"check-{i}", ["git", "apply", "--check", "-"], input=data) != 0:
+            check = steps(f"check-{i}", ["git", "apply", "--check", "-"], input=data)
+            if check == _NOT_FOUND_EXIT:
+                raise ContainerError("the mutation grading image needs git on PATH for applying patches")
+            if check != 0:
                 break
             if steps(f"apply-{i}", ["git", "apply", "-"], input=data) != 0:
                 break
@@ -640,11 +652,12 @@ def _linked_in_task(hidden: Path, rel: str) -> bool:
     return any(p.is_symlink() for p in on_the_way) or not (hidden / rel).is_file()
 
 
-def _set_git_config_aside(run_dir: Path) -> None:
+def _set_git_config_aside(run_dir: Path, *, include_info: bool = False) -> None:
     """Move the workspace's ``.git/config``, hooks and other config sources to ``agent-git/`` and
     write a plain config: a filter, diff driver, alias or include the agent set does not run in the
     grader. The first move is kept, so a regrade does not overwrite the agent's original: the moves go to
-    a directory renamed to ``agent-git/`` after the last one, and a grade after a crash in between finishes them."""
+    a directory renamed to ``agent-git/`` after the last one, and a grade after a crash in between finishes them.
+    Mutation grading also sets aside ``info/`` because its attributes can change a checkout of ``start_sha``."""
     dot_git = run_dir / "workspace" / ".git"
     aside = run_dir / AGENT_GIT
     if not aside.exists():
@@ -652,24 +665,27 @@ def _set_git_config_aside(run_dir: Path) -> None:
         if partial.is_symlink() or not partial.is_dir():
             _clear(partial)
             partial.mkdir()
-        for name, path in _git_config_sources(dot_git):
+        for name, path in _git_config_sources(dot_git, include_info):
             _clear(partial / name)
             path.rename(partial / name)  # atomic: workspace/ is in the run dir, on its file system
         partial.rename(aside)
-    for _, path in _git_config_sources(dot_git):  # what a grader wrote since the first move
+    for _, path in _git_config_sources(dot_git, include_info):  # what a grader wrote since the first move
         _clear(path)
     if dot_git.is_dir() and not dot_git.is_symlink():
         (dot_git / "config").write_text(_PLAIN_GIT_CONFIG, encoding="utf-8")
 
 
-def _git_config_sources(dot_git: Path) -> list[tuple[str, Path]]:
+def _git_config_sources(dot_git: Path, include_info: bool) -> list[tuple[str, Path]]:
     """The workspace's git config sources and their names in ``agent-git/``: a ``.git`` file or link (the
     agent's own repository elsewhere: the grader gets none), else the config, hooks and pointers in ``.git/``."""
     if dot_git.is_symlink() or dot_git.is_file():
         return [("dot-git", dot_git)]
     if not dot_git.is_dir():
         return []
-    sources = [(name, dot_git / name) for name in ("config", "config.worktree", "commondir", "hooks")]
+    names = ["config", "config.worktree", "commondir", "hooks"]
+    if include_info:
+        names.append("info")
+    sources = [(name, dot_git / name) for name in names]
     return [(name, path) for name, path in sources if path.exists() or path.is_symlink()]
 
 
