@@ -74,11 +74,11 @@ def _save_manifest(manifest: Dict[str, Any]) -> None:
 
 def _compute_summary(eval_data: Dict[str, Any]) -> Dict[str, Any]:
     """Extract key stats from an eval file."""
-    from dokimi.records import BASELINE, CONTEXT, records
+    from dokimi.records import ASK, BASELINE, CONTEXT, records
 
     evals = records(eval_data.get("evaluations", []), source="evaluations", kind="evaluations")
-    # Unscored arms stay out of the means, as in the trust gate.
-    valid = [e for e in evals if e.delta is not None
+    # Unscored arms stay out of the means, as in the trust gate; ask questions are graded by their own rubric.
+    valid = [e for e in evals if e.expected_outcome != ASK and e.delta is not None
              and e.score(CONTEXT) is not None and e.score(BASELINE) is not None]
     if not valid:
         return {}
@@ -352,12 +352,15 @@ def cmd_baseline_compare(args: argparse.Namespace) -> None:
     entry = _pick_entry(args, baselines, eval_data)
     baseline_data = _read_json_object(Path(entry["path"]))
 
-    from dokimi.records import records
+    from dokimi.records import ASK, records
 
     # Read both record lists before the model checks: a malformed file is an InputError (exit 2), not the --strict verdict.
-    baseline_records = records(baseline_data.get("evaluations", []), source=entry["path"], kind="evaluations")
+    # Ask questions are graded by their own rubric: the compare and the regression gate see the answer rows only.
+    baseline_records = [e for e in records(baseline_data.get("evaluations", []), source=entry["path"], kind="evaluations")
+                        if e.expected_outcome != ASK]
     baseline_evals = {e.key: e for e in baseline_records}
-    current_evals = records(eval_data.get("evaluations", []), source=str(eval_path), kind="evaluations")
+    current_evals = [e for e in records(eval_data.get("evaluations", []), source=str(eval_path), kind="evaluations")
+                     if e.expected_outcome != ASK]
 
     _report_model_checks(args, entry, baseline_data, eval_data)
 

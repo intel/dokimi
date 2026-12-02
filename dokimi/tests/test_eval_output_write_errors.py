@@ -68,7 +68,7 @@ def _stub_judge_commands(monkeypatch):
     import dokimi.eval.pairwise as pairwise
 
     monkeypatch.setattr(judge_reliability, "_load_answers", lambda path: (None, []))
-    monkeypatch.setattr(judge_reliability, "_load_points", lambda path: {})
+    monkeypatch.setattr(judge_reliability, "_load_points", lambda path: ({}, frozenset()))
     monkeypatch.setattr(judge_reliability, "_require_arms", lambda *a, **k: None)
     monkeypatch.setattr(judge_reliability, "_check_judge_temperature", lambda *a, **k: None)
     monkeypatch.setattr(judge_reliability, "pairwise_judge", lambda args: (None, "label"))

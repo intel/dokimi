@@ -77,6 +77,15 @@ def command(args: argparse.Namespace) -> None:
         raise SystemExit(3)
 
 
+_DELIVERY_PATH_HELP = {
+    "manifest": "Delivery manifest JSON: the artifact, image, platform, docs snapshot and profile",
+    "tasks": "Task catalog JSON that the profile's tasks are drawn from",
+    "policy": "Release policy JSON: the checks each profile requires",
+    "corpus": "Saved external source corpus JSON to replay",
+    "out": "Where to write the delivery result JSON",
+}
+
+
 def register(sub: argparse._SubParsersAction) -> None:
     group = sub.add_parser("delivery", help="Evaluate a shipped product from a consumer workspace")
     leaves = group.add_subparsers(dest="mode", required=True)
@@ -87,12 +96,14 @@ def register(sub: argparse._SubParsersAction) -> None:
     ]:
         parser = leaves.add_parser(mode, help=help_text)
         parser.set_defaults(func=command, cli_kind=f"delivery {mode}", emits_cli_output=True)
-        parser.add_argument("--json", action="store_true")
+        parser.add_argument("--json", action="store_true",
+                            help="Print the cli_output.v1 envelope on stdout instead of the report")
         if mode == "report":
-            parser.add_argument("result", type=Path)
+            parser.add_argument("result", type=Path,
+                                help="Saved delivery result JSON (from release or scan --out)")
             continue
         for flag in ("manifest", "tasks", "policy" if mode == "release" else "corpus", "out"):
-            parser.add_argument("--" + flag, required=True, type=Path)
+            parser.add_argument("--" + flag, required=True, type=Path, help=_DELIVERY_PATH_HELP[flag])
         if mode == "scan":
             adapter = parser.add_mutually_exclusive_group(required=True)
             add_model_flag(adapter, "--model", dest="model", provider_dest="provider",
