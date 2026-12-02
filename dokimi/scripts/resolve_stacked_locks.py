@@ -131,11 +131,14 @@ def _compare(left: str, op: str, right: str, version: bool) -> bool:
         return left == right
     if not version and op not in ("==", "!="):
         raise ValueError(f"the {op} operator orders only versions, not {left!r} and {right!r}")
-    a: Any = _version(left) if version else left
+    candidate = re.fullmatch(r"([\d.]+)rc\d+", left) if version else None
+    a: Any = _version(candidate[1] if candidate else left) if version else left
     b: Any = _version(right) if version else right
     if version:
         width = max(len(a), len(b))
         a, b = a + (0,) * (width - len(a)), b + (0,) * (width - len(b))
+    if candidate and a == b:
+        return {"==": False, "!=": True, "<": False, "<=": True, ">": False, ">=": False}[op]
     return {"==": a == b, "!=": a != b, "<": a < b, "<=": a <= b, ">": a > b, ">=": a >= b}[op]
 
 
@@ -182,7 +185,7 @@ class _Marker:
         return False if self.skipped else _compare(left, op, right, left_version or right_version)
 
     def unless(self, decided: bool, read: Callable[[], bool]) -> bool:
-        """Read an operand of and/or; when the left side already decides the result it is only read, so a variable or operator it cannot evaluate does not matter (PEP 508 evaluates lazily)."""
+        """Read an operand of and/or; when the left side already decides the result it is only read, so a variable or operator it cannot evaluate does not matter."""
         self.skipped += decided
         try:
             return read()
@@ -249,7 +252,7 @@ def _environments(markers: list[str]) -> list[dict[str, str]]:
         for bound in boundaries:
             if bound[:2] == (major, minor) and len(bound) == 3:
                 patches |= {max(bound[2] - 1, 0), bound[2], bound[2] + 1}
-        for patch in sorted(patches):
+        for patch in [*(str(p) for p in sorted(patches)), "0rc1"]:
             for c in combos:
                 environments.append({**c, "python_version": f"{major}.{minor}", "python_full_version": f"{major}.{minor}.{patch}"})
     return environments

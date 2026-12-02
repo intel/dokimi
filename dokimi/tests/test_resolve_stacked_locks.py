@@ -249,7 +249,7 @@ def test_lines_of_one_pin_with_different_markers_apply_where_either_does(old: st
     ("python_version < '3.12' or platform_release == 'x'", "python_version < '3.12'", False),
 ])
 def test_a_side_of_and_or_that_the_other_decides_is_read_but_not_evaluated(old: str, new: str, same: bool) -> None:
-    """PEP 508 evaluates `or` and `and` lazily: a variable the resolver does not know, on a side no environment reaches, does not make the markers differ."""
+    """The resolver reads a side of `or` and `and` that the other side decides without evaluating it: a variable it does not know, on a side no environment reaches, does not make the markers differ."""
     assert rsl.same_marker(old, new) is same
 
 
@@ -268,6 +268,16 @@ def test_a_side_of_and_or_that_the_other_decides_is_read_but_not_evaluated(old: 
 ])
 def test_a_marker_is_compared_beyond_the_newest_python_with_a_test_run(old: str, new: str | None, same: bool) -> None:
     """The locks are universal from 3.11 with no upper bound: a restriction above 3.14, or its removal, applies to environments the sampled minors 3.11 to 3.14 do not reach."""
+    assert rsl.same_marker(old, new) is same
+
+
+@pytest.mark.parametrize(("old", "new", "same"), [
+    ("python_version >= '3.14'", "python_full_version >= '3.14'", False),
+    ("python_version >= '3.12'", "python_full_version >= '3.12.0'", False),
+    ("python_version < '3.14'", "python_full_version < '3.14'", True),
+])
+def test_a_release_candidate_python_has_the_minor_for_python_version_and_sorts_below_its_release(old: str, new: str, same: bool) -> None:
+    """On 3.14.0rc1 `python_version` is 3.14 and `python_full_version` is below 3.14: markers that agree on every final release differ there."""
     assert rsl.same_marker(old, new) is same
 
 
