@@ -245,6 +245,18 @@ def test_a_file_in_a_run_directory_is_refused_before_any_call(cwd, monkeypatch, 
     assert (cwd / "old" / "run.json").read_text(encoding="utf-8") == "{}"
 
 
+@pytest.mark.parametrize("flag", ["--out", "--items-out"])
+def test_a_file_that_would_hold_the_run_directory_is_refused_before_any_call(cwd, monkeypatch, flag):
+    """docs/run-directories.md, `tools preference`: a --out or --items-out that is the run directory's parent
+    is refused (exit 2) before any call: the run makes it a directory, so the file could not be written."""
+    monkeypatch.setattr(llm, "chat_completion", lambda *a, **k: pytest.fail("called the model"))
+    with refusal() as out:
+        _run(monkeypatch, "--reps", "1", "--out-dir", "output/run", flag, "./output")
+
+    assert out.code == 2 and f"{flag} ./output holds the run directory output/run" in out.err
+    assert list(cwd.iterdir()) == []
+
+
 def test_a_taken_out_dir_is_refused_before_anything_is_written(cwd, monkeypatch):
     """docs/run-directories.md, `tools preference`: "An `--out-dir` that exists and is not an empty directory
     ... (is) refused (exit 2) before anything is written"."""

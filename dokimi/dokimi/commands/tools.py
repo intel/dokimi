@@ -305,7 +305,7 @@ def _report(args: argparse.Namespace, data: dict, where: str, *, also: str | Non
 def _refuse_files_in_a_run(args: argparse.Namespace) -> None:
     """With --out-dir, before anything is written: the directory must be new or empty, and --out and --items-out
     are files outside every run directory: in this run's or in one holding a ``run.json`` they could replace
-    its run.json, plan or result (docs/run-directories.md)."""
+    its run.json, plan or result, and a parent of the run directory becomes a directory (docs/run-directories.md)."""
     from dokimi.runs.rundir import in_a_run, refuse_taken
 
     if args.out_dir is None:
@@ -316,11 +316,15 @@ def _refuse_files_in_a_run(args: argparse.Namespace) -> None:
             continue
         try:
             inside = in_a_run(Path(path), Path(args.out_dir))
+            holds = Path(args.out_dir).resolve().is_relative_to(Path(path).resolve())
         # A symlink loop raises RuntimeError before Python 3.13.
         except (OSError, RuntimeError) as exc:
             raise InputError(f"cannot resolve {flag} {path}: {exc}") from exc
         if inside:
             raise InputError(f"{flag} {path} is in a run directory, where it could replace the run's own files: "
+                             "give a file outside every run directory (docs/run-directories.md)")
+        if holds:
+            raise InputError(f"{flag} {path} holds the run directory {args.out_dir}, which the run makes a directory: "
                              "give a file outside every run directory (docs/run-directories.md)")
 
 

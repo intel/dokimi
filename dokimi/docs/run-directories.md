@@ -143,8 +143,9 @@ exits 1, so the run ends `incomplete` by its cells, with no `stop`.
 `--dry-run` makes no directory. With `--out-dir`, `--out FILE` gets a copy of
 the artifact, written after the run has ended. An `--out-dir` that exists and
 is not an empty directory, and a `--out` or `--items-out` file in this run's
-directory or in another's (one holding a `run.json`), are refused (exit 2)
-before anything is written.
+directory or in another's (one holding a `run.json`) or that would hold `DIR`
+(`--out output --out-dir output/run`), are refused (exit 2) before anything is
+written.
 
 ```text
 out/
