@@ -259,7 +259,7 @@ def test_repo_scan_marks_the_failures_the_baseline_s_report_also_fails(results, 
 
     old_fails = [c for c in _fixture("repo_readiness.v1")["claims"] if c["status"].startswith("fail")]
     blocks = []
-    for ref in (str(report), "baseline:main"):
+    for ref in (report.as_posix(), "baseline:main"):  # a path is kept as given: give it with / here
         payload = {"claims": [dict(old_fails[0]),
                               {"file": "AGENTS.md", "kind": "link", "claim": "new.md", "status": "fail"}]}
         baseline_from(argparse.Namespace(baseline=ref), payload)
