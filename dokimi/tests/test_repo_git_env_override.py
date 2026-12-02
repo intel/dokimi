@@ -7,8 +7,8 @@ from __future__ import annotations
 
 import pytest
 
-from dokimi.repos import source, suite, workspace
-from repo_eval_fixture import git, write
+from dokimi.repos import load_manifest, source, suite, workspace
+from repo_eval_fixture import git, make_repo, write
 
 
 @pytest.fixture
@@ -44,3 +44,39 @@ def test_the_task_base_lookup_ignores_an_inherited_repository_override(repositor
     monkeypatch.setenv("GIT_DIR", str(other / ".git"))
     local = source.RepoSource(location=str(cache), rev=None, remote=False)
     assert suite._resolve_base(local, cache, "HEAD") == cache_sha
+
+
+@pytest.mark.parametrize("abbreviated", [False, True])
+def test_remote_task_base_is_fetched_into_the_named_cache(repositories, tmp_path, monkeypatch, abbreviated):
+    origin, other = repositories
+    cache = tmp_path / "bare-cache"
+    git(tmp_path, "clone", "-q", "--bare", str(origin), str(cache))
+    write(origin, "a.txt", "new task base")
+    git(origin, "commit", "-qam", "new task base")
+    base = git(origin, "rev-parse", "HEAD")
+    revision = base[:12] if abbreviated else base
+    with pytest.raises(source.SourceError):
+        source.resolve_rev(cache, revision)
+    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
+    remote = source.RepoSource(location=origin.as_uri(), rev=None, remote=True)
+    assert suite._resolve_base(remote, cache, revision) == base
+
+
+def test_arm_pin_reads_the_named_repository(repositories, monkeypatch):
+    cache, other = repositories
+    cache_sha = git(cache, "rev-parse", "HEAD")
+    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
+    assert workspace.pin_arm(workspace.parse_arm("guidance:rev:HEAD"), cache).rev_sha == cache_sha
+
+
+def test_prepare_workspace_reads_the_named_task_base(repositories, tmp_path, monkeypatch):
+    _, other = repositories
+    root, base = make_repo(tmp_path)
+    tree = source.open_source(source.RepoSource.parse(f"{root}@HEAD"))
+    manifest = load_manifest(tree, ".agent-eval/repo-eval.yaml")
+    task, = workspace.load_tasks(root / ".agent-eval", manifest, ["fix_add"])
+    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
+    run_dir = tmp_path / "run"
+    meta = workspace.prepare_workspace(root / ".git", manifest, task, "guidance:raw", run_dir)
+    assert meta["base_sha"] == base
+    assert "a - b" in (run_dir / "workspace/src/calc.py").read_text(encoding="utf-8")
