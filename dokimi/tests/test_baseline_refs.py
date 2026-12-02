@@ -152,6 +152,16 @@ def test_an_unreadable_entry_is_named_when_no_artifact_is_found(results, monkeyp
         baseline.resolve_ref("baseline:main", "arms")
 
 
+def test_two_unreadable_entries_are_counted_in_the_plural(results, monkeypatch):
+    arms = _saved(monkeypatch, results, A, "arms", _fixture("arms.v1"), "a/arms.json")
+    other = _saved(monkeypatch, results, B, "arms", _fixture("arms.v1"), "b/arms.json")
+    baseline.save(results, "main", A, None)
+    arms.write_text('{"schema_version": "arms.v1", ', encoding="utf-8")  # cut short
+    other.write_text('{"schema_version": "arms.v1", ', encoding="utf-8")  # cut short
+    with pytest.raises(InputError, match=r"; 2 entries under the root could not be read$"):
+        baseline.resolve_ref("baseline:main", "arms")
+
+
 def test_a_run_with_several_artifacts_of_the_kind_names_them_and_picks_none(results, monkeypatch):
     for cell in ("c1", "c2", "c3", "c4"):
         _saved(monkeypatch, results, A, "arms", _fixture("arms.v1"), f"a/{cell}.json")
