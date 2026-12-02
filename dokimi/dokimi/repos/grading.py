@@ -38,6 +38,7 @@ from typing import TYPE_CHECKING, Any, Callable
 
 from dokimi import process
 from dokimi.artifacts import schema_errors
+from dokimi.context.prefilter import command_words
 from dokimi.measure import SCORE_BOUND, as_float, is_finite
 
 from .container import (
@@ -80,6 +81,7 @@ from .graders.mutation import targets_of as mutation_targets_of
 from .graders.mutation import why_not_run as mutation_why_not_run
 from .graders.hidden_tests import task_problems as hidden_task_problems
 from .manifest import RepoManifest
+from .shell_walk import unwrap_shell
 from .workspace import Task
 
 GRADE_SCHEMA = "repo_grade.v1"
@@ -287,6 +289,24 @@ def _clear(path: Path) -> None:
         shutil.rmtree(path)
 
 
+def _forbidden_run(run_dir: Path, words: list[str]) -> bool:
+    """Check literal executable basenames in command events that were not denied."""
+    path = run_dir / "events.jsonl"
+    if not path.is_file():
+        raise ContainerError("no events.jsonl: the agent's commands cannot be checked for forbid_commands")
+    banned = set(words)
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if (isinstance(event, dict) and event.get("kind") == "command" and not event.get("denied")
+                and isinstance(event.get("text"), str)):
+            if any(argv and posixpath.basename(argv[0]) in banned for argv in command_words(unwrap_shell(event["text"]))):
+                return True
+    return False
+
+
 def _run_commands(ctx: EvalContext, task: Task, run_dir: Path, network: str, mounts: list[Mount],
                   name: str | None) -> None:
     """For ``dokimi:command``: copy the hidden files into the workspace, run every argv of ``commands``, then
@@ -296,7 +316,12 @@ def _run_commands(ctx: EvalContext, task: Task, run_dir: Path, network: str, mou
         _clear(run_dir / entry)
     problem = _stage_hidden(task, run_dir / "workspace", command_hidden_problems)
     record: dict[str, Any] = {"problem": problem, "groups": {group: [] for group in COMMAND_GROUPS}}
-    plan = command_steps(task.raw) if problem is None else []
+    if problem is None and (words := task.raw.get("forbid_commands")):
+        try:
+            record["forbidden_run"] = _forbidden_run(run_dir, words)
+        except ContainerError as exc:
+            record["problem"] = str(exc)
+    plan = command_steps(task.raw) if record["problem"] is None else []
     if plan:
         with _grading_container(ctx, task, run_dir, network, mounts, name, COMMAND_LOG_DIR) as steps:
             for group, k, _name, argv in plan:  # every command runs, whatever the earlier ones exited with

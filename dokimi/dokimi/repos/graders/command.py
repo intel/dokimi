@@ -28,7 +28,6 @@ import importlib
 import json
 import os
 import posixpath
-import re
 from pathlib import Path
 from typing import Any
 
@@ -122,7 +121,7 @@ def steps(raw: dict[str, Any]) -> list[tuple[str, int, str, list[str]]]:
     return out
 
 
-def _record(run_dir: Path) -> dict[str, list[dict[str, Any]]]:
+def _record(run_dir: Path) -> dict[str, Any]:
     path = run_dir / RECORD
     if not path.is_file():
         raise ValueError(f"no {RECORD}: the commands did not run")
@@ -134,26 +133,7 @@ def _record(run_dir: Path) -> dict[str, list[dict[str, Any]]]:
     groups = doc.get("groups")
     if not isinstance(groups, dict):
         raise ValueError(f"{RECORD} has no groups")
-    return {g: list(groups.get(g) or []) for g in GROUPS}
-
-
-def _forbidden_run(run_dir: Path, words: list[str] | None) -> bool | None:
-    """Whether the agent's trace ran one of ``words`` as a command; ``None`` when there is nothing to forbid."""
-    if not words:
-        return None
-    path = run_dir / "events.jsonl"
-    if not path.is_file():
-        raise ValueError("no events.jsonl: the agent's commands cannot be checked for forbid_commands")
-    banned = set(words)
-    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
-        try:
-            event = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(event, dict) and event.get("kind") == "command" and isinstance(event.get("text"), str):
-            if any(os.path.basename(tok) in banned for tok in re.split(r"[\s;&|()]+", event["text"]) if tok):
-                return True
-    return False
+    return doc
 
 
 def _passed(entries: list[dict[str, Any]]) -> bool:
@@ -189,13 +169,16 @@ def grade(task: dict[str, Any], task_dir: Path, answer: str, run_dir: Path | Non
     if problems:
         raise ValueError("; ".join(problems))
     rd = Path(run_dir or "/eval/run")
-    groups = _record(rd)
+    record = _record(rd)
+    groups = {g: list(record["groups"].get(g) or []) for g in GROUPS}
     commands_pass = _passed(groups["commands"]) and len(groups["commands"]) == len(task["commands"])
     regress_pass = (_passed(groups["regression"]) and len(groups["regression"]) == len(task["regression"])
                     if task.get("regression") else None)
     artifact = _artifact(rd, task["artifact"]) if task.get("artifact") else None
     artifact_ok = None if not task.get("artifact") else artifact is not None
-    forbidden = _forbidden_run(rd, task.get("forbid_commands"))
+    forbidden = record.get("forbidden_run") if task.get("forbid_commands") else None
+    if task.get("forbid_commands") and not isinstance(forbidden, bool):
+        raise ValueError(f"{RECORD} has no forbid_commands result")
     answer_ok = None if not task.get("answer_must_contain") else all(
         x in (answer or "") for x in task["answer_must_contain"])
     rc = task.get("root_cause")

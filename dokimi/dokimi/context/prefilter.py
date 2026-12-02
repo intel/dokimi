@@ -487,7 +487,7 @@ def _key_words(key: str) -> tuple[str, ...]:
 _DESCRIPTOR = re.compile(r"(?<![^\s;&|()])\d+(?=[<>])")
 
 
-def _command_words(command: str) -> tuple[tuple[str, ...], ...]:
+def command_words(command: str) -> tuple[tuple[str, ...], ...]:
     """Each simple command of a shell line as its words, wrappers stripped and redirections left out. A quoted
     operator-like word (``'>x'``) is an argument: words are unmasked only after the redirections are taken out."""
     return tuple(tuple(w.translate(_FROM_MASK) for w in shell.strip_wrappers(
@@ -501,7 +501,7 @@ def _invokes(key: str, commands: tuple[tuple[str, ...], ...]) -> bool:
     ``#`` comment that names it does not count. The key and the command are read the same way, so a quoted
     argument with a space is one word on both sides. The key ends where its last word ends: ``make ci-local``
     does not run ``make ci-local.debug``, while a redirection after it (``make ci-local>log``) still runs it.
-    ``commands`` is the command's ``_command_words``."""
+    ``commands`` is the command's ``command_words``."""
     words = _key_words(key)
     if not words:
         return False
@@ -549,7 +549,7 @@ class _Read:
 
     @functools.cached_property
     def commands(self) -> tuple[tuple[str, ...], ...]:
-        return _command_words(self.event.command) if self.event.kind == "tool" else ()
+        return command_words(self.event.command) if self.event.kind == "tool" else ()
 
 
 def _triggers(claim: Claim, read: _Read) -> bool:

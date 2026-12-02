@@ -374,18 +374,23 @@ def test_the_agents_events_file_is_replaced_by_the_host_copy_after_the_steps(tmp
 
 
 def test_forbid_commands_fails_a_run_whose_trace_ran_one_of_them(tmp_path):
-    task = {"commands": [{"argv": ["x"]}], "forbid_commands": ["bazel"]}
-    rd = _run_dir(tmp_path, **task)
+    task = _hidden_task(tmp_path, commands=[{"argv": ["true"]}], forbid_commands=["bazel"])
+    rd = _run_dir(tmp_path, **task.raw)
+    ctx = _ctx(tmp_path, FakeRunner())
+    mounts = [Mount(rd.resolve(), RUN_DIR)]
     (rd / "events.jsonl").write_text(
         json.dumps({"t": 1, "kind": "command", "text": "ls bazel-bin", "rc": 0}) + "\n"
         + json.dumps({"t": 2, "kind": "command", "text": "cd x && /usr/bin/bazel build //a:b", "rc": 0}) + "\n")
+    _run_commands(ctx, task, rd, "none", mounts, None)
     doc = _grade(tmp_path, rd)
     assert doc["metrics"]["forbidden_run"] is True and doc["pass"] is False
     (rd / "events.jsonl").write_text(json.dumps({"t": 1, "kind": "command", "text": "ls bazel-bin", "rc": 0}) + "\n")
+    _run_commands(ctx, task, rd, "none", mounts, None)
     doc = _grade(tmp_path, rd)
     assert doc["metrics"]["forbidden_run"] is False and doc["pass"] is True
     (rd / "events.jsonl").unlink()
-    assert _grade(tmp_path, rd)["pass"] is None  # the trace cannot be checked: a grader problem, not a fail
+    _run_commands(ctx, task, rd, "none", mounts, None)
+    assert _grade(tmp_path, rd)["pass"] is None
 
 
 def test_a_staging_problem_runs_no_command(tmp_path):
@@ -462,3 +467,18 @@ def test_a_falsy_invalid_reference_or_hidden_value_is_still_a_problem():
                                              (["git", "\0"], False)])
 def test_argv_keeps_empty_arguments_but_requires_an_executable(argv, valid):
     assert (not command.task_problems({"commands": [{"argv": argv}]})) is valid
+
+
+@pytest.mark.parametrize(("text", "denied", "forbidden"), [
+    ("echo bazel", False, False), ("'bazel' test //a:b", False, True),
+    ("env -u A /usr/bin/bazel test //a:b", False, True), ("bazel test //a:b", True, False),
+    ('printf "%s\\n" "x; bazel"', False, False),
+])
+def test_forbidden_command_matching_uses_executable_positions(tmp_path, text, denied, forbidden):
+    task = _hidden_task(tmp_path, commands=[{"argv": ["true"]}], forbid_commands=["bazel"])
+    rd = _run_dir(tmp_path, **task.raw)
+    write(rd, "events.jsonl", json.dumps({"kind": "command", "text": text, "denied": denied}) + "\n")
+    _run_commands(_ctx(tmp_path, FakeRunner()), task, rd, "none", [Mount(rd.resolve(), RUN_DIR)], None)
+    doc = _grade(tmp_path, rd)
+    assert doc["metrics"]["forbidden_run"] is forbidden
+    assert doc["pass"] is (not forbidden)
