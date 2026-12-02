@@ -192,6 +192,29 @@ def test_a_nested_brace_that_expands_to_no_path_makes_no_claim(tmp_path):
     assert ("path", "{a.{h,c},b}") not in _verdicts(_scan(tmp_path, "`{a.{h,c},b}`\n", {"a.h": ""}))
 
 
+def test_a_nested_brace_of_filenames_past_the_cap_is_a_path_claim_read_as_a_glob(tmp_path):
+    span = "{" + ",".join(f"{c}.{{h,c}}" for c in "abcdefghi") + "}"
+    files = {f"{c}.{e}": "" for c in "abcdefghi" for e in "hc"}
+    assert braces.expand(span) is None
+    assert _verdicts(_scan(tmp_path, f"`{span}`\n", files))[("path", span)] == "ok"
+    for bad in ("{" + ",".join(f"{c}.{{h,c}}" for c in "abcdefghi") + ",zzz}",
+                "{" + ",".join(f"{c}.{{h,zzz}}" for c in "abcdefghi") + "}",
+                "{" + ",".join(f"{c}.{{h,c}}" for c in "abcdefghi") + ",x/y.h}"):
+        assert ("path", bad) not in _verdicts(_scan(tmp_path, f"`{bad}`\n", files))
+    assert braces.pathlike("{a.{h,c}," * 8 + "b.h" + "}" * 8) is True  # 17 alternatives, nested 8 deep
+    assert braces.pathlike(("{" + "a.{h,c}," * 9) * 40 + "b.h" + "}" * 40) is False  # nested deeper than a brace expansion is read
+
+
+def test_a_pytest_node_is_checked_in_every_file_a_wildcard_alternative_matches(tmp_path):
+    cmd = "```bash\npytest tests/{test_a*,test_b}.py::test_x\n```\n"
+    files = {"tests/test_a1.py": "def test_y(): pass\n", "tests/test_b.py": "def test_x(): pass\n"}
+    got = _by_file(_scan(tmp_path, cmd, files))
+    assert got[("AGENTS.md", "tests/{test_a*,test_b}.py::test_x")] == ("fail", "not defined in tests/test_a1.py")
+    files["tests/test_a1.py"] = "def test_x(): pass\n"
+    got = _by_file(_scan(tmp_path, cmd, files))
+    assert got[("AGENTS.md", "tests/{test_a*,test_b}.py::test_x")] == ("ok", "defined in tests/test_b.py, tests/test_a1.py")
+
+
 def test_a_closing_brace_with_no_opening_one_is_a_plain_character():
     assert braces.pathlike("a}") is False
     assert braces.starred("a}b") == "a}b"

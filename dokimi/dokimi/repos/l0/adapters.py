@@ -22,8 +22,8 @@ from typing import Callable, Iterator
 import yaml
 
 from ..project_markers import MAKEFILE_NAMES
-from . import braces
-from .core import Scan, ancestors, dynamic
+from . import braces, node_files
+from .core import Scan, ancestors, dynamic, glob_regex
 from .markdown import Fence
 
 ADAPTERS = ("bazel", "make", "cmake", "pytest", "pre-commit")
@@ -709,8 +709,7 @@ def _pytest(scan: Scan, file: str, line: int, toks: list[str], text: str) -> Non
             # `tests/{a,b}.py::test_x` names the node in each file: every one that is found, by path, by bare name or below a directory the text does not name, must define it
             alts = braces.expand(path)
             vs = [r] if alts is None else [scan.resolve_path(file, a, alt=True) for a in alts]
-            hits = [v[1] for v in vs if v and v[0] == "ok" and v[1] in scan.file_set]
-            hits += [f for a, v in zip(alts or [], vs, strict=False) if v and v[0] in ("ok_basename", "ok_suffix") for f in scan.by_name.get(posixpath.basename(a), []) if f in scan.file_set and (v[0] == "ok_basename" or f.endswith("/" + posixpath.normpath(a.lstrip("/"))))]
+            hits = node_files.node_files(scan, file, alts or [], vs, ancestors, glob_regex)
             if hits:
                 scan.add(file, line, "pytest_node", t, *braces.defined_in(hits, scan.text, node), text)
 

@@ -41,6 +41,24 @@ def _pairs(text: str) -> dict[int, int]:
 
 def pathlike(span: str) -> bool:
     """Whether ``span`` has the shape of a path claim, the braces inside a brace (``{src,{lib,include}}/a.h``) read as one level."""
+    return _pathlike(span, 0)
+
+
+def _filenames(span: str, pairs: dict[int, int], level: int) -> bool:
+    """A span that is one brace of two or more options, each a filename by itself (``{a.{h,c},b.{h,c}}``), however many alternatives it spells."""
+    cuts, i = [0], 1
+    while i < len(span) - 1:
+        if span[i] == ",":
+            cuts.append(i)
+        i = pairs[i] + 1 if i in pairs else i + 1
+    cuts.append(len(span) - 1)
+    options = [span[a + 1:b] for a, b in zip(cuts, cuts[1:], strict=False)]
+    return len(options) > 1 and all("/" not in o and _pathlike(o, level + 1) for o in options)
+
+
+def _pathlike(span: str, level: int) -> bool:
+    if level > _MAX_DEPTH:
+        return False
     pairs = _pairs(span)
     closes = set(pairs.values())
     out, depth, nested = [], 0, False
@@ -55,7 +73,9 @@ def pathlike(span: str) -> bool:
     if _FLAT.match("".join(out)):
         return True
     alts = expand(span) if nested else None  # `{a.{h,c},b.h}`: dropping the inner braces loses the filenames, so each alternative is read
-    return alts is not None and all(_FLAT.match(a) is not None for a in alts)
+    if alts is None:  # past the cap the alternatives are not built: each option of a brace that is the whole span is read by itself
+        return nested and pairs.get(0) == len(span) - 1 and _filenames(span, pairs, level)
+    return all(_FLAT.match(a) is not None for a in alts)
 
 
 def starred(path: str) -> str:
