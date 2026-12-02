@@ -315,7 +315,8 @@ The other readers take a file only, for now. No command writes a
 - **a run's directory**, one that holds a `run.json` ([run directories](run-directories.md)),
   wherever it is (an output directory given to the run, too);
 - **the `run_id` or the name** (`--name`) of a run directory under the runs root, as
-  its `run.json` records them.
+  its `run.json` records them (only a file named `run.json`: a copy of it beside it,
+  such as `previous-run.json`, is no second run).
 
 ```text
 $ python cli.py report eval --product onetbb --eval nightly-7

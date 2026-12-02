@@ -156,6 +156,15 @@ def test_a_run_id_two_runs_have_names_both(root):
     assert str(root / "a") in str(exc.value) and str(root / "b") in str(exc.value)
 
 
+def test_a_copy_of_a_run_json_beside_it_is_not_a_second_run(root):
+    """docs/runs.md: a run is a directory whose run.json lists its artifacts; another file of the
+    run.v1 schema in it (a backup) does not make the name ambiguous."""
+    path = _run(root, "r-1", "eval", name="nightly")
+    (path / "previous-run.json").write_bytes((path / "run.json").read_bytes())
+
+    assert resolve("nightly", "eval", flag="--eval") == str(path / "eval.v1.json")
+
+
 def test_a_run_without_that_kind_says_what_it_lists(root):
     """docs/runs.md: "A run that lists none of that kind, or more than one, exits 2 and says what it lists"."""
     _run(root, "r-1", "arms")

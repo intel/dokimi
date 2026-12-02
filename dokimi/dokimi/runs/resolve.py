@@ -113,6 +113,8 @@ def _find_run(ref: str, named: str, *, is_dir: bool) -> _Run | None:
     result = scan(root)
     matches = []
     for artifact in select(result.artifacts, ["run"]):
+        if artifact.path.name != RUN_FILE:  # a copy (previous-run.json) is no second run
+            continue
         path = root / artifact.path
         try:
             record = load_document(path, "run.v1")
