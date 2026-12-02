@@ -210,6 +210,7 @@ def test_unavailable_sessions_and_tasks_reduce_coverage_without_entering_the_ave
 @pytest.mark.parametrize(("answer", "expected"), [
     ("DONE\r\nTests passed.", True),
     ("Finished.\n**DONE**", True),
+    ("Tests pass.\n**DONE.**", True),
     ("**DONE** later", False),
     ("Testing.\r\nStatus: DONE!\r\nThe artifacts are ready.", True),
     ("This is not DONE\r\nTests failed.", False),
