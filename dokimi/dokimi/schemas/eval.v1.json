@@ -103,6 +103,9 @@
       "type": "boolean",
       "description": "True when the judge also scored a context answer that is the no-retrieval placeholder (--judge-placeholder), which the default leaves unjudged; absent on artifacts from before it was stamped. Two eval files with the same method_version but a different value here are not comparable."
     },
+    "judge_context": {
+      "description": "Protocol for what the judge was shown about the context arm's material, as on arms.v1 (treatment_material.v1 and its variants); written by evaluate and benchmark (method version 4), which judge through the arms runner. Absent when the judge saw 200-char report snippets (eval score, and runs before method version 4): two eval files that differ here are not comparable, and model_compare refuses to pool them."
+    },
     "judge_temperature": {
       "description": "Sampling temperature the judge ran at; null when left to the provider default."
     },

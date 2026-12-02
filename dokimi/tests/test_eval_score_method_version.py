@@ -100,3 +100,22 @@ def test_a_malformed_stamp_exits_2_before_any_judge_call(tmp_path, judge_calls, 
 
 def test_a_null_stamp_is_legacy(tmp_path, judge_calls):
     assert _eval_score(tmp_path, {"method_version": None, "answers": ANSWERS})["method_version"] == 1
+
+
+def test_a_rescore_of_pipeline_answers_does_not_pool_with_the_pipeline_eval(monkeypatch, tmp_path, provider_calls,
+                                                                             judge_calls):
+    """#228 step 4c: both evals carry method version 4, but their judges saw different evidence. The pipeline's
+    eval names its judge protocol, the rescore has none, so model_compare's judge-protocol check refuses the pair."""
+    from dokimi.report.model_compare import _check_judge_context
+    from dokimi.utils import InputError
+    from tests.answering_stack_parity import run_stack_p
+
+    run_stack_p(monkeypatch, tmp_path, provider_calls)
+    pipeline = json.loads((tmp_path / "eval" / "fixture-lib.json").read_text(encoding="utf-8"))
+    answers = json.loads((tmp_path / "answers" / "fixture-lib.json").read_text(encoding="utf-8"))
+    rescore = _eval_score(tmp_path, answers)
+
+    assert pipeline["method_version"] == rescore["method_version"] == 4
+    assert pipeline["judge_context"] == "treatment_material.v1" and "judge_context" not in rescore
+    with pytest.raises(InputError, match="different judge_context"):
+        _check_judge_context([("pipeline", pipeline), ("rescore", rescore)], "g")

@@ -45,7 +45,9 @@ from dokimi.utils import same_evaluator
 #: The ``arm_kind`` of a ``DocTreatment`` arm (``treatments/factory.py``): retrieval into the prompt.
 _DOC_KINDS = frozenset({"docs", "mcp_doc"})
 #: Top-level fields of an arms run that its eval file carries under the same name.
-_JUDGE_FIELDS = ("judge_model", "judge_provider", "judge_temperature", "judge_metrics", "judge_resolved_models")
+# ``judge_context``: an ``eval score`` re-judgement (200-char snippets, unstamped) must not pool with this eval.
+_JUDGE_FIELDS = ("judge_model", "judge_provider", "judge_temperature", "judge_metrics", "judge_resolved_models",
+                 "judge_context")
 
 
 def to_binary(data: Mapping[str, Any], *, source: str = "<arms>") -> Tuple[Dict[str, Any], Optional[Dict[str, Any]]]:
