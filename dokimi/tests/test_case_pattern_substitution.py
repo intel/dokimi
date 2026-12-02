@@ -154,6 +154,17 @@ def test_the_word_case_after_a_command_in_a_substitution_opens_no_case() -> None
     assert [p.text for p in split_script("echo $(echo case x) && rm y")] == ["echo $(echo case x)", "rm y"]
 
 
+def test_an_esac_or_case_that_closes_or_opens_nothing_leaves_the_substitution_to_its_own_paren() -> None:
+    for text in (
+        "echo $(esac) && rm y",
+        "echo $(echo esac) && rm y",
+        "echo $(true; (echo a) case x) && rm y",
+        "echo $(if x; then case y in z) echo;; esac; fi) && rm y",
+        "echo $(case x in a) echo $(echo b) case y;; esac) && rm y",
+    ):
+        assert [p.text for p in split_script(text)] == [text.removesuffix(" && rm y"), "rm y"]
+
+
 def test_an_arithmetic_command_with_a_variable_named_case_opens_no_case() -> None:
     text = 'echo "$( ((case + 1)); echo ok)" "$(rm -rf /)"'
     assert risks._double_quoted_substitutions(text) == [" ((case + 1)); echo ok", "rm -rf /"]

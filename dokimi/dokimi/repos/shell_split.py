@@ -138,7 +138,7 @@ class _Splitter:
         """Whether the ``esac`` at ``i`` follows the ``in`` of the innermost open ``case``, which has no pattern yet
         (``case x in esac``): a ``case`` with a pattern or a ``case`` inside it comes after the ``in``."""
         if self.opened[-1] != "case":
-            return False
+            return False  # mutation-ok[flip-bool,return-none]: the caller adds the ``esac`` whole or letter by letter, to the same text
         case_at, pattern_end = self.cases[-1]
         return pattern_end < case_at and bool(_IN_END.search(self.script[case_at:i].rstrip(" \t")))
 
