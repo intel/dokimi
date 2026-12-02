@@ -752,3 +752,20 @@ def test_truncated_model_output_is_inconclusive(pack, monkeypatch):
         assert "model reply was truncated" in row["reason"]
         assert row["cost_usd"] == 0.01
         assert row["evidence"] is None
+
+
+@pytest.mark.parametrize("ref", [None, "anthropic/claude-sonnet-4", "openai/deepseek/deepseek-chat",
+                                  "deepseek/deepseek-chat", "openai/anthropic/claude-sonnet-4",
+                                  "openai/meta-llama/model", "openai/openai/gpt-4o", "openai/-local-model"])
+def test_scan_reproduction_parses_to_the_same_model(pack, monkeypatch, ref):
+    import shlex
+    from dokimi.cli import parse_args
+
+    monkeypatch.setattr(delivery, "collect", lambda *args: [])
+    adapter = ["--model", ref] if ref else ["--fixture"]
+    args = parse_args(["delivery", "scan", "--manifest", str(pack.manifest), "--tasks", str(pack.tasks),
+                       "--corpus", str(pack.corpus), "--out", "scan.json", *adapter])
+    command = shlex.split(delivery.run(args)["reproduce"])
+    assert command[0] == "dokimi"
+    replay = parse_args(command[1:])
+    assert (replay.model, replay.provider, replay.fixture) == (args.model, args.provider, args.fixture)
