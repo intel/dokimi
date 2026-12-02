@@ -15,9 +15,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
+CI = ROOT / ".github/workflows/ci.yml"
 REPO_EVAL = ROOT / ".github/workflows/repo-eval.yml"
 REPO_EVAL_SELF = ROOT / ".github/workflows/repo-eval-self.yml"
 CHECKOUT_PATH = ".dokimi-action"
@@ -198,12 +200,17 @@ def test_scan_and_tasks_check_install_the_package_commit_validate_gated() -> Non
     assert workflow["jobs"]["validate"]["outputs"]["dokimi-sha"] == "${{ steps.dokimi.outputs.sha }}"
 
 
-def test_a_matrix_job_name_holds_no_matrix_expression() -> None:
+@pytest.mark.parametrize(
+    ("workflow", "skippable_job"),
+    [(REPO_EVAL, "tasks-check"), (CI, "test-seeds")],
+    ids=["repo-eval", "ci"],
+)
+def test_a_matrix_job_name_holds_no_matrix_expression(workflow: Path, skippable_job: str) -> None:
     # A job skipped by its `if:` never expands its matrix, and GitHub then lists the raw expression in its name.
-    jobs = _load(REPO_EVAL)["jobs"]
-    matrix_jobs = {job_id: job for job_id, job in jobs.items() if "matrix" in job.get("strategy", {})}
-    assert "tasks-check" in matrix_jobs
-    for job_id, job in matrix_jobs.items():
+    jobs = _load(workflow)["jobs"]
+    skippable = {job_id: job for job_id, job in jobs.items() if "matrix" in job.get("strategy", {}) and "if" in job}
+    assert skippable_job in skippable
+    for job_id, job in skippable.items():
         assert "matrix." not in str(job.get("name", "")), job_id
 
 
