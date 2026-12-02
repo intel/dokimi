@@ -59,7 +59,7 @@ def require_judgeable_outcome(records: Iterable[Mapping[str, Any]], path: str, *
             raise AskOutcomeError(
                 f"{where} expects an ask (expected_outcome: ask); {path} grades answers against "
                 "each other or expected points and has no rubric for a clarifying question. "
-                "Drop the record or judge it with the rubric judge (eval judge, arms run --judge)"
+                "Drop the record or judge it with a rubric judge (eval score pointwise, eval score panel, arms run --judge)"
             )
 
 

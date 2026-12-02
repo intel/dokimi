@@ -429,6 +429,16 @@ def test_refusal_skips_a_record_with_nothing_to_judge():
     assert require_judgeable_outcome([unanswered], "pairwise") is None
 
 
+def test_refusal_advises_only_commands_that_exist():
+    from dokimi.cli_routes import LEAVES
+
+    with pytest.raises(AskOutcomeError) as exc:
+        require_judgeable_outcome([_answers_record("q1", "x", "ask")], "pairwise")
+    advice = str(exc.value).rsplit("(", 1)[1].rstrip(")")
+    named = [tuple(w for w in item.split() if not w.startswith("--")) for item in advice.split(",")]
+    assert named and all(path in {leaf.path for leaf in LEAVES} for path in named), named
+
+
 def test_refusal_names_the_path():
     with pytest.raises(AskOutcomeError, match="pairwise"):
         require_judgeable_outcome([_answers_record("q1", "x", "ask")], "pairwise")
