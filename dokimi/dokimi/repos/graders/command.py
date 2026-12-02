@@ -51,7 +51,8 @@ def _argv_problem(where: str, entry: Any) -> list[str]:
         return [f"{where} must be an object"]
     problems = [f"{where} has unknown keys: {', '.join(sorted(set(entry) - _KEYS))}"] if set(entry) - _KEYS else []
     argv = entry.get("argv")
-    if not isinstance(argv, list) or not argv or not all(isinstance(a, str) and a and "\0" not in a for a in argv):
+    if (not isinstance(argv, list) or not argv or not argv[0]
+            or not all(isinstance(a, str) and "\0" not in a for a in argv)):
         problems.append(f"{where}.argv must be a non-empty list of strings")
     if "name" in entry and not (isinstance(entry["name"], str) and entry["name"]):
         problems.append(f"{where}.name must be a non-empty string")

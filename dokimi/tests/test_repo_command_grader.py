@@ -456,3 +456,9 @@ def test_a_falsy_invalid_reference_or_hidden_value_is_still_a_problem():
     base = {"commands": [{"argv": ["x"]}]}
     assert command.task_problems({**base, "setup_patch": 0})
     assert command.task_problems({**base, "hidden_files": "", "hidden_tests": ["ok.py"]})
+
+
+@pytest.mark.parametrize(("argv", "valid"), [(["git", "commit", "-m", ""], True), (["", "arg"], False),
+                                             (["git", "\0"], False)])
+def test_argv_keeps_empty_arguments_but_requires_an_executable(argv, valid):
+    assert (not command.task_problems({"commands": [{"argv": argv}]})) is valid
