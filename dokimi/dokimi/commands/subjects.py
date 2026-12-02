@@ -271,7 +271,7 @@ def _run_home(args: argparse.Namespace) -> Path:
     from dokimi.artifacts import run_id
     from dokimi.runs.scan import runs_root
 
-    return Path(args.out_dir) if args.out_dir else runs_root().path / run_id()
+    return Path(args.out_dir) if args.out_dir is not None else runs_root().path / run_id()
 
 
 def _refuse_work_in_another_run(args: argparse.Namespace, tasks: list) -> None:

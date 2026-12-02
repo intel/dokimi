@@ -230,6 +230,22 @@ def test_a_copy_into_a_run_directory_is_refused_before_any_cell_runs(subject, tm
     assert sorted((p.as_posix(), p.read_bytes()) for p in (tmp_path / "results").rglob("*") if p.is_file()) == earlier
 
 
+def test_an_empty_out_dir_refuses_a_copy_over_the_run_json_in_the_cwd(subject, tmp_path, monkeypatch):
+    """--out-dir "" opens the run in the cwd, so --out run.json there would replace the run's own run.json."""
+    subject.write_text(subject.read_text(encoding="utf-8").replace(
+        '"local:docs.md"', json.dumps(f"local:{(tmp_path / 'docs.md').as_posix()}")).replace(
+        '["q.json"]', json.dumps([(tmp_path / "q.json").as_posix()])), encoding="utf-8")
+    (tmp_path / "cwd").mkdir()
+    monkeypatch.chdir(tmp_path / "cwd")
+    monkeypatch.setattr(arm_runner_mod, "llm_call_with_usage", lambda *a, **k: pytest.fail("a cell ran"))
+
+    with refusal() as out:
+        _run(monkeypatch, "subjects", "run", str(subject), "--out-dir", "", "--out", "run.json")
+
+    assert out.code == 2 and "run.json is in a run directory" in out.err
+    assert list((tmp_path / "cwd").iterdir()) == []
+
+
 def test_a_non_empty_out_dir_is_refused_before_any_cell_runs(subject, tmp_path, monkeypatch):
     """docs/run-directories.md: "The directory must not exist yet, or be empty"."""
     (tmp_path / "out").mkdir()
