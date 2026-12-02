@@ -124,7 +124,7 @@ def register_eval(score_sub, eval_sub, positive_int) -> None:
         named_dest="judge_provider_named",
     )
     r.add_argument("--no-judge", action="store_true", help="Leave judge checks unscored (no model calls)")
-    r.add_argument("--concurrency", type=positive_int, default=4)
+    r.add_argument("--concurrency", type=positive_int, default=4, help="Answers scored in parallel")
     r.set_defaults(func=cmd_eval_reference)
 
     n = eval_sub.add_parser("native-import", help="Read an `inspect eval --log-format json` log or "

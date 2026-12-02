@@ -183,8 +183,10 @@ def register(sub, positive_int) -> None:
     docs_sub = docs_p.add_subparsers(dest="docs_cmd", required=True)
     check_p = docs_sub.add_parser("check", help="Run the static benchmark spec and save a snapshot")
     check_p.add_argument("--root", default=".")
-    check_p.add_argument("--spec", default="benchmarks/spec.v1.yaml")
-    cli_flags.add(check_p, "output", "--out", dest="out_json", default="baselines/current.json")
+    check_p.add_argument("--spec", default="benchmarks/spec.v1.yaml",
+                         help="Benchmark spec to run (default: benchmarks/spec.v1.yaml)")
+    cli_flags.add(check_p, "output", "--out", dest="out_json", default="baselines/current.json",
+                  help="Snapshot JSON path (default: baselines/current.json)")
     check_p.add_argument("--out-md", default="reports/current.md")
     check_p.add_argument("--strict", action="store_true", help="Enable hard gate and critical bands (exit 1 on failure)")
     check_p.set_defaults(func=cmd_run)
@@ -199,8 +201,10 @@ def register_compare(sub, positive_int) -> None:
     cmp_p = sub.add_parser("compare", help="Compare two saved benchmark snapshots")
     cli_flags.add(cmp_p, "baseline", "--baseline", required=True, dest="base", metavar="FILE",
                   help="The snapshot to compare against (the baseline)")
-    cmp_p.add_argument("--candidate", required=True)
+    cmp_p.add_argument("--candidate", required=True,
+                       help="Snapshot to compare against the baseline")
     cmp_p.add_argument("--spec", default=None, help="Spec file for regression thresholds")
-    cli_flags.add(cmp_p, "output", "--out", dest="out_json", default="reports/compare.json")
+    cli_flags.add(cmp_p, "output", "--out", dest="out_json", default="reports/compare.json",
+                  help="Comparison JSON path (default: reports/compare.json)")
     cmp_p.add_argument("--out-md", default="reports/compare.md")
     cmp_p.set_defaults(func=cmd_compare)

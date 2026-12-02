@@ -372,7 +372,8 @@ def register(sub, positive_int, eval_sub) -> None:
                   help=("Harness ids, repeatable or comma-separated: codex, claude-code, terminal-bench:<agent>, "
                         "docker-oracle, docker-null (docker-null needs docker-oracle; exit 1 unless every task "
                         "passes both)"))
-    run_p.add_argument("--baseline-harness", default=None, dest="baseline_harness")
+    run_p.add_argument("--baseline-harness", default=None, dest="baseline_harness",
+                       help="Harness the others are compared against (added first if absent from --harness)")
     run_p.add_argument("--model", default=None, help="Model ref passed to the harness")
     run_p.add_argument("--tasks-root", default=None, help=_TASKS_ROOT_HELP)
     run_p.add_argument(
@@ -380,8 +381,10 @@ def register(sub, positive_int, eval_sub) -> None:
         help=("A SWE-bench dataset (.jsonl or .json rows); --tasks names instance ids. "
               "Each row runs in its prebuilt swebench/sweb.eval.* image (docker-* harnesses)."),
     )
-    cli_flags.add(run_p, "output", "--out-dir", default="results/task-runs", dest="output_dir")
-    cli_flags.add(run_p, "output", "--out", default=None, dest="out_json")
+    cli_flags.add(run_p, "output", "--out-dir", default="results/task-runs", dest="output_dir",
+                  help="Directory for the per-task run output (default: results/task-runs)")
+    cli_flags.add(run_p, "output", "--out", default=None, dest="out_json",
+                  help="task_runs JSON path (default: task_runs.json in --out-dir)")
     run_p.add_argument("--out-md", default=None, dest="out_md",
                        help="Markdown report path (default: alongside --out)")
     cli_flags.add(

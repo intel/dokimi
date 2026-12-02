@@ -32,15 +32,18 @@ binary artifacts. ``report model-compare`` reads the arms file itself.
 
 from __future__ import annotations
 
+import logging
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from dokimi.caching import is_empty_reply
 from dokimi.eval.diagnoser import diagnose
 from dokimi.records import (
-    BASELINE, CONTEXT, KNOWLEDGE_INTENT, PAIRED_INTENT, Answer, Record, RecordError, Run, arm_scores, knowledge_only,
+    ASK, BASELINE, CONTEXT, KNOWLEDGE_INTENT, PAIRED_INTENT, Answer, Record, RecordError, Run, arm_scores, knowledge_only,
     read, record,
 )
 from dokimi.model_names import same_evaluator
+
+logger = logging.getLogger(__name__)
 
 #: The ``arm_kind`` of a ``DocTreatment`` arm (``treatments/factory.py``): retrieval into the prompt.
 _DOC_KINDS = frozenset({"docs", "mcp_doc"})
@@ -66,7 +69,12 @@ def to_binary(data: Mapping[str, Any], *, source: str = "<arms>") -> Tuple[Dict[
     stop = _stop_block(data)
     context, baseline = _binary_arms(run, source, stopped=stop is not None)
     intent = KNOWLEDGE_INTENT if context is None else PAIRED_INTENT
-    answers = [_answers_record(r, context, baseline) for r in run]
+    # Ask questions have their own rubric and no answers headline: they are left out of both payloads, and said so.
+    rows = [r for r in run if r.expected_outcome != ASK]
+    if len(rows) != len(run):
+        logger.warning("%s: %d ask question(s) left out of the answers and eval payloads (own rubric, not in the "
+                       "headline); the arms file keeps them", source, len(run) - len(rows))
+    answers = [_answers_record(r, context, baseline) for r in rows]
     answers_out: Dict[str, Any] = {
         **_present(data, "generated_at", "method_version"),
         "run_intent": intent,
@@ -87,7 +95,7 @@ def to_binary(data: Mapping[str, Any], *, source: str = "<arms>") -> Tuple[Dict[
         "run_intent": intent,
         **({"terminated": stop} if stop is not None else {}),
     }
-    evaluations = [_eval_record(r, a, context, baseline, meta) for r, a in zip(run, answers, strict=True)]
+    evaluations = [_eval_record(r, a, context, baseline, meta) for r, a in zip(rows, answers, strict=True)]
     return answers_out, {
         # The arms file is assembled after its judging, so its time is the eval's.
         **({"evaluated_at": data["generated_at"]} if "generated_at" in data else {}),

@@ -222,12 +222,14 @@ def register(sub: argparse._SubParsersAction, positive_int) -> None:
                         help="Calls per item at the provider's default sampling (default: 3)")
     cli_flags.add(pref_p, "tokens", "--max-output-tokens", metavar="N", type=positive_int, default=2048, dest="max_tokens",
                   help="Per call; reasoning models spend part of it before the tool call (default: 2048)")
-    pref_p.add_argument("--concurrency", type=positive_int, default=8)
+    pref_p.add_argument("--concurrency", type=positive_int, default=8,
+                        help="Calls in flight at once")
     cli_flags.add(pref_p, "spend", "--max-usd", type=positive_usd, default=None, dest="max_usd", metavar="X",
                         help="Start no new call once the priced calls have spent this much; the calls "
                              "not started are recorded as skipped and, if there are any, the command "
                              "exits 3 (default: no cap)")
-    cli_flags.add(pref_p, "output", "--out", default="tool_preference.json", dest="out_json")
+    cli_flags.add(pref_p, "output", "--out", default="tool_preference.json", dest="out_json",
+                  help="tool_preference.v1 JSON path")
     pref_p.add_argument("--items-out", default=None, dest="items_out",
                         help="Also write the expanded items (messages + tools per item) here")
     pref_p.add_argument("--dry-run", action="store_true", dest="dry_run",

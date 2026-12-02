@@ -718,7 +718,8 @@ def register(repo_sub, eval_sub, positive_int, source_help: str, cache_help: str
                        "repeatable or comma-separated")
     run_p.add_argument("--model", action="append", required=True,
                        help="Model string passed to the harness as it is; repeatable")
-    run_p.add_argument("--reps", type=positive_int, default=1)
+    run_p.add_argument("--reps", type=positive_int, default=1,
+                       help="Repetitions of each task-arm-model cell (default: 1)")
     cli_flags.add(run_p, "run_name", "--name", required=True, dest="batch", metavar="NAME",
                   help="Batch name: cells go to <out-dir>/<name>/ (a batch's directory is its name)")
     cli_flags.add(run_p, "output", "--out-dir", dest="out", default="repo-runs", help="Parent of batch directories (default: repo-runs)")
