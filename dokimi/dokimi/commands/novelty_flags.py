@@ -123,11 +123,14 @@ def _add_model_args(parser: argparse.ArgumentParser, positive_int) -> None:
                         help="File of domain-mismatched text for the placebo control: it "
                              "separates 'this artifact carries knowledge' from 'this model "
                              "reacts to any long context'")
-    parser.add_argument("--concurrency", type=positive_int, default=5)
+    parser.add_argument("--concurrency", type=positive_int, default=5,
+                        help="Model calls in flight at once")
     parser.add_argument("--allow-self-judge", action="store_true", dest="allow_self_judge",
                         help="Let the answering model grade itself (inflates scores), or --judge2 be"
                              " the first judge's model (its agreement is not independent)")
     add_judge2_args(parser, PROVIDERS)
-    parser.add_argument("--no-paraphrase", action="store_true", dest="no_paraphrase")
-    parser.add_argument("--no-reversal", action="store_true", dest="no_reversal")
+    parser.add_argument("--no-paraphrase", action="store_true", dest="no_paraphrase",
+                        help="Skip the paraphrase probes (the same question reworded; needs a model)")
+    parser.add_argument("--no-reversal", action="store_true", dest="no_reversal",
+                        help="Skip the reversal probes (the atom asserted backwards; needs a model)")
     add_spend_cap(parser)
