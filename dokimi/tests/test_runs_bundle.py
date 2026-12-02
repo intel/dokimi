@@ -649,3 +649,20 @@ def test_a_run_json_that_lists_a_second_run_record_is_refused(src, dst, tmp_path
     assert code == 2
     assert "run.json lists a run record: a run directory holds one, its run.json" in err
     assert not (dst / "results").exists()
+
+
+@pytest.mark.parametrize("parent, child", [("x.json", "x.json/y.json"), ("X.json", "x.json/y.json")])
+def test_a_file_and_a_path_under_it_are_refused_before_anything_is_written(src, dst, tmp_path, monkeypatch,
+                                                                           capsysbinary, parent, child):
+    # docs/runs.md exit codes: a run that fails a check exits 2; 5 is a run that could not be written
+    found = bundle.read(_export(monkeypatch, capsysbinary, tmp_path))
+    arms = found.files["arms.v1.json"]
+    bad = tmp_path / "prefix.tgz"
+    bad.write_bytes(_resigned(found, [{"kind": "arms", "path": parent}, {"kind": "arms", "path": child}],
+                              {parent: arms, child: arms}))
+
+    code, _, err = _import(monkeypatch, capsysbinary, dst, bad)
+
+    assert code == 2
+    assert f"{parent} is a file, so {child} cannot be a file under it" in err
+    assert not (dst / "results").exists()

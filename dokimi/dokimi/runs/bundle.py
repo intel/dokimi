@@ -89,8 +89,9 @@ def safe_path(path: str) -> bool:
 
 
 def _check_paths(paths: Iterable[str], where: str) -> None:
-    """Raise ``InputError`` for a path :func:`safe_path` refuses, one listed twice, and two that differ
-    only in case: Windows and macOS would write both to one file, after both were checked."""
+    """Raise ``InputError`` for a path :func:`safe_path` refuses, one listed twice, two that differ
+    only in case (Windows and macOS would write both to one file, after both were checked), and one
+    under another listed path, which no directory can hold."""
     folded: dict[str, str] = {}
     for path in paths:
         if not safe_path(path):
@@ -104,6 +105,11 @@ def _check_paths(paths: Iterable[str], where: str) -> None:
         if other is not None:
             raise InputError(f"{where}: {plain(path)} and {plain(other)} differ only in case, which Windows "
                              "and macOS read as one file")
+    for key, path in folded.items():  # no directory holds a file and a file under that name
+        parents = ("/".join(key.split("/")[:end]) for end in range(1, key.count("/") + 1))
+        parent = next((folded[p] for p in parents if p in folded), None)
+        if parent is not None:
+            raise InputError(f"{where}: {plain(parent)} is a file, so {plain(path)} cannot be a file under it")
 
 
 def _document(files: Mapping[str, bytes], path: str, kind: str, where: str) -> dict[str, Any]:
