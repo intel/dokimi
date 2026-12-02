@@ -548,9 +548,9 @@ def _without_printed(code: str) -> str:
     return "".join(mask)
 
 
-def _unpinned_at(code: str) -> list[tuple[int, str, int, list[str]]]:
-    """``(offset in code, command, end of its arguments, ["pip name", ...])`` of each install command, with an empty
-    list when all its packages are pinned. The offset is where the arguments begin, which folding a prefix
+def _unpinned_at(code: str) -> list[tuple[int, str, int, list[str], int]]:
+    """``(offset in code, command, end of its arguments, ["pip name", ...], where its package words begin)`` of each
+    install command, with an empty list when all its packages are pinned. The offset is where the arguments begin, which folding a prefix
     (``ｕｖ pip``) does not move. The quoted text of an ``echo`` or ``printf`` is blanked first, in place, so no
     offset moves."""
     code = _without_printed(code)
@@ -566,14 +566,17 @@ def _unpinned_at(code: str) -> list[tuple[int, str, int, list[str]]]:
             root = target if target and target.startswith(("~", "$")) else None  # a root, as ``cd $P`` records it
             where = base if here else (root or (join_dir(base, target) if base and target else None))
             installs.append((m.end(), where, _installed_npm(m.group(1), options)))
-    found = [(m.start(1), "pip", m.end(1), [f"pip {n}" for n in _unpinned_pip(m.group(1))]) for m in PIP.finditer(code)]
-    found += [(m.start(1), "npm", m.end(1), [f"npm {n}" for n in _unpinned_npm(m.group(1))]) for m in NPM.finditer(code)]
-    found += [(m.start(1), "pnpm", m.end(1), [f"pnpm {n}" for n in _unpinned_npm(m.group(1), PNPM_VALUE_OPTIONS)])
+    found = [(m.start(1), "pip", m.end(1), [f"pip {n}" for n in _unpinned_pip(m.group(1))], m.start(1))
+             for m in PIP.finditer(code)]
+    found += [(m.start(1), "npm", m.end(1), [f"npm {n}" for n in _unpinned_npm(m.group(1))], m.start(1))
+              for m in NPM.finditer(code)]
+    found += [(m.start(1), "pnpm", m.end(1), [f"pnpm {n}" for n in _unpinned_npm(m.group(1), PNPM_VALUE_OPTIONS)], m.start(1))
               for m in PNPM.finditer(code)]
-    found += [(m.start(2), "pnpm", m.end(2), [f"pnpm {n}" for n in _unpinned_dlx(*m.groups())])
-              for m in PNPM_DLX.finditer(code)]
-    found += [(m.start(1), "npx", m.end(1), [f"npx {n}" for n in _unpinned_npx(m.group(1), installed=provided(track, m, installs))])
-              for m in NPX.finditer(code)]
+    # a ``--package`` selection before ``dlx`` names packages too, so its words are read from the head group
+    found += [(m.start(2), "pnpm", m.end(2), [f"pnpm {n}" for n in _unpinned_dlx(*m.groups())],
+               m.start(1) if m.group(1) else m.start(2)) for m in PNPM_DLX.finditer(code)]
+    found += [(m.start(1), "npx", m.end(1), [f"npx {n}" for n in _unpinned_npx(m.group(1), installed=provided(track, m, installs))],
+               m.start(1)) for m in NPX.finditer(code)]
     return found
 
 
@@ -630,15 +633,51 @@ def _unpinned_in_readings(text: str, markdown: bool, is_json: bool = False) -> l
     same place is counted once, with the packages of the most folded reading that finds it, even when that reading
     reads fewer arguments: it has ended the command at a fullwidth separator (a fullwidth ``＝＝`` that pins a package
     may be followed by one). The exception is a separator inside a URL word, which the earlier reading keeps. A command at another place is another install."""
-    best: dict[tuple[int, str], tuple[int, list[str], str]] = {}
-    for reading in readings(_code_text(_json_text(text) if is_json else text, markdown)):
-        for offset, command, end, labels in _unpinned_at(reading):
+    best: dict[tuple[int, str], tuple[int, list[str], str, int]] = {}
+    code = _code_text(_json_text(text) if is_json else text, markdown)
+    for reading in readings(code):
+        for offset, command, end, labels, begin in _unpinned_at(reading):
             key = (offset, command)
             if key in best and best[key][0] != end and _ends_inside_url(best[key][2], end):
                 continue  # the earlier reading reads a URL character where this one sees a separator
-            best[key] = (end, labels, reading)
-    return [label for key in sorted(best) for label in best[key][1]]
+            best[key] = (end, labels, reading, begin)
+    return [
+        label for _, (end, labels, reading, begin) in sorted(best.items())
+        for label in _own_dashes(labels, reading[begin:end], code[begin:end])
+    ]
 
+
+def _after_flag(words: list[re.Match[str]], k: int) -> bool:
+    """Whether word ``k`` follows an option word that takes no ``=`` value and does not select a package."""
+    prev = words[k - 1].group() if k else ""
+    return prev.startswith("-") and "=" not in prev and prev not in ("--package", "-p")
+
+
+def _own_dashes(labels: list[str], folded: str, written: str) -> list[str]:
+    """``labels`` with each typographic dash of a package name as written: ``foo–bar`` and ``foo-bar`` are two
+    packages, though the fold reads both with a hyphen (#1298). ``folded`` and ``written`` are the same words in
+    the folded and the original text, of one length. A name is looked for as a word, or the end of one after ``=``
+    or a quote (``--package=foo-bar``), so a URL that holds it is passed over."""
+    out: list[str] = []
+    words = list(re.finditer(r"\S+", folded))
+    nxt = 0
+    for label in labels:
+        command, _, name = label.partition(" ")
+        found: list[tuple[int, int]] = []  # (word index, start of the name) of each word that ends in the name
+        for k in range(nxt, len(words)):
+            text = words[k].group().rstrip("'\"")
+            at = text.rfind(name) if name else -1
+            if at >= 0 and at + len(name) == len(text) and text[:at].lstrip("'\"").rstrip("=") in ("", "--package", "-p"):
+                found.append((k, words[k].start() + at))
+        # a word right after a flag is likely that flag's value (``--target foo-bar``): the operand is taken first
+        found.sort(key=lambda f: _after_flag(words, f[0]))
+        if found:
+            k, start = found[0]
+            nxt = k + 1
+            spelled = "".join(w if f == "-" else f for f, w in zip(name, written[start : start + len(name)], strict=True))
+            label = f"{command} {spelled}"
+        out.append(label)
+    return out
 
 
 def _is_skill_dir(path: Path) -> bool:

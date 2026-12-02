@@ -38,7 +38,7 @@ import yaml
 from dokimi.skills import Skill
 from dokimi.skills.loader import VENDORED_DIR_NAMES
 
-from .lookalikes import readings
+from .lookalikes import fold, readings
 
 DATA_FILE = Path(__file__).with_name("legacy_models.toml")
 TEXT_SUFFIXES = frozenset(
@@ -121,11 +121,15 @@ def _legacy_hits(where: str, text: str) -> list[Hit]:
     seen: set[str] = set()
     # Every reading but the joined one has the length of the text, so the line is the line of the original.
     found = [(m.start(), m.end(), m.group()) for reading in readings(text) for m in pattern.finditer(reading)]
-    # Each reading again with the joins removed, shorter than the text: its matches are mapped back to offsets of the text.
+    # Each reading again with the joins removed, its matches mapped back to the text; one counts only where the
+    # letters-folded text (superscripts kept) ends the ID too: ``gpt-\n4.１`` is gpt-4.1, not gpt-4 (#1298).
+    letters, letters_origin = _joined(fold(text, nfkc="letters"))
+    valid = {(letters_origin[m.start()], letters_origin[m.end() - 1] + 1) for m in pattern.finditer(letters)}
     for reading in readings(text):
         joined, origin = _joined(reading)
         if len(joined) != len(text):
-            found += [(origin[m.start()], origin[m.end() - 1] + 1, m.group()) for m in pattern.finditer(joined)]
+            spans = [(origin[m.start()], origin[m.end() - 1] + 1, m.group()) for m in pattern.finditer(joined)]
+            found += [span for span in spans if span[:2] in valid]
     end = 0
     # First occurrence first, whichever reading found it; of matches at one place the longest, and none inside it.
     for start, stop, model_id in sorted(found, key=lambda m: (m[0], -m[1])):

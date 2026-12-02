@@ -125,3 +125,59 @@ def test_line_before_a_list_item_is_not_joined_to_it():
     from dokimi.external.content_checks import _legacy_hits
 
     assert _legacy_hits("SKILL.md", "claude-3-opus\n- 20240229\n") == []
+
+
+@pytest.mark.parametrize("text", ["gpt-\n4.１", "gpt-``4.１", "claude-3-\nopus-20240229‐notes"])
+def test_joined_match_inside_a_longer_token_is_not_flagged(text):
+    """#1298: a joined ID is checked against the letters-folded text: gpt-4.1 is not gpt-4, and a dash then letters goes on."""
+    from dokimi.external.content_checks import _legacy_hits
+
+    assert _legacy_hits("SKILL.md", text) == []
+
+
+def test_joined_id_followed_by_another_id_one_character_later_reports_both():
+    """#1298: a joined match ends where the ID ends, so an ID that starts right after it is still found."""
+    from dokimi.external.content_checks import _legacy_hits
+
+    hits = _legacy_hits("SKILL.md", "claude-3-opus-\n20240229,gpt-4")
+    assert [m.split("'")[1] for _, m in hits] == [_RETIRED, "gpt-4"]
+
+
+def test_horizontal_bar_is_not_a_hyphen():
+    """#1298: the dash table stops at U+2014; U+2015 is a quotation dash and stays."""
+    from dokimi.external.lookalikes import fold
+
+    assert fold("a—b―c", nfkc="") == "a-b―c"
+
+
+def test_package_names_with_a_typographic_dash_stay_two_installs(tmp_path):
+    """#1298: `foo-bar` and `foo–bar` are two packages; the fold must not report them as one."""
+    from dokimi.external.command_checks import _unpinned_in_readings
+
+    text = "```bash\npip install foo-bar\npip install foo–bar\n```\n"
+    assert _unpinned_in_readings(text, True) == ["pip foo-bar", "pip foo–bar"]
+
+
+def _unpinned_messages(body):
+    from dokimi.external.command_checks import skill_md_findings
+
+    return [m for code, m in skill_md_findings(body) if code == "install-unpinned"]
+
+
+def test_dash_package_name_is_restored_on_the_operand_not_an_option_value():
+    """#1298: a URL option value that holds `foo\u2013bar` does not take the dash of the operand `foo-bar`."""
+    [message] = _unpinned_messages(
+        "```bash\npip install --index-url https://foo\u2013bar/simple foo-bar\npip install foo\u2013bar\n```\n")
+    assert "pip foo-bar" in message and "pip foo\u2013bar" in message
+
+
+def test_dash_package_name_before_pnpm_dlx_is_restored():
+    """#1298: a `--package` selection before `dlx` keeps its dash, so two spellings are two packages."""
+    [message] = _unpinned_messages("```bash\npnpm --package=foo-bar dlx node\npnpm --package=foo\u2013bar dlx node\n```\n")
+    assert "pnpm foo-bar" in message and "pnpm foo\u2013bar" in message
+
+
+def test_dash_package_name_is_not_taken_from_a_bare_option_value():
+    """#1298: `--target foo–bar` is a directory, so the operand `foo-bar` keeps its spelling and both installs are one."""
+    [message] = _unpinned_messages("```bash\npip install --target foo–bar foo-bar\npip install foo-bar\n```\n")
+    assert "foo–bar" not in message and "pip foo-bar" in message
