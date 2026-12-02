@@ -83,11 +83,23 @@ CONCEPTS: tuple[Concept, ...] = (
         banned=("--provider", "--work-model"),
     ),
     Concept(
+        name="coding_agent",
+        help="the coding agent, its model route, and the archived run to replay",
+        canonical=(
+            Flag("--agent", "AGENT=MODEL", repeatable=True),
+            Flag("--route", "litellm|bedrock", "choice"),
+            Flag("--endpoint", "URL"),
+            Flag("--key-env", "ENV_VAR"),
+            Flag("--profile", "PROFILE", "choice", meaning="the archived pilot product"),
+        ),
+    ),
+    Concept(
         name="role_models",
         help="the model a role runs on: judge, extractor, escalation, fill, RAGAS",
         canonical=(
             Flag("--judge", "PROVIDER/MODEL", _MODEL_REF, repeatable=True,
-                 meaning="the judge; repeated, it is a panel"),
+                 meaning="the judge; repeated, it is a panel on the commands that take several (novelty, catalog, "
+                         "eval judge agreement); elsewhere a repeat replaces the earlier one"),
             Flag("--judge-aggregate", "{median,majority,unanimous}", "choice",
                  meaning="how a judge panel's verdicts become one"),
             Flag("--extract-model", "PROVIDER/MODEL", _MODEL_REF),
@@ -140,6 +152,8 @@ CONCEPTS: tuple[Concept, ...] = (
         canonical=(
             Flag("--baseline", "RUN|baseline:NAME|FILE", "text"),
             Flag("--baseline-arm", "NAME", "text"),
+            Flag("--expect-previous", "RUN_ID", "text",
+                 meaning="save a baseline only while it points to this run (compare-and-swap)"),
         ),
         banned=("--baseline-json", "--plugin-json", "--base"),
     ),
@@ -214,6 +228,7 @@ CONCEPTS: tuple[Concept, ...] = (
         help="where results go, and the machine-readable form",
         canonical=(
             Flag("--out", "FILE", "path", meaning="the primary artifact, always a file"),
+            Flag("-o", "FILE", "path", meaning="short form of --out"),
             Flag("--out-dir", "DIR", "path", meaning="the run directory"),
             Flag("--candidate-dir", "DIR", "path", meaning="a written skill or patch"),
             Flag("--json", kind="flag", meaning="cli_output.v1 on stdout"),
@@ -305,7 +320,7 @@ CONCEPTS: tuple[Concept, ...] = (
         ),
         banned=("--product", "--library", "--libraries", "--target", "--root", "--repo-root",
                 "--tasks-root", "--subjects-root", "--questions-root", "--questions-from",
-                "--custom-questions", "--atoms", "--novelty-artifact", "--from-eval"),
+                "--atoms", "--novelty-artifact", "--from-eval", "--custom-questions"),
         note="The subject is a positional. --product, --library and --target name it, so new "
              "commands do not use them.",
     ),
@@ -446,12 +461,73 @@ class FlagMove:
     new: str
     leaves: tuple[tuple[str, ...], ...] = ()
     prefix: str = ""
+    split: str = ""  # a value that held several items (``--judges a,b``) becomes one ``new`` per item
+
+
+@dataclass(frozen=True)
+class FlagJoin:
+    """Two old flags that became one value: ``provider`` and ``model`` are now ``new PROVIDER/MODEL``.
+
+    A provider with no model gets the placeholder ``<MODEL>`` in the printed argv. ``leaves`` limits
+    the join as in ``FlagMove``; the empty tuple means every leaf.
+    """
+
+    provider: str
+    model: str
+    new: str
+    leaves: tuple[tuple[str, ...], ...] = ()
+
+
+# Leaves whose --provider moved into --model. Harness model strings keep their prior interface.
+MODEL_MOVED_LEAVES: tuple[tuple[str, ...], ...] = (
+    ("answers", "generate"), ("arms", "run"), ("arms", "matrix-run"),
+    ("benchmark", "batch"), ("benchmark", "preflight"), ("benchmark", "run"),
+    ("catalog", "novelty"), ("catalog", "routing"), ("delivery", "scan"),
+    ("eval", "personas", "discover"), ("eval", "questions", "analyze"),
+    ("eval", "questions", "generate"), ("eval", "questions", "review"),
+    ("eval", "score", "panel"), ("eval", "triggers", "generate"), ("evaluate",),
+    ("skill", "novelty", "analyze"), ("skill", "novelty", "atoms"), ("skill", "novelty", "probe"),
+    ("skill", "routing"), ("skill", "shorten"), ("skill", "sensitivity"),
+    ("subjects", "run"), ("tools", "preference"),
+)
+
+
+# Leaves whose judge was ``--judge-model``/``--judge-provider``; now ``--judge PROVIDER/MODEL`` (issue #94 F1b).
+# arms run, arms matrix-run, subjects run and novelty keep both spellings: there ``--judge`` is a switch or a panel.
+JUDGE_MOVED_LEAVES: tuple[tuple[str, ...], ...] = (
+    ("benchmark", "run"), ("benchmark", "preflight"), ("benchmark", "batch"),
+    ("eval", "judge", "validate"), ("eval", "judge", "wording"),
+    ("eval", "score", "checklist"), ("eval", "score", "pairwise"),
+    ("eval", "score", "pointwise"), ("eval", "score", "reference"),
+    ("evaluate",),
+)
+
+
+FLAG_JOINS: tuple[FlagJoin, ...] = (
+    # Model concept (F1b): the provider moved into the model value, `--model PROVIDER/MODEL`.
+    FlagJoin("--provider", "--model", "--model", leaves=MODEL_MOVED_LEAVES),
+    FlagJoin("--judge-provider", "--judge-model", "--judge", leaves=JUDGE_MOVED_LEAVES),
+    FlagJoin("--extract-provider", "--extract-model", "--extract-model", leaves=(
+        ("catalog", "novelty"), ("skill", "novelty", "analyze"), ("skill", "novelty", "probe"),
+    )),
+)
 
 
 FLAG_MOVES: tuple[FlagMove, ...] = (
     # Output concept (F1b): every directory is `--out-dir`, every JSON artifact is `--out`.
     FlagMove("--output-dir", "--out-dir"),
     FlagMove("--out-json", "--out"),
+    # the file every `--output` leaf writes, as `--out` (`-o` stays); other leaves keep their argparse error
+    FlagMove("--output", "--out", leaves=(
+        ("answers", "generate"), ("eval", "import"), ("eval", "judge", "agreement"), ("eval", "judge", "validate"),
+        ("eval", "judge", "wording"), ("eval", "personas", "discover"), ("eval", "questions", "analyze"),
+        ("eval", "questions", "generate"), ("eval", "questions", "refine"), ("eval", "questions", "review"),
+        ("eval", "score", "checklist"), ("eval", "score", "grounding"), ("eval", "score", "pairwise"),
+        ("eval", "score", "panel"), ("eval", "score", "pointwise"), ("eval", "score", "reference"),
+        ("report", "generate"),
+    )),
+    # The view file of `skill novelty analyze` is a render format, as `skill novelty view --format` is.
+    FlagMove("--view-format", "--format", leaves=(("skill", "novelty", "analyze"),)),
     # `--out` names a file everywhere else, so the directory leaves move on their own.
     FlagMove("--out", "--out-dir", leaves=(
         ("repo", "run"), ("repo", "reach"), ("repo", "skill-reach"),
@@ -465,7 +541,7 @@ FLAG_MOVES: tuple[FlagMove, ...] = (
         ("arms", "run"), ("arms", "matrix-run"), ("subjects", "run"), ("tools", "preference"),
         ("skill", "novelty", "analyze"), ("skill", "novelty", "atoms"),
         ("skill", "novelty", "probe"), ("skill", "shorten"),
-        ("skill", "routing"), ("catalog", "routing"), ("catalog", "novelty"),
+        ("skill", "routing"), ("skill", "sensitivity"), ("catalog", "routing"), ("catalog", "novelty"),
     )),
     FlagMove("--budgets", "--token-budgets", leaves=(
         ("skill", "novelty", "analyze"), ("skill", "novelty", "atoms"),
@@ -480,6 +556,9 @@ FLAG_MOVES: tuple[FlagMove, ...] = (
     # Concurrency concept (F1b): how much runs at once; `-j` stays as its short form. The old
     # `--jobs` was on these three leaves only.
     FlagMove("--jobs", "--concurrency", leaves=(("catalog", "check"), ("eval", "check"), ("repo", "run"))),
+    # Inputs concept (F1b): a questions JSON file is `--questions FILE`. `evaluate` only: the other
+    # spellings of a questions file are not this one (`--questions-from` also takes a run directory).
+    FlagMove("--custom-questions", "--questions", leaves=(("evaluate",),)),
     # Fail-on concept (F1b): a gate on warnings or failures is `--fail-on {warn,fail}`. The moved
     # leaves gate on the level their old flag gated on; `--strict` keeps its other meanings.
     FlagMove("--fail-on-warning", "--fail-on=warn", leaves=(("eval", "check"), ("repo", "budget"))),
@@ -500,6 +579,9 @@ FLAG_MOVES: tuple[FlagMove, ...] = (
     FlagMove("--budget", "--max-usd-per-cell", leaves=(
         ("repo", "run"), ("repo", "reach"), ("repo", "skill-reach"),
     )),
+    # Model concept (F1b): a bare judge model moves to `--judge` (the provider is in the value).
+    FlagMove("--judge-model", "--judge", leaves=JUDGE_MOVED_LEAVES),
+    FlagMove("--judges", "--judge", leaves=(("eval", "judge", "agreement"),), split=","),
     # Dry-run concept (F1b): estimate, make no paid call. `subjects run --work-dry-run` is not moved:
     # it gates only executable-task agents, so it has no matching canonical meaning (see the allowlist).
     FlagMove("--estimate-only", "--dry-run", leaves=(

@@ -173,7 +173,7 @@ def test_missing_withheld_material_never_feeds_treatment_snippets_to_the_judge(f
     assert output["judge_context_sources"] == {"stored": 1, "withheld": 1}
 
 
-@pytest.mark.parametrize("measure_flag", ["--pairwise", "--checklist", "--judges"])
+@pytest.mark.parametrize("measure_flag", ["--pairwise", "--checklist", "--judge"])
 @pytest.mark.parametrize("contradiction", [False, True])
 def test_withheld_scores_can_be_compared_with_answers_only_results(
         fake_answers, demo_skill, tmp_path, monkeypatch, measure_flag, contradiction):
@@ -193,13 +193,13 @@ def test_withheld_scores_can_be_compared_with_answers_only_results(
     other = tmp_path / "other.json"
     other.write_text(json.dumps(result), encoding="utf-8")
     out = tmp_path / "agreement.json"
-    if measure_flag == "--judges":
+    if measure_flag == "--judge":
         from dokimi.eval import judge as judge_module
 
         monkeypatch.setattr(judge_module, "Judge", lambda **kwargs: judge)
-    value = "amazon-bedrock/m" if measure_flag == "--judges" else str(other)
+    value = "amazon-bedrock/m" if measure_flag == "--judge" else str(other)
     args = build_parser().parse_args(["eval", "judge", "agreement", "--answers", str(answers),
-                                      measure_flag, value, "--output", str(out)])
+                                      measure_flag, value, "--out", str(out)])
 
     with refusal() as response:
         args.func(args)
@@ -235,7 +235,7 @@ def test_a_withheld_run_without_answer_digests_is_rescored_by_another_judge(
     out = tmp_path / "agreement.json"
     monkeypatch.setattr(judge_module, "Judge", lambda **kwargs: judge)
     args = build_parser().parse_args(["eval", "judge", "agreement", "--answers", str(answers),
-                                      "--judges", "amazon-bedrock/m", "--output", str(out)])
+                                      "--judge", "amazon-bedrock/m", "--out", str(out)])
 
     with refusal() as response:
         args.func(args)

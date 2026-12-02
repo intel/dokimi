@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/intel/dokimi/schemas/grounding.v1.json",
   "title": "Grounding report v1",
-  "description": "The `--output` of `eval score grounding`: reference-free grounding and citation metrics of the context-arm answers (no model call). Only `with_docs` answers that have retrieved context are scored.",
+  "description": "The `--out` of `eval score grounding`: reference-free grounding and citation metrics of the context-arm answers (no model call). Only `with_docs` answers that have retrieved context are scored.",
   "type": "object",
   "required": ["schema_version"],
   "properties": {

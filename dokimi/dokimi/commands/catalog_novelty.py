@@ -120,30 +120,47 @@ def _skill_digest(skill_md: Path) -> str:
     return hashlib.sha256(f"{tree}:{entry}".encode("utf-8")).hexdigest()
 
 
+def _candidate(skill_md: Path, root: Path, unlisted: dict[Path, OSError]) -> Optional[_Item]:
+    """The item of one ``SKILL.md``, or of the directory in *unlisted* whose ``SKILL.md`` it stands for;
+    None for a template or a ``SKILL.md`` that is no file."""
+    from dokimi.skills.loader import TEMPLATE_DIR_NAMES, load_skill
+
+    directory = skill_md.parent
+    if TEMPLATE_DIR_NAMES.intersection(directory.relative_to(root).parts):
+        return None
+    key = directory.relative_to(root).as_posix()
+    if (listing_error := unlisted.get(directory)) is not None:
+        return _Item(key=key, name=directory.name, skill_md=skill_md, sha256=None,
+                     error=f"{directory} cannot be listed ({listing_error.strerror}), so the skills under it may be missing")
+    if not (skill_md.is_file() or skill_md.is_symlink()):
+        return None
+    error: Optional[str] = None
+    try:
+        name = load_skill(skill_md).name
+    except (OSError, ValueError, RecursionError) as exc:
+        name, error = directory.name, str(exc)
+    try:
+        sha: Optional[str] = _skill_digest(skill_md)
+    except OSError:
+        sha = None
+    return _Item(key=key, name=name, skill_md=skill_md, sha256=sha, error=error)
+
+
 def _items(root: Path, limit: Optional[int]) -> list[_Item]:
     """The skills under *root* in path order, the first *limit* of them.
 
     A bundle identical to a shallower one (same name, same files) is left out and named on stderr;
     two bundles with the same SKILL.md and different bundled files are two skills.
+    A directory that cannot be listed is an item with an ``error`` (the skills under it may be missing): its row
+    is an error, as a SKILL.md that does not load, and the run exits 1.
     """
-    from dokimi.skills.loader import TEMPLATE_DIR_NAMES, load_skill, walk_skill_files
+    from dokimi.skills.loader import unlisted_dirs, walk_skill_files
 
-    candidates: list[_Item] = []
-    for skill_md in walk_skill_files(root):
-        directory = skill_md.parent
-        if not (skill_md.is_file() or skill_md.is_symlink()) or TEMPLATE_DIR_NAMES.intersection(directory.relative_to(root).parts):
-            continue
-        error: Optional[str] = None
-        try:
-            name = load_skill(skill_md).name
-        except (OSError, ValueError, RecursionError) as exc:
-            name, error = directory.name, str(exc)
-        try:
-            sha: Optional[str] = _skill_digest(skill_md)
-        except OSError:
-            sha = None
-        candidates.append(_Item(key=directory.relative_to(root).as_posix(), name=name, skill_md=skill_md,
-                                sha256=sha, error=error))
+    failed: list[OSError] = []
+    skill_mds = walk_skill_files(root, onerror=failed.append)
+    unlisted = unlisted_dirs(failed, skill_mds, root)
+    found = (_candidate(skill_md, root, unlisted) for skill_md in sorted([*skill_mds, *(d / "SKILL.md" for d in unlisted)]))
+    candidates = [item for item in found if item is not None]
     keeper: dict[tuple[str, str], _Item] = {}
     for item in sorted(candidates, key=lambda i: (len(i.skill_md.parts), i.skill_md.as_posix())):
         if item.sha256 is not None and item.error is None:
@@ -477,8 +494,11 @@ def _is_a_novelty_file(path: Path, out_dir: Path) -> bool:
         return True
     try:  # a skill's directory under --out-dir may be a symlink: its files live where it points
         return any((child / resolved.name).resolve() == resolved for child in out_dir.iterdir() if child.is_dir())
-    except OSError:
+    except FileNotFoundError:  # the sweep creates --out-dir later: no skill directory holds the file yet
         return False
+    except OSError as exc:
+        raise InputError(f"--out-dir {out_dir} cannot be listed, so --summary-out and --jsonl cannot be checked "
+                         f"against its skills' novelty files: {exc}") from exc
 
 
 def _refuse_unsafe_summary_out(args: argparse.Namespace, jsonl: Path, out_dir: Path) -> None:

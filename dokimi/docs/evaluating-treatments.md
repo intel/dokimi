@@ -63,7 +63,7 @@ given `--judge`. For docs arms, the material is the retrieved chunks, rarely
 identical across questions, so each question adds its own copy (up to the
 15,000-char cut); on a synthetic 20-question docs run the artifact grew from
 93,209 to 392,852 bytes (4.2x). Sharing an arms artifact shares the skill or doc
-text it contains. With `eval judge agreement --judges`, the judge is given the same text
+text it contains. With `eval judge agreement` and a repeated `--judge`, the judge is given the same text
 through `JudgeContextStore.from_artifact`, which skips any text that does not
 match its digest. Question ids must be unique for this (a question with no id is
 given a positional one; duplicated ids are refused).
@@ -635,8 +635,11 @@ loaded; the model can still read any host path it has access to, the trigger set
 labels included), the query sent verbatim with no notice or task framing, and bundled skills
 left on as a user has them (`--sealed` turns them off). The skill chosen is read from the
 transcript's `Skill` calls, and the output's `skill_selection_summary` is scored by the
-same code as the `skill-catalog:` arm, one column per trial. `max_turns_hit` counts runs
-that ended on `--max-turns` (scored as no load), and the command exits 1 when Claude Code
+same code as the `skill-catalog:` arm, one column per trial. `max_turns_hit` counts every run
+that ended on `--max-turns`, whether or not it had called a `Skill` (one that had keeps that
+call as its choice and is scored as a load), and `max_turns_no_load` counts only those without a
+`Skill` call, which are scored as no load: the runs the cap may have affected. No run is repeated
+with more turns, so neither count shows whether the cap changed a result. The command exits 1 when Claude Code
 did not list a catalog skill (`not_listed`; `status` is then `invalid: skill not listed`, and the labelled results are still written). When no run listed any skill, `not_listed`
 stays empty and a warning on stderr says it was not checked. A trigger set with no
 labelled query exits 2 before any run. Before the labelled queries, one explicit run
@@ -702,6 +705,56 @@ The same rules hold for skills, MCP tools and plain function tools.
   [Tool preference](tool-preference.md)). Use the proxy to find and rank changes,
   then confirm the ones you ship on the real harness with a pinned listing budget.
 
+### Measure invocation before the effect
+
+In these runs a skill helped only when the agent loaded it. Report how often it was invoked, and
+split the outcome by invoked and not invoked: the arm mean hides the split. "Done
+right" means the verifier passed and the task's required steps were kept (in the
+toy task: the check ran, the changelog entry was written, nothing was committed).
+In the toy skill-selection series with haiku-4-5, all 11 runs that invoked the skill
+were done right, and none of the 25 that did not invoke it were. On two real tasks
+the split was 5 of 9 against 0 of 9 (Fisher p = 0.03). A skill removes uncertainty
+about the procedure; what it leaves is whether it gets selected. In the toy repeat
+series haiku invoked the skill in 0 to 3 of 6 runs per arm, and sonnet in 6 of 6 runs,
+so the gap showed up with haiku only.
+
+Where the pointer lives decides whether it is seen. A one-line pointer to the skill
+in the repo's `CLAUDE.md`, which the harness loads at the start of every session,
+took invocation from 2 of 12 to 12 of 12 (toy task, p = 0.0001). The same line in
+`README.md` had no effect, but that test was nearly empty: the agents opened
+`README.md` in at most 1 of 12 runs and never reached the line. A file the harness
+loads at session start is in context every time; a document the agent has to choose
+to open may not be opened at all. Check the trace for the read before counting a
+pointer as a treatment.
+
+The wording of the skill's description matters too. A trigger-heavy description
+("MUST use for ANY change, bug fix, or edit in this repo") raised invocation from 2
+of 12 to 7 of 12 (p = 0.087), and done right by the same count (p = 0.096). That is
+directional at this size.
+
+A gate does not depend on invocation. A Stop hook that blocks the stop until the
+repo's procedure is met gave haiku 5 of 6 done right in the repeat series, against
+0 of 6 with a script-only skill (permutation p = 0.015); across the three toy series
+14 of 18 hook runs were done right. On the rename task the hook was done right in 5
+of 12 runs, against 0 of 12 with no guidance (p = 0.037). In the degrade rerun with the hook path fixed, it was
+5 of 6 against 0 of 7 (p = 0.005). Pooling the rename runs with that rerun gives 10 of 18 against 0 of 19
+(p < 0.001). Against the prose skill the hook was not clearly better: rename 5 of 12
+against 2 of 12 (p = 0.37), degrade 5 of 6 against 3 of 6 (p = 0.55), pooled 10 of 18
+against 5 of 18 (p = 0.18). So the hook beats no guidance on both real tasks, and a
+prose skill vs the hook is not shown either way.
+
+Before you credit a gate, check that it fired. A hook that passes leaves no trace.
+`trace consistency` records `Stop hook feedback` as a failed `Hook:Stop` step
+([run-consistency.md](run-consistency.md)). A standalone `stop-hook-error` notification appears as a failed
+`Hook:Stop-error` step. Use the step kind to distinguish a hook error from a blocked stop. Write hook commands with `"$CLAUDE_PROJECT_DIR"` in the path so
+they work after the agent changes directory. In the first degrade run a relative
+path failed silently (exit 127, not blocking) in 4 of 6 runs after the agent
+changed directory.
+
+All of this is haiku-4-5 on one toy task and two real tasks, with 6 runs per toy
+cell and at most 12 per real cell. The comparisons are not corrected for multiple
+tests. Treat the numbers as directional.
+
 ## Comparing cells across runs
 
 One treatment measured over several models is many artifacts, one per cell. Two tools read
@@ -751,8 +804,8 @@ python scripts/check_treatment_batch.py results/arms/persona-batch \
   --judge-provider amazon-bedrock --judge-model global.anthropic.claude-sonnet-4-6
 ```
 
-It checks schema, exactly two arms, the baseline arm, the treatment-arm pattern, a pinned
-`--judge-model`/`--judge-provider`, that the judge is not the answering model
+It checks schema, exactly two arms, the baseline arm, the treatment-arm pattern, a pinned judge
+(`--judge-model` and `--judge-provider`), that the judge is not the answering model
 (self-judging), question and per-arm answer counts, and — for `profile:` arms — that the
 system prompt reached every treatment answer and no baseline answer. With `--profile` it
 compares each cell's stamped digest against the file's current text and reports
@@ -850,11 +903,13 @@ python cli.py eval skill-coverage skills/demo/SKILL.md evals/evals.json \
     --model anthropic/claude-sonnet-5-5 --max-usd 2 --out skill_coverage.json
 ```
 
-- Two model calls: one lists the requirements, one maps them to the checks. Both go through
-  the novelty client. `--max-usd` is checked before each call: once spend has reached the cap, the
-  next call is refused and the run exits 1 with nothing written. The call that crosses the cap is
-  already paid, so spend can exceed the cap by that one call. A call whose price is unknown also
-  stops the run (exit 1).
+- Two model calls go through the novelty client. The first lists the requirements and the second maps them
+  to the checks. Use `--dry-run` to see prompt and reply tokens and the estimated list-price cost. It exits 0
+  without calling a model or writing an artifact. The estimate counts four characters per token, assumes
+  4,000 reply tokens per call, and uses up to 200 characters per possible requirement to estimate the second prompt.
+- With `--max-usd`, an estimate over the cap or a missing list price exits 3 before any model call and prints
+  the estimate. A run that starts still checks the cap before each call. A stop during the run exits 1 with
+  nothing written. The call that crosses the cap is already paid, so spend can exceed the cap by that call.
 - The map is LLM-estimated. On a prototype's labelled calibration set of 88 items (not shipped),
   item precision was about .92 and recall 1.0, and link precision about .70, with the model and the
   check text of that time. Neither figure was re-measured on the current check text, and the report
@@ -894,7 +949,7 @@ python cli.py eval leak skills/candidate questions.json --split split.json \
   reference (there is no lower weight for a criterion), and only where there is no reference.
   Negated checks are left out.
   The skill's text is every UTF-8 file beside SKILL.md, each cut separately so a run does not
-  span two files. An entry named `evals` directly under the skill (the skill's own `evals/` directory) is not indexed,
+  span two files. A directory of the skill that cannot be listed is an input error (exit 2), not a smaller skill. An entry named `evals` directly under the skill (the skill's own `evals/` directory) is not indexed,
   as the agent's plugin copy leaves it out too, so questions imported from its `evals/evals.json` are not flagged against themselves. Questions are not compared: restating one is fine.
 - **threshold**: 0.10 was set on eight saved unitrace GEPA candidates and their eval items. The
   benign candidates peaked at 0.073 of their runs in common with an item (the

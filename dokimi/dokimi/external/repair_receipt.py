@@ -17,9 +17,17 @@ from typing import Any
 
 
 _FIELDS = ("level", "code", "message")
-_LINE = re.compile(r"\bline \d+(?:, \d+)*")  # "SKILL.md line 7: ...", "(line 7)": the message formats of catalog check
+_LINE = re.compile(r"\bline \d+(?:, \d+)*(?!\.?[\w/\\])")  # "SKILL.md line 7: ...", "(line 7)": the message formats of catalog check
 _BAD = ("not a `catalog check --format json` report: each skill is an object with a `relpath` (a string or null) whose `findings` is a list of objects "
         "with a string `level`, `code` and `message` (#960, docs/external-content.md, Repair receipt)")
+
+
+def _load_error_rows(skill: dict, name: str | None) -> list[dict[str, Any]]:
+    """The one ``load-error`` row of a skill that failed to load (it has no findings); a non-string ``error`` is refused."""
+    error = skill.get("error")
+    if error is not None and not isinstance(error, str):
+        raise ValueError(_BAD)
+    return [{"skill": name, "level": "error", "code": "load-error", "message": error}] if error else []
 
 
 def _rows(report: dict) -> list[dict[str, Any]]:
@@ -39,6 +47,7 @@ def _rows(report: dict) -> list[dict[str, Any]]:
             name = skill.get("path")
         if not isinstance(findings, list) or not (name is None or isinstance(name, str)):
             raise ValueError(_BAD)
+        rows += _load_error_rows(skill, name)
         for finding in findings:
             if not isinstance(finding, dict) or not all(isinstance(finding.get(k), str) for k in _FIELDS):
                 raise ValueError(_BAD)

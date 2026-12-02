@@ -152,7 +152,7 @@ def test_refine_writes_no_set_with_shared_ids(tmp_path, monkeypatch, capsys, ext
     calls = []
     monkeypatch.setattr("dokimi.questions.refiner.llm_call", lambda *a, **k: calls.append(a) or "[]")
     monkeypatch.setattr("sys.argv", ["dokimi", "eval", "questions", "refine", "--product", "oneTBB",
-                                     "--questions", str(path), "--output", str(out), *extra])
+                                     "--questions", str(path), "--out", str(out), *extra])
 
     with pytest.raises(SystemExit) as exc_info:
         cli.main()

@@ -15,7 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from dokimi import cli_flags
 from dokimi.atomic_write import write_text_atomic
-from dokimi.utils import InputError
+from dokimi.utils import InputError, read_json_input
 from dokimi.write_probe import can_write
 
 
@@ -90,6 +90,8 @@ def cmd_catalog_trigger_probe(args: argparse.Namespace) -> None:
     out = {
         **_header(args, catalog, known, status, cost, version),
         "max_turns_hit": sum(v["metrics"].get("result_subtype") == "error_max_turns" for v in runs),
+        "max_turns_no_load": sum(v["metrics"].get("result_subtype") == "error_max_turns"
+                                 and not v["tool_usage"]["skill"]["first_turn_loaded"] for v in runs),
         "not_listed": not_listed,
         "answers": records,
         "skill_selection_summary": summarize_skill_selection(records),
@@ -98,7 +100,8 @@ def cmd_catalog_trigger_probe(args: argparse.Namespace) -> None:
     partial.unlink(missing_ok=True)
     print(json.dumps({"status": out["status"], "cost_usd": out["cost_usd"],
                       "claude_code_version": out["claude_code_version"],
-                      "max_turns_hit": out["max_turns_hit"], "not_listed": not_listed,
+                      "max_turns_hit": out["max_turns_hit"], "max_turns_no_load": out["max_turns_no_load"],
+                      "not_listed": not_listed,
                       "summary": {a: {k: s[k] for k in ("recall", "false_trigger_rate", "misroute_rate", "n_failed")}
                                   for a, s in out["skill_selection_summary"].items()}}, indent=2))
     print(f"wrote {args.out}")
@@ -145,7 +148,7 @@ def _known_positive_guard(args: argparse.Namespace, names: set, catalog: Path, c
         status = _NOT_LOADED if known["skill"] in known["listed"] else _INVALID
     _write(out_path, {**_header(args, catalog, known, status, known.get("cost_usd") or 0,
                                 known.get("claude_code_version")),
-                      "max_turns_hit": 0, "not_listed": [], "answers": [], "skill_selection_summary": {}})
+                      "max_turns_hit": 0, "max_turns_no_load": 0, "not_listed": [], "answers": [], "skill_selection_summary": {}})
     out_path.with_name(out_path.name + ".partial").unlink(missing_ok=True)
     print(json.dumps({"status": status, "known_positive": known}, indent=2))
     raise SystemExit(f"{status}: {known['query']!r} did not load {known['skill']!r}"
@@ -156,8 +159,8 @@ def _labelled_queries(args: argparse.Namespace, names: set) -> list:
     """The labelled queries to run; a label naming no *names* skill is an input error."""
     from dokimi.external import trigger_set as ts
 
+    data = read_json_input(args.trigger_set, flag="--trigger-set")  # InputError names the file
     try:
-        data = json.loads(Path(args.trigger_set).read_text(encoding="utf-8"))
         _fmt, queries = ts.read_trigger_set(data, target=args.target)
     except (OSError, ValueError) as exc:
         raise InputError(f"--trigger-set: {exc}") from exc
@@ -192,7 +195,8 @@ def register(catalog_sub, positive_int) -> None:
     cli_flags.add(p, "reps", "--reps", type=positive_int, default=1, dest="trials", metavar="N",
                   help="Fresh runs per query (default: 1)")
     p.add_argument("--max-turns", type=positive_int, default=3, dest="max_turns",
-                   help="claude --max-turns (default: 3); runs that hit it are counted in max_turns_hit")
+                   help="claude --max-turns (default: 3); every run that hit it is counted in max_turns_hit, "
+                        "those without a Skill call (scored as no load) also in max_turns_no_load")
     p.add_argument("--timeout", type=float, default=300.0, help="Seconds per run (default: 300)")
     p.add_argument("--concurrency", type=positive_int, default=4, help="Queries run at once (default: 4)")
     p.add_argument("--limit", type=positive_int, help="Only the first N labelled queries")

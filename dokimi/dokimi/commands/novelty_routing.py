@@ -97,7 +97,9 @@ def _cmd_routing_all_vs_all(args: argparse.Namespace) -> None:
         payload["cost"] = roll_up_cost([selector])
     out = save_result(payload, out, model_arm)
     summary = (result, len(field), len(queries_by_skill), model_arm, payload.get("cost"))
-    stop_if_partial(payload, out, lambda: print_all_vs_all_summary(*summary))
+    # A failed model call is a runtime failure (exit 1) even when the cap stopped the run too.
+    stop_if_partial(payload, out, lambda: print_all_vs_all_summary(*summary),
+                    f"{failed} of {sent} model call(s) failed" if failed else "")
     if failed:
         exit_partial_all_vs_all(model_arm, payload.get("cost"), failed, sent, out)
     print(f"OK Saved all-vs-all routing: {out}")
@@ -162,7 +164,7 @@ def cmd_routing(args: argparse.Namespace) -> tuple[dict, Path, str] | None:
         stop_if_partial(payload, out,
                         lambda: print_routing_summary(payload, len(competitors), self_derived))
     except SystemExit as stop:
-        raise RoutingStopped(stop.code, payload, out, gold.name) from None
+        raise RoutingStopped(stop, payload, out, gold.name) from None
     print(f"OK Saved routing measurement: {out}")
 
     print_routing_summary(payload, len(competitors), self_derived)
@@ -172,8 +174,9 @@ def cmd_routing(args: argparse.Namespace) -> tuple[dict, Path, str] | None:
 class RoutingStopped(SystemExit):
     """A routing run the cap or a model error cut short: it exits as before, and carries the saved result for --json."""
 
-    def __init__(self, message: object, payload: dict, out: Path, skill: str) -> None:
-        super().__init__(message)
+    def __init__(self, stop: SystemExit, payload: dict, out: Path, skill: str) -> None:
+        super().__init__(*stop.args)  # the message, already printed by stop_if_partial
+        self.code = stop.code
         self.result = (payload, out, skill)
 
 

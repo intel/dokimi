@@ -15,6 +15,7 @@ from collections.abc import Sequence
 from typing import NoReturn
 
 from dokimi.commands import (
+    agent_run,
     answers,
     arms,
     backends,
@@ -41,10 +42,11 @@ from dokimi.commands import (
     tools,
 )
 from dokimi import __version__, cli_routes, llm_cli, process
+from dokimi.cli_types import positive_int
 from dokimi.console import tolerate_console_encoding
 from dokimi.defaults import JUDGE_MODEL_FOR_PROVIDER
 from dokimi.exit_codes import EXIT_INFRA
-from dokimi.judge_rule import apply_default_judge, follow_answerer_cli, refuse_judge_model
+from dokimi.judge_rule import JudgeIsAnswerer, apply_default_judge, follow_answerer_cli, refuse_judge_model
 
 
 def _subparsers(parser: argparse.ArgumentParser) -> argparse._SubParsersAction | None:
@@ -280,16 +282,6 @@ class _LeafParser(argparse.ArgumentParser):
 def build_parser() -> argparse.ArgumentParser:
     """Build CLI argument parser."""
 
-    def positive_int(value: str) -> int:
-        """Argparse type that rejects non-positive integers."""
-        try:
-            ivalue = int(value)
-        except ValueError:
-            raise argparse.ArgumentTypeError(f"expected an integer, got '{value}'") from None
-        if ivalue < 1:
-            raise argparse.ArgumentTypeError(f"must be >= 1, got {value}")
-        return ivalue
-
     p = _RoutedParser(prog="dokimi")
     p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     sub = p.add_subparsers(dest="cmd", required=True, parser_class=_LeafParser)
@@ -307,6 +299,7 @@ def build_parser() -> argparse.ArgumentParser:
     dashboard.register(sub, positive_int)       # dashboard
     arms.register(sub, positive_int)            # arms
     subjects.register(sub, positive_int)        # subjects (scorecards)
+    agent_run.register(sub, positive_int)
     tasks.register(sub, positive_int, eval_sub)  # tasks; eval tasks list, eval inspect
     catalog.register(sub, positive_int, eval_sub)  # catalog; eval triggers generate; catalog intents
     explore.register(sub, positive_int)         # explore (ExploreBench)
@@ -334,6 +327,20 @@ def _names_judge_provider(token: str) -> bool:
     """True for ``--judge-provider`` (``=value`` too) or an argparse abbreviation of it (``--judge-p``)."""
     flag = token.split("=", 1)[0]
     return flag.startswith("--judge-p") and "--judge-provider".startswith(flag)
+
+
+def _fill_default_judge(parser: argparse.ArgumentParser, args: argparse.Namespace, *, separate_flags: bool) -> None:
+    if (getattr(args, "judge_model", None) is not JUDGE_MODEL_FOR_PROVIDER
+            or getattr(args, "defer_judge_default", False)):
+        return
+    matrix = getattr(args, "matrix_cells", None) or getattr(args, "matrix_cell", None)
+    try:
+        apply_default_judge(args, matrix=bool(matrix), named=args.judge_provider_named)
+    except ValueError as e:
+        if isinstance(e, JudgeIsAnswerer) and not separate_flags:
+            parser.error(f"the default judge is the model under measurement ({args.model}); "
+                         "pass --judge PROVIDER/MODEL to choose another model")
+        parser.error(str(e))
 
 
 def _repo_scan_compat(argv: list[str]) -> list[str]:
@@ -366,16 +373,13 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         _moved_exit(parser, moved_flags, cli_routes.moved_text(moved_flags))
     args = parser.parse_args(_repo_scan_compat(raw))
     # argparse fills --judge-provider with its default (anthropic), so the rule needs to know whether one was named.
-    args.judge_provider_named = any(_names_judge_provider(t) for t in raw)
+    # ``--judge PROVIDER/MODEL`` sets it too (ProviderModelAction), so keep what the parser stored.
+    args.judge_provider_named = bool(getattr(args, "judge_provider_named", False)) or any(
+        _names_judge_provider(t) for t in raw)
     args.model_named = any(_names_model(t) for t in raw)
+    separate_judge_flags = args.cmd in {"arms", "subjects", "skill", "catalog"}
     # A command that reads its answerer from a descriptor (subjects run) resolves the judge itself, once it is loaded.
-    if getattr(args, "judge_model", None) is JUDGE_MODEL_FOR_PROVIDER and not getattr(args, "defer_judge_default", False):
-        # With --matrix-cells / --matrix-cell every cell sets its own model, so the top-level one is no answerer.
-        matrix = getattr(args, "matrix_cells", None) or getattr(args, "matrix_cell", None)
-        try:
-            apply_default_judge(args, matrix=bool(matrix), named=args.judge_provider_named)
-        except ValueError as e:
-            parser.error(str(e))
+    _fill_default_judge(parser, args, separate_flags=separate_judge_flags)
     # An explicit --judge-model on a CLI answerer judges on its CLI too, unless --judge-provider names one.
     # A command that defers its judge (subjects run) follows its answerer once the descriptor is loaded.
     if not getattr(args, "defer_judge_default", False):
@@ -386,21 +390,34 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             and not llm_cli.accepts_model(cur_judge_provider, cur_judge_model):
         # Checked here, before any persona or answer is generated for the run.
         parser.error(refuse_judge_model(cur_judge_provider, cur_judge_model, named=args.judge_provider_named,
-                                        answerer_provider=getattr(args, "provider", None)))
+                                        answerer_provider=getattr(args, "provider", None),
+                                        separate_flags=separate_judge_flags))
     provider, model = getattr(args, "provider", None), getattr(args, "model", None)
     # With --matrix-cells every cell sets its own provider and model (checked when applied), so the
     # top-level model is not the one that runs.
     if provider in llm_cli.BACKENDS and model is not None and not llm_cli.accepts_model(provider, model) \
             and not getattr(args, "matrix_cells", None):
         # The default answer model is not a Claude model: left out, every call would fail.
-        parser.error(f"--provider {provider} takes a Claude model (sonnet, haiku, opus or a claude-* id), "
-                     f"not {model!r}: pass --model")
+        parser.error(f"--model {provider}/ takes a Claude model (sonnet, haiku, opus or a claude-* id), "
+                     f"not {model!r}: pass --model {provider}/<Claude model>")
     # A CLI that takes any model name would be sent the default (an API model name) when --model is left out.
     if provider in llm_cli.BACKENDS and llm_cli.BACKENDS[provider].any_model and model is not None \
             and not getattr(args, "model_named", True) and not getattr(args, "matrix_cells", None):
-        parser.error(f"--provider {provider} needs --model: it takes any model name, and the default {model!r} "
-                     "is an API model")
+        parser.error(f"pass --model {provider}/<MODEL>: the default {model!r} is an API model")
+    _warn_extractor_provider(args)
     return args
+
+
+def _warn_extractor_provider(args: argparse.Namespace) -> None:
+    provider = getattr(args, "extract_provider", None)
+    judges = getattr(args, "judges", None)
+    judge_provider = judges[0].partition("/")[0] if judges else getattr(args, "judge_provider", None)
+    if (judges or args.judge_provider_named) and judge_provider == "openrouter" and provider in ("anthropic", "openai"):
+        ref = args.extract_model
+        if not ref.startswith(f"{provider}/"):
+            ref = f"{provider}/{ref}"
+        print(f"WARNING: --extract-model {ref} selects {provider}. To keep the extractor on OpenRouter, "
+              f"pass --extract-model openrouter/{ref}", file=sys.stderr)
 
 
 def _emits_cli_output(args: argparse.Namespace) -> bool:

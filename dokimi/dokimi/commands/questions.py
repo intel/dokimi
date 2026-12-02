@@ -7,23 +7,21 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import json
 import sys
 from pathlib import Path
 from typing import Any, Dict
 
+from dokimi import cli_flags
+from dokimi.cli_model_ref import add_model_flag
 from dokimi.llm import ANSWER_PROVIDERS, CALLER_CHOICES
 from dokimi.commands._output import exit_on_rejected, exit_on_unwritable
 from dokimi.defaults import DEFAULT_GENERATOR_MODEL, DEFAULT_GENERATOR_PROVIDER
-from dokimi.utils import InputError, key_bytes, refuse_device, warn_recorded_self_judge
+from dokimi.utils import InputError, key_bytes, read_json_input, warn_recorded_self_judge
 
 
 def _load_questions_json(path: str):
-    """Parse the questions file, or exit 2 naming it when it is missing, unreadable or not JSON."""
-    try:
-        return json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError, RecursionError) as exc:
-        raise InputError(f"cannot read questions from {path}: {exc}") from exc
+    """Parse the questions file, or exit 2 naming it when it is missing, unreadable, a device or not JSON."""
+    return read_json_input(path, flag="--questions")
 
 
 def _extract_questions(questions_data, source: str) -> list:
@@ -39,18 +37,9 @@ def _extract_questions(questions_data, source: str) -> list:
     return raw
 
 
-def _read_json_input(path: str, flag: str):
-    """The parsed JSON at ``path``, or exit 2 with a message naming the file (and ``flag``, for a device)."""
-    refuse_device(path, flag)  # InputError: cli.main prints it and exits 2
-    try:
-        return json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:  # ValueError covers JSONDecodeError and bad UTF-8
-        raise InputError(f"cannot read {path}: {exc}") from exc
-
-
 def _load_personas(path: str) -> list:
     """The ``personas`` list of a personas file, or exit 2 with a message naming the file."""
-    data = _read_json_input(path, "--personas")
+    data = read_json_input(path, flag="--personas")
     personas = data.get("personas") if isinstance(data, dict) else None
     if not isinstance(personas, list):
         raise InputError(f"{path} must be a JSON object with a 'personas' list")
@@ -299,7 +288,7 @@ def cmd_questions_generate(args: argparse.Namespace) -> None:
 
     # Get or extract topics
     if args.topics:
-        topics = _read_json_input(args.topics, "--topics")
+        topics = read_json_input(args.topics, flag="--topics")
         if not isinstance(topics, list):
             raise InputError(f"{args.topics} must be a JSON list of topics")
     else:
@@ -383,7 +372,7 @@ def register(eval_sub, positive_int) -> None:
     gen_q_p = questions_sub.add_parser("generate", help="Generate questions from personas and topics")
     gen_q_p.add_argument("--product", required=True, help="Product name (e.g., oneTBB)")
     gen_q_p.add_argument("--personas", required=True, help="Path to personas JSON file")
-    gen_q_p.add_argument("--output", default=None, help="Output file (default: questions/{product}.json)")
+    cli_flags.add(gen_q_p, "output", "--out", dest="output", default=None, help="Output file (default: questions/{product}.json)")
     gen_q_p.add_argument("--topics", default=None, help="Optional: path to topics JSON (auto-extracted if not provided)")
     gen_q_p.add_argument("--top-k", type=int, default=None, dest="top_k", help="Docs to retrieve per topic (default from config)")
     gen_q_p.add_argument("--count", type=int, default=2, help="Questions per topic per persona")
@@ -392,8 +381,11 @@ def register(eval_sub, positive_int) -> None:
                          help="Embedding backend for deduplication: openai, local "
                               "(sentence-transformers, no API key), or auto "
                               "(openai when a key is set, else local)")
-    gen_q_p.add_argument("--model", default=DEFAULT_GENERATOR_MODEL, help="LLM model for generation")
-    gen_q_p.add_argument("--provider", default=DEFAULT_GENERATOR_PROVIDER, choices=CALLER_CHOICES)
+    add_model_flag(
+        gen_q_p, "--model", dest="model", provider_dest="provider",
+        providers=CALLER_CHOICES, default_model=DEFAULT_GENERATOR_MODEL, default_provider=DEFAULT_GENERATOR_PROVIDER,
+        help="LLM model for generation",
+    )
     gen_q_p.add_argument("--doc-source", default="context7",
                          help="Documentation source for topic extraction: 'context7', 'local:<path>', 'url:<url>'")
     gen_q_p.add_argument("--context7-id", default=None, dest="context7_id",
@@ -404,9 +396,12 @@ def register(eval_sub, positive_int) -> None:
     analyze_q_p = questions_sub.add_parser("analyze", help="Analyze question quality (difficulty + triviality)")
     analyze_q_p.add_argument("--questions", required=True, help="Path to questions JSON file")
     analyze_q_p.add_argument("--product", required=True, help="Product name (e.g., oneTBB)")
-    analyze_q_p.add_argument("--output", default=None, help="Output report JSON (default: reports/{product}_question_quality.json)")
-    analyze_q_p.add_argument("--model", default=DEFAULT_GENERATOR_MODEL, help="LLM model for classification")
-    analyze_q_p.add_argument("--provider", default=DEFAULT_GENERATOR_PROVIDER, choices=ANSWER_PROVIDERS)
+    cli_flags.add(analyze_q_p, "output", "--out", dest="output", default=None, help="Output report JSON (default: reports/{product}_question_quality.json)")
+    add_model_flag(
+        analyze_q_p, "--model", dest="model", provider_dest="provider",
+        providers=ANSWER_PROVIDERS, default_model=DEFAULT_GENERATOR_MODEL, default_provider=DEFAULT_GENERATOR_PROVIDER,
+        help="LLM model for classification",
+    )
     analyze_q_p.add_argument("--concurrency", type=int, default=5, help="Parallel classification requests")
     analyze_q_p.set_defaults(func=cmd_questions_analyze)
 
@@ -414,7 +409,7 @@ def register(eval_sub, positive_int) -> None:
     refine_q_p = questions_sub.add_parser("refine", help="Refine question set: normalise, deduplicate, filter trivial, report gaps")
     refine_q_p.add_argument("--questions", required=True, help="Path to questions JSON file")
     refine_q_p.add_argument("--product", required=True, help="Product name (e.g., oneTBB)")
-    refine_q_p.add_argument("--output", default=None, help="Output refined JSON (default: questions/{product}_refined.json)")
+    cli_flags.add(refine_q_p, "output", "--out", dest="output", default=None, help="Output refined JSON (default: questions/{product}_refined.json)")
     refine_q_p.add_argument("--target-beginner", type=int, default=10, dest="target_beginner")
     refine_q_p.add_argument("--target-intermediate", type=int, default=10, dest="target_intermediate")
     refine_q_p.add_argument("--target-advanced", type=int, default=10, dest="target_advanced")
@@ -434,10 +429,12 @@ def register(eval_sub, positive_int) -> None:
                                           help="Multi-agent panel review of question quality")
     panel_q_p.add_argument("--questions", required=True, help="Path to questions JSON file")
     panel_q_p.add_argument("--product", required=True, help="Product name (e.g., oneDAL)")
-    panel_q_p.add_argument("--output", default=None,
+    cli_flags.add(panel_q_p, "output", "--out", dest="output", default=None,
                             help="Output report JSON (default: reports/{product}_question_panel.json)")
-    panel_q_p.add_argument("--model", default=DEFAULT_GENERATOR_MODEL)
-    panel_q_p.add_argument("--provider", default=DEFAULT_GENERATOR_PROVIDER, choices=ANSWER_PROVIDERS)
+    add_model_flag(
+        panel_q_p, "--model", dest="model", provider_dest="provider",
+        providers=ANSWER_PROVIDERS, default_model=DEFAULT_GENERATOR_MODEL, default_provider=DEFAULT_GENERATOR_PROVIDER,
+    )
     panel_q_p.add_argument("--reviewers", default=None,
                             help="Comma-separated reviewers (default: domain_expert,user_advocate,qa_engineer)")
     panel_q_p.add_argument("--concurrency", type=positive_int, default=6)

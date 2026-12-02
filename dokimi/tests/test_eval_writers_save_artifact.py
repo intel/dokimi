@@ -59,7 +59,7 @@ def test_each_judge_reliability_writer_saves_with_the_envelope(command, tmp_path
     )
     out = tmp_path / "out.json"
     args = build_parser().parse_args(
-        [*_JUDGE_COMMANDS[command], "--answers", "a.json", "--output", str(out)]
+        [*_JUDGE_COMMANDS[command], "--answers", "a.json", "--out", str(out)]
     )
     args.func(args)
     _assert_saved_with_envelope(out, EXPECTED_VERSION[command], "judge_temperature")
@@ -87,7 +87,7 @@ def test_grounding_output_saves_with_the_envelope(tmp_path):
     )
     out = tmp_path / "grounding.json"
     args = build_parser().parse_args(
-        ["eval", "score", "grounding", "--answers", str(answers), "--output", str(out)]
+        ["eval", "score", "grounding", "--answers", str(answers), "--out", str(out)]
     )
     args.func(args)
     _assert_saved_with_envelope(out, "grounding.v1", "summary")
@@ -141,7 +141,7 @@ def test_grounding_command_exits_1_when_its_payload_is_refused(tmp_path, monkeyp
     answers.write_text(json.dumps({"answers": []}), encoding="utf-8")
     out = tmp_path / "grounding.json"
     args = build_parser().parse_args(
-        ["eval", "score", "grounding", "--answers", str(answers), "--output", str(out)]
+        ["eval", "score", "grounding", "--answers", str(answers), "--out", str(out)]
     )
     with pytest.raises(SystemExit) as exc:
         args.func(args)
@@ -160,7 +160,7 @@ def test_validity_report_is_saved_with_the_envelope(tmp_path, monkeypatch):
     monkeypatch.setattr(judge_mod, "Judge", lambda **kw: None)
     monkeypatch.setattr(jv, "judge_scorer", lambda judge: lambda lib, q, a: float(len(a)))
     args = build_parser().parse_args(["eval", "judge", "validate", "--answers", str(answers),
-                                      "--variants", "truncate_20", "--output", str(out)])
+                                      "--variants", "truncate_20", "--out", str(out)])
     with pytest.raises(SystemExit) as exc:  # an inconclusive sample: the report is saved, then the command exits 3 (§2.6)
         args.func(args)
     assert exc.value.code == EXIT_INCONCLUSIVE
