@@ -141,6 +141,8 @@ def test_analyze_records_the_extractors_same_vendor_warning(tmp_path, capsys):
     )
     result = _analyze(tmp_path, clients=clients)
     [warning] = [line for line in result.artifact["warnings"] if "both anthropic models" in line]
+    assert "answers from the same vendor" in warning
+    assert "--extract-model with a model from another vendor" in warning
     assert warning in capsys.readouterr().err
 
 

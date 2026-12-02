@@ -46,8 +46,8 @@ def extractor_vendor_warning(extractor_model: str, answerer_model: str) -> str |
     if not record["same_vendor"]:
         return None
     return (f"the extractor ({extractor_model}) and the answerer ({answerer_model}) are both "
-            f"{record['answerer_vendor']} models: the answer key may favour answers its own vendor "
-            "wrote; pass --extract-model of another vendor")
+            f"{record['answerer_vendor']} models: the answer key may favour answers from the same vendor."
+            " Pass --extract-model with a model from another vendor.")
 
 
 def prompts_sha256() -> str:
