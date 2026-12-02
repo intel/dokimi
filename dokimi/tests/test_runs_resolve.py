@@ -93,6 +93,14 @@ def test_a_run_directory_outside_the_root_is_read_by_its_path(root, tmp_path):
     assert resolve(str(path), "eval", flag="--eval") == str(path / "eval.v1.json")
 
 
+def test_an_empty_value_inside_a_run_directory_is_left_to_the_reader(root, monkeypatch):
+    """``--eval ""`` names no path: the run.json of the working directory does not make it that run."""
+    path = _run(root, "r-1", "eval")
+    monkeypatch.chdir(path)
+
+    assert resolve("", "eval", flag="--eval") == ""
+
+
 def test_a_directory_that_is_no_run_is_left_to_the_reader(root):
     """docs/runs.md: "a run's directory, one that holds a run.json": any other directory reads as before."""
     Path("eval").mkdir()
