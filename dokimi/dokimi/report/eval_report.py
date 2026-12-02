@@ -17,6 +17,7 @@ import argparse
 import math
 import os
 from collections import Counter, defaultdict
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
@@ -25,7 +26,8 @@ from dokimi.atomic_write import write_bytes_in_place_or_atomic
 from dokimi.process_io import text_file_bytes
 # This module defines a local ``stats()`` helper, hence the ``eval_stats`` alias.
 from dokimi.eval import stats as eval_stats
-from dokimi.records import BASELINE, CONTEXT, Record, records
+from dokimi.eval.arm_summary import mean_in_range
+from dokimi.records import ASK, BASELINE, CONTEXT, Record, records
 from dokimi.report.eval_io import (
     answers_by_id,
     difficulty,
@@ -182,14 +184,17 @@ def fmt_question(text: str | None) -> str:
 
 def detect_static_prefix(evals):
     """Detect the prefix used for static/golden questions (e.g. 'onedal-Q', 'onetbb-Q')."""
+    ask_prefix = None
     for e in evals:
         qid = e.question_id
         # Static questions typically look like 'onedal-Q001', 'onetbb-Q001', etc.
         import re
         m = re.match(r"^([a-zA-Z]+-Q)\d+$", str(qid))
         if m:
-            return m.group(1)
-    return None
+            if e.expected_outcome != ASK:
+                return m.group(1)
+            ask_prefix = ask_prefix or m.group(1)
+    return ask_prefix
 
 
 def _is_static(prefix: str | None, e: Record) -> bool:
@@ -210,11 +215,38 @@ DIAG_MAP = {
 DIFFICULTY_ORDER = ["easy", "beginner", "intermediate", "medium", "advanced", "hard"]
 
 
+def _ask_note(count: int) -> list[str]:
+    if not count:
+        return []
+    noun = "question" if count == 1 else "questions"
+    return [f"_{count} ask {noun}, graded by the ask rubric, appear in their own section below._", ""]
+
+
+def _ask_section(asks: Sequence[Record], conditions: Sequence[tuple[str, str]]) -> list[str]:
+    if not asks:
+        return []
+    lines = ["## Ask questions (own rubric)", "", f"Questions: {len(asks)}", "",
+             "| Condition | Scored | Mean |", "|---|---:|---:|"]
+    for condition, label in conditions:
+        scores = [score for row in asks if (score := row.score(condition)) is not None]
+        mean = f"{mean_in_range(scores):.1f}" if scores else "N/A"
+        lines.append(f"| {label} | {len(scores)} | {mean} |")
+    labels = " | ".join(label for _, label in conditions)
+    columns = "|".join("---:" for _ in conditions)
+    lines += ["", f"| QID | {labels} | Question |", f"|---|{columns}|---|"]
+    for row in asks:
+        cells = " | ".join(str(_score_cell(row, condition)) for condition, _ in conditions)
+        lines.append(f"| {row.question_id} | {cells} | {fmt_question(row.question_text)} |")
+    return [*lines, ""]
+
+
 @dataclass(frozen=True)
 class _Report:
     """What the sections of one eval report read, computed once by :func:`_report_context`."""
 
     data: dict
+    all_evals: list[Record]
+    asks: list[Record]
     evals: list[Record]
     meta: Any
     library: str
@@ -231,11 +263,13 @@ class _Report:
 def _report_context(eval_path: str) -> _Report:
     data = load_eval(eval_path)
 
-    evals = records(data["evaluations"], source=eval_path, kind="evaluations")
+    all_evals = records(data["evaluations"], source=eval_path, kind="evaluations")
+    asks = [e for e in all_evals if e.expected_outcome == ASK]
+    evals = [e for e in all_evals if e.expected_outcome != ASK]
     meta = data.get("run_metadata", {})
     library = os.path.basename(eval_path).replace(".json", "")
 
-    static_prefix = detect_static_prefix(evals)
+    static_prefix = detect_static_prefix(all_evals)
     static_qs = [e for e in evals if _is_static(static_prefix, e)]
     dynamic_qs = [e for e in evals if not _is_static(static_prefix, e)]
 
@@ -252,7 +286,7 @@ def _report_context(eval_path: str) -> _Report:
         if has_scores(e) and e.delta is not None and not math.isnan(e.delta)
     ]
     return _Report(
-        data=data, evals=evals, meta=meta, library=library, static_prefix=static_prefix,
+        data=data, all_evals=all_evals, asks=asks, evals=evals, meta=meta, library=library, static_prefix=static_prefix,
         static_qs=static_qs, dynamic_qs=dynamic_qs, all_stats=all_stats,
         static_stats=static_stats, dyn_stats=dyn_stats, diff_groups=diff_groups,
         valid_all=valid_all,
@@ -280,6 +314,7 @@ def _header_section(r: _Report) -> list[str]:
         f"_Generated: {datetime.now(tz=_TZ).strftime('%Y-%m-%d %H:%M %Z') if _TZ else datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}_",
         "",
         *stop_note(r.data),
+        *_ask_note(len(r.asks)),
         "## Run Configuration",
         "| | |",
         "|---|---|",
@@ -527,6 +562,7 @@ def _report_lines(r: _Report) -> list[str]:
     lines += _qa_static_section(r)
     lines += _qa_dynamic_section(r)
     lines += _recommendations_section(r)
+    lines += _ask_section(r.asks, [(CONTEXT, "Context arm"), (BASELINE, "Baseline")])
     return lines
 
 
@@ -538,7 +574,7 @@ def _answer_text(a: Record | None, condition: str):
 def _qa_records(r: _Report, answers: dict[str, Record]) -> list[dict]:
     """The Q&A sidecar's one row per question: its text, scores and both arms' answers."""
     qa_records = []
-    for e in r.evals:
+    for e in r.all_evals:
         a = answers.get(e.key)
         qa_records.append({
             "question_id": e.question_id,
@@ -548,6 +584,7 @@ def _qa_records(r: _Report, answers: dict[str, Record]) -> list[dict]:
             "with_docs_score": e.score(CONTEXT),
             "without_docs_score": e.score(BASELINE),
             "delta": e.delta,
+            **({"expected_outcome": ASK} if e.expected_outcome == ASK else {}),
             "with_docs_answer": _answer_text(a, CONTEXT),
             "without_docs_answer": _answer_text(a, BASELINE),
         })

@@ -95,3 +95,16 @@ def test_summary_does_not_say_left_out_when_every_question_is_paired(tmp_path, m
     printed = capsys.readouterr().out
     assert "Evaluated 2 answers: context=75.0, baseline=55.0, delta=+20.0" in printed
     assert "left out" not in printed
+
+
+@pytest.mark.parametrize("with_answer", [True, False])
+def test_summary_says_how_many_ask_questions_it_excludes(tmp_path, monkeypatch, capsys, with_answer):
+    evaluations = [_evaluation("q1", 80, 60)] if with_answer else []
+    evaluations.append({**_evaluation("k1", 10, 90), "expected_outcome": "ask"})
+
+    result = _run(tmp_path, monkeypatch, evaluations)
+
+    assert result["steps"]["evaluation"]["paired"] == int(with_answer)
+    line = next(line for line in capsys.readouterr().out.splitlines() if "Evaluated" in line)
+    assert "1 ask question left out, own rubric" in line
+    assert ("delta=+20.0" if with_answer else "summary unavailable") in line

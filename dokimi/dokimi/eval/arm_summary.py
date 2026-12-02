@@ -21,7 +21,9 @@ from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Seque
 
 from dokimi.measure import as_float
 from dokimi.metrics.usage import to_record
-from dokimi.records import Answer, RecordLike
+from dokimi.eval.ask_outcome import ASK_JUDGE_PROMPT_SHA256
+from dokimi.records import ASK, Answer, RecordLike
+from dokimi.records import record as as_record
 from dokimi.records import records as as_records
 from dokimi.spend import Spend
 
@@ -384,3 +386,34 @@ def cell_values(evaluations: Iterable[Any], arm_names: Sequence[str]) -> Tuple[D
             elif cell is not None and cell.error:
                 errors[arm_name] = errors.get(arm_name, 0) + 1
     return values, errors
+
+
+def per_arm_block(values: Mapping[str, List[float]], errors: Mapping[str, int]) -> Dict[str, Dict[str, Any]]:
+    """The per-arm mean, count and error count for the aggregates :func:`cell_values` returned."""
+    return {name: {"avg_aggregate": round(mean_in_range(vals), 1) if vals else None, "n": len(vals),
+                   "errors": errors.get(name, 0)} for name, vals in values.items()}
+
+
+def split_outcomes(evaluations: Iterable[Any]) -> Tuple[List[Any], List[Any]]:
+    """The answer rows and the ask rows of an evaluations list (``expected_outcome``).
+
+    An ask row is graded by the ask rubric, a different question from the answer rubric, so the
+    headline never pools the two. Rows keep their order and their own dict.
+    """
+    answers: List[Any] = []
+    asks: List[Any] = []
+    for ev in evaluations:
+        (asks if as_record(ev, source="evaluations", kind="evaluations").expected_outcome == ASK
+         else answers).append(ev)
+    return answers, asks
+
+
+def ask_summary(asks: Sequence[Any], arm_names: Sequence[str]) -> Dict[str, Any]:
+    """The ask rows reported apart from the headline: how many, and each arm's mean over them."""
+    values, errors = cell_values(asks, arm_names)
+    return {"cells": len(asks), "per_arm": per_arm_block(values, errors)}
+
+
+def ask_stamp(summary: Mapping[str, Any]) -> Dict[str, Any]:
+    """The ask rubric's hash, stamped on the run when its summary carries an ask block."""
+    return {"ask_judge_prompt_sha256": ASK_JUDGE_PROMPT_SHA256} if "ask" in summary else {}
