@@ -15,6 +15,10 @@ catalog root, and `runs show` counts skill rows and problems. Point `DOKIMI_RUNS
 at the dedicated `catalog eval` output directory to inspect those receipts. Their
 static pass does not establish a skill's runtime outcome.
 
+AI-Ready agent evidence (`agent_run.v1`) lists the session models and, for
+archived replays, the product profile. `runs show` counts sessions and Usage
+rows, including historical Usage rows when the replay supplies them.
+
 Most commands that run an evaluation write their artifacts under `results/` by
 default (a few write elsewhere, listed below). `runs list` shows what is there,
 one run's artifacts together, and `runs show` opens one artifact or one run. Both only read files: no model call, no
