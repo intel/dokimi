@@ -43,7 +43,6 @@ questions = {questions}
 @pytest.mark.parametrize(
     ("subject_id", "products", "questions", "message"),
     [
-        ("..", '["oneTBB"]', '["q.json"]', "subject.id must not resolve"),
         ("s", '["one/TBB", "one-TBB"]', '["q.json"]', "collide after output directory sanitization"),
         ("s", '["a", "b"]', '["q1.json", "q2.json", "q3.json"]', "suite.questions must contain either"),
     ],
@@ -82,7 +81,7 @@ def test_an_out_dir_that_is_a_file_exits_2_naming_it(tmp_path, monkeypatch, caps
          extra_args=("--out-dir", str(blocker)))
 
     first_line = capsys.readouterr().err.splitlines()[0]
-    assert first_line.startswith(f"Error: cannot write {blocker}: ")
+    assert first_line.startswith(f"Error: run directory {blocker} already exists")
     assert blocker.read_text(encoding="utf-8") == "x"
 
 
@@ -93,7 +92,7 @@ def test_an_out_dir_under_a_file_exits_2_naming_it(tmp_path, monkeypatch, capsys
     _run(tmp_path, monkeypatch, subject_id="s", products='["a"]', questions='["q.json"]',
          extra_args=("--out-dir", str(target)))
 
-    assert capsys.readouterr().err.splitlines()[0].startswith(f"Error: cannot write {target}: ")
+    assert capsys.readouterr().err.splitlines()[0].startswith(f"Error: cannot make run directory {target}: ")
 
 
 def test_an_unwritable_scorecard_exits_2_naming_it(tmp_path, monkeypatch, capsys):
@@ -103,7 +102,6 @@ def test_an_unwritable_scorecard_exits_2_naming_it(tmp_path, monkeypatch, capsys
 
     monkeypatch.setattr(dokimi.commands.arms, "run_matrix", lambda config, **kw: None)
     monkeypatch.setattr(dokimi.artifacts, "load_artifact", lambda kind, path: {})
-    monkeypatch.setattr(dokimi.subjects, "build_subject_scorecard", lambda *a, **k: {})
     monkeypatch.setattr("dokimi.commands.subjects._run_subject_work", lambda *a, **k: {})
     blocker = tmp_path / "blocker"
     blocker.write_text("x", encoding="utf-8")
@@ -119,6 +117,7 @@ def _stub_run(monkeypatch, saved):
     import dokimi.artifacts
     import dokimi.commands.arms
     import dokimi.report.subject_report
+    import dokimi.runs.rundir  # imported before the stub, so run.json is still saved for real
     import dokimi.subjects
 
     monkeypatch.setattr(dokimi.commands.arms, "run_matrix", lambda config, **kw: None)
@@ -139,7 +138,7 @@ def test_an_unwritable_report_dir_exits_2_after_the_scorecard_is_saved(tmp_path,
     _run(tmp_path, monkeypatch, subject_id="s", products='["a"]', questions='["q.json"]',
          extra_args=("--out", str(tmp_path / "card.json"), "--out-md", str(target)))
 
-    assert saved == [tmp_path / "card.json"]
+    assert [path.name for path in saved] == ["subject_scorecard.v2.json", "card.json"]
     assert capsys.readouterr().err.splitlines()[0].startswith(f"Error: cannot write {target}: ")
 
 

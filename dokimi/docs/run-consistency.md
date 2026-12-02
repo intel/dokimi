@@ -17,6 +17,8 @@ python cli.py trace consistency \
   --outcomes verdicts.json --contract contract.yaml
 ```
 
+An `--arm` glob that matches nothing is read as the path itself. A directory the glob has to list but cannot is a bad input (exit 2), not an arm of fewer runs.
+
 | Axis | Question | Numbers |
 |---|---|---|
 | Result | Does it solve the task every time? | `success_rate`, `pass@k` (any of k), `pass^k` (all of k, τ-bench) |
