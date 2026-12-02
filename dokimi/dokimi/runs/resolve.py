@@ -56,8 +56,8 @@ def resolve_with(ref: str, kind: str, *, flag: str, beside: str | None = None) -
     it as ``run_id`` or ``name``; when no run has it, such a directory is returned as ``ref``.
 
     The second path is the run's ``beside`` artifact (the answers an eval judged), ``None`` when
-    ``ref`` names no run, or the run lists none, more than one, or one whose file is not there: it
-    never refuses the ``kind`` read, as the reader has no flag to pick one by. A reader that looks for it next to the file
+    ``ref`` names no run, and ``""`` when the run lists none, more than one, or one whose file is
+    not there: it never refuses the ``kind`` read, as the reader has no flag to pick one by. A reader that looks for it next to the file
     (``eval/`` and ``answers/``) cannot find it in a run directory.
 
     Raises:
@@ -76,13 +76,13 @@ def resolve_with(ref: str, kind: str, *, flag: str, beside: str | None = None) -
     return path, _beside(run, beside) if beside is not None else None
 
 
-def _beside(run: _Run, kind: str) -> str | None:
-    """The one ``kind`` file ``run`` lists, ``None`` when it lists none, more, or one that is not a file."""
+def _beside(run: _Run, kind: str) -> str:
+    """The one ``kind`` file ``run`` lists, ``""`` when it lists none, more, or one that is not a file."""
     listed = [a["path"] for a in run.record["artifacts"] if a["kind"] == kind]
     if len(listed) != 1:
-        return None
+        return ""
     found = _stat(str(run.path / listed[0]))
-    return str(run.path / listed[0]) if found is not None and stat.S_ISREG(found.st_mode) else None
+    return str(run.path / listed[0]) if found is not None and stat.S_ISREG(found.st_mode) else ""
 
 
 def _run_of(ref: str, flag: str) -> _Run | None:

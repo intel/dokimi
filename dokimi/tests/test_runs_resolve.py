@@ -348,14 +348,15 @@ def test_report_eval_of_a_knowledge_run_puts_the_runs_answers_in_its_sidecar(roo
 
 
 def test_a_run_gives_the_artifact_beside_the_one_read_or_none_when_it_lists_none(root):
-    """resolve_with: the run's ``beside`` artifact with its ``kind`` one; a file has none."""
+    """resolve_with: the run's ``beside`` artifact with its ``kind`` one, ``""`` for a run that
+    lists none; a file has none (``None``: its reader looks next to it)."""
     path = _run(root, "r-1", "eval", "answers")
     _run(root, "r-2", "eval")
     Path("e.json").write_text("{}", encoding="utf-8")
 
     assert resolve_with("r-1", "eval", flag="--eval", beside="answers") == (
         str(path / "eval.v1.json"), str(path / "answers.v1.json"))
-    assert resolve_with("r-2", "eval", flag="--eval", beside="answers")[1] is None
+    assert resolve_with("r-2", "eval", flag="--eval", beside="answers")[1] == ""
     assert resolve_with("e.json", "eval", flag="--eval", beside="answers") == ("e.json", None)
 
 
@@ -365,7 +366,7 @@ def test_a_run_whose_listed_beside_file_is_gone_gives_none(root):
     path = _run(root, "r-1", "eval", "answers")
     (path / "answers.v1.json").unlink()
 
-    assert resolve_with("r-1", "eval", flag="--eval", beside="answers") == (str(path / "eval.v1.json"), None)
+    assert resolve_with("r-1", "eval", flag="--eval", beside="answers") == (str(path / "eval.v1.json"), "")
 
 
 def test_report_eval_of_a_run_with_two_answers_writes_a_sidecar_without_them(root, capsys, monkeypatch):
@@ -384,6 +385,29 @@ def test_report_eval_of_a_run_with_two_answers_writes_a_sidecar_without_them(roo
 
     records = json.loads(Path("r.qa.json").read_text(encoding="utf-8"))["records"]
     assert [r["with_docs_answer"] for r in records] == [None]
+
+
+@pytest.mark.parametrize("knowledge", [False, True], ids=["two-condition", "knowledge"])
+def test_report_eval_of_a_run_without_answers_skips_the_answers_beside_its_eval(root, capsys, monkeypatch,
+                                                                                 knowledge):
+    """A run that lists its eval in eval/ and no answers: the answers/ next to eval/ are not the run's,
+    so neither report page puts their text in its sidecar."""
+    monkeypatch.setenv(RUN_ID_ENV, "r-1")
+    run = open_run(root, name="nightly-7")
+    data = _fixture("eval.v1")
+    if knowledge:
+        del data["evaluations"][0]["with_docs"], data["evaluations"][0]["delta"]
+        data["run_metadata"] = {"run_intent": "knowledge"}
+    save_artifact("eval", data, run.path / "eval" / "demo.json")
+    run.add_artifact("eval", run.path / "eval" / "demo.json")
+    run.finish("complete")
+    save_artifact("answers", _fixture("answers.v1"), run.path / "answers" / "demo.json")
+    monkeypatch.setattr(sys, "argv", ["dokimi", "report", "eval", "--product", "P", "--eval", "nightly-7",
+                                      "--out", "r.md"])
+    cli.main()
+
+    records = json.loads(Path("r.qa.json").read_text(encoding="utf-8"))["records"]
+    assert [(r["with_docs_answer"], r["without_docs_answer"]) for r in records] == [(None, None)]
 
 
 def test_report_eval_exits_2_on_a_run_without_an_eval(root, capsys, monkeypatch):

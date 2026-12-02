@@ -8,7 +8,8 @@ import json
 import pytest
 
 from dokimi.records import is_knowledge_run, is_single_condition, records
-from dokimi.report.single_condition_report import _sibling_answers_path, write_eval_report
+from dokimi.report.eval_report import _sibling_answers_path
+from dokimi.report.single_condition_report import write_eval_report
 
 
 def _arms_eval(scores: dict[str, float | None], arm: str = "baseline") -> dict:

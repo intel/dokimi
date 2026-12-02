@@ -20,9 +20,8 @@ from dokimi.process_io import text_file_bytes
 from dokimi.records import (BASELINE, KNOWLEDGE_INTENT, Record, held_conditions, is_knowledge_run,
                             is_single_condition, records)
 from dokimi.report.eval_report import (
-    _sibling_answers_path,
     DIFFICULTY_ORDER,
-    _answers_by_id,
+    _answers_for_sidecar,
     answers_from_items,
     _difficulty,
     detect_static_prefix,
@@ -142,7 +141,7 @@ def _write_qa(eval_path: str, out_path: str, qa_json_out: Optional[str], evals: 
     if isinstance(data.get("answers"), list):
         answers_by_id = answers_from_items(data["answers"], source=eval_path)
     else:
-        answers_by_id = _answers_by_id(answers_path or _sibling_answers_path(eval_path))
+        answers_by_id = _answers_for_sidecar(eval_path, answers_path)
 
     def _answer_text(a: Optional[Record]) -> Optional[str]:
         answer = a.answer(cond) if a is not None else None
@@ -184,7 +183,8 @@ def _declared_intent(data: Dict[str, Any]) -> Any:
 def write_eval_report(eval_path: str, out_path: str, qa_json_out: Optional[str] = None,
                       answers_path: Optional[str] = None) -> str:
     """``report eval``: the one-condition page for a knowledge run, else :func:`eval_report.generate_report`;
-    ``answers_path`` (a run's answers) in place of the answers file next to ``eval_path``."""
+    ``answers_path`` (a run's answers; ``""``: a run with none to take) in place of the answers file next
+    to ``eval_path``."""
     data = _load_eval(eval_path)
     evals = records(data["evaluations"], source=eval_path, kind="evaluations")
     held = held_conditions(evals)

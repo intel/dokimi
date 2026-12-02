@@ -276,6 +276,14 @@ def _write_qa_json(path: str, payload: dict) -> None:
         raise RecordError(f"cannot write {path}: {exc.strerror or exc}") from exc
 
 
+def _answers_for_sidecar(eval_path: str, answers_path: str | None) -> dict[str, Record]:
+    """The sidecar's answers: ``answers_path``'s, none when it is ``""`` (a run whose answers cannot
+    be taken: the answers file next to its eval is not the run's), else the file next to ``eval_path``."""
+    if answers_path == "":
+        return {}
+    return _answers_by_id(answers_path or _sibling_answers_path(eval_path))
+
+
 def _sibling_answers_path(eval_path: str) -> str:
     """The answers file an eval file was judged from: its parent directory ``eval`` becomes ``answers``,
     for a relative, absolute or native path (``eval/demo.json`` as well as ``/x/eval/demo.json``)."""
@@ -629,7 +637,7 @@ def _qa_records(r: _Report, answers_by_id: dict[str, Record]) -> list[dict]:
 def generate_report(eval_path: str, out_path: str, qa_json_out: str | None = None,
                     answers_path: str | None = None):
     """The report of ``eval_path`` and its Q&A sidecar, whose answers come from ``answers_path``
-    (a run's answers), else from the answers file next to the eval file."""
+    (a run's answers; ``""``: a run with none to take), else from the answers file next to the eval file."""
     r = _report_context(eval_path)
     report = "\n".join(_report_lines(r))
 
@@ -642,7 +650,7 @@ def generate_report(eval_path: str, out_path: str, qa_json_out: str | None = Non
     if qa_json_out is None:
         qa_json_out = os.path.splitext(out_path)[0] + ".qa.json"
 
-    answers_by_id = _answers_by_id(answers_path or _sibling_answers_path(eval_path))
+    answers_by_id = _answers_for_sidecar(eval_path, answers_path)
     qa_records = _qa_records(r, answers_by_id)
     _write_qa_json(qa_json_out, {
         "eval_path": eval_path,
