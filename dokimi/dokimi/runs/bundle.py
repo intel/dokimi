@@ -24,6 +24,7 @@ import secrets
 import shutil
 import stat
 import tarfile
+import unicodedata
 import zlib
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
@@ -90,7 +91,7 @@ def safe_path(path: str) -> bool:
 
 def _check_paths(paths: Iterable[str], where: str) -> None:
     """Raise ``InputError`` for a path :func:`safe_path` refuses, one listed twice, two that differ
-    only in case (Windows and macOS would write both to one file, after both were checked), and one
+    only in case or Unicode normalization (Windows or macOS would write both to one file), and one
     under another listed path, which no directory can hold."""
     folded: dict[str, str] = {}
     for path in paths:
@@ -98,13 +99,15 @@ def _check_paths(paths: Iterable[str], where: str) -> None:
             raise InputError(f"{where}: the path {plain(path)!r} would leave the run directory or cannot name "
                              "a file on every platform: a bundle holds relative paths joined by '/', with no "
                              "'.' or '..' segment (docs/runs.md)")
-        other = folded.get(path.casefold())
+        key = unicodedata.normalize("NFC", path).casefold()  # macOS also reads NFC and NFD as one name
+        other = folded.get(key)
         if other == path:
             raise InputError(f"{where}: {plain(path)} is listed twice")
-        folded[path.casefold()] = path
+        folded[key] = path
         if other is not None:
-            raise InputError(f"{where}: {plain(path)} and {plain(other)} differ only in case, which Windows "
-                             "and macOS read as one file")
+            how = ("in case, which Windows and macOS read" if other.casefold() == path.casefold()
+                   else "in Unicode normalization, which macOS reads")
+            raise InputError(f"{where}: {plain(path)} and {plain(other)} differ only {how} as one file")
     for key, path in folded.items():  # no directory holds a file and a file under that name
         parents = ("/".join(key.split("/")[:end]) for end in range(1, key.count("/") + 1))
         parent = next((folded[p] for p in parents if p in folded), None)

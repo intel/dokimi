@@ -666,3 +666,19 @@ def test_a_file_and_a_path_under_it_are_refused_before_anything_is_written(src, 
     assert code == 2
     assert f"{parent} is a file, so {child} cannot be a file under it" in err
     assert not (dst / "results").exists()
+
+
+def test_paths_that_are_one_name_once_unicode_normalized_are_refused(src, dst, tmp_path, monkeypatch,
+                                                                     capsysbinary):
+    # macOS reads the NFC and the NFD spelling of a name as one file, after both were checked
+    found = bundle.read(_export(monkeypatch, capsysbinary, tmp_path))
+    arms, composed, decomposed = found.files["arms.v1.json"], "\u00e9.json", "e\u0301.json"
+    bad = tmp_path / "nfd.tgz"
+    bad.write_bytes(_resigned(found, [{"kind": "arms", "path": composed}, {"kind": "arms", "path": decomposed}],
+                              {composed: arms, decomposed: arms}))
+
+    code, _, err = _import(monkeypatch, capsysbinary, dst, bad)
+
+    assert code == 2
+    assert "differ only in Unicode normalization, which macOS reads as one file" in err
+    assert not (dst / "results").exists()

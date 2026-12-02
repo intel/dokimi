@@ -343,8 +343,9 @@ saved baseline main -> 20261123T101500Z-1a2b3c4d; before: none
 
     - the members: only regular files, `bundle.json` first, then exactly the files it lists, each
       with its sha256 and size. A symlink, a hard link, a directory, a FIFO or a device member, an
-      absolute path, a `..` segment, a `\` or `:`, a segment that ends in `.` or a space, and two
-      paths that differ only in case (one file on Windows and macOS) are refused;
+      absolute path, a `..` segment, a `\` or `:`, a segment that ends in `.` or a space, two
+      paths that differ only in case (one file on Windows and macOS) or in Unicode normalization
+      (one file on macOS), and a path under another listed path are refused;
     - the size: the files together are at most 256 MiB once unpacked, and reading stops there, so
       a small file that unpacks to much more is refused, not read;
     - the run: `run.json` is a valid `run.v1` with a `run_id` and lists exactly the bundle's
