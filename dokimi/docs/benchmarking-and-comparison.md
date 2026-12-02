@@ -904,7 +904,8 @@ python cli.py baseline compare \
 `--baseline baseline:NAME` compares against the `eval.v1` artifact of the run a
 [runs baseline](runs.md#reading-a-baseline-baselinename) points to instead of an entry of
 the manifest, unless the manifest holds an entry saved under that very name: that entry is
-read, as before (the runs baseline is then read under another name).
+read, as before; to read the runs baseline, save its pointer under another name
+(`runs baseline save NAME2 RUN`).
 
 When the answer or judge model recorded in the baseline differs from the
 current eval's, `compare` prints a warning naming both before the table: the score changes then
