@@ -90,8 +90,9 @@ def _not_installed(name: str):
 def _sha256_checkout(root: Path) -> str:
     root.mkdir()
     git = ["git", "-C", str(root)]
+    (root / "pyproject.toml").write_text('[project]\nname = "dokimi"\n', encoding="utf-8")
     for args in (["init", "-q", "--object-format=sha256"], ["config", "user.email", "t@example.invalid"],
-                 ["config", "user.name", "t"], ["commit", "-q", "--allow-empty", "-m", "c"]):
+                 ["config", "user.name", "t"], ["add", "pyproject.toml"], ["commit", "-q", "-m", "c"]):
         subprocess.run([*git, *args], check=True, capture_output=True)
     return subprocess.run([*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
 
@@ -104,6 +105,20 @@ def test_a_sha256_checkout_names_no_commit_but_novelty_still_reads_its_hash(monk
     resolver.dokimi_commit.cache_clear()
     assert resolver.dokimi_commit() is None
     assert resolver.checkout_commit(tmp_path / "src") == head
+
+
+def test_a_source_archive_under_another_repository_names_no_commit(tmp_path):
+    outer = tmp_path / "outer"
+    outer.mkdir()
+    git = ["git", "-C", str(outer)]
+    for args in (["init", "-q"], ["config", "user.email", "t@example.invalid"], ["config", "user.name", "t"],
+                 ["commit", "-q", "--allow-empty", "-m", "c"]):
+        subprocess.run([*git, *args], check=True, capture_output=True)
+    archive = outer / "dokimi-src"
+    archive.mkdir()
+    (archive / "pyproject.toml").write_text('[project]\nname = "dokimi"\n', encoding="utf-8")
+    assert resolver.checkout_commit(outer) is None
+    assert resolver.checkout_commit(archive) is None
 
 
 def test_a_directory_install_falls_back_to_the_checkout(monkeypatch):

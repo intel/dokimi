@@ -44,7 +44,8 @@ def source_root(module_file: str, depth: int) -> Path | None:
 
 def checkout_commit(root: Path | None) -> str | None:
     """The HEAD of the git checkout at ``root`` (from :func:`source_root`); ``None`` for no root, a
-    tree that is not a git checkout, or no git. The checkout is found from ``root``: a caller's
+    tree that is not a git checkout, or no git. The checkout must track ``root``'s ``pyproject.toml``:
+    a source archive extracted under another repository is not owned by it and gives ``None``. The checkout is found from ``root``: a caller's
     ``GIT_DIR`` (or a work tree override) must not select another repository, as in
     external/catalog_git.py."""
     from dokimi import process
@@ -54,6 +55,9 @@ def checkout_commit(root: Path | None) -> str | None:
     env = process.Env.only([k for k in os.environ if k not in process.GIT_REPO_OVERRIDES],
                            {"GIT_TERMINAL_PROMPT": "0"})
     try:
+        owned = process.git("ls-files", "--error-unmatch", "--", "pyproject.toml", cwd=root, timeout=5, env=env)
+        if not owned.ok:
+            return None
         done = process.git("rev-parse", "HEAD", cwd=root, timeout=5, env=env)
     except OSError:
         return None
