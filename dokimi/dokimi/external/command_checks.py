@@ -14,7 +14,7 @@ each a ``warn`` in :mod:`dokimi.external.validate`:
 - ``install-unpinned``: a ``pip``, ``npm``, ``pnpm`` or ``npx`` install that names a package with no
   version. One finding per skill, with the count of distinct ``<manager> <name>`` pairs: the same install
   shown twice is one, and a command inside the quoted text of an ``echo`` or ``printf`` is not an install, nor is a
-  code span after ``do not``, ``don't``, ``never`` or ``avoid`` in its sentence, nor an ``install`` followed by a comma.
+  code span that ``do not``, ``don't``, ``never`` or ``avoid`` governs directly, nor the words after an unquoted ``, ``.
   A requirements file, a local path, a URL and a ``git+`` source are not named packages, so they are not counted.
 
 Where each check reads: ``pipe-to-shell`` and ``permission-bypass-flag`` read every line of the
