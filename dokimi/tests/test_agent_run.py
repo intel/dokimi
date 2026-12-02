@@ -28,6 +28,7 @@ def _done(argv, *records, rc=0, stderr=""):
 
 
 def _task(root):
+    root.mkdir(parents=True, exist_ok=True)
     return TaskSpec("first-result", root, "Run a fit", {"usage_group": "Core"},
                     {"host_command": ["{python}", "{task_path}", "{workspace}", "{transcript}"]})
 
@@ -53,6 +54,7 @@ def test_checker_decides_even_when_both_agents_claim_success(tmp_path, monkeypat
             return _done(argv, {"type": "item.completed", "item": {"type": "agent_message", "text": "DONE"}},
                          {"type": "turn.completed", "usage": {"input_tokens": 8, "output_tokens": 3}})
         assert "ANTHROPIC_AUTH_TOKEN" not in env.resolve() and "DOKIMI_AGENT_ROUTE_KEY" not in env.resolve()
+        assert env.resolve()["PYTHONSAFEPATH"] == "1"
         assert not Path(argv[0]).is_relative_to(cwd)
         assert Path(env.resolve()["VIRTUAL_ENV"]) in Path(argv[0]).parents
         assert not Path(env.resolve()["HOME"]).is_relative_to(cwd.parent)
@@ -938,3 +940,22 @@ def test_cost_totals_survive_an_unrepresentable_price():
 
     rows = [{"turns": 1, "cost_usd": 0.25}, {"turns": 1, "cost_usd": 10**400}]
     assert _live_cost(rows) == {"spent_usd": 0.25, "calls": 2, "priced": False}
+
+
+def test_task_fingerprint_mismatch_keeps_metering_and_skips_checker(tmp_path, monkeypatch):
+    from dokimi.agent_run import runner
+
+    monkeypatch.setenv("LITELLM_KEY", "test-route-credential")
+    fingerprints = iter(["initial", "changed", "changed"])
+    monkeypatch.setattr(runner, "tree_digest", lambda *args, **kwargs: next(fingerprints), raising=False)
+
+    def execute(argv, **kwargs):
+        if argv[1:3] == ["-m", "venv"]:
+            return _done(argv)
+        assert argv[0] == "claude", "changed task must not reach the checker"
+        return _done(argv, {"type": "result", "total_cost_usd": 0.25, "num_turns": 1})
+
+    data = Run([_task(tmp_path / "tasks")], [Agent("claude-code", "m")], Route("litellm", None, None),
+               "host", 2, tmp_path / "runs", runner=execute).execute()
+    for row in data["sessions"]:
+        assert row["reason"] == "task files changed during the session" and row["cost_usd"] == 0.25

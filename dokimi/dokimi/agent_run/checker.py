@@ -64,7 +64,7 @@ def check(task: TaskSpec, workspace: Path, venv: Path, home: Path, trace: Path, 
     argv = [placeholder.sub(lambda found: names[found.group(0)], arg) for arg in host_command(task)]
     try:
         done = runner(argv, cwd=workspace, timeout=float(task.verifier.get("timeout_sec", 120)),
-                      env=process.Env.only(SYSTEM_ENV, session_env(home, venv)))
+                      env=process.Env.only(SYSTEM_ENV, {**session_env(home, venv), "PYTHONSAFEPATH": "1"}))
     except OSError:
         return inconclusive("checker could not start")
     if not done.ok:

@@ -1426,6 +1426,8 @@ host shell probes are not qualified by the Linux-container tests.
 The default is three repeats. The host mode creates a fresh workspace, CLI
 configuration and Python virtual environment per session. It supports Claude
 Code and Codex CLI on Linux and Windows. Each must be installed on the host.
+Host mode shares the host filesystem. It checks task inputs for changes before
+scoring. Use Docker or Harbor when the agent must be isolated from the checker.
 On Windows, put the native executable or the standard npm global shim on
 `PATH`. JavaScript npm entry points also need `node.exe`.
 
