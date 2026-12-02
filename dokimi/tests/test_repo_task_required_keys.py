@@ -40,7 +40,7 @@ def _cli(tmp_path: Path, mutate, check: bool = False):
 def _refused(run, out, key):
     assert "Traceback" not in out, out
     assert "1 ran" not in out, out
-    assert run.returncode in (1, 2), out
+    assert run.returncode == 1, out
     assert key in out
 
 
