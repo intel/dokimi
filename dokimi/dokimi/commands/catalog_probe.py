@@ -24,6 +24,9 @@ _INVALID = "invalid: skill not visible"
 _NOT_LOADED = "invalid: skill not loaded"  # the harness listed the skill, the explicit request did not load it
 _ERROR = "error: known-positive run failed"  # the guard run ended in an error, not a missing skill
 _NOT_LISTED = "invalid: skill not listed"
+_SUSPECT = "suspect: turn limit"
+# Above this share of runs ending at --max-turns with no skill loaded, recall is not a measurement.
+SUSPECT_NO_LOAD_SHARE = 0.10
 
 
 def cmd_catalog_trigger_probe(args: argparse.Namespace) -> None:
@@ -35,7 +38,10 @@ def cmd_catalog_trigger_probe(args: argparse.Namespace) -> None:
     if not catalog.is_dir():
         raise InputError(f"--catalog is not a directory: {catalog}")
     try:
-        names = {s.name for s in discover_skills(catalog)}
+        skills = discover_skills(catalog)
+        names = {s.name for s in skills}
+        # Claude Code lists a project skill under its directory's name; it still loads it by its frontmatter name.
+        folder_of = {s.name: Path(s.path).parent.name for s in skills}
     except (OSError, ValueError) as exc:
         raise InputError(f"--catalog: {exc}") from exc
     if args.target and args.target not in names:
@@ -75,24 +81,18 @@ def cmd_catalog_trigger_probe(args: argparse.Namespace) -> None:
     with ThreadPoolExecutor(max(1, args.concurrency)) as pool:
         records = list(pool.map(one, queries))
     runs = [v for r in records for v in r["arms"].values()]
-    listed = {s.rsplit(":", 1)[-1] for v in runs for s in v["tool_usage"]["skill"]["listed"]}
-    if runs and not listed:  # an older Claude Code, or every run failed before its init event
-        print("warning: Claude Code listed no skills in any run; not_listed was not checked",
-              file=sys.stderr)
-    # A skill the harness never offered (a frontmatter name that is not its directory's,
-    # a nested layout) reads as a 0% recall; say so instead of scoring it.
-    not_listed = sorted(names - listed) if listed else []
+    not_listed, listed_as_folder, no_load, suspect = _listing_and_turns(runs, names, folder_of, args.max_turns)
     cost = sum(v["metrics"]["cost_usd"] or 0 for r in records for v in r["arms"].values())
     cost += (known or {}).get("cost_usd") or 0
     version = next((v["tool_usage"]["skill"]["claude_code_version"] for r in records
                     for v in r["arms"].values() if v["tool_usage"]["skill"]["claude_code_version"]), None)
-    status = _NOT_LISTED if not_listed else ("ok" if known else "unchecked")
+    status = _NOT_LISTED if not_listed else (_SUSPECT if suspect else ("ok" if known else "unchecked"))
     out = {
         **_header(args, catalog, known, status, cost, version),
         "max_turns_hit": sum(v["metrics"].get("result_subtype") == "error_max_turns" for v in runs),
-        "max_turns_no_load": sum(v["metrics"].get("result_subtype") == "error_max_turns"
-                                 and not v["tool_usage"]["skill"]["first_turn_loaded"] for v in runs),
+        "max_turns_no_load": no_load,
         "not_listed": not_listed,
+        **({"listed_as_folder": listed_as_folder} if listed_as_folder else {}),
         "answers": records,
         "skill_selection_summary": summarize_skill_selection(records),
     }
@@ -107,6 +107,29 @@ def cmd_catalog_trigger_probe(args: argparse.Namespace) -> None:
     print(f"wrote {args.out}")
     if not_listed:
         raise SystemExit(f"catalog skills Claude Code did not list: {', '.join(not_listed)}")
+
+
+def _listing_and_turns(runs: list, names: set[str], folder_of: dict[str, str], max_turns: int):
+    """Catalog skills Claude Code did not list, those it listed by their directory's name, the runs that hit
+    --max-turns before any skill load, and whether that share makes recall suspect."""
+    listed = {s.rpartition(":")[2] for v in runs for s in v["tool_usage"]["skill"]["listed"]}
+    if runs and not listed:  # an older Claude Code, or every run failed before its init event
+        print("warning: Claude Code listed no skills in any run; not_listed was not checked",
+              file=sys.stderr)
+    # A skill the harness never offered (a nested layout) reads as a 0% recall; say so instead of scoring it.
+    # One listed under its directory's name (not its frontmatter name) is offered and loads: warn, do not refuse.
+    not_listed = sorted(n for n in names - listed if folder_of.get(n) not in listed) if listed else []
+    listed_as_folder = {n: folder_of[n] for n in sorted(names - listed) if folder_of.get(n) in listed}
+    for n, folder in listed_as_folder.items():
+        print(f"warning: {n} is listed by Claude Code as {folder!r}, its directory's name; it loads, but users "
+              f"see {folder!r} and a second skill in a directory of that name would collide", file=sys.stderr)
+    no_load = sum(v["metrics"].get("result_subtype") == "error_max_turns" and not v["tool_usage"]["skill"]["first_turn_loaded"]
+                  for v in runs)
+    suspect = bool(runs) and no_load / len(runs) > SUSPECT_NO_LOAD_SHARE
+    if suspect:
+        print(f"warning: {no_load} of {len(runs)} runs hit --max-turns {max_turns} before any skill load; "
+              "they score as no load, so recall is understated: raise --max-turns", file=sys.stderr)
+    return not_listed, listed_as_folder, no_load, suspect
 
 
 def _header(args: argparse.Namespace, catalog: Path, known, status: str, cost: float, version) -> dict:
@@ -194,9 +217,10 @@ def register(catalog_sub, positive_int) -> None:
     p.add_argument("--model", help="--model passed to claude (default: the harness default)")
     cli_flags.add(p, "reps", "--reps", type=positive_int, default=1, dest="trials", metavar="N",
                   help="Fresh runs per query (default: 1)")
-    p.add_argument("--max-turns", type=positive_int, default=3, dest="max_turns",
-                   help="claude --max-turns (default: 3); every run that hit it is counted in max_turns_hit, "
-                        "those without a Skill call (scored as no load) also in max_turns_no_load")
+    p.add_argument("--max-turns", type=positive_int, default=8, dest="max_turns",
+                   help="claude --max-turns (default: 8); every run that hit it is counted in max_turns_hit, "
+                        "those without a Skill call (scored as no load) also in max_turns_no_load; above 10%% "
+                        "of runs the status is 'suspect: turn limit'")
     p.add_argument("--timeout", type=float, default=300.0, help="Seconds per run (default: 300)")
     p.add_argument("--concurrency", type=positive_int, default=4, help="Queries run at once (default: 4)")
     p.add_argument("--limit", type=positive_int, help="Only the first N labelled queries")

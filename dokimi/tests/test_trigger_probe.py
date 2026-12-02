@@ -13,6 +13,7 @@ import pytest
 
 from dokimi import process
 from dokimi.cli import build_parser
+from dokimi.commands.catalog_probe import _listing_and_turns
 from dokimi.eval.arm_summary import summarize_skill_selection
 from dokimi.external.trigger_set import TriggerQuery
 from dokimi.harnesses import trigger_probe as tp
@@ -625,3 +626,49 @@ def test_negative_only_set_on_a_catalog_with_skills_still_runs_the_guard(tmp_pat
     # names come from the catalog's skills, not the labels: a negative-only set on a non-empty
     # catalog is not refused, and the guard probes the first catalog skill as before.
     assert _cli(tmp_path, monkeypatch, "--out", "probe.json", expected=None)["known"] == ["io-read"]
+
+
+def test_a_skill_listed_under_its_directory_name_is_listed_with_a_warning(tmp_path, monkeypatch, capsys):
+    # Claude Code lists a project skill by its directory's name and loads it by its frontmatter name
+    _catalog(tmp_path)
+    (tmp_path / "cat" / "io-read").rename(tmp_path / "cat" / "skill")
+    _cli(tmp_path, monkeypatch, "--out", "probe.json", init_skills=("sum-fast", "skill"))
+    out = json.loads((tmp_path / "probe.json").read_text(encoding="utf-8"))
+    assert out["not_listed"] == [] and out["listed_as_folder"] == {"io-read": "skill"}
+    assert out["status"] == "ok"
+    assert "io-read is listed by Claude Code as 'skill'" in capsys.readouterr().err
+
+
+def test_a_run_whose_turn_limit_hid_the_loads_is_suspect(tmp_path, monkeypatch, capsys):
+    _cli(tmp_path, monkeypatch, "--out", "probe.json", outcomes={
+        "a": ("error_max_turns", False), "b": ("success", True), "c": ("success", True)})
+    out = json.loads((tmp_path / "probe.json").read_text(encoding="utf-8"))
+    assert out["status"] == "suspect: turn limit" and out["max_turns_no_load"] == 1
+    assert "raise --max-turns" in capsys.readouterr().err
+
+
+def test_the_default_turn_limit_leaves_room_to_load_a_skill(tmp_path, monkeypatch):
+    seen = _cli(tmp_path, monkeypatch, "--out", "probe.json")
+    assert seen["cfg"].max_turns == 8
+
+
+def _run(listed=(), subtype="success", loaded=True) -> dict:
+    return {"tool_usage": {"skill": {"listed": list(listed), "first_turn_loaded": loaded}},
+            "metrics": {"result_subtype": subtype}}
+
+
+def test_listing_with_no_runs_checks_nothing_and_warns_nothing(capsys):
+    assert _listing_and_turns([], {"io-read"}, {"io-read": "skill"}, 8) == ([], {}, 0, False)
+    assert capsys.readouterr().err == ""
+
+
+def test_a_skill_listed_under_neither_name_is_not_listed_not_listed_as_folder(capsys):
+    runs = [_run(["plugin:sum-fast", "skill"]), _run(["sum-fast"], "error_max_turns", False)]
+    names = {"sum-fast", "io-read", "gone"}
+    got = _listing_and_turns(runs, names, {"io-read": "skill", "gone": "gone-dir"}, 8)
+    assert got == (["gone"], {"io-read": "skill"}, 1, True)
+
+
+def test_a_probe_with_nothing_listed_by_folder_writes_no_listed_as_folder(tmp_path, monkeypatch):
+    _cli(tmp_path, monkeypatch, "--out", "probe.json")
+    assert "listed_as_folder" not in json.loads((tmp_path / "probe.json").read_text(encoding="utf-8"))

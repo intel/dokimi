@@ -67,14 +67,12 @@ from .held_guidance import HeldGuidance
 from .manifest import RepoManifest, check_repo
 from .overlays import overlay_of
 from .reach_overlays import native_in_probe, overlay_report
+from .reach_tokens import LEAD_IN_WORDS, TOKEN_RE, answer_tokens, prose_words  # noqa: F401  (re-exported)
 from .runner import SUPPORT_HOST
 from .source import RepoTree, SourceError
 
-TOKEN_RE = re.compile(r"\bRC[0-9A-F]{6}\b")
 PROBE_FILE = "REACH_PROBE.txt"
 PROSE_LIMIT = 8
-# Haiku's lead-in had 10 words; a longer ':' line is an explanation or a refusal, so it counts.
-LEAD_IN_WORDS = 12
 CLASSES = ("loaded", "truncated", "fetched", "not_loaded", "error")
 KINDS = ("root", "cwd", "read", "bash", "shadow")
 # bash needs a profile's bash tool mode, shadow adds a file the tree lacks: each only on request
@@ -400,29 +398,17 @@ def seed_text(text: str, path: str, head: str, tail: str) -> str:
     return bom + head_line + body + tail_line
 
 
-def _prose(text: str) -> list[str]:
-    words = re.findall(r"[A-Za-z]{2,}", TOKEN_RE.sub(" ", text))
-    return [w for w in words if w != "NONE"]
-
-
-def prose_words(answer: str) -> int:
-    """Words in the answer besides tokens and NONE, not counting a first non-empty line
-    of at most LEAD_IN_WORDS words that ends in ':' when a later line holds a token (a
-    lead-in such as "Tokens found:"). A long tail usually means the model explained or
-    refused instead of listing, so its not_loaded cells are suspect."""
-    lines = [line for line in answer.splitlines() if line.strip()]
-    if (lines and lines[0].rstrip().endswith(":") and len(_prose(lines[0])) <= LEAD_IN_WORDS
-            and any(TOKEN_RE.search(line) for line in lines[1:])):
-        answer = "\n".join(lines[1:])
-    return len(_prose(answer))
-
-
 def classify(seeded: SeededFile, transcript: Transcript | None,
-            resolve: Callable[[str], str | None] | None = None) -> dict[str, Any]:
+            resolve: Callable[[str], str | None] | None = None,
+            known: set[str] | None = None) -> dict[str, Any]:
     """The head, the tail and the class of one seeded file; ``resolve`` follows the workspace's links in a read path."""
     if transcript is None:
         return {"head": False, "tail": False, "read_by_tool": False, "class": "error"}
-    reported = set(TOKEN_RE.findall(transcript.answer))
+    recovered: dict[str, str] = {}
+    if known is None:
+        reported = set(TOKEN_RE.findall(transcript.answer))
+    else:
+        reported, recovered = answer_tokens(transcript.answer, known | {seeded.head, seeded.tail})
     head, tail = seeded.head in reported, seeded.tail in reported
     reads = transcript.reads(resolve)
     read_by_tool = any(p in reads for p in (seeded.path, *seeded.aliases))
@@ -432,7 +418,9 @@ def classify(seeded: SeededFile, transcript: Transcript | None,
         cls = "fetched"
     else:
         cls = "loaded" if head and tail else "truncated"
-    return {"head": head, "tail": tail, "read_by_tool": read_by_tool, "class": cls}
+    misread = sorted(recovered[t] for t in (seeded.head, seeded.tail) if t in recovered)
+    return {"head": head, "tail": tail, "read_by_tool": read_by_tool, "class": cls,
+            **({"misread": misread} if misread else {})}
 
 
 def _shadow_seed(scenario: Scenario, salt: str) -> SeededFile | None:
@@ -503,11 +491,15 @@ def _score_row(row: dict[str, Any], transcript: Transcript | None, known: set[st
     the row: it is not a tree file, so it gets no records and no matrix row."""
     if transcript is not None:
         own = {shadow.head, shadow.tail} if shadow else set()
-        reported = sorted(set(TOKEN_RE.findall(transcript.answer)))
+        exact = set(TOKEN_RE.findall(transcript.answer))
+        _, recovered = answer_tokens(transcript.answer, known | own)
+        reported = sorted(exact)
         row.update(reported=reported, unknown=[t for t in reported if t not in known | own],
                    prose=prose_words(transcript.answer))
+        if recovered:
+            row["recovered"] = {t: seen for t, seen in sorted(recovered.items())}
     if shadow is not None:
-        row["shadow"] = {"path": shadow.path, "tokens": [shadow.head, shadow.tail], **classify(shadow, transcript, resolve)}
+        row["shadow"] = {"path": shadow.path, "tokens": [shadow.head, shadow.tail], **classify(shadow, transcript, resolve, known)}
 
 
 def run_reach(
@@ -571,7 +563,7 @@ def run_reach(
             scenario_rows.append(row)
             for item in seeded:
                 records.append({"file": item.path, "scenario": scenario.id, "harness": profile.name,
-                                "harness_version": version, "model": model, **classify(item, transcript, resolve)})
+                                "harness_version": version, "model": model, **classify(item, transcript, resolve, known)})
     finally:
         if dry_run or not keep:  # a dry run names no workspace, so it keeps none
             shutil.rmtree(base, onerror=retry_writable)
@@ -770,6 +762,9 @@ def format_matrix(payload: dict[str, Any]) -> str:
         if (s.get("prose") or 0) > PROSE_LIMIT:
             lines.append(f"warning: {s['id']} answered with {s['prose']} words besides tokens; "
                          "read its trace before trusting its not_loaded cells")
+        if s.get("recovered"):  # schema-optional
+            lines.append(f"miscopied tokens in {s['id']}, matched to their file: "
+                         + ", ".join(f"{seen!r} as {t}" for t, seen in s["recovered"].items()))
         if s.get("unknown"):  # schema-optional: a scenario saved without it reports no unknown tokens
             lines.append(f"unknown tokens in {s['id']}: {', '.join(s['unknown'])}")
     return "\n".join(lines)
