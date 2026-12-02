@@ -42,11 +42,13 @@ def _row(source: str, state: str, *, kind: str | None = None, status: str | None
 
 def expand_inputs(paths: list[str]) -> list[Path]:
     """Each file as given; a directory becomes its ``*.json`` files, sorted. A missing path, and a directory with no
-    ``*.json`` file, stay as given, to become a ``not_run`` row."""
+    ``*.json`` file, stay as given, to become a ``not_run`` row. Raises OSError for a directory that cannot be listed."""
+    from dokimi.digest_entries import children_matching
+
     out: list[Path] = []
     for raw in paths:
         p = Path(raw)
-        out.extend((sorted(p.glob("*.json")) or [p]) if p.is_dir() else [p])
+        out.extend((children_matching(p, "*.json") or [p]) if p.is_dir() else [p])
     return out
 
 

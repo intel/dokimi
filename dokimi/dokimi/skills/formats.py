@@ -177,7 +177,9 @@ def _manifest(path: Path, fmt: str) -> SkillPackage:
     if not pkg.name:
         pkg.problems.append("no name")
     bundle = path.parent if fmt == FORMAT_GEMINI_EXTENSION else path.parent.parent
-    pkg.details["skills"] = len(list((bundle / "skills").glob("*/SKILL.md")))
+    from dokimi.digest_entries import pack_files
+
+    pkg.details["skills"] = len(pack_files(bundle / "skills", "SKILL.md"))
     if fmt == FORMAT_CLAUDE_PLUGIN:  # declared directories add to the default one; a skill both name counts once
         found = (_skill_dirs(bundle, "./skills", pkg.problems)
                                                   | _skill_dirs(bundle, data.get("skills"), pkg.problems))
@@ -196,19 +198,20 @@ def _manifest(path: Path, fmt: str) -> SkillPackage:
 def _skill_dirs(base: Path, entries, problems: list[str]) -> set[Path]:
     """The skill directories ``entries`` (a path or a list, relative to ``base``) name: one holding SKILL.md, or
     each child of a directory that does. A path that cannot be resolved (a symlink loop raises RuntimeError before
-    Python 3.13) is a problem, and the others are still read."""
+    Python 3.13) is a problem, and the others are still read. Raises OSError when a directory it must list cannot be."""
+    from dokimi.digest_entries import pack_files
+
     found: set[Path] = set()
     for entry in [entries] if isinstance(entries, str) else entries if isinstance(entries, list) else []:
         if not isinstance(entry, str):
             continue
         try:
             d = (base / entry).resolve()
-            if (d / "SKILL.md").is_file():
-                found.add(d)
-            elif d.is_dir():
-                found.update(p.parent.resolve() for p in d.glob("*/SKILL.md"))
+            single, listed = (d / "SKILL.md").is_file(), d.is_dir()
         except (OSError, RuntimeError) as exc:
             problems.append(f"skills path {entry!r} cannot be resolved: {exc}")
+            continue
+        found.update([d] if single else [p.parent.resolve() for p in pack_files(d, "SKILL.md")] if listed else [])
     return found
 
 

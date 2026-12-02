@@ -2303,7 +2303,11 @@ the repository cannot fix:
 - `.dokimi/scan.toml` in the tree is the repository's own setting. `identifiers = "fail"` restores
   failing on a missing identifier. Each `[[ignore]]` entry (`pattern`, an fnmatch on the claim text;
   optional `kind`; a required `reason`) turns a matching claim that is not `ok` into
-  `unresolved_ignored`. The report's `scan_config` block lists each entry with its hit count, and a
+  `unresolved_ignored`. That claim stays in the `unresolved` class; `counts`, `by_file`, `by_kind`,
+  `by_source` and `summary.claims` of the `--json` document add `ignored`, how many of the `unresolved`
+  claims are `unresolved_ignored` (absent when none is), the console line reads
+  `unresolved 2 (1 ignored)` and `report summary` shows `claims.ignored 1`, so `unresolved` minus
+  `ignored` is what is still open. The report's `scan_config` block lists each entry with its hit count, and a
   file with any error (bad TOML, an unknown key, also inside an `[[ignore]]`, an `[[ignore]]` without a
   `reason`, a non-list `ignore`) is a warning that discards every setting in it and keeps the defaults, and
   makes the scan `incomplete`, so `--fail-on fail` exits 1 until the file is fixed. An ignore applies to the claims of
@@ -3012,18 +3016,27 @@ that runs the no-LLM checks on the caller's checkout and needs no secret.
   a deleted task) does too. On a push it diffs against the previous tip, on any other event
   it checks every task. `all` or a list of
   task ids selects directly; `exclude-tasks` always drops tasks.
-- Pin dokimi by a commit SHA or a release tag, the same one in `uses:` and in
-  `dokimi-ref` (a branch is refused). It installs
+- Pin dokimi once, in `uses:`, by a commit SHA or a release tag. `dokimi-ref` is empty by
+  default, which means the commit of the called workflow (`job.workflow_sha`), so a bot that
+  bumps the `uses:` line, such as Dependabot (which names a reusable workflow by its path,
+  `intel/dokimi/.github/workflows/repo-eval.yml`), bumps dokimi whole. An explicit
+  `dokimi-ref` (a SHA or a tag; a branch is refused) is still taken; it is required on
+  GitHub Enterprise Server, which has no called-workflow commit. The workflow installs
   `dokimi @ git+https://github.com/intel/dokimi@<sha>#subdirectory=dokimi` with
   that commit's `requirements.lock.txt` as constraints, so a rerun checks with the
   same framework and dependencies. Moving the pin is a change to the calling
   workflow, so it runs the smoke set. The ref must contain `actions/setup`: a
-  ref from before that action fails at "Set up dokimi".
+  ref from before that action fails at "Set up dokimi". actionlint 1.7.12 reports
+  `job.workflow_sha` and `job.workflow_repository` as not defined, which matters only to a
+  repository that lints a copy of this workflow.
 - Other inputs: `manifest`, `max-parallel` (4), `warm` (`--warm`, for a cache that
   starts empty on every runner), `runs-on` (`ubuntu-latest`), `timeout-minutes`
-  (180, per task), `dokimi-repository` (`intel/dokimi`, the package installed) and
-  `dokimi-action-repository` (`intel/dokimi`, where the setup action is checked out, at
-  `dokimi-ref`). Testing a fork's commit sets both to the fork.
+  (180, per task), `dokimi-repository` (the package installed) and
+  `dokimi-action-repository` (where the setup action is checked out, at
+  `dokimi-ref`). Both default to the called workflow's repository
+  (`job.workflow_repository`), so a caller of a fork's workflow gets the fork's action and
+  package without setting either; an explicit value wins. Where the context has no workflow
+  repository (GitHub Enterprise Server), both default to `intel/dokimi`, as before.
 
 ```yaml
 # .github/workflows/agent-evals.yml in the repository
@@ -3041,7 +3054,6 @@ jobs:
       contents: read
     uses: intel/dokimi/.github/workflows/repo-eval.yml@<sha>  # vX.Y.Z
     with:
-      dokimi-ref: <sha>
       manifest: dev/agent_evals/repo-eval.yaml
       smoke-tasks: build_kmeans_host fix_finiteness_mut review_seeded_fc
       max-parallel: 4
@@ -3049,4 +3061,4 @@ jobs:
 ```
 
 dokimi runs the workflow on its own `.agent-eval/` (`repo-eval-self.yml`), with
-the commit under test as `dokimi-ref`.
+the commit under test as `dokimi-ref`, and its own repository for both repository inputs.

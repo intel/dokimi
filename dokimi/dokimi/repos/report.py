@@ -358,7 +358,7 @@ def summarize(batch_dir: Path) -> dict[str, Any]:
                                    "over_budget": sum(bool(r["agent"]["over_budget"]) for r in recs),
                                    "cost_unknown": sum(r["agent"]["cost_usd"] is None for r in recs),
                                    "missing": _row_missing(missing_by, unplaced, hosts_of, key),
-                                   "cost_usd": _mean([r["agent"]["cost_usd"] for r in recs]),
+                                   "cost_usd": _mean([r["agent"]["cost_usd"] for r in recs], off_zero=True),
                                    "total_cost_usd": round(sum(r["agent"]["cost_usd"] or 0 for r in recs), 6),
                                    "turns": _mean([r["agent"]["num_turns"] for r in recs]),
                                    "process": process_means(recs),
