@@ -157,6 +157,19 @@ def test_export_names_the_artifacts_of_the_run_it_leaves_out(src, monkeypatch, c
     assert err.splitlines()[1] == "left out: 1 artifact with this run_id that run.json does not list (first: loose/eval.json)"
 
 
+def test_export_names_the_files_of_the_run_directory_it_leaves_out(src, monkeypatch, capsysbinary):
+    # docs/runs.md: a file of the run directory that run.json does not list (a report) is not moved, and is named
+    (src / "nightly-7" / "reports").mkdir()
+    (src / "nightly-7" / "reports" / "scorecard.md").write_text("# report\n", encoding="utf-8")
+
+    code, _, err = _run(monkeypatch, capsysbinary, "export", RUN)
+
+    assert code == 0
+    assert err.splitlines()[1:] == [
+        "left out: 1 file in the run directory that run.json does not list (first: nightly-7/reports/scorecard.md)"]
+    assert "reports/scorecard.md" not in bundle.collect(src, RUN).bundle.files
+
+
 @pytest.mark.parametrize("make, message", [
     (lambda root, mp: save_artifact("arms", _fixture("arms.v1"), root / "arms.json"),
      f"run {OTHER} has no run directory: none of its 1 artifacts is a run.json"),

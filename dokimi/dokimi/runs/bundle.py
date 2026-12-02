@@ -214,12 +214,14 @@ def write(bundle: Bundle, out: IO[bytes]) -> None:
 
 @dataclass(frozen=True)
 class Collected:
-    """A run read for export: its bundle, its directory (relative to the root) and the artifacts that
-    carry its run_id but are not in it (run.json does not list them)."""
+    """A run read for export: its bundle, its directory (relative to the root), the artifacts that
+    carry its run_id but are not in it, and the other files of its directory it leaves out (run.json
+    lists neither)."""
 
     bundle: Bundle
     directory: Path
     left_out: list[Path]
+    unlisted: list[Path]
 
 
 def resolve(root: Path, target: str) -> str:
@@ -294,7 +296,14 @@ def collect(root: Path, run_id: str) -> Collected:
         raise InputError(f"{where}: its {MANIFEST} would be {size:,} bytes, past the {_MAX_MANIFEST:,} "
                          "an import reads")
     held = {record.parent / path for path in bundle.files}
-    return Collected(bundle, record.parent, [p for p in carried if p not in held])
+    left_out = [p for p in carried if p not in held]
+    return Collected(bundle, record.parent, left_out, _unlisted(directory, record.parent, held | set(left_out)))
+
+
+def _unlisted(directory: Path, prefix: Path, known: set[Path]) -> list[Path]:
+    """The files in ``directory`` (``prefix`` under the root) not in ``known``, by path."""
+    found = (prefix / Path(top, name).relative_to(directory) for top, _, names in os.walk(directory) for name in names)
+    return sorted(path for path in found if path not in known)
 
 
 class _Capped(io.RawIOBase):
