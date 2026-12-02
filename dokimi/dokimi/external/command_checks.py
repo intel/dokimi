@@ -13,7 +13,8 @@ each a ``warn`` in :mod:`dokimi.external.validate`:
   ``bypassPermissions``, which switch off a coding agent's permission prompts.
 - ``install-unpinned``: a ``pip``, ``npm``, ``pnpm`` or ``npx`` install that names a package with no
   version. One finding per skill, with the count of distinct ``<manager> <name>`` pairs: the same install
-  shown twice is one, and a command inside the quoted text of an ``echo`` or ``printf`` is not an install.
+  shown twice is one, and a command inside the quoted text of an ``echo`` or ``printf`` is not an install, nor is a
+  code span that ``do not``, ``don't``, ``never`` or ``avoid`` governs directly, nor the words after an unquoted ``, ``.
   A requirements file, a local path, a URL and a ``git+`` source are not named packages, so they are not counted.
 
 Where each check reads: ``pipe-to-shell`` and ``permission-bypass-flag`` read every line of the
@@ -44,6 +45,7 @@ from dokimi.skills.loader import VENDORED_DIR_NAMES
 from .command_dirs import cwd_at, cwds, join_dir, provided
 from .lookalikes import readings
 from .skill_markdown import code_spans
+from .unlisted import recorder
 
 BUNDLED_MAX_BYTES = 256 * 1024
 BUNDLED_MAX_FILES = 200
@@ -151,6 +153,21 @@ ECHO_COMMAND = re.compile(
     r"|[A-Za-z_]\w*=(?:'[^'\n]*'|\"[^\"\n]*\"|[^\s;&|()'\"`]*)[ \t]+)*(?:echo|printf)(?![\w.-])")
 # ``|`` at the end of a command that feeds a shell: what the command printed is run
 PIPED_SHELL = re.compile(_PIPE_TO + r"(?:(?:ba|z|da|k)?sh|fish)(?![\w.-])")
+# A prohibition governs a span directly: the negation, at most one verb, then the span (more spans after ``or``/``and``/a comma).
+# ``Do not `x` `` hides it; ``Never use sudo with `x` `` does not. Read on text without emphasis marks (#1330).
+PROHIBITED = re.compile(
+    r"\b(?:do not|don['\u2019]t|never|(?<!\bto )(?<!\bnot )(?<!\bnever )(?<!n't )(?<!n\u2019t )avoid)\b"
+    # ``to avoid X, run `y` `` is a purpose; ``do not avoid `x` `` asks for it
+    # ``do not forget to run `...` `` asks for the command: a negated verb of omission is no prohibition
+    r"(?! (?:forget|fail|hesitate|neglect|omit|skip|miss)\b)"
+    r"(?: (?:run|use|install|execute|type|call))?"
+    r"(?: ?(?P<tick>`+)(?:(?!(?P=tick)).)+?(?P=tick)(?!`)(?: ?,)?"
+    r"(?: (?:or|and|nor)(?: (?:run|use|install|execute|type|call))?)?)* ?$",
+    re.I,
+)
+NEGATION = re.compile(  # a negation that only adverbs separate from the ``avoid`` after it
+    r"\b(?:do not|don['\u2019]t|never)(?: (?:ever|always|just|even|please|[a-z]+ly))* $", re.I)
+LIST_ITEM = re.compile(r"\n[ \t]*(?:[-*+]|\d+[.)]|#+)[ \t]+")  # a list item or heading starts a new instruction
 FENCE_OPEN = re.compile(r"^[ \t]{0,3}(`{3,}|~{3,})")
 
 
@@ -161,6 +178,35 @@ def _lines_of(text: str, matches: Iterator[re.Match]) -> list[int]:
 
 MAX_NESTING = 50  # substitutions entered inside one another; deeper ones are stepped over, so the stack stays bounded
 BLOCK_END = "\0"  # ends a fenced block or code span: a quote an ``echo`` opens in one never closes in the next
+
+
+def _prohibited(before: str) -> bool:
+    """Whether the paragraph text before a code span prohibits it (see ``PROHIBITED``)."""
+    before = LIST_ITEM.split(before)[-1]
+    before = re.sub(r"(?m)^[ \t]*>+", "", before)  # a block quote's marker
+    text = re.sub(r"\s+", " ", re.sub(r"[*_~]+", "", before))
+    found = PROHIBITED.search(text)
+    if found is None:
+        return False
+    # ``Do not ever avoid `x` `` asks for ``x``: an ``avoid`` that a negation governs through adverbs prohibits nothing
+    if found.group().lower().startswith("avoid") and NEGATION.search(text[:found.start()]):
+        return False
+    return True
+
+
+def _unprohibited_spans(para: str) -> list[str]:
+    """The code spans of one paragraph that no prohibition governs, reading each stretch of text once."""
+    spans: list[str] = []
+    end = 0
+    carried = ""  # a prohibition that reached the previous span stands before this one as ``never `x` ``
+    for m in code_spans(para):
+        if _prohibited(carried + para[end:m.start()]):
+            carried = "never `x`"
+        else:
+            carried = ""
+            spans.append(m.group(2))
+        end = m.end()
+    return spans
 
 
 def _code_text(text: str, markdown: bool) -> str:
@@ -187,60 +233,8 @@ def _code_text(text: str, markdown: bool) -> str:
             code.append(line)
     # a code span does not run across a paragraph break
     paragraphs = re.split(r"\n[ \t]*\n", "\n".join(prose))
-    spans = [m.group(2) for para in paragraphs for m in code_spans(para)]
+    spans = [span for para in paragraphs for span in _unprohibited_spans(para)]
     return "\n".join(code + [part for span in spans for part in (span, BLOCK_END)])
-
-
-PRIVATE_USE = 0xE000  # 6400 code points from here: one per character of a command's rest
-SHELL_SPECIAL = frozenset(" \t\r\n'\"\\();<>|&")  # what the shell lexer reads as a separator, quote or escape
-
-
-def _tokens(rest: str, raw: str | None = None) -> list[tuple[str, str]]:
-    """``(word, as written)`` for each shell word of ``rest``. ``raw`` is ``rest`` before folding, of the same
-    length: each character the lexer keeps in a word is tracked to its place in ``raw``, so a quote, an escape or a
-    separator that folding made does not shift the words (#1303). Without ``raw`` the word is its own spelling."""
-    tracked = (raw is not None and len(raw) == len(rest) <= 0xF8FF - PRIVATE_USE
-               and not any(PRIVATE_USE <= ord(c) <= 0xF8FF for c in rest))
-    text = "".join(c if c in SHELL_SPECIAL else chr(PRIVATE_USE + i) for i, c in enumerate(rest)) if tracked else rest
-    text = re.sub(r"\\\r?\n", " ", text)  # a continued line is the same command
-    try:
-        # punctuation_chars: an unquoted ``>`` or ``<`` is a token of its own, so ``numpy>install.log`` is
-        # ``numpy`` and a redirect; a quoted one stays inside its word
-        lexer = shlex.shlex(text, posix=True, punctuation_chars=True)
-        lexer.whitespace_split = True
-        lexer.commenters = ""
-        tokens = list(lexer)
-    except ValueError:  # an unbalanced quote: split on whitespace, as the words are written
-        tokens = text.split()
-    if not tracked:
-        return [(t, t) for t in tokens]
-
-    def spelled(token: str, source: str) -> str:
-        return "".join(source[ord(c) - PRIVATE_USE] if PRIVATE_USE <= ord(c) <= 0xF8FF else c for c in token)
-
-    return [(spelled(t, rest), spelled(t, raw or "")) for t in tokens]
-
-
-def _words(rest: str, value_options: frozenset[str], raw: str | None = None) -> list[tuple[str, str]]:
-    """The words of a command's rest: shell-split (quotes kept whole), without an option's value.
-
-    A word that is only a version number (``30``, ``2.0``) is not a package name, so it is dropped here too.
-    ``raw`` is the same text before folding: each word is then a ``(folded, as written)`` pair (#1303).
-    """
-    words: list[tuple[str, str]] = []
-    take_value = skip_target = False
-    for word, was in _tokens(rest, raw):
-        if skip_target:  # the file a redirection writes to or reads from is not a package
-            skip_target = False
-        elif take_value:  # the value of an option is never a package, even a bare number
-            take_value = False
-        elif REDIRECT.match(word):  # ``>log``, ``2>&1``: one token; ``>`` alone takes the next word too
-            skip_target = REDIRECT.fullmatch(word) is not None
-        elif word in value_options:
-            take_value = True
-        elif not VERSION_ONLY.fullmatch(word):
-            words.append((word, was))
-    return words
 
 
 def _label(name: str, was: str, lower: bool = False) -> str:
@@ -693,15 +687,16 @@ def _is_skill_dir(path: Path) -> bool:
         return False
 
 
-def _bundled_texts(skill_dir: Path) -> Iterator[tuple[str, str]]:
+def _bundled_texts(skill_dir: Path, unlisted: list[str] | None = None) -> Iterator[tuple[str, str]]:
     """(path relative to the skill, text) of each bundled text file, sorted; SKILL.md is not one of them.
 
     Symlinks, hidden directories, :data:`VENDORED_DIR_NAMES`, another skill's directory, files over
     :data:`BUNDLED_MAX_BYTES` are not read; a binary file (a NUL byte in the first 8 KiB) is read but not yielded.
     Every file read counts toward :data:`BUNDLED_MAX_FILES`, text or not, so the limit bounds the I/O.
+    A folder that cannot be listed is not read; its path relative to the skill is added to *unlisted* (#1209).
     """
     read = 0
-    for dirpath, dirnames, filenames in os.walk(skill_dir):
+    for dirpath, dirnames, filenames in os.walk(skill_dir, onerror=recorder(skill_dir, unlisted)):
         here = Path(dirpath)
         dirnames[:] = sorted(
             d for d in dirnames
@@ -726,15 +721,15 @@ def _bundled_texts(skill_dir: Path) -> Iterator[tuple[str, str]]:
             yield path.relative_to(skill_dir).as_posix(), text
 
 
-def command_findings(skill_path: Path, *, at_root: bool) -> list[tuple[str, str]]:
+def command_findings(skill_path: Path, *, at_root: bool, unlisted: list[str] | None = None) -> list[tuple[str, str]]:
     """``(code, message)`` for each command check that fires on the skill whose ``SKILL.md`` is ``skill_path``.
 
     The whole file is read, so a line number is the line in the file. ``at_root``: the ``SKILL.md``
-    sits in the scanned root, so no bundled file is read.
+    sits in the scanned root, so no bundled file is read. *unlisted* gets each folder that cannot be listed.
     """
     sources = [("SKILL.md", skill_path.read_text(encoding="utf-8-sig"))]
     if not at_root:
-        sources += list(_bundled_texts(skill_path.parent))
+        sources += list(_bundled_texts(skill_path.parent, unlisted))
     return _findings_in(sources)
 
 

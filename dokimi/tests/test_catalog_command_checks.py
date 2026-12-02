@@ -508,8 +508,10 @@ def test_an_unreadable_subdirectory_does_not_abort_the_scan(tmp_path):
         reviews = review_skills([entry])
     finally:
         locked.chmod(0o755)
-    # the folder cannot be listed: the skill does not load (#1168), an error row and no review, and the scan goes on
-    assert reviews == [None] and "locked" in (entry.error or "")
+    # the folder cannot be listed: the skill does not load (#1168), an error row whose review only notes the folder
+    [review] = reviews
+    assert "locked" in (entry.error or "")
+    assert review is not None and [f.code for f in review.findings] == ["bundle-file-unchecked"]
 
 
 @pytest.mark.skipif(os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0), reason="needs POSIX permissions")
