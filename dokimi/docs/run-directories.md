@@ -162,7 +162,8 @@ calls that ran, `run.json` is `incomplete` with `stop.reason` `spend_cap` (or
 command exits 3. On Ctrl-C or a signal no queued call starts and the run is
 recorded without waiting for the calls in flight: `result.v1.json` and
 `tool_preference.v1.json` keep the calls that ended before the stop, with their
-usage and cost, and the others are `skipped` there. A call in flight at the
+usage and cost; the others are `not_run` cells in `result.v1.json` and results
+with `skipped: true` in `tool_preference.v1.json`. A call in flight at the
 stop is left out of both, though it may still be billed: on Ctrl-C the process
 lets it finish before it exits.
 When every call fails the command exits 1 and the run is
