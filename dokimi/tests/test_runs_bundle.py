@@ -20,7 +20,7 @@ import pytest
 
 from dokimi import cli
 from dokimi.artifacts import save_artifact
-from dokimi.runs import bundle
+from dokimi.runs import baseline, bundle
 from dokimi.runs.rundir import open_run
 from dokimi.runs.scan import RunsRoot
 from dokimi.utils import InputError
@@ -907,3 +907,24 @@ def test_a_pointer_that_cannot_be_written_exits_5_with_the_run_imported(src, dst
     assert err == f"Error: run {RUN} is imported, but baseline main: cannot write: No space left on device\n"
     assert (dst / "results" / "nightly-7" / "run.json").is_file()
     assert not (dst / "results" / ".baselines" / "main").exists()
+
+
+def test_a_save_the_store_refuses_after_the_write_exits_2_with_the_run_imported(src, dst, tmp_path, monkeypatch,
+                                                                               capsysbinary):
+    # docs/runs.md: a case twin saved between the import's write and its save is refused by the store (2)
+    path = _export(monkeypatch, capsysbinary, tmp_path)
+    real_install = bundle.install
+
+    def install_then_twin(root, found):
+        installed = real_install(root, found)
+        baseline.save(root, "Main", found.run_id, None)  # another job, meanwhile
+        return installed
+
+    monkeypatch.setattr(bundle, "install", install_then_twin)
+    code, out, _ = _import(monkeypatch, capsysbinary, dst, path, "--as", "main", "--json")
+
+    doc = json.loads(out)
+    assert (code, doc["status"], doc["error"]["code"]) == (2, "failed", "input")
+    assert doc["error"]["message"].startswith(f"run {RUN} is imported, but ")
+    assert "only in case" in doc["error"]["message"]
+    assert (doc["data"]["written"], doc["data"]["path"]) == (True, "nightly-7")
