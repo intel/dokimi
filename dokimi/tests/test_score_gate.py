@@ -136,3 +136,12 @@ def test_a_disabled_gate_never_reads_its_threshold_so_a_non_finite_one_is_not_re
     result = check_gate({"score": 0.5}, _spec(kind, enabled=False, min_score=threshold), kind)
 
     assert (result.enabled, result.passed, result.status) == (False, True, "DISABLED")
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("threshold", [float("inf"), float("-inf")])
+def test_an_infinite_enabled_min_score_requires_a_finite_number(kind, threshold):
+    with pytest.raises(InputError) as exc:
+        check_gate({"score": 0.5}, _spec(kind, min_score=threshold), kind)
+
+    assert str(exc.value) == f"future.{kind}_gate.min_score must be a finite number, got {threshold!r}"
