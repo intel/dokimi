@@ -8,7 +8,7 @@ from __future__ import annotations
 import math
 from typing import Literal
 
-from dokimi.gate.verdict import Check, Verdict
+from dokimi.gate.verdict import Check, Verdict, as_number
 
 Severity = Literal["OK", "WARN", "CRITICAL"]
 
@@ -59,19 +59,21 @@ def detect_regressions(diff: dict, spec: dict) -> Verdict:
     """Analyze compare diff for regressions.
 
     Returns a Verdict whose first check is ``score``, followed by one check per metric present in the diff.
+    A non-numeric or NaN threshold, or a non-numeric diff value, raises :class:`~dokimi.utils.InputError`; an
+    infinite drop limit is accepted (it switches that grade off).
     """
     thresholds = spec.get("thresholds", {}).get("regressions", {})
-    score_warn = float(thresholds.get("score_drop_warn", 0.03))
-    score_crit = float(thresholds.get("score_drop_critical", 0.08))
-    metric_warn = float(thresholds.get("metric_drop_warn", 0.05))
-    metric_crit = float(thresholds.get("metric_drop_critical", 0.12))
+    score_warn = as_number(thresholds.get("score_drop_warn", 0.03), "thresholds.regressions.score_drop_warn", threshold=True, allow_inf=True)
+    score_crit = as_number(thresholds.get("score_drop_critical", 0.08), "thresholds.regressions.score_drop_critical", threshold=True, allow_inf=True)
+    metric_warn = as_number(thresholds.get("metric_drop_warn", 0.05), "thresholds.regressions.metric_drop_warn", threshold=True, allow_inf=True)
+    metric_crit = as_number(thresholds.get("metric_drop_critical", 0.12), "thresholds.regressions.metric_drop_critical", threshold=True, allow_inf=True)
 
-    checks = [_regression_check("score", float(diff.get("score", 0.0)), score_warn, score_crit,
+    checks = [_regression_check("score", as_number(diff.get("score", 0.0), "diff score"), score_warn, score_crit,
                                 measured="score" in diff)]
 
     metric_names = ["coverage", "freshness_lite", "readability", "example_pass_rate"]
     for name in metric_names:
         if name in diff:
-            checks.append(_regression_check(name, float(diff[name]), metric_warn, metric_crit))
+            checks.append(_regression_check(name, as_number(diff[name], f"diff {name}"), metric_warn, metric_crit))
 
     return Verdict(checks=checks)
