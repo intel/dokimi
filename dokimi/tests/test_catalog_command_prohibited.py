@@ -184,6 +184,8 @@ def test_a_repeated_verb_after_or_keeps_the_list_prohibited(tmp_path):
     "Never avoid `pip install flask`.",
     "Don't avoid `pip install flask`.",
     "Don’t avoid `pip install flask`.",
+    "Do not ever avoid `pip install flask`.",
+    "Never really avoid `pip install flask`.",
 ])
 def test_a_negated_avoid_does_not_hide_an_install(tmp_path, prose):
     """#1330: ``Do not avoid `x` `` asks for the install, so it is still counted."""
@@ -205,3 +207,19 @@ def test_a_redirect_target_that_looks_like_an_option_does_not_hide_the_package(t
     """#1330: ``>--target=build`` is a file name; ``flask`` after it is still installed."""
     [finding] = _found(_review(tmp_path, _fenced("pip install >--target=build flask")), "install-unpinned")
     assert "pip flask" in finding.message
+
+
+def test_a_negation_in_another_clause_does_not_cancel_avoid(tmp_path):
+    """An ``avoid`` after a clause that holds a negation is still a prohibition."""
+    body = "# Tool\n\nIf Flask is not needed, avoid `pip install flask`.\n"
+    assert _found(_review(tmp_path, body), "install-unpinned") == []
+
+
+def test_a_run_of_adverbs_before_avoid_is_read_in_linear_time(tmp_path):
+    """Each adverb matches one alternative only, so a long run before a non-adverb does not backtrack."""
+    import time
+    body = "# Tool\n\n" + "Never " + "simply " * 40 + "stop; avoid `pip install flask`.\n"
+    start = time.monotonic()
+    findings = _found(_review(tmp_path, body), "install-unpinned")
+    assert time.monotonic() - start < 2
+    assert findings == []

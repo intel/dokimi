@@ -160,6 +160,8 @@ PROHIBITED = re.compile(
     r"(?: (?:or|and|nor)(?: (?:run|use|install|execute|type|call))?)?)* ?$",
     re.I,
 )
+NEGATION = re.compile(  # a negation that only adverbs separate from the ``avoid`` after it
+    r"\b(?:do not|don['\u2019]t|never)(?: (?:ever|always|just|even|please|[a-z]+ly))* $", re.I)
 LIST_ITEM = re.compile(r"\n[ \t]*(?:[-*+]|\d+[.)]|#+)[ \t]+")  # a list item or heading starts a new instruction
 FENCE_OPEN = re.compile(r"^[ \t]{0,3}(`{3,}|~{3,})")
 
@@ -177,7 +179,14 @@ def _prohibited(before: str) -> bool:
     """Whether the paragraph text before a code span prohibits it (see ``PROHIBITED``)."""
     before = LIST_ITEM.split(before)[-1]
     before = re.sub(r"(?m)^[ \t]*>+", "", before)  # a block quote's marker
-    return PROHIBITED.search(re.sub(r"\s+", " ", re.sub(r"[*_~]+", "", before))) is not None
+    text = re.sub(r"\s+", " ", re.sub(r"[*_~]+", "", before))
+    found = PROHIBITED.search(text)
+    if found is None:
+        return False
+    # ``Do not ever avoid `x` `` asks for ``x``: an ``avoid`` that a negation governs through adverbs prohibits nothing
+    if found.group().lower().startswith("avoid") and NEGATION.search(text[:found.start()]):
+        return False
+    return True
 
 
 def _unprohibited_spans(para: str) -> list[str]:
