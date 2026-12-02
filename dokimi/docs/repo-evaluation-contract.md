@@ -2303,7 +2303,11 @@ the repository cannot fix:
 - `.dokimi/scan.toml` in the tree is the repository's own setting. `identifiers = "fail"` restores
   failing on a missing identifier. Each `[[ignore]]` entry (`pattern`, an fnmatch on the claim text;
   optional `kind`; a required `reason`) turns a matching claim that is not `ok` into
-  `unresolved_ignored`. The report's `scan_config` block lists each entry with its hit count, and a
+  `unresolved_ignored`. That claim stays in the `unresolved` class; `counts`, `by_file`, `by_kind`,
+  `by_source` and `summary.claims` of the `--json` document add `ignored`, how many of the `unresolved`
+  claims are `unresolved_ignored` (absent when none is), the console line reads
+  `unresolved 2 (1 ignored)` and `report summary` shows `claims.ignored 1`, so `unresolved` minus
+  `ignored` is what is still open. The report's `scan_config` block lists each entry with its hit count, and a
   file with any error (bad TOML, an unknown key, also inside an `[[ignore]]`, an `[[ignore]]` without a
   `reason`, a non-list `ignore`) is a warning that discards every setting in it and keeps the defaults, and
   makes the scan `incomplete`, so `--fail-on fail` exits 1 until the file is fixed. An ignore applies to the claims of
