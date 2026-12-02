@@ -62,8 +62,9 @@ def run_benchmark(extra: list[str]) -> list[dict]:
         return {"library": entry.key, "name": entry.name, "status": "ok",
                 "result": {"steps": {"evaluation": {"summary": {"with_avg": 80.0}}}}}
 
-    saved = benchmark.load_registry, benchmark._run_single_library
-    benchmark.load_registry = lambda args: Registry()
+    # This verifier imports benchmark from the historical base pinned in task.json.
+    saved = benchmark._load_registry, benchmark._run_single_library
+    benchmark._load_registry = lambda args: Registry()
     benchmark._run_single_library = fake_single
     try:
         with tempfile.TemporaryDirectory() as tmp:
@@ -74,7 +75,7 @@ def run_benchmark(extra: list[str]) -> list[dict]:
             for c in calls:
                 c["output_dir"] = str(c.get("output_dir", "")).replace(out, "OUT")
     finally:
-        benchmark.load_registry, benchmark._run_single_library = saved
+        benchmark._load_registry, benchmark._run_single_library = saved
     return calls
 
 
