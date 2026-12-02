@@ -338,6 +338,17 @@ def test_the_work_cells_take_their_verdicts_and_the_task_runs_are_listed(subject
     assert task_runs == ([listed] if listed else [])
     assert (tmp_path / "out" / "subject_scorecard.v2.json").is_file()
 
+def test_a_skip_work_run_of_a_subject_with_tasks_is_complete_without_work(subject, tmp_path, monkeypatch):
+    """--skip-work runs no work cell and lists no task_runs, and the run still ends complete."""
+    _with_a_passing_task(subject, tmp_path, monkeypatch)
+    _run(monkeypatch, "subjects", "run", str(subject), "--out-dir", "out", "--skip-work")
+
+    record = load_artifact("run", tmp_path / "out" / "run.json")
+    assert (record["status"], record["stop"]) == ("complete", None)
+    assert [a for a in record["artifacts"] if a["kind"] == "task_runs"] == []
+    plan, _ = _result(tmp_path / "out")
+    assert [c["arm"] for c in plan["cells"] if c["arm"].startswith("work/")] == []
+
 
 @pytest.mark.parametrize("work_dir", ["results/run-a/work", "results/run-a", "x/../results/run-a/work"])
 def test_a_work_output_dir_in_an_earlier_run_is_refused_before_any_cell_runs(subject, tmp_path, monkeypatch,
