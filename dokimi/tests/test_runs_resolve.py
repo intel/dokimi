@@ -359,13 +359,31 @@ def test_a_run_gives_the_artifact_beside_the_one_read_or_none_when_it_lists_none
     assert resolve_with("e.json", "eval", flag="--eval", beside="answers") == ("e.json", None)
 
 
-def test_a_run_whose_listed_beside_file_is_gone_is_refused(root):
-    """A run listing answers that are not there exits 2 rather than reporting without them."""
+def test_a_run_whose_listed_beside_file_is_gone_gives_none(root):
+    """A run listing answers that are not there still gives its eval: the report has no flag to
+    take the answers' path, so it goes on without them."""
     path = _run(root, "r-1", "eval", "answers")
     (path / "answers.v1.json").unlink()
 
-    with pytest.raises(InputError, match=r"lists its answers as answers\.v1\.json, which is not a file there$"):
-        resolve_with("r-1", "eval", flag="--eval", beside="answers")
+    assert resolve_with("r-1", "eval", flag="--eval", beside="answers") == (str(path / "eval.v1.json"), None)
+
+
+def test_report_eval_of_a_run_with_two_answers_writes_a_sidecar_without_them(root, capsys, monkeypatch):
+    """Two answers artifacts (one per cell, as add_artifact lists them) do not refuse the report:
+    --eval has no way to pick one, so the sidecar goes without answers."""
+    monkeypatch.setenv(RUN_ID_ENV, "r-1")
+    run = open_run(root, name="nightly-7")
+    save_artifact("eval", _fixture("eval.v1"), run.artifact_path("eval"))
+    for cell in ("a", "b"):
+        save_artifact("answers", _fixture("answers.v1"), run.path / cell / "answers.v1.json")
+        run.add_artifact("answers", run.path / cell / "answers.v1.json")
+    run.finish("complete")
+    monkeypatch.setattr(sys, "argv", ["dokimi", "report", "eval", "--product", "P", "--eval", "nightly-7",
+                                      "--out", "r.md"])
+    cli.main()
+
+    records = json.loads(Path("r.qa.json").read_text(encoding="utf-8"))["records"]
+    assert [r["with_docs_answer"] for r in records] == [None]
 
 
 def test_report_eval_exits_2_on_a_run_without_an_eval(root, capsys, monkeypatch):

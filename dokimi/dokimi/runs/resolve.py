@@ -56,7 +56,8 @@ def resolve_with(ref: str, kind: str, *, flag: str, beside: str | None = None) -
     it as ``run_id`` or ``name``; when no run has it, such a directory is returned as ``ref``.
 
     The second path is the run's ``beside`` artifact (the answers an eval judged), ``None`` when
-    ``ref`` names no run or the run lists none: a reader that looks for it next to the file
+    ``ref`` names no run, or the run lists none, more than one, or one whose file is not there: it
+    never refuses the ``kind`` read, as the reader has no flag to pick one by. A reader that looks for it next to the file
     (``eval/`` and ``answers/``) cannot find it in a run directory.
 
     Raises:
@@ -65,17 +66,23 @@ def resolve_with(ref: str, kind: str, *, flag: str, beside: str | None = None) -
             the run has not ended ``complete`` (its artifacts may cover part of it: their path
             still reads them); its ``run.json`` is not a regular file, cannot be read or does
             not meet ``run.v1``; it
-            lists no ``kind`` artifact, more than one, or one whose file is not there; it lists
-            more than one ``beside`` artifact, or one whose file is not there.
+            lists no ``kind`` artifact, more than one, or one whose file is not there.
     """
     run = _run_of(ref, flag)
     if run is None:
         return ref, None
     named = f"{flag} {plain(ref)}"
     path = str(_artifact(run, kind, named))
-    if beside is None or not any(a["kind"] == beside for a in run.record["artifacts"]):
-        return path, None
-    return path, str(_artifact(run, beside, named))
+    return path, _beside(run, beside) if beside is not None else None
+
+
+def _beside(run: _Run, kind: str) -> str | None:
+    """The one ``kind`` file ``run`` lists, ``None`` when it lists none, more, or one that is not a file."""
+    listed = [a["path"] for a in run.record["artifacts"] if a["kind"] == kind]
+    if len(listed) != 1:
+        return None
+    found = _stat(str(run.path / listed[0]))
+    return str(run.path / listed[0]) if found is not None and stat.S_ISREG(found.st_mode) else None
 
 
 def _run_of(ref: str, flag: str) -> _Run | None:
