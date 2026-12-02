@@ -13,8 +13,9 @@ SPDX-License-Identifier: Apache-2.0
   wins, so every path reads as before. A run that has not ended `complete`,
   lists no artifact of the kind or more than one, or a name no run has, exits
   2 and says so; the error names the file, whose path reads a stopped run's
-  artifact anyway. No command writes a run directory yet, so for now this
-  finds only directories made by the run-directory module
-  (`docs/run-directories.md`); the `run_id` that `runs list` shows for an
-  artifact outside a run directory is not a run here. See `docs/runs.md`
+  artifact anyway. A run's report takes the answers the run lists for its
+  Q&A sidecar. Only `subjects run` writes a run directory so far
+  (`docs/run-directories.md`), and it lists no eval or answers; the `run_id`
+  that `runs list` shows for an artifact outside a run directory is not a
+  run here. See `docs/runs.md`
   ("Reading a run").
