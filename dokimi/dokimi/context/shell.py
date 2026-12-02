@@ -36,6 +36,7 @@ _NO_COMMAND = re.compile(r"^(?:(?:for|select|fi|done|esac|in|function)\b|\}(?=[\
 # `perl -Mstrict` is not an edit.
 _IN_PLACE = {"sed": re.compile(r"^(-[nEsrzu]*i[^-\s]*|--in-place(=.*)?)$"),
              "perl": re.compile(r"^-[pnalw0-9]*i[^-\s]*$")}
+_BRACE_SEQUENCE = re.compile(r"(?:(?:[+-]?[0-9]+)\.\.(?:[+-]?[0-9]+)|[A-Za-z]\.\.[A-Za-z])(?:\.\.[+-]?[0-9]+)?")
 _CASE_HEADER = re.compile(rf"^(?:(?:\(|{_KEYWORDS}(?=\s))\s*)*case\b.*?\bin\b\s*")  # `\(` not `\(+`: a run of `(` splits one way (#932)
 _HEREDOC_DELIMITER = r"(?<!<)<<-?\s*" + HEREDOC_WORD  # not ``<<<``, a here-string
 _HEREDOC = HeredocPattern(re.compile(_HEREDOC_DELIMITER + r"([^\n]*)\n.*?\n\s*\2\s*(?=\n|$)", re.S), re.compile(_HEREDOC_DELIMITER),
@@ -308,8 +309,10 @@ def _substitution_end(text: str, j: int) -> int:
 
 def _mask(text: str, *, mark_expansions: bool = False) -> str:
     """``text`` with each ``$(...)`` and backtick substitution replaced by one word, so its inner
-    spaces, ``;`` and ``&&`` are not read as this command's."""
-    out, i, depth, quote = [], 0, 0, ""
+    spaces, ``;`` and ``&&`` are not read as this command's. When requested, mark expansions
+    without evaluating them."""
+    out, i, quote = [], 0, ""
+    braces: list[tuple[int, bool]] = []
     while i < len(text):
         ch = text[i]
         if ch == "\\" and quote != "'" and i + 1 < len(text):  # an escaped `$` or quote opens nothing
@@ -326,21 +329,46 @@ def _mask(text: str, *, mark_expansions: bool = False) -> str:
             out.append(text[i:end])
             i = end
             continue
-        elif ch in "'\"" and not depth:
+        elif ch in "'\"":
             quote = ch
-        if not quote and ch == "$" and text[i + 1:i + 2] == "(":
-            out.append("SUBST")
-            i = _substitution_end(text, i + 2)
+        if not quote and (substitution := _masked_substitution(text, i, mark_expansions)):
+            i, masked = substitution
+            out.append(masked)
             continue
-        if not quote and ch == "`":
-            j = text.find("`", i + 1)
-            j = len(text) - 1 if j < 0 else j
-            out.append("SUBST")
-            i = j + 1
-            continue
+        if mark_expansions and not quote:
+            _mark_brace_expansion(text, i, braces, out)
         out.append(ch)
         i += 1
     return "".join(out)
+
+
+def _masked_substitution(text: str, i: int, mark_expansions: bool) -> tuple[int, str] | None:
+    """Skip constructs whose contents do not participate in the outer brace expansion."""
+    if text[i:i + 2] == "$(":
+        return _substitution_end(text, i + 2), "SUBST"
+    if text[i] == "`":
+        end = text.find("`", i + 1)
+        return (len(text) if end < 0 else end + 1), "SUBST"
+    if mark_expansions and text[i:i + 2] == "${":
+        end = _param_end(text, i)
+        return end, text[i:end]
+    return None
+
+
+def _mark_brace_expansion(text: str, i: int, braces: list[tuple[int, bool]], out: list[str]) -> None:
+    """Mark a matched, unquoted brace pair with an alternative or a sequence in the same word."""
+    ch = text[i]
+    if ch == "{":
+        braces.append((i + 1, False))
+    elif ch in " \t\r\n|&;<>()":
+        braces.clear()
+    elif braces and ch == ",":
+        start, _ = braces[-1]
+        braces[-1] = (start, True)
+    elif braces and ch == "}":
+        start, alternatives = braces.pop()
+        if alternatives or _BRACE_SEQUENCE.fullmatch(text, start, i):
+            out.append("EXPANSION")
 
 
 def parens(segment: str) -> tuple[int, int]:
@@ -564,7 +592,7 @@ def _stages(words: list[str]) -> list[list[str]]:
 def write_targets(segment: str) -> list[tuple[str, bool]]:
     """Pair each displayed path with whether shell expansion can change its identity."""
     paths = written_files(segment)
-    if not any(ch in segment for ch in "$`*?[~"):
+    if not any(ch in segment for ch in "$`*?[~{"):
         return [(path, False) for path in paths]
     marked = written_files(_mask(segment, mark_expansions=True))
     return [(path, i >= len(marked) or path != marked[i]) for i, path in enumerate(paths)]

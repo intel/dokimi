@@ -532,6 +532,53 @@ def test_a_glob_or_tilde_target_is_an_expanded_path_with_no_label(command, expec
     assert [event.change for event in parse_run(trace).events if event.write] == [expected]
 
 
+@pytest.mark.parametrize("target", ["tests/{a,b}.py", "tests/{1..3}.py", "tests/{d..a..-2}.py",
+                                  "tests/{prefix{a,b}}.py", """tests/{'a b',c}.py"""])
+def test_a_brace_expanded_replacement_makes_change_rules_inconclusive(target):
+    contract = parse_contract({"actions": {"new": {"change": "add", "file_path": "tests/"},
+                                           "edit": {"change": "modify", "file_path": "tests/"}},
+                               "rules": [{"forbids": "new"}, {"forbids": "edit"}]})
+    run = parse_run(_trace_in_workspace(("Read", {"file_path": "/w/tests/a.py"}),
+                                        ("Read", {"file_path": "/w/tests/b.py"}),
+                                        ("Bash", {"command": f"echo x | tee {target}"})), "r")
+    [write] = [event for event in run.events if event.write]
+    assert write.dynamic_path and write.change == ""
+    result = profile([run], contract)["contract"]
+    assert result["per_run"] == {"r": []}
+    assert result["inconclusive_rules"] == {"r": ["forbids: new", "forbids: edit"]}
+
+
+@pytest.mark.parametrize("target, literal", [
+    ("'tests/{a,b}.py'", "tests/{a,b}.py"), ('"tests/{1..3}.py"', "tests/{1..3}.py"),
+    (r"tests/\{a,b\}.py", "tests/{a,b}.py"), (r"tests/{a\,b}.py", "tests/{a,b}.py"),
+    ('tests/{a","b}.py', "tests/{a,b}.py"), ("tests/{foo..bar}.py", "tests/{foo..bar}.py"),
+    ("tests/{'1'..3}.py", "tests/{1..3}.py"),
+    ("tests/{a,b.py", "tests/{a,b.py"),
+])
+def test_a_literal_braced_path_keeps_its_change_label(target, literal):
+    trace = _trace_in_workspace(("Read", {"file_path": f"/w/{literal}"}),
+                                ("Bash", {"command": f"echo x | tee {target}"}))
+    [write] = [event for event in parse_run(trace).events if event.write]
+    assert write.input["file_path"] == literal
+    assert not write.dynamic_path and write.change == "modify"
+
+
+def test_braces_in_another_word_do_not_hide_a_literal_target():
+    from dokimi.context import shell
+
+    assert shell.write_targets("printf '%s' {a,b} > tests/literal.py") == [("tests/literal.py", False)]
+    assert shell.write_targets("tee tests/{a, b}.py") == [("tests/{a,", False), ("b}.py", False)]
+    assert shell.write_targets("tee tests/{a,b}.py 'tests/{a,b}.py' tests/c.py") == [
+        ("tests/{a,b}.py", True), ("tests/{a,b}.py", False), ("tests/c.py", False)]
+
+
+def test_a_brace_expanded_in_place_edit_keeps_its_known_modify_intent():
+    run = parse_run(_trace_in_workspace(("Bash", {"command": "sed -i 's/a/b/' tests/{a,b}.py"})), "r")
+    [write] = [event for event in run.events if event.write]
+    assert write.input["file_path"] == "tests/{a,b}.py"
+    assert write.dynamic_path and write.change == "modify"
+
+
 @pytest.mark.parametrize("option, label", [("", "add"), ("-a", "modify")])
 def test_tee_reports_each_file_to_change_contracts(option, label):
     run = parse_run(_trace_in_workspace(("Read", {"file_path": "/w/tests/old.py"}),
