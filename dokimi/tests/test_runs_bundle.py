@@ -13,6 +13,7 @@ import json
 import os
 import sys
 import tarfile
+import threading
 from pathlib import Path
 
 import pytest
@@ -21,6 +22,7 @@ from dokimi import cli
 from dokimi.artifacts import save_artifact
 from dokimi.runs import bundle
 from dokimi.runs.rundir import open_run
+from dokimi.utils import InputError
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "artifacts"
 RUN = "20261123T101500Z-1a2b3c4d"
@@ -324,7 +326,7 @@ def test_import_of_the_run_already_there_writes_nothing(src, dst, tmp_path, monk
     assert (code, doc["kind"], doc["status"]) == (0, "runs import", "complete")
     assert (doc["data"]["written"], doc["data"]["path"]) == (False, "nightly-7")
     assert {p: p.stat().st_mtime_ns for p in (dst / "results" / "nightly-7").iterdir()} == before
-    assert sorted(os.listdir(dst / "results")) == ["nightly-7"]  # no staging directory left
+    assert sorted(os.listdir(dst / "results")) == [".baselines", "nightly-7"]  # no staging directory left
 
 
 def test_import_refuses_a_different_run_with_the_same_run_id(src, dst, tmp_path, monkeypatch, capsysbinary):
@@ -596,8 +598,9 @@ def test_as_a_name_that_differs_only_in_case_is_refused_before_the_run_is_writte
 
 
 @pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="POSIX modes; root writes anyway")
-def test_a_store_save_cannot_lock_says_the_run_is_imported(src, dst, tmp_path, monkeypatch, capsysbinary):
-    # docs/runs.md: a read-only .baselines/ is read without a lock, so only the save after the write refuses
+def test_a_store_that_cannot_be_locked_is_refused_before_the_run_is_written(src, dst, tmp_path, monkeypatch,
+                                                                            capsysbinary):
+    # install() takes .baselines/.lock first: a read-only store, where no .lock can be made, writes no run
     path = _export(monkeypatch, capsysbinary, tmp_path)
     store = dst / "results" / ".baselines"
     store.mkdir(parents=True)
@@ -609,9 +612,8 @@ def test_a_store_save_cannot_lock_says_the_run_is_imported(src, dst, tmp_path, m
 
     doc = json.loads(out)
     assert (code, doc["status"], doc["error"]["code"]) == (2, "failed", "input")
-    assert doc["error"]["message"].startswith(f"run {RUN} is imported, but ")
-    assert "cannot lock" in doc["error"]["message"]
-    assert (doc["data"]["written"], doc["data"]["path"]) == (True, "nightly-7")
+    assert doc["error"]["message"] == "results/.baselines/: cannot lock: Permission denied"
+    assert sorted(os.listdir(dst / "results")) == [".baselines"]
 
 
 def test_a_missing_runs_dir_is_refused_not_made(src, dst, tmp_path, monkeypatch, capsysbinary):
@@ -638,7 +640,7 @@ def test_a_write_that_fails_exits_5_and_leaves_no_staging_directory(src, dst, tm
 
     assert code == 5
     assert err == f"Error: run {RUN}: cannot write: No space left on device\n"
-    assert os.listdir(dst / "results") == []
+    assert os.listdir(dst / "results") == [".baselines"]  # the import's lock, and no run
 
 
 def _resigned(found: bundle.Bundle, artifacts: list[dict] | None = None,
@@ -782,3 +784,57 @@ def test_a_run_named_as_a_windows_device_is_refused_at_export(tmp_path, monkeypa
 
     assert (code, out) == (2, b"")
     assert f"run {RUN}: the run's directory 'con' cannot be made on every platform" in err
+
+
+@pytest.mark.parametrize("names", [("nightly-7", "copy-7"), ("nightly-7", "nightly-7")])
+def test_two_imports_of_one_run_at_once_write_it_once(src, tmp_path, monkeypatch, capsysbinary, names):
+    # the second import scans for the run_id only once the first has renamed its run into place
+    found = bundle.read(_export(monkeypatch, capsysbinary, tmp_path))
+    root = tmp_path / "dst"
+    root.mkdir()
+    first_scanned, second_done = threading.Event(), threading.Event()
+    real_scan = bundle.scan
+
+    def slow_scan(path):
+        result = real_scan(path)
+        if threading.current_thread().name == "first":
+            first_scanned.set()
+            second_done.wait(1)  # without the lock the second import writes its run here
+        return result
+
+    monkeypatch.setattr(bundle, "scan", slow_scan)
+    outcomes: dict[str, object] = {}
+
+    def run(name: str, directory: str) -> None:
+        try:
+            outcomes[name] = bundle.install(root, dataclasses.replace(found, name=directory)).written
+        except InputError as exc:
+            outcomes[name] = str(exc)
+        if name == "second":
+            second_done.set()
+
+    first = threading.Thread(target=run, args=("first", names[0]), name="first")
+    first.start()
+    assert first_scanned.wait(5)
+    second = threading.Thread(target=run, args=("second", names[1]), name="second")
+    second.start()
+    first.join(5)
+    second.join(5)
+
+    assert outcomes["first"] is True
+    assert (outcomes["second"] is False if names[0] == names[1]
+            else "is already under the runs root" in str(outcomes["second"]))
+    assert [p.name for p in root.rglob("run.json")] == ["run.json"]
+
+
+def test_an_import_that_cannot_lock_the_root_writes_nothing(src, dst, tmp_path, monkeypatch, capsysbinary):
+    # install() takes .baselines/.lock before it looks for the run_id: no lock, no run written
+    path = _export(monkeypatch, capsysbinary, tmp_path)
+    (dst / "results").mkdir()
+    (dst / "results" / ".baselines").write_text("not a store\n", encoding="utf-8")
+
+    code, _, err = _import(monkeypatch, capsysbinary, dst, path)
+
+    assert code == 2
+    assert err == "Error: results/.baselines/: cannot lock: not a directory\n"
+    assert sorted(p.name for p in (dst / "results").iterdir()) == [".baselines"]

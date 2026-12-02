@@ -480,9 +480,17 @@ def _publish(target: Path, bundle: Bundle) -> None:
 def install(root: Path, bundle: Bundle) -> Installed:
     """Write ``bundle``'s run to ``<root>/<name or run_id>``, or nothing when that run is there, identical.
 
-    Raises ``InputError`` when another run has the bundle's run_id under ``root`` (an import never
-    replaces a run) or the directory holds something, and ``OSError`` when the run cannot be written.
+    It holds the baselines' lock (``.baselines/.lock``, :func:`baseline.locked`) from the scan for the
+    run_id to the rename, so of two imports of one run_id into one root, under two names or one, the
+    second sees the first's run. Raises ``InputError`` when another run has the bundle's run_id under
+    ``root`` (an import never replaces a run), the directory holds something or the lock cannot be
+    taken, and ``OSError`` when the run cannot be written.
     """
+    with baseline.locked(root):
+        return _install(root, bundle)
+
+
+def _install(root: Path, bundle: Bundle) -> Installed:
     target = root / bundle.directory
     carried = [a.path for a in scan(root).artifacts if a.run_id == bundle.run_id]
     if not carried:

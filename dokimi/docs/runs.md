@@ -360,7 +360,9 @@ saved baseline main -> 20261123T101500Z-1a2b3c4d; before: none
 
 - **Where it goes**: `<runs root>/<name>`, or `<runs root>/<run_id>` for a run with no name,
   as [a run's own directory](run-directories.md#layout) is named. The run is written to a
-  directory beside it, then renamed into place, so a reader sees all of it or none. `results/`
+  directory beside it, then renamed into place, so a reader sees all of it or none. From the
+  look for its `run_id` to the rename it holds `.baselines/.lock` (made when missing), so of two
+  imports of one run at once the second finds the first's run. `results/`
   is made when it is missing (a fresh runner); a `DOKIMI_RUNS_DIR` that does not exist is
   refused. When the run is there already with the same files, nothing is written and the exit
   code is 0 (`nothing written`). An import never replaces a run: another run with the bundle's
@@ -374,8 +376,8 @@ saved baseline main -> 20261123T101500Z-1a2b3c4d; before: none
   it was, and the run stays imported. A bad `--as` name, one that differs from a saved baseline
   only in case, a `.baselines/` that is a link or cannot be locked, and an `--expect-previous`
   that is not a run id or comes without `--as` exit 2 before anything is written. A save that
-  fails only once the run is written (a read-only `.baselines/`, which is read without a lock)
-  exits 2 too, and says the run is imported (`run ... is imported, but ...`).
+  fails only once the run is written (a baseline whose name differs only in case, saved
+  meanwhile) exits 2 too, and says the run is imported (`run ... is imported, but ...`).
 - `--json` prints one `cli_output.v1` document (`kind` `runs import`) with `root`, `run_id`,
   `path` (the run's directory, relative to the root), `written`, `files`, `size_bytes`,
   `plan_digest`, `result_sha256` and `baseline` (`name` and `previous`, `null` without `--as`)
@@ -406,13 +408,13 @@ pull request cannot write.
 | `runs baseline save`, `rm`: the pointer could not be written or removed | 5 |
 | `runs export`: exported; `runs import`: imported, or the run is there already with the same files | 0 |
 | `runs export`: no root, a `RUN` that is not a run id or has no run directory (or more than one), a missing baseline, a run without one plan and one result, a listed file that is missing, not a regular file or leads out of the run directory, a run an import would refuse, or a stdout that is a terminal | 2 |
-| `runs import`: a file that cannot be read, is not a regular file (a FIFO) or is not a gzipped tar, a member or a run that fails a check (above), a bundle over the size cap, another run with its `run_id` or a directory of its name that holds anything, a `DOKIMI_RUNS_DIR` that does not exist, a bad `--as` or `--expect-previous`, or `--expect-previous` without `--as` | 2 |
+| `runs import`: a file that cannot be read, is not a regular file (a FIFO) or is not a gzipped tar, a member or a run that fails a check (above), a bundle over the size cap, another run with its `run_id` or a directory of its name that holds anything, a `.baselines/` that cannot be locked, a `DOKIMI_RUNS_DIR` that does not exist, a bad `--as` or `--expect-previous`, or `--expect-previous` without `--as` | 2 |
 | `runs import --as NAME --expect-previous RUN_ID`: the baseline does not point to `RUN_ID` (the run is imported, the pointer left as it was) | 4 |
 | `runs import`: the run or the pointer could not be written | 5 |
 
 On a file system that does not lock (`flock` fails with `ENOLCK`, as on an NFS
 mount with no lock daemon), every command that takes `.baselines/.lock` exits 2
-(`cannot lock: No locks available`): `save` and `rm`, and while a `.baselines/`
+(`cannot lock: No locks available`): `save` and `rm`, `runs import`, and while a `.baselines/`
 is there, `list` and `runs gc --keep-baselines`, `--dry-run` too. `list` refuses
 rather than read without the lock, since a read it does not hold the lock for
 is the one a save on Windows fails on; with no `.baselines/` there is nothing to
