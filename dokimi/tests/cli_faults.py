@@ -38,6 +38,12 @@ FILLERS: dict[tuple[str, str], list[str]] = {
     ("tasks run", "--all"): [],
 }
 
+# An optional path given a good value in every run: without it the command reads data that ships only with a source
+# checkout, and an installed package refuses every row the same way before the parameter under test is reached.
+ALWAYS_GIVEN: set[tuple[str, str]] = {
+    ("explore run", "--tasks-root"),
+}
+
 # A word the heuristics read as a path although the option holds something else: (command, option).
 NOT_PATHS: set[tuple[str, str]] = {
     ("arms matrix-run", "--arm"),
@@ -397,7 +403,7 @@ def _argv(command: str, target: Param | None, value: str | None, root: Path) -> 
         name = _name(action)
         is_target = target is not None and name == target.name
         required = action.required if action.option_strings else action.nargs not in ("?", "*")
-        if not (required or is_target or (command, name) in FILLERS):
+        if not (required or is_target or (command, name) in FILLERS or (command, name) in ALWAYS_GIVEN):
             continue
         words = [str(value)] if is_target else _filler(command, action, params, root)
         if action.option_strings:
