@@ -377,7 +377,8 @@ def test_a_work_output_dir_at_this_runs_own_file_is_refused_before_the_run(subje
                                               ("task-one", "."), ("task-one", "work/task-one"),
                                               ("task-one/codex", "work/task-one/codex"),
                                               ("task-one/codex/run1/run.log", "run.json"),
-                                              ("task-one/codex/run1/jobs/out.json", "plan.v1.json")])
+                                              ("task-one/codex/run1/jobs/out.json", "plan.v1.json"),
+                                              ("task-one/codex/run1/jobs/work/run.log", "run.json")])
 def test_a_work_path_symlinked_into_an_earlier_run_is_refused_before_any_cell_runs(subject, tmp_path, monkeypatch,
                                                                                   name, target):
     """The writes follow a symlinked task-runs file, cell directory or file a harness writes in a cell, so one that
