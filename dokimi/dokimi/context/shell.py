@@ -407,6 +407,12 @@ class _Cases:
             self.depths, self.patterns, self.headed, self.subjects, self.tests, self.groups, self.arith, self.frames, self.first = [], [], [], [], [], [], [], [], False
 
 
+def _quoted_step(text: str, j: int, quote: str) -> int:
+    """Where the walk goes on after the character at ``j`` of the string ``quote`` is open in: the next one, or past a
+    ``$(...)`` in a double-quoted string, whose quotes are its own (``"$(printf ")")"``)."""
+    return _substitution_end(text, j + 2, []) if quote == '"' and text.startswith("$(", j) else j + 1
+
+
 def _substitution_end(text: str, j: int, drops: list[int]) -> int:
     """Where the ``$(`` whose body starts at ``j`` ends: past the ``)`` that closes it. A ``#`` that starts a word,
     outside quotes and not escaped, comments out the rest of its line (up to the closing backtick of a backtick
@@ -425,7 +431,7 @@ def _substitution_end(text: str, j: int, drops: list[int]) -> int:
             escaped = True
         elif quote:
             quote, blank = ("" if ch == quote else quote), False
-            j += 1
+            j = _quoted_step(text, j, quote)
             continue  # a parenthesis in a string is no closer
         elif ch == "$" and text[j + 1:j + 2] in ("'", "{"):  # `${v%%(*}` is read whole: its parenthesis is no substitution's
             j, blank = (_ansi_c_end if text[j + 1] == "'" else _param_end)(text, j), False

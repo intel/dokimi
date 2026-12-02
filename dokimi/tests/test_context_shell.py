@@ -409,6 +409,18 @@ def test_a_parenthesis_in_quotes_or_escaped_does_not_end_a_substitution(command,
     assert shell.tokens(command)[-2:] == [">", "out.txt"]
 
 
+@pytest.mark.parametrize("command", [
+    'echo $(echo "$(printf ")"; echo "a;b")") > out.txt && rm y',
+    'echo $(echo "a $(echo ")") b") > out.txt && rm y',
+])
+def test_a_substitution_in_a_string_in_a_substitution_keeps_its_own_quotes(command):
+    """The quotes of a ``$(`` inside a string end with it: its ``)`` and ``;`` are neither the outer closer nor a separator."""
+    assert shell._mask(command) == "echo SUBST > out.txt && rm y"
+    assert shell.split_commands(command)[0][1] == "&&"
+    assert shell.parens(command) == (0, 0)
+    assert written_files(command) == ["out.txt"]
+
+
 def test_a_quoted_parenthesis_in_a_substitution_hides_no_redirect():
     """#1393: the redirect after ``$(printf ')')`` is found."""
     assert written_files("echo $(printf ')') > out.txt") == ["out.txt"]
