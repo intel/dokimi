@@ -436,7 +436,7 @@ def _run_mutation(ctx: EvalContext, task: Task, run_dir: Path, network: str, mou
     patches = _mutant_patches(task, ctx)
     record.update(targets=targets, authored_files=authored, src_modified=src,
                   n_tests=sum(mutation_count_tests((ws / f).read_text(encoding="utf-8", errors="replace"))
-                              for f in authored if f.endswith((".cpp", ".hpp")) and (ws / f).is_file()
+                              for f in authored if f.endswith((".cpp", ".cc", ".hpp")) and (ws / f).is_file()
                               and not _linked(ws, f)),
                   diff_lines=_diff_lines(ws, base, authored, untracked),
                   mutants=[{"name": Path(rel).stem} for rel, _ in patches],

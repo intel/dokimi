@@ -208,6 +208,7 @@ print("Executed 1 out of 1 test"); sys.exit(0)
 
 def test_the_library_is_restored_for_the_run_and_the_agent_tree_is_put_back(tmp_path, monkeypatch):
     ws, base = _ws_with_agent_work(tmp_path)
+    (ws / PKG / "test/t.cpp").rename(ws / PKG / "widget_test.cc")
     content = tmp_path / "content"
     task_dir = content / "t"
     write(task_dir, "fake_bazel.py", FAKE_BAZEL)
@@ -226,7 +227,7 @@ def test_the_library_is_restored_for_the_run_and_the_agent_tree_is_put_back(tmp_
     assert record["steps"]["baseline"]["rc"] == 0  # the pristine library passes the targets
     assert record["steps"]["test-0"]["rc"] == 3  # the seeded bug is caught
     assert (ws / f"{PKG}/src.txt").read_text() == "edited by the agent\n"  # the agent's version is back
-    assert (ws / f"{PKG}/test/t.cpp").is_file()
+    assert (ws / f"{PKG}/widget_test.cc").is_file()
     (rd / "task.json").write_text(json.dumps(task.raw))
     doc = _flat(main.grade("mutation", tmp_path, rd))
     assert doc["pass"] is True and doc["kill_rate"] == 1.0 and doc["n_tests"] == 1
@@ -319,3 +320,8 @@ def test_a_test_under_a_linked_directory_is_refused_without_being_read(tmp_path,
     record = json.loads((rd / mutation.RECORD).read_text())
     assert record["why"] and "symbolic link" in record["why"]
     assert record["n_tests"] == 0  # the file behind the linked directory is not read
+
+
+@pytest.mark.parametrize("rel", ["cpp/pkg/widget_test.cc", "cpp/pkg/tests/more.cpp"])
+def test_cpp_test_paths_are_recognized(rel):
+    assert mutation.is_test_file(rel)

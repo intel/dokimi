@@ -1074,7 +1074,8 @@ patch that does not apply fails the oracle.
 `dokimi:mutation` grades a test-writing task: the agent's tests must pass on the pristine library and fail on
 each seeded bug (`mutants`). The agent's final answer ends with a fenced block `{"targets": [...]}`. The host
 restores the library sources (anything that is neither a test file, nor a BUILD or `.bzl` file) from the task base,
-or removes those the agent added, runs the targets and then every mutant, each applied with `git apply` (a mutant
+or removes those the agent added. Test files include paths under `test/` or `tests/`, and names ending
+in `_test.cpp` or `_test.cc`. The host runs the targets and then every mutant, each applied with `git apply` (a mutant
 that does not apply is a grader error: the task is broken, and the grade is `error`, not a pass; this is checked
 once the targets pass on the pristine library, since the mutants run only after that; one that does not build is a
 `build_error`, and one whose test run exits 3 is killed), in one idle container, as gated steps driven

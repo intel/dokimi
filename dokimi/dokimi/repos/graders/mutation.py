@@ -41,7 +41,7 @@ def packages(raw: dict[str, Any]) -> list[str]:
 
 
 def is_test_file(path: str) -> bool:
-    return "/test/" in path or path.endswith("_test.cpp")
+    return bool({"test", "tests"} & set(Path(path).parts[:-1])) or path.endswith(("_test.cpp", "_test.cc"))
 
 
 def is_build_file(path: str) -> bool:
