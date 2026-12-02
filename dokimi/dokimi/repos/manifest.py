@@ -241,6 +241,18 @@ def _is_file(tree: RepoTree, path: str) -> bool:
         return False
 
 
+def _file_problem(tree: RepoTree, path: str, what: str, name: str, report: RepoCheckReport | None) -> str | None:
+    """Why ``path`` is no file to read, or None; a link out of the repository also marks ``report`` refused (#1275)."""
+    try:
+        if _is_file(tree, path):
+            return None
+    except (OSError, SourceError) as exc:  # a link that leaves the repository, also past its own name
+        if report is not None and str(exc).startswith("path escapes the repository: "):
+            report.refused = True
+        return f"{what} {name!r}: {exc}"
+    return f"{what} does not exist: {name}"
+
+
 def load_manifest(tree: RepoTree, path: str = DEFAULT_MANIFEST_PATH) -> RepoManifest:
     """Read and validate the manifest at ``path`` inside ``tree``."""
     from .source import SourceError
@@ -441,8 +453,8 @@ def _check_eval_paths(tree: RepoTree, manifest: RepoManifest, report: RepoCheckR
             f"manifest {manifest.path} is outside eval_dir {eval_dir}, "
             "so it stays visible to the agent"
         )
-    if manifest.image is not None and not _is_file(tree, manifest.image.dockerfile):
-        report.errors.append(f"image/dockerfile does not exist: {manifest.image.dockerfile}")
+    if manifest.image is not None and (found := _file_problem(tree, manifest.image.dockerfile, "image/dockerfile", manifest.image.dockerfile, report)):
+        report.errors.append(found)
     if manifest.explore_tasks and not tree.is_dir(manifest.explore_tasks):
         report.errors.append(f"explore_tasks does not exist: {manifest.explore_tasks}")
     elif manifest.explore_tasks and not is_within(manifest.explore_tasks, eval_dir):
@@ -629,7 +641,7 @@ def _check_task(tree: RepoTree, task_dir: str, report: RepoCheckReport) -> None:
             report.refused = report.refused or found[1]
     grader = raw.get("grader")
     if isinstance(grader, str) and grader.startswith(BUILTIN_PREFIX):
-        problems += _builtin_problems(tree, task_dir, raw, grader[len(BUILTIN_PREFIX):])
+        problems += _builtin_problems(tree, task_dir, raw, grader[len(BUILTIN_PREFIX):], report)
 
     base = raw.get("base")
     if isinstance(base, str) and base.strip():
@@ -734,7 +746,7 @@ def _hidden_file_problem(tree: RepoTree, task_dir: str, rel: str) -> str | None:
     return f"hidden file is a symbolic link: {HIDDEN_DIR}/{rel}" if linked else f"hidden file does not exist: {HIDDEN_DIR}/{rel}"
 
 
-def _builtin_problems(tree: RepoTree, task_dir: str, raw: dict[str, Any], name: str) -> list[str]:
+def _builtin_problems(tree: RepoTree, task_dir: str, raw: dict[str, Any], name: str, report: RepoCheckReport | None = None) -> list[str]:
     """A ``dokimi:`` grader must be one the framework has, and its data file must be in the task directory."""
     if name not in BUILTIN_NAMES:
         return [f"unknown built-in grader {BUILTIN_PREFIX + name!r}; known: "
@@ -751,8 +763,8 @@ def _builtin_problems(tree: RepoTree, task_dir: str, raw: dict[str, Any], name: 
     problem = _path_problem(path)
     if problem:
         return [f"{key} {path!r}: {problem}"]
-    if not _is_file(tree, f"{task_dir}/{path}"):
-        return [f"{key} file does not exist: {path}"]
+    if found := _file_problem(tree, f"{task_dir}/{path}", f"{key} file", path, report):
+        return [found]
     if name == "review_replay" and not _positive(raw.get("window", 5)):  # review.py compares lines to it
         return [f"window must be a positive number, not {raw.get('window')!r}"]
     return []
