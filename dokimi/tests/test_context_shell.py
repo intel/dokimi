@@ -530,6 +530,21 @@ def test_a_case_inside_a_backtick_substitution_leaves_the_outer_block_alone(comm
 
 
 @pytest.mark.parametrize("command", [
+    "echo $(case x in x) : ;& a|esac) echo inner;; esac) > out.txt && rm y",
+    "echo $(case x in x) : ;;& a|esac) echo inner;; esac) > out.txt && rm y",
+    "echo $(case `printf x` in esac) > out.txt && rm y",
+    "echo $( [[ `case x in x) printf x;; esac` == x ]] ) > out.txt && rm y",
+    "echo $(( `case x in x) printf 1;; esac` + 1 )) > out.txt && rm y",
+])
+def test_a_fall_through_arm_a_backtick_subject_and_a_case_in_backticks_inside_a_test_are_read_as_case_syntax(command):
+    """Review of #1450: ``;&`` ends an arm as ``;;`` does, a backtick subject is consumed, and a ``case`` in backticks inside ``[[ ... ]]`` or ``$(( ... ))`` is a command, not an operand."""
+    assert shell._mask(command) == "echo SUBST > out.txt && rm y"
+    assert [seg for seg, _ in split_commands(command)] == [command.split(" && ")[0], "rm y"]
+    assert written_files(command) == ["out.txt"]
+    assert shell.parens(command) == (0, 0)
+
+
+@pytest.mark.parametrize("command", [
     "echo $(case x in a|esac) echo inner;; esac) > out.txt && rm y",
     "echo $(case x in (a|esac) echo inner;; esac) > out.txt && rm y",
     "echo $(case x in 'esac') echo inner;; esac) > out.txt && rm y",

@@ -17,6 +17,7 @@ from __future__ import annotations
 import re
 import shlex
 from pathlib import Path
+from typing import Any
 
 from dokimi.text_spans import HEREDOC_WORD, HeredocPattern
 
@@ -300,7 +301,7 @@ class _Cases:
         self.groups: list[int] = []  # per `[[ ... ]]`: the grouping `(` open in it, where `case` is an operand still
         self.subs: list[int] = []  # the depth inside each `$(` open
         self.closed = -1  # where the last `$(` closed
-        self.saved: list[tuple[list[int], list[bool], list[bool], list[bool], bool]] = []  # the blocks around each backtick substitution open
+        self.saved: list[tuple[tuple[Any, ...], bool]] = []  # the blocks, `[[ ... ]]` and arithmetic around each backtick substitution open
 
     def word(self, text: str, j: int, d: int) -> int:
         """Read the plain word at ``j``, opening a ``case`` or closing one at ``esac``; where it ends (``j``: no word)."""
@@ -352,8 +353,8 @@ class _Cases:
         """Note the character at ``j``: a command word starts with no backslash, quote or ``$``, but a continued line changes nothing."""
         if text[j] in "\\'\"$" and text[j:j + 2] != "\\\n":
             self.command = self.first = False
-            if self.subjects:
-                self.subjects[-1] = False  # a quoted or expanded subject: `case "in" in`
+        if text[j] in "\\'\"$`" and text[j:j + 2] != "\\\n" and self.subjects:
+            self.subjects[-1] = False  # a quoted or expanded subject: `case "in" in`, `case `x` in`
 
     def nest(self, ch: str, prev: str, d: int) -> None:
         """Note a ``$(`` (the depth inside it) and a grouping paren of the ``[[ ... ]]`` open at depth ``d``."""
@@ -380,8 +381,8 @@ class _Cases:
             self.command = True  # after a pattern `(x)` a command word follows
         if ch == ")" and pattern:
             self.patterns[-1] = False
-        elif ch == ";" and prev == ";" and in_case:
-            self.patterns[-1] = True  # `;;` ends an arm: patterns follow
+        elif ch in ";&" and prev == ";" and in_case:
+            self.patterns[-1] = True  # `;;` and `;&` end an arm: patterns follow
         step = 0 if ch == ")" and in_case else (ch == "(") - (ch == ")")
         if self.frames and d + step < self.frames[-1][0]:
             self.arith = self.frames.pop()[1]
@@ -401,10 +402,10 @@ class _Cases:
             return
         if self.tick:
             if self.saved:
-                self.depths, self.patterns, self.headed, self.subjects, self.first = self.saved.pop()
+                (self.depths, self.patterns, self.headed, self.subjects, self.tests, self.groups, self.arith, self.frames), self.first = self.saved.pop()
         else:
-            self.saved.append((self.depths, self.patterns, self.headed, self.subjects, self.first))
-            self.depths, self.patterns, self.headed, self.subjects, self.first = [], [], [], [], False
+            self.saved.append(((self.depths, self.patterns, self.headed, self.subjects, self.tests, self.groups, self.arith, self.frames), self.first))
+            self.depths, self.patterns, self.headed, self.subjects, self.tests, self.groups, self.arith, self.frames, self.first = [], [], [], [], [], [], [], [], False
 
 
 def _substitution_end(text: str, j: int, drops: list[int]) -> int:
