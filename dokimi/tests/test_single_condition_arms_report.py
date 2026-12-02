@@ -106,5 +106,7 @@ def test_a_legacy_eval_with_an_unscored_context_block_is_a_paired_run_not_a_know
 
 
 def test_the_paired_report_and_the_one_condition_page_find_the_same_answers_file():
-    assert sibling_answers_path("eval/demo.json") == "answers/demo.json"
-    assert sibling_answers_path("/x/eval/demo.json") == "/x/answers/demo.json"
+    from dokimi.report import eval_report, single_condition_report
+
+    assert eval_report.sibling_answers_path is sibling_answers_path
+    assert single_condition_report.sibling_answers_path is sibling_answers_path
