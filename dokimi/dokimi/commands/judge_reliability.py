@@ -340,7 +340,7 @@ def cmd_eval_cross_judge(args: argparse.Namespace) -> None:
     from dokimi.utils import question_id
 
     # What the arms run's judge saw, when the file keeps it (judge_materials). Built
-    # once and only for --judges: it is the store the gate checks and the judge reads.
+    # once and only for --judge: it is the store the gate checks and the judge reads.
     materials: Optional[JudgeContextStore] = (
         JudgeContextStore.from_artifact(data) if args.judges and isinstance(data, dict) else None
     )
@@ -362,9 +362,8 @@ def cmd_eval_cross_judge(args: argparse.Namespace) -> None:
         if args.pairwise or args.checklist:
             unrepro.update(pair_unrepro)
         elif materials is not None and materials.mode != JUDGE_CONTEXT_BASELINE:
-            # The loop below is the whole --judges gate: it compares each stored score's
-            # digest with what the reader serves, for the questions score_measure scores.
-            # score_measure only scores questions that have an answer record.
+            # Check stored digests only for questions that score_measure can rescore
+            # because they have an answer record.
             answered = {question_id(r) for r in data.get("answers") or []
                         if isinstance(r, dict) and isinstance(question_id(r), (str, int))}
             # The arm exempt from the check is the one whose recorded kind is baseline, as in
@@ -451,7 +450,7 @@ def cmd_eval_cross_judge(args: argparse.Namespace) -> None:
 
 
 def _scored_nothing_exit(unscored: Sequence[Measure]) -> None:
-    """Exit 1 (a run failure) when a ``--judges`` judge scored none of its answers.
+    """Exit 1 (a run failure) when a ``--judge`` judge scored none of its answers.
 
     That is a judge that could not run (no key, an unknown model, a dead endpoint),
     not a measurement, so it fails the run even without ``--strict`` and even when

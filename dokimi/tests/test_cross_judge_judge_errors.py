@@ -86,7 +86,7 @@ def test_a_measure_read_from_a_file_asked_no_judge():
 
 
 def _cross_judge(tmp_path, monkeypatch, failing, *extra, data=None):
-    """``eval judge agreement --judges anthropic/m`` with a judge that raises on *failing* answers.
+    """``eval judge agreement --judge anthropic/m`` with a judge that raises on *failing* answers.
 
     Returns ``(exit code, stderr, the written JSON report)``; the code is 0 when it did not exit.
     """
@@ -203,7 +203,7 @@ def test_agreement_with_only_ask_rows_refuses_before_building_a_judge(tmp_path, 
     answers = tmp_path / "run.json"
     answers.write_text(json.dumps({"answers": [ask]}), encoding="utf-8")
     args = build_parser().parse_args(["eval", "judge", "agreement", "--answers", str(answers),
-                                      "--judges", "anthropic/m"])
+                                      "--judge", "anthropic/m"])
     with pytest.raises(InputError, match="nothing to compare"):
         args.func(args)
     assert "Skipped 1 ask question" in capsys.readouterr().err
@@ -216,6 +216,6 @@ def test_agreement_validates_later_entries_before_building_the_first_judge(tmp_p
     answers = tmp_path / "run.json"
     answers.write_text(json.dumps({"answers": _records()}), encoding="utf-8")
     args = build_parser().parse_args(["eval", "judge", "agreement", "--answers", str(answers), "--no-stored",
-                                      "--judges", "anthropic/m,nosuchprovider"])
+                                      "--judge", "anthropic/m", "--judge", "nosuchprovider"])
     with pytest.raises(InputError, match="nosuchprovider"):
         args.func(args)

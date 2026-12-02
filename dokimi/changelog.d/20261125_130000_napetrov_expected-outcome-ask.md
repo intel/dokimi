@@ -17,7 +17,7 @@ SPDX-License-Identifier: Apache-2.0
   `eval score panel` consoles, the plugin delta, the
   arms-to-binary bridge, `report model-compare`, the pipeline's step-5 summary, `baseline save` and the dashboard. The readers that print a
   count say how many ask rows were left out (`arms run`, `report eval`, `eval score pointwise`,
-  `eval score panel`, the pipeline summary, `eval judge agreement --judges`, and the plugin delta, which warns); `report generate`, `baseline save`, `baseline compare`
+  `eval score panel`, the pipeline summary, `eval judge agreement --judge`, and the plugin delta, which warns); `report generate`, `baseline save`, `baseline compare`
   (its regression gate included) and the dashboard leave them out silently. The paths with no ask rubric (pairwise, checklist, degradation pairs,
   RAGAS, `eval score reference`; checklist and reference scoring also read the outcome from the matched question) refuse an `ask` record that has
   an answer to judge, before any judge call. See
