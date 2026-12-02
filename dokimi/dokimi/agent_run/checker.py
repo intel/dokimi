@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +32,15 @@ def host_command(task: TaskSpec) -> list[str]:
     return argv
 
 
+def refuse_workspace_checker(task: TaskSpec) -> None:
+    for arg in host_command(task):
+        if "{" in arg or arg.startswith("-") or Path(arg).is_absolute():
+            continue
+        if (task.path / arg).is_file() or (task.path / "workspace" / arg).is_file():
+            raise InputError(f"{task.name}: verifier.host_command argument {arg!r} would resolve in the agent's "
+                             f"workspace; name the task's file as {{task_path}}/{arg}")
+
+
 def venv_bin(venv: Path) -> Path:
     return venv / ("Scripts" if os.name == "nt" else "bin")
 
@@ -50,7 +60,8 @@ def session_env(home: Path, venv: Path) -> dict[str, str]:
 def check(task: TaskSpec, workspace: Path, venv: Path, home: Path, trace: Path, *, runner: process.Runner) -> dict[str, Any]:
     names = {"{task_path}": str(task.path), "{workspace}": str(workspace), "{transcript}": str(trace),
              "{python}": str(venv_bin(venv) / ("python.exe" if os.name == "nt" else "python"))}
-    argv = [names.get(arg, arg) for arg in host_command(task)]
+    placeholder = re.compile("|".join(map(re.escape, names)))
+    argv = [placeholder.sub(lambda found: names[found.group(0)], arg) for arg in host_command(task)]
     try:
         done = runner(argv, cwd=workspace, timeout=float(task.verifier.get("timeout_sec", 120)),
                       env=process.Env.only(SYSTEM_ENV, session_env(home, venv)))

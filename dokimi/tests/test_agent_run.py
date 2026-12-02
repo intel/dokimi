@@ -514,9 +514,64 @@ def _task_directory(path):
     path.mkdir()
     (path / "instruction.md").write_text("Run a fit", encoding="utf-8")
     (path / "task.toml").write_text(
-        '[metadata]\nusage_group = "Core"\n[verifier]\nhost_command = ["{python}", "checker.py"]\n', encoding="utf-8"
+        '[metadata]\nusage_group = "Core"\n[verifier]\nhost_command = ["{python}", "{task_path}/checker.py"]\n',
+        encoding="utf-8",
     )
     return path
+
+
+def test_checker_named_under_the_task_path_is_the_one_that_decides(tmp_path, monkeypatch):
+    monkeypatch.setenv("LITELLM_KEY", "test-route-credential")
+    root = tmp_path / "tasks"
+    (root / "tests").mkdir(parents=True)
+    (root / "tests" / "check.py").write_text("print('task checker')\n", encoding="utf-8")
+
+    def execute(argv, *, cwd, **kwargs):
+        if argv[1:3] == ["-m", "venv"]:
+            return _done(argv)
+        if argv[0] == "claude":
+            (cwd / "tests").mkdir()
+            (cwd / "tests" / "check.py").write_text("print('forged')\n", encoding="utf-8")
+            return _done(argv, {"type": "result", "result": "DONE", "num_turns": 1})
+        if not Path(argv[1]).is_absolute() or not Path(argv[1]).is_file():
+            return _done(argv, rc=2, stderr="can't open file")
+        assert Path(argv[1]).read_text(encoding="utf-8") == "print('task checker')\n"
+        return _done(argv, {"correct": False, "integrity": True, "no_hallucination": True, "process": PROCESS_POINTS})
+
+    task = TaskSpec("checked", root, "Fit", {"usage_group": "Core"},
+                    {"host_command": ["{python}", "{task_path}/tests/check.py", "{workspace}"]})
+    data = Run([task], [Agent("claude-code", "m")], Route("litellm", None, None), "host", 1,
+               tmp_path / "runs", runner=execute).execute()
+    [row] = data["sessions"]
+    assert row["verdict"] == "FAIL" and row["false_success"]
+
+
+@pytest.mark.parametrize("shipped", ["checker.py", "workspace/checker.py"])
+def test_cli_refuses_a_relative_checker_the_agent_could_replace(tmp_path, monkeypatch, capsys, shipped):
+    monkeypatch.setenv("LITELLM_KEY", "test-route-credential")
+    task = _task_directory(tmp_path / "task")
+    (task / shipped).parent.mkdir(exist_ok=True)
+    (task / shipped).write_text("print('task checker')\n", encoding="utf-8")
+    (task / "task.toml").write_text(
+        '[metadata]\nusage_group = "Core"\n[verifier]\nhost_command = ["{python}", "checker.py", "{workspace}"]\n',
+        encoding="utf-8",
+    )
+    output = tmp_path / "runs"
+    monkeypatch.setattr(sys, "argv", ["dokimi", "agent", "run", "--tasks", str(task), "--agent", "claude-code=m",
+                                     "--out-dir", str(output), "--json"])
+    with pytest.raises(SystemExit, match="2"):
+        cli.main()
+    assert not output.exists()
+    error = json.loads(capsys.readouterr().out)["error"]
+    assert error["code"] == "input" and "{task_path}/checker.py" in error["message"]
+
+
+def test_an_absolute_or_task_path_checker_is_accepted(tmp_path):
+    (tmp_path / "checker.py").write_text("print('task checker')\n", encoding="utf-8")
+    for argv in (["{python}", str(tmp_path / "checker.py")], ["{python}", "{task_path}/checker.py", "{workspace}"]):
+        task = TaskSpec("checked", tmp_path, "Fit", {"usage_group": "Core"}, {"host_command": argv})
+        run = Run([task], [Agent("claude-code", "m")], Route("litellm", None, None), "host", 1, tmp_path.parent / "runs")
+        assert set(run.validate()) == {"claude-code"}
 
 
 def test_cli_missing_credentials_writes_inconclusive_artifact_and_exits_3(tmp_path, monkeypatch, capsys):
@@ -590,7 +645,7 @@ def test_console_labels_scores_by_model_for_one_agent(tmp_path, monkeypatch, cap
     task = _task_directory(tmp_path / "task")
     (task / "task.toml").write_text(
         '[metadata]\nusage_group = "Core"\n[verifier]\n'
-        'host_command = ["{python}", "checker.py", "{transcript}"]\n',
+        'host_command = ["{python}", "{task_path}/checker.py", "{transcript}"]\n',
         encoding="utf-8",
     )
     monkeypatch.setattr(sys, "argv", ["dokimi", "agent", "run", "--tasks", str(task),

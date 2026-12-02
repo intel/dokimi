@@ -1448,7 +1448,9 @@ For a host task, use `instruction.md` and `task.toml`. Set
 Upgrade. An optional `workspace/` supplies the starting project.
 `verifier.host_command` is a list of arguments run from the session workspace
 with stdin closed. `{python}`, `{task_path}`, `{workspace}` and `{transcript}`
-expand as complete arguments. The host runner creates a fresh checker environment after the agent exits.
+expand anywhere in an argument, for example `["{python}", "{task_path}/tests/check.py", "{workspace}"]`.
+A relative argument resolves in the workspace the agent writes, so `agent run` refuses one that names a
+file in the task directory or its `workspace/` before any session starts. The host runner creates a fresh checker environment after the agent exits.
 `{python}` names that environment’s interpreter. A checker that inspects the agent’s installation
 can find it under `.dokimi-venv/` in the session workspace. The checker exits zero and prints a JSON object
 with booleans `correct`, `integrity` and `no_hallucination` plus a `process`
