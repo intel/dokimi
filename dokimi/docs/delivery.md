@@ -30,7 +30,7 @@ python cli.py delivery report "$pack/scan.json"
 For a live one-turn Claude Code answer, install and authenticate the supported `claude-cli` provider, then run the following with a model ID available to your account. Record the CLI package version in the deployment lock. The CLI receives the instruction, starter project and source text with tools disabled. Dokimi executes its proposed shell consumer separately. OpenAI, Anthropic and Amazon Bedrock API providers also support this protocol. Each applicable scenario plans two model calls per repeat, one per arm. Live scans record reported usage after each call and have no CLI dollar cap.
 
 ```bash
-python cli.py delivery scan --manifest "$pack/good.json" --corpus "$pack/corpus.json" --tasks "$pack/tasks.json" --provider claude-cli --model "$MODEL_ID" --out "$pack/live.json" --json
+python cli.py delivery scan --manifest "$pack/good.json" --corpus "$pack/corpus.json" --tasks "$pack/tasks.json" --model "claude-cli/$MODEL_ID" --out "$pack/live.json" --json
 ```
 
 ## Authoring the contract
@@ -89,7 +89,7 @@ jobs:
   ax-scan:
     runs-on: [self-hosted, product-eval]
     steps:
-      - run: dokimi delivery scan --manifest "$PACK/rc.json" --tasks "$PACK/tasks.json" --corpus "$PACK/corpus.json" --provider claude-cli --model "$MODEL_ID" --out scan.json --json
+      - run: dokimi delivery scan --manifest "$PACK/rc.json" --tasks "$PACK/tasks.json" --corpus "$PACK/corpus.json" --model "claude-cli/$MODEL_ID" --out scan.json --json
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: ax-scan, path: scan.json}

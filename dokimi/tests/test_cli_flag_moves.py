@@ -27,6 +27,66 @@ def _tombstone(argv: list[str], capsys) -> str:
     return capsys.readouterr().err
 
 
+@pytest.mark.parametrize("leaf", cli_flags.JUDGE_MOVED_LEAVES)
+@pytest.mark.parametrize(("options", "ref"), [
+    (["--judge-provider", "openai", "--judge", "gpt-4o"], "openai/gpt-4o"),
+    (["--judge=gpt-4o", "--judge-provider=openai"], "openai/gpt-4o"),
+    (["--judge-provider", "openai", "--judge", "anthropic/claude-sonnet-5-5"], "anthropic/claude-sonnet-5-5"),
+    (["--judge", "anthropic/claude-sonnet-5-5", "--judge-provider", "openai"], "anthropic/claude-sonnet-5-5"),
+    (["--judge-provider", "openai", "--judge", "gpt-4o", "--judge-model", "gpt-4o-mini"], "openai/gpt-4o-mini"),
+])
+def test_a_retired_judge_provider_combines_with_the_last_judge_model(leaf, options, ref):
+    assert cli_routes.moved_flags_argv([*leaf, *options]) == [*leaf, "--judge", ref]
+
+
+def test_the_mixed_judge_tombstone_prints_a_command_that_uses_the_named_provider(capsys):
+    required = ["benchmark", "run", "--library", "onetbb"]
+    text = _tombstone([*required, "--judge-provider", "openai", "--judge", "gpt-4o"], capsys)
+    suggested = shlex.split(text.split("moved: ", 1)[1].strip())
+    assert suggested == ["dokimi", *required, "--judge", "openai/gpt-4o"]
+    args = cli.parse_args(suggested[1:])
+    assert (args.judge_provider, args.judge_model) == ("openai", "gpt-4o")
+
+
+def test_the_retired_answer_provider_joins_a_model_with_a_slash():
+    base = ["benchmark", "run", "--library", "onetbb"]
+    old = [*base, "--provider", "openrouter", "--model", "anthropic/claude-sonnet-5-5"]
+    assert cli_routes.moved_flags_argv(old) == [
+        *base, "--model", "openrouter/anthropic/claude-sonnet-5-5",
+    ]
+
+
+@pytest.mark.parametrize("provider", [["--provider", ""], ["--provider="]])
+def test_an_empty_retired_provider_suggests_the_bare_model(provider, capsys):
+    required = ["benchmark", "run", "--library", "onetbb"]
+    text = _tombstone([*required, *provider, "--model", "gpt-4o"], capsys)
+    suggested = shlex.split(text.split("moved: ", 1)[1].strip())
+    assert suggested == ["dokimi", *required, "--model", "gpt-4o"]
+    args = cli.parse_args(suggested[1:])
+    assert (args.provider, args.model) == ("openai", "gpt-4o")
+
+
+@pytest.mark.parametrize(("first", "last"), [
+    (["--judges", "openai/a,openai/b"], ["--judges", "anthropic/c,anthropic/d"]),
+    (["--judges=openai/a,openai/b"], ["--judges=anthropic/c,anthropic/d"]),
+    (["--judges", "openai/a,openai/b"], ["--judges=anthropic/c,anthropic/d"]),
+    (["--judges=openai/a,openai/b"], ["--judges", "anthropic/c,anthropic/d"]),
+])
+def test_repeated_retired_judges_split_only_the_last_value(first, last, capsys):
+    base = ["eval", "judge", "agreement", "--answers", "a.json"]
+    text = _tombstone([*base, *first, "--no-stored", *last], capsys)
+    suggested = shlex.split(text.split("moved: ", 1)[1].strip())
+    assert suggested == ["dokimi", *base, "--no-stored", "--judge", "anthropic/c", "--judge", "anthropic/d"]
+    assert cli.parse_args(suggested[1:]).judges == ["anthropic/c", "anthropic/d"]
+
+
+def test_retired_judge_panel_scan_stops_at_the_end_of_options():
+    argv = ["eval", "judge", "agreement", "--judges=openai/a,openai/b", "--", "--judges", "anthropic/c"]
+    assert cli_routes.moved_flags_argv(argv) == [
+        "eval", "judge", "agreement", "--judge", "openai/a", "--judge", "openai/b", "--", "--judges", "anthropic/c",
+    ]
+
+
 @pytest.mark.parametrize(("old", "new"), [
     (["benchmark", "run", "--library", "x", "--output-dir", "d"],
      ["benchmark", "run", "--library", "x", "--out-dir", "d"]),
@@ -144,6 +204,8 @@ def test_the_retired_output_keeps_its_meaning_on_a_leaf_without_out():
 def _placeholder(action: argparse.Action) -> str:
     if action.choices:
         return str(next(iter(action.choices)))
+    if action.type is not None and "--agent" in action.option_strings:
+        return "claude-code=model"
     return "1" if action.type is not None else "x"
 
 
@@ -465,3 +527,47 @@ def test_view_format_is_not_moved_on_a_leaf_that_has_no_view_file():
 def test_the_format_of_the_view_parses_as_the_registry_spelling():
     args = cli.build_parser().parse_args(["skill", "novelty", "analyze", "--artifact", "skill:s", "--format", "md"])
     assert args.view_format == "md"
+
+
+@pytest.mark.parametrize("route", ["deepseek/deepseek-chat", "groq/llama-3.3-70b-versatile"])
+def test_openai_migration_hint_preserves_nested_litellm_routes(route, capsys):
+    from dokimi.llm import resolve_model
+
+    leaf = ["answers", "generate", "--product", "p", "--questions", "q.json"]
+    text = _tombstone([*leaf, "--provider", "openai", "--model", route], capsys)
+    suggested = shlex.split(text.split("moved: ", 1)[1].strip())
+    args = cli.parse_args(suggested[1:])
+    assert args.provider == "openai"
+    assert resolve_model(args.model, args.provider) == resolve_model(route, "openai") == route
+
+
+@pytest.mark.parametrize("argv", [
+    ["tasks", "run", "--harness", "codex", "--all"],
+    ["explore", "run", "--all"],
+    ["repo", "run", "repo", "--arm", "guidance:none", "--name", "example"],
+])
+def test_a_leaf_without_a_migrated_provider_has_no_model_hint(argv, capsys):
+    text = _tombstone([*argv, "--provider", "anthropic", "--model", "sonnet"], capsys)
+    assert "unrecognized arguments: --provider" in text
+    assert "moved:" not in text
+
+
+def test_migrated_answer_provider_hints_cover_the_model_reference_leaves():
+    from dokimi.cli_model_ref import ProviderModelAction
+
+    def model_ref_leaves(parser, path=()):
+        model = parser._option_string_actions.get("--model")
+        if isinstance(model, ProviderModelAction) and model.provider_dest == "provider":
+            yield path
+        for action in parser._actions:
+            if isinstance(action, argparse._SubParsersAction):
+                for name, child in action.choices.items():
+                    yield from model_ref_leaves(child, (*path, name))
+
+    assert set(cli_flags.MODEL_MOVED_LEAVES) == set(model_ref_leaves(cli.build_parser()))
+
+
+@pytest.mark.parametrize("next_option", ["--model", "--", "-h"])
+def test_a_provider_without_a_value_does_not_absorb_the_next_option(next_option):
+    argv = ["answers", "generate", "--provider", next_option, "gpt-4o"]
+    assert cli_routes.moved_flags_argv(argv) is None
