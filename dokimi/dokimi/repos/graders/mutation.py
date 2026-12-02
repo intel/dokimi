@@ -9,7 +9,7 @@ reference tests' Bazel targets, in ``oracle/<repo path>``; a ``BUILD.oracle`` is
 
 The agent's final answer ends with ```` ```json {"targets": ["//<package>:<test>", ...]} ```` ````. Library sources
 (anything that is neither a test file nor a BUILD or ``.bzl`` file) are restored from the task base, or removed if the
-agent added them, before the targets run, and the agent's versions are put back afterwards. The host does that and
+agent added them, in a disposable workspace made from ``meta.json.start_sha``. The host sets up the workspace and
 runs the targets and every mutant in one container, a script of gated steps (:func:`dokimi.repos.grading._run_mutation`);
 this module reads the record. A mutant is killed when its test run exits 3, a build error when it exits other than
 0 or 3, and a declared mutant that does not apply (``git apply --check`` fails) is a grader error: the task is broken.
@@ -143,22 +143,20 @@ def grade(task: dict[str, Any], task_dir: Path, answer: str, run_dir: Path | Non
                                "n_build_error": 0, "n_apply_error": 0, "incomplete": False, **base},
                        {"why": rec["why"], **base})
     steps = rec.get("steps") or {}
-    baseline_pass = _rc(steps, "baseline") == 0 and _executed(rd, "baseline") > 0
+    baseline_rc = _rc(steps, "baseline")
+    baseline_pass = baseline_rc == 0 and _executed(rd, "baseline") > 0
     mutants: dict[str, dict[str, Any]] = {}
-    incomplete = not baseline_pass and "baseline" not in steps  # the container ended before the baseline
+    incomplete = baseline_rc is None
     if baseline_pass:  # a mutant runs only on a pristine library whose targets pass
         for i, m in enumerate(rec.get("mutants") or []):
             name = m["name"]
             check = _rc(steps, f"check-{i}")
-            if check is None:  # never started, or cut short
-                mutants[name] = {"apply_error": False, "killed": False, "build_error": False, "unfinished": True}
-                incomplete = True
-                continue
-            if check != 0:  # the patch does not apply to this tree
+            if check is not None and check != 0:  # the patch does not apply to this tree
                 mutants[name] = {"apply_error": True, "killed": False, "build_error": False}
                 continue
             mrc = _rc(steps, f"test-{i}")
-            if mrc is None:  # started and cut short, or never started: nothing was decided for this mutant
+            if (check is None or _rc(steps, f"apply-{i}") != 0 or mrc is None
+                    or _rc(steps, f"revert-{i}") != 0):
                 mutants[name] = {"apply_error": False, "killed": False, "build_error": False, "unfinished": True}
                 incomplete = True
                 continue
@@ -167,7 +165,7 @@ def grade(task: dict[str, Any], task_dir: Path, answer: str, run_dir: Path | Non
     broken = sorted(name for name, m in mutants.items() if m["apply_error"])
     if broken:  # a declared mutant that does not apply is a broken task: an error, not a mutant the grade skips
         raise ValueError(f"{len(broken)} declared mutant(s) do not apply to the pristine library: " + ", ".join(broken))
-    live = [m for m in mutants.values() if not m["build_error"] and not m["apply_error"]]
+    live = [m for m in mutants.values() if not m["build_error"] and not m["apply_error"] and not m.get("unfinished")]
     exact = sum(m["killed"] for m in live) / len(live) if live else 0.0
     kill_rate = round(exact, 3)
     metrics = {"baseline_pass": baseline_pass, "kill_rate": kill_rate, "n_mutants": len(mutants),

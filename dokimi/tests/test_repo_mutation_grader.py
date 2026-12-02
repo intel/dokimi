@@ -43,7 +43,9 @@ def _record(run_dir: Path, **doc) -> None:
 
 
 def _steps(**rcs) -> dict:
-    return {label: {"rc": rc, "timed_out": False} for label, rc in rcs.items()}
+    applies = {label.replace("check-", "apply-", 1): 0 for label, rc in rcs.items()
+               if label.startswith("check-") and rc == 0}
+    return {label: {"rc": rc, "timed_out": False} for label, rc in {**applies, **rcs}.items()}
 
 
 def _run_dir(tmp_path: Path, steps: dict | None, log: str = "Executed 2 out of 2 test") -> Path:
@@ -240,6 +242,7 @@ def test_a_kill_rate_under_the_threshold_is_not_rounded_up_to_it(tmp_path):
     steps = _steps(baseline=0)
     for i in range(len(names)):
         steps[f"check-{i}"] = {"rc": 0, "timed_out": False}
+        steps[f"apply-{i}"] = steps[f"revert-{i}"] = {"rc": 0, "timed_out": False}
         steps[f"test-{i}"] = {"rc": 3 if i < 599 else 0, "timed_out": False}
     rd = _run_dir(tmp_path, None)
     _record(rd, steps=steps, mutants=[{"name": n} for n in names])
@@ -359,3 +362,31 @@ assert not pathlib.Path('cpp/pkg/config.ignored').exists()
     assert (ws / f"{PKG}/source file.txt").read_text() == "agent source\n"
     assert (ws / f"{PKG}/config.ignored").is_file()
     assert (ws / ".git").is_dir()
+
+
+@pytest.mark.parametrize(("transition", "rc", "timed_out"), [
+    ("apply-0", 1, False), ("apply-0", None, True), ("revert-0", 1, False), ("revert-0", 124, True),
+])
+def test_a_failed_patch_transition_cannot_pass(tmp_path, transition, rc, timed_out):
+    steps = _steps(baseline=0, **{"check-0": 0, "apply-0": 0, "test-0": 3, "revert-0": 0})
+    steps[transition] = {"rc": rc, "timed_out": timed_out}
+    rd = _run_dir(tmp_path, None)
+    _record(rd, steps=steps, mutants=[{"name": "m1"}])
+    doc = _grade(tmp_path, rd)
+    assert doc["incomplete"] is True and doc["pass"] is False
+
+
+@pytest.mark.parametrize(("failure", "labels"), [
+    ("check-0", ["check-0"]),
+    ("apply-0", ["check-0", "apply-0"]),
+    ("revert-0", ["check-0", "apply-0", "test-0", "revert-0"]),
+])
+def test_the_runner_stops_after_a_failed_transition(failure, labels):
+    seen = []
+
+    def step(label, argv, *, input=None):
+        seen.append(label)
+        return 1 if label == failure else 0
+
+    grading._run_mutants(step, [("one.patch", b"first"), ("two.patch", b"second")], ["bazel", "test"])
+    assert seen == labels
