@@ -505,6 +505,31 @@ def test_a_glued_word_and_a_closing_backtick_are_no_case_syntax(command):
 
 
 @pytest.mark.parametrize("command", [
+    "echo $(case $(printf x)in in esac) > out.txt && rm y",
+    "echo $(case $((1+2))in in esac) > out.txt && rm y",
+])
+def test_a_word_glued_to_a_substitution_closer_continues_it(command):
+    """Review of #1450: the `in` after the `)` that closes a `$(` or `$((` is the rest of the subject word, so the next `in` opens the patterns."""
+    assert shell._mask(command) == "echo SUBST > out.txt && rm y"
+    assert [seg for seg, _ in split_commands(command)] == [command.split(" && ")[0], "rm y"]
+    assert written_files(command) == ["out.txt"]
+    assert shell.parens(command) == (0, 0)
+
+
+@pytest.mark.parametrize("command", [
+    "echo $(case x in `case y in y) echo x;; esac`) echo hit;; esac) > out.txt && rm y",
+    "echo $(case x in x) echo `case y in y) echo x;; esac`;; esac) > out.txt && rm y",
+    "echo $(case x in `case y in esac`) echo hit;; esac) > out.txt && rm y",
+])
+def test_a_case_inside_a_backtick_substitution_leaves_the_outer_block_alone(command):
+    """Review of #1450: the inner `case` of a backtick substitution has its own patterns and `esac`; the outer block's state is as it was after the closing backtick."""
+    assert shell._mask(command) == "echo SUBST > out.txt && rm y"
+    assert [seg for seg, _ in split_commands(command)] == [command.split(" && ")[0], "rm y"]
+    assert written_files(command) == ["out.txt"]
+    assert shell.parens(command) == (0, 0)
+
+
+@pytest.mark.parametrize("command", [
     "echo $(case x in a|esac) echo inner;; esac) > out.txt && rm y",
     "echo $(case x in (a|esac) echo inner;; esac) > out.txt && rm y",
     "echo $(case x in 'esac') echo inner;; esac) > out.txt && rm y",

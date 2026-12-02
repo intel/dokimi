@@ -299,6 +299,8 @@ class _Cases:
         self.tests: list[int] = []  # the depth of each `[[ ... ]]` open, where `case` is an operand (not in a `$(...)` nested in it)
         self.groups: list[int] = []  # per `[[ ... ]]`: the grouping `(` open in it, where `case` is an operand still
         self.subs: list[int] = []  # the depth inside each `$(` open
+        self.closed = -1  # where the last `$(` closed
+        self.saved: list[tuple[list[int], list[bool], list[bool], list[bool], bool]] = []  # the blocks around each backtick substitution open
 
     def word(self, text: str, j: int, d: int) -> int:
         """Read the plain word at ``j``, opening a ``case`` or closing one at ``esac``; where it ends (``j``: no word)."""
@@ -340,7 +342,7 @@ class _Cases:
     def glued(self, text: str, j: int) -> bool:
         """Whether the word at ``j`` continues the word before it, which ends in a quote, an expansion or a closing backtick."""
         prev = text[j - 1] if j else " "
-        return not (prev.isspace() or prev in ";&|()<>" or (prev == "`" and self.tick))
+        return not (prev.isspace() or prev in ";&|<>(" or (prev == ")" and self.closed != j - 1) or (prev == "`" and self.tick))
 
     def reading_patterns(self, d: int) -> bool:
         """Whether depth ``d`` is where the innermost block reads its patterns (a pattern may be wrapped in ``(...)``)."""
@@ -371,6 +373,7 @@ class _Cases:
             self.arith.append(d + 1)  # `$((` or a command's `((`: the depth its two parens reach
         in_case = bool(self.depths) and self.depths[-1] == d
         pattern = self.reading_patterns(d)  # a `|` here separates patterns
+        self.switch(ch)
         self.tick = self.tick != (ch == "`")
         self.command = ch in ";&(\n" or (ch == "`" and self.tick) or (ch == "|" and not pattern) or (self.command and ch.isspace()) or (ch == ")" and in_case)
         if ch == ")" and self.depths[-1:] == [d - 1] and d not in self.subs:  # not the `)` of a `$(` nested in an arm
@@ -389,7 +392,19 @@ class _Cases:
             self.groups.pop()
         if self.subs and d + step < self.subs[-1]:
             self.subs.pop()
+            self.closed = j  # the `)` of a `$(`: a word right after it continues that word
         return step
+
+    def switch(self, ch: str) -> None:
+        """At a backtick, enter a substitution with no ``case`` open, or leave it for the blocks of the text around it."""
+        if ch != "`":
+            return
+        if self.tick:
+            if self.saved:
+                self.depths, self.patterns, self.headed, self.subjects, self.first = self.saved.pop()
+        else:
+            self.saved.append((self.depths, self.patterns, self.headed, self.subjects, self.first))
+            self.depths, self.patterns, self.headed, self.subjects, self.first = [], [], [], [], False
 
 
 def _substitution_end(text: str, j: int, drops: list[int]) -> int:
