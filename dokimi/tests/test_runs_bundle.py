@@ -682,3 +682,17 @@ def test_paths_that_are_one_name_once_unicode_normalized_are_refused(src, dst, t
     assert code == 2
     assert "differ only in Unicode normalization, which macOS reads as one file" in err
     assert not (dst / "results").exists()
+
+
+def test_a_runs_root_that_cannot_be_made_exits_5_with_one_line(src, dst, tmp_path, monkeypatch, capsysbinary):
+    # docs/runs.md exit codes: a run that could not be written exits 5 with a message, not a traceback
+    path = _export(monkeypatch, capsysbinary, tmp_path)
+
+    def denied(self, *args, **kwargs):
+        raise PermissionError(13, "Permission denied", str(self))
+
+    monkeypatch.setattr(Path, "mkdir", denied)
+    code, _, err = _import(monkeypatch, capsysbinary, dst, path)
+
+    assert code == 5
+    assert err == "Error: runs root results: cannot make it: Permission denied\n"

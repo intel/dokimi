@@ -44,12 +44,16 @@ def cmd_runs_export(args: argparse.Namespace) -> None:
               f"does not list (first: {plain(found.left_out[0].as_posix())})", file=sys.stderr)
 
 
-def _import_root() -> Path:
+def _import_root(args: argparse.Namespace) -> Path:
     """The runs root, made when it is the default ``results/`` and missing (a fresh CI runner); a
     ``DOKIMI_RUNS_DIR`` that does not exist is refused, as every ``runs`` command refuses it."""
     root = runs_root()
     if not root.exists():
-        root.path.mkdir()
+        try:
+            root.path.mkdir()
+        except OSError as exc:  # exit 5, as a run that cannot be written: one line, no traceback
+            where = root.path.as_posix()
+            _infra(args, {"root": where}, f"runs root {plain(where)}: cannot make it: {exc.strerror or exc}")
     return root.path
 
 
@@ -117,7 +121,7 @@ def cmd_runs_import(args: argparse.Namespace) -> None:
     _check_baseline_flags(args)
     found = bundle.read(Path(args.bundle))  # before the root is made: a refused bundle writes nothing
     _check_store(args)
-    root = _import_root()
+    root = _import_root(args)
     data: dict[str, Any] = {
         "root": root.as_posix(), "run_id": found.run_id, "path": None, "written": False,
         "files": sorted(found.files), "size_bytes": found.size_bytes,
