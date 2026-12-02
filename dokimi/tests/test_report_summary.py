@@ -348,6 +348,20 @@ def test_a_long_list_of_unresolved_claims_is_capped_by_the_summary(tmp_path):
     assert render(summary, "annotations").count("::notice") == n
 
 
+def test_the_capped_findings_table_lists_errors_and_warnings_before_info(tmp_path):
+    from dokimi.commands.repo_scan import scan_subjects
+    from dokimi.report.summary import MAX_LISTED
+
+    claims = [_claim("unresolved_identifier", i + 1) for i in range(MAX_LISTED)]
+    payload = {"files": ["AGENTS.md", "CLAUDE.md"], "claims": claims + [
+        {"file": "CLAUDE.md", "line": 2, "status": "fail_missing", "kind": "path", "claim": "src/x.py", "why": "absent"}]}
+    p = tmp_path / "scan.json"
+    p.write_text(json.dumps(cli_output.envelope("repo scan", subjects=scan_subjects(payload))), encoding="utf-8")
+    md = render(summarize([str(p)]), "markdown")
+    assert "| CLAUDE.md | repo scan | warn | CLAUDE.md:2 | fail_missing |" in md
+    assert md.count("| unresolved_identifier |") == MAX_LISTED - 1 and "1 more findings" in md
+
+
 # --- review round: what a bad input or a second document of one kind must not hide ---
 
 
