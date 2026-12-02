@@ -11,6 +11,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from statistics import mean
+from collections.abc import Callable
 from typing import Any
 
 from dokimi import process
@@ -46,6 +47,8 @@ class TaskSuiteRunner:
     network: tuple[str, ...] = ()  # --network [PHASE=]MODE overrides, docker-* harnesses only
     # Starts the processes of every harness except the `docker-*` ones (docker_solver spawns its own).
     runner: process.Runner = field(default=process.run, repr=False)
+    # Called with each results[] row once its cell ends, so a caller keeps the verdicts of a sweep that stops.
+    on_row: Callable[[dict[str, Any]], None] = field(default=lambda row: None, repr=False)
 
     def validate_harnesses(self) -> None:
         """Build every harness id once; a bad id (e.g. a missing skill path)
@@ -82,7 +85,7 @@ class TaskSuiteRunner:
             for harness_id in self.harnesses:
                 for rep in range(1, repeats + 1):
                     harness = self._create(harness_id)
-                    output_dir = self.output_root / task.name / _safe_id(harness_id) / f"run{rep}"
+                    output_dir = cell_output_dir(self.output_root, task.name, harness_id, rep)
                     # Isolate each cell: a harness crash (docker build/exec error,
                     # bad config) must not abort the whole sweep and discard every
                     # completed cell — record it as a failed row and continue.
@@ -99,6 +102,7 @@ class TaskSuiteRunner:
                     if repeats > 1:
                         row["repeat"] = rep
                     rows.append(row)
+                    self.on_row(row)
 
         summary = summarize_task_results(rows, baseline_harness=self.baseline_harness)
         return {
@@ -574,6 +578,11 @@ def _error_result(harness_id: str, task: TaskSpec, output_dir: Path, exc: Except
                                     metadata={"task": task.name})],
         metrics={"error": f"{type(exc).__name__}: {exc}"},
     )
+
+
+def cell_output_dir(output_root: Path, task_name: str, harness_id: str, rep: int) -> Path:
+    """Where one work cell (a task, a harness, a repeat) writes, under ``output_root``."""
+    return output_root / task_name / _safe_id(harness_id) / f"run{rep}"
 
 
 def _safe_id(value: str) -> str:
