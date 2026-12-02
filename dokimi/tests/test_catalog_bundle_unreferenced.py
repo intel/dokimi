@@ -574,8 +574,10 @@ def test_an_unreadable_folder_withholds_the_claim(tmp_path, monkeypatch):
     (skill_dir / "references").mkdir()
     (skill_dir / "references" / "guide.md").write_text("Run scripts/run.py.\n", encoding="utf-8")
     [entry] = read_skill_manifest(tmp_path)
-    # the folder cannot be listed: the skill does not load (#1168), so it has no review to claim anything in
-    assert review_skills([entry]) == [None] and "references" in (entry.error or "")
+    # the folder cannot be listed: the skill does not load (#1168), so its review claims nothing, it only notes the folder
+    [review] = review_skills([entry])
+    assert "references" in (entry.error or "")
+    assert [(f.code, f.level) for f in (review.findings if review else [])] == [("bundle-file-unchecked", "note")]
 
 
 @pytest.mark.parametrize("link", ["scripts\\", ".\\scripts\\", "${CLAUDE_SKILL_DIR}\\scripts\\"])
@@ -751,7 +753,7 @@ def test_an_unreadable_named_document_with_every_file_named_gives_no_note(tmp_pa
 
 
 @pytest.mark.skipif(os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0), reason="needs POSIX permissions")
-def test_an_unlistable_hidden_folder_with_every_file_named_gives_no_note(tmp_path):
+def test_an_unlistable_hidden_folder_with_every_file_named_gives_no_bundled_file_note(tmp_path):
     # The document walk reads hidden folders and the counted walk does not: an unlistable one names no counted file.
     skill_dir = _skill(tmp_path / "skills", "kit", name="kit", description="Use when testing.",
                        body="Run `scripts/run.py`.\n")
@@ -761,10 +763,11 @@ def test_an_unlistable_hidden_folder_with_every_file_named_gives_no_note(tmp_pat
     cache.mkdir()
     cache.chmod(0)
     try:
-        [review] = review_skills(read_skill_manifest(tmp_path / "skills"))
+        [review] = [r for r in review_skills(read_skill_manifest(tmp_path / "skills")) if r is not None]  # not the row of .cache
     finally:
         cache.chmod(0o755)
-    assert "bundle-file-unchecked" not in _codes(review)
+    # The unreferenced check gives no note; the script check's (#1209) is in test_bundled_checks_unlistable.py.
+    assert not [f for f in review.findings if f.code == "bundle-file-unchecked" and "bundled-file check" in f.message]
 
 
 @pytest.mark.parametrize("locale_file", ["SKILL.ru.md", "SKILL.zh-CN.md", "SKILL.pt_BR.md", "skill.ja.MD"])
@@ -780,3 +783,15 @@ def test_a_file_that_only_looks_like_a_translation_is_still_unnamed(tmp_path, ot
     review = _review(tmp_path, "Run `python scripts/build.py`.\n", ["scripts/build.py", other_file])
     [finding] = [f for f in review.findings if f.code == "bundle-file-unreferenced"]
     assert finding.message.startswith("1 of 2")
+
+
+def test_the_warning_does_not_claim_the_agent_finds_a_file_only_by_browsing(tmp_path):
+    """#969 scenario 7: a launcher a document names may run the file, so the message says only that no document names it."""
+    files = {
+        "visual.md": "Run `bash scripts/start.sh`.\n",
+        "scripts/start.sh": '#!/bin/sh\ncd "$(dirname "$0")"\nnode server.cjs\n',
+        "scripts/server.cjs": "console.log(1)\n",
+    }
+    review = _review(tmp_path, "# Tool\n\nSee [visual](visual.md).\n", files)
+    [message] = [f.message for f in review.findings if f.code == "bundle-file-unreferenced"]
+    assert "scripts/server.cjs" in message and "browsing" not in message and "no document names them" in message

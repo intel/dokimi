@@ -37,7 +37,8 @@ _IN_PLACE = {"sed": re.compile(r"^(-[nEsrzu]*i[^-\s]*|--in-place(=.*)?)$"),
 _CASE_HEADER = re.compile(rf"^(?:(?:\(|{_KEYWORDS}(?=\s))\s*)*case\b.*?\bin\b\s*")  # `\(` not `\(+`: a run of `(` splits one way (#932)
 _HEREDOC_DELIMITER = r"(?<!<)<<-?\s*" + HEREDOC_WORD  # not ``<<<``, a here-string
 _HEREDOC = HeredocPattern(re.compile(_HEREDOC_DELIMITER + r"([^\n]*)\n.*?\n\s*\2\s*(?=\n|$)", re.S), re.compile(_HEREDOC_DELIMITER),
-                          re.compile(r"^(.+)$", re.M), re.compile(_HEREDOC_DELIMITER + r"([^\n]*)\n.*", re.S), word=2, gap=1, quote=1)
+                          re.compile(r"^(?=.|\n)(.*)$", re.M), re.compile(_HEREDOC_DELIMITER + r"([^\n]*)\n.*", re.S), word=2, gap=1, quote=1,
+                          empty=re.compile(_HEREDOC_DELIMITER + r"([^\n]*)\n(?:[^\n]*\n)*?[\t\r]*(?=\n|$)"))
 
 
 class _Scan:

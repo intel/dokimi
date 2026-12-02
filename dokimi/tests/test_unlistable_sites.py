@@ -208,6 +208,12 @@ def test_catalog_formats_exits_through_input_error_for_a_directory_it_cannot_lis
         cmd_catalog_formats(argparse.Namespace(root=str(root), json=False))
 
 
+def test_catalog_formats_refuses_a_directory_under_a_template_that_it_cannot_list(tmp_path: Path):
+    root = _write(tmp_path / "root", {"SKILL.md": FRONTMATTER, "template/inner/SKILL.md": FRONTMATTER})
+    with unlistable(root / "template" / "inner"), pytest.raises(InputError, match="--root: .*template.inner"):
+        cmd_catalog_formats(argparse.Namespace(root=str(root), json=False))
+
+
 def test_scenarios_of_raises_for_a_directory_that_cannot_be_listed(tmp_path: Path):
     root = _write(tmp_path / "fixture", {"CLAUDE.md": "x", "sub/AGENTS.md": "y"})
     assert scenarios_of(root) == {"cwd=.", "cwd=sub", "read=sub"}

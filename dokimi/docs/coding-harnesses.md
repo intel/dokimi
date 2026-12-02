@@ -63,7 +63,7 @@ Both carry the same tables (`metadata`, `verifier`, `agent`, and the sandbox
 table, which BenchFlow schema 1.3 renamed from `environment` to `sandbox`;
 either name is read, and a file declaring both is rejected, as BenchFlow
 rejects it). A directory holding both files loads as `task.md` only when its
-frontmatter is a BenchFlow document: every top-level key is one BenchFlow
+frontmatter is a nonempty BenchFlow document (an empty mapping `{}` is not one): every top-level key is one BenchFlow
 0.7.8 knows (its `TaskConfig` fields, document keys and authoring keys, plus
 the legacy `environment`) and `task`, `metadata`, `agent` and the sandbox
 table are mappings. Any other `task.md` there (no frontmatter, YAML frontmatter from
@@ -119,8 +119,9 @@ version the table lacks. The solve runs offline (see
 step fetches build requirements and the packages a gold patch adds
 (`pylint-dev__pylint-4661`, `astropy__astropy-12907` fail offline).
 `--network verify=none` runs fully offline, `--network verify=public` gives
-the verifier upstream's network. A file is checked row by row before any task
-is written.
+the verifier upstream's network. Before any task is written, the required
+fields are checked on the rows selected: all rows with `--all`, only the named
+ones with `--tasks`, so an incomplete row that is not selected does not stop a run.
 
 `--all` skips the rows in `swebench.KNOWN_BAD`, whose gold patch fails in the
 prebuilt image under that default: `psf__requests-863`, `-1724`, `-1766`,
@@ -140,8 +141,11 @@ can consume it today. It only reads: nothing is run or converted, a Python
 file is scanned as text and never imported, and a file that does not parse is
 a problem on its report, not an error. A directory of a tree it cannot list
 is an `unknown` item with a `cannot read:` problem, and the rest of the tree is
-still reported. A path no format claims is reported as
-`unknown` with its files (or keys) and likely prompt and verifier files; when
+still reported. A path you give directly that no format claims is reported as
+`unknown` with its files (or keys) and likely prompt and verifier files. A tree scan
+reports an unclaimed file only when it cannot be read or parsed; one that reads fine
+(`notes.json` with `{"note":"draft"}`) is left out of the tree's report, though
+inspecting it directly reports it as `unknown`; when
 two formats claim a path about equally, the report lists the other as
 `ambiguous` with its evidence. `--json` prints and `--out` writes the report
 as a `task_inspect.v1` artifact (`schemas/task_inspect.v1.json`); `--json` prints it under `data` of a `cli_output.v1` envelope.
@@ -1322,7 +1326,8 @@ Every run records the top-level harness invocation. Wrappers and adapters can ad
 structured operation telemetry in two ways:
 
 1. Append JSON lines to the path in `DOKIMI_OPERATIONS_FILE`.
-2. Print a line prefixed with `DOKIMI_OP` followed by a JSON object.
+2. Print a line that starts with `DOKIMI_OP` (after optional whitespace) followed by a JSON
+   object. A line that only mentions `DOKIMI_OP` later in its text is not a marker.
 
 Example:
 
@@ -1414,3 +1419,103 @@ requires Linux procfs. On macOS these checks can report `untested`; that result
 fails the isolation check and must not be interpreted as `closed`. An observed
 network leak still reports `open` even when another check lacks tools. Windows
 host shell probes are not qualified by the Linux-container tests.
+
+## AI-Ready coding-agent test
+
+`dokimi agent run` [paid] runs each task with each requested agent and model.
+The default is three repeats. The host mode creates a fresh workspace, CLI
+configuration and Python virtual environment per session. It supports Claude
+Code and Codex CLI on Linux and Windows. Each must be installed on the host.
+Host mode shares the host filesystem. It checks task inputs for changes before
+scoring. Keep checker outputs in the workspace or a temporary directory and treat
+the task files as read-only across repeats. Use Docker or Harbor when the agent must be isolated from the checker.
+On Windows, put the native executable or the standard npm global shim on
+`PATH`. JavaScript npm entry points also need `node.exe`.
+
+```bash
+dokimi agent run --tasks ./evals --agent claude-code=sonnet --agent codex=gpt \
+  --mode host --route litellm --endpoint http://localhost:4000 \
+  --out-dir results/agent-test --json
+```
+
+Set `LITELLM_KEY` in the caller's environment or choose its variable name with
+`--key-env`. Claude Code also accepts `--route bedrock` with AWS credentials
+in the environment. With Claude Code on Bedrock, `--key-env` explicitly
+selects an AWS bearer token. Codex on that route needs a Responses-compatible
+`--endpoint` and uses `--key-env` or `LITELLM_KEY` for that endpoint. An installed package can register another host adapter with
+`group="dokimi.agent_adapters"` in its package metadata. The entry point
+constructs an adapter with `trace_format` and `launch(prompt, model, config, route)`.
+
+For a host task, use `instruction.md` and `task.toml`. Set
+`metadata.usage_group` to Discover, Install, Core, Integrate, Diagnose or
+Upgrade. An optional `workspace/` supplies the starting project.
+`verifier.host_command` is a list of arguments run from the session workspace
+with stdin closed. `{python}`, `{task_path}`, `{workspace}` and `{transcript}`
+expand anywhere in an argument, for example `["{python}", "{task_path}/tests/check.py", "{workspace}"]`.
+A relative argument resolves in the workspace the agent writes, so `agent run` refuses one that names a
+file in the task directory or its `workspace/` before any session starts. The host runner creates a fresh checker environment after the agent exits.
+`{python}` names that environment’s interpreter. For a `{python} -m` checker, Python starts with `-P` and resolves the module
+from the checker environment. A checker that inspects the agent’s installation
+can find it under `.dokimi-venv/` in the session workspace. The checker exits zero and prints a JSON object
+with booleans `correct`, `integrity` and `no_hallucination` plus a `process`
+object with integer scores up to `friction` 12, `speed` 10, `efficiency` 10,
+`recovery` 8 and `docs` 10. If the environment is unavailable, it can print
+`{"verdict":"INCONCLUSIVE"}`. Keep the checker outside `workspace/`.
+
+The artifact records checked verdicts, the agent's explicit `DONE` claim,
+false success, available cost and token totals, wall time, and the path to
+its transcript. Host sessions that exceed 16 MiB on either output stream are
+`INCONCLUSIVE`. They record the exit status and omit the incomplete transcript.
+After each session finishes, its evidence is also written as
+`session.json` beside its transcript, using the same session record as the
+aggregate. If interrupted, completed sessions remain readable there.
+Artifacts saved under the runs root appear in `dokimi runs list`
+and `dokimi runs show`. Usage averages rubric-scored sessions within each task
+and scored tasks within each group, then applies the checklist weights to groups
+with scores. Rubric coverage counts scored sessions out of all planned
+sessions. Usage is reported only at or above 70% rubric coverage. For example,
+three sessions at 100 points and one inconclusive session yield 75% rubric
+coverage and Usage 10.0. Missing checker or model infrastructure makes a
+session inconclusive. The report includes tasks passing every configured
+repeat and a Wilson 95% interval for the checker pass rate. Exit 0 means all sessions passed, 1 that
+one or more failed, 2 that input was invalid, and 3 that evidence was
+inconclusive with no checker failure.
+
+With `--json`, `cost.spent_usd` sums known session costs and `cost.priced`
+is false when any counted session lacks a price, or null when no calls were
+counted. `cost.calls` sums reported agent turns. When the turn count is
+unavailable, a session with positive cost or token telemetry or model activity
+in its transcript counts as one call. Replay reports archived costs in its
+session data and zero spend and calls for the current invocation.
+
+`--mode docker` uses the standalone Claude Code harness. `--mode harbor`
+uses Harbor's installed agent adapters, including Claude Code and Codex.
+These modes use the harness's model route and verifier. Existing harness
+results supply binary verdicts and available telemetry. In container modes,
+an agent that exceeds its solve budget earns zero points if its harness has
+no checker result. A verifier timeout still makes the evidence inconclusive.
+For any other cell with a checker result, including an agent timeout with
+a completed checker, the checker supplies the verdict. To report full Usage,
+the verifier writes `reward.json` with the normal `reward` of 0 or 1 and the
+same eight rubric keys prefixed with `usage_`. Write the three result values
+as 0 or 1 and the process values as integer points. Set
+`environment_unavailable` to 1 alongside `reward` when the environment
+prevented a verdict. In Harbor tasks, ask for the `DONE` marker in
+`instruction.md` if false-success reporting is needed.
+
+`dokimi agent replay` [free] reads the archived November 2026 pilot evidence
+and reports the historical weighted checker-success score alongside v1.5
+Usage when the rubric and coverage support it. The archive is supplied
+separately from Dokimi. Obtain access or a copy from the pilot owner. Pass the
+directory containing `axpilot/r2/tasks.json` and `axpilot/r2/scored2.json` for
+`--profile sklearnex`, or `tkm/tasks.py` and `tkm/runs/*/session.json` for
+`--profile toolkit-manager`. For sklearnex, every eligible manifest task
+counts toward planned coverage for each recorded agent, model and arm.
+For example, run
+`dokimi agent replay /path/to/pilot --profile sklearnex --json`.
+Exit 0 means replay read the archive successfully. Archived verdicts are
+under `data.sessions` in JSON output.
+
+After changing the runner, run `pytest tests/test_agent_run.py` and repeat the
+archived replay for each profile. Check the historical score and the measured
+rubric coverage separately.

@@ -1,0 +1,303 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""#1294: every CLI path parameter holds to ``docs/quickstart.md`` ("Exit codes") on a bad path.
+
+A missing, unreadable or malformed input file, or an output file that cannot be written, is a bad
+invocation (exit 2); a crash is exit 5. The cases come from ``cli.build_parser()`` (see
+``tests/cli_faults.py``), so a new command or option is covered with no new test. Each case runs
+in-process as ``cli.main`` runs it, offline: provider keys unset, every model call to a recording
+fake, ``PATH`` holding only ``git``. A command must exit with the code the quickstart gives, print
+no traceback, leave nothing behind, and make no model call before it refuses a path it cannot read.
+
+The failures known today are rows of ``tests/data/cli_fault_allowlist.txt``; the list only shrinks.
+A case the command answers in the same words as a good value is skipped as not reached, never passed.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import shutil
+from functools import cache
+from pathlib import Path
+
+import pytest
+
+from tests import cli_faults as faults
+from tests.cli_faults import Case, Param, Result
+
+ALLOWLIST = Path(__file__).parent / "data" / "cli_fault_allowlist.txt"
+PARAMS = faults.path_params()
+ROWS = faults.load_allowlist(ALLOWLIST)
+
+
+def _possible_cases(param: Param) -> set[str]:
+    """The case ids of ``param`` on any platform: a row for a case this platform drops is not stale."""
+    saved = faults.MODES_ENFORCED, faults.SYMLINKS_WORK
+    faults.MODES_ENFORCED = faults.SYMLINKS_WORK = True
+    try:
+        return {c.id for c in faults.cases(param)}
+    finally:
+        faults.MODES_ENFORCED, faults.SYMLINKS_WORK = saved
+
+
+@cache
+def _possible() -> set[str]:
+    return {i for ps in PARAMS.values() for p in ps for i in _possible_cases(p)}
+
+
+def _check_param(command: str, param: Param, rows: dict) -> tuple[list[str], bool]:
+    """The problems of one parameter, and whether any of its cases was reached."""
+    problems: list[str] = []
+    reached_any = False
+    good = faults.run(command, None, param)
+    crashed = "Traceback (most recent call last)" in good.err
+    good_row = rows.get((command, param.name, "good"))
+    if good_row and good_row[1] != "on":
+        good_row = None  # an inactive row is no exemption
+    if crashed and not good_row:
+        problems.append(f"{command} | {param.name} | good | a good value crashes: "
+                        f"{faults.fault_of(Case(param, 'good', True), good)}")
+    elif good_row and not crashed:
+        problems.append(f"{command} | {param.name} | good: a good value no longer crashes, delete its row")
+    for case in faults.cases(param):
+        row = rows.get((command, param.name, case.fault))
+        known = row if row and row[1] == "on" else None
+        result = faults.run(command, case)
+        if not faults.reached(result, good):
+            if known:
+                problems.append(f"{case.id}: the row is not reached (same answer as a good value), delete it")
+            continue
+        reached_any = True
+        fault = faults.fault_of(case, result)
+        if fault and not known:
+            problems.append(f"{case.id}: {fault}")
+        elif not fault and known:
+            problems.append(f"{case.id}: the case passes now, delete its row in tests/data/cli_fault_allowlist.txt")
+    return problems, reached_any
+
+
+def _problems(command: str) -> list[str]:
+    """Every break of the contract by ``command``, as a message that says how to fix it."""
+    rows = {(c, n, f): (reason, gate) for c, n, f, reason, gate in ROWS if c == command}
+    problems: list[str] = []
+    reached_any = False
+    for param in PARAMS[command]:
+        found, reached = _check_param(command, param, rows)
+        problems += found
+        reached_any = reached_any or reached
+    unreached = rows.get((command, "*", "unreached"))
+    if reached_any and unreached:
+        problems.append(f"{command} | * | unreached: a path parameter is reached now, delete the row")
+    if not reached_any and not unreached:
+        problems.append(f"{command}: no path parameter is reached; add a filler to FILLERS in tests/cli_faults.py "
+                        f"or a `{command} | * | unreached | why` row")
+    return problems
+
+
+@pytest.mark.parametrize("command", sorted(PARAMS))
+def test_a_bad_path_is_refused_as_the_quickstart_says(command):
+    """#1294: exit 2, no traceback, nothing left behind, no model call before the refusal."""
+    problems = _problems(command)
+    assert not problems, "\n" + "\n".join(problems)
+
+
+def test_every_row_of_the_allowlist_names_a_command_and_a_case():
+    """#1294: a row for a command, parameter or fault that no longer exists is stale."""
+    stale = []
+    for command, name, fault, _reason, _gate in ROWS:
+        if command not in PARAMS:
+            stale.append(f"{command} | {name} | {fault}: no command with a path parameter of that name")
+        elif name == "*":
+            if fault != "unreached":
+                stale.append(f"{command} | * | {fault}: a `*` row says `unreached`")
+        elif f"{command} | {name} | {fault}" not in _possible() and fault != "good":
+            stale.append(f"{command} | {name} | {fault}: no such case")
+        elif fault == "good" and name not in {p.name for p in PARAMS[command]}:
+            stale.append(f"{command} | {name} | good: no such parameter")
+    assert not stale, "\n" + "\n".join(stale)
+
+
+def test_the_names_kept_by_hand_still_name_a_command_and_an_option():
+    """#1294: the fillers, paths that are not paths, roles, confined options and own exit codes live in
+    tests/cli_faults.py; a rename of a command or option fails here, on the pull request that renames it."""
+    known = faults.commands()
+    stale = []
+    for table in (faults.FILLERS, faults.ROLES, faults.GOOD_CONTENT, faults.GOOD_TREE):
+        stale += [f"{c} {o}" for (c, o) in table if c not in known or o not in faults.options_of(c)]
+    for pair in (*faults.NOT_PATHS, *faults.CONFINED, *faults.PATHS):
+        if pair[0] not in known or pair[1] not in faults.options_of(pair[0]):
+            stale.append(" ".join(pair))
+    stale += [c for c in (*faults.OWN_CODES, *faults.DOCUMENTED) if c not in known]
+    assert not stale, f"no such command or option: {stale}"
+
+
+def test_the_commands_the_docs_name_most_often_reach_a_path_parameter():
+    """#1294: a documented command with only unreached rows would hide a bad path from the contract."""
+    unreached = {c for c, name, _f, _r, _g in ROWS if name == "*"}
+    assert not [c for c in faults.DOCUMENTED if c not in PARAMS or c in unreached]
+
+
+def test_a_case_is_made_for_each_role(monkeypatch):
+    """#1294: a file reader gets the file faults, a directory reader the directory ones, a writer its own."""
+    monkeypatch.setattr(faults, "SYMLINKS_WORK", True)
+    monkeypatch.setattr(faults, "MODES_ENFORCED", True)
+    def faults_of(role: str, *, structured: bool = False, confined: bool = False) -> list[str]:
+        return [c.fault for c in faults.cases(Param("c", "--p", False, role, structured, confined))]
+
+    reader = faults_of("file-reader")
+    assert {"missing", "directory", "dangling-link", "link-out-of-root", "dotdot", "absolute"} <= set(reader)
+    assert "empty" not in reader and "empty" in faults_of("file-reader", structured=True)
+    assert "directory" not in faults_of("dir-reader") and "not-a-directory" in faults_of("dir-reader")
+    assert "dotdot" not in faults_of("dir-reader") and "dotdot" in faults_of("dir-reader", confined=True)
+    assert set(faults_of("file-writer")) <= {"directory", "unwritable-parent"}
+    assert set(faults_of("dir-writer")) <= {"not-a-directory", "unwritable-parent"}
+
+
+_CASE = Case(Param("repo scan", "source", True, "dir-reader", False, False), "missing", True)
+
+
+@pytest.mark.parametrize(("result", "expected"), [
+    (Result(2, "", "Error: no such directory\n", 0, []), ""),
+    (Result(5, "", "Traceback (most recent call last):\nOSError: boom\n", 0, []), "exit 5 with a traceback (OSError: boom)"),
+    (Result(0, "", "", 0, []), "exit 0, nothing on stderr"),
+    (Result(0, "", "warning\n", 0, []), "exit 0"),
+    (Result(1, "", "Error\n", 1, []), "exit 1 after a model call"),
+    (Result(2, "", "Error\n", 1, []), "a model call before the refusal"),
+    (Result(2, "", "Error\n", 0, ["root/out.json"]), "exit 2 but leaves root/out.json behind"),
+])
+def test_the_judge_names_what_broke_the_contract(result, expected):
+    """#1294: each break of the contract is named, and a clean refusal is not."""
+    assert faults.fault_of(_CASE, result) == expected
+
+
+def test_a_shape_that_may_be_accepted_may_not_crash():
+    """#1294: a JSON list, `null` or string may be accepted or refused, never crash the command."""
+    lenient = Case(Param("repo scan", "--x", False, "file-reader", True, False), "json-list", False)
+    assert faults.fault_of(lenient, Result(0, "", "", 0, [])) == ""
+    assert faults.fault_of(lenient, Result(2, "", "Error\n", 0, [])) == ""
+    assert faults.fault_of(lenient, Result(5, "", "Traceback (most recent call last):\nKeyError: 'a'\n", 0, [])).startswith("exit 5")
+
+
+def test_a_command_with_its_own_exit_codes_may_exit_1():
+    """#1294: `repo run` and `eval check` also exit 1 on an input refusal (docs/quickstart.md)."""
+    own = Case(Param("repo run", "--manifest", False, "file-reader", False, False), "missing", True)
+    assert faults.fault_of(own, Result(1, "", "✗ no manifest\n", 0, [])) == ""
+    assert faults.fault_of(_CASE, Result(1, "", "✗\n", 0, [])) == "exit 1"
+
+
+def test_a_row_for_the_other_side_of_python_3_14_is_off(tmp_path):
+    """#1294: `python <3.14:` and `python >=3.14:` rows apply on those interpreters only."""
+    path = tmp_path / "rows.txt"
+    path.write_text("a | b | missing | python <3.14: x\nc | d | missing | python >=3.14: y\ne | f | missing | z\n",
+                    encoding="utf-8")
+    gates = {row[0]: row[4] for row in faults.load_allowlist(path)}
+    assert sorted(gates.values()) == ["off", "on", "on"] and gates["e"] == "on" and gates["a"] != gates["c"]
+
+
+def test_eval_score_reference_is_held_to_the_contract():
+    """#1294: a file parameter named only by its JSON help (`--answers`, `--questions`, `-o`) is found."""
+    names = {p.name for p in PARAMS.get("eval score reference", [])}
+    assert {"--answers", "--questions", "-o"} <= names
+
+
+@pytest.mark.parametrize("command", ["report eval", "report generate"])
+def test_a_command_with_a_filler_refused_first_reaches_each_of_its_path_parameters(command):
+    """#1294: a filler `{}` for `--eval` is refused first ("holds no evaluations"), hiding the other parameters."""
+    unreached = []
+    for param in PARAMS[command]:
+        good = faults.run(command, None, param)
+        if not any(faults.reached(faults.run(command, c), good) for c in faults.cases(param)):
+            unreached.append(param.name)
+    assert not unreached, unreached
+
+
+def test_trace_consistency_is_held_to_the_contract():
+    """#1294: a file named by its `JSON` or `YAML` metavar, or by an operand `traces`, is a path parameter."""
+    names = {p.name for p in PARAMS.get("trace consistency", [])}
+    assert {"--outcomes", "--contract"} <= names
+
+
+def _digest() -> str:
+    keys = sorted(f"{c} | {n} | {f}" for c, n, f, _r, _g in ROWS)
+    return hashlib.sha256("\n".join(keys).encode()).hexdigest()[:12]
+
+
+def test_the_allowlist_only_shrinks():
+    """#1294: a row added to the allowlist needs `ALLOWLIST_ROWS` raised in the same change, where review sees it."""
+    assert _digest() == faults.ALLOWLIST_DIGEST, (
+        f"the rows differ from ALLOWLIST_DIGEST in tests/cli_faults.py: set it to {_digest()!r}, and ALLOWLIST_ROWS "
+        f"to {len(ROWS)}; a row swapped for another is a new known failure, which needs a reviewer's say")
+    assert len(ROWS) == faults.ALLOWLIST_ROWS, (
+        f"{len(ROWS)} rows, ALLOWLIST_ROWS is {faults.ALLOWLIST_ROWS}: lower it when rows are deleted; "
+        "a new row is a new known failure, which needs a reviewer's say")
+
+
+def test_report_summary_refuses_an_absent_input_with_exit_2_only():
+    """#1294: docs/quickstart.md gives `repo run` and `eval check` exit 1 beside 2, not `report summary`."""
+    case = Case(Param("report summary", "inputs", True, "file-reader", True, False), "missing", True)
+    assert faults.fault_of(case, Result(1, "", "missing input\n", 0, [])) == "exit 1"
+
+
+def test_a_good_row_that_no_longer_crashes_is_stale():
+    """#1294: a `good` row is checked like any other: it fails once the good value stops crashing."""
+    param = next(p for p in PARAMS["report summary"] if p.name == "inputs")
+    rows = {("report summary", "inputs", "good"): ("formerly crashed", "on")}
+    problems, _ = _check_param("report summary", param, rows)
+    assert any("no longer crashes" in p for p in problems)
+
+
+def test_an_inactive_good_row_does_not_hide_a_crashing_good_value(monkeypatch):
+    """An off row (another interpreter's crash) is no exemption on this one."""
+    param = next(p for p in PARAMS["report summary"] if p.name == "inputs")
+    real = faults.run
+
+    def run(command, case, param=None):
+        if case is None:
+            return Result(5, "", "Traceback (most recent call last)\nboom", 0, [])
+        return real(command, case, param)
+
+    monkeypatch.setattr(faults, "run", run)
+    rows = {("report summary", "inputs", "good"): ("crashed elsewhere", "off")}
+    problems, _ = _check_param("report summary", param, rows)
+    assert any("a good value crashes" in p for p in problems)
+
+
+def test_a_path_named_by_its_default_or_its_second_spelling_is_found():
+    """#1294: `docs check --spec` has only a path default; `-o/--out` is a writer by its second spelling."""
+    assert "--spec" in {p.name for p in PARAMS["docs check"]}
+    assert "--candidate" in {p.name for p in PARAMS["docs compare"]}
+    for command in ("eval import", "eval score reference"):
+        out = next(p for p in PARAMS[command] if p.name == "-o")
+        assert out.role.endswith("writer"), (command, out.role)
+
+
+def test_the_normaliser_reads_a_windows_temporary_path():
+    """#1294: two runs that differ only in their temporary directory give the same answer on Windows too."""
+    one = Result(2, "", "Error: no spec C:\\Users\\a\\Temp\\dokimi-faults-x1\\root\\s.yaml\n", 0, [])
+    two = Result(2, "", "Error: no spec C:\\Users\\a\\Temp\\dokimi-faults-y2\\root\\s.yaml\n", 0, [])
+    assert not faults.reached(one, two)
+
+
+def test_a_run_without_symlinks_still_finds_git_and_cleans_up(monkeypatch, tmp_path):
+    """#1294: where a symlink cannot be made the run copies `git` and still removes its temporary directory."""
+    def refuse(self, *_a, **_k):
+        raise OSError("A required privilege is not held by the client")
+
+    monkeypatch.setattr(Path, "symlink_to", refuse)
+    monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
+    found = []
+    monkeypatch.setattr(faults.cli, "main", lambda: found.append(shutil.which("git")))
+    faults.run("repo scan", None)
+    assert found and found[0] and Path(found[0]).name.startswith("git")
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_run_ignores_an_inherited_response_cache(monkeypatch, tmp_path):
+    """#1294: `DOKIMI_RESPONSE_CACHE` would hide a model request and write outside the sandbox."""
+    seen = []
+    monkeypatch.setenv("DOKIMI_RESPONSE_CACHE", str(tmp_path))
+    monkeypatch.setattr(faults.cli, "main", lambda: seen.append(os.environ.get("DOKIMI_RESPONSE_CACHE")))
+    faults.run("repo scan", None)
+    assert seen == [None]
