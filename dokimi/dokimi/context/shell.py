@@ -291,6 +291,7 @@ class _Cases:
         self.depths: list[int] = []
         self.patterns: list[bool] = []  # per open block: reading patterns (after `in` or `;;`), not an arm's commands
         self.command = True
+        self.headed: list[bool] = []  # per open block: its header's `in` was read
         self.first = False  # the last word read was the `in` that opens a block's patterns: an `esac` next is no pattern
         self.timing = False  # the last word read was a command-position `time`: `-p` keeps the command position
         self.tests: list[int] = []  # the depth of each `[[ ... ]]` open, where `case` is an operand (not in a `$(...)` nested in it)
@@ -318,11 +319,13 @@ class _Cases:
         elif self.command and word == "case" and after in " \t\n" and not self.reading_patterns(d):  # a pattern `case` is a word
             self.depths.append(d)
             self.patterns.append(True)
+            self.headed.append(False)
         elif (self.command or first) and word == "esac" and self.depths[-1:] == [d] and after in " \t\n;&|<>)`":
             self.depths.pop()  # `first`: `case x in esac` has no arm, and the first word after `in` ends it
             self.patterns.pop()
-        elif word == "in" and self.depths[-1:] == [d] and self.patterns[-1]:
-            self.first = True
+            self.headed.pop()
+        elif word == "in" and self.depths[-1:] == [d] and self.patterns[-1] and not self.headed[-1]:
+            self.first = self.headed[-1] = True  # only the header's `in`: a pattern named `in` is a word
         self.command = self.command and (word in _AFTER_KEYWORD or (timing and word == "-p"))
         return m.end()
 
@@ -354,7 +357,7 @@ class _Cases:
         in_case = bool(self.depths) and self.depths[-1] == d
         pattern = self.reading_patterns(d)  # a `|` here separates patterns
         self.command = ch in ";&(\n`" or (ch == "|" and not pattern) or (self.command and ch.isspace()) or (ch == ")" and in_case)
-        if ch == ")" and self.depths[-1:] == [d - 1]:
+        if ch == ")" and self.depths[-1:] == [d - 1] and d not in self.subs:  # not the `)` of a `$(` nested in an arm
             self.command = True  # after a pattern `(x)` a command word follows
         if ch == ")" and pattern:
             self.patterns[-1] = False
@@ -393,8 +396,8 @@ def _substitution_end(text: str, j: int, drops: list[int]) -> int:
             quote, blank = ("" if ch == quote else quote), False
             j += 1
             continue  # a parenthesis in a string is no closer
-        elif ch == "$" and text[j + 1:j + 2] == "'":
-            j, blank = _ansi_c_end(text, j), False
+        elif ch == "$" and text[j + 1:j + 2] in ("'", "{"):  # `${v%%(*}` is read whole: its parenthesis is no substitution's
+            j, blank = (_ansi_c_end if text[j + 1] == "'" else _param_end)(text, j), False
             continue
         elif ch in "'\"":
             quote, blank = ch, False  # mutation-ok[flip-bool]: the next character is read inside the quote and sets blank itself

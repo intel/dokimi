@@ -228,6 +228,20 @@ def test_a_case_after_a_pipe_in_an_arm_is_a_command_word():
     assert shell._mask(command) == "echo SUBST && rm y"
 
 
+@pytest.mark.parametrize("command", [
+    "echo $(case x in x) echo a; case y in y) echo b;; esac;; z) echo c;; esac) > out.txt && rm y",
+    "echo $(case x in in|esac) echo inner;; esac) > out.txt && rm y",
+    "echo $(case x in x) :;; in|esac) echo inner;; esac) > out.txt && rm y",
+    "echo $(case x in x) echo $(printf x) case ignored;; esac) > out.txt && rm y",
+    "echo $(printf '%s' ${name%%(*}) > out.txt && rm y",
+])
+def test_review_of_1450_the_readers_end_the_substitution_at_its_own_paren(command):
+    """A single ``;`` before a nested ``case``; a pattern named ``in``; an arm's nested ``$(...)`` before a ``case`` word; a ``(`` in ``${...}``."""
+    assert shell._mask(command) == "echo SUBST > out.txt && rm y"
+    assert written_files(command) == ["out.txt"]
+    assert [sep for _, sep in split_commands(command)] == ["&&", ""]
+
+
 @pytest.mark.parametrize("command, file", [
     ("sed -i s/a/b/ f", "f"), ("FOO=1 sed -i s/a/b/ f", "f"), ("sudo sed -i s/a/b/ f", "f"),
     ("env FOO=1 sed -i s/a/b/ f", "f"), ("uv run sed -i s/a/b/ f", "f"), ("sed --in-place s/a/b/ f", "f"),
