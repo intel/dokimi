@@ -561,3 +561,11 @@ def test_a_contract_uses_known_write_directories_and_counts_unknown_ones(steps, 
     result = profile([run], contract)["contract"]
     assert result["per_run"] == {"r": violations}
     assert result["inconclusive_runs"] == uncertain
+
+
+@pytest.mark.parametrize("separator, directory, change", [("||", None, ""), (";", None, ""), ("&&", "/w/sub", "add")])
+def test_function_definition_only_carries_cd_into_an_and_branch(separator, directory, change):
+    steps = (("Read", {"file_path": "/w/tests/a.py"}),
+             ("Bash", {"command": f"cd sub && f() {{ :; }} {separator} echo x > tests/a.py"}))
+    run = parse_run(_trace_in_workspace(*steps))
+    assert [(event.directory, event.change) for event in run.events if event.write] == [(directory, change)]

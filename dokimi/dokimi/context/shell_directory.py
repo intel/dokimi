@@ -57,16 +57,16 @@ class _WriteDirectories:
     def step(self, segment: str, separator: str) -> None:
         syntax = bare(segment)
         opens, closes = parens(segment)
-        if self.definition.contains(syntax, opens - closes):
-            self.previous = separator
-            return
-        track_bodies(self.bodies, syntax)
-        self.outer.extend([self.snapshot()] * opens)
-        self.move(segment, separator)
-        for _ in range(min(closes, len(self.outer))):
-            self.restore(self.outer.pop())
-        if self.moved and separator != "&&":
-            self.directory = None
+        in_definition = self.definition.contains(syntax, opens - closes)
+        if not in_definition:
+            track_bodies(self.bodies, syntax)
+            self.outer.extend([self.snapshot()] * opens)
+            self.move(segment, separator)
+            for _ in range(min(closes, len(self.outer))):
+                self.restore(self.outer.pop())
+        if not (self.definition.depth or self.definition.head or self.definition.subshell):
+            if self.moved and separator != "&&":
+                self.directory = None
         self.previous = separator
 
     def move(self, segment: str, separator: str) -> None:
