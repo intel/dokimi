@@ -37,7 +37,7 @@ from .graders.hidden_tests import HIDDEN_DIR, hidden_files
 from .host_spec import HostSpecError, parse_host
 from .process_metrics import Counter, parse_counter
 from .probes import validate_config
-from .source import RepoTree, SourceArgumentError, SourceError, _NoSuchPath
+from .source import GitTree, RepoTree, SourceArgumentError, SourceError, _NoSuchPath
 from .useful_spec import UsefulSpecError, parse_useful
 
 SCHEMA_VERSION = "repo_manifest.v1"
@@ -209,6 +209,8 @@ class RepoCheckReport:
     notes: list[str] = field(default_factory=list)
     # guidance file count per task base, filled when the bases were readable
     guidance_by_base: dict[str, int] | None = None
+    # a task patch link that no run can open (#1275): an input the command refuses, not a failed check
+    refused: bool = False
 
     @property
     def ok(self) -> bool:
@@ -455,11 +457,42 @@ def _check_guidance(tree: RepoTree, manifest: RepoManifest, report: RepoCheckRep
         matched = [f for f in files if match_glob(pattern, f)]
         if not matched:
             unmatched.append(pattern)
-        report.guidance_files.extend(m for m in matched if m not in report.guidance_files)
+        for m in matched:
+            if m in report.guidance_files:
+                continue
+            report.guidance_files.append(m)  # `repo reach` lists the ones it cannot follow, so the list keeps them
+            why = unreadable_guidance(tree, m)
+            if why:
+                report.warnings.append(f"guidance file not scanned: {m}: {why}")
     for pattern in manifest.also_scan:
         if not any(match_glob(pattern, f) for f in files):
             report.warnings.append(f"guidance/also_scan matches no file: {pattern}")
     return unmatched
+
+
+def unreadable_guidance(tree: RepoTree, path: str) -> str | None:
+    """Why a guidance glob match is no file to read (a link to a directory, a loop), or None (#1304)."""
+    try:
+        tree.resolve(path)  # as `repo scan` does
+    except (OSError, SourceError) as exc:  # a stat on an unsearchable directory raises PermissionError
+        return str(exc)
+    return None
+
+
+def _missing_patch(tree: RepoTree, path: str, patch: str) -> str:
+    """The message for a patch the tree has no file for; a path under a submodule says so (#1304)."""
+    if isinstance(tree, GitTree):
+        linked = tree.gitlinks()
+        real = path
+        try:
+            real = tree._follow(path)  # a directory link may lead into the submodule; its files are not listed
+        except SourceError:
+            pass
+        for parent in [*reversed(PurePosixPath(real).parents), *reversed(PurePosixPath(path).parents)]:
+            if parent.as_posix() in linked:
+                return (f"patch file does not exist: {patch}: {parent.as_posix()} is a submodule, "
+                        "and its contents are not part of the commit")
+    return f"patch file does not exist: {patch}"
 
 
 def _check_tasks(tree: RepoTree, manifest: RepoManifest, files: list[str], report: RepoCheckReport) -> None:
@@ -527,6 +560,25 @@ def _read_task_json(tree: RepoTree, where: str) -> tuple[Any, str]:
         return None, f"cannot read task.json: {exc}"
 
 
+def _patch_file_problem(tree: RepoTree, task_dir: str, patch: str) -> tuple[str, bool] | None:
+    """What stops a run from opening ``patch``, or None; the flag is true for a link the run refuses. As
+    ``_task_file`` in ``workspace.py`` (#1275): the file the path names, links followed, must be a file inside the
+    task directory."""
+    path = f"{task_dir}/{patch}"
+    try:
+        if not tree.is_file(path):
+            return _missing_patch(tree, path, patch), False
+        target = tree.resolve(path)
+        real_dir = tree.resolve(task_dir, dirs=True)  # the task directory may itself be reached through a link
+    except (OSError, SourceError) as exc:  # a link that leaves the repository (also past its own name), dangles or loops
+        # only an escape is a refusal; a dangling or looping link is an ordinary error, reported with the error's own
+        # words (``GitTree`` raises the same SourceArgumentError for a dangling link, so the type cannot tell them apart)
+        return f"patch {patch!r}: {exc}", str(exc).startswith("path escapes the repository: ")
+    if not target.startswith(f"{real_dir}/"):
+        return f"patch {patch!r} is not a file in the task directory: it links to {target}", True
+    return None
+
+
 def _check_task(tree: RepoTree, task_dir: str, report: RepoCheckReport) -> None:
     name = PurePosixPath(task_dir).name
     where = f"{task_dir}/task.json"
@@ -564,8 +616,9 @@ def _check_task(tree: RepoTree, task_dir: str, report: RepoCheckReport) -> None:
         problem = _path_problem(patch)
         if problem:
             problems.append(f"patch {patch!r}: {problem}")
-        elif not tree.is_file(f"{task_dir}/{patch}"):
-            problems.append(f"patch file does not exist: {patch}")
+        elif found := _patch_file_problem(tree, task_dir, patch):
+            problems.append(found[0])
+            report.refused = report.refused or found[1]
     grader = raw.get("grader")
     if isinstance(grader, str) and grader.startswith(BUILTIN_PREFIX):
         problems += _builtin_problems(tree, task_dir, raw, grader[len(BUILTIN_PREFIX):])

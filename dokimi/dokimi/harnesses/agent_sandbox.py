@@ -234,7 +234,61 @@ class AgentWorkspace:
             return True, exc
 
     def cleanup(self) -> None:
-        shutil.rmtree(self.root, ignore_errors=True)
+        """Remove the root, never raising (it runs in ``finally`` paths): a directory the agent made unlistable or
+        read-only is made searchable and writable first; a tree that is still there is logged with the reason."""
+        if _can_unlock():
+            try:
+                root = _open_searchable(str(self.root), None)
+                try:
+                    _unlock_below(root)
+                finally:
+                    os.close(root)
+            except (OSError, RecursionError):  # gone, or not ours to change: rmtree below reports what stays
+                pass
+        try:
+            shutil.rmtree(self.root)
+        except FileNotFoundError:
+            pass
+        except OSError as exc:
+            _LOG.warning("work tree %s was not removed: %s", self.root, exc)
+
+
+def _can_unlock() -> bool:
+    """Whether the repair can run here: a directory opens without following a link, lists by descriptor and is named
+    for ``chmod`` by ``/proc/self/fd`` (Linux with procfs; not Windows, macOS or a container without ``/proc``)."""
+    return (hasattr(os, "O_NOFOLLOW") and hasattr(os, "O_DIRECTORY") and os.scandir in os.supports_fd
+            and os.path.isdir("/proc/self/fd"))
+
+
+def _open_searchable(name: str, dir_fd: Optional[int]) -> int:
+    """Open the directory *name* (under *dir_fd*) without following a link and make that opened directory ``0o700``.
+
+    The mode is set through the descriptor, not the path, so a directory swapped for a link meanwhile is never
+    chmod-ed: the open fails on the link (``O_NOFOLLOW``), and the change lands on the directory that was opened.
+    ``O_PATH`` opens a directory with no read permission; ``/proc/self/fd`` names it for ``chmod``.
+    """
+    flags = os.O_NOFOLLOW | os.O_DIRECTORY | getattr(os, "O_CLOEXEC", 0)
+    held = os.open(name, getattr(os, "O_PATH", os.O_RDONLY) | flags, dir_fd=dir_fd)
+    try:
+        os.chmod(f"/proc/self/fd/{held}", 0o700)
+        return os.open(".", os.O_RDONLY | flags, dir_fd=held)
+    finally:
+        os.close(held)
+
+
+def _unlock_below(fd: int) -> None:
+    """Make every directory under the open directory *fd* searchable and writable, links not followed."""
+    with os.scandir(fd) as entries:
+        names = [e.name for e in entries if e.is_dir(follow_symlinks=False)]
+    for name in names:
+        try:
+            child = _open_searchable(name, fd)
+            try:
+                _unlock_below(child)
+            finally:
+                os.close(child)
+        except OSError:  # gone since the listing, or replaced by a link: the siblings still get their turn
+            continue
 
 
 def default_forbidden(task_path: Path, skill_dirs: Iterable[Path] = (),

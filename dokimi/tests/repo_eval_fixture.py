@@ -105,9 +105,12 @@ if action == "tamper":  # leave state for the grader: a .pth in HOME, and an fsm
     with open(cwd / ".git" / "config", "a") as f:
         f.write("[core]\n\tfsmonitor = " + str(hook) + "\n")
 if action != "idle":  # idle: the agent starts and ends without a tool call
-    lines.append({"type": "assistant", "message": {"model": answered, "content": [
+    first = {"model": answered, "content": [
         {"type": "tool_use", "id": "t1", "name": "Edit",
-         "input": {"file_path": os.environ.get("FAKE_CONTAINER_CWD", str(cwd)) + "/src/calc.py"}}]}})
+         "input": {"file_path": os.environ.get("FAKE_CONTAINER_CWD", str(cwd)) + "/src/calc.py"}}]}
+    if os.environ.get("FAKE_USAGE"):  # the first main-thread call is measured: the message id of the Agent call below
+        first["id"] = "msg_1"
+    lines.append({"type": "assistant", "message": first})
     lines.append({"type": "user", "message": {"content": [  # the edit succeeded: a hit needs its result (rc 0)
         {"type": "tool_result", "tool_use_id": "t1", "is_error": False, "content": "ok"}]}})
 if os.environ.get("FAKE_PROCESS"):  # a guidance read and one build command, for the process metrics
