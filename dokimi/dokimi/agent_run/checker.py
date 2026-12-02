@@ -65,11 +65,14 @@ def check(task: TaskSpec, workspace: Path, venv: Path, home: Path, trace: Path, 
     env = {**session_env(home, venv), "PYTHONDONTWRITEBYTECODE": "1", "PYTEST_ADDOPTS": "-p no:cacheprovider"}
     # -P protects module lookup for this interpreter without changing imports in checker subprocesses.
     if argv[0] == names["{python}"]:
-        for index, arg in enumerate(argv[1:], 1):
-            if arg == "-m":
+        options = iter(enumerate(argv[1:], 1))
+        for index, arg in options:
+            if arg.startswith("-m"):
                 argv.insert(index, "-P")
                 break
-            if arg in {"-c", "-", "--"} or not arg.startswith("-"):
+            if arg in {"-X", "-W", "--check-hash-based-pycs"}:
+                next(options, None)
+            elif arg.startswith("-c") or arg in {"-", "--"} or not arg.startswith("-"):
                 break
     try:
         done = runner(argv, cwd=workspace, timeout=float(task.verifier.get("timeout_sec", 120)),
