@@ -144,17 +144,29 @@ def test_a_link_at_the_virtual_manifest_path_does_not_hide_its_code_target(tmp_p
     assert _status(data, "real_name") == "ok"
 
 
-def test_a_pinned_commit_with_an_outside_manifest_file_reads_the_code_at_the_manifest_path(tmp_path, capsys):
-    files = {k: v for k, v in TREE.items() if k != MANIFEST}
-    root = _write(tmp_path / "repo", {**files, "AGENTS.md": "Use `real_name`.\n"})
-    outside = _write(tmp_path / "outside", {"scan.yaml": TREE[MANIFEST]}) / "scan.yaml"
+def _commit(root: Path) -> str:
     git = ["git", "-C", str(root)]
     subprocess.run([*git, "init", "-q"], check=True)
     subprocess.run([*git, "add", "-A"], check=True)
     subprocess.run([*git, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init"], check=True)
-    sha = subprocess.run([*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+    return subprocess.run([*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+
+
+def test_a_pinned_commit_with_an_outside_manifest_file_reads_the_code_at_the_manifest_path(tmp_path, capsys):
+    files = {k: v for k, v in TREE.items() if k != MANIFEST}
+    root = _write(tmp_path / "repo", {**files, "AGENTS.md": "Use `real_name`.\n"})
+    outside = _write(tmp_path / "outside", {"scan.yaml": TREE[MANIFEST]}) / "scan.yaml"
+    sha = _commit(root)
     data = _scan(capsys, f"{root}@{sha}", "--manifest-file", str(outside), manifest=("--manifest", "src/real.py"))
     assert _status(data, "real_name") == "ok"
+
+
+def test_a_pinned_commit_skips_its_manifest_without_manifest_file_and_reads_it_as_code_with_the_flag(tmp_path, capsys):
+    root = _write(tmp_path / "repo", {**TREE, "AGENTS.md": "Use `repo_manifest`.\n"})
+    sha = _commit(root)
+    assert _status(_scan(capsys, f"{root}@{sha}"), "repo_manifest") == "unresolved_identifier"
+    data = _scan(capsys, f"{root}@{sha}", manifest=("--manifest-file", str(root / MANIFEST), "--manifest", MANIFEST))
+    assert _status(data, "repo_manifest") == "ok"
 
 
 def test_a_deeply_nested_data_file_is_read_as_code(tmp_path, capsys):
