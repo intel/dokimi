@@ -12,7 +12,7 @@ from dokimi.ingest.chunker import chunk_text
 from dokimi.ingest.loader import discover_markdown, load_docs
 from dokimi.metrics import coverage, freshness_lite, readability
 from dokimi.metrics.example_runner import ExampleResult, ExecutionPolicy, score_examples
-from dokimi.gate.score_gate import check_gate
+from dokimi.gate.score_gate import check_gate, read_score_gate
 from dokimi.runner.spec import load_spec, select_docs
 from dokimi.runner.manifest import build_run_manifest
 
@@ -52,6 +52,7 @@ def _load_spec(spec_path: Path) -> dict:
     if missing:
         raise RuntimeError(f"Spec missing required fields ({', '.join(missing)}): {spec_path}")
 
+    read_score_gate(data, "soft")
     return data
 
 

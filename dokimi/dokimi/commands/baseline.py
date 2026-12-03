@@ -49,7 +49,7 @@ def _read_eval(path: str) -> Tuple[bytes, Dict[str, Any]]:
     return raw, _json_object(path, data)
 
 
-def _baseline_manifest() -> Dict[str, Any]:
+def baseline_index() -> Dict[str, Any]:
     """Load or create the baseline manifest; a corrupt one is an :class:`InputError`."""
     manifest_path = BASELINES_DIR / "manifest.json"
     if not manifest_path.exists():
@@ -74,11 +74,11 @@ def _save_manifest(manifest: Dict[str, Any]) -> None:
 
 def _compute_summary(eval_data: Dict[str, Any]) -> Dict[str, Any]:
     """Extract key stats from an eval file."""
-    from dokimi.records import BASELINE, CONTEXT, records
+    from dokimi.records import ASK, BASELINE, CONTEXT, records
 
     evals = records(eval_data.get("evaluations", []), source="evaluations", kind="evaluations")
-    # Unscored arms stay out of the means, as in the trust gate.
-    valid = [e for e in evals if e.delta is not None
+    # Unscored arms stay out of the means, as in the trust gate; ask questions are graded by their own rubric.
+    valid = [e for e in evals if e.expected_outcome != ASK and e.delta is not None
              and e.score(CONTEXT) is not None and e.score(BASELINE) is not None]
     if not valid:
         return {}
@@ -208,7 +208,7 @@ def cmd_baseline_save(args: argparse.Namespace) -> None:
     from datetime import datetime, timezone
 
     eval_path = Path(args.from_eval)
-    manifest = _baseline_manifest()  # first: a corrupt manifest fails fast and leaves no orphan file
+    manifest = baseline_index()  # first: a corrupt manifest fails fast and leaves no orphan file
     raw, eval_data = _read_eval(args.from_eval)
     product = args.product or eval_data.get("product", "unknown")
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%f")
@@ -258,7 +258,7 @@ def _remove_copy(copy: Path) -> None:
 
 def cmd_baseline_list(args: argparse.Namespace) -> None:
     """List all saved baselines."""
-    manifest = _baseline_manifest()
+    manifest = baseline_index()
     baselines = manifest.get("baselines", [])
     product_filter = getattr(args, "product", None)
 
@@ -298,7 +298,7 @@ def _pick_entry(args: argparse.Namespace, baselines: list, eval_data: dict) -> d
 
 def _manifest_entry(args: argparse.Namespace, eval_data: dict) -> Tuple[dict, dict]:
     """The manifest entry ``--baseline`` names (the latest for the product when it names none), and the eval it holds."""
-    manifest = _baseline_manifest()
+    manifest = baseline_index()
     baselines = manifest.get("baselines", [])
 
     if not baselines:
@@ -312,7 +312,7 @@ def _manifest_entry(args: argparse.Namespace, eval_data: dict) -> Tuple[dict, di
 def _has_entry(name: str) -> bool:
     """Whether the manifest holds an entry saved under ``name``: one saved as ``baseline:NAME`` before that prefix
     named a runs baseline is still read by its name."""
-    return any(b["name"] == name for b in _baseline_manifest()["baselines"])
+    return any(b["name"] == name for b in baseline_index()["baselines"])
 
 
 def _pointed_entry(ref: str) -> Tuple[dict, dict]:
@@ -383,12 +383,15 @@ def cmd_baseline_compare(args: argparse.Namespace) -> None:
     else:
         entry, baseline_data = _manifest_entry(args, eval_data)
 
-    from dokimi.records import records
+    from dokimi.records import ASK, records
 
     # Read both record lists before the model checks: a malformed file is an InputError (exit 2), not the --strict verdict.
-    baseline_records = records(baseline_data.get("evaluations", []), source=entry["path"], kind="evaluations")
+    # Ask questions are graded by their own rubric: the compare and the regression gate see the answer rows only.
+    baseline_records = [e for e in records(baseline_data.get("evaluations", []), source=entry["path"], kind="evaluations")
+                        if e.expected_outcome != ASK]
     baseline_evals = {e.key: e for e in baseline_records}
-    current_evals = records(eval_data.get("evaluations", []), source=str(eval_path), kind="evaluations")
+    current_evals = [e for e in records(eval_data.get("evaluations", []), source=str(eval_path), kind="evaluations")
+                     if e.expected_outcome != ASK]
 
     _report_model_checks(args, entry, baseline_data, eval_data)
 

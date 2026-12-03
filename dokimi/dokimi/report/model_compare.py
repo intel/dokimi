@@ -36,7 +36,7 @@ from pathlib import Path
 from typing import Any
 
 from dokimi import atomic_write, process_io
-from dokimi.records import Record, arm_answers, arm_names, arm_scores, profile_prompt_digests, read
+from dokimi.records import ASK, Record, arm_answers, arm_names, arm_scores, profile_prompt_digests, read
 from dokimi.eval.judge_context import PROTOCOL_MIXED as JUDGE_CONTEXT_MIXED
 from dokimi.eval import finite_delta, stats as arm_stats
 from dokimi.eval.arm_summary import pooled_spend_fields
@@ -442,7 +442,7 @@ def extract_scores(
         if not isinstance(baseline_arm, str) or not baseline_arm:
             return []
 
-        for evaluation in _section(run_data, "evaluations"):
+        for evaluation in (e for e in _section(run_data, "evaluations") if e.expected_outcome != ASK):
             qid = evaluation.question_id
             if not evaluation.conditions or baseline_arm not in evaluation.conditions:
                 continue
@@ -491,7 +491,7 @@ def extract_scores(
         if not isinstance(baseline_arm, str) or not baseline_arm:
             return []
 
-        for answer in _section(run_data, "answers"):
+        for answer in (a for a in _section(run_data, "answers") if a.expected_outcome != ASK):
             qid = answer.question_id
             arms = answer.conditions
             if baseline_arm not in arms or len(arms) < 2:
@@ -905,10 +905,10 @@ def _adjusted_significance(
             sigs[run_id] = None
     # The arms' own correction, so the two verdicts cannot drift; a run with no p, or under the floor rule, stays out.
     family = [sig for rid in run_ids if (sig := sigs[rid])]
-    arm_stats._apply_correction(family, correction=correction, label="runs")
+    arm_stats.apply_correction(family, correction=correction, label="runs")
     # Correct on the exact p-values, then round: 3 * round(0.016666, 4) is 0.0501. Runs compared, not family_tested: the multiplier leaves floor-bound runs out.
     tested = sum(sig["p"] is not None for sig in family)
-    return {rid: sig and arm_stats._finalize(sig) for rid, sig in sigs.items()}, tested
+    return {rid: sig and arm_stats.finalize_result(sig) for rid, sig in sigs.items()}, tested
 
 
 def _significance_row(run_id: str, sig: dict) -> str:
