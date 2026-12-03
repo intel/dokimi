@@ -310,7 +310,8 @@ def _refuse_files_in_a_run(args: argparse.Namespace) -> None:
 
     if args.out_dir is None:
         return
-    refuse_taken(Path(args.out_dir))
+    if not args.dry_run:
+        refuse_taken(Path(args.out_dir))
     for flag, path in (("--out", args.out_json), ("--items-out", args.items_out)):
         if path is None:
             continue
