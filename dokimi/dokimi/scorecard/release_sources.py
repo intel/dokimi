@@ -5,7 +5,9 @@
 
 from __future__ import annotations
 
+import os
 import re
+import stat
 from collections.abc import Iterator
 from html.parser import HTMLParser
 from pathlib import Path
@@ -13,6 +15,8 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
+
+_SOURCE_LIMIT = 4 * 1024 * 1024
 
 
 class EvidenceError(RuntimeError):
@@ -37,6 +41,8 @@ def declared_sources(spec: dict[str, Any]) -> Iterator[tuple[str, str]]:
 
 def source_url(target: str) -> bool:
     """Distinguish HTTP(S) evidence from local paths and reject malformed targets."""
+    if "\0" in target:
+        raise EvidenceError("FAIL", "source must not contain a NUL character")
     if "://" not in target and not target.lower().startswith(("http:", "https:")):
         return False
     try:
@@ -63,11 +69,33 @@ def read_source(target: str, base: Path, *, accept: str = "text/html, text/plain
         if response.status_code != 200:
             raise EvidenceError("INCONCLUSIVE", f"source returned HTTP {response.status_code}")
         return response.text
+    return _read_local_source(base / target)
+
+
+def _require_regular(info: os.stat_result) -> None:
+    if not stat.S_ISREG(info.st_mode):
+        raise EvidenceError("FAIL", "local source must be a regular file")
+    if info.st_size > _SOURCE_LIMIT:
+        raise EvidenceError("INCONCLUSIVE", "source exceeds the evidence size limit")
+
+
+def _read_local_source(path: Path) -> str:
     try:
-        return (base / target).read_text(encoding="utf-8-sig")
+        _require_regular(path.stat())
+        # If another process swaps in a pipe between stat and open, opening must still return.
+        flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+        with os.fdopen(os.open(path, flags), "rb") as handle:
+            _require_regular(os.fstat(handle.fileno()))
+            data = handle.read(_SOURCE_LIMIT + 1)
     except FileNotFoundError as exc:
         raise EvidenceError("FAIL", "source does not exist") from exc
-    except (OSError, UnicodeError) as exc:
+    except OSError as exc:
+        raise EvidenceError("INCONCLUSIVE", "source could not be read as text") from exc
+    if len(data) > _SOURCE_LIMIT:
+        raise EvidenceError("INCONCLUSIVE", "source exceeds the evidence size limit")
+    try:
+        return data.decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
+    except UnicodeError as exc:
         raise EvidenceError("INCONCLUSIVE", "source could not be read as text") from exc
 
 
