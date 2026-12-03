@@ -71,7 +71,7 @@ def test_free_control_check_gates_coverage_and_expires_after_checker_change(task
     blocked = Run([task], [Agent("codex", "m")], Route("litellm", None, "LITELLM_KEY"),
                   "host", 1, tmp_path / "blocked").execute()
     assert blocked["controls"]["tasks"][0]["wrong"] == "PASS"
-    assert blocked["sessions"][0]["reason"] == "checker did not pass both controls"
+    assert blocked["sessions"][0]["reason"] == "checker controls FAIL (good PASS, wrong PASS)"
 
 
 def test_proposal_skips_covered_and_out_of_scope_needs(task, tmp_path):
@@ -363,3 +363,10 @@ def test_host_controls_can_prepare_an_agent_install(task):
     )
     [row] = check_controls([task], "host")["tasks"]
     assert (row["status"], row["good"], row["wrong"]) == ("PASS", "PASS", "FAIL")
+
+
+def test_unrun_controls_report_the_reason_in_session(task, tmp_path):
+    task.metadata.pop("source")
+    blocked = Run([task], [Agent("codex", "m")], Route("litellm", None, None),
+                  "host", 1, tmp_path / "blocked").execute()
+    assert blocked["sessions"][0]["reason"] == "checker controls FAIL: missing or invalid metadata.source"

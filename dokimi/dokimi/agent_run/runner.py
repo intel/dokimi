@@ -67,9 +67,9 @@ class Run:
         except FileExistsError as exc:
             raise InputError(f"output directory already exists: {self.output}") from exc
         controls = check_controls(self.tasks, "host" if self.mode == "host" else "docker", runner=self.runner)
-        accepted = {row["task"]: row["task_digest"] for row in controls["tasks"] if row["status"] == "PASS"}
+        control_rows = {row["task"]: row for row in controls["tasks"]}
         cells = itertools.product(self.tasks, self.agents, range(1, self.repeats + 1))
-        rows = [self.session(task, agent, rep, adapters.get(agent.name), index, accepted.get(task.name))
+        rows = [self.session(task, agent, rep, adapters.get(agent.name), index, control_rows[task.name])
                 for index, (task, agent, rep) in enumerate(cells, 1)]
         return {"mode": self.mode, "repeats": self.repeats, "sessions": rows,
                 "usage": usage_summary(rows, self.repeats), "controls": controls}
@@ -100,21 +100,21 @@ class Run:
             raise InputError(f"{task.name}: timeouts must be positive finite numbers")
 
     def session(self, task: TaskSpec, agent: Agent, rep: int, adapter: Adapter | None, session_id: int,
-                control_digest: str | None) -> dict[str, Any]:
+                control: dict[str, Any]) -> dict[str, Any]:
         result_dir = self.output / f"session-{session_id:05d}"
         result_dir.mkdir()
         start = time.monotonic()
         try:
             with tempfile.TemporaryDirectory(prefix="dokimi-agent-", ignore_cleanup_errors=True) as scratch:
                 tmp = Path(scratch)
-                if control_digest is None:
-                    row = inconclusive("checker did not pass both controls")
-                elif task_control_digest(task.path) != control_digest:
+                if control["status"] != "PASS":
+                    row = inconclusive(_control_failure_reason(control))
+                elif task_control_digest(task.path) != control["task_digest"]:
                     row = inconclusive("task files changed after checker controls")
                 elif adapter is None:
                     row = self._container(task, agent, tmp, result_dir)
                 else:
-                    row = self._host(task, agent, adapter, tmp, result_dir, control_digest)
+                    row = self._host(task, agent, adapter, tmp, result_dir, control["task_digest"])
         except Unavailable as exc:
             row = inconclusive(str(exc))
         except (OSError, RuntimeError):
@@ -205,6 +205,13 @@ class Run:
         if evidence["transcript"]:
             evidence["transcript"] = f"{output.name}/{evidence['transcript']}"
         return evidence
+
+
+def _control_failure_reason(control: dict[str, Any]) -> str:
+    status = f"checker controls {control['status']}"
+    if "reason" in control:
+        return f"{status}: {control['reason']}"
+    return f"{status} (good {control['good']}, wrong {control['wrong']})"
 
 
 def _prompt(task: TaskSpec) -> str:
