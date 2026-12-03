@@ -192,3 +192,39 @@ def test_bad_source_url_is_input_error_before_any_checks(tmp_path, spec, monkeyp
     assert caught.value.code == 2
     assert "docs_files/llms.txt" in capsys.readouterr().err
     assert not calls
+
+
+@pytest.mark.parametrize("alias", ["direct", "symlink", "hardlink", "rejected"])
+def test_report_cannot_replace_or_remove_a_local_source(tmp_path, spec, monkeypatch, capsys, alias):
+    import os
+
+    out = tmp_path / "report.json"
+    evidence = tmp_path / "guide.md"
+    if alias == "direct":
+        out = evidence
+    elif alias == "symlink":
+        try:
+            out.symlink_to(evidence)
+        except OSError:
+            pytest.skip("creating a symlink needs privileges on this host")
+    elif alias == "hardlink":
+        try:
+            os.link(evidence, out)
+        except OSError:
+            pytest.skip("hard links are unavailable on this filesystem")
+    else:
+        evidence = out.with_name(out.name + ".rejected")
+        (tmp_path / "guide.md").rename(evidence)
+        spec["pages"][0]["markdown"] = evidence.name
+    specfile = tmp_path / "spec.json"
+    save_artifact("release_check_spec", spec, specfile)
+    original = evidence.read_bytes()
+    monkeypatch.setattr("sys.argv", ["dokimi", "release", "check", str(specfile), "--out", str(out)])
+    calls = []
+    monkeypatch.setattr("dokimi.scorecard.release.checks", lambda *args: calls.append(args))
+    with pytest.raises(SystemExit) as caught:
+        cli.main()
+    assert caught.value.code == 2
+    assert "would overwrite" in capsys.readouterr().err
+    assert not calls
+    assert evidence.read_bytes() == original

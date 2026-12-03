@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import sys
+from collections.abc import Iterable
 from argparse import Namespace
 from pathlib import Path
 
@@ -16,19 +17,39 @@ from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE
 from dokimi.utils import InputError
 
 
+def _same_file(left: Path, right: Path) -> bool:
+    if left.resolve() == right.resolve():
+        return True
+    try:
+        return left.samefile(right)
+    except OSError:
+        return False
+
+
+def _protect_inputs(out: Path, inputs: Iterable[Path]) -> None:
+    rejected = out.with_name(out.name + ".rejected")
+    for source in inputs:
+        for target in (out, rejected):
+            if _same_file(target, source):
+                raise InputError(f"--out would overwrite or remove release check input {source} via {target}")
+
+
 def _check(args: Namespace) -> None:
     from dokimi.scorecard.release import checks
     from dokimi.scorecard.release_sources import EvidenceError, declared_sources, source_url
 
     spec = load_artifact("release_check_spec", args.spec)
+    base = args.spec.resolve().parent
+    inputs = [args.spec]
     for field, target in declared_sources(spec):
         try:
-            source_url(target)
+            if not source_url(target):
+                inputs.append(base / target)
         except EvidenceError as exc:
             raise InputError(f"{args.spec}: {field}: {exc}") from None
-    if args.out and args.out.resolve() == args.spec.resolve():
-        raise InputError("--out would overwrite the specification")
-    evidence = checks(spec, args.spec.resolve().parent)
+    if args.out:
+        _protect_inputs(args.out, inputs)
+    evidence = checks(spec, base)
     if args.out:
         with exit_on_unwritable(args.out):
             data = save_artifact("release_check", evidence, args.out)
