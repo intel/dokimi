@@ -960,24 +960,6 @@ def test_cost_totals_survive_an_unrepresentable_price():
     assert _live_cost(rows) == {"spent_usd": 0.25, "calls": 2, "priced": False}
 
 
-def test_task_fingerprint_mismatch_keeps_metering_and_skips_checker(tmp_path, monkeypatch):
-    monkeypatch.setenv("LITELLM_KEY", "test-route-credential")
-    task = _task(tmp_path / "tasks")
-
-    def execute(argv, **kwargs):
-        if argv[1:3] == ["-m", "venv"]:
-            return _done(argv)
-        assert argv[0] == "claude", "changed task must not reach the checker"
-        (task.path / "modified").write_text("new input", encoding="utf-8")
-        return _done(argv, {"type": "result", "total_cost_usd": 0.25, "num_turns": 1})
-
-    data = Run([task], [Agent("claude-code", "m")], Route("litellm", None, None),
-               "host", 2, tmp_path / "runs", runner=execute).execute()
-    first, second = data["sessions"]
-    assert first["reason"] == "task files changed during the session" and first["cost_usd"] == 0.25
-    assert second["reason"] == "task files changed after checker controls" and second["cost_usd"] is None
-
-
 @pytest.mark.parametrize(("flags", "module_flag"), [(None, None), ([], "-m"), ([], "-um"),
                                                    (["-X", "dev"], "-m"), (["-W", "default"], "-m")])
 def test_checker_import_and_cache_configuration(tmp_path, flags, module_flag):

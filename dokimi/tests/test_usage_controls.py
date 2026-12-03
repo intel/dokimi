@@ -5,9 +5,10 @@ import json
 
 import pytest
 
+from dokimi import process
 from dokimi.agent_run.adapters import Route
 from dokimi.agent_run.authoring import propose
-from dokimi.agent_run.controls import check_controls
+from dokimi.agent_run.controls import check_controls, task_control_digest
 from dokimi.agent_run.runner import Agent, Run
 from dokimi.artifacts import save_artifact
 from dokimi.commands.eval_coverage import _controlled
@@ -188,3 +189,26 @@ def test_missing_source_and_container_are_distinct_gate_outcomes(task, monkeypat
     task.metadata.pop("source")
     [row] = check_controls([task], "docker")["tasks"]
     assert row["status"] == "FAIL" and row["source"] is None
+
+
+def test_task_fingerprint_mismatch_keeps_metering_and_skips_checker(task, tmp_path, monkeypatch):
+    from dokimi.agent_run import adapters, runner
+
+    monkeypatch.setattr(adapters, "_WINDOWS", False)
+    monkeypatch.setenv("LITELLM_KEY", "test-route-credential")
+    report = {"tasks": [{"task": task.name, "status": "PASS", "task_digest": task_control_digest(task.path)}]}
+    monkeypatch.setattr(runner, "check_controls", lambda *args, **kwargs: report)
+
+    def execute(argv, **kwargs):
+        if argv[1:3] == ["-m", "venv"]:
+            return process.Completed(tuple(argv), 0)
+        assert argv[0] == "claude", "changed task must not reach the checker"
+        (task.path / "modified").write_text("new input", encoding="utf-8")
+        trace = b'{"type":"result","total_cost_usd":0.25,"num_turns":1}'
+        return process.Completed(tuple(argv), 0, trace)
+
+    data = Run([task], [Agent("claude-code", "m")], Route("litellm", None, None),
+               "host", 2, tmp_path / "runs", runner=execute).execute()
+    first, second = data["sessions"]
+    assert first["reason"] == "task files changed during the session" and first["cost_usd"] == 0.25
+    assert second["reason"] == "task files changed after checker controls" and second["cost_usd"] is None
