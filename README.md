@@ -13,6 +13,12 @@ Find out whether your agent's skills, documentation and repository instructions 
 
 ![The same eval set runs on agent A as it is and on agent B with one change; the same grader scores both, and the difference with its p-value decides](dokimi/docs/assets/readme/ab-test.png)
 
+## What did the skill teach this model?
+
+Dokimi asks the same question with and without the skill. Compare the answers to see which claims helped, which the model already knew, and which deserve a closer look.
+
+[![Four possible outcomes for a claim: the skill improves the answer, the model already knows it, the model still misses it, or the answer gets worse.](dokimi/docs/assets/readme/novelty-outcomes.png)](dokimi/docs/skill-novelty.md)
+
 ## Explore what Dokimi can measure
 
 | [What did the skill teach?](dokimi/docs/features/skills.md#07-what-did-the-skill-teach) | [Will the agent pick the right skill?](dokimi/docs/features/discovery.md#14-will-it-choose-the-right-skill) |
