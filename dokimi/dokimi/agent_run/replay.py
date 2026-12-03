@@ -68,10 +68,10 @@ def _sklearnex_cell(rows: list[dict[str, Any]], task: dict[str, Any], archive: P
     if len(rows) > 3 or not counts.keys() <= {1, 2, 3}:
         raise ValueError("invalid pilot repeat index or count")
     unused = iter(sorted({1, 2, 3} - counts.keys()))
-    seen: dict[int, list[dict[str, Any]]] = defaultdict(list)
+    seen: dict[int | None, list[dict[str, Any]]] = defaultdict(list)
     result = []
     for row, label in zip(rows, labels, strict=True):
-        previous = seen[label] if label is not None else []
+        previous = seen[label]
         data = {key: value for key, value in row.items() if key != "run"}
         if data in previous:
             raise ValueError("duplicate pilot session")
