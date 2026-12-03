@@ -982,7 +982,6 @@ def _difficulty_lines(run_ids: list[str], all_run_scores: dict[str, list[dict]],
             groups[s["difficulty"]][run_id].append(s)
     if not groups:
         return []
-    # Adapt header to single-arm vs multi-arm scenario
     if has_treatment:
         header = "| Difficulty | N | " + " | ".join(f"{fmt.cell(rid)} context | {fmt.cell(rid)} Δ" for rid in run_ids) + " |"
         separator = "|---|---:|" + "|".join([" :---: | :---: "] * len(run_ids)) + "|"
