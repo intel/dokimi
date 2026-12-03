@@ -339,21 +339,21 @@ class Scan:
         return [x for x in self.by_name.get(name, []) if not is_dir or self._is_dir(x)]
 
     def _submodule_or_action(self, name: str, cands: list[str]) -> tuple[str, str] | None:
-        """``unresolved`` for a path into a submodule, else ``ok`` for a used Action no candidate holds, else ``None``.
+        """``unresolved`` for a submodule path, else ``ok`` for a used Action, else :func:`.workflows.github_own` read by :meth:`_as_branch`.
 
         The Action is one a workflow step uses as ``uses: <name>@<ref>``, named here without the ref, or as a
         local ``uses: ./<name>`` (a claim ``./<name>`` finds only a local use, ``<name>`` either, see :func:`.workflows.local_key`); the
         submodule verdict comes first, as the snapshot does not hold what the name may be there. A name
         whose directory the tree holds at the root (``tools/gone`` beside ``tools/`` or a link ``tools`` to one) is a path.
         """
-        sub = self.submodule_of(cands)
-        if sub:
+        if sub := self.submodule_of(cands):
             return "unresolved", f"inside the submodule {sub}, which this snapshot does not hold"
-        used = None
-        if self._reads_as_action(name, cands):
+        used, as_action = None, self._reads_as_action(name, cands)
+        if as_action:
             users = workflows.action_users(self)
             used = users.get(workflows.local_key(name)) if name.startswith("./") else users.get(name) or users.get(workflows.local_key(name))
-        return ("ok", f"used by {used}") if used else None
+        own = None if used else workflows.github_own(name, as_action, self._unread_note(name, cands))
+        return ("ok", f"used by {used}") if used else own and self._as_branch(name, own)
 
     def _as_branch(self, name: str, verdict: tuple[str, str]) -> tuple[str, str]:
         """``ok`` for an ``unresolved`` path a name or pattern of :mod:`.branches` names, else ``verdict``.
