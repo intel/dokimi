@@ -39,7 +39,11 @@ def _control_tasks(args: Namespace) -> list[TaskSpec]:
 
 def configure_controls_options(parser: ArgumentParser) -> None:
     """Detect self-check options, including explicit repeats of their effective defaults."""
-    defaults = {dest: parser.get_default(dest) for dest in ("docker", "jobs", "manifest")}
+    defaults = {
+        "docker": parser.get_default("docker"),
+        "jobs": parser.get_default("jobs"),
+        "manifest": parser.get_default("manifest"),
+    }
     parser.set_defaults(**dict.fromkeys(defaults))
     kept = {"controls", "task", "out", "json", "mode", "help"}
     refused = tuple((action.option_strings[0], action.dest, action.default) for action in parser._actions
