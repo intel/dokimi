@@ -11,6 +11,7 @@ import re
 import sys
 import sysconfig
 import tempfile
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 from typing import Any, Callable
@@ -136,19 +137,27 @@ def _host_path() -> list[str]:
 def _quickstart_command(commands: list[str], workspace: Path, env: process.Env,
                         runner: process.Runner, shell: str | None) -> None:
     selected = shell or ("cmd" if os.name == "nt" else "sh")
+    phase = workspace / "quickstart-started"
+    env = replace(env, set={**env.set, "DOKIMI_RELEASE_PHASE": str(phase)})
+    install, quickstart = commands
     if selected == "cmd":
         script = workspace / "quickstart.cmd"
-        script.write_text(_cmd_script(commands), encoding="utf-8")
+        script.write_text(_cmd_script([install, '>"%DOKIMI_RELEASE_PHASE%" echo run', quickstart]), encoding="utf-8")
         argv = ["cmd", "/d", "/s", "/c", script.name]
     elif selected == "powershell":
         script = workspace / "quickstart.ps1"
-        script.write_text("\n".join(commands), encoding="utf-8-sig")
+        start = "[IO.File]::WriteAllText($env:DOKIMI_RELEASE_PHASE, 'run')"
+        script.write_text("\n".join([install, start, quickstart]), encoding="utf-8-sig")
         # Run the published commands in memory, as when pasted into a session.
         argv = ["powershell", "-NoProfile", "-NonInteractive", "-Command", _RUN_POWERSHELL]
     else:
-        argv = [selected, "-e", "-c", "\n".join(commands)]
+        argv = [selected, "-e", "-c", "\n".join([install, ': > "$DOKIMI_RELEASE_PHASE"', quickstart])]
     result = runner(argv, cwd=workspace, env=env, timeout=600)
-    _require_success(result, "documented install and quickstart")
+    if phase.is_file():
+        _require_success(result, "documented quickstart", infer_environment=False)
+    else:
+        _require_success(result, "documented install")
+        raise EvidenceError("FAIL", "install ended before the documented quickstart ran")
 
 
 def _cmd_script(commands: list[str]) -> str:
@@ -174,10 +183,10 @@ def _cmd_script(commands: list[str]) -> str:
     return "\n".join([*lines, ""])
 
 
-def _require_success(result: process.Completed, name: str) -> None:
+def _require_success(result: process.Completed, name: str, *, infer_environment: bool = True) -> None:
     if result.ok:
         return
-    if result.timed_out or _ENV_ERROR.search(result.stderr + result.stdout):
+    if result.timed_out or (infer_environment and _ENV_ERROR.search(result.stderr + result.stdout)):
         raise EvidenceError("INCONCLUSIVE", f"environment failed during {name}")
     raise EvidenceError("FAIL", f"{name} exited {result.returncode}")
 

@@ -34,12 +34,18 @@ def spec(tmp_path):
         "docs_files": {"llms.txt": "llms.txt", "llms-full.txt": "llms.txt"}}
 
 
+def _mark_quickstart(env):
+    if phase := env.set.get("DOKIMI_RELEASE_PHASE"):
+        Path(phase).touch()
+
+
 @pytest.mark.parametrize("wrong", [False, True])
 def test_release_controls_distinguish_opening_listing_retirement_and_workaround(tmp_path, spec, wrong):
     commands = []
 
     def run(argv, **kwargs):
         commands.append(argv)
+        _mark_quickstart(kwargs["env"])
         warning = b"DeprecationWarning: Use new-package instead\n" if "-W" in argv else b""
         return process.Completed(tuple(map(str, argv)), 0, stderr_bytes=warning)
 
@@ -51,7 +57,9 @@ def test_release_controls_distinguish_opening_listing_retirement_and_workaround(
     data = save_artifact("release_check", checks(spec, tmp_path, runner=run), tmp_path / "report.json")
     assert set(data["actions"].values()) == ({"FAIL"} if wrong else {"PASS"})
     if not wrong:
-        assert commands[1][-1] == 'printf "ready" > output\n\ntest "$(cat output)" = ready\n'
+        assert commands[1][-1] == (
+            'printf "ready" > output\n\n: > "$DOKIMI_RELEASE_PHASE"\ntest "$(cat output)" = ready\n'
+        )
     assert "ready" not in json.dumps(data)
 
 
@@ -70,6 +78,7 @@ def test_environment_failure_during_as_pasted_install_is_inconclusive(tmp_path, 
 
 def test_import_information_is_not_considered_a_retirement_warning(tmp_path, spec):
     def run(argv, **kwargs):
+        _mark_quickstart(kwargs["env"])
         return process.Completed(tuple(map(str, argv)), 0,
                                  stderr_bytes=b"Info: Package retired, see new-package\n" if "-W" in argv else b"")
 
@@ -98,7 +107,8 @@ def test_windows_quickstart_runs_both_published_snippets_in_one_shell(tmp_path, 
     spec["retirements"] = []
     scripts = []
 
-    def run(argv, *, cwd, **kwargs):
+    def run(argv, *, cwd, env, **kwargs):
+        _mark_quickstart(env)
         if argv[0] == shell:
             if shell == "powershell":
                 assert "-Command" in argv and "-File" not in argv
@@ -259,6 +269,7 @@ def test_release_check_keeps_host_proxy_and_locale(tmp_path, spec, monkeypatch):
 
     def run(argv, *, env, **kwargs):
         environments.append(env.resolve())
+        _mark_quickstart(env)
         return process.Completed(tuple(map(str, argv)), 0)
 
     assert checks(spec, tmp_path, runner=run)["actions"]["1"] == "PASS"
@@ -285,7 +296,8 @@ def test_quickstart_does_not_pick_up_host_venv_commands(tmp_path, spec, monkeypa
 def test_retirement_install_and_import_use_the_fresh_interpreter(tmp_path, spec):
     commands = []
 
-    def run(argv, *, cwd, **kwargs):
+    def run(argv, *, cwd, env, **kwargs):
+        _mark_quickstart(env)
         if "install" in argv or "-W" in argv:
             commands.append((Path(argv[0]), cwd))
         warning = b"DeprecationWarning: Use new-package instead\n" if "-W" in argv else b""
@@ -318,7 +330,8 @@ def test_cmd_quickstart_checks_each_complete_command(tmp_path, spec):
     (tmp_path / "guide.md").write_text('```\nfirst ^\nmore\nsecond\n```\n\n```\nthird\n```\n', encoding="utf-8")
     scripts = []
 
-    def run(argv, *, cwd, **kwargs):
+    def run(argv, *, cwd, env, **kwargs):
+        _mark_quickstart(env)
         if argv[0] == "cmd":
             scripts.append((cwd / "quickstart.cmd").read_text(encoding="utf-8"))
         return process.Completed(tuple(map(str, argv)), 0)
@@ -327,3 +340,17 @@ def test_cmd_quickstart_checks_each_complete_command(tmp_path, spec):
     [script] = scripts
     assert "first ^\nmore\nif" in script
     assert "\nsecond\nif" in script
+
+
+@pytest.mark.skipif(not shutil.which("sh"), reason="this quickstart documents a POSIX shell")
+@pytest.mark.parametrize("install", ["true", "exit 0"])
+def test_quickstart_cannot_hide_product_errors_or_skip_the_run(tmp_path, spec, install):
+    spec["retirements"] = []
+    (tmp_path / "guide.md").write_text(
+        f'```sh\n{install}\n```\n\n```sh\necho "Error: connection refused while calling the product server" >&2\nexit 1\n```\n',
+        encoding="utf-8",
+    )
+    report = checks(spec, tmp_path)
+    assert report["actions"]["1"] == "FAIL"
+    expected = "documented quickstart exited 1" if install == "true" else "ended before the documented quickstart ran"
+    assert expected in report["items"][0]["reason"]
