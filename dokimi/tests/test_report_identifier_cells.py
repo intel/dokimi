@@ -152,3 +152,14 @@ def test_delivery_arm_names():
     md = render_delivery(data)
     _assert_rows_whole(md)
     assert r"| a\|b |" in md
+
+
+def test_delivery_arm_name_keeps_its_other_characters_as_they_were():
+    data = {
+        "mode": "scan", "date": "2026-12-02",
+        "identity": {"profile": "p", "artifact": "a", "model": "m"},
+        "summary": {},
+        "observations": [{"task": "t", "arm": "a&b<c", "repeat": 1, "outcome": "ok"}],
+        "reproduce": "true",
+    }
+    assert "| a&b<c | 1 | ok |" in render_delivery(data)
