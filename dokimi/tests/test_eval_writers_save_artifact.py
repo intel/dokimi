@@ -34,7 +34,7 @@ def _run_id(monkeypatch):
 
 def _assert_saved_with_envelope(path, version, payload_key):
     data = json.loads(path.read_text(encoding="utf-8"))
-    assert list(data)[:3] == ["schema_version", "run_id", "dokimi_version"]
+    assert list(data)[:4] == ["schema_version", "run_id", "dokimi_version", "dokimi_commit"]
     assert (data["schema_version"], data["run_id"], data["dokimi_version"]) == (
         version,
         "r4-run",
