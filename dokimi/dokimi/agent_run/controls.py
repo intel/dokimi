@@ -18,7 +18,7 @@ from dokimi.harnesses.registry import create_harness
 from dokimi.harnesses.tasks import FORMAT_TBENCH_V1, TaskSpec, load_task
 from dokimi.utils import InputError, tree_digest
 
-from .checker import SYSTEM_ENV, check, refuse_workspace_checker, session_env
+from .checker import SYSTEM_ENV, check, refuse_workspace_checker, session_env, venv_bin
 from .container import assess_container
 
 TASK_SOURCES = ("real", "modified real", "synthetic")
@@ -104,10 +104,20 @@ def _host_fixture(task: TaskSpec, source: Path, runner: process.Runner) -> str:
         home, workspace, venv = tmp / "home", tmp / "workspace", tmp / "venv"
         home.mkdir()
         shutil.copytree(source, workspace)
-        env = process.Env.only(SYSTEM_ENV, session_env(home, venv))
-        setup = runner([sys.executable, "-m", "venv", str(venv)], cwd=workspace, timeout=120, env=env)
-        if not setup.ok:
+        agent_venv = workspace / ".dokimi-venv"
+        if agent_venv.exists() or agent_venv.is_symlink():
             return "INCONCLUSIVE"
+        for environment in (agent_venv, venv):
+            env = process.Env.only(SYSTEM_ENV, session_env(home, environment))
+            if not runner([sys.executable, "-m", "venv", str(environment)], cwd=workspace, timeout=120, env=env).ok:
+                return "INCONCLUSIVE"
+        setup = workspace / "control_setup.py"
+        if setup.is_file():
+            python = venv_bin(agent_venv) / ("python.exe" if os.name == "nt" else "python")
+            env = process.Env.only(SYSTEM_ENV, session_env(home, agent_venv))
+            if not runner([str(python), str(setup)], cwd=workspace, timeout=120, env=env).ok:
+                return "INCONCLUSIVE"
+            setup.unlink(missing_ok=True)
         trace = tmp / "transcript.jsonl"
         fixture = workspace / trace.name
         if fixture.is_file():

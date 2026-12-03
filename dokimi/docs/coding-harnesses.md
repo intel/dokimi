@@ -1470,6 +1470,12 @@ and `controls/wrong/`. If the checker needs command evidence, place a
 `transcript.jsonl` alongside each control's files. The verifier receives
 that fixture via `{transcript}` outside the workspace. Write one control
 that should pass and one realistic incorrect solution that should fail.
+Each host control gets a fresh `.dokimi-venv/` in its copied workspace. For
+an Install control, place a `control_setup.py` in the control directory. The
+runner executes this trusted setup with that virtual environment's Python
+from the copied workspace before starting the checker. A failed setup makes
+the control inconclusive. The checker still gets its own interpreter via
+`{python}`.
 A Docker task uses its oracle for the good control and
 `controls/wrong/solve.sh` for the incorrect solution. Both run through the
 same verifier. Harbor agent runs use the Docker controls.
