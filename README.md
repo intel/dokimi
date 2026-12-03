@@ -21,15 +21,15 @@ Dokimi asks the same question with and without the skill. Compare the answers to
 
 ## Explore what Dokimi can measure
 
-| [What did the skill teach?](dokimi/docs/features/skills.md#07-what-did-the-skill-teach) | [Will the agent pick the right skill?](dokimi/docs/features/discovery.md#14-will-it-choose-the-right-skill) |
+| [Is our repository ready for coding agents?](dokimi/docs/start/repositories.md) | [Can we make our skill shorter without losing what matters?](dokimi/docs/features/skills.md#10-shorten-without-losing-value) |
 |---|---|
-| [![What did the skill teach?](dokimi/docs/assets/features/07-what-did-the-skill-teach.webp)](dokimi/docs/features/skills.md#07-what-did-the-skill-teach) | [![Will the agent pick the right skill?](dokimi/docs/assets/features/14-will-it-choose-the-right-skill.webp)](dokimi/docs/features/discovery.md#14-will-it-choose-the-right-skill) |
-| See which claims the model learned, already knew, still missed or answered worse after reading the skill. | Give it a real request and competing skills. Change a description and see which requests switch. |
+| [![Is our repository ready for coding agents?](dokimi/docs/assets/features/19-check-repository-claims.webp)](dokimi/docs/start/repositories.md) | [![Can we make our skill shorter without losing what matters?](dokimi/docs/assets/features/10-shorten-without-losing-value.webp)](dokimi/docs/features/skills.md#10-shorten-without-losing-value) |
+| Scan your repository for stale instructions and missing paths. Fix a finding, then check what guidance an agent actually loads. | Generate shorter versions automatically. Compare token savings and retained knowledge, then try the best candidate on your own tasks. |
 
-| [Does better guidance lead to better code?](dokimi/docs/features/experiments.md#05-run-real-coding-tasks) | [Can you trust the grader?](dokimi/docs/features/eval-design.md#30-can-the-grader-be-trusted) |
+| [Does our MCP docs server help agents answer users?](dokimi/docs/evaluating-treatments.md) | [Does our CLI help an agent finish the job?](dokimi/docs/features/experiments.md#05-run-real-coding-tasks) |
 |---|---|
-| [![Does better guidance lead to better code?](dokimi/docs/assets/features/05-run-real-coding-tasks.webp)](dokimi/docs/features/experiments.md#05-run-real-coding-tasks) | [![Can you trust the grader?](dokimi/docs/assets/features/30-can-the-grader-be-trusted.webp)](dokimi/docs/features/eval-design.md#30-can-the-grader-be-trusted) |
-| Run the same coding task with both versions of the instructions and let the task verifier check each result. | Give the grader a known failure and check whether it catches the mistake before you rely on its scores. |
+| [![Does our MCP docs server help agents answer users?](dokimi/docs/assets/features/02-bring-your-agent-context.webp)](dokimi/docs/evaluating-treatments.md) | [![Does our CLI help an agent finish the job?](dokimi/docs/assets/features/05-run-real-coding-tasks.webp)](dokimi/docs/features/experiments.md#05-run-real-coding-tasks) |
+| Run the same questions with and without documentation from your MCP server. Read the paired answers to see where retrieval helped. | Choose a task your CLI is meant to simplify. Run it in matched environments with and without the CLI, then use the same verifier to check the work. |
 
 **[Explore the full feature catalog →](dokimi/docs/features/README.md)** Follow an agent’s trace, compare models and harnesses, find untested rules or catch regressions in CI.
 
