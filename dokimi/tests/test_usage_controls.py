@@ -322,6 +322,23 @@ def test_coverage_output_cannot_modify_task_digest(task, tmp_path, monkeypatch, 
     assert not out.exists() and task_control_digest(task.path) == before
 
 
+
+def test_coverage_output_cannot_alias_a_task_file_by_hard_link(task, tmp_path, monkeypatch):
+    from dokimi import cli
+
+    checker = task.path / "check.py"
+    out = tmp_path / "coverage.json"
+    try:
+        out.hardlink_to(checker)
+    except (NotImplementedError, OSError):
+        pytest.skip("hard links unavailable")
+    original = checker.read_bytes()
+    monkeypatch.setattr("sys.argv", [*_coverage_argv(task, tmp_path), "--out", str(out)])
+    with pytest.raises(SystemExit, match="2"):
+        cli.main()
+    assert checker.read_bytes() == original
+
+
 def test_controlled_coverage_checks_labels_on_excluded_tasks(task, tmp_path, monkeypatch, capsys):
     from dokimi import cli
 

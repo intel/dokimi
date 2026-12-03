@@ -60,12 +60,16 @@ def _refuse_out_over_input(args: argparse.Namespace, root: Path, task_dirs: list
         # Sibling removal targets the link itself; writing can target the resolved path.
         locations = resolved_outputs | {p.parent.resolve() / p.name for p in outputs}
         touches_task = any(p.is_relative_to(task) for task in task_dirs for p in locations)
+        # save_artifact can update a hard-linked file in place through an outside alias.
+        linked_output = bool(task_dirs) and any(p.is_file() and p.stat().st_nlink > 1 for p in resolved_outputs)
         clobbers = bool(resolved_outputs & inputs)
     except (OSError, RuntimeError, ValueError) as exc:  # a symlink loop: Python 3.11/3.12 raise RuntimeError
         print(f"Error: cannot resolve {args.out}: {exc}", file=sys.stderr)
         sys.exit(EXIT_USAGE)
     if touches_task:
         raise InputError("--out must be outside the task directories when using --controls-report")
+    if linked_output:
+        raise InputError("--out and its rejected sibling must not be hard-linked when using --controls-report")
     if clobbers:
         raise InputError(f"--out would overwrite an input file: {args.out}")
 

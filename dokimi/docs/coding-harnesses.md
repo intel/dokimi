@@ -1485,7 +1485,9 @@ dokimi eval check ./evals --controls --mode host --out-dir results/controls --js
 dokimi eval coverage ./evals --graph need-graph.json --controls-report results/controls/eval-controls.json --min 0.7 --json
 ```
 
-Use `--mode docker` to check the container controls. Exit 1 indicates a
+Use `--mode docker` to check the container controls. `--controls` accepts
+`--task`, `--out-dir`, `--json` and `--mode`. Self-check options such as
+`--docker` require the ordinary `eval check` mode. Exit 1 indicates a
 failed control or missing task source. Exit 3 indicates an unavailable
 checker or environment. Exit 2 indicates invalid input. The recorded task
 fingerprint ties a result to the checker and its control fixtures. Coverage
