@@ -16,12 +16,10 @@ from typing import Any, Callable
 from urllib.parse import quote
 
 from dokimi import process
+from dokimi.agent_run.checker import SYSTEM_ENV
 
 from .release_sources import EvidenceError, fenced_block, page_lead, read_source
 
-_ENV = ("PATH", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "TMP", "TEMP", "TMPDIR", "LANG",
-        "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy",
-        "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE")
 _ENV_ERROR = re.compile(
     r"proxy\s*error|connecttimeout|connection (?:refused|timed out|broken)|certificate verify failed|"
     r"temporary failure in name resolution|could not resolve host|network is unreachable|"
@@ -89,11 +87,11 @@ def _venv(workspace: Path, runner: process.Runner) -> process.Env:
     home.mkdir()
     settings = {"HOME": str(home), "USERPROFILE": str(home), "PIP_NO_INPUT": "1", "PIP_DISABLE_PIP_VERSION_CHECK": "1",
                 "PYTHONNOUSERSITE": "1", "VIRTUAL_ENV": str(venv)}
-    env = process.Env.only(_ENV, settings)
+    env = process.Env.only(SYSTEM_ENV, settings)
     if not runner([sys.executable, "-m", "venv", str(venv)], cwd=workspace, env=env, timeout=120).ok:
         raise EvidenceError("INCONCLUSIVE", "could not create clean Python environment")
     bindir = venv / ("Scripts" if os.name == "nt" else "bin")
-    return process.Env.only(_ENV, {**settings, "PATH": str(bindir) + os.pathsep + os.environ.get("PATH", "")})
+    return process.Env.only(SYSTEM_ENV, {**settings, "PATH": str(bindir) + os.pathsep + os.environ.get("PATH", "")})
 
 
 def _quickstart_command(commands: list[str], workspace: Path, env: process.Env,

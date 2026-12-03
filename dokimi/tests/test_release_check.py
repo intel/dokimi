@@ -241,3 +241,20 @@ def test_release_report_directory_is_rejected_before_checking(tmp_path, spec, mo
     assert caught.value.code == 2
     assert "cannot write" in capsys.readouterr().err
     assert not calls
+
+
+def test_release_check_keeps_host_proxy_and_locale(tmp_path, spec, monkeypatch):
+    monkeypatch.setenv("ALL_PROXY", "http://proxy.example.org")
+    monkeypatch.setenv("all_proxy", "http://proxy.example.org")
+    monkeypatch.setenv("LC_ALL", "C")
+    spec["retirements"] = []
+    environments = []
+
+    def run(argv, *, env, **kwargs):
+        environments.append(env.resolve())
+        return process.Completed(tuple(map(str, argv)), 0)
+
+    assert checks(spec, tmp_path, runner=run)["actions"]["1"] == "PASS"
+    for env in environments:
+        assert env["ALL_PROXY"] == env["all_proxy"] == "http://proxy.example.org"
+        assert env["LC_ALL"] == "C"
