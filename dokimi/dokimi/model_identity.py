@@ -3,8 +3,8 @@
 
 """Model identity: whether two model ids are the same model, and the warnings for a judge that is the answerer or its vendor family.
 
-The vendor table (``vendor_of``) is the one ``dokimi.novelty.provenance`` has always used (``novelty/client.py`` keeps its own copy of main's table; reconciling the two is a follow-up). It lives here so the
-judge warning and the provenance record read one table.
+The judge warning and the provenance record share ``vendor_of``. The extractor–judge comparison
+in ``novelty/client.py`` still uses its own table.
 """
 
 from __future__ import annotations
@@ -201,29 +201,40 @@ def warn_judge_independence(
     return same
 
 
-# Substring of a lowercased model id -> vendor; first match wins. The CLI aliases
-# (opus, sonnet, haiku) are Claude models.
+# Recognized model-name prefixes and vendor prefixes on routed model IDs.
 _VENDOR_MARKERS = (
     ("claude", "anthropic"),
     ("anthropic", "anthropic"),
-    ("opus", "anthropic"),
-    ("sonnet", "anthropic"),
-    ("haiku", "anthropic"),
     ("gpt", "openai"),
+    ("chatgpt", "openai"),
+    ("o1", "openai"),
+    ("o3", "openai"),
+    ("o4", "openai"),
     ("openai", "openai"),
     ("grok", "xai"),
     ("xai", "xai"),
     ("gemini", "google"),
+    ("gemma", "google"),
     ("google", "google"),
     ("nemotron", "nvidia"),
     ("nvidia", "nvidia"),
     ("llama", "meta"),
     ("meta", "meta"),
+    ("mistral", "mistral"),
+    ("codestral", "mistral"),
+    ("ministral", "mistral"),
+    ("mixtral", "mistral"),
 )
 UNKNOWN_VENDOR = "unknown"
 
 
 def vendor_of(model: str | None) -> str:
     """The vendor a model id names (``us.anthropic.claude-...`` -> ``anthropic``), else ``unknown``."""
-    lowered = (model or "").lower()
-    return next((vendor for marker, vendor in _VENDOR_MARKERS if marker in lowered), UNKNOWN_VENDOR)
+    base, _ = _model_core(model or "")
+    _, slash, name = base.rpartition("/")
+    if not slash and name in llm_cli.CLAUDE_CLI.aliases:
+        return "anthropic"
+    for marker, vendor in _VENDOR_MARKERS:
+        if name == marker or (name.startswith(marker) and name[len(marker)] in "-.:@0123456789"):
+            return vendor
+    return UNKNOWN_VENDOR

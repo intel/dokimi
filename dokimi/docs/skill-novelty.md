@@ -1229,10 +1229,13 @@ number can be traced to what produced it:
 - `dokimi_version`, and `git_commit` when dokimi runs from a git checkout (`null` otherwise).
 - `artifact_digest` (the measured text's `ref_digest`) and `prompts_sha256`.
 - `answerer_model`, `judge_model` and `context_framing`.
-- `answerer_vendor` and `judge_vendor`, read off the model id (`claude`/`anthropic`, `gpt`/`openai`,
-  `grok`/`xai`, `gemini`/`google`, `nemotron`/`nvidia`, `llama`/`meta`, else `unknown`), and
-  `same_vendor`. A judge of the answerer's vendor is not refused, as the same model is
-  (`--allow-self-judge`); it is warned about on stderr and, in `analyze`, in `warnings`.
+- `answerer_vendor` and `judge_vendor`, read from recognized prefixes in the model name
+  (`claude`/`anthropic`, `gpt`/`chatgpt`/`openai`, `grok`/`xai`, `gemini`/`gemma`/`google`, `nemotron`/`nvidia`,
+  `llama`/`meta`, `mistral`/`codestral`/`ministral`/`mixtral`) or a standalone Claude CLI alias. A Hub
+  organization alone supplies no vendor. The fields use `unknown` when the name gives no match.
+  `same_vendor` is true when both models match the same vendor. A same-vendor judge triggers a
+  warning on stderr and, in `analyze`, in `warnings`. A same-model judge still requires
+  `--allow-self-judge`.
 
 `--judge2 MODEL` regrades a seeded `--judge2-frac` share (default 0.15) of the graded runs with a
 second judge (`--judge2-provider`, default the judge's provider) and writes `judge2`:

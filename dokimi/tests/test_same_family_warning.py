@@ -26,3 +26,16 @@ def test_two_unknown_vendors_get_no_extractor_warning():
     from dokimi.novelty import provenance
 
     assert provenance.extractor_vendor_warning("mymodel-a", "mymodel-b") is None
+
+
+def test_family_warnings_require_a_recognized_model_name(capsys):
+    from dokimi.novelty.provenance import extractor_vendor_warning
+
+    assert not warn_judge_independence("local", "magnum-opus-7b", "anthropic", "claude-sonnet-5-5")
+    assert capsys.readouterr().err == ""
+    assert extractor_vendor_warning("magnum-opus-7b", "claude-sonnet-5-5") is None
+
+    assert not warn_judge_independence("mistral", "mistral-large", "mistral", "mistral-small")
+    assert "mistral family" in capsys.readouterr().err
+    warning = extractor_vendor_warning("mistral-large", "mistral-small")
+    assert warning and "mistral models" in warning

@@ -4,4 +4,4 @@
 
 ### Changed
 
-- Identity helpers (`model_identity`, `same_model`, `same_evaluator`, `warn_judge_independence`) move to `dokimi.model_identity`; `dokimi.utils` re-exports them. No change to vendor matching.
+- Identity helpers (`model_identity`, `same_model`, `same_evaluator`, `warn_judge_independence`) move to `dokimi.model_identity` and remain available through `dokimi.utils`. The judge and extractor warnings and newly written novelty provenance identify vendors from model-name prefixes and standalone Claude CLI aliases, including Mistral model names.
