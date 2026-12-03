@@ -18,6 +18,12 @@ def _pair(qid: str, with_docs: float, without_docs: float) -> dict:
             "delta": with_docs - without_docs}
 
 
+def _row(lines: list[str], label: str) -> tuple[int, float, float, float]:
+    """The count, both means and the delta of the summary row named `label`, read cell by cell."""
+    cells = [c.strip().strip("*") for c in next(ln for ln in lines if ln.startswith(f"| {label} |")).strip("|").split("|")]
+    return int(cells[1]), float(cells[2]), float(cells[3]), float(cells[4])
+
+
 def _evaluations(prefix: str) -> list[dict]:
     return ([_pair(f"{prefix}{i:03d}", 80.0, 60.0) for i in (1, 2, 3)]
             + [_pair(f"gen-{i}", 50.0, 50.0) for i in (1, 2, 3)])
@@ -33,8 +39,8 @@ def test_report_eval_splits_golden_from_generated_for_a_prefix_with_or_without_a
     generate_report(str(path), str(md), str(qa))
 
     lines = md.read_text(encoding="utf-8").splitlines()
-    assert "| Golden (static) | 3 | 80.0 | 60.0 | **+20.0** |" in lines
-    assert "| Generated (dynamic) | 3 | 50.0 | 50.0 | **+0.0** |" in lines
+    assert _row(lines, "Golden (static)") == (3, 80.0, 60.0, 20.0)
+    assert _row(lines, "Generated (dynamic)") == (3, 50.0, 50.0, 0.0)
     sources = {r["question_id"]: r["source"] for r in json.loads(qa.read_text(encoding="utf-8"))["records"]}
     assert sources == {f"{prefix}001": "static", f"{prefix}002": "static", f"{prefix}003": "static",
                        "gen-1": "dynamic", "gen-2": "dynamic", "gen-3": "dynamic"}

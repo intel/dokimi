@@ -183,7 +183,7 @@ def fmt_question(text: str | None) -> str:
     return str(text).replace("\n", " ").replace("|", "\\|").strip()
 
 
-_STATIC_ID = re.compile(r"^(.+-Q)\d+$")
+_STATIC_ID_RE = re.compile(r"^(.+-Q)\d+$")
 
 
 def detect_static_prefix(evals):
@@ -192,7 +192,7 @@ def detect_static_prefix(evals):
     for e in evals:
         qid = e.question_id
         # Static questions look like 'onedal-Q001' or 'intel-performance-skills-Q001'.
-        m = _STATIC_ID.match(str(qid))
+        m = _STATIC_ID_RE.match(str(qid))
         if m:
             if e.expected_outcome != ASK:
                 return m.group(1)
