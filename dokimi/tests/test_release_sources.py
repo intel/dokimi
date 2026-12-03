@@ -90,3 +90,14 @@ def test_html_lead_uses_document_title_and_normalized_visible_words():
                "<body><main><p><svg><title>GitHub</title></svg>"
                "Install\n<code>example</code> now.</p></main></body></html>")
     assert release_sources.page_lead(content) == ("Old package", "Install example now.")
+
+
+@pytest.mark.parametrize("markdown", [
+    "  ```sh\n  echo ready\n  ```\n",
+    "```sh\necho ready\n````\n",
+    "```sh\r\necho ready\r\n```\r\n",
+])
+def test_release_markdown_fences_keep_published_order_and_contents(markdown):
+    markdown += "\n```\necho next\n```\n"
+    assert release_sources.fenced_block(markdown, 1) == "echo ready\n"
+    assert release_sources.fenced_block(markdown, 2) == "echo next\n"

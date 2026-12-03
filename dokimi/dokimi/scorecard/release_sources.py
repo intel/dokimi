@@ -16,9 +16,11 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
+from markdown_it import MarkdownIt
 
 _SOURCE_LIMIT = 4 * 1024 * 1024
 _SOURCE_TIMEOUT = 20.0
+_MARKDOWN = MarkdownIt("commonmark")
 
 
 class EvidenceError(RuntimeError):
@@ -195,7 +197,8 @@ def page_lead(content: str, lines: int = 5) -> tuple[str, str]:
 
 
 def fenced_block(content: str, index: int) -> str:
-    blocks = re.findall(r"^(`{3,}|~{3,})[^\n]*\n(.*?)^\1[ \t]*$", content, re.MULTILINE | re.DOTALL)
-    if not 1 <= index <= len(blocks):
-        raise EvidenceError("FAIL", f"document has no fenced block {index}")
-    return blocks[index - 1][1]
+    blocks = (token for token in _MARKDOWN.parse(content) if token.type == "fence")
+    for position, block in enumerate(blocks, start=1):
+        if index == position:
+            return block.content
+    raise EvidenceError("FAIL", f"document has no fenced block {index}")
