@@ -5,20 +5,22 @@
 
 from __future__ import annotations
 
+import os
 import sys
 from collections.abc import Iterable
 from argparse import Namespace
 from pathlib import Path
 
 from dokimi import cli_flags, cli_output
-from dokimi.artifacts import load_artifact, save_artifact, stamp
+from dokimi.artifacts import _write_target, load_artifact, save_artifact, stamp
+from dokimi.atomic_write import publishes_by_rename, tmp_sibling
 from dokimi.commands._output import exit_on_unwritable
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE
 from dokimi.utils import InputError
 
 
 def _same_file(left: Path, right: Path) -> bool:
-    if left.resolve() == right.resolve():
+    if os.path.realpath(left) == os.path.realpath(right):
         return True
     try:
         return left.samefile(right)
@@ -32,6 +34,21 @@ def _protect_inputs(out: Path, inputs: Iterable[Path]) -> None:
         for target in (out, rejected):
             if _same_file(target, source):
                 raise InputError(f"--out would overwrite or remove release check input {source} via {target}")
+
+
+def _prepare_output(out: Path) -> None:
+    """Probe the artifact writer's destination before running any checks."""
+    out.parent.mkdir(parents=True, exist_ok=True)
+    target = _write_target(out)
+    if target.is_dir():
+        raise IsADirectoryError("output is a directory")
+    if publishes_by_rename(target, replace_read_only=True):
+        probe = tmp_sibling(target)
+        with probe.open("xb"):
+            pass
+        probe.unlink()
+    elif not os.access(target, os.W_OK):
+        raise PermissionError("output is not writable")
 
 
 def _check(args: Namespace) -> None:
@@ -48,7 +65,11 @@ def _check(args: Namespace) -> None:
         except EvidenceError as exc:
             raise InputError(f"{args.spec}: {field}: {exc}") from None
     if args.out:
-        _protect_inputs(args.out, inputs)
+        try:
+            _protect_inputs(args.out, inputs)
+            _prepare_output(args.out)
+        except (OSError, ValueError) as exc:
+            raise InputError(f"cannot write {args.out}: {exc}") from None
     evidence = checks(spec, base)
     if args.out:
         with exit_on_unwritable(args.out):

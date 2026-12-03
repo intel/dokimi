@@ -228,3 +228,16 @@ def test_report_cannot_replace_or_remove_a_local_source(tmp_path, spec, monkeypa
     assert "would overwrite" in capsys.readouterr().err
     assert not calls
     assert evidence.read_bytes() == original
+
+
+def test_release_report_directory_is_rejected_before_checking(tmp_path, spec, monkeypatch, capsys):
+    specfile = tmp_path / "spec.json"
+    save_artifact("release_check_spec", spec, specfile)
+    monkeypatch.setattr("sys.argv", ["dokimi", "release", "check", str(specfile), "--out", str(tmp_path)])
+    calls = []
+    monkeypatch.setattr("dokimi.scorecard.release.checks", lambda *args: calls.append(args))
+    with pytest.raises(SystemExit) as caught:
+        cli.main()
+    assert caught.value.code == 2
+    assert "cannot write" in capsys.readouterr().err
+    assert not calls
