@@ -33,6 +33,7 @@
 --catalog
 --checklist
 --claude  # catalog trigger-probe (#217) adds it: backend choice has no registry concept yet
+--cli-preset  # skill novelty analyze|probe, catalog novelty: one named set of role models for signed-in CLIs; no registry concept yet
 --command-template
 --commits  # eval tasks generate --from history (#41) adds it: how many first-parent commits to read; no registry concept yet
 --competitors

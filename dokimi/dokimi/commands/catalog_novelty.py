@@ -431,8 +431,10 @@ def cmd_catalog_novelty(args: argparse.Namespace) -> None:
     from dokimi.commands.novelty_flags import arms_from_spec
     from dokimi.commands.novelty_run import usable_cache_dir
     from dokimi.novelty.client import SpendCap
+    from dokimi.novelty import cli_preset
     from dokimi.novelty.sweep import load_strata
 
+    cli_preset.apply(args)
     root = Path(args.root)
     strata = load_strata(Path(args.strata), args.stratum_column) if args.strata else None
     out_dir = Path(args.out_dir)
