@@ -31,6 +31,46 @@ _CHANGERS = frozenset({"set", "eval", "source"})  # a body naming one may change
 _SOURCES = frozenset({"source", "."})  # named by a body only as a command's word
 
 
+GROUP_OPEN = re.compile(r"(?:^|[\s;&|(])\{(?=\s|$)")  # a brace group opens: ``{`` as a word
+GROUP_CLOSE = re.compile(r"(?:^|\s)\}(?=\s|$|[;&|])")
+_FUNCTION_HEAD = re.compile(r"\s*(?:function\s+[^\s(){}]+(?:\s*\(\s*\))?|[^\s(){}=$`]+\s*\(\s*\))\s*")  # ``f()``, ``function f``
+_FUNCTION_DEF = re.compile(_FUNCTION_HEAD.pattern + r"\{(?=\s|$)")  # a definition opening its body: ``f() {``, ``function f {``
+# ``f() (`` or ``function f (`` (no ``()``: bash takes the ``(`` as the body's), a definition whose body is a subshell
+_SUBSHELL_HEAD = re.compile(r"\s*(?:function\s+)?[^\s(){}=$`]+\s*\(\s*\)\s*\(|\s*function\s+[^\s(){}]+\s*\((?!\s*\))")
+
+
+class FunctionDefinition:
+    """Tracks shell parts inside a function definition, which runs no commands."""
+
+    def __init__(self) -> None:
+        self.depth = 0
+        self.head = False
+        self.subshell = 0
+
+    def contains(self, text: str, paren_balance: int = 0) -> bool:
+        head, self.head = self.head, False
+        if self.subshell or (not self.depth and _SUBSHELL_HEAD.match(text)):
+            self.subshell = max(0, self.subshell + paren_balance)
+            return True
+        if not self.depth and not _FUNCTION_DEF.match(text) and not (head and GROUP_OPEN.match(text)):
+            self.head = bool(_FUNCTION_HEAD.fullmatch(text))
+            return self.head
+        self.depth = max(self.depth + len(GROUP_OPEN.findall(text)) - len(GROUP_CLOSE.findall(text)), 0)
+        return True
+
+
+def track_bodies(bodies: list[bool], part: str) -> None:
+    """Track open if/loop constructs. True means its conditional body has begun."""
+    for word in part.split():
+        if word in ("if", "while", "until", "for", "select"):
+            bodies.append(False)
+        elif word in ("then", "do") and bodies:
+            bodies[-1] = True
+        elif word in ("fi", "done") and bodies:
+            bodies.pop()
+        elif word not in ("else", "elif", "!", "{", "time"):
+            break
+
 def define(known: Functions, script: str) -> frozenset[str]:
     """Add the functions ``script`` defines (``f() { ...; }``, ``function f { ...; }``) to ``known``, and return the
     names in ``known`` whose call may move the shell: the body names a directory builtin, or a function that does

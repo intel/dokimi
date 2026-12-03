@@ -472,9 +472,10 @@ def register(eval_sub, positive_int) -> None:
                              help="Print report only, do not write output file")
     refine_q_p.add_argument("--fill-gaps", action="store_true", dest="fill_gaps",
                              help="Use LLM to generate questions for under-represented difficulty levels")
-    refine_q_p.add_argument("--fill-model", default=DEFAULT_GENERATOR_MODEL, dest="fill_model")
+    refine_q_p.add_argument("--fill-model", default=DEFAULT_GENERATOR_MODEL, dest="fill_model",
+                             help="Model that writes the questions for --fill-gaps")
     refine_q_p.add_argument("--fill-provider", default=DEFAULT_GENERATOR_PROVIDER, dest="fill_provider",
-                             choices=["openai", "anthropic", "google"])
+                             choices=["openai", "anthropic", "google"], help="Provider for --fill-model")
     refine_q_p.set_defaults(func=cmd_questions_refine)
 
     # questions review (was panel-review)
@@ -487,6 +488,7 @@ def register(eval_sub, positive_int) -> None:
     add_model_flag(
         panel_q_p, "--model", dest="model", provider_dest="provider",
         providers=ANSWER_PROVIDERS, default_model=DEFAULT_GENERATOR_MODEL, default_provider=DEFAULT_GENERATOR_PROVIDER,
+        help="Model the panel reviewers run on",
     )
     panel_q_p.add_argument("--reviewers", default=None,
                             help="Comma-separated reviewers (default: domain_expert,user_advocate,qa_engineer)")
