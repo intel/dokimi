@@ -56,15 +56,16 @@ def _refuse_out_over_input(args: argparse.Namespace, root: Path, task_dirs: list
         if args.controls_report:
             inputs.add(Path(args.controls_report).resolve())
         resolved_outputs = {p.resolve() for p in outputs}
-        if args.controls_report:
-            # Atomic replacement and sibling removal target the link itself, so check that location as well.
-            locations = resolved_outputs | {p.parent.resolve() / p.name for p in outputs}
-            if any(path.is_relative_to(task.resolve()) for task in task_dirs for path in locations):
-                raise InputError("--out must be outside the task directories when using --controls-report")
+        task_dirs = [p.resolve() for p in task_dirs] if args.controls_report else []
+        # Sibling removal targets the link itself; writing can target the resolved path.
+        locations = resolved_outputs | {p.parent.resolve() / p.name for p in outputs}
+        touches_task = any(p.is_relative_to(task) for task in task_dirs for p in locations)
         clobbers = bool(resolved_outputs & inputs)
-    except (OSError, RuntimeError) as exc:  # a symlink loop: Python 3.11/3.12 raise RuntimeError
+    except (OSError, RuntimeError, ValueError) as exc:  # a symlink loop: Python 3.11/3.12 raise RuntimeError
         print(f"Error: cannot resolve {args.out}: {exc}", file=sys.stderr)
         sys.exit(EXIT_USAGE)
+    if touches_task:
+        raise InputError("--out must be outside the task directories when using --controls-report")
     if clobbers:
         raise InputError(f"--out would overwrite an input file: {args.out}")
 

@@ -24,7 +24,7 @@ from .container import assess_container
 TASK_SOURCES = ("real", "modified real", "synthetic")
 
 
-class _UntrackedControlInput(OSError):
+class _UnsafeControlLink(OSError):
     pass
 
 
@@ -43,9 +43,9 @@ def task_control_digest(task: Path) -> str:
             try:
                 target = path.resolve(strict=True)
             except (OSError, RuntimeError) as exc:
-                raise _UntrackedControlInput(f"cannot resolve task symbolic link: {path.relative_to(task)}") from exc
+                raise _UnsafeControlLink(f"cannot resolve task symbolic link: {path.relative_to(task)}") from exc
             if not target.is_relative_to(task):
-                raise _UntrackedControlInput(f"task symbolic link leaves the task directory: {path.relative_to(task)}")
+                raise _UnsafeControlLink(f"task symbolic link leaves the task directory: {path.relative_to(task)}")
     return tree_digest(task, strict=True, tracked={})
 
 
@@ -71,7 +71,7 @@ def _controls(task: TaskSpec, mode: str, runner: process.Runner) -> dict[str, An
         good, wrong = (run(task, name, runner) for name in ("good", "wrong"))
         if task_control_digest(task.path) != before:
             return {**row, "status": "INCONCLUSIVE", "reason": "task changed while running the controls"}
-    except _UntrackedControlInput as exc:
+    except _UnsafeControlLink as exc:
         return {**row, "status": "INCONCLUSIVE", "reason": str(exc)}
     except (OSError, RuntimeError, ValueError):
         return {**row, "status": "INCONCLUSIVE", "reason": "controls could not read or prepare the task inputs"}
