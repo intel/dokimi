@@ -12,7 +12,7 @@ from pathlib import Path
 from dokimi.cli_model_ref import add_model_flag
 from dokimi import cli_flags
 from dokimi.llm import CALLER_CHOICES
-from dokimi.commands.evaluate import _require_ragas, _run_ragas_eval
+from dokimi.commands._shared import load_runtime_config, require_ragas, run_ragas_eval
 from dokimi.eval.arms_refusals import refuse_knowledge_provider
 from dokimi.records import KNOWLEDGE_INTENT, PAIRED_INTENT
 from dokimi.exit_codes import EXIT_FAILURE
@@ -26,29 +26,6 @@ from dokimi.defaults import (
     DEFAULT_RETRIEVAL_TOP_K,
 )
 from dokimi.utils import InputError
-
-
-def _load_runtime_config() -> dict:
-    import yaml
-
-    from dokimi.config import runtime_config_path
-
-    config_path = runtime_config_path()
-    if not config_path.exists():
-        return {}
-    try:
-        loaded = yaml.safe_load(config_path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError) as exc:
-        raise InputError(f"cannot read {config_path}: {exc}") from exc
-    except (yaml.YAMLError, ValueError, RecursionError) as exc:  # ValueError: a bad date; RecursionError: deep nesting
-        raise InputError(f"invalid YAML in {config_path}: {exc}") from exc
-    if loaded is not None and not isinstance(loaded, dict):
-        raise InputError(f"expected a mapping in {config_path}")
-    config = loaded or {}
-    for key in ("products", "retrieval"):
-        if config.get(key) is not None and not isinstance(config[key], dict):
-            raise InputError(f"'{key}' in {config_path} must be a mapping")
-    return config
 
 
 def _load_questions(path: str) -> list:
@@ -73,7 +50,7 @@ def _output_path(args: argparse.Namespace) -> Path:
 def cmd_answers_generate(args: argparse.Namespace) -> None:
     """Generate context-arm and baseline answers for questions."""
     if getattr(args, "ragas", False):
-        _require_ragas()
+        require_ragas()
     from dokimi.eval import Answerer
     from dokimi.mcp.factory import (
         create_doc_source_client,
@@ -81,7 +58,7 @@ def cmd_answers_generate(args: argparse.Namespace) -> None:
         resolve_library_id_for_product,
     )
 
-    config = _load_runtime_config()
+    config = load_runtime_config()
     _retrieval_cfg = config.get("retrieval") or {}
     if args.top_k is None:
         args.top_k = _retrieval_cfg.get("top_k", DEFAULT_RETRIEVAL_TOP_K)
@@ -151,7 +128,7 @@ def cmd_answers_generate(args: argparse.Namespace) -> None:
 
     # Optional RAGAS meta-evaluation (--ragas flag)
     if getattr(args, "ragas", False):
-        _run_ragas_eval(answers, output_path, args)
+        run_ragas_eval(answers, output_path, args)
 
 
 def register(sub, positive_int) -> None:

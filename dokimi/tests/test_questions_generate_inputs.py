@@ -95,7 +95,7 @@ def test_generate_exits_2_when_the_output_cannot_be_written(tmp_path, monkeypatc
     topics = tmp_path / "topics.json"
     topics.write_text("[]", encoding="utf-8")
     out = _unwritable_outputs(tmp_path)[which]
-    monkeypatch.setattr("dokimi.commands.answers._load_runtime_config", dict)
+    monkeypatch.setattr("dokimi.commands._shared.load_runtime_config", dict)
     monkeypatch.setattr("dokimi.questions.QuestionGenerator", _FakeGenerator)
     assert _generate(monkeypatch, "--personas", str(personas), "--topics", str(topics),
                      "--out", str(out)) == 2
@@ -141,7 +141,7 @@ def test_generate_exits_1_when_the_generated_set_fails_validation(tmp_path, monk
     topics = tmp_path / "topics.json"
     topics.write_text("[]", encoding="utf-8")
     out = tmp_path / "o.json"
-    monkeypatch.setattr("dokimi.commands.answers._load_runtime_config", dict)
+    monkeypatch.setattr("dokimi.commands._shared.load_runtime_config", dict)
     monkeypatch.setattr("dokimi.questions.QuestionGenerator", _BogusGenerator)
     assert _generate(monkeypatch, "--personas", str(personas), "--topics", str(topics),
                      "--out", str(out)) == 1
@@ -158,7 +158,7 @@ def test_generate_records_the_product_so_runs_list_finds_the_set(tmp_path, monke
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("DOKIMI_RUNS_DIR", raising=False)
-    monkeypatch.setattr("dokimi.commands.answers._load_runtime_config", dict)
+    monkeypatch.setattr("dokimi.commands._shared.load_runtime_config", dict)
     (tmp_path / "personas.json").write_text(json.dumps(GOOD_PERSONAS), encoding="utf-8")
     (tmp_path / "topics.json").write_text('["parallel_for"]', encoding="utf-8")
     llm = Mock(invoke=Mock(return_value=Mock(content='["How does parallel_for split a range?"]')))
@@ -180,7 +180,7 @@ def test_generate_records_the_product_so_runs_list_finds_the_set(tmp_path, monke
 def test_generate_exits_2_when_a_local_doc_source_path_is_missing(tmp_path, monkeypatch, capsys, scheme):
     """#1086: `--doc-source local:<missing>` and `okf:<missing>` are input errors naming the path, before any generation."""
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr("dokimi.commands.answers._load_runtime_config", dict)
+    monkeypatch.setattr("dokimi.commands._shared.load_runtime_config", dict)
     (tmp_path / "personas.json").write_text('{"personas": []}', encoding="utf-8")
     missing = tmp_path / "missing"
     assert _generate(monkeypatch, "--personas", "personas.json", "--doc-source", f"{scheme}:{missing}",
@@ -196,7 +196,7 @@ def test_generate_accepts_an_existing_local_doc_source(tmp_path, monkeypatch, ca
     docs.mkdir()
     (docs / "index.md").write_text("# parallel_for\nUse tbb::parallel_for.", encoding="utf-8")
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr("dokimi.commands.answers._load_runtime_config", dict)
+    monkeypatch.setattr("dokimi.commands._shared.load_runtime_config", dict)
     (tmp_path / "personas.json").write_text('{"personas": []}', encoding="utf-8")
     monkeypatch.setattr("sys.argv", ["dokimi", "eval", "questions", "generate", "--product", "oneTBB",
                                      "--personas", "personas.json", "--doc-source", f"local:{docs}",
@@ -208,7 +208,7 @@ def test_generate_accepts_an_existing_local_doc_source(tmp_path, monkeypatch, ca
 def test_generate_exits_2_when_a_local_doc_source_name_is_too_long(tmp_path, monkeypatch, capsys):
     """#1086: a filename past NAME_MAX is a missing path, an input error and not a traceback."""
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr("dokimi.commands.answers._load_runtime_config", dict)
+    monkeypatch.setattr("dokimi.commands._shared.load_runtime_config", dict)
     (tmp_path / "personas.json").write_text('{"personas": []}', encoding="utf-8")
     assert _generate(monkeypatch, "--personas", "personas.json", "--doc-source", f"local:{'0' * 256}",
                      "--out", "out.json") == 2

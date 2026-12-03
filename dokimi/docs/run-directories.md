@@ -16,6 +16,7 @@ the spend cap ([#94](https://github.com/intel/dokimi/issues/94) §2.3, stage R2)
 The module that writes it is `dokimi/runs/rundir.py`. `subjects run` and
 `tools preference --out-dir` write one (see below); the other command families
 move to it one by one in later PRs, each with its `--out-dir` and a run name.
+`runs export` and `runs import` move one to another machine ([runs.md](runs.md#moving-a-run-runs-export-and-runs-import)).
 
 ## Layout
 
@@ -59,7 +60,7 @@ made and again when the run ends:
 
 | Key | What |
 | --- | --- |
-| `run_id`, `dokimi_version` | the run envelope, as on every artifact |
+| `run_id`, `dokimi_version`, `dokimi_commit` | the run envelope, as on every artifact |
 | `name` | the run's name, `null` when it has none |
 | `argv` | the command line after the program name |
 | `started_at`, `finished_at` | ISO 8601 UTC; `finished_at` is `null` while the run runs |

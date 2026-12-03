@@ -51,7 +51,6 @@ log = logging.getLogger(__name__)
 _GIT_TIMEOUT_S = 1800
 _FETCH_TRIES = 3  # a fetch that lost a ref to another run's fetch into the cache is run again
 _REF_LOST = ("cannot lock ref", "incorrect old value provided", "reference already exists")  # git's texts for it
-_FETCH_ENV = process.Env.inherit({"GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C"})  # untranslated: its error is matched
 READ_MANY_LIMIT = 2 * 1024 * 1024  # bytes; larger files are not text guidance or code to search
 
 
@@ -204,7 +203,7 @@ class WorkTree:
     def is_file(self, path: str) -> bool:
         try:
             return self._resolve(path).is_file()
-        except (LinkLoop, _NoSuchPath):
+        except (LinkLoop, _NoSuchPath, RuntimeError):  # RuntimeError: a loop, before Python 3.13 (see ``_resolve``)
             return False
 
     def is_dir(self, path: str) -> bool:
@@ -327,7 +326,7 @@ class GitTree:
 
     def is_file(self, path: str) -> bool:
         try:
-            return self._follow(path, follow_last=False) in set(self.files())
+            return self._follow(path) in set(self.files())  # a link counts by where it ends (#1300)
         except _NoSuchPath:
             return False
 
@@ -563,9 +562,8 @@ def base_opener(source: RepoSource, tree: RepoTree) -> Callable[[str], RepoTree]
     return open_base
 
 
-def is_shallow(git_dir: Path, env: process.Env = process.GIT_ENV) -> bool:
-    """Whether ``git_dir`` is a shallow clone, whose history stops at its boundary commits. ``env``:
-    git's environment, the caller's by default; a ``GIT_DIR`` in it wins over ``git_dir``."""
+def is_shallow(git_dir: Path, env: process.Env | None = None) -> bool:
+    """Whether ``git_dir`` is a shallow clone, ignoring inherited repository overrides by default."""
     return _git(git_dir, "rev-parse", "--is-shallow-repository", env=env).strip() == "true"
 
 
@@ -674,10 +672,11 @@ def ensure_rev(git_dir: Path, rev: str, refresh: bool = False) -> str:
 def _fetch_refs(git_dir: Path) -> None:
     """Fetch every branch and tag. Another run fetching into the same cache at once can take a ref's lock or move
     it first; the fetch is run again then, and finds the refs current."""
+    env = process.git_env_unpinned(extra={"LC_ALL": "C"})  # retry matches Git's untranslated error
     for attempt in range(_FETCH_TRIES):
         try:
             _git(git_dir, "fetch", "--filter=blob:none", "origin",
-                 "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*", env=_FETCH_ENV)
+                 "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*", env=env)
             return
         except SourceError as exc:
             if not any(text in str(exc) for text in _REF_LOST) or attempt == _FETCH_TRIES - 1:
@@ -713,11 +712,12 @@ def _is_rev(rev: str) -> bool:
     return bool(_REV_RE.match(rev)) and ".." not in rev and "//" not in rev and not rev.endswith("/")
 
 
-def resolve_rev(git_dir: Path, rev: str) -> str:
-    """Full commit SHA for ``rev``; raises :class:`SourceError` if unknown."""
+def resolve_rev(git_dir: Path, rev: str, env: process.Env | None = None) -> str:
+    """Full commit SHA for ``rev`` in ``git_dir``; raises :class:`SourceError` if unknown.
+    The default environment leaves out inherited repository overrides."""
     if not _is_rev(rev):
         raise SourceError(f"invalid revision: {rev!r}")
-    return _git(git_dir, "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}").strip()
+    return _git(git_dir, "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}", env=env).strip()
 
 
 def tree_path(path: str) -> str:
@@ -728,7 +728,7 @@ def tree_path(path: str) -> str:
     return PurePosixPath(inside).as_posix().removeprefix("./").rstrip("/") or "."
 
 
-def _git(git_dir: Path | None, *args: str, check: bool = True, env: process.Env = process.GIT_ENV) -> str:
+def _git(git_dir: Path | None, *args: str, check: bool = True, env: process.Env | None = None) -> str:
     raw = _run_git(git_dir, list(args), None, check, env).stdout_bytes
     return raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")  # strict, as a blob read always was
 
@@ -753,11 +753,12 @@ def _git_bytes(git_dir: Path, args: list[str], stdin: bytes) -> bytes:
 
 
 def _run_git(git_dir: Path | None, args: list[str], stdin: bytes | None, check: bool,
-             env: process.Env = process.GIT_ENV) -> process.Completed:
+             env: process.Env | None = None) -> process.Completed:
     # core.fsmonitor=false: a repository's own config must not run a command when it is read.
     where = ["-c", "core.fsmonitor=false"] + (["-C", str(git_dir)] if git_dir is not None else [])
+    policy = env if env is not None else process.git_env_unpinned()
     try:
-        proc = process.git(*where, *args, input=stdin, timeout=_GIT_TIMEOUT_S, env=env)
+        proc = process.git(*where, *args, input=stdin, timeout=_GIT_TIMEOUT_S, env=policy)
     except OSError as exc:
         raise SourceError(f"git {args[0]} failed: {exc}") from exc
     if proc.timed_out:
