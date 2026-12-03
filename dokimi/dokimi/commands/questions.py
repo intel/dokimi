@@ -109,6 +109,8 @@ def cmd_questions_panel_review(args: argparse.Namespace) -> None:
         provider=args.provider, concurrency=args.concurrency, cap=cap,
     )
     # Priced and refused before any client is built: a dry run or an over-cap estimate stops here.
+    warn_recorded_self_judge(recorded, [(args.model, args.provider)], "eval questions review",
+                             roles=("generator", "reviewer"))
     verdict = spend_preview.gate(lambda: reviewer.review_prompts(questions, args.product, args.limit),
                                  model=args.model,
                                  provider=args.provider, reply_tokens=REVIEW_REPLY_TOKENS,
@@ -121,9 +123,6 @@ def cmd_questions_panel_review(args: argparse.Namespace) -> None:
     n_eff = min(len(questions), args.limit) if args.limit else len(questions)
     print(f"Panel review: {n_eff} questions × {len(reviewers)} reviewers → {n_eff * len(reviewers)} LLM calls")
     print(f"Reviewers: {', '.join(reviewers)} | Model: {args.provider}/{args.model}\n")
-
-    warn_recorded_self_judge(recorded, [(args.model, args.provider)], "eval questions review",
-                             roles=("generator", "reviewer"))
 
     try:
         with exit_on_unwritable(output_path), exit_on_rejected("question_panel"):
@@ -244,6 +243,8 @@ def cmd_questions_analyze(args: argparse.Namespace) -> None:
         cap=cap,
     )
     # Priced and refused before any client is built: a dry run or an over-cap estimate stops here.
+    warn_recorded_self_judge(questions_data, [(args.model, args.provider)], "eval questions analyze",
+                             roles=("generator", "reviewer"))
     verdict = spend_preview.gate(lambda: analyzer.classify_prompts(questions, args.product), model=args.model,
                                  provider=args.provider, reply_tokens=CLASSIFY_REPLY_TOKENS,
                                  dry_run=args.dry_run, max_usd=args.max_usd)
@@ -254,9 +255,6 @@ def cmd_questions_analyze(args: argparse.Namespace) -> None:
 
     print(f"Analyzing {len(questions)} questions for '{args.product}'...")
     print(f"Model: {args.provider}/{args.model} | concurrency: {args.concurrency}\n")
-
-    warn_recorded_self_judge(questions_data, [(args.model, args.provider)], "eval questions analyze",
-                             roles=("generator", "reviewer"))
 
     try:
         report = analyzer.analyze(questions, library_name=args.product)

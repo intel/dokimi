@@ -215,6 +215,17 @@ def test_review_stop_after_one_checkpoint_exits_3(tmp_path, monkeypatch, capsys,
     assert (report["total"], report["planned"]) == (1, 3)
 
 
+@pytest.mark.parametrize("action", ["analyze", "review"])
+def test_questions_dry_run_warns_when_the_model_generated_the_questions(tmp_path, monkeypatch, capsys,
+                                                                        no_client, priced, action):
+    questions = tmp_path / "questions.json"
+    questions.write_text(json.dumps({"questions": QUESTIONS, "model": "gpt-4o", "provider": "openai"}),
+                         encoding="utf-8")
+    assert _cli(monkeypatch, "eval", "questions", action, "--questions", str(questions), "--product", "oneTBB",
+                "--model", "openai/gpt-4o", "--dry-run") == 0
+    assert "generator model equals reviewer model" in capsys.readouterr().err
+
+
 def test_reviewer_counts_each_vote_into_its_spend():
     reviewer = QuestionPanelReviewer(reviewers=["domain_expert"], concurrency=1)
     with pytest.MonkeyPatch.context() as mp:
