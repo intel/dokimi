@@ -503,6 +503,7 @@ def test_the_recipe_tests_run_its_imports_and_commands_in_the_env(tmp_path: Path
 
 _RENOVATE_WORKFLOW = _REPO / ".github" / "workflows" / "conda-lock-renovate.yml"
 _PUSH_STEP = "Push the re-solved locks to the branch"
+_STACKED = ("requirements-ci.lock.txt", "requirements-docs.lock.txt", "requirements-fuzz.lock.txt", "requirements-mutation.lock.txt")
 
 
 def _renovate_workflow() -> dict:
@@ -524,36 +525,60 @@ def test_the_renovate_workflow_runs_on_every_push_to_renovate_branches() -> None
     assert triggers["push"] == {"branches": ["renovate/**"]}
 
 
+def test_the_changed_and_push_steps_read_one_list_of_lock_paths() -> None:
+    """One `LOCK_PATHS` names what the solve may change and what the push commits: the two steps cannot drift apart."""
+    workflow = _renovate_workflow()
+    paths = workflow["env"]["LOCK_PATHS"].split()
+    assert paths[0] == "ci/conda-lock" and sorted(paths[1:]) == [f"dokimi/{name}" for name in _STACKED]
+    steps = {s["name"]: s for job in workflow["jobs"].values() for s in job["steps"] if "name" in s}
+    for name in ("Find the changed locks", _PUSH_STEP):
+        assert "$LOCK_PATHS" in steps[name]["run"]
+        assert not [p for p in paths[1:] if p in steps[name]["run"]]
+
+
 def _stage_locks(change: str, work: Path, artifact: Path, git, branch: str) -> None:
-    """The branch holds linux-64-py3.12.txt; the artifact holds what the solve job made of it, as `change` says."""
-    artifact.mkdir()
-    (artifact / "linux-64-py3.12.txt").write_text("a\n", encoding="utf-8")
-    if change in ("modified", "no token", "rejected"):
-        (artifact / "linux-64-py3.12.txt").write_text("b\n", encoding="utf-8")
-    elif change == "new":
-        (artifact / "linux-64-py3.13.txt").write_text("b\n", encoding="utf-8")
+    """The branch holds linux-64-py3.12.txt and requirements-ci.lock.txt; the artifact (ci/conda-lock/ and dokimi/, as the upload lays it out) holds what the solve job made of them, as `change` says."""
+    conda, stacked = artifact / "ci" / "conda-lock", artifact / "dokimi"
+    conda.mkdir(parents=True)
+    stacked.mkdir()
+    (conda / "linux-64-py3.12.txt").write_text("a\n", encoding="utf-8")
+    for name in _STACKED:
+        (stacked / name).write_text("a\n", encoding="utf-8")
+    if change in ("modified", "no token", "rejected", "both"):
+        (conda / "linux-64-py3.12.txt").write_text("b\n", encoding="utf-8")
+    if change in ("stacked", "both"):
+        (stacked / "requirements-ci.lock.txt").write_text("b\n", encoding="utf-8")
+    if change == "new":
+        (conda / "linux-64-py3.13.txt").write_text("b\n", encoding="utf-8")
     elif change == "removed":  # the branch also has py3.11, which the solve dropped
-        (artifact / "linux-64-py3.12.txt").unlink()
-        (artifact / "linux-64-py3.11.txt").write_text("a\n", encoding="utf-8")
+        (conda / "linux-64-py3.12.txt").unlink()
+        (conda / "linux-64-py3.11.txt").write_text("a\n", encoding="utf-8")
         (work / "ci" / "conda-lock" / "linux-64-py3.11.txt").write_text("a\n", encoding="utf-8")
         git("add", "-A")
         git("commit", "-q", "-m", "an older Python")
         git("push", "-q", "origin", branch)
-    elif change == "stray":  # a symlink, a file of another name, a file in a subdirectory: none is a lock to take
-        (artifact / "linux-64-py3.13.txt").symlink_to(work / "ci" / "config.yml")
+    elif change == "stray":  # a symlink, a file of another name, a file in a wrong directory: none is a lock to take
+        (conda / "linux-64-py3.13.txt").symlink_to(work / "ci" / "config.yml")
         (artifact / "notes.txt").write_text("x\n", encoding="utf-8")
         (artifact / "sub").mkdir()
         (artifact / "sub" / "linux-64-py3.14.txt").write_text("x\n", encoding="utf-8")
+        (stacked / "requirements-docs.lock.txt").unlink()
+        (stacked / "requirements-docs.lock.txt").symlink_to(work / "ci" / "config.yml")  # a symlink
+        (stacked / "requirements-other.lock.txt").write_text("x\n", encoding="utf-8")  # another name
+        (stacked / "sub").mkdir()
+        (stacked / "sub" / "requirements-mutation.lock.txt").write_text("x\n", encoding="utf-8")  # a subdirectory
+        (artifact / "requirements-fuzz.lock.txt").write_text("x\n", encoding="utf-8")  # not under dokimi/
+        (conda / "requirements-docs.lock.txt").write_text("x\n", encoding="utf-8")  # a stacked name under ci/conda-lock/
     if change not in ("none", "removed"):
         (work / "ci" / "config.yml").write_text("y\n", encoding="utf-8")  # not a lock: must stay out of the commit
 
 
 @pytest.mark.skipif(sys.platform == "win32" or shutil.which("git") is None, reason="runs the step's bash with git")
-@pytest.mark.parametrize("change", ["none", "modified", "new", "removed", "stray", "no token", "rejected"])
+@pytest.mark.parametrize("change", ["none", "modified", "new", "removed", "stacked", "both", "stray", "no token", "rejected"])
 def test_the_renovate_push_commits_only_the_locks_and_never_forces(change: str, tmp_path: Path) -> None:
-    """#682: the locks the solve job handed over are pushed; current locks end the loop; no token fails (GITHUB_TOKEN starts no CI).
+    """#682, #1435: the conda and stacked uv locks the solve job handed over go in one commit; current locks end the loop; no token fails (GITHUB_TOKEN starts no CI).
 
-    The artifact is the branch's code's output: only regular files named like a lock are taken from it.
+    The artifact is the branch's code's output: only regular files named like a lock, in ci/conda-lock/ or dokimi/, are taken from it.
     """
     step = _push_step()
     assert step["env"]["GH_TOKEN"] == "${{ secrets.CONDA_LOCK_TOKEN }}"
@@ -578,6 +603,9 @@ def test_the_renovate_push_commits_only_the_locks_and_never_forces(change: str, 
     (work / "ci" / "conda-lock").mkdir(parents=True)
     (work / "ci" / "conda-lock" / "linux-64-py3.12.txt").write_text("a\n", encoding="utf-8")
     (work / "ci" / "config.yml").write_text("x\n", encoding="utf-8")
+    (work / "dokimi").mkdir()
+    for name in _STACKED:
+        (work / "dokimi" / name).write_text("a\n", encoding="utf-8")
     git("add", "-A")
     git("commit", "-q", "-m", "pin bump")
     git("push", "-q", "origin", branch)
@@ -592,7 +620,7 @@ def test_the_renovate_push_commits_only_the_locks_and_never_forces(change: str, 
         git("commit", "-q", "-m", "Renovate rebased", cwd=other)
         git("push", "-q", "origin", f"HEAD:{branch}", cwd=other)
     env = {**base, "PATH": f"{bin_dir}:/usr/bin:/bin", "GH_TOKEN": "" if change == "no token" else "token", "BRANCH": branch,
-           "LOCKS": str(artifact)}
+           "LOCKS": str(artifact), "LOCK_PATHS": _renovate_workflow()["env"]["LOCK_PATHS"]}
     done = subprocess.run(["/bin/bash", "-e", "-c", step["run"]], cwd=work, env=env, capture_output=True, text=True,
                           check=False)
     calls = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
@@ -602,7 +630,9 @@ def test_the_renovate_push_commits_only_the_locks_and_never_forces(change: str, 
         assert [c for c in calls if c.split()[1] in ("push", "commit", "add")] == [] and (calls == [] or change != "no token")
         assert ("The locks are current." in done.stdout) is (change != "no token")
         assert sorted(p.name for p in (work / "ci" / "conda-lock").iterdir()) == ["linux-64-py3.12.txt"]
+        assert sorted(p.name for p in (work / "dokimi").iterdir()) == sorted(_STACKED)
         assert (work / "ci" / "conda-lock" / "linux-64-py3.12.txt").read_text(encoding="utf-8") == "a\n"
+        assert (work / "dokimi" / "requirements-ci.lock.txt").read_text(encoding="utf-8") == "a\n"
         assert ("CONDA_LOCK_TOKEN is not set" in done.stdout) is (change == "no token")
         assert pushed == before
     elif change == "rejected":
@@ -614,12 +644,17 @@ def test_the_renovate_push_commits_only_the_locks_and_never_forces(change: str, 
         pushes = [c for c in calls if c.startswith("git push")]
         assert pushes == [f"git push origin HEAD:refs/heads/{branch}"] and "gh auth setup-git" in calls
         assert git("rev-list", "--count", f"{before}..{pushed}", cwd=remote).strip() == "1"
-        assert git("diff", "--name-only", before, pushed, cwd=remote).splitlines() == [
-            "ci/conda-lock/" + ("linux-64-py3.13.txt" if change == "new" else "linux-64-py3.12.txt")]
-        assert git("diff", "--name-status", before, pushed, cwd=remote)[0] == {"modified": "M", "new": "A", "removed": "D"}[change]
+        committed = {
+            "modified": ["ci/conda-lock/linux-64-py3.12.txt"], "new": ["ci/conda-lock/linux-64-py3.13.txt"],
+            "removed": ["ci/conda-lock/linux-64-py3.12.txt"], "stacked": ["dokimi/requirements-ci.lock.txt"],
+            "both": ["ci/conda-lock/linux-64-py3.12.txt", "dokimi/requirements-ci.lock.txt"],
+        }
+        assert git("diff", "--name-only", before, pushed, cwd=remote).splitlines() == committed[change]
+        status = {"modified": "M", "new": "A", "removed": "D", "stacked": "M", "both": "M"}[change]
+        assert git("diff", "--name-status", before, pushed, cwd=remote)[0] == status
         message = git("log", "-1", "--format=%an <%ae>%n%B", branch, cwd=remote)
         assert message.startswith("github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>\n")
-        assert "ci(conda-lock): re-solve the Intel CI conda locks" in message and "\nSigned-off-by: " in message
+        assert "ci(locks): re-solve the locks of a Renovate branch" in message and "\nSigned-off-by: " in message
 
 
 def test_renovate_ignores_the_author_the_lock_commit_is_made_as() -> None:
@@ -672,6 +707,9 @@ def test_the_resolve_job_skips_only_its_own_lock_commit() -> None:
     assert _job_runs(condition, "intel/dokimi", bot, "something else") is True
     assert _job_runs(condition, "intel/dokimi", "renovate@example.com", message) is True
     assert _job_runs(condition, "someone/fork", "renovate@example.com", "bump mypy") is False
+    # #1435: the message of the conda-only commit this workflow made before it re-solved the stacked uv locks is no longer its own
+    assert message == "ci(locks): re-solve the locks of a Renovate branch"
+    assert _job_runs(condition, "intel/dokimi", bot, "ci(conda-lock): re-solve the Intel CI conda locks") is True
 
 
 def test_the_renovate_workflow_keeps_the_token_away_from_the_branch_code() -> None:
@@ -684,7 +722,12 @@ def test_the_renovate_workflow_keeps_the_token_away_from_the_branch_code() -> No
     resolve, push = jobs["resolve"], jobs["push"]
     assert "secrets." not in json.dumps(resolve) and "CONDA_LOCK_TOKEN" not in json.dumps(resolve)
     assert "CONDA_LOCK_TOKEN" in json.dumps(push)
-    assert "python ci/lock.py --if-stale" in [s.get("run") for s in resolve["steps"]]
+    runs_in_resolve = [s.get("run") for s in resolve["steps"]]
+    assert "python ci/lock.py --if-stale" in runs_in_resolve
+    # #1435: uv comes from the hashed tools lock, which installs alone; then the stacked locks are re-solved in constraint order
+    tools = "python -m pip install --no-input --no-deps --require-hashes -r dokimi/requirements-ci.lock.txt"
+    assert tools in runs_in_resolve
+    assert runs_in_resolve.index("python dokimi/scripts/resolve_stacked_locks.py") > runs_in_resolve.index(tools)
     assert any(str(s.get("uses", "")).startswith("actions/upload-artifact@") for s in resolve["steps"])
     assert any(str(s.get("uses", "")).startswith("actions/download-artifact@") for s in push["steps"])
     for job in (resolve, push):  # the locks are pushed onto the commit they were solved for

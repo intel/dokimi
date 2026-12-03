@@ -14,23 +14,28 @@ Usage:
 """
 
 import argparse
-import json
 import math
 import os
-import re
 from collections import Counter, defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 
-from dokimi.artifacts import save_artifact
 from dokimi.atomic_write import write_bytes_in_place_or_atomic
 from dokimi.process_io import text_file_bytes
 # This module defines a local ``stats()`` helper, hence the ``eval_stats`` alias.
 from dokimi.eval import stats as eval_stats
 from dokimi.eval.arm_summary import mean_in_range
-from dokimi.records import ASK, BASELINE, CONTEXT, Record, RecordError, record, records
+from dokimi.records import ASK, BASELINE, CONTEXT, Record, records
+from dokimi.report.eval_io import (
+    answers_by_id,
+    difficulty,
+    load_eval,
+    sibling_answers_path,
+    sidecar_question_text,
+    write_qa_json,
+)
 from dokimi.report.stop_note import stop_note, with_stop
 
 try:
@@ -84,12 +89,6 @@ def _score_cell(e: Record, condition: str):
     """The condition's aggregate as written, or ``N/A`` when it has none."""
     score = e.score(condition)
     return "N/A" if score is None else score
-
-
-def _difficulty(e: Record, default):
-    # Absent and null differ here, as they always have: a record without the key
-    # prints ``default``, one with ``difficulty: null`` prints None.
-    return e.raw.get("difficulty", default)
 
 
 def stats(qs):
@@ -216,77 +215,6 @@ DIAG_MAP = {
 DIFFICULTY_ORDER = ["easy", "beginner", "intermediate", "medium", "advanced", "hard"]
 
 
-def _answers_by_id(answers_path: str) -> dict[str, Record]:
-    """The answers file next to an eval file, by question key, for the Q&A sidecar.
-
-    A missing answers file means no answers in the sidecar. A record that cannot be
-    read drops only itself, with a warning naming it.
-    """
-    from pathlib import Path
-
-    try:
-        data = json.loads(Path(answers_path).read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-        return {}
-    items = data.get("answers") if isinstance(data, dict) else data
-    return answers_from_items(items, source=answers_path)
-
-
-def answers_from_items(items: Any, *, source: str) -> dict[str, Record]:
-    """Answers given in a list (an answers file's, or an arms artifact's own), by question key."""
-    import sys
-
-    if not isinstance(items, list):
-        return {}
-    out: dict[str, Record] = {}
-    for i, item in enumerate(items):
-        try:
-            rec = record(item, source=f"{source} answers", index=i, kind="answers")
-        except RecordError as exc:
-            print(f"⚠ {exc}; its answers are left out of the Q&A sidecar", file=sys.stderr)
-            continue
-        out.setdefault(rec.key, rec)
-    return out
-
-
-def _load_eval(eval_path: str) -> dict:
-    """The eval file's JSON object, or a RecordError naming the file."""
-    try:
-        with open(eval_path, encoding="utf-8") as f:
-            data = json.load(f)
-    except OSError as exc:
-        raise RecordError(f"cannot read {eval_path}: {exc}") from exc
-    except ValueError as exc:  # not JSON, or not UTF-8
-        raise RecordError(f"{eval_path} is not valid UTF-8 JSON: {exc}") from exc
-    if not isinstance(data, dict) or not isinstance(data.get("evaluations"), list):
-        raise RecordError(f"{eval_path} is not a JSON object with an `evaluations` list")
-    return data
-
-
-def _sidecar_question_text(e: Record) -> str | None:
-    """The record's question text, else its raw ``question_text`` when that is a string (a blank
-    one stays ``""``); ``None`` when there is none or it is not text."""
-    raw = e.raw.get("question_text")
-    return e.question_text or (raw if isinstance(raw, str) else None)
-
-
-def _write_qa_json(path: str, payload: dict) -> None:
-    """Save the Q&A sidecar as a ``report_qa`` artifact, or raise a RecordError naming ``path``.
-
-    A payload the schema refuses raises ``ArtifactValidationError``, the payload kept at ``<path>.rejected``.
-    """
-    try:
-        save_artifact("report_qa", payload, path, ensure_ascii=False)  # people read it
-    except OSError as exc:
-        raise RecordError(f"cannot write {path}: {exc.strerror or exc}") from exc
-
-
-def _sibling_answers_path(eval_path: str) -> str:
-    """The answers file an eval file was judged from: its parent directory ``eval`` becomes ``answers``,
-    for a relative, absolute or native path (``eval/demo.json`` as well as ``/x/eval/demo.json``)."""
-    return re.sub(r"(^|[\\/])eval(?=[\\/][^\\/]*$)", r"\1answers", eval_path, count=1)
-
-
 def _ask_note(count: int) -> list[str]:
     if not count:
         return []
@@ -333,7 +261,7 @@ class _Report:
 
 
 def _report_context(eval_path: str) -> _Report:
-    data = _load_eval(eval_path)
+    data = load_eval(eval_path)
 
     all_evals = records(data["evaluations"], source=eval_path, kind="evaluations")
     asks = [e for e in all_evals if e.expected_outcome == ASK]
@@ -351,7 +279,7 @@ def _report_context(eval_path: str) -> _Report:
 
     diff_groups = defaultdict(list)
     for e in evals:
-        diff_groups[_difficulty(e, "unknown")].append(e)
+        diff_groups[difficulty(e, "unknown")].append(e)
 
     valid_all = [
         e for e in evals
@@ -541,7 +469,7 @@ def _delta_rank_section(r: _Report, title: str, rows: list[Record]) -> list[str]
         lines.append(
             f'| {e.question_id} | {src} | **{fmt_delta(delta)}** '
             f'| {e.score(CONTEXT)} | {e.score(BASELINE)} '
-            f'| {_difficulty(e, "—")} | {q} |'
+            f'| {difficulty(e, "—")} | {q} |'
         )
     lines.append("")
     return lines
@@ -574,7 +502,7 @@ def _baseline_weak_section(r: _Report) -> list[str]:
         src = _source_label(r, e)
         lines.append(
             f'| {e.question_id} | {src} | **{e.score(BASELINE)}** | {_score_cell(e, CONTEXT)} '
-            f'| {_difficulty(e, "—")} | {fmt_question(e.question_text)} |'
+            f'| {difficulty(e, "—")} | {fmt_question(e.question_text)} |'
         )
     lines.append("")
     return lines
@@ -586,11 +514,11 @@ def _qa_table_section(title: str, qs: list[Record]) -> list[str]:
         "| QID | Difficulty | Context | Baseline | Delta | Question |",
         "|---|---|---:|---:|---:|---|",
     ]
-    for e in sorted(qs, key=lambda x: (_difficulty(x, ""), x.key)):
+    for e in sorted(qs, key=lambda x: (difficulty(x, ""), x.key)):
         delta = e.delta
         rounded = round(delta, 1) if isinstance(delta, float) else delta
         lines.append(
-            f'| {e.question_id} | {_difficulty(e, "—")} | {_score_cell(e, CONTEXT)} | {_score_cell(e, BASELINE)} '
+            f'| {e.question_id} | {difficulty(e, "—")} | {_score_cell(e, CONTEXT)} | {_score_cell(e, BASELINE)} '
             f'| {fmt_delta(rounded)} | {fmt_question(e.question_text)} |'
         )
     lines.append("")
@@ -643,14 +571,14 @@ def _answer_text(a: Record | None, condition: str):
     return answer.text if answer is not None else None
 
 
-def _qa_records(r: _Report, answers_by_id: dict[str, Record]) -> list[dict]:
+def _qa_records(r: _Report, answers: dict[str, Record]) -> list[dict]:
     """The Q&A sidecar's one row per question: its text, scores and both arms' answers."""
     qa_records = []
     for e in r.all_evals:
-        a = answers_by_id.get(e.key)
+        a = answers.get(e.key)
         qa_records.append({
             "question_id": e.question_id,
-            "question_text": _sidecar_question_text(e),
+            "question_text": sidecar_question_text(e),
             "difficulty": e.difficulty,
             "source": "static" if _is_static(r.static_prefix, e) else "dynamic",
             "with_docs_score": e.score(CONTEXT),
@@ -676,9 +604,9 @@ def generate_report(eval_path: str, out_path: str, qa_json_out: str | None = Non
     if qa_json_out is None:
         qa_json_out = os.path.splitext(out_path)[0] + ".qa.json"
 
-    answers_by_id = _answers_by_id(_sibling_answers_path(eval_path))
-    qa_records = _qa_records(r, answers_by_id)
-    _write_qa_json(qa_json_out, {
+    answers = answers_by_id(sibling_answers_path(eval_path))
+    qa_records = _qa_records(r, answers)
+    write_qa_json(qa_json_out, {
         "eval_path": eval_path,
         "report_path": out_path,
         "generated_at": datetime.now(timezone.utc).isoformat(),

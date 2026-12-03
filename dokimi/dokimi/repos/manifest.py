@@ -580,6 +580,16 @@ def _read_task_json(tree: RepoTree, where: str) -> tuple[Any, str]:
         return None, f"cannot read task.json: {exc}"
 
 
+def task_key_problems(raw: dict[str, Any], name: str) -> list[str]:
+    """What is wrong with the required keys of a ``task.json`` in the directory ``name``: one rule for
+    ``eval check`` and for ``repo run`` (#1301)."""
+    problems = [f"missing or empty required key '{k}'" for k in TASK_REQUIRED
+                if not isinstance(raw.get(k), str) or not raw[k].strip()]
+    if isinstance(raw.get("id"), str) and raw["id"] != name:
+        problems.append(f"id {raw['id']!r} does not equal the directory name {name!r}")
+    return problems
+
+
 def _patch_file_problem(tree: RepoTree, task_dir: str, patch: str) -> tuple[str, bool] | None:
     """What stops a run from opening ``patch``, or None; the flag is true for a link the run refuses. As
     ``_task_file`` in ``workspace.py`` (#1275): the file the path names, links followed, must be a file inside the
@@ -615,10 +625,7 @@ def _check_task(tree: RepoTree, task_dir: str, report: RepoCheckReport) -> None:
     if not isinstance(raw, dict):
         report.errors.append(f"{where}: must be a JSON object")
         return
-    problems = [f"missing or empty required key '{k}'" for k in TASK_REQUIRED
-                if not isinstance(raw.get(k), str) or not raw[k].strip()]
-    if isinstance(raw.get("id"), str) and raw["id"] != name:
-        problems.append(f"id {raw['id']!r} does not equal the directory name {name!r}")
+    problems = task_key_problems(raw, name)
 
     if "setup_patch" in raw and "setup_patches" in raw:
         problems.append("give setup_patch or setup_patches, not both")
