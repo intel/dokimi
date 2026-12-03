@@ -13,7 +13,6 @@ from __future__ import annotations
 import functools
 import json
 import logging
-import os
 import re
 import tomllib
 from importlib import metadata
@@ -52,8 +51,7 @@ def checkout_commit(root: Path | None) -> str | None:
 
     if root is None:
         return None
-    env = process.Env.only([k for k in os.environ if k not in process.GIT_REPO_OVERRIDES],
-                           {"GIT_TERMINAL_PROMPT": "0"})
+    env = process.git_env_unpinned()
     try:
         owned = process.git("ls-files", "--error-unmatch", "--", "pyproject.toml", cwd=root, timeout=5, env=env)
         if not owned.ok:
