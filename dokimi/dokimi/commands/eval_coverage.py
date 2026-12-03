@@ -80,15 +80,21 @@ def _controlled(evals, root: Path, path: str):
 
     try:
         data = load_artifact("eval_controls", Path(path))
-        passed = {row["task"]: row for row in data["tasks"] if row["status"] == "PASS"}
+        passed: dict[str, dict[str, dict]] = {}
+        for row in data["tasks"]:
+            if row["status"] == "PASS" and "task_digest" in row:
+                passed.setdefault(row["task"], {})[row["task_digest"]] = row
         approved = []
         matched = {}
         for entry in evals:
             if entry.source != "task":
                 continue
             task = (root / entry.id).resolve(strict=True)
-            row = passed.get(task.name)
-            if row is not None and row.get("task_digest") == task_control_digest(task):
+            evidence = passed.get(task.name)
+            if evidence is None:
+                continue
+            row = evidence.get(task_control_digest(task))
+            if row is not None:
                 approved.append(entry)
                 matched[task] = row
     except (OSError, RuntimeError, ValueError) as exc:

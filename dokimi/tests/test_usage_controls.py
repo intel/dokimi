@@ -296,6 +296,29 @@ def test_controlled_coverage_resolves_task_alias(task, tmp_path, label):
     assert controls["source_mix"]["synthetic"] == 1
 
 
+
+def test_controlled_coverage_matches_aliased_tasks_with_the_same_name(task, tmp_path):
+    import shutil
+
+    from dokimi.artifacts import load_artifact
+
+    other = tmp_path / "other" / task.name
+    shutil.copytree(task.path, other)
+    (other / "instruction.md").write_text("Compute another result.\n", encoding="utf-8")
+    catalog = tmp_path / "catalog"
+    catalog.mkdir()
+    _make_symlink(catalog / "first", task.path, directory=True)
+    _make_symlink(catalog / "second", other, directory=True)
+    report = _coverage_controls_report(task, tmp_path / "controls.json")
+    payload = load_artifact("eval_controls", report)
+    payload["tasks"].append({**payload["tasks"][0], "task_digest": task_control_digest(other)})
+    payload["source_mix"]["synthetic"] = 2
+    save_artifact("eval_controls", payload, report)
+    approved, evidence = _controlled(read_labels(catalog), catalog, str(report))
+    assert [entry.id for entry in approved] == ["first", "second"]
+    assert evidence["source_mix"]["synthetic"] == 2
+
+
 def _coverage_argv(task, tmp_path):
     graph = tmp_path / "graph.json"
     graph.write_text(json.dumps({"artifact_name": "fixture", "nodes": [
