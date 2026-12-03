@@ -199,18 +199,30 @@ def bootstrap_ci(
     }
 
 
-def mean_ci(values, confidence: float = 0.95, seed: int = 0, ndigits: Optional[int] = 4) -> dict:
+def mean_ci(
+    values, confidence: float = 0.95, seed: int = 0, ndigits: Optional[int] = 4,
+    bounds: Optional[Tuple[float, float]] = None, n_resamples: int = 10_000,
+) -> dict:
     """Confidence interval for the mean: Student-t when SciPy is available.
 
     The t interval is better calibrated than the percentile bootstrap at small
     n, and excludes zero exactly when a one-sample t test rejects. The paired
     tests do not use it: their interval inverts their sign-flip test
-    (:func:`paired_test`); this one serves the checklist and cross-judge
-    summaries.
+    (:func:`paired_test`); this one serves the checklist, cross-judge, tool
+    preference, novelty sweep and grounding summaries.
 
-    Falls back to :func:`bootstrap_ci` without SciPy, and for degenerate
-    samples where the interval collapses to the mean.
+    Falls back to :func:`bootstrap_ci` (with ``n_resamples``) without SciPy, and
+    for degenerate samples where the interval collapses to the mean. ``bounds``,
+    ``(lo, hi)``, clips the interval for values that cannot leave a range (shares
+    in [0, 1]): the true mean is inside it, so the clip cannot lower coverage.
     """
+    ci = _mean_ci(values, confidence, seed, ndigits, n_resamples)
+    if bounds is not None and ci["lo"] is not None:
+        ci["lo"], ci["hi"] = max(ci["lo"], bounds[0]), min(ci["hi"], bounds[1])
+    return ci
+
+
+def _mean_ci(values, confidence: float, seed: int, ndigits: Optional[int], n_resamples: int) -> dict:
     if not 0.0 < confidence < 1.0:
         raise ValueError("confidence must be between 0 and 1 (exclusive)")
     vals = [float(v) for v in values if v is not None]
@@ -218,7 +230,7 @@ def mean_ci(values, confidence: float = 0.95, seed: int = 0, ndigits: Optional[i
     if n == 0:
         return {"mean": None, "lo": None, "hi": None, "n": 0, "method": "none"}
     if not HAS_SCIPY or n < 2:
-        return bootstrap_ci(vals, confidence=confidence, seed=seed, ndigits=ndigits)
+        return bootstrap_ci(vals, confidence=confidence, n_resamples=n_resamples, seed=seed, ndigits=ndigits)
 
     mu = _mean(vals)
     sd = _sample_sd(vals)
@@ -230,7 +242,7 @@ def mean_ci(values, confidence: float = 0.95, seed: int = 0, ndigits: Optional[i
     try:
         t_crit = _sp_stats().t.ppf(1.0 - (1.0 - confidence) / 2.0, n - 1)
     except ImportError:  # find_spec sees scipy, but it does not load here (a native dependency)
-        return bootstrap_ci(vals, confidence=confidence, seed=seed, ndigits=ndigits)
+        return bootstrap_ci(vals, confidence=confidence, n_resamples=n_resamples, seed=seed, ndigits=ndigits)
     half = float(t_crit) * sd / (n ** 0.5)
     lo, hi = mu - half, mu + half
     if all(math.isfinite(v) for v in vals) and not (math.isfinite(lo) and math.isfinite(hi)):
