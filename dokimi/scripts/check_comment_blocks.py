@@ -33,6 +33,10 @@ import sys
 import tokenize
 from pathlib import Path
 
+# Run as a script, sys.path[0] is scripts/; loaded by path or with PYTHONSAFEPATH, it is not.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _git_z import git_z  # noqa: E402
+
 REPO = Path(__file__).resolve().parents[2]
 MAX_LINES = 2
 SUFFIXES = {".py", ".sh", ".yml", ".yaml", ".toml"}
@@ -49,16 +53,6 @@ _HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", re.MULTILINE)
 def _git(*args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(["git", *args], cwd=REPO, capture_output=True, text=True,
                           encoding="utf-8", errors="replace", check=False)
-
-
-def _git_z(*args: str) -> list[str]:
-    """The NUL-separated fields of a ``-z`` listing, each read with ``os.fsdecode``: a path
-    holding a CR or a byte that is not UTF-8 comes back as the name of the file."""
-    result = subprocess.run(["git", *args], cwd=REPO, capture_output=True, check=False)
-    if result.returncode:
-        raise subprocess.CalledProcessError(result.returncode, result.args,
-                                            stderr=result.stderr.decode("utf-8", errors="replace"))
-    return [os.fsdecode(field) for field in result.stdout.split(b"\0")]
 
 
 def _shown(path: str) -> str:
@@ -122,7 +116,7 @@ def long_blocks(text: str, path: str, changed: set[int]) -> list[tuple[int, int,
 
 def changed_paths(base: str, head: str) -> list[tuple[str, ...]]:
     """(path at head, path at base if renamed) of each file ``base...head`` adds or changes."""
-    listing = _git_z("diff", "-z", "-M", "--name-status", "--diff-filter=AMR", f"{base}...{head}")
+    listing = git_z("diff", "-z", "-M", "--name-status", "--diff-filter=AMR", f"{base}...{head}", cwd=REPO)
     fields, i = listing[:-1], 0
     paths: list[tuple[str, ...]] = []
     while i < len(fields):

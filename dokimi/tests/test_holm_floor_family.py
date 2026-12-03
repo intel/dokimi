@@ -30,9 +30,9 @@ EIGHT = [5, 6, 7, 8, 9, 10, 11, -1]  # p 6/256
 
 
 def _corrected(delta_lists: list[list[float]], correction: str = "holm") -> list[dict]:
-    results = [stats._describe_deltas([float(x) for x in d], confidence=0.95, seed=0) for d in delta_lists]
-    stats._apply_correction(results, correction=correction, label="arms")
-    return [stats._finalize(r) for r in results]
+    results = [stats.describe_deltas([float(x) for x in d], confidence=0.95, seed=0) for d in delta_lists]
+    stats.apply_correction(results, correction=correction, label="arms")
+    return [stats.finalize_result(r) for r in results]
 
 
 def test_the_issue_repro_a_two_pair_run_no_longer_costs_the_six_pair_run_its_verdict():

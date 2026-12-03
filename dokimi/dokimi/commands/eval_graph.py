@@ -238,7 +238,7 @@ def _as_skill(ref: str) -> str:
 def register(eval_sub) -> None:
     """Add ``eval graph`` to the ``eval`` group."""
     from dokimi.commands.novelty_run import add_spend_cap
-    from dokimi.commands.repo_hits import _judge_ref as model_ref
+    from dokimi.commands._shared import judge_ref as model_ref
     from dokimi.defaults import DEFAULT_JUDGE_MODEL, DEFAULT_JUDGE_PROVIDER
 
     default = f"{DEFAULT_JUDGE_PROVIDER}/{DEFAULT_JUDGE_MODEL}"
