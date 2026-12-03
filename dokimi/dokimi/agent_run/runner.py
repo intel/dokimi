@@ -27,7 +27,7 @@ from dokimi.harnesses.tasks import TaskSpec
 from dokimi.repos.events import convert
 from dokimi.repos.transcript import Transcript
 
-from .adapters import Adapter, Route, Unavailable, adapter_for
+from .adapters import Adapter, Codex, Route, Unavailable, adapter_for
 from .checker import SYSTEM_ENV, check, inconclusive, refuse_workspace_checker, session_env
 from .container import claim, container_evidence, model_activity
 from .controls import check_controls, task_control_digest
@@ -42,6 +42,7 @@ _ENV_ERROR = re.compile(
     re.IGNORECASE,
 )
 _SECRET_NAME = re.compile(r"TOKEN|PASSWORD|PASSWD|AUTH|SECRET|KEY|PROXY", re.IGNORECASE)
+_NAMESPACE_ERROR = re.compile(r"(?m)^bwrap: (?:Creating new namespace failed|No permissions to create a new namespace)")
 _HOST_CAPTURE_LIMIT = 16 * 1024 * 1024
 
 
@@ -150,6 +151,7 @@ class Run:
         config.mkdir()
         home.mkdir()
         cmd, route_env = adapter.launch(_prompt(task), agent.model, config, self.route)
+        sandbox = shutil.which(cmd[0]) if sys.platform == "linux" and isinstance(adapter, Codex) else None
         seed = task.path / "workspace"
         if seed.is_dir():
             shutil.copytree(seed, workspace)
@@ -179,9 +181,21 @@ class Run:
         trace_path.write_text(redact(proc.stdout, secrets), encoding="utf-8")
         reason = _unavailable(proc, trace)
         verdict = (inconclusive(reason) if reason else self._host_check(task, workspace, trace_path, task_digest))
+        if sandbox and verdict["verdict"] == "FAIL" and self._sandbox_failed(os.path.abspath(sandbox), trace, tmp, home):
+            verdict = inconclusive("Codex could not create a Linux workspace sandbox")
         activity = model_activity(trace) or (trace_format == "text" and proc.ok and bool(trace.answer))
         return {**verdict, "claimed": claim(trace.answer), **metered,
                 "transcript": trace_path.relative_to(self.output).as_posix(), "model_activity": activity}
+
+    def _sandbox_failed(self, executable: str, trace: Transcript, cwd: Path, home: Path) -> bool:
+        if not any(event.get("kind") in {"command", "edit"} and event.get("rc") not in (None, 0) for event in trace.events):
+            return False
+        try:
+            probe = self.runner([executable, "sandbox", "linux", "--", "/bin/true"], cwd=cwd, timeout=10,
+                                env=process.Env.only(SYSTEM_ENV, {"HOME": str(home)}))
+        except OSError:
+            return False
+        return not probe.ok and bool(_NAMESPACE_ERROR.search(probe.stderr))
 
     def _host_check(self, task: TaskSpec, workspace: Path, trace_path: Path, task_digest: str) -> dict[str, Any]:
         try:

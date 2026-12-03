@@ -1547,6 +1547,11 @@ repeat and a Wilson 95% interval for the checker pass rate. Exit 0 means all
 controls and sessions passed, 1 that at least one failed, 2 that input was
 invalid, and 3 that evidence was inconclusive without a failure.
 
+On Linux, a failed Codex tool operation and a failed checker trigger a
+separate namespace probe. A confirmed namespace failure makes the session
+inconclusive and keeps its metering and transcript. Re-test the classification
+with `pytest tests/test_agent_environment.py`.
+
 With `--json`, `cost.spent_usd` sums known session costs and `cost.priced`
 is false when any counted session lacks a price, or null when no calls were
 counted. `cost.calls` sums reported agent turns. When the turn count is
