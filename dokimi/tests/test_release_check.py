@@ -275,3 +275,22 @@ def test_quickstart_does_not_pick_up_host_venv_commands(tmp_path, spec, monkeypa
     spec["retirements"] = []
     (tmp_path / "guide.md").write_text("```sh\ntrue\n```\n\n```sh\nhost-only-release-tool\n```\n", encoding="utf-8")
     assert checks(spec, tmp_path)["actions"]["1"] == "FAIL"
+
+
+def test_retirement_install_and_import_use_the_fresh_interpreter(tmp_path, spec):
+    import os
+    from pathlib import Path
+
+    commands = []
+
+    def run(argv, *, cwd, **kwargs):
+        if "install" in argv or "-W" in argv:
+            commands.append((Path(argv[0]), cwd))
+        warning = b"DeprecationWarning: Use new-package instead\n" if "-W" in argv else b""
+        return process.Completed(tuple(map(str, argv)), 0, stderr_bytes=warning)
+
+    assert checks(spec, tmp_path, runner=run)["actions"]["2"] == "PASS"
+    assert len(commands) == 2
+    for interpreter, cwd in commands:
+        suffix = "Scripts/python.exe" if os.name == "nt" else "bin/python"
+        assert interpreter == cwd / "venv" / suffix

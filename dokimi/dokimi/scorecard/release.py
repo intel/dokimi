@@ -75,14 +75,14 @@ def _install(spec: dict[str, Any], base: Path, runner: process.Runner) -> None:
                 for phase in ("install", "run")]
     with tempfile.TemporaryDirectory(prefix="dokimi-release-") as tmp:
         workspace = Path(tmp)
-        env = _venv(workspace, runner)
+        env, _ = _venv(workspace, runner)
         preflight = spec.get("preflight")
         if preflight and not runner(preflight, cwd=workspace, env=env, timeout=30).ok:
             raise EvidenceError("INCONCLUSIVE", "required release hardware or environment is unavailable")
         _quickstart_command(commands, workspace, env, runner, spec.get("shell"))
 
 
-def _venv(workspace: Path, runner: process.Runner) -> process.Env:
+def _venv(workspace: Path, runner: process.Runner) -> tuple[process.Env, Path]:
     venv = workspace / "venv"
     home = workspace / "home"
     home.mkdir()
@@ -92,7 +92,9 @@ def _venv(workspace: Path, runner: process.Runner) -> process.Env:
     if not runner([sys.executable, "-m", "venv", str(venv)], cwd=workspace, env=env, timeout=120).ok:
         raise EvidenceError("INCONCLUSIVE", "could not create clean Python environment")
     bindir = venv_bin(venv)
-    return process.Env.only(SYSTEM_ENV, {**settings, "PATH": os.pathsep.join([str(bindir), *_host_path()])})
+    interpreter = bindir / ("python.exe" if os.name == "nt" else "python")
+    env = process.Env.only(SYSTEM_ENV, {**settings, "PATH": os.pathsep.join([str(bindir), *_host_path()])})
+    return env, interpreter
 
 
 def _host_path() -> list[str]:
@@ -170,11 +172,11 @@ def _banner(item: dict[str, Any], location: str, base: Path) -> None:
 def _warning(item: dict[str, Any], runner: process.Runner) -> None:
     with tempfile.TemporaryDirectory(prefix="dokimi-retired-") as tmp:
         work = Path(tmp)
-        env = _venv(work, runner)
-        installed = runner(["python", "-m", "pip", "install", "--", f"{item['package']}=={item['final_version']}"],
+        env, interpreter = _venv(work, runner)
+        installed = runner([interpreter, "-m", "pip", "install", "--", f"{item['package']}=={item['final_version']}"],
                            cwd=work, env=env, timeout=600)
         _require_success(installed, "final release install")
-        imported = runner(["python", "-W", "always", "-c", "import sys,importlib; importlib.import_module(sys.argv[1])",
+        imported = runner([interpreter, "-W", "always", "-c", "import sys,importlib; importlib.import_module(sys.argv[1])",
                            item["module"]], cwd=work, env=env, timeout=60)
         _require_success(imported, "import of final release")
         if not any(_WARNING.search(line) and _RETIRED.search(line) and item["successor"].casefold() in line.casefold()
