@@ -125,7 +125,8 @@ def cmd_repo_scan(args: argparse.Namespace) -> None:
     check = typecheck_or_exit(args)
     try:
         loaded, not_counted = loaded_with_default(tree, manifest)
-        payload = scan_repo(tree, manifest, static, typecheck=check, also=loaded, not_counted=not_counted)
+        payload = scan_repo(tree, manifest, static, typecheck=check, also=loaded, not_counted=not_counted,
+                            manifest_files=_manifest_file_in_tree(tree, args) if args.manifest_file else None)
     except TypecheckError as exc:
         print(f"✗ repo scan --typecheck: {exc}", file=sys.stderr)  # the error says whether the tool or the interpreter
         sys.exit(EXIT_USAGE)
@@ -330,6 +331,21 @@ def manifest_for_tree(tree, args: argparse.Namespace, *, guidance_default: bool 
     except (OSError, ValueError, RecursionError, yaml.YAMLError) as exc:  # ValueError: not UTF-8
         raise ManifestError(args.manifest_file, [str(exc)]) from exc
     return parse_manifest(raw, path)
+
+
+def _manifest_file_in_tree(tree, args: argparse.Namespace) -> tuple[str, ...]:
+    """The tree paths ``--manifest-file`` names when it lies inside a work tree, as typed and with links followed; else none."""
+    root = getattr(tree, "root", None)
+    if not args.manifest_file or root is None:
+        return ()
+    named = Path(args.manifest_file)
+    found = []
+    for candidate in (named if named.is_absolute() else Path.cwd() / named, named.resolve()):  # no `..` collapsing: after a link it names another file
+        try:
+            found.append(candidate.relative_to(root).as_posix())
+        except ValueError:
+            continue
+    return tuple(found)
 
 
 def _is_fd_pipe(path: Path) -> bool:
