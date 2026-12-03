@@ -73,4 +73,3 @@ def gate(build_prompts: Callable[[], Sequence[str]], *, model: str, provider: st
         print(f"Error: {refusal}; no call was made", file=sys.stderr)
         return REFUSED
     return None
-
