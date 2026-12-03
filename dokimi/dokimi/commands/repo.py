@@ -26,14 +26,11 @@ from dokimi.utils import InputError, read_json_input
 def _open_tree(source: RepoSource, args: argparse.Namespace):
     """The source's tree, cloned into ``--cache-dir`` when remote: a bad ``--cache-dir`` or a pinned local path that is not the repository root is a usage error (2); a clone, fetch or pin resolution failure is 1."""
     from dokimi.repos import SourceError, open_source
-    from dokimi.repos.source import SourceArgumentError, WorkTree
+    from dokimi.repos.source import SourceArgumentError
 
     cache_dir = cache_dir_from_args(args)  # before the handlers below: InputError is a ValueError
     try:
-        tree = open_source(source, cache_dir)
-        if isinstance(tree, WorkTree):
-            tree.check_listable()  # #1271: exit 2 for every command, not a traceback
-        return tree
+        return open_source(source, cache_dir)
     except SourceArgumentError as exc:
         raise InputError(str(exc)) from exc
     except (SourceError, OSError, ValueError) as exc:  # a cache dir that cannot be made, or git output that is not UTF-8
