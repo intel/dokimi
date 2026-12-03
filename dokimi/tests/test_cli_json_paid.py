@@ -262,6 +262,22 @@ def test_tools_preference_input_error_json_names_its_help_as_the_next_step(monke
     _assert_help_next(doc, ["tools", "preference"])
 
 
+@pytest.mark.parametrize("flag", ["--out", "--items-out"])
+def test_tools_preference_unwritable_output_json_reports_the_path_and_help(monkeypatch, capsys, tmp_path, flag):
+    def no_call(*_args, **_kwargs):
+        pytest.fail("built a model caller before checking the output")
+
+    monkeypatch.setattr(tools_cmd, "_first_turn_caller", no_call)
+    blocker = tmp_path / "file"
+    blocker.write_text("x", encoding="utf-8")
+    path = blocker / "out.json"
+    code, doc = _cli(monkeypatch, capsys, *_tools_argv("--model", "m", flag, str(path), "--json"))
+
+    assert code == 2
+    _assert_help_next(doc, ["tools", "preference"])
+    assert str(path) in doc["error"]["message"]
+
+
 class _Spent:
     """A mocked client that reports the calls it made: the cost the document must keep."""
 

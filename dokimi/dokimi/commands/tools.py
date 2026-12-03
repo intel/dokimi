@@ -97,8 +97,7 @@ def _write_items(path: str, items: list) -> None:
     try:
         Path(path).write_text(checked_json_text(json.dumps(items, indent=1)), encoding="utf-8")
     except (OSError, ValueError) as exc:  # a ValueError is two equal keys once read back (#1163)
-        print(f"Error: cannot write --items-out {path}: {exc}", file=sys.stderr)
-        raise SystemExit(EXIT_USAGE) from None
+        raise InputError(f"cannot write --items-out {path}: {exc}") from exc
 
 
 def _save_result(data: dict, path: str) -> tuple[dict | None, int, str]:
@@ -135,8 +134,7 @@ def _check_out_json_writable(path: str) -> None:
             pass
         tmp.unlink()
     except (OSError, ValueError) as exc:
-        print(f"Error: cannot write {path}: {exc}", file=sys.stderr)
-        raise SystemExit(EXIT_USAGE) from None
+        raise InputError(f"cannot write {path}: {exc}") from exc
 
 
 def _preference(args: argparse.Namespace) -> dict:
