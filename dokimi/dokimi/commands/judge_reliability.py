@@ -589,7 +589,8 @@ def register(score_sub, judge_sub, positive_int) -> None:
                     help="Judge sampling temperature, recorded as judge_temperature in the output")
     pw.add_argument("--escalate-model", default=None, dest="escalate_model",
                     help="Re-ask questions the judge left undecided (tie or order-inconsistent) with this model")
-    pw.add_argument("--escalate-provider", default=None, dest="escalate_provider", choices=JUDGE_PROVIDERS)
+    pw.add_argument("--escalate-provider", default=None, dest="escalate_provider", choices=JUDGE_PROVIDERS,
+                    help="Provider for --escalate-model")
     pw.add_argument("--escalate-ties", action="store_true", dest="escalate_ties",
                     help="Also escalate questions the judge called TIE in both orders (default: only "
                          "order-inconsistent ones)")

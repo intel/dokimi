@@ -590,7 +590,7 @@ def degrade(
     return DEGRADATIONS[variant](answer, rng=random.Random(seed), other=other)
 
 
-def _answer_pool(answers: Iterable[RecordLike]) -> List[Dict[str, Any]]:
+def answer_pool(answers: Iterable[RecordLike]) -> List[Dict[str, Any]]:
     """Flatten a run's answers into (question_id, question_text, arm, answer) rows.
 
     Any answers shape :mod:`dokimi.records` reads: arms
@@ -631,7 +631,7 @@ def build_pairs(
     for name in variants or ():
         if name not in DEGRADATIONS:
             raise ValueError(f"Unknown degradation '{name}'; known: {sorted(DEGRADATIONS)}")
-    pool = _answer_pool(answers)
+    pool = answer_pool(answers)
     rng = random.Random(seed)
     rng.shuffle(pool)
     long_answers = [row for row in pool if len(row["answer"]) > min_chars]
