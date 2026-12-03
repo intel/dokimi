@@ -21,11 +21,13 @@ from ...text_spans import HEREDOC_WORD, dequote_word
 from ..project_markers import MAKEFILE_NAMES, PYTHON_MANIFESTS
 from ..shell_split import substitution_end
 from ..source import GitTree, RepoTree, SourceError
-from . import branches, own_repo, workflows
+from . import branches, braces, own_repo, workflows
+from .config_paths import config_fail
 from .gitignore import GitIgnore, Rule
 from .held import held_dirs
 from .identifiers import is_identifier
 from .markdown import PYTHON_LANGS, SHELL_LANGS, STARLARK_LANGS, Fence, split
+from .own_files import corpus_words, is_own_file, lexical
 from .rule_links import loaded_text, rule_link_targets
 
 # Identifiers found only in prose are not in the code.
@@ -39,10 +41,6 @@ ROOT_FILES = frozenset({
 # Names of naming conventions: guidance mentions them, code never needs to.
 CONVENTION_WORDS = frozenset({"CamelCase", "camelCase", "PascalCase", "snake_case", "kebab_case",
                               "SCREAMING_SNAKE_CASE", "UPPER_CASE", "UPPER_SNAKE_CASE", "lower_case"})
-_EXT = (r"h|hh|hpp|hxx|c|cc|cpp|cxx|cu|i|py|pyx|pxd|pyi|bzl|bazel|md|rst|txt|yml|yaml|json|toml|cfg|ini|"
-        r"mk|cmake|in|sh|bat|ps1|ver|js|ts|go|rs|java")
-_PATHLIKE = re.compile(rf"^(?:\.{{0,2}}/)?[\w.@\-*<>{{}}]+(?:/[\w.@\-*<>{{}},]*)+$|^[\w\-*.]+\.(?:{_EXT})$")
-_LITERAL_CONFIG = re.compile(r"/?(?:[\w.-]+/)+[\w.-]+\.(?:ya?ml|toml|cfg|ini)$", re.IGNORECASE)
 _ALLCAPS = re.compile(r"^[A-Z][A-Z0-9_]{3,}$")
 _ENV_ASSIGN = re.compile(r"^[A-Za-z_]\w*\+?=")
 _PROMPT = re.compile(r"^\s*(?:\$|>|#\s*\$)\s+")
@@ -129,6 +127,7 @@ class Scan:
     repo_url: str | None = None
     guidance: tuple[str, ...] = ()
     guidance_globs: tuple[str, ...] = ()
+    manifest_paths: tuple[str, ...] = ()
     claims: list[Claim] = field(default_factory=list)
 
     def __post_init__(self) -> None:
@@ -178,12 +177,10 @@ class Scan:
     def words(self) -> set[str]:
         """Every word in tracked non-doc text files, for identifier claims."""
         if self._words is None:
-            corpus = [f for f in self.files if not is_doc(f) and f not in self.guidance]
+            own = frozenset(lexical(p) for p in self.manifest_paths)
+            corpus = [f for f in self.files if not is_doc(f) and f not in self.guidance and not is_own_file(f, own)]
             self.preload(corpus)
-            words: set[str] = set()
-            for f in corpus:
-                words.update(re.findall(r"\w+", self._texts.get(f, "")))
-            self._words = words
+            self._words = corpus_words(self._texts.get(f, "") for f in corpus)
         return self._words
 
     def cached(self, key: str, make: Any) -> Any:
@@ -274,18 +271,20 @@ class Scan:
         self.claims.append(Claim(file, line, kind, claim, status, why, ctx.strip()))
 
     # ---------- generic checks ----------
-    def resolve_path(self, file: str, raw: str, *, prose: bool = False) -> tuple[str, str] | None:
+    def resolve_path(self, file: str, raw: str, *, prose: bool = False, alt: bool = False) -> tuple[str, str] | None:
         """(status, why) for a path claim made in ``file``, or ``None`` if it is not a path claim.
 
         Tried at the file's directory and each ancestor. Not found there, a path is ``fail``
         when its parent directory exists at one of those bases (a rename or a deleted file),
         ``ok_suffix`` when it ends some path in the tree (a root file naming paths inside a
         subproject), and ``unresolved`` otherwise (a build output, say). Only a ``prose`` span can be
-        this repository's ``owner/name``.
+        this repository's ``owner/name``. An ``alt`` is one alternative of a brace, a path whatever it starts with.
         """
         p = raw.strip().rstrip(".,:;")
-        if not p or own_repo.is_url_start(p, self._own_slug, prose) or p.startswith(("~", "-", "%")) or dynamic(p) or "=" in p or " " in p:
+        if not p or not alt and (own_repo.is_url_start(p, self._own_slug, prose) or p.startswith(("~", "-", "%")) or dynamic(p) or "=" in p or " " in p):
             return None
+        if not alt and (alts := braces.expand(p)):  # `src/a.{h,cpp}`: each alternative is a path, whatever its first character
+            return braces.judge(alts, lambda a: (config_fail if prose else lambda _s, r, _e: r)(a, self.resolve_path(file, a, prose=prose, alt=True), self.exists))
         bases = ancestors(file)
         head, _, rest = p.partition("/")
         if rest and _PLACEHOLDER.match(head):
@@ -393,7 +392,7 @@ class Scan:
     def _glob(self, bases: list[str], rel: str) -> tuple[str, str]:
         """A glob is judged like the plain path it generalises (see :meth:`resolve_path`)."""
         template = re.search(r"<[^>]+>|\{[^},]*\}", rel) is not None  # `<run>`: a name to fill in, maybe no instance yet
-        pat = posixpath.normpath(re.sub(r"\{[^}]*\}", "*", re.sub(r"<[^>]+>", "*", rel)).rstrip("/"))
+        pat = posixpath.normpath(braces.starred(re.sub(r"<[^>]+>", "*", rel)).rstrip("/"))
         is_dir = rel.endswith("/")
         for b in bases:
             full = posixpath.normpath(posixpath.join(b, pat))
@@ -562,12 +561,10 @@ class Scan:
             return
         if "//" in span and adapters.label_claims(self, file, line, span):
             return
-        if _PATHLIKE.match(span) or span in ROOT_FILES:
+        if braces.pathlike(span) or span in ROOT_FILES:
             r = self.resolve_path(file, span, prose=True)
             if r:
-                if r[0] == "unresolved" and r[1].startswith("tried ") and ";" not in r[1] and _LITERAL_CONFIG.fullmatch(span) and (
-                        len(top := posixpath.normpath(span).strip("/").split("/")) <= 2 or top[0] == ".." or self.exists(top[0])):
-                    r = "fail", f"{span} does not exist"
+                r = config_fail(span, r, self.exists) or r
                 self.add(file, line, "path", span, r[0], r[1], ctx)
         elif is_identifier(span) and span not in CONVENTION_WORDS:
             tok = span.split("::")[-1]
