@@ -298,6 +298,13 @@ def test_a_boolean_line_is_no_line_number():
     assert [f["line"] for f in subject["findings"]] == [None]
 
 
+def test_a_claim_on_line_one_keeps_its_line_and_line_zero_is_none():
+    from dokimi.commands.repo_scan import scan_subjects
+
+    (subject,) = scan_subjects({"files": ["AGENTS.md"], "claims": [_claim("unresolved", 1), _claim("unresolved", 0)]})
+    assert [f["line"] for f in subject["findings"]] == [1, None]
+
+
 def test_an_unresolved_claim_is_an_info_finding_with_the_message_and_code_of_a_failing_claim():
     from dokimi.commands.repo_scan import scan_subjects
 
