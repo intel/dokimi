@@ -369,6 +369,20 @@ def test_the_capped_findings_table_lists_errors_and_warnings_before_info(tmp_pat
     assert md.count("| unresolved_identifier |") == MAX_LISTED - 1 and "1 more findings" in md
 
 
+def test_the_capped_findings_table_lists_an_error_before_warnings(tmp_path):
+    from dokimi.report.summary import MAX_LISTED
+
+    warns = [cli_output.finding("warn", "w", "x", "a.md", i + 1) for i in range(MAX_LISTED)]
+    doc = cli_output.envelope("catalog check", verdict="fail", subjects=[
+        {"subject": "a", "verdict": "fail", "findings": warns},
+        {"subject": "b", "verdict": "fail", "findings": [cli_output.finding("error", "load-error", "bad yaml", "b.md")]}])
+    p = tmp_path / "c.json"
+    p.write_text(json.dumps(doc), encoding="utf-8")
+    md = render(summarize([str(p)]), "markdown")
+    assert "| b | catalog check | error | b.md | load-error | bad yaml |" in md
+    assert md.count("| warn |") == MAX_LISTED - 1 and "1 more findings" in md
+
+
 # --- review round: what a bad input or a second document of one kind must not hide ---
 
 
