@@ -234,3 +234,30 @@ def test_control_timeout_is_not_a_checker_verdict(task, monkeypatch, timed_out_c
     monkeypatch.setattr(controls, "create_harness", lambda name, **kwargs: Docker())
     [row] = check_controls([task], "docker")["tasks"]
     assert row["status"] == row[timed_out_control] == "INCONCLUSIVE"
+
+
+def make_symlink(link, path, *, directory=False):
+    try:
+        link.symlink_to(path, target_is_directory=directory)
+    except (NotImplementedError, OSError):
+        pytest.skip("symlinks unavailable")
+
+
+def test_checker_control_link_cannot_hide_external_inputs(task):
+    checker = task.path / "check.py"
+    shared = task.path.parent / "shared-check.py"
+    checker.rename(shared)
+    make_symlink(checker, shared)
+    [row] = check_controls([task], "host")["tasks"]
+    assert row["status"] == "INCONCLUSIVE"
+    assert "symbolic link" in row["reason"]
+
+
+def test_checker_control_fingerprints_internal_link_contents(task):
+    checker = task.path / "check.py"
+    implementation = task.path / "implementation.py"
+    checker.rename(implementation)
+    make_symlink(checker, implementation.name)
+    original = task_control_digest(task.path)
+    implementation.write_text("new checker", encoding="utf-8")
+    assert original != task_control_digest(task.path)
