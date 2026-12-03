@@ -75,6 +75,7 @@ SCHEMA_VERSIONS: dict[str, str] = {
     "novelty_atoms": "novelty_atoms.v1",
     "novelty_retest": "novelty_retest.v1",
     "task_runs": "task_runs.v1",
+    "agent_run": "agent_run.v1",
     "explore_runs": "explore_runs.v1",
     "guidance_reach": "guidance_reach.v1",
     "skill_discovery": "skill_discovery.v1",
@@ -417,3 +418,9 @@ def load_artifact(kind: str, path: Path | str, *, validate: bool = True) -> dict
         except ArtifactValidationError as exc:
             raise InputError(f"{path} is not a valid {kind} artifact: {exc}") from exc
     return data
+
+
+def safe_file_name(name: str) -> str:
+    """A file-name piece for a cell or product name: other characters become ``-``, ``cell`` if none is left."""
+    safe = "".join(c if c.isalnum() or c in ("-", "_", ".") else "-" for c in name)
+    return safe.strip("-") or "cell"

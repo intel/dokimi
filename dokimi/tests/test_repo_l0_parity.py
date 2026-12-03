@@ -868,6 +868,48 @@ def test_a_heredoc_followed_by_a_redirection_is_not_a_placeholder():
     assert _FILL_IN.search("cat <path/to/src> > log") is not None
 
 
+@pytest.mark.parametrize(("opener", "closer"), [
+    ('cat <<EOF"-END"', "EOF-END"), ("cat <<'EOF'-END", "EOF-END"), ('cat <<-EOF"x"y', "EOFxy"),
+    ('cat <<"EOF"', "EOF"), ("cat <<EOF", "EOF"), ("cat <<EOF-END", "EOF-END"), ("cat <<'a\"b\"c'", 'a"b"c'),
+])
+def test_a_heredoc_word_of_several_pieces_ends_on_its_text_without_quotes(opener, closer):
+    from dokimi.repos.l0.core import logical_lines
+
+    got = logical_lines([(1, opener), (2, "make nosuch"), (3, closer), (4, "pip install x")])
+    assert got == [(1, opener), (4, "pip install x")]
+
+
+@pytest.mark.parametrize(("opener", "closer"), [
+    ("cat <<'EOF '", "EOF "), ("cat <<' EOF'", " EOF"), ("cat <<EOF", "EOF "), ("cat <<-EOF", "\tEOF"),
+    ("cat <<-'EOF '", "\tEOF "),  # `<<-` strips the tabs and the delimiter keeps its trailing space
+])
+def test_a_heredoc_closes_on_a_line_equal_to_its_delimiter_with_its_spaces(opener, closer):
+    from dokimi.repos.l0.core import logical_lines
+
+    got = logical_lines([(1, opener), (2, "make nosuch"), (3, closer), (4, "pip install x")])
+    assert got == [(1, opener), (4, "pip install x")]
+
+
+def test_a_tab_before_a_closing_line_closes_only_a_dash_heredoc_whose_delimiter_has_a_space():
+    from dokimi.repos.l0.core import logical_lines
+
+    lines = [(1, "cat <<'EOF '"), (2, "make nosuch"), (3, "\tEOF "), (4, "pip install x")]
+    assert logical_lines(lines) == [(1, "cat <<'EOF '")]  # without `-` the tab is part of the line: nothing closes the heredoc
+
+
+def test_a_heredoc_word_with_a_quote_that_never_closes_opens_no_heredoc():
+    from dokimi.repos.l0.core import logical_lines
+
+    lines = [(1, 'cat <<"EOF'), (2, "make nosuch"), (3, "EOF"), (4, "pip install x")]
+    assert logical_lines(lines) == lines
+
+
+def test_a_line_naming_the_first_piece_of_a_heredoc_word_closes_nothing():
+    from dokimi.repos.l0.core import logical_lines
+
+    assert logical_lines([(1, 'cat <<EOF"-END"'), (2, "EOF"), (3, "pip install x")]) == [(1, 'cat <<EOF"-END"')]
+
+
 def test_unread_module_bazel_without_a_build_file_is_unresolved_with_the_reason(tmp_path):
     # no BUILD file names @other: the unread MODULE.bazel may declare it, so the label is unresolved, not failed
     files = {"MODULE.bazel": 'module(name = "case")\n\0', "WORKSPACE": ""}

@@ -42,11 +42,13 @@ def _row(source: str, state: str, *, kind: str | None = None, status: str | None
 
 def expand_inputs(paths: list[str]) -> list[Path]:
     """Each file as given; a directory becomes its ``*.json`` files, sorted. A missing path, and a directory with no
-    ``*.json`` file, stay as given, to become a ``not_run`` row."""
+    ``*.json`` file, stay as given, to become a ``not_run`` row. Raises OSError for a directory that cannot be listed."""
+    from dokimi.digest_entries import children_matching
+
     out: list[Path] = []
     for raw in paths:
         p = Path(raw)
-        out.extend((sorted(p.glob("*.json")) or [p]) if p.is_dir() else [p])
+        out.extend((children_matching(p, "*.json") or [p]) if p.is_dir() else [p])
     return out
 
 
@@ -212,6 +214,7 @@ def render_markdown(summary: dict[str, Any]) -> str:
                 (_cell(s["verdicts"].get(k)) + (f" ({counts[k]} finding{'s' * (counts[k] != 1)})" if counts[k] else ""))
                 if k in s["verdicts"] else "not in run" for k in kinds) + " |")
         listed = [(s["subject"], f) for s in summary["subjects"] for f in s["findings"]]
+        listed.sort(key=lambda sf: {"error": 0, "warn": 1}.get(sf[1].get("level"), 2))
         if listed:
             lines += ["", "| Subject | Check | Level | Location | Code | Message |", "|---|---|---|---|---|---|"]
             for subject, f in listed[:MAX_LISTED]:

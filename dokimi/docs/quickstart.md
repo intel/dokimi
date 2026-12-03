@@ -120,8 +120,7 @@ dokimi answers generate \
   --product oneTBB \
   --questions questions/oneTBB.json \
   --out answers/oneTBB.json \
-  --model gpt-6.1-sol \
-  --provider openai \
+  --model openai/gpt-6.1-sol \
   --top-k 3 \
   --rerank-threshold 0.3 \
   --debug-retrieval
@@ -139,8 +138,7 @@ dokimi eval score pointwise \
   --product oneTBB \
   --answers answers/oneTBB.json \
   --out eval/oneTBB.json \
-  --judge-model claude-sonnet-5-5 \
-  --judge-provider anthropic
+  --judge anthropic/claude-sonnet-5-5
 ```
 
 LLM-as-judge scores each answer on five 0–100 dimensions
@@ -197,7 +195,7 @@ dokimi eval personas discover --product $PRODUCT --repo $REPO --count 5 && \
 dokimi eval personas validate --file personas/$PRODUCT.json && \
 dokimi eval questions generate --product $PRODUCT --personas personas/$PRODUCT.json --validate && \
 dokimi answers generate --product $PRODUCT --questions questions/$PRODUCT.json --model gpt-6.1-sol && \
-dokimi eval score pointwise --product $PRODUCT --answers answers/$PRODUCT.json --judge-model claude-sonnet-5-5 --judge-provider anthropic && \
+dokimi eval score pointwise --product $PRODUCT --answers answers/$PRODUCT.json --judge anthropic/claude-sonnet-5-5 && \
 dokimi report generate --product $PRODUCT --eval eval/$PRODUCT.json --questions questions/$PRODUCT.json --out reports/$PRODUCT.md
 ```
 
@@ -262,8 +260,8 @@ failed check.
 | 0 | The command ran and, if it checks something, the check passed. | |
 | 1 | A verdict or a gate that ran and failed, or a runtime failure the command reports (a model call, a run, a clone or fetch); a crash that escapes is 5. `eval judge validate --strict` and `eval leak`/`eval redteam` that fail as blocked. | `baseline compare --max-context-drop 0` over a regression, `repo reach` with a harness binary that cannot run, `eval triggers generate --fail-on warn` over a lint finding |
 | 2 | A bad invocation: a missing, unreadable or malformed input file, a configuration the agent's CLI rejects (`repo run --tools all` with a `.mcp.json` the CLI does not accept: refused before any cell runs), a device given as one (`<flag> <path>: not a file`), a flag combination the command refuses, an output file that cannot be written, a missing provider credential, a source string that is malformed, unpinned or not a repository root. | `baseline save` on a bad eval file, `evaluate --questions` on an empty or non-JSON file (`--questions <path>: <reason>`), `benchmark preflight` with no golden set, `repo scan --manifest ../x.yaml` |
-| 3 | Inconclusive: the run stopped short because a budget ran out (`--max-usd`, or a call with no price) and kept the partial output (`tools preference`, `skill novelty atoms`, `probe` and `analyze`, `skill routing` and `catalog routing`, `repo run` when the batch budget is the only reason a cell was not started (with a cell error or a failed probe too it exits 1, 5 for a cell that crashed of the machinery; a batch that started no cell exits 1), and `repo hits judge`; a stop on a permanent provider error, or on 3 judge calls in a row failing with one error, exits 1; `eval personas discover` refuses its one call before it runs, so nothing is written), or the result is undecided (`eval judge validate`: a pass whose interval straddles the gate, or a variant no pair was built for, with `--strict` making it 1; `eval leak`: an item that could not be checked, or none could; `eval redteam`: a graded question not measured, or nothing graded; `eval judge agreement --strict`: an arm NOT MEASURED, or no arm to compare; `repo security --fail-on`: an unfinished cell or an arm with no measured cell, when no arm failed and every model has a baseline cell). | `tools preference --max-usd 5` with calls not run; `eval judge validate` with too few bases |
-| 4 | Invalid: the result is not comparable or not trustworthy: a model that differs from the baseline's, or one that cannot be verified, under `baseline compare --strict` or the regression gate (`--max-context-drop` or `--max-lift-drop`); under `repo security --fail-on`, a model with no baseline cell when no arm failed; under `eval judge agreement --strict`, an arm JUDGE-DEPENDENT. | `baseline compare --strict` over a baseline scored with another judge |
+| 3 | Inconclusive: the run stopped short because a budget ran out (`--max-usd`, or a call with no price) and kept the partial output (`tools preference`, `skill novelty atoms`, `probe` and `analyze`, `skill routing` and `catalog routing`, `repo run` when the batch budget is the only reason a cell was not started (with a cell error or a failed probe too it exits 1, 5 for a cell that crashed of the machinery; a batch that started no cell exits 1), and `repo hits judge`; a stop on a permanent provider error, on 3 judge calls in a row failing with one error, or a `catalog routing` run with a failed model call, exits 1; `eval personas discover` refuses its one call before it runs, so nothing is written), or the result is undecided (`eval judge validate`: a pass whose interval straddles the gate, or a variant no pair was built for, with `--strict` making it 1; `eval leak`: an item that could not be checked, or none could; `eval redteam`: a graded question not measured, or nothing graded; `eval judge agreement --strict`: an arm NOT MEASURED, or no arm to compare; `repo security --fail-on`: an unfinished cell or an arm with no measured cell, when no arm failed and every model has a baseline cell). | `tools preference --max-usd 5` with calls not run; `eval judge validate` with too few bases |
+| 4 | Invalid: the result is not comparable or not trustworthy: a model that differs from the baseline's, or one that cannot be verified, under `baseline compare --strict` or the regression gate (`--max-context-drop` or `--max-lift-drop`); under `repo security --fail-on`, a model with no baseline cell when no arm failed; under `eval judge agreement --strict`, an arm JUDGE-DEPENDENT; under `runs baseline save --expect-previous`, a baseline that no longer points to the run expected (a stale baseline, the pointer left as it was). | `baseline compare --strict` over a baseline scored with another judge |
 | 5 | Infrastructure failure: a crash (an uncaught exception) in any command, with its traceback on stderr. For a command that emits the cli_output document, `--json` prints its `infra` document on stdout first. Also a `repo run` cell that crashes (a harness that exits nonzero before its first trace line, unless the cap killed it, a docker daemon or CLI failure that stops the agent, a scratch directory that vanished): the batch keeps the other cells and exits 5. | `backends --json` when `detect` raises; `repo run` with the docker daemon down |
 
 A command that validates its input and then runs exits 2 for the first and 1
@@ -279,9 +277,9 @@ or an unpriced model stopped it short, and `eval personas discover` exits 3 when
 `skill novelty atoms`, `probe` and `analyze` and `skill routing` and `catalog routing` exit 3 when
 the budget or an unpriced call stops them and they keep a partial file, and 1 when they keep
 nothing (`skill shorten`, and a stop that leaves no partial file: "nothing was written") or a permanent provider error
-stopped them (`catalog novelty` exits 1 too, once it has written
+stopped them or, in `catalog routing`, a model call failed (`catalog novelty` exits 1 too, once it has written
 its rows, when any skill it took on is `partial`, `error` or not run).
-`eval judge agreement --judges` and `eval score pairwise` exit 1, not 2, when
+`eval judge agreement` with a repeated `--judge` and `eval score pairwise` exit 1, not 2, when
 every judge call fails, a missing provider credential included.
 
 `trace inspect`, `trace consistency` and `trace prefilter` exit 2 when no trace or session reads.
@@ -290,7 +288,7 @@ every judge call fails, a missing provider credential included.
 
 | Symptom | Fix |
 | --- | --- |
-| LLM calls fail / wrong provider | All providers go through LiteLLM (`dokimi/llm.py`); set the matching `*_API_KEY` and pass `--provider`/`--model`. LangChain is used only by `eval score ragas`, which wraps its judge in `ChatOpenAI`/`ChatAnthropic`; it and ragas come with the `ragas` extra (`pip install 'dokimi[ragas]'`). |
+| LLM calls fail / wrong provider | All providers go through LiteLLM (`dokimi/llm.py`); set the matching `*_API_KEY` and pass `--model PROVIDER/MODEL`. LangChain is used only by `eval score ragas`, which wraps its judge in `ChatOpenAI`/`ChatAnthropic`; it and ragas come with the `ragas` extra (`pip install 'dokimi[ragas]'`). |
 | `No module named numpy` | Pipeline falls back to exact-text dedup; install numpy for embedding-based dedup |
 | `GitHub client not available` | Pipeline uses `gh` CLI fallback; `pip install PyGithub` to silence |
 | Context7 timeout | Raise `context7.timeout` in `dokimi/config/products.yaml` (or in a config/products.yaml of your own in the working directory) |

@@ -84,7 +84,7 @@ def persona_reply(monkeypatch):
 
 def _discover(monkeypatch, out: Path, *extra: str) -> int:
     return _cli(monkeypatch, "eval", "personas", "discover", "--product", "lib", "--out", str(out),
-                "--provider", "openai", *extra)
+                "--model", "openai/gpt-6.1-sol", *extra)
 
 
 def test_discovered_personas_are_a_personas_artifact_that_readers_still_read(
@@ -322,7 +322,7 @@ def test_a_sidecar_the_schema_refuses_is_kept_as_rejected_and_exits_1(tmp_path, 
     from dokimi.report import eval_report
 
     answer = SimpleNamespace(answer=lambda _condition: SimpleNamespace(text=7))
-    monkeypatch.setattr(eval_report, "_answers_by_id", lambda _path: {"q1": answer})
+    monkeypatch.setattr(eval_report, "answers_by_id", lambda _path: {"q1": answer})
     out = tmp_path / "lib_full.md"
     assert _cli(monkeypatch, "report", "eval", "--product", "lib", "--eval", str(_eval_file(tmp_path)),
                 "--out", str(out)) == 1

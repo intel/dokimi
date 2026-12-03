@@ -36,9 +36,10 @@ from pathlib import Path
 from typing import Any
 
 from dokimi import atomic_write, process_io
-from dokimi.records import Record, arm_answers, arm_names, arm_scores, profile_prompt_digests, read
+from dokimi.records import ASK, Record, arm_answers, arm_names, arm_scores, profile_prompt_digests, read
 from dokimi.eval.judge_context import PROTOCOL_MIXED as JUDGE_CONTEXT_MIXED
 from dokimi.eval import finite_delta, stats as arm_stats
+from dokimi.eval.arm_summary import pooled_spend_fields
 from dokimi.report import fmt
 from dokimi.report.compare_limits import no_delta_limitation
 from dokimi.utils import InputError, read_json_input
@@ -197,25 +198,19 @@ def replicate_label(run_ids: list[str]) -> str:
     return f"{stem}[n={len(run_ids)}]"
 
 
-_SUMMED_COST_FIELDS = ("n", "total_cost_usd", "cost_known_n", "total_llm_calls",
-                       "prompt_tokens", "completion_tokens", "total_tokens")
-
-
 def pool_cost_summaries(summaries: list[dict | None]) -> dict:
-    """Per-arm resource totals over replicates: counts summed, latency averaged.
+    """Per-arm resource totals over replicates: their calls summed as one :class:`Spend`, latency averaged.
 
-    A field any replicate lacks stays None, so a partial total is never shown as a full one.
+    A count any replicate lacks stays None, so a partial total is never shown as a full one.
     """
     present = [s or {} for s in summaries]
     pooled: dict = {}
     for arm in dict.fromkeys(a for s in present for a in s):
         rows = [s.get(arm) or {} for s in present]
-        fields = (*_SUMMED_COST_FIELDS, "mean_latency_sec", "cache_hit_ratio")
-        known = {f: [r[f] for r in rows] for f in fields
+        known = {f: [r[f] for r in rows] for f in ("n", "mean_latency_sec", "cache_hit_ratio", "prompt_tokens")
                  if all(r.get(f) is not None for r in rows)}
-        out: dict = {f: sum(known[f]) if f in known else None for f in _SUMMED_COST_FIELDS}
-        latency = known.get("mean_latency_sec")
-        out["mean_latency_sec"] = sum(latency) / len(latency) if latency else None
+        out: dict = {"n": sum(known["n"]) if "n" in known else None, **pooled_spend_fields(rows)}
+        out["mean_latency_sec"] = sum(known["mean_latency_sec"]) / len(rows) if "mean_latency_sec" in known else None
         ratios, prompts = known.get("cache_hit_ratio"), known.get("prompt_tokens")
         out["cache_hit_ratio"] = (sum(r * p for r, p in zip(ratios, prompts, strict=True)) / sum(prompts)
                                   if ratios and prompts and sum(prompts) else None)
@@ -447,7 +442,7 @@ def extract_scores(
         if not isinstance(baseline_arm, str) or not baseline_arm:
             return []
 
-        for evaluation in _section(run_data, "evaluations"):
+        for evaluation in (e for e in _section(run_data, "evaluations") if e.expected_outcome != ASK):
             qid = evaluation.question_id
             if not evaluation.conditions or baseline_arm not in evaluation.conditions:
                 continue
@@ -496,7 +491,7 @@ def extract_scores(
         if not isinstance(baseline_arm, str) or not baseline_arm:
             return []
 
-        for answer in _section(run_data, "answers"):
+        for answer in (a for a in _section(run_data, "answers") if a.expected_outcome != ASK):
             qid = answer.question_id
             arms = answer.conditions
             if baseline_arm not in arms or len(arms) < 2:
@@ -910,10 +905,10 @@ def _adjusted_significance(
             sigs[run_id] = None
     # The arms' own correction, so the two verdicts cannot drift; a run with no p, or under the floor rule, stays out.
     family = [sig for rid in run_ids if (sig := sigs[rid])]
-    arm_stats._apply_correction(family, correction=correction, label="runs")
+    arm_stats.apply_correction(family, correction=correction, label="runs")
     # Correct on the exact p-values, then round: 3 * round(0.016666, 4) is 0.0501. Runs compared, not family_tested: the multiplier leaves floor-bound runs out.
     tested = sum(sig["p"] is not None for sig in family)
-    return {rid: sig and arm_stats._finalize(sig) for rid, sig in sigs.items()}, tested
+    return {rid: sig and arm_stats.finalize_result(sig) for rid, sig in sigs.items()}, tested
 
 
 def _significance_row(run_id: str, sig: dict) -> str:

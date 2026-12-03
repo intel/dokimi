@@ -68,7 +68,8 @@ The [feature tree](features/README.md) links to all 39 cards, grouped by the que
   every artifact under `results/` (or `DOKIMI_RUNS_DIR`), one run's together,
   and counts what it skipped, `cli.py runs show` checks one against its schema
   or lists one run, `cli.py runs rm` and `cli.py runs gc --older-than` remove
-  runs. No LLM call.
+  runs, `cli.py runs baseline save|list|rm` names a run (`--expect-previous`
+  for a compare-and-swap). No LLM call.
 - [run-directories.md](run-directories.md) — a run's own directory: `run.json`,
   its plan, its result and its artifacts together, and what a stopped run
   (signal, Ctrl-C, spend cap) still leaves: `run.json` says `incomplete`, and a
@@ -101,7 +102,7 @@ The [feature tree](features/README.md) links to all 39 cards, grouped by the que
 - [answer-formats.md](answer-formats.md) — run Inspect AI, OpenAI evals,
   skill-creator and promptfoo answer-only sets on the answers track
 - [subscription-backends.md](subscription-backends.md) — run the Q&A track through a
-  logged-in coding-agent CLI (`--provider claude-cli`) instead of an API key
+  logged-in coding-agent CLI (`--model claude-cli/<model>`) instead of an API key
 - [context-window.md](context-window.md) — read a run's context window from
   its Claude Code trace with `cli.py trace inspect`: start-up load, growth,
   compactions, tool-result weight. No LLM call.

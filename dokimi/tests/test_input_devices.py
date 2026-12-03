@@ -137,11 +137,11 @@ def test_the_custom_set_loader_refuses_a_device_set_after_construction(tmp_path)
 def test_benchmark_refuses_a_device_as_questions_from_with_its_own_message(monkeypatch, tmp_path, capsys, command):
     """Refused before the read, so the message is not a read error's (an empty one, for a MemoryError)."""
     monkeypatch.setenv("OPENAI_API_KEY", "test")
-    monkeypatch.setattr(benchmark, "_load_registry", lambda args: _Registry())
+    monkeypatch.setattr(benchmark, "load_registry", lambda args: _Registry())
     monkeypatch.setattr("dokimi.mcp.factory.create_doc_source_client", lambda doc_source: object())
     monkeypatch.setattr(benchmark, "_run_single_library", lambda *a, **k: pytest.fail("the run started"))
     assert _main(monkeypatch, "benchmark", command, "--library", "onetbb", "--doc-source", "local:docs",
-                 "--provider", "openai", "--judge-provider", "openai", "--model", "gpt-5.5", "--out-dir", str(tmp_path / "out"),
+                 "--judge", "openai/gpt-5.5", "--model", "openai/gpt-5.5", "--out-dir", str(tmp_path / "out"),
                  "--questions-from", DEVICE) == 2
     err = capsys.readouterr().err
     assert "--questions-from /dev/null: not a file" in err

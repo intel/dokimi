@@ -58,7 +58,7 @@ def test_multi_run_reuses_first_run_questions(monkeypatch, tmp_path, capsys):
             },
         }
 
-    monkeypatch.setattr(benchmark, "_load_registry", lambda args: _Registry())
+    monkeypatch.setattr(benchmark, "load_registry", lambda args: _Registry())
     monkeypatch.setattr(benchmark, "_run_single_library", fake_run_single_library)
 
     output_dir = tmp_path / "onetbb_eval"
@@ -106,7 +106,7 @@ def test_batch_uses_per_target_subdirs_for_custom_output(monkeypatch, tmp_path):
         def get(self, key: str) -> ProductEntry:
             return ProductEntry(key=key, name=key, description=key, doc_sources=[])
 
-    monkeypatch.setattr(benchmark, "_load_registry", lambda args: Registry())
+    monkeypatch.setattr(benchmark, "load_registry", lambda args: Registry())
     monkeypatch.setattr(benchmark, "_run_single_library", fake_run_single_library)
 
     output_dir = tmp_path / "benchmarks"
@@ -140,7 +140,7 @@ def test_questions_root_is_forwarded_to_every_run(monkeypatch, tmp_path):
         calls.append(kwargs)
         return {"library": entry.key, "name": entry.name, "status": "ok", "result": {}}
 
-    monkeypatch.setattr(benchmark, "_load_registry", lambda args: _Registry())
+    monkeypatch.setattr(benchmark, "load_registry", lambda args: _Registry())
     monkeypatch.setattr(benchmark, "_run_single_library", fake_run_single_library)
 
     questions_root = tmp_path / "content-repo" / "questions"
@@ -187,7 +187,7 @@ def test_questions_root_reaches_the_pipeline(monkeypatch, tmp_path):
 
 def test_preflight_reports_the_questions_root(monkeypatch, tmp_path, capsys):
     monkeypatch.setenv("OPENAI_API_KEY", "test")
-    monkeypatch.setattr(benchmark, "_load_registry", lambda args: _Registry())
+    monkeypatch.setattr(benchmark, "load_registry", lambda args: _Registry())
     monkeypatch.setattr(
         "dokimi.mcp.factory.create_doc_source_client",
         lambda doc_source: object(),
@@ -203,7 +203,7 @@ def test_preflight_reports_the_questions_root(monkeypatch, tmp_path, capsys):
         "--doc-source", "local:docs",
         "--out-dir", str(tmp_path / "out"),
         "--questions-root", str(questions_root),
-        "--provider", "openai", "--judge-provider", "openai",
+        "--model", "openai/gpt-6.1-sol", "--judge", "openai/gpt-5.5",
     ])
     args.func(args)
 
@@ -221,7 +221,7 @@ def test_preflight_validates_questions_from(monkeypatch, tmp_path, capsys):
     )
 
     monkeypatch.setenv("OPENAI_API_KEY", "test")
-    monkeypatch.setattr(benchmark, "_load_registry", lambda args: _Registry())
+    monkeypatch.setattr(benchmark, "load_registry", lambda args: _Registry())
     monkeypatch.setattr(
         "dokimi.mcp.factory.create_doc_source_client",
         lambda doc_source: object(),
@@ -251,7 +251,7 @@ def _preflight(monkeypatch, tmp_path, *extra, env=("OPENAI_API_KEY",)):
         monkeypatch.delenv(key, raising=False)
     for key in env:
         monkeypatch.setenv(key, "test")
-    monkeypatch.setattr(benchmark, "_load_registry", lambda args: _Registry())
+    monkeypatch.setattr(benchmark, "load_registry", lambda args: _Registry())
     monkeypatch.setattr(
         "dokimi.mcp.factory.create_doc_source_client",
         lambda doc_source: object(),
@@ -259,7 +259,7 @@ def _preflight(monkeypatch, tmp_path, *extra, env=("OPENAI_API_KEY",)):
     args = build_parser().parse_args([
         "benchmark", "preflight", "--library", "onetbb",
         "--doc-source", "local:docs",
-        "--provider", "openai", "--judge-provider", "openai",
+        "--model", "openai/gpt-6.1-sol", "--judge", "openai/gpt-5.5",
         *extra,
     ])
     if "--out-dir" not in extra:
@@ -346,7 +346,7 @@ def _preflight_with_doc_source(monkeypatch, tmp_path, *extra, error=None, creden
         monkeypatch.delenv(key, raising=False)
     if credential:
         monkeypatch.setenv("OPENAI_API_KEY", "test")
-    monkeypatch.setattr(benchmark, "_load_registry", lambda args: _Registry())
+    monkeypatch.setattr(benchmark, "load_registry", lambda args: _Registry())
     # By default a failure of the check itself (the source cannot be reached), not a bad --doc-source value.
     failure = error or RuntimeError("doc source unreachable")
 
@@ -357,7 +357,7 @@ def _preflight_with_doc_source(monkeypatch, tmp_path, *extra, error=None, creden
     args = build_parser().parse_args([
         "benchmark", "preflight", "--library", "onetbb",
         "--doc-source", "local:docs",
-        "--provider", "openai", "--judge-provider", "openai",
+        "--model", "openai/gpt-6.1-sol", "--judge", "openai/gpt-5.5",
         "--out-dir", str(tmp_path / "out"), *extra,
     ])
     args.func(args)
@@ -418,7 +418,7 @@ def test_preflight_questions_from_skips_root_check(monkeypatch, tmp_path, capsys
     empty_root.mkdir()
 
     monkeypatch.setenv("OPENAI_API_KEY", "test")
-    monkeypatch.setattr(benchmark, "_load_registry", lambda args: _Registry())
+    monkeypatch.setattr(benchmark, "load_registry", lambda args: _Registry())
     monkeypatch.setattr(
         "dokimi.mcp.factory.create_doc_source_client",
         lambda doc_source: object(),
@@ -430,7 +430,7 @@ def test_preflight_questions_from_skips_root_check(monkeypatch, tmp_path, capsys
         "--out-dir", str(tmp_path / "out"),
         "--questions-from", str(questions_dir / "onetbb.json"),
         "--questions-root", str(empty_root),
-        "--provider", "openai", "--judge-provider", "openai",
+        "--model", "openai/gpt-6.1-sol", "--judge", "openai/gpt-5.5",
     ])
     args.func(args)
 
@@ -465,7 +465,7 @@ def test_run_rejects_an_unusable_questions_from_before_any_call(
     calls: list[object] = []
     (tmp_path / "bad.json").write_text(json.dumps({"a": 1}), encoding="utf-8")
     (tmp_path / "adir" / "questions" / "onetbb.json").mkdir(parents=True)
-    monkeypatch.setattr(benchmark, "_load_registry", lambda args: _Registry())
+    monkeypatch.setattr(benchmark, "load_registry", lambda args: _Registry())
     monkeypatch.setattr(benchmark, "_run_single_library", lambda *a, **k: calls.append(k))
 
     args = build_parser().parse_args([
@@ -507,7 +507,7 @@ def test_multi_run_forwards_questions_root_to_every_run(monkeypatch, tmp_path):
         json.dumps({"questions": [{"id": "g1", "question": "How?"}]}), encoding="utf-8"
     )
 
-    monkeypatch.setattr(benchmark, "_load_registry", lambda args: _Registry())
+    monkeypatch.setattr(benchmark, "load_registry", lambda args: _Registry())
     monkeypatch.setattr(benchmark, "_run_single_library", fake_run_single_library)
 
     output_dir = tmp_path / "onetbb_eval"

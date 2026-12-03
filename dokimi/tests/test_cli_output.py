@@ -576,17 +576,17 @@ def test_a_payload_that_will_not_serialize_leaves_the_fallback_document_to_print
 
 
 def test_a_failed_scan_with_no_incomplete_reason_still_says_what_failed():
-    from dokimi.commands.repo import _scan_reason
+    from dokimi.commands._shared import scan_reason
 
-    assert _scan_reason({"incomplete": True, "incomplete_reasons": [], "counts": {"fail": 0}}, [], True) == "scan incomplete"
-    assert _scan_reason({"incomplete": False, "incomplete_reasons": [], "counts": {"fail": 2}}, [], True) == "2 claim(s) failed"
+    assert scan_reason({"incomplete": True, "incomplete_reasons": [], "counts": {"fail": 0}}, [], True) == "scan incomplete"
+    assert scan_reason({"incomplete": False, "incomplete_reasons": [], "counts": {"fail": 2}}, [], True) == "2 claim(s) failed"
     # every cause the gate tripped on is in the reason, not only the first
-    assert _scan_reason({"incomplete": True, "incomplete_reasons": ["x"], "counts": {"fail": 2}}, [], True) == \
+    assert scan_reason({"incomplete": True, "incomplete_reasons": ["x"], "counts": {"fail": 2}}, [], True) == \
         "2 claim(s) failed; scan incomplete: x"
-    assert _scan_reason({"incomplete": False, "incomplete_reasons": [], "counts": {"fail": 0}}, ["bad"], True) == \
+    assert scan_reason({"incomplete": False, "incomplete_reasons": [], "counts": {"fail": 0}}, ["bad"], True) == \
         "1 --static problem(s) not merged"
     # without --fail-on fail, failed claims and an incomplete scan are not what failed the run
-    assert _scan_reason({"incomplete": True, "incomplete_reasons": ["x"], "counts": {"fail": 2}}, ["bad"], False) == \
+    assert scan_reason({"incomplete": True, "incomplete_reasons": ["x"], "counts": {"fail": 2}}, ["bad"], False) == \
         "1 --static problem(s) not merged"
 
 
@@ -634,11 +634,13 @@ def test_a_leaf_usage_error_without_json_prints_its_message_on_stderr_only(monke
 #: #941: every --json leaf is in exactly one of these sets, so a new leaf has to choose.
 LEAVES_WITH_NEXT = {("repo", "scan"), ("repo", "inspect"), ("runs", "list")}
 LEAVES_WITHOUT_NEXT_BY_DESIGN = {
+    ("agent", "run"), ("agent", "replay"),
     ("backends",), ("catalog", "check"), ("catalog", "eval"), ("catalog", "formats"),
     ("delivery", "release"), ("delivery", "report"), ("delivery", "scan"), ("docs", "llms-txt"),
     ("eval", "check"), ("eval", "graph"),
     ("eval", "inspect"), ("memory", "lint"), ("repo", "budget"), ("repo", "compare"), ("repo", "fetch"),
-    ("repo", "hits", "judge"), ("repo", "report"), ("runs", "gc"), ("runs", "rm"), ("runs", "show"),
+    ("repo", "hits", "judge"), ("repo", "report"), ("runs", "gc"), ("runs", "import"), ("runs", "rm"), ("runs", "show"),
+    ("runs", "baseline", "list"), ("runs", "baseline", "rm"), ("runs", "baseline", "save"),
     ("skill", "routing"), ("trace", "consistency"), ("trace", "inspect"), ("trace", "prefilter"),
 }
 

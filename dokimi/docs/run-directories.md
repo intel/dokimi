@@ -13,9 +13,10 @@ SPDX-License-Identifier: Apache-2.0
 A run directory keeps one run's record, plan, result and artifacts together, and
 it still holds a result when the run is stopped part way: a signal, Ctrl-C or
 the spend cap ([#94](https://github.com/intel/dokimi/issues/94) §2.3, stage R2).
-The module that writes it is `dokimi/runs/rundir.py`. No command writes
-a run directory yet: the command families move to it one by one in later PRs
-(arms first), each with its `--out-dir` and a run name.
+The module that writes it is `dokimi/runs/rundir.py`. `subjects run` writes
+one (see below); the other command families move to it one by one in later
+PRs, each with its `--out-dir` and a run name. `runs export` and
+`runs import` move one to another machine ([runs.md](runs.md#moving-a-run-runs-export-and-runs-import)).
 
 ## Layout
 
@@ -48,7 +49,8 @@ results/20261123T101500Z-1a2b3c4d/
   or `-`, starting with a letter or a digit, so a name is one path segment.
 - **Artifacts** are `<schema_version>.json` in the directory, one per kind
   (`RunDir.artifact_path`; it refuses `plan`, `result` and `run`, which the
-  run writes itself: the plan through `write_plan`). They carry the run's envelope like any artifact,
+  run writes itself: the plan through `write_plan`). A cell's own artifact may
+  sit in a subdirectory; `RunDir.add_artifact` lists it. They carry the run's envelope like any artifact,
   so `runs list` groups them, with `run.json`, as one run.
 
 ## `run.json`
@@ -99,6 +101,41 @@ signal the process ignores stays ignored. A run a signal stopped is recorded
 `terminated` even when code in its block caught the stop, and even when the
 block then calls `finish` itself. An end another thread is already writing when
 the signal comes is kept: it was decided from cells measured before the signal.
+
+## `subjects run`
+
+`subjects run` runs in a run directory: `--out-dir DIR`, else `<runs root>/<run_id>`.
+`--out FILE` and `--out-md FILE` also write the scorecard and its report there; a `FILE` in this
+run's directory or in another run's (one holding a `run.json`) is refused before any cell runs.
+So is a `--work-output-dir` in (or under) another run's directory, or one where a path the work
+writes (the task-runs files, a cell's directory, a file a harness writes in it outside the agent's
+`work/`) is a symlink into one.
+
+```text
+results/20261201T101500Z-1a2b3c4d/
+  run.json, plan.v1.json, result.v1.json
+  subject_scorecard.v2.json, subject_scorecard.v2.md
+  matrix.cells.json                the matrix the cells run
+  <product>/matrix-rollup.json     one per suite.products entry, with cells/<matrix cell>.json (arms.v1)
+  work/task-runs.json              when suite.tasks run (not under --work-output-dir)
+```
+
+A product whose directory name would be one of these names (`result.v1.json`,
+`work`, ...) is refused (exit 2) before the run starts.
+
+A planned cell is one awareness arm of one matrix cell over one product's
+questions (arm `<matrix cell>/<arm>`, task the product), and one work harness
+on one task and rep (arm `work/<harness>`). An awareness arm has no verdict of
+its own, so a cell whose arm answered a question is `inconclusive` and one that
+answered none, or whose matrix cell stopped on a run-wide failure, is
+`infra_error`. Each matrix cell is recorded once its file is saved, so a stop in
+a later cell keeps it. A work cell is `pass` or `fail` by its
+verifier, `infra_error` when the row has no verdict, `not_run` under
+`--work-dry-run`, and is recorded once it ends, so a stop in a later one
+keeps it too. A harness named twice in `--work-harnesses` runs once, and
+two `suite.tasks` with one name are refused (exit 2), since a plan's cell ids
+are unique. A run-wide failure in an arms cell (a usage limit, no login)
+exits 1, so the run ends `incomplete` by its cells, with no `stop`.
 
 ## In code
 

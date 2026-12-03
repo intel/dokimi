@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Dict
 
 from dokimi import cli_flags
+from dokimi.cli_model_ref import add_model_flag
 from dokimi.llm import ANSWER_PROVIDERS, CALLER_CHOICES
 from dokimi.commands._output import exit_on_rejected, exit_on_unwritable
 from dokimi.defaults import DEFAULT_GENERATOR_MODEL, DEFAULT_GENERATOR_PROVIDER
@@ -271,10 +272,10 @@ def print_validation_stats(stats: Dict[str, Any]) -> None:
 
 def cmd_questions_generate(args: argparse.Namespace) -> None:
     """Generate questions from personas and seed topics."""
-    from dokimi.commands.answers import _load_runtime_config
+    from dokimi.commands._shared import load_runtime_config
     from dokimi.questions import RagasSeedExtractor, QuestionGenerator, QuestionValidator
 
-    config = _load_runtime_config()
+    config = load_runtime_config()
 
     _product_config = (config.get("products") or {}).get(args.product, {})
     _retrieval_cfg = config.get("retrieval") or {}
@@ -380,8 +381,11 @@ def register(eval_sub, positive_int) -> None:
                          help="Embedding backend for deduplication: openai, local "
                               "(sentence-transformers, no API key), or auto "
                               "(openai when a key is set, else local)")
-    gen_q_p.add_argument("--model", default=DEFAULT_GENERATOR_MODEL, help="LLM model for generation")
-    gen_q_p.add_argument("--provider", default=DEFAULT_GENERATOR_PROVIDER, choices=CALLER_CHOICES)
+    add_model_flag(
+        gen_q_p, "--model", dest="model", provider_dest="provider",
+        providers=CALLER_CHOICES, default_model=DEFAULT_GENERATOR_MODEL, default_provider=DEFAULT_GENERATOR_PROVIDER,
+        help="LLM model for generation",
+    )
     gen_q_p.add_argument("--doc-source", default="context7",
                          help="Documentation source for topic extraction: 'context7', 'local:<path>', 'url:<url>'")
     gen_q_p.add_argument("--context7-id", default=None, dest="context7_id",
@@ -393,8 +397,11 @@ def register(eval_sub, positive_int) -> None:
     analyze_q_p.add_argument("--questions", required=True, help="Path to questions JSON file")
     analyze_q_p.add_argument("--product", required=True, help="Product name (e.g., oneTBB)")
     cli_flags.add(analyze_q_p, "output", "--out", dest="output", default=None, help="Output report JSON (default: reports/{product}_question_quality.json)")
-    analyze_q_p.add_argument("--model", default=DEFAULT_GENERATOR_MODEL, help="LLM model for classification")
-    analyze_q_p.add_argument("--provider", default=DEFAULT_GENERATOR_PROVIDER, choices=ANSWER_PROVIDERS)
+    add_model_flag(
+        analyze_q_p, "--model", dest="model", provider_dest="provider",
+        providers=ANSWER_PROVIDERS, default_model=DEFAULT_GENERATOR_MODEL, default_provider=DEFAULT_GENERATOR_PROVIDER,
+        help="LLM model for classification",
+    )
     analyze_q_p.add_argument("--concurrency", type=int, default=5, help="Parallel classification requests")
     analyze_q_p.set_defaults(func=cmd_questions_analyze)
 
@@ -403,9 +410,12 @@ def register(eval_sub, positive_int) -> None:
     refine_q_p.add_argument("--questions", required=True, help="Path to questions JSON file")
     refine_q_p.add_argument("--product", required=True, help="Product name (e.g., oneTBB)")
     cli_flags.add(refine_q_p, "output", "--out", dest="output", default=None, help="Output refined JSON (default: questions/{product}_refined.json)")
-    refine_q_p.add_argument("--target-beginner", type=int, default=10, dest="target_beginner")
-    refine_q_p.add_argument("--target-intermediate", type=int, default=10, dest="target_intermediate")
-    refine_q_p.add_argument("--target-advanced", type=int, default=10, dest="target_advanced")
+    refine_q_p.add_argument("--target-beginner", type=int, default=10, dest="target_beginner",
+                            help="Beginner questions wanted. Fewer are reported as a gap (default: 10)")
+    refine_q_p.add_argument("--target-intermediate", type=int, default=10, dest="target_intermediate",
+                            help="Intermediate questions wanted. Fewer are reported as a gap (default: 10)")
+    refine_q_p.add_argument("--target-advanced", type=int, default=10, dest="target_advanced",
+                            help="Advanced questions wanted. Fewer are reported as a gap (default: 10)")
     refine_q_p.add_argument("--sim-threshold", type=float, default=0.82, dest="sim_threshold",
                              help="Edit-distance similarity threshold for deduplication (default: 0.82, range 0-1)")
     refine_q_p.add_argument("--dry-run", action="store_true", dest="dry_run",
@@ -424,11 +434,14 @@ def register(eval_sub, positive_int) -> None:
     panel_q_p.add_argument("--product", required=True, help="Product name (e.g., oneDAL)")
     cli_flags.add(panel_q_p, "output", "--out", dest="output", default=None,
                             help="Output report JSON (default: reports/{product}_question_panel.json)")
-    panel_q_p.add_argument("--model", default=DEFAULT_GENERATOR_MODEL)
-    panel_q_p.add_argument("--provider", default=DEFAULT_GENERATOR_PROVIDER, choices=ANSWER_PROVIDERS)
+    add_model_flag(
+        panel_q_p, "--model", dest="model", provider_dest="provider",
+        providers=ANSWER_PROVIDERS, default_model=DEFAULT_GENERATOR_MODEL, default_provider=DEFAULT_GENERATOR_PROVIDER,
+    )
     panel_q_p.add_argument("--reviewers", default=None,
                             help="Comma-separated reviewers (default: domain_expert,user_advocate,qa_engineer)")
-    panel_q_p.add_argument("--concurrency", type=positive_int, default=6)
+    panel_q_p.add_argument("--concurrency", type=positive_int, default=6,
+                           help="Review calls in flight at once")
     panel_q_p.add_argument("--limit", type=positive_int, default=None,
                             help="Review only first N questions")
     panel_q_p.set_defaults(func=cmd_questions_panel_review)

@@ -4,8 +4,8 @@
 """Granularity hints for a skill catalog: which skills may overlap, and which may be split.
 
 Tier 1 of intel/dokimi#424, printed by ``catalog check``. Free and static: no model call, no
-embeddings, no verdict. Each hint is a shortlist entry for the paid ``catalog granularity``
-run, which measures routing; the static signals do not decide anything.
+embeddings, no verdict. Each hint is a shortlist entry for the planned paid
+granularity run (not yet a command), which measures routing; the static signals do not decide anything.
 """
 
 from __future__ import annotations
