@@ -26,18 +26,16 @@ def _ask_question(qid):
     return {**_question(qid, baseline=_cell(kind="baseline"), docs=_cell(kind="docs")), "expected_outcome": "ask"}
 
 
-def test_to_binary_leaves_ask_questions_out_of_both_payloads(caplog):
+def test_to_binary_keeps_ask_questions_stamped_in_both_payloads():
+    """The pipeline saves no arms file: its answers and eval files are where an ask row is kept."""
     answers, evaluation = to_binary(_arms(
         _question("q1", baseline=_cell(kind="baseline"), docs=_cell(kind="docs")), _ask_question("k1"),
         evaluations=[_scores("q1", baseline={"aggregate": 60.0}, docs={"aggregate": 70.0}),
                      {**_scores("k1", baseline={"aggregate": 10.0}, docs={"aggregate": 90.0}),
                       "expected_outcome": "ask"}]))
-    assert "1 ask question(s) left out" in caplog.text
-    caplog.clear()
-    to_binary(_arms(_question("q1", baseline=_cell(kind="baseline"), docs=_cell(kind="docs"))))
-    assert "ask question(s) left out" not in caplog.text
-    assert [a["question_id"] for a in answers["answers"]] == ["q1"]
-    assert [e["question_id"] for e in evaluation["evaluations"]] == ["q1"]
+    assert [(a["question_id"], a.get("expected_outcome")) for a in answers["answers"]] == [("q1", None), ("k1", "ask")]
+    assert [(e["question_id"], e.get("expected_outcome"), e["with_docs"]["aggregate"])
+            for e in evaluation["evaluations"]] == [("q1", None, 70.0), ("k1", "ask", 90.0)]
 
 
 def test_plugin_delta_pairs_answer_rows_only():

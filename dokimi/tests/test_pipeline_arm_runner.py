@@ -318,3 +318,31 @@ def test_judge_progress_names_each_question_when_two_share_their_text(monkeypatc
 
     out = capsys.readouterr().out.splitlines()
     assert out[1:5] == ["[1/4] q1 ✓ 10.0", "[2/4] q1 ✓ 10.0", "[3/4] q2 ✓ 20.0", "[4/4] q2 ✓ 20.0"]
+
+
+def test_an_ask_question_keeps_its_rows_and_stays_out_of_the_averages(monkeypatch, tmp_path, capsys):
+    """As the answerer and the judge wrote them before step 4c: stamped, graded by the ask rubric, not averaged."""
+    class Rubrics(_FakeJudge):
+        def score_answer(self, **kwargs):
+            if kwargs.get("expected_outcome") == "ask":
+                return {"aggregate": 5.0}
+            return super().score_answer(**kwargs)
+
+    questions = [TWO[0], {"id": "k1", "question": "Which version should I use?", "expected_outcome": "ask"}]
+    _answers_until(monkeypatch, crash_on_call=0)
+    monkeypatch.setattr("dokimi.eval.Judge", Rubrics)
+    pipe = _pipeline(monkeypatch, tmp_path, checkpoint=pipeline_checkpoint)
+    arms = pipe._generate_answers(questions, concurrency=1)
+    capsys.readouterr()
+
+    pipe._evaluate_answers(arms, concurrency=1)
+
+    answers = json.loads(pipe.answers_path.read_text(encoding="utf-8"))["answers"]
+    evaluations = json.loads(pipe.eval_path.read_text(encoding="utf-8"))["evaluations"]
+    assert [(a["question_id"], a.get("expected_outcome"), a["with_docs"]["answer"]) for a in answers] \
+        == [("q1", None, "answer 2"), ("k1", "ask", "answer 4")]
+    assert [(e["question_id"], e.get("expected_outcome"), e["with_docs"]["aggregate"], e["delta"])
+            for e in evaluations] == [("q1", None, 70.0, 20.0), ("k1", "ask", 5.0, 0.0)]
+    out = capsys.readouterr().out.splitlines()
+    assert "  Ask questions left out (graded by the ask rubric): 1" in out
+    assert out[-3:] == ["  Context avg:      70.0", "  Baseline avg:     50.0", "  Average delta:    20.0"]

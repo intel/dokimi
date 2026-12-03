@@ -27,7 +27,7 @@ from dokimi.defaults import ANSWERING_METHOD_VERSION
 from dokimi.eval.arm_runner import ArmRunner
 from dokimi.eval.arms_adapter import to_binary
 from dokimi.llm import check_caller_provider
-from dokimi.records import BASELINE, CONTEXT
+from dokimi.records import ASK, BASELINE, CONTEXT
 from dokimi.treatments.arms import BaselineTreatment, DocTreatment
 
 #: The arm names, as ``arms run --arms baseline,docs`` names them. Not ``without_docs``/``with_docs``: an arms
@@ -136,8 +136,11 @@ class _JudgeProgress:
 
 
 def _print_averages(evaluations: List[Dict[str, Any]]) -> None:
-    """The judge step's closing lines, over the questions scored in both arms."""
-    paired = [e for e in evaluations if e.get("delta") is not None]
+    """The judge step's closing lines, over the answer questions scored in both arms; ask questions apart."""
+    asks = sum(1 for e in evaluations if e.get("expected_outcome") == ASK)
+    if asks:
+        print(f"  Ask questions left out (graded by the ask rubric): {asks}", flush=True)
+    paired = [e for e in evaluations if e.get("delta") is not None and e.get("expected_outcome") != ASK]
     if not paired:
         return
     print("\n✓ Evaluation complete:", flush=True)
