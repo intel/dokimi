@@ -2311,7 +2311,7 @@ the repository cannot fix:
 - A bare identifier (`` `mkl_random` ``, `` `PyArray_Resize` ``) the tracked non-doc files lack is
   `unresolved_identifier`, not `fail`: it may be an external API, a sibling package or a builtin. A
   name that is the stem of a tracked file (`` `bench_fftnd` `` for `bench_fftnd.py`) is `ok_stem`.
-  Paths, links, scripts and labels still fail when the tree lacks them.
+  Paths, links, scripts and labels still fail when the tree lacks them. The identifier check does not read dokimi's own files as code: everything under `.dokimi/`, the manifest (in a working tree; a pinned `<dir>@<rev>` reads its manifest as code only when `--manifest-file` names it, and skips it without that flag), and any `repo_readiness.v1` report in the tree (the `--out` file, the `--json` document, a baseline), so a name only they hold is not found.
 - `.dokimi/scan.toml` in the tree is the repository's own setting. `identifiers = "fail"` restores
   failing on a missing identifier. Each `[[ignore]]` entry (`pattern`, an fnmatch on the claim text;
   optional `kind`; a required `reason`) turns a matching claim that is not `ok` into
@@ -2324,7 +2324,8 @@ the repository cannot fix:
   `reason`, a non-list `ignore`) is a warning that discards every setting in it and keeps the defaults, and
   makes the scan `incomplete`, so `--fail-on fail` exits 1 until the file is fixed. An ignore applies to the claims of
   `--static` too, after they are merged; the identifier setting applies to the scan's own claims.
-- `--baseline FILE` reads an earlier report (`--out`, or the `--json` document). A `fail` claim that
+- `--baseline FILE` reads an earlier report (`--out`, or the `--json` document); `--baseline baseline:NAME` reads the
+  `repo_readiness.v1` report of the run a [runs baseline](runs.md#reading-a-baseline-baselinename) points to. A `fail` claim that
   report also fails, matched by file, kind and text and not by line, is `baselined` (once per claim the baseline holds), and the gate
   counts only the rest. A key the baseline fails n times covers n claims; a repeat beyond that is new. The `baseline` block gives `known`, `new` and `fixed`. A repository commits
   one report as its baseline, so adoption needs no cleanup first and a PR fails only on drift it

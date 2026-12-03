@@ -280,11 +280,13 @@ def cmd_arms_plugin_delta(args: argparse.Namespace) -> None:
     from dokimi.eval.plugin_delta import PluginDeltaError, compare_plugin_runs
     from dokimi.records import records
     from dokimi.report.plugin_delta_report import render_plugin_delta_report
+    from dokimi.runs.baseline import resolve_ref
 
+    baseline_path = resolve_ref(args.baseline_json, "arms")
     try:
-        baseline = load_artifact("arms", Path(args.baseline_json))
+        baseline = load_artifact("arms", baseline_path)
         plugin = load_artifact("arms", Path(args.plugin_json))
-        for path, artifact in ((args.baseline_json, baseline), (args.plugin_json, plugin)):
+        for path, artifact in ((baseline_path, baseline), (args.plugin_json, plugin)):
             for section in ("answers", "evaluations"):
                 records(artifact.get(section) or [], source=f"{path} {section}", kind=section)
         output = compare_plugin_runs(baseline, plugin)
@@ -430,7 +432,9 @@ def register(sub, positive_int) -> None:
         help="Compare paired arms artifacts that differ only by plugin set",
     )
     cli_flags.add(plugin_delta_p, "baseline", "--baseline", required=True, dest="baseline_json",
-                  metavar="FILE", help="arms.v1 artifact for the baseline/no-plugin cell")
+                  metavar="baseline:NAME|FILE",
+                  help="arms.v1 artifact for the baseline/no-plugin cell, or baseline:NAME for the "
+                       "arms.v1 artifact of the run a runs baseline points to")
     plugin_delta_p.add_argument(
         "--plugin-json", required=True, dest="plugin_json",
         help="arms.v1 artifact for the plugin-enabled cell",
