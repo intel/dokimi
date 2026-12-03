@@ -89,10 +89,11 @@ def _zero_dir_forms(pattern: str) -> set[str]:
     """The fnmatch forms of an exclude ``pattern``, where ``**`` matches zero or more directories.
 
     fnmatch's ``*`` already crosses ``/``, so a ``**`` segment is kept as ``*`` (one or more directories) and, as a
-    second form, dropped (zero directories). A trailing ``**`` is left to the prefix rule in ``_is_excluded``.
+    second form, dropped (zero directories). Dropping a trailing ``**`` gives the directory itself:
+    ``**/archive/**`` matches ``archive``.
     """
     segs = pattern.split("/")
-    stars = [i for i, seg in enumerate(segs[:-1]) if seg == "**"]
+    stars = [i for i, seg in enumerate(segs) if seg == "**"]
     forms = set()
     for drop in itertools.product((False, True), repeat=len(stars)):
         gone = {i for i, dropped in zip(stars, drop, strict=True) if dropped}

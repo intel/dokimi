@@ -231,6 +231,10 @@ def test_select_docs_max_docs_violation(tmp_path):
     ("docs/archive", "docs/archive/**", True),
     ("docs/archive/x.md", "docs/archive/**", True),
     ("docs/archived/x.md", "docs/archive/**", False),
+    ("docs/archive", "docs/**/archive/**", True),  # the directory itself, under a leading and a trailing **
+    ("archive", "**/archive/**", True),
+    ("a/archive", "**/archive/**", True),
+    ("docs/archived", "docs/**/archive/**", False),
 ])
 def test_exclude_double_star_matches_zero_or_more_directories(rel, pattern, excluded):
     from dokimi.runner.spec import _is_excluded
