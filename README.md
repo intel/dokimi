@@ -13,30 +13,19 @@ Find out whether your agent's skills, documentation and repository instructions 
 
 ![The same eval set runs on agent A as it is and on agent B with one change; the same grader scores both, and the difference with its p-value decides](dokimi/docs/assets/readme/ab-test.png)
 
-Read the measured delta, uncertainty and task-level evidence together; one passing example does not establish a general benefit.
+## Explore what Dokimi can measure
 
-![Assess with static checks, diagnose with novelty, reach and routing, change the skill or guidance, re-measure on the same tasks; keep a better result, reject none or worse with numbers, explain an unclear one, and reassess for a new model or harness](dokimi/docs/assets/readme/improvement-loop.png)
-
-## What can you find out?
-
-| Your question | What to inspect |
+| [What did the skill teach?](dokimi/docs/features/skills.md#07-what-did-the-skill-teach) | [Will the agent pick the right skill?](dokimi/docs/features/discovery.md#14-will-it-choose-the-right-skill) |
 |---|---|
-| Does this context help? | [Controlled arms, models, harnesses and cost](dokimi/docs/features/experiments.md) |
-| Which parts of a skill matter? | [Knowledge probes, annotated passages, bundles and shortening](dokimi/docs/features/skills.md) |
-| Will the agent use it? | [Discovery, routing, tool preference and instruction loading](dokimi/docs/features/discovery.md) |
-| Does repository guidance work? | [Static claims, scopes, executable tasks and rule evidence](dokimi/docs/features/repositories.md) |
-| Do the tests cover the work? | [Task creation, coverage and grader controls](dokimi/docs/features/eval-design.md) |
-| Can the grades be trusted? | [Scoring methods, judge checks and grounding](dokimi/docs/features/judging.md) |
-| What did the agent do? | [Context use, execution paths and process contracts](dokimi/docs/features/traces.md) |
-| Will it keep working? | [Reports, baselines, CI and development directions](dokimi/docs/features/continuous-evaluation.md) |
+| [![What did the skill teach?](dokimi/docs/assets/features/07-what-did-the-skill-teach.webp)](dokimi/docs/features/skills.md#07-what-did-the-skill-teach) | [![Will the agent pick the right skill?](dokimi/docs/assets/features/14-will-it-choose-the-right-skill.webp)](dokimi/docs/features/discovery.md#14-will-it-choose-the-right-skill) |
+| See which claims the model learned, already knew, still missed or answered worse after reading the skill. | Give it a real request and competing skills. Change a description and see which requests switch. |
 
-**[Full feature tree: 39 individual cards](dokimi/docs/features/README.md)** · **[Documentation](https://intel.github.io/dokimi/)**
+| [Does better guidance lead to better code?](dokimi/docs/features/experiments.md#05-run-real-coding-tasks) | [Can you trust the grader?](dokimi/docs/features/eval-design.md#30-can-the-grader-be-trusted) |
+|---|---|
+| [![Does better guidance lead to better code?](dokimi/docs/assets/features/05-run-real-coding-tasks.webp)](dokimi/docs/features/experiments.md#05-run-real-coding-tasks) | [![Can you trust the grader?](dokimi/docs/assets/features/30-can-the-grader-be-trusted.webp)](dokimi/docs/features/eval-design.md#30-can-the-grader-be-trusted) |
+| Run the same coding task with both versions of the instructions and let the task verifier check each result. | Give the grader a known failure and check whether it catches the mistake before you rely on its scores. |
 
-Each card states what works today and where it stops. Open PRs, partial workflows and research directions are included, with links, so they are discoverable without being advertised as released functionality.
-
-**Which parts of a skill help: novelty.** Dokimi asks the model about each claim in a skill twice, without the skill and with it, and a different model grades both answers. Every claim lands in one of four outcomes, per model ([more](dokimi/docs/skill-novelty.md)):
-
-![A 2x2 grid. Wrong without, right with: added, keep it. Right without and with: redundant, cut it for this model. Wrong both times: still missing, rewrite it. Right without, wrong with: degraded, fix it first](dokimi/docs/assets/readme/novelty-outcomes.png)
+**[Explore the full feature catalog →](dokimi/docs/features/README.md)** Follow an agent’s trace, compare models and harnesses, find untested rules or catch regressions in CI.
 
 ## Choose your starting point
 
