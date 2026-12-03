@@ -2130,7 +2130,7 @@ directories and `**/` matches zero or more. A trailing slash on a file
 or in any segment (`src/a.{h,cpp}`, `{lib,include}/a.h`), is read as its alternatives, each judged on its own: all `ok*` gives
 the first one's verdict, else the first `fail` (or, with none, the first alternative that is not `ok*`) gives its
 verdict, naming that alternative in the reason. A brace in a brace is expanded by its own alternatives, and an alternative that
-starts with `-` is a path like the others. A pytest node (`tests/{a,b}.py::test_x`) must be defined in every file found, a wildcard alternative (`tests/{test_a*,test_b}.py`) counting every file it matches, as does a placeholder alternative (`{name}`) or a span past the cap (each brace read as `*`).
+starts with `-` is a path like the others. A pytest node (`tests/{a,b}.py::test_x`) must be defined in every file found, a wildcard alternative (`tests/{test_a*,test_b}.py`) counting every file it matches, as does a placeholder alternative (`{name}`) or a span past the cap (each brace read as `*`), and so does a bare file name (`{test_a,tests/test_b}.py` counts every `test_a.py` of the tree, not the one a path resolves to). The node is read from the file's syntax tree (a leading byte order mark is ignored): a file the running Python cannot parse, such as one with a newer syntax, gives `unresolved` for its node, where a file that parses and lacks the name gives `fail`.
 More than 16 alternatives in all read each brace as `*`, and a brace without a comma
 (`{run_dir}`) is a placeholder. A GitHub Action reference (`actions/checkout@v6`) is not a
 path claim. An Action named without its ref (`actions/checkout`, `owner/repo/path`)

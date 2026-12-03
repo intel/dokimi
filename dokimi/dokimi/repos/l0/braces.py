@@ -198,7 +198,7 @@ def _defines(body: list[ast.stmt], chain: list[str]) -> str:
 def _module_defines(source: str, chain: list[str]) -> str:
     """:func:`_defines` for a module's source; ``unresolved`` when it does not parse."""
     try:
-        return _defines(ast.parse(source).body, chain)
+        return _defines(ast.parse(source.removeprefix("\ufeff")).body, chain)  # `ast.parse` rejects the byte order mark an editor writes
     except (SyntaxError, ValueError, RecursionError):
         return "unresolved"
 

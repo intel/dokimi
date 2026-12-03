@@ -168,6 +168,19 @@ def test_a_pytest_node_is_unresolved_in_a_file_that_does_not_parse(tmp_path):
     assert got[("AGENTS.md", "tests/test_a.py::test_x")][0] == "unresolved"
 
 
+def test_a_pytest_node_is_read_in_a_file_that_starts_with_a_byte_order_mark(tmp_path):
+    cmd = "```bash\npytest tests/test_a.py::test_x\npytest tests/test_a.py::test_z\n```\n"
+    got = _by_file(_scan(tmp_path, cmd, {"tests/test_a.py": "\ufeffimport os\n\n\ndef test_x(): pass\n"}))
+    assert [got[("AGENTS.md", f"tests/test_a.py::test_{n}")][0] for n in "xz"] == ["ok", "fail"]
+
+
+def test_a_bare_file_name_counts_every_file_of_that_name_and_a_node_must_be_defined_in_each(tmp_path):
+    cmd = "pytest {test_a,tests/test_b}.py::test_x"
+    files = {"pkg1/test_a.py": "def test_x(): pass\n", "pkg2/test_a.py": "def test_y(): pass\n", "tests/test_b.py": "def test_x(): pass\n"}
+    got = _by_file(_scan(tmp_path, f"```bash\n{cmd}\n```\n", files))
+    assert got[("AGENTS.md", cmd.split()[1])] == ("fail", "not defined in pkg2/test_a.py")
+
+
 def test_a_pytest_node_is_checked_in_a_file_found_by_its_bare_name_beside_a_path(tmp_path):
     cmd = "pytest {test_a,tests/test_b}.py::test_x"
     files = {"tests/test_a.py": "def test_y(): pass\n", "tests/test_b.py": "def test_x(): pass\n"}
