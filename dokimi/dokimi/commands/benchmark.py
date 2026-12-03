@@ -587,7 +587,8 @@ def register(sub, positive_int) -> None:
     cli_flags.add(bench_run_p, "output", "--out-dir", default=None, dest="output_dir",
                   help="Output directory (default: results/{target}_final)")
     add_model_flag(bench_run_p, "--model", dest="model", provider_dest="provider", providers=CALLER_CHOICES,
-                   default_model=DEFAULT_ANSWER_MODEL, default_provider=DEFAULT_ANSWER_PROVIDER)
+                   default_model=DEFAULT_ANSWER_MODEL, default_provider=DEFAULT_ANSWER_PROVIDER,
+                   help="Model under test (MODEL or PROVIDER/MODEL)")
     add_model_flag(bench_run_p, "--judge", dest="judge_model", provider_dest="judge_provider",
                    providers=JUDGE_PROVIDERS, default_model=JUDGE_MODEL_FOR_PROVIDER,
                    default_provider=DEFAULT_JUDGE_PROVIDER, named_dest="judge_provider_named",
@@ -628,7 +629,8 @@ def register(sub, positive_int) -> None:
     bench_pre_p.add_argument("--doc-source", default=None, dest="doc_source", help="Override doc/context source")
     cli_flags.add(bench_pre_p, "output", "--out-dir", default=None, dest="output_dir", help="Output directory (default: results/{target}_final)")
     add_model_flag(bench_pre_p, "--model", dest="model", provider_dest="provider", providers=CALLER_CHOICES,
-                   default_model=DEFAULT_ANSWER_MODEL, default_provider=DEFAULT_ANSWER_PROVIDER)
+                   default_model=DEFAULT_ANSWER_MODEL, default_provider=DEFAULT_ANSWER_PROVIDER,
+                   help="Model under test (MODEL or PROVIDER/MODEL)")
     add_model_flag(bench_pre_p, "--judge", dest="judge_model", provider_dest="judge_provider",
                    providers=JUDGE_PROVIDERS, default_model=JUDGE_MODEL_FOR_PROVIDER,
                    default_provider=DEFAULT_JUDGE_PROVIDER, named_dest="judge_provider_named",
@@ -657,7 +659,8 @@ def register(sub, positive_int) -> None:
     cli_flags.add(bench_batch_p, "output", "--out-dir", default="results", dest="output_dir",
                   help="Parent directory for each library's results (default: results)")
     add_model_flag(bench_batch_p, "--model", dest="model", provider_dest="provider", providers=CALLER_CHOICES,
-                   default_model=DEFAULT_ANSWER_MODEL, default_provider=DEFAULT_ANSWER_PROVIDER)
+                   default_model=DEFAULT_ANSWER_MODEL, default_provider=DEFAULT_ANSWER_PROVIDER,
+                   help="Model under test (MODEL or PROVIDER/MODEL)")
     add_model_flag(bench_batch_p, "--judge", dest="judge_model", provider_dest="judge_provider",
                    providers=JUDGE_PROVIDERS, default_model=JUDGE_MODEL_FOR_PROVIDER,
                    default_provider=DEFAULT_JUDGE_PROVIDER, named_dest="judge_provider_named",
