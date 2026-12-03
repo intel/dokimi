@@ -139,10 +139,22 @@ def _price_first(args: argparse.Namespace, skill, checks) -> tuple[bool, dict | 
     return False, est, None
 
 
+def _save_report(report: dict, out: str) -> dict:
+    """Save the map and return any failure to add to the command outcome."""
+    from dokimi.artifacts import ArtifactValidationError, save_artifact
+
+    try:
+        save_artifact("skill_coverage", report, Path(out))
+    except ArtifactValidationError as exc:
+        return {"report": None, "stop": f"skill_coverage artifact rejected: {exc}"}
+    except (OSError, ValueError) as exc:
+        return {"report": None, "stop": f"cannot write {out}: {exc}", "write_error": True}
+    return {}
+
+
 def _coverage(args: argparse.Namespace) -> dict:
     """The run: prices first, then the two calls, then the table and ``--out``. Returns what happened; the human
     lines are printed here. ``stop`` is the message of a run that failed (exit 1), ``cap_stop`` says it was the cap."""
-    from dokimi.artifacts import ArtifactValidationError, save_artifact
     from dokimi.novelty.client import SpendCapReached
     from dokimi.skill_coverage import (
         SkillCoverageError, check_budget, coverage_report, extract_requirements, load_checks, map_requirements,
@@ -192,12 +204,7 @@ def _coverage(args: argparse.Namespace) -> dict:
     outcome = {"dry_run": False, "est": None, "refusal": None, "report": report, "cost": cost(),
                "stop": None, "cap_stop": False}
     if args.out:
-        try:
-            save_artifact("skill_coverage", report, Path(args.out))
-        except ArtifactValidationError as exc:
-            return {**outcome, "report": None, "stop": f"skill_coverage artifact rejected: {exc}"}
-        except (OSError, ValueError) as exc:  # after the paid calls: the outcome keeps their cost
-            return {**outcome, "report": None, "stop": f"cannot write {args.out}: {exc}", "write_error": True}
+        outcome.update(_save_report(report, args.out))
     return outcome
 
 
