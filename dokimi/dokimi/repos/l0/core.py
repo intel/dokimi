@@ -103,6 +103,9 @@ def is_doc(path: str) -> bool:
     return path.lower().endswith(DOC_SUFFIXES)
 
 
+_IGNORES_IT = " ignores it, so it is likely generated rather than tracked"
+
+
 @dataclass
 class Claim:
     file: str
@@ -269,8 +272,9 @@ class Scan:
         return link[0] if link else None
 
     def add(self, file: str, line: int, kind: str, claim: str, status: str, why: str, ctx: str = "") -> None:
-        self.claims.append(Claim(file, line, kind, claim, status, why, ctx.strip(), next(  # the rule `_missing` gave the reason
-            (r for w, r in self.cached("gitignored", dict).items() if why.startswith(w)), "")))  # (a note may follow it)
+        end = why.find(_IGNORES_IT)  # the reason `_missing` wrote ends there; a note may follow it
+        rule = self.cached("gitignored", dict).get(why[:end + len(_IGNORES_IT)], "") if end >= 0 else ""
+        self.claims.append(Claim(file, line, kind, claim, status, why, ctx.strip(), rule))
 
     # ---------- generic checks ----------
     def resolve_path(self, file: str, raw: str, *, prose: bool = False, alt: bool = False) -> tuple[str, str] | None:
@@ -479,7 +483,7 @@ class Scan:
         if (rule := next(filter(None, (self._ignored_by(p, is_dir) for p in paths)), None)) is None:
             return status, why
         text = f"{rule.source}:{rule.line} (`{rule.pattern}`)"
-        self.cached("gitignored", dict)[reason := f"{why}; {text} ignores it, so it is likely generated rather than tracked"] = text
+        self.cached("gitignored", dict)[reason := f"{why}; {text}{_IGNORES_IT}"] = text
         return "unresolved", reason
 
     def _ignored_by(self, path: str, is_dir: bool) -> Rule | None:

@@ -167,3 +167,29 @@ def test_an_ignored_claim_is_no_finding_and_no_annotation_or_sarif_result(tmp_pa
     assert any("out/bin.so" in n for n in names)
     base, _, _ = findings(None, tmp_path / "off")
     assert [n for n in base if any(c in n for c in SETTLED)]
+
+
+class _Counted(dict):
+    reads = 0
+
+    def items(self):
+        type(self).reads += len(self)
+        return super().items()
+
+    def __iter__(self):
+        type(self).reads += len(self)
+        return super().__iter__()
+
+
+def test_adding_a_claim_does_not_read_every_earlier_gitignored_reason(tmp_path):
+    # AGENTS.md: no growth without a rationale; 400 distinct ignored paths must not cost 400 reads of the cache each
+    from dokimi.repos.l0.core import Scan
+    from dokimi.repos.source import WorkTree
+
+    scan = Scan(WorkTree(_write(tmp_path, {".gitignore": "out/\n"})), frozenset())
+    scan._cache["gitignored"] = _Counted()
+    reasons = [scan._missing([f"out/result{i}.bin"], False, f"`out/result{i}.bin` is not in the tree") for i in range(400)]
+    for i, (status, why) in enumerate(reasons):
+        scan.add("AGENTS.md", i, "path", f"out/result{i}.bin", status, why + " (a note)")
+    assert {c.gitignore for c in scan.claims} == {".gitignore:1 (`out/`)"}
+    assert _Counted.reads < 400
