@@ -195,7 +195,7 @@ def warn_judge_independence(
         print(
             "⚠ Evaluator independence warning "
             f"({context}): {first} [{answer_provider}/{answer_model}] and {second} [{judge_provider}/{judge_model}] "
-            f"are one {family} family — a judge can favour answers of its own family.",
+            f"are one {family} family — the {second} can favour what its own family produced.",
             file=sys.stderr,
         )
     return same
