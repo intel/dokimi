@@ -14,6 +14,7 @@ import json
 
 import pytest
 
+from dokimi.artifacts import ENVELOPE_KEYS
 from dokimi.commands.arms import _Partial, pipeline_checkpoint
 from dokimi.eval import arm_runner as arm_runner_mod
 from dokimi.eval.arms_adapter import to_binary
@@ -239,7 +240,7 @@ def test_the_files_are_the_adapters_reading_of_the_arms_run(monkeypatch, tmp_pat
 
     def strip(payload):  # the stamps of the save and the times, and the fields only the pipeline writes
         return {k: v for k, v in payload.items()
-                if k not in ("schema_version", "dokimi_version", "run_id", "generated_at", "evaluated_at",
+                if k not in ("schema_version", *ENVELOPE_KEYS, "generated_at", "evaluated_at",
                              "method_version", "run_metadata")}
 
     assert strip(p.artifact) == strip(answers)
