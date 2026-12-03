@@ -50,6 +50,53 @@ def test_a_failed_model_call_exits_1_with_one_line_and_no_file(tmp_path, monkeyp
     assert not out.exists()
 
 
+def _run(monkeypatch, out, respond, *extra):
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-not-a-real-key")
+    monkeypatch.setattr("sys.argv", ["dokimi", "eval", "personas", "discover", "--product", "lib",
+                                     "--model", "openai/gpt-4o-mini", "--out", str(out), *extra])
+    with llm.use_adapter(llm.FakeAdapter(respond=respond)):
+        with pytest.raises(SystemExit) as exc:
+            cli.main()
+    return exc.value.code
+
+
+def test_a_multiline_provider_error_is_still_one_stderr_line(tmp_path, monkeypatch, capsys):
+    def respond(_request):
+        raise RuntimeError("request failed\nretry later\r\nsoon")
+
+    code = _run(monkeypatch, tmp_path / "lib.json", respond, "--description", "A library")
+    assert code == 1
+    err = capsys.readouterr().err
+    assert len(err.strip().splitlines()) == 1
+    assert "RuntimeError: request failed retry later soon;" in err
+
+
+def test_a_failure_after_save_analysis_names_the_kept_analysis(tmp_path, monkeypatch, capsys):
+    class Analyzer:
+        def __init__(self, **_):
+            pass
+
+        def analyze_repository(self, _repo):
+            return {}
+
+        def save_analysis(self, analysis, path):
+            path.write_text("{}", encoding="utf-8")
+
+    monkeypatch.setattr("dokimi.commands.personas.PersonaAnalyzer", Analyzer)
+
+    def respond(_request):
+        raise RuntimeError("boom")
+
+    out = tmp_path / "lib.json"
+    code = _run(monkeypatch, out, respond, "--repo", "o/r", "--save-analysis")
+    assert code == 1
+    err = capsys.readouterr().err
+    analysis = tmp_path / "lib_analysis.json"
+    assert analysis.exists() and not out.exists()
+    assert "nothing was written" not in err
+    assert f"no personas file was written; the analysis saved to {analysis} is kept" in err
+
+
 def test_a_provider_error_that_is_a_value_error_is_a_failed_call_not_an_unusable_reply(tmp_path, monkeypatch, capsys):
     class ProviderValueError(ValueError):
         pass

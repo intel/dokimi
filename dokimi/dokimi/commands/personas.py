@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
+from typing import NoReturn
 
 from dokimi import cli_flags
 from dokimi.cli_model_ref import add_model_flag
@@ -79,6 +80,15 @@ def _pre_call_gate(args: argparse.Namespace, analysis: dict) -> bool:
     return True
 
 
+def _fail_generation(what: str, exc: Exception, saved_analysis: Path | None) -> NoReturn:
+    """One stderr line (the error's line breaks folded to spaces) and exit 1; the saved analysis, if any, is named."""
+    written = f"no personas file was written; the analysis saved to {saved_analysis} is kept" \
+        if saved_analysis else "nothing was written"
+    detail = " ".join(f"{type(exc).__name__}: {exc}".split())
+    print(f"Error: persona generation failed ({what}): {detail}; {written}", file=sys.stderr)
+    raise SystemExit(EXIT_FAILURE) from None
+
+
 def cmd_personas_discover(args: argparse.Namespace) -> None:
     """Discover personas for a product by analyzing GitHub repo or a description."""
     import os
@@ -107,11 +117,13 @@ def cmd_personas_discover(args: argparse.Namespace) -> None:
         return
     if generator is None:  # a capped run that may call: built before anything is written, as on a plain run
         generator = PersonaGenerator(model=args.model, provider=args.provider)
+    saved_analysis: Path | None = None
     if args.repo and args.save_analysis:
         output_path = Path(args.output) if args.output else Path(f"personas/{args.product}.json")
         analysis_path = output_path.parent / f"{args.product}_analysis.json"
         with exit_on_unwritable(analysis_path), exit_on_rejected("persona_analysis"):
             analyzer.save_analysis(analysis, analysis_path)
+        saved_analysis = analysis_path
         print(f"✓ Saved analysis to {analysis_path}")
 
     # Generate personas
@@ -123,13 +135,9 @@ def cmd_personas_discover(args: argparse.Namespace) -> None:
             target_count=args.count
         )
     except UnusableReply as exc:  # the reply came back but is not a persona document
-        print(f"Error: persona generation failed (the reply of the model call to {args.model} was unusable): "
-              f"{type(exc).__name__}: {exc}; nothing was written", file=sys.stderr)
-        raise SystemExit(EXIT_FAILURE) from None
+        _fail_generation(f"the reply of the model call to {args.model} was unusable", exc, saved_analysis)
     except Exception as exc:  # noqa: BLE001 - any error a provider call raises is a failed model call, not a crash
-        print(f"Error: persona generation failed (model call to {args.model}): "
-              f"{type(exc).__name__}: {exc}; nothing was written", file=sys.stderr)
-        raise SystemExit(EXIT_FAILURE) from None
+        _fail_generation(f"model call to {args.model}", exc, saved_analysis)
 
     # Save personas
     output_path = Path(args.output) if args.output else Path(f"personas/{args.product}.json")
