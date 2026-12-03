@@ -84,13 +84,12 @@ def cost_of(*, spent_usd: float | None = 0.0, calls: int = 0, cap_usd: float | N
             "estimate_kind": estimate_kind, "calls": calls, "priced": priced}
 
 
-def emit_estimate(kind: str, data: Any, *, est_usd: float | None, cap_usd: float | None,
+def emit_estimate(kind: str, data: Any, *, cap_usd: float | None,
                   refusal: str | None = None, written: str | None = None) -> None:
     """The document of a paid leaf's price preview: ``--dry-run`` (status ``complete``) or a ``--max-usd`` refusal
-    before the first call (status ``budget_stopped``, the refusal under ``limits``). Nothing was spent either way.
+    before the first call (status ``budget_stopped``, the refusal under ``limits``). Any estimate is in ``data``.
     ``written`` names the one file a dry run still writes (``--items-out``). The caller exits 3 on a refusal."""
-    estimate_kind = "estimate" if est_usd is not None else None
-    cost = cost_of(calls=0, cap_usd=cap_usd, estimate_kind=estimate_kind)
+    cost = cost_of(cap_usd=cap_usd)
     if refusal is None:
         what = "nothing was written" if written is None else f"only {written} was written"
         emit_leaf(kind, data, reason=f"dry run: no model was called, {what}", cost=cost)

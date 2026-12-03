@@ -213,8 +213,7 @@ def _emit_coverage(args: argparse.Namespace, outcome: dict) -> None:
     if outcome["dry_run"] or outcome["refusal"]:
         data = {"dry_run": outcome["dry_run"], "estimate": est, "refusal": outcome["refusal"]}
         refusal = None if outcome["dry_run"] else outcome["refusal"]  # a dry run exits 0 whatever the cap says
-        cli_output.emit_estimate(kind, data, est_usd=est["usd"] if est else None, cap_usd=args.max_usd,
-                                 refusal=refusal)
+        cli_output.emit_estimate(kind, data, cap_usd=args.max_usd, refusal=refusal)
         return
     if outcome["report"] is not None:
         cli_output.emit_leaf(kind, outcome["report"], cost=outcome["cost"],

@@ -175,7 +175,7 @@ def _emit_discover(args: argparse.Namespace, outcome: dict) -> None:
     if outcome["dry_run"] or outcome["refusal"]:
         data = {"dry_run": outcome["dry_run"], "estimate": outcome["est"], "refusal": outcome["refusal"]}
         refusal = None if outcome["dry_run"] else outcome["refusal"]  # a dry run exits 0 whatever the cap says
-        cli_output.emit_estimate(kind, data, est_usd=usd, cap_usd=args.max_usd, refusal=refusal)
+        cli_output.emit_estimate(kind, data, cap_usd=args.max_usd, refusal=refusal)
         return
     # The generation is not metered yet (#1183): the cost is the list-price estimate of that one call.
     cost = cli_output.cost_of(spent_usd=usd, calls=1, cap_usd=args.max_usd,

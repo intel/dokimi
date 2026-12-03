@@ -109,7 +109,7 @@ def test_personas_dry_run_json_carries_the_estimate_and_builds_no_client(tmp_pat
     assert code == 0 and doc["status"] == "complete" and doc["error"] is None
     assert doc["kind"] == "eval personas discover"
     assert doc["data"]["dry_run"] is True and doc["data"]["estimate"]["usd"] == pytest.approx(0.01)
-    assert doc["cost"]["estimate_kind"] == "estimate" and doc["cost"]["calls"] == 0
+    assert doc["cost"]["estimate_kind"] is None and doc["cost"]["calls"] == 0
     assert doc["cost"]["spent_usd"] == 0.0
     assert not out.exists()
 
@@ -122,6 +122,7 @@ def test_personas_refused_cap_json_is_budget_stopped_and_exits_3(tmp_path, monke
     assert code == 3
     assert doc["status"] == "budget_stopped" and doc["limits"][0]["code"] == "max_usd"
     assert doc["reason"] == doc["limits"][0]["text"]
+    assert doc["data"]["estimate"]["usd"] == 0.01 and doc["cost"]["estimate_kind"] is None
     assert doc["cost"]["cap_usd"] == 0.001 and doc["cost"]["spent_usd"] == 0.0
     assert not out.exists()
 
@@ -169,7 +170,7 @@ def test_skill_coverage_dry_run_json_carries_the_estimate_and_builds_no_client(t
     assert code == 0 and doc["status"] == "complete"
     assert doc["kind"] == "eval skill-coverage"
     assert doc["data"]["dry_run"] is True and doc["data"]["estimate"] is not None
-    assert doc["cost"]["estimate_kind"] == "estimate" and doc["cost"]["calls"] == 0
+    assert doc["cost"]["estimate_kind"] is None and doc["cost"]["calls"] == 0
     assert doc["cost"]["spent_usd"] == 0.0
 
 
@@ -180,6 +181,7 @@ def test_skill_coverage_refused_cap_json_is_budget_stopped_and_exits_3(tmp_path,
 
     assert code == 3
     assert doc["status"] == "budget_stopped" and doc["limits"][0]["code"] == "max_usd"
+    assert doc["data"]["estimate"]["usd"] == 0.02 and doc["cost"]["estimate_kind"] is None
     assert doc["cost"]["spent_usd"] == 0.0 and doc["cost"]["calls"] == 0
 
 

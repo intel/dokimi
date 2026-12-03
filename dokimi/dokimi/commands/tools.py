@@ -222,7 +222,7 @@ def _emit_preference(args: argparse.Namespace, outcome: dict) -> None:
 
     kind = "tools preference"
     if outcome["dry_run"]:
-        cli_output.emit_estimate(kind, {"dry_run": True, **outcome["counts"]}, est_usd=None, cap_usd=args.max_usd,
+        cli_output.emit_estimate(kind, {"dry_run": True, **outcome["counts"]}, cap_usd=args.max_usd,
                                  written=args.items_out)
         return
     u = outcome["usage"]
