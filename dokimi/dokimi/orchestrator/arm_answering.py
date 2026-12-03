@@ -86,11 +86,11 @@ class PipelineArms:
 
     def eval_file(self, judge, concurrency: int) -> Dict[str, Any]:
         """Judge both arms' answers with *judge*, printing each score as it comes; the ``eval.v1`` payload."""
-        progress = _JudgeProgress(judge, self.records)
+        progress = _JudgeProgress(self.records)
         print(f"Evaluating {progress.total} answers with judge: {judge.provider}/{judge.model} "
               f"(concurrency={concurrency})", flush=True)
-        evaluations = self.runner.judge(progress, self.product, self.records, baseline_arm=BASELINE_ARM,
-                                        concurrency=concurrency)
+        evaluations = self.runner.judge(judge, self.product, self.records, baseline_arm=BASELINE_ARM,
+                                        concurrency=concurrency, on_score=progress.report)
         output = self._output(self.records, evaluations=evaluations, judge=judge)
         _, evaluation = to_binary(output, source="the pipeline's arms run")
         assert evaluation is not None  # a judged run has an evaluations list
@@ -116,32 +116,20 @@ class PipelineArms:
 
 
 class _JudgeProgress:
-    """*judge* as ``ArmRunner.judge`` calls it, printing ``[i/n] <question id> ✓ <score>`` (or ✗ and why) per answer,
-    as ``Judge.evaluate_answers`` printed per question before #228 step 4c. Other attributes are the judge's."""
+    """Prints ``[i/n] <question id> ✓ <score>`` (or ✗ and why) per judged answer, as ``ArmRunner.judge`` reports it,
+    as ``Judge.evaluate_answers`` printed per question before #228 step 4c."""
 
-    def __init__(self, judge, records: List[Dict[str, Any]]) -> None:
-        self._judge = judge
-        self._ids = {r.get("question_text"): r.get("question_id") for r in records}
+    def __init__(self, records: List[Dict[str, Any]]) -> None:
         self.total = sum(1 for r in records for cell in (r.get("arms") or {}).values()
                          if isinstance(cell, dict) and not is_empty_reply(cell.get("answer")))
         self._done = 0
         self._lock = threading.Lock()
 
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self._judge, name)
-
-    def score_answer(self, **kwargs: Any) -> Dict[str, Any]:
-        qid = self._ids.get(kwargs.get("question"), "?")
-        try:
-            score = self._judge.score_answer(**kwargs)
-        except Exception as exc:
-            self._report(f"{qid} ✗ {exc}")
-            raise
-        aggregate = score.get("aggregate") if isinstance(score, dict) else None
-        self._report(f"{qid} ✓ {aggregate}" if aggregate is not None else f"{qid} ✗ no score")
-        return score
-
-    def _report(self, line: str) -> None:
+    def report(self, qid: str | int, arm: str, score: Dict[str, Any]) -> None:
+        """``ArmRunner.judge``'s *on_score*: the runner has turned a failed judge call into ``{"error": ...}``."""
+        score = score if isinstance(score, dict) else {}
+        aggregate = score.get("aggregate")
+        line = f"{qid} ✓ {aggregate}" if aggregate is not None else f"{qid} ✗ {score.get('error') or 'no score'}"
         with self._lock:
             self._done += 1
             print(f"[{self._done}/{self.total}] {line}", flush=True)

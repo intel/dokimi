@@ -297,3 +297,23 @@ def test_the_judge_step_prints_each_score_and_the_averages(monkeypatch, tmp_path
     assert out[1:5] == ["[1/4] q1 ✓ 50.0", "[2/4] q1 ✓ 70.0", "[3/4] q2 ✓ 50.0", "[4/4] q2 ✗ judge down"]
     assert out[-3:] == ["  Context avg:      70.0", "  Baseline avg:     50.0", "  Average delta:    20.0"]
 
+
+
+def test_judge_progress_names_each_question_when_two_share_their_text(monkeypatch, tmp_path, capsys):
+    """Each progress line names the question the runner judged, not the last one with the same text."""
+    class ByTruth(_FakeJudge):
+        def score_answer(self, **kwargs):
+            return {"aggregate": {"A": 10.0, "B": 20.0}[kwargs["ground_truth"]]}
+
+    twins = [{"id": "q1", "question": "How do I sum?", "ground_truth_chunk": "A"},
+             {"id": "q2", "question": "How do I sum?", "ground_truth_chunk": "B"}]
+    _answers_until(monkeypatch, crash_on_call=0)
+    monkeypatch.setattr("dokimi.eval.Judge", ByTruth)
+    pipe = _pipeline(monkeypatch, tmp_path)
+    arms = pipe._generate_answers(twins, concurrency=1)
+    capsys.readouterr()
+
+    pipe._evaluate_answers(arms, concurrency=1)
+
+    out = capsys.readouterr().out.splitlines()
+    assert out[1:5] == ["[1/4] q1 ✓ 10.0", "[2/4] q1 ✓ 10.0", "[3/4] q2 ✓ 20.0", "[4/4] q2 ✓ 20.0"]
