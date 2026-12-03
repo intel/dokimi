@@ -3,6 +3,7 @@
 
 import json
 import shutil
+from functools import partial
 
 import httpx
 import pytest
@@ -107,15 +108,16 @@ def test_windows_quickstart_runs_both_published_snippets_in_one_shell(tmp_path, 
 
 @pytest.mark.parametrize("status, expected", [(200, "PASS"), (404, "FAIL"), (403, "INCONCLUSIVE"), (503, "INCONCLUSIVE")])
 def test_public_docs_only_use_the_visible_opening_and_classify_unavailable_sites(tmp_path, spec, monkeypatch, status, expected):
-    from dokimi.scorecard import release_sources
-
     spec["quickstart"]["workaround"] = True
     spec["retirements"] = []
     spec["pages"][0]["source"] = "https://example.org/docs"
     page = ("<html><title>Quick start</title><body><header>Outdated command</header>"
             "<nav>Install old package</nav><main><h1>Quick start</h1>"
             "<p>Install <code>example</code> now.</p></main></body></html>")
-    monkeypatch.setattr(release_sources.httpx, "get", lambda *args, **kwargs: httpx.Response(status, text=page))
+    def respond(request):
+        return httpx.Response(status, stream=httpx.ByteStream(page.encode()))
+
+    monkeypatch.setattr(httpx, "AsyncClient", partial(httpx.AsyncClient, transport=httpx.MockTransport(respond)))
     assert checks(spec, tmp_path)["actions"]["4"] == expected
     if status == 200:
         spec["pages"][0]["lead"] = ["Install old package"]
@@ -126,8 +128,6 @@ def test_public_docs_only_use_the_visible_opening_and_classify_unavailable_sites
 
 
 def test_listing_proxy_failure_is_inconclusive(tmp_path, spec, monkeypatch):
-    from dokimi.scorecard import release_sources
-
     spec["quickstart"]["workaround"] = True
     spec["retirements"] = []
     spec["listings"][0]["source"] = "https://example.org/listing"
@@ -135,7 +135,7 @@ def test_listing_proxy_failure_is_inconclusive(tmp_path, spec, monkeypatch):
     def unavailable(*args, **kwargs):
         raise httpx.ConnectError("proxy unavailable")
 
-    monkeypatch.setattr(release_sources.httpx, "get", unavailable)
+    monkeypatch.setattr(httpx, "AsyncClient", partial(httpx.AsyncClient, transport=httpx.MockTransport(unavailable)))
     assert checks(spec, tmp_path)["actions"]["3"] == "INCONCLUSIVE"
 
 

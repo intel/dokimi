@@ -32,3 +32,49 @@ def test_release_source_limits_local_file_bytes(tmp_path, monkeypatch):
     assert caught.value.status == "INCONCLUSIVE"
     source.write_bytes(b"\xef\xbb\xbfhi\r\n")
     assert release_sources.read_source(source.name, tmp_path) == "hi\n"
+
+
+@pytest.mark.parametrize("delayed", [False, True])
+def test_release_source_bounds_bytes_and_total_download_time(tmp_path, monkeypatch, delayed):
+    import asyncio
+    from functools import partial
+
+    import httpx
+
+    class Stream(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            if delayed:
+                await asyncio.sleep(10)
+            yield b"01234"
+            yield b"56789"
+
+    def response(request):
+        return httpx.Response(200, stream=Stream())
+
+    monkeypatch.setattr(httpx, "AsyncClient", partial(httpx.AsyncClient, transport=httpx.MockTransport(response)))
+    monkeypatch.setattr(httpx, "get", lambda *a, **kw: httpx.Response(200, text="0123456789"))
+    monkeypatch.setattr(release_sources, "_SOURCE_LIMIT", 8)
+    monkeypatch.setattr(release_sources, "_SOURCE_TIMEOUT", 0.1, raising=False)
+    message = "deadline" if delayed else "exceeds"
+    with pytest.raises(release_sources.EvidenceError, match=message) as caught:
+        release_sources.read_source("https://example.org/guide", tmp_path)
+    assert caught.value.status == "INCONCLUSIVE"
+
+
+def test_release_source_does_not_read_redirect_body(tmp_path, monkeypatch):
+    from functools import partial
+
+    import httpx
+
+    class RedirectBody(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            pytest.fail("read redirect body")
+            yield b""
+
+    def response(request):
+        if request.url.path == "/guide":
+            return httpx.Response(301, headers={"Location": "/current"}, stream=RedirectBody())
+        return httpx.Response(200, stream=httpx.ByteStream(b"hello"))
+
+    monkeypatch.setattr(httpx, "AsyncClient", partial(httpx.AsyncClient, transport=httpx.MockTransport(response)))
+    assert release_sources.read_source("https://example.org/guide", tmp_path) == "hello"

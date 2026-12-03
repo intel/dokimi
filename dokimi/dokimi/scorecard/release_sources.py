@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import re
 import stat
@@ -17,6 +18,7 @@ from urllib.parse import urlsplit
 import httpx
 
 _SOURCE_LIMIT = 4 * 1024 * 1024
+_SOURCE_TIMEOUT = 20.0
 
 
 class EvidenceError(RuntimeError):
@@ -61,15 +63,45 @@ def source_url(target: str) -> bool:
 def read_source(target: str, base: Path, *, accept: str = "text/html, text/plain, application/json") -> str:
     if source_url(target):
         try:
-            response = httpx.get(target, headers={"Accept": accept}, timeout=20, follow_redirects=True)
-        except httpx.HTTPError as exc:
+            return asyncio.run(_read_remote_source(target, accept))
+        except TimeoutError as exc:
+            raise EvidenceError("INCONCLUSIVE", "source exceeded the download deadline") from exc
+        except (httpx.HTTPError, httpx.InvalidURL) as exc:
             raise EvidenceError("INCONCLUSIVE", "could not reach source") from exc
-        if response.status_code in {404, 410}:
-            raise EvidenceError("FAIL", "source does not exist")
-        if response.status_code != 200:
-            raise EvidenceError("INCONCLUSIVE", f"source returned HTTP {response.status_code}")
-        return response.text
     return _read_local_source(base / target)
+
+
+async def _read_remote_source(target: str, accept: str) -> str:
+    # One deadline also covers redirects and responses that keep sending bytes
+    # often enough to avoid the HTTP client's inactivity timeout.
+    async with asyncio.timeout(_SOURCE_TIMEOUT), httpx.AsyncClient(timeout=None) as client:
+        headers = {"Accept": accept, "Accept-Encoding": "identity"}
+        request = client.build_request("GET", target, headers=headers)
+        for _ in range(client.max_redirects + 1):
+            response = await client.send(request, stream=True)
+            try:
+                if response.next_request is None:
+                    return await _remote_text(response)
+                request = response.next_request
+            finally:
+                # Automatic redirect following buffers the preceding response.
+                await response.aclose()
+    raise EvidenceError("INCONCLUSIVE", "source exceeded the redirect limit")
+
+
+async def _remote_text(response: httpx.Response) -> str:
+    if response.status_code in {404, 410}:
+        raise EvidenceError("FAIL", "source does not exist")
+    if response.status_code != 200:
+        raise EvidenceError("INCONCLUSIVE", f"source returned HTTP {response.status_code}")
+    if response.headers.get("Content-Encoding", "identity").lower() != "identity":
+        raise EvidenceError("INCONCLUSIVE", "source sent compressed evidence despite requesting identity")
+    data = bytearray()
+    async for chunk in response.aiter_raw(chunk_size=64 * 1024):
+        if len(data) + len(chunk) > _SOURCE_LIMIT:
+            raise EvidenceError("INCONCLUSIVE", "source exceeds the evidence size limit")
+        data.extend(chunk)
+    return data.decode(response.encoding or "utf-8", errors="replace")
 
 
 def _require_regular(info: os.stat_result) -> None:
