@@ -182,12 +182,13 @@ def register(sub, positive_int) -> None:
     docs_p = sub.add_parser("docs", help="Static docs checks: the benchmark spec and saved snapshots")
     docs_sub = docs_p.add_subparsers(dest="docs_cmd", required=True)
     check_p = docs_sub.add_parser("check", help="Run the static benchmark spec and save a snapshot")
-    check_p.add_argument("--root", default=".")
+    check_p.add_argument("--root", default=".", help="Repository root the benchmark spec is run against (default: .)")
     check_p.add_argument("--spec", default="benchmarks/spec.v1.yaml",
                          help="Benchmark spec to run (default: benchmarks/spec.v1.yaml)")
     cli_flags.add(check_p, "output", "--out", dest="out_json", default="baselines/current.json",
                   help="Snapshot JSON path (default: baselines/current.json)")
-    check_p.add_argument("--out-md", default="reports/current.md")
+    check_p.add_argument("--out-md", default="reports/current.md",
+                         help="Markdown report path (default: reports/current.md)")
     check_p.add_argument("--strict", action="store_true", help="Enable hard gate and critical bands (exit 1 on failure)")
     check_p.set_defaults(func=cmd_run)
     register_compare(docs_sub, positive_int)
@@ -206,5 +207,6 @@ def register_compare(sub, positive_int) -> None:
     cmp_p.add_argument("--spec", default=None, help="Spec file for regression thresholds")
     cli_flags.add(cmp_p, "output", "--out", dest="out_json", default="reports/compare.json",
                   help="Comparison JSON path (default: reports/compare.json)")
-    cmp_p.add_argument("--out-md", default="reports/compare.md")
+    cmp_p.add_argument("--out-md", default="reports/compare.md",
+                       help="Markdown comparison report path (default: reports/compare.md)")
     cmp_p.set_defaults(func=cmd_compare)

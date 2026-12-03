@@ -175,7 +175,7 @@ JUDGE_PROVIDERS = ("openai", "anthropic", "google", "google-vertex", "openrouter
                    *CLI_BACKENDS)
 
 
-def _clip_ground_truth(ground_truth: Optional[str], limit: int = MAX_GROUND_TRUTH_CHARS) -> str:
+def clip_ground_truth(ground_truth: Optional[str], limit: int = MAX_GROUND_TRUTH_CHARS) -> str:
     """Bound ground-truth length while preserving line structure.
 
     ``textwrap.shorten`` collapses all whitespace, which would flatten a
@@ -534,7 +534,7 @@ class Judge:
                 .replace("__ANSWER__", answer)
                 .replace("__CONTEXT__", context)
                 .replace("__LIBRARY_NAME__", library_name)
-                .replace("__GROUND_TRUTH__", _clip_ground_truth(ground_truth))
+                .replace("__GROUND_TRUTH__", clip_ground_truth(ground_truth))
             )
         else:
             prompt = (
