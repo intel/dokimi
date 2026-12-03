@@ -85,8 +85,12 @@ def _propose(args: Namespace) -> None:
 def _interview(args: Namespace) -> None:
     try:
         data: dict[str, Any] = load_artifact("answer_key", args.answers)
-    except (OSError, ValueError) as exc:
-        raise InputError(f"cannot read owner answers: {exc}") from exc
+        rejected = args.out.with_name(args.out.name + ".rejected")
+        overwrites_answers = rejected.resolve() == args.answers.resolve()
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise InputError(f"cannot read owner answers or resolve the output: {exc}") from exc
+    if overwrites_answers:
+        raise InputError(f"--out would overwrite or remove the owner answers: {args.answers}")
     ids = [q["id"] for q in data["questions"]]
     if len(set(ids)) != len(ids):
         raise InputError("owner question ids must be unique")

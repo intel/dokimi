@@ -370,3 +370,19 @@ def test_unrun_controls_report_the_reason_in_session(task, tmp_path):
     blocked = Run([task], [Agent("codex", "m")], Route("litellm", None, None),
                   "host", 1, tmp_path / "blocked").execute()
     assert blocked["sessions"][0]["reason"] == "checker controls FAIL: missing or invalid metadata.source"
+
+
+def test_owner_interview_does_not_remove_rejected_sibling_input(tmp_path, monkeypatch, capsys):
+    from dokimi import cli
+
+    out = tmp_path / "key.json"
+    answers = tmp_path / "key.json.rejected"
+    save_artifact("answer_key", {"product": "Fixture", "tasks": ["Diagnose"], "questions": [
+        {"id": str(i), "phrasings": ["What?", "How?", "When?"], "answer": "Use fit"} for i in range(10)
+    ]}, answers)
+    original = answers.read_bytes()
+    monkeypatch.setattr("sys.argv", ["dokimi", "eval", "tasks", "interview", "--answers", str(answers), "--out", str(out)])
+    with pytest.raises(SystemExit, match="2"):
+        cli.main()
+    assert "would overwrite or remove" in capsys.readouterr().err
+    assert answers.read_bytes() == original and not out.exists()
