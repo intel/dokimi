@@ -186,9 +186,10 @@ class PersonaGenerator:
             from dokimi.llm import extract_json_object
             try:
                 personas_data = extract_json_object(response_text)
-            except ValueError as e:  # json.JSONDecodeError is one
-                logger.error(f"Failed to parse LLM response as JSON: {e}")
-                logger.error(f"Response was: {response_text[:500]}")
+            except ValueError as e:
+                if isinstance(e, json.JSONDecodeError):  # the only error whose reply was logged before
+                    logger.error(f"Failed to parse LLM response as JSON: {e}")
+                    logger.error(f"Response was: {response_text[:500]}")
                 raise UnusableReply(str(e)) from e
 
             # Validate structure
@@ -203,6 +204,8 @@ class PersonaGenerator:
             # Validate each persona
             required_fields = {"id", "name", "description", "skill_level", "concerns", "typical_questions"}
             for persona in personas:
+                if not isinstance(persona, dict):
+                    raise UnusableReply(f"Persona must be an object, got {type(persona).__name__}")
                 missing = required_fields - set(persona.keys())
                 if missing:
                     raise UnusableReply(f"Persona missing required fields: {missing}")

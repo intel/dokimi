@@ -26,6 +26,8 @@ CASES = {
     "rate-limit": (_rate_limit, "(model call to gpt-4o-mini): RateLimitError"),
     "runtime": (_runtime, "(model call to gpt-4o-mini): RuntimeError: boom"),
     "not-json": (lambda _request: "this is not json", "the reply of the model call to gpt-4o-mini was unusable"),
+    "null-persona": (lambda _request: '{"personas": [null]}',
+                     "the reply of the model call to gpt-4o-mini was unusable): UnusableReply: Persona must be an object"),
 }
 
 

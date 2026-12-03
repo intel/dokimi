@@ -221,6 +221,43 @@ class TestPersonaGenerator:
                 generator.generate_personas("oneTBB", sample_analysis)
             assert str(exc_info.value) == "'personas' must be a list"
 
+    @pytest.mark.parametrize("entry", [None, "x", 3, ["id"]])
+    def test_generate_personas_entry_not_an_object(self, sample_analysis, entry):
+        """A persona entry that is not an object is an unusable reply, not an AttributeError."""
+        mock_llm = Mock()
+        mock_response = Mock()
+        mock_response.content = json.dumps({"personas": [entry]})
+        mock_llm.invoke.return_value = mock_response
+        mock_cls = Mock(return_value=mock_llm)
+
+        with patch('dokimi.personas.generator.Invoker', mock_cls), \
+             patch('dokimi.personas.generator.LANGCHAIN_AVAILABLE', True):
+            generator = PersonaGenerator()
+            with pytest.raises(UnusableReply) as exc_info:
+                generator.generate_personas("oneTBB", sample_analysis)
+            assert str(exc_info.value) == f"Persona must be an object, got {type(entry).__name__}"
+
+    @pytest.mark.parametrize("reply, logged", [
+        ("{ not json } " + "x" * 300 + "MARKER", True),
+        ("no object here " + "x" * 300 + "MARKER", False),
+    ])
+    def test_generate_personas_logs_the_reply_only_for_a_json_decode_error(self, sample_analysis, caplog, reply, logged):
+        """The raw reply is logged for a JSON syntax error, as before, and not for another unusable reply."""
+        mock_llm = Mock()
+        mock_response = Mock()
+        mock_response.content = reply
+        mock_llm.invoke.return_value = mock_response
+        mock_cls = Mock(return_value=mock_llm)
+
+        with patch('dokimi.personas.generator.Invoker', mock_cls), \
+             patch('dokimi.personas.generator.LANGCHAIN_AVAILABLE', True):
+            generator = PersonaGenerator()
+            with caplog.at_level(logging.ERROR, logger="dokimi.personas.generator"):
+                with pytest.raises(UnusableReply):
+                    generator.generate_personas("oneTBB", sample_analysis)
+        assert ("Response was: " in caplog.text) is logged
+        assert "MARKER" not in caplog.text or logged
+
     def test_generate_personas_invalid_structure(self, sample_analysis):
         """Test handling of persona with missing required fields."""
         mock_llm = Mock()
