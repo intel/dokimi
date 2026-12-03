@@ -72,6 +72,10 @@
               "integer"
             ]
           },
+          "expected_outcome": {
+            "description": "The question's rubric. Writers stamp ask on clarifying-question rows and omit the field on ordinary answer rows.",
+            "examples": ["answer", "ask"]
+          },
           "question_text": {
             "type": [
               "string",

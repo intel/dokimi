@@ -62,6 +62,9 @@
         "null"
       ]
     },
+    "ask_judge_prompt_sha256": {
+      "description": "The sha256:<hex> fingerprint of the rubric used for clarifying-question cells; written when summary.ask is present."
+    },
     "judge_resolved_models": {
       "type": "array",
       "items": {
@@ -114,10 +117,11 @@
     },
     "answers": {
       "type": "array",
-      "description": "One record per question: answers[].arms.<arm> is that arm's answer. A single-turn answer the model gave carries replayed (boolean): true when the response cache (DOKIMI_RESPONSE_CACHE) served it instead of a model call, a repeat of an earlier run's answer rather than a fresh sample. Error cells (no answer, never cached), session and agentic answers (which never go through the cache) and files written before the flag have no replayed (issue #370)."
+      "description": "One record per question: answers[].arms.<arm> is that arm's answer. A single-turn answer the model gave carries replayed (boolean): true when the response cache (DOKIMI_RESPONSE_CACHE) served it instead of a model call, a repeat of an earlier run's answer rather than a fresh sample. Error cells (no answer, never cached), session and agentic answers (which never go through the cache) and files written before the flag have no replayed (issue #370). Answers may carry expected_outcome: ask for a clarifying question or answer (the default when absent)."
     },
     "evaluations": {
-      "type": "array"
+      "type": "array",
+      "description": "One grade record per question. Rows use expected_outcome: ask for a clarifying question or answer (the default when absent)."
     },
     "summary": {
       "type": "object",
@@ -279,6 +283,10 @@
               }
             }
           }
+        },
+        "ask": {
+          "description": "Clarifying-question results. cells counts ask questions, including questions with missing scores. per_arm is keyed by arm and holds avg_aggregate (mean of scored ask cells, or null if none scored), n (number of scored cells), and errors (number of cells whose answer or judge raised an error).",
+          "examples": [{"cells": 2, "per_arm": {"baseline": {"avg_aggregate": 70.0, "n": 1, "errors": 1}}}]
         },
         "significance_error": {
           "description": "Why per_arm.<arm>.significance is absent from every arm: the paired tests of the arm family refused the scores (a difference or a sum of differences beyond the float range). Present only on such a refusal; an arm with too few pairs for the family leaves the others' significance in place.",

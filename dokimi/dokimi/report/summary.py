@@ -222,6 +222,7 @@ def render_markdown(summary: dict[str, Any]) -> str:
                 (_cell(s["verdicts"].get(k)) + (f" ({counts[k]} finding{'s' * (counts[k] != 1)})" if counts[k] else ""))
                 if k in s["verdicts"] else "not in run" for k in kinds) + " |")
         listed = [(s["subject"], f) for s in summary["subjects"] for f in s["findings"]]
+        listed.sort(key=lambda sf: {"error": 0, "warn": 1}.get(sf[1].get("level"), 2))
         if listed:
             lines += ["", "| Subject | Check | Level | Location | Code | Message |", "|---|---|---|---|---|---|"]
             for subject, f in listed[:MAX_LISTED]:

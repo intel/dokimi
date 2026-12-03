@@ -6,6 +6,7 @@
 import pytest
 
 from dokimi.gate.regression import detect_regressions
+from dokimi.utils import InputError
 
 
 def _score(result):
@@ -268,3 +269,41 @@ def test_a_nan_delta_grades_critical_not_ok(key):
     found = _score(result) if key == "score" else _metrics(result)[0]
     assert (found.level, found.passed) == ("CRITICAL", False)
     assert result.has_critical and result.status == "FAIL"
+
+
+@pytest.mark.parametrize("key", ["score_drop_warn", "score_drop_critical", "metric_drop_warn", "metric_drop_critical"])
+@pytest.mark.parametrize("bad", ["high", None, False, True, float("nan"), float("-inf")])
+def test_a_bad_regression_threshold_is_refused_by_name(key, bad):
+    with pytest.raises(InputError, match=rf"thresholds\.regressions\.{key} must be"):
+        detect_regressions({"score": -0.2}, {"thresholds": {"regressions": {key: bad}}})
+
+
+@pytest.mark.parametrize("key", ["score", "coverage"])
+@pytest.mark.parametrize("bad", ["bad", None, [0.1], False, True])
+def test_a_non_numeric_diff_value_is_refused_by_name(key, bad):
+    with pytest.raises(InputError, match=rf"diff {key} must be a number"):
+        detect_regressions({key: bad}, {})
+
+
+@pytest.mark.parametrize(
+    "key, name, drop, level",
+    [
+        ("score_drop_warn", "score", -0.05, "OK"),          # no warn band: a drop under critical is OK
+        ("score_drop_critical", "score", -0.2, "WARN"),     # no critical band: a drop over warn is WARN
+        ("metric_drop_warn", "coverage", -0.05, "OK"),
+        ("metric_drop_critical", "coverage", -0.2, "WARN"),
+    ],
+)
+def test_an_infinite_drop_limit_switches_that_grade_off(key, name, drop, level):
+    """inf is a drop limit no drop reaches: the grade it sets is never reached, and the other grade still applies."""
+    diff = {name: drop} if name == "score" else {"score": 0.0, name: drop}
+    result = detect_regressions(diff, {"thresholds": {"regressions": {key: float("inf")}}})
+
+    assert result.check(name).level == level
+
+
+@pytest.mark.parametrize("key", ["score_drop_warn", "score_drop_critical", "metric_drop_warn", "metric_drop_critical"])
+def test_a_negative_drop_limit_is_refused_by_name(key):
+    spec = {"thresholds": {"regressions": {key: -0.1}}}
+    with pytest.raises(InputError, match=rf"thresholds\.regressions\.{key} must be a non-negative number"):
+        detect_regressions({"score": -0.01, "coverage": -0.01}, spec)

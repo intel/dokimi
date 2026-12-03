@@ -426,3 +426,9 @@ def load_artifact(kind: str, path: Path | str, *, validate: bool = True) -> dict
         except ArtifactValidationError as exc:
             raise InputError(f"{path} is not a valid {kind} artifact: {exc}") from exc
     return data
+
+
+def safe_file_name(name: str) -> str:
+    """A file-name piece for a cell or product name: other characters become ``-``, ``cell`` if none is left."""
+    safe = "".join(c if c.isalnum() or c in ("-", "_", ".") else "-" for c in name)
+    return safe.strip("-") or "cell"

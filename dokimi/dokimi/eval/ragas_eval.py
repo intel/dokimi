@@ -25,6 +25,7 @@ import logging
 import os
 from typing import List, Dict, Any, Optional, Tuple
 
+from dokimi.eval.ask_outcome import require_judgeable_outcome
 from dokimi.eval.question_text import require_question_text
 from dokimi.defaults import DEFAULT_JUDGE_MODEL, DEFAULT_JUDGE_PROVIDER
 from dokimi.llm import credential_env_var, resolve_api_key
@@ -149,6 +150,7 @@ class RagasEvaluator:
             wd = rec.answer(CONTEXT)
             if wd is not None and wd.text and wd.context:
                 # Rows are all built before the first RAGAS call: refuse, do not grade against "".
+                require_judgeable_outcome([rec.raw], "RAGAS", start=i)
                 require_question_text(rec.raw, i)
                 row: Dict[str, Any] = {
                     "user_input": q,
@@ -164,6 +166,7 @@ class RagasEvaluator:
             if include_without_docs and "answer_relevancy" in self._requested:
                 wod = rec.answer(BASELINE)
                 if wod is not None and wod.text:
+                    require_judgeable_outcome([rec.raw], "RAGAS", start=i)
                     require_question_text(rec.raw, i)
                     rows_without.append({
                         "user_input": q,

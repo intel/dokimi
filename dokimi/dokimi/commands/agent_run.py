@@ -124,7 +124,8 @@ def register(sub, positive_int) -> None:
     offline = leaves.add_parser("replay", help="Re-score an archived pilot without model calls",
                                 description="[free] Exit 0 when the archive was read and 2 for invalid pilot data.")
     offline.add_argument("archive", type=Path, help="Pilot archive directory holding axpilot/ or tkm/")
-    cli_flags.add(offline, "coding_agent", "--profile", choices=("sklearnex", "toolkit-manager"), required=True)
+    cli_flags.add(offline, "coding_agent", "--profile", choices=("sklearnex", "toolkit-manager"), required=True,
+                  help="Task profile used to score the archived sessions")
     cli_flags.add(offline, "output", "--out", type=Path, help="Write the session and Usage artifact")
     cli_flags.add(offline, "output", "--json", action="store_true", help="Print cli_output.v1 on stdout")
     offline.set_defaults(func=_replay, emits_cli_output=True, cli_kind="agent replay")

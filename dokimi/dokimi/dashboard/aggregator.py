@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Union
 
-from dokimi.records import BASELINE, CONTEXT, RecordError, read
+from dokimi.records import ASK, BASELINE, CONTEXT, RecordError, read
 
 logger = logging.getLogger(__name__)
 
@@ -146,7 +146,8 @@ class ResultsAggregator:
             return None
 
         try:
-            recs = read(data, source=str(path), section="evaluations", required=False).records
+            recs = [r for r in read(data, source=str(path), section="evaluations", required=False).records
+                    if r.expected_outcome != ASK]
         except RecordError as e:
             logger.warning(f"Invalid eval file, skipped: {e}")
             return None

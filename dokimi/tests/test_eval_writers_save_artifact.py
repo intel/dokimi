@@ -13,7 +13,7 @@ import pytest
 
 from dokimi import artifacts, __version__
 from dokimi.cli import build_parser
-from dokimi.commands.evaluate import _run_ragas_eval
+from dokimi.commands._shared import run_ragas_eval
 from dokimi.exit_codes import EXIT_INCONCLUSIVE
 from dokimi.eval import ragas_eval
 from tests.test_eval_output_write_errors import _JUDGE_COMMANDS, _Report, _stub_judge_commands
@@ -105,7 +105,7 @@ def test_ragas_output_saves_with_the_envelope(tmp_path, monkeypatch):
 
     monkeypatch.setattr(ragas_eval, "RagasEvaluator", Evaluator)
     args = types.SimpleNamespace(ragas_model="m", ragas_provider="anthropic")
-    _run_ragas_eval([], tmp_path / "answers.json", args)
+    run_ragas_eval([], tmp_path / "answers.json", args)
     _assert_saved_with_envelope(tmp_path / "answers_ragas.json", "ragas.v1", "ragas_summary")
     # The judge that scored the answers is recorded, so runs list and show can name it.
     saved = json.loads((tmp_path / "answers_ragas.json").read_text(encoding="utf-8"))
