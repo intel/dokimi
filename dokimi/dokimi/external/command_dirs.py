@@ -10,6 +10,8 @@ import posixpath
 import re
 import shlex
 
+from . import command_shell
+
 
 def join_dir(here: str, target: str) -> str:
     """``target`` below ``here``; a literal relative name starting with ``$`` or ``~`` keeps its ``./``."""
@@ -17,7 +19,8 @@ def join_dir(here: str, target: str) -> str:
     return "./" + moved if moved.startswith(("~", "$")) and not here.startswith(("~", "$")) else moved
 
 
-CD = re.compile(r"""[()]|(?:\A|(?<=\s))#[^\n\0]*|'[^'\0]*'|"[^"\0]*"|(?:\A|(?<=[\n;&|({])|(?<=\bthen)|(?<=\bdo)|(?<=\belse))[ \t]*(cd|pushd|popd)(?![^\s;&|()])(?:[ \t]+((?:"[^"]*"|'[^']*'|\\.|[^\s;&|'"()\\])+))?""")
+_BLOCK_PATTERN = re.escape(command_shell.BLOCK_END)
+CD = re.compile(rf"""[()]|(?:\A|(?<=\s))#[^\n{_BLOCK_PATTERN}]*|'[^'{_BLOCK_PATTERN}]*'|"[^"{_BLOCK_PATTERN}]*"|(?:\A|(?<=[\n;&|({{])|(?<=\bthen)|(?<=\bdo)|(?<=\belse))[ \t]*(cd|pushd|popd)(?![^\s;&|()])(?:[ \t]+((?:"[^"]*"|'[^']*'|\\.|[^\s;&|'"()\\])+))?""")
 
 
 def _moved(here: str | None, word: str | None) -> str | None:
@@ -38,7 +41,7 @@ def _moved(here: str | None, word: str | None) -> str | None:
     return join_dir(here, target)  # a literal directory named ``$X`` is not a symbolic root
 
 
-SHELL_C = re.compile(r"""(\b(?:ba|z|da|k)?sh[ \t]+-\w*c[ \t]+)(['"])([^'"\0]*)\2""")
+SHELL_C = re.compile(rf"""(\b(?:ba|z|da|k)?sh[ \t]+-\w*c[ \t]+)(['"])([^'"{_BLOCK_PATTERN}]*)\2""")
 
 
 def _step(here: str | None, pushed: list[str | None], command: str, word: str | None) -> str | None:
@@ -60,6 +63,8 @@ def cwds(code: str) -> tuple[list[int], list[str | None]]:
     ``message="cd tools"`` and a ``#`` comment are data; a quote ends with its block, not its line. A subshell's
     ``cd`` and ``pushd`` end at its ``)``, and so do those of the program of ``sh -c '...'``, which is read as one.
     A ``)`` or a ``cd`` to an absolute, ``~`` or ``$VAR`` target makes an unknown directory known."""
+    # Inline spans share a directory but never share an open quote, like fenced blocks.
+    code = code.replace(command_shell.SPAN_END, command_shell.BLOCK_END)
     code = SHELL_C.sub(r"\1(\3)", code)  # same length: the quotes become the subshell's parentheses
     ends: list[int] = []
     dirs: list[str | None] = ["."]

@@ -1,0 +1,3 @@
+### Fixed
+
+- **`install-unpinned` exempts a bare `npx` of the skill's declared bin or the package that provides it** — the exemption uses the exact declared spelling and assumes the example starts in the skill's folder. After `cd`, `pushd`, or `popd`, the audit checks later commands in the same example, including inline code in the same sentence. Quoted shell scripts and text piped into a shell are always checked. Explicit package selections, version tags and `npx` invocations that set the project or workspace are still checked. The audit reads the `package.json` beside `SKILL.md` for bundled skills. At the scanned checkout root, it reads only `SKILL.md`.
