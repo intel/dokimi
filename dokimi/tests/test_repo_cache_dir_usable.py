@@ -12,7 +12,7 @@ import subprocess
 import pytest
 
 from dokimi import cli
-from dokimi.commands.repo import _cache_dir
+from dokimi.commands._shared import cache_dir_from_args
 from tests.cli_refusal import refusal
 
 PIN = "HEAD"
@@ -104,10 +104,10 @@ def test_cache_dir_passes_unset_an_existing_directory_and_a_missing_child_unchan
     def args(value):
         return argparse.Namespace(cache_dir=value)
 
-    assert _cache_dir(args(None)) is None
-    assert _cache_dir(args("")) is None
-    assert _cache_dir(args(str(tmp_path))) == tmp_path
-    assert _cache_dir(args(str(tmp_path / "new" / "deeper"))) == tmp_path / "new" / "deeper"
+    assert cache_dir_from_args(args(None)) is None
+    assert cache_dir_from_args(args("")) is None
+    assert cache_dir_from_args(args(str(tmp_path))) == tmp_path
+    assert cache_dir_from_args(args(str(tmp_path / "new" / "deeper"))) == tmp_path / "new" / "deeper"
     assert not (tmp_path / "new").exists()
 
 

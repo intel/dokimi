@@ -189,12 +189,12 @@ def _dirname(key: str) -> str:
 
 def _fingerprint(args: argparse.Namespace, placebo_text: Optional[str]) -> dict[str, Any]:
     """The settings a measured row was made under; a resumed run keeps a row only when these are unchanged."""
-    from dokimi.commands.novelty import _settings
+    from dokimi.commands.novelty_flags import settings_from_args
     from dokimi.novelty import cost
 
     fingerprint = {
         "roles": {role: list(pair) for role, pair in cost.role_models(args).items()},
-        "settings": dict(_settings(args).values),
+        "settings": dict(settings_from_args(args).values),
         "arms": args.arms,
         "budgets": list(args.budgets),
         "max_atoms": args.max_atoms,
@@ -218,16 +218,17 @@ def _analyze_skill(args: argparse.Namespace, placebo_text: Optional[str], cache_
 
     Returns the :class:`~dokimi.novelty.analyze.AnalyzeResult`; the caller decides what to save.
     """
-    from dokimi.commands.novelty import _arms, _bundle_from_args, _settings, stamp
+    from dokimi.commands.novelty_flags import arms_from_spec, bundle_from_args, settings_from_args
+    from dokimi.commands.novelty import stamp
     from dokimi.novelty import cost
     from dokimi.novelty.analyze import AnalyzeConfig, analyze
 
-    bundle = _bundle_from_args(args)
-    settings = _settings(args)
+    bundle = bundle_from_args(args)
+    settings = settings_from_args(args)
     extractor, answerer, judge = cost.clients(args)
     config = AnalyzeConfig(
         artifact_ref=args.artifact, artifact_kind=bundle.kind, name=bundle.name,
-        description=bundle.description, frontmatter=bundle.frontmatter, arms=_arms(args.arms),
+        description=bundle.description, frontmatter=bundle.frontmatter, arms=arms_from_spec(args.arms),
         budgets=tuple(args.budgets), concurrency=args.concurrency,
         allow_self_judge=args.allow_self_judge, placebo_text=placebo_text,
         context_framing=args.context_framing, cache_dir=cache_dir, seed=args.seed,
@@ -427,7 +428,7 @@ def _emit_summary(summary: dict, args: argparse.Namespace) -> None:
 
 def cmd_catalog_novelty(args: argparse.Namespace) -> None:
     from dokimi.commands.inputs import placebo_text_for_arms_or_exit
-    from dokimi.commands.novelty import _arms
+    from dokimi.commands.novelty_flags import arms_from_spec
     from dokimi.commands.novelty_run import usable_cache_dir
     from dokimi.novelty.client import SpendCap
     from dokimi.novelty.sweep import load_strata
@@ -443,7 +444,7 @@ def cmd_catalog_novelty(args: argparse.Namespace) -> None:
     if not root.is_dir():
         raise InputError(f"ROOT is not a directory: {root}")
     _refuse_unsafe_run(args, jsonl, out_dir)
-    placebo_text = placebo_text_for_arms_or_exit(args.placebo_text, _arms(args.arms))
+    placebo_text = placebo_text_for_arms_or_exit(args.placebo_text, arms_from_spec(args.arms))
     cache_dir = usable_cache_dir(args.cache_dir)
     all_items = _items(root, None)
     if not all_items:
@@ -660,7 +661,7 @@ RUN_WIDE_STOPS = ("no_price", "permanent_error")
 
 def register(catalog_sub, positive_int) -> None:
     """Add ``catalog novelty``: the corpus sweep, a catalog verb like ``catalog routing``."""
-    from dokimi.commands.novelty_flags import _add_bundle_args, _add_model_args
+    from dokimi.commands.novelty_flags import add_bundle_args, add_model_args
     from dokimi.cli_types import positive_usd
     from dokimi.novelty.sweep import RESAMPLES
     from dokimi.novelty.tiers import TIERS
@@ -668,7 +669,7 @@ def register(catalog_sub, positive_int) -> None:
     p = catalog_sub.add_parser(
         "novelty",
         help="Corpus novelty sweep: analyze every skill under a catalog root under a budget, resumable, "
-             "with bootstrap CIs per stratum [paid]",
+             "with confidence intervals per stratum [paid]",
     )
     p.add_argument("root", help="Catalog root: every SKILL.md under it is one skill. Directories with identical "
                                 "contents (SKILL.md and bundled files) that name the same skill count once: the "
@@ -693,7 +694,7 @@ def register(catalog_sub, positive_int) -> None:
                    help="Only the first N skills in path order (a pilot)")
     p.add_argument("--strata", default=None,
                    help="CSV with a `skill` column (the skill's directory under ROOT, or its name) and a "
-                        "stratum column; the summary gets bootstrap CIs per stratum")
+                        "stratum column; the summary gets confidence intervals per stratum")
     p.add_argument("--stratum-column", default="stratum", dest="stratum_column",
                    help="The stratum column of --strata (default: stratum)")
     p.add_argument("--summary-only", action="store_true", dest="summary_only",
@@ -701,7 +702,7 @@ def register(catalog_sub, positive_int) -> None:
     p.add_argument("--summary-out", default=None, dest="summary_out",
                    help="Also write the summary as JSON here")
     p.add_argument("--bootstrap-resamples", type=positive_int, default=RESAMPLES,
-                   dest="bootstrap_resamples", help=f"Bootstrap resamples per interval (default {RESAMPLES})")
+                   dest="bootstrap_resamples", help=f"Bootstrap resamples per interval, used only when SciPy is absent (default {RESAMPLES})")
     p.add_argument("--tier", default=None, choices=sorted(TIERS),
                    help="Named cost tier for every skill (see skill novelty analyze --tier)")
     cli_flags.add(p, "tokens", "--token-budgets", dest="budgets", metavar="F", type=unit_interval, nargs="+",
@@ -712,6 +713,6 @@ def register(catalog_sub, positive_int) -> None:
     p.add_argument("--seed", type=int, default=0, help="Seed for the controls and the selection, per skill")
     p.add_argument("--cache-dir", default=None, dest="cache_dir",
                    help="Disk cache for retention adjudications")
-    _add_model_args(p, positive_int)  # --model, --judge-model, ... and --max-usd: the whole-run budget
-    _add_bundle_args(p, positive_int)
+    add_model_args(p, positive_int)  # --model, --judge-model, ... and --max-usd: the whole-run budget
+    add_bundle_args(p, positive_int)
     p.set_defaults(func=stops_at_cap(cmd_catalog_novelty))

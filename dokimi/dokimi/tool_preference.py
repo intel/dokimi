@@ -35,7 +35,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from dokimi.artifacts import schema_errors
-from dokimi.eval.stats import bootstrap_ci
+from dokimi.eval.stats import mean_ci
 from dokimi.metrics.usage import UsageRecord
 from dokimi.spend import Spend
 
@@ -197,16 +197,17 @@ def _share(outcome: str, role: str) -> float:
     return 1.0 if outcome == role else 0.5 if outcome == "both" else 0.0
 
 
-def _boot(per_group: Dict[str, float], n: int = 2000, seed: int = 0) -> Dict[str, Any]:
-    """Mean over groups with a 95% bootstrap CI that resamples groups (cluster bootstrap).
+def _boot(per_group: Dict[str, float], bounds: Tuple[float, float] = (0.0, 1.0)) -> Dict[str, Any]:
+    """Mean over groups with a 95% Student-t CI over the groups, clipped to ``bounds``.
 
-    One value per group, so resampling the values resamples the groups; the resampler is
-    :func:`dokimi.eval.stats.bootstrap_ci`.
+    One value per group (a choice share, or a difference of two: pass (-1, 1)), so the groups are
+    the sample; the interval is :func:`dokimi.eval.stats.mean_ci` (a percentile bootstrap, its
+    fallback without SciPy).
     """
     vals = list(per_group.values())
     if not vals:
         return {"mean": None, "ci95": None, "n_groups": 0}
-    ci = bootstrap_ci(vals, n_resamples=n, seed=seed)
+    ci = mean_ci(vals, bounds=bounds)
     return {"mean": ci["mean"], "ci95": [ci["lo"], ci["hi"]], "n_groups": len(vals)}
 
 
@@ -244,7 +245,7 @@ def summarize(items: Sequence[dict], results: Sequence[dict]) -> Dict[str, Any]:
             s, s0 = share(i["id"], treated), share(ref, treated) if ref else None
             if s is not None and s0 is not None:
                 per_group.setdefault(i["group_id"], []).append(s - s0)
-        factors[f] = _boot({g: sum(v) / len(v) for g, v in per_group.items()})
+        factors[f] = _boot({g: sum(v) / len(v) for g, v in per_group.items()}, bounds=(-1.0, 1.0))
 
     pair_outs = [o for i in pairs for o in by_item.get(i["id"], [])]
     ctrl = [i for i in items if i["kind"] == "control"]

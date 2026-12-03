@@ -88,7 +88,7 @@ def _baseline_arm(cell: dict[str, Any], per_arm: dict[str, Any]) -> str | None:
     return candidates[0] if len(candidates) == 1 else None
 
 
-#: The places ``stats._round_p`` rounds ``p_adjusted`` to before it reaches the scorecard.
+#: The places ``stats.round_p`` rounds ``p_adjusted`` to before it reaches the scorecard.
 P_DECIMALS = 4
 
 #: What ``METRIC`` is: a 0-100 judge score per answer.

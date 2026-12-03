@@ -12,11 +12,10 @@ from __future__ import annotations
 
 import functools
 import hashlib
-import os
-import tomllib
 from pathlib import Path
 
 from dokimi import __version__
+from dokimi.dokimi_commit import checkout_commit, source_root
 
 # The vendor table lives in dokimi.model_identity, where the eval judge warning reads it too.
 from dokimi.model_identity import UNKNOWN_VENDOR, vendor_of
@@ -64,12 +63,7 @@ def prompts_sha256() -> str:
 def _source_root() -> Path | None:
     """The directory holding dokimi's ``pyproject.toml`` (``name = "dokimi"``) this module loads from,
     or ``None`` for an installed wheel (its package sits in site-packages, with no project file)."""
-    root = Path(__file__).resolve().parents[2]
-    try:
-        name = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]["name"]
-    except (OSError, KeyError, UnicodeDecodeError, tomllib.TOMLDecodeError):
-        return None
-    return root if name == "dokimi" else None
+    return source_root(__file__, 2)
 
 
 @functools.lru_cache(maxsize=1)
@@ -77,21 +71,7 @@ def git_commit() -> str | None:
     """The HEAD of the git checkout this dokimi source runs from; ``None`` for an installed wheel
     or a source tree that is not a git checkout. A dokimi source tree vendored into another git
     repository records that repository's HEAD: the checkout is found from the source directory."""
-    from dokimi import process
-
-    root = _source_root()
-    if root is None:
-        return None
-    # The checkout is found from the source's own directory: a caller's GIT_DIR (or a work tree
-    # override) must not select another repository, as in external/catalog_git.py.
-    env = process.Env.only([k for k in os.environ if k not in process.GIT_REPO_OVERRIDES],
-                           {"GIT_TERMINAL_PROMPT": "0"})
-    try:
-        done = process.git("rev-parse", "HEAD", cwd=root, timeout=5, env=env)
-    except OSError:
-        return None
-    sha = done.stdout.strip() if done.ok else ""
-    return sha or None
+    return checkout_commit(_source_root())
 
 
 def provenance(*, artifact_digest: str | None, answerer_model: str, judge_model: str,

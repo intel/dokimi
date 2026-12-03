@@ -48,6 +48,7 @@ from decimal import Context, Decimal
 from typing import TYPE_CHECKING, Any, Callable, Dict, Iterable, List, Optional, Sequence
 
 from dokimi.code_spans import LINE_BREAK, replace_code_spans
+from dokimi.eval.ask_outcome import require_judgeable_outcome
 from dokimi.eval.question_text import require_question_text
 from dokimi.records import RecordLike, records
 
@@ -589,7 +590,7 @@ def degrade(
     return DEGRADATIONS[variant](answer, rng=random.Random(seed), other=other)
 
 
-def _answer_pool(answers: Iterable[RecordLike]) -> List[Dict[str, Any]]:
+def answer_pool(answers: Iterable[RecordLike]) -> List[Dict[str, Any]]:
     """Flatten a run's answers into (question_id, question_text, arm, answer) rows.
 
     Any answers shape :mod:`dokimi.records` reads: arms
@@ -630,7 +631,7 @@ def build_pairs(
     for name in variants or ():
         if name not in DEGRADATIONS:
             raise ValueError(f"Unknown degradation '{name}'; known: {sorted(DEGRADATIONS)}")
-    pool = _answer_pool(answers)
+    pool = answer_pool(answers)
     rng = random.Random(seed)
     rng.shuffle(pool)
     long_answers = [row for row in pool if len(row["answer"]) > min_chars]
@@ -653,6 +654,7 @@ def build_pairs(
     # row that can become a base is checked (not only the drawn bases), so the outcome does not
     # depend on the seed; a row dropped for missing judge material is never judged.
     for row in long_answers:
+        require_judgeable_outcome([row["_record"][0]], "the degradation pairs", start=row["_record"][1])
         if not row["question_text"].strip():
             require_question_text(*row["_record"])
     bases = long_answers[:n_bases]

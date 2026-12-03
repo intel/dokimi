@@ -110,16 +110,16 @@ def _scripted(kind: str):
     return transport
 
 
-def _clients():
+def _clients(judge_model="judge-m"):
     transport = _scripted("informed")
     return (
         LLMClient(model="extractor-m", role="extractor", transport=transport),
         LLMClient(model="answerer-m", role="answerer", transport=transport),
-        LLMClient(model="judge-m", role="judge", transport=transport),
+        LLMClient(model=judge_model, role="judge", transport=transport),
     )
 
 
-def _analyze(tmp_path, *, clients=None, **overrides):
+def _analyze(tmp_path, judge_model="judge-m", *, clients=None, **overrides):
     path = tmp_path / "accel-tuning" / "SKILL.md"
     path.parent.mkdir(parents=True)
     path.write_text(SKILL, encoding="utf-8")
@@ -128,7 +128,7 @@ def _analyze(tmp_path, *, clients=None, **overrides):
         artifact_ref=f"skill:{path}", artifact_kind=kind, name=name,
         description=description, frontmatter=frontmatter, concurrency=1, **overrides,
     )
-    extractor, answerer, judge = _clients() if clients is None else clients
+    extractor, answerer, judge = _clients(judge_model) if clients is None else clients
     return analyze(body, config, extractor=extractor, answerer=answerer, judge=judge)
 
 
@@ -985,3 +985,13 @@ def test_neutral_framing_reaches_the_prompts_and_the_run_config(tmp_path):
     assert any(p.startswith("Below is a document. It may or may not") for p in seen)
     default = _analyze(tmp_path / "again")
     assert "context_framing" not in default.artifact["run_config"]
+
+
+def test_a_self_judged_run_with_the_flag_says_its_scores_are_inflated(tmp_path):
+    result = _analyze(tmp_path, judge_model="answerer-m", allow_self_judge=True)
+    assert any("scores are inflated" in w for w in result.artifact["warnings"])
+
+
+def test_the_inflated_scores_warning_stays_out_for_a_different_judge(tmp_path):
+    result = _analyze(tmp_path, allow_self_judge=True)
+    assert not any("scores are inflated" in w for w in result.artifact["warnings"])

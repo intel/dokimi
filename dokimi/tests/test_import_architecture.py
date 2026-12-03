@@ -84,7 +84,7 @@ LAYERS: tuple[tuple[str, tuple[str, ...]], ...] = (
         "dokimi.registry", "dokimi.utils", "dokimi.write_probe",
         "dokimi.yaml_unique", "dokimi.pattern_glob",
         "dokimi.judge_rule", "dokimi.spend", "dokimi.text_spans",
-        "dokimi.code_spans",
+        "dokimi.code_spans", "dokimi.dokimi_commit",
         # Token/cost record the LLM chokepoint fills; it lives under metrics/ but
         # depends on nothing and is read by every LLM caller.
         "dokimi.metrics.usage",

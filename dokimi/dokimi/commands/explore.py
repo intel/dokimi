@@ -181,9 +181,12 @@ def register(sub, positive_int) -> None:
     cli_flags.add(run_p, "arm", "--arm", dest="arms", action=cli_flags.JoinedValues, metavar="ARM",
                   help="Arm: oracle, empty, command:<template>; repeatable or comma-separated "
                   "(default: oracle,empty)")
-    run_p.add_argument("--baseline-arm", default=None)
-    run_p.add_argument("--model", default=None)
-    cli_flags.add(run_p, "output", "--out-dir", dest="output_dir", default="results/explore-runs")
-    cli_flags.add(run_p, "output", "--out", dest="out_json", default=None)
+    run_p.add_argument("--baseline-arm", default=None,
+                       help="Baseline arm for deltas. Deltas are omitted if the baseline is absent from the run or unspecified")
+    run_p.add_argument("--model", default=None, help="Model for the explore runner, recorded in the run (default: none)")
+    cli_flags.add(run_p, "output", "--out-dir", dest="output_dir", default="results/explore-runs",
+                  help="Directory for the run output (default: results/explore-runs)")
+    cli_flags.add(run_p, "output", "--out", dest="out_json", default=None,
+                  help="explore_runs JSON path (default: explore_runs.json in --out-dir)")
     run_p.add_argument("--out-md", default=None, help="Also render a Markdown report")
     run_p.set_defaults(func=cmd_explore_run)
