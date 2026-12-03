@@ -23,10 +23,11 @@ from dokimi.commands import skill_coverage as coverage_cmd
 from dokimi.commands import tools as tools_cmd
 from dokimi.defaults import DEFAULT_GENERATOR_MODEL
 from dokimi.artifacts import validate_artifact
+from dokimi.metrics.usage import UsageRecord
 from dokimi.novelty import client as client_mod
 from dokimi.personas import generator as generator_mod
 from dokimi.skill_coverage import SkillCoverageError
-from dokimi.spend import Spend
+from dokimi.spend import Spend, SpendCap
 
 GROUPS = Path(__file__).resolve().parent / "fixtures" / "tool_preference" / "groups.json"
 PERSONA = {"id": "hpc_dev", "name": "HPC Developer", "description": "Writes parallel loops.",
@@ -283,8 +284,8 @@ def test_tools_preference_unwritable_output_json_reports_the_path_and_help(monke
 class _Spent:
     """A mocked client that reports the calls it made: the cost the document must keep."""
 
-    def __init__(self, usd: float, calls: int, unpriced: int = 0):
-        self._spend = Spend(spent_usd=usd, calls=calls, unpriced_calls=unpriced)
+    def __init__(self, usd: float, calls: int):
+        self._spend = Spend(spent_usd=usd, calls=calls)
 
     def spend(self):
         return self._spend
@@ -293,9 +294,9 @@ class _Spent:
         return {"usd": self._spend.usd, "llm_calls": self._spend.calls}
 
 
-def _full_coverage_run(monkeypatch, usd: float, calls: int, unpriced: int = 0) -> None:
+def _full_coverage_run(monkeypatch, usd: float, calls: int) -> None:
     """Every stage of skill-coverage is mocked: the two paid calls are reported, nothing is computed."""
-    monkeypatch.setattr(coverage_cmd, "_client", lambda _args: _Spent(usd, calls, unpriced))
+    monkeypatch.setattr(coverage_cmd, "_client", lambda _args: _Spent(usd, calls))
     monkeypatch.setattr(sc, "extract_requirements", lambda *_a, **_k: ([], 0, 0))
     monkeypatch.setattr(sc, "map_requirements", lambda *_a, **_k: [])
     monkeypatch.setattr(sc, "coverage_report", lambda *_a, **_k: {"coverage": []})
@@ -349,20 +350,40 @@ def test_skill_coverage_a_schema_rejection_is_a_failed_run_with_its_cost(tmp_pat
     assert not out.exists() and out.with_suffix(".json.rejected").exists()
 
 
+def test_skill_coverage_a_schema_rejection_in_plain_mode_exits_1(tmp_path, monkeypatch, capsys):
+    _full_coverage_run(monkeypatch, usd=0.02, calls=2)
+    out = tmp_path / "map.json"
+    monkeypatch.setattr("sys.argv", ["dokimi", "eval", "skill-coverage", str(_skill(tmp_path)),
+                                     str(_evals(tmp_path)), "--out", str(out)])
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+
+    emitted = capsys.readouterr()
+    assert exc.value.code == 1
+    assert "| table |" in emitted.out and "skill_coverage artifact rejected:" in emitted.err
+    assert not out.exists() and out.with_suffix(".json.rejected").exists()
+
+
 @pytest.mark.parametrize("stop", ["complete", "budget", "write"])
 def test_skill_coverage_json_keeps_priced_spend_when_a_call_is_unpriced(tmp_path, monkeypatch, capsys,
                                                                       priced, stop):
     from dokimi import artifacts
-    from dokimi.spend import SpendCapReached
 
-    _full_coverage_run(monkeypatch, usd=0.01, calls=2, unpriced=1)
+    replies = iter([
+        ('{"requirements": [{"section": "must_hold", "text": "Use the -x flag."}]}',
+         UsageRecord(cost_usd=0.01)),
+        ('{"items": {"mh-01": ["e1"]}}', UsageRecord()),
+    ])
 
-    def capped(*_a, **_k):
-        raise SpendCapReached("unpriced call")
+    def client(args):
+        provider, model = args.model
+        cap = SpendCap(limit_usd=args.max_usd) if args.max_usd is not None else None
+        return client_mod.LLMClient(model=model, provider=provider, role="coverage", cap=cap,
+                                    transport=lambda _prompt, _system: next(replies))
 
+    monkeypatch.setattr(coverage_cmd, "_client", client)
     extra = []
     if stop == "budget":
-        monkeypatch.setattr(sc, "map_requirements", capped)
         extra = ["--max-usd", "1"]
     elif stop == "write":
         monkeypatch.setattr(artifacts, "save_artifact", _write_fails)
