@@ -165,3 +165,15 @@ def test_release_cli_writes_machine_readable_evidence_and_exit_codes(tmp_path, s
     assert cli_result["cost"]["calls"] == 0
     if exit_code != 2:
         assert cli_result["data"] == json.loads(out.read_text(encoding="utf-8"))
+
+
+def test_bad_spec_error_names_invalid_field(tmp_path, spec, monkeypatch, capsys):
+    spec["quickstart"]["install"]["block"] = 0
+    source = tmp_path / "spec.json"
+    source.write_text(json.dumps({**spec, "schema_version": "release_check_spec.v1"}), encoding="utf-8")
+    monkeypatch.setattr("sys.argv", ["dokimi", "release", "check", str(source)])
+    with pytest.raises(SystemExit) as caught:
+        cli.main()
+    error = capsys.readouterr().err
+    assert caught.value.code == 2
+    assert "spec.json" in error and "quickstart/install/block" in error

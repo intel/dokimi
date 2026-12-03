@@ -19,10 +19,7 @@ from dokimi.utils import InputError
 def _check(args: Namespace) -> None:
     from dokimi.scorecard.release import checks
 
-    try:
-        spec = load_artifact("release_check_spec", args.spec)
-    except (ValueError, OSError):
-        raise InputError("cannot read a valid release_check_spec.v1 specification") from None
+    spec = load_artifact("release_check_spec", args.spec)
     if args.out and args.out.resolve() == args.spec.resolve():
         raise InputError("--out would overwrite the specification")
     evidence = checks(spec, args.spec.resolve().parent)
