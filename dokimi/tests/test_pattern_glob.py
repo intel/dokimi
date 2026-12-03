@@ -65,6 +65,19 @@ def test_a_linked_directory_is_followed_as_glob_follows_it(tmp_path: Path):
     assert str(tmp_path / "docs/link/a.md") in expand(f"{tmp_path}/docs/**/*.md")
 
 
+def test_a_trailing_double_star_after_a_file_or_a_broken_link_matches_nothing(tmp_path: Path, monkeypatch):
+    _tree(tmp_path)
+    os.symlink(tmp_path / "nowhere", tmp_path / "broken")
+    os.symlink(tmp_path / "docs", tmp_path / "link")
+    monkeypatch.chdir(tmp_path)
+    for pattern in ("top.txt/**", "docs/sub/a.md/**", "broken/**", "top.txt/**/", "docs/top.md/**/*.md"):
+        assert glob.glob(pattern, recursive=True) == []
+        assert expand(pattern) == []
+    for pattern in ("link/**", "docs/**"):
+        assert expand(pattern) == sorted(set(glob.glob(pattern, recursive=True)))
+        assert pattern.split("/")[0] + "/" in expand(pattern)
+
+
 def test_a_leading_double_star_also_matches_the_working_directory_itself(tmp_path: Path, monkeypatch):
     _tree(tmp_path)
     monkeypatch.chdir(tmp_path)
