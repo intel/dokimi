@@ -15,7 +15,7 @@ from dokimi.eval.diagnoser import (
     DIAGNOSIS_DESCRIPTIONS,
 )
 from dokimi.eval.stats import paired_summary
-from dokimi.records import BASELINE, CONTEXT, Record, records
+from dokimi.records import ASK, BASELINE, CONTEXT, Record, records
 from dokimi.report import fmt
 
 #: The persisted condition key each report column reads.
@@ -56,7 +56,9 @@ class ReportGenerator:
             multirun_with_averages: Per-run context-arm means from N-run mode
             trust_thresholds: Override default trust gate thresholds
         """
-        evaluations = records(eval_data.get("evaluations", []), source="evaluations", kind="evaluations")
+        # Ask questions are graded by their own rubric: every statistic below is over the answer rows.
+        evaluations = [e for e in records(eval_data.get("evaluations", []), source="evaluations", kind="evaluations")
+                       if e.expected_outcome != ASK]
         questions = questions_data.get("questions", [])
         
         # Build question lookup

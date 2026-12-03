@@ -37,7 +37,7 @@ from .graders.hidden_tests import HIDDEN_DIR, hidden_files
 from .host_spec import HostSpecError, parse_host
 from .process_metrics import Counter, parse_counter
 from .probes import validate_config
-from .source import GitTree, RepoTree, SourceArgumentError, SourceError, _NoSuchPath
+from .source import GitTree, LinkLoopError, RepoTree, SourceArgumentError, SourceError, _NoSuchPath
 from .useful_spec import UsefulSpecError, parse_useful
 
 SCHEMA_VERSION = "repo_manifest.v1"
@@ -233,19 +233,39 @@ class RepoCheckReport:
         }
 
 
+def _is_file(tree: RepoTree, path: str) -> bool:
+    """``tree.is_file``, with a path whose links loop counted as no file (#1300); a path that leaves the tree still raises."""
+    try:
+        return tree.is_file(path)
+    except LinkLoopError:
+        return False
+
+
+def _file_problem(tree: RepoTree, path: str, what: str, name: str, report: RepoCheckReport | None) -> str | None:
+    """Why ``path`` is no file to read, or None; a link out of the repository also marks ``report`` refused (#1275)."""
+    try:
+        if _is_file(tree, path):
+            return None
+    except (OSError, SourceArgumentError, _NoSuchPath) as exc:  # a link that leaves the repository, dangles or loops; a failed git show propagates
+        if report is not None and str(exc).startswith("path escapes the repository: "):
+            report.refused = True
+        return f"{what} {name!r}: {exc}"
+    return f"{what} does not exist: {name}"
+
+
 def load_manifest(tree: RepoTree, path: str = DEFAULT_MANIFEST_PATH) -> RepoManifest:
     """Read and validate the manifest at ``path`` inside ``tree``."""
-    from .source import SourceError
-
-    if not tree.is_file(path):
+    if not (is_file := _is_file(tree, path)) and path not in tree.files():
         raise ManifestError(path, [f"manifest not found in {tree.label}"])
-    try:
-        raw = yaml.safe_load(tree.read_text(path))
+    try:  # a listed path that is no file is a link to nothing, a directory or a loop: resolve's error names which
+        raw = yaml.safe_load(tree.read_text(path if is_file else tree.resolve(path)))
     except yaml.YAMLError as exc:
         raise ManifestError(path, [f"not valid YAML: {exc}"]) from exc
     except (OSError, UnicodeDecodeError, RecursionError) as exc:  # unreadable, not UTF-8, deeply nested `[`
         raise ManifestError(path, [f"cannot read: {exc}"]) from exc
-    except SourceError:
+    except SourceError as exc:
+        if not is_file:
+            raise ManifestError(path, [str(exc)]) from exc
         raise  # a failed read (git show) or a path that leaves the tree: SourceError is a ValueError
     except ValueError as exc:  # a date PyYAML cannot build, such as 2026-99-99: not a YAML syntax error
         raise ManifestError(path, [f"not valid YAML: {exc}"]) from exc
@@ -433,8 +453,8 @@ def _check_eval_paths(tree: RepoTree, manifest: RepoManifest, report: RepoCheckR
             f"manifest {manifest.path} is outside eval_dir {eval_dir}, "
             "so it stays visible to the agent"
         )
-    if manifest.image is not None and not tree.is_file(manifest.image.dockerfile):
-        report.errors.append(f"image/dockerfile does not exist: {manifest.image.dockerfile}")
+    if manifest.image is not None and (found := _file_problem(tree, manifest.image.dockerfile, "image/dockerfile", manifest.image.dockerfile, report)):
+        report.errors.append(found)
     if manifest.explore_tasks and not tree.is_dir(manifest.explore_tasks):
         report.errors.append(f"explore_tasks does not exist: {manifest.explore_tasks}")
     elif manifest.explore_tasks and not is_within(manifest.explore_tasks, eval_dir):
@@ -621,7 +641,7 @@ def _check_task(tree: RepoTree, task_dir: str, report: RepoCheckReport) -> None:
             report.refused = report.refused or found[1]
     grader = raw.get("grader")
     if isinstance(grader, str) and grader.startswith(BUILTIN_PREFIX):
-        problems += _builtin_problems(tree, task_dir, raw, grader[len(BUILTIN_PREFIX):])
+        problems += _builtin_problems(tree, task_dir, raw, grader[len(BUILTIN_PREFIX):], report)
 
     base = raw.get("base")
     if isinstance(base, str) and base.strip():
@@ -717,16 +737,16 @@ def _provenance_problems(raw: dict[str, Any]) -> list[str]:
 def _hidden_file_problem(tree: RepoTree, task_dir: str, rel: str) -> str | None:
     """Why ``hidden/<rel>`` is not a file the grade can copy: it is missing, or a symbolic link (contract §4.5)."""
     path = f"{task_dir}/{HIDDEN_DIR}/{rel}"
-    if not tree.is_file(path):
-        return f"hidden file does not exist: {HIDDEN_DIR}/{rel}"
     try:
-        linked = tree.resolve(path) != path
-    except SourceError:
+        if tree.is_file(path):
+            return f"hidden file is a symbolic link: {HIDDEN_DIR}/{rel}" if tree.resolve(path) != path else None
+        linked = path in tree.files()  # listed but not a file: a link that ends at a directory or nothing
+    except SourceError:  # a link loop
         linked = True
-    return f"hidden file is a symbolic link: {HIDDEN_DIR}/{rel}" if linked else None
+    return f"hidden file is a symbolic link: {HIDDEN_DIR}/{rel}" if linked else f"hidden file does not exist: {HIDDEN_DIR}/{rel}"
 
 
-def _builtin_problems(tree: RepoTree, task_dir: str, raw: dict[str, Any], name: str) -> list[str]:
+def _builtin_problems(tree: RepoTree, task_dir: str, raw: dict[str, Any], name: str, report: RepoCheckReport | None = None) -> list[str]:
     """A ``dokimi:`` grader must be one the framework has, and its data file must be in the task directory."""
     if name not in BUILTIN_NAMES:
         return [f"unknown built-in grader {BUILTIN_PREFIX + name!r}; known: "
@@ -743,8 +763,8 @@ def _builtin_problems(tree: RepoTree, task_dir: str, raw: dict[str, Any], name: 
     problem = _path_problem(path)
     if problem:
         return [f"{key} {path!r}: {problem}"]
-    if not tree.is_file(f"{task_dir}/{path}"):
-        return [f"{key} file does not exist: {path}"]
+    if found := _file_problem(tree, f"{task_dir}/{path}", f"{key} file", path, report):
+        return [found]
     if name == "review_replay" and not _positive(raw.get("window", 5)):  # review.py compares lines to it
         return [f"window must be a positive number, not {raw.get('window')!r}"]
     return []

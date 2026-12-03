@@ -62,6 +62,7 @@ def run_benchmark(extra: list[str]) -> list[dict]:
         return {"library": entry.key, "name": entry.name, "status": "ok",
                 "result": {"steps": {"evaluation": {"summary": {"with_avg": 80.0}}}}}
 
+    # This verifier imports benchmark from the historical base pinned in task.json.
     saved = benchmark._load_registry, benchmark._run_single_library
     benchmark._load_registry = lambda args: Registry()
     benchmark._run_single_library = fake_single

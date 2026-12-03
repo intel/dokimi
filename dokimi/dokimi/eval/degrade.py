@@ -48,6 +48,7 @@ from decimal import Context, Decimal
 from typing import TYPE_CHECKING, Any, Callable, Dict, Iterable, List, Optional, Sequence
 
 from dokimi.code_spans import LINE_BREAK, replace_code_spans
+from dokimi.eval.ask_outcome import require_judgeable_outcome
 from dokimi.eval.question_text import require_question_text
 from dokimi.records import RecordLike, records
 
@@ -653,6 +654,7 @@ def build_pairs(
     # row that can become a base is checked (not only the drawn bases), so the outcome does not
     # depend on the seed; a row dropped for missing judge material is never judged.
     for row in long_answers:
+        require_judgeable_outcome([row["_record"][0]], "the degradation pairs", start=row["_record"][1])
         if not row["question_text"].strip():
             require_question_text(*row["_record"])
     bases = long_answers[:n_bases]

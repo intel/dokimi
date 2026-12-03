@@ -16,7 +16,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from dokimi import cli_flags
-from dokimi.commands import runs_baseline
+from dokimi.commands import runs_baseline, runs_bundle
 from dokimi.artifacts import INPUT_KINDS, SCHEMA_VERSIONS
 from dokimi.exit_codes import EXIT_INFRA
 from dokimi.runs import baseline
@@ -359,9 +359,9 @@ def _baselines_held(root: Path, pointers: bool) -> dict[str, str]:
 
 
 def _manifest_held() -> dict[str, str]:
-    from dokimi.commands.baseline import BASELINES_DIR, _baseline_manifest
+    from dokimi.commands.baseline import BASELINES_DIR, baseline_index
     manifest = BASELINES_DIR / "manifest.json"
-    try:  # _baseline_manifest's Path.exists() reads "no permission" as absent on Python 3.14
+    try:  # baseline_index's Path.exists() reads "no permission" as absent on Python 3.14
         found = lookup(manifest)
         unreachable = found is None and lookup(manifest, follow_symlinks=False)
     except OSError as exc:
@@ -373,7 +373,7 @@ def _manifest_held() -> dict[str, str]:
     if found is not None and not stat.S_ISREG(found.st_mode):  # a FIFO would block gc, under the lock
         raise InputError(f"{manifest.as_posix()}: not a regular file, so the runs the baselines "
                          "hold are not known")
-    return baseline_runs(_baseline_manifest()["baselines"])
+    return baseline_runs(baseline_index()["baselines"])
 
 
 def _age(text: str) -> timedelta:
@@ -478,4 +478,5 @@ def register(sub: argparse._SubParsersAction, positive_int) -> None:
                   help="Print cli_output.v1 on stdout (the runs removed and kept under data)")
     gc_p.set_defaults(func=cmd_runs_gc, emits_cli_output=True, cli_kind="runs gc")
 
+    runs_bundle.register(runs_sub)
     runs_baseline.register(runs_sub)
