@@ -44,7 +44,7 @@ def _below(report: dict, floors: list[tuple[str, float]]) -> list[str]:
     return out
 
 
-def _refuse_out_over_input(args: argparse.Namespace, root: Path) -> None:
+def _refuse_out_over_input(args: argparse.Namespace, root: Path, task_dirs: list[Path]) -> None:
     """Exit 2 when ``--out`` cannot be resolved (a symlink loop) or would overwrite an input or the sibling."""
     from dokimi.eval_coverage import input_files
 
@@ -55,8 +55,14 @@ def _refuse_out_over_input(args: argparse.Namespace, root: Path) -> None:
         inputs = {Path(args.graph).resolve(), *input_files(root)}
         if args.controls_report:
             inputs.add(Path(args.controls_report).resolve())
-        clobbers = any(p.resolve() in inputs for p in outputs)
-    except (OSError, RuntimeError, ValueError) as exc:  # a symlink loop: Python 3.11/3.12 raise RuntimeError
+        resolved_outputs = {p.resolve() for p in outputs}
+        if args.controls_report:
+            # Atomic replacement and sibling removal target the link itself, so check that location as well.
+            locations = resolved_outputs | {p.parent.resolve() / p.name for p in outputs}
+            if any(path.is_relative_to(task.resolve()) for task in task_dirs for path in locations):
+                raise InputError("--out must be outside the task directories when using --controls-report")
+        clobbers = bool(resolved_outputs & inputs)
+    except (OSError, RuntimeError) as exc:  # a symlink loop: Python 3.11/3.12 raise RuntimeError
         print(f"Error: cannot resolve {args.out}: {exc}", file=sys.stderr)
         sys.exit(EXIT_USAGE)
     if clobbers:
@@ -103,7 +109,7 @@ def _measure(args: argparse.Namespace) -> dict:
     if not evals:
         raise InputError(f"no evals.json rows or tasks under {root}")
     if args.out:
-        _refuse_out_over_input(args, root)
+        _refuse_out_over_input(args, root, [root / e.id for e in evals if e.source == "task"])
     controls = None
     if args.controls_report:
         evals, controls = _controlled(evals, root, args.controls_report)

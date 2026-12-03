@@ -281,3 +281,29 @@ def test_controlled_coverage_resolves_task_alias(task, tmp_path, label):
     approved, controls = _controlled(labels, root, str(report))
     assert [row.id for row in approved] == [label]
     assert controls["source_mix"]["synthetic"] == 1
+
+
+def _coverage_argv(task, tmp_path):
+    graph = tmp_path / "graph.json"
+    graph.write_text(json.dumps({"artifact_name": "fixture", "nodes": [
+        {"id": "n1", "text": "Fit", "path_class": "core"},
+    ]}), encoding="utf-8")
+    report = _coverage_controls_report(task, tmp_path / "controls.json")
+    return ["dokimi", "eval", "coverage", str(task.path.parent), "--graph", str(graph),
+            "--controls-report", str(report)]
+
+
+@pytest.mark.parametrize("sibling", [False, True])
+def test_coverage_output_cannot_modify_task_digest(task, tmp_path, monkeypatch, capsys, sibling):
+    from dokimi import cli
+
+    before = task_control_digest(task.path)
+    out = task.path / "coverage.json"
+    if sibling:
+        out = tmp_path / "coverage.json"
+        _make_symlink(out.with_suffix(".json.rejected"), task.path / "check.py")
+    monkeypatch.setattr("sys.argv", [*_coverage_argv(task, tmp_path), "--out", str(out)])
+    with pytest.raises(SystemExit, match="2"):
+        cli.main()
+    assert "outside the task directories" in capsys.readouterr().err
+    assert not out.exists() and task_control_digest(task.path) == before
