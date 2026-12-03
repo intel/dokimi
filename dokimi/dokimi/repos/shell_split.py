@@ -10,6 +10,7 @@ from typing import NamedTuple
 
 # ``case`` and ``esac`` as words; a ``case`` takes a word after it, so ``a|case)`` is a pattern
 _CASE_WORD = re.compile(r"case(?=[ \t\n])|esac(?=[\s;&|)`]|$)")
+_IN_END = re.compile(r"(?<![^\s;&|()`])in$")
 _KEYWORD_END = re.compile(r"(?<![^\s;&|()`])(?:if|then|else|elif|do|while|until|!|\{|time)$")
 
 
@@ -36,9 +37,12 @@ def split_script(script: str) -> list[Part]:
 
 
 def substitution_end(text: str, at: int) -> int:
-    """The index past the ``)`` that closes a ``$(`` just before ``at``, as :func:`split_script` reads it: nested
-    parentheses counted, a ``case`` pattern's ``)`` not (``$(case $x in a) echo;; esac)``); the end if none does."""
+    """The index past the ``)`` that closes a ``$(`` just before ``at``, as :func:`split_script` reads it (the ``$(`` is
+    taken as open, at ``at - 2``, and ``text[at - 2:at]`` is not checked, so ``at`` may be 0): nested
+    parentheses counted, a ``case`` pattern's ``)`` not (``$(case $x in a) echo;; esac)``), a ``$(`` in double quotes
+    read as a substitution of its own (``$(echo "$(echo ")")")``); the end if none does."""
     splitter = _Splitter(text)
+    splitter.nested = True
     splitter.opened.append("$(")
     while at < len(text) and splitter.opened:
         at = splitter.step(at)
@@ -57,7 +61,9 @@ class _Splitter:
         self.opened: list[str] = []  # the open ``$(``, ``(`` and, inside a ``$(``, ``case``, innermost last
         self.paren = False  # the part being built holds a parenthesis
         self.tick = False  # inside a backtick substitution, a subshell as ``$( )`` is
-        self.pattern_end = -1  # the index of the last ``case`` pattern's ``)``, after which a command word starts
+        self.cases: list[list[int]] = []  # per open ``case``, innermost last: where its word is and where its last pattern's ``)`` is (-1 for none), after which a command word starts
+        self.nested = False  # read a ``$(`` in double quotes as a substitution, with its own quotes
+        self.resume: list[tuple[int, str]] = []  # per such ``$(``: how many were open before it, and the quote to resume
 
     def add(self, text: str) -> None:
         self.cur.append(text)
@@ -101,24 +107,40 @@ class _Splitter:
         self.paren = True
         top = self.opened[-1:]
         if self.script[i] == "(":
-            self.opened.append("$(" if self.script[i - 1:i] == "$" else "(")
+            arithmetic = self.script[i - 2:i] == "$(" or self.script[i - 1:i] == "(" and top == ["("]  # ``$((`` and ``((``: the text is an expression, with no ``case``
+            self.opened.append("$(" if self.script[i - 1:i] == "$" else "((" if arithmetic else "(")
         elif top not in ([], ["case"]):
             self.opened.pop()
+            if self.resume and len(self.opened) == self.resume[-1][0]:
+                self.quote = self.resume.pop()[1]
         if self.script[i] == ")" and top != ["$("] and self.opened[-1:] == ["case"]:
-            self.pattern_end = i
+            self.cases[-1][1] = i
         self.cur.append(self.script[i])
 
     def _case_word(self, i: int) -> str:
         """``case`` or ``esac`` at ``i`` as a command word inside a ``$(``, which opens or closes a ``case`` there;
         ``""`` for any other text."""
-        m = _CASE_WORD.match(self.script, i) if "$(" in self.opened else None
-        if not m or not self._command_word(i):
+        m = _CASE_WORD.match(self.script, i)
+        if not m or "$(" not in self.opened:  # the text is checked before the open stack, which costs its depth
+            return ""  # mutation-ok[return-none]: the one caller tests the word for truth, and ``None`` and ``""`` are both false
+        inner = [frame for frame in self.opened if frame != "("][-1:]
+        if inner == ["(("] or not (self._command_word(i) or m.group() == "esac" and self._empty_case(i)):
             return ""
         if m.group() == "case":
             self.opened.append("case")
+            self.cases.append([i, -1])  # mutation-ok[bump-int]: any value before the ``case`` word reads as no pattern yet
         elif self.opened[-1] == "case":
             self.opened.pop()
+            self.cases.pop()
         return m.group()
+
+    def _empty_case(self, i: int) -> bool:
+        """Whether the ``esac`` at ``i`` follows the ``in`` of the innermost open ``case``, which has no pattern yet
+        (``case x in esac``): a ``case`` with a pattern or a ``case`` inside it comes after the ``in``."""
+        if self.opened[-1] != "case":
+            return False  # mutation-ok[flip-bool,return-none]: the caller adds the ``esac`` whole or letter by letter, to the same text
+        case_at, pattern_end = self.cases[-1]
+        return pattern_end < case_at and bool(_IN_END.search(self.script[case_at:i].rstrip(" \t")))
 
     def _command_word(self, i: int) -> bool:
         """Whether the word at ``i`` is a command word: first in a list (``$(case``, ``;; esac``), after a ``case``
@@ -129,7 +151,7 @@ class _Splitter:
             if not rest or rest[-1] in ";&|(`\n":
                 return True
             if rest[-1] == ")":
-                return i - len(before) + len(rest) - 1 == self.pattern_end
+                return bool(self.cases) and i - len(before) + len(rest) - 1 == self.cases[-1][1]
             keyword = _KEYWORD_END.search(rest) if rest != before else None
             if keyword is None:
                 return False
@@ -141,6 +163,11 @@ class _Splitter:
         if c == "\\" and self.quote == '"' and i + 1 < len(script):
             i += 1
             self.add(script[i])
+        elif self.nested and self.quote == '"' and script.startswith("$(", i):
+            self.resume.append((len(self.opened), self.quote))
+            self.opened.append("$(")
+            self.quote = ""
+            return i + 2
         elif c == self.quote:
             self.quote = ""
         return i + 1
