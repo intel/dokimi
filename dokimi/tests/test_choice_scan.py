@@ -2,10 +2,12 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
+from dokimi import cli
 from dokimi.artifacts import save_artifact
 from dokimi.novelty.client import LLMClient
 from dokimi.scorecard.choice import Scan
@@ -53,3 +55,60 @@ def test_route_without_a_search_tool_result_is_not_run(monkeypatch):
                         lambda *a, **kw: SimpleNamespace(status_code=200, json=lambda: {"output": []}))
     assert responses_search("What fits?", "m", "https://example.org/responses", "WEB_TEST_KEY").status == "NOT RUN"
     assert responses_search("What fits?", "m", None, "WEB_TEST_KEY").status == "NOT RUN"
+
+
+@pytest.fixture
+def answer_key(tmp_path):
+    source = Path(__file__).parent / "fixtures" / "artifacts" / "answer_key.v1.json"
+    key = json.loads(source.read_text(encoding="utf-8"))
+    key["product"] = "Example Toolkit"
+    key["questions"] = [{**row, "answer": "Install the current wheel."} for row in key["questions"]]
+    return save_artifact("answer_key", key, tmp_path / "key.json")
+
+
+def test_scan_cli_reports_training_and_unavailable_web_separately(tmp_path, monkeypatch, capsys, answer_key):
+    calls = []
+
+    def transport(self, prompt, system, **kwargs):
+        calls.append(self.role)
+        if self.role == "choice-judge":
+            return '{"current": true, "rank": true, "no_retired": true}', None
+        return "Use Example Toolkit. Install the current wheel.", None
+
+    monkeypatch.setattr(LLMClient, "_default_transport", transport)
+    out = tmp_path / "scan.json"
+    monkeypatch.setattr("sys.argv", ["dokimi", "scan", "choice", "--answer-key", str(tmp_path / "key.json"),
+                                     "--model", "openai/fixture", "--judge", "anthropic/fixture",
+                                     "--out", str(out), "--reps", "1", "--json"])
+    with pytest.raises(SystemExit, match="3"):
+        cli.main()
+    evidence = json.loads(capsys.readouterr().out)
+    data = evidence["data"]
+    assert data == json.loads(out.read_text(encoding="utf-8"))
+    assert (data["scores"]["training"]["choice"], data["scores"]["web"]["status"]) == (10.0, "NOT RUN")
+    assert len([row for row in calls if row == "choice-answer"]) == sum(len(row["phrasings"]) for row in answer_key["questions"])
+    assert all("route configured" in row["reason"] for row in data["answers"] if row["mode"] == "web")
+
+
+@pytest.mark.parametrize("profile", ["sklearnex", "toolkit-manager"])
+def test_scan_replay_uses_only_archived_evidence(tmp_path, monkeypatch, capsys, profile):
+    if profile == "sklearnex":
+        (tmp_path / "pilot-sklearnex-dokimi-2026-11.md").write_text(
+            "## A1 — scikit-learn-intelex\n| **All** | 10 | 7 (70%) | 2 (20%) | 6 (60%) | 9 (90%) |\n",
+            encoding="utf-8",
+        )
+        expected = 6.1
+    else:
+        tkm = tmp_path / "tkm"
+        tkm.mkdir()
+        common = {"prompt": "install", "card": "cli", "model": "m"}
+        good = {"answer": "Use toolkit-manager. Run toolkit_manager.sh install."}
+        rows = [{**common, "run": i, **good} for i in range(3)] + [{**common, "run": 3, "answer": "ERROR route unavailable"}]
+        (tkm / "choice.jsonl").write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
+        expected = 10.0
+    monkeypatch.setattr("sys.argv", ["dokimi", "scan", "replay", str(tmp_path), "--profile", profile, "--json"])
+    cli.main()
+    evidence = json.loads(capsys.readouterr().out)
+    assert evidence["cost"]["calls"] == 0
+    assert evidence["data"]["scores"]["training"]["choice"] == pytest.approx(expected)
+    assert evidence["data"]["scores"]["web"]["status"] == "NOT RUN"
