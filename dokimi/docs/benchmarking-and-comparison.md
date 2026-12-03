@@ -451,6 +451,8 @@ difference leaves the range. A significance row computes the mean, the sd and th
 sign-flip p of such differences too, and is refused only when its sd leaves the range; an interaction row is also refused when the sum of its two arm deltas (its additive expectation) does. The console summary of `arms run` prints
 `(delta not computed: <the refusal>)` for such an arm.
 
+The artifact keeps `avg_aggregate` and `n` over every question an arm scored. A treatment arm with a delta also carries `paired_avg_aggregate` and `paired_n`, its mean and count over the questions it and the baseline both scored, and the `arms run` console and its Markdown report print those beside the delta (older artifacts lack them, and the report then prints `avg_aggregate` and `n`).
+
 Everything above assumes the judge's continuous 0–100 score. The
 execution-verified task track (`cli.py tasks run`) has a binary outcome per task
 and uses McNemar's exact test instead — see
