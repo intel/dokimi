@@ -95,7 +95,7 @@ def _mcnemar_lines(cmp: dict[str, Any], baseline: str | None) -> list[str]:
         ci_s = (f"[{fmt.signed(lo * 100)}, {fmt.signed(hi * 100)}] pp"
                 if is_number(lo) and is_number(hi) else fmt.DASH)
         lines.append(
-            f"| `{harness}` | {fmt.points(mc.get('paired_pass_rate_delta', 0))} | {ci_s} | "
+            f"| `{fmt.cell(harness)}` | {fmt.points(mc.get('paired_pass_rate_delta', 0))} | {ci_s} | "
             f"{mc.get('n_gained', 0)} | {mc.get('n_lost', 0)} | "
             f"{mc.get('n_both_passed', 0)} | {mc.get('n_both_failed', 0)} | "
             f"{fmt.p_value(mc.get('p_exact'))} | {fmt.p_value(mc.get('p_adjusted'))} | "
@@ -161,7 +161,7 @@ def _discovery_lines(data: dict[str, Any]) -> list[str]:
                 gap_s = "— (arms lost different cells)"
             else:
                 gap_s = "— (arms ran or lost different cells)"
-        lines.append(f"| `{h}` | {fmt.percent(g.get('with_skill_pass_rate'))} | "
+        lines.append(f"| `{fmt.cell(h)}` | {fmt.percent(g.get('with_skill_pass_rate'))} | "
                      f"{fmt.percent(g.get('discover_pass_rate'))} | {gap_s} | "
                      f"{fmt.percent(g.get('with_skill_invocation_rate'))} | "
                      f"{fmt.percent(g.get('discover_invocation_rate'))} |")
@@ -235,7 +235,7 @@ def _headline_section(c: _RunContext) -> list[str]:
         sir = s.get("skill_invocation_rate")
         sir_s = fmt.percent(sir) + (f" ({s.get('skill_invocation_n', 0)})" if is_number(sir) else "")
         lines.append(
-            f"| `{h}` | {rate_s} | {s.get('errored', 0)} | {ci_s} | {fmt.usd(c_s.get('total_cost_usd'))} | "
+            f"| `{fmt.cell(h)}` | {rate_s} | {s.get('errored', 0)} | {ci_s} | {fmt.usd(c_s.get('total_cost_usd'))} | "
             f"{fmt.usd(c_s.get('cost_per_pass_usd'))} | "
             f"{s.get('elapsed_sec', 0)/60:.1f} | {_or_dash(c_s.get('completion_tokens'))} | "
             f"{_or_dash(c_s.get('cache_read_tokens'))} | "
@@ -285,7 +285,7 @@ def _aggregate_cells(rows: list[dict[str, Any]]) -> tuple[list[str], dict[tuple[
 def _difficulty_section(c: _RunContext, tasks: list[str], cell: dict) -> list[str]:
     """The difficulty rollup, one column pair per harness."""
     lines = ["## Difficulty rollup", ""]
-    lines.append("| Difficulty | Tasks | " + " | ".join(f"`{h}` pass" for h in c.harnesses) + " |")
+    lines.append("| Difficulty | Tasks | " + " | ".join(f"`{fmt.cell(h)}` pass" for h in c.harnesses) + " |")
     lines.append("|-----------|------:|" + "|".join("------:" for _ in c.harnesses) + "|")
     by_diff: dict[str, dict[str, list[int]]] = defaultdict(
         lambda: {h: [0, 0, 0] for h in c.harnesses}
@@ -331,7 +331,7 @@ def _comparison_section(c: _RunContext) -> list[str]:
                          else None)
         pd = cr.get("passed_delta", 0)
         pd_s = "—" if pd is None else f"{pd:+}"
-        lines.append(f"| `{h}` | {prd_s} | {ng_s} | {nc_s} | {pd_s} | "
+        lines.append(f"| `{fmt.cell(h)}` | {prd_s} | {ng_s} | {nc_s} | {pd_s} | "
                      f"{cr.get('operation_count_delta', 0):+} | {fmt.signed(cr.get('cost_delta_usd'), 4)} |")
     lines.append("")
     lines.extend(_mcnemar_lines(cmp, c.baseline))
@@ -342,7 +342,7 @@ def _task_table_section(c: _RunContext, tasks: list[str], cell: dict) -> list[st
     """The per-task pass and cost, one column pair per harness."""
     lines = ["## Per-task pass + cost", ""]
     lines.append("| Task | Diff | Status | " + " | ".join(
-        f"`{h}` pass | `{h}` $" for h in c.harnesses
+        f"`{fmt.cell(h)}` pass | `{fmt.cell(h)}` $" for h in c.harnesses
     ) + " |")
     lines.append("| --- | :---: | :---: |" + "|".join(" :---: | ---: " for _ in c.harnesses) + "|")
     for t in tasks:
@@ -352,7 +352,7 @@ def _task_table_section(c: _RunContext, tasks: list[str], cell: dict) -> list[st
             err_s = f" (+{cc['errored']} err)" if cc["errored"] else ""
             pass_s = f"{cc['passed']}/{cc['n']}" if cc["n"] else "—"
             cols.append(f"{pass_s}{err_s} | {fmt.usd(cc['cost'])}")
-        lines.append(f"| {t} | {c.diff_of.get(t, '?')} | {c.status_of_task.get(t, UNKNOWN)} | " + " | ".join(cols) + " |")
+        lines.append(f"| {fmt.cell(t)} | {c.diff_of.get(t, '?')} | {c.status_of_task.get(t, UNKNOWN)} | " + " | ".join(cols) + " |")
     lines.append("")
     return lines
 
@@ -384,7 +384,7 @@ def _cell_detail_section(c: _RunContext, tasks: list[str], cell: dict) -> list[s
                     "(timeout rc124)" if det["rc"] == 124
                     else "(harness error)" if det["errored"] else "(no result)"
                 )
-                lines.append(f"| `{h}` | {det['repeat']} | {rw_s} | {pass_s} | {turns_s} | "
+                lines.append(f"| `{fmt.cell(h)}` | {det['repeat']} | {rw_s} | {pass_s} | {turns_s} | "
                              f"{fmt.usd(det['cost'])} | {_md_cell(claim)} |")
         lines.append("")
     return lines

@@ -92,7 +92,7 @@ def _significance_lines(
         # when it is None would report an uncorrected claim under a column
         # header that promises correction.
         lines.append(
-            f"| `{arm}` | {fmt.ci_end(sig.get('delta_mean'))} | "
+            f"| `{fmt.cell(arm)}` | {fmt.ci_end(sig.get('delta_mean'))} | "
             f"{fmt.ci(sig.get('ci_lo'), sig.get('ci_hi'))} | "
             f"{fmt.signed(sig.get('cohens_d'), 2)} | {sig.get('effect', '—')} | "
             f"{_raw_p(sig)} | {fmt.p_value(sig.get('p_adjusted'))} | "
@@ -132,7 +132,7 @@ def _interaction_lines(summary: Dict[str, Any]) -> List[str]:
     ]
     for it in interactions:
         lines.append(
-            f"| `{it.get('arm_a')}` | `{it.get('arm_b')}` | "
+            f"| `{fmt.cell(it.get('arm_a'))}` | `{fmt.cell(it.get('arm_b'))}` | "
             f"{fmt.ci_end(it.get('delta_a'))} | {fmt.ci_end(it.get('delta_b'))} | "
             f"{fmt.ci_end(it.get('additive_expectation'))} | "
             f"{fmt.ci_end(it.get('delta_combined'))} | "
@@ -204,7 +204,7 @@ def _section_summary(data: Dict[str, Any], arms: List[str], baseline: str) -> Li
         avg, n = shown_mean(arm, stats, baseline)
         delta = stats.get("delta_vs_baseline")
         delta_s = "(baseline)" if arm == baseline else fmt.signed(delta)
-        lines.append(f"| `{arm}` | {fmt.fixed(avg)} | {delta_s} | {n} | {stats.get('errors', '—')} |")
+        lines.append(f"| `{fmt.cell(arm)}` | {fmt.fixed(avg)} | {delta_s} | {n} | {stats.get('errors', '—')} |")
     lines.append("")
     lines.extend(pairs_note_lines(summary["per_arm"], baseline))
     lines.extend(_significance_lines(summary, arms, baseline))
@@ -237,7 +237,7 @@ def _section_cost(data: Dict[str, Any], arms: List[str]) -> List[str]:
         if cost is not None and known is not None and n is not None and known < n:
             cost_s += f" ({known}/{n})"
         lines.append(
-            f"| `{arm}` | {cost_s} | {cs.get('prompt_tokens', 0)} | "
+            f"| `{fmt.cell(arm)}` | {cost_s} | {cs.get('prompt_tokens', 0)} | "
             f"{cs.get('completion_tokens', 0)} | {fmt.fixed(cs.get('mean_latency_sec'), 3)} | "
             f"{fmt.fixed(cs.get('mean_ttft_sec'), 3)} | {fmt.percent(cs.get('cache_hit_ratio'), 1)} | "
             f"{cs.get('n', 0)} |"
@@ -332,7 +332,7 @@ def _section_per_question(data: Dict[str, Any], arms: List[str]) -> List[str]:
     evaluations = read(data, source="arms output", section="evaluations", required=False)
     if not evaluations:
         return []
-    header = "| Question | " + " | ".join(f"`{a}`" for a in arms) + " |"
+    header = "| Question | " + " | ".join(f"`{fmt.cell(a)}`" for a in arms) + " |"
     sep = "| --- | " + " | ".join("---:" for _ in arms) + " |"
     lines = ["## Per-question scores", "", header, sep]
     for ev in evaluations:
