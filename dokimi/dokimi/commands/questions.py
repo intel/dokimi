@@ -121,6 +121,7 @@ def cmd_questions_panel_review(args: argparse.Namespace) -> None:
     n_eff = min(len(questions), args.limit) if args.limit else len(questions)
     print(f"Panel review: {n_eff} questions × {len(reviewers)} reviewers → {n_eff * len(reviewers)} LLM calls")
     print(f"Reviewers: {', '.join(reviewers)} | Model: {args.provider}/{args.model}\n")
+
     warn_recorded_self_judge(recorded, [(args.model, args.provider)], "eval questions review",
                              roles=("generator", "reviewer"))
 
@@ -129,11 +130,10 @@ def cmd_questions_panel_review(args: argparse.Namespace) -> None:
             report = reviewer.review_questions(questions, library_name=args.product,
                                                 output_path=output_path, limit=args.limit)
     except SpendCapReached as exc:  # the reviews so far are in the report file, written after each question
-        kept = (f"reviews made before the stop are in {output_path}" if output_path.exists()
-                else "no review was made before the stop")
-        print(f"Error: the --max-usd cap was reached: {exc}; {kept}",
-              file=sys.stderr)
-        sys.exit(EXIT_FAILURE)
+        kept = (f"reviews made before the stop are in {output_path}" if reviewer.reviews_saved
+                else "no complete review was saved before the stop")
+        print(f"Error: the --max-usd cap was reached: {exc}; {kept}", file=sys.stderr)
+        sys.exit(EXIT_INCONCLUSIVE if reviewer.reviews_saved else EXIT_FAILURE)
 
     s = report.summary
     print(f"\n{'─'*55}")
@@ -254,6 +254,7 @@ def cmd_questions_analyze(args: argparse.Namespace) -> None:
 
     print(f"Analyzing {len(questions)} questions for '{args.product}'...")
     print(f"Model: {args.provider}/{args.model} | concurrency: {args.concurrency}\n")
+
     warn_recorded_self_judge(questions_data, [(args.model, args.provider)], "eval questions analyze",
                              roles=("generator", "reviewer"))
 
@@ -449,7 +450,8 @@ def register(eval_sub, positive_int) -> None:
     )
     analyze_q_p.add_argument("--concurrency", type=int, default=5, help="Parallel classification requests")
     analyze_q_p.add_argument("--max-usd", type=positive_usd, default=None, dest="max_usd", metavar="X",
-                             help="Refuse before the first call when the estimated list-price cost is over this, or the model has no list price (USD, exit 3); a real run also stops at the cap mid-run (exit 1)")
+                             help=("Refuse before the first call if the cost estimate exceeds the cap or has no list price "
+                               "(USD, exit 3). A mid-run stop exits 1 and discards the classifications."))
     cli_flags.add(analyze_q_p, "dry_run", "--dry-run", action="store_true", dest="dry_run",
                   help="Price the classification calls at list prices and print the estimate; call no model, "
                        "build no client, write nothing")
@@ -495,7 +497,8 @@ def register(eval_sub, positive_int) -> None:
     panel_q_p.add_argument("--limit", type=positive_int, default=None,
                             help="Review only first N questions")
     panel_q_p.add_argument("--max-usd", type=positive_usd, default=None, dest="max_usd", metavar="X",
-                           help="Refuse before the first call when the estimated list-price cost is over this, or the model has no list price (USD, exit 3); a real run also stops at the cap mid-run (exit 1)")
+                           help=("Refuse before the first call if the cost estimate exceeds the cap or has no list price "
+                                 "(USD, exit 3). A mid-run stop exits 3 with saved reviews, or 1 if none were saved."))
     cli_flags.add(panel_q_p, "dry_run", "--dry-run", action="store_true", dest="dry_run",
                   help="Price the review calls at list prices and print the estimate; call no model, "
                        "build no client, write nothing")

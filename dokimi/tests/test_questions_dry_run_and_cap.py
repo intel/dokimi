@@ -180,9 +180,12 @@ def test_review_max_usd_refuses_before_any_client(tmp_path, monkeypatch, capsys,
     assert "no call was made" in capsys.readouterr().err
 
 
-def test_review_stop_mid_run_exits_1(tmp_path, monkeypatch, capsys, priced):
+@pytest.mark.parametrize("existing_report", [False, True])
+def test_review_stop_before_checkpoint_exits_1(tmp_path, monkeypatch, capsys, priced, existing_report):
     priced["price"] = 0.001
     out = tmp_path / "panel.json"
+    if existing_report:
+        out.write_text("old report", encoding="utf-8")
     calls: list[str] = []
 
     def metered(prompt, **_kw):
@@ -192,8 +195,24 @@ def test_review_stop_mid_run_exits_1(tmp_path, monkeypatch, capsys, priced):
     monkeypatch.setattr(panel_reviewer, "llm_call_with_usage", metered)
     assert _cli(monkeypatch, "eval", "questions", "review", "--questions", str(_questions(tmp_path)),
                 "--product", "oneTBB", "--max-usd", "0.03", "--concurrency", "1", "--out", str(out)) == 1
-    assert len(calls) < 9
-    assert "no review was made before the stop" in capsys.readouterr().err
+    assert len(calls) == 2
+    err = capsys.readouterr().err
+    assert "no complete review was saved before the stop" in err
+    if existing_report:
+        assert out.read_text(encoding="utf-8") == "old report"
+    else:
+        assert not out.exists()
+
+
+def test_review_stop_after_one_checkpoint_exits_3(tmp_path, monkeypatch, capsys, priced):
+    priced["price"] = 0.001
+    out = tmp_path / "panel.json"
+    monkeypatch.setattr(panel_reviewer, "llm_call_with_usage", lambda *a, **k: _reply(cost=0.02))
+    assert _cli(monkeypatch, "eval", "questions", "review", "--questions", str(_questions(tmp_path)),
+                "--product", "oneTBB", "--max-usd", "0.05", "--concurrency", "1", "--out", str(out)) == 3
+    assert f"reviews made before the stop are in {out}" in capsys.readouterr().err
+    report = json.loads(out.read_text(encoding="utf-8"))
+    assert (report["total"], report["planned"]) == (1, 3)
 
 
 def test_reviewer_counts_each_vote_into_its_spend():

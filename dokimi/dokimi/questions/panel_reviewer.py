@@ -173,6 +173,7 @@ class QuestionPanelReviewer:
         concurrency: int = 6,
         cap: Optional[SpendCap] = None,
     ):
+        self.reviews_saved = 0
         self.reviewers = reviewers or DEFAULT_REVIEWERS
         self.model = model
         self.provider = provider
@@ -284,6 +285,7 @@ class QuestionPanelReviewer:
             questions = questions[:limit]
         n = len(questions)
         results = []
+        self.reviews_saved = 0
 
         # Create output dir before first incremental write
         if output_path:
@@ -294,12 +296,13 @@ class QuestionPanelReviewer:
             review = self.review_question(q, library_name)
             results.append(_review_to_dict(review))
             if output_path:  # the whole report so far: a run cut short leaves a valid file
-                save_artifact("question_panel", _report_to_dict(_build_report(library_name, results)),
+                save_artifact("question_panel", _report_to_dict(_build_report(library_name, results), n),
                               output_path)
+                self.reviews_saved = len(results)
 
         report = _build_report(library_name, results)
         if output_path:
-            save_artifact("question_panel", _report_to_dict(report), output_path)
+            save_artifact("question_panel", _report_to_dict(report, n), output_path)
 
         return report
 
@@ -350,7 +353,7 @@ def _build_report(library_name: str, results: List[Dict]) -> QuestionPanelReport
     )
 
 
-def _report_to_dict(r: QuestionPanelReport) -> Dict[str, Any]:
+def _report_to_dict(r: QuestionPanelReport, planned: int) -> Dict[str, Any]:
     from dataclasses import asdict
-    return asdict(r)
+    return {**asdict(r), "planned": planned}
 

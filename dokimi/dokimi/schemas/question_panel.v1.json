@@ -39,6 +39,11 @@
       "type": "integer",
       "minimum": 0
     },
+    "planned": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Questions selected for this run after applying --limit. A checkpoint can have a smaller total."
+    },
     "reviewed_at": {
       "type": "string",
       "description": "UTC, ISO 8601, of the save."
