@@ -232,6 +232,9 @@ class ProbeSet:
     #: ``{kind: {generated, kept, rejected, reasons: {reason: n}, rejected_examples: [...]}}``;
     #: at most :data:`MAX_REJECTED_EXAMPLES` examples, while ``reasons`` counts every one.
     fidelity: dict[str, dict] = field(default_factory=dict)
+    #: One ``Type: message`` per wording call that failed (an error, not a malformed reply); its
+    #: atoms count as rejected wordings in ``fidelity``.
+    failed_calls: list[str] = field(default_factory=list)
 
     def malformed_rate(self, kind: str | None = None) -> float:
         """Share of generated wordings rejected, over one kind or all of them."""
@@ -548,7 +551,8 @@ def build_probe_set(
         return False
 
     if paraphrases:
-        for chunk, worded in _worded(client, _PARAPHRASE_PROMPT, atoms, batch, "question"):
+        for chunk, worded in _worded(client, _PARAPHRASE_PROMPT, atoms, batch, "question",
+                                   built.failed_calls):
             for atom, question in zip(chunk, worded, strict=False):
                 reasons = check_wording(
                     "paraphrase", source=atom.question, candidate=question,
@@ -559,7 +563,8 @@ def build_probe_set(
                                         question=question.strip(), expected=atom.answer,
                                         grading=atom_grading(atom)))
     if reversals:
-        for chunk, worded in _worded(client, _REVERSAL_PROMPT, atoms, batch, "statement"):
+        for chunk, worded in _worded(client, _REVERSAL_PROMPT, atoms, batch, "statement",
+                                   built.failed_calls):
             for atom, question in zip(chunk, worded, strict=False):
                 reasons = check_wording(
                     "reversal", source=atom.statement, candidate=question,
@@ -610,7 +615,7 @@ def _chunks(items: list, size: int) -> list[list]:
     return [items[i:i + size] for i in range(0, len(items), size)]
 
 
-def _generate(client: LLMClient, template: str, lines: list[str]) -> list[str]:
+def _generate(client: LLMClient, template: str, lines: list[str], failed: list[str]) -> list[str]:
     """One wording per input line, aligned by position.
 
     The result always has ``len(lines)`` entries. A failed call, a truncated array or a row
@@ -618,19 +623,24 @@ def _generate(client: LLMClient, template: str, lines: list[str]) -> list[str]:
     rejected wording. That keeps the malformed rate counted per *atom asked for*: a
     generator that produced nothing must not read as a perfect run, and it must not be
     indistinguishable from "no generator was available".
+
+    A call that raised (not a reply that did not parse, a ``ValueError``) adds its error to ``failed``.
     """
     numbered = "\n".join(f"{i + 1}. {line}" for i, line in enumerate(lines))
     key = "questions" if "{questions}" in template else "statements"
     try:
         rows = client.json_array(template.format(**{key: numbered}))
-    except Exception:  # noqa: BLE001 - a failed rewording call leaves the lines unworded
+    except Exception as exc:  # noqa: BLE001 - a failed rewording call leaves the lines unworded
         stop_if_run_wide()  # raises a permanent stop; any other failure is a chunk of rejected wordings
+        if not isinstance(exc, ValueError):
+            # mutation-ok[bump-int]: the cut only keeps a long message short
+            failed.append(f"{type(exc).__name__}: {str(exc)[:120]}")
         rows = []
     return _aligned(rows, len(lines))
 
 
 def _worded(client: LLMClient, template: str, atoms: list, batch: int,
-            field_name: str) -> Iterator[tuple[list, list[str]]]:
+            field_name: str, failed: list[str]) -> Iterator[tuple[list, list[str]]]:
     """Each chunk of ``atoms`` with its wordings. A call with no price was paid for: its reply's
     wordings are yielded, and the stop is raised once the caller has kept them."""
     from dokimi.llm_json import extract_json_array
@@ -638,7 +648,7 @@ def _worded(client: LLMClient, template: str, atoms: list, batch: int,
     for chunk in _chunks(atoms, batch):
         lines = [getattr(atom, field_name) for atom in chunk]
         try:
-            worded = _generate(client, template, lines)
+            worded = _generate(client, template, lines, failed)
         except SpendCapReached as stop:
             if not stop.reply:
                 raise
