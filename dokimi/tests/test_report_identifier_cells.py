@@ -163,3 +163,20 @@ def test_delivery_arm_name_keeps_its_other_characters_as_they_were():
         "reproduce": "true",
     }
     assert "| a&b<c | 1 | ok |" in render_delivery(data)
+
+
+def test_arms_report_agentic_and_selection_arm_names():
+    data = {
+        "library_name": "lib", "model": "m", "provider": "p",
+        "arms": ["do|cs"], "baseline_arm": "do|cs", "total_questions": 0, "answers": [], "evaluations": [],
+        "agentic_usage_summary": {"do|cs": {"n": 1, "tool_use_rate": 1.0, "avg_tool_calls": 2.0,
+                                            "skill_load_rate": None, "avg_iterations": 1.0,
+                                            "tool_counts": "stamped"}},
+        "skill_selection_summary": {"do|cs": {"selection_accuracy": 1.0, "recall": 1.0, "precision": 1.0,
+                                              "recall_any": 1.0, "multi_load_rate": 0.0,
+                                              "misroute_rate": 0.0, "false_trigger_rate": 0.0,
+                                              "n_positive": 1, "n_negative": 0, "n": 1, "n_failed": 0}},
+    }
+    md = render_arms_report(data)
+    _assert_rows_whole(md)
+    assert md.count(r"`do\|cs`") == 2
