@@ -2116,7 +2116,8 @@ starts or ends the glob's last segment: `maintenance/*` or `pkg/*_*` would match
 the name of any rule (`_skbuild`), which says nothing about the glob. The probe
 tries a few names, not every name the glob matches. `.git/info/exclude` and
 `core.excludesFile` belong to a clone, not the tree,
-and are not read. `ok_suffix`
+and are not read. `gitignored = "ignore"` in `.dokimi/scan.toml` counts such a claim as ignored (see the
+`scan.toml` entry below); the default keeps it `unresolved`. `ok_suffix`
 and `ok_basename` resolve a path but cannot see it renamed, which then reads as
 `unresolved`; guidance the gate must protect names its paths from the repository
 root. A bare name
@@ -2314,6 +2315,16 @@ the repository cannot fix:
   `reason`, a non-list `ignore`) is a warning that discards every setting in it and keeps the defaults, and
   makes the scan `incomplete`, so `--fail-on fail` exits 1 until the file is fixed. An ignore applies to the claims of
   `--static` too, after they are merged; the identifier setting applies to the scan's own claims.
+  `gitignored = "unresolved"` (the default) leaves a claim a tracked `.gitignore` ignores `unresolved`;
+  `gitignored = "ignore"` makes each such claim `unresolved_ignored` with the reason ``ignored by
+  .dokimi/scan.toml (`gitignored = "ignore"`): .gitignore:1 (`.asv/`)``, so one line settles every
+  gitignored name; a claim a `.gitignore` rule made `unresolved` carries the rule as `gitignore` in the report. An `[[ignore]]`
+  entry that also matches a claim is applied first, and a claim counts for that rule only. The `scan_config`
+  block lists `gitignored` and `gitignored_hits`. A `fail` claim and an `unresolved` claim no `.gitignore`
+  rule matches (a build output the tree merely lacks) are not touched. Any other value is an error, as for
+  `identifiers`. Opting in accepts one loss: a rule that is not anchored, such as `.asv/`, matches at every
+  directory the scan tries, so a wrong base directory is accepted too; an anchored rule such as
+  `doc/reference/generated/` does not match a misspelled path, which keeps its own status.
 - `--baseline FILE` reads an earlier report (`--out`, or the `--json` document). A `fail` claim that
   report also fails, matched by file, kind and text and not by line, is `baselined` (once per claim the baseline holds), and the gate
   counts only the rest. A key the baseline fails n times covers n claims; a repeat beyond that is new. The `baseline` block gives `known`, `new` and `fixed`. A repository commits

@@ -114,10 +114,11 @@ class Claim:
     status: str
     why: str
     ctx: str = ""
+    gitignore: str = ""  # the rule that made it unresolved, as `.gitignore:1 (`.asv/`)`; empty when none did
 
     def to_dict(self) -> dict[str, Any]:
         return {"file": self.file, "line": self.line, "kind": self.kind, "claim": self.claim,
-                "status": self.status, "why": self.why, "ctx": self.ctx[:200]}
+                "status": self.status, "why": self.why, "ctx": self.ctx[:200], **({"gitignore": self.gitignore} if self.gitignore else {})}
 
 
 @dataclass
@@ -271,7 +272,8 @@ class Scan:
         return link[0] if link else None
 
     def add(self, file: str, line: int, kind: str, claim: str, status: str, why: str, ctx: str = "") -> None:
-        self.claims.append(Claim(file, line, kind, claim, status, why, ctx.strip()))
+        self.claims.append(Claim(file, line, kind, claim, status, why, ctx.strip(), next(  # the rule `_missing` gave the reason
+            (r for w, r in self.cached("gitignored", dict).items() if why.startswith(w)), "")))  # (a note may follow it)
 
     # ---------- generic checks ----------
     def resolve_path(self, file: str, raw: str, *, prose: bool = False) -> tuple[str, str] | None:
@@ -475,11 +477,11 @@ class Scan:
         ``paths`` are the files a glob names, or the path at each base it is tried from; any of them
         being ignored is enough.
         """
-        rule = next(filter(None, (self._ignored_by(p, is_dir) for p in paths)), None)
-        if rule is None:
+        if (rule := next(filter(None, (self._ignored_by(p, is_dir) for p in paths)), None)) is None:
             return status, why
-        return "unresolved", (f"{why}; {rule.source}:{rule.line} (`{rule.pattern}`) ignores it, "
-                              "so it is likely generated rather than tracked")
+        text = f"{rule.source}:{rule.line} (`{rule.pattern}`)"
+        self.cached("gitignored", dict)[reason := f"{why}; {text} ignores it, so it is likely generated rather than tracked"] = text
+        return "unresolved", reason
 
     def _ignored_by(self, path: str, is_dir: bool) -> Rule | None:
         """The rule that ignores ``path``, read as a directory too: without a trailing slash it may
