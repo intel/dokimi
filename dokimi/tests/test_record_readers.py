@@ -106,7 +106,8 @@ def test_question_panel_review_reads_the_questions_of_an_answers_file(tmp_path):
             return SimpleNamespace(summary={}, total=len(questions))
 
     args = argparse.Namespace(questions=str(path), product="lib", output=str(tmp_path / "out.json"),
-                              model="m", provider="openai", reviewers=None, concurrency=1, limit=None)
+                              model="m", provider="openai", reviewers=None, concurrency=1, limit=None,
+                              max_usd=None, dry_run=False)
     with patch("dokimi.questions.panel_reviewer.QuestionPanelReviewer", Reviewer):
         cmd_questions_panel_review(args)
     assert seen == [f"How do I use feature {i}?" for i in range(3)]

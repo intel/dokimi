@@ -5,7 +5,6 @@
 
 import logging
 import math
-import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field, asdict
 from pathlib import Path
@@ -14,7 +13,8 @@ from typing import Any, Dict, List, Optional
 from dokimi.artifacts import save_artifact
 from dokimi.llm import llm_call_with_usage
 from dokimi.defaults import DEFAULT_GENERATOR_MODEL, DEFAULT_GENERATOR_PROVIDER
-from dokimi.spend import Spend, SpendCap
+from dokimi.questions.metered import MeteredCalls
+from dokimi.spend import SpendCap
 
 logger = logging.getLogger(__name__)
 
@@ -92,19 +92,12 @@ class QuestionQualityAnalyzer:
         self.provider = provider
         self.concurrency = concurrency
         self.cap = cap
-        self.spend = Spend()
-        self._spend_lock = threading.Lock()
+        self._meter = MeteredCalls(model, provider, cap)
+        self.spend = self._meter.spend
 
-    def _call(self, prompt: str) -> Optional[str]:
+    def _call(self, prompt: str) -> str:
         """One metered model call: the cap is checked before it and the call's usage recorded after it."""
-        if self.cap is not None:
-            self.cap.before_call(self.model)
-        text, usage = llm_call_with_usage(prompt, model=self.model, provider=self.provider)
-        with self._spend_lock:
-            self.spend.add_call(usage)
-        if self.cap is not None:
-            self.cap.record(usage, self.model)
-        return text
+        return self._meter(prompt, llm_call_with_usage)
 
     def classify_prompts(self, questions: List[str], library_name: str) -> List[str]:
         """The classification prompt for each question, built without a client (what a dry run prices)."""

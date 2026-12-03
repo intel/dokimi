@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import logging
 import statistics
-import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -25,7 +24,8 @@ from typing import Any, Dict, List, Optional
 from dokimi.artifacts import save_artifact
 from dokimi.llm import llm_call_with_usage, extract_json_object
 from dokimi.defaults import DEFAULT_GENERATOR_MODEL, DEFAULT_GENERATOR_PROVIDER
-from dokimi.spend import Spend, SpendCap
+from dokimi.questions.metered import MeteredCalls
+from dokimi.spend import SpendCap
 
 logger = logging.getLogger(__name__)
 
@@ -178,8 +178,8 @@ class QuestionPanelReviewer:
         self.provider = provider
         self.concurrency = concurrency
         self.cap = cap
-        self.spend = Spend()
-        self._spend_lock = threading.Lock()
+        self._meter = MeteredCalls(self.model, self.provider, cap)
+        self.spend = self._meter.spend
 
     def _build_prompt(self, reviewer: str, question: str, library_name: str) -> str:
         template = _REVIEWER_PROMPTS.get(reviewer, _REVIEWER_PROMPTS["domain_expert"])
@@ -190,16 +190,9 @@ class QuestionPanelReviewer:
             .replace("__ANCHORS__", _ANCHORS)
         )
 
-    def _call(self, prompt: str) -> Optional[str]:
+    def _call(self, prompt: str) -> str:
         """One metered model call: the cap is checked before it and the call's usage recorded after it."""
-        if self.cap is not None:
-            self.cap.before_call(self.model)
-        text, usage = llm_call_with_usage(prompt, model=self.model, provider=self.provider)
-        with self._spend_lock:
-            self.spend.add_call(usage)
-        if self.cap is not None:
-            self.cap.record(usage, self.model)
-        return text
+        return self._meter(prompt, llm_call_with_usage)
 
     def _call_reviewer(self, reviewer: str, question: str, library_name: str) -> ReviewerVote:
         prompt = self._build_prompt(reviewer, question, library_name)

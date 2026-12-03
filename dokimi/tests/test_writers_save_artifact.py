@@ -169,7 +169,7 @@ def _questions(tmp_path: Path) -> Path:
 
 def _review(monkeypatch, tmp_path: Path, out: Path) -> int:
     reply = {"technical_accuracy": 90, "relevance": 80, "depth": 70, "flags": [], "reasoning": "ok"}
-    monkeypatch.setattr(panel_reviewer, "llm_call", lambda *_a, **_k: json.dumps(reply))
+    monkeypatch.setattr(panel_reviewer, "llm_call_with_usage", lambda *_a, **_k: (json.dumps(reply), None))
     return _cli(monkeypatch, "eval", "questions", "review", "--questions", str(_questions(tmp_path)),
                 "--product", "lib", "--reviewers", "domain_expert", "--out", str(out))
 
@@ -230,7 +230,7 @@ def test_a_panel_report_the_schema_refuses_is_kept_as_rejected_and_exits_1(tmp_p
 def _analyze(monkeypatch, tmp_path: Path, out: Path, difficulty: object = "advanced",
              reason: object = "needs the docs") -> int:
     reply = {"difficulty": difficulty, "trivial": False, "reason": reason}
-    monkeypatch.setattr(quality_analyzer, "llm_call", lambda *_a, **_k: json.dumps(reply))
+    monkeypatch.setattr(quality_analyzer, "llm_call_with_usage", lambda *_a, **_k: (json.dumps(reply), None))
     return _cli(monkeypatch, "eval", "questions", "analyze", "--questions", str(_questions(tmp_path)),
                 "--product", "lib", "--out", str(out))
 

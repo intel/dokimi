@@ -180,7 +180,7 @@ def test_review_max_usd_refuses_before_any_client(tmp_path, monkeypatch, capsys,
     assert "no call was made" in capsys.readouterr().err
 
 
-def test_review_stop_mid_run_exits_1_and_keeps_the_report_so_far(tmp_path, monkeypatch, capsys, priced):
+def test_review_stop_mid_run_exits_1(tmp_path, monkeypatch, capsys, priced):
     priced["price"] = 0.001
     out = tmp_path / "panel.json"
     calls: list[str] = []
@@ -193,7 +193,7 @@ def test_review_stop_mid_run_exits_1_and_keeps_the_report_so_far(tmp_path, monke
     assert _cli(monkeypatch, "eval", "questions", "review", "--questions", str(_questions(tmp_path)),
                 "--product", "oneTBB", "--max-usd", "0.03", "--concurrency", "1", "--out", str(out)) == 1
     assert len(calls) < 9
-    assert "the report so far is at" in capsys.readouterr().err
+    assert "no review was made before the stop" in capsys.readouterr().err
 
 
 def test_reviewer_counts_each_vote_into_its_spend():

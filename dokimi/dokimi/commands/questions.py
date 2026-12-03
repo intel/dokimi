@@ -14,7 +14,7 @@ from typing import Any, Dict
 from dokimi import cli_flags, spend_preview
 from dokimi.cli_model_ref import add_model_flag
 from dokimi.cli_types import positive_usd
-from dokimi.exit_codes import EXIT_FAILURE
+from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE
 from dokimi.llm import ANSWER_PROVIDERS, CALLER_CHOICES
 from dokimi.commands._output import exit_on_rejected, exit_on_unwritable
 from dokimi.defaults import DEFAULT_GENERATOR_MODEL, DEFAULT_GENERATOR_PROVIDER
@@ -58,30 +58,22 @@ def _load_personas(path: str) -> list:
     return personas
 
 
-def cmd_questions_panel_review(args: argparse.Namespace) -> None:
-    """Panel review of question quality with 3 role-differentiated LLM reviewers."""
-    from dokimi.questions.panel_reviewer import QuestionPanelReviewer, DEFAULT_REVIEWERS
+def _panel_questions(questions_data, source: str):
+    """The question strings of a panel-review input, and the JSON they were read from for the self-judge warning.
 
-    reviewers = [r.strip() for r in args.reviewers.split(",") if r.strip()] if args.reviewers else DEFAULT_REVIEWERS
-    unknown = [r for r in reviewers if r not in DEFAULT_REVIEWERS]
-    if unknown:
-        raise InputError(f"unknown reviewers: {unknown}. Valid: {DEFAULT_REVIEWERS}")
-
-    questions_data = _load_questions_json(args.questions)
-    # The model an answers file records answered the questions; it did not write them.
+    Accepts an object with ``questions``, an answers file (``answers``: the question is each record's
+    ``question_text``), a plain object of values, or a list. The answers file's model answered the questions;
+    it did not write them, so the recorded value is empty for it."""
     recorded = questions_data
-
-    # Extract question strings from various JSON shapes. Prefer explicit keys by
-    # presence (not truthiness) so an existing-but-empty list isn't overridden.
+    # Prefer explicit keys by presence (not truthiness) so an existing-but-empty list isn't overridden.
     if isinstance(questions_data, dict):
         if "questions" in questions_data:
             raw = questions_data["questions"]
         elif "answers" in questions_data:
-            # An answers file: its records carry the question as `question_text`.
             from dokimi.records import RecordError, read
 
             try:
-                answers = read(questions_data, source=args.questions, section="answers")
+                answers = read(questions_data, source=source, section="answers")
             except RecordError as exc:
                 raise InputError(str(exc)) from exc
             raw = [{"question": r.question_text} for r in answers]
@@ -96,7 +88,19 @@ def cmd_questions_panel_review(args: argparse.Namespace) -> None:
         (q.get("question") or q.get("text") or "").strip() if isinstance(q, dict) else str(q)
         for q in raw if q
     ]
-    questions = [q for q in questions if q]  # drop empty strings
+    return [q for q in questions if q], recorded  # drop empty strings
+
+
+def cmd_questions_panel_review(args: argparse.Namespace) -> None:
+    """Panel review of question quality with 3 role-differentiated LLM reviewers."""
+    from dokimi.questions.panel_reviewer import QuestionPanelReviewer, DEFAULT_REVIEWERS
+
+    reviewers = [r.strip() for r in args.reviewers.split(",") if r.strip()] if args.reviewers else DEFAULT_REVIEWERS
+    unknown = [r for r in reviewers if r not in DEFAULT_REVIEWERS]
+    if unknown:
+        raise InputError(f"unknown reviewers: {unknown}. Valid: {DEFAULT_REVIEWERS}")
+
+    questions, recorded = _panel_questions(_load_questions_json(args.questions), args.questions)
 
     output_path = Path(args.output) if args.output else Path(f"reports/{args.product}_question_panel.json")
     cap = SpendCap(args.max_usd) if args.max_usd is not None else None
@@ -105,10 +109,14 @@ def cmd_questions_panel_review(args: argparse.Namespace) -> None:
         provider=args.provider, concurrency=args.concurrency, cap=cap,
     )
     # Priced and refused before any client is built: a dry run or an over-cap estimate stops here.
-    if spend_preview.gate(reviewer.review_prompts(questions, args.product, args.limit), model=args.model,
-                          provider=args.provider, reply_tokens=REVIEW_REPLY_TOKENS,
-                          dry_run=args.dry_run, max_usd=args.max_usd):
+    verdict = spend_preview.gate(lambda: reviewer.review_prompts(questions, args.product, args.limit),
+                                 model=args.model,
+                                 provider=args.provider, reply_tokens=REVIEW_REPLY_TOKENS,
+                                 dry_run=args.dry_run, max_usd=args.max_usd)
+    if verdict == spend_preview.DRY:
         return
+    if verdict == spend_preview.REFUSED:
+        sys.exit(EXIT_INCONCLUSIVE)
 
     n_eff = min(len(questions), args.limit) if args.limit else len(questions)
     print(f"Panel review: {n_eff} questions × {len(reviewers)} reviewers → {n_eff * len(reviewers)} LLM calls")
@@ -121,7 +129,9 @@ def cmd_questions_panel_review(args: argparse.Namespace) -> None:
             report = reviewer.review_questions(questions, library_name=args.product,
                                                 output_path=output_path, limit=args.limit)
     except SpendCapReached as exc:  # the reviews so far are in the report file, written after each question
-        print(f"Error: the --max-usd cap was reached: {exc}; the report so far is at {output_path}",
+        kept = (f"reviews made before the stop are in {output_path}" if output_path.exists()
+                else "no review was made before the stop")
+        print(f"Error: the --max-usd cap was reached: {exc}; {kept}",
               file=sys.stderr)
         sys.exit(EXIT_FAILURE)
 
@@ -234,10 +244,13 @@ def cmd_questions_analyze(args: argparse.Namespace) -> None:
         cap=cap,
     )
     # Priced and refused before any client is built: a dry run or an over-cap estimate stops here.
-    if spend_preview.gate(analyzer.classify_prompts(questions, args.product), model=args.model,
-                          provider=args.provider, reply_tokens=CLASSIFY_REPLY_TOKENS,
-                          dry_run=args.dry_run, max_usd=args.max_usd):
+    verdict = spend_preview.gate(lambda: analyzer.classify_prompts(questions, args.product), model=args.model,
+                                 provider=args.provider, reply_tokens=CLASSIFY_REPLY_TOKENS,
+                                 dry_run=args.dry_run, max_usd=args.max_usd)
+    if verdict == spend_preview.DRY:
         return
+    if verdict == spend_preview.REFUSED:
+        sys.exit(EXIT_INCONCLUSIVE)
 
     print(f"Analyzing {len(questions)} questions for '{args.product}'...")
     print(f"Model: {args.provider}/{args.model} | concurrency: {args.concurrency}\n")

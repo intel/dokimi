@@ -10,9 +10,11 @@ from __future__ import annotations
 
 import sys
 from decimal import Decimal
-from typing import Any, Sequence
+from typing import Any, Callable, Sequence
 
-from dokimi.exit_codes import EXIT_INCONCLUSIVE
+#: What ``gate`` returned when the command stops here: a dry run, or a refused real run.
+DRY = "dry"
+REFUSED = "refused"
 
 
 def price_calls(prompts: Sequence[str], model: str, provider: str, reply_tokens: int) -> dict[str, Any]:
@@ -32,6 +34,7 @@ def price_calls(prompts: Sequence[str], model: str, provider: str, reply_tokens:
 
 
 def estimate_line(est: dict[str, Any]) -> str:
+    """The one-line estimate: calls, prompt and reply tokens, and the list-price cost (or that there is none)."""
     usd = est["usd"]
     price = f"~${usd:.6f} at list prices" if usd is not None else "no list price for this model"
     n = est["calls"]
@@ -48,13 +51,14 @@ def cap_refusal(max_usd: float | None, est: dict[str, Any]) -> str | None:
     return f"--max-usd {max_usd:g} stops it before the first call: the estimated cost (${est['usd']}) exceeds the cap"
 
 
-def gate(prompts: Sequence[str], *, model: str, provider: str, reply_tokens: int,
-         dry_run: bool, max_usd: float | None) -> bool:
-    """True when the command stops here: a dry run (exit 0), or a real run whose estimate is over ``max_usd``
-    (exit 3, no call made). False when the run may make its calls. A plain run is not priced at all."""
+def gate(build_prompts: Callable[[], Sequence[str]], *, model: str, provider: str, reply_tokens: int,
+         dry_run: bool, max_usd: float | None) -> str | None:
+    """None when the run may make its calls; DRY after a dry run's estimate (exit 0); REFUSED when a real run's
+    estimate is over ``max_usd`` or the model has no list price (the refusal is printed; the caller exits 3).
+    A plain run is not priced at all. The caller exits: this module ends no process."""
     if not dry_run and max_usd is None:
-        return False
-    est = price_calls(prompts, model, provider, reply_tokens)
+        return None
+    est = price_calls(build_prompts(), model, provider, reply_tokens)
     refusal = cap_refusal(max_usd, est)
     if dry_run:
         print(estimate_line(est))
@@ -63,10 +67,10 @@ def gate(prompts: Sequence[str], *, model: str, provider: str, reply_tokens: int
                   f"Real run: within --max-usd {max_usd:g}; the cap is still checked before each call "
                   "(a stop mid-run exits 1)")
         print("The estimate is not the bill. Dry run: no model was called and nothing was written.")
-        return True
+        return DRY
     if refusal:
         print(estimate_line(est), file=sys.stderr)
         print(f"Error: {refusal}; no call was made", file=sys.stderr)
-        sys.exit(EXIT_INCONCLUSIVE)
-    return False
+        return REFUSED
+    return None
 
