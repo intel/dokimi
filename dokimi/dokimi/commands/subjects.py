@@ -430,7 +430,7 @@ def register(sub, positive_int) -> None:
     cli_flags.add(run_p, "output", "--out", default=None, dest="out_json",
                   help="Subject scorecard JSON path (default: subject-scorecard.json in --out-dir)")
     run_p.add_argument("--out-md", default=None, dest="out_md",
-                       help="Subject scorecard Markdown path (default: none)")
+                       help="Subject scorecard Markdown path (default: --out with .md)")
     add_model_flag(
         run_p, "--model", dest="model", provider_dest="provider",
         providers=ANSWER_PROVIDERS, default_model=DEFAULT_ANSWER_MODEL, default_provider=DEFAULT_ANSWER_PROVIDER,
