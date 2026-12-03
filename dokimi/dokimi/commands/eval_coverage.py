@@ -9,9 +9,9 @@ import argparse
 import sys
 from pathlib import Path
 
+from dokimi import cli_flags
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_USAGE
 from dokimi.utils import InputError
-
 
 METRICS = ("weighted", "core_rare_critical", "rare_critical")
 
@@ -64,18 +64,18 @@ def _refuse_out_over_input(args: argparse.Namespace, root: Path) -> None:
 
 
 def _controlled(evals, root: Path, path: str):
+    from dokimi.agent_run.controls import source_summary, task_control_digest
     from dokimi.artifacts import load_artifact
-    from dokimi.repos.arms import tree_sha256
 
     try:
         data = load_artifact("eval_controls", Path(path))
-        passed = {row["task"]: row.get("task_digest") for row in data["tasks"] if row["status"] == "PASS"}
+        passed = {row["task"]: row for row in data["tasks"] if row["status"] == "PASS"}
         approved = [e for e in evals if e.source == "task" and e.id in passed
-                    and passed[e.id] == tree_sha256(root / e.id)]
+                    and passed[e.id].get("task_digest") == task_control_digest(root / e.id)]
     except (OSError, ValueError) as exc:
         raise InputError(f"cannot validate controls report: {exc}") from exc
-    return approved, {"record": path, "excluded": len(evals) - len(approved), "source_mix": data["source_mix"],
-                      "mostly_synthetic": data["mostly_synthetic"]}
+    rows = [passed[e.id] for e in approved]
+    return approved, {"record": path, "excluded": len(evals) - len(approved), **source_summary(rows)}
 
 
 def _measure(args: argparse.Namespace) -> dict:
@@ -128,7 +128,8 @@ def cmd_eval_coverage(args: argparse.Namespace) -> None:
         print(render_markdown(report))
     if report["problems"]:
         raise InputError(f"{len(report['problems'])} problem(s) with the evals' needs labels")
-    failed = _below(report, args.min or [])
+    floors = args.min or ([("weighted", 0.7)] if args.controls_report else [])
+    failed = _below(report, floors)
     if args.json:
         emit_leaf("eval coverage", report, verdict="fail" if failed else "pass")
     if failed:
@@ -150,6 +151,6 @@ def register(eval_sub) -> None:
                    help="Exit 1 when a coverage figure is below X (0-1) or n/a (the graph has no "
                         "node of that class); METRIC is weighted (default), core_rare_critical or "
                         "rare_critical. Repeatable")
-    p.add_argument("--controls-report", help="Count only tasks whose matching checker passed both controls")
+    cli_flags.add(p, "usage_evidence", "--controls-report", help="Count only tasks whose matching checker passed both controls (weighted floor: 0.7 by default)")
     p.add_argument("--json", action="store_true", help="Print cli_output.v1 on stdout")
     p.set_defaults(func=cmd_eval_coverage, emits_cli_output=True, cli_kind="eval coverage")

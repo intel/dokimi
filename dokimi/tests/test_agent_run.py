@@ -35,6 +35,17 @@ def _posix_agent_launch(monkeypatch):
     monkeypatch.setattr(adapters, "_WINDOWS", False)
 
 
+@pytest.fixture(autouse=True)
+def _verified_control_precondition(monkeypatch):
+    from dokimi.agent_run import runner
+
+    def verified(tasks, mode, **kwargs):
+        return {"mode": mode, "tasks": [{"task": task.name, "status": "PASS",
+                                         "task_digest": runner.task_control_digest(task.path)} for task in tasks]}
+
+    monkeypatch.setattr(runner, "check_controls", verified)
+
+
 def _task(root):
     root.mkdir(parents=True, exist_ok=True)
     return TaskSpec("first-result", root, "Run a fit", {"usage_group": "Core"},
@@ -950,22 +961,21 @@ def test_cost_totals_survive_an_unrepresentable_price():
 
 
 def test_task_fingerprint_mismatch_keeps_metering_and_skips_checker(tmp_path, monkeypatch):
-    from dokimi.agent_run import runner
-
     monkeypatch.setenv("LITELLM_KEY", "test-route-credential")
-    fingerprints = iter(["initial", "changed", "changed"])
-    monkeypatch.setattr(runner, "tree_digest", lambda *args, **kwargs: next(fingerprints), raising=False)
+    task = _task(tmp_path / "tasks")
 
     def execute(argv, **kwargs):
         if argv[1:3] == ["-m", "venv"]:
             return _done(argv)
         assert argv[0] == "claude", "changed task must not reach the checker"
+        (task.path / "modified").write_text("new input", encoding="utf-8")
         return _done(argv, {"type": "result", "total_cost_usd": 0.25, "num_turns": 1})
 
-    data = Run([_task(tmp_path / "tasks")], [Agent("claude-code", "m")], Route("litellm", None, None),
+    data = Run([task], [Agent("claude-code", "m")], Route("litellm", None, None),
                "host", 2, tmp_path / "runs", runner=execute).execute()
-    for row in data["sessions"]:
-        assert row["reason"] == "task files changed during the session" and row["cost_usd"] == 0.25
+    first, second = data["sessions"]
+    assert first["reason"] == "task files changed during the session" and first["cost_usd"] == 0.25
+    assert second["reason"] == "task files changed after checker controls" and second["cost_usd"] is None
 
 
 @pytest.mark.parametrize(("flags", "module_flag"), [(None, None), ([], "-m"), ([], "-um"),

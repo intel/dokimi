@@ -10,7 +10,7 @@ from argparse import Namespace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from dokimi import cli_output
+from dokimi import cli_flags, cli_output
 from dokimi.artifacts import load_artifact, save_artifact
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE
 from dokimi.utils import InputError
@@ -20,9 +20,11 @@ if TYPE_CHECKING:
 
 
 def _control_tasks(args: Namespace) -> list[TaskSpec]:
-    from dokimi.harnesses.tasks import discover_tasks
+    from dokimi.harnesses.tasks import discover_tasks, is_task_dir, load_task
+
+    root = Path(args.source).resolve()
     try:
-        tasks = discover_tasks(Path(args.source).resolve())
+        tasks = [load_task(root)] if is_task_dir(root) else discover_tasks(root)
     except (OSError, ValueError) as exc:
         raise InputError(f"cannot load executable eval controls: {exc}") from exc
     if args.task:
@@ -38,8 +40,8 @@ def _control_tasks(args: Namespace) -> list[TaskSpec]:
 def control_check(args: Namespace) -> None:
     from dokimi.agent_run.controls import check_controls
 
-    if args.schema_only:
-        raise InputError("--controls and --schema-only are separate checks")
+    if args.schema_only or args.fail_on:
+        raise InputError("--controls cannot be combined with --schema-only or --fail-on")
     tasks = _control_tasks(args)
     path = Path(args.out) / "eval-controls.json"
     if any(path.resolve().is_relative_to(task.path) for task in tasks):
@@ -96,16 +98,16 @@ def register(sub) -> None:
     from dokimi.agent_run.scoring import GROUP_WEIGHTS
 
     draft = sub.add_parser("propose", help="Draft synthetic Usage tasks for uncovered need nodes",
-                           description="Exit 0 when drafts are written or 2 for invalid input.")
+                           description="[free] Exit 0 when drafts are written or 2 for invalid input.")
     draft.add_argument("--graph", required=True, type=Path, help="Frozen need graph")
-    draft.add_argument("--evals", type=Path, help="Existing eval catalog whose labels mark covered needs")
-    draft.add_argument("--group", choices=tuple(GROUP_WEIGHTS), default="Core", help="Initial Usage group for the drafts")
+    cli_flags.add(draft, "usage_evidence", "--evals", type=Path, help="Existing eval catalog whose labels mark covered needs")
+    cli_flags.add(draft, "usage_evidence", "--group", choices=tuple(GROUP_WEIGHTS), default="Core", help="Initial Usage group for the drafts")
     draft.add_argument("--out-dir", required=True, type=Path, help="New directory for drafts")
-    draft.add_argument("--json", action="store_true")
+    draft.add_argument("--json", action="store_true", help="Print cli_output.v1 on stdout")
     draft.set_defaults(func=_propose, emits_cli_output=True, cli_kind="eval tasks propose")
     interview = sub.add_parser("interview", help="Validate and collect a product owner's answer key",
-                               description="Exit 0 on a completed answer key or 2 for invalid owner answers.")
+                               description="[free] Exit 0 on a completed answer key or 2 for invalid owner answers.")
     interview.add_argument("--answers", required=True, type=Path, help="Owner answers as answer_key.v1 JSON")
     interview.add_argument("--out", required=True, type=Path, help="Write the validated answer key")
-    interview.add_argument("--json", action="store_true")
+    interview.add_argument("--json", action="store_true", help="Print cli_output.v1 on stdout")
     interview.set_defaults(func=_interview, emits_cli_output=True, cli_kind="eval tasks interview")

@@ -9,9 +9,10 @@ from dokimi.agent_run.adapters import Route
 from dokimi.agent_run.authoring import propose
 from dokimi.agent_run.controls import check_controls
 from dokimi.agent_run.runner import Agent, Run
-from dokimi.commands.eval_coverage import _controlled
 from dokimi.artifacts import save_artifact
+from dokimi.commands.eval_coverage import _controlled
 from dokimi.eval_coverage import read_labels
+from dokimi.harnesses.models import HarnessResult
 from dokimi.harnesses.tasks import load_task
 
 
@@ -22,13 +23,16 @@ def task(tmp_path):
         control = root / "controls" / kind
         control.mkdir(parents=True)
         (control / "answer.txt").write_text(outcome, encoding="utf-8")
+        (control / "transcript.jsonl").write_text('{"type":"fixture"}\n', encoding="utf-8")
     (root / "task.toml").write_text(
         '[metadata]\nsource = "synthetic"\nusage_group = "Core"\nneeds = ["n1"]\n'
-        '[verifier]\nhost_command = ["{python}", "{checker}"]\n', encoding="utf-8",
+        '[verifier]\nhost_command = ["{python}", "{checker}", "{transcript}"]\n', encoding="utf-8",
     )
     (root / "instruction.md").write_text("Compute 42.\n", encoding="utf-8")
     (root / "check.py").write_text(
-        'import json\nfrom pathlib import Path\n'
+        'import json, sys\nfrom pathlib import Path\n'
+        'if Path("transcript.jsonl").exists() or json.loads(Path(sys.argv[1]).read_text())["type"] != "fixture":\n'
+        '    raise ValueError("misplaced fixture")\n'
         'answer = Path("answer.txt").read_text()\n'
         'print(json.dumps(dict(correct=answer == "42", integrity=True, no_hallucination=True, '
         'process=dict(friction=12, speed=10, efficiency=10, recovery=8, docs=10))))\n', encoding="utf-8",
@@ -36,7 +40,7 @@ def task(tmp_path):
     return load_task(root)
 
 
-def test_free_control_check_gates_coverage_and_expires_after_checker_change(task, tmp_path):
+def test_free_control_check_gates_coverage_and_expires_after_checker_change(task, tmp_path, monkeypatch, capsys):
     record = check_controls([task], "host")
     row = record["tasks"][0]
     assert (row["status"], row["good"], row["wrong"]) == ("PASS", "PASS", "FAIL")
@@ -46,9 +50,23 @@ def test_free_control_check_gates_coverage_and_expires_after_checker_change(task
     labels = read_labels(task.path.parent)
     assert _controlled(labels, task.path.parent, str(report))[0] == labels
 
+    from dokimi import cli
+
+    graph = tmp_path / "need-graph.json"
+    graph.write_text(json.dumps({"artifact_name": "fixture", "nodes": [
+        {"id": "n1", "text": "Fit", "path_class": "core"},
+        {"id": "n2", "text": "Recover", "path_class": "rare_critical"},
+    ]}), encoding="utf-8")
+    monkeypatch.setattr("sys.argv", ["dokimi", "eval", "coverage", str(task.path.parent), "--graph", str(graph),
+                                     "--controls-report", str(report), "--json"])
+    with pytest.raises(SystemExit, match="1"):
+        cli.main()
+    assert json.loads(capsys.readouterr().out)["data"]["coverage"]["weighted"] == 0.5
+
     script = task.path / "check.py"
     script.write_text(script.read_text().replace('answer == "42"', 'answer in {"42", "41"}'), encoding="utf-8")
-    assert _controlled(labels, task.path.parent, str(report))[0] == []
+    approved, controls = _controlled(labels, task.path.parent, str(report))
+    assert approved == [] and not controls["mostly_synthetic"] and controls["excluded"] == 1
     blocked = Run([task], [Agent("codex", "m")], Route("litellm", None, "LITELLM_KEY"),
                   "host", 1, tmp_path / "blocked").execute()
     assert blocked["controls"]["tasks"][0]["wrong"] == "PASS"
@@ -78,3 +96,95 @@ def test_owner_interview_rejects_incomplete_phrasings(tmp_path):
     out = tmp_path / "answer-key.json"
     save_artifact("answer_key", key, out)
     assert json.loads(out.read_text())["questions"][0]["phrasings"][-1] == "Where?"
+
+
+@pytest.mark.parametrize(("wrong", "expected"), [(0.0, "PASS"), (1.0, "FAIL"), (None, "INCONCLUSIVE")])
+def test_docker_controls_hold_the_verifier_constant(task, monkeypatch, wrong, expected):
+    from dokimi.agent_run import controls
+
+    oracle = task.solution_dir / "solve.sh"
+    oracle.parent.mkdir()
+    oracle.write_text("correct solution", encoding="utf-8")
+    (task.path / "controls/wrong/solve.sh").write_text("plausible wrong", encoding="utf-8")
+    verifier = task.tests_dir / "test.sh"
+    verifier.parent.mkdir()
+    verifier.write_text("same verifier", encoding="utf-8")
+    calls = []
+
+    class Docker:
+        def run(self, subject, *, output_dir):
+            assert (subject.tests_dir / "test.sh").read_text(encoding="utf-8") == "same verifier"
+            text = (subject.solution_dir / "solve.sh").read_text(encoding="utf-8")
+            calls.append(text)
+            reward = 1.0 if text == "correct solution" else wrong
+            return HarnessResult("docker-oracle", subject.name, [], 0, 0, reward, reward == 1.0)
+
+    monkeypatch.setattr(controls.shutil, "which", lambda name: name)
+    monkeypatch.setattr(controls, "create_harness", lambda name, **kwargs: Docker())
+    report = check_controls([task], "docker")
+    assert calls == ["correct solution", "plausible wrong"]
+    assert report["tasks"][0]["status"] == expected
+    assert report["mostly_synthetic"] is (expected == "PASS")
+    assert oracle.read_text(encoding="utf-8") == "correct solution"
+
+
+def test_command_uses_control_artifact_and_blocks_without_model_calls(task, tmp_path, monkeypatch, capsys):
+    from dokimi import cli
+
+    evidence = tmp_path / "verified"
+    monkeypatch.setattr("sys.argv", ["dokimi", "eval", "check", str(task.path), "--controls", "--mode", "host",
+                                     "--out-dir", str(evidence), "--json"])
+    cli.main()
+    assert json.loads(capsys.readouterr().out)["data"]["tasks"][0]["wrong"] == "FAIL"
+    assert (evidence / "eval-controls.json").is_file()
+
+    task = load_task(task.path)
+    (task.path / "controls/wrong/answer.txt").unlink()
+    monkeypatch.setattr("sys.argv", ["dokimi", "agent", "run", "--tasks", str(task.path), "--agent", "codex=m",
+                                     "--out-dir", str(tmp_path / "run"), "--reps", "1", "--json"])
+    with pytest.raises(SystemExit, match="3"):
+        cli.main()
+    result = json.loads(capsys.readouterr().out)
+    assert result["cost"]["calls"] == 0
+    assert result["data"]["controls"]["tasks"][0]["wrong"] == "INCONCLUSIVE"
+    assert result["data"]["sessions"][0]["points"] is None
+
+
+def test_authoring_commands_write_a_draft_and_owner_key(task, tmp_path, monkeypatch, capsys):
+    from dokimi import cli
+
+    graph = tmp_path / "graph.json"
+    graph.write_text(json.dumps({"artifact_name": "fixture", "nodes": [
+        {"id": "n1", "text": "Compute", "path_class": "core"},
+        {"id": "n2", "text": "Diagnose", "path_class": "rare_critical"},
+    ]}), encoding="utf-8")
+    drafts = tmp_path / "drafts"
+    monkeypatch.setattr("sys.argv", ["dokimi", "eval", "tasks", "propose", "--graph", str(graph),
+                                     "--evals", str(task.path.parent), "--out-dir", str(drafts), "--json"])
+    cli.main()
+    assert [row["need"] for row in json.loads(capsys.readouterr().out)["data"]["drafts"]] == ["n2"]
+    key = {"product": "Fixture", "tasks": ["Diagnose"], "questions": [
+        {"id": str(i), "phrasings": ["What?", "How?", "When?"], "answer": "Use fit"} for i in range(10)
+    ]}
+    answers, published = tmp_path / "answers.json", tmp_path / "published.json"
+    save_artifact("answer_key", key, answers)
+    monkeypatch.setattr("sys.argv", ["dokimi", "eval", "tasks", "interview", "--answers", str(answers),
+                                     "--out", str(published), "--json"])
+    cli.main()
+    assert json.loads(capsys.readouterr().out)["data"]["questions"] == key["questions"]
+    assert published.is_file()
+
+
+def test_missing_source_and_container_are_distinct_gate_outcomes(task, monkeypatch):
+    from dokimi.agent_run import controls
+
+    oracle = task.solution_dir / "solve.sh"
+    oracle.parent.mkdir()
+    oracle.touch()
+    (task.path / "controls/wrong/solve.sh").touch()
+    monkeypatch.setattr(controls.shutil, "which", lambda _: None)
+    [row] = check_controls([task], "docker")["tasks"]
+    assert (row["status"], row["good"], row["wrong"]) == ("INCONCLUSIVE", "INCONCLUSIVE", "INCONCLUSIVE")
+    task.metadata.pop("source")
+    [row] = check_controls([task], "docker")["tasks"]
+    assert row["status"] == "FAIL" and row["source"] is None

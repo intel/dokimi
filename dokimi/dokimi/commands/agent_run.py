@@ -107,7 +107,7 @@ def register(sub, positive_int) -> None:
     root = sub.add_parser("agent", help="Measure how coding agents use a product")
     leaves = root.add_subparsers(dest="agent_cmd", required=True)
     run = leaves.add_parser("run", help="Run and independently check coding-agent sessions",
-                            description="[paid] Exit 0 when all sessions pass, 1 on a checker failure, 2 for invalid input, "
+                            description="[paid] Exit 0 when controls and sessions pass, 1 on a checker or control failure, 2 for invalid input, "
                             "and 3 when evidence is inconclusive and no checker failed.")
     cli_flags.add(run, "inputs", "--tasks", required=True, type=Path, help="External directory of executable tasks")
     cli_flags.add(run, "coding_agent", "--agent", action="append", type=_agent, required=True,

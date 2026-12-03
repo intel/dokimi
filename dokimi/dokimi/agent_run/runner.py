@@ -25,11 +25,12 @@ from dokimi.harnesses.solver_stream import redact
 from dokimi.harnesses.tasks import TaskSpec
 from dokimi.repos.events import convert
 from dokimi.repos.transcript import Transcript
-from dokimi.utils import InputError, tree_digest
+from dokimi.utils import InputError
 
 from .adapters import Adapter, Route, Unavailable, adapter_for
 from .checker import SYSTEM_ENV, check, inconclusive, refuse_workspace_checker, session_env
 from .container import claim, container_evidence, model_activity
+from .controls import check_controls, task_control_digest
 from .scoring import GROUP_WEIGHTS, usage_summary
 
 _ENV_ERROR = re.compile(
@@ -41,7 +42,6 @@ _ENV_ERROR = re.compile(
 )
 _SECRET_NAME = re.compile(r"TOKEN|PASSWORD|PASSWD|AUTH|SECRET|KEY|PROXY", re.IGNORECASE)
 _HOST_CAPTURE_LIMIT = 16 * 1024 * 1024
-TASK_LABELS = {"real", "modified real", "synthetic"}
 
 
 @dataclass(frozen=True)
@@ -66,16 +66,13 @@ class Run:
             self.output.mkdir(parents=True, exist_ok=False)
         except FileExistsError as exc:
             raise InputError(f"output directory already exists: {self.output}") from exc
-        # Snapshot all task inputs before launching any agent, including later repeats and tasks.
-        try:
-            digests = {task.name: tree_digest(task.path, strict=True, tracked={}) for task in self.tasks} if adapters else {}
-        except OSError as exc:
-            raise InputError(f"could not read host task inputs: {exc}") from exc
+        controls = check_controls(self.tasks, "host" if self.mode == "host" else "docker", runner=self.runner)
+        accepted = {row["task"]: row["task_digest"] for row in controls["tasks"] if row["status"] == "PASS"}
         cells = itertools.product(self.tasks, self.agents, range(1, self.repeats + 1))
-        rows = [self.session(task, agent, rep, adapters.get(agent.name), index, digests.get(task.name))
+        rows = [self.session(task, agent, rep, adapters.get(agent.name), index, accepted.get(task.name))
                 for index, (task, agent, rep) in enumerate(cells, 1)]
         return {"mode": self.mode, "repeats": self.repeats, "sessions": rows,
-                "usage": usage_summary(rows, self.repeats)}
+                "usage": usage_summary(rows, self.repeats), "controls": controls}
 
     def validate(self) -> dict[str, Adapter]:
         if len({task.name for task in self.tasks}) != len(self.tasks):
@@ -103,17 +100,21 @@ class Run:
             raise InputError(f"{task.name}: timeouts must be positive finite numbers")
 
     def session(self, task: TaskSpec, agent: Agent, rep: int, adapter: Adapter | None, session_id: int,
-                task_digest: str | None = None) -> dict[str, Any]:
+                control_digest: str | None) -> dict[str, Any]:
         result_dir = self.output / f"session-{session_id:05d}"
         result_dir.mkdir()
         start = time.monotonic()
         try:
             with tempfile.TemporaryDirectory(prefix="dokimi-agent-", ignore_cleanup_errors=True) as scratch:
                 tmp = Path(scratch)
-                if adapter is None:
+                if control_digest is None:
+                    row = inconclusive("checker did not pass both controls")
+                elif task_control_digest(task.path) != control_digest:
+                    row = inconclusive("task files changed after checker controls")
+                elif adapter is None:
                     row = self._container(task, agent, tmp, result_dir)
                 else:
-                    row = self._host(task, agent, adapter, tmp, result_dir, task_digest)
+                    row = self._host(task, agent, adapter, tmp, result_dir, control_digest)
         except Unavailable as exc:
             row = inconclusive(str(exc))
         except (OSError, RuntimeError):
@@ -129,9 +130,7 @@ class Run:
         return evidence
 
     def _host(self, task: TaskSpec, agent: Agent, adapter: Adapter, tmp: Path, output: Path,
-              task_digest: str | None) -> dict[str, Any]:
-        if task_digest is None:
-            task_digest = tree_digest(task.path, strict=True, tracked={})
+              task_digest: str) -> dict[str, Any]:
         workspace, config, home = (tmp / name for name in ("workspace", "config", "home"))
         config.mkdir()
         home.mkdir()
@@ -173,7 +172,7 @@ class Run:
                 checker_home = Path(scratch)
                 checker_venv = checker_home / "venv"
                 self._create_venv(checker_home, checker_venv, session_env(checker_home, checker_venv))
-                if tree_digest(task.path, strict=True, tracked={}) != task_digest:
+                if task_control_digest(task.path) != task_digest:
                     return inconclusive("task files changed during the session")
                 return check(task, workspace, checker_venv, checker_home, trace_path, runner=self.runner)
         except (OSError, RuntimeError):

@@ -35,7 +35,7 @@ def model_activity(trace: Transcript) -> bool:
 def container_evidence(result: HarnessResult, root: Path, output: Path, secrets: list[str]) -> dict[str, Any]:
     metrics = result.metrics
     trace, claimed, activity = _trace(root, output, secrets)
-    assessment = _assessment(result, root)
+    assessment = assess_container(result, root)
     tokens_in = metrics.get("prompt_tokens")
     if result.harness == "docker-claude" and tokens_in is not None:
         # Docker Claude reports uncached input separately. Harbor already includes its cache in prompt_tokens.
@@ -45,7 +45,7 @@ def container_evidence(result: HarnessResult, root: Path, output: Path, secrets:
             "tokens_in": tokens_in, "tokens_out": metrics.get("completion_tokens"), "model_activity": activity}
 
 
-def _assessment(result: HarnessResult, root: Path) -> dict[str, Any]:
+def assess_container(result: HarnessResult, root: Path) -> dict[str, Any]:
     metrics = result.metrics
     solver_timeout = metrics.get("solver_timeout")
     docker_timed_out = result.harness == "docker-claude" and result.returncode == 124

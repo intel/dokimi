@@ -680,7 +680,7 @@ def register(repo_sub, eval_sub, positive_int, source_help: str, cache_help: str
                   help="Print cli_output.v1 on stdout (--schema-only: the full report under data)")
     cli_flags.add(check_p, "fail_on", "--fail-on", choices=("warn", "fail"),
                          help="--schema-only: warn exits 1 on a warning or error, fail on an error")
-    check_p.add_argument("--controls", action="store_true", help="Check the good and plausible-wrong controls in an executable task catalog")
+    cli_flags.add(check_p, "usage_evidence", "--controls", action="store_true", help="[free] Check both executable controls. Exit 0 on pass, 1 on failure, 2 for invalid input, 3 if inconclusive")
     check_p.add_argument("--mode", choices=("host", "docker"), help="Execution mode for --controls (default: host)")
     check_p.add_argument("--warm", action="store_true",
                          help="Run null and oracle with network to fill the caches before offline runs")

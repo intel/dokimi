@@ -12,7 +12,10 @@
       "items": {
         "type": "object", "required": ["task", "status", "source"],
         "properties": {
-          "task": {"type": "string"},
+          "task": {"type": "string", "minLength": 1},
+          "source": {"enum": ["real", "modified real", "synthetic", null]},
+          "task_digest": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+          "reason": {"type": "string", "minLength": 1},
           "status": {"enum": ["PASS", "FAIL", "INCONCLUSIVE"]},
           "good": {"enum": ["PASS", "FAIL", "INCONCLUSIVE", "MISSING"]},
           "wrong": {"enum": ["PASS", "FAIL", "INCONCLUSIVE", "MISSING"]}

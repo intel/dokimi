@@ -59,6 +59,7 @@ def session_env(home: Path, venv: Path) -> dict[str, str]:
 
 def check(task: TaskSpec, workspace: Path, venv: Path, home: Path, trace: Path, *, runner: process.Runner) -> dict[str, Any]:
     names = {"{task_path}": str(task.path), "{workspace}": str(workspace), "{transcript}": str(trace),
+             "{checker}": str(task.path / "check.py"),
              "{python}": str(venv_bin(venv) / ("python.exe" if os.name == "nt" else "python"))}
     placeholder = re.compile("|".join(map(re.escape, names)))
     argv = [placeholder.sub(lambda found: names[found.group(0)], arg) for arg in host_command(task)]
