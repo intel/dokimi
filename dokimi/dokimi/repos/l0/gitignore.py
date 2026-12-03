@@ -22,6 +22,7 @@ import re
 from dataclasses import dataclass
 from typing import Callable, Iterable
 
+IGNORES_IT = " ignores it, so it is likely generated rather than tracked"  # ends the reason of a path a rule ignores
 
 @dataclass(frozen=True)
 class Rule:

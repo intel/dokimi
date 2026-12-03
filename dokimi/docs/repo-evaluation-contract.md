@@ -2326,9 +2326,8 @@ the repository cannot fix:
   makes the scan `incomplete`, so `--fail-on fail` exits 1 until the file is fixed. An ignore applies to the claims of
   `--static` too, after they are merged; the identifier setting applies to the scan's own claims.
   `gitignored = "unresolved"` (the default) leaves a claim a tracked `.gitignore` ignores `unresolved`;
-  `gitignored = "ignore"` makes each such claim `unresolved_ignored` with the reason ``ignored by
-  .dokimi/scan.toml (`gitignored = "ignore"`): .gitignore:1 (`.asv/`)``, so one line settles every
-  gitignored name; a claim a `.gitignore` rule made `unresolved` carries the rule as `gitignore` in the report. An `[[ignore]]`
+  `gitignored = "ignore"` makes each such claim `unresolved_ignored`, so one line settles every
+  gitignored name. Its reason begins with `ignored by .dokimi/scan.toml`, names the rule by file, line and pattern (`.gitignore:1`, `.asv/`) and ends with `was:` and the earlier reason. A claim a `.gitignore` rule made `unresolved` carries the rule as `gitignore` in the report. An `[[ignore]]`
   entry that also matches a claim is applied first, and a claim counts for that rule only. The `scan_config`
   block lists `gitignored` and `gitignored_hits`. A `fail` claim and an `unresolved` claim no `.gitignore`
   rule matches (a build output the tree merely lacks) are not touched. Any other value is an error, as for

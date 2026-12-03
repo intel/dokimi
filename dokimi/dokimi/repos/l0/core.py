@@ -23,7 +23,7 @@ from ..shell_split import substitution_end
 from ..source import GitTree, RepoTree, SourceError
 from . import branches, braces, own_repo, workflows
 from .config_paths import config_fail
-from .gitignore import GitIgnore, Rule
+from .gitignore import IGNORES_IT, GitIgnore, Rule
 from .held import held_dirs
 from .identifiers import is_identifier
 from .markdown import PYTHON_LANGS, SHELL_LANGS, STARLARK_LANGS, Fence, split
@@ -103,9 +103,6 @@ def is_doc(path: str) -> bool:
     return path.lower().endswith(DOC_SUFFIXES)
 
 
-_IGNORES_IT = " ignores it, so it is likely generated rather than tracked"
-
-
 @dataclass
 class Claim:
     file: str
@@ -118,8 +115,11 @@ class Claim:
     gitignore: str = ""  # the rule that made it unresolved, as `.gitignore:1 (`.asv/`)`; empty when none did
 
     def to_dict(self) -> dict[str, Any]:
-        return {"file": self.file, "line": self.line, "kind": self.kind, "claim": self.claim,
-                "status": self.status, "why": self.why, "ctx": self.ctx[:200], **({"gitignore": self.gitignore} if self.gitignore else {})}
+        out = {"file": self.file, "line": self.line, "kind": self.kind, "claim": self.claim,
+               "status": self.status, "why": self.why, "ctx": self.ctx[:200]}
+        if self.gitignore:
+            out["gitignore"] = self.gitignore
+        return out
 
 
 @dataclass
@@ -272,9 +272,8 @@ class Scan:
         return link[0] if link else None
 
     def add(self, file: str, line: int, kind: str, claim: str, status: str, why: str, ctx: str = "") -> None:
-        end = why.find(_IGNORES_IT)  # the reason `_missing` wrote ends there; a note may follow it
-        rule = self.cached("gitignored", dict).get(why[:end + len(_IGNORES_IT)], "") if end >= 0 else ""
-        self.claims.append(Claim(file, line, kind, claim, status, why, ctx.strip(), rule))
+        self.claims.append(Claim(file, line, kind, claim, status, why, ctx.strip(), self.cached("gitignored", dict).get(
+            why[:why.find(IGNORES_IT) + len(IGNORES_IT)], "")))  # the reason `_missing` wrote ends there; a note may follow
 
     # ---------- generic checks ----------
     def resolve_path(self, file: str, raw: str, *, prose: bool = False, alt: bool = False) -> tuple[str, str] | None:
@@ -483,7 +482,7 @@ class Scan:
         if (rule := next(filter(None, (self._ignored_by(p, is_dir) for p in paths)), None)) is None:
             return status, why
         text = f"{rule.source}:{rule.line} (`{rule.pattern}`)"
-        self.cached("gitignored", dict)[reason := f"{why}; {text}{_IGNORES_IT}"] = text
+        self.cached("gitignored", dict)[reason := f"{why}; {text}{IGNORES_IT}"] = text
         return "unresolved", reason
 
     def _ignored_by(self, path: str, is_dir: bool) -> Rule | None:
