@@ -382,12 +382,13 @@ def test_skill_coverage_json_keeps_priced_spend_when_a_call_is_unpriced(tmp_path
                                     transport=lambda _prompt, _system: next(replies))
 
     monkeypatch.setattr(coverage_cmd, "_client", client)
+    out = tmp_path / "map.json"
     extra = []
     if stop == "budget":
-        extra = ["--max-usd", "1"]
+        extra = ["--max-usd", "1", "--out", str(out)]
     elif stop == "write":
         monkeypatch.setattr(artifacts, "save_artifact", _write_fails)
-        extra = ["--out", str(tmp_path / "map.json")]
+        extra = ["--out", str(out)]
     code, doc = _cli(monkeypatch, capsys, "eval", "skill-coverage", str(_skill(tmp_path)),
                      str(_evals(tmp_path)), "--json", *extra)
 
@@ -395,6 +396,11 @@ def test_skill_coverage_json_keeps_priced_spend_when_a_call_is_unpriced(tmp_path
     assert doc["cost"]["spent_usd"] == 0.01
     assert doc["cost"]["calls"] == 2 and doc["cost"]["priced"] is False
     assert doc["cost"]["remaining_usd"] is None
+    if stop == "budget":
+        assert doc["status"] == "budget_stopped" and doc["limits"][0]["code"] == "max_usd"
+        assert not out.exists()
+    elif stop == "write":
+        assert doc["error"]["code"] == "input" and doc["next"] == []
 
 
 def test_tools_preference_a_write_failure_after_the_calls_keeps_their_cost(monkeypatch, capsys, tmp_path):
