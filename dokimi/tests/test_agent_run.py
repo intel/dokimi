@@ -787,7 +787,7 @@ def test_replay_sklearnex_keeps_repeat_ids_and_two_score_definitions(tmp_path, m
 @pytest.mark.parametrize("labels", [
     ("run1", "run1", "run1"), ("run01", "run1", "command"), ("command", "command", "run2"),
 ])
-def test_replay_sklearnex_rejects_duplicate_repeats(tmp_path, labels):
+def test_replay_sklearnex_rejects_duplicate_explicit_repeats(tmp_path, labels):
     r2 = tmp_path / "axpilot" / "r2"
     r2.mkdir(parents=True)
     (r2 / "tasks.json").write_text(json.dumps({"skx-fit": {"group": "Core"}}))
