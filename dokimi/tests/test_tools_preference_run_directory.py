@@ -362,3 +362,44 @@ def test_a_stop_in_a_worker_is_not_held_behind_a_slower_call():
     assert stopped_while_blocked
     assert sorted(called) == sorted([items[0]["id"], items[1]["id"]])
     assert [r["skipped"] for r in kept] == [True] * 5
+
+
+class _PoolWhoseWorkerGoesOn:
+    """A pool whose one worker, after a call raised, takes the next jobs before the main thread sees the stop."""
+
+    def __init__(self, max_workers: int) -> None:
+        pass
+
+    def submit(self, fn, index):
+        future = Future()
+        try:
+            future.set_result(fn(index))
+        except BaseException as exc:  # noqa: BLE001 - kept on the future, as a real pool does
+            future.set_exception(exc)
+        return future
+
+    def shutdown(self, wait: bool = True, cancel_futures: bool = False) -> None:
+        pass
+
+
+def test_the_worker_that_raised_the_stop_starts_no_queued_call(monkeypatch):
+    """tool_preference.run_probe: a stop "goes on at once: no queued call starts" -- also for the jobs the
+    worker that raised it takes before the main thread wakes."""
+    from dokimi import tool_preference as tp
+
+    items = tp.build_items(tp.load_groups(json.loads(GROUPS.read_text(encoding="utf-8"))), ["assertive"])[:4]
+    called = []
+
+    def call(item):
+        called.append(item["id"])
+        if item is items[1]:
+            raise KeyboardInterrupt
+        return {"called": []}
+
+    monkeypatch.setattr(tp, "ThreadPoolExecutor", _PoolWhoseWorkerGoesOn)
+    kept = []
+    with pytest.raises(KeyboardInterrupt):
+        tp.run_probe(items, call, concurrency=2, on_stop=kept.extend)
+
+    assert called == [items[0]["id"], items[1]["id"]]
+    assert [r["skipped"] for r in kept] == [False, True, True, True]

@@ -334,7 +334,7 @@ def run_probe(items: Sequence[dict], call: Caller, reps: int = 1, concurrency: i
         t0 = time.time()
         res = {"item_id": item["id"], "rep": rep, "choice": None, "text_preview": "", "usage": None,
                "truncated": False, "skipped": skip, "error": None}
-        billed = not skip and _call_into(res, item, call)
+        billed = not skip and _call_or_stop(res, item, call, lock, stopped)
         res["elapsed_sec"] = round(time.time() - t0, 3)
         with lock:  # on_result under it too: the results a stop keeps are the ones it was given
             if billed:
@@ -362,6 +362,17 @@ def run_probe(items: Sequence[dict], call: Caller, reps: int = 1, concurrency: i
         raise
     pool.shutdown()
     return results
+
+
+def _call_or_stop(res: dict, item: dict, call: Caller, lock: threading.Lock, stopped: List[bool]) -> bool:
+    """:func:`_call_into`; a stop it raises (``BaseException``) is marked in ``stopped`` before it goes on, so
+    neither this worker nor another starts a queued call before the main thread sees it."""
+    try:
+        return _call_into(res, item, call)
+    except BaseException:
+        with lock:
+            stopped[0] = True
+        raise
 
 
 def _call_into(res: dict, item: dict, call: Caller) -> bool:
