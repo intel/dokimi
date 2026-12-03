@@ -269,6 +269,9 @@ def cmd_eval_check(args: argparse.Namespace) -> None:
         return control_check(args)
     if args.mode is not None:
         raise InputError("--mode needs --controls")
+    for dest, default in args.self_check_defaults.items():
+        if getattr(args, dest) is None:
+            setattr(args, dest, default)
     if args.schema_only:
         for opt, dest, default in args.schema_refused:  # the self-check's options, which --schema-only would ignore
             if getattr(args, dest, default) != default:
@@ -701,8 +704,16 @@ def register(repo_sub, eval_sub, positive_int, source_help: str, cache_help: str
                            and not isinstance(a, argparse._HelpAction))
     # Refuse explicit `--timeout` values even when they equal the phase defaults.
     schema_refused += (("--timeout", "timeout_set", False),)
+    # Keep omitted options distinct from explicit self-check defaults when --controls is set.
+    self_check_defaults = {dest: check_p.get_default(dest) for dest in ("docker", "jobs", "manifest")}
+    check_p.set_defaults(**dict.fromkeys(self_check_defaults))
+    controls_kept = {"controls", "task", "out", "json", "mode", "help"}
+    controls_refused = tuple((a.option_strings[0], a.dest, a.default) for a in check_p._actions
+                             if a.option_strings and a.dest not in controls_kept)
+    controls_refused += (("--timeout", "timeout_set", False),)
     check_p.set_defaults(func=cmd_eval_check, emits_cli_output=True, cli_kind="eval check",
-                         schema_refused=schema_refused)
+                         schema_refused=schema_refused, controls_refused=controls_refused,
+                         self_check_defaults=self_check_defaults)
 
     run_p = repo_sub.add_parser(
         "run", help="Run an agent per (task, arm, model, rep) in the image and grade each run; one "

@@ -42,6 +42,9 @@ def control_check(args: Namespace) -> None:
 
     if args.schema_only or args.fail_on:
         raise InputError("--controls cannot be combined with --schema-only or --fail-on")
+    for opt, dest, default in args.controls_refused:
+        if getattr(args, dest, default) != default:
+            raise InputError(f"{opt} is for the self-check, which --controls skips")
     tasks = _control_tasks(args)
     path = Path(args.out) / "eval-controls.json"
     if any(path.resolve().is_relative_to(task.path) for task in tasks):

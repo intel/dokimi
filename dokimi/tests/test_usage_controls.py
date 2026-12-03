@@ -322,3 +322,23 @@ def test_controlled_coverage_checks_labels_on_excluded_tasks(task, tmp_path, mon
     output = capsys.readouterr()
     assert "unknown need id 'unknown'" in output.out
     assert "1 problem(s)" in output.err
+
+
+@pytest.mark.parametrize("option", [
+    ["--docker", "/custom/docker"], ["--image", "custom-image"], ["--rebuild-image"],
+    ["--warm"], ["--arm", "base"], ["-j", "2"], ["--allow-unsupported"], ["--timeout", "build=120"],
+    ["--docker", "docker"], ["-j", "1"], ["--manifest", ".agent-eval/repo-eval.yaml"],
+])
+def test_controls_reject_self_check_options_before_preparation(task, tmp_path, monkeypatch, capsys, option):
+    from dokimi import cli
+    from dokimi.agent_run import controls
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("self-check option ignored")
+
+    monkeypatch.setattr(controls, "check_controls", unexpected)
+    monkeypatch.setattr("sys.argv", ["dokimi", "eval", "check", str(task.path), "--controls", "--mode", "docker",
+                                     "--out-dir", str(tmp_path / "report"), *option])
+    with pytest.raises(SystemExit, match="2"):
+        cli.main()
+    assert "for the self-check" in capsys.readouterr().err
