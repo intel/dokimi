@@ -83,3 +83,10 @@ def test_release_source_does_not_read_redirect_body(tmp_path, monkeypatch):
 def test_markdown_lead_omits_the_license_and_hidden_evidence():
     markdown = "<!--\nSPDX-License-Identifier: Apache-2.0\n-->\n# Start here\n<!-- fake banner -->\nVisible intro.\n"
     assert release_sources.page_lead(markdown) == ("Start here", "Visible intro.")
+
+
+def test_html_lead_uses_document_title_and_normalized_visible_words():
+    content = ("<html><head><title>Old\n package</title></head>"
+               "<body><main><p><svg><title>GitHub</title></svg>"
+               "Install\n<code>example</code> now.</p></main></body></html>")
+    assert release_sources.page_lead(content) == ("Old package", "Install example now.")

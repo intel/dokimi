@@ -133,7 +133,7 @@ def _read_local_source(path: Path) -> str:
 
 class _Lead(HTMLParser):
     _SECTIONS = {"body", "article", "main"}
-    _IGNORED = {"script", "style", "header", "nav", "aside", "footer"}
+    _IGNORED = {"script", "style", "header", "nav", "aside", "footer", "svg", "template"}
     _TEXT = {"h1", "h2", "h3", "p", "pre", "li"}
 
     def __init__(self):
@@ -143,20 +143,30 @@ class _Lead(HTMLParser):
         self._scope: list[str] = []
         self._skip: list[str] = []
         self._active: str | None = None
+        self._in_head = True  # HTML permits the opening <head> tag to be omitted.
+        self._found_title = False
 
     def handle_starttag(self, tag: str, attrs) -> None:
         if tag in self._IGNORED:
             self._skip.append(tag)
+        elif self._skip:
+            return
         elif tag in self._SECTIONS:
+            self._in_head = False
             self._scope.append(tag)
-        elif tag == "title" or (tag in self._TEXT and self._scope and not self._skip):
+        elif tag == "title" and self._in_head and not self._found_title:
+            self._found_title = True
             self._active = tag
-            if tag != "title":
-                self.parts.append("")
+        elif tag in self._TEXT and self._scope:
+            self._active = tag
+            self.parts.append("")
 
     def handle_endtag(self, tag: str) -> None:
-        if self._skip and self._skip[-1] == tag:
-            self._skip.pop()
+        if self._skip:
+            if self._skip[-1] == tag:
+                self._skip.pop()
+        elif tag == "head":
+            self._in_head = False
         elif self._scope and self._scope[-1] == tag:
             self._scope.pop()
         elif self._active == tag:
@@ -176,7 +186,8 @@ def page_lead(content: str, lines: int = 5) -> tuple[str, str]:
     if re.search(r"<\s*(?:!doctype|html\b|title\b|body\b)", visible, re.I):
         page = _Lead()
         page.feed(content)
-        return page.title, " ".join([p for p in page.parts if p.strip()][:lines])
+        opening = " ".join([p for p in page.parts if p.strip()][:lines])
+        return " ".join(page.title.split()), " ".join(opening.split())
     text = [line.strip() for line in visible.splitlines() if line.strip()]
     if text and text[0] == "---" and "---" in text[1:]:
         text = text[text.index("---", 1) + 1:]
