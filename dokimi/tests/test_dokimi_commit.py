@@ -83,6 +83,21 @@ def test_an_install_of_another_dokimi_is_not_the_running_ones_commit(monkeypatch
     assert calls == ["git"]
 
 
+def test_an_install_whose_package_directory_cannot_be_located_is_not_the_running_ones(monkeypatch):
+    """``locate_file`` fails with an OSError (an unreadable or dangling path): the record is not trusted
+    and the checkout's HEAD answers."""
+    record = {"url": "u", "vcs_info": {"vcs": "git", "commit_id": SHA}}
+    calls = _install(monkeypatch, record, git=CHECKOUT_SHA)
+
+    def unlocatable(self, name: str) -> Path:
+        raise PermissionError(name)
+
+    monkeypatch.setattr(_Dist, "locate_file", unlocatable)
+    assert resolver.install_commit() is None
+    assert resolver.dokimi_commit() == CHECKOUT_SHA
+    assert calls == ["git"]
+
+
 def _not_installed(name: str):
     raise metadata.PackageNotFoundError(name)
 
