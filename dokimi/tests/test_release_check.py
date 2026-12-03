@@ -327,7 +327,10 @@ def test_windows_quickstart_stops_at_nonzero_exit(tmp_path, spec, shell):
 def test_cmd_quickstart_checks_each_complete_command(tmp_path, spec):
     spec["quickstart"]["shell"] = "cmd"
     spec["retirements"] = []
-    (tmp_path / "guide.md").write_text('```\nfirst ^\nmore\nsecond\n```\n\n```\nthird\n```\n', encoding="utf-8")
+    (tmp_path / "guide.md").write_text(
+        '```\nfirst ^\nmore\nif exist marker (\n  second\n)\n```\n\n```\nthird\n```\n',
+        encoding="utf-8",
+    )
     scripts = []
 
     def run(argv, *, cwd, env, **kwargs):
@@ -339,7 +342,7 @@ def test_cmd_quickstart_checks_each_complete_command(tmp_path, spec):
     assert checks(spec, tmp_path, runner=run)["actions"]["1"] == "PASS"
     [script] = scripts
     assert "first ^\nmore\nif" in script
-    assert "\nsecond\nif" in script
+    assert "\nif exist marker (\n  second\n)\nif" in script
 
 
 @pytest.mark.skipif(not shutil.which("sh"), reason="this quickstart documents a POSIX shell")

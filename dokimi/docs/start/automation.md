@@ -82,5 +82,7 @@ these fields. Relative source paths are relative to the specification.
   default is five. Set `docs_files` to the locations of `llms.txt` and `llms-full.txt`.
 
 Exit 0 means all four checks pass, 1 means a failed check, 2 means invalid
-input, and 3 means some required evidence was inconclusive. A connection
-failure or missing hardware leaves an inconclusive record.
+input, and 3 means some required evidence was inconclusive and no check
+failed. Unavailable evidence, an unsuccessful hardware preflight, or an
+execution timeout leaves an inconclusive record. Once the documented
+quickstart begins, a nonzero exit is recorded as a failed check.
