@@ -31,15 +31,17 @@ def test_a_dry_run_uninstall_leaves_typescript_installed():
     assert not _tsc_found("npm install typescript@5.9.3\nnpm uninstall --dry-run typescript\nnpx tsc\n")
 
 
-def test_many_installs_removals_and_npx_calls_stay_linear():
+def test_many_installs_removals_and_npx_calls_stay_linear(monkeypatch):
     """Each ``npx`` reads the packages present per directory, not every install against every removal."""
-    import time
+    from dokimi.external import command_dirs
 
     n = 800
     script = "".join(f"npm install pkg{i}\nnpm uninstall other{i}\nnpx tool{i}\n" for i in range(n))
-    start = time.perf_counter()
+    calls = []
+    real = command_dirs.provided
+    monkeypatch.setattr(command_dirs, "provided", lambda *a: calls.append(1) or real(*a))
     found = _findings_in([("run.sh", script)])
-    assert time.perf_counter() - start < 1.0
+    assert len(calls) <= n
     assert any("npx tool" in msg for _, msg in found), found
 
 
