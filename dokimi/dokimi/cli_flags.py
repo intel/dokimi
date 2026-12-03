@@ -550,10 +550,9 @@ OUT_FILE_LEAVES: tuple[tuple[str, ...], ...] = (
 
 
 FLAG_MOVES: tuple[FlagMove, ...] = (
-    # Output concept (F1b): every directory is `--out-dir`, every JSON artifact is `--out`. A `--out-json`
-    # on a directory leaf lands on `--out` and then on `--out-dir` (the chain in `moved_flags_argv`).
+    # Output concept (F1b): directories use `--out-dir` and JSON artifacts use `--out`.
     FlagMove("--output-dir", "--out-dir", leaves=OUT_DIR_LEAVES),
-    FlagMove("--out-json", "--out", leaves=(*OUT_FILE_LEAVES, *OUT_AS_DIR_LEAVES)),
+    FlagMove("--out-json", "--out", leaves=OUT_FILE_LEAVES),
     # the file every `--output` leaf writes, as `--out` (`-o` stays); other leaves keep their argparse error
     FlagMove("--output", "--out", leaves=(
         ("answers", "generate"), ("eval", "import"), ("eval", "judge", "agreement"), ("eval", "judge", "validate"),

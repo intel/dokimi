@@ -170,6 +170,11 @@ def test_output_dir_is_offered_only_where_out_dir_is_taken():
     assert cli_routes.moved_flags_argv(["skill", "routing", "--output-dir", "d"]) is None
 
 
+@pytest.mark.parametrize("leaf", [*cli_flags.OUT_AS_DIR_LEAVES, ("benchmark", "run")])
+def test_out_json_does_not_move_on_directory_only_leaves(leaf):
+    assert cli_routes.moved_flags_argv([*leaf, "--out-json", "report.json"]) is None
+
+
 def _leaf_parsers() -> dict[tuple[str, ...], argparse.ArgumentParser]:
     """Each leaf of the CLI tree (its argv path) with its parser."""
     found: dict[tuple[str, ...], argparse.ArgumentParser] = {}

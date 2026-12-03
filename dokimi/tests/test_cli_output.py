@@ -492,7 +492,7 @@ def test_an_error_object_is_retryable_only_for_infra_and_an_error_document_takes
 
 
 @pytest.mark.parametrize("argv, kind", [
-    (["eval", "check", "--schema-only", ".", "--json", "--out-json", "f"], "eval check"),  # a moved flag
+    (["agent", "replay", "x", "--json", "--out-json", "f"], "agent replay"),  # a moved flag
     (["tasks", "inspect", "x", "--json"], "eval inspect"),  # a moved command (a tombstone)
 ])
 def test_a_moved_spelling_under_json_prints_its_moved_document_with_exit_2(monkeypatch, capsys, argv, kind):
@@ -504,7 +504,7 @@ def test_a_moved_spelling_under_json_prints_its_moved_document_with_exit_2(monke
     assert doc["reason"].startswith("moved: dokimi ") and schema_errors("cli_output.v1", doc) == []
 
 
-@pytest.mark.parametrize("argv", [["eval", "check", "--schema-only", ".", "--out-json", "f"], ["tasks", "inspect", "x"]])
+@pytest.mark.parametrize("argv", [["agent", "replay", "x", "--out-json", "f"], ["tasks", "inspect", "x"]])
 def test_a_moved_spelling_without_json_prints_no_document(monkeypatch, capsys, argv):
     with pytest.raises(SystemExit) as exc:
         _run_main(monkeypatch, argv)
