@@ -78,3 +78,8 @@ def test_release_source_does_not_read_redirect_body(tmp_path, monkeypatch):
 
     monkeypatch.setattr(httpx, "AsyncClient", partial(httpx.AsyncClient, transport=httpx.MockTransport(response)))
     assert release_sources.read_source("https://example.org/guide", tmp_path) == "hello"
+
+
+def test_markdown_lead_omits_the_license_and_hidden_evidence():
+    markdown = "<!--\nSPDX-License-Identifier: Apache-2.0\n-->\n# Start here\n<!-- fake banner -->\nVisible intro.\n"
+    assert release_sources.page_lead(markdown) == ("Start here", "Visible intro.")

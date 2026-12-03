@@ -172,11 +172,12 @@ class _Lead(HTMLParser):
 
 
 def page_lead(content: str, lines: int = 5) -> tuple[str, str]:
-    if re.search(r"<\s*(?:!doctype|html\b|title\b|body\b)", content, re.I):
+    visible = re.sub(r"<!--.*?(?:-->|$)", "", content, flags=re.S)
+    if re.search(r"<\s*(?:!doctype|html\b|title\b|body\b)", visible, re.I):
         page = _Lead()
         page.feed(content)
         return page.title, " ".join([p for p in page.parts if p.strip()][:lines])
-    text = [line.strip() for line in content.splitlines() if line.strip()]
+    text = [line.strip() for line in visible.splitlines() if line.strip()]
     if text and text[0] == "---" and "---" in text[1:]:
         text = text[text.index("---", 1) + 1:]
     return (text[0].lstrip("# ") if text else "", " ".join(text[1:lines + 1]))
