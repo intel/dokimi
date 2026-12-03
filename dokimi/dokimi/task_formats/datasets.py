@@ -390,7 +390,7 @@ class ExploreTaskProbe:
         return Fingerprint(0.6 + 0.3 * paths, ("id", "query", "references[].path"))
 
     def describe(self, source: FileSource) -> Report:
-        from dokimi.explore.tasks import _task_from_data
+        from dokimi.explore.tasks import task_from_data
 
         data = source.data if isinstance(source.data, dict) else {}
         refs = [r for r in data.get("references", []) if isinstance(r, dict)]
@@ -398,7 +398,7 @@ class ExploreTaskProbe:
         report.set_parts({"instruction": bool(data.get("query")), "oracle": bool(refs),
                           "metadata": bool(data.get("product"))})
         try:
-            _task_from_data(data, source.path)
+            task_from_data(data, source.path)
         except (ValueError, KeyError, TypeError) as exc:
             report.problems.append(" ".join(str(exc).split())[:300])
         else:
