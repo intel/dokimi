@@ -34,6 +34,11 @@ def test_evaluate_grounding_aggregates():
     result = evaluate_grounding(answers, threshold=0.5)
     assert result["summary"]["n_evaluated"] == 2
     assert result["summary"]["grounding_score"]["n"] == 2
+    # Two scores: a Student-t interval clipped to [0, 1], not the percentile bootstrap of two points.
+    gs = result["summary"]["grounding_score"]
+    assert gs["method"] == "student_t"
+    assert (gs["lo"], gs["hi"]) == (0.0, 1.0)
+    assert gs["lo"] <= gs["mean"] <= gs["hi"]
     assert 0.0 <= result["summary"]["citation_rate"] <= 1.0
     assert result["schema_version"] == "grounding.v1"
     ids = {p["question_id"] for p in result["per_question"]}

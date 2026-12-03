@@ -394,6 +394,17 @@ def per_arm_block(values: Mapping[str, List[float]], errors: Mapping[str, int]) 
                    "errors": errors.get(name, 0)} for name, vals in values.items()}
 
 
+def paired_mean_fields(stats: Mapping[str, Any], arm_values: Sequence[float]) -> Dict[str, Any]:
+    """An arm's mean and count over the questions it and the baseline both scored, beside its ``delta_vs_baseline``.
+
+    Nothing when the arm has no delta (the baseline, no complete pair, a refused range), so the
+    fields never stand without a delta they agree with. ``avg_aggregate`` and ``n`` stay over every scored question.
+    """
+    if stats.get("delta_vs_baseline") is None or not arm_values:
+        return {}
+    return {"paired_avg_aggregate": round(mean_in_range(arm_values), 1), "paired_n": len(arm_values)}
+
+
 def split_outcomes(evaluations: Iterable[Any]) -> Tuple[List[Any], List[Any]]:
     """The answer rows and the ask rows of an evaluations list (``expected_outcome``).
 
