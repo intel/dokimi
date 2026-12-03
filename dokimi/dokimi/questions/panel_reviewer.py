@@ -16,14 +16,16 @@ from __future__ import annotations
 
 import logging
 import statistics
+import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from dokimi.artifacts import save_artifact
-from dokimi.llm import llm_call, extract_json_object
+from dokimi.llm import llm_call_with_usage, extract_json_object
 from dokimi.defaults import DEFAULT_GENERATOR_MODEL, DEFAULT_GENERATOR_PROVIDER
+from dokimi.spend import Spend, SpendCap
 
 logger = logging.getLogger(__name__)
 
@@ -158,7 +160,10 @@ class QuestionPanelReport:
 # ── Panel ─────────────────────────────────────────────────────────────────────
 
 class QuestionPanelReviewer:
-    """Run a panel of LLM reviewers on a list of questions."""
+    """Run a panel of LLM reviewers on a list of questions.
+
+    ``cap`` is the run's ``--max-usd`` limit, checked before each call; ``spend`` sums the calls' usage.
+    """
 
     def __init__(
         self,
@@ -166,11 +171,15 @@ class QuestionPanelReviewer:
         model: str = DEFAULT_GENERATOR_MODEL,
         provider: str = DEFAULT_GENERATOR_PROVIDER,
         concurrency: int = 6,
+        cap: Optional[SpendCap] = None,
     ):
         self.reviewers = reviewers or DEFAULT_REVIEWERS
         self.model = model
         self.provider = provider
         self.concurrency = concurrency
+        self.cap = cap
+        self.spend = Spend()
+        self._spend_lock = threading.Lock()
 
     def _build_prompt(self, reviewer: str, question: str, library_name: str) -> str:
         template = _REVIEWER_PROMPTS.get(reviewer, _REVIEWER_PROMPTS["domain_expert"])
@@ -181,10 +190,21 @@ class QuestionPanelReviewer:
             .replace("__ANCHORS__", _ANCHORS)
         )
 
+    def _call(self, prompt: str) -> Optional[str]:
+        """One metered model call: the cap is checked before it and the call's usage recorded after it."""
+        if self.cap is not None:
+            self.cap.before_call(self.model)
+        text, usage = llm_call_with_usage(prompt, model=self.model, provider=self.provider)
+        with self._spend_lock:
+            self.spend.add_call(usage)
+        if self.cap is not None:
+            self.cap.record(usage, self.model)
+        return text
+
     def _call_reviewer(self, reviewer: str, question: str, library_name: str) -> ReviewerVote:
         prompt = self._build_prompt(reviewer, question, library_name)
         try:
-            raw = llm_call(prompt, model=self.model, provider=self.provider)
+            raw = self._call(prompt)
             data = extract_json_object(raw)
             dims = _REVIEWER_PRIMARY_DIMS[reviewer]
             # Require all dims; missing dim counts as 0 (penalize incomplete response)
@@ -253,6 +273,12 @@ class QuestionPanelReviewer:
             for f in as_completed(futures):
                 votes.append(f.result())
         return self._aggregate(question, votes)
+
+    def review_prompts(self, questions: List[str], library_name: str, limit: Optional[int] = None) -> List[str]:
+        """Every reviewer prompt the run would send, built without a client (what a dry run prices)."""
+        if limit:
+            questions = questions[:limit]
+        return [self._build_prompt(r, q, library_name) for q in questions for r in self.reviewers]
 
     def review_questions(
         self,

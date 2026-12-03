@@ -11,12 +11,20 @@ import sys
 from pathlib import Path
 from typing import Any, Dict
 
-from dokimi import cli_flags
+from dokimi import cli_flags, spend_preview
 from dokimi.cli_model_ref import add_model_flag
+from dokimi.cli_types import positive_usd
+from dokimi.exit_codes import EXIT_FAILURE
 from dokimi.llm import ANSWER_PROVIDERS, CALLER_CHOICES
 from dokimi.commands._output import exit_on_rejected, exit_on_unwritable
 from dokimi.defaults import DEFAULT_GENERATOR_MODEL, DEFAULT_GENERATOR_PROVIDER
+from dokimi.spend import SpendCap, SpendCapReached
 from dokimi.utils import InputError, key_bytes, read_json_input, warn_recorded_self_judge
+
+# Reply tokens assumed per call for the --dry-run estimate and the --max-usd check before the first call.
+# A classification is a short JSON object; a panel vote is one score per dimension, a reason and flags.
+CLASSIFY_REPLY_TOKENS = 400
+REVIEW_REPLY_TOKENS = 800
 
 
 def _load_questions_json(path: str):
@@ -91,19 +99,31 @@ def cmd_questions_panel_review(args: argparse.Namespace) -> None:
     questions = [q for q in questions if q]  # drop empty strings
 
     output_path = Path(args.output) if args.output else Path(f"reports/{args.product}_question_panel.json")
+    cap = SpendCap(args.max_usd) if args.max_usd is not None else None
+    reviewer = QuestionPanelReviewer(
+        reviewers=reviewers, model=args.model,
+        provider=args.provider, concurrency=args.concurrency, cap=cap,
+    )
+    # Priced and refused before any client is built: a dry run or an over-cap estimate stops here.
+    if spend_preview.gate(reviewer.review_prompts(questions, args.product, args.limit), model=args.model,
+                          provider=args.provider, reply_tokens=REVIEW_REPLY_TOKENS,
+                          dry_run=args.dry_run, max_usd=args.max_usd):
+        return
+
     n_eff = min(len(questions), args.limit) if args.limit else len(questions)
     print(f"Panel review: {n_eff} questions × {len(reviewers)} reviewers → {n_eff * len(reviewers)} LLM calls")
     print(f"Reviewers: {', '.join(reviewers)} | Model: {args.provider}/{args.model}\n")
     warn_recorded_self_judge(recorded, [(args.model, args.provider)], "eval questions review",
                              roles=("generator", "reviewer"))
 
-    reviewer = QuestionPanelReviewer(
-        reviewers=reviewers, model=args.model,
-        provider=args.provider, concurrency=args.concurrency,
-    )
-    with exit_on_unwritable(output_path), exit_on_rejected("question_panel"):
-        report = reviewer.review_questions(questions, library_name=args.product,
-                                            output_path=output_path, limit=args.limit)
+    try:
+        with exit_on_unwritable(output_path), exit_on_rejected("question_panel"):
+            report = reviewer.review_questions(questions, library_name=args.product,
+                                                output_path=output_path, limit=args.limit)
+    except SpendCapReached as exc:  # the reviews so far are in the report file, written after each question
+        print(f"Error: the --max-usd cap was reached: {exc}; the report so far is at {output_path}",
+              file=sys.stderr)
+        sys.exit(EXIT_FAILURE)
 
     s = report.summary
     print(f"\n{'─'*55}")
@@ -206,17 +226,29 @@ def cmd_questions_analyze(args: argparse.Namespace) -> None:
     else:
         questions = [str(q) for q in raw]
 
+    cap = SpendCap(args.max_usd) if args.max_usd is not None else None
+    analyzer = QuestionQualityAnalyzer(
+        model=args.model,
+        provider=args.provider,
+        concurrency=args.concurrency,
+        cap=cap,
+    )
+    # Priced and refused before any client is built: a dry run or an over-cap estimate stops here.
+    if spend_preview.gate(analyzer.classify_prompts(questions, args.product), model=args.model,
+                          provider=args.provider, reply_tokens=CLASSIFY_REPLY_TOKENS,
+                          dry_run=args.dry_run, max_usd=args.max_usd):
+        return
+
     print(f"Analyzing {len(questions)} questions for '{args.product}'...")
     print(f"Model: {args.provider}/{args.model} | concurrency: {args.concurrency}\n")
     warn_recorded_self_judge(questions_data, [(args.model, args.provider)], "eval questions analyze",
                              roles=("generator", "reviewer"))
 
-    analyzer = QuestionQualityAnalyzer(
-        model=args.model,
-        provider=args.provider,
-        concurrency=args.concurrency,
-    )
-    report = analyzer.analyze(questions, library_name=args.product)
+    try:
+        report = analyzer.analyze(questions, library_name=args.product)
+    except SpendCapReached as exc:  # nothing is written before the report, so a stop here leaves no file
+        print(f"Error: the --max-usd cap was reached: {exc}", file=sys.stderr)
+        sys.exit(EXIT_FAILURE)
 
     # Print summary
     dist = report.difficulty_distribution
@@ -403,6 +435,11 @@ def register(eval_sub, positive_int) -> None:
         help="LLM model for classification",
     )
     analyze_q_p.add_argument("--concurrency", type=int, default=5, help="Parallel classification requests")
+    analyze_q_p.add_argument("--max-usd", type=positive_usd, default=None, dest="max_usd", metavar="X",
+                             help="Refuse before the first call when the estimated list-price cost is over this, or the model has no list price (USD, exit 3); a real run also stops at the cap mid-run (exit 1)")
+    cli_flags.add(analyze_q_p, "dry_run", "--dry-run", action="store_true", dest="dry_run",
+                  help="Price the classification calls at list prices and print the estimate; call no model, "
+                       "build no client, write nothing")
     analyze_q_p.set_defaults(func=cmd_questions_analyze)
 
     # questions refine
@@ -444,6 +481,11 @@ def register(eval_sub, positive_int) -> None:
                            help="Review calls in flight at once")
     panel_q_p.add_argument("--limit", type=positive_int, default=None,
                             help="Review only first N questions")
+    panel_q_p.add_argument("--max-usd", type=positive_usd, default=None, dest="max_usd", metavar="X",
+                           help="Refuse before the first call when the estimated list-price cost is over this, or the model has no list price (USD, exit 3); a real run also stops at the cap mid-run (exit 1)")
+    cli_flags.add(panel_q_p, "dry_run", "--dry-run", action="store_true", dest="dry_run",
+                  help="Price the review calls at list prices and print the estimate; call no model, "
+                       "build no client, write nothing")
     panel_q_p.set_defaults(func=cmd_questions_panel_review)
 
     from dokimi.commands import answer_formats

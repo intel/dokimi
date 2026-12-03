@@ -1,0 +1,72 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""Price a command's model calls at list prices before any is made: ``--dry-run`` and the ``--max-usd`` refusal.
+
+The prompts are built without a client, so the estimate and the refusal cost no model call and build no client.
+"""
+
+from __future__ import annotations
+
+import sys
+from decimal import Decimal
+from typing import Any, Sequence
+
+from dokimi.exit_codes import EXIT_INCONCLUSIVE
+
+
+def price_calls(prompts: Sequence[str], model: str, provider: str, reply_tokens: int) -> dict[str, Any]:
+    """Token counts and list-price cost of one call per prompt, priced before any call is made.
+
+    Each prompt is counted at four characters a token, and each reply is assumed to be ``reply_tokens``.
+    ``usd`` is ``None`` when any call has no list price: a cap cannot be enforced on it.
+    """
+    from dokimi.llm_pricing import list_cost_usd
+
+    prompt_tokens = [len(p) // 4 + 1 for p in prompts]
+    prices = [list_cost_usd(model, provider, tokens, reply_tokens) for tokens in prompt_tokens]
+    priced = [p for p in prices if p is not None]
+    usd = float(sum(Decimal(str(p)) for p in priced)) if len(priced) == len(prices) else None
+    return {"calls": len(prompts), "prompt_tokens": sum(prompt_tokens),
+            "reply_tokens": reply_tokens * len(prompts), "usd": usd}
+
+
+def estimate_line(est: dict[str, Any]) -> str:
+    usd = est["usd"]
+    price = f"~${usd:.6f} at list prices" if usd is not None else "no list price for this model"
+    n = est["calls"]
+    calls = {1: "one model call", 2: "two model calls"}.get(n, f"{n} model calls")
+    return f"Estimate: {calls}, ~{est['prompt_tokens']} prompt + {est['reply_tokens']} reply tokens, {price}"
+
+
+def cap_refusal(max_usd: float | None, est: dict[str, Any]) -> str | None:
+    """Why the run is refused before its first call under ``--max-usd``, or None when it may proceed."""
+    if max_usd is None or (est["usd"] is not None and est["usd"] <= max_usd):
+        return None
+    if est["usd"] is None:
+        return f"--max-usd {max_usd:g} cannot be enforced: the model has no list price"
+    return f"--max-usd {max_usd:g} stops it before the first call: the estimated cost (${est['usd']}) exceeds the cap"
+
+
+def gate(prompts: Sequence[str], *, model: str, provider: str, reply_tokens: int,
+         dry_run: bool, max_usd: float | None) -> bool:
+    """True when the command stops here: a dry run (exit 0), or a real run whose estimate is over ``max_usd``
+    (exit 3, no call made). False when the run may make its calls. A plain run is not priced at all."""
+    if not dry_run and max_usd is None:
+        return False
+    est = price_calls(prompts, model, provider, reply_tokens)
+    refusal = cap_refusal(max_usd, est)
+    if dry_run:
+        print(estimate_line(est))
+        if max_usd is not None:
+            print(f"Real run: refused before the first call (exit 3): {refusal}" if refusal else
+                  f"Real run: within --max-usd {max_usd:g}; the cap is still checked before each call "
+                  "(a stop mid-run exits 1)")
+        print("The estimate is not the bill. Dry run: no model was called and nothing was written.")
+        return True
+    if refusal:
+        print(estimate_line(est), file=sys.stderr)
+        print(f"Error: {refusal}; no call was made", file=sys.stderr)
+        sys.exit(EXIT_INCONCLUSIVE)
+    return False
+
