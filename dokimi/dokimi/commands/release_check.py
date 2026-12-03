@@ -11,6 +11,7 @@ from pathlib import Path
 
 from dokimi import cli_flags, cli_output
 from dokimi.artifacts import load_artifact, save_artifact, stamp
+from dokimi.commands._output import exit_on_unwritable
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE
 from dokimi.utils import InputError
 
@@ -25,7 +26,11 @@ def _check(args: Namespace) -> None:
     if args.out and args.out.resolve() == args.spec.resolve():
         raise InputError("--out would overwrite the specification")
     evidence = checks(spec, args.spec.resolve().parent)
-    data = save_artifact("release_check", evidence, args.out) if args.out else stamp("release_check", evidence)
+    if args.out:
+        with exit_on_unwritable(args.out):
+            data = save_artifact("release_check", evidence, args.out)
+    else:
+        data = stamp("release_check", evidence)
     statuses = set(data["actions"].values())
     if args.json:
         cli_output.emit_leaf("release check", data, status="partial" if "INCONCLUSIVE" in statuses else "complete",

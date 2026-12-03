@@ -74,6 +74,7 @@ ROLES: dict[tuple[str, str], str] = {
 
 # What a good file of a reader holds when `{}` is refused first: (command, option) -> text.
 GOOD_CONTENT: dict[tuple[str, str], str] = {
+    ("release check", "spec"): '{"schema_version":"release_check_spec.v1","product":"fixture","profile":"wheel"}',
     ("report eval", "--eval"): '{"evaluations": [{"question_id": "q1"}]}',
     ("report generate", "--eval"): '{"evaluations": [{"question_id": "q1"}]}',
     ("report generate", "--questions"): "[]",
