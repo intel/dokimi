@@ -12,7 +12,7 @@
     "dokimi_commit": {"type": ["string", "null"], "pattern": "^[0-9a-f]{40}(?![\\s\\S])", "description": "The envelope: the commit of the dokimi that saved this file (the PEP 610 record of a VCS install, else the HEAD of a source checkout); null when none is known, as for an install from an index. Absent from files saved before the envelope."},
     "summary": {
       "type": "object",
-      "description": "`grounding_score` (mean with a bootstrap CI, or null), `citation_rate`, `threshold` and `n_evaluated`."
+      "description": "`grounding_score` (mean with a 95% CI, Student-t clipped to [0, 1], or a percentile bootstrap without SciPy; null bounds when nothing was scored), `citation_rate`, `threshold` and `n_evaluated`."
     },
     "per_question": {
       "type": "array",
