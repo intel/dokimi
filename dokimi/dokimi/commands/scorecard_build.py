@@ -67,6 +67,8 @@ def _new_output(path: Path) -> None:
         path.mkdir(parents=True, exist_ok=False)
     except FileExistsError as exc:
         raise InputError("--out-dir must be a new directory") from exc
+    except OSError:
+        raise InputError(f"cannot create output directory {path}") from None
 
 
 def _build(args: Namespace) -> None:
