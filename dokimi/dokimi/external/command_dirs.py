@@ -106,3 +106,75 @@ def provided(track: tuple[list[int], list[str | None]], npx: re.Match, installs:
     here = cwd_at(track, npx.start())
     return {n for end, where, names in installs if here is not None and end <= npx.start() and _within(here, where)
             for n in names}
+
+
+def npx_provided(track: tuple[list[int], list[str | None]], npxs: list[re.Match], installs: list,
+                  removals: list[tuple[int, str | None, set[str]]]) -> list[set[str]]:
+    """For each ``npx`` match, the packages installed where it runs: ``installs`` less what an ``npm uninstall`` (or
+    ``pnpm remove``) took out of the same directory after them (``npx tsc`` after ``npm uninstall typescript``
+    fetches the unrelated ``tsc`` package; an uninstall aimed at another directory, ``--prefix tools``, leaves it).
+    One pass over the installs, removals and ``npx`` calls in order, keeping the packages present per directory."""
+    events = sorted([(end, 0, where, names) for end, where, names in installs]
+                    + [(end, 1, where, names) for end, where, names in removals]
+                    + [(m.start(), 2, i, None) for i, m in enumerate(npxs)], key=lambda e: e[:2])
+    present: dict[str | None, set[str]] = {}
+    out: list[set[str]] = [set() for _ in npxs]
+    for _, kind, where, names in events:
+        if kind == 0:
+            present.setdefault(where, set()).update(names)
+        elif kind == 1:
+            present.setdefault(where, set()).difference_update(names)
+        else:
+            out[where] = provided(track, npxs[where], [(0, there, kept) for there, kept in present.items()])
+    return out
+
+
+LOCATION_OPTIONS = frozenset({"--prefix", "--dir", "-C", "--workspace", "-w", "--workspaces", "--filter", "-F"})
+
+
+def installs_here(call: str, pnpm: bool = False) -> bool:
+    """Whether an ``npm``/``pnpm`` install puts its packages where a later ``npx`` finds them: one aimed at another
+    directory or workspace (``--prefix tools``, ``--dir``, ``-C``, ``--workspace``, ``--filter``) does not.
+    pnpm's ``-w`` is a flag for the workspace root, not a target."""
+    try:
+        words = shlex.split(call)
+    except ValueError:  # an unbalanced quote: the words as written
+        words = call.split()
+    targets = LOCATION_OPTIONS - ({"-w"} if pnpm else set())
+    here = (".", "./")  # the current directory is where ``npx`` runs
+    for i, w in enumerate(words):
+        name, eq, value = w.partition("=")
+        if name in targets and name.startswith("--") and eq:
+            if value not in here:
+                return False
+        elif w in targets and (i + 1 >= len(words) or words[i + 1] not in here):
+            return False
+    return True
+
+
+def install_dir(call: str) -> str | None:
+    """The directory a ``--prefix``/``--dir``/``-C`` install targets, or None when it names none."""
+    try:
+        words = shlex.split(call)
+    except ValueError:  # an unbalanced quote: the words as written
+        words = call.split()
+    try:
+        raw = shlex.split(call, posix=False)  # the words with their quotes, to tell ``'$X'`` from ``$X``
+    except ValueError:
+        raw = words
+    for i, w in enumerate(words):
+        name, eq, value = w.partition("=")
+        if name in ("--prefix", "--dir") and eq:
+            return _literal(value, raw[i].partition("=")[2] if len(raw) == len(words) else value)
+        if w in ("--prefix", "--dir", "-C") and i + 1 < len(words):
+            return _literal(words[i + 1], raw[i + 1] if len(raw) == len(words) else words[i + 1])
+    return None
+
+
+def _literal(value: str, written: str) -> str | None:
+    """``value`` as a directory: one that was written quoted or escaped (``'$X'``, ``\\$X``) and starts with ``$`` or
+    ``~`` is a literal relative name, kept apart from a variable root by a leading ``./``."""
+    value = value.removeprefix("./").rstrip("/")
+    if value.startswith(("~", "$")) and not written.startswith(("~", "$", '"$')):
+        value = "./" + value
+    return value or None

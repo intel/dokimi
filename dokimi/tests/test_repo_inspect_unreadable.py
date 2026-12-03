@@ -182,7 +182,9 @@ def test_8_directory_manifest(tmp_path, manifest):
     (tmp_path / "AGENTS.md").write_text("x")
     (tmp_path / manifest).mkdir(parents=True)
     rep = inspect_repo(WorkTree(tmp_path))
-    assert any(c["path"] == manifest for c in rep["capabilities"]) or any(manifest in n for n in rep["not_observed"])
+    assert any(c["path"] == manifest and c["risk"] == "high" for c in rep["capabilities"]), rep["capabilities"]
+    assert rep["risk"] == "high", rep["risk"]
+    assert any(manifest in n for n in rep["not_observed"]), rep["not_observed"]
 
 
 @FIFO

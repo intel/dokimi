@@ -29,3 +29,19 @@ def test_an_uninstall_aimed_at_another_directory_leaves_the_root_typescript():
 def test_a_dry_run_uninstall_leaves_typescript_installed():
     """``npm uninstall --dry-run typescript`` removes nothing, so ``npx tsc`` stays covered."""
     assert not _tsc_found("npm install typescript@5.9.3\nnpm uninstall --dry-run typescript\nnpx tsc\n")
+
+
+def test_many_installs_removals_and_npx_calls_stay_linear():
+    """Each ``npx`` reads the packages present per directory, not every install against every removal."""
+    import time
+
+    n = 800
+    script = "".join(f"npm install pkg{i}\nnpm uninstall other{i}\nnpx tool{i}\n" for i in range(n))
+    start = time.perf_counter()
+    found = _findings_in([("run.sh", script)])
+    assert time.perf_counter() - start < 1.0
+    assert any("npx tool" in msg for _, msg in found), found
+
+
+def test_a_reinstall_after_an_uninstall_covers_npx_tsc_again():
+    assert not _tsc_found("npm install typescript@5.9.3\nnpm uninstall typescript\nnpm install typescript@5.9.3\nnpx tsc\n")

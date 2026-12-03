@@ -179,7 +179,7 @@ def _inspected(inspect_repo, tree, args: argparse.Namespace) -> dict:
     from dokimi.repos.source import SourceArgumentError
 
     try:
-        return inspect_repo(tree, large=args.large_bytes, index=_code_index(args.index))
+        return inspect_repo(tree, large=args.large_bytes, index=code_index_for(args.index))
     except SourceArgumentError as exc:  # #1271: a directory that cannot be listed is bad input, exit 2
         raise InputError(str(exc)) from exc
 

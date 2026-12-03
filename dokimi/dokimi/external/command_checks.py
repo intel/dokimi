@@ -42,7 +42,7 @@ from typing import Iterator, Sequence
 
 from dokimi.skills.loader import VENDORED_DIR_NAMES
 
-from .command_dirs import cwd_at, cwds, join_dir, provided
+from .command_dirs import cwd_at, cwds, install_dir, installs_here, join_dir, npx_provided
 from .lookalikes import readings
 from .skill_markdown import code_spans
 from .unlisted import recorder
@@ -140,7 +140,6 @@ PNPM = re.compile(r"(?<![\w.-])pnpm" + _pnpm_options(PNPM_VALUE_OPTIONS) + r"[ \
 PNPM_DLX = re.compile(
     r"(?<![\w.-])(?:pnpm(" + _pnpm_options(PNPM_VALUE_OPTIONS | {"--package", "-p"}) + r")[ \t]+dlx|pnpx)\b" + WORDS)
 # options that install somewhere other than the directory the next ``npx`` runs in
-LOCATION_OPTIONS = frozenset({"--prefix", "--dir", "-C", "--workspace", "-w", "--workspaces", "--filter", "-F"})
 # A program ``npx`` runs that an install in the same file provides: ``tsc`` is the ``typescript`` package's, so
 # ``pkg@1.2.3`` applied to ``tsc`` would name another package.
 BIN_PROVIDERS = {"tsc": "typescript", "tsserver": "typescript"}
@@ -392,54 +391,6 @@ def _installs(call: str) -> bool:
                 or flags.get("--bin-links") == "false" or (omits_dev and any(on(name) for name in DEV_ONLY)))
 
 
-def _installs_here(call: str, pnpm: bool = False) -> bool:
-    """Whether an ``npm``/``pnpm`` install puts its packages where a later ``npx`` finds them: one aimed at another
-    directory or workspace (``--prefix tools``, ``--dir``, ``-C``, ``--workspace``, ``--filter``) does not.
-    pnpm's ``-w`` is a flag for the workspace root, not a target."""
-    try:
-        words = shlex.split(call)
-    except ValueError:  # an unbalanced quote: the words as written
-        words = call.split()
-    targets = LOCATION_OPTIONS - ({"-w"} if pnpm else set())
-    here = (".", "./")  # the current directory is where ``npx`` runs
-    for i, w in enumerate(words):
-        name, eq, value = w.partition("=")
-        if name in targets and name.startswith("--") and eq:
-            if value not in here:
-                return False
-        elif w in targets and (i + 1 >= len(words) or words[i + 1] not in here):
-            return False
-    return True
-
-
-def _install_dir(call: str) -> str | None:
-    """The directory a ``--prefix``/``--dir``/``-C`` install targets, or None when it names none."""
-    try:
-        words = shlex.split(call)
-    except ValueError:  # an unbalanced quote: the words as written
-        words = call.split()
-    try:
-        raw = shlex.split(call, posix=False)  # the words with their quotes, to tell ``'$X'`` from ``$X``
-    except ValueError:
-        raw = words
-    for i, w in enumerate(words):
-        name, eq, value = w.partition("=")
-        if name in ("--prefix", "--dir") and eq:
-            return _literal(value, raw[i].partition("=")[2] if len(raw) == len(words) else value)
-        if w in ("--prefix", "--dir", "-C") and i + 1 < len(words):
-            return _literal(words[i + 1], raw[i + 1] if len(raw) == len(words) else words[i + 1])
-    return None
-
-
-def _literal(value: str, written: str) -> str | None:
-    """``value`` as a directory: one that was written quoted or escaped (``'$X'``, ``\\$X``) and starts with ``$`` or
-    ``~`` is a literal relative name, kept apart from a variable root by a leading ``./``."""
-    value = value.removeprefix("./").rstrip("/")
-    if value.startswith(("~", "$")) and not written.startswith(("~", "$", '"$')):
-        value = "./" + value
-    return value or None
-
-
 def _unpinned_dlx(head: str | None, rest: str) -> list[str]:
     """``pnpm dlx``: a ``--package``/``-p`` selection before ``dlx`` names the package, as one after it does."""
     try:
@@ -613,20 +564,11 @@ def _without_printed(code: str) -> str:
     return "".join(mask)
 
 
-def _without_removed(installs: list, removals: list[tuple[int, str | None, set[str]]], before: int) -> list:
-    """``installs`` less the packages an ``npm uninstall`` (or ``pnpm remove``) took out of the same directory after
-    them and before ``before``: ``npx tsc`` after ``npm uninstall typescript`` fetches the unrelated ``tsc`` package,
-    while an uninstall aimed at another directory (``--prefix tools``) leaves it."""
-    return [(end, where, names - {n for gone, there, removed in removals if end < gone <= before and there == where
-                                  for n in removed})
-            for end, where, names in installs]
-
-
 def _command_dir(track: tuple[list[int], list[str | None]], m: re.Match, pnpm: bool) -> str | None:
     """The directory an ``npm``/``pnpm`` call at ``m`` works on: the one in force there, or its ``--prefix``/``--dir``/
     ``-C`` target; None where that cannot be followed or a ``--workspace``/``--filter`` names another place."""
-    base, here = cwd_at(track, m.start()), _installs_here(m.group(0), pnpm)
-    target = None if here else _install_dir(m.group(0))
+    base, here = cwd_at(track, m.start()), installs_here(m.group(0), pnpm)
+    target = None if here else install_dir(m.group(0))
     root = target if target and target.startswith(("~", "$")) else None  # a root, as ``cd $P`` records it
     return base if here else (root or (join_dir(base, target) if base and target else None))
 
@@ -655,8 +597,9 @@ def _unpinned_at(code: str) -> list[tuple[int, str, int, list[str]]]:
               for m in PNPM.finditer(code)]
     found += [(m.start(2), "pnpm", m.end(2), [f"pnpm {n}" for n in _unpinned_dlx(*m.groups())])
               for m in PNPM_DLX.finditer(code)]
-    found += [(m.start(1), "npx", m.end(1), [f"npx {n}" for n in _unpinned_npx(m.group(1), installed=provided(track, m, _without_removed(installs, removals, m.start())))])
-              for m in NPX.finditer(code)]
+    npxs = list(NPX.finditer(code))
+    for m, have in zip(npxs, npx_provided(track, npxs, installs, removals), strict=True):
+        found.append((m.start(1), "npx", m.end(1), [f"npx {n}" for n in _unpinned_npx(m.group(1), installed=have)]))
     return found
 
 
