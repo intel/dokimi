@@ -2,8 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import json
+import os
 import shutil
 from functools import partial
+from pathlib import Path
 
 import httpx
 import pytest
@@ -88,8 +90,8 @@ def test_as_pasted_quickstart_preserves_shell_state(tmp_path, spec, expected):
 
 
 @pytest.mark.parametrize("shell, name, check", [
-    ("cmd", "quickstart.cmd", "if errorlevel 1 exit /b %errorlevel%"),
-    ("powershell", "quickstart.ps1", "if (-not $?) { exit 1 }"),
+    ("cmd", "quickstart.cmd", 'if not "%errorlevel%"=="0" exit /b %errorlevel%'),
+    ("powershell", "quickstart.ps1", None),
 ])
 def test_windows_quickstart_runs_both_published_snippets_in_one_shell(tmp_path, spec, shell, name, check):
     spec["quickstart"]["shell"] = shell
@@ -100,12 +102,17 @@ def test_windows_quickstart_runs_both_published_snippets_in_one_shell(tmp_path, 
         if argv[0] == shell:
             if shell == "powershell":
                 assert "-Command" in argv and "-File" not in argv
+                assert "EndBlock.Statements" in argv[-1]
             scripts.append((cwd / name).read_text(encoding="utf-8-sig"))
         return process.Completed(tuple(argv), 0)
 
     assert checks(spec, tmp_path, runner=run)["actions"]["1"] == "PASS"
     [script] = scripts
-    assert script.index('printf "ready" > output') < script.index(check) < script.index('test "$(cat output)"')
+    install = script.index('printf "ready" > output')
+    quickstart = script.index('test "$(cat output)"')
+    assert install < quickstart
+    if check is not None:
+        assert install < script.index(check) < quickstart
 
 
 @pytest.mark.parametrize("status, expected", [(200, "PASS"), (404, "FAIL"), (403, "INCONCLUSIVE"), (503, "INCONCLUSIVE")])
@@ -198,8 +205,6 @@ def test_bad_source_url_is_input_error_before_any_checks(tmp_path, spec, monkeyp
 
 @pytest.mark.parametrize("alias", ["direct", "symlink", "hardlink", "rejected"])
 def test_report_cannot_replace_or_remove_a_local_source(tmp_path, spec, monkeypatch, capsys, alias):
-    import os
-
     out = tmp_path / "report.json"
     evidence = tmp_path / "guide.md"
     if alias == "direct":
@@ -264,8 +269,6 @@ def test_release_check_keeps_host_proxy_and_locale(tmp_path, spec, monkeypatch):
 
 @pytest.mark.skipif(not shutil.which("sh"), reason="this quickstart documents a POSIX shell")
 def test_quickstart_does_not_pick_up_host_venv_commands(tmp_path, spec, monkeypatch):
-    import os
-
     parent = tmp_path / "parent-venv"
     host_bin = parent / "bin"
     host_bin.mkdir(parents=True)
@@ -280,9 +283,6 @@ def test_quickstart_does_not_pick_up_host_venv_commands(tmp_path, spec, monkeypa
 
 
 def test_retirement_install_and_import_use_the_fresh_interpreter(tmp_path, spec):
-    import os
-    from pathlib import Path
-
     commands = []
 
     def run(argv, *, cwd, **kwargs):
@@ -296,3 +296,34 @@ def test_retirement_install_and_import_use_the_fresh_interpreter(tmp_path, spec)
     for interpreter, cwd in commands:
         suffix = "Scripts/python.exe" if os.name == "nt" else "bin/python"
         assert interpreter == cwd / "venv" / suffix
+
+
+@pytest.mark.parametrize("shell", ["cmd", "powershell"])
+@pytest.mark.skipif(os.name != "nt", reason="requires a native Windows shell")
+def test_windows_quickstart_stops_at_nonzero_exit(tmp_path, spec, shell):
+    if not shutil.which(shell):
+        pytest.skip(f"{shell} is unavailable")
+    spec["quickstart"]["shell"] = shell
+    spec["retirements"] = []
+    (tmp_path / "guide.md").write_text(
+        '```\npython -c "import sys; sys.exit(4)"\npython -c "print(1)"\n```\n\n```\npython -c "print(2)"\n```\n',
+        encoding="utf-8",
+    )
+    assert checks(spec, tmp_path)["actions"]["1"] == "FAIL"
+
+
+def test_cmd_quickstart_checks_each_complete_command(tmp_path, spec):
+    spec["quickstart"]["shell"] = "cmd"
+    spec["retirements"] = []
+    (tmp_path / "guide.md").write_text('```\nfirst ^\nmore\nsecond\n```\n\n```\nthird\n```\n', encoding="utf-8")
+    scripts = []
+
+    def run(argv, *, cwd, **kwargs):
+        if argv[0] == "cmd":
+            scripts.append((cwd / "quickstart.cmd").read_text(encoding="utf-8"))
+        return process.Completed(tuple(map(str, argv)), 0)
+
+    assert checks(spec, tmp_path, runner=run)["actions"]["1"] == "PASS"
+    [script] = scripts
+    assert "first ^\nmore\nif" in script
+    assert "\nsecond\nif" in script

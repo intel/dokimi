@@ -30,6 +30,23 @@ _ENV_ERROR = re.compile(
 )
 _RETIRED = re.compile(r"deprecat|retir|archiv|replac|supersed|formerly", re.I)
 _WARNING = re.compile(r"\b\w*Warning:")
+_CMD_GUARD = 'if not "%errorlevel%"=="0" exit /b %errorlevel%'
+_CMD_GROUP = re.compile(r"^(?:\(|if\b|for\b|else\b)", re.I)
+_CMD_QUOTED = re.compile(r'\^.|"[^"]*"')
+_RUN_POWERSHELL = """
+$text = [IO.File]::ReadAllText('quickstart.ps1')
+$tokens = $null
+$parseErrors = $null
+$root = [System.Management.Automation.Language.Parser]::ParseInput($text, [ref]$tokens, [ref]$parseErrors)
+if ($parseErrors) { throw ($parseErrors | Out-String) }
+$guard = '; if (-not $?) { exit 1 }'
+foreach ($statement in ($root.EndBlock.Statements | Sort-Object { $_.Extent.EndOffset } -Descending)) {
+    $text = $text.Insert($statement.Extent.EndOffset, $guard)
+}
+$ErrorActionPreference = 'Stop'
+& ([scriptblock]::Create($text))
+if (-not $?) { exit 1 }
+"""
 
 
 def checks(spec: dict[str, Any], base: Path, *, runner: process.Runner = process.run) -> dict[str, Any]:
@@ -121,18 +138,40 @@ def _quickstart_command(commands: list[str], workspace: Path, env: process.Env,
     selected = shell or ("cmd" if os.name == "nt" else "sh")
     if selected == "cmd":
         script = workspace / "quickstart.cmd"
-        script.write_text("\nif errorlevel 1 exit /b %errorlevel%\n".join([*commands, ""]), encoding="utf-8")
+        script.write_text(_cmd_script(commands), encoding="utf-8")
         argv = ["cmd", "/d", "/s", "/c", script.name]
     elif selected == "powershell":
         script = workspace / "quickstart.ps1"
-        script.write_text("\nif (-not $?) { exit 1 }\n".join([*commands, ""]), encoding="utf-8-sig")
+        script.write_text("\n".join(commands), encoding="utf-8-sig")
         # Run the published commands in memory, as when pasted into a session.
-        argv = ["powershell", "-NoProfile", "-NonInteractive", "-Command",
-                "& ([scriptblock]::Create([IO.File]::ReadAllText('quickstart.ps1'))); if (-not $?) { exit 1 }"]
+        argv = ["powershell", "-NoProfile", "-NonInteractive", "-Command", _RUN_POWERSHELL]
     else:
         argv = [selected, "-e", "-c", "\n".join(commands)]
     result = runner(argv, cwd=workspace, env=env, timeout=600)
     _require_success(result, "documented install and quickstart")
+
+
+def _cmd_script(commands: list[str]) -> str:
+    """Check status between logical lines without interrupting continuations or groups."""
+    lines = ["@echo off"]
+    continued = ""
+    depth = 0
+    for line in "\n".join(commands).splitlines():
+        lines.append(line)
+        carets = len(line) - len(line.rstrip("^"))
+        if carets % 2:
+            continued += line[:-1]
+            continue
+        syntax = _CMD_QUOTED.sub("", continued + line).lstrip(" @")
+        continued = ""
+        if syntax.startswith(")"):
+            depth = max(0, depth - 1)
+            syntax = syntax[1:].lstrip()
+        if syntax.rstrip().endswith("(") and _CMD_GROUP.match(syntax):
+            depth += 1
+        if line.strip() and depth == 0:
+            lines.append(_CMD_GUARD)
+    return "\n".join([*lines, ""])
 
 
 def _require_success(result: process.Completed, name: str) -> None:
