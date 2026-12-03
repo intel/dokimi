@@ -212,3 +212,25 @@ def test_task_fingerprint_mismatch_keeps_metering_and_skips_checker(task, tmp_pa
     first, second = data["sessions"]
     assert first["reason"] == "task files changed during the session" and first["cost_usd"] == 0.25
     assert second["reason"] == "task files changed after checker controls" and second["cost_usd"] is None
+
+
+@pytest.mark.parametrize("timed_out_control", ["good", "wrong"])
+def test_control_timeout_is_not_a_checker_verdict(task, monkeypatch, timed_out_control):
+    from dokimi.agent_run import controls
+
+    oracle = task.solution_dir / "solve.sh"
+    oracle.parent.mkdir()
+    oracle.write_text("good", encoding="utf-8")
+    (task.path / "controls/wrong/solve.sh").write_text("wrong", encoding="utf-8")
+
+    class Docker:
+        def run(self, subject, *, output_dir):
+            name = (subject.solution_dir / "solve.sh").read_text(encoding="utf-8")
+            timed_out = name == timed_out_control
+            passed = name == "good" and not timed_out
+            return HarnessResult("docker-oracle", subject.name, [], 124 if timed_out else 0, 0, float(passed), passed)
+
+    monkeypatch.setattr(controls.shutil, "which", lambda name: name)
+    monkeypatch.setattr(controls, "create_harness", lambda name, **kwargs: Docker())
+    [row] = check_controls([task], "docker")["tasks"]
+    assert row["status"] == row[timed_out_control] == "INCONCLUSIVE"
