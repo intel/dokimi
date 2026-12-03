@@ -26,6 +26,7 @@ from dokimi.artifacts import validate_artifact
 from dokimi.novelty import client as client_mod
 from dokimi.personas import generator as generator_mod
 from dokimi.skill_coverage import SkillCoverageError
+from dokimi.spend import Spend
 
 GROUPS = Path(__file__).resolve().parent / "fixtures" / "tool_preference" / "groups.json"
 PERSONA = {"id": "hpc_dev", "name": "HPC Developer", "description": "Writes parallel loops.",
@@ -185,8 +186,8 @@ def test_skill_coverage_refused_cap_json_is_budget_stopped_and_exits_3(tmp_path,
 def test_skill_coverage_a_failed_run_json_exits_1_with_the_error_in_reason(tmp_path, monkeypatch, capsys,
                                                                            priced):
     class Client:
-        def cost_summary(self):
-            return {"usd": 0.0, "llm_calls": 0}
+        def spend(self):
+            return Spend()
 
     def broken(*_a, **_k):
         raise SkillCoverageError("the model returned no requirements")
@@ -264,16 +265,19 @@ def test_tools_preference_input_error_json_names_its_help_as_the_next_step(monke
 class _Spent:
     """A mocked client that reports the calls it made: the cost the document must keep."""
 
-    def __init__(self, usd: float, calls: int):
-        self.usd, self.calls = usd, calls
+    def __init__(self, usd: float, calls: int, unpriced: int = 0):
+        self._spend = Spend(spent_usd=usd, calls=calls, unpriced_calls=unpriced)
+
+    def spend(self):
+        return self._spend
 
     def cost_summary(self):
-        return {"usd": self.usd, "llm_calls": self.calls}
+        return {"usd": self._spend.usd, "llm_calls": self._spend.calls}
 
 
-def _full_coverage_run(monkeypatch, usd: float, calls: int) -> None:
+def _full_coverage_run(monkeypatch, usd: float, calls: int, unpriced: int = 0) -> None:
     """Every stage of skill-coverage is mocked: the two paid calls are reported, nothing is computed."""
-    monkeypatch.setattr(coverage_cmd, "_client", lambda _args: _Spent(usd, calls))
+    monkeypatch.setattr(coverage_cmd, "_client", lambda _args: _Spent(usd, calls, unpriced))
     monkeypatch.setattr(sc, "extract_requirements", lambda *_a, **_k: ([], 0, 0))
     monkeypatch.setattr(sc, "map_requirements", lambda *_a, **_k: [])
     monkeypatch.setattr(sc, "coverage_report", lambda *_a, **_k: {"coverage": []})
@@ -313,6 +317,32 @@ def test_skill_coverage_a_write_failure_after_the_calls_keeps_their_cost(tmp_pat
     assert "disk full" in doc["error"]["message"]
     assert doc["cost"]["spent_usd"] == 0.02 and doc["cost"]["calls"] == 2
     assert doc["next"] == []  # the calls were paid: no free step is offered for them
+
+
+@pytest.mark.parametrize("stop", ["complete", "budget", "write"])
+def test_skill_coverage_json_keeps_priced_spend_when_a_call_is_unpriced(tmp_path, monkeypatch, capsys,
+                                                                      priced, stop):
+    from dokimi import artifacts
+    from dokimi.spend import SpendCapReached
+
+    _full_coverage_run(monkeypatch, usd=0.01, calls=2, unpriced=1)
+
+    def capped(*_a, **_k):
+        raise SpendCapReached("unpriced call")
+
+    extra = []
+    if stop == "budget":
+        monkeypatch.setattr(sc, "map_requirements", capped)
+    elif stop == "write":
+        monkeypatch.setattr(artifacts, "save_artifact", _write_fails)
+        extra = ["--out", str(tmp_path / "map.json")]
+    code, doc = _cli(monkeypatch, capsys, "eval", "skill-coverage", str(_skill(tmp_path)),
+                     str(_evals(tmp_path)), "--json", "--max-usd", "1", *extra)
+
+    assert code == {"complete": 0, "budget": 1, "write": 2}[stop]
+    assert doc["cost"]["spent_usd"] == 0.01
+    assert doc["cost"]["calls"] == 2 and doc["cost"]["priced"] is False
+    assert doc["cost"]["remaining_usd"] is None
 
 
 def test_tools_preference_a_write_failure_after_the_calls_keeps_their_cost(monkeypatch, capsys, tmp_path):

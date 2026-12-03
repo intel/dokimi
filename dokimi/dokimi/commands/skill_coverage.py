@@ -170,8 +170,9 @@ def _coverage(args: argparse.Namespace) -> dict:
     client = _client(args)
 
     def cost() -> dict:
-        summary = client.cost_summary()
-        return cli_output.cost_of(spent_usd=summary["usd"], calls=summary["llm_calls"], cap_usd=args.max_usd)
+        spend = client.spend()
+        return cli_output.cost_of(spent_usd=spend.spent_usd, calls=spend.calls, cap_usd=args.max_usd,
+                                  priced=not spend.unpriced_calls if spend.calls else None)
 
     try:
         requirements, requirements_dropped, requirements_unusable = extract_requirements(skill, client)
