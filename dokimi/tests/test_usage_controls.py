@@ -377,6 +377,34 @@ def test_controlled_coverage_checks_labels_on_excluded_tasks(task, tmp_path, mon
     assert "1 problem(s)" in output.err
 
 
+@pytest.mark.parametrize("alias", ["hard", "rejected"])
+def test_controls_report_output_cannot_alias_a_task_file(task, tmp_path, monkeypatch, alias):
+    from dokimi import cli
+    from dokimi.agent_run import controls
+
+    checker = task.path / "check.py"
+    output = tmp_path / "output" / "eval-controls.json"
+    output.parent.mkdir()
+    if alias == "hard":
+        try:
+            output.hardlink_to(checker)
+        except (NotImplementedError, OSError):
+            pytest.skip("hard links unavailable")
+    else:
+        _make_symlink(output.with_suffix(".json.rejected"), checker)
+    original = checker.read_bytes()
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("control output alias was accepted")
+
+    monkeypatch.setattr(controls, "check_controls", unexpected)
+    monkeypatch.setattr("sys.argv", ["dokimi", "eval", "check", str(task.path), "--controls",
+                                     "--out-dir", str(output.parent)])
+    with pytest.raises(SystemExit, match="2"):
+        cli.main()
+    assert checker.read_bytes() == original
+
+
 @pytest.mark.parametrize("option", [
     ["--docker", "/custom/docker"], ["--image", "custom-image"], ["--rebuild-image"],
     ["--warm"], ["--arm", "base"], ["-j", "2"], ["--allow-unsupported"], ["--timeout", "build=120"],

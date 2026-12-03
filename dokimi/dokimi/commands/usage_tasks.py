@@ -49,7 +49,7 @@ def configure_controls_options(parser: ArgumentParser) -> None:
 
 
 def control_check(args: Namespace) -> None:
-    from dokimi.agent_run.controls import check_controls
+    from dokimi.agent_run.controls import check_controls, refuse_control_output
 
     if args.schema_only or args.fail_on:
         raise InputError("--controls cannot be combined with --schema-only or --fail-on")
@@ -58,8 +58,7 @@ def control_check(args: Namespace) -> None:
             raise InputError(f"{opt} is for the self-check, which --controls skips")
     tasks = _control_tasks(args)
     path = Path(args.out) / "eval-controls.json"
-    if any(path.resolve().is_relative_to(task.path) for task in tasks):
-        raise InputError("--out-dir must be outside the task directories")
+    refuse_control_output(path, [task.path for task in tasks], "--out-dir")
     data = save_artifact("eval_controls", check_controls(tasks, args.mode or "host"), path)
     statuses = {row["status"] for row in data["tasks"]}
     if args.json:

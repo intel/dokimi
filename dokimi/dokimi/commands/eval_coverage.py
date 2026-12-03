@@ -44,7 +44,7 @@ def _below(report: dict, floors: list[tuple[str, float]]) -> list[str]:
     return out
 
 
-def _refuse_out_over_input(args: argparse.Namespace, root: Path, task_dirs: list[Path]) -> None:
+def _refuse_out_over_input(args: argparse.Namespace, root: Path) -> None:
     """Exit 2 when ``--out`` cannot be resolved (a symlink loop) or would overwrite an input or the sibling."""
     from dokimi.eval_coverage import input_files
 
@@ -55,21 +55,10 @@ def _refuse_out_over_input(args: argparse.Namespace, root: Path, task_dirs: list
         inputs = {Path(args.graph).resolve(), *input_files(root)}
         if args.controls_report:
             inputs.add(Path(args.controls_report).resolve())
-        resolved_outputs = {p.resolve() for p in outputs}
-        task_dirs = [p.resolve() for p in task_dirs] if args.controls_report else []
-        # Sibling removal targets the link itself; writing can target the resolved path.
-        locations = resolved_outputs | {p.parent.resolve() / p.name for p in outputs}
-        touches_task = any(p.is_relative_to(task) for task in task_dirs for p in locations)
-        # save_artifact can update a hard-linked file in place through an outside alias.
-        linked_output = bool(task_dirs) and any(p.is_file() and p.stat().st_nlink > 1 for p in resolved_outputs)
-        clobbers = bool(resolved_outputs & inputs)
+        clobbers = any(p.resolve() in inputs for p in outputs)
     except (OSError, RuntimeError, ValueError) as exc:  # a symlink loop: Python 3.11/3.12 raise RuntimeError
         print(f"Error: cannot resolve {args.out}: {exc}", file=sys.stderr)
         sys.exit(EXIT_USAGE)
-    if touches_task:
-        raise InputError("--out must be outside the task directories when using --controls-report")
-    if linked_output:
-        raise InputError("--out and its rejected sibling must not be hard-linked when using --controls-report")
     if clobbers:
         raise InputError(f"--out would overwrite an input file: {args.out}")
 
@@ -120,7 +109,11 @@ def _measure(args: argparse.Namespace) -> dict:
     if not evals:
         raise InputError(f"no evals.json rows or tasks under {root}")
     if args.out:
-        _refuse_out_over_input(args, root, [root / e.id for e in evals if e.source == "task"])
+        _refuse_out_over_input(args, root)
+        if args.controls_report:
+            from dokimi.agent_run.controls import refuse_control_output
+
+            refuse_control_output(Path(args.out), [root / e.id for e in evals if e.source == "task"], "--out")
     label_catalog = evals
     controls = None
     if args.controls_report:

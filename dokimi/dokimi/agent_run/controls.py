@@ -57,6 +57,25 @@ def _check_control_link(path: Path, task: Path) -> None:
         raise _UnsafeControlLink(f"cannot fingerprint task symbolic link: {path.relative_to(task)}") from exc
 
 
+def refuse_control_output(path: Path, tasks: list[Path], option: str) -> None:
+    """Keep the report and rejected sibling from changing any task fingerprint."""
+    if not tasks:
+        return
+    destinations = (path, path.with_name(path.name + ".rejected"))
+    try:
+        resolved = {p.resolve() for p in destinations}
+        # Sibling removal targets the link itself; writing can target the resolved path.
+        locations = resolved | {p.parent.resolve() / p.name for p in destinations}
+        touches_task = any(p.is_relative_to(task.resolve()) for task in tasks for p in locations)
+        linked = any(p.is_file() and p.stat().st_nlink > 1 for p in resolved)
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise InputError(f"cannot resolve {option} {path}: {exc}") from exc
+    if touches_task:
+        raise InputError(f"{option} must be outside the task directories")
+    if linked:
+        raise InputError(f"{option} and its rejected sibling must not be hard-linked")
+
+
 def source_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
     sources = {tag: sum(row.get("source") == tag and row["status"] == "PASS" for row in rows)
                for tag in TASK_SOURCES}
