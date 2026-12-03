@@ -102,3 +102,14 @@ def test_github_own_reads_only_actions_name_that_reads_as_an_action():
     assert github_own("actions/cache", False, "") is None  # a candidate holds it, or a root actions/ does
     assert github_own("owner/cache", True, "") is None
     assert github_own("actions/cache/sub", True, "") is None
+
+
+def test_actions_name_a_workflow_configures_as_a_branch_is_ok(tmp_path):
+    """A branch named `actions/<name>` in a workflow's branch filter is `ok`, not GitHub's unused Action."""
+    wf = "on:\n  push:\n    branches: ['actions/update']\njobs:\n  t:\n    runs-on: x\n    steps:\n      - run: echo\n"
+    files = {".github/workflows/ci.yml": wf, ".github/actions/x/action.yml": "runs: {using: composite, steps: []}\n",
+             ".github/AGENTS.md": "Work on `actions/update`, not `actions/other`.\n"}
+    got = _by_file(_scan(tmp_path, "Work on `actions/update`.\n", files))
+    for where in ("AGENTS.md", ".github/AGENTS.md"):
+        assert got[(where, "actions/update")] == ("ok", "branch filter of on.push (.github/workflows/ci.yml:3)")
+    assert got[(".github/AGENTS.md", "actions/other")][0] == "unresolved"

@@ -2148,7 +2148,11 @@ link `tools` to a directory, or `tools/sub/gone` where `tools/sub` is a director
 through such a link) is judged as a path even when a step uses it, so a
 stale path still fails, below such a link as below a real directory (`tools/ exists but tools/gone does not`); a directory found only
 beside the guidance file does not count. A name only in a `run:` script
-does not count, and an Action no step uses is judged as any other path. When
+does not count, and an Action no step uses is judged as any other path, except a
+two-part `actions/<name>` (GitHub's own Action) no candidate holds, outside a root
+`actions/`: it is `unresolved` (`may name GitHub's own Action actions/<name>, which
+no workflow here uses`, plus the notes below), `ok` when it is a configured branch
+(below), and never a `fail` under a `.github/actions/` beside it. When
 one of those workflows or local actions was not read (too big, binary, a dangling
 link), an `owner/name` the tree does not hold, outside a root directory (or a link to one), that no
 read file uses keeps its `unresolved` (`tried ...`) or `fail` (`<dir>/ exists but
