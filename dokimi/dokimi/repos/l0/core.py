@@ -19,6 +19,7 @@ from typing import Any
 
 from ...text_spans import HEREDOC_WORD, dequote_word
 from ..project_markers import MAKEFILE_NAMES, PYTHON_MANIFESTS
+from ..shell_split import substitution_end
 from ..source import GitTree, RepoTree, SourceError
 from . import branches, own_repo, workflows
 from .gitignore import GitIgnore, Rule
@@ -338,21 +339,21 @@ class Scan:
         return [x for x in self.by_name.get(name, []) if not is_dir or self._is_dir(x)]
 
     def _submodule_or_action(self, name: str, cands: list[str]) -> tuple[str, str] | None:
-        """``unresolved`` for a path into a submodule, else ``ok`` for a used Action no candidate holds, else ``None``.
+        """``unresolved`` for a submodule path, else ``ok`` for a used Action, else :func:`.workflows.github_own` read by :meth:`_as_branch`.
 
         The Action is one a workflow step uses as ``uses: <name>@<ref>``, named here without the ref, or as a
         local ``uses: ./<name>`` (a claim ``./<name>`` finds only a local use, ``<name>`` either, see :func:`.workflows.local_key`); the
         submodule verdict comes first, as the snapshot does not hold what the name may be there. A name
         whose directory the tree holds at the root (``tools/gone`` beside ``tools/`` or a link ``tools`` to one) is a path.
         """
-        sub = self.submodule_of(cands)
-        if sub:
+        if sub := self.submodule_of(cands):
             return "unresolved", f"inside the submodule {sub}, which this snapshot does not hold"
-        used = None
-        if self._reads_as_action(name, cands):
+        used, as_action = None, self._reads_as_action(name, cands)
+        if as_action:
             users = workflows.action_users(self)
             used = users.get(workflows.local_key(name)) if name.startswith("./") else users.get(name) or users.get(workflows.local_key(name))
-        return ("ok", f"used by {used}") if used else None
+        own = None if used else workflows.github_own(name, as_action, self._unread_note(name, cands))
+        return ("ok", f"used by {used}") if used else own and self._as_branch(name, own)
 
     def _as_branch(self, name: str, verdict: tuple[str, str]) -> tuple[str, str]:
         """``ok`` for an ``unresolved`` path a name or pattern of :mod:`.branches` names, else ``verdict``.
@@ -725,25 +726,22 @@ def logical_lines(lines: list[tuple[int, str]]) -> list[tuple[int, str]]:
 
 def _substitutions(text: str) -> str:
     """``$(...)``, ``${...}`` and backtick substitutions -> ``$_``, so each stays inside its word."""
-    out, i = [], 0
+    out, i, padded = [], 0, text + ")"  # a ``$(`` that only the added ``)`` closes is unclosed
     while i < len(text):
-        c = text[i]
-        if c == "$" and text.startswith(("$(", "${"), i):
-            close = ")" if text[i + 1] == "(" else "}"
-            depth, j = 0, i + 1
-            while j < len(text):
-                depth += text[j] == text[i + 1]
-                depth -= text[j] == close
-                j += 1
-                if depth == 0:
-                    break
-            if depth == 0:
-                out.append("$_")
-                i = j
-                continue
-        elif c == "`" and text.find("`", i + 1) > 0:
+        c, end = text[i], 0  # ``end``: the index past a closed substitution, 0 for none
+        if c == "$" and text.startswith("$(", i):
+            end = substitution_end(padded, i + 2)
+        elif c == "$" and text.startswith("${", i):
+            depth, end = 0, i + 1
+            while end < len(text) and (end == i + 1 or depth):
+                depth += (text[end] == "{") - (text[end] == "}")
+                end += 1
+            end = end if depth == 0 else 0
+        elif c == "`":
+            end = text.find("`", i + 1) + 1
+        if 0 < end <= len(text):
             out.append("$_")
-            i = text.find("`", i + 1) + 1
+            i = end
             continue
         out.append(c)
         i += 1
