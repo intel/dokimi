@@ -399,7 +399,7 @@ jobs:
           if-no-files-found: ignore
 
   tasks-check:
-    name: repo tasks check ${{ matrix.task }}
+    name: repo tasks check
     needs: validate
     if: needs.validate.outputs.tasks != '[]'
     runs-on: ${{ inputs.runs-on }}
