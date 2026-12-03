@@ -23,7 +23,7 @@
         }
       }
     },
-    "tasks": {"$ref": "#/$defs/texts", "minItems": 1}
+    "tasks": {"type": "array", "$ref": "#/$defs/texts", "minItems": 1}
   },
   "$defs": {
     "texts": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}}
