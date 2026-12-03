@@ -282,7 +282,7 @@ def _section_agentic(data: Dict[str, Any]) -> List[str]:
     ]
     for arm_name, s in agentic_stats.items():
         lines.append(
-            f"| `{arm_name}` | {fmt.percent(s.get('tool_use_rate', 0))} | "
+            f"| `{fmt.cell(arm_name)}` | {fmt.percent(s.get('tool_use_rate', 0))} | "
             f"{fmt.fixed(s.get('avg_tool_calls', 0))} | {fmt.percent(s.get('skill_load_rate'))} | "
             f"{fmt.fixed(s.get('avg_iterations', 0))} | {s.get('n', 0)} |"
         )
@@ -317,7 +317,7 @@ def _section_selection(data: Dict[str, Any]) -> List[str]:
     ]
     for arm_name, s in selection.items():
         lines.append(
-            f"| `{arm_name}` | {fmt.percent(s.get('selection_accuracy'))} | {fmt.percent(s.get('recall'))} | "
+            f"| `{fmt.cell(arm_name)}` | {fmt.percent(s.get('selection_accuracy'))} | {fmt.percent(s.get('recall'))} | "
             f"{fmt.percent(s.get('precision'))} | {fmt.percent(s.get('recall_any'))} | {fmt.percent(s.get('multi_load_rate'))} | "
             f"{fmt.percent(s.get('misroute_rate'))} | {fmt.percent(s.get('false_trigger_rate'))} | "
             f"{s.get('n_positive', 0)}/{s.get('n_negative', 0)} | {s.get('n', 0)} | "
