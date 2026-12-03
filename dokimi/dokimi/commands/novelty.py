@@ -15,16 +15,13 @@ import argparse
 import json
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 from dokimi.commands.inputs import placebo_text_for_arms_or_exit
 from dokimi.commands.novelty_run import (attach_panel, exit_if_analyze_partial,
                                          judge2_client, panel_clients, save_panel_verdicts, stamp,
                                          usable_cache_dir)
 from dokimi.utils import InputError
-
-if TYPE_CHECKING:
-    from dokimi.novelty.tiers import RunSettings
+from dokimi.commands.novelty_flags import arms_from_spec, bundle_from_args, settings_from_args
 
 
 def cmd_novelty_analyze(args: argparse.Namespace) -> None:
@@ -46,8 +43,8 @@ def cmd_novelty_analyze(args: argparse.Namespace) -> None:
 
     from dokimi.commands.novelty_budget import print_estimate_only, print_run_estimate
 
-    artifact_bundle = _bundle_from_args(args)
-    settings = _settings(args)
+    artifact_bundle = bundle_from_args(args)
+    settings = settings_from_args(args)
     record = settings.tier_record()
     if record:
         print(f"Tier `{args.tier}`: " + ", ".join(
@@ -63,7 +60,7 @@ def cmd_novelty_analyze(args: argparse.Namespace) -> None:
     cache_dir = usable_cache_dir(args.cache_dir)
     print_run_estimate(args, settings, artifact_bundle.text, cost.estimate_usd)
 
-    placebo_text = placebo_text_for_arms_or_exit(args.placebo_text, _arms(args.arms))
+    placebo_text = placebo_text_for_arms_or_exit(args.placebo_text, arms_from_spec(args.arms))
     extractor, answerer, judge = cost.clients(args)
     panel = panel_clients(args, cost.client)
     judge2 = judge2_client(args, answerer, judge, cost.client, panel)
@@ -73,7 +70,7 @@ def cmd_novelty_analyze(args: argparse.Namespace) -> None:
         name=artifact_bundle.name,
         description=artifact_bundle.description,
         frontmatter=artifact_bundle.frontmatter,
-        arms=_arms(args.arms),
+        arms=arms_from_spec(args.arms),
         budgets=tuple(args.budgets),
         concurrency=args.concurrency,
         allow_self_judge=args.allow_self_judge,
@@ -93,7 +90,7 @@ def cmd_novelty_analyze(args: argparse.Namespace) -> None:
         raise InputError(str(exc)) from exc
     except (ExtractionError, ValueError) as exc:  # a model failure under way
         raise SystemExit(str(exc)) from None
-    out_dir = Path(args.out_dir) if args.out_dir else _default_dir(args.artifact)
+    out_dir = Path(args.out_dir) if args.out_dir else default_dir(args.artifact)
     out_json = Path(args.out_json) if args.out_json else out_dir / "novelty.json"
     exit_if_analyze_partial(result, out_json)  # a run the cap stopped keeps what it paid for
     stamp(result.artifact, args, result.measure_result, answerer=answerer, judge=judge, judge2=judge2)
@@ -128,9 +125,9 @@ def cmd_novelty_atoms(args: argparse.Namespace) -> None:
     from dokimi.novelty.report import cap_warning
     from dokimi.novelty.spans import segment, span_summary
 
-    artifact_bundle = _bundle_from_args(args)
-    settings = _settings(args)
-    extractor = cost.client(args.extract_model or args.model, args.provider, "extractor", args)
+    artifact_bundle = bundle_from_args(args)
+    settings = settings_from_args(args)
+    extractor = cost.client(args.extract_model or args.model, args.extract_provider or args.provider, "extractor", args)
     spans = segment(artifact_bundle.text)
     cap = settings.values["max_atoms"]
     extraction = ExtractionReport()
@@ -147,7 +144,7 @@ def cmd_novelty_atoms(args: argparse.Namespace) -> None:
     partial = extraction.partial  # a cap that stopped extraction keeps what it read
     if settings.values["verify_faithfulness"] and partial is None:
         partial = verify_or_partial(sample, spans, extractor)
-    out = Path(args.out) if args.out else _default_dir(args.artifact) / "atoms.json"
+    out = Path(args.out) if args.out else default_dir(args.artifact) / "atoms.json"
     save_atoms_run(atoms, spans, out, partial, extractor=extractor.model,
                    extractor_provider=extractor.provider, cap=cap,
                    bundle=artifact_bundle.summary(), extraction=extraction, sample=sample)
@@ -177,8 +174,8 @@ def cmd_novelty_probe(args: argparse.Namespace) -> None:
         raise InputError(verdict.message)
     for note in verdict.notes:
         print(note, file=sys.stderr)
-    settings = _settings(args)
-    placebo_text = placebo_text_for_arms_or_exit(args.placebo_text, _arms(args.arms))
+    settings = settings_from_args(args)
+    placebo_text = placebo_text_for_arms_or_exit(args.placebo_text, arms_from_spec(args.arms))
     extractor, answerer, judge = cost.clients(args)
     panel = panel_clients(args, cost.client)
     warn_answer_key(saved, answerer, judge)
@@ -202,7 +199,7 @@ def cmd_novelty_probe(args: argparse.Namespace) -> None:
     try:
         result = run_measurement(
             atoms, probe_set.probes, verdict.text, answerer=answerer, judge=judge,
-            arms=_arms(args.arms), concurrency=args.concurrency,
+            arms=arms_from_spec(args.arms), concurrency=args.concurrency,
             allow_self_judge=args.allow_self_judge, seed=args.seed,
             placebo_text=placebo_text, framing=args.context_framing,
             panel=panel, aggregate=args.judge_aggregate,
@@ -218,7 +215,7 @@ def cmd_novelty_probe(args: argparse.Namespace) -> None:
     )
     attach_panel(payload, result, args.judge_aggregate, answerer.model)
     stamp(payload, args, result, answerer=answerer, judge=judge, judge2=judge2)
-    out = Path(args.out) if args.out else _default_dir(args.artifact) / "probes.json"
+    out = Path(args.out) if args.out else default_dir(args.artifact) / "probes.json"
     # A run the cap stopped keeps the answers it paid for, as a partial result (and exits).
     save_probe_measure(payload, out, result)
     print(f"OK Saved {len(result.runs)} probe runs: {out}")
@@ -395,44 +392,7 @@ def cmd_novelty_view(args: argparse.Namespace) -> None:
         print(shares_text)
 
 
-def _bundle_from_args(args: argparse.Namespace):
-    """Resolve `--artifact` to a bundle, with the note that keeps a cheap run honest."""
-    from dokimi.novelty.bundle import load_bundle
-
-    try:
-        artifact_bundle = load_bundle(
-            args.artifact,
-            include_resources=args.include_resources,
-            roles=tuple(args.resource_roles) if args.resource_roles else None,
-            max_file_words=args.max_file_words,
-            max_total_words=args.max_resource_words,
-        )
-    except (OSError, ValueError, RecursionError) as exc:
-        raise InputError(f"cannot load --artifact {args.artifact}: {exc}") from exc
-    note = artifact_bundle.coverage_note()
-    if note:
-        print(f"NOTE: {note}", file=sys.stderr)
-    return artifact_bundle
-
-
-def _settings(args: argparse.Namespace) -> RunSettings:
-    """The run settings these flags resolve to; a flag the command lacks is unset."""
-    from dokimi.novelty.tiers import FLAG_DEFAULTS, resolve_settings
-
-    return resolve_settings(getattr(args, "tier", None), {
-        flag: getattr(args, flag, default) for flag, default in FLAG_DEFAULTS.items()})
-
-
-def _arms(spec: str) -> tuple[str, ...]:
-    from dokimi.novelty.measure import parse_arms
-
-    try:
-        return parse_arms(spec)
-    except ValueError as exc:
-        raise InputError(str(exc)) from exc
-
-
-def _default_dir(ref: str) -> Path:
+def default_dir(ref: str) -> Path:
     """Where results land when the caller named no output path."""
     return Path("results/novelty") / _safe(ref)
 

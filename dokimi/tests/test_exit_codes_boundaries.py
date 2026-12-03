@@ -20,7 +20,7 @@ from pathlib import Path
 import pytest
 
 from dokimi import cli
-from dokimi.commands import benchmark, evaluate
+from dokimi.commands import _shared, benchmark
 from dokimi.eval import arms_run
 from dokimi.records import RecordError
 from dokimi.repos import SourceError
@@ -365,7 +365,7 @@ def test_repo_manifest_read_that_fails_in_git_keeps_exit_1(command, tmp_path, mo
 
     repo = tmp_path / "repo"
     repo.mkdir()
-    monkeypatch.setattr("dokimi.commands.repo._load_manifest", failing_load)
+    monkeypatch.setattr("dokimi.commands.repo.manifest_for_tree", failing_load)
     extra = [*REACH_ARGS[:-1], str(tmp_path / "reach-out")] if command == "reach" else []
     err = _expect_exit(monkeypatch, capsys, 1, *_leaf(command), str(repo), *extra)
     assert "git show failed" in err
@@ -381,7 +381,7 @@ def test_repo_reach_plan_scenario_read_that_fails_in_git_keeps_exit_1(tmp_path, 
 
     repo = tmp_path / "repo"
     repo.mkdir()
-    monkeypatch.setattr("dokimi.commands.repo._load_manifest", lambda tree, args, **kwargs: SimpleNamespace())
+    monkeypatch.setattr("dokimi.commands.repo.manifest_for_tree", lambda tree, args, **kwargs: SimpleNamespace())
     monkeypatch.setattr("dokimi.repos.reach.probe_files", lambda tree, manifest, profile: ["AGENTS.md"])
     monkeypatch.setattr("dokimi.repos.reach.followable", lambda tree, files: (files, {}, []))
     monkeypatch.setattr("dokimi.repos.reach.shadow_for", failing_shadow)
@@ -405,7 +405,7 @@ def test_repo_reach_from_saved_git_read_that_fails_keeps_exit_1(tmp_path, monkey
     monkeypatch.setattr("dokimi.commands.repo_reach._saved_reach_inputs",
                         lambda args: (SimpleNamespace(name="claude-code"), SimpleNamespace(), {"scenarios": []}))
     monkeypatch.setattr("dokimi.repos.open_source", lambda source, cache: SimpleNamespace(sha="a" * 40))
-    monkeypatch.setattr("dokimi.commands.repo._load_manifest", lambda tree, args, **kwargs: SimpleNamespace(id="m"))
+    monkeypatch.setattr("dokimi.commands.repo.manifest_for_tree", lambda tree, args, **kwargs: SimpleNamespace(id="m"))
     monkeypatch.setattr("dokimi.repos.receipt.check_saved_reach", failing_check)
     err = _expect_exit(monkeypatch, capsys, 1, "repo", "reach", str(repo), "--from", str(saved))
     assert "git show failed" in err
@@ -534,7 +534,7 @@ class _NoLibraries:
 
 
 def test_batch_with_no_known_library_exits_2(monkeypatch, capsys):
-    monkeypatch.setattr(benchmark, "_load_registry", lambda args: _NoLibraries())
+    monkeypatch.setattr(benchmark, "load_registry", lambda args: _NoLibraries())
     _argv(monkeypatch, "benchmark", "batch", "--libraries", "no-such-library")
     with refusal() as exc:
         cli.main()
@@ -553,10 +553,10 @@ class _OneLibrary:
 
 def test_preflight_unknown_doc_source_format_exits_2(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("OPENAI_API_KEY", "test")
-    monkeypatch.setattr(benchmark, "_load_registry", lambda args: _OneLibrary())
+    monkeypatch.setattr(benchmark, "load_registry", lambda args: _OneLibrary())
     _argv(monkeypatch, "benchmark", "preflight", "--library", "onetbb",
           "--doc-source", "bogus:docs", "--out-dir", str(tmp_path / "out"),
-          "--provider", "openai", "--judge-provider", "openai", "--judge-model", "judge-x")
+          "--model", "openai/gpt-6.1-sol", "--judge", "openai/judge-x")
     with refusal() as exc:
         cli.main()
     assert exc.code == 2
@@ -572,9 +572,9 @@ def test_preflight_refuses_a_local_doc_source_path_that_does_not_exist(tmp_path,
     if exists:
         docs.mkdir()
     monkeypatch.setenv("OPENAI_API_KEY", "test")
-    monkeypatch.setattr(benchmark, "_load_registry", lambda args: _OneLibrary())
+    monkeypatch.setattr(benchmark, "load_registry", lambda args: _OneLibrary())
     _argv(monkeypatch, "benchmark", "preflight", "--library", "onetbb", "--doc-source", f"{prefix}{docs}",
-          "--out-dir", str(tmp_path / "out"), "--provider", "openai", "--judge-provider", "openai", "--judge-model", "judge-x")
+          "--out-dir", str(tmp_path / "out"), "--model", "openai/gpt-6.1-sol", "--judge", "openai/judge-x")
     if exists:
         cli.main()
         assert "Preflight OK" in capsys.readouterr().out
@@ -591,9 +591,9 @@ def test_external_content_walkthrough_states_the_exit_of_a_preflight_without_key
     doc = Path(__file__).resolve().parents[1] / "docs" / "external-content.md"
     stated = int(re.search(r"It exited (\d+) here because no API keys were set", doc.read_text(encoding="utf-8")).group(1))
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-    monkeypatch.setattr(benchmark, "_load_registry", lambda args: _OneLibrary())
+    monkeypatch.setattr(benchmark, "load_registry", lambda args: _OneLibrary())
     _argv(monkeypatch, "benchmark", "preflight", "--library", "onetbb", "--out-dir", str(tmp_path / "out"),
-          "--provider", "openai", "--judge-provider", "openai", "--judge-model", "judge-x")
+          "--model", "openai/gpt-6.1-sol", "--judge", "openai/judge-x")
     with refusal() as exc:
         cli.main()
     assert exc.code == stated
@@ -653,18 +653,49 @@ def test_trigger_set_no_text_refused_before_any_rewrite_call(tmp_path, monkeypat
     # The set is refused on its second question; the first must not have been sent to the rewrite model.
     rewrite_calls = []
     monkeypatch.setattr("dokimi.llm.llm_call", lambda *args, **kwargs: rewrite_calls.append(1) or "rewritten")
+    monkeypatch.setattr("dokimi.commands.catalog.is_litellm_route", lambda _: pytest.fail("looked up a provider"))
     spec = _trigger_questions(tmp_path, [
         {"id": "1", "text": "perf shows low IPC", "metadata": {"skill_under_test": "linux-perf"}},
         {"id": "2", "metadata": {"skill_under_test": "linux-perf"}},
     ])
     _argv(monkeypatch, "eval", "triggers", "generate", "--catalog", str(_skill_root(tmp_path)),
-          "--questions", spec, "--rewrite", "--model", "m", "--out", str(tmp_path / "o.json"))
+          "--questions", spec, "--rewrite", "--model", "groq/llama", "--out", str(tmp_path / "o.json"))
     with refusal() as exc:
         cli.main()
     assert exc.code == 2
     assert "has no text" in capsys.readouterr().err
     assert rewrite_calls == []
     assert not (tmp_path / "o.json").exists()
+
+
+@pytest.mark.parametrize(("model_ref", "model", "provider", "routes"), [
+    ("groq/llama-3.3-70b-versatile", "llama-3.3-70b-versatile", "groq", ["groq"]),
+    ("huggingface/org/model", "huggingface/org/model", "huggingface", ["huggingface"]),
+    ("meta-llama/llama", "meta-llama/llama", "openai", ["meta-llama"]),
+    ("openai/org/model", "org/model", "openai", []),
+])
+def test_trigger_rewrite_resolves_the_model_once_after_validation(model_ref, model, provider, routes, tmp_path, monkeypatch):
+    calls = []
+    lookups = []
+    monkeypatch.setattr("dokimi.llm.llm_call", lambda *a, **kwargs: calls.append(kwargs) or "I see low IPC")
+
+    def is_route(prefix):
+        lookups.append(prefix)
+        return prefix in {"groq", "huggingface"}
+
+    monkeypatch.setattr("dokimi.commands.catalog.is_litellm_route", is_route)
+    spec = _trigger_questions(tmp_path, [
+        {"id": str(i), "text": "perf shows low IPC", "metadata": {"skill_under_test": "linux-perf"}} for i in range(2)
+    ])
+    _argv(monkeypatch, "eval", "triggers", "generate", "--catalog", str(_skill_root(tmp_path)),
+          "--questions", spec, "--rewrite", "--model", model_ref, "--out", str(tmp_path / "o.json"))
+    cli.main()
+    assert lookups == routes
+    assert calls == [{"model": model, "provider": provider}] * 2
+    if model_ref == "openai/org/model":
+        from dokimi.llm import resolve_model
+
+        assert resolve_model(**calls[0]) == resolve_model("org/model", "openai") == model_ref
 
 
 def test_trigger_set_file_without_labels_is_valid_and_its_questions_stay_unlabelled(tmp_path, monkeypatch, capsys):
@@ -767,7 +798,7 @@ def test_missing_ragas_extra_keeps_its_base_exit(monkeypatch):
     monkeypatch.setattr(importlib.util, "find_spec", without_ragas)
     message = "RAGAS meta-evaluation needs the ragas extra: pip install 'dokimi[ragas]'"
     with refusal() as exc:
-        evaluate._require_ragas()
+        _shared.require_ragas()
     assert exc.code == 1
     assert message in exc.err
 

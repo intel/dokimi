@@ -2,6 +2,7 @@
 depends_on:
   - dokimi/dokimi/repos/**
   - dokimi/dokimi/commands/repo.py
+  - dokimi/dokimi/commands/_shared.py
   - dokimi/dokimi/commands/repo_reach.py
   - dokimi/dokimi/commands/repo_run.py
   - dokimi/dokimi/schemas/repo_*.json
@@ -650,7 +651,8 @@ calls; `null` when the harness wrote no result record.
 message id, as `trace inspect` reads it): everything start-up loaded plus the
 task, so two arms that differ only in guidance differ there by what start-up
 loaded of it. It is `null` when the trace has no main-thread call with
-`usage`, when the first call's usage reports none of the three counts (only
+`usage`, when the first main-thread call has no `usage` (a later call's prompt is never
+substituted), when the first call's usage reports none of the three counts (only
 `output_tokens`), and for a trace format that carries none (`text`).
 
 `result.json` `process` holds what the framework counts in the events, the
@@ -2303,7 +2305,11 @@ the repository cannot fix:
 - `.dokimi/scan.toml` in the tree is the repository's own setting. `identifiers = "fail"` restores
   failing on a missing identifier. Each `[[ignore]]` entry (`pattern`, an fnmatch on the claim text;
   optional `kind`; a required `reason`) turns a matching claim that is not `ok` into
-  `unresolved_ignored`. The report's `scan_config` block lists each entry with its hit count, and a
+  `unresolved_ignored`. That claim stays in the `unresolved` class; `counts`, `by_file`, `by_kind`,
+  `by_source` and `summary.claims` of the `--json` document add `ignored`, how many of the `unresolved`
+  claims are `unresolved_ignored` (absent when none is), the console line reads
+  `unresolved 2 (1 ignored)` and `report summary` shows `claims.ignored 1`, so `unresolved` minus
+  `ignored` is what is still open. The report's `scan_config` block lists each entry with its hit count, and a
   file with any error (bad TOML, an unknown key, also inside an `[[ignore]]`, an `[[ignore]]` without a
   `reason`, a non-list `ignore`) is a warning that discards every setting in it and keeps the defaults, and
   makes the scan `incomplete`, so `--fail-on fail` exits 1 until the file is fixed. An ignore applies to the claims of
@@ -2996,8 +3002,10 @@ CI for a repository: `.github/workflows/repo-eval.yml` is a reusable workflow
 that runs the no-LLM checks on the caller's checkout and needs no secret.
 
 - `validate` runs `eval check --schema-only` and gates the other two jobs; `scan` runs `repo scan`
-  (report only: the claim counts and failing claims go to the job summary, the
-  `repo_readiness.v1` report to an artifact); `tasks-check` runs `eval check`
+  (report only: the claim counts, the failing claims and the unresolved claims that are not ignored go to the job summary, the
+  `repo_readiness.v1` report to an artifact; a failing claim is a `warn` finding and an unresolved one an `info` finding,
+  so `--format annotations` emits it as a `::notice` and `--format sarif` as a `note`, and neither changes a count or an exit code;
+  a claim `unresolved_ignored` by `.dokimi/scan.toml` is no finding); `tasks-check` runs `eval check`
   for each selected task in a job of its own (docker; the image is built from the
   manifest's Dockerfile), and uploads `check.json` and the grade logs. If the job is
   cancelled by its `timeout-minutes` before the check finishes, the Summary step

@@ -91,6 +91,11 @@
           },
           "retrieval_hit": {
             "description": "Whether retrieval put at least one document into the context-arm prompt (dokimi.records, from the answer's retrieved_docs and doc_source); null when the record has no context arm. Read by the trust gate."
+          },
+          "expected_outcome": {
+            "description": "The question's expected outcome, copied from the question record: `answer` or `ask` (dokimi.eval.ask_outcome). Written on every row by the rubric judges; an evaluation from before the field existed is `answer`.",
+            "type": "string",
+            "enum": ["answer", "ask"]
           }
         }
       }

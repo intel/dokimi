@@ -277,8 +277,12 @@ then is the judge. With no judge flags and the default answerer, that is
 `atoms` and the `shorten` adjudicator differ: there `--model` is the extractor (or the
 retention adjudicator), not the model under measurement, and it defaults to the judge model,
 `anthropic/claude-sonnet-5-5`. A plain `atoms` run therefore has the extractor and the judge on
-one model: pass `--extract-model` of another family there (with `--provider` when it is not
+one model: pass `--extract-model` of another family there (`PROVIDER/MODEL` when it is not
 Anthropic's).
+
+With an explicit OpenRouter judge, use `--extract-model openrouter/anthropic/MODEL`
+for an Anthropic model served by OpenRouter. The shorter `anthropic/MODEL` selects
+Anthropic directly and prints a warning. The same applies to `openai/MODEL`.
 
 `analyze` checks the extractor against the judge before it spends anything; `probe` checks the
 model that wrote the saved answer key (the atoms file's `extractor`) against the judge. The same model,
@@ -292,14 +296,14 @@ prints the warning only. The warning does not refuse the run.
 
 To clear the warning, give the extractor a different family from the judge. `probe` reads the key
 from the saved atoms file, so its own `--extract-model` does not clear it: pick another judge, or
-write the atoms file again with another `atoms --extract-model` (and `--provider`). Here the
+write the atoms file again with another `atoms --extract-model PROVIDER/MODEL`. Here the
 extractor is Anthropic's, the judge OpenAI's:
 
 ```bash
 python cli.py skill novelty analyze --artifact skill:path/to/skill \
-    --model claude-opus-5-5 --provider anthropic \
-    --judge-model gpt-6.1-sol --judge-provider openai \
-    --extract-model claude-haiku-5-5 --extract-provider anthropic
+    --model anthropic/claude-opus-5-5 \
+    --judge openai/gpt-6.1-sol \
+    --extract-model anthropic/claude-haiku-5-5
 ```
 
 With two vendors available, one role must share a family with another. Keep the judge and the
@@ -316,7 +320,7 @@ original single judge was the most lenient of all, so its added shares sat at or
 bottom of the panel's range. `analyze` and `probe` take a panel:
 
 ```bash
-python cli.py skill novelty probe --artifact skill:path/to/skill --atoms atoms.json     --model grok-4.6 --provider openrouter     --judge openrouter/openai/gpt-6-luna --judge openrouter/anthropic/claude-sonnet-5     --judge openrouter/moonshotai/kimi-k3 --judge-aggregate median
+python cli.py skill novelty probe --artifact skill:path/to/skill --atoms atoms.json     --model openrouter/grok-4.6     --judge openrouter/openai/gpt-6-luna --judge openrouter/anthropic/claude-sonnet-5     --judge openrouter/moonshotai/kimi-k3 --judge-aggregate median
 ```
 
 - `--judge PROVIDER/MODEL`, repeated, is the panel. It replaces `--judge-model` and
@@ -362,12 +366,12 @@ for what each output means.
 
 ```bash
 python cli.py skill novelty analyze --artifact skill:path/to/skill \
-    --model claude-opus-5-5 --provider anthropic \
-    --judge-model gpt-6.1-sol --judge-provider openai [--include-resources]
+    --model anthropic/claude-opus-5-5 \
+    --judge openai/gpt-6.1-sol [--include-resources]
 ```
 
 With no `--judge-model`/`--judge-provider`, the judge is `anthropic/claude-sonnet-5-5`
-whatever `--provider` is; a Bedrock-only run adds `--judge-provider amazon-bedrock`.
+whatever the answerer's provider is; a Bedrock-only run adds `--judge-provider amazon-bedrock`.
 `--judge-provider` alone takes the default judge that runs on that provider; when none
 does (measuring `claude-sonnet-5-5` with `--judge-provider amazon-bedrock`, or the
 default `gpt-6.1-sol` with `--judge-provider openai`) the run exits and asks for
@@ -631,7 +635,7 @@ entry point alone would judge that skill on 1.2% of itself, and its "dead tokens
 would be dominated by spans whose only job is to name a file nobody read.
 
 ```bash
-python cli.py skill novelty analyze --artifact skill:path/to/skill --model M --judge-model J \
+python cli.py skill novelty analyze --artifact skill:path/to/skill --model openai/gpt-6.1-sol --judge anthropic/claude-sonnet-5-5 \
     --include-resources                       # measure the bundle
     # --resource-roles reference pattern      # or only some of it
     # --max-file-words 4000 --max-resource-words 20000
@@ -918,7 +922,7 @@ on the gold: `rescore_lexical_row(row, gold)` in `dokimi.novelty.all_vs_all` giv
 corrected gold, ties included, and keeps a row with no content word unscored. A saved run can be rescored from them for corrected gold labels (one gold per row), split by
 query set half, or compared query by query with another run (`catalog routing-compare`, below). The model arm's rows are `model.noise.per_query` (`query`, `gold`, `picks`, `n_correct`), also kept
 with one repeat. A run
-with any failed model call writes the result and exits non-zero. The saved file records the
+with any failed model call writes the result and exits 1, also when `--max-usd` stopped it. The saved file records the
 field rule under `field` (`include_disabled`, `include_invalid`, `keep_copies_under`, the `competitors` and what was
 `left_out`, which also names each skill left out for a conflicting name or a spec error, and `spec_warnings`, one
 `{skill, length, limit, message}` per kept skill whose description is over 1024 characters); a single-artifact run
@@ -994,7 +998,7 @@ research runs and for any run you may repeat. `--cache-dir` keeps only the reten
 **A routing run stopped by `--max-usd` keeps what it paid for.** `skill routing --model`, single
 artifact or `catalog routing`, writes the result of the calls made before the cap (or a call with no
 known price) stopped it, prints the summary and `cost` lines, and exits 3 with the
-cap message and the path of the file (1 for a `permanent_error` stop). The file carries
+cap message and the path of the file (1 for a `permanent_error` stop, and for an all-vs-all run with a failed model call, whose message then ends with `N of M model call(s) failed, so this exits 1`). The file carries
 `"partial": {"reason": "spend_cap", "calls_done": N, "calls_planned": M, "message": ...}` (`"permanent_error"` for the stop above, `"no_price"` for an unpriced call) at the
 top level (and under the model arm), and no `partial` key when the run finished. The record's
 `status` is then `"partial"` instead of `"ok"` (a single run; an all-vs-all file carries `status`
@@ -1341,6 +1345,7 @@ each finishes, so a killed sweep keeps what it paid for. An `ok` skill also gets
   sweep the same way, since every later skill would meet it on its first calls.
   A run that leaves any skill it took on `partial`, `error` or not run exits 1 after it has written
   its rows and the summary; a run that measured every one of them exits 0.
+  A directory under ROOT that cannot be listed is an `error` row (`reason` `not_loaded`) keyed by its path under ROOT: the skills under it may be missing, so the sweep does not read a smaller tree without saying so.
 - **Resume.** `--resume` keeps the `ok` rows whose skill directory digest, measurement settings
   and dokimi version are unchanged, rewrites the JSONL with them and with the rows of skills this
   run does not select (a narrower `--limit`), and runs the other skills. Set
@@ -1393,7 +1398,7 @@ each finishes, so a killed sweep keeps what it paid for. An `ok` skill also gets
 
 ```bash
 dokimi catalog novelty skills/ --out-dir out/sweep --max-usd 20 --max-usd-per-skill 1 \
-  --jobs 4 --model <answerer> --judge-model <judge> --strata strata.csv
+  --jobs 4 --model openai/gpt-6.1-sol --judge anthropic/claude-sonnet-5-5 --strata strata.csv
 dokimi catalog novelty skills/ --out-dir out/sweep --summary-only
 ```
 
@@ -1508,12 +1513,14 @@ source of dollar error at standard and study, +168% on n13, +104% on n14 and +46
 earlier constants (23 and 0.5); after the refit the 17 projected dollars are within 60% of the
 billed figure (worst n13, +57%; n14 +23%, n06 -1%), the atoms within 45% of the measured count
 and the extractor calls at standard and study within 80% (n13 +74%).
-The measured runs, the tier table above among them, predate the spread cap: their extraction
-stopped at the cap. A capped run now asks every extraction batch, and the projection counts
-one extraction call per batch of 25 spans, as the run asks them, while the probes stay at the
-cap. On an
-artifact with more atoms than the cap that adds extractor calls no measured run has checked
-yet; the held-out figures above are for the runs as they were measured.
+The 25 October runs predate the spread cap: their extraction
+stopped at the cap, and their held-out figures above are for the runs as they were measured.
+A capped run now asks every extraction batch, and the projection counts one extraction call
+per batch of 25 spans, as the run asks them, while the probes stay at the cap. The 17 runs of
+2026-11-28 have the spread cap and asked every batch: 6 of their 7 triage runs (31 to 151
+spans) made exactly one extractor call per batch plus the need graph, 3 to 8 calls, and the
+seventh (148 spans, 6 batches) made 9 against the projected 7. The October rule, one call per
+12 of the 25 capped atoms, counts 3 for each.
 An explicit flag always beats the tier, and the override is recorded — a
 `--tier triage --max-atoms 90` run is not a stock triage run and does not get to be
 read as one.

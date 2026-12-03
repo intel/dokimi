@@ -31,6 +31,7 @@ from typing import Any
 
 import yaml
 
+from ..text_spans import HEREDOC_WORD, dequote_word
 from .shell_split import split_script, substitution_end
 from .shell_words import ASSIGN, DOTTED, PIP, PYTHON, program_name
 
@@ -98,14 +99,14 @@ _GIT_GREP_LONG = frozenset({
     "max-count"})  # git grep's long options
 _PS_ASSIGN = re.compile(r"\$\w+=")
 _INFO_OPTIONS = frozenset({"--help", "--version", "-V"})  # a wrapper given one prints text and runs nothing
-_HEREDOC = re.compile(r"<<-?[ \t]*(?P<tag>'[^']*'|\"[^\"]*\"|\\?[\w.-]+)")
+_HEREDOC = re.compile(r"<<-?[ \t]*(?:" + HEREDOC_WORD + r"|\\(?P<escaped>[\w.-]+)|\"(?P<literal>(?:[^\"\\\n]|\\[^\"\\$`\n])+)\"(?![^\s;&|<>()\\])|(?P<other>(?:''|\"\")+(?![^\s;&|<>()\\])|-[\w.-]+))")  # groups 1, 2: ``text_spans.HEREDOC_WORD``; ``literal``: a double-quoted word whose backslashes stay (``"E\OF"``); ``other``: an empty word or one with a leading hyphen
 _GROUPED = re.compile(r"[{}()]|\b(?:if|then|else|elif|fi|do|done|while|until|case|esac)\b")  # a group or a block
 _SHELLS = frozenset({"bash", "sh", "zsh", "dash"})
 _SHELL_C = re.compile(r"-(?=[a-z]*c)[a-z]++")  # ``-c``, ``-lc``: the next word is a script
 _LEX_SKIP = frozenset({"(", ")", "{", "}"})  # grouping a PowerShell or shell expression puts around a command
 _SEPARATORS = frozenset({"|", "||", "&&", ";", "&"})  # ``|`` splits stages; the rest end a command
 _ESC = {c: chr(0xE000 + i) for i, c in enumerate("|;&<>$`\\()")}  # stands for a character a quote makes literal
-_UNESC = {stand: c for c, stand in _ESC.items()}
+_UNESC = {stand: c for c, stand in _ESC.items()} | {chr(ord(_ESC[c]) + 0x100): c for c in ";&|"}  # 0x100 more: the stand-in of ``;&|`` in double quotes, which a ``$( )`` there reads as live
 _ESCAPABLE = frozenset("\"'\\$`|;&<>()")  # a backslash before one of these, outside single quotes, is an escape
 _FD = "\ue0ff"  # stands for a file descriptor digit before a redirection, which is no word
 _PY_VALUE_OPTIONS = frozenset({"-W", "-X"})  # python's own options whose next word is their value
@@ -280,9 +281,9 @@ def _without_heredocs(script: str) -> str:
         expansions = []
         openers, quote = _openers(line, quote)
         for match in openers:
-            tag = match.group("tag")
-            quoted = tag.startswith(("'", '"', "\\"))
-            delimiter = tag[1:-1] if tag.startswith(("'", '"')) else tag.removeprefix("\\")
+            quoted = match.group(1) or match.group("literal")
+            text = next(part for part in (match.group(2), match.group("other"), match.group("escaped"), match.group("literal")) if part is not None)  # ``''`` is an empty text, not none
+            delimiter = text if quoted else dequote_word(text)
             body = []
             for data in lines:
                 if (data.lstrip("\t") if match.group(0).startswith("<<-") else data) == delimiter:
@@ -292,7 +293,7 @@ def _without_heredocs(script: str) -> str:
             words = command_stages(prefix)
             if match is openers[-1] and words and _reads_script_from_stdin(words[-1]):
                 out.extend(body)
-            elif not quoted:
+            elif not (quoted or delimiter != text or match.group("escaped")):  # a quoted or escaped piece makes the body data, not expansions
                 expansions.extend(_expansions("\n".join(body)))
         if expansions:
             at = openers[0].start()
@@ -393,7 +394,7 @@ def _mask(part: str) -> str:
             quote = "" if quote else c
             out.append(c)
         elif (quote == "'" and c in _ESC) or (quote == '"' and c in "|;&<>") or (not quote and c == "\\"):
-            out.append(_ESC[c])
+            out.append(chr(ord(_ESC[c]) + 0x100) if quote == '"' and c in ";&|" else _ESC[c])
         else:
             out.append(c)
         i += 1
@@ -427,18 +428,18 @@ def _close_of(part: str, j: int) -> int:
 
 
 def _substitutions(part: str) -> tuple[list[str], str]:
-    """The code of each ``$( )`` (balanced parentheses) and backtick substitution of a masked part, and the part without
-    them: a substitution runs as its own command, so it is no word of this one."""
+    """The code of each ``$( )`` (balanced parentheses, a ``case`` pattern's ``)`` not counted) and backtick substitution of a masked part, and the part without them: a substitution is no word of this one."""
     codes: list[str] = []
     rest: list[str] = []
-    i = 0
+    i, padded = 0, part.translate({ord(_ESC[c]) + 0x100: c for c in ";&|"}) + ")" if "case" in part else ""  # only a part holding ``case`` asks ``substitution_end``; a ``;`` in double quotes is masked, but ``esac`` follows a ``;`` (one a quote or a backslash makes literal stays masked); a ``$(`` that only the added ``)`` closes ends at ``len(part)``  # mutation-ok[take-branch]: only saves building the text, which ``substitution_end`` reads when a body holds ``case``
     while i < len(part):
         if part.startswith("$((", i):
             end = _close_of(part, i + 3)
             codes.extend(_substitutions(part[i + 3:end])[0])
             i = end + 2
         elif part.startswith("$(", i):
-            end = _close_of(part, i + 2)
+            end = _close_of(part, i + 2)  # counts parentheses: fast, stops at too deep a nesting
+            end = substitution_end(padded, i + 2) - 1 if "case" in part[i + 2:end] else end  # skips a ``case`` pattern's ``)``, so only a body holding ``case`` asks it
             codes.append(part[i + 2:end])
             rest.append("_substitution_")
             i = end + 1

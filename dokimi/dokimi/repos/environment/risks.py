@@ -19,7 +19,9 @@ from dataclasses import dataclass
 from typing import Any
 
 from dokimi.repos.l0.core import Scan
+from dokimi.repos.shell_split import substitution_end
 from dokimi.repos.source import SourceError
+from dokimi.text_spans import HEREDOC_WORD, HeredocPattern, dequote_word
 
 from .checks import package_scripts
 
@@ -316,6 +318,7 @@ def _double_quoted_substitutions(text: str) -> list[str]:
     quote = ""
     k = 0
     n = len(text)
+    padded = text + ")"  # a ``$(`` that only this closes is unclosed in ``text``
     while k < n:
         ch = text[k]
         if ch == "\\" and quote != "'":
@@ -329,11 +332,8 @@ def _double_quoted_substitutions(text: str) -> list[str]:
             k = end + 1
             continue
         if quote == '"' and text.startswith("$(", k):
-            depth, j = 1, k + 2
-            while j < n and depth:
-                depth += {"(": 1, ")": -1}.get(text[j], 0)
-                j += 1
-            if depth:
+            j = substitution_end(padded, k + 2)
+            if j > n:
                 break
             out.append(text[k + 2:j - 1])
             k = j
@@ -347,8 +347,28 @@ def _double_quoted_substitutions(text: str) -> list[str]:
 
 
 # A heredoc start word (``<<EOF``, ``<<-'EOF'``); its body is data, not commands.
-_HEREDOC = re.compile(r"^<<-?['\"]?([A-Za-z_][\w.-]*)['\"]?$")
+_HEREDOC = re.compile(r"^<<(?!<)-?(.+)$", re.S)
+_WORD_START = re.compile(r"['\"]?([^\W\d]\S*?)['\"]?")  # a word that starts with a letter or ``_``; the quotes the line-split fallback leaves around it are no part of it
+_QUOTED_ONLY = re.compile(r"[\s;&|<>()]")  # what the tokenizer splits an unquoted word at, so a word holding one came from a quoted piece
 _MAX_SHLEX_LINE = 4096  # shlex is slow on a long unbalanced quote
+
+
+def _heredoc_word(word: str) -> str | None:
+    """The delimiter ``word`` (quotes already removed) is, or None when it is no heredoc word.
+
+    A word that starts with a letter or ``_`` is one, as is a word holding a blank or punctuation that only a quoted piece can carry
+    (``<<'1 2'``); a bare ``2`` is a shift operand (``$((1 <<2))``).
+    """
+    m = _WORD_START.fullmatch(word)
+    if m:
+        return m.group(1)
+    return word if _QUOTED_ONLY.search(word) else None
+
+
+def _heredoc_start(word: str) -> str | None:
+    """The delimiter of a start written as one word, ``<<EOF`` or ``<<-'A B'`` (quotes already removed), or None."""
+    m = _HEREDOC.match(word)
+    return _heredoc_word(m.group(1)) if m else None
 
 
 def _tokens(text: str) -> list[str]:
@@ -380,15 +400,15 @@ def _segments(command: str, depth: int = 0) -> list[list[str]]:
     sep = ""
     heredocs: list[str] = []
     in_heredoc: str | None = None
-    line: list[str] = []
+    lines = text.split("\n")
+    ended = 0  # the lines the tokens read so far have ended, a quoted newline inside a word included
     for token in _tokens(text):
+        ended += token.count("\n")
         if in_heredoc is not None:
             if token == "\n":
-                if line == [in_heredoc]:
+                raw = lines[ended - 1]
+                if in_heredoc in (raw, raw.strip(), raw.lstrip("\t")):  # the closing line `_terminators` reads, not its tokens
                     in_heredoc = heredocs.pop(0) if heredocs else None
-                line = []
-            elif token:
-                line.append(token)
             continue
         if token == "&" and current and current[-1].endswith((">", "<")):  # 2>&1
             current[-1] += token
@@ -402,13 +422,12 @@ def _segments(command: str, depth: int = 0) -> list[list[str]]:
             sep = token
             if token == "\n" and heredocs:
                 in_heredoc = heredocs.pop(0)
-                line = []
         elif token:
-            heredoc = _HEREDOC.match(token)
-            if heredoc:
-                heredocs.append(heredoc.group(1))
-            elif current and current[-1] in ("<<", "<<-") and token.isidentifier():
-                heredocs.append(token)
+            delimiter = _heredoc_start(token)
+            if delimiter is not None:
+                heredocs.append(delimiter)
+            elif current and current[-1] in ("<<", "<<-") and (delimiter := _heredoc_word(token)) is not None:
+                heredocs.append(delimiter)
             current.append(token)
     if current:
         out.append(current)
@@ -481,22 +500,59 @@ def _heredoc_labels(argv: list[str]) -> list[str]:
         if word in ("<<", "<<-") and j + 1 < len(argv):
             labels.append(argv[j + 1])
         else:
-            m = _HEREDOC.match(word)
-            if m:
-                labels.append(m.group(1))
+            delimiter = _heredoc_start(word)
+            if delimiter is not None:
+                labels.append(delimiter)
     return labels
 
 
-# A heredoc start in the text, ``<<EOF``, ``<< 'EOF'`` or ``<<-EOF``; ``<<<`` is a here-string.
-_HEREDOC_START = re.compile(r"(?<!<)<<-?[ \t]*['\"]?([A-Za-z_][\w.-]*)['\"]?(?![\w.-])")
+# A heredoc start in the text, ``<<EOF``, ``<< 'EOF'``, ``<<-EOF`` or ``<<EOF"-END"``; ``<<<`` is a here-string.
+# Group 1 and 2 are the delimiter word of ``text_spans.HEREDOC_WORD``; its closing line is the word after quote removal.
+_HEREDOC_START = re.compile(r"(?<!<)<<-?[ \t]*" + HEREDOC_WORD)
+
+
+# Only its ``openers`` is used: the starts that are no quote, comment or arithmetic.
+_OPENERS = HeredocPattern(re.compile(_HEREDOC_START.pattern + r"([^\n]*)\n.*?^[ \t]*\2[ \t\r]*$", re.S | re.M), _HEREDOC_START,
+                          re.compile(r"^(.+)$", re.M), re.compile(_HEREDOC_START.pattern + r"([^\n]*)\n.*", re.S), word=2,
+                          before=" \t", after=" \t\r", quote=1,
+                          empty=re.compile(_HEREDOC_START.pattern + r"([^\n]*)\n(?:[^\n]*\n)*?^[\t\r]*$", re.M))
+
+
+def _written_as_opener(text: str, start: re.Match[str]) -> bool:
+    """Whether a start is written ``<<WORD`` as one word after a space or ``;|&(``: not ``1 << 2`` or ``x=1<<2``, which may be a shift."""
+    return not start.group().startswith(("<< ", "<<\t", "<<- ", "<<-\t")) and (start.start() == 0 or text[start.start() - 1] in " \t\n;|&(")
+
+
+def _real_starts(text: str, maybe_shifts: list[int]) -> set[int]:
+    """Where a heredoc opens in ``text``: no start in a quote, a comment or arithmetic.
+
+    The ``<<`` at each offset of ``maybe_shifts`` is read as a space: a shift no line closes would otherwise hold the text after it as its body.
+    """
+    if maybe_shifts:
+        chars = list(text)
+        for at in maybe_shifts:
+            chars[at:at + 2] = "  "
+        text = "".join(chars)
+    return {o.start() for o, _, _ in _OPENERS.openers(text)}
+
+
+def _terminators(lines: list[str], wanted: set[str]) -> dict[str, list[int]]:
+    """For each label in ``wanted``, the lines that close it: equal to it, or to it once stripped (``<<-`` tabs, trailing blanks)."""
+    found: dict[str, list[int]] = {}
+    for idx, line in enumerate(lines):
+        for closer in {line, line.strip(), line.lstrip("\t")}:
+            if closer in wanted:
+                found.setdefault(closer, []).append(idx)
+    return found
 
 
 def _heredoc_bodies(text: str, shell_starts: dict[str, list[bool]]) -> list[str]:
     """The bodies of the heredocs a shell reads, in the order the shell reads them.
 
     ``shell_starts[label]`` says, for each start of that label in text order, whether a shell is fed
-    by it. Starts on one line take their bodies in turn; a start inside an earlier body is data. An
-    unclosed heredoc runs to the end of the text, so reading stops there. One pass, so linear.
+    by it. Starts on one line take their bodies in turn; a start inside an earlier body is data. A
+    start in a quote or arithmetic opens nothing, and a shift ``1 << 2`` with no closing line hides no heredoc after it; a ``<<A`` that no line
+    closes runs to the end of the text and holds the starts after it, on its line or below, as data. One pass, so linear.
     """
     if not shell_starts:
         return []
@@ -506,27 +562,28 @@ def _heredoc_bodies(text: str, shell_starts: dict[str, list[bool]]) -> list[str]
     for line in lines:
         line_starts.append(offset)
         offset += len(line) + 1
-    starts = [(bisect.bisect_right(line_starts, m.start()) - 1, m.group(1))
-              for m in _HEREDOC_START.finditer(text)]
-    terminators: dict[str, list[int]] = {}
-    wanted = {label for _, label in starts}
-    for idx, line in enumerate(lines):
-        stripped = line.strip()
-        if stripped in wanted:
-            terminators.setdefault(stripped, []).append(idx)
+    found = [(m, bisect.bisect_right(line_starts, m.start()) - 1, m.group(2) if m.group(1) else dequote_word(m.group(2)), _written_as_opener(text, m))
+             for m in _HEREDOC_START.finditer(text)]
+    terminators = _terminators(lines, {label for _, _, label, _ in found})
+    real = _real_starts(text, [m.start() for m, idx, label, sure in found if not sure and not terminators.get(label, [-1])[-1] > idx])
+    starts = [(idx, label, (sure if m.start() in real else None)) for m, idx, label, sure in found]
     out = []
     ordinal: dict[str, int] = {}
     last_line = next_free = -1
-    for line_idx, label in starts:
+    for line_idx, label, opens in starts:
         if last_line < line_idx <= next_free:
             continue
         n = ordinal.get(label, 0)
         ordinal[label] = n + 1
+        if opens is None:
+            continue  # in a quote or arithmetic (`echo '<<A'`, `$((1 << 2))`): no heredoc, whatever line follows
         ends = terminators.get(label, [])
         begin = max(line_idx, next_free) + 1
         k = bisect.bisect_left(ends, begin)
         if k == len(ends):
-            break
+            if opens:
+                break  # an unclosed heredoc runs to the end of the text, so it holds what follows as data
+            continue  # `x=1<<2` or `1 << 2` may be a shift: no heredoc
         flags = shell_starts.get(label, [])
         if n < len(flags) and flags[n]:
             body = "\n".join(lines[begin:ends[k]])

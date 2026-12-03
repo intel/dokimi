@@ -102,12 +102,12 @@ def cmd_run(args: argparse.Namespace) -> None:
         from dokimi.gate.score_gate import check_gate
         from dokimi.gate.critical_bands import check_critical_bands
 
-        hard_gate = check_gate(result["summary"], spec, "hard")
-        hard_score = hard_gate.require("score")
         try:
+            hard_gate = check_gate(result["summary"], spec, "hard")
             bands = check_critical_bands(result["summary"], spec)
-        except ValueError as exc:  # a band the gate cannot read: a bad spec, named, not a traceback
+        except ValueError as exc:
             raise InputError(f"{spec_path}: {exc}") from exc
+        hard_score = hard_gate.require("score")
 
         # Exit 1 if hard gate fails
         if hard_gate.enabled and not hard_gate.passed:
@@ -183,8 +183,10 @@ def register(sub, positive_int) -> None:
     docs_sub = docs_p.add_subparsers(dest="docs_cmd", required=True)
     check_p = docs_sub.add_parser("check", help="Run the static benchmark spec and save a snapshot")
     check_p.add_argument("--root", default=".")
-    check_p.add_argument("--spec", default="benchmarks/spec.v1.yaml")
-    cli_flags.add(check_p, "output", "--out", dest="out_json", default="baselines/current.json")
+    check_p.add_argument("--spec", default="benchmarks/spec.v1.yaml",
+                         help="Benchmark spec to run (default: benchmarks/spec.v1.yaml)")
+    cli_flags.add(check_p, "output", "--out", dest="out_json", default="baselines/current.json",
+                  help="Snapshot JSON path (default: baselines/current.json)")
     check_p.add_argument("--out-md", default="reports/current.md")
     check_p.add_argument("--strict", action="store_true", help="Enable hard gate and critical bands (exit 1 on failure)")
     check_p.set_defaults(func=cmd_run)
@@ -199,8 +201,10 @@ def register_compare(sub, positive_int) -> None:
     cmp_p = sub.add_parser("compare", help="Compare two saved benchmark snapshots")
     cli_flags.add(cmp_p, "baseline", "--baseline", required=True, dest="base", metavar="FILE",
                   help="The snapshot to compare against (the baseline)")
-    cmp_p.add_argument("--candidate", required=True)
+    cmp_p.add_argument("--candidate", required=True,
+                       help="Snapshot to compare against the baseline")
     cmp_p.add_argument("--spec", default=None, help="Spec file for regression thresholds")
-    cli_flags.add(cmp_p, "output", "--out", dest="out_json", default="reports/compare.json")
+    cli_flags.add(cmp_p, "output", "--out", dest="out_json", default="reports/compare.json",
+                  help="Comparison JSON path (default: reports/compare.json)")
     cmp_p.add_argument("--out-md", default="reports/compare.md")
     cmp_p.set_defaults(func=cmd_compare)

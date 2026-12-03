@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Callable, List, cast
 
 from dokimi import cli_flags
+from dokimi.cli_model_ref import add_model_flag
 from dokimi.eval.judge_sampling import check_judge_sampling
 from dokimi.llm import CALLER_CHOICES, PROVIDER_ALIASES, PROVIDERS, credential_env_var, resolve_api_key, resolve_model
 from dokimi.utils import warn_judge_independence as _warn_judge_independence
@@ -28,7 +29,7 @@ from dokimi.defaults import (
     JUDGE_MODEL_FOR_PROVIDER,
     JUDGE_MODEL_HELP,
 )
-from dokimi.commands.library import _load_registry
+from dokimi.commands.library import load_registry
 from dokimi.exit_codes import EXIT_USAGE
 from dokimi.llm_cli import SamplingError
 from dokimi.utils import InputError, check_bedrock_model, refuse_device
@@ -357,7 +358,7 @@ def _check_doc_source(plan: dict, entry: Any, refuse: Callable[[str], None], err
 
 def cmd_benchmark_preflight(args: argparse.Namespace) -> None:
     """Validate the resolved benchmark plan without running LLM calls."""
-    registry = _load_registry(args)
+    registry = load_registry(args)
     try:
         entry = registry.get(args.library)
     except KeyError as exc:
@@ -427,7 +428,7 @@ def cmd_benchmark_run(args: argparse.Namespace) -> None:
     """Run full evaluation pipeline for a single registered library."""
     import statistics as _stats
     _refuse_judge_sampling(args)
-    registry = _load_registry(args)
+    registry = load_registry(args)
     try:
         entry = registry.get(args.library)
     except KeyError as exc:
@@ -508,7 +509,7 @@ def cmd_benchmark_run(args: argparse.Namespace) -> None:
 def cmd_benchmark_batch(args: argparse.Namespace) -> None:
     """Run evaluation pipeline for multiple registered libraries."""
     _refuse_judge_sampling(args)
-    registry = _load_registry(args)
+    registry = load_registry(args)
 
     if args.all_libraries or not args.libraries:
         entries = registry.list()
@@ -585,12 +586,12 @@ def register(sub, positive_int) -> None:
                              help="Override doc/context source (default: first in registry entry)")
     cli_flags.add(bench_run_p, "output", "--out-dir", default=None, dest="output_dir",
                   help="Output directory (default: results/{target}_final)")
-    bench_run_p.add_argument("--model", default=DEFAULT_ANSWER_MODEL)
-    bench_run_p.add_argument("--provider", default=DEFAULT_ANSWER_PROVIDER, choices=CALLER_CHOICES)
-    bench_run_p.add_argument("--judge-model", default=JUDGE_MODEL_FOR_PROVIDER, dest="judge_model",
-                             help=JUDGE_MODEL_HELP)
-    bench_run_p.add_argument("--judge-provider", default=DEFAULT_JUDGE_PROVIDER, dest="judge_provider",
-                             choices=JUDGE_PROVIDERS)
+    add_model_flag(bench_run_p, "--model", dest="model", provider_dest="provider", providers=CALLER_CHOICES,
+                   default_model=DEFAULT_ANSWER_MODEL, default_provider=DEFAULT_ANSWER_PROVIDER)
+    add_model_flag(bench_run_p, "--judge", dest="judge_model", provider_dest="judge_provider",
+                   providers=JUDGE_PROVIDERS, default_model=JUDGE_MODEL_FOR_PROVIDER,
+                   default_provider=DEFAULT_JUDGE_PROVIDER, named_dest="judge_provider_named",
+                   help=JUDGE_MODEL_HELP)
     bench_run_p.add_argument("--judge-temperature", type=float, default=None, dest="judge_temperature",
                              help="Judge sampling temperature, recorded as judge_temperature in the eval output (default: provider default)")
     bench_run_p.add_argument("--judge-placeholder", action="store_true", dest="judge_placeholder",
@@ -626,17 +627,20 @@ def register(sub, positive_int) -> None:
     bench_pre_p.add_argument("--library", "--target", required=True, dest="library", help="Target key from registry (e.g., onetbb)")
     bench_pre_p.add_argument("--doc-source", default=None, dest="doc_source", help="Override doc/context source")
     cli_flags.add(bench_pre_p, "output", "--out-dir", default=None, dest="output_dir", help="Output directory (default: results/{target}_final)")
-    bench_pre_p.add_argument("--model", default=DEFAULT_ANSWER_MODEL)
-    bench_pre_p.add_argument("--provider", default=DEFAULT_ANSWER_PROVIDER, choices=CALLER_CHOICES)
-    bench_pre_p.add_argument("--judge-model", default=JUDGE_MODEL_FOR_PROVIDER, dest="judge_model",
-                             help=JUDGE_MODEL_HELP)
-    bench_pre_p.add_argument("--judge-provider", default=DEFAULT_JUDGE_PROVIDER, dest="judge_provider", choices=JUDGE_PROVIDERS)
+    add_model_flag(bench_pre_p, "--model", dest="model", provider_dest="provider", providers=CALLER_CHOICES,
+                   default_model=DEFAULT_ANSWER_MODEL, default_provider=DEFAULT_ANSWER_PROVIDER)
+    add_model_flag(bench_pre_p, "--judge", dest="judge_model", provider_dest="judge_provider",
+                   providers=JUDGE_PROVIDERS, default_model=JUDGE_MODEL_FOR_PROVIDER,
+                   default_provider=DEFAULT_JUDGE_PROVIDER, named_dest="judge_provider_named",
+                   help=JUDGE_MODEL_HELP)
     # Preflight makes no LLM call, but it plans the run that `benchmark run` makes, so it refuses the judge that run refuses.
     bench_pre_p.set_defaults(judge=True)
     bench_pre_p.add_argument("--registry", default=None, help="Path to custom products.yaml")
     cli_flags.add(bench_pre_p, "tokens", "--retrieval-tokens", metavar="N", type=positive_int,
-                  default=DEFAULT_MAX_TOKENS_PER_QUESTION, dest="max_tokens")
-    bench_pre_p.add_argument("--concurrency", type=positive_int, default=DEFAULT_CONCURRENCY, dest="concurrency")
+                  default=DEFAULT_MAX_TOKENS_PER_QUESTION, dest="max_tokens",
+                  help="Tokens of docs retrieved per question, as the planned run would use")
+    bench_pre_p.add_argument("--concurrency", type=positive_int, default=DEFAULT_CONCURRENCY, dest="concurrency",
+                             help="Concurrency the planned run would use (no call is made)")
     bench_pre_p.add_argument("--questions-from", default=None, dest="questions_from", help="Question-set source for fair comparison")
     bench_pre_p.add_argument("--questions-root", default=None, dest="questions_root",
                              help="Directory where <target>_golden.json is looked up "
@@ -650,13 +654,14 @@ def register(sub, positive_int) -> None:
                                     "Omit or use --all for all registered libraries.")
     bench_batch_p.add_argument("--all", action="store_true", dest="all_libraries",
                                help="Run for all libraries in registry")
-    cli_flags.add(bench_batch_p, "output", "--out-dir", default="results", dest="output_dir")
-    bench_batch_p.add_argument("--model", default=DEFAULT_ANSWER_MODEL)
-    bench_batch_p.add_argument("--provider", default=DEFAULT_ANSWER_PROVIDER, choices=CALLER_CHOICES)
-    bench_batch_p.add_argument("--judge-model", default=JUDGE_MODEL_FOR_PROVIDER, dest="judge_model",
-                               help=JUDGE_MODEL_HELP)
-    bench_batch_p.add_argument("--judge-provider", default=DEFAULT_JUDGE_PROVIDER, dest="judge_provider",
-                               choices=JUDGE_PROVIDERS)
+    cli_flags.add(bench_batch_p, "output", "--out-dir", default="results", dest="output_dir",
+                  help="Parent directory for each library's results (default: results)")
+    add_model_flag(bench_batch_p, "--model", dest="model", provider_dest="provider", providers=CALLER_CHOICES,
+                   default_model=DEFAULT_ANSWER_MODEL, default_provider=DEFAULT_ANSWER_PROVIDER)
+    add_model_flag(bench_batch_p, "--judge", dest="judge_model", provider_dest="judge_provider",
+                   providers=JUDGE_PROVIDERS, default_model=JUDGE_MODEL_FOR_PROVIDER,
+                   default_provider=DEFAULT_JUDGE_PROVIDER, named_dest="judge_provider_named",
+                   help=JUDGE_MODEL_HELP)
     cli_flags.add(bench_batch_p, "tokens", "--retrieval-tokens", metavar="N", type=positive_int,
                   default=DEFAULT_MAX_TOKENS_PER_QUESTION, dest="max_tokens",
                   help="Max tokens to retrieve per question from doc source (default: 4000)")

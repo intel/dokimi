@@ -184,6 +184,8 @@ def _counts(claims: list[dict[str, Any]]) -> dict[str, int]:
     for c in claims:
         counts[status_class(c["status"])] += 1
     counts["total"] = len(claims)
+    if ignored := sum(c["status"] == "unresolved_ignored" for c in claims):
+        counts["ignored"] = ignored  # a subset of unresolved; absent when no claim is ignored
     return counts
 
 

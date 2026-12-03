@@ -29,8 +29,9 @@ from pathlib import Path
 from typing import Optional
 
 from dokimi.harnesses.tasks import TaskSpec, discover_tasks, is_task_dir, load_task
+from dokimi.external.unlisted import is_listing_failure, load_error_text
 from dokimi.skills import Skill, load_skill
-from dokimi.skills.loader import TEMPLATE_DIR_NAMES, walk_skill_files
+from dokimi.skills.loader import TEMPLATE_DIR_NAMES, unlisted_dirs, walk_skill_files
 
 DEFAULT_TASKS_SUBDIR = "evaluation/harbor/tasks"
 DEFAULT_SUITES_MANIFEST = "evaluation/harbor/suites.json"
@@ -61,6 +62,7 @@ class SkillCatalogEntry:
     source_root: Path
     skill: Optional[Skill] = None
     error: Optional[str] = None
+    unlisted: bool = False  # the error is a folder the walk could not list: never a skill that merely lacks frontmatter
 
     @property
     def loaded(self) -> bool:
@@ -102,9 +104,27 @@ def _scan_skill_files(root: Path, notes: list[str] | None = None) -> list[SkillC
     out, as :func:`dokimi.skills.discover_skills` leaves it out; *notes* gets a line for it.
     One under a vendored or VCS directory is a dependency's copy and is not walked, as there too.
     Byte-identical copies are kept here: ``catalog check`` reports them.
+    A directory that cannot be listed is an error row of its own (the skills under it may be missing), at the
+    place its ``SKILL.md`` would sort; one inside a skill's directory is that skill's (see :func:`unlisted_dirs`).
     """
     found: list[SkillCatalogEntry] = []
-    for skill_file in walk_skill_files(root):
+    failed: list[OSError] = []
+    skill_files = walk_skill_files(root, onerror=failed.append)
+    unlisted = unlisted_dirs(failed, skill_files, root)
+    for skill_file in sorted([*skill_files, *(d / "SKILL.md" for d in unlisted)]):
+        if (listing_error := unlisted.get(skill_file.parent)) is not None:
+            found.append(
+                SkillCatalogEntry(
+                    name=skill_file.parent.name,
+                    status=None,
+                    path=skill_file.parent,
+                    source_root=root,
+                    error=f"{skill_file.parent} cannot be listed ({listing_error.strerror}), "
+                          "so the skills under it may be missing",
+                    unlisted=True,
+                )
+            )
+            continue
         if TEMPLATE_DIR_NAMES.intersection(skill_file.relative_to(root).parts[:-1]):
             if notes is not None:
                 notes.append(f"left out {skill_file}: a template, not a skill")
@@ -118,7 +138,8 @@ def _scan_skill_files(root: Path, notes: list[str] | None = None) -> list[SkillC
                     status=None,
                     path=skill_file.parent,
                     source_root=root,
-                    error=str(exc),
+                    error=load_error_text(exc),
+                    unlisted=is_listing_failure(exc),
                 )
             )
             continue

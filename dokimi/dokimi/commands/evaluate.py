@@ -6,11 +6,11 @@
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import json
 import sys
 from pathlib import Path
 
+from dokimi.cli_model_ref import add_model_flag
 from dokimi.commands import eval_coverage, eval_graph
 from dokimi.llm import ANSWER_PROVIDERS
 from dokimi.cli_types import non_negative_int
@@ -28,6 +28,7 @@ from dokimi import cli_flags
 from dokimi.commands._output import save_artifact_or_exit
 from dokimi.exit_codes import EXIT_INCONCLUSIVE
 from dokimi.utils import InputError, warn_judge_independence, warn_recorded_self_judge
+from dokimi.commands._shared import require_ragas, run_ragas_eval
 
 
 _warn_judge_independence = warn_judge_independence
@@ -38,44 +39,6 @@ def _load_answers(path: str):
     from dokimi.records import load
 
     return load(path, section="answers")
-
-
-def _require_ragas() -> None:
-    """Exit before any model call when the ragas extra is not installed."""
-    if importlib.util.find_spec("ragas") is None:
-        sys.exit("RAGAS meta-evaluation needs the ragas extra: pip install 'dokimi[ragas]'")
-
-
-def _run_ragas_eval(answers, output_path, args) -> None:
-    """Run RAGAS meta-evaluation and save results alongside answers."""
-    from dokimi.eval.question_text import EmptyQuestionError
-    from dokimi.eval.ragas_eval import RagasEvaluator
-
-    ragas_model = getattr(args, "ragas_model", DEFAULT_JUDGE_MODEL)
-    ragas_provider = getattr(args, "ragas_provider", DEFAULT_JUDGE_PROVIDER)
-
-    print(f"\n🔍 Running RAGAS meta-evaluation ({ragas_provider}/{ragas_model})...")
-    try:
-        evaluator = RagasEvaluator(
-            llm_model=ragas_model,
-            provider=ragas_provider,
-        )
-        result = evaluator.evaluate(answers, include_without_docs=True)
-
-        # Save ragas results alongside answers
-        ragas_path = output_path.with_name(output_path.stem + "_ragas.json")
-        payload = {**result.to_dict(), "ragas_model": f"{ragas_provider}/{ragas_model}"}
-        save_artifact_or_exit("ragas", payload, ragas_path, code=2)
-
-        print(result.format_summary())
-        print(f"✅ Saved RAGAS results to {ragas_path}")
-
-    except EmptyQuestionError:
-        raise  # a bad input record is a refusal, not a RAGAS failure: cli.main reports it (exit 2)
-    except ImportError as exc:
-        sys.exit(f"RAGAS meta-evaluation was requested but cannot run: {exc}")
-    except Exception as exc:  # noqa: BLE001 - RAGAS is an optional extra pass; its failure is printed
-        print(f"\n⚠️  RAGAS evaluation failed: {exc}")
 
 
 def _print_left_out(rows: list, valid: list) -> None:
@@ -90,11 +53,33 @@ def _stop_of(answers_meta) -> dict:
     return {"terminated": answers_meta["terminated"]} if answers_meta.get("terminated") else {}
 
 
+def _print_panel_summary(results: list) -> None:
+    """The context arm's own quality, not a comparison. Ask questions have their own rubric: counted, not averaged."""
+    from dokimi.records import ASK, CONTEXT, records
+
+    all_rows = list(records(results, kind="evaluations"))
+    rows = [r for r in all_rows if r.expected_outcome != ASK]
+    if len(rows) != len(all_rows):
+        print(f"Ask questions left out (graded by the ask rubric): {len(all_rows) - len(rows)}")
+    valid = [r.scores[CONTEXT] for r in rows if r.score(CONTEXT) is not None]
+    if valid:
+        mean_score = sum(s.aggregate or 0 for s in valid) / len(valid)
+        # A question judged by one panelist has no spread, so no agreement score.
+        agreed = [s.agreement for s in valid if s.agreement is not None]
+        flagged = sum(1 for s in valid if s.raw.get("disagreement_flag", False))
+        print(f"\n{'─'*50}")
+        print(f"Panel score (context arm): {mean_score:.1f}/100")
+        print("Mean agreement score:     " + (f"{sum(agreed) / len(agreed):.3f}  (1.0 = perfect)"
+                                               if agreed else "n/a"))
+        print(f"Disagreement flags:       {flagged}/{len(valid)} questions")
+    _print_left_out(rows, valid)
+
+
 def cmd_eval_panel_score(args: argparse.Namespace) -> None:
     """Score answers using a multi-judge panel (parallel, role-diverse judges)."""
     from dokimi.eval.panel import JudgePanel, JudgeConfig, DEFAULT_PANEL, JUDGE_ROLES
 
-    # --judge-configs takes priority over --model/--provider/--roles
+    # --judge-configs takes priority over --model/--roles
     # Format: "technical_expert:claude-sonnet-5-5:anthropic,developer_advocate:claude-opus-5-5:anthropic,doc_reviewer:gemini-2.0-flash:google"
     if getattr(args, "judge_configs", None):
         judges = []
@@ -148,22 +133,7 @@ def cmd_eval_panel_score(args: argparse.Namespace) -> None:
     except OSError as exc:
         raise InputError(f"cannot write {output_path}: {exc.strerror or exc}") from exc
 
-    # Summary: the context arm's own quality, not a comparison.
-    from dokimi.records import CONTEXT, records
-
-    rows = list(records(results, kind="evaluations"))
-    valid = [r.scores[CONTEXT] for r in rows if r.score(CONTEXT) is not None]
-    if valid:
-        mean_score = sum(s.aggregate or 0 for s in valid) / len(valid)
-        # A question judged by one panelist has no spread, so no agreement score.
-        agreed = [s.agreement for s in valid if s.agreement is not None]
-        flagged = sum(1 for s in valid if s.raw.get("disagreement_flag", False))
-        print(f"\n{'─'*50}")
-        print(f"Panel score (context arm): {mean_score:.1f}/100")
-        print("Mean agreement score:     " + (f"{sum(agreed) / len(agreed):.3f}  (1.0 = perfect)"
-                                               if agreed else "n/a"))
-        print(f"Disagreement flags:       {flagged}/{len(valid)} questions")
-    _print_left_out(rows, valid)
+    _print_panel_summary(results)
 
     print(f"\n✅ Saved to {output_path}")
 
@@ -238,7 +208,7 @@ def cmd_eval_score(args: argparse.Namespace) -> None:
 
 def cmd_eval_ragas(args: argparse.Namespace) -> None:
     """Run standalone RAGAS meta-evaluation on an answers JSON."""
-    _require_ragas()
+    require_ragas()
     run = _load_answers(args.answers)
     answers = list(run.records)
     print(f"Loaded {len(answers)} answers from {args.answers}")
@@ -249,7 +219,7 @@ def cmd_eval_ragas(args: argparse.Namespace) -> None:
         ragas_provider = args.ragas_provider
 
     output_path = Path(args.answers)
-    _run_ragas_eval(answers, output_path, _Args())
+    run_ragas_eval(answers, output_path, _Args())
 
 
 def cmd_eval_grounding(args: argparse.Namespace) -> None:
@@ -276,9 +246,9 @@ def _validity_judges(args: argparse.Namespace) -> list[tuple[str, str]]:
     """``(model, provider)`` of the judge, then of the escalation judge; none for a typed scorer."""
     if args.scorer != "judge":  # a typed scorer reads the answer and calls no judge
         return []
-    from dokimi.commands.judge_reliability import _pairwise_judges
+    from dokimi.commands._shared import pairwise_judges
 
-    return _pairwise_judges(args)  # the judges pairwise_judge(args) builds; one copy of the escalation default
+    return pairwise_judges(args)  # the judges pairwise_judge(args) builds; one copy of the escalation default
 
 
 def _judge_arg_problems(args: argparse.Namespace) -> None:
@@ -502,8 +472,12 @@ def register(sub, positive_int):
     cli_flags.add(score_p, "run_name", "--name", default=None, dest="run_id", metavar="NAME",
                   help="Run name (e.g. gpt4o). Sets output to results/{product}_{name}/eval/{product}.json")
     cli_flags.add(score_p, "output", "--out", dest="output", default=None, help="Output file (default: eval/{product}.json)")
-    score_p.add_argument("--judge-model", default=JUDGE_MODEL_FOR_PROVIDER, help=JUDGE_MODEL_HELP)
-    score_p.add_argument("--judge-provider", default=DEFAULT_JUDGE_PROVIDER, choices=JUDGE_PROVIDERS)
+    add_model_flag(
+        score_p, "--judge", dest="judge_model", provider_dest="judge_provider",
+        providers=JUDGE_PROVIDERS, default_model=JUDGE_MODEL_FOR_PROVIDER, default_provider=DEFAULT_JUDGE_PROVIDER,
+        help=JUDGE_MODEL_HELP,
+        named_dest="judge_provider_named",
+    )
     score_p.add_argument("--concurrency", type=positive_int, default=DEFAULT_CONCURRENCY, help="Parallel judge calls (default: 5)")
     score_p.add_argument("--judge-temperature", type=float, default=None, dest="judge_temperature",
                          help="Judge sampling temperature, recorded as judge_temperature in the output")
@@ -568,13 +542,17 @@ def register(sub, positive_int):
     validity_p.add_argument("--escalate-model", default=None, dest="escalate_model",
                             help="With --mode pairwise: re-ask pairs the judge answered inconsistently across the two orders with this model")
     validity_p.add_argument("--escalate-provider", default=None, dest="escalate_provider", choices=JUDGE_PROVIDERS,
-                            help="Provider for --escalate-model (default: --judge-provider)")
+                            help="Provider for --escalate-model (defaults to the provider from --judge)")
     validity_p.add_argument("--escalate-ties", action="store_true", dest="escalate_ties",
                             help="Also escalate pairs called TIE in both orders (default: only order-inconsistent)")
     validity_p.add_argument("--concurrency", type=positive_int, default=DEFAULT_CONCURRENCY,
                             help=f"Parallel judge calls (default: {DEFAULT_CONCURRENCY})")
-    validity_p.add_argument("--judge-model", default=JUDGE_MODEL_FOR_PROVIDER, help=JUDGE_MODEL_HELP)
-    validity_p.add_argument("--judge-provider", default=DEFAULT_JUDGE_PROVIDER, choices=JUDGE_PROVIDERS)
+    add_model_flag(
+        validity_p, "--judge", dest="judge_model", provider_dest="judge_provider",
+        providers=JUDGE_PROVIDERS, default_model=JUDGE_MODEL_FOR_PROVIDER, default_provider=DEFAULT_JUDGE_PROVIDER,
+        help=JUDGE_MODEL_HELP,
+        named_dest="judge_provider_named",
+    )
     validity_p.add_argument("--judge-temperature", type=float, default=None, dest="judge_temperature",
                             help="Judge sampling temperature; match arms run --judge-temperature to certify the same judge")
     validity_p.add_argument("--scorer", default="judge",
@@ -618,14 +596,17 @@ def register(sub, positive_int):
     panel_p.add_argument("--answers", required=True, help="Path to answers JSON file")
     panel_p.add_argument("--product", required=True, help="Product name (e.g., oneTBB)")
     cli_flags.add(panel_p, "output", "--out", dest="output", default=None, help="Output file (default: eval/{product}_panel.json)")
-    panel_p.add_argument("--model", default=DEFAULT_JUDGE_MODEL, help="Default LLM model for all judges")
-    panel_p.add_argument("--provider", default=DEFAULT_JUDGE_PROVIDER, choices=ANSWER_PROVIDERS)
+    add_model_flag(
+        panel_p, "--model", dest="model", provider_dest="provider",
+        providers=ANSWER_PROVIDERS, default_model=DEFAULT_JUDGE_MODEL, default_provider=DEFAULT_JUDGE_PROVIDER,
+        help="Default LLM model for all judges",
+    )
     panel_p.add_argument("--roles", default=None,
                          help="Comma-separated judge roles (default: technical_expert,developer_advocate,doc_reviewer)")
     panel_p.add_argument(
         "--judge-configs", default=None, dest="judge_configs",
         help=(
-            "Per-role model config (overrides --model/--provider/--roles). "
+            "Per-role model config (overrides --model/--roles). "
             "Format: 'role:model:provider,...' "
             "e.g. 'technical_expert:claude-sonnet-5-5:anthropic,"
             "developer_advocate:claude-opus-5-5:anthropic,"

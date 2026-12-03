@@ -223,6 +223,30 @@ def test_task_json_that_is_an_unreadable_link_is_reported_not_raised(tmp_path, t
     assert "bad" not in [t.id for t in report.tasks]
 
 
+@pytest.mark.parametrize("rev", [False, True], ids=["tree", "at-head"])
+@pytest.mark.parametrize("what", ["dockerfile", "data-file"])
+def test_a_link_loop_as_dockerfile_or_data_file_is_reported_not_raised(tmp_path, what, rev):
+    # #1300: is_file follows the last link, so a loop there raised SourceArgumentError out of check_repo (and RuntimeError before Python 3.13)
+    root = _repo(tmp_path)
+    if what == "dockerfile":
+        (root / "dev/evals/Dockerfile").unlink()
+        link = root / "dev/evals/Dockerfile"
+    else:
+        _task(root, "bad", grader="dokimi:graph_enum")
+        link = root / "dev/evals/tasks/bad/gold.json"
+    try:
+        link.symlink_to(link.name)
+    except OSError:
+        pytest.skip("this file system cannot hold a symlink")
+    if rev:
+        _git_commit(root)
+    tree = GitTree(root, "HEAD") if rev else WorkTree(root)
+    report = check_repo(tree, load_manifest(tree, "dev/evals/repo-eval.yaml"))
+    assert not report.ok
+    needle = "image/dockerfile does not exist" if what == "dockerfile" else "gold file does not exist"
+    assert any(needle in e for e in report.errors), report.errors
+
+
 def test_task_json_failed_git_show_is_raised_not_reported(tmp_path, monkeypatch):
     # a failed or timed-out git show is not a task.json problem: it is raised, as load_manifest does
     root = _repo(tmp_path)
@@ -637,7 +661,6 @@ def test_manifest_key_and_repo_members_are_refused(tmp_path):
     )
     with pytest.raises(ValueError, match="members\\[0\\].kind is invalid"):
         load_subject(path)
-
 
 
 @pytest.mark.parametrize("value", [
