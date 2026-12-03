@@ -704,6 +704,30 @@ def test_review_of_1450_a_case_in_a_function_body_opens_a_block(command):
     assert shell.parens(command) == (0, 0)
 
 
+@pytest.mark.parametrize("command", [
+    "echo $(function f case x in x) :;; esac) > out.txt && rm y",
+    "echo $(function f if :; then case x in x) :;; esac; fi) > out.txt && rm y",
+])
+def test_review_of_1450_a_compound_command_body_without_a_brace_is_at_a_command_position(command):
+    """Review of #1450: ``function f case x in x) ...`` has the ``case`` as its body, so its pattern ``)`` is no closer."""
+    assert shell._mask(command) == "echo SUBST > out.txt && rm y"
+    assert written_files(command) == ["out.txt"]
+    assert [sep for _, sep in split_commands(command)] == ["&&", ""]
+    assert shell.parens(command) == (0, 0)
+
+
+@pytest.mark.parametrize("command", [
+    "echo $(case x in x) echo <(printf x) case ignored;; esac) > out.txt && rm y",
+    "echo $(case x in x) echo >(cat) case ignored;; esac) > out.txt && rm y",
+])
+def test_review_of_1450_a_process_substitution_in_an_arm_leaves_its_arguments_arguments(command):
+    """Review of #1450: the ``)`` of ``<(...)`` is no pattern's, so the ``case`` after it is an argument and opens no block."""
+    assert shell._mask(command) == "echo SUBST > out.txt && rm y"
+    assert written_files(command) == ["out.txt"]
+    assert [sep for _, sep in split_commands(command)] == ["&&", ""]
+    assert shell.parens(command) == (0, 0)
+
+
 def test_the_empty_parentheses_of_a_substitution_start_no_command_word():
     """``$()`` is a word, not a function definition: the ``case`` after it is an argument, and the ``)`` after ``x`` closes the substitution."""
     command = "echo $(echo $() case x) > out.txt && rm y"
