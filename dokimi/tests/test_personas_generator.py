@@ -19,7 +19,7 @@ for mod_name in ['langchain_openai', 'langchain_anthropic']:
         mock_mod.ChatAnthropic = Mock
         sys.modules[mod_name] = mock_mod
 
-from dokimi.personas.generator import PersonaGenerator, PERSONA_GENERATION_PROMPT
+from dokimi.personas.generator import PersonaGenerator, PERSONA_GENERATION_PROMPT, UnusableReply
 
 
 @pytest.fixture
@@ -206,6 +206,21 @@ class TestPersonaGenerator:
                 generator.generate_personas("oneTBB", sample_analysis)
             assert "missing 'personas' key" in str(exc_info.value)
     
+    def test_generate_personas_personas_not_a_list(self, sample_analysis):
+        """A reply whose 'personas' is not a list is an unusable reply."""
+        mock_llm = Mock()
+        mock_response = Mock()
+        mock_response.content = json.dumps({"personas": {"id": "x"}})
+        mock_llm.invoke.return_value = mock_response
+        mock_cls = Mock(return_value=mock_llm)
+
+        with patch('dokimi.personas.generator.Invoker', mock_cls), \
+             patch('dokimi.personas.generator.LANGCHAIN_AVAILABLE', True):
+            generator = PersonaGenerator()
+            with pytest.raises(UnusableReply) as exc_info:
+                generator.generate_personas("oneTBB", sample_analysis)
+            assert str(exc_info.value) == "'personas' must be a list"
+
     def test_generate_personas_invalid_structure(self, sample_analysis):
         """Test handling of persona with missing required fields."""
         mock_llm = Mock()
