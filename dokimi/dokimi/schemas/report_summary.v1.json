@@ -28,6 +28,7 @@
           "reason": {"type": ["string", "null"]},
           "subjects": {"type": "integer", "minimum": 0},
           "summary": {"type": "object", "description": "The scalar values of the document's `summary`, nested keys joined by `.`."},
+          "dokimi_commit": {"type": "string", "pattern": "^[0-9a-f]{40}(?![\\s\\S])", "description": "The commit of the dokimi that wrote the document (its `summary.dokimi_commit`); absent when the document names none."},
           "spent_usd": {"type": ["number", "null"]},
           "cap_usd": {"type": ["number", "null"]},
           "priced": {"type": ["boolean", "null"], "description": "The document's `cost.priced`; false means `spent_usd` is not a real price."}
