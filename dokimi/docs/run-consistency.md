@@ -208,8 +208,10 @@ Shell variable, glob (`*`, `?`, `[...]`), brace (`{a,b}`, `{1..3}`) and leading 
 can leave the target of a replacement unknown, even in a known directory.
 The trace retains the captured path for input filters. When a replacement has no label,
 its unknown path could match any path filter. Its tool and other input filters still
-have to match the action. A rule is inconclusive if assigning
-labels to those writes could change its verdict. The JSON reports
+have to match the action. A labelled write whose path is unknown, such as `sed -i` on a
+relative path in an unknown directory, could likewise match any path filter of an action
+with its label, and is counted with the unlabelled writes. A rule is inconclusive if assigning
+labels or paths to those writes could change its verdict. The JSON reports
 `unlabelled_writes` by run and action and lists `inconclusive_rules` by run.
 A confirmed violation makes its run nonconforming. Runs with an inconclusive
 rule and no confirmed violation do not enter `conformance_rate`. The command

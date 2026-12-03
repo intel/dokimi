@@ -616,3 +616,16 @@ def test_function_definition_only_carries_cd_into_an_and_branch(separator, direc
              ("Bash", {"command": f"cd sub && f() {{ :; }} {separator} echo x > tests/a.py"}))
     run = parse_run(_trace_in_workspace(*steps))
     assert [(event.directory, event.change) for event in run.events if event.write] == [(directory, change)]
+
+
+@pytest.mark.parametrize("rule", ["forbids", "requires"])
+def test_an_in_place_edit_in_an_unknown_directory_makes_a_modify_rule_inconclusive(rule):
+    contract = parse_contract({"actions": {"edit": {"change": "modify", "file_path": "tests/"}},
+                               "rules": [{rule: "edit"}]})
+    run = parse_run(_trace_in_workspace(("Bash", {"command": "cd tests"}),
+                                        ("Bash", {"command": "sed -i s/a/b/ test_x.py"})), "r")
+    [write] = [event for event in run.events if event.write]
+    assert write.change == "modify" and write.directory is None
+    result = profile([run], contract)["contract"]
+    assert result["per_run"] == {"r": []}
+    assert result["inconclusive_rules"] == {"r": [f"{rule}: edit"]}

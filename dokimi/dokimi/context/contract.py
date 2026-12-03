@@ -121,6 +121,12 @@ def _unlabelled_write(event: Event) -> bool:
             and bool(event.input.get("file_path") or event.input.get("notebook_path")))
 
 
+def _unplaced_write(event: Event, change: str) -> bool:
+    """A write with the action's label whose path cannot be resolved may still be in its filter."""
+    raw = event.input.get("file_path") or event.input.get("notebook_path")
+    return event.change == change and bool(raw) and event.resolved_path(str(raw)) is None
+
+
 @dataclass
 class _ActionHits:
     known: list[int] = field(default_factory=list)
@@ -135,7 +141,8 @@ def _action_hits(run: Run, matcher: Matcher) -> _ActionHits:
     for index, event in enumerate(run.events):
         if matcher(event):
             hits.known.append(index)
-        elif matcher.change and _unlabelled_write(event) and matcher.matches_input(event, possible_write=True):
+        elif matcher.change and (_unlabelled_write(event) or _unplaced_write(event, matcher.change)) \
+                and matcher.matches_input(event, possible_write=True):
             hits.unlabelled.append(index)
     return hits
 
