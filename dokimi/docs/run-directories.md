@@ -60,7 +60,7 @@ made and again when the run ends:
 
 | Key | What |
 | --- | --- |
-| `run_id`, `dokimi_version` | the run envelope, as on every artifact |
+| `run_id`, `dokimi_version`, `dokimi_commit` | the run envelope, as on every artifact |
 | `name` | the run's name, `null` when it has none |
 | `argv` | the command line after the program name |
 | `started_at`, `finished_at` | ISO 8601 UTC; `finished_at` is `null` while the run runs |

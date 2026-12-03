@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import NoReturn
 
 from dokimi.cli_types import non_negative_int, unit_interval
+from dokimi.exit_codes import EXIT_INCONCLUSIVE
 from dokimi.utils import InputError, refuse_device
 
 
@@ -140,18 +141,25 @@ def _read_arms(arms: dict[str, list[str]], shell: str) -> tuple[dict[str, list],
     return loaded, failed
 
 
-def cmd_context_consistency(args: argparse.Namespace) -> None:
-    """Result stability, path stability and contract conformance of repeated runs of one task."""
-    from dokimi import cli_output
-    from dokimi.context.consistency import apply_outcomes, load_contract, load_outcomes, profile
+def _consistency_inputs(args: argparse.Namespace) -> tuple[dict | None, dict | None]:
+    from dokimi.context.consistency import load_contract, load_outcomes
 
-    arms = _trace_arms(args)
     try:
         contract = load_contract(Path(args.contract)) if args.contract else None
         outcomes = load_outcomes(Path(args.outcomes)) if args.outcomes else None
     except (OSError, ValueError) as exc:
         _refuse(str(exc))
+    if args.shell == "call" and contract and any(action.change for action in contract["actions"].values()):
+        _refuse("a contract with a change filter requires --shell split")
+    return contract, outcomes
 
+
+def cmd_context_consistency(args: argparse.Namespace) -> None:
+    """Result stability, path stability and contract conformance of repeated runs of one task."""
+    from dokimi.context.consistency import apply_outcomes, profile
+
+    arms = _trace_arms(args)
+    contract, outcomes = _consistency_inputs(args)
     loaded, failed = _read_arms(arms, args.shell)
     missing: set[str] = set()
     if outcomes is not None:  # over every arm at once: a key that two arms share is caught
@@ -171,14 +179,26 @@ def cmd_context_consistency(args: argparse.Namespace) -> None:
         report[label]["outcome_source"] = "outcomes file" if outcomes is not None else "harness result event"
         report[label]["shell"] = args.shell  # the grain the step counts were taken at
 
-    if args.json:
-        status = "partial" if failed else "complete"
-        cli_output.emit_leaf("trace consistency", report, status=status,
-                             reason="one or more traces could not be read (see stderr)" if failed else None)
+    _emit_consistency(report, as_json=args.json, failed=failed)
+
+
+def _emit_consistency(report: dict, *, as_json: bool, failed: bool) -> None:
+    from dokimi import cli_output
+
+    inconclusive = any(p.get("contract", {}).get("inconclusive_runs") for p in report.values())
+    reason = None
+    if failed:
+        reason = "one or more traces could not be read (see stderr)"
+    elif inconclusive:
+        reason = "a contract could not be checked because writes could not be labelled"
+    if as_json:
+        cli_output.emit_leaf("trace consistency", report, status="partial" if reason else "complete", reason=reason)
     else:
         print(_consistency_text(report))
     if failed:
         sys.exit(1)
+    if inconclusive:
+        sys.exit(EXIT_INCONCLUSIVE)
 
 
 def cmd_context_prefilter(args: argparse.Namespace) -> None:
@@ -316,13 +336,21 @@ def _consistency_text(report: dict) -> str:
         for i, g in enumerate(p["strategies"], 1):
             shown = " → ".join(g["path"][:12]) + (" …" if len(g["path"]) > 12 else "")
             lines.append(f"  S{i} ×{len(g['runs'])} {g['verdict']} ({g['passed']}/{g['judged']}): {shown}")
-        c = p.get("contract")
-        if c:
-            for rule, count in c["violations"].items():
-                lines.append(f"  ✗ {rule}: {count}/{p['result']['runs']} runs")
-            if c["passed_but_nonconforming"]:
-                lines.append(f"  ! {c['passed_but_nonconforming']} passing run(s) broke the contract")
+        if c := p.get("contract"):
+            lines.extend(_contract_text(c, p["result"]["runs"]))
     return "\n".join(lines)
+
+
+def _contract_text(contract: dict, runs: int) -> list[str]:
+    lines = [f"  ✗ {rule}: {count}/{runs} runs" for rule, count in contract["violations"].items()]
+    if count := contract["passed_but_nonconforming"]:
+        lines.append(f"  ! {count} passing run(s) broke the contract")
+    if count := contract["inconclusive_runs"]:
+        lines.append(f"  ? {count}/{runs} runs: contract inconclusive")
+    for run, actions in contract["unlabelled_writes"].items():
+        details = ", ".join(f"{action}: {count} unlabelled write(s)" for action, count in actions.items())
+        lines.append(f"  ? {run}: {details}")
+    return lines
 
 
 def register(sub, positive_int) -> None:
