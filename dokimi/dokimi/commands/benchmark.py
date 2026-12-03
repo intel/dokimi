@@ -29,7 +29,7 @@ from dokimi.defaults import (
     JUDGE_MODEL_FOR_PROVIDER,
     JUDGE_MODEL_HELP,
 )
-from dokimi.commands.library import _load_registry
+from dokimi.commands.library import load_registry
 from dokimi.exit_codes import EXIT_USAGE
 from dokimi.llm_cli import SamplingError
 from dokimi.utils import InputError, check_bedrock_model, refuse_device
@@ -358,7 +358,7 @@ def _check_doc_source(plan: dict, entry: Any, refuse: Callable[[str], None], err
 
 def cmd_benchmark_preflight(args: argparse.Namespace) -> None:
     """Validate the resolved benchmark plan without running LLM calls."""
-    registry = _load_registry(args)
+    registry = load_registry(args)
     try:
         entry = registry.get(args.library)
     except KeyError as exc:
@@ -428,7 +428,7 @@ def cmd_benchmark_run(args: argparse.Namespace) -> None:
     """Run full evaluation pipeline for a single registered library."""
     import statistics as _stats
     _refuse_judge_sampling(args)
-    registry = _load_registry(args)
+    registry = load_registry(args)
     try:
         entry = registry.get(args.library)
     except KeyError as exc:
@@ -509,7 +509,7 @@ def cmd_benchmark_run(args: argparse.Namespace) -> None:
 def cmd_benchmark_batch(args: argparse.Namespace) -> None:
     """Run evaluation pipeline for multiple registered libraries."""
     _refuse_judge_sampling(args)
-    registry = _load_registry(args)
+    registry = load_registry(args)
 
     if args.all_libraries or not args.libraries:
         entries = registry.list()

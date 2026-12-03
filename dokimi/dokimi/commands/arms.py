@@ -29,6 +29,7 @@ from dokimi.defaults import (
     JUDGE_MODEL_HELP,
 )
 from dokimi.eval.question_text import EmptyQuestionError
+from dokimi.artifacts import safe_file_name
 
 if TYPE_CHECKING:
     from dokimi.eval.arms_run import ArmsRunConfig
@@ -225,10 +226,10 @@ def run_matrix(config: ArmsRunConfig, *, arms: str, questions: str, matrix_cells
 
     def before_run() -> None:  # once every cell is set up; each cell names its partial file at its first save
         _make_cells_dir(cells_dir)
-        partials.update((cell.name, _Partial(cells_dir / f"{_safe_name(cell.name)}.json")) for cell in cells)
+        partials.update((cell.name, _Partial(cells_dir / f"{safe_file_name(cell.name)}.json")) for cell in cells)
 
     def save_cell(cell, output: dict) -> None:
-        safe_name = _safe_name(cell.name)
+        safe_name = safe_file_name(cell.name)
         cell_json = cells_dir / f"{safe_name}.json"
         _save_arms_output(output, cell_json, cells_dir / f"{safe_name}.md", partials.get(cell.name))
         cell_artifacts.append((cell.name, cell_json, output))
@@ -717,15 +718,10 @@ def _validate_unique_cell_filenames(cells) -> None:
     """Reject matrix cells that would overwrite each other's artifacts."""
     seen: dict[str, str] = {}
     for cell in cells:
-        safe_name = _safe_name(cell.name)
+        safe_name = safe_file_name(cell.name)
         if safe_name in seen:
             raise ValueError(
                 "matrix cell names collide after filename sanitization: "
                 f"{seen[safe_name]!r} and {cell.name!r} both map to {safe_name!r}"
             )
         seen[safe_name] = cell.name
-
-
-def _safe_name(name: str) -> str:
-    safe = "".join(c if c.isalnum() or c in ("-", "_", ".") else "-" for c in name)
-    return safe.strip("-") or "cell"

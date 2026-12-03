@@ -170,8 +170,8 @@ def _run_subject(run, descriptor, args: argparse.Namespace, *, baseline_arm: str
                  work_tasks: list, novelty: tuple[list[dict], list[str]]) -> dict:
     """The cells of a `subjects run` in its run directory: the plan, the awareness matrix per product,
     the work, then the scorecard, saved there and returned (docs/run-directories.md)."""
-    from dokimi.artifacts import load_artifact
-    from dokimi.commands.arms import _safe_name, run_config_from_args, run_matrix
+    from dokimi.artifacts import load_artifact, safe_file_name
+    from dokimi.commands.arms import run_config_from_args, run_matrix
     from dokimi.eval.cells import load_matrix_cells
     from dokimi.subjects import build_subject_scorecard
     from dokimi.subjects.loader import awareness_arm_specs
@@ -194,7 +194,7 @@ def _run_subject(run, descriptor, args: argparse.Namespace, *, baseline_arm: str
 
     awareness_runs: list[dict] = []
     for product, questions_path in zip(descriptor.suite.products, questions, strict=True):
-        run_dir = out_dir / _safe_name(product)
+        run_dir = out_dir / safe_file_name(product)
         rollup_json = run_dir / "matrix-rollup.json"
         rollup_md = run_dir / "matrix-rollup.md"
         try:
@@ -241,10 +241,10 @@ def _run_subject(run, descriptor, args: argparse.Namespace, *, baseline_arm: str
 def _record_product(run, product: str, cells: list, arms: list[str], product_dir: Path) -> None:
     """Give one product's awareness cells the status of the `arms.v1` files its matrix saved, and list
     those, a stopped cell's partial file, the rollup and the plugin deltas in run.json."""
-    from dokimi.commands.arms import _safe_name
+    from dokimi.artifacts import safe_file_name
     from dokimi.subjects.run_plan import record_awareness
 
-    saved = {cell.name: product_dir / "cells" / f"{_safe_name(cell.name)}.json" for cell in cells}
+    saved = {cell.name: product_dir / "cells" / f"{safe_file_name(cell.name)}.json" for cell in cells}
     record_awareness(run, product, cells, arms, {name: path for name, path in saved.items() if path.is_file()})
     run.add_artifact("matrix_rollup", product_dir / "matrix-rollup.json")
     for path in sorted((product_dir / "cells").glob("*.json")):  # finished cells and a stopped one's partial file
@@ -560,9 +560,9 @@ def _run_own_names() -> set[str]:
 
 
 def _validate_unique_product_output_dirs(products: tuple[str, ...]) -> None:
-    from dokimi.commands.arms import _safe_name
+    from dokimi.artifacts import safe_file_name
 
-    safe_names = [_safe_name(product) for product in products]
+    safe_names = [safe_file_name(product) for product in products]
     dot_names = [product for product, safe in zip(products, safe_names, strict=True) if safe in {".", ".."}]
     if dot_names:
         raise ValueError(
@@ -578,7 +578,7 @@ def _validate_unique_product_output_dirs(products: tuple[str, ...]) -> None:
     collisions = sorted({name for name in safe_names if safe_names.count(name) > 1})
     if collisions:
         details = ", ".join(
-            f"{name}: {', '.join(product for product in products if _safe_name(product) == name)}"
+            f"{name}: {', '.join(product for product in products if safe_file_name(product) == name)}"
             for name in collisions
         )
         raise ValueError(f"suite.products collide after output directory sanitization: {details}")

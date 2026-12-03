@@ -545,7 +545,7 @@ def test_ragas_cli_refuses_ask_answers_before_grading(monkeypatch, capsys, tmp_p
     from dokimi.commands import evaluate
     from dokimi.eval import ragas_eval
 
-    monkeypatch.setattr(evaluate, "_require_ragas", lambda: None)
+    monkeypatch.setattr(evaluate, "require_ragas", lambda: None)
     evaluate_ragas = MagicMock()
     monkeypatch.setattr(ragas_eval, "_import_ragas_runtime", lambda: (MagicMock(), evaluate_ragas))
 
