@@ -223,6 +223,16 @@ def test_the_opener_of_each_link_of_one_row_is_found_without_reading_the_bracket
         assert row.copied == 0  # the row is read in place up to the close, never sliced into a prefix copy
 
 
+def test_the_opener_of_each_link_of_a_row_above_is_found_without_copying_that_row() -> None:
+    rows = [_Sliced("[x](a.md) " * 400) for _ in range(3)]
+    above = store._Above.of("\n".join(rows))
+    above.rows[:] = rows
+    closes = [i for i, c in enumerate("\n".join(rows)) if c == "]"]
+    text = store._Text(above, "")
+    assert all(store._has_opener(text, i) for i in closes)
+    assert sum(row.copied for row in rows) == 0  # #1520: no row above the line is sliced up to its close
+
+
 @pytest.mark.parametrize("above, line, close, expected", [
     ("[a", "b]", 1, True),
     ("[a\nb", "c](x", 1, True),
