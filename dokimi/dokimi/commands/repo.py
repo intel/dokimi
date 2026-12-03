@@ -344,10 +344,11 @@ def _load_manifest(tree, args: argparse.Namespace, *, guidance_default: bool = F
 
     from dokimi.repos import DEFAULT_MANIFEST_PATH
 
-    # Only a path the caller did not name falls back: a mistyped --manifest stays an error.
+    # Only a path the caller did not name falls back: a mistyped --manifest stays an error, and so does a manifest
+    # that is listed but no file to read (a link to nothing, #1300).
     path = args.manifest or DEFAULT_MANIFEST_PATH
     if not args.manifest_file:
-        if guidance_default and args.manifest is None and not tree.is_file(path):
+        if guidance_default and args.manifest is None and not tree.is_file(path) and path not in tree.files():
             print(f"note: no {path} in {tree.label}; checking the default guidance "
                   f"globs {', '.join(DEFAULT_GUIDANCE_GLOBS)} (pass --manifest-file to choose)",
                   file=sys.stderr)

@@ -204,7 +204,7 @@ class WorkTree:
     def is_file(self, path: str) -> bool:
         try:
             return self._resolve(path).is_file()
-        except (LinkLoop, _NoSuchPath):
+        except (LinkLoop, _NoSuchPath, RuntimeError):  # RuntimeError: a loop, before Python 3.13 (see ``_resolve``)
             return False
 
     def is_dir(self, path: str) -> bool:
@@ -327,7 +327,7 @@ class GitTree:
 
     def is_file(self, path: str) -> bool:
         try:
-            return self._follow(path, follow_last=False) in set(self.files())
+            return self._follow(path) in set(self.files())  # a link counts by where it ends (#1300)
         except _NoSuchPath:
             return False
 
