@@ -163,6 +163,13 @@ def test_the_directory_move_applies_only_to_the_directory_leaves():
     assert cli_routes.moved_flags_argv(["novelty", "atoms", "--out", "f"]) is None
 
 
+def test_output_dir_is_offered_only_where_out_dir_is_taken():
+    # `--output-dir` used to print `--out-dir` on every leaf; `skill routing` takes no `--out-dir`, so it keeps the error
+    assert cli_routes.moved_flags_argv(["repo", "run", "src", "--output-dir", "d"]) == [
+        "repo", "run", "src", "--out-dir", "d"]
+    assert cli_routes.moved_flags_argv(["skill", "routing", "--output-dir", "d"]) is None
+
+
 def _leaf_parsers() -> dict[tuple[str, ...], argparse.ArgumentParser]:
     """Each leaf of the CLI tree (its argv path) with its parser."""
     found: dict[tuple[str, ...], argparse.ArgumentParser] = {}
@@ -219,6 +226,17 @@ def _action(parser: argparse.ArgumentParser, spelling: str) -> argparse.Action |
     return next((a for a in parser._actions if spelling in a.option_strings), None)
 
 
+def _target_action(parser: argparse.ArgumentParser, leaf: tuple[str, ...], spelling: str) -> argparse.Action | None:
+    """The action the printed argv ends on: the spelling itself, or the one a move on this leaf chains it to."""
+    action = _action(parser, spelling)
+    if action is not None:
+        return action
+    for move in cli_flags.FLAG_MOVES:
+        if move.old == spelling and leaf in move.leaves:
+            return _target_action(parser, leaf, move.new.partition("=")[0])
+    return None
+
+
 def _required_argv(parser: argparse.ArgumentParser) -> list[str]:
     """The arguments a leaf must have to parse: its required options, positionals and required groups."""
     argv: list[str] = []
@@ -243,22 +261,21 @@ def _required_argv(parser: argparse.ArgumentParser) -> list[str]:
 
 @pytest.mark.parametrize("move", cli_flags.FLAG_MOVES, ids=lambda m: f"{m.old}->{m.new}")
 def test_a_move_prints_argv_that_parses_on_each_leaf_it_applies_to(move):
-    # a scoped move applies to its leaves (they must accept the new spelling); an unscoped one applies
-    # to the leaves that accept the new spelling, and elsewhere the old flag keeps its argparse error
+    # every move is scoped: on each leaf it lists, the printed argv must parse (an unscoped move would
+    # print a flag some leaves do not take, so none is allowed); elsewhere the old flag keeps its error
+    assert move.leaves, f"{move.old} is unscoped: list the leaves that accept {move.new}"
     failures = []
     for leaf, parser in _leaf_parsers().items():
+        if leaf not in move.leaves:
+            continue
         new_name, _, embedded = move.new.partition("=")
-        new_action = _action(parser, new_name)
-        if move.leaves and leaf not in move.leaves:
-            continue
-        if not move.leaves and new_action is None:
-            continue
+        new_action = _target_action(parser, leaf, new_name)
         old_tokens = [move.old, _placeholder(new_action)] if _takes_value(new_action) and not embedded else [move.old]
         argv = [*leaf, *_required_argv(parser), *old_tokens]
         printed = cli_routes.moved_flags_argv(argv)
         if printed is None:
-            assert not move.leaves, f"{leaf} is listed for {move.old} but the move did not fire"
-            continue  # an unscoped move does not apply to a leaf that lacks the old spelling's target
+            failures.append(f"{' '.join(leaf)}: {move.old} listed but the move did not fire")
+            continue
         try:
             cli.build_parser().parse_args(printed)
         except SystemExit:
