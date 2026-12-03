@@ -59,7 +59,7 @@ from .guidance_arms import GUIDANCE_SKILL_DESCRIPTION, _apply_as_skill, _apply_f
 from .guidance_format import FORMATS
 from .guidance_history import arm_rev_history, record_imports
 from .harness_profile import HarnessProfile
-from .manifest import RepoManifest, is_within, match_glob
+from .manifest import RepoManifest, is_within, match_glob, task_key_problems
 from .overlay_paths import overlay_targets, path_hits, supplies_a_file
 from .overlays import overlay_names, overlay_of
 from .skill_dirs import only_empty_dirs
@@ -257,9 +257,10 @@ class Task:
         return parse_useful(self.raw.get("useful"))
 
 
-def load_tasks(content_dir: Path, manifest: RepoManifest, ids: list[str] | None = None) -> list[Task]:
+def load_tasks(content_dir: Path, manifest: RepoManifest, ids: list[str] | None = None, *, check_keys: bool = True) -> list[Task]:
     """Tasks of the exported eval dir; ``ids`` selects (and must name existing tasks).
 
+    A task.json failing the required-key rule of ``eval check`` is a ``PrepError`` (#1301) unless ``check_keys=False``.
     No task at all is refused: a check or run over none would report 0/0 as a pass."""
     eval_dir, tasks = manifest.run_paths()
     tasks_dir = content_dir / PurePosixPath(tasks).relative_to(eval_dir)
@@ -270,7 +271,12 @@ def load_tasks(content_dir: Path, manifest: RepoManifest, ids: list[str] | None 
     missing = [t for t in wanted if t not in found]
     if missing:
         raise PrepError(f"no such task(s) under {manifest.tasks}: {', '.join(missing)}")
-    return [Task(t, _read_task_json(found[t], f"{manifest.tasks}/{t}/task.json"), found[t].parent) for t in wanted]
+    raws = {t: _read_task_json(found[t], f"{manifest.tasks}/{t}/task.json") for t in wanted}
+    for t, raw in (raws.items() if check_keys else ()):  # the checks of `eval check --schema-only`, before a cell depends on them (#1301)
+        problems = task_key_problems(raw, t) if isinstance(raw, dict) else ["must be a JSON object"]
+        if problems:
+            raise PrepError(f"{manifest.tasks}/{t}/task.json: {'; '.join(problems)}")
+    return [Task(t, raws[t], found[t].parent) for t in wanted]
 
 
 def _read_task_json(path: Path, shown: str) -> Any:

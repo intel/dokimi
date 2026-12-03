@@ -16,9 +16,12 @@ from __future__ import annotations
 
 import re
 import shlex
+from bisect import bisect_right
 from pathlib import Path
 from typing import Any
 
+from dokimi.context.shell_edit import OPERATORS, edited_files
+from dokimi.repos.shell_redirects import without_redirects
 from dokimi.text_spans import HEREDOC_WORD, HeredocPattern
 
 #: Separators between commands, and what each says about the status a call reports: ``a && b`` fails
@@ -27,7 +30,6 @@ HIDING = {";", "\n", "||", "&"}
 
 _BLANKS = " \t\n(;&|"  # what a ``#`` may follow to start a comment
 _TICK_COMMENT_END, _NEWLINE = re.compile(r"\\[`\\]|[\n`]"), re.compile(r"\n")  # a backslash escapes a backtick and a backslash in backticks
-_OPERATORS = {"|", "||", "&&", ";", "&", ">", ">>", ">|", ">&", "<", "<<", "&>", "&>>", "(", ")"}
 _SHELL_WRITERS = {"sed", "perl", "echo", "printf", "cat", "tee"}  # their output written to a file is an edit
 _KEYWORDS = r"(?:if|then|else|elif|do|while|until|!|\{)"
 _PLAIN_WORD = re.compile(r"[^\s;&|()<>`'\"\\$#]+(?:(?:\\\n)+[^\s;&|()<>`'\"\\$#]+)*")  # a word of no quote, expansion or operator: ``case``, ``esac``, a pattern; a run of backslash-newlines inside it continues it
@@ -37,6 +39,7 @@ _NO_COMMAND = re.compile(r"^(?:(?:for|select|fi|done|esac|in|function)\b|\}(?=[\
 # `perl -Mstrict` is not an edit.
 _IN_PLACE = {"sed": re.compile(r"^(-[nEsrzu]*i[^-\s]*|--in-place(=.*)?)$"),
              "perl": re.compile(r"^-[pnalw0-9]*i[^-\s]*$")}
+_BRACE_SEQUENCE = re.compile(r"(?:(?:[+-]?[0-9]+)\.\.(?:[+-]?[0-9]+)|[A-Za-z]\.\.[A-Za-z])(?:\.\.[+-]?[0-9]+)?")
 _CASE_HEADER = re.compile(rf"^(?:(?:\(|{_KEYWORDS}(?=\s))\s*)*case\b.*?\bin\b\s*")  # `\(` not `\(+`: a run of `(` splits one way (#932)
 _HEREDOC_DELIMITER = r"(?<!<)<<-?\s*" + HEREDOC_WORD  # not ``<<<``, a here-string
 _HEREDOC = HeredocPattern(re.compile(_HEREDOC_DELIMITER + r"([^\n]*)\n.*?\n\s*\2\s*(?=\n|$)", re.S), re.compile(_HEREDOC_DELIMITER),
@@ -483,17 +486,22 @@ def _hold(piece: str, held: list[str] | None, mark: str) -> str:
     return f"{mark}{len(held) - 1}{mark}"
 
 
-def _mask(text: str, held: list[str] | None = None, mark: str = "\ue000") -> str:
+def _mask(text: str, held: list[str] | None = None, mark: str = "\ue000", *, mark_expansions: bool = False) -> str:
     """``text`` with each ``$(...)`` and backtick substitution replaced by one word, so its inner
     spaces, ``;`` and ``&&`` are not read as this command's. With ``held``, each ``$'...'`` string is replaced by
-    one placeholder word too (see `_hold`), and appended to ``held``."""
-    out, i, depth, quote = [], 0, 0, ""
+    one placeholder word too (see `_hold`), and appended to ``held``. When requested, mark expansions
+    without evaluating them."""
+    out, i, quote = [], 0, ""
+    braces: list[tuple[int, bool]] = []
     while i < len(text):
         ch = text[i]
         if ch == "\\" and quote != "'" and i + 1 < len(text):  # an escaped `$` or quote opens nothing
             out.append(text[i:i + 2])
             i += 2
             continue
+        glob = not quote and (ch in "*?[" or ch == "~" and text[i - 1:i] in ("", *" \t=>:"))
+        if mark_expansions and (glob or quote != "'" and ch in "$`"):
+            out.append("EXPANSION")
         if quote:
             quote = "" if ch == quote else quote
         elif ch == "$" and text[i + 1:i + 2] == "'":
@@ -501,21 +509,46 @@ def _mask(text: str, held: list[str] | None = None, mark: str = "\ue000") -> str
             out.append(_hold(text[i:end], held, mark))
             i = end
             continue
-        elif ch in "'\"" and not depth:
+        elif ch in "'\"":
             quote = ch
-        if not quote and ch == "$" and text[i + 1:i + 2] == "(":
-            out.append("SUBST")
-            i = _substitution_end(text, i + 2, [])
+        if not quote and (substitution := _masked_substitution(text, i, mark_expansions)):
+            i, masked = substitution
+            out.append(masked)
             continue
-        if not quote and ch == "`":
-            j = text.find("`", i + 1)
-            j = len(text) - 1 if j < 0 else j
-            out.append("SUBST")
-            i = j + 1
-            continue
+        if mark_expansions and not quote:
+            _mark_brace_expansion(text, i, braces, out)
         out.append(ch)
         i += 1
     return "".join(out)
+
+
+def _masked_substitution(text: str, i: int, mark_expansions: bool) -> tuple[int, str] | None:
+    """Skip constructs whose contents do not participate in the outer brace expansion."""
+    if text[i:i + 2] == "$(":
+        return _substitution_end(text, i + 2, []), "SUBST"
+    if text[i] == "`":
+        end = text.find("`", i + 1)
+        return (len(text) if end < 0 else end + 1), "SUBST"
+    if mark_expansions and text[i:i + 2] == "${":
+        end = _param_end(text, i)
+        return end, text[i:end]
+    return None
+
+
+def _mark_brace_expansion(text: str, i: int, braces: list[tuple[int, bool]], out: list[str]) -> None:
+    """Mark a matched, unquoted brace pair with an alternative or a sequence in the same word."""
+    ch = text[i]
+    if ch == "{":
+        braces.append((i + 1, False))
+    elif ch in " \t\r\n|&;<>()":
+        braces.clear()
+    elif braces and ch == ",":
+        start, _ = braces[-1]
+        braces[-1] = (start, True)
+    elif braces and ch == "}":
+        start, alternatives = braces.pop()
+        if alternatives or _BRACE_SEQUENCE.fullmatch(text, start, i):
+            out.append("EXPANSION")
 
 
 def parens(segment: str) -> tuple[int, int]:
@@ -663,27 +696,114 @@ def step_text(segment: str) -> str:
     return clean(segment) or segment.strip()
 
 
+_GROUP_OPENS = ("if", "while", "until", "for", "select", "{")
+_GROUP_CLOSES = ("fi", "done", "}")
+_GROUP_BEFORE = ("then", "do", "else", "elif", "!", "{", "(")
+
+
+def _group_balance(seg: str) -> int:
+    """Groups a segment closes (+1 each) less those it opens (-1 each): `fi`, `done`, `}` and an
+    unopened `)` close; `if`, `while`, `until`, `for`, `select`, `{` and `(` open. A keyword counts
+    where a command could start, so `echo fi` is no group."""
+    words = tokens(seg)
+    keywords = sum((w in _GROUP_CLOSES) - (w in _GROUP_OPENS)
+                   for i, w in enumerate(words) if i == 0 or words[i - 1] in _GROUP_BEFORE)
+    opens, closes = parens(seg)
+    return keywords + closes - opens
+
+
+def background_starts(parts: list[tuple[str, str]]) -> dict[int, int]:
+    """Map each `&` to the beginning of its group or and/or list."""
+    if not any(separator == "&" for _, separator in parts):
+        return {}
+    # A start must precede the same or a shallower group depth. Keep the latest
+    # start at each increasing depth, discarding older, deeper candidates.
+    depths: list[int] = []
+    indices: list[int] = []
+    depth = 0
+    starts = {}
+    for index, (segment, separator) in enumerate(parts):
+        if index == 0 or parts[index - 1][1] not in ("&&", "||"):
+            while depths and depths[-1] >= depth:
+                depths.pop()
+                indices.pop()
+            depths.append(depth)
+            indices.append(index)
+        depth -= _group_balance(segment)
+        if separator == "&":
+            count = bisect_right(depths, depth)
+            starts[index] = indices[count - 1] if count else index
+    return starts
+
+
 def written(segment: str) -> str:
     """The first file a shell command writes ("" for none); see `written_files`."""
     return next(iter(written_files(segment)), "")
 
 
-def written_files(segment: str) -> list[str]:
-    """The files a shell command writes, if it is one of the plain ways to write one."""
+def write_mode(segment: str) -> str:
+    """How a shell command writes the file `written_files` names: ``"modify"`` changes what the file
+    holds (`sed -i`, `perl -i`, `>>`, `tee -a`); ``"replace"`` writes the whole file (`>`, `tee`).
+    The mode is read from the write that names the file, not from the whole command."""
     words = tokens(clean(segment))
+    for stage in _stages(_write_words(segment, words)):
+        stage = strip_wrappers(stage)
+        if not _stage_writes(stage):
+            continue
+        in_place = _IN_PLACE.get(Path(stage[0]).name)
+        if in_place and any(in_place.match(w) for w in stage[1:]):
+            return "modify"
+        return "modify" if stage[0] == "tee" and _tee_appends(stage[1:]) else "replace"
+    redirects = _redirects(segment, words)
+    return "modify" if redirects and redirects[0][1] in (">>", "&>>") else "replace"
+
+
+def _tee_appends(args: list[str]) -> bool:
+    for word in args:
+        if word == "--":
+            break
+        if word == "--append" or (re.fullmatch(r"-[aip]+", word) and "a" in word):
+            return True
+    return False
+
+
+def _stages(words: list[str]) -> list[list[str]]:
+    """The words of each pipeline stage (`a | b` is two stages)."""
     stages: list[list[str]] = [[]]
     for w in words:
         stages.append([]) if w == "|" else stages[-1].append(w)
-    for stage in stages:
+    return stages
+
+
+def write_targets(segment: str) -> list[tuple[str, bool]]:
+    """Pair each displayed path with whether shell expansion can change its identity."""
+    paths = written_files(segment)
+    if not any(ch in segment for ch in "$`*?[~{"):
+        return [(path, False) for path in paths]
+    marked = written_files(_mask(segment, mark_expansions=True))
+    return [(path, i >= len(marked) or path != marked[i]) for i, path in enumerate(paths)]
+
+
+def written_files(segment: str) -> list[str]:
+    """The files a shell command writes, if it is one of the plain ways to write one."""
+    words = tokens(clean(segment))
+    for stage in _stages(_write_words(segment, words)):
         if files := _stage_writes(strip_wrappers(stage)):
             return files
+    return [target for target, _ in _redirects(segment, words)][:1]
+
+
+def _redirects(segment: str, words: list[str]) -> list[tuple[str, str]]:
+    """The (target, operator) of each redirect that writes a file: not `/dev/null`, a fd duplicate, or
+    a stream redirect such as `2>>err.log`."""
+    found = []
     for i, w in enumerate(words[:-1]):
         if w in (">", ">>", ">|", "&>", "&>>", ">&") and not (i and _fd_redirect(segment, words[i - 1])):
             target = words[i + 1]
-            if target in _OPERATORS or target == "/dev/null" or (w == ">&" and (target == "-" or target.isdigit())):
+            if target in OPERATORS or target == "/dev/null" or (w == ">&" and (target == "-" or target.isdigit())):
                 continue
-            return [target]
-    return []
+            found.append((target, w))
+    return found
 
 
 def _stage_writes(stage: list[str]) -> list[str]:
@@ -692,38 +812,30 @@ def _stage_writes(stage: list[str]) -> list[str]:
         return []
     in_place = _IN_PLACE.get(Path(stage[0]).name)
     if in_place and any(in_place.match(w) for w in stage[1:]):
-        return _edited_files(stage[1:])
+        return edited_files(stage[1:])
     if stage[0] == "tee":
-        rest = [x for x in stage[1:] if not x.startswith("-")]
-        if rest and rest[0] not in _OPERATORS:
-            return [rest[0]]
+        return _tee_files(stage[1:])
     return []
 
 
-_SCRIPT_OPTIONS = {"-e", "-f", "--expression", "--file"}
-#: A script given in the same word as its option: `-es/a/b/`, `-fa.sed`, `--expression=s/a/b/`.
-_SCRIPT_ATTACHED = re.compile(r"^(?:--expression=|--file=|-[nEsrzu]*[ef]\S)")
+def _write_words(segment: str, words: list[str]) -> list[str]:
+    # A tee operand may follow a redirect. Its target and descriptor are not tee files.
+    if "tee" in words and any(word in OPERATORS - {"|"} for word in words):
+        return tokens(without_redirects(clean(segment)))
+    return words
 
 
-def _edited_files(args: list[str]) -> list[str]:
-    """The files named after an in-place edit's options. Its script is the first word unless `-e` / `-f`
-    gives one, and is not a file; a digit before a redirect is a stream number, not a file. An empty
-    word is the BSD `sed -i ''` suffix."""
-    files, script_given, i = [], False, 0
-    while i < len(args) and args[i] not in _OPERATORS:
-        w = args[i]
-        if w in _SCRIPT_OPTIONS:
-            script_given, i = True, i + 2
-            continue
-        if _SCRIPT_ATTACHED.match(w):
-            script_given, i = True, i + 1
-            continue
-        if not w or w.startswith("-") or (w.isdigit() and i + 1 < len(args) and args[i + 1] in _OPERATORS):
-            i += 1
-            continue
-        files.append(w)
-        i += 1
-    return files if script_given else files[1:]
+def _tee_files(args: list[str]) -> list[str]:
+    files = []
+    options = True
+    for word in args:
+        if word in OPERATORS or re.fullmatch(r"[<>|&();]+", word):
+            break
+        if options and word == "--":
+            options = False
+        elif not options or not word.startswith("-"):
+            files.append(word)
+    return files
 
 
 def _fd_redirect(segment: str, prev: str) -> bool:

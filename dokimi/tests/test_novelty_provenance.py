@@ -291,10 +291,37 @@ def test_git_commit_ignores_an_inherited_git_dir(monkeypatch, tmp_path):
     foreign.mkdir()
     _git(foreign, "init", "-q")
     _git(foreign, "commit", "-q", "--allow-empty", "-m", "foreign")
+    project = tmp_path / "project"
+    module = project / "dokimi" / "novelty" / "provenance.py"
+    module.parent.mkdir(parents=True)
+    (project / "pyproject.toml").write_text('[project]\nname = "dokimi"\n', encoding="utf-8")
+    _git(project, "init", "-q")
+    _git(project, "add", "pyproject.toml")
+    _git(project, "commit", "-q", "-m", "dokimi")
+    expected = _git(project, "rev-parse", "HEAD")
+    monkeypatch.setattr(prov, "__file__", str(module))
     monkeypatch.setenv("GIT_DIR", str(foreign / ".git"))
     prov.git_commit.cache_clear()
     try:
-        assert prov.git_commit() != _git(foreign, "rev-parse", "HEAD")
+        assert prov.git_commit() == expected
+    finally:
+        prov.git_commit.cache_clear()
+
+
+def test_git_commit_is_the_head_of_the_checkout_the_source_runs_from(monkeypatch, tmp_path):
+    """#1531: ``git_commit`` shares its checkout lookup with the run envelope and still gives the HEAD."""
+    project = tmp_path / "project"
+    module = project / "dokimi" / "novelty" / "provenance.py"
+    module.parent.mkdir(parents=True)
+    (project / "pyproject.toml").write_text('[project]\nname = "dokimi"\n', encoding="utf-8")
+    _git(project, "init", "-q")
+    _git(project, "add", "pyproject.toml")
+    _git(project, "commit", "-q", "-m", "dokimi")
+    monkeypatch.setattr(prov, "__file__", str(module))
+    prov.git_commit.cache_clear()
+    try:
+        assert prov._source_root() == project.resolve()
+        assert prov.git_commit() == _git(project, "rev-parse", "HEAD")
     finally:
         prov.git_commit.cache_clear()
 
