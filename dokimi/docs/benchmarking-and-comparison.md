@@ -57,6 +57,9 @@ python cli.py docs compare \
   --out-md reports/compare.md
 ```
 
+`--baseline baseline:NAME` reads the `docs_run.v1` snapshot of the run a
+[runs baseline](runs.md#reading-a-baseline-baselinename) points to.
+
 The compare command computes candidate-minus-baseline deltas and, when `--spec`
 is passed, applies configured regression thresholds. Both snapshots must come
 from the same docs corpus definition, otherwise the deltas are meaningless.
@@ -450,6 +453,8 @@ per-arm `avg_aggregate` and `delta_vs_baseline` are refused only when a single
 difference leaves the range. A significance row computes the mean, the sd and the
 sign-flip p of such differences too, and is refused only when its sd leaves the range; an interaction row is also refused when the sum of its two arm deltas (its additive expectation) does. The console summary of `arms run` prints
 `(delta not computed: <the refusal>)` for such an arm.
+
+The artifact keeps `avg_aggregate` and `n` over every question an arm scored. A treatment arm with a delta also carries `paired_avg_aggregate` and `paired_n`, its mean and count over the questions it and the baseline both scored, and the `arms run` console and its Markdown report print those beside the delta (older artifacts lack them, and the report then prints `avg_aggregate` and `n`).
 
 Everything above assumes the judge's continuous 0–100 score. The
 execution-verified task track (`cli.py tasks run`) has a binary outcome per task
@@ -893,6 +898,12 @@ python cli.py baseline compare \
   --baseline onetbb-gpt55-docs \
   --eval results/onetbb_candidate/eval/onetbb.json
 ```
+
+`--baseline baseline:NAME` compares against the `eval.v1` artifact of the run a
+[runs baseline](runs.md#reading-a-baseline-baselinename) points to instead of an entry of
+the manifest, unless the manifest holds an entry saved under that very name: that entry is
+read, as before; to read the runs baseline, save its pointer under another name
+(`runs baseline save NAME2 RUN`).
 
 When the answer or judge model recorded in the baseline differs from the
 current eval's, `compare` prints a warning naming both before the table: the score changes then
