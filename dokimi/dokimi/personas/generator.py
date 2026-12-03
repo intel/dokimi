@@ -88,6 +88,10 @@ def _typed(persona: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
+class UnusableReply(ValueError):
+    """The model answered, but the reply is not a persona document (not JSON, no ``personas``, a persona short of fields)."""
+
+
 #: Reply tokens assumed for the one generation call: 5-8 personas as JSON, a few hundred tokens each.
 REPLY_TOKENS = 1500
 
@@ -180,23 +184,28 @@ class PersonaGenerator:
             response = self.llm.invoke(prompt)
             response_text = response.content or ""
             from dokimi.llm import extract_json_object
-            personas_data = extract_json_object(response_text)
-            
+            try:
+                personas_data = extract_json_object(response_text)
+            except ValueError as e:  # json.JSONDecodeError is one
+                logger.error(f"Failed to parse LLM response as JSON: {e}")
+                logger.error(f"Response was: {response_text[:500]}")
+                raise UnusableReply(str(e)) from e
+
             # Validate structure
             if "personas" not in personas_data:
-                raise ValueError("Response missing 'personas' key")
-            
+                raise UnusableReply("Response missing 'personas' key")
+
             personas = personas_data["personas"]
-            
+
             if not isinstance(personas, list):
-                raise ValueError("'personas' must be a list")
+                raise UnusableReply("'personas' must be a list")
             
             # Validate each persona
             required_fields = {"id", "name", "description", "skill_level", "concerns", "typical_questions"}
             for persona in personas:
                 missing = required_fields - set(persona.keys())
                 if missing:
-                    raise ValueError(f"Persona missing required fields: {missing}")
+                    raise UnusableReply(f"Persona missing required fields: {missing}")
             
             personas = [_typed(persona) for persona in personas]
             result = {
@@ -210,10 +219,6 @@ class PersonaGenerator:
             logger.info(f"✓ Generated {len(personas)} personas")
             return result
             
-        except json.JSONDecodeError as e:
-            logger.error(f"Failed to parse LLM response as JSON: {e}")
-            logger.error(f"Response was: {response_text[:500]}")
-            raise
         except Exception as e:
             logger.error(f"Persona generation failed: {e}")
             raise

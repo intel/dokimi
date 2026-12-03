@@ -46,4 +46,27 @@ def test_a_failed_model_call_exits_1_with_one_line_and_no_file(tmp_path, monkeyp
     assert "Error: persona generation failed " in err
     assert fragment in err
     assert "Traceback" not in err
+    assert len(err.strip().splitlines()) == 1
+    assert not out.exists()
+
+
+def test_a_provider_error_that_is_a_value_error_is_a_failed_call_not_an_unusable_reply(tmp_path, monkeypatch, capsys):
+    class ProviderValueError(ValueError):
+        pass
+
+    def respond(_request):
+        raise ProviderValueError("provider said no")
+
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-not-a-real-key")
+    out = tmp_path / "lib.json"
+    monkeypatch.setattr("sys.argv", ["dokimi", "eval", "personas", "discover", "--product", "lib",
+                                     "--description", "A library", "--model", "openai/gpt-4o-mini",
+                                     "--out", str(out)])
+    with llm.use_adapter(llm.FakeAdapter(respond=respond)):
+        with pytest.raises(SystemExit) as exc:
+            cli.main()
+    assert exc.value.code == 1
+    err = capsys.readouterr().err
+    assert "(model call to gpt-4o-mini): ProviderValueError: provider said no" in err
+    assert "unusable" not in err
     assert not out.exists()

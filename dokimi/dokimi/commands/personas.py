@@ -17,7 +17,7 @@ from dokimi.commands._output import exit_on_rejected, exit_on_unwritable
 from dokimi.defaults import DEFAULT_GENERATOR_MODEL, DEFAULT_GENERATOR_PROVIDER
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE
 from dokimi.personas.analyzer import PersonaAnalyzer
-from dokimi.personas.generator import PersonaGenerator, check_can_generate, estimate_generation
+from dokimi.personas.generator import PersonaGenerator, UnusableReply, check_can_generate, estimate_generation
 from dokimi.utils import InputError, read_json_input
 
 
@@ -122,7 +122,7 @@ def cmd_personas_discover(args: argparse.Namespace) -> None:
             analysis=analysis,
             target_count=args.count
         )
-    except ValueError as exc:  # json.JSONDecodeError is one: the reply came back but is not a persona document
+    except UnusableReply as exc:  # the reply came back but is not a persona document
         print(f"Error: persona generation failed (the reply of the model call to {args.model} was unusable): "
               f"{type(exc).__name__}: {exc}; nothing was written", file=sys.stderr)
         raise SystemExit(EXIT_FAILURE) from None
