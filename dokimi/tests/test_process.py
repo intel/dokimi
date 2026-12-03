@@ -601,7 +601,9 @@ def test_limits_cap_memory():
 
 @_POSIX_ONLY
 def test_limits_cap_cpu_time():
-    done = _py("while True: pass", timeout=30, limits=Limits(cpu_sec=1))
+    # SIGXCPU dumps core by default; the child turns cores off first so the run leaves no `core` file behind.
+    spin = "import resource; resource.setrlimit(resource.RLIMIT_CORE, (0, 0))\nwhile True: pass"
+    done = _py(spin, timeout=30, limits=Limits(cpu_sec=1))
     assert not done.timed_out and done.returncode == -signal.SIGXCPU
 
 

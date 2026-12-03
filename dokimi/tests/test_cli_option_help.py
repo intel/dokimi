@@ -4,10 +4,9 @@
 """Every option and positional of the CLI tree has help text (#94, Q15).
 
 The walk covers every parser of ``dokimi.cli.build_parser()``. An action with no help fails
-unless its command and primary option (or positional name) are in ``DEFERRED``. The rows cover
-the model and judge options left after #1197 and the remaining input and output renames.
-``argparse.SUPPRESS`` tombstones stay hidden. Remove a row when its command or option
-is removed or when it gains help.
+unless its command and primary option (or positional name) are in ``DEFERRED``. The list is
+empty: every visible option has help. ``argparse.SUPPRESS`` tombstones stay hidden. A row
+may come back only with a real reason, next to it.
 """
 
 from __future__ import annotations
@@ -18,30 +17,8 @@ import pytest
 
 from dokimi import cli
 
-_MODEL = "model/judge family, #1197"
-_OUTPUT = "output family, renamed by the output sibling"
-_INPUT = "inputs family, renamed by the inputs sibling"
+DEFERRED: dict[tuple[str, str], str] = {}
 
-DEFERRED: dict[tuple[str, str], str] = {
-    ("arms matrix-run", "--judge-provider"): _MODEL,
-    ("arms plugin-delta", "--out-md"): _OUTPUT,
-    ("arms run", "--judge-provider"): _MODEL,
-    ("benchmark batch", "--model"): _MODEL,
-    ("benchmark preflight", "--model"): _MODEL,
-    ("benchmark run", "--model"): _MODEL,
-    ("docs check", "--out-md"): _OUTPUT,
-    ("docs check", "--root"): _INPUT,
-    ("docs compare", "--out-md"): _OUTPUT,
-    ("eval questions refine", "--fill-model"): _MODEL,
-    ("eval questions refine", "--fill-provider"): _MODEL,
-    ("eval questions review", "--model"): _MODEL,
-    ("eval score pairwise", "--escalate-provider"): _MODEL,
-    ("explore run", "--model"): _MODEL,
-    ("subjects run", "--judge"): _MODEL,
-    ("subjects run", "--judge-provider"): _MODEL,
-    ("subjects run", "--out-md"): _OUTPUT,
-    ("subjects run", "--work-model"): _MODEL,
-}
 
 def _actions(parser: argparse.ArgumentParser):
     # argparse exposes no public iterator over a parser's registered actions.
