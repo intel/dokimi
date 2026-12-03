@@ -3,10 +3,10 @@
 
 """Render an N-arm treatment comparison as Markdown."""
 
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Mapping
 
 from dokimi.eval.arm_summary import TOOL_COUNTS
-from dokimi.records import read
+from dokimi.records import ASK, read
 from dokimi.report import fmt
 from dokimi.report.stop_note import stop_note
 
@@ -131,6 +131,30 @@ def _interaction_lines(summary: Dict[str, Any]) -> List[str]:
     return lines
 
 
+def ask_summary_lines(ask: Mapping[str, Any], arms: List[str]) -> List[str]:
+    """The ask block of a summary, shown apart from the headline: how many ask questions, each arm's mean over them."""
+    cells = ask.get("cells", 0)
+    lines = [f"{cells} ask question{'s' if cells != 1 else ''}, graded by the ask rubric; not in the headline above:"]
+    for arm in arms:
+        stats = ask.get("per_arm", {}).get(arm, {})
+        errors = stats.get("errors", 0)
+        err_s = f", {errors} error{'s' if errors != 1 else ''}" if errors else ""
+        lines.append(f"  {arm}: avg {fmt.fixed(stats.get('avg_aggregate'))} over n={stats.get('n', 0)}{err_s}")
+    return lines
+
+
+def _ask_block(summary: Mapping[str, Any], arms: List[str]) -> List[str]:
+    if not summary.get("ask"):
+        return []
+    return ["## Ask questions (own rubric)", "", *ask_summary_lines(summary["ask"], arms), ""]
+
+
+def _short_question(ev: Any) -> str:
+    q = ev.question_text
+    short = (q[:60] + "…") if len(q) > 60 else q
+    return short + (" (ask)" if ev.expected_outcome == ASK else "")
+
+
 def render_arms_report(data: Dict[str, Any]) -> str:
     """Render the artifact produced by ``ArmRunner.build_output`` as Markdown."""
     lines: List[str] = []
@@ -166,6 +190,7 @@ def render_arms_report(data: Dict[str, Any]) -> str:
         lines.append("")
         lines.extend(_significance_lines(summary, arms, baseline))
         lines.extend(_interaction_lines(summary))
+        lines.extend(_ask_block(summary, arms))
     else:
         lines.append("_No evaluations available (answers were not judged)._")
         lines.append("")
@@ -271,9 +296,7 @@ def render_arms_report(data: Dict[str, Any]) -> str:
         lines.append(header)
         lines.append(sep)
         for ev in evaluations:
-            q = ev.question_text
-            q_short = (q[:60] + "…") if len(q) > 60 else q
-            q_short = _md_cell(q_short)
+            q_short = _md_cell(_short_question(ev))
             cells = [fmt.fixed(ev.score(arm), 0) for arm in arms]
             lines.append(f"| {q_short} | " + " | ".join(cells) + " |")
         lines.append("")

@@ -5,6 +5,7 @@
 
 from typing import Any, Dict
 
+from dokimi.eval.ask_outcome import outcome_fields
 from dokimi.eval.question_text import ground_truth_from_topics
 
 
@@ -21,6 +22,7 @@ def question_record(
         "persona": q.get("persona"),
         "arms": arms,
     }
+    rec.update(outcome_fields(q))
     if turns is not None:
         rec["session_turns"] = len(turns)
     # Selection label: present-and-None means "no skill should load", which is

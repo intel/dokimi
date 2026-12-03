@@ -38,10 +38,9 @@ before reproducing individual findings.
 
 ## Patterns that hide a defect
 
-Flag these in code the PR adds or changes. Each is must-fix when it changes
-a number, verdict or exit code, or when it matches a defect listed above.
-Otherwise it is a nit, except the last two bullets, which are style points
-raised only when they change a number, verdict or exit code.
+Flag these in code the PR adds or changes when one changes a number, verdict
+or exit code, or matches a defect listed above. Otherwise leave it out of the
+review.
 
 - Lost data or failure: a slice, clamp, fallback chain, `or` default, retry
   or lenient parse that drops input or hides which path ran, with no warning,
@@ -66,34 +65,30 @@ raised only when they change a number, verdict or exit code.
   forwards calls.
 - Code nobody asked for: an option or case the issue and docs do not name, a
   stub or placeholder return, scaffolding left half-done.
-- A loop that `pathlib`, `itertools`, `collections`, `json` or `shlex`
-  already does.
-- A docstring that repeats the function name, or a comment that narrates
-  the next line ("Now we...", "Step 1:").
 
 ## How to raise a finding
 
 - Name the file and line, and show the input that breaks it: a command, a
   failing test or a mutation that the tests still pass. A finding found by
   running code lands far more often than one found by reading.
-- Name the bug class and related sites within the PR's scope. Note any
-  out-of-scope occurrences separately.
+- Name the bug class and related sites within the PR's scope.
 - Include an inline suggestion when a fix and its test are short.
-- Mark each finding must-fix or nit. Post nits only after the must-fix
-  findings, at most three; skip the style of `dokimi/changelog.d/` fragments,
-  not their accuracy.
-- A nit is one the author can take: no style point the configured ruff rules
-  leave out (line length, quotes, import order), and no suggestion that fails
-  CI, such as one that adds a line to a file at its growth baseline.
+- Every finding is must-fix: post only what you would request changes for,
+  and submit a review that has a finding as Request changes. Leave out what
+  you would not hold the PR for: style, naming, wording, or another way to
+  write code that works. Check `dokimi/changelog.d/` fragments for accuracy,
+  not style.
+- Request only a change the author can make: no suggestion that fails CI,
+  such as one that adds a line to a file at its growth baseline.
 - CI checks comment blocks the PR adds or edits against the two-line limit.
-  Suggest a short reason and a link when a comment carries backstory such as
+  Request a short reason and a link when a comment carries backstory such as
   run IDs or alternatives tried.
-- A bug in code the PR did not change: mention it once as pre-existing. It
-  does not block the PR unless the change makes it worse.
+- Leave a bug in code the PR did not change out of the review, unless the
+  change makes it worse; then it is must-fix.
 - Do not repeat a finding already raised on the PR, unless its fix did not
   hold. List still-open earlier findings by link.
-- Start with the count of new findings, and say "nothing to fix" when there is
-  nothing new and nothing still open.
+- Start with the count of new findings, and say "nothing to fix" and approve
+  when there is nothing new and nothing still open.
 
 ## Rounds
 

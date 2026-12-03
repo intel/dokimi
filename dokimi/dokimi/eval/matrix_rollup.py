@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from dokimi.eval.plugin_delta import PluginDeltaError, compare_plugin_runs
+from dokimi.artifacts import safe_file_name
 
 
 def build_matrix_rollup(
@@ -100,8 +101,8 @@ def _paired_plugin_deltas(
         )
         pair_suffix = sha256(f"{baseline_name}\0{plugin_name}".encode("utf-8", "surrogatepass")).hexdigest()[:8]
         delta_path = out_dir / (
-            f"plugin-delta-{_safe_name(baseline_name)}-to-"
-            f"{_safe_name(plugin_name)}-{pair_suffix}.json"
+            f"plugin-delta-{safe_file_name(baseline_name)}-to-"
+            f"{safe_file_name(plugin_name)}-{pair_suffix}.json"
         )
         deltas.append({
             "baseline_cell": baseline_name,
@@ -139,8 +140,3 @@ def _pair_key(data: dict[str, Any]) -> tuple[Any, ...]:
         (data.get("run_config") or {}).get("session_turns"),
         (data.get("run_config") or {}).get("turn_reminder"),
     )
-
-
-def _safe_name(name: str) -> str:
-    safe = "".join(c if c.isalnum() or c in ("-", "_", ".") else "-" for c in name)
-    return safe.strip("-") or "cell"

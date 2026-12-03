@@ -1,17 +1,16 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""The argparse flags shared by `skill novelty analyze|atoms|probe` and `skill shorten`.
-
-Kept apart from `novelty.py` (its 800-line cap): these functions only declare flags, so the
-flag set reads in one place. The flag names, defaults and help are unchanged.
-"""
+"""Shared argparse flags and input resolution for skill and catalog novelty."""
 
 from __future__ import annotations
 
 import argparse
+import sys
+from typing import TYPE_CHECKING
 
 from dokimi import cli_flags
+from dokimi.cli_model_ref import add_model_flag
 from dokimi.cli_types import unit_interval
 from dokimi.commands.novelty_run import add_judge2_args, add_panel_args, add_spend_cap
 from dokimi.defaults import (
@@ -23,9 +22,50 @@ from dokimi.defaults import (
     DEFAULT_JUDGE_PROVIDER,
 )
 from dokimi.llm import ANSWER_PROVIDERS as PROVIDERS
+from dokimi.utils import InputError
+
+if TYPE_CHECKING:
+    from dokimi.novelty.tiers import RunSettings
 
 
-def _add_bundle_args(parser: argparse.ArgumentParser, positive_int) -> None:
+def settings_from_args(args: argparse.Namespace) -> RunSettings:
+    """The run settings these flags resolve to; a flag the command lacks is unset."""
+    from dokimi.novelty.tiers import FLAG_DEFAULTS, resolve_settings
+
+    return resolve_settings(getattr(args, "tier", None), {
+        flag: getattr(args, flag, default) for flag, default in FLAG_DEFAULTS.items()})
+
+
+def arms_from_spec(spec: str) -> tuple[str, ...]:
+    from dokimi.novelty.measure import parse_arms
+
+    try:
+        return parse_arms(spec)
+    except ValueError as exc:
+        raise InputError(str(exc)) from exc
+
+
+def bundle_from_args(args: argparse.Namespace):
+    """Resolve `--artifact` to a bundle, with the note that keeps a cheap run honest."""
+    from dokimi.novelty.bundle import load_bundle
+
+    try:
+        artifact_bundle = load_bundle(
+            args.artifact,
+            include_resources=args.include_resources,
+            roles=tuple(args.resource_roles) if args.resource_roles else None,
+            max_file_words=args.max_file_words,
+            max_total_words=args.max_resource_words,
+        )
+    except (OSError, ValueError, RecursionError) as exc:
+        raise InputError(f"cannot load --artifact {args.artifact}: {exc}") from exc
+    note = artifact_bundle.coverage_note()
+    if note:
+        print(f"NOTE: {note}", file=sys.stderr)
+    return artifact_bundle
+
+
+def add_bundle_args(parser: argparse.ArgumentParser, positive_int) -> None:
     """Flags that decide *which files of the artifact* are measured.
 
     On `atoms` as well as `analyze`: the cheap path is `skill novelty atoms` once and
@@ -54,7 +94,7 @@ def _add_bundle_args(parser: argparse.ArgumentParser, positive_int) -> None:
                              "(reference, pattern, eval, rest) and recorded per exclusion")
 
 
-def _add_common(parser: argparse.ArgumentParser, positive_int) -> None:
+def add_common_args(parser: argparse.ArgumentParser, positive_int) -> None:
     parser.add_argument("--artifact", required=True,
                         help="skill:<path to SKILL.md or its directory>, or text:<path>")
     parser.add_argument("--max-atoms", type=positive_int, default=None, dest="max_atoms",
@@ -72,7 +112,14 @@ def _add_common(parser: argparse.ArgumentParser, positive_int) -> None:
                              "are reproducible across runs")
 
 
-def _add_cache_dir(parser: argparse.ArgumentParser, *, reruns_pay_for: str) -> None:
+def add_extractor_arg(parser: argparse.ArgumentParser, help: str) -> None:
+    add_model_flag(
+        parser, "--extract-model", dest="extract_model", provider_dest="extract_provider",
+        providers=PROVIDERS, default_model=None, default_provider=None, help=help,
+    )
+
+
+def add_cache_dir_arg(parser: argparse.ArgumentParser, *, reruns_pay_for: str) -> None:
     """The retention memo: read by the commands that adjudicate retention (analyze, shorten)."""
     parser.add_argument("--cache-dir", default=None, dest="cache_dir",
                         help="Disk memo of the retention adjudications only, not the model replies: "
@@ -81,27 +128,26 @@ def _add_cache_dir(parser: argparse.ArgumentParser, *, reruns_pay_for: str) -> N
                              f"writable directory); without it a rerun pays again for {reruns_pay_for}.")
 
 
-def _add_model_args(parser: argparse.ArgumentParser, positive_int) -> None:
-    parser.add_argument("--model", default=DEFAULT_ANSWER_MODEL,
-                        help="The model under measurement — novelty is a property of the "
-                             "(artifact, model) pair, not of the file")
-    parser.add_argument("--provider", default=DEFAULT_ANSWER_PROVIDER, choices=PROVIDERS)
+def add_model_args(parser: argparse.ArgumentParser, positive_int) -> None:
+    add_model_flag(
+        parser, "--model", dest="model", provider_dest="provider",
+        providers=PROVIDERS, default_model=DEFAULT_ANSWER_MODEL, default_provider=DEFAULT_ANSWER_PROVIDER,
+        help="The model under measurement — novelty is a property of the "
+                             "(artifact, model) pair, not of the file",
+    )
     parser.add_argument("--judge-model", default=None, dest="judge_model",
                         help="Grading model; must differ from --model (default: "
                              f"{DEFAULT_JUDGE_PROVIDER}/{DEFAULT_JUDGE_MODEL}, or "
                              f"{DEFAULT_GENERATOR_PROVIDER}/{DEFAULT_GENERATOR_MODEL} when "
                              "--model is that judge). A --judge-model without "
-                             "--judge-provider runs on --provider")
+                             "--judge-provider runs on the provider from --model")
     parser.add_argument("--judge-provider", default=None, dest="judge_provider", choices=PROVIDERS,
                         help="Provider for the judge. Without --judge-model, the default judge "
                              "that runs on this provider; if none does, the run exits asking "
                              "for --judge-model")
     add_panel_args(parser)
-    parser.add_argument("--extract-model", default=None, dest="extract_model",
-                        help="Extractor/adjudicator model (defaults to --judge-model, so the "
-                             "answering model never writes its own answer key)")
-    parser.add_argument("--extract-provider", default=None, dest="extract_provider",
-                        choices=PROVIDERS)
+    add_extractor_arg(parser, "Extractor/adjudicator model (defaults to --judge-model, "
+                              "so the answering model never writes its own answer key)")
     cli_flags.add(parser, "tokens", "--max-output-tokens", metavar="N", type=positive_int, default=None,
                   dest="max_tokens", help="Output-token ceiling. Raise for reasoning models, which can "
                   "spend the provider default on reasoning and return empty text")
@@ -116,11 +162,14 @@ def _add_model_args(parser: argparse.ArgumentParser, positive_int) -> None:
                         help="File of domain-mismatched text for the placebo control: it "
                              "separates 'this artifact carries knowledge' from 'this model "
                              "reacts to any long context'")
-    parser.add_argument("--concurrency", type=positive_int, default=5)
+    parser.add_argument("--concurrency", type=positive_int, default=5,
+                        help="Model calls in flight at once")
     parser.add_argument("--allow-self-judge", action="store_true", dest="allow_self_judge",
                         help="Let the answering model grade itself (inflates scores), or --judge2 be"
                              " the first judge's model (its agreement is not independent)")
     add_judge2_args(parser, PROVIDERS)
-    parser.add_argument("--no-paraphrase", action="store_true", dest="no_paraphrase")
-    parser.add_argument("--no-reversal", action="store_true", dest="no_reversal")
+    parser.add_argument("--no-paraphrase", action="store_true", dest="no_paraphrase",
+                        help="Skip the paraphrase probes (the same question reworded; needs a model)")
+    parser.add_argument("--no-reversal", action="store_true", dest="no_reversal",
+                        help="Skip the reversal probes (the atom asserted backwards; needs a model)")
     add_spend_cap(parser)

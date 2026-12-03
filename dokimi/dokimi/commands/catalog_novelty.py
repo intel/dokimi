@@ -120,30 +120,47 @@ def _skill_digest(skill_md: Path) -> str:
     return hashlib.sha256(f"{tree}:{entry}".encode("utf-8")).hexdigest()
 
 
+def _candidate(skill_md: Path, root: Path, unlisted: dict[Path, OSError]) -> Optional[_Item]:
+    """The item of one ``SKILL.md``, or of the directory in *unlisted* whose ``SKILL.md`` it stands for;
+    None for a template or a ``SKILL.md`` that is no file."""
+    from dokimi.skills.loader import TEMPLATE_DIR_NAMES, load_skill
+
+    directory = skill_md.parent
+    if TEMPLATE_DIR_NAMES.intersection(directory.relative_to(root).parts):
+        return None
+    key = directory.relative_to(root).as_posix()
+    if (listing_error := unlisted.get(directory)) is not None:
+        return _Item(key=key, name=directory.name, skill_md=skill_md, sha256=None,
+                     error=f"{directory} cannot be listed ({listing_error.strerror}), so the skills under it may be missing")
+    if not (skill_md.is_file() or skill_md.is_symlink()):
+        return None
+    error: Optional[str] = None
+    try:
+        name = load_skill(skill_md).name
+    except (OSError, ValueError, RecursionError) as exc:
+        name, error = directory.name, str(exc)
+    try:
+        sha: Optional[str] = _skill_digest(skill_md)
+    except OSError:
+        sha = None
+    return _Item(key=key, name=name, skill_md=skill_md, sha256=sha, error=error)
+
+
 def _items(root: Path, limit: Optional[int]) -> list[_Item]:
     """The skills under *root* in path order, the first *limit* of them.
 
     A bundle identical to a shallower one (same name, same files) is left out and named on stderr;
     two bundles with the same SKILL.md and different bundled files are two skills.
+    A directory that cannot be listed is an item with an ``error`` (the skills under it may be missing): its row
+    is an error, as a SKILL.md that does not load, and the run exits 1.
     """
-    from dokimi.skills.loader import TEMPLATE_DIR_NAMES, load_skill, walk_skill_files
+    from dokimi.skills.loader import unlisted_dirs, walk_skill_files
 
-    candidates: list[_Item] = []
-    for skill_md in walk_skill_files(root):
-        directory = skill_md.parent
-        if not (skill_md.is_file() or skill_md.is_symlink()) or TEMPLATE_DIR_NAMES.intersection(directory.relative_to(root).parts):
-            continue
-        error: Optional[str] = None
-        try:
-            name = load_skill(skill_md).name
-        except (OSError, ValueError, RecursionError) as exc:
-            name, error = directory.name, str(exc)
-        try:
-            sha: Optional[str] = _skill_digest(skill_md)
-        except OSError:
-            sha = None
-        candidates.append(_Item(key=directory.relative_to(root).as_posix(), name=name, skill_md=skill_md,
-                                sha256=sha, error=error))
+    failed: list[OSError] = []
+    skill_mds = walk_skill_files(root, onerror=failed.append)
+    unlisted = unlisted_dirs(failed, skill_mds, root)
+    found = (_candidate(skill_md, root, unlisted) for skill_md in sorted([*skill_mds, *(d / "SKILL.md" for d in unlisted)]))
+    candidates = [item for item in found if item is not None]
     keeper: dict[tuple[str, str], _Item] = {}
     for item in sorted(candidates, key=lambda i: (len(i.skill_md.parts), i.skill_md.as_posix())):
         if item.sha256 is not None and item.error is None:
@@ -172,12 +189,12 @@ def _dirname(key: str) -> str:
 
 def _fingerprint(args: argparse.Namespace, placebo_text: Optional[str]) -> dict[str, Any]:
     """The settings a measured row was made under; a resumed run keeps a row only when these are unchanged."""
-    from dokimi.commands.novelty import _settings
+    from dokimi.commands.novelty_flags import settings_from_args
     from dokimi.novelty import cost
 
     fingerprint = {
         "roles": {role: list(pair) for role, pair in cost.role_models(args).items()},
-        "settings": dict(_settings(args).values),
+        "settings": dict(settings_from_args(args).values),
         "arms": args.arms,
         "budgets": list(args.budgets),
         "max_atoms": args.max_atoms,
@@ -201,16 +218,17 @@ def _analyze_skill(args: argparse.Namespace, placebo_text: Optional[str], cache_
 
     Returns the :class:`~dokimi.novelty.analyze.AnalyzeResult`; the caller decides what to save.
     """
-    from dokimi.commands.novelty import _arms, _bundle_from_args, _settings, stamp
+    from dokimi.commands.novelty_flags import arms_from_spec, bundle_from_args, settings_from_args
+    from dokimi.commands.novelty import stamp
     from dokimi.novelty import cost
     from dokimi.novelty.analyze import AnalyzeConfig, analyze
 
-    bundle = _bundle_from_args(args)
-    settings = _settings(args)
+    bundle = bundle_from_args(args)
+    settings = settings_from_args(args)
     extractor, answerer, judge = cost.clients(args)
     config = AnalyzeConfig(
         artifact_ref=args.artifact, artifact_kind=bundle.kind, name=bundle.name,
-        description=bundle.description, frontmatter=bundle.frontmatter, arms=_arms(args.arms),
+        description=bundle.description, frontmatter=bundle.frontmatter, arms=arms_from_spec(args.arms),
         budgets=tuple(args.budgets), concurrency=args.concurrency,
         allow_self_judge=args.allow_self_judge, placebo_text=placebo_text,
         context_framing=args.context_framing, cache_dir=cache_dir, seed=args.seed,
@@ -410,7 +428,7 @@ def _emit_summary(summary: dict, args: argparse.Namespace) -> None:
 
 def cmd_catalog_novelty(args: argparse.Namespace) -> None:
     from dokimi.commands.inputs import placebo_text_for_arms_or_exit
-    from dokimi.commands.novelty import _arms
+    from dokimi.commands.novelty_flags import arms_from_spec
     from dokimi.commands.novelty_run import usable_cache_dir
     from dokimi.novelty.client import SpendCap
     from dokimi.novelty.sweep import load_strata
@@ -426,7 +444,7 @@ def cmd_catalog_novelty(args: argparse.Namespace) -> None:
     if not root.is_dir():
         raise InputError(f"ROOT is not a directory: {root}")
     _refuse_unsafe_run(args, jsonl, out_dir)
-    placebo_text = placebo_text_for_arms_or_exit(args.placebo_text, _arms(args.arms))
+    placebo_text = placebo_text_for_arms_or_exit(args.placebo_text, arms_from_spec(args.arms))
     cache_dir = usable_cache_dir(args.cache_dir)
     all_items = _items(root, None)
     if not all_items:
@@ -643,7 +661,7 @@ RUN_WIDE_STOPS = ("no_price", "permanent_error")
 
 def register(catalog_sub, positive_int) -> None:
     """Add ``catalog novelty``: the corpus sweep, a catalog verb like ``catalog routing``."""
-    from dokimi.commands.novelty_flags import _add_bundle_args, _add_model_args
+    from dokimi.commands.novelty_flags import add_bundle_args, add_model_args
     from dokimi.cli_types import positive_usd
     from dokimi.novelty.sweep import RESAMPLES
     from dokimi.novelty.tiers import TIERS
@@ -695,6 +713,6 @@ def register(catalog_sub, positive_int) -> None:
     p.add_argument("--seed", type=int, default=0, help="Seed for the controls and the selection, per skill")
     p.add_argument("--cache-dir", default=None, dest="cache_dir",
                    help="Disk cache for retention adjudications")
-    _add_model_args(p, positive_int)  # --model, --judge-model, ... and --max-usd: the whole-run budget
-    _add_bundle_args(p, positive_int)
+    add_model_args(p, positive_int)  # --model, --judge-model, ... and --max-usd: the whole-run budget
+    add_bundle_args(p, positive_int)
     p.set_defaults(func=stops_at_cap(cmd_catalog_novelty))

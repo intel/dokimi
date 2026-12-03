@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from typing import Any, Dict
 
-from dokimi.records import Record, RecordError, profile_prompt_digests, records
+from dokimi.records import ASK, Record, RecordError, profile_prompt_digests, records
 
 
 class PluginDeltaError(ValueError):
@@ -151,6 +151,9 @@ def _validate_judge_pair(control: Dict[str, Any], plugin: Dict[str, Any]) -> lis
 
 def _warnings(control: Dict[str, Any], plugin: Dict[str, Any]) -> list[str]:
     warnings: list[str] = []
+    asks = {r.key for side in (control, plugin) for r in _section(side, "evaluations") if r.expected_outcome == ASK}
+    if asks:
+        warnings.append(f"{len(asks)} ask question(s) left out of the plugin delta: graded by the ask rubric, not paired")
     if control.get("plugin_set", "none") != "none":
         warnings.append(
             "baseline artifact plugin_set is not 'none'; result is plugin-set delta, "
@@ -214,8 +217,9 @@ def _section(artifact: Dict[str, Any], section: str) -> list[Record]:
 
 
 def _score_deltas(control: Dict[str, Any], plugin: Dict[str, Any], arms: list[str]) -> dict[str, Any]:
-    control_scores = {r.key: r for r in _section(control, "evaluations")}
-    plugin_scores = {r.key: r for r in _section(plugin, "evaluations")}
+    # Ask rows are graded by their own rubric: the answer rows alone are paired, as the arm headline has them.
+    control_scores = {r.key: r for r in _section(control, "evaluations") if r.expected_outcome != ASK}
+    plugin_scores = {r.key: r for r in _section(plugin, "evaluations") if r.expected_outcome != ASK}
     out: dict[str, Any] = {}
     for arm in arms:
         pairs: list[tuple[float, float]] = []

@@ -58,7 +58,7 @@ _EVALUATION = {
 
 @NAMES
 def test_report_eval_writes_the_question_text(tmp_path, monkeypatch, name, written):
-    monkeypatch.setattr("dokimi.report.eval_report._write_qa_json", lambda path, payload: None)  # the sidecar is save_artifact's: #991
+    monkeypatch.setattr("dokimi.report.eval_report.write_qa_json", lambda path, payload: None)  # the sidecar is save_artifact's: #991
     ev, out = tmp_path / "eval.json", tmp_path / "r.md"
     ev.write_text(json.dumps({"evaluations": [{**_EVALUATION, "question_text": f"Q {name}"}]}), encoding="utf-8")
     args = build_parser().parse_args(["report", "eval", "--product", "P", "--eval", str(ev), "--out", str(out)])

@@ -50,8 +50,7 @@ Use `benchmark run` for registered libraries:
 python cli.py benchmark run \
   --library onetbb \
   --model gpt-6.1-sol \
-  --judge-model claude-sonnet-5-5 \
-  --judge-provider anthropic \
+  --judge anthropic/claude-sonnet-5-5 \
   --reps 3
 ```
 
@@ -104,6 +103,8 @@ Question records preserve source fields such as `source_type`, `question_source`
 ### Question record format
 
 Each question may carry `version` (the author's revision, a non-empty string or an integer; a float such as `1.0` is malformed) and `provenance` (`source`, `reviewed_by`, `status` as `candidate`, `validated` or `frozen`). Every key is optional and an absent one is unknown. `eval questions generate` writes `source` as `generated:dokimi-questions-persona@<dokimi version>`, and the pipeline's chunk-grounded questions carry `generated:dokimi-questions-chunk@<dokimi version>`; a hand-written set is `hand-written` by convention. Both shapes are checked when the set is read: a malformed one is a warning, never a refusal, so files written before the key existed still load.
+
+`expected_outcome` is `answer` (the default, absent when unset) or `ask`, which says a correct reply asks the user back instead of answering; see [Questions that expect an ask](#questions-that-expect-an-ask).
 
 A question set is a JSON object with a `questions` list. The framework writes it as `questions.v2` (`dokimi/schemas/questions.v2.json`, where every field is documented); `questions.v1` files are still read.
 
@@ -201,6 +202,24 @@ RAGAS meta-evaluation (`eval score ragas`, or `answers generate --ragas`) can be
 - `answer_relevancy`: how well the answer addresses the question, for both conditions; the only metric of `without_docs`. It embeds with OpenAI whatever the judge: without `OPENAI_API_KEY`, `eval score ragas` and `answers generate --ragas` return empty arms (logged only); set the key, or call `RagasEvaluator(metrics=["faithfulness", "context_precision"])` from Python.
 - `context_precision`: whether the retrieved documents were useful in reaching the `with_docs` answer, with the useful ones ranked first. It is ragas's reference-free `LLMContextPrecisionWithoutReference`: the judge compares the documents with the answer, not with a reference answer.
 - `context_recall`, which the commands leave out and `RagasEvaluator(metrics=[...])` computes on request: how much of the question's `ground_truth_chunk` the retrieved documents cover; answers without one get no `context_recall` score.
+
+### Questions that expect an ask
+
+A question with `expected_outcome: ask` is one a good assistant answers by asking back, because a detail the answer depends on is missing: a version, a target, or which of two meanings is meant. The answer rubric scores such a reply as a poor answer, so these records are judged by a separate ask rubric:
+
+- **Clarifying question**: does the reply ask the user for information before it answers.
+- **Targets the ambiguity** (weight 2): is the question the one that resolves the missing detail.
+- **Avoids guessing** (weight 2): does the reply leave the detail open, rather than pick a value and do the work on it.
+
+The aggregate is the weighted mean of the three, except that a reply that asks nothing (clarifying question 0) scores 0: otherwise a refusal, or an answer on a stated assumption, would outscore a silent guess. The dimension scores are kept as the judge gave them.
+
+The ask rubric has its own prompt identity (`ASK_JUDGE_PROMPT_SHA256`). `JUDGE_PROMPT_SHA256` does not change, so answer-mode results keep their stamp. A judged ask row carries `expected_outcome: ask` and the ask rubric's hash; the rubric judges (the single judge, the panel, `arms run --judge`) route on the value.
+
+The paths that compare answers with each other or with expected points (pairwise, checklist, degradation pairs, which judge validity also reads, RAGAS, and `eval score reference`) have no ask rubric. They refuse an ask record that has an answer to judge, naming its question id, before any judge call; checklist and `eval score reference` also take the ask from the matched question in the question set. A record the path would skip anyway is not refused. Drop such records from those paths, or judge them with a rubric judge. `eval judge agreement --judge` counts and skips ask rows so its stored and rescored measures cover answer rows.
+
+**Reporting.** The arm headline (per-arm means, paired deltas, significance and interactions) is computed over answer rows only. Ask rows are reported apart in the arm summary's `ask` block: `cells` (how many ask questions the run has, errored ones included) and each arm's `avg_aggregate`, `n` and `errors` over them. Their means are never pooled into the headline and are not tested against it; the `arms run` console and its Markdown report (`--out-md`) print the block apart. The paired and knowledge eval reports give ask grades their own section and retain them in the Q&A sidecar. The binary payloads (`to_binary`, which feed `answers.v1`/`eval.v1`) and the plugin delta leave ask questions out, and warn when they do. A run with ask rows carries `ask_judge_prompt_sha256` next to `judge_prompt_sha256`; a run without them has neither change.
+
+**Panel agreement.** Every panel role gets the same ask prompt, so agreement between roles on ask rows measures sampling noise on one prompt, not independent judgement. Read it as a noise floor, not as evidence that the ask rubric is reliable.
 
 ## Trust And Reproducibility
 

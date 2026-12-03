@@ -14,7 +14,7 @@ with a paired interval over the queries, says how much each sentence carries.
 ```bash
 python cli.py skill sensitivity skill:skills/vllm-xpu-run \
   --against skills --queries queries.json \
-  --model claude-haiku-5-5 --provider amazon-bedrock --reps 2 --out sensitivity.json
+  --model amazon-bedrock/claude-haiku-5-5 --reps 2 --out sensitivity.json
 ```
 
 `queries.json` holds requests a user would write for this skill, written without looking at its

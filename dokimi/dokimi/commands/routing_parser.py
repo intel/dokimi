@@ -8,6 +8,7 @@ Both leaves take the same routing options; `cmd_routing` in `dokimi.commands.nov
 
 from __future__ import annotations
 
+from dokimi.cli_model_ref import add_model_flag
 from dokimi import cli_flags
 from dokimi.commands.novelty_routing import cmd_routing, cmd_skill_routing
 from dokimi.commands.skill_sensitivity import cmd_skill_sensitivity
@@ -66,19 +67,20 @@ def add_skill_sensitivity(skill_sub, positive_int) -> None:
                         help="JSON list (or one per line) of user-shaped requests that should select this "
                              "skill, written independently of it. Headings are not offered: they would set "
                              "the skill's own relevance")
-    sens_p.add_argument("--model", default=None, required=True,
-                        help="The model that picks from the cards (required: the sentence effect is measured "
-                             "through its choice)")
-    sens_p.add_argument("--provider", default=DEFAULT_ANSWER_PROVIDER, choices=PROVIDERS)
+    add_model_flag(
+        sens_p, "--model", dest="model", provider_dest="provider", providers=PROVIDERS,
+        default_model=None, default_provider=DEFAULT_ANSWER_PROVIDER, required=True,
+        help="The model that picks from the cards (required: the sentence effect is measured through its choice)",
+    )
     cli_flags.add(sens_p, "tokens", "--max-output-tokens", metavar="N", type=positive_int, default=None,
-                  dest="max_tokens")
+                  dest="max_tokens", help="Maximum output tokens per selection call")
     sens_p.add_argument("--seed", type=int, default=0,
                         help="Seeds the card order (the same permutation in every arm) and the bootstrap")
     cli_flags.add(sens_p, "reps", "--reps", type=positive_int, default=1, dest="repeats", metavar="N",
                   help="Ask the model N times per query per arm; N times the calls")
     cli_flags.add(sens_p, "dry_run", "--dry-run", action="store_true", dest="estimate_only",
                   help="Print the calls and list-price expected_usd of the run, as JSON, and make no call")
-    sens_p.add_argument("--out", default=None)
+    sens_p.add_argument("--out", default=None, help="Path for the sentence sensitivity result JSON")
     add_spend_cap(sens_p)
     # Not offered here (headings would set the skill's own relevance); routing_queries reads the attribute.
     sens_p.set_defaults(func=stops_at_cap(cmd_skill_sensitivity), queries_from_headings=False)
@@ -132,11 +134,14 @@ def _add_routing_options(routing_p, positive_int, refused: bool = False) -> None
                                 "Derive queries from the artifact's headings. Triage only: the "
                                 "artifact then sets its own problem scope and relevance, and "
                                 "the result is stamped as such")
-    routing_p.add_argument("--model", default=None,
-                           help="Also ask this model to pick from the same cards. Optional: "
-                                "without it only the free lexical floor is computed")
-    routing_p.add_argument("--provider", default=DEFAULT_ANSWER_PROVIDER, choices=PROVIDERS)
-    cli_flags.add(routing_p, "tokens", "--max-output-tokens", metavar="N", type=positive_int, default=None, dest="max_tokens")
+    add_model_flag(
+        routing_p, "--model", dest="model", provider_dest="provider",
+        providers=PROVIDERS, default_model=None, default_provider=DEFAULT_ANSWER_PROVIDER,
+        help="Also ask this model to pick from the same cards. Optional: "
+                                "without it only the free lexical floor is computed",
+    )
+    cli_flags.add(routing_p, "tokens", "--max-output-tokens", metavar="N", type=positive_int, default=None, dest="max_tokens",
+                  help="Output-token ceiling per model call; raise it for reasoning models")
     routing_p.add_argument("--seed", type=int, default=0,
                            help="Seeds only the card order (a seeded permutation per query, so "
                                 "a position-biased model scores about 1/N). Not answer "
@@ -150,5 +155,5 @@ def _add_routing_options(routing_p, positive_int, refused: bool = False) -> None
                            help="Print the calls, tokens and list-price expected_usd that "
                                 "--model would make, as JSON, and make no call. Without "
                                 "--model the bill is zero")
-    routing_p.add_argument("--out", default=None)
+    routing_p.add_argument("--out", default=None, help="Routing result JSON output path")
     add_spend_cap(routing_p)
