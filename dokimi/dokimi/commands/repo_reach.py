@@ -93,6 +93,7 @@ def _reach_from_saved(args: argparse.Namespace, open_tree: Callable, load_manife
         print(f"wrote {_receipt_path(args.from_file)}", file=sys.stderr)
     else:
         print(format_matrix(reach))
+        _print_findings(reach.get("findings", _findings(tree, profile, reach)))
     if any(s["error"] for s in reach["scenarios"]):
         sys.exit(1)
 
@@ -203,6 +204,7 @@ def cmd_repo_reach(args: argparse.Namespace, open_tree: Callable, load_manifest:
     if args.dry_run:
         print(json.dumps(payload, indent=2))
         return
+    payload["findings"] = _findings(tree, profile, payload)
     path = save_reach(payload, out_dir)
     _print_reach_output(tree, profile, payload, out_dir, path, receipt=args.format == "receipt")
     if any(s["error"] for s in payload["scenarios"]):
@@ -218,7 +220,25 @@ def _print_reach_output(tree, profile, payload: dict, out_dir: Path, path: Path,
         print(f"wrote {path}", file=sys.stderr)
     else:
         print(format_matrix(payload))
+        _print_findings(payload["findings"])
         print(f"wrote {path}")
+
+
+def _findings(tree, profile, payload: dict) -> list:
+    """The cells set against the profile's declared rules (reach_findings); a saved probe too old to carry what the
+    receipt needs (salt, generated_at) has none."""
+    from dokimi.repos.reach_findings import reach_findings
+
+    if "salt" not in payload or "generated_at" not in payload:
+        return []
+    return reach_findings(payload, tree, profile)
+
+
+def _print_findings(findings: list) -> None:
+    from dokimi.repos.reach_findings import format_findings
+
+    for line in format_findings(findings):
+        print(line)
 
 
 RECEIPT_NAME = "effective_instructions.json"

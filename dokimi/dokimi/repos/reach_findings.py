@@ -1,0 +1,110 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""`repo reach` findings: each probed cell set against the loading rules the harness profile declares.
+
+The expected state of a cell is the receipt's (``repo budget``'s start-up rules: displacement, ancestors, lazy
+loading, imports); the observed state is the probe's class. A cell becomes a finding when the rules say something
+about it:
+
+- ``as_declared``: loaded where the rules expect it, or not loaded where the rules turn it off;
+- ``missing``: expected and not loaded;
+- ``unexpected``: loaded where the rules turn it off or do not expect it.
+
+A cell whose expected state is unknown (a profile without Claude Code's rules, a link, an import) or whose class
+is not ``loaded`` or ``not_loaded`` (an error, a truncated or fetched cell, a class this module does not know) is
+no finding. Known patterns carry a fix hint.
+"""
+
+from __future__ import annotations
+
+import posixpath
+import re
+from typing import Any
+
+from dokimi.repos.budget import CLAUDE_ROOT, budget
+from dokimi.repos.receipt import build_receipt
+from dokimi.repos.source import RepoTree
+
+KINDS = ("as_declared", "missing", "unexpected")
+_TITLE = {"as_declared": "as declared", "missing": "expected but missing", "unexpected": "unexpected"}
+_MENTION = re.compile(r"(?<![\w@/.])AGENTS\.md\b")
+
+
+def reach_findings(payload: dict[str, Any], tree: RepoTree, profile) -> list[dict[str, Any]]:
+    """The findings of a reach payload, one per file and kind, with the scenarios they were seen in."""
+    chain = budget(tree, profile.guidance_names, profile.import_max_depth, profile.reads_claude_rules,
+                   claude_displaces_agents=profile.claude_displaces_agents, follow_imports=profile.follows_imports)
+    when_of = {e["path"]: e["when"] for e in chain["entries"]}
+    receipt = build_receipt(payload, chain, tree)
+    grouped: dict[tuple[str, str], list[str]] = {}
+    for run in receipt["receipts"]:
+        scenario = run["run_id"].removeprefix(f"{payload['salt']}:")
+        for source in run["sources"]:
+            if source.get("alias_of"):  # a link's cell is its target's
+                continue
+            kind = _kind(source["expected"], source["observed"], when_of.get(source["path"]))
+            if kind:
+                grouped.setdefault((source["path"], kind), []).append(scenario)
+    out = []
+    for (path, kind), seen in sorted(grouped.items(), key=_order):
+        finding = {"kind": kind, "file": path, "scenarios": seen, "when": when_of.get(path, "unknown")}
+        hint = _hint(tree, path, kind, finding["when"], payload["harness"])
+        if hint:
+            finding["hint"] = hint
+        out.append(finding)
+    return out
+
+
+def _order(item: tuple[tuple[str, str], list[str]]) -> tuple[int, str]:
+    (path, kind), _ = item
+    return KINDS.index(kind), path
+
+
+def _kind(expected: Any, observed: str, when: str | None) -> str | None:
+    if not isinstance(expected, bool) or observed not in ("loaded", "not_loaded"):
+        return None
+    loaded = observed == "loaded"
+    if expected:
+        return "as_declared" if loaded else "missing"
+    if loaded:
+        return "unexpected"
+    return "as_declared" if when == "off" else None  # a lazy file outside its subtree is no news
+
+
+def _displacers(tree: RepoTree, path: str) -> list[str]:
+    """The CLAUDE* files that turn ``path`` (an AGENTS.md) off: its own directory's, else the root's."""
+    own = [p for c in CLAUDE_ROOT if tree.is_file(p := posixpath.join(posixpath.dirname(path), c))]
+    return own or [c for c in CLAUDE_ROOT if tree.is_file(c)]
+
+
+def _hint(tree: RepoTree, path: str, kind: str, when: str, harness: dict[str, Any]) -> str | None:
+    if when != "off":  # budget turns off only an AGENTS.md
+        return None
+    displacers = _displacers(tree, path)
+    if not displacers:
+        return None
+    by = displacers[0]
+    if kind == "unexpected":
+        return (f"{harness['name']} {harness['version']} loaded it although {by} should turn it off: "
+                "the profile's displacement rule may not hold for this version")
+    rel = posixpath.relpath(path, posixpath.dirname(by) or ".")
+    try:
+        text = tree.read_text(by)
+    except (OSError, UnicodeDecodeError, ValueError):
+        text = ""
+    if _MENTION.search(text):
+        return f"{by} mentions AGENTS.md but does not import it: add `@{rel}` to {by}"
+    return f"{by} turns it off: add `@{rel}` to {by} to load it"
+
+
+def format_findings(findings: list[dict[str, Any]]) -> list[str]:
+    """The text lines of the findings, under a ``Findings`` heading; none when there is nothing to say."""
+    if not findings:
+        return []
+    lines = ["Findings (against the harness profile's declared loading rules):"]
+    for f in findings:
+        lines.append(f"  {_TITLE.get(f['kind'], f['kind'])}: {f['file']} in {', '.join(f['scenarios'])}")
+        if f.get("hint"):
+            lines.append(f"    fix: {f['hint']}")
+    return lines

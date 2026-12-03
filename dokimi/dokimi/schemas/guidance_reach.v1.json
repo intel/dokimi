@@ -121,6 +121,21 @@
         }
       }
     },
+    "findings": {
+      "type": "array",
+      "description": "Each probed file set against the profile's declared loading rules (repo budget's start-up rules): as_declared (loaded where expected, or not loaded where turned off), missing (expected, not loaded), unexpected (loaded where turned off or not expected), with the scenarios it was seen in, budget's when, and a fix hint for a known pattern. Only cells whose expected state is known.",
+      "items": {
+        "type": "object",
+        "required": ["kind", "file", "scenarios"],
+        "properties": {
+          "kind": {"type": "string"},
+          "file": {"type": "string"},
+          "scenarios": {"type": "array", "items": {"type": "string"}},
+          "when": {"type": "string"},
+          "hint": {"type": "string"}
+        }
+      }
+    },
     "summary": {
       "type": "object",
       "required": ["cost_usd", "by_class"],
