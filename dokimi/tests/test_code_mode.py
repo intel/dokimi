@@ -62,7 +62,7 @@ class _Long(Tool):
     description = "A result longer than the probe, cut mid-word."
 
     def call(self):
-        return "word " * 30  # 150 characters; character 60 is inside a word
+        return "word " * 30  # 150 characters; character 60 starts a word, so the probe's tail is a word character
 
 
 class _Rows(Tool):
