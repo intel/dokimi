@@ -70,12 +70,19 @@ def _controlled(evals, root: Path, path: str):
     try:
         data = load_artifact("eval_controls", Path(path))
         passed = {row["task"]: row for row in data["tasks"] if row["status"] == "PASS"}
-        approved = [e for e in evals if e.source == "task" and e.id in passed
-                    and passed[e.id].get("task_digest") == task_control_digest(root / e.id)]
-    except (OSError, ValueError) as exc:
+        approved = []
+        matched = {}
+        for entry in evals:
+            if entry.source != "task":
+                continue
+            task = (root / entry.id).resolve(strict=True)
+            row = passed.get(task.name)
+            if row is not None and row.get("task_digest") == task_control_digest(task):
+                approved.append(entry)
+                matched[task] = row
+    except (OSError, RuntimeError, ValueError) as exc:
         raise InputError(f"cannot validate controls report: {exc}") from exc
-    rows = [passed[e.id] for e in approved]
-    return approved, {"record": path, "excluded": len(evals) - len(approved), **source_summary(rows)}
+    return approved, {"record": path, "excluded": len(evals) - len(approved), **source_summary(list(matched.values()))}
 
 
 def _measure(args: argparse.Namespace) -> dict:
