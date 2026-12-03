@@ -40,9 +40,10 @@ from dokimi.records import ASK, Record, arm_answers, arm_names, arm_scores, prof
 from dokimi.eval.judge_context import PROTOCOL_MIXED as JUDGE_CONTEXT_MIXED
 from dokimi.eval import finite_delta, stats as arm_stats
 from dokimi.eval.arm_summary import pooled_spend_fields
+from dokimi.files import InputError
 from dokimi.report import fmt
+from dokimi.report.arms_file import read_arms_file
 from dokimi.report.compare_limits import no_delta_limitation
-from dokimi.files import InputError, read_json_input
 
 try:
     from zoneinfo import ZoneInfo
@@ -59,12 +60,7 @@ except ImportError:
 
 def load_run(path: str) -> dict[str, Any]:
     """Load a judged arms JSON file, an :class:`~dokimi.files.InputError` naming it when it is not one."""
-    data = read_json_input(path)
-    if not isinstance(data, dict):
-        raise InputError(f"{path} is not a judged arms file: expected a JSON object, got {type(data).__name__}")
-    for section in ("answers", "evaluations"):
-        read(data, source=path, section=section, required=False)
-    return data
+    return read_arms_file(path)
 
 
 def normalize_difficulty(difficulty: Any) -> str:

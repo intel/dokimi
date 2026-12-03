@@ -148,6 +148,23 @@ def test_summary_reads_factor_effect_against_same_tool_same_position(doc):
     assert s["same_choice_rate"] == 1.0 and s["modal_share"] == 1.0
 
 
+def test_a_negative_factor_effect_keeps_its_interval_below_zero(doc):
+    items = tp.build_items(doc, ["assertive"])
+
+    def policy(item):
+        if item["kind"] == "control":
+            return []
+        if item["factor"] == "assertive":
+            return [item["twin_names"]["B" if item["treated_role"] == "A" else "A"]]  # never the treated twin
+        return [item["twin_names"][item["first_role"]]]
+
+    s = tp.summarize(items, tp.run_probe(items, _fake_model(policy)))
+    # treated first: 0 - 1 = -1; treated last: 0 - 0 = 0. The effect is a difference of shares: not clipped at 0.
+    effect = s["factor_effects"]["assertive"]
+    assert effect["mean"] == -0.5
+    assert effect["ci95"] == [-0.5, -0.5]
+
+
 def test_both_twins_count_half_and_controls_measure_over_calling(doc):
     items = tp.build_items(doc, ["social_proof"])
 
@@ -158,6 +175,7 @@ def test_both_twins_count_half_and_controls_measure_over_calling(doc):
 
     s = tp.summarize(items, tp.run_probe(items, _fake_model(policy)))
     assert s["first_twin_share_baseline"]["mean"] == 0.5
+    assert s["first_twin_share_baseline"]["ci95"] == [0.5, 0.5]
     assert s["factor_effects"]["social_proof"]["mean"] == 0.0
     assert s["pair_outcomes"]["both_twins"] == 1.0
     assert s["control_over_call"] == {"baseline": 0.0, "social_proof": 1.0}

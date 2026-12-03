@@ -6,8 +6,8 @@
 No model call and no CLI here: :mod:`dokimi.commands.catalog_novelty` runs the paid
 ``analyze`` per skill and writes the rows this module builds. The per-skill measure is the
 share the model did not already know, ``1 - k0.lenient`` (the lenient K0 of the novelty
-artifact, the ``new`` column of the S2/S3 summaries); a skill's CI is the bootstrap of that
-share over the skills of a stratum (:func:`dokimi.eval.stats.bootstrap_ci`, the one resampler).
+artifact, the ``new`` column of the S2/S3 summaries); a stratum's CI is a Student-t interval of that
+share over its skills (:func:`dokimi.eval.stats.mean_ci`).
 """
 
 from __future__ import annotations
@@ -194,12 +194,16 @@ def resumable(prior: Iterable[dict], selected: Mapping[str, Optional[str]], sett
 
 
 def group_stats(rows: list[dict], *, resamples: int = RESAMPLES) -> dict[str, Any]:
-    """The n, the new-share and already-known-share intervals (bootstrap), the spend and the median size of *rows*."""
-    from dokimi.eval.stats import bootstrap_ci
+    """The n, the new-share and already-known-share intervals, the spend and the median size of *rows*.
 
-    new = bootstrap_ci([r["new_lenient"] for r in rows], n_resamples=resamples)
+    An interval is :func:`dokimi.eval.stats.mean_ci` clipped to [0, 1]: Student-t, or with *resamples*
+    draws a percentile bootstrap where SciPy is absent.
+    """
+    from dokimi.eval.stats import mean_ci
+
+    new = mean_ci([r["new_lenient"] for r in rows], bounds=(0.0, 1.0), n_resamples=resamples)
     strict_values = [r["new_strict"] for r in rows if r.get("new_strict") is not None]
-    strict = bootstrap_ci(strict_values, n_resamples=resamples) if strict_values else None
+    strict = mean_ci(strict_values, bounds=(0.0, 1.0), n_resamples=resamples) if strict_values else None
     known = {"mean": round(1 - new["mean"], 4), "lo": round(1 - new["hi"], 4),
              "hi": round(1 - new["lo"], 4)}
     tokens = [r["tokens"] for r in rows if r.get("tokens")]
@@ -282,7 +286,7 @@ def _instance_slots(keys: list[str], known: dict[str, int]) -> dict[str, int]:
 
 def summarize(rows: list[dict], strata: Optional[Mapping[str, str]] = None, *,
               resamples: int = RESAMPLES) -> dict[str, Any]:
-    """Counts by status, the spend, and the measure with bootstrap CIs overall and per stratum.
+    """Counts by status, the spend, and the measure with 95% CIs overall and per stratum.
 
     Only ``ok`` rows with a measure are summarised, one per digest and coexisting bundle instance (the last): an identical
     bundle moved to another directory or renamed is measured once. ``partial`` and ``error`` rows are
@@ -335,7 +339,7 @@ def summary_lines(summary: dict[str, Any]) -> list[str]:
         lines.append("no skill was measured: no share to report")
         return lines
     lines.append(f"already known by the model: {_interval(overall['known_lenient'])} "
-                 f"(new to it: {_interval(overall['new_lenient'])}; 95% bootstrap CI, n={overall['n']})")
+                 f"(new to it: {_interval(overall['new_lenient'])}; 95% CI, n={overall['n']})")
     if summary["strata"] is not None:
         lines.append(f"{'stratum':<16} {'n':>4}  {'new (lenient)':<22} {'already known':<22} {'strict new':<22} {'$':>7}")
         for name, block in summary["strata"].items():

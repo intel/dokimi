@@ -16,6 +16,7 @@ from dokimi.cli_model_ref import add_model_flag
 from dokimi import cli_flags
 from dokimi.commands.novelty_budget import fresh_partial_destination
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_USAGE
+from dokimi.report.arms_pairs import print_pairs_note, shown_mean
 from dokimi.report.arms_report import ask_summary_lines
 from dokimi.llm import ANSWER_PROVIDERS
 from dokimi.files import InputError, read_json_input
@@ -121,7 +122,7 @@ def cmd_arms_run(args: argparse.Namespace) -> None:
     if output.get("summary", {}).get("per_arm"):
         print("\nSummary (avg aggregate):")
         for arm, stats in output["summary"]["per_arm"].items():
-            avg = stats.get("avg_aggregate")
+            avg = shown_mean(arm, stats, args.baseline_arm)[0]
             delta = stats.get("delta_vs_baseline")
             avg_s = "n/a" if avg is None else f"{avg:.1f}"
             delta_s = "" if (delta is None or arm == args.baseline_arm) else f" (delta {delta:+.1f})"
@@ -129,6 +130,7 @@ def cmd_arms_run(args: argparse.Namespace) -> None:
                 delta_s = f" (delta not computed: {stats['delta_error']})"
             err_s = f" ({stats['errors']} errors)" if stats.get("errors") else ""
             print(f"  {arm:<24} {avg_s}{delta_s}{err_s}")
+        print_pairs_note(output["summary"]["per_arm"], args.baseline_arm)
     _print_ask_block(output)
     _exit_if_terminated(output)
 
