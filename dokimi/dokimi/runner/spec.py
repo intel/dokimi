@@ -12,6 +12,7 @@ time (not only in CI/Make) and resolves the document set from the spec's
 from __future__ import annotations
 
 import fnmatch
+import itertools
 import os
 from pathlib import Path
 
@@ -84,15 +85,30 @@ def load_spec(spec_path: Path, *, validate: bool = True) -> dict:
     return data
 
 
+def _zero_dir_forms(pattern: str) -> set[str]:
+    """The fnmatch forms of an exclude ``pattern``, where ``**`` matches zero or more directories.
+
+    fnmatch's ``*`` already crosses ``/``, so a ``**`` segment is kept as ``*`` (one or more directories) and, as a
+    second form, dropped (zero directories). A trailing ``**`` is left to the prefix rule in ``_is_excluded``.
+    """
+    segs = pattern.split("/")
+    stars = [i for i, seg in enumerate(segs[:-1]) if seg == "**"]
+    forms = set()
+    for drop in itertools.product((False, True), repeat=len(stars)):
+        gone = {i for i, dropped in zip(stars, drop, strict=True) if dropped}
+        forms.add("/".join(seg for i, seg in enumerate(segs) if i not in gone).replace("**", "*"))
+    return forms
+
+
 def _is_excluded(rel_path: str, patterns: list[str]) -> bool:
     """Match a repo-relative posix path against exclude glob patterns.
 
     Supports both file globs (``docs/*.md``) and directory-recursive patterns
     (``docs/archive/**``), the latter excluding everything beneath the prefix.
+    A ``**`` segment also matches zero directories: ``docs/**/draft.md`` excludes ``docs/draft.md``.
     """
     for pattern in patterns:
-        # fnmatch's '*' already crosses '/', so collapse '**' to '*'.
-        if fnmatch.fnmatch(rel_path, pattern.replace("**", "*")):
+        if any(fnmatch.fnmatch(rel_path, form) for form in _zero_dir_forms(pattern)):
             return True
         prefix = pattern.rstrip("/").removesuffix("/**").rstrip("/")
         if prefix and (rel_path == prefix or rel_path.startswith(prefix + "/")):
