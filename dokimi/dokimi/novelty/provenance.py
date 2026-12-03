@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import functools
 import hashlib
-import os
 import tomllib
 from pathlib import Path
 
@@ -89,10 +88,8 @@ def git_commit() -> str | None:
         return None
     # The checkout is found from the source's own directory: a caller's GIT_DIR (or a work tree
     # override) must not select another repository, as in external/catalog_git.py.
-    env = process.Env.only([k for k in os.environ if k not in process.GIT_REPO_OVERRIDES],
-                           {"GIT_TERMINAL_PROMPT": "0"})
     try:
-        done = process.git("rev-parse", "HEAD", cwd=root, timeout=5, env=env)
+        done = process.git("rev-parse", "HEAD", cwd=root, timeout=5, env=process.git_env_unpinned())
     except OSError:
         return None
     sha = done.stdout.strip() if done.ok else ""
