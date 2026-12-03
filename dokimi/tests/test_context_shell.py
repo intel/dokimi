@@ -188,6 +188,18 @@ def test_a_reserved_word_continued_inside_itself_is_read_whole(command):
 
 
 @pytest.mark.parametrize("command", [
+    "echo $(case x in (x) echo a;; esac\\\n) > out.txt && rm y",
+    "echo $(case x in (x) echo a;; esac\\\n\\\n) > out.txt && rm y",
+    "echo $(case\\\n x in (x) echo a;; esac) > out.txt && rm y",
+])
+def test_a_continued_line_after_a_reserved_word_is_skipped_to_find_what_follows(command):
+    """Review of #1450: the character after ``case`` or ``esac`` is the one past its backslash-newlines, so ``esac`` before the closing ``)`` still ends the block."""
+    assert shell._mask(command) == "echo SUBST > out.txt && rm y"
+    assert written_files(command) == ["out.txt"]
+    assert [seg for seg, _ in split_commands(command)][-1] == "rm y"
+
+
+@pytest.mark.parametrize("command", [
     "echo $( [[ x == x && case == case ]]; echo inner) > out.txt",
     "echo $( [[ case == x ]]; echo inner) > out.txt",
     "echo $( ((case + 1)); echo inner) > out.txt",

@@ -309,7 +309,8 @@ class _Cases:
         m = _PLAIN_WORD.match(text, j)
         if not m:
             return j
-        word, after = m.group().replace("\\\n", ""), text[m.end():m.end() + 1]
+        end = _past_continuations(text, m.end())
+        word, after = m.group().replace("\\\n", ""), text[end:end + 1]
         first, self.first = self.first, False
         subject = bool(self.subjects) and self.depths[-1:] == [d] and self.subjects[-1]  # the word after `case`: `in` there is the subject
         if subject:
@@ -408,6 +409,13 @@ class _Cases:
         else:
             self.saved.append(((self.depths, self.patterns, self.headed, self.subjects, self.tests, self.groups, self.arith, self.frames), self.first))
             self.depths, self.patterns, self.headed, self.subjects, self.tests, self.groups, self.arith, self.frames, self.first = [], [], [], [], [], [], [], [], False
+
+
+def _past_continuations(text: str, j: int) -> int:
+    """Where ``j`` lands after the backslash-newlines at it: a continued line between a word and what follows changes nothing."""
+    while text.startswith("\\\n", j):
+        j += 2
+    return j
 
 
 def _empty_parens(text: str, j: int) -> bool:
