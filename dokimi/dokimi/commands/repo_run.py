@@ -174,7 +174,7 @@ def _uses_builtin_graders(content: Path, manifest: RepoManifest) -> bool:
     from dokimi.repos.workspace import PrepError, load_tasks
 
     try:
-        tasks = load_tasks(content, manifest)
+        tasks = load_tasks(content, manifest, check_keys=False)
     except (OSError, ValueError, PrepError):  # PrepError: a task.json that is not JSON or nested too deeply (#975)
         return True
     return any(isinstance(t.raw, dict) and builtin_name(t.raw.get("grader")) is not None for t in tasks)

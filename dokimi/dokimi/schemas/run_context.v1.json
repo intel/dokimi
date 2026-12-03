@@ -10,6 +10,7 @@
     "schema_version": {"const": "run_context.v1"},
     "run_id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}(?![\\s\\S])", "description": "The envelope: the id of the run that saved this file (dokimi.artifacts.run_id). Absent from files saved before the envelope."},
     "dokimi_version": {"type": "string", "minLength": 1, "description": "The envelope: the dokimi version that saved this file. Absent from files saved before the envelope."},
+    "dokimi_commit": {"type": ["string", "null"], "pattern": "^[0-9a-f]{40}(?![\\s\\S])", "description": "The envelope: the commit of the dokimi that saved this file (the PEP 610 record of a VCS install, else the HEAD of a source checkout); null when none is known, as for an install from an index. Absent from files saved before the envelope."},
     "harness": {"type": ["string", "null"], "description": "The harness profile's name (`claude-code`, `codex`, `copilot`), which dokimi started; the CLI does not print it."},
     "harness_version": {"type": ["string", "null"], "description": "The CLI's own version: `claude_code_version` of the init record, else the version dokimi probed with the profile's `version_cmd` (`codex --version`)."},
     "model_requested": {"type": ["string", "null"], "description": "The model the evaluator asked for (`repo run --model`), whether or not the profile passes it to the CLI."},

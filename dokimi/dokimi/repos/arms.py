@@ -186,7 +186,7 @@ def _base_skill_files(git_dir: Path, base: str) -> tuple[list[str], list[str]]:
     """The files the commit ``base`` tracks under ``.claude/skills``, and which of ``.claude`` and
     ``.claude/skills`` it tracks as a symlink (one ``git ls-tree`` per base)."""
     proc = process.run(["git", "-C", str(git_dir), "ls-tree", "-r", "-z", base, "--", ".claude", ".claude/skills"],
-                       env=process.GIT_ENV, timeout=60, capture_limit=None)
+                       env=process.git_env_unpinned(), timeout=60, capture_limit=None)
     if proc.returncode != 0:
         return [], []
     files, links = [], []
