@@ -110,10 +110,11 @@ def _measure(args: argparse.Namespace) -> dict:
         raise InputError(f"no evals.json rows or tasks under {root}")
     if args.out:
         _refuse_out_over_input(args, root, [root / e.id for e in evals if e.source == "task"])
+    label_catalog = evals
     controls = None
     if args.controls_report:
         evals, controls = _controlled(evals, root, args.controls_report)
-    report = coverage_report(graph, evals, str(root))
+    report = coverage_report(graph, evals, str(root), label_catalog=label_catalog)
     if controls is not None:
         report["controls"] = controls
     return report

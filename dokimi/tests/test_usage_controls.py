@@ -307,3 +307,18 @@ def test_coverage_output_cannot_modify_task_digest(task, tmp_path, monkeypatch, 
         cli.main()
     assert "outside the task directories" in capsys.readouterr().err
     assert not out.exists() and task_control_digest(task.path) == before
+
+
+def test_controlled_coverage_checks_labels_on_excluded_tasks(task, tmp_path, monkeypatch, capsys):
+    from dokimi import cli
+
+    excluded = task.path.parent / "other"
+    excluded.mkdir()
+    (excluded / "task.toml").write_text('[metadata]\nneeds = ["unknown"]\n', encoding="utf-8")
+    (excluded / "instruction.md").touch()
+    monkeypatch.setattr("sys.argv", _coverage_argv(task, tmp_path))
+    with pytest.raises(SystemExit, match="2"):
+        cli.main()
+    output = capsys.readouterr()
+    assert "unknown need id 'unknown'" in output.out
+    assert "1 problem(s)" in output.err
