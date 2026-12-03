@@ -271,9 +271,14 @@
         "dokimi_version": {
           "type": "string",
           "minLength": 1
+        },
+        "dokimi_commit": {
+          "type": ["string", "null"],
+          "pattern": "^[0-9a-f]{40}(?![\\s\\S])",
+          "description": "The commit of the dokimi that printed this document (dokimi.dokimi_commit); null when none is known, as for an install from an index. Absent from documents printed before the key."
         }
       },
-      "description": "Leaf-specific headline values; open beyond `dokimi_version`."
+      "description": "Leaf-specific headline values; open beyond `dokimi_version` and `dokimi_commit`."
     },
     "subjects": {
       "type": "array",

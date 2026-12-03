@@ -19,6 +19,7 @@ from typing import Any
 
 from ...text_spans import HEREDOC_WORD, dequote_word
 from ..project_markers import MAKEFILE_NAMES, PYTHON_MANIFESTS
+from ..shell_split import substitution_end
 from ..source import GitTree, RepoTree, SourceError
 from . import branches, own_repo, workflows
 from .gitignore import GitIgnore, Rule
@@ -725,25 +726,22 @@ def logical_lines(lines: list[tuple[int, str]]) -> list[tuple[int, str]]:
 
 def _substitutions(text: str) -> str:
     """``$(...)``, ``${...}`` and backtick substitutions -> ``$_``, so each stays inside its word."""
-    out, i = [], 0
+    out, i, padded = [], 0, text + ")"  # a ``$(`` that only the added ``)`` closes is unclosed
     while i < len(text):
-        c = text[i]
-        if c == "$" and text.startswith(("$(", "${"), i):
-            close = ")" if text[i + 1] == "(" else "}"
-            depth, j = 0, i + 1
-            while j < len(text):
-                depth += text[j] == text[i + 1]
-                depth -= text[j] == close
-                j += 1
-                if depth == 0:
-                    break
-            if depth == 0:
-                out.append("$_")
-                i = j
-                continue
-        elif c == "`" and text.find("`", i + 1) > 0:
+        c, end = text[i], 0  # ``end``: the index past a closed substitution, 0 for none
+        if c == "$" and text.startswith("$(", i):
+            end = substitution_end(padded, i + 2)
+        elif c == "$" and text.startswith("${", i):
+            depth, end = 0, i + 1
+            while end < len(text) and (end == i + 1 or depth):
+                depth += (text[end] == "{") - (text[end] == "}")
+                end += 1
+            end = end if depth == 0 else 0
+        elif c == "`":
+            end = text.find("`", i + 1) + 1
+        if 0 < end <= len(text):
             out.append("$_")
-            i = text.find("`", i + 1) + 1
+            i = end
             continue
         out.append(c)
         i += 1

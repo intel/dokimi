@@ -22,6 +22,7 @@ from datetime import datetime, timezone
 from typing import Any, Mapping, Optional
 
 from dokimi.caching import is_empty_reply
+from dokimi.eval.ask_outcome import ASK, outcome_of, require_judgeable_outcome
 from dokimi.eval.reference_checks import Ask, Grade, grade, validate_grading
 from dokimi.records import NO_RETRIEVAL_SOURCES, Answer, Record, Run, read
 
@@ -123,6 +124,11 @@ def score(data: Any, questions: list[Mapping[str, Any]], *, ask: Optional[Ask] =
     gradings = grading_by_id(questions)
     graded = [r for r in run if r.key in gradings]
     missing = [r.key for r in run if r.key not in gradings]
+    # Refused before any judge call: the checklist judge has no rubric for a clarifying question.
+    # An ask set on either the answers record or its question counts.
+    asks = {str(q.get("id")) for q in questions if outcome_of(q) == ASK}
+    require_judgeable_outcome([{**r.raw, "expected_outcome": ASK} if r.key in asks else r.raw for r in graded],
+                              "eval score reference")
 
     with ThreadPoolExecutor(max_workers=max(1, concurrency)) as pool:
         grades = list(pool.map(lambda r: _grade_record(r, gradings[r.key], ask), graded))

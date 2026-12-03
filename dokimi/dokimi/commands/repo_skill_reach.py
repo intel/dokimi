@@ -121,7 +121,8 @@ def add_skill_reach_parser(repo_sub, positive_int) -> None:
                          help="Parent of the temporary fixture (default: the system temp dir). No ancestor may "
                          "hold guidance or a skills dir.")
     skill_p.add_argument("--salt", default=None, help="Token salt (default: random per run)")
-    skill_p.add_argument("--max-turns", type=positive_int, default=4, dest="max_turns")
+    skill_p.add_argument("--max-turns", type=positive_int, default=4, dest="max_turns",
+                         help="Agent turns allowed per scenario (default: 4)")
     cli_flags.add(skill_p, "spend", "--max-usd-per-cell", type=float, default=None, dest="budget", metavar="X",
                   help="Per-scenario USD cap (default: 0.10). Refused for a harness with no spend-cap flag "
                        "(codex, copilot): the timeout is their only bound")

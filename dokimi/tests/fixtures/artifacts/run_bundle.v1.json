@@ -1,0 +1,29 @@
+{
+  "schema_version": "run_bundle.v1",
+  "run_id": "20261123T101500Z-1a2b3c4d",
+  "name": "nightly-7",
+  "plan_digest": "sha256:6bbd76a2642039efd7b9d8fee6ffe85ec785ee3ec0985f4fc0fcd56c521f2348",
+  "result_sha256": "fc5d04c63d4d8e3d674992d325a34a271c48cf68ffa6d08c9dedfa6d24e9062f",
+  "files": [
+    {
+      "path": "arms.v1.json",
+      "sha256": "a1cafaa0d3c6a5376a1a75e53a0c19389dffafce9bd5c30d9b5a54ec2969b4b6",
+      "size_bytes": 3521
+    },
+    {
+      "path": "plan.v1.json",
+      "sha256": "06cc2b0385081ef09b669d16ecbdbc5acd82a20ad5add090f2e7afcfb182f7e8",
+      "size_bytes": 1869
+    },
+    {
+      "path": "result.v1.json",
+      "sha256": "fc5d04c63d4d8e3d674992d325a34a271c48cf68ffa6d08c9dedfa6d24e9062f",
+      "size_bytes": 976
+    },
+    {
+      "path": "run.json",
+      "sha256": "d0d554fae27bcfcb5a89915e17e24e6cadd75da65278d5e622a42a8a1bf1bcc3",
+      "size_bytes": 588
+    }
+  ]
+}

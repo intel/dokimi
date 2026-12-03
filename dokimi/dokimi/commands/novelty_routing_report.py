@@ -553,7 +553,7 @@ def _takes_partial(candidate: Path) -> bool:
     one (:func:`_wrote` tries the write). A FIFO or device is never opened: its read blocks (#516).
     A symlink, dangling or a loop, is not followed and is skipped: a write would land at its target.
     Any other error is raised, since every later name can fail the same way and the search would
-    not end. A name too long does not reach here: :func:`_partial_destinations` shortens the stem."""
+    not end. A name too long does not reach here: :func:`partial_destinations` shortens the stem."""
     try:
         mode = os.lstat(candidate).st_mode
     except FileNotFoundError:
@@ -609,7 +609,7 @@ def _sidecar_stem(out: Path, tail: str = _LONGEST_TAIL) -> str:
     return stem + tag
 
 
-def _partial_destinations(out: Path) -> Iterator[Path]:
+def partial_destinations(out: Path) -> Iterator[Path]:
     """Each of ``<out stem>.partial.json``, ``<out stem>.partial2.json``, ... in turn that is free
     or holds a partial result (:func:`_takes_partial`), so a partial result never replaces a
     finished one. A stem too long for a name to fit is shortened for it (:func:`_sidecar_stem`)."""
@@ -641,7 +641,7 @@ def save_result(payload: dict, out: Path, model_arm: dict) -> Path:
     ``model_arm`` is the arm the cap may have stopped: its ``partial`` block, if any, marks the
     result (:func:`partial_block`). A partial result goes to ``out`` unless ``out`` already holds
     something that is not itself a partial result (a finished measurement, or a file this cannot
-    read): then it goes to the first sidecar beside it (:func:`_partial_destinations`) that is free
+    read): then it goes to the first sidecar beside it (:func:`partial_destinations`) that is free
     or a writable partial result, so a cap does not replace a complete run with a prefix.
     """
     payload.update(partial_block(model_arm))
@@ -652,7 +652,7 @@ def save_result(payload: dict, out: Path, model_arm: dict) -> Path:
     except ValueError as exc:  # two skill names that are one once read back: nothing is written (#1163)
         raise InputError(f"cannot write the routing result to {out}: {exc}") from exc
     if "partial" in payload and out.exists() and not _is_partial_file(out):
-        return next(side for side in _partial_destinations(out) if _wrote(side, text))
+        return next(side for side in partial_destinations(out) if _wrote(side, text))
     out.write_text(text, encoding="utf-8")
     return out
 
