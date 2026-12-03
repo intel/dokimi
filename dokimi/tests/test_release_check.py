@@ -177,3 +177,18 @@ def test_bad_spec_error_names_invalid_field(tmp_path, spec, monkeypatch, capsys)
     error = capsys.readouterr().err
     assert caught.value.code == 2
     assert "spec.json" in error and "quickstart/install/block" in error
+
+
+@pytest.mark.parametrize("source", ["https://[invalid", "https://example.org/doc?draft=1", "https://example.org:bad/doc"])
+def test_bad_source_url_is_input_error_before_any_checks(tmp_path, spec, monkeypatch, capsys, source):
+    spec["docs_files"]["llms.txt"] = source
+    specfile = tmp_path / "spec.json"
+    save_artifact("release_check_spec", spec, specfile)
+    monkeypatch.setattr("sys.argv", ["dokimi", "release", "check", str(specfile)])
+    calls = []
+    monkeypatch.setattr("dokimi.scorecard.release.checks", lambda *args: calls.append(args))
+    with pytest.raises(SystemExit) as caught:
+        cli.main()
+    assert caught.value.code == 2
+    assert "docs_files/llms.txt" in capsys.readouterr().err
+    assert not calls

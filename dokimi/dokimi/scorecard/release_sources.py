@@ -6,8 +6,10 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 from html.parser import HTMLParser
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
@@ -19,11 +21,39 @@ class EvidenceError(RuntimeError):
         self.status = status
 
 
-def read_source(target: str, base: Path, *, accept: str = "text/html, text/plain, application/json") -> str:
-    parts = urlsplit(target)
-    if parts.scheme in {"http", "https"}:
-        if not parts.hostname or parts.username or parts.query or parts.fragment:
+def declared_sources(spec: dict[str, Any]) -> Iterator[tuple[str, str]]:
+    if quickstart := spec.get("quickstart"):
+        for phase in ("install", "run"):
+            yield f"quickstart/{phase}/source", quickstart[phase]["source"]
+    for group, fields in (("retirements", ("readme", "docs", "simple_api")),
+                          ("listings", ("source",)), ("pages", ("source", "markdown"))):
+        for index, item in enumerate(spec.get(group, [])):
+            for field in fields:
+                if field in item:
+                    yield f"{group}/{index}/{field}", item[field]
+    for name, target in spec.get("docs_files", {}).items():
+        yield f"docs_files/{name}", target
+
+
+def source_url(target: str) -> bool:
+    """Distinguish HTTP(S) evidence from local paths and reject malformed targets."""
+    if "://" not in target and not target.lower().startswith(("http:", "https:")):
+        return False
+    try:
+        parts = urlsplit(target)
+        if parts.scheme not in {"http", "https"}:
+            raise EvidenceError("FAIL", "source must be a local path or an HTTP(S) URL")
+        if parts.username is not None or "?" in target or "#" in target:
             raise EvidenceError("FAIL", "source URL must omit credentials, query and fragment")
+        if not httpx.URL(target).host:
+            raise EvidenceError("FAIL", "source URL must name a host")
+    except (ValueError, httpx.InvalidURL) as exc:
+        raise EvidenceError("FAIL", "invalid source URL") from exc
+    return True
+
+
+def read_source(target: str, base: Path, *, accept: str = "text/html, text/plain, application/json") -> str:
+    if source_url(target):
         try:
             response = httpx.get(target, headers={"Accept": accept}, timeout=20, follow_redirects=True)
         except httpx.HTTPError as exc:
@@ -33,8 +63,6 @@ def read_source(target: str, base: Path, *, accept: str = "text/html, text/plain
         if response.status_code != 200:
             raise EvidenceError("INCONCLUSIVE", f"source returned HTTP {response.status_code}")
         return response.text
-    if "://" in target:
-        raise EvidenceError("FAIL", "source must be a local path or an HTTP(S) URL")
     try:
         return (base / target).read_text(encoding="utf-8-sig")
     except FileNotFoundError as exc:
