@@ -253,6 +253,19 @@ def test_checker_control_link_cannot_hide_external_inputs(task):
     assert "symbolic link" in row["reason"]
 
 
+
+def test_checker_control_rejects_link_that_leaves_and_reenters_task(task):
+    checker = task.path / "check.py"
+    implementation = task.path / "implementation.py"
+    checker.rename(implementation)
+    intermediate = task.path.parent / "shared-check.py"
+    _make_symlink(intermediate, implementation)
+    _make_symlink(checker, intermediate)
+    [row] = check_controls([task], "host")["tasks"]
+    assert row["status"] == "INCONCLUSIVE"
+    assert "symbolic link" in row["reason"]
+
+
 def test_checker_control_fingerprints_internal_link_contents(task):
     checker = task.path / "check.py"
     implementation = task.path / "implementation.py"
@@ -350,13 +363,16 @@ def test_host_controls_can_prepare_an_agent_install(task):
     good = task.path / "controls" / "good"
     (good / "control_setup.py").write_text(
         'import sysconfig\nfrom pathlib import Path\n'
-        'Path(sysconfig.get_path("purelib"), "test_dokimi_install.py").write_text("answer = 42\\n")\n',
+        'Path(sysconfig.get_path("purelib"), "test_dokimi_install.py").write_text("answer = 42\\n")\n'
+        '(Path.home() / "agent-setup-marker").touch()\n',
         encoding="utf-8",
     )
     python = "Scripts/python.exe" if os.name == "nt" else "bin/python"
     (task.path / "check.py").write_text(
         "import json, subprocess\nfrom pathlib import Path\n"
         f"python = Path('.dokimi-venv/{python}').absolute()\n"
+        "if (Path.home() / 'agent-setup-marker').exists():\n"
+        "    raise ValueError('agent setup used the checker home')\n"
         "correct = subprocess.run([python, '-c', 'import test_dokimi_install'], check=False).returncode == 0\n"
         "print(json.dumps(dict(correct=correct, integrity=True, no_hallucination=True, "
         "process=dict(friction=12, speed=10, efficiency=10, recovery=8, docs=10))))\n", encoding="utf-8",

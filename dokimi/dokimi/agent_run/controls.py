@@ -40,13 +40,21 @@ def task_control_digest(task: Path) -> str:
             path = Path(directory) / name
             if not path.is_symlink():
                 continue
-            try:
-                target = path.resolve(strict=True)
-            except (OSError, RuntimeError) as exc:
-                raise _UnsafeControlLink(f"cannot resolve task symbolic link: {path.relative_to(task)}") from exc
-            if not target.is_relative_to(task):
-                raise _UnsafeControlLink(f"task symbolic link leaves the task directory: {path.relative_to(task)}")
+            _check_control_link(path, task)
     return tree_digest(task, strict=True, tracked={})
+
+
+def _check_control_link(path: Path, task: Path) -> None:
+    try:
+        target = path.readlink()
+        position = task if target.is_absolute() else path.parent
+        parts = target.relative_to(task).parts if target.is_absolute() else target.parts
+        for part in parts:
+            position = (position / part).resolve(strict=True)
+            if not position.is_relative_to(task):
+                raise ValueError("target leaves the task directory")
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise _UnsafeControlLink(f"cannot fingerprint task symbolic link: {path.relative_to(task)}") from exc
 
 
 def source_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
@@ -101,20 +109,22 @@ def _host_control(task: TaskSpec, name: str, runner: process.Runner) -> str:
 def _host_fixture(task: TaskSpec, source: Path, runner: process.Runner) -> str:
     with tempfile.TemporaryDirectory(prefix="dokimi-control-", ignore_cleanup_errors=True) as scratch:
         tmp = Path(scratch)
-        home, workspace, venv = tmp / "home", tmp / "workspace", tmp / "venv"
+        home, agent_home = tmp / "checker-home", tmp / "agent-home"
+        workspace, venv = tmp / "workspace", tmp / "venv"
         home.mkdir()
+        agent_home.mkdir()
         shutil.copytree(source, workspace)
         agent_venv = workspace / ".dokimi-venv"
         if agent_venv.exists() or agent_venv.is_symlink():
             return "INCONCLUSIVE"
-        for environment in (agent_venv, venv):
-            env = process.Env.only(SYSTEM_ENV, session_env(home, environment))
+        for home_dir, environment in ((agent_home, agent_venv), (home, venv)):
+            env = process.Env.only(SYSTEM_ENV, session_env(home_dir, environment))
             if not runner([sys.executable, "-m", "venv", str(environment)], cwd=workspace, timeout=120, env=env).ok:
                 return "INCONCLUSIVE"
         setup = workspace / "control_setup.py"
         if setup.is_file():
             python = venv_bin(agent_venv) / ("python.exe" if os.name == "nt" else "python")
-            env = process.Env.only(SYSTEM_ENV, session_env(home, agent_venv))
+            env = process.Env.only(SYSTEM_ENV, session_env(agent_home, agent_venv))
             if not runner([str(python), str(setup)], cwd=workspace, timeout=120, env=env).ok:
                 return "INCONCLUSIVE"
             setup.unlink(missing_ok=True)
