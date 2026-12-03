@@ -14,12 +14,17 @@ from typing import Any
 
 from dokimi import cli_flags, cli_output
 from dokimi.artifacts import load_artifact, save_artifact, stamp
+from dokimi.commands._output import check_artifact_output, exit_on_unwritable
 from dokimi.exit_codes import EXIT_INCONCLUSIVE
 from dokimi.utils import InputError
 
 
 def _publish(args: argparse.Namespace, data: dict[str, Any], kind: str) -> None:
-    payload = save_artifact("choice_scan", data, args.out) if args.out else stamp("choice_scan", data)
+    if args.out:
+        with exit_on_unwritable(args.out):
+            payload = save_artifact("choice_scan", data, args.out)
+    else:
+        payload = stamp("choice_scan", data)
     unavailable = any(payload["scores"][mode]["status"] != "COMPLETE" for mode in getattr(args, "mode", []) or [])
     if args.json:
         cli_output.emit_leaf(kind, payload, status="partial" if unavailable else "complete")
@@ -47,6 +52,8 @@ def _choice(args: argparse.Namespace) -> None:
         raise InputError("web route URLs must omit credentials, query and fragment")
     if args.judge in args.model:
         raise InputError("use a different provider/model for the Choice judge")
+    if args.out:
+        check_artifact_output(str(args.out))
     args.mode = list(dict.fromkeys(args.mode or ["training", "web"]))
     scan = Scan(key, list(dict.fromkeys(args.model)), args.judge, args.mode, args.reps, web,
                 args.web_key_env, args.human_sample, notes)

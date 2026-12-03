@@ -31,6 +31,7 @@ def test_choice_scan_scores_current_path_and_preserves_search_evidence(tmp_path,
 
     def transport(self, prompt, system, **kwargs):
         assert answer in prompt and "declared-test-secret" not in prompt
+        assert '"question": "How do I install?"' in prompt
         assert "first recommendation" in system and "retired product or API" in system
         return json.dumps({"current": good, "rank": good, "no_retired": good}), None
 

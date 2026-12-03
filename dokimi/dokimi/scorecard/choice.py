@@ -63,12 +63,14 @@ class Scan:
                "model": f"{client.provider}/{client.model}", "mode": mode, "phrasing": phrasing, "repeat": repeat,
                "page": public_url(question.get("page"))}
         row["id"] = hashlib.sha256(repr(row).encode()).hexdigest()[:20]
+        secrets = [v for k, v in os.environ.items() if _CREDENTIAL.search(k) or k == self.web_key_env]
+        row["prompt"] = redact(prompt, secrets)
         answer = self._answer(client, prompt, mode, repeat)
         if answer.status != "COMPLETE":
             return {**row, "status": answer.status, "reason": answer.reason}
-        secrets = [v for k, v in os.environ.items() if _CREDENTIAL.search(k) or k == self.web_key_env]
         clean_answer = redact(answer.answer, secrets)
-        grade = _grade(self.key, question, judge, clean_answer, repeat, self.notes.get("human_reviews", {}).get(row["id"]))
+        grade = _grade(self.key, question, judge, clean_answer, repeat,
+                       self.notes.get("human_reviews", {}).get(row["id"]), prompt=row["prompt"])
         status = "INCONCLUSIVE" if any(value is None for value in grade.values()) else "COMPLETE"
         return {**row, "status": status, "checks": grade, "answer": clean_answer,
                 "citations": answer.citations, "search_results": answer.search_results,
@@ -96,13 +98,13 @@ def _mentioned(name: str, answer: str) -> re.Match[str] | None:
 
 
 def _grade(key: dict[str, Any], question: dict[str, Any], judge: LLMClient, answer: str,
-           draw: int, manual: bool | None) -> dict[str, bool | None]:
+           draw: int, manual: bool | None, *, prompt: str) -> dict[str, bool | None]:
     names = [key["product"], *key.get("aliases", [])]
     retired = key.get("retired", [])
     recall = any(_mentioned(name, answer) for name in names)
     grade = _judge_choice(judge, answer, draw, {
         "product_names": names, "competitors": key.get("competitors", []),
-        "retired_names": retired, "expected_answer": question["answer"],
+        "retired_names": retired, "question": prompt, "expected_answer": question["answer"],
     })
     grade["recall"] = recall
     if not recall:

@@ -27,7 +27,7 @@
       "properties": {
         "id": {"type": "string"}, "question": {"type": "string"},
         "mode": {"enum": ["training", "web"]}, "status": {"$ref": "#/$defs/status"},
-        "answer": {"type": "string"}, "reason": {"type": "string"}
+        "prompt": {"type": "string"}, "answer": {"type": "string"}, "reason": {"type": "string"}
       }
     }}
   },
