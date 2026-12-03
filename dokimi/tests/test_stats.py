@@ -613,7 +613,7 @@ def test_mean_ci_forwards_the_confidence_and_the_seed_to_the_bootstrap_fallback(
     monkeypatch.setattr(stats, "HAS_SCIPY", False)
     monkeypatch.setattr(stats, "bootstrap_ci", fake)
     stats.mean_ci([1.0, 2.0, 3.0], confidence=0.8, seed=7)
-    assert seen == {"seed": 7, "confidence": 0.8, "ndigits": 4}
+    assert seen == {"seed": 7, "confidence": 0.8, "ndigits": 4, "n_resamples": 10_000}
 
 
 def test_mean_ci_falls_back_to_bootstrap_when_scipy_is_found_but_does_not_import(monkeypatch):
@@ -629,8 +629,8 @@ def test_mean_ci_falls_back_to_bootstrap_when_scipy_is_found_but_does_not_import
 
 
 def test_bootstrap_ci_defaults_are_pinned():
-    """grounding.py calls bootstrap_ci with every default, so the default seed and
-    n_resamples set the stored grounding_score interval."""
+    """bootstrap_ci's default seed and n_resamples set the interval of its callers that pass none
+    (mean_ci's SciPy-absent fallback among them)."""
     ci = stats.bootstrap_ci([0.12, 0.47, 0.83, 0.31, 0.95, 0.58, 0.06, 0.74, 0.29, 0.66, 0.41, 0.88])
     assert (ci["lo"], ci["hi"]) == (0.3617, 0.6842)
 
@@ -656,6 +656,42 @@ def test_empty_and_single_samples_have_exact_shapes():
         "mean": None, "lo": None, "hi": None, "n": 0, "method": "none"
     }
     assert stats.mean_ci([5.0]) == {"mean": 5.0, "lo": 5.0, "hi": 5.0, "n": 1}
+
+
+def test_mean_ci_bounds_clip_the_interval_and_nothing_else():
+    vals = [0.2, 0.5, 0.9]
+    free = stats.mean_ci(vals)
+    clipped = stats.mean_ci(vals, bounds=(0.0, 1.0))
+    assert (free["lo"], free["hi"]) == (-0.3391, 1.4057)
+    assert (clipped["lo"], clipped["hi"]) == (0.0, 1.0)
+    assert (clipped["mean"], clipped["n"], clipped["method"]) == (free["mean"], 3, "student_t")
+    assert stats.mean_ci([0.4, 0.5, 0.6], bounds=(0.0, 1.0)) == stats.mean_ci([0.4, 0.5, 0.6])
+    assert stats.mean_ci([], bounds=(0.0, 1.0))["lo"] is None
+
+
+def test_mean_ci_bounds_are_rounded_like_the_interval_ends():
+    vals = [0.2, 0.5, 0.9]
+    assert (stats.mean_ci(vals, bounds=(0.123456, 0.987654))["lo"],
+            stats.mean_ci(vals, bounds=(0.123456, 0.987654))["hi"]) == (0.1235, 0.9877)
+    assert stats.mean_ci(vals, bounds=(0.123456, 0.987654), ndigits=None)["lo"] == 0.123456
+
+
+def test_mean_ci_refuses_reversed_bounds_and_bounds_the_values_lie_outside():
+    with pytest.raises(ValueError, match="lo <= hi"):
+        stats.mean_ci([0.2, 0.5, 0.9], bounds=(1.0, 0.0))
+    with pytest.raises(ValueError, match="overlap"):
+        stats.mean_ci([5.0, 5.5, 6.0], bounds=(0.0, 1.0))
+    with pytest.raises(TypeError):
+        stats.mean_ci([0.2, 0.5], 0.95, 0, 4, (0.0, 1.0))  # type: ignore[misc]
+
+
+def test_mean_ci_fallback_bootstrap_takes_n_resamples_and_the_bounds(monkeypatch):
+    monkeypatch.setattr(stats, "HAS_SCIPY", False)
+    vals = [0.2, 0.5, 0.9]
+    ci = stats.mean_ci(vals, bounds=(0.4, 0.6), n_resamples=50)
+    assert ci["method"] == "percentile_bootstrap"
+    assert (ci["lo"], ci["hi"]) == (0.4, 0.6)
+    assert stats.mean_ci(vals, n_resamples=50) == stats.bootstrap_ci(vals, n_resamples=50)
 
 
 def test_zero_variance_tolerance_is_relative_not_absolute():

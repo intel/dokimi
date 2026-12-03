@@ -12,8 +12,9 @@ in CI and can gate or contextualize the more expensive LLM-judge scores.
   the retrieved context (a coverage proxy for groundedness).
 * ``citation_rate``: fraction of answers whose grounding clears a threshold.
 
-Aggregates come with bootstrap confidence intervals so scores carry uncertainty
-before being treated as blocking.
+Aggregates come with 95% confidence intervals (Student-t, clipped to [0, 1]; a percentile
+bootstrap without SciPy or for fewer than two scores) so scores carry uncertainty before
+being treated as blocking.
 """
 
 from __future__ import annotations
@@ -22,7 +23,7 @@ import re
 from typing import Iterable
 
 from dokimi.records import CONTEXT, RecordLike, records
-from dokimi.eval.stats import bootstrap_ci
+from dokimi.eval.stats import mean_ci
 
 # Minimal stopword set so the overlap reflects content, not function words.
 _STOPWORDS = frozenset("""
@@ -78,7 +79,7 @@ def evaluate_grounding(answers: Iterable[RecordLike], threshold: float = 0.5) ->
     return {
         "schema_version": "grounding.v1",
         "summary": {
-            "grounding_score": bootstrap_ci(scores),
+            "grounding_score": mean_ci(scores, bounds=(0.0, 1.0)),
             "citation_rate": citation_rate,
             "threshold": threshold,
             "n_evaluated": n,

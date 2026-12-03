@@ -16,6 +16,7 @@ Usage:
 import argparse
 import math
 import os
+import re
 from collections import Counter, defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -182,14 +183,16 @@ def fmt_question(text: str | None) -> str:
     return str(text).replace("\n", " ").replace("|", "\\|").strip()
 
 
+_STATIC_ID_RE = re.compile(r"^(.+-Q)\d+$")
+
+
 def detect_static_prefix(evals):
-    """Detect the prefix used for static/golden questions (e.g. 'onedal-Q', 'onetbb-Q')."""
+    """Detect the prefix used for static/golden questions (e.g. 'onedal-Q', 'intel-performance-skills-Q')."""
     ask_prefix = None
     for e in evals:
         qid = e.question_id
-        # Static questions typically look like 'onedal-Q001', 'onetbb-Q001', etc.
-        import re
-        m = re.match(r"^([a-zA-Z]+-Q)\d+$", str(qid))
+        # Static questions look like 'onedal-Q001' or 'intel-performance-skills-Q001'.
+        m = _STATIC_ID_RE.match(str(qid))
         if m:
             if e.expected_outcome != ASK:
                 return m.group(1)

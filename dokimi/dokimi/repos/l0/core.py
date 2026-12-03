@@ -19,8 +19,10 @@ from typing import Any
 
 from ...text_spans import HEREDOC_WORD, dequote_word
 from ..project_markers import MAKEFILE_NAMES, PYTHON_MANIFESTS
+from ..shell_split import substitution_end
 from ..source import GitTree, RepoTree, SourceError
-from . import branches, own_repo, workflows
+from . import branches, braces, own_repo, workflows
+from .config_paths import config_fail
 from .gitignore import GitIgnore, Rule
 from .held import held_dirs
 from .identifiers import is_identifier
@@ -38,10 +40,6 @@ ROOT_FILES = frozenset({
 # Names of naming conventions: guidance mentions them, code never needs to.
 CONVENTION_WORDS = frozenset({"CamelCase", "camelCase", "PascalCase", "snake_case", "kebab_case",
                               "SCREAMING_SNAKE_CASE", "UPPER_CASE", "UPPER_SNAKE_CASE", "lower_case"})
-_EXT = (r"h|hh|hpp|hxx|c|cc|cpp|cxx|cu|i|py|pyx|pxd|pyi|bzl|bazel|md|rst|txt|yml|yaml|json|toml|cfg|ini|"
-        r"mk|cmake|in|sh|bat|ps1|ver|js|ts|go|rs|java")
-_PATHLIKE = re.compile(rf"^(?:\.{{0,2}}/)?[\w.@\-*<>{{}}]+(?:/[\w.@\-*<>{{}},]*)+$|^[\w\-*.]+\.(?:{_EXT})$")
-_LITERAL_CONFIG = re.compile(r"/?(?:[\w.-]+/)+[\w.-]+\.(?:ya?ml|toml|cfg|ini)$", re.IGNORECASE)
 _ALLCAPS = re.compile(r"^[A-Z][A-Z0-9_]{3,}$")
 _ENV_ASSIGN = re.compile(r"^[A-Za-z_]\w*\+?=")
 _PROMPT = re.compile(r"^\s*(?:\$|>|#\s*\$)\s+")
@@ -273,18 +271,20 @@ class Scan:
         self.claims.append(Claim(file, line, kind, claim, status, why, ctx.strip()))
 
     # ---------- generic checks ----------
-    def resolve_path(self, file: str, raw: str, *, prose: bool = False) -> tuple[str, str] | None:
+    def resolve_path(self, file: str, raw: str, *, prose: bool = False, alt: bool = False) -> tuple[str, str] | None:
         """(status, why) for a path claim made in ``file``, or ``None`` if it is not a path claim.
 
         Tried at the file's directory and each ancestor. Not found there, a path is ``fail``
         when its parent directory exists at one of those bases (a rename or a deleted file),
         ``ok_suffix`` when it ends some path in the tree (a root file naming paths inside a
         subproject), and ``unresolved`` otherwise (a build output, say). Only a ``prose`` span can be
-        this repository's ``owner/name``.
+        this repository's ``owner/name``. An ``alt`` is one alternative of a brace, a path whatever it starts with.
         """
         p = raw.strip().rstrip(".,:;")
-        if not p or own_repo.is_url_start(p, self._own_slug, prose) or p.startswith(("~", "-", "%")) or dynamic(p) or "=" in p or " " in p:
+        if not p or not alt and (own_repo.is_url_start(p, self._own_slug, prose) or p.startswith(("~", "-", "%")) or dynamic(p) or "=" in p or " " in p):
             return None
+        if not alt and (alts := braces.expand(p)):  # `src/a.{h,cpp}`: each alternative is a path, whatever its first character
+            return braces.judge(alts, lambda a: (config_fail if prose else lambda _s, r, _e: r)(a, self.resolve_path(file, a, prose=prose, alt=True), self.exists))
         bases = ancestors(file)
         head, _, rest = p.partition("/")
         if rest and _PLACEHOLDER.match(head):
@@ -338,21 +338,21 @@ class Scan:
         return [x for x in self.by_name.get(name, []) if not is_dir or self._is_dir(x)]
 
     def _submodule_or_action(self, name: str, cands: list[str]) -> tuple[str, str] | None:
-        """``unresolved`` for a path into a submodule, else ``ok`` for a used Action no candidate holds, else ``None``.
+        """``unresolved`` for a submodule path, else ``ok`` for a used Action, else :func:`.workflows.github_own` read by :meth:`_as_branch`.
 
         The Action is one a workflow step uses as ``uses: <name>@<ref>``, named here without the ref, or as a
         local ``uses: ./<name>`` (a claim ``./<name>`` finds only a local use, ``<name>`` either, see :func:`.workflows.local_key`); the
         submodule verdict comes first, as the snapshot does not hold what the name may be there. A name
         whose directory the tree holds at the root (``tools/gone`` beside ``tools/`` or a link ``tools`` to one) is a path.
         """
-        sub = self.submodule_of(cands)
-        if sub:
+        if sub := self.submodule_of(cands):
             return "unresolved", f"inside the submodule {sub}, which this snapshot does not hold"
-        used = None
-        if self._reads_as_action(name, cands):
+        used, as_action = None, self._reads_as_action(name, cands)
+        if as_action:
             users = workflows.action_users(self)
             used = users.get(workflows.local_key(name)) if name.startswith("./") else users.get(name) or users.get(workflows.local_key(name))
-        return ("ok", f"used by {used}") if used else None
+        own = None if used else workflows.github_own(name, as_action, self._unread_note(name, cands))
+        return ("ok", f"used by {used}") if used else own and self._as_branch(name, own)
 
     def _as_branch(self, name: str, verdict: tuple[str, str]) -> tuple[str, str]:
         """``ok`` for an ``unresolved`` path a name or pattern of :mod:`.branches` names, else ``verdict``.
@@ -392,7 +392,7 @@ class Scan:
     def _glob(self, bases: list[str], rel: str) -> tuple[str, str]:
         """A glob is judged like the plain path it generalises (see :meth:`resolve_path`)."""
         template = re.search(r"<[^>]+>|\{[^},]*\}", rel) is not None  # `<run>`: a name to fill in, maybe no instance yet
-        pat = posixpath.normpath(re.sub(r"\{[^}]*\}", "*", re.sub(r"<[^>]+>", "*", rel)).rstrip("/"))
+        pat = posixpath.normpath(braces.starred(re.sub(r"<[^>]+>", "*", rel)).rstrip("/"))
         is_dir = rel.endswith("/")
         for b in bases:
             full = posixpath.normpath(posixpath.join(b, pat))
@@ -561,12 +561,10 @@ class Scan:
             return
         if "//" in span and adapters.label_claims(self, file, line, span):
             return
-        if _PATHLIKE.match(span) or span in ROOT_FILES:
+        if braces.pathlike(span) or span in ROOT_FILES:
             r = self.resolve_path(file, span, prose=True)
             if r:
-                if r[0] == "unresolved" and r[1].startswith("tried ") and ";" not in r[1] and _LITERAL_CONFIG.fullmatch(span) and (
-                        len(top := posixpath.normpath(span).strip("/").split("/")) <= 2 or top[0] == ".." or self.exists(top[0])):
-                    r = "fail", f"{span} does not exist"
+                r = config_fail(span, r, self.exists) or r
                 self.add(file, line, "path", span, r[0], r[1], ctx)
         elif is_identifier(span) and span not in CONVENTION_WORDS:
             tok = span.split("::")[-1]
@@ -725,25 +723,22 @@ def logical_lines(lines: list[tuple[int, str]]) -> list[tuple[int, str]]:
 
 def _substitutions(text: str) -> str:
     """``$(...)``, ``${...}`` and backtick substitutions -> ``$_``, so each stays inside its word."""
-    out, i = [], 0
+    out, i, padded = [], 0, text + ")"  # a ``$(`` that only the added ``)`` closes is unclosed
     while i < len(text):
-        c = text[i]
-        if c == "$" and text.startswith(("$(", "${"), i):
-            close = ")" if text[i + 1] == "(" else "}"
-            depth, j = 0, i + 1
-            while j < len(text):
-                depth += text[j] == text[i + 1]
-                depth -= text[j] == close
-                j += 1
-                if depth == 0:
-                    break
-            if depth == 0:
-                out.append("$_")
-                i = j
-                continue
-        elif c == "`" and text.find("`", i + 1) > 0:
+        c, end = text[i], 0  # ``end``: the index past a closed substitution, 0 for none
+        if c == "$" and text.startswith("$(", i):
+            end = substitution_end(padded, i + 2)
+        elif c == "$" and text.startswith("${", i):
+            depth, end = 0, i + 1
+            while end < len(text) and (end == i + 1 or depth):
+                depth += (text[end] == "{") - (text[end] == "}")
+                end += 1
+            end = end if depth == 0 else 0
+        elif c == "`":
+            end = text.find("`", i + 1) + 1
+        if 0 < end <= len(text):
             out.append("$_")
-            i = text.find("`", i + 1) + 1
+            i = end
             continue
         out.append(c)
         i += 1
