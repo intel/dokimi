@@ -317,7 +317,7 @@ class _Cases:
             self.subjects[-1] = False
         timing, self.timing = self.timing, self.command and word == "time"
         word = "" if self.glued(text, j) or (word == "]]" and after not in " \t\n;&|<>()") else word  # the rest of a word that began with a quote, expansion or closing backtick (`in` of `"x"in`), or a `]]` that goes on as `]]$x`
-        defining, self.function = self.function, 2 if self.command and word == "function" else max(self.function - 1, 0)
+        defining, self.function = self.function, 2 if self.command and word == "function" and after in " \t\n" else max(self.function - 1, 0)
         self.command = self.command or (defining == 1 and word == "{")  # `function f {`: the brace after the name opens the body
         in_test = bool(self.tests) and d - self.tests[-1] == self.groups[-1]
         if self.arith or (in_test and word != "]]"):  # `case` is a variable in `$((...))` and an operand in `[[ ... ]]`
@@ -346,6 +346,8 @@ class _Cases:
 
     def glued(self, text: str, j: int) -> bool:
         """Whether the word at ``j`` continues the word before it, which ends in a quote, an expansion or a closing backtick."""
+        while text.endswith("\\\n", 0, j):  # a continued line between the two changes nothing
+            j -= 2
         prev = text[j - 1] if j else " "
         return not (prev.isspace() or prev in ";&|<>(" or (prev == ")" and self.closed != j - 1) or (prev == "`" and self.tick))
 

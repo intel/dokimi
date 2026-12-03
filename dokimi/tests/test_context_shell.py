@@ -200,6 +200,20 @@ def test_a_continued_line_after_a_reserved_word_is_skipped_to_find_what_follows(
 
 
 @pytest.mark.parametrize("command", [
+    "echo $(function'' f { case x in x) > out.txt && rm y",
+    'echo $(function"" f { case x in x) > out.txt && rm y',
+    "echo $(case \"x\"\\\nin in esac) > out.txt && rm y",
+    "echo $(case $x\\\nin in esac) > out.txt && rm y",
+    "echo $(case \"x\"\\\n\\\nin in esac) > out.txt && rm y",
+])
+def test_a_quoted_function_word_and_a_continued_glued_subject_leave_the_substitution_whole(command):
+    """Review of #1450: ``function''`` is a command name, not the reserved word, and a backslash-newline between a quoted subject and its ``in`` does not make that ``in`` a word of its own."""
+    assert shell._mask(command) == "echo SUBST > out.txt && rm y"
+    assert written_files(command) == ["out.txt"]
+    assert [seg for seg, _ in split_commands(command)][-1] == "rm y"
+
+
+@pytest.mark.parametrize("command", [
     "echo $( [[ x == x && case == case ]]; echo inner) > out.txt",
     "echo $( [[ case == x ]]; echo inner) > out.txt",
     "echo $( ((case + 1)); echo inner) > out.txt",
