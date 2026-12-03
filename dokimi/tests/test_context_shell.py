@@ -179,9 +179,23 @@ def test_a_pattern_esac_keeps_the_substitution_in_one_command_and_a_continued_es
     "echo $(ca\\\nse x in (x) echo a;; esac) > out.txt && rm y",
     "echo $(case x i\\\nn (x) echo a;; esac) > out.txt && rm y",
     "echo $(case x in x) echo a;; e\\\ns\\\nac) > out.txt && rm y",
+    "echo $(case x in (x) echo a;; es\\\n\\\nac) > out.txt && rm y",
+    "echo $(ca\\\n\\\n\\\nse x in (x) echo a;; esac) > out.txt && rm y",
 ])
 def test_a_reserved_word_continued_inside_itself_is_read_whole(command):
     """Review of #1450: a backslash-newline inside ``case``, ``in`` or ``esac`` leaves it the same word, so the substitution ends at its own ``)``."""
+    assert shell._mask(command) == "echo SUBST > out.txt && rm y"
+    assert written_files(command) == ["out.txt"]
+    assert [seg for seg, _ in split_commands(command)][-1] == "rm y"
+
+
+@pytest.mark.parametrize("command", [
+    "echo $(case x in x) :;; [[ ) echo inner;; esac) > out.txt && rm y",
+    "echo $(case x in x) :;; ([[) echo inner;; esac) > out.txt && rm y",
+    "echo $(case x in [[) echo inner;; esac) > out.txt && rm y",
+])
+def test_a_pattern_that_is_a_double_bracket_opens_no_conditional(command):
+    """Review of #1450: ``[[`` where a ``case`` reads its patterns is a glob word, so the ``esac`` after it still ends the block and the substitution ends at its own ``)``."""
     assert shell._mask(command) == "echo SUBST > out.txt && rm y"
     assert written_files(command) == ["out.txt"]
     assert [seg for seg, _ in split_commands(command)][-1] == "rm y"

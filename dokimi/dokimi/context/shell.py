@@ -30,7 +30,7 @@ _TICK_COMMENT_END, _NEWLINE = re.compile(r"\\[`\\]|[\n`]"), re.compile(r"\n")  #
 _OPERATORS = {"|", "||", "&&", ";", "&", ">", ">>", ">|", ">&", "<", "<<", "&>", "&>>", "(", ")"}
 _SHELL_WRITERS = {"sed", "perl", "echo", "printf", "cat", "tee"}  # their output written to a file is an edit
 _KEYWORDS = r"(?:if|then|else|elif|do|while|until|!|\{)"
-_PLAIN_WORD = re.compile(r"[^\s;&|()<>`'\"\\$#]+(?:\\\n[^\s;&|()<>`'\"\\$#]+)*")  # a word of no quote, expansion or operator: ``case``, ``esac``, a pattern; a backslash-newline inside it continues it
+_PLAIN_WORD = re.compile(r"[^\s;&|()<>`'\"\\$#]+(?:(?:\\\n)+[^\s;&|()<>`'\"\\$#]+)*")  # a word of no quote, expansion or operator: ``case``, ``esac``, a pattern; a run of backslash-newlines inside it continues it
 _AFTER_KEYWORD = {"if", "then", "else", "elif", "do", "while", "until", "!", "{", "time"}  # a command word follows these
 _NO_COMMAND = re.compile(r"^(?:(?:for|select|fi|done|esac|in|function)\b|\}(?=[\s<>|&]|$))")
 # `-i`, `-i.bak`, `-ni`, `--in-place`: the in-place flag by its tool's own option letters, so that
@@ -322,7 +322,7 @@ class _Cases:
         in_test = bool(self.tests) and d - self.tests[-1] == self.groups[-1]
         if self.arith or (in_test and word != "]]"):  # `case` is a variable in `$((...))` and an operand in `[[ ... ]]`
             pass
-        elif self.command and word == "[[" and after in " \t\n":
+        elif self.command and word == "[[" and after in " \t\n" and not self.reading_patterns(d):  # a pattern `[[` is a word
             self.tests.append(d)
             self.groups.append(0)
         elif word == "]]":
