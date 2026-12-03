@@ -296,6 +296,40 @@ def _pick_entry(args: argparse.Namespace, baselines: list, eval_data: dict) -> d
     return entry
 
 
+def _manifest_entry(args: argparse.Namespace, eval_data: dict) -> Tuple[dict, dict]:
+    """The manifest entry ``--baseline`` names (the latest for the product when it names none), and the eval it holds."""
+    manifest = baseline_index()
+    baselines = manifest.get("baselines", [])
+
+    if not baselines:
+        raise InputError("No baselines found. Save one first:\n"
+                         "  dokimi baseline save --from-eval eval/oneTBB.json --product oneTBB")
+
+    entry = _pick_entry(args, baselines, eval_data)
+    return entry, _read_json_object(Path(entry["path"]))
+
+
+def _has_entry(name: str) -> bool:
+    """Whether the manifest holds an entry saved under ``name``: one saved as ``baseline:NAME`` before that prefix
+    named a runs baseline is still read by its name."""
+    return any(b["name"] == name for b in baseline_index()["baselines"])
+
+
+def _pointed_entry(ref: str) -> Tuple[dict, dict]:
+    """``baseline:NAME``: the eval artifact of the run a runs baseline points to (docs/runs.md), as an entry like
+    the manifest's, saved when the pointer was, and the eval it holds. The manifest is not read."""
+    from dokimi.records import RecordError
+    from dokimi.runs.baseline import resolve_pointer
+
+    pointer, path = resolve_pointer(ref, "eval")
+    data = _read_json_object(path)
+    try:
+        summary = _compute_summary(data)
+    except RecordError as exc:
+        raise InputError(f"{path}: {exc}") from exc
+    return {"name": ref, "saved_at": pointer.saved_at_iso, "path": str(path), "summary": summary}, data
+
+
 def _report_model_checks(args: argparse.Namespace, entry: dict, baseline_data: dict, eval_data: dict) -> None:
     mismatches, unverified = _model_mismatches(baseline_data, eval_data)
     strict = getattr(args, "strict", False) or baseline_regression.enabled(args)
@@ -342,15 +376,12 @@ def cmd_baseline_compare(args: argparse.Namespace) -> None:
     baseline_regression.require_gate_for_min_matched(args)
     eval_path = Path(args.eval)
     eval_data = _read_json_object(eval_path)
-    manifest = baseline_index()
-    baselines = manifest.get("baselines", [])
+    from dokimi.runs.baseline import is_ref
 
-    if not baselines:
-        raise InputError("No baselines found. Save one first:\n"
-                         "  dokimi baseline save --from-eval eval/oneTBB.json --product oneTBB")
-
-    entry = _pick_entry(args, baselines, eval_data)
-    baseline_data = _read_json_object(Path(entry["path"]))
+    if args.baseline and is_ref(args.baseline) and not _has_entry(args.baseline):
+        entry, baseline_data = _pointed_entry(args.baseline)
+    else:
+        entry, baseline_data = _manifest_entry(args, eval_data)
 
     from dokimi.records import ASK, records
 
@@ -423,7 +454,9 @@ def register(sub, positive_int) -> None:
     bl_cmp = bl_sub.add_parser("compare", help="Compare eval result vs saved baseline")
     bl_cmp.add_argument("--eval", required=True, help="Path to current eval JSON file")
     bl_cmp.add_argument("--product", default=None, help="Product name for baseline lookup")
-    bl_cmp.add_argument("--baseline", default=None, help="Baseline name (latest if omitted)")
+    bl_cmp.add_argument("--baseline", default=None,
+                        help="Baseline name in baselines/eval/ (latest if omitted), or baseline:NAME for the eval "
+                             "artifact of the run a runs baseline points to")
     bl_cmp.add_argument("--strict", action="store_true",
                         help="Exit 4 instead of warning when the baseline's answer or judge model "
                              "differs from the current eval's")
