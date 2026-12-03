@@ -70,7 +70,7 @@ def exit_partial(summary: str, path: Path, note: str = "", *, reason: str, faile
     exit 1, as :func:`~dokimi.commands.novelty_routing_report.stop_if_partial` does."""
     message = f"{summary}; the partial result is in {path}{note}"
     if failed:
-        stop_partial(f"{message}; {failed}, so this exits 1", "failed_calls")
+        message, reason = f"{message}; {failed}, so this exits 1", "failed_calls"
     stop_partial(message, reason)
 
 

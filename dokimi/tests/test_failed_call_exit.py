@@ -177,6 +177,19 @@ def test_novelty_probe_with_a_failed_wording_call_writes_probes_json_and_exits_1
     assert "1 wording call(s) failed (last error: Unforeseen: the provider returned something unforeseen)" in capsys.readouterr().err
 
 
+def test_novelty_probe_with_a_wording_transport_raising_value_error_is_a_failed_call_and_exits_1(
+        tmp_path, monkeypatch, capsys):
+    argv = _probe_argv(tmp_path, monkeypatch)
+
+    def respond(request):
+        if "Rewrite each statement" in llm.prompt_text(request):
+            raise ValueError("provider failure")
+        return _respond(nth=99)(request)
+
+    assert _run(monkeypatch, argv, respond) == 1
+    assert "1 wording call(s) failed (last error: ValueError: provider failure)" in capsys.readouterr().err
+
+
 def test_novelty_probe_with_a_malformed_wording_reply_is_no_failed_call_and_exits_0(tmp_path, monkeypatch):
     argv = _probe_argv(tmp_path, monkeypatch)
 
@@ -186,6 +199,17 @@ def test_novelty_probe_with_a_malformed_wording_reply_is_no_failed_call_and_exit
 
     assert _run(monkeypatch, argv, respond) == 0
     assert (tmp_path / "probes.json").exists()
+
+
+def test_a_wording_reply_cut_at_the_output_ceiling_is_no_failed_call():
+    from dokimi.metrics.usage import UsageRecord
+    from dokimi.novelty.client import LLMClient
+    from dokimi.novelty.probes import _generate
+
+    client = LLMClient(model="m", transport=lambda prompt, system: ('["a", "b', UsageRecord(truncated=True)))
+    failed: list[str] = []
+    assert _generate(client, "Reword each question:\n{questions}", ["q1", "q2"], failed) == ["", ""]
+    assert failed == []
 
 
 def test_novelty_probe_without_a_failed_call_exits_0(tmp_path, monkeypatch):

@@ -39,7 +39,7 @@ from dataclasses import dataclass, field
 
 from dokimi.utils import InputError
 from .atoms import Atom
-from .client import LLMClient, SpendCapReached
+from .client import LLMClient, OutputTruncated, SpendCapReached, accepting
 from .routing_stop import stop_if_run_wide
 
 PROBE_KINDS = ("direct", "paraphrase", "reversal")
@@ -624,18 +624,27 @@ def _generate(client: LLMClient, template: str, lines: list[str], failed: list[s
     generator that produced nothing must not read as a perfect run, and it must not be
     indistinguishable from "no generator was available".
 
-    A call that raised (not a reply that did not parse, a ``ValueError``) adds its error to ``failed``.
+    A call that raised adds its error to ``failed``, whatever its type: the call and the parse of its
+    reply are separate steps, so a transport's ``ValueError`` counts and a reply that did not parse
+    (or was cut at the output ceiling, :class:`OutputTruncated`) does not.
     """
+    from dokimi.llm_json import extract_json_array
+
     numbered = "\n".join(f"{i + 1}. {line}" for i, line in enumerate(lines))
     key = "questions" if "{questions}" in template else "statements"
+    rows: list = []
     try:
-        rows = client.json_array(template.format(**{key: numbered}))
+        reply = client.text(template.format(**{key: numbered}), accept=accepting(extract_json_array))
     except Exception as exc:  # noqa: BLE001 - a failed rewording call leaves the lines unworded
         stop_if_run_wide()  # raises a permanent stop; any other failure is a chunk of rejected wordings
-        if not isinstance(exc, ValueError):
+        if not isinstance(exc, OutputTruncated):
             # mutation-ok[bump-int]: the cut only keeps a long message short
             failed.append(f"{type(exc).__name__}: {str(exc)[:120]}")
-        rows = []
+    else:
+        try:
+            rows = extract_json_array(reply)
+        except ValueError:  # a reply that is no array leaves the lines unworded, and is no failed call
+            pass
     return _aligned(rows, len(lines))
 
 
