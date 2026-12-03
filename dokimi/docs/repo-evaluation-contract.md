@@ -3002,7 +3002,7 @@ CI for a repository: `.github/workflows/repo-eval.yml` is a reusable workflow
 that runs the no-LLM checks on the caller's checkout and needs no secret.
 
 - `validate` runs `eval check --schema-only` and gates the other two jobs; `scan` runs `repo scan`
-  (report only: the claim counts, the failing claims and the unresolved claims that are not ignored go to the job summary, the
+  (report only by default; `scan-fail-on: fail` passes `--fail-on fail`, so a failed claim or an incomplete scan fails the job after the summary and the artifact are written, and an unresolved claim never does. Report: the claim counts, the failing claims and the unresolved claims that are not ignored go to the job summary, the
   `repo_readiness.v1` report to an artifact; a failing claim is a `warn` finding and an unresolved one an `info` finding,
   so `--format annotations` emits it as a `::notice` and `--format sarif` as a `note`, and neither changes a count or an exit code;
   a claim `unresolved_ignored` by `.dokimi/scan.toml` is no finding); `tasks-check` runs `eval check`
@@ -3033,7 +3033,7 @@ that runs the no-LLM checks on the caller's checkout and needs no secret.
   ref from before that action fails at "Set up dokimi". actionlint 1.7.12 reports
   `job.workflow_sha` and `job.workflow_repository` as not defined, which matters only to a
   repository that lints a copy of this workflow.
-- Other inputs: `manifest`, `max-parallel` (4), `warm` (`--warm`, for a cache that
+- Other inputs: `manifest`, `scan-fail-on` (empty: report only; `fail`; any other value is refused), `max-parallel` (4), `warm` (`--warm`, for a cache that
   starts empty on every runner), `runs-on` (`ubuntu-latest`), `timeout-minutes`
   (180, per task), `dokimi-repository` (the package installed) and
   `dokimi-action-repository` (where the setup action is checked out, at
