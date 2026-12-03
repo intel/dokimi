@@ -56,13 +56,10 @@ def _pilot(args: Namespace) -> Inputs:
     choice = replay_choice(archive, args.profile)
     if args.component and args.component not in choice["components"]:
         raise InputError("component not found in the pilot archive")
-    _new_output(args.out_dir)
-    run = save_artifact("agent_run", agents, args.out_dir / "agent-run.json")
-    scan = save_artifact("choice_scan", choice, args.out_dir / "choice-scan.json")
     profile = ("scikit-learn-intelex 2026.2.0 wheel, Windows x64 CPU" if args.profile == "sklearnex"
                else "toolkit-manager main 07081b1, Windows x64 workstation")
-    return Inputs(args.profile, profile, args.component, agents=Evidence(run, "agent-run.json"),
-                  choice=Evidence(scan, "choice-scan.json"), historical=historical, notes=notes)
+    return Inputs(args.profile, profile, args.component, agents=Evidence(agents, "agent-run.json"),
+                  choice=Evidence(choice, "choice-scan.json"), historical=historical, notes=notes)
 
 
 def _new_output(path: Path) -> None:
@@ -80,8 +77,10 @@ def _build(args: Namespace) -> None:
         data = build(inputs)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise InputError(f"could not build card from the supplied evidence ({type(exc).__name__})") from exc
-    if not args.pilot:
-        _new_output(args.out_dir)
+    _new_output(args.out_dir)
+    if args.pilot:
+        save_artifact("agent_run", inputs.agents.data, args.out_dir / "agent-run.json")
+        save_artifact("choice_scan", inputs.choice.data, args.out_dir / "choice-scan.json")
     card = save_artifact("ai_ready_scorecard", data, args.out_dir / "scorecard.json")
     result = args.out_dir / "scorecard.md"
     write_text_atomic(result, markdown(card))

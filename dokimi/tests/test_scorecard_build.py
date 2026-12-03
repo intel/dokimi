@@ -85,3 +85,32 @@ def test_component_card_scopes_agent_scores_and_helper_effects():
     assert fit["actions"][6]["status"] == "PASS"
     assert serve["usage"][0]["usage"] == 3
     assert serve["release"] == "RED"
+
+
+def test_saved_pilot_build_is_offline_and_links_the_replayed_records(tmp_path, capsys):
+    from dokimi.cli import parse_args
+
+    archive = tmp_path / "archive"
+    r2 = archive / "axpilot" / "r2"
+    r2.mkdir(parents=True)
+    (r2 / "tasks.json").write_text('{"skx-fit":{"group":"Core"}}', encoding="utf-8")
+    passed = {"task": "skx-fit", "agent": "claude", "arm": "base", "pts": 90, "ok_c": True, "ok_i": True,
+              "wall": 1, "cost": 0.01, "tok": 20}
+    (r2 / "scored2.json").write_text(json.dumps([{**passed, "run": f"run{i}"} for i in range(1, 4)]), encoding="utf-8")
+    (archive / "pilot-sklearnex-dokimi-2026-11.md").write_text(
+        "## A1 — scikit-learn-intelex\n| **All** | 10 | 7 (70%) | 2 (20%) | 6 (60%) | 9 (90%) |\n"
+        "| sklearnex 1.0 | Install | **FAIL** | The documented import fails. |\n"
+        "sklearnex **81%** weighted and 28/28 behave as intended\n",
+        encoding="utf-8",
+    )
+    out = tmp_path / "result"
+    args = parse_args(["scorecard", "build", "--pilot", str(archive), "--profile", "sklearnex",
+                       "--out-dir", str(out), "--json"])
+    args.func(args)
+    evidence = json.loads(capsys.readouterr().out)
+    card = evidence["data"]
+    assert evidence["cost"]["calls"] == 0
+    assert card["release"] == "RED" and card["choice"] == pytest.approx(6.1)
+    assert [row["status"] for row in card["actions"][:6]] == ["FAIL", "NOT RUN", "NOT RUN", "NOT RUN", "PASS", "PASS"]
+    assert load_artifact("agent_run", out / "agent-run.json")["pilot_usage"][0]["usage"] == 10.0
+    assert load_artifact("choice_scan", out / "choice-scan.json")["scores"]["web"]["status"] == "NOT RUN"
