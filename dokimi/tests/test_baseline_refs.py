@@ -337,7 +337,12 @@ def test_baseline_compare_reads_a_manifest_entry_saved_under_a_baseline_name(res
     saved = tmp_path / "saved.json"
     saved.write_text(json.dumps(_eval(20.0)), encoding="utf-8")
     assert _main(monkeypatch, capsys, "baseline", "save", "--from-eval", str(saved),
-                 "--name", "baseline:main")[0] == 0
+                 "--name", "entry")[0] == 0
+    # Named baseline:main in the manifest only: a ":" in the copy's file name is a stream on Windows, not a file.
+    index = tmp_path / "baselines" / "eval" / "manifest.json"
+    manifest = json.loads(index.read_text(encoding="utf-8"))
+    manifest["baselines"][0]["name"] = "baseline:main"
+    index.write_text(json.dumps(manifest), encoding="utf-8")
     current = tmp_path / "current.json"
     current.write_text(json.dumps(_eval(10.0)), encoding="utf-8")
 
