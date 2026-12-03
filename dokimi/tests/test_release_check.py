@@ -98,6 +98,8 @@ def test_windows_quickstart_runs_both_published_snippets_in_one_shell(tmp_path, 
 
     def run(argv, *, cwd, **kwargs):
         if argv[0] == shell:
+            if shell == "powershell":
+                assert "-Command" in argv and "-File" not in argv
             scripts.append((cwd / name).read_text(encoding="utf-8-sig"))
         return process.Completed(tuple(argv), 0)
 

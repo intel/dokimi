@@ -126,7 +126,9 @@ def _quickstart_command(commands: list[str], workspace: Path, env: process.Env,
     elif selected == "powershell":
         script = workspace / "quickstart.ps1"
         script.write_text("\nif (-not $?) { exit 1 }\n".join([*commands, ""]), encoding="utf-8-sig")
-        argv = ["powershell", "-NoProfile", "-NonInteractive", "-File", str(script)]
+        # Run the published commands in memory, as when pasted into a session.
+        argv = ["powershell", "-NoProfile", "-NonInteractive", "-Command",
+                "& ([scriptblock]::Create([IO.File]::ReadAllText('quickstart.ps1'))); if (-not $?) { exit 1 }"]
     else:
         argv = [selected, "-e", "-c", "\n".join(commands)]
     result = runner(argv, cwd=workspace, env=env, timeout=600)
