@@ -62,7 +62,7 @@ class _Long(Tool):
     description = "A result longer than the probe, cut mid-word."
 
     def call(self):
-        return "word " * 30  # 150 characters; character 60 starts a word, so the probe's tail is a word character
+        return "word " * 30  # 150 characters; character 60 starts a word, so the character after the probe is a word character
 
 
 class _Rows(Tool):
@@ -79,6 +79,14 @@ class _Padded(Tool):
 
     def call(self):
         return "  ok\n"
+
+
+class _LeadingNewline(Tool):
+    name = "lead"
+    description = "A result that starts with a newline."
+
+    def call(self):
+        return "\nok"
 
 
 def _run(code, tools, limits=LIMITS):
@@ -333,6 +341,17 @@ def test_result_longer_than_the_probe_is_reached_when_printed_whole():
 def test_padded_short_result_is_reached_when_printed():
     text, side = _run("print(padded())", [_Padded()])
     assert text == "ok"
+    assert side["inner"][0]["reached_model"] is True
+
+
+def test_padded_result_printed_inside_a_longer_line_is_reached():
+    text, side = _run("print('got', padded())", [_Padded()])
+    assert text == "got   ok"
+    assert side["inner"][0]["reached_model"] is True
+
+
+def test_leading_newline_inside_a_container_is_reached_through_its_repr():
+    text, side = _run("print({'k': lead()})", [_LeadingNewline()])
     assert side["inner"][0]["reached_model"] is True
 
 

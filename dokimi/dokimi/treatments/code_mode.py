@@ -304,17 +304,14 @@ def _reached(full: str, shown: str) -> bool:
     on into a word after the cut. A result that fits the probe must also end at a word
     boundary, so ``1`` is not found inside ``10``.
     """
-    # The model-visible text is stripped (see _model_text), so the probe is too.
-    full = full.strip()
-    if not full:
+    text = full.strip()
+    if not text:
         return False
-    head = full[:REACHED_PROBE_CHARS]
-    tail = r"(?!\w)" if len(full) <= REACHED_PROBE_CHARS else ""
-    # ``repr`` escapes newlines and quotes; a result printed inside a dict or list shows that form.
-    for probe in {head, repr(head)[1:-1]}:
-        if re.search(r"(?<!\w)" + re.escape(probe) + tail, shown):
-            return True
-    return False
+    tail = r"(?!\w)" if len(text) <= REACHED_PROBE_CHARS else ""
+    # The model-visible text is stripped (see _model_text), so the plain probe is too. A dict or list
+    # shows the raw result in repr form, where leading and trailing whitespace stay escaped.
+    probes = {text[:REACHED_PROBE_CHARS], repr(full[:REACHED_PROBE_CHARS])[1:-1]}
+    return any(re.search(r"(?<!\w)" + re.escape(probe) + tail, shown) for probe in probes)
 
 
 def _side_records(run: SnippetRun, shown: str) -> Dict[str, Any]:
