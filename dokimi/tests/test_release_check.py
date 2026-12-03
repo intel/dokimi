@@ -258,3 +258,20 @@ def test_release_check_keeps_host_proxy_and_locale(tmp_path, spec, monkeypatch):
     for env in environments:
         assert env["ALL_PROXY"] == env["all_proxy"] == "http://proxy.example.org"
         assert env["LC_ALL"] == "C"
+
+
+@pytest.mark.skipif(not shutil.which("sh"), reason="this quickstart documents a POSIX shell")
+def test_quickstart_does_not_pick_up_host_venv_commands(tmp_path, spec, monkeypatch):
+    import os
+
+    parent = tmp_path / "parent-venv"
+    host_bin = parent / "bin"
+    host_bin.mkdir(parents=True)
+    (parent / "pyvenv.cfg").write_text("home = /usr/bin\n", encoding="utf-8")
+    program = host_bin / "host-only-release-tool"
+    program.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    program.chmod(0o700)
+    monkeypatch.setenv("PATH", str(host_bin) + os.pathsep + os.environ.get("PATH", ""))
+    spec["retirements"] = []
+    (tmp_path / "guide.md").write_text("```sh\ntrue\n```\n\n```sh\nhost-only-release-tool\n```\n", encoding="utf-8")
+    assert checks(spec, tmp_path)["actions"]["1"] == "FAIL"

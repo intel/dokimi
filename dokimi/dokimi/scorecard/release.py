@@ -9,6 +9,7 @@ import json
 import os
 import re
 import sys
+import sysconfig
 import tempfile
 from functools import partial
 from pathlib import Path
@@ -16,7 +17,7 @@ from typing import Any, Callable
 from urllib.parse import quote
 
 from dokimi import process
-from dokimi.agent_run.checker import SYSTEM_ENV
+from dokimi.agent_run.checker import SYSTEM_ENV, venv_bin
 
 from .release_sources import EvidenceError, fenced_block, page_lead, read_source
 
@@ -90,8 +91,27 @@ def _venv(workspace: Path, runner: process.Runner) -> process.Env:
     env = process.Env.only(SYSTEM_ENV, settings)
     if not runner([sys.executable, "-m", "venv", str(venv)], cwd=workspace, env=env, timeout=120).ok:
         raise EvidenceError("INCONCLUSIVE", "could not create clean Python environment")
-    bindir = venv / ("Scripts" if os.name == "nt" else "bin")
-    return process.Env.only(SYSTEM_ENV, {**settings, "PATH": str(bindir) + os.pathsep + os.environ.get("PATH", "")})
+    bindir = venv_bin(venv)
+    return process.Env.only(SYSTEM_ENV, {**settings, "PATH": os.pathsep.join([str(bindir), *_host_path()])})
+
+
+def _host_path() -> list[str]:
+    """Keep host tools without inheriting console scripts from other Python environments."""
+    active_roots = {Path(root).resolve() for key in ("VIRTUAL_ENV", "CONDA_PREFIX") if (root := os.environ.get(key))}
+    user_scripts = Path(sysconfig.get_path("scripts", scheme=sysconfig.get_preferred_scheme("user"))).resolve()
+    paths = []
+    for entry in os.environ.get("PATH", os.defpath).split(os.pathsep):
+        path = Path(entry)
+        if not path.is_absolute():
+            continue
+        resolved = path.resolve()
+        if resolved == user_scripts:
+            continue
+        if any(parent in active_roots or (parent / "pyvenv.cfg").is_file() or (parent / "conda-meta").is_dir()
+               for parent in (resolved, *resolved.parents)):
+            continue
+        paths.append(entry)
+    return paths
 
 
 def _quickstart_command(commands: list[str], workspace: Path, env: process.Env,
