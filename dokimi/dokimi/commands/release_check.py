@@ -51,19 +51,25 @@ def _prepare_output(out: Path) -> None:
         raise PermissionError("output is not writable")
 
 
-def _check(args: Namespace) -> None:
-    from dokimi.scorecard.release import checks
+def _evidence_inputs(spec: dict, spec_path: Path, base: Path) -> list[Path]:
     from dokimi.scorecard.release_sources import EvidenceError, declared_sources, source_url
 
-    spec = load_artifact("release_check_spec", args.spec)
-    base = args.spec.resolve().parent
-    inputs = [args.spec]
+    inputs = [spec_path]
     for field, target in declared_sources(spec):
         try:
             if not source_url(target):
                 inputs.append(base / target)
         except EvidenceError as exc:
-            raise InputError(f"{args.spec}: {field}: {exc}") from None
+            raise InputError(f"{spec_path}: {field}: {exc}") from None
+    return inputs
+
+
+def _check(args: Namespace) -> None:
+    from dokimi.scorecard.release import checks
+
+    spec = load_artifact("release_check_spec", args.spec)
+    base = args.spec.resolve().parent
+    inputs = _evidence_inputs(spec, args.spec, base)
     if args.out:
         try:
             _protect_inputs(args.out, inputs)
