@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import threading
+from concurrent.futures import Future
 from pathlib import Path
 
 import pytest
@@ -288,16 +289,25 @@ class _PoolWhoseWorkerTookTheNextJob:
     """A pool in which a worker had taken the next job when the stop came: its shutdown runs that job."""
 
     def __init__(self, max_workers: int) -> None:
-        self.fn, self.left = None, []
+        self.left: list = []
+        self.raised = False
 
-    def map(self, fn, indexes):
-        self.fn, self.left = fn, list(indexes)
-        while self.left:
-            yield fn(self.left.pop(0))
+    def submit(self, fn, index):
+        future = Future()
+        if self.raised:  # queued: the stop comes before a worker is free
+            self.left.append((fn, index))
+            return future
+        try:
+            future.set_result(fn(index))
+        except BaseException as exc:  # noqa: BLE001 - kept on the future, as a real pool does
+            self.raised = True
+            future.set_exception(exc)
+        return future
 
     def shutdown(self, wait: bool = True, cancel_futures: bool = False) -> None:
         if cancel_futures and self.left:
-            self.fn(self.left.pop(0))
+            fn, index = self.left.pop(0)
+            fn(index)
 
 
 def test_a_job_taken_after_the_stop_is_not_called(monkeypatch):
@@ -321,3 +331,34 @@ def test_a_job_taken_after_the_stop_is_not_called(monkeypatch):
 
     assert called == [items[0]["id"]]
     assert [r["skipped"] for r in kept] == [True] * 3
+
+
+def test_a_stop_in_a_worker_is_not_held_behind_a_slower_call():
+    """tool_preference.run_probe: a stop goes on at once, "no queued call starts, and the calls in flight are
+    not waited for" -- also when the stop comes from a later call while an earlier one is still running."""
+    from dokimi import tool_preference as tp
+
+    items = tp.build_items(tp.load_groups(json.loads(GROUPS.read_text(encoding="utf-8"))), ["assertive"])[:5]
+    release = threading.Event()
+    called, ended = [], []
+
+    def call(item):
+        called.append(item["id"])
+        if item is items[0]:
+            release.wait(10)
+            ended.append(item["id"])
+        elif item is items[1]:
+            raise KeyboardInterrupt
+        return {"called": []}
+
+    kept = []
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            tp.run_probe(items, call, concurrency=2, on_stop=kept.extend)
+        stopped_while_blocked = not ended
+    finally:
+        release.set()
+
+    assert stopped_while_blocked
+    assert sorted(called) == sorted([items[0]["id"], items[1]["id"]])
+    assert [r["skipped"] for r in kept] == [True] * 5

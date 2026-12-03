@@ -30,7 +30,7 @@ import hashlib
 import json
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Sequence, Tuple
 
@@ -350,7 +350,8 @@ def run_probe(items: Sequence[dict], call: Caller, reps: int = 1, concurrency: i
 
     pool = ThreadPoolExecutor(max_workers=max(1, concurrency))
     try:
-        list(pool.map(one, range(len(jobs))))
+        for future in as_completed([pool.submit(one, n) for n in range(len(jobs))]):
+            future.result()  # in the order they end: a worker's stop is not held behind a slower call
     except BaseException:  # the pool's own exit would wait for the calls in flight (docs/run-directories.md)
         with lock:
             stopped[0] = True
