@@ -514,7 +514,7 @@ FLAG_JOINS: tuple[FlagJoin, ...] = (
 )
 
 
-# Leaves that take `--out-dir`: the directory an output goes to. `--output-dir` was spelled on these.
+# Leaves that take `--out-dir`; `--output-dir` moves to it on each.
 OUT_DIR_LEAVES: tuple[tuple[str, ...], ...] = (
     ("agent", "run"), ("arms", "matrix-run"), ("benchmark", "batch"), ("benchmark", "preflight"),
     ("benchmark", "run"), ("catalog", "eval"), ("catalog", "novelty"), ("dashboard", "generate"),
