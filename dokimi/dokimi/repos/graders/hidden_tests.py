@@ -73,7 +73,7 @@ def hidden_files(raw: dict[str, Any]) -> list[str]:
 def hidden_source(rel: str, exists: Callable[[str], bool]) -> str | None:
     """The path under ``hidden/`` that holds the hidden file ``rel``: ``rel``, else, for a BUILD file only, ``rel`` +
     ``.oracle`` (the BUILD file is stored so that the eval tree holds no Bazel package), else None. ``exists`` tells
-    whether a path under hidden/ is a file."""
+    whether a candidate under hidden/ is present for validation."""
     if exists(rel):
         return rel
     if posixpath.basename(rel) in BUILD_NAMES and exists(rel + ORACLE_SUFFIX):

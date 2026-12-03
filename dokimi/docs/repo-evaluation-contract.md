@@ -2,6 +2,7 @@
 depends_on:
   - dokimi/dokimi/repos/**
   - dokimi/dokimi/commands/repo.py
+  - dokimi/dokimi/commands/_shared.py
   - dokimi/dokimi/commands/repo_reach.py
   - dokimi/dokimi/commands/repo_run.py
   - dokimi/dokimi/schemas/repo_*.json
@@ -2185,7 +2186,11 @@ link `tools` to a directory, or `tools/sub/gone` where `tools/sub` is a director
 through such a link) is judged as a path even when a step uses it, so a
 stale path still fails, below such a link as below a real directory (`tools/ exists but tools/gone does not`); a directory found only
 beside the guidance file does not count. A name only in a `run:` script
-does not count, and an Action no step uses is judged as any other path. When
+does not count, and an Action no step uses is judged as any other path, except a
+two-part `actions/<name>` (GitHub's own Action) no candidate holds, outside a root
+`actions/`: it is `unresolved` (`may name GitHub's own Action actions/<name>, which
+no workflow here uses`, plus the notes below), `ok` when it is a configured branch
+(below), and never a `fail` under a `.github/actions/` beside it. When
 one of those workflows or local actions was not read (too big, binary, a dangling
 link), an `owner/name` the tree does not hold, outside a root directory (or a link to one), that no
 read file uses keeps its `unresolved` (`tried ...`) or `fail` (`<dir>/ exists but
@@ -3039,8 +3044,10 @@ CI for a repository: `.github/workflows/repo-eval.yml` is a reusable workflow
 that runs the no-LLM checks on the caller's checkout and needs no secret.
 
 - `validate` runs `eval check --schema-only` and gates the other two jobs; `scan` runs `repo scan`
-  (report only: the claim counts and failing claims go to the job summary, the
-  `repo_readiness.v1` report to an artifact); `tasks-check` runs `eval check`
+  (report only: the claim counts, the failing claims and the unresolved claims that are not ignored go to the job summary, the
+  `repo_readiness.v1` report to an artifact; a failing claim is a `warn` finding and an unresolved one an `info` finding,
+  so `--format annotations` emits it as a `::notice` and `--format sarif` as a `note`, and neither changes a count or an exit code;
+  a claim `unresolved_ignored` by `.dokimi/scan.toml` is no finding); `tasks-check` runs `eval check`
   for each selected task in a job of its own (docker; the image is built from the
   manifest's Dockerfile), and uploads `check.json` and the grade logs. If the job is
   cancelled by its `timeout-minutes` before the check finishes, the Summary step

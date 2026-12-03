@@ -272,10 +272,10 @@ def print_validation_stats(stats: Dict[str, Any]) -> None:
 
 def cmd_questions_generate(args: argparse.Namespace) -> None:
     """Generate questions from personas and seed topics."""
-    from dokimi.commands.answers import _load_runtime_config
+    from dokimi.commands._shared import load_runtime_config
     from dokimi.questions import RagasSeedExtractor, QuestionGenerator, QuestionValidator
 
-    config = _load_runtime_config()
+    config = load_runtime_config()
 
     _product_config = (config.get("products") or {}).get(args.product, {})
     _retrieval_cfg = config.get("retrieval") or {}
@@ -410,18 +410,22 @@ def register(eval_sub, positive_int) -> None:
     refine_q_p.add_argument("--questions", required=True, help="Path to questions JSON file")
     refine_q_p.add_argument("--product", required=True, help="Product name (e.g., oneTBB)")
     cli_flags.add(refine_q_p, "output", "--out", dest="output", default=None, help="Output refined JSON (default: questions/{product}_refined.json)")
-    refine_q_p.add_argument("--target-beginner", type=int, default=10, dest="target_beginner")
-    refine_q_p.add_argument("--target-intermediate", type=int, default=10, dest="target_intermediate")
-    refine_q_p.add_argument("--target-advanced", type=int, default=10, dest="target_advanced")
+    refine_q_p.add_argument("--target-beginner", type=int, default=10, dest="target_beginner",
+                            help="Beginner questions wanted. Fewer are reported as a gap (default: 10)")
+    refine_q_p.add_argument("--target-intermediate", type=int, default=10, dest="target_intermediate",
+                            help="Intermediate questions wanted. Fewer are reported as a gap (default: 10)")
+    refine_q_p.add_argument("--target-advanced", type=int, default=10, dest="target_advanced",
+                            help="Advanced questions wanted. Fewer are reported as a gap (default: 10)")
     refine_q_p.add_argument("--sim-threshold", type=float, default=0.82, dest="sim_threshold",
                              help="Edit-distance similarity threshold for deduplication (default: 0.82, range 0-1)")
     refine_q_p.add_argument("--dry-run", action="store_true", dest="dry_run",
                              help="Print report only, do not write output file")
     refine_q_p.add_argument("--fill-gaps", action="store_true", dest="fill_gaps",
                              help="Use LLM to generate questions for under-represented difficulty levels")
-    refine_q_p.add_argument("--fill-model", default=DEFAULT_GENERATOR_MODEL, dest="fill_model")
+    refine_q_p.add_argument("--fill-model", default=DEFAULT_GENERATOR_MODEL, dest="fill_model",
+                             help="Model that writes the questions for --fill-gaps")
     refine_q_p.add_argument("--fill-provider", default=DEFAULT_GENERATOR_PROVIDER, dest="fill_provider",
-                             choices=["openai", "anthropic", "google"])
+                             choices=["openai", "anthropic", "google"], help="Provider for --fill-model")
     refine_q_p.set_defaults(func=cmd_questions_refine)
 
     # questions review (was panel-review)
@@ -434,10 +438,12 @@ def register(eval_sub, positive_int) -> None:
     add_model_flag(
         panel_q_p, "--model", dest="model", provider_dest="provider",
         providers=ANSWER_PROVIDERS, default_model=DEFAULT_GENERATOR_MODEL, default_provider=DEFAULT_GENERATOR_PROVIDER,
+        help="Model the panel reviewers run on",
     )
     panel_q_p.add_argument("--reviewers", default=None,
                             help="Comma-separated reviewers (default: domain_expert,user_advocate,qa_engineer)")
-    panel_q_p.add_argument("--concurrency", type=positive_int, default=6)
+    panel_q_p.add_argument("--concurrency", type=positive_int, default=6,
+                           help="Review calls in flight at once")
     panel_q_p.add_argument("--limit", type=positive_int, default=None,
                             help="Review only first N questions")
     panel_q_p.set_defaults(func=cmd_questions_panel_review)

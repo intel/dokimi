@@ -106,7 +106,7 @@ _SHELL_C = re.compile(r"-(?=[a-z]*c)[a-z]++")  # ``-c``, ``-lc``: the next word 
 _LEX_SKIP = frozenset({"(", ")", "{", "}"})  # grouping a PowerShell or shell expression puts around a command
 _SEPARATORS = frozenset({"|", "||", "&&", ";", "&"})  # ``|`` splits stages; the rest end a command
 _ESC = {c: chr(0xE000 + i) for i, c in enumerate("|;&<>$`\\()")}  # stands for a character a quote makes literal
-_UNESC = {stand: c for c, stand in _ESC.items()}
+_UNESC = {stand: c for c, stand in _ESC.items()} | {chr(ord(_ESC[c]) + 0x100): c for c in ";&|"}  # 0x100 more: the stand-in of ``;&|`` in double quotes, which a ``$( )`` there reads as live
 _ESCAPABLE = frozenset("\"'\\$`|;&<>()")  # a backslash before one of these, outside single quotes, is an escape
 _FD = "\ue0ff"  # stands for a file descriptor digit before a redirection, which is no word
 _PY_VALUE_OPTIONS = frozenset({"-W", "-X"})  # python's own options whose next word is their value
@@ -394,7 +394,7 @@ def _mask(part: str) -> str:
             quote = "" if quote else c
             out.append(c)
         elif (quote == "'" and c in _ESC) or (quote == '"' and c in "|;&<>") or (not quote and c == "\\"):
-            out.append(_ESC[c])
+            out.append(chr(ord(_ESC[c]) + 0x100) if quote == '"' and c in ";&|" else _ESC[c])
         else:
             out.append(c)
         i += 1
@@ -428,18 +428,18 @@ def _close_of(part: str, j: int) -> int:
 
 
 def _substitutions(part: str) -> tuple[list[str], str]:
-    """The code of each ``$( )`` (balanced parentheses) and backtick substitution of a masked part, and the part without
-    them: a substitution runs as its own command, so it is no word of this one."""
+    """The code of each ``$( )`` (balanced parentheses, a ``case`` pattern's ``)`` not counted) and backtick substitution of a masked part, and the part without them: a substitution is no word of this one."""
     codes: list[str] = []
     rest: list[str] = []
-    i = 0
+    i, padded = 0, part.translate({ord(_ESC[c]) + 0x100: c for c in ";&|"}) + ")" if "case" in part else ""  # only a part holding ``case`` asks ``substitution_end``; a ``;`` in double quotes is masked, but ``esac`` follows a ``;`` (one a quote or a backslash makes literal stays masked); a ``$(`` that only the added ``)`` closes ends at ``len(part)``  # mutation-ok[take-branch]: only saves building the text, which ``substitution_end`` reads when a body holds ``case``
     while i < len(part):
         if part.startswith("$((", i):
             end = _close_of(part, i + 3)
             codes.extend(_substitutions(part[i + 3:end])[0])
             i = end + 2
         elif part.startswith("$(", i):
-            end = _close_of(part, i + 2)
+            end = _close_of(part, i + 2)  # counts parentheses: fast, stops at too deep a nesting
+            end = substitution_end(padded, i + 2) - 1 if "case" in part[i + 2:end] else end  # skips a ``case`` pattern's ``)``, so only a body holding ``case`` asks it
             codes.append(part[i + 2:end])
             rest.append("_substitution_")
             i = end + 1
