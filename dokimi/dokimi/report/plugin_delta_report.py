@@ -45,7 +45,7 @@ def render_plugin_delta_report(data: Dict[str, Any]) -> str:
         for arm in data.get("arms", []):
             row = score_deltas.get(arm) or {}
             lines.append(
-                f"| `{arm}` | {fmt.fixed(row.get('baseline_avg_aggregate'), missing=_MISSING)} | "
+                f"| `{fmt.cell(arm)}` | {fmt.fixed(row.get('baseline_avg_aggregate'), missing=_MISSING)} | "
                 f"{fmt.fixed(row.get('plugin_avg_aggregate'), missing=_MISSING)} | "
                 f"{fmt.signed(row.get('aggregate_delta'), missing=_MISSING)} | {row.get('n', 0)} |"
             )
@@ -60,7 +60,7 @@ def render_plugin_delta_report(data: Dict[str, Any]) -> str:
         for arm in data.get("arms", []):
             row = cost_deltas.get(arm) or {}
             lines.append(
-                f"| `{arm}` | {fmt.usd_delta(_delta(row, 'total_cost_usd'), missing=_MISSING)} | "
+                f"| `{fmt.cell(arm)}` | {fmt.usd_delta(_delta(row, 'total_cost_usd'), missing=_MISSING)} | "
                 f"{fmt.signed(_delta(row, 'prompt_tokens'), 0, missing=_MISSING)} | "
                 f"{fmt.signed(_delta(row, 'completion_tokens'), 0, missing=_MISSING)} | "
                 f"{fmt.signed(_delta(row, 'total_tokens'), 0, missing=_MISSING)} | "
@@ -77,7 +77,7 @@ def render_plugin_delta_report(data: Dict[str, Any]) -> str:
         for arm in data.get("arms", []):
             row = text_deltas.get(arm) or {}
             lines.append(
-                f"| `{arm}` | {fmt.signed(_delta(row, 'raw_answer_chars'), 0, missing=_MISSING)} | "
+                f"| `{fmt.cell(arm)}` | {fmt.signed(_delta(row, 'raw_answer_chars'), 0, missing=_MISSING)} | "
                 f"{fmt.signed(_delta(row, 'final_answer_chars'), 0, missing=_MISSING)} |"
             )
         lines.append("")
