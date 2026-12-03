@@ -910,6 +910,8 @@ python cli.py eval skill-coverage skills/demo/SKILL.md evals/evals.json \
 - With `--max-usd`, an estimate over the cap or a missing list price exits 3 before any model call and prints
   the estimate. A run that starts still checks the cap before each call. A stop during the run exits 1 with
   nothing written. The call that crosses the cap is already paid, so spend can exceed the cap by that call.
+- `--json` prints one `cli_output.v1` document on stdout. `data` holds the coverage report on success or the
+  estimate for a dry run or a pre-call refusal. `cost` reports known spend.
 - The map is LLM-estimated. On a prototype's labelled calibration set of 88 items (not shipped),
   item precision was about .92 and recall 1.0, and link precision about .70, with the model and the
   check text of that time. Neither figure was re-measured on the current check text, and the report
