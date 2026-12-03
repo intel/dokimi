@@ -26,7 +26,7 @@ import time
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from dokimi.records import RecordLike
-from dokimi.eval.degrade import DEFAULT_MIN_CHARS, DEGRADATIONS, NEUTRAL_VARIANTS, _answer_pool
+from dokimi.eval.degrade import DEFAULT_MIN_CHARS, DEGRADATIONS, NEUTRAL_VARIANTS, answer_pool
 from dokimi.eval.judge_validity import (
     DEFAULT_MIN_ACCURACY,
     NoUsablePairs,
@@ -192,7 +192,7 @@ def run_sequential(
     if store is not None:
         usable = sum(c["kept"] for c in by_arm.values())
     else:
-        usable = sum(1 for r in _answer_pool(answers) if len(r["answer"]) > DEFAULT_MIN_CHARS)
+        usable = sum(1 for r in answer_pool(answers) if len(r["answer"]) > DEFAULT_MIN_CHARS)
     for variant, d in decisions.items():
         if d["decision"] == "continue":
             bases = len({(p["base_id"], p.get("arm", "")) for p in pairs if p["variant"] == variant})

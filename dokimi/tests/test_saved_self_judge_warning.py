@@ -124,7 +124,8 @@ def test_command_checks_the_recorded_model(module, words, tmp_path, monkeypatch)
         raise Stop
 
     monkeypatch.setattr(importlib.import_module(module), "warn_recorded_self_judge", stop)
-    monkeypatch.setattr("dokimi.commands.evaluate._require_ragas", lambda: None)
+    if words == ("eval", "score", "ragas"):
+        monkeypatch.setattr("dokimi.commands.evaluate.require_ragas", lambda: None)
     args = parse_args(argv)
     with pytest.raises(Stop):
         args.func(args)
@@ -177,7 +178,8 @@ def test_pairwise_checks_the_escalation_judge_too(tmp_path, monkeypatch):
 
 
 def test_escalation_defaults_to_the_judge_provider_and_is_in_the_label(tmp_path, monkeypatch):
-    from dokimi.commands.judge_reliability import _pairwise_judges, pairwise_judge
+    from dokimi.commands._shared import pairwise_judges
+    from dokimi.commands.judge_reliability import pairwise_judge
 
     built = []
 
@@ -189,7 +191,7 @@ def test_escalation_defaults_to_the_judge_provider_and_is_in_the_label(tmp_path,
     monkeypatch.setattr("dokimi.eval.judge.Judge", FakeJudge)
     args = parse_args(["eval", "score", "pairwise", "--answers", str(_arms_file(tmp_path)),
                        "--judge", "anthropic/claude-sonnet-5-5", "--escalate-model", "claude-opus-5-5"])
-    assert _pairwise_judges(args)[1] == ("claude-opus-5-5", "anthropic")
+    assert pairwise_judges(args)[1] == ("claude-opus-5-5", "anthropic")
     _, label = pairwise_judge(args)
     assert label.endswith(" pairwise → anthropic/claude-opus-5-5")  # stored as the measure name
     assert ("claude-opus-5-5", "anthropic") in built

@@ -30,6 +30,7 @@ from dokimi.defaults import (
     JUDGE_MODEL_HELP,
 )
 from dokimi.eval.question_text import EmptyQuestionError
+from dokimi.artifacts import safe_file_name
 
 if TYPE_CHECKING:
     from dokimi.eval.arms_run import ArmsRunConfig
@@ -226,10 +227,10 @@ def run_matrix(config: ArmsRunConfig, *, arms: str, questions: str, matrix_cells
 
     def before_run() -> None:  # once every cell is set up; each cell names its partial file at its first save
         _make_cells_dir(cells_dir)
-        partials.update((cell.name, _Partial(cells_dir / f"{_safe_name(cell.name)}.json")) for cell in cells)
+        partials.update((cell.name, _Partial(cells_dir / f"{safe_file_name(cell.name)}.json")) for cell in cells)
 
     def save_cell(cell, output: dict) -> None:
-        safe_name = _safe_name(cell.name)
+        safe_name = safe_file_name(cell.name)
         cell_json = cells_dir / f"{safe_name}.json"
         _save_arms_output(output, cell_json, cells_dir / f"{safe_name}.md", partials.get(cell.name))
         cell_artifacts.append((cell.name, cell_json, output))
@@ -360,7 +361,7 @@ def register(sub, positive_int) -> None:
     arms_run_p.add_argument("--judge-model", default=JUDGE_MODEL_FOR_PROVIDER, dest="judge_model",
                             help=JUDGE_MODEL_HELP)
     arms_run_p.add_argument("--judge-provider", default=DEFAULT_JUDGE_PROVIDER, dest="judge_provider",
-                            choices=JUDGE_PROVIDERS)
+                            choices=JUDGE_PROVIDERS, help="Provider the judge model runs on (see --judge-model)")
     _add_judge_context(arms_run_p)
     arms_run_p.add_argument("--top-k", type=positive_int, default=5, dest="top_k",
                             help="Docs to retrieve before reranking, for doc/MCP arms (default: 5)")
@@ -435,7 +436,8 @@ def register(sub, positive_int) -> None:
     )
     cli_flags.add(plugin_delta_p, "output", "--out", default=None, dest="out_json",
                   help="Plugin-delta JSON output path")
-    plugin_delta_p.add_argument("--out-md", default=None, dest="out_md")
+    plugin_delta_p.add_argument("--out-md", default=None, dest="out_md",
+                                help="Plugin-delta Markdown output path (default: next to the JSON output)")
     plugin_delta_p.set_defaults(func=cmd_arms_plugin_delta)
 
 
@@ -485,7 +487,7 @@ def _add_common_run_args(parser, positive_int, *, matrix_required: bool = False)
     parser.add_argument("--judge-model", default=JUDGE_MODEL_FOR_PROVIDER, dest="judge_model",
                         help=JUDGE_MODEL_HELP)
     parser.add_argument("--judge-provider", default=DEFAULT_JUDGE_PROVIDER, dest="judge_provider",
-                        choices=JUDGE_PROVIDERS)
+                        choices=JUDGE_PROVIDERS, help="Provider the judge model runs on (see --judge-model)")
     _add_judge_context(parser)
     parser.add_argument("--top-k", type=positive_int, default=5, dest="top_k",
                         help="Docs to retrieve before reranking, for doc/MCP arms (default: 5)")
@@ -718,15 +720,10 @@ def _validate_unique_cell_filenames(cells) -> None:
     """Reject matrix cells that would overwrite each other's artifacts."""
     seen: dict[str, str] = {}
     for cell in cells:
-        safe_name = _safe_name(cell.name)
+        safe_name = safe_file_name(cell.name)
         if safe_name in seen:
             raise ValueError(
                 "matrix cell names collide after filename sanitization: "
                 f"{seen[safe_name]!r} and {cell.name!r} both map to {safe_name!r}"
             )
         seen[safe_name] = cell.name
-
-
-def _safe_name(name: str) -> str:
-    safe = "".join(c if c.isalnum() or c in ("-", "_", ".") else "-" for c in name)
-    return safe.strip("-") or "cell"

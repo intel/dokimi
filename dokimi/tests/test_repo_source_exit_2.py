@@ -228,8 +228,8 @@ def test_a_windows_manifest_path_leaving_an_unpinned_tree_is_refused_as_typed(tm
     monkeypatch.setattr(repo_run, "os", SimpleNamespace(path=windows_path))  # only this module; posixpath stays
     for manifest in ("..\\outside.yaml", "sub\\..\\..\\outside.yaml"):
         with pytest.raises(InputError, match=r"^path escapes the repository: "):
-            repo_run._refuse_typed(source, SimpleNamespace(manifest=manifest, manifest_file=None))
-    repo_run._refuse_typed(source, SimpleNamespace(manifest="sub\\..\\ok.yaml", manifest_file=None))
+            repo_run.refuse_typed(source, SimpleNamespace(manifest=manifest, manifest_file=None))
+    repo_run.refuse_typed(source, SimpleNamespace(manifest="sub\\..\\ok.yaml", manifest_file=None))
 
 
 def test_a_windows_drive_manifest_is_refused_for_an_unpinned_tree(tmp_path, monkeypatch):
@@ -244,7 +244,7 @@ def test_a_windows_drive_manifest_is_refused_for_an_unpinned_tree(tmp_path, monk
     monkeypatch.setattr(repo_run, "os", SimpleNamespace(path=windows_path))
     # `D:/other/x.yaml` is not absolute for the `/` check on the tree path: only the drive check refuses it.
     with pytest.raises(InputError) as raised:
-        repo_run._refuse_typed(source, SimpleNamespace(manifest="D:\\other\\x.yaml", manifest_file=None))
+        repo_run.refuse_typed(source, SimpleNamespace(manifest="D:\\other\\x.yaml", manifest_file=None))
     assert str(raised.value) == "path escapes the repository: D:\\other\\x.yaml"
 
 
@@ -261,9 +261,9 @@ def test_a_windows_manifest_path_leaving_a_pinned_tree_is_refused_as_typed(monke
     for manifest in ("..\\outside.yaml", "sub\\..\\..\\outside.yaml", "D:/other/x.yaml", "D:\\other\\x.yaml",
                      "D:x.yaml", "//host/share/x.yaml"):
         with pytest.raises(InputError) as raised:
-            repo_run._refuse_typed(pinned, SimpleNamespace(manifest=manifest, manifest_file=None))
+            repo_run.refuse_typed(pinned, SimpleNamespace(manifest=manifest, manifest_file=None))
         assert str(raised.value) == f"path escapes the repository: {manifest}"
-    repo_run._refuse_typed(pinned, SimpleNamespace(manifest="sub\\..\\ok.yaml", manifest_file=None))
+    repo_run.refuse_typed(pinned, SimpleNamespace(manifest="sub\\..\\ok.yaml", manifest_file=None))
 
 
 def test_a_pinned_source_gets_only_the_tree_path_check_for_a_manifest_that_stays_in_the_tree(tmp_path):
@@ -273,11 +273,11 @@ def test_a_pinned_source_gets_only_the_tree_path_check_for_a_manifest_that_stays
     from dokimi.files import InputError
 
     pinned = SimpleNamespace(location="https://example.invalid/r.git", remote=True, rev="a" * 40, subdir=None)
-    repo_run._refuse_typed(pinned, SimpleNamespace(manifest="sub/../ok.yaml", manifest_file=None))
+    repo_run.refuse_typed(pinned, SimpleNamespace(manifest="sub/../ok.yaml", manifest_file=None))
     with pytest.raises(InputError, match=r"^path escapes the repository: \.\./x\.yaml$"):
-        repo_run._refuse_typed(pinned, SimpleNamespace(manifest="../x.yaml", manifest_file=None))
+        repo_run.refuse_typed(pinned, SimpleNamespace(manifest="../x.yaml", manifest_file=None))
     unpinned = SimpleNamespace(location=str(tmp_path), remote=False, rev=None, subdir=None)
-    repo_run._refuse_typed(unpinned, SimpleNamespace(manifest="sub/../ok.yaml", manifest_file=None))
+    repo_run.refuse_typed(unpinned, SimpleNamespace(manifest="sub/../ok.yaml", manifest_file=None))
 
 
 def test_no_typed_manifest_or_a_manifest_file_leaves_the_manifest_path_unchecked(tmp_path):
@@ -286,9 +286,9 @@ def test_no_typed_manifest_or_a_manifest_file_leaves_the_manifest_path_unchecked
     from dokimi.commands import repo_run
 
     source = SimpleNamespace(location=str(tmp_path), remote=False, rev=None, subdir=None)
-    assert repo_run._refuse_typed(source, SimpleNamespace(manifest=None, manifest_file=None)) is None
+    assert repo_run.refuse_typed(source, SimpleNamespace(manifest=None, manifest_file=None)) is None
     # `--manifest-file` supplies the manifest, so a `--manifest` beside it is not read as a tree path.
-    assert repo_run._refuse_typed(source, SimpleNamespace(manifest="../x.yaml", manifest_file="m.yaml")) is None
+    assert repo_run.refuse_typed(source, SimpleNamespace(manifest="../x.yaml", manifest_file="m.yaml")) is None
 
 
 @pytest.mark.skipif(shutil.which("git") is None, reason="needs git")

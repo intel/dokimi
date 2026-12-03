@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""The run envelope (#277, #94 R1): ``save_artifact`` writes ``run_id`` and ``dokimi_version``
+"""The run envelope (#277, #94 R1): ``save_artifact`` writes ``run_id``, ``dokimi_version`` and ``dokimi_commit`` (#1531)
 after ``schema_version`` on every kind a run produces, and on no input kind."""
 
 from __future__ import annotations
@@ -29,6 +29,7 @@ from dokimi.artifacts import (
     stamp,
     validate_artifact,
 )
+from dokimi.dokimi_commit import dokimi_commit
 from dokimi.runner.plan import plan_digest
 from dokimi.runs.scan import scan
 from dokimi.files import InputError
@@ -85,8 +86,28 @@ def test_a_run_kind_is_saved_with_the_envelope_after_its_schema_version(tmp_path
 
     on_disk = json.loads(path.read_text(encoding="utf-8"))
     assert on_disk == written
-    assert list(on_disk)[:3] == ["schema_version", "run_id", "dokimi_version"]
+    assert list(on_disk)[:4] == ["schema_version", "run_id", "dokimi_version", "dokimi_commit"]
     assert (on_disk["run_id"], on_disk["dokimi_version"]) == (run_id(), __version__)
+    assert on_disk["dokimi_commit"] == dokimi_commit()  # #1531
+
+
+def test_the_commit_is_written_when_known_and_null_when_not(tmp_path, monkeypatch):
+    """#1531: the envelope names the commit of the dokimi that wrote the file; null when none is known."""
+    sha = "0123456789abcdef0123456789abcdef01234567"
+    monkeypatch.setattr(artifacts, "dokimi_commit", lambda: sha)
+    assert save_artifact("arms", _fixture("arms"), tmp_path / "a.json")["dokimi_commit"] == sha
+    monkeypatch.setattr(artifacts, "dokimi_commit", lambda: None)
+    written = save_artifact("arms", _fixture("arms"), tmp_path / "b.json")
+    assert written["dokimi_commit"] is None
+    assert json.loads((tmp_path / "b.json").read_text(encoding="utf-8"))["dokimi_commit"] is None
+
+
+def test_an_artifact_with_no_commit_still_validates():
+    """#1531: a file written before the key, or by an install that knows no commit, stays valid."""
+    older = {k: v for k, v in _fixture("arms").items() if k != "dokimi_commit"}
+    validate_artifact("arms", {**older, "dokimi_version": "0.2.0"})
+    validate_artifact("arms", {**older, "dokimi_commit": None})
+    validate_artifact("arms", {**older, "dokimi_commit": "a" * 40})
 
 
 @pytest.mark.parametrize("kind", sorted(INPUT_KINDS))
@@ -106,6 +127,20 @@ def test_a_plan_carries_the_envelope_and_keeps_its_digest(tmp_path, monkeypatch)
     first, second = (load_artifact("plan", tmp_path / f"{n}.json") for n in ("first", "second"))
     assert (first["run_id"], second["run_id"]) == ("first", "second")
     assert plan_digest(first) == plan_digest(second) == plan_digest(plan)
+
+
+def test_a_plan_digest_ignores_the_commit_in_the_file(tmp_path, monkeypatch):
+    """#1531: two commits write one plan; its digest, which a result's plan_digest is compared with, is the same."""
+    plan = _fixture("plan")
+    digests = []
+    for sha in ("a" * 40, "b" * 40, None):
+        monkeypatch.setattr(artifacts, "dokimi_commit", lambda sha=sha: sha)
+        path = tmp_path / f"{sha}.json"
+        save_artifact("plan", plan, path)
+        saved = load_artifact("plan", path)
+        assert saved["dokimi_commit"] == sha
+        digests.append(plan_digest(saved))
+    assert digests == [plan_digest(plan)] * 3
 
 
 def test_a_question_set_saved_again_in_another_process_keeps_its_bytes(tmp_path, monkeypatch):
@@ -137,7 +172,9 @@ def test_an_artifact_saved_before_the_envelope_is_valid_and_lists_with_no_run_id
 
 
 @pytest.mark.parametrize("key, value", [("run_id", 7), ("run_id", ""), ("run_id", "../x y"), ("run_id", "abc\n"),
-                                        ("run_id", "x" * 129), ("dokimi_version", None)])
+                                        ("run_id", "x" * 129), ("dokimi_version", None),
+                                        ("dokimi_commit", 7), ("dokimi_commit", ""), ("dokimi_commit", "abc123"),
+                                        ("dokimi_commit", "A" * 40), ("dokimi_commit", "a" * 40 + "\n")])
 def test_the_schema_types_the_envelope(key, value):
     with pytest.raises(ArtifactValidationError, match=key):
         validate_artifact("arms", {**_fixture("arms"), key: value})
@@ -260,7 +297,7 @@ def test_the_panel_judge_output_is_an_eval_artifact_with_the_envelope(tmp_path, 
     _save_incremental([row], path, "lib", panel, {"answer_model": "a"})
 
     data = json.loads(path.read_text(encoding="utf-8"))
-    assert list(data)[:3] == ["schema_version", "run_id", "dokimi_version"]
+    assert list(data)[:4] == ["schema_version", "run_id", "dokimi_version", "dokimi_commit"]
     assert (data["schema_version"], data["run_id"], data["dokimi_version"]) == ("eval.v1", "panel-run", __version__)
     assert load_artifact("eval", path)["total_evaluations"] == 1
     (found,) = [a for a in scan(tmp_path).artifacts if a.path.name == "panel.json"]

@@ -128,7 +128,7 @@ def test_ragas_results_that_cannot_be_written_exit_2_naming_the_path(tmp_path, m
     import types
 
     import dokimi.eval.ragas_eval as ragas_eval
-    from dokimi.commands.evaluate import _run_ragas_eval
+    from dokimi.commands._shared import run_ragas_eval
 
     class Evaluator:
         def __init__(self, **kw):
@@ -140,7 +140,7 @@ def test_ragas_results_that_cannot_be_written_exit_2_naming_the_path(tmp_path, m
     monkeypatch.setattr(ragas_eval, "RagasEvaluator", Evaluator)
     blocked = _blocked(tmp_path)
     with refusal() as exc:
-        _run_ragas_eval([], blocked, types.SimpleNamespace())
+        run_ragas_eval([], blocked, types.SimpleNamespace())
     assert exc.code == 2
     assert f"Error: cannot write {blocked.with_name('out_ragas.json')}" in exc.err
 

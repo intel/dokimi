@@ -9,7 +9,7 @@ import argparse
 import json
 import sys
 
-from dokimi.commands.novelty import _default_dir
+from dokimi.commands.novelty import default_dir
 from dokimi.commands.novelty_routing_inputs import checked_out_path, load_routing_field
 from dokimi.commands.novelty_routing_report import (
     field_record,
@@ -43,7 +43,7 @@ def cmd_skill_sensitivity(args: argparse.Namespace) -> None:
     if args.estimate_only:
         _print_estimate(args, plan, queries)
         return
-    out = checked_out_path(args.out, "skill sensitivity", default=str(_default_dir(args.artifact) / "sensitivity.json"))
+    out = checked_out_path(args.out, "skill sensitivity", default=str(default_dir(args.artifact) / "sensitivity.json"))
     out.parent.mkdir(parents=True, exist_ok=True)
     selector = cost.client(args.model, args.provider, "selector", args)
     result = run_sensitivity(gold, competitors, queries, client=selector, seed=args.seed,

@@ -41,11 +41,11 @@ def test_normalizer_keeps_id_zero():
 
 
 def test_degradation_pool_keeps_question_zero():
-    from dokimi.eval.degrade import _answer_pool
+    from dokimi.eval.degrade import answer_pool
 
     answer = "word " * 200
-    pool = _answer_pool([{"question_id": 0, "question_text": "q?",
-                          "arms": {"baseline": {"answer": answer}}}])
+    pool = answer_pool([{"question_id": 0, "question_text": "q?",
+                         "arms": {"baseline": {"answer": answer}}}])
     assert [row["question_id"] for row in pool] == [0]
 
 

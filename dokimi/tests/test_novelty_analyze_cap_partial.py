@@ -205,6 +205,14 @@ def test_a_cap_in_the_paid_classify_stage_keeps_the_complete_measurement(tmp_pat
     validate_artifact("novelty", result.artifact)
 
 
+def test_a_cap_in_the_retention_oracle_is_named_attribution(tmp_path):
+    # Carrier confirmation and shortening pay the retention oracle; a stop there is the attribution stage.
+    result = _run(tmp_path, _after("Can the STATEMENT be recovered"))
+    partial = result.artifact["partial"]
+    assert partial["stage"] == "attribution" and partial["reason"] == "spend_cap"
+    validate_artifact("novelty", result.artifact)
+
+
 def test_a_cap_in_the_faithfulness_check_keeps_the_extracted_atoms(tmp_path):
     result = _run(tmp_path, _after("Does the source text below support"))
     record = result.artifact

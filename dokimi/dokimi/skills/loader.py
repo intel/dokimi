@@ -100,7 +100,7 @@ class Skill:
         return "\n".join(lines)
 
 
-def _resolve_skill_file(path: Path) -> Path:
+def resolve_skill_file(path: Path) -> Path:
     """Resolve a skill reference (file or directory) to its ``SKILL.md`` file."""
     if path.is_dir():
         candidate = path / "SKILL.md"
@@ -181,7 +181,7 @@ def load_skill(path) -> Skill:
         OSError: If a directory of the skill cannot be listed (its resources would be a smaller set); a
             dot-named or vendored one (``.git``, ``venv``, ``node_modules``) is left out instead.
     """
-    skill_file = _resolve_skill_file(Path(path))
+    skill_file = resolve_skill_file(Path(path))
     meta, body = _read_frontmatter(skill_file)
 
     name = _skill_name(meta, skill_file)

@@ -20,6 +20,7 @@ import pytest
 
 from dokimi import cli, process, process_hooks
 from dokimi.artifacts import RUN_ID_ENV, load_artifact, save_artifact
+from dokimi.dokimi_commit import dokimi_commit
 from dokimi.eval.arm_stop import RunStopped
 from dokimi.novelty.client import SpendCapReached
 from dokimi.runner.plan import completeness
@@ -60,10 +61,10 @@ def test_a_run_gets_a_directory_named_by_its_run_id_and_a_run_json_that_says_run
     record = _record(run.path)
     started = record.pop("started_at")
     assert record == {"schema_version": "run.v1", "run_id": "r-1", "dokimi_version": record["dokimi_version"],
-                      "name": None, "argv": ["eval", "arms", "run", "--max-usd", "5"], "finished_at": None,
+                      "dokimi_commit": dokimi_commit(), "name": None, "argv": ["eval", "arms", "run", "--max-usd", "5"], "finished_at": None,
                       "status": "running", "stop": None, "artifacts": []}
     assert datetime.fromisoformat(started).utcoffset().total_seconds() == 0
-    assert list(record)[:3] == ["schema_version", "run_id", "dokimi_version"]
+    assert list(record)[:4] == ["schema_version", "run_id", "dokimi_version", "dokimi_commit"]
 
 
 def test_a_name_names_the_directory_and_a_taken_name_is_refused(root, monkeypatch):

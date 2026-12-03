@@ -155,11 +155,12 @@ def _resolve_base(source: RepoSource, git_dir: Path, base: str) -> str:
         if not source.remote or not (_SHA_RE.match(commit) or _ABBREV_RE.match(commit)):
             raise
     if _SHA_RE.match(commit):
-        process.git("-C", str(git_dir), "fetch", "origin", "--", commit)  # a failure leaves the miss below
+        process.git("-C", str(git_dir), "fetch", "origin", "--", commit,
+                    env=process.git_env_unpinned())  # a failure leaves the miss below
     else:  # git cannot fetch a short SHA: its refs are fetched, then the base is looked up again; a failure leaves the miss
         # no --filter here: on the full clone it would make every later fetch partial
         process.git("-C", str(git_dir), "fetch", "origin",
-                    "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*")
+                    "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*", env=process.git_env_unpinned())
     return resolve_rev(git_dir, base)
 
 

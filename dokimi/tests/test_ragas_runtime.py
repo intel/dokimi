@@ -70,12 +70,12 @@ def test_the_real_import_check_fails_instead_of_skipping_when_ragas_is_required(
 
 
 def test_ragas_without_the_extra_exits_with_the_install_command(monkeypatch, tmp_path):
-    from dokimi.commands.evaluate import _run_ragas_eval
+    from dokimi.commands._shared import run_ragas_eval
 
     monkeypatch.setitem(sys.modules, "ragas", None)
     monkeypatch.setitem(sys.modules, "ragas.llms", None)
     with pytest.raises(SystemExit) as exc:
-        _run_ragas_eval([], tmp_path / "answers.json", object())
+        run_ragas_eval([], tmp_path / "answers.json", object())
     assert "pip install 'dokimi[ragas]'" in str(exc.value)
     assert not (tmp_path / "answers_ragas.json").exists()
 
@@ -92,3 +92,17 @@ def test_ragas_commands_exit_before_any_work_without_the_extra(monkeypatch, tmp_
     with pytest.raises(SystemExit) as exc:
         run(args)
     assert "pip install 'dokimi[ragas]'" in str(exc.value)
+
+
+def test_ragas_runtime_failure_is_reported_and_skipped(monkeypatch, tmp_path, capsys):
+    from unittest.mock import Mock
+
+    from dokimi.commands._shared import run_ragas_eval
+    from dokimi.eval import ragas_eval
+
+    evaluator = Mock()
+    evaluator.evaluate.side_effect = RuntimeError("judge returned nothing")
+    monkeypatch.setattr(ragas_eval, "RagasEvaluator", lambda **kwargs: evaluator)
+    run_ragas_eval([], tmp_path / "answers.json", argparse.Namespace())
+    assert "RAGAS evaluation failed: judge returned nothing" in capsys.readouterr().out
+    assert not (tmp_path / "answers_ragas.json").exists()

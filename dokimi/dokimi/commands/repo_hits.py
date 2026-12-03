@@ -20,17 +20,7 @@ from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE, EXIT_USAGE
 from dokimi.files import InputError
 
 from ._output import exit_on_unwritable
-
-
-def _judge_ref(text: str) -> tuple[str, str]:
-    """``PROVIDER/MODEL`` as ``(provider, model)``; the model may hold more slashes (``openrouter/a/b``)."""
-    from dokimi.llm import ANSWER_PROVIDERS, PROVIDER_ALIASES
-
-    provider, sep, model = text.partition("/")
-    known = (*ANSWER_PROVIDERS, *PROVIDER_ALIASES)
-    if not sep or not model.strip() or provider not in known:
-        raise argparse.ArgumentTypeError(f"takes PROVIDER/MODEL, PROVIDER one of {', '.join(known)}; got {text!r}")
-    return provider, model
+from dokimi.commands._shared import judge_ref
 
 
 def _batch(args: argparse.Namespace) -> Path:
@@ -203,7 +193,7 @@ def register(repo_sub, positive_int, usd: Callable[[str], float]) -> None:
         "judge", help="Label each credited (thread, finding) pair same point, related or unrelated with a judge "
         "model, reading the full texts; write <cell>/hits_judged.json with recall_judged (<= recall)")
     judge_p.add_argument("batch_dir", help="<out>/<batch> of `repo run`")
-    judge_p.add_argument("--judge", required=True, type=_judge_ref, metavar="PROVIDER/MODEL",
+    judge_p.add_argument("--judge", required=True, type=judge_ref, metavar="PROVIDER/MODEL",
                          help="The judge; refused when it runs the model of any answer of the batch")
     judge_p.add_argument("--labels", default=None, metavar="FILE",
                          help="A `repo hits sheet` file with `label` filled in: report agreement and Cohen's kappa "

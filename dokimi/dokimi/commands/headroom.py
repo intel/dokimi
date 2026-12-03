@@ -47,7 +47,7 @@ def _canonical(value: Any) -> Any:
 def _content_digest(data: Any) -> str:
     """Digest of the parsed JSON, so one run re-serialized (whitespace, key order, 95 vs 95.0) counts once.
 
-    The top-level run envelope (``run_id``, ``dokimi_version``) names the process that saved the file,
+    The top-level run envelope (``run_id``, ``dokimi_version``, ``dokimi_commit``) names the process that saved the file,
     not what it holds, so it is left out: one run saved again by another process counts once too.
     """
     if isinstance(data, dict):

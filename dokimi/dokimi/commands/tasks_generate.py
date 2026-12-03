@@ -95,14 +95,15 @@ def _generate_graph(args: argparse.Namespace) -> None:
     from dokimi.repos.graph_tasks import Options, plan, write
     from dokimi.repos.source import GitTree
 
-    from .repo import _code_index, _normalize_whitespace, _source_tree
+    from ._shared import code_index_for, normalize_whitespace
+    from .repo import source_tree
 
     if not args.index:
         raise InputError("--from graph needs --index FILE, a SCIP index of the source")
     if not args.references and not args.derives:
         raise InputError("--references 0 --derives 0 asks for no task")
-    index = _code_index(args.index)  # before the source: a bad index must not cost a clone first
-    _, tree = _source_tree(args)
+    index = code_index_for(args.index)  # before the source: a bad index must not cost a clone first
+    _, tree = source_tree(args)
     if not isinstance(tree, GitTree):
         raise InputError(f"pin the revision the index was built from: {args.source}@<rev>; a task's base is a commit")
     opts = Options(out=Path(args.out), base=tree.sha, references=args.references, derives=args.derives, seed=args.seed,
@@ -123,7 +124,7 @@ def _generate_graph(args: argparse.Namespace) -> None:
             print(f"kept {o.task}")
             continue
         print(f"{'would write' if args.dry_run else 'written'} {o.task}: {len(c.gold)} gold, "
-              f"`{_normalize_whitespace(c.qualified, max_len=None)}`"
+              f"`{normalize_whitespace(c.qualified, max_len=None)}`"
               + (f" ({c.same_name} symbols of this name)" if c.ambiguous else ""))
     n = {k: sum(o.status == k for o in p.outcomes) for k in ("written", "kept")}
     verb = "to write" if args.dry_run else "written"
@@ -145,8 +146,10 @@ def _generate_history(args: argparse.Namespace) -> None:
     from dokimi.repos.source import GitTree, is_shallow
     from dokimi.repos.workspace import source_git_dir
 
-    from .repo import _cache_dir, _load_manifest, _parse_source
-    from .repo_run import _errors, _refuse_typed
+    from ._shared import cache_dir_from_args, parse_source
+    from .repo import manifest_for_tree
+    from ._shared import run_errors
+    from .repo_run import refuse_typed
 
     try:
         if args.subject == "":
@@ -154,26 +157,26 @@ def _generate_history(args: argparse.Namespace) -> None:
         subject = re.compile(DEFAULT_SUBJECT if args.subject is None else args.subject, re.I)
     except (re.error, OverflowError, RecursionError) as exc:
         raise InputError(f"--subject {args.subject!r} is not a regular expression: {exc}") from None
-    source = _parse_source(args)
+    source = parse_source(args)
     if not source.rev:
         raise InputError(f"pin the revision whose history to read: {args.source}@<rev> (a branch, tag or SHA)")
-    _refuse_typed(source, args)  # before the prompt file: a source refusal is not masked by an unreadable one
+    refuse_typed(source, args)  # before the prompt file: a source refusal is not masked by an unreadable one
     try:
         text = Path(args.prompt_file).read_text(encoding="utf-8").strip() if args.prompt_file else DEFAULT_INSTRUCTION
         if not text:
             raise ValueError(f"the prompt file {args.prompt_file} is empty")
-        tree = open_source(source, _cache_dir(args))
+        tree = open_source(source, cache_dir_from_args(args))
         if not isinstance(tree, GitTree):  # a pinned source always opens as a git tree; kept for the type
             raise ValueError(f"{tree.label} is not a git revision")
-        manifest = _load_manifest(tree, args)
+        manifest = manifest_for_tree(tree, args)
         opts = Options(out=Path(args.out), max_lines=args.max_lines, instruction=text, force=args.force)
-        git_dir = source_git_dir(source, tree, _cache_dir(args))
+        git_dir = source_git_dir(source, tree, cache_dir_from_args(args))
         if is_shallow(git_dir):
             raise InputError("history generation needs a full clone; run git fetch --unshallow")
         h = History(git_dir)
         commits, n_read, n_merges = first_parent(h, tree.sha, args.commits, subject)
         outcomes = build_all(h, manifest, commits, opts, dry_run=args.dry_run)
-    except _errors() as exc:
+    except run_errors() as exc:
         print(f"✗ {exc}", file=sys.stderr)
         sys.exit(1)
     print(f"{len(commits)} of {n_read} first-parent commit(s) of {tree.label} have a subject --subject matches"

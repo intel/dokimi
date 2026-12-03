@@ -1074,13 +1074,13 @@ def test_redirection_keeps_its_fd_digit():
 
 
 def test_whitespace_is_one_line_and_control_characters_are_escaped():
-    from dokimi.commands.repo import _normalize_whitespace
-    assert _normalize_whitespace("a\r\n\tb  c") == "a b c"
-    assert _normalize_whitespace("rm\x1b[2K ok") == "rm\\x1b[2K ok"
-    assert _normalize_whitespace("a\u200bb\u202e\ud800") == "a\\u200bb\\u202e\\ud800"
-    assert _normalize_whitespace("dir\ndz") == "dir dz"
-    assert _normalize_whitespace("x" * 150) == "x" * 100
-    assert _normalize_whitespace("x" * 150, max_len=None) == "x" * 150
+    from dokimi.commands._shared import normalize_whitespace
+    assert normalize_whitespace("a\r\n\tb  c") == "a b c"
+    assert normalize_whitespace("rm\x1b[2K ok") == "rm\\x1b[2K ok"
+    assert normalize_whitespace("a\u200bb\u202e\ud800") == "a\\u200bb\\u202e\\ud800"
+    assert normalize_whitespace("dir\ndz") == "dir dz"
+    assert normalize_whitespace("x" * 150) == "x" * 100
+    assert normalize_whitespace("x" * 150, max_len=None) == "x" * 150
 
 
 @pytest.mark.parametrize("command, flagged", [
