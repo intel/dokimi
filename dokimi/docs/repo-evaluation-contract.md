@@ -1711,6 +1711,13 @@ Protocol:
 3. Run each scenario once per (harness, version, model), with a cheap model.
    Each run gets a fresh config directory. The harness runs on the host, not
    in the agent container (§2), so the profile's `egress` list is not enforced.
+   `--carry-login` (also on `repo skill-reach` and `repo run`, whose cells drop
+   the copied file once the agent exits) lets that fresh directory use
+   the operator's sign-in and nothing else of theirs: for Codex it copies only
+   `auth.json` (from `$CODEX_HOME`, else `~/.codex`) into the run's CODEX_HOME;
+   for Claude Code it forwards `CLAUDE_CODE_OAUTH_TOKEN`. A missing login is a
+   usage error. `harness.isolation` records `login: isolated` (the default) or
+   `login: carried` with the note "login carried, settings not".
     - `cwd=.`: started at the repository root, tools off.
     - `cwd=<dir>`: started in each guidance directory, tools off.
     - `read=<dir>`: started at the root, read tool on. The agent is told to

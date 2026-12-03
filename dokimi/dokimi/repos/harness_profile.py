@@ -26,6 +26,7 @@ import yaml
 
 from dokimi import process
 from dokimi.artifacts import schema_errors
+from dokimi.repos.login_carry import copy_login, isolation, login_env_names
 
 PROFILE_DIR = Path(__file__).resolve().parent / "profiles"
 PLACEHOLDERS = frozenset({"bin", "prompt", "model", "max_turns", "budget"})
@@ -64,6 +65,7 @@ class HarnessProfile:
     delegation: dict[str, dict[str, tuple[str, ...]]] = field(default_factory=dict)
     args_if_present: dict[str, tuple[str, ...]] = field(default_factory=dict)
     path: str = "<profile>"
+    carry_login: bool = False  # set by --carry-login (repos/login_carry.py), never by the YAML
 
     @property
     def guidance_names(self) -> tuple[str, ...]:
@@ -161,6 +163,11 @@ class HarnessProfile:
             return "native"
         return delegation
 
+    @property
+    def isolation(self) -> dict[str, Any]:
+        """What of the operator's own the run carries: nothing, or their login and none of their settings."""
+        return isolation(self)
+
     def prompt(self, task_prompt: str) -> str:
         """The task prompt as the agent gets it: with ``prompt_suffix`` after a blank line."""
         return f"{task_prompt}\n\n{self.prompt_suffix}" if self.prompt_suffix else task_prompt
@@ -170,6 +177,7 @@ class HarnessProfile:
         config_dir.mkdir(parents=True, exist_ok=True)
         for name, content in self.config_files.items():
             (config_dir / name).write_text(_substitute(content, values), encoding="utf-8")
+        copy_login(self, config_dir)  # nothing unless --carry-login: then the login file alone
         return sorted(self.config_files)
 
     def version_argv(self, bin_path: str | None = None) -> list[str]:
@@ -181,7 +189,12 @@ class HarnessProfile:
         values = dict(self.env_set)
         if self.config_dir_env:
             values[self.config_dir_env] = str(config_dir)
-        return process.Env.only(self.env_allow, values)
+        return process.Env.only(self.forwarded, values)
+
+    @property
+    def forwarded(self) -> tuple[str, ...]:
+        """The names taken from the parent: ``env_allow``, and with --carry-login the login variables."""
+        return self.env_allow + login_env_names(self)
 
     def version(self, env: process.Env, bin_path: str | None = None, timeout: int = 60,
                 runner: process.Runner = process.run) -> str:

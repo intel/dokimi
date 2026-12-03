@@ -582,7 +582,7 @@ def run_reach(
         "repo": {"id": manifest.id, "tree": tree.label, "sha": getattr(tree, "sha", None),
                  "manifest": manifest.path},
         "harness": {"name": profile.name, "version": version, "profile": profile.path,
-                    "declared": profile.guidance},
+                    "declared": profile.guidance, "isolation": profile.isolation},
         "model": model,
         "salt": salt,
         "ask": ASK,

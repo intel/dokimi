@@ -476,7 +476,7 @@ def run_skill_reach(
     return {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "harness": {"name": profile.name, "version": version, "profile": profile.path,
-                    "declared": profile.skills},
+                    "declared": profile.skills, "isolation": profile.isolation},
         "model": model,
         "salt": salt,
         "ask": ASK,

@@ -21,6 +21,7 @@ DEFAULT_BUDGET = 0.10  # USD per scenario, for a harness whose invoke passes {bu
 def cmd_repo_skill_reach(args: argparse.Namespace) -> None:
     """Skill-discovery probe: which skills one harness/version/model lists, from a fixture catalogue."""
     from dokimi.repos.harness_profile import ProfileError, load_profile
+    from dokimi.repos.login_carry import LoginError, with_login
     from dokimi.repos.reach import ReachError
     from dokimi.repos.skill_reach import (
         SkillReachError,
@@ -34,7 +35,7 @@ def cmd_repo_skill_reach(args: argparse.Namespace) -> None:
     try:  # the arguments as typed: a usage error
         if args.budget is not None and (not math.isfinite(args.budget) or args.budget <= 0):
             raise SkillReachError(f"--max-usd-per-cell must be > 0, got {args.budget:g}")
-        profile = load_profile(args.harness)
+        profile = with_login(load_profile(args.harness)) if args.carry_login else load_profile(args.harness)
         # Only a profile whose invoke passes {budget} can cap the spend; the others are bounded by the timeout.
         capped = any("{budget}" in element for element in profile.invoke)
         if args.budget is not None and not capped:
@@ -48,7 +49,7 @@ def cmd_repo_skill_reach(args: argparse.Namespace) -> None:
             raise SkillReachError(f"--only {', '.join(missing)} matches no case")
         selected = [c for c in cases if not only or c.id in only]
         _refuse_what_a_run_would_refuse(args, profile, selected)
-    except (ProfileError, SkillReachError, ReachError) as exc:
+    except (ProfileError, LoginError, SkillReachError, ReachError) as exc:
         raise InputError(str(exc)) from exc
     if args.dry_run:
         argv = profile.argv(prompt="<ask>", model=args.model, tools="skills", max_turns=args.max_turns,
@@ -128,6 +129,7 @@ def add_skill_reach_parser(repo_sub, positive_int) -> None:
                        "(codex, copilot): the timeout is their only bound")
     skill_p.add_argument("--timeout", type=positive_int, default=300, help="Per-scenario seconds")
     skill_p.add_argument("--keep", action="store_true", help="Keep the temporary fixture")
+    skill_p.add_argument("--carry-login", action="store_true", dest="carry_login", help=cli_flags.CARRY_LOGIN_HELP)
     skill_p.add_argument("--dry-run", action="store_true", dest="dry_run",
                          help="Print the cases, scenarios and argv; run nothing")
     skill_p.set_defaults(func=cmd_repo_skill_reach)

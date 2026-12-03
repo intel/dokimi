@@ -22,7 +22,8 @@ from dokimi.utils import InputError
 
 # The probe's flags, unset by default: --from refuses any of them given, even at its default value.
 _PROBE_ONLY = {"only": None, "salt": None, "work_dir": None, "keep": False, "bin": None, "dry_run": False,
-               "model": None, "scenarios": None, "max_turns": None, "budget": None, "timeout": None, "out": None}
+               "model": None, "carry_login": False, "scenarios": None, "max_turns": None, "budget": None,
+               "timeout": None, "out": None}
 _PROBE_DEFAULTS = {"scenarios": "root,cwd,read", "max_turns": 4, "budget": 0.10, "timeout": 300}
 
 
@@ -171,6 +172,7 @@ def cmd_repo_reach(args: argparse.Namespace, open_tree: Callable, load_manifest:
     """L1 reach probe: which guidance files one harness/version/model loads."""
     from dokimi.repos import RepoSource, SourceError
     from dokimi.repos.harness_profile import ProfileError, load_profile
+    from dokimi.repos.login_carry import LoginError, with_login
     from dokimi.repos.reach import ReachError, check_flags, check_kinds, check_shadow, run_reach, save_reach
 
     kinds = tuple(k.strip() for k in args.scenarios.split(",") if k.strip())
@@ -178,10 +180,12 @@ def cmd_repo_reach(args: argparse.Namespace, open_tree: Callable, load_manifest:
     try:  # the arguments as typed: a usage error
         check_flags(kinds, args.budget, args.model)
         profile = load_profile(args.harness)
+        if args.carry_login:
+            profile = with_login(profile)
         check_kinds(profile, kinds)
         check_shadow(profile, kinds)
         source = RepoSource.parse(args.source)
-    except (SourceError, ProfileError, ReachError) as exc:
+    except (SourceError, ProfileError, LoginError, ReachError) as exc:
         raise InputError(str(exc)) from exc
     tree = open_tree(source, args)
     manifest, files, planned_count = _reach_plan(args, tree, profile, kinds, only, load_manifest)
@@ -309,6 +313,7 @@ def add_reach_parser(repo_sub, positive_int, source_help: str, cache_help: str, 
                   help="Per-scenario USD cap (default: 0.10)")
     reach_p.add_argument("--timeout", type=positive_int, default=None, help="Per-scenario seconds (default: 300)")
     reach_p.add_argument("--keep", action="store_true", help="Keep the temporary workspace")
+    reach_p.add_argument("--carry-login", action="store_true", dest="carry_login", help=cli_flags.CARRY_LOGIN_HELP)
     reach_p.add_argument("--format", choices=["matrix", "receipt"], default="matrix",
                          help="matrix: the table (default). receipt: print the effective-instructions/v0 receipt as JSON and "
                          "write it to effective_instructions.json in --out-dir (docs/repo-evaluation-contract.md §7.1)")
