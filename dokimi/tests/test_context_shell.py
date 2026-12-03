@@ -175,6 +175,19 @@ def test_a_pattern_esac_keeps_the_substitution_in_one_command_and_a_continued_es
 
 
 @pytest.mark.parametrize("command", [
+    "echo $(case x in (x) echo a;; es\\\nac) > out.txt && rm y",
+    "echo $(ca\\\nse x in (x) echo a;; esac) > out.txt && rm y",
+    "echo $(case x i\\\nn (x) echo a;; esac) > out.txt && rm y",
+    "echo $(case x in x) echo a;; e\\\ns\\\nac) > out.txt && rm y",
+])
+def test_a_reserved_word_continued_inside_itself_is_read_whole(command):
+    """Review of #1450: a backslash-newline inside ``case``, ``in`` or ``esac`` leaves it the same word, so the substitution ends at its own ``)``."""
+    assert shell._mask(command) == "echo SUBST > out.txt && rm y"
+    assert written_files(command) == ["out.txt"]
+    assert [seg for seg, _ in split_commands(command)][-1] == "rm y"
+
+
+@pytest.mark.parametrize("command", [
     "echo $( [[ x == x && case == case ]]; echo inner) > out.txt",
     "echo $( [[ case == x ]]; echo inner) > out.txt",
     "echo $( ((case + 1)); echo inner) > out.txt",

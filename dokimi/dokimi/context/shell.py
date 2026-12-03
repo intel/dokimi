@@ -30,7 +30,7 @@ _TICK_COMMENT_END, _NEWLINE = re.compile(r"\\[`\\]|[\n`]"), re.compile(r"\n")  #
 _OPERATORS = {"|", "||", "&&", ";", "&", ">", ">>", ">|", ">&", "<", "<<", "&>", "&>>", "(", ")"}
 _SHELL_WRITERS = {"sed", "perl", "echo", "printf", "cat", "tee"}  # their output written to a file is an edit
 _KEYWORDS = r"(?:if|then|else|elif|do|while|until|!|\{)"
-_PLAIN_WORD = re.compile(r"[^\s;&|()<>`'\"\\$#]+")  # a word of no quote, expansion or operator: ``case``, ``esac``, a pattern
+_PLAIN_WORD = re.compile(r"[^\s;&|()<>`'\"\\$#]+(?:\\\n[^\s;&|()<>`'\"\\$#]+)*")  # a word of no quote, expansion or operator: ``case``, ``esac``, a pattern; a backslash-newline inside it continues it
 _AFTER_KEYWORD = {"if", "then", "else", "elif", "do", "while", "until", "!", "{", "time"}  # a command word follows these
 _NO_COMMAND = re.compile(r"^(?:(?:for|select|fi|done|esac|in|function)\b|\}(?=[\s<>|&]|$))")
 # `-i`, `-i.bak`, `-ni`, `--in-place`: the in-place flag by its tool's own option letters, so that
@@ -309,7 +309,7 @@ class _Cases:
         m = _PLAIN_WORD.match(text, j)
         if not m:
             return j
-        word, after = m.group(), text[m.end():m.end() + 1]
+        word, after = m.group().replace("\\\n", ""), text[m.end():m.end() + 1]
         first, self.first = self.first, False
         subject = bool(self.subjects) and self.depths[-1:] == [d] and self.subjects[-1]  # the word after `case`: `in` there is the subject
         if subject:
