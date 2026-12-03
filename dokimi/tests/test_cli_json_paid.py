@@ -363,11 +363,12 @@ def test_skill_coverage_json_keeps_priced_spend_when_a_call_is_unpriced(tmp_path
     extra = []
     if stop == "budget":
         monkeypatch.setattr(sc, "map_requirements", capped)
+        extra = ["--max-usd", "1"]
     elif stop == "write":
         monkeypatch.setattr(artifacts, "save_artifact", _write_fails)
         extra = ["--out", str(tmp_path / "map.json")]
     code, doc = _cli(monkeypatch, capsys, "eval", "skill-coverage", str(_skill(tmp_path)),
-                     str(_evals(tmp_path)), "--json", "--max-usd", "1", *extra)
+                     str(_evals(tmp_path)), "--json", *extra)
 
     assert code == {"complete": 0, "budget": 1, "write": 2}[stop]
     assert doc["cost"]["spent_usd"] == 0.01
