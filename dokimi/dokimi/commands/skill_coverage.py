@@ -118,11 +118,11 @@ def _cap_refusal(max_usd: float | None, est: dict) -> str | None:
     return f"--max-usd {max_usd:g} stops it before the first call: the estimated cost (${est['usd']}) exceeds the cap"
 
 
-def _price_first(args: argparse.Namespace, skill, checks) -> bool:
-    """Price the two calls before any client is built. True when the command stops here: a dry run (exit 0), or a
-    real run whose estimate is over ``--max-usd`` (exit 3, no call made)."""
+def _price_first(args: argparse.Namespace, skill, checks) -> tuple[bool, dict | None, str | None]:
+    """Price the two calls before any client is built. Returns (stop, estimate, refusal): stop when the command
+    ends here, a dry run or a real run whose estimate is over ``--max-usd`` (no call made, the refusal set)."""
     if not args.dry_run and args.max_usd is None:
-        return False
+        return False, None, None
 
     from dokimi import skill_coverage as sc
 
@@ -131,21 +131,24 @@ def _price_first(args: argparse.Namespace, skill, checks) -> bool:
     refusal = _cap_refusal(args.max_usd, est)
     if args.dry_run:
         _print_estimate(est, args.max_usd, refusal)
-        return True
+        return True, est, refusal
     if refusal:
         print(_estimate_line(est), file=sys.stderr)
         print(f"Error: {refusal}; no call was made", file=sys.stderr)
-        sys.exit(EXIT_INCONCLUSIVE)
-    return False
+        return True, est, refusal
+    return False, est, None
 
 
-def cmd_eval_skill_coverage(args: argparse.Namespace) -> None:
+def _coverage(args: argparse.Namespace) -> dict:
+    """The run: prices first, then the two calls, then the table and ``--out``. Returns what happened; the human
+    lines are printed here. ``stop`` is the message of a run that failed (exit 1), ``cap_stop`` says it was the cap."""
     from dokimi.artifacts import save_artifact
     from dokimi.novelty.client import SpendCapReached
     from dokimi.skill_coverage import (
         SkillCoverageError, check_budget, coverage_report, extract_requirements, load_checks, map_requirements,
         read_skill, render_markdown,
     )
+    from dokimi import cli_output
 
     evals = Path(args.evals)
     try:
@@ -160,18 +163,25 @@ def cmd_eval_skill_coverage(args: argparse.Namespace) -> None:
         raise InputError(str(exc)) from exc
     _check_out_target(args, evals)
 
-    if _price_first(args, skill, checks):
-        return
+    stop, est, refusal = _price_first(args, skill, checks)
+    if stop:
+        return {"dry_run": args.dry_run, "est": est, "refusal": refusal, "report": None, "cost": None,
+                "stop": None, "cap_stop": False}
     client = _client(args)
+
+    def cost() -> dict:
+        summary = client.cost_summary()
+        return cli_output.cost_of(spent_usd=summary["usd"], calls=summary["llm_calls"], cap_usd=args.max_usd)
+
     try:
         requirements, requirements_dropped, requirements_unusable = extract_requirements(skill, client)
         links = map_requirements(requirements, checks, client)
     except SpendCapReached as exc:
-        print(f"Error: the --max-usd cap was reached: {exc}", file=sys.stderr)
-        sys.exit(EXIT_FAILURE)
+        return {"dry_run": False, "est": None, "refusal": None, "report": None, "cost": cost(),
+                "stop": f"the --max-usd cap was reached: {exc}", "cap_stop": True}
     except SkillCoverageError as exc:
-        print(f"Error: {exc}", file=sys.stderr)
-        sys.exit(EXIT_FAILURE)
+        return {"dry_run": False, "est": None, "refusal": None, "report": None, "cost": cost(),
+                "stop": str(exc), "cap_stop": False}
     provider, model = args.model
     report = coverage_report(skill, requirements, checks, links, evals_root=str(evals), model=model,
                              provider=provider, cost=client.cost_summary(),
@@ -181,8 +191,56 @@ def cmd_eval_skill_coverage(args: argparse.Namespace) -> None:
     if args.out:
         try:
             save_artifact("skill_coverage", report, Path(args.out))
-        except (OSError, ValueError) as exc:
-            raise InputError(f"cannot write {args.out}: {exc}") from exc
+        except (OSError, ValueError) as exc:  # after the paid calls: the outcome keeps their cost
+            return {"dry_run": False, "est": None, "refusal": None, "report": None, "cost": cost(),
+                    "stop": f"cannot write {args.out}: {exc}", "cap_stop": False, "write_error": True}
+    return {"dry_run": False, "est": None, "refusal": None, "report": report, "cost": cost(),
+            "stop": None, "cap_stop": False}
+
+
+def _emit_coverage(args: argparse.Namespace, outcome: dict) -> None:
+    """The cli_output.v1 document of a --json run: the estimate, the map (data) or the stop."""
+    from dokimi import cli_output
+
+    kind = "eval skill-coverage"
+    if outcome.get("write_error"):  # a usage error after the calls: the document still reports what they cost
+        cli_output.emit(cli_output.error_document(kind, "input", outcome["stop"],
+                                                  run_id=cli_output.current_run_id(), reason=outcome["stop"],
+                                                  cost=outcome["cost"]))
+        return
+    est = outcome["est"]
+    if outcome["dry_run"] or outcome["refusal"]:
+        data = {"dry_run": outcome["dry_run"], "estimate": est, "refusal": outcome["refusal"]}
+        refusal = None if outcome["dry_run"] else outcome["refusal"]  # a dry run exits 0 whatever the cap says
+        cli_output.emit_estimate(kind, data, est_usd=est["usd"] if est else None, cap_usd=args.max_usd,
+                                 refusal=refusal)
+        return
+    if outcome["report"] is not None:
+        cli_output.emit_leaf(kind, outcome["report"], cost=outcome["cost"],
+                             artifacts={"out": args.out} if args.out else None)
+        return
+    status = "budget_stopped" if outcome["cap_stop"] else "failed"
+    limits = [{"code": "max_usd", "text": outcome["stop"]}] if outcome["cap_stop"] else []
+    cli_output.emit(cli_output.envelope(kind, run_id=cli_output.current_run_id(), status=status,
+                                        reason=outcome["stop"], cost=outcome["cost"], limits=limits))
+
+
+def cmd_eval_skill_coverage(args: argparse.Namespace) -> None:
+    if not args.json:
+        outcome = _coverage(args)
+    else:
+        from dokimi import cli_output
+
+        with cli_output.quiet_stdout():  # the table and the progress lines go to stderr: stdout is the document
+            outcome = _coverage(args)
+        _emit_coverage(args, outcome)
+    if outcome.get("write_error"):  # the paid calls ran: the document (--json) already holds their cost
+        raise InputError(outcome["stop"])
+    if outcome["refusal"] and not outcome["dry_run"]:
+        sys.exit(EXIT_INCONCLUSIVE)
+    if outcome["stop"]:
+        print(f"Error: {outcome['stop']}", file=sys.stderr)
+        sys.exit(EXIT_FAILURE)
 
 
 def register_eval(eval_sub) -> None:
@@ -202,4 +260,7 @@ def register_eval(eval_sub) -> None:
                   help="Price the two model calls at list prices and print the estimate; call no model, "
                        "build no client, write nothing. Inputs and --out are still checked")
     p.add_argument("--out", metavar="FILE", default=None, help="skill_coverage.v1 JSON to write")
-    p.set_defaults(func=cmd_eval_skill_coverage)
+    p.add_argument("--json", action="store_true",
+                   help="Print cli_output.v1 on stdout (the skill_coverage.v1 map under data; the estimate under "
+                        "a dry run or a refusal)")
+    p.set_defaults(func=cmd_eval_skill_coverage, emits_cli_output=True, cli_kind="eval skill-coverage", input_help_next=True)

@@ -66,6 +66,37 @@ def envelope(kind: str, *, run_id: str | None = None, status: str = "complete", 
     }
 
 
+def cost_of(*, spent_usd: float | None = 0.0, calls: int = 0, cap_usd: float | None = None,
+            estimate_kind: str | None = None, priced: bool | None = None) -> dict[str, Any]:
+    """The ``cost`` of a leaf that spent ``spent_usd`` over ``calls`` calls against ``cap_usd``.
+
+    ``spent_usd=None`` means a call had no price: no remainder is stated then, and ``priced`` is False.
+    ``priced`` overrides that when the leaf knows how many of its calls were priced. ``estimate_kind`` names what
+    ``spent_usd`` is when the leaf did not meter its calls (``estimate``).
+    """
+    if priced is None:
+        priced = None if not calls else spent_usd is not None
+    spent = round(spent_usd or 0.0, 6)
+    remaining = None if cap_usd is None or priced is False else round(max(cap_usd - spent, 0.0), 6)
+    return {"spent_usd": spent, "cap_usd": cap_usd, "remaining_usd": remaining,
+            "estimate_kind": estimate_kind, "calls": calls, "priced": priced}
+
+
+def emit_estimate(kind: str, data: Any, *, est_usd: float | None, cap_usd: float | None,
+                  refusal: str | None = None, written: str | None = None) -> None:
+    """The document of a paid leaf's price preview: ``--dry-run`` (status ``complete``) or a ``--max-usd`` refusal
+    before the first call (status ``budget_stopped``, the refusal under ``limits``). Nothing was spent either way.
+    ``written`` names the one file a dry run still writes (``--items-out``). The caller exits 3 on a refusal."""
+    estimate_kind = "estimate" if est_usd is not None else None
+    cost = cost_of(calls=0, cap_usd=cap_usd, estimate_kind=estimate_kind)
+    if refusal is None:
+        what = "nothing was written" if written is None else f"only {written} was written"
+        emit_leaf(kind, data, reason=f"dry run: no model was called, {what}", cost=cost)
+        return
+    emit_leaf(kind, data, status="budget_stopped", reason=refusal, cost=cost,
+              limits=[{"code": "max_usd", "text": refusal}])
+
+
 def free_step(argv: list[str], why: str) -> dict[str, Any]:
     """One ``next`` entry for a command that costs nothing to run: ``spends`` false, ``est_usd`` 0 (#941)."""
     return {"argv": argv, "why": why, "spends": False, "est_usd": 0, "kind": "sequence"}

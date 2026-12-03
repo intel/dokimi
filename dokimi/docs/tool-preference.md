@@ -81,6 +81,8 @@ python cli.py tools preference --groups groups.json \
   --model anthropic/claude-haiku-5-5 --reps 3 --out pref.json
 ```
 
+`--json` prints one `cli_output.v1` document on stdout instead of the table: the dry-run item counts, the saved payload, or the refusal, with what the calls cost under `cost`. The exit codes are the same.
+
 `--max-usd` caps the spend: once the priced calls have spent it, no new
 call starts. The calls not run are kept as `skipped`, left out of the summary
 (`n_skipped`), and the command exits 3. Calls already in flight finish, so the

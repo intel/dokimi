@@ -101,19 +101,17 @@ def _write_items(path: str, items: list) -> None:
         raise SystemExit(EXIT_USAGE) from None
 
 
-def _save_result(data: dict, path: str) -> None:
-    """Save the tool_preference artifact to ``path``. An unwritable path exits 2 naming it; a payload
-    the schema rejects exits 1."""
+def _save_result(data: dict, path: str) -> tuple[dict | None, int, str]:
+    """Save the tool_preference artifact to ``path``: ``(what was written, 0, "")``, or ``(None, exit code,
+    message)`` when it failed: an unwritable path exits 2 naming it, a payload the schema rejects exits 1."""
     from dokimi.artifacts import ArtifactValidationError, save_artifact
 
     try:
-        save_artifact("tool_preference", data, path)
+        return save_artifact("tool_preference", data, path), 0, ""
     except ArtifactValidationError as exc:  # the path was writable; the payload failed the schema
-        print(f"Error: tool_preference artifact rejected: {exc}", file=sys.stderr)
-        raise SystemExit(1) from None
+        return None, EXIT_FAILURE, f"tool_preference artifact rejected: {exc}"
     except (OSError, ValueError) as exc:  # unwritable path, including an empty one (pathlib ValueError)
-        print(f"Error: cannot write {path}: {exc}", file=sys.stderr)
-        raise SystemExit(EXIT_USAGE) from None
+        return None, EXIT_USAGE, f"cannot write {path}: {exc}"
 
 
 def _check_out_json_writable(path: str) -> None:
@@ -141,7 +139,9 @@ def _check_out_json_writable(path: str) -> None:
         raise SystemExit(EXIT_USAGE) from None
 
 
-def cmd_tools_preference(args: argparse.Namespace) -> None:
+def _preference(args: argparse.Namespace) -> dict:
+    """The run: the items are counted and printed; a dry run stops there, else the probe runs and its artifact is
+    saved. Returns what happened, with ``exit`` the code the run ends with (0 when it is complete)."""
     from dokimi import tool_preference as tp
 
     data = read_json_input(args.groups, flag="--groups")  # InputError names the file
@@ -159,11 +159,14 @@ def cmd_tools_preference(args: argparse.Namespace) -> None:
           f" x {args.reps} reps = {len(items) * args.reps} calls"
           + (f", stopping at ${args.max_usd:g}" if args.max_usd else ""))
     _print_skipped(tp.skipped_factors(doc, factors), len(doc["groups"]))
+    counts = {"groups": len(doc["groups"]), "items": len(items), "pairs": n_pair,
+              "controls": len(items) - n_pair, "reps": args.reps, "calls": len(items) * args.reps,
+              "factors": factors}
     if args.items_out:
         _write_items(args.items_out, items)
         print(f"items -> {args.items_out}")
     if args.dry_run:
-        return
+        return {"dry_run": True, "counts": counts, "payload": None, "exit": 0, "stop": None}
     if not args.model:
         raise InputError("--model is required unless --dry-run")
     _check_out_json_writable(args.out_json)
@@ -178,7 +181,11 @@ def cmd_tools_preference(args: argparse.Namespace) -> None:
     data = tp.payload(doc, items, results, model=args.model, provider=args.provider,
                       reps=args.reps, factors=factors, max_tokens=args.max_tokens,
                       max_cost_usd=args.max_usd)
-    _save_result(data, args.out_json)
+    written, bad_exit, problem = _save_result(data, args.out_json)  # --json data: the written document itself
+    if problem:
+        print(f"Error: {problem}", file=sys.stderr)
+        return {"dry_run": False, "counts": counts, "payload": None, "usage": data["usage"], "exit": bad_exit,
+                "stop": problem}
     _print_summary(data["summary"])
     u = data["usage"]
     print(f"cost: {u['cost_usd']} USD over {u['n_calls']} calls ({u['cost_known_calls']} priced)")
@@ -186,18 +193,76 @@ def cmd_tools_preference(args: argparse.Namespace) -> None:
     if args.max_usd and u["cost_known_calls"] < u["n_calls"] and data["summary"]["n_skipped"] == 0:
         print(f"Warning: {u['n_calls'] - u['cost_known_calls']} call(s) had no price and did not count "
               f"toward --max-usd", file=sys.stderr)
-    if data["summary"]["n_calls"] and data["summary"]["n_errors"] == data["summary"]["n_calls"]:
+    done = {"dry_run": False, "counts": counts, "payload": written, "usage": data["usage"]}
+    return {**done, **_settle(args, data, results)}
+
+
+def _settle(args: argparse.Namespace, data: dict, results: list) -> dict:
+    """The exit of a run that made its calls: ``exit`` and ``stop`` (None when the run is complete)."""
+    summary = data["summary"]
+    if summary["n_calls"] and summary["n_errors"] == summary["n_calls"]:
         first = next(r["error"] for r in results if r["error"])
         print(f"Error: all {len(results)} call(s) failed ({first}); see results[].error in {args.out_json}",
               file=sys.stderr)
-        raise SystemExit(EXIT_FAILURE)  # a runtime failure: every model call failed (docs/quickstart.md)
-    if data["summary"]["n_skipped"]:
+        # a runtime failure: every model call failed (docs/quickstart.md)
+        return {"exit": EXIT_FAILURE, "stop": f"all {len(results)} call(s) failed ({first})"}
+    if summary["n_skipped"]:
+        u = data["usage"]
         why = (f"--max-usd {args.max_usd:g} reached"
                if u["cost_known_calls"] == u["n_calls"]
                else "a call came back with no price, so --max-usd cannot be enforced")
-        print(f"Error: {why}; {data['summary']['n_skipped']} of {len(results)} call(s) not run, "
+        print(f"Error: {why}; {summary['n_skipped']} of {len(results)} call(s) not run, "
               f"the summary covers the rest. See {args.out_json}", file=sys.stderr)
-        raise SystemExit(EXIT_INCONCLUSIVE)  # the documented "run incomplete" exit (docs/quickstart.md), not a usage refusal
+        # the documented "run incomplete" exit (docs/quickstart.md), not a usage refusal
+        return {"exit": EXIT_INCONCLUSIVE, "stop": why}
+    return {"exit": 0, "stop": None}
+
+
+def _emit_preference(args: argparse.Namespace, outcome: dict) -> None:
+    """The cli_output.v1 document of a --json run: the counts of a dry run, else the tool_preference.v1 payload."""
+    from dokimi import cli_output
+
+    kind = "tools preference"
+    if outcome["dry_run"]:
+        cli_output.emit_estimate(kind, {"dry_run": True, **outcome["counts"]}, est_usd=None, cap_usd=args.max_usd,
+                                 written=args.items_out)
+        return
+    u = outcome["usage"]
+    cost = cli_output.cost_of(spent_usd=u["cost_usd"], calls=u["n_calls"], cap_usd=args.max_usd,
+                              priced=u["cost_known_calls"] == u["n_calls"] if u["n_calls"] else None)
+    artifacts = {"out": args.out_json}
+    code = outcome["exit"]
+    if outcome["payload"] is None:  # the save failed after the calls: the document still reports their cost
+        if code == EXIT_USAGE:
+            cli_output.emit(cli_output.error_document(kind, "input", outcome["stop"],
+                                                      run_id=cli_output.current_run_id(), reason=outcome["stop"],
+                                                      cost=cost))
+        else:
+            cli_output.emit(cli_output.envelope(kind, run_id=cli_output.current_run_id(), status="failed",
+                                                reason=outcome["stop"], cost=cost))
+        return
+    payload = outcome["payload"]
+    if code == 0:
+        cli_output.emit_leaf(kind, payload, cost=cost, artifacts=artifacts)
+        return
+    status = "budget_stopped" if code == EXIT_INCONCLUSIVE else "failed"
+    limits = [{"code": "max_usd", "text": outcome["stop"]}] if status == "budget_stopped" else []
+    cli_output.emit(cli_output.envelope(kind, run_id=cli_output.current_run_id(), status=status,
+                                        reason=outcome["stop"], cost=cost, limits=limits, artifacts=artifacts,
+                                        data=payload))
+
+
+def cmd_tools_preference(args: argparse.Namespace) -> None:
+    if not args.json:
+        outcome = _preference(args)
+    else:
+        from dokimi import cli_output
+
+        with cli_output.quiet_stdout():  # the progress and the summary go to stderr: stdout is the document
+            outcome = _preference(args)
+        _emit_preference(args, outcome)
+    if outcome["exit"]:
+        raise SystemExit(outcome["exit"])
 
 
 def register(sub: argparse._SubParsersAction, positive_int) -> None:
@@ -234,4 +299,7 @@ def register(sub: argparse._SubParsersAction, positive_int) -> None:
                         help="Also write the expanded items (messages + tools per item) here")
     pref_p.add_argument("--dry-run", action="store_true", dest="dry_run",
                         help="Build and count the items; call nothing")
-    pref_p.set_defaults(func=cmd_tools_preference)
+    pref_p.add_argument("--json", action="store_true",
+                        help="Print cli_output.v1 on stdout (the tool_preference.v1 payload under data; the item "
+                             "counts under a dry run)")
+    pref_p.set_defaults(func=cmd_tools_preference, emits_cli_output=True, cli_kind="tools preference", input_help_next=True)
