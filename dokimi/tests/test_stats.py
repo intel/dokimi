@@ -669,6 +669,22 @@ def test_mean_ci_bounds_clip_the_interval_and_nothing_else():
     assert stats.mean_ci([], bounds=(0.0, 1.0))["lo"] is None
 
 
+def test_mean_ci_bounds_are_rounded_like_the_interval_ends():
+    vals = [0.2, 0.5, 0.9]
+    assert (stats.mean_ci(vals, bounds=(0.123456, 0.987654))["lo"],
+            stats.mean_ci(vals, bounds=(0.123456, 0.987654))["hi"]) == (0.1235, 0.9877)
+    assert stats.mean_ci(vals, bounds=(0.123456, 0.987654), ndigits=None)["lo"] == 0.123456
+
+
+def test_mean_ci_refuses_reversed_bounds_and_bounds_the_values_lie_outside():
+    with pytest.raises(ValueError, match="lo <= hi"):
+        stats.mean_ci([0.2, 0.5, 0.9], bounds=(1.0, 0.0))
+    with pytest.raises(ValueError, match="overlap"):
+        stats.mean_ci([5.0, 5.5, 6.0], bounds=(0.0, 1.0))
+    with pytest.raises(TypeError):
+        stats.mean_ci([0.2, 0.5], 0.95, 0, 4, (0.0, 1.0))  # type: ignore[misc]
+
+
 def test_mean_ci_fallback_bootstrap_takes_n_resamples_and_the_bounds(monkeypatch):
     monkeypatch.setattr(stats, "HAS_SCIPY", False)
     vals = [0.2, 0.5, 0.9]

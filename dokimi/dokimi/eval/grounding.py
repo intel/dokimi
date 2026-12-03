@@ -12,8 +12,9 @@ in CI and can gate or contextualize the more expensive LLM-judge scores.
   the retrieved context (a coverage proxy for groundedness).
 * ``citation_rate``: fraction of answers whose grounding clears a threshold.
 
-Aggregates come with 95% confidence intervals (Student-t, clipped to [0, 1]) so scores carry uncertainty
-before being treated as blocking.
+Aggregates come with 95% confidence intervals (Student-t, clipped to [0, 1]; a percentile
+bootstrap without SciPy or for fewer than two scores) so scores carry uncertainty before
+being treated as blocking.
 """
 
 from __future__ import annotations

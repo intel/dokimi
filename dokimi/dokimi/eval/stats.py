@@ -201,24 +201,24 @@ def bootstrap_ci(
 
 def mean_ci(
     values, confidence: float = 0.95, seed: int = 0, ndigits: Optional[int] = 4,
-    bounds: Optional[Tuple[float, float]] = None, n_resamples: int = 10_000,
+    *, bounds: Optional[Tuple[float, float]] = None, n_resamples: int = 10_000,
 ) -> dict:
     """Confidence interval for the mean: Student-t when SciPy is available.
 
-    The t interval is better calibrated than the percentile bootstrap at small
-    n, and excludes zero exactly when a one-sample t test rejects. The paired
-    tests do not use it: their interval inverts their sign-flip test
-    (:func:`paired_test`); this one serves the checklist, cross-judge, tool
-    preference, novelty sweep and grounding summaries.
-
-    Falls back to :func:`bootstrap_ci` (with ``n_resamples``) without SciPy, and
-    for degenerate samples where the interval collapses to the mean. ``bounds``,
-    ``(lo, hi)``, clips the interval for values that cannot leave a range (shares
-    in [0, 1]): the true mean is inside it, so the clip cannot lower coverage.
+    Better calibrated than the percentile bootstrap at small n, and excludes zero
+    exactly when a one-sample t test rejects. The paired tests do not use it (their
+    interval inverts :func:`paired_test`); the checklist, cross-judge, tool preference,
+    novelty sweep and grounding summaries do. Falls back to :func:`bootstrap_ci`
+    (``n_resamples``) without SciPy, and for degenerate samples the interval is the mean.
+    ``bounds=(lo, hi)`` clips the interval for values that cannot leave a range (shares
+    in [0, 1]); the clipped ends are rounded to ``ndigits``. ``ValueError`` when the
+    clip leaves ``lo > hi``: reversed ``bounds``, or an interval wholly outside them.
     """
     ci = _mean_ci(values, confidence, seed, ndigits, n_resamples)
     if bounds is not None and ci["lo"] is not None:
-        ci["lo"], ci["hi"] = max(ci["lo"], bounds[0]), min(ci["hi"], bounds[1])
+        ci["lo"], ci["hi"] = max(ci["lo"], _rnd(bounds[0], ndigits)), min(ci["hi"], _rnd(bounds[1], ndigits))
+        if ci["lo"] > ci["hi"]:
+            raise ValueError("bounds must be (lo, hi) with lo <= hi, and the values' interval must overlap them")
     return ci
 
 
