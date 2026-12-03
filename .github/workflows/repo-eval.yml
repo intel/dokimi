@@ -111,12 +111,10 @@ jobs:
       id: ${{ steps.select.outputs.id }}
       tasks: ${{ steps.select.outputs.tasks }}
     steps:
-      # Full history: `validate` resolves every task base, and `changed` diffs
-      # against the base branch.
+      # Depth 1: a guidance-only manifest needs no history. A manifest with tasks gets it in "Fetch the history" below.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
       # The setup action's commit, resolved before any checkout: actions/checkout takes a branch that shares a
       # tag's name, so the ref goes in as a commit. A branch is refused here, before the action's code runs.
       - name: Resolve the setup action commit
@@ -182,6 +180,44 @@ jobs:
           dokimi-ref: ${{ steps.action-ref.outputs.package-repository == steps.action-ref.outputs.action-repository && steps.action-ref.outputs.sha || steps.action-ref.outputs.ref }}
           dokimi-repository: ${{ steps.action-ref.outputs.package-repository }}
           python-version: '3.13'
+      # The manifest is read by dokimi's own loader, as `eval check` reads it, so "has tasks" means what `Select tasks` tests.
+      # A manifest that cannot be read keeps the shallow checkout: `eval check --schema-only` reports it.
+      - name: Decide whether the history is needed
+        id: history
+        env:
+          MANIFEST: ${{ inputs.manifest }}
+        run: |
+          python - <<'PY'
+          import os, subprocess
+
+          from dokimi.repos import load_manifest
+          from dokimi.repos.source import WorkTree
+
+          try:
+              tasks = load_manifest(WorkTree("."), os.environ["MANIFEST"]).tasks
+          except Exception as exc:  # whatever is wrong with the manifest is for `eval check` to say
+              print(f"manifest not read ({type(exc).__name__}): keeping the shallow checkout")
+              tasks = None
+          # check=True: a git that cannot answer fails the step with its own message, not a silent "shallow"
+          shallow = subprocess.run(["git", "rev-parse", "--is-shallow-repository"], stdout=subprocess.PIPE, text=True, check=True).stdout.strip()
+          if not tasks:
+              print("no tasks in the manifest: no history needed")
+          elif shallow == "false":
+              print("the checkout is complete already")
+          else:
+              print("the manifest has tasks: fetching the history")
+              with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+                  f.write("deepen=true\n")
+          PY
+      # `actions/checkout` fetches with the token and drops it (persist-credentials: false), so a later `git fetch --unshallow`
+      # would fail on a private repository. clean: false keeps `.dokimi-action`.
+      - name: Fetch the history
+        if: steps.history.outputs.deepen == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          clean: false
       - name: eval check --schema-only
         env:
           MANIFEST: ${{ inputs.manifest }}

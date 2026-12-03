@@ -42,6 +42,7 @@ META_KEYS = (
     "schema_version",
     "run_id",  # the run envelope (artifacts.ENVELOPE_KEYS), so exported rows group by run
     "dokimi_version",
+    "dokimi_commit",
     "library",
     "library_id",
     "model",
