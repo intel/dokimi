@@ -150,6 +150,14 @@
                   "null"
                 ]
               },
+              "paired_avg_aggregate": {
+                "description": "Mean aggregate of this arm over the complete pairs (questions scored in both this arm and the baseline), the questions delta_vs_baseline is over. Present only on a treatment arm with a delta; artifacts written before it was added lack it.",
+                "type": "number"
+              },
+              "paired_n": {
+                "description": "Complete pairs paired_avg_aggregate is over. Present with it; artifacts written before it was added lack it.",
+                "type": "integer"
+              },
               "delta_error": {
                 "description": "Why delta_vs_baseline is null for this arm: its paired differences leave the float range. Present only on such a refusal.",
                 "type": "string"
