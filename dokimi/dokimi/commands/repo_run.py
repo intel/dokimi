@@ -704,16 +704,9 @@ def register(repo_sub, eval_sub, positive_int, source_help: str, cache_help: str
                            and not isinstance(a, argparse._HelpAction))
     # Refuse explicit `--timeout` values even when they equal the phase defaults.
     schema_refused += (("--timeout", "timeout_set", False),)
-    # Keep omitted options distinct from explicit self-check defaults when --controls is set.
-    self_check_defaults = {dest: check_p.get_default(dest) for dest in ("docker", "jobs", "manifest")}
-    check_p.set_defaults(**dict.fromkeys(self_check_defaults))
-    controls_kept = {"controls", "task", "out", "json", "mode", "help"}
-    controls_refused = tuple((a.option_strings[0], a.dest, a.default) for a in check_p._actions
-                             if a.option_strings and a.dest not in controls_kept)
-    controls_refused += (("--timeout", "timeout_set", False),)
-    check_p.set_defaults(func=cmd_eval_check, emits_cli_output=True, cli_kind="eval check",
-                         schema_refused=schema_refused, controls_refused=controls_refused,
-                         self_check_defaults=self_check_defaults)
+    from .usage_tasks import configure_controls_options
+    configure_controls_options(check_p)
+    check_p.set_defaults(func=cmd_eval_check, emits_cli_output=True, cli_kind="eval check", schema_refused=schema_refused)
 
     run_p = repo_sub.add_parser(
         "run", help="Run an agent per (task, arm, model, rep) in the image and grade each run; one "

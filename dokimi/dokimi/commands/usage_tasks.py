@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 import sys
-from argparse import Namespace
+from argparse import ArgumentParser, Namespace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -35,6 +35,17 @@ def _control_tasks(args: Namespace) -> list[TaskSpec]:
     if not tasks:
         raise InputError("no executable tasks under SOURCE")
     return tasks
+
+
+def configure_controls_options(parser: ArgumentParser) -> None:
+    """Detect self-check options, including explicit repeats of their effective defaults."""
+    defaults = {dest: parser.get_default(dest) for dest in ("docker", "jobs", "manifest")}
+    parser.set_defaults(**dict.fromkeys(defaults))
+    kept = {"controls", "task", "out", "json", "mode", "help"}
+    refused = tuple((action.option_strings[0], action.dest, action.default) for action in parser._actions
+                    if action.option_strings and action.dest not in kept)
+    refused += (("--timeout", "timeout_set", False),)
+    parser.set_defaults(controls_refused=refused, self_check_defaults=defaults)
 
 
 def control_check(args: Namespace) -> None:
