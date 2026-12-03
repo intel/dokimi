@@ -337,6 +337,18 @@ def test_skill_coverage_a_write_failure_after_the_calls_keeps_their_cost(tmp_pat
     assert doc["next"] == []  # the calls were paid: no free step is offered for them
 
 
+def test_skill_coverage_a_schema_rejection_is_a_failed_run_with_its_cost(tmp_path, monkeypatch, capsys):
+    _full_coverage_run(monkeypatch, usd=0.02, calls=2)  # the stub report itself is invalid
+    out = tmp_path / "map.json"
+    code, doc = _cli(monkeypatch, capsys, "eval", "skill-coverage", str(_skill(tmp_path)),
+                     str(_evals(tmp_path)), "--out", str(out), "--json")
+
+    assert code == 1 and doc["status"] == "failed" and doc["error"] is None
+    assert doc["reason"].startswith("skill_coverage artifact rejected:")
+    assert doc["cost"]["spent_usd"] == 0.02 and doc["cost"]["calls"] == 2
+    assert not out.exists() and out.with_suffix(".json.rejected").exists()
+
+
 @pytest.mark.parametrize("stop", ["complete", "budget", "write"])
 def test_skill_coverage_json_keeps_priced_spend_when_a_call_is_unpriced(tmp_path, monkeypatch, capsys,
                                                                       priced, stop):

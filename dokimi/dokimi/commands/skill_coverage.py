@@ -142,7 +142,7 @@ def _price_first(args: argparse.Namespace, skill, checks) -> tuple[bool, dict | 
 def _coverage(args: argparse.Namespace) -> dict:
     """The run: prices first, then the two calls, then the table and ``--out``. Returns what happened; the human
     lines are printed here. ``stop`` is the message of a run that failed (exit 1), ``cap_stop`` says it was the cap."""
-    from dokimi.artifacts import save_artifact
+    from dokimi.artifacts import ArtifactValidationError, save_artifact
     from dokimi.novelty.client import SpendCapReached
     from dokimi.skill_coverage import (
         SkillCoverageError, check_budget, coverage_report, extract_requirements, load_checks, map_requirements,
@@ -189,14 +189,16 @@ def _coverage(args: argparse.Namespace) -> dict:
                              requirements_dropped=requirements_dropped,
                              requirements_unusable=requirements_unusable)
     print(render_markdown(report))  # printed first: a failed write after both paid calls must not lose the table
+    outcome = {"dry_run": False, "est": None, "refusal": None, "report": report, "cost": cost(),
+               "stop": None, "cap_stop": False}
     if args.out:
         try:
             save_artifact("skill_coverage", report, Path(args.out))
+        except ArtifactValidationError as exc:
+            return {**outcome, "report": None, "stop": f"skill_coverage artifact rejected: {exc}"}
         except (OSError, ValueError) as exc:  # after the paid calls: the outcome keeps their cost
-            return {"dry_run": False, "est": None, "refusal": None, "report": None, "cost": cost(),
-                    "stop": f"cannot write {args.out}: {exc}", "cap_stop": False, "write_error": True}
-    return {"dry_run": False, "est": None, "refusal": None, "report": report, "cost": cost(),
-            "stop": None, "cap_stop": False}
+            return {**outcome, "report": None, "stop": f"cannot write {args.out}: {exc}", "write_error": True}
+    return outcome
 
 
 def _emit_coverage(args: argparse.Namespace, outcome: dict) -> None:
