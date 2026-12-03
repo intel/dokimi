@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import ast
 import json
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
@@ -63,22 +63,24 @@ def _missing_sklearnex_rows(rows: list[dict[str, Any]], tasks: dict[str, Any], a
 
 
 def _sklearnex_cell(rows: list[dict[str, Any]], task: dict[str, Any], archive: Path) -> list[dict[str, Any]]:
-    explicit = [int(row["run"].removeprefix("run")) for row in rows if row["run"] != "command"]
-    known = set(explicit)
-    if len(known) != len(explicit):
-        raise ValueError("duplicate pilot session")
-    unused = iter(sorted({1, 2, 3} - known))
+    labels = [None if row["run"] == "command" else int(row["run"].removeprefix("run")) for row in rows]
+    counts = Counter(label for label in labels if label is not None)
+    if len(rows) > 3 or not counts.keys() <= {1, 2, 3}:
+        raise ValueError("invalid pilot repeat index or count")
+    unused = iter(sorted({1, 2, 3} - counts.keys()))
+    seen: dict[int, list[dict[str, Any]]] = defaultdict(list)
     result = []
-    for row in rows:
-        label = row["run"]
-        if label == "command":
-            # The summary export collapsed repeat identities for these cells. Fill unoccupied indices in export order.
-            rep = next(unused, 0)
-        else:
-            rep = int(label.removeprefix("run"))
-        if not 1 <= rep <= 3:
-            raise ValueError("invalid pilot repeat index")
-        result.append(_sklearnex_row({**row, "run": rep - 1}, task, archive))
+    for row, label in zip(rows, labels, strict=True):
+        previous = seen[label] if label is not None else []
+        data = {key: value for key, value in row.items() if key != "run"}
+        if data in previous:
+            raise ValueError("duplicate pilot session")
+        rep = label if label is not None and not previous else next(unused)
+        previous.append(data)
+        session = _sklearnex_row({**row, "run": rep - 1}, task, archive)
+        if label is not None and counts[label] > 1:
+            session.update(repeat_identity="ambiguous", archived_repeat=row["run"])
+        result.append(session)
     return result
 
 
