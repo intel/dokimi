@@ -76,7 +76,7 @@ def read_source(target: str, base: Path, *, accept: str = "text/html, text/plain
 async def _read_remote_source(target: str, accept: str) -> str:
     # One deadline also covers redirects and responses that keep sending bytes
     # often enough to avoid the HTTP client's inactivity timeout.
-    async with asyncio.timeout(_SOURCE_TIMEOUT), httpx.AsyncClient(timeout=None) as client:
+    async with asyncio.timeout(_SOURCE_TIMEOUT), httpx.AsyncClient(timeout=_SOURCE_TIMEOUT) as client:
         headers = {"Accept": accept, "Accept-Encoding": "identity"}
         request = client.build_request("GET", target, headers=headers)
         for _ in range(client.max_redirects + 1):
@@ -184,8 +184,8 @@ class _Lead(HTMLParser):
 
 
 def page_lead(content: str, lines: int = 5) -> tuple[str, str]:
-    visible = re.sub(r"<!--.*?(?:-->|$)", "", content, flags=re.S)
-    if re.search(r"<\s*(?:!doctype|html\b|title\b|body\b)", visible, re.I):
+    visible = re.sub(r"<!--.*?(?:-->|$)", "", content.lstrip("\ufeff"), flags=re.S)
+    if re.match(r"\s*<\s*(?:!doctype\b|html\b|head\b|title\b|body\b)", visible, re.I):
         page = _Lead()
         page.feed(content)
         opening = " ".join([p for p in page.parts if p.strip()][:lines])

@@ -101,3 +101,8 @@ def test_release_markdown_fences_keep_published_order_and_contents(markdown):
     markdown += "\n```\necho next\n```\n"
     assert release_sources.fenced_block(markdown, 1) == "echo ready\n"
     assert release_sources.fenced_block(markdown, 2) == "echo next\n"
+
+
+def test_markdown_with_an_html_example_keeps_its_own_title():
+    markdown = "# Published guide\nInstall example.\n\n```html\n<title>Example application</title>\n```\n"
+    assert release_sources.page_lead(markdown, lines=1) == ("Published guide", "Install example.")
