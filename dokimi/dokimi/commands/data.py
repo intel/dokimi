@@ -43,7 +43,8 @@ def register(sub, positive_int):  # noqa: ARG001 - the registry passes it to eve
     list_p.set_defaults(func=cmd_schema_list)
 
     show_p = schema_sub.add_parser("show", help="Print one schema kind as JSON")
-    show_p.add_argument("kind", choices=sorted(SCHEMA_KINDS))
+    show_p.add_argument("kind", choices=sorted(SCHEMA_KINDS),
+                        help="Artifact kind whose JSON schema to print")
     show_p.set_defaults(func=cmd_schema_show)
 
     from dokimi.commands import dataset, ingest  # the leaves moved here in #94 M2

@@ -33,6 +33,7 @@ from tests.cli_refusal import refusal
 
 # Words for an argument the harness cannot guess, always given: (command, option or operand) -> argv words.
 FILLERS: dict[tuple[str, str], list[str]] = {
+    ("agent run", "--agent"): ["claude-code=openai/gpt-4o-mini"],
     ("explore run", "--all"): [],
     ("repo hits judge", "--judge"): ["openai/gpt-4o-mini"],
     ("tasks run", "--all"): [],
