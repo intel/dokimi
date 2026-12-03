@@ -56,6 +56,7 @@
         "claimed": {"type": ["boolean", "null"]},
         "false_success": {"type": "boolean"},
         "points": {"type": ["integer", "null"], "minimum": 0, "maximum": 100},
+        "component": {"type": ["string", "null"]},
         "transcript": {"type": ["string", "null"]},
         "record": {"type": "string"},
         "cost_usd": {"type": ["number", "null"], "minimum": 0},

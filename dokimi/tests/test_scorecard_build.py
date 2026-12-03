@@ -1,0 +1,87 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+import json
+from dataclasses import replace
+
+import pytest
+
+from dokimi.artifacts import load_artifact, save_artifact
+from dokimi.eval_coverage import LabelledEval, coverage_report
+from dokimi.scorecard.build import Evidence, Inputs, build, markdown
+from dokimi.scorecard.choice import report
+
+
+def _ready(choice):
+    release = Evidence({"actions": {str(i): "PASS" for i in range(1, 5)}}, "release.json")
+    graph = {"artifact_name": "Example", "nodes": [{"id": "n1", "path_class": "core", "text": "Fit"}]}
+    labels = [LabelledEval("fit", "task", ("n1",))]
+    coverage = coverage_report(graph, labels, "fixtures")
+    coverage["controls"] = {"source_mix": {"real": 1}, "mostly_synthetic": False}
+    sessions = [{"task": "fit", "group": "Core", "agent": "codex", "model": "m", "arm": "base", "repeat": i,
+                 "verdict": "PASS", "points": 90, "claimed": True} for i in range(1, 4)]
+    helpers = {"status": "PASS", "comparisons": [{"effect": 0, "helper": "docs", "agent": "codex"}]}
+    return Inputs("Example", "Linux wheel", release=release, coverage=Evidence(coverage, "coverage.json"),
+                  agents=Evidence({"sessions": sessions, "repeats": 3, "helpers": helpers, "mode": "host"}, "agents.json"),
+                  choice=choice)
+
+
+def _search(rank):
+    url = "https://www.intel.com/docs"
+    row = {"id": "1", "question": "fit", "component": None, "mode": "web", "status": "COMPLETE", "checks": {
+        "recall": True, "rank": rank, "current": True, "no_retired": True}, "page": url, "search_results": [url],
+        "citations": [url], "competitors": []}
+    return report("Example", [row], 1, {"freshness": {"Context7": {"updated": "2026-06-30"}, "DeepWiki": {"updated": "2026-06-30"}}})
+
+
+@pytest.mark.parametrize("rank, expected", [(True, "GREEN"), (False, "YELLOW")])
+def test_release_flag_and_level_are_built_from_recorded_gates(tmp_path, rank, expected):
+    data = build(_ready(Evidence(_search(rank), "choice.json")))
+    assert data["release"] == expected
+    assert data["level"] == (5 if rank else 3)
+    assert len(data["actions"]) == 12
+    assert {row["status"] for row in data["actions"][:7]} == {"PASS"}
+    assert "[Evidence](choice.json)" in markdown(data)
+    path = tmp_path / "scorecard.json"
+    save_artifact("ai_ready_scorecard", data, path)
+    assert load_artifact("ai_ready_scorecard", path)["badge"] == data["badge"]
+
+
+def test_release_failure_wins_over_choice_and_inconclusive_preserves_open():
+    ready = _ready(Evidence(_search(True), "choice.json"))
+    ready.release.data["actions"]["1"] = "FAIL"
+    invalid = build(ready)
+    assert invalid["release"] == "RED" and invalid["level"] == 0
+    assert invalid["fixes"][0]["action"] == 1
+    ready.release.data["actions"]["1"] = "INCONCLUSIVE"
+    incomplete = build(ready)
+    assert incomplete["release"] == "OPEN"
+    assert incomplete["actions"][0]["status"] == "OPEN"
+
+
+def test_scorecard_without_evidence_reports_twelve_unchecked_actions(tmp_path, capsys):
+    from dokimi.cli import parse_args
+
+    out = tmp_path / "empty"
+    args = parse_args(["scorecard", "build", "Example", "--profile", "wheel", "--out-dir", str(out), "--json"])
+    args.func(args)
+    card = json.loads(capsys.readouterr().out)["data"]
+    assert card["level"] == 0 and card["release"] == "OPEN"
+    assert {row["status"] for row in card["actions"]} == {"NOT RUN"}
+    assert (out / "scorecard.md").read_text(encoding="utf-8").count("| NOT RUN |") == 12
+
+
+def test_component_card_scopes_agent_scores_and_helper_effects():
+    ready = _ready(Evidence(_search(True), "choice.json"))
+    sessions = ready.agents.data["sessions"]
+    for row in sessions:
+        row["component"] = "fit"
+    sessions.extend([{**row, "arm": "docs", "points": 95} for row in sessions])
+    sessions.extend([{**row, "task": "serve", "component": "serve", "points": 30} for row in sessions])
+
+    fit = build(replace(ready, component="fit"))
+    serve = build(replace(ready, component="serve"))
+    assert fit["usage"][0]["usage"] == 9
+    assert fit["actions"][6]["status"] == "PASS"
+    assert serve["usage"][0]["usage"] == 3
+    assert serve["release"] == "RED"

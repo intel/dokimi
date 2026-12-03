@@ -157,6 +157,7 @@ class Run:
             row = inconclusive("runner could not prepare or launch the session")
         evidence = {
             "task": task.name, "group": task.metadata["usage_group"], "source": task.metadata.get("source"),
+            "component": task.metadata.get("component"),
             "agent": agent.name, "model": agent.model, "arm": helper.name if helper is not None else "base", "repeat": rep,
             "claimed": None, "points": None, "cost_usd": None, "tokens_in": None, "tokens_out": None,
             "transcript": None, "wall_s": round(time.monotonic() - start, 3), **row,
