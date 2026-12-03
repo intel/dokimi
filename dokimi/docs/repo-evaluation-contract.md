@@ -2324,7 +2324,8 @@ the repository cannot fix:
   `reason`, a non-list `ignore`) is a warning that discards every setting in it and keeps the defaults, and
   makes the scan `incomplete`, so `--fail-on fail` exits 1 until the file is fixed. An ignore applies to the claims of
   `--static` too, after they are merged; the identifier setting applies to the scan's own claims.
-- `--baseline FILE` reads an earlier report (`--out`, or the `--json` document). A `fail` claim that
+- `--baseline FILE` reads an earlier report (`--out`, or the `--json` document); `--baseline baseline:NAME` reads the
+  `repo_readiness.v1` report of the run a [runs baseline](runs.md#reading-a-baseline-baselinename) points to. A `fail` claim that
   report also fails, matched by file, kind and text and not by line, is `baselined` (once per claim the baseline holds), and the gate
   counts only the rest. A key the baseline fails n times covers n claims; a repeat beyond that is new. The `baseline` block gives `known`, `new` and `fixed`. A repository commits
   one report as its baseline, so adoption needs no cleanup first and a PR fails only on drift it
