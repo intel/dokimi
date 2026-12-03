@@ -246,17 +246,10 @@ def test_dir_of_oversize_files_is_still_connected(tmp_path):
 
 
 def test_file_whose_stat_fails_is_skipped(tmp_path, monkeypatch):
-    (tmp_path / "good.md").write_text("# Good\n\ndocumentation here")
-    bad = tmp_path / "bad.md"
-    bad.write_text("# Bad\n\ndocumentation there")
-    real_stat = Path.stat
-
-    def stat(self, **kwargs):
-        # is_file() passes follow_symlinks; only the size check calls stat() bare.
-        if self == bad and not kwargs:
-            raise PermissionError("denied")
-        return real_stat(self, **kwargs)
-
-    monkeypatch.setattr(Path, "stat", stat)
+    good = tmp_path / "good.md"
+    good.write_text("# Good\n\ndocumentation here")
+    gone = tmp_path / "gone.md"
+    # Simulate a candidate removed between the walk and the size check.
+    monkeypatch.setattr(OKFClient, "_iter_candidate_files", lambda self: iter([good, gone]))
     docs = OKFClient(tmp_path).get_library_docs("okf:x", "documentation")
     assert [Path(d["file"]).name for d in docs] == ["good.md"]
