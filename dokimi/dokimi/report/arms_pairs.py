@@ -13,8 +13,8 @@ from __future__ import annotations
 from typing import Any, List, Mapping, Optional, Tuple
 
 PAIRS_NOTE = (
-    "_Each treatment arm's Avg and n cover the questions it and the baseline both scored, as its delta does; "
-    "the baseline row covers every question the baseline scored._"
+    "_A treatment arm with a delta shows the Avg and n of the questions it and the baseline both scored, as its delta does; "
+    "the baseline row and an arm with no delta show every question each scored._"
 )
 
 

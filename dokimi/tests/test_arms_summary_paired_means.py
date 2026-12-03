@@ -14,7 +14,7 @@ from dokimi.eval.arm_runner import ArmRunner
 from dokimi.report.arms_pairs import pairs_note, shown_mean
 from dokimi.report.arms_report import render_arms_report
 
-NOTE_START = "_Each treatment arm's Avg and n cover"
+NOTE_START = "_A treatment arm with a delta shows the Avg and n"
 
 
 def _runner(*arms):
@@ -93,8 +93,18 @@ def test_the_note_names_the_rows_when_a_pair_count_differs_from_the_baseline_n()
     md = render_arms_report(_artifact(per_arm, ("baseline", "docs", "other")))
     assert _table_rows(md)[2].startswith("| `other` | ") and "| 2 | 1 |" in _table_rows(md)[2]
     [note] = [ln for ln in md.splitlines() if ln.startswith(NOTE_START)]
-    assert "the baseline row covers every question the baseline scored._" in note
+    assert "the baseline row and an arm with no delta show every question each scored._" in note
     assert pairs_note(per_arm, "baseline") == note
+
+
+def test_the_note_says_an_arm_with_no_pair_shows_its_own_questions():
+    rows = [_row("1", baseline=40, docs=90), _row("2", baseline=60), _row("3", other=80)]
+    per_arm = _runner("docs", "other")._summarize(rows, "baseline")["per_arm"]
+    md = render_arms_report(_artifact(per_arm, ("baseline", "docs", "other")))
+    assert per_arm["other"]["delta_vs_baseline"] is None
+    assert _table_rows(md)[2].startswith("| `other` | 80.0 | ") and "| 1 |" in _table_rows(md)[2]
+    [note] = [ln for ln in md.splitlines() if ln.startswith(NOTE_START)]
+    assert "an arm with no delta show every question each scored" in note
 
 
 def test_a_summary_without_paired_fields_prints_as_before():
