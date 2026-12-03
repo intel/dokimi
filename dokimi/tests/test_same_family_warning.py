@@ -20,3 +20,9 @@ def test_claude_judging_claude_warns_about_one_family(capsys):
     assert "Evaluator independence warning" in err
     assert "anthropic" in err
     assert "family" in err
+
+
+def test_two_unknown_vendors_get_no_extractor_warning():
+    from dokimi.novelty import provenance
+
+    assert provenance.extractor_vendor_warning("mymodel-a", "mymodel-b") is None
