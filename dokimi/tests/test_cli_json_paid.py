@@ -458,64 +458,95 @@ def test_personas_a_write_failure_after_the_call_keeps_its_cost(tmp_path, monkey
     assert doc["next"] == []  # the generation was paid: no free step is offered for it
 
 
-@pytest.mark.parametrize("output", ["default", "run", "copy", "copy_fails", "run_fails", "budget"])
-def test_tools_preference_json_tracks_the_report_it_wrote(monkeypatch, capsys, tmp_path, output):
-    from dokimi import artifacts
-
+@pytest.fixture
+def preference_calls(monkeypatch):
     def caller(item):
         return {"called": [], "text": "", "usage": {"prompt_tokens": 10, "completion_tokens": 2,
                                                      "cost_usd": 0.001}}
 
-    real_save = artifacts.save_artifact
     monkeypatch.setattr(tools_cmd, "_first_turn_caller", lambda *_a, **_k: caller)
+
+
+def _assert_preference_report(doc, report, *, copy=None):
+    paths = {"out": str(report)}
+    if copy is not None:
+        paths["copy"] = str(copy)
+        assert json.loads(copy.read_text(encoding="utf-8")) == doc["data"]
+    assert doc["artifacts"] == paths
+    assert json.loads(report.read_text(encoding="utf-8")) == doc["data"]
+    assert doc["run_id"] == doc["data"]["run_id"]
+
+
+def _assert_preference_run(doc, run_dir, status):
+    record = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+    assert record["status"] == status
+    assert record["run_id"] == doc["run_id"]
+
+
+def test_tools_preference_json_names_the_default_report(monkeypatch, capsys, tmp_path, preference_calls):
     monkeypatch.chdir(tmp_path)
+    code, doc = _cli(monkeypatch, capsys, *_tools_argv("--model", "m", "--json"))
+
+    assert (code, doc["status"]) == (0, "complete")
+    assert doc["cost"]["calls"] == 40 and doc["cost"]["spent_usd"] == pytest.approx(0.04)
+    _assert_preference_report(doc, Path("tool_preference.json"))
+
+
+@pytest.mark.parametrize("include_copy", [False, True])
+def test_tools_preference_json_names_the_run_report(monkeypatch, capsys, tmp_path, preference_calls, include_copy):
+    run_dir = tmp_path / "run"
+    copy = tmp_path / "copy.json" if include_copy else None
+    extra = ["--out", str(copy)] if copy is not None else []
+    code, doc = _cli(monkeypatch, capsys, *_tools_argv("--model", "m", "--json", "--out-dir", str(run_dir), *extra))
+
+    assert (code, doc["status"]) == (0, "complete")
+    assert doc["cost"]["calls"] == 40 and doc["cost"]["spent_usd"] == pytest.approx(0.04)
+    _assert_preference_report(doc, run_dir / "tool_preference.v1.json", copy=copy)
+    _assert_preference_run(doc, run_dir, "complete")
+
+
+@pytest.mark.parametrize("fail_copy", [False, True])
+def test_tools_preference_json_keeps_cost_when_run_output_fails(monkeypatch, capsys, tmp_path, preference_calls,
+                                                                fail_copy):
+    from dokimi import artifacts
+
     run_dir = tmp_path / "run"
     report = run_dir / "tool_preference.v1.json"
     copy = tmp_path / "copy.json"
-    extra = ["--out-dir", str(run_dir)]
-    if output == "default":
-        report = Path("tool_preference.json")
-        extra = []
-    if output in {"copy", "copy_fails"}:
-        extra += ["--out", str(copy)]
-    if output == "budget":
-        extra += ["--max-usd", "0.002", "--concurrency", "1"]
+    failed_path = copy if fail_copy else report
+    extra = ["--out", str(copy)] if fail_copy else []
+    real_save = artifacts.save_artifact
 
     def save(kind, data, path):
-        if (output == "copy_fails" and Path(path) == copy) or (output == "run_fails" and Path(path) == report):
+        if Path(path) == failed_path:
             raise OSError("disk full")
         return real_save(kind, data, path)
 
     monkeypatch.setattr(artifacts, "save_artifact", save)
-    code, doc = _cli(monkeypatch, capsys, *_tools_argv("--model", "m", "--json", *extra))
+    code, doc = _cli(monkeypatch, capsys, *_tools_argv("--model", "m", "--json", "--out-dir", str(run_dir), *extra))
 
-    expected_status = {"copy_fails": (2, "failed"), "run_fails": (2, "failed"), "budget": (3, "budget_stopped")}
-    assert (code, doc["status"]) == expected_status.get(output, (0, "complete"))
-    assert doc["cost"]["calls"] == (2 if output == "budget" else 40)
-    assert doc["cost"]["spent_usd"] == pytest.approx(0.002 if output == "budget" else 0.04)
-    if output == "run_fails":
-        assert doc["artifacts"] is None
-        assert doc["data"] is None
-        assert not report.exists()
+    assert (code, doc["status"]) == (2, "failed")
+    assert doc["cost"]["calls"] == 40 and doc["cost"]["spent_usd"] == pytest.approx(0.04)
+    assert doc["error"]["code"] == "input"
+    assert str(failed_path) in doc["error"]["message"]
+    assert not failed_path.exists()
+    if fail_copy:
+        _assert_preference_report(doc, report)
+        _assert_preference_run(doc, run_dir, "complete")
     else:
-        expected_paths = {"out": str(report)}
-        if output == "copy":
-            expected_paths["copy"] = str(copy)
-        assert doc["artifacts"] == expected_paths
-        assert doc["data"] == json.loads(report.read_text(encoding="utf-8"))
-        assert doc["run_id"] == doc["data"]["run_id"]
-    if output in {"copy_fails", "run_fails"}:
-        failed_path = copy if output == "copy_fails" else report
-        assert doc["error"]["code"] == "input"
-        assert str(failed_path) in doc["error"]["message"]
-        assert not failed_path.exists()
-    if output == "copy":
-        assert json.loads(copy.read_text(encoding="utf-8")) == doc["data"]
-    if output != "default":
-        record = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
-        expected_run_status = {"run_fails": "failed", "budget": "incomplete"}
-        assert record["status"] == expected_run_status.get(output, "complete")
-        assert record["run_id"] == doc["run_id"]
+        assert doc["artifacts"] is None and doc["data"] is None
+        _assert_preference_run(doc, run_dir, "failed")
+
+
+def test_tools_preference_json_names_the_run_report_after_a_budget_stop(monkeypatch, capsys, tmp_path, preference_calls):
+    run_dir = tmp_path / "run"
+    code, doc = _cli(monkeypatch, capsys, *_tools_argv("--model", "m", "--json", "--out-dir", str(run_dir),
+                                                     "--max-usd", "0.002", "--concurrency", "1"))
+
+    assert (code, doc["status"]) == (3, "budget_stopped")
+    assert doc["cost"]["calls"] == 2 and doc["cost"]["spent_usd"] == pytest.approx(0.002)
+    _assert_preference_report(doc, run_dir / "tool_preference.v1.json")
+    _assert_preference_run(doc, run_dir, "incomplete")
 
 
 @pytest.mark.parametrize("stage", ["preflight", "in_flight"])
