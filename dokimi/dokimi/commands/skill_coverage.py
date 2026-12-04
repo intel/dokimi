@@ -23,6 +23,7 @@ from dokimi import cli_flags
 from dokimi.cli_types import positive_usd
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE
 from dokimi.files import InputError
+from dokimi.spend_preview import cap_refusal as _cap_refusal, estimate_line as _estimate_line
 
 def _model_ref(value: str) -> tuple[str, str]:
     from dokimi.eval.judge import JUDGE_PROVIDERS
@@ -89,14 +90,6 @@ def _check_out_target(args: argparse.Namespace, evals: Path) -> None:
     _refuse_out_over_input(args.out, inputs)
 
 
-def _estimate_line(est: dict) -> str:
-    usd = est["usd"]
-    price = f"~${usd:.6f} at list prices" if usd is not None else "no list price for this model"
-    n = est["calls"]
-    calls = {1: "one model call", 2: "two model calls"}.get(n, f"{n} model calls")
-    return f"Estimate: {calls}, ~{est['prompt_tokens']} prompt + {est['reply_tokens']} reply tokens, {price}"
-
-
 def _print_estimate(est: dict, max_usd: float | None, refusal: str | None) -> None:
     """Print the estimated list-price cost and what ``--max-usd`` does to a real run."""
     print(_estimate_line(est))
@@ -107,15 +100,6 @@ def _print_estimate(est: dict, max_usd: float | None, refusal: str | None) -> No
             print(f"Real run: within --max-usd {max_usd:g}; the cap is still checked before each call "
                   "(a stop mid-run exits 1)")
     print("The estimate is not the bill. Dry run: no model was called and nothing was written.")
-
-
-def _cap_refusal(max_usd: float | None, est: dict) -> str | None:
-    """Why a real run is refused before its first call under ``--max-usd``, or None when it may proceed."""
-    if max_usd is None or (est["usd"] is not None and est["usd"] <= max_usd):
-        return None
-    if est["usd"] is None:
-        return f"--max-usd {max_usd:g} cannot be enforced: the model has no list price"
-    return f"--max-usd {max_usd:g} stops it before the first call: the estimated cost (${est['usd']}) exceeds the cap"
 
 
 def _price_first(args: argparse.Namespace, skill, checks) -> bool:
