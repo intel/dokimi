@@ -456,3 +456,82 @@ def test_personas_a_write_failure_after_the_call_keeps_its_cost(tmp_path, monkey
     assert "disk full" in doc["error"]["message"]
     assert doc["cost"]["calls"] == 1 and doc["cost"]["spent_usd"] == pytest.approx(0.01)
     assert doc["next"] == []  # the generation was paid: no free step is offered for it
+
+
+@pytest.mark.parametrize("output", ["default", "run", "copy", "copy_fails", "run_fails", "budget"])
+def test_tools_preference_json_tracks_the_report_it_wrote(monkeypatch, capsys, tmp_path, output):
+    from dokimi import artifacts
+
+    def caller(item):
+        return {"called": [], "text": "", "usage": {"prompt_tokens": 10, "completion_tokens": 2,
+                                                     "cost_usd": 0.001}}
+
+    real_save = artifacts.save_artifact
+    monkeypatch.setattr(tools_cmd, "_first_turn_caller", lambda *_a, **_k: caller)
+    monkeypatch.chdir(tmp_path)
+    run_dir = tmp_path / "run"
+    report = run_dir / "tool_preference.v1.json"
+    copy = tmp_path / "copy.json"
+    extra = ["--out-dir", str(run_dir)]
+    if output == "default":
+        report = Path("tool_preference.json")
+        extra = []
+    if output in {"copy", "copy_fails"}:
+        extra += ["--out", str(copy)]
+    if output == "budget":
+        extra += ["--max-usd", "0.002", "--concurrency", "1"]
+
+    def save(kind, data, path):
+        if (output == "copy_fails" and Path(path) == copy) or (output == "run_fails" and Path(path) == report):
+            raise OSError("disk full")
+        return real_save(kind, data, path)
+
+    monkeypatch.setattr(artifacts, "save_artifact", save)
+    code, doc = _cli(monkeypatch, capsys, *_tools_argv("--model", "m", "--json", *extra))
+
+    expected_status = {"copy_fails": (2, "failed"), "run_fails": (2, "failed"), "budget": (3, "budget_stopped")}
+    assert (code, doc["status"]) == expected_status.get(output, (0, "complete"))
+    assert doc["cost"]["calls"] == (2 if output == "budget" else 40)
+    assert doc["cost"]["spent_usd"] == pytest.approx(0.002 if output == "budget" else 0.04)
+    if output == "run_fails":
+        assert doc["artifacts"] is None
+        assert doc["data"] is None
+        assert not report.exists()
+    else:
+        expected_paths = {"out": str(report)}
+        if output == "copy":
+            expected_paths["copy"] = str(copy)
+        assert doc["artifacts"] == expected_paths
+        assert doc["data"] == json.loads(report.read_text(encoding="utf-8"))
+        assert doc["run_id"] == doc["data"]["run_id"]
+    if output in {"copy_fails", "run_fails"}:
+        failed_path = copy if output == "copy_fails" else report
+        assert doc["error"]["code"] == "input"
+        assert str(failed_path) in doc["error"]["message"]
+        assert not failed_path.exists()
+    if output == "copy":
+        assert json.loads(copy.read_text(encoding="utf-8")) == doc["data"]
+    if output != "default":
+        record = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+        expected_run_status = {"run_fails": "failed", "budget": "incomplete"}
+        assert record["status"] == expected_run_status.get(output, "complete")
+        assert record["run_id"] == doc["run_id"]
+
+
+@pytest.mark.parametrize("stage", ["preflight", "in_flight"])
+def test_skill_coverage_json_names_the_call_limit(tmp_path, monkeypatch, capsys, priced, stage):
+    from dokimi.spend import SpendCapReached
+
+    def cap_reached(*_args):
+        raise SpendCapReached("no calls left", reason="call_cap")
+
+    monkeypatch.setattr(coverage_cmd, "_client", lambda _args: _Spent(0.02, 1))
+    monkeypatch.setattr(sc, "extract_requirements", cap_reached)
+    max_calls = "1" if stage == "preflight" else "2"
+    code, doc = _cli(monkeypatch, capsys, "eval", "skill-coverage", str(_skill(tmp_path)),
+                     str(_evals(tmp_path)), "--max-calls", max_calls, "--json")
+
+    assert code == (3 if stage == "preflight" else 1)
+    assert doc["status"] == "budget_stopped"
+    assert doc["limits"] == [{"code": "max_calls", "text": doc["reason"]}]
+    assert "--max-calls" in doc["reason"]

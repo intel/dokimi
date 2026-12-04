@@ -86,6 +86,13 @@ plan with one cell per call, a `result.v1.json` that a stop or the spend cap
 still leaves, and the artifact as `tool_preference.v1.json`; `--out` is then a
 copy only when given ([Run directories](run-directories.md#tools-preference)).
 
+`--json` prints one `cli_output.v1` document on stdout. `data` holds the dry-run
+item counts or the saved payload, including when `--max-usd` stops the run with
+status `budget_stopped` and exit 3. `artifacts.out` names the saved report. With
+`--out-dir` it points inside the run directory, and `artifacts.copy` names a
+successful `--out` copy. `cost` reports what the calls cost. The exit codes are
+the same.
+
 `--max-usd` caps the spend: once the priced calls have spent it, no new
 call starts. The calls not run are kept as `skipped`, left out of the summary
 (`n_skipped`), and the command exits 3. Calls already in flight finish, so the
