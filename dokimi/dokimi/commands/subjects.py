@@ -24,7 +24,7 @@ from dokimi.defaults import (
     JUDGE_MODEL_HELP,
 )
 from dokimi.judge_rule import apply_default_judge, follow_answerer_cli, refuse_judge_model
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 # The work's task_runs artifact and its report, in --work-output-dir (else <run directory>/work).
 TASK_RUNS_FILE = "task-runs.json"
@@ -256,15 +256,14 @@ def _record_product(run, product: str, cells: list, arms: list[str], product_dir
 def _refuse_copies_into_a_run(args: argparse.Namespace) -> None:
     """--out and --out-md are copies outside every run directory: in this run's (--out-dir, else
     ``<runs root>/<run_id>``) or one holding a ``run.json`` they could replace its run.json, plan or result."""
-    from dokimi.runs.rundir import RUN_FILE
+    from dokimi.runs.rundir import in_a_run
 
     out_json = Path(args.out_json) if args.out_json else None
     out_md = Path(args.out_md) if args.out_md else (out_json.with_suffix(".md") if out_json else None)
     home = _run_home(args)
     for copy in (path for path in (out_json, out_md) if path is not None):
         try:
-            real, run_home = copy.resolve(), home.resolve()  # resolved: a '..' or a symlink may lead into one
-            inside = real.is_relative_to(run_home) or any((parent / RUN_FILE).exists() for parent in real.parents)
+            inside = in_a_run(copy, home)
         # A symlink loop raises RuntimeError before Python 3.13.
         except (OSError, RuntimeError) as exc:
             raise InputError(f"cannot resolve {copy}: {exc}") from exc
@@ -429,7 +428,8 @@ def register(sub, positive_int) -> None:
                        help="Directory for the matrix cells and the subject scorecard")
     cli_flags.add(run_p, "output", "--out", default=None, dest="out_json",
                   help="Subject scorecard JSON path (default: subject-scorecard.json in --out-dir)")
-    run_p.add_argument("--out-md", default=None, dest="out_md")
+    run_p.add_argument("--out-md", default=None, dest="out_md",
+                       help="Subject scorecard Markdown path (default: --out with .md)")
     add_model_flag(
         run_p, "--model", dest="model", provider_dest="provider",
         providers=ANSWER_PROVIDERS, default_model=DEFAULT_ANSWER_MODEL, default_provider=DEFAULT_ANSWER_PROVIDER,
@@ -438,11 +438,12 @@ def register(sub, positive_int) -> None:
     run_p.add_argument("--harness", default="arms-runner", help=argparse.SUPPRESS)
     run_p.add_argument("--context7-id", default=None, dest="context7_id",
                        help="Explicit Context7 library ID for doc arms (skips resolution)")
-    run_p.add_argument("--judge", action="store_true")
+    run_p.add_argument("--judge", action="store_true",
+                       help="Also score each arm with the LLM-as-judge")
     run_p.add_argument("--judge-model", default=JUDGE_MODEL_FOR_PROVIDER, dest="judge_model",
                        help=JUDGE_MODEL_HELP)
     run_p.add_argument("--judge-provider", default=DEFAULT_JUDGE_PROVIDER, dest="judge_provider",
-                       choices=JUDGE_PROVIDERS)
+                       choices=JUDGE_PROVIDERS, help="Provider the judge model runs on (see --judge-model)")
     run_p.add_argument("--top-k", type=positive_int, default=5, dest="top_k",
                        help="Docs to retrieve before reranking, for doc/MCP arms (default: 5)")
     run_p.add_argument("--rerank-threshold", type=float, default=0.3, dest="rerank_threshold",
@@ -489,7 +490,8 @@ def register(sub, positive_int) -> None:
     )
     run_p.add_argument("--work-baseline-harness", default=None, dest="work_baseline_harness",
                        help="Baseline harness for task-suite deltas (added first if absent from --work-harnesses)")
-    run_p.add_argument("--work-model", default=None, dest="work_model")
+    run_p.add_argument("--work-model", default=None, dest="work_model",
+                       help="Model for the task-suite work harnesses (default: --model)")
     run_p.add_argument("--work-output-dir", default=None, dest="work_output_dir",
                        help="Directory for the task-suite runs (default: <out-dir>/work)")
     run_p.add_argument("--work-command-template", default=None, dest="work_command_template",

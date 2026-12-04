@@ -12,13 +12,16 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from dokimi.repos.sign_in import add_flag as add_preflight_flag, apply_flag as apply_preflight_flag
 from dokimi.cli_model_ref import add_model_flag
 from dokimi import cli_flags
 from dokimi.commands.novelty_budget import fresh_partial_destination
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_USAGE
+from dokimi.report.arms_pairs import print_pairs_note, shown_mean
 from dokimi.report.arms_report import ask_summary_lines
 from dokimi.llm import ANSWER_PROVIDERS
-from dokimi.utils import InputError, question_id, read_json_input
+from dokimi.files import InputError, read_json_input
+from dokimi.records import question_id
 from dokimi.write_probe import can_write
 from dokimi.eval.judge import JUDGE_PROVIDERS
 from dokimi.defaults import (
@@ -85,7 +88,9 @@ def _print_ask_block(output: dict) -> None:
 
 def cmd_arms_run(args: argparse.Namespace) -> None:
     """Run an N-arm treatment comparison and optionally judge it."""
+    apply_preflight_flag(args)
     from dokimi.eval.arms_run import LibraryIdError, ProbeError, prepare_arms, run_prepared
+    from dokimi.llm_cli import NotSignedInError
 
     config = _flags_config(args)
     # Setup (inputs, arms, plugins, sampling, judge) exits 2; a failed sampling probe is a run failure (1).
@@ -99,7 +104,7 @@ def cmd_arms_run(args: argparse.Namespace) -> None:
     except ProbeError as exc:
         print(f"Error running arms: {exc}", file=sys.stderr)
         sys.exit(EXIT_FAILURE)
-    except LibraryIdError as exc:
+    except (LibraryIdError, NotSignedInError) as exc:  # the sign-in message stands alone: no "cannot build" prefix
         raise InputError(str(exc)) from exc
     except (ValueError, OSError, RecursionError) as exc:
         raise InputError(f"cannot build arms/plugins: {exc}") from exc
@@ -120,7 +125,7 @@ def cmd_arms_run(args: argparse.Namespace) -> None:
     if output.get("summary", {}).get("per_arm"):
         print("\nSummary (avg aggregate):")
         for arm, stats in output["summary"]["per_arm"].items():
-            avg = stats.get("avg_aggregate")
+            avg = shown_mean(arm, stats, args.baseline_arm)[0]
             delta = stats.get("delta_vs_baseline")
             avg_s = "n/a" if avg is None else f"{avg:.1f}"
             delta_s = "" if (delta is None or arm == args.baseline_arm) else f" (delta {delta:+.1f})"
@@ -128,12 +133,14 @@ def cmd_arms_run(args: argparse.Namespace) -> None:
                 delta_s = f" (delta not computed: {stats['delta_error']})"
             err_s = f" ({stats['errors']} errors)" if stats.get("errors") else ""
             print(f"  {arm:<24} {avg_s}{delta_s}{err_s}")
+        print_pairs_note(output["summary"]["per_arm"], args.baseline_arm)
     _print_ask_block(output)
     _exit_if_terminated(output)
 
 
 def cmd_arms_matrix_run(args: argparse.Namespace) -> None:
     """Run every cell in a matrix.cells descriptor and write a rollup."""
+    apply_preflight_flag(args)
     out_dir = Path(args.out_dir) if args.out_dir else Path(f"results/arms/{args.product}-matrix")
     config = _flags_config(args)
     run_matrix(
@@ -278,11 +285,13 @@ def cmd_arms_plugin_delta(args: argparse.Namespace) -> None:
     from dokimi.eval.plugin_delta import PluginDeltaError, compare_plugin_runs
     from dokimi.records import records
     from dokimi.report.plugin_delta_report import render_plugin_delta_report
+    from dokimi.runs.baseline import resolve_ref
 
+    baseline_path = resolve_ref(args.baseline_json, "arms")
     try:
-        baseline = load_artifact("arms", Path(args.baseline_json))
+        baseline = load_artifact("arms", baseline_path)
         plugin = load_artifact("arms", Path(args.plugin_json))
-        for path, artifact in ((args.baseline_json, baseline), (args.plugin_json, plugin)):
+        for path, artifact in ((baseline_path, baseline), (args.plugin_json, plugin)):
             for section in ("answers", "evaluations"):
                 records(artifact.get(section) or [], source=f"{path} {section}", kind=section)
         output = compare_plugin_runs(baseline, plugin)
@@ -360,7 +369,7 @@ def register(sub, positive_int) -> None:
     arms_run_p.add_argument("--judge-model", default=JUDGE_MODEL_FOR_PROVIDER, dest="judge_model",
                             help=JUDGE_MODEL_HELP)
     arms_run_p.add_argument("--judge-provider", default=DEFAULT_JUDGE_PROVIDER, dest="judge_provider",
-                            choices=JUDGE_PROVIDERS)
+                            choices=JUDGE_PROVIDERS, help="Provider the judge model runs on (see --judge-model)")
     _add_judge_context(arms_run_p)
     arms_run_p.add_argument("--top-k", type=positive_int, default=5, dest="top_k",
                             help="Docs to retrieve before reranking, for doc/MCP arms (default: 5)")
@@ -406,6 +415,7 @@ def register(sub, positive_int) -> None:
                   help="Output JSON path (default: results/arms/{product}.json)")
     arms_run_p.add_argument("--out-md", default=None, dest="out_md",
                             help="Output Markdown report path (default: results/arms/{product}.md)")
+    add_preflight_flag(arms_run_p)
     arms_run_p.set_defaults(func=cmd_arms_run)
 
     matrix_run_p = arms_sub.add_parser(
@@ -421,6 +431,7 @@ def register(sub, positive_int) -> None:
                               help="Matrix rollup Markdown path")
     matrix_run_p.add_argument("--no-plugin-deltas", action="store_false", dest="plugin_deltas",
                               help="Do not compute paired plugin_delta artifacts")
+    add_preflight_flag(matrix_run_p)
     matrix_run_p.set_defaults(func=cmd_arms_matrix_run, plugin_deltas=True)
 
     plugin_delta_p = arms_sub.add_parser(
@@ -428,14 +439,17 @@ def register(sub, positive_int) -> None:
         help="Compare paired arms artifacts that differ only by plugin set",
     )
     cli_flags.add(plugin_delta_p, "baseline", "--baseline", required=True, dest="baseline_json",
-                  metavar="FILE", help="arms.v1 artifact for the baseline/no-plugin cell")
+                  metavar="baseline:NAME|FILE",
+                  help="arms.v1 artifact for the baseline/no-plugin cell, or baseline:NAME for the "
+                       "arms.v1 artifact of the run a runs baseline points to")
     plugin_delta_p.add_argument(
         "--plugin-json", required=True, dest="plugin_json",
         help="arms.v1 artifact for the plugin-enabled cell",
     )
     cli_flags.add(plugin_delta_p, "output", "--out", default=None, dest="out_json",
                   help="Plugin-delta JSON output path")
-    plugin_delta_p.add_argument("--out-md", default=None, dest="out_md")
+    plugin_delta_p.add_argument("--out-md", default=None, dest="out_md",
+                                help="Plugin-delta Markdown output path (default: next to the JSON output)")
     plugin_delta_p.set_defaults(func=cmd_arms_plugin_delta)
 
 
@@ -485,7 +499,7 @@ def _add_common_run_args(parser, positive_int, *, matrix_required: bool = False)
     parser.add_argument("--judge-model", default=JUDGE_MODEL_FOR_PROVIDER, dest="judge_model",
                         help=JUDGE_MODEL_HELP)
     parser.add_argument("--judge-provider", default=DEFAULT_JUDGE_PROVIDER, dest="judge_provider",
-                        choices=JUDGE_PROVIDERS)
+                        choices=JUDGE_PROVIDERS, help="Provider the judge model runs on (see --judge-model)")
     _add_judge_context(parser)
     parser.add_argument("--top-k", type=positive_int, default=5, dest="top_k",
                         help="Docs to retrieve before reranking, for doc/MCP arms (default: 5)")

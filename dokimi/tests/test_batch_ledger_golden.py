@@ -22,15 +22,15 @@ FIXED_VERSION = "2.1.0"
 # (tools, delegation) -> execution id of the built-in claude-code profile, with a fixed harness digest and
 # version. ``None``: the profile refuses that delegation for that tool mode.
 GOLDEN_CLAUDE_CODE_IDS = {
-    ("all", "native"): "e6eabec71f42",
-    ("all", "none"): "2324b5c59f99",
-    ("bash", "native"): "c8f23b20ef75",
-    ("none", "native"): "7d8aa618677b",
-    ("none", "none"): "7d8aa618677b",
-    ("read", "native"): "e9dbd28050f2",
-    ("read", "none"): "e9dbd28050f2",
-    # The `skills` tool mode (repo skill-reach) is new; the six ids above did not move.
-    ("skills", "native"): "19531943895a",
+    ("all", "native"): "1f061d28b845",
+    ("all", "none"): "e02613eed3b7",
+    ("bash", "native"): "667de028972a",
+    ("none", "native"): "153dc83c0fcd",
+    ("none", "none"): "153dc83c0fcd",
+    ("read", "native"): "eb7406f2320e",
+    ("read", "none"): "eb7406f2320e",
+    # All ids moved when CLAUDE_CODE_OAUTH_TOKEN joined env_allow (an OAuth token login reaches the agent).
+    ("skills", "native"): "39cd31df1fe4",
 }
 
 # The sample batch (the fake profile and binary of the fixture): every cell's execution record, by cell name.

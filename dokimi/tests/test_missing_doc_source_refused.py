@@ -23,7 +23,7 @@ from dokimi.commands import answers
 from dokimi.orchestrator import pipeline as pipeline_mod
 from dokimi.treatments import create_treatment
 from dokimi.treatments.arms import DocTreatment, MCPAgentTreatment
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 PREFIXES = ["local", "okf"]
 

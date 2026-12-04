@@ -261,7 +261,7 @@ def _skill_entry(root: Path, item: dict, name: str, list_shape: bool) -> SkillCa
                              source_root=root, skill=skill)
 
 
-def _manifest_tasks(data: object, manifest_path: Path) -> list[dict]:
+def manifest_tasks(data: object, manifest_path: Path) -> list[dict]:
     """Return the task objects of every suite in a parsed suites.json, or raise ValueError naming the file."""
 
     def invalid(why: str) -> ValueError:
@@ -322,7 +322,7 @@ def read_task_manifest(
         raise ValueError(f"invalid suites.json at {manifest_path}: {exc}") from exc
 
     entries: list[TaskCatalogEntry] = []
-    for item in _manifest_tasks(data, manifest_path):
+    for item in manifest_tasks(data, manifest_path):
         name = str(item.get("name") or "").strip()
         status = item.get("status")
         track = item.get("track")

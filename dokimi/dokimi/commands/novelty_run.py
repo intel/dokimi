@@ -11,7 +11,7 @@ import argparse
 import functools
 from pathlib import Path
 import sys
-from dokimi.cli_types import positive_usd
+from dokimi.cli_types import positive_int, positive_usd
 from dokimi.commands.cache_dir import usable_cache_dir  # noqa: F401 - re-exported for the novelty commands
 
 
@@ -44,7 +44,17 @@ def add_spend_cap(parser: argparse.ArgumentParser) -> None:
                              "all roles together; calls in flight can overshoot it). A call "
                              "with no known price also stops it; a reply replayed from "
                              "DOKIMI_RESPONSE_CACHE counts $0, so a stopped run can be resumed "
-                             "under the same cap. Default: no cap")
+                             "under the same cap. Refused before any call on a CLI provider "
+                             "(claude-cli, codex-cli), which reports no price: use --max-calls. "
+                             "Default: no cap")
+    add_call_cap(parser)
+
+
+def add_call_cap(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--max-calls", type=positive_int, default=None, dest="max_calls", metavar="N",
+                        help="Stop the run before its (N+1)th model call, all roles together. Needs no "
+                             "price, so it caps a CLI provider (claude-cli, codex-cli) too; a reply "
+                             "replayed from DOKIMI_RESPONSE_CACHE does not count. Default: no cap")
 
 
 def add_judge2_args(parser: argparse.ArgumentParser, providers) -> None:
@@ -121,7 +131,7 @@ def add_panel_args(parser: argparse.ArgumentParser) -> None:
 def panel_clients(args: argparse.Namespace, make_client) -> tuple:
     """Clients for the judges after the first ``--judge`` (the first is the judge client)."""
     from dokimi.novelty.cost import judge_refs
-    from dokimi.utils import InputError
+    from dokimi.files import InputError
 
     try:
         refs = judge_refs(args)

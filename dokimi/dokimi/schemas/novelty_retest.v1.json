@@ -37,6 +37,11 @@
       "minLength": 1,
       "description": "The envelope: the dokimi version that saved this file. Absent from files saved before the envelope."
     },
+    "dokimi_commit": {
+      "type": ["string", "null"],
+      "pattern": "^[0-9a-f]{40}(?![\\s\\S])",
+      "description": "The envelope: the commit of the dokimi that saved this file (the PEP 610 record of a VCS install, else the HEAD of a source checkout); null when none is known, as for an install from an index. Absent from files saved before the envelope."
+    },
     "scoring": {
       "enum": [
         "lenient",

@@ -81,6 +81,11 @@ python cli.py tools preference --groups groups.json \
   --model anthropic/claude-haiku-5-5 --reps 3 --out pref.json
 ```
 
+`--out-dir DIR` runs the probe in a run directory of its own: `run.json`, a
+plan with one cell per call, a `result.v1.json` that a stop or the spend cap
+still leaves, and the artifact as `tool_preference.v1.json`; `--out` is then a
+copy only when given ([Run directories](run-directories.md#tools-preference)).
+
 `--max-usd` caps the spend: once the priced calls have spent it, no new
 call starts. The calls not run are kept as `skipped`, left out of the summary
 (`n_skipped`), and the command exits 3. Calls already in flight finish, so the
@@ -102,7 +107,7 @@ the defaults filled in) and a `summary`:
 
 | field | meaning |
 | --- | --- |
-| `factor_effects.<factor>` | treated twin's choice share minus the same tool's share at the same position in the baseline; mean over groups, 95% bootstrap CI that resamples groups |
+| `factor_effects.<factor>` | treated twin's choice share minus the same tool's share at the same position in the baseline; mean over groups, 95% Student-t CI over the groups (clipped to [-1, 1]; a percentile bootstrap of the groups without SciPy) |
 | `first_twin_share_baseline` | share of the first-listed twin when both are neutral; 0.5 is no position bias |
 | `pair_outcomes.both_twins` | share of first turns that called both twins in parallel (counted as 0.5 for each twin in the shares above) |
 | `pair_outcomes.distractor`, `.none` | first turns that took a wrong tool, or no tool |

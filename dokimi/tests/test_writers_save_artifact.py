@@ -47,7 +47,7 @@ def _cli(monkeypatch, *argv: str) -> int:
 def _saved(path: Path, kind: str) -> dict:
     """The file, after checking it leads with its schema_version and the envelope and loads as ``kind``."""
     data = json.loads(path.read_text(encoding="utf-8"))
-    assert list(data)[:3] == ["schema_version", "run_id", "dokimi_version"]
+    assert list(data)[:4] == ["schema_version", "run_id", "dokimi_version", "dokimi_commit"]
     assert (data["schema_version"], data["run_id"], data["dokimi_version"]) == \
         (artifacts.SCHEMA_VERSIONS[kind], RUN, __version__)
     assert load_artifact(kind, path) == data
@@ -319,10 +319,10 @@ def test_the_sidecar_nulls_a_question_text_that_is_not_text_and_keeps_a_blank(tm
 
 def test_a_sidecar_the_schema_refuses_is_kept_as_rejected_and_exits_1(tmp_path, monkeypatch, capsys):
     """An answer that is not text (a writer bug) is refused; the markdown report is already written."""
-    from dokimi.report import eval_report
+    from dokimi.report import eval_io
 
     answer = SimpleNamespace(answer=lambda _condition: SimpleNamespace(text=7))
-    monkeypatch.setattr(eval_report, "answers_by_id", lambda _path: {"q1": answer})
+    monkeypatch.setattr(eval_io, "answers_by_id", lambda _path: {"q1": answer})
     out = tmp_path / "lib_full.md"
     assert _cli(monkeypatch, "report", "eval", "--product", "lib", "--eval", str(_eval_file(tmp_path)),
                 "--out", str(out)) == 1

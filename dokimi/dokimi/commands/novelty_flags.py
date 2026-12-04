@@ -22,7 +22,7 @@ from dokimi.defaults import (
     DEFAULT_JUDGE_PROVIDER,
 )
 from dokimi.llm import ANSWER_PROVIDERS as PROVIDERS
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 if TYPE_CHECKING:
     from dokimi.novelty.tiers import RunSettings

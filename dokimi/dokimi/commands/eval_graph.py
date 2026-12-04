@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NoReturn
 
 from dokimi.exit_codes import EXIT_FAILURE
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 if TYPE_CHECKING:
     from dokimi.novelty.client import LLMClient
@@ -176,7 +176,7 @@ def cmd_eval_graph(args: argparse.Namespace) -> None:
     out = Path(args.out)
     name, description = _preflight(out, args.skill)
     provider, model = _provider_and_model(args)
-    client = LLMClient(model=model, provider=provider, role="graph", cap=spend_cap(args),
+    client = LLMClient(model=model, provider=provider, role="graph", cap=spend_cap(args, provider),
                        output_limit_configurable=False)
     graph, unmetered = _author(name, description, args, client)
     if not graph.nodes:

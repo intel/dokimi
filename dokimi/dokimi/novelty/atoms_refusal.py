@@ -19,6 +19,7 @@ def has_visible_text(message: str) -> bool:
 _STOPS = {
     "no_price": ("a call with no known price stopped the run", "Drop --max-usd to run unmetered"),
     "permanent_error": ("a permanent provider error stopped the run", "Fix the error and rerun"),
+    "call_cap": ("--max-calls stopped the run", "Rerun with a higher --max-calls, or without the cap"),
 }
 
 
