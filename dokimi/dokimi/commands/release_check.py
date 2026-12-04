@@ -16,7 +16,7 @@ from dokimi.artifacts import _write_target, load_artifact, save_artifact, stamp
 from dokimi.atomic_write import publishes_by_rename, tmp_sibling
 from dokimi.commands._output import exit_on_unwritable
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 
 def _same_file(left: Path, right: Path) -> bool:
