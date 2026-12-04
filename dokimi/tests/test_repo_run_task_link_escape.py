@@ -62,7 +62,8 @@ def test_unselected_external_task_link_is_still_refused(tmp_path: Path) -> None:
     content, manifest = _exported_eval(root, tmp_path)
     with pytest.raises(TaskPathEscapeError, match="path escapes the repository"):
         load_tasks(content, manifest, ["fix_add"], check_keys=False)
-    assert not (content / "tasks/broken/task.json").exists()
+    assert (content / "tasks/broken/task.json").is_symlink()
+    assert outside.read_text(encoding="utf-8") == "{}"
 
 
 def test_unselected_dangling_external_task_link_is_still_refused(tmp_path: Path) -> None:
@@ -76,7 +77,9 @@ def test_unselected_dangling_external_task_link_is_still_refused(tmp_path: Path)
     content, manifest = _exported_eval(root, tmp_path)
     with pytest.raises(TaskPathEscapeError, match="path escapes the repository"):
         load_tasks(content, manifest, ["fix_add"], check_keys=False)
-    assert not (content / "tasks/broken/task.json").exists()
+    exported_link = content / "tasks/broken/task.json"
+    assert exported_link.is_symlink()
+    assert exported_link.readlink() == tmp_path / "missing.json"
 
 
 def test_task_file_link_within_eval_tree_keeps_task_directory(tmp_path: Path) -> None:
@@ -222,4 +225,3 @@ def test_run_refuses_task_json_symlink_outside_repository(
     assert "path escapes the repository" in output, output
     assert run.returncode == 2, output
     assert not (batch / "_eval/content/tasks/fix_add/task.json").exists()
-)
