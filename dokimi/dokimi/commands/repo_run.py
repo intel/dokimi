@@ -84,6 +84,7 @@ def _context(args: argparse.Namespace, out: Path, source, pin: bool = False):
 
     tree = open_source(source, cache_dir_from_args(args))
     manifest = manifest_for_tree(tree, args)
+    _check_task_json_links(tree, manifest)  # refuse task.json symlinks that leave the source repository
     require_runnable(manifest)
     if manifest.image is None:
         raise ValueError(f"{manifest.path} declares no `image`; entry points and agents run in it")
@@ -132,6 +133,24 @@ def _context(args: argparse.Namespace, out: Path, source, pin: bool = False):
     ctx = EvalContext(manifest=manifest, git_dir=git_dir, content_dir=content, image=image, runner=runner,
                       caches=caches, source_dir=source_dir, entry_timeout_s=args.grade_timeout, suite=suite)
     return ctx, tree
+
+
+def _check_task_json_links(tree, manifest) -> None:
+    """Refuse task.json links that resolve outside the source repository before exporting eval_dir.
+
+    The export preserves symlinks. Reading task.json from the exported copy would otherwise follow
+    an absolute link on the host and could copy arbitrary local data into the batch artifacts.
+    """
+    _eval_dir, tasks = manifest.run_paths()
+    for rel in tree.files():
+        parent = rel.rpartition("/")[0]
+        if not rel.endswith("/task.json") or parent.rpartition("/")[0] != tasks:
+            continue
+        try:
+            tree.resolve(rel)
+        except SourceArgumentError as exc:
+            if str(exc).startswith("path escapes the repository:"):
+                raise InputError(str(exc)) from exc
 
 
 def _suite_bases(args: argparse.Namespace, tree, content: Path, manifest: RepoManifest, cache_dir: Path | None):
