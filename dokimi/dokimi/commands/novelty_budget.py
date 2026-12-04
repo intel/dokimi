@@ -92,6 +92,7 @@ def replay_hint(reason: str = "spend_cap") -> str:
     if response_cache_active():
         rerun = ("a higher --max-usd" if reason == "spend_cap"
                  else "the error fixed," if reason == "permanent_error"
+                 else "a higher --max-calls" if reason == "call_cap"
                  else "the model priced, or without --max-usd,")
         return (f". Rerun with {rerun} and the same {RESPONSE_CACHE_ENV}: the calls "
                 "already paid for replay at $0 (a cut-off or unusable reply is asked again)")
@@ -209,7 +210,7 @@ def run_estimate(args: argparse.Namespace, settings, text: str, estimate_usd) ->
     from dokimi.novelty import cost
     from dokimi.novelty.measure import parse_arms
     from dokimi.novelty.spans import segment
-    from dokimi.utils import InputError
+    from dokimi.files import InputError
 
     try:
         arms = parse_arms(args.arms)

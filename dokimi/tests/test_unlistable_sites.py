@@ -26,7 +26,7 @@ from dokimi.repos.conformance import scenarios_of
 from dokimi.skills.formats import detect_skill_packages
 from dokimi.skills.loader import _not_listed_as_resource, load_skill
 from dokimi.treatments.factory import create_treatment
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 FRONTMATTER = "---\nname: demo\ndescription: A demo skill.\n---\nBody.\n"
 

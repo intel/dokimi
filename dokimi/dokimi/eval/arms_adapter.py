@@ -41,7 +41,7 @@ from dokimi.records import (
     ASK, BASELINE, CONTEXT, KNOWLEDGE_INTENT, PAIRED_INTENT, Answer, Record, RecordError, Run, arm_scores, knowledge_only,
     read, record,
 )
-from dokimi.utils import same_evaluator
+from dokimi.model_names import same_evaluator
 
 logger = logging.getLogger(__name__)
 

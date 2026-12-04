@@ -20,7 +20,7 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any, Optional
 
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 #: The statuses a row can have. Only ``ok`` rows are measured and kept by a resumed run.
 STATUSES = ("ok", "partial", "error")
@@ -58,7 +58,7 @@ def has_measure(measured: Mapping[str, Any]) -> bool:
 
 def make_row(*, key: str, name: str, path: str, skill_sha256: Optional[str], status: str,
              settings: dict, version: str, bundle_instance: int = 0, usd: float = 0.0, calls: int = 0,
-             reason: Optional[str] = None, message: Optional[str] = None,
+             unpriced_calls: int = 0, reason: Optional[str] = None, message: Optional[str] = None,
              measured: Optional[dict] = None, novelty_json: Optional[str] = None) -> dict:
     """One skill's row: its identity and digest, what the run paid, and its measure when it has one."""
     if status not in STATUSES:
@@ -72,6 +72,8 @@ def make_row(*, key: str, name: str, path: str, skill_sha256: Optional[str], sta
     }
     if bundle_instance:
         row["bundle_instance"] = bundle_instance
+    if unpriced_calls:
+        row["unpriced_calls"] = unpriced_calls  # paid calls that reported no price: `usd` is only the priced part
     if measured is not None:
         row.update(measured)
     return row
@@ -313,6 +315,8 @@ def summarize(rows: list[dict], strata: Optional[Mapping[str, str]] = None, *,
         "strata": None,
         "ranking": ranking(rows, kept=latest.values()),
     }
+    if unpriced := sum(r.get("unpriced_calls", 0) for r in rows):
+        summary["unpriced_calls"] = unpriced  # `usd` then covers the priced calls only
     if strata is not None:
         groups: dict[str, list[dict]] = {}
         for row in measured:
@@ -331,8 +335,11 @@ def _interval(block: Optional[dict]) -> str:
 def summary_lines(summary: dict[str, Any]) -> list[str]:
     """The summary as text: the already-known share first, then one line per stratum."""
     counts = summary["counts"]
-    head = (f"# novelty sweep: {counts['ok']} measured, {counts['partial']} partial, "
-            f"{counts['error']} error; ${summary['usd']:.2f} spent")
+    spent = f"${summary['usd']:.2f} spent"
+    if summary.get("unpriced_calls"):
+        spent = (f"${summary['usd']:.2f} on priced calls, and {summary['unpriced_calls']} call(s) with no known "
+                 "price: the spend is not known")
+    head = f"# novelty sweep: {counts['ok']} measured, {counts['partial']} partial, {counts['error']} error; {spent}"
     lines = [head]
     overall = summary["overall"]
     if overall is None:

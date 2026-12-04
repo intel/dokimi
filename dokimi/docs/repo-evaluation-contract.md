@@ -940,6 +940,8 @@ failed the task, and on a task with `score` that is a failed run with score
 | `dokimi:review_seeds` | `manifest.json` (`manifest`); oracle answer `oracle.json` (`oracle_answer`), a list of findings | `null`; for a manifest with no seeds (a clean-diff control), `true` when no finding is `blocker` or `major` | `n_findings`, `n_severe`, `n_decoys`, `unmatched`, `recall` (`null` with no seeds) | `seeds_hit`, `decoys_flagged`, `recall_by_class` (`"hit/total"`) |
 | `dokimi:review_replay` | `gold.json` (`gold`); `task.json` `window`, default 5 | `null` (score-only) | `n_findings`, `n_severe`, `n_threads`, `recall` (= `recall_all`), `recall_addressed`, `precision_proxy` | `threads_hit`, `matches`, `recall_by_kind`, `decoys_flagged` (always `[]`) |
 | `dokimi:hidden_tests` | `hidden/` (the hidden files at their repository paths) and an optional `reference/`; the task's own fields `hidden_tests` (the files `entry_points.test` runs), `hidden_files` (the files copied in, default `hidden_tests`) and `reference_deleted` | `true` when the test command exited 0, did not time out, and its report holds a test case and every one passed (a skipped one fails it), else `false` | `n_tests`, `n_passed`, `n_failed`, `n_errors`, `n_skipped`, `pass_share` (passed over all the cases, skipped ones included; `0` when there is none, so a run that broke the test command counts, §4.2), `tests_rc`, `tests_timed_out` | `not_passed` (the first 50 failed, errored or skipped cases, `classname::name`), `report` (why no case was read) |
+| `dokimi:command` | none: the task's own fields `commands`, `regression`, `cleanup` (argv lists, §4.5 below), `hidden_files`, `artifact` (a workspace glob), `root_cause`, `forbid_commands` (words), `answer_must_contain` (strings), `oracle_answer`, `oracle_patch` or `setup_patch(es)` | `true` when every `commands` argv exited 0 without a timeout, `artifact` (when given) matches a regular file in the run, no `forbid_commands` word ran in the agent's trace and every `answer_must_contain` string is in the final answer; else `false` | `commands_pass`, `regress_pass` (`null` without `regression`), `strict_pass`, `artifact_ok`, `forbidden_run`, `answer_ok`, `root_cause_fixed`, `n_commands`, `n_timed_out` | `run` (per group: `name`, `argv`, `rc`, `timed_out`), `artifact` (the path found) |
+| `dokimi:mutation` | the task's own fields `package` (a package or a list), `oracle_targets` (Bazel labels), `min_kill` (default 0.6), `mutants` (task-relative patch files, default `mutants/*.patch`), and `oracle/` (the reference tests; a `*.oracle` file is stored without the suffix) | `true` when the agent's targets pass on the pristine library, no step was left unfinished and `kill_rate` is at least `min_kill` | `baseline_pass`, `kill_rate`, `n_mutants`, `n_killed`, `n_build_error`, `n_apply_error`, `incomplete`, `targets`, `authored_files`, `src_modified`, `n_tests`, `diff_lines` | `mutants` (per mutant: `rc`, `killed`, `build_error`, `apply_error`), `survived`, `why` |
 | `dokimi:graph_enum` | `gold.json` (`gold`): `answer_key` (`files`, `functions` or `classes`), `gold`, `exclude`, `accepted` (§4.7) | `null` (score-only); `false` with `parse_error: true` and every metric 0 when the answer has no list under the key | `f1`, `recall`, `precision`, `n_gold`, `n_answer`, `n_false_positive` | `missed`, `false_positive`, `accepted_extra` (first 50 each) |
 | `dokimi:typecheck` | none: the task's own fields `tool` (`mypy`), `mypy_version` (the image's mypy, exactly; `version` only as a deprecated fallback), `paths` (workspace-relative files) | `true` when no error is reported on a listed file, every listed file exists, and nothing silences mypy, else `false` | `n_errors`, `n_missing`, `n_suppressions`, `n_files` | `errors` (first 50, `file:line: message [code]`, and each silenced spot), `missing`, `tool`, `tool_version` |
 
@@ -1049,6 +1051,42 @@ review thread of a merged PR, anchored on a line of the reviewed revision.
   non-defects, so neither is a verdict.
 - The oracle answer is one finding per thread, at its anchor.
 - `eval tasks generate --from replay` writes these tasks from recorded review threads (§4.6).
+
+`dokimi:command` grades by running the task's own argv lists, with no repository entry point. The task
+names `commands` (a non-empty list of `{"argv": [...], "name"?}`), and may name `regression` (run after
+the commands, reported as `regress_pass`) and `cleanup` (run last, not graded). Before any of them, the
+framework copies `hidden_files` from `hidden/` into the workspace, as `dokimi:hidden_tests` does; a hidden
+BUILD file is stored as `hidden/<path>.oracle` so that the eval tree holds no Bazel package. All the argv lists
+run in one idle container (one per grade, so a server an argv starts, such as Bazel's, serves the next). Each argv
+is one `docker exec` into it, under `timeout -k 10 <entry timeout>`, with stdin at `/dev/null`, its output in
+`commands/<group>-<n>.out` and `.err`. The exit status is the one the host gets from that `docker exec`, not
+anything the agent's code writes: the run directory's framework files (`events.jsonl` among them) are moved out of
+the run directory while the steps run, so the agent's code cannot forge a record. A step the host gives up on is a
+timed-out result. Every group runs whatever an earlier argv exited with; the host writes `commands.json`
+(`{"problem", "groups"}`) from those results. An argv is a list of words, not a
+shell line: nothing is expanded or substituted in it. `forbid_commands` names command words (such as `bazel`) that
+the agent's own trace (`events.jsonl`) must not show in executable position. The host compares literal
+executable basenames, including inside literal `sh -c` and `bash -lc` scripts, accounts for shell quoting
+and common wrappers, and skips denied events. `answer_must_contain` lists
+strings that the agent's final answer must contain; `oracle_answer` is the answer the oracle writes. `artifact` is
+a workspace-relative glob that must match a regular file that resolves inside the run directory. Before the oracle
+runs, the host applies `oracle_patch` with `git apply`, or reverses the `setup_patch` files when there is none; a
+patch that does not apply fails the oracle.
+
+`dokimi:mutation` grades a test-writing task: the agent's tests must pass on the pristine library and fail on
+each seeded bug (`mutants`). The agent's final answer ends with a fenced block `{"targets": [...]}`. The host
+copies the workspace's recorded `start_sha` to a disposable tree, then overlays changed test and build files.
+Test files include paths under `test/` or `tests/` and names ending in `_test.cpp` or `_test.cc`. Build files
+include `BUILD`, `BUILD.bazel`, and `.bzl` files. The baseline and each mutant start from separate writable
+copies in separate container sessions. Image caches explicitly configured by the manifest are shared.
+The sessions have the disposable workspaces without `.git` or access to
+the task's mutant files. The host streams each patch to `git apply` in the mutant session. A test that
+compares the library's bytes can still distinguish a mutated tree from the baseline. A patch that does not
+apply is an error in the task. Applicability is checked once the targets pass on the pristine library.
+`eval check` requires at least one mutant patch and reference files under `oracle/`. A mutant that
+does not build is a `build_error`, and one whose test run exits 3 is killed. An unsuccessful apply or
+revert ends the sequence and leaves the grade incomplete. Zero applicable mutants never
+pass. The oracle copies `oracle/` into the workspace and answers with `oracle_targets`.
 
 ### 4.6 Replay tasks from review threads
 
@@ -1829,8 +1867,17 @@ per scenario).
     - `not_loaded`;
     - `error`: the scenario produced no usable answer: no answer, a non-zero
       exit, or an error result.
+
+- A model can miscopy a token (`RC FD1CA3`, `RC3E71A` for `RCB3E71A`, leading
+  characters dropped). A miscopy that is one edit from exactly one unreported
+  token of the run (a space, a dropped, a wrong or two swapped characters), or
+  is its last four or more characters, counts as that token; one that fits two
+  tokens, or none, does not. The record gets `misread` (what the answer said)
+  and the scenario `recovered`. Measured on Haiku 5.5: every `truncated` cell on
+  seven repositories (21) was a miscopy.
 - Each scenario also records:
-    - `unknown`: tokens the model reported that were never seeded;
+    - `unknown`: tokens the model reported that were never seeded, not counting
+      one that was recovered as a miscopy of a seeded token;
     - `prose`: words besides tokens. A lead-in line of at most 12 words ending
       in `:` before the tokens (the first non-empty line, when a later line holds
       a token) is not counted. A high count usually means an explanation or a
