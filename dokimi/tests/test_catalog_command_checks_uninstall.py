@@ -47,9 +47,10 @@ def test_many_installs_removals_and_npx_calls_stay_linear(monkeypatch):
     script = "".join(f"npm install pkg{i}\nnpm uninstall other{i}\nnpx tool{i}\n" for i in range(n))
     calls = []
     real = command_dirs.provided
-    monkeypatch.setattr(command_dirs, "provided", lambda *a: calls.append(1) or real(*a))
+    monkeypatch.setattr(command_dirs, "provided", lambda *a: calls.append(len(a[2])) or real(*a))
     found = _findings_in([("run.sh", script)])
-    assert len(calls) <= n
+    assert len(calls) == n
+    assert max(calls) <= 1  # one entry per directory, not every install so far
     assert any("npx tool" in msg for _, msg in found), found
 
 
