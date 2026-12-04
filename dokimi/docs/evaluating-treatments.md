@@ -641,9 +641,10 @@ transcript's `Skill` calls, and the output's `skill_selection_summary` is scored
 same code as the `skill-catalog:` arm, one column per trial. `max_turns_hit` counts every run
 that ended on `--max-turns`, whether or not it had called a `Skill` (one that had keeps that
 call as its choice and is scored as a load), and `max_turns_no_load` counts only those without a
-`Skill` call, which are scored as no load: the runs the cap may have affected. No run is repeated
+`Skill` call, which are scored as no load: the runs the cap may have affected. When more than 10% of all runs are of that kind, `status` is
+`suspect: turn limit` and a warning asks for a higher `--max-turns` (default 8). No run is repeated
 with more turns, so neither count shows whether the cap changed a result. The command exits 1 when Claude Code
-did not list a catalog skill (`not_listed`; `status` is then `invalid: skill not listed`, and the labelled results are still written). When no run listed any skill, `not_listed`
+did not list a catalog skill (`not_listed`; `status` is then `invalid: skill not listed`, and the labelled results are still written). A skill in a top-level directory of another name that Claude Code lists by that directory's name is offered: it is not in `not_listed`, it is recorded in `listed_as_folder` (skill to directory name) with a warning, and a load under the directory's name is scored as a load of the skill. A nested skill, or a directory named like another catalog skill, is not an alias. When no run listed any skill, `not_listed`
 stays empty and a warning on stderr says it was not checked. A trigger set with no
 labelled query exits 2 before any run. Before the labelled queries, one explicit run
 (`Use the <skill> skill.`, for the `--target` skill or the alphabetically first skill name of the
