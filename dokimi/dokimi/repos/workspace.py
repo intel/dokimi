@@ -60,7 +60,7 @@ from .guidance_format import FORMATS
 from .guidance_history import arm_rev_history, record_imports
 from .harness_profile import HarnessProfile
 from .manifest import RepoManifest, is_within, match_glob, task_key_problems
-from .overlay_paths import overlay_targets, path_hits, supplies_a_file
+from .overlay_paths import check_removable, overlay_targets, path_hits, supplies_a_file
 from .overlays import overlay_names, overlay_of
 from .skill_dirs import only_empty_dirs
 from .source import (GitTree, RepoSource, RepoTree, SourceError, cache_path, clone_once, default_cache_dir,
@@ -614,15 +614,6 @@ def _refuse_dangling(ws: Path, tracked: list[str], listed: set[str], gone: set[P
                             "the base would dangle")
 
 
-def _check_removable(ws: Path, targets: dict[Path, str]) -> None:
-    """Refuse a removal that leaves the base without a file, or that would remove a directory."""
-    if not supplies_a_file(ws, "AGENTS.md"):  # the base is kept too, so it must supply a file as well
-        raise PrepError("guidance:overlay: AGENTS.md does not resolve to a usable file in the workspace")
-    for canon, rel in targets.items():  # all checks before the first unlink: a refusal leaves the workspace as it was
-        if canon.is_dir() and not canon.is_symlink():
-            raise PrepError(f"guidance:overlay: {rel} is a directory, not an overlay file")
-
-
 def _apply_overlay(ws: Path, tracked: list[str], own: str) -> tuple[list[str], dict[str, Any]]:
     """Remove the overlays of other agents, keeping the base ``AGENTS.md`` and the ``own`` overlay; refused without
     either (the arm's cell would be the base alone, or an overlay with no base to sit beside)."""
@@ -631,7 +622,7 @@ def _apply_overlay(ws: Path, tracked: list[str], own: str) -> tuple[list[str], d
     targets = overlay_targets(ws, listed)
     if targets:  # the walk is only needed when some overlay is removed
         _refuse_dangling(ws, tracked, set(listed), set(targets))
-    _check_removable(ws, targets)
+    check_removable(ws, targets)
     # Each canonical path has real directories only as its parents, so removing one leaves the others valid, whatever
     # order the aliases sort in (a name under a link is unlinked by its canonical path, not through the link)
     for canon in targets:
