@@ -18,8 +18,8 @@ refuted experiment stays findable from the idea it tested.
     python scripts/research_register.py render > map.md
 
 ``check`` exits 1 when a record breaks its schema, sits under the wrong path,
-points at a missing record or one of the wrong type, or cites a retracted
-experiment. ``export`` writes every record plus the reference edges and an idea
+points at a missing record or one of the wrong type, cites a retracted
+experiment, or has a comment after an unquoted value in its front matter. ``export`` writes every record plus the reference edges and an idea
 tree grouped by map theme. ``render`` turns that tree into the plans-and-research
 map: a Mermaid mindmap and a table, as Markdown.
 """
@@ -81,6 +81,16 @@ class Record:
         return str(self.fields.get("type", ""))
 
 
+def _comment_after_value(front: str) -> int | None:
+    """The 1-based line of ``front`` where a comment follows an unquoted value, as ``#1492`` after a word does."""
+    lines = front.split("\n")
+    for token in yaml.scan(front, Loader=yaml.SafeLoader):
+        if isinstance(token, yaml.ScalarToken) and token.plain:
+            if lines[token.end_mark.line][token.end_mark.column:].lstrip().startswith("#"):
+                return token.end_mark.line + 1
+    return None
+
+
 def parse(path: Path) -> Record:
     text = path.read_text(encoding="utf-8")
     if not text.startswith("---\n") or "\n---\n" not in text[4:]:
@@ -89,6 +99,9 @@ def parse(path: Path) -> Record:
     fields = yaml.safe_load(front)
     if not isinstance(fields, dict):
         raise ValueError(f"{path}: front matter is not a mapping")
+    if (line := _comment_after_value(front)) is not None:  # +1: the file's first line is the opening ---
+        raise ValueError(f"{path}:{line + 1}: ' #' after a value starts a YAML comment, which drops the rest "
+                         "of the line: quote the value")
     # YAML reads an unquoted 2026-10-14 as a date; the schema wants the string.
     fields = {k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in fields.items()}
     return Record(fields, _HEADER.sub("", body).strip(), path)

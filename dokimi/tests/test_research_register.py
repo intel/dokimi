@@ -144,6 +144,32 @@ def test_public_repo_links_pass(root: Path) -> None:
     assert rr.main(["--root", str(root), "check"]) == 0
 
 
+@pytest.mark.parametrize(("kind", "rid", "front", "line"), [
+    ("experiment", "X003", "title: Run of #12 at its parent\nidea: I001\nhypothesis: H\noutcome: planned\n", 5),
+    ("experiment", "X003", "title: T\nidea: I001\nhypothesis: H\noutcome: planned  # until the window ends\n", 8),
+    ("finding", "F002", "title: F\nexperiments:\n- X001  # the first run\nconfidence: med\n", 7),
+])
+def test_comment_after_value_fails(root: Path, capsys: pytest.CaptureFixture[str],
+                                   kind: str, rid: str, front: str, line: int) -> None:
+    # docs/research-register.md: YAML drops the rest of a line after ' #', so check refuses it.
+    _write(root, kind, rid, front)
+    assert rr.main(["--root", str(root), "check"]) == 1
+    out = capsys.readouterr().out
+    assert f"{rid}.md:{line}: ' #' after a value starts a YAML comment" in out
+    assert "quote the value" in out
+
+
+def test_quoted_value_keeps_its_hash(root: Path) -> None:
+    # docs/research-register.md refuses only a ' #' after an unquoted value: a comment after a quoted
+    # value, or on a line of its own, drops nothing.
+    _write(root, "experiment", "X003",
+           "title: \"Run of #12 at its parent\"\n# planned before the window\nidea: I001\n"
+           "hypothesis: 'H, as #12 said'  # see the issue\noutcome: planned\n")
+    assert rr.main(["--root", str(root), "check"]) == 0
+    record = rr.parse(root / "records" / "experiment" / "X003.md")
+    assert (record.fields["title"], record.fields["hypothesis"]) == ("Run of #12 at its parent", "H, as #12 said")
+
+
 def test_duplicate_id_fails(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
     (root / "records" / "idea" / "I001.md").rename(root / "records" / "idea" / "copy.md")
     _write(root, "idea", "I001", "title: Again\ntheme: O\nquestion: Q?\nstatus: open\n")
