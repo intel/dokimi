@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import json
 import sys
 from pathlib import Path
@@ -16,6 +15,7 @@ from dokimi.commands import eval_coverage, eval_graph
 from dokimi.llm import ANSWER_PROVIDERS
 from dokimi.cli_types import non_negative_int
 from dokimi.defaults import (
+    ANSWERER_METHOD_VERSION,
     DEFAULT_CONCURRENCY,
     DEFAULT_JUDGE_MODEL,
     DEFAULT_JUDGE_PROVIDER,
@@ -28,7 +28,9 @@ from dokimi.eval.judge_validity import DEFAULT_MIN_ACCURACY, NoUsablePairs
 from dokimi import cli_flags
 from dokimi.commands._output import save_artifact_or_exit
 from dokimi.exit_codes import EXIT_INCONCLUSIVE
-from dokimi.utils import InputError, warn_judge_independence, warn_recorded_self_judge
+from dokimi.files import InputError
+from dokimi.model_names import warn_judge_independence, warn_recorded_self_judge
+from dokimi.commands._shared import require_ragas, run_ragas_eval
 
 
 _warn_judge_independence = warn_judge_independence
@@ -41,44 +43,6 @@ def _load_answers(path: str):
     return load(path, section="answers")
 
 
-def _require_ragas() -> None:
-    """Exit before any model call when the ragas extra is not installed."""
-    if importlib.util.find_spec("ragas") is None:
-        sys.exit("RAGAS meta-evaluation needs the ragas extra: pip install 'dokimi[ragas]'")
-
-
-def _run_ragas_eval(answers, output_path, args) -> None:
-    """Run RAGAS meta-evaluation and save results alongside answers."""
-    from dokimi.eval.question_text import EmptyQuestionError
-    from dokimi.eval.ragas_eval import RagasEvaluator
-
-    ragas_model = getattr(args, "ragas_model", DEFAULT_JUDGE_MODEL)
-    ragas_provider = getattr(args, "ragas_provider", DEFAULT_JUDGE_PROVIDER)
-
-    print(f"\n🔍 Running RAGAS meta-evaluation ({ragas_provider}/{ragas_model})...")
-    try:
-        evaluator = RagasEvaluator(
-            llm_model=ragas_model,
-            provider=ragas_provider,
-        )
-        result = evaluator.evaluate(answers, include_without_docs=True)
-
-        # Save ragas results alongside answers
-        ragas_path = output_path.with_name(output_path.stem + "_ragas.json")
-        payload = {**result.to_dict(), "ragas_model": f"{ragas_provider}/{ragas_model}"}
-        save_artifact_or_exit("ragas", payload, ragas_path, code=2)
-
-        print(result.format_summary())
-        print(f"✅ Saved RAGAS results to {ragas_path}")
-
-    except EmptyQuestionError:
-        raise  # a bad input record is a refusal, not a RAGAS failure: cli.main reports it (exit 2)
-    except ImportError as exc:
-        sys.exit(f"RAGAS meta-evaluation was requested but cannot run: {exc}")
-    except Exception as exc:  # noqa: BLE001 - RAGAS is an optional extra pass; its failure is printed
-        print(f"\n⚠️  RAGAS evaluation failed: {exc}")
-
-
 def _print_left_out(rows: list, valid: list) -> None:
     """The mean covers only the questions in `valid`; say how many it leaves out, so it is not read as the whole set."""
     left_out = len(rows) - len(valid)
@@ -89,6 +53,28 @@ def _print_left_out(rows: list, valid: list) -> None:
 def _stop_of(answers_meta) -> dict:
     """The answers file's ``terminated`` block for the eval's ``run_metadata``: the report then says the run stopped."""
     return {"terminated": answers_meta["terminated"]} if answers_meta.get("terminated") else {}
+
+
+def _print_panel_summary(results: list) -> None:
+    """The context arm's own quality, not a comparison. Ask questions have their own rubric: counted, not averaged."""
+    from dokimi.records import ASK, CONTEXT, records
+
+    all_rows = list(records(results, kind="evaluations"))
+    rows = [r for r in all_rows if r.expected_outcome != ASK]
+    if len(rows) != len(all_rows):
+        print(f"Ask questions left out (graded by the ask rubric): {len(all_rows) - len(rows)}")
+    valid = [r.scores[CONTEXT] for r in rows if r.score(CONTEXT) is not None]
+    if valid:
+        mean_score = sum(s.aggregate or 0 for s in valid) / len(valid)
+        # A question judged by one panelist has no spread, so no agreement score.
+        agreed = [s.agreement for s in valid if s.agreement is not None]
+        flagged = sum(1 for s in valid if s.raw.get("disagreement_flag", False))
+        print(f"\n{'─'*50}")
+        print(f"Panel score (context arm): {mean_score:.1f}/100")
+        print("Mean agreement score:     " + (f"{sum(agreed) / len(agreed):.3f}  (1.0 = perfect)"
+                                               if agreed else "n/a"))
+        print(f"Disagreement flags:       {flagged}/{len(valid)} questions")
+    _print_left_out(rows, valid)
 
 
 def cmd_eval_panel_score(args: argparse.Namespace) -> None:
@@ -125,12 +111,13 @@ def cmd_eval_panel_score(args: argparse.Namespace) -> None:
     answer_model = run.meta.get("model", "unknown")
     answer_provider = run.meta.get("provider", "unknown")
     if answer_model != "unknown" and answer_provider != "unknown":
-        for cfg in judges:
+        # one warning per judge model: the roles of the default panel share one
+        for judge_provider, judge_model in dict.fromkeys((cfg.provider, cfg.model) for cfg in judges):
             _warn_judge_independence(
                 answer_provider=answer_provider,
                 answer_model=answer_model,
-                judge_provider=cfg.provider,
-                judge_model=cfg.model,
+                judge_provider=judge_provider,
+                judge_model=judge_model,
                 context="eval score panel",
             )
 
@@ -149,22 +136,7 @@ def cmd_eval_panel_score(args: argparse.Namespace) -> None:
     except OSError as exc:
         raise InputError(f"cannot write {output_path}: {exc.strerror or exc}") from exc
 
-    # Summary: the context arm's own quality, not a comparison.
-    from dokimi.records import CONTEXT, records
-
-    rows = list(records(results, kind="evaluations"))
-    valid = [r.scores[CONTEXT] for r in rows if r.score(CONTEXT) is not None]
-    if valid:
-        mean_score = sum(s.aggregate or 0 for s in valid) / len(valid)
-        # A question judged by one panelist has no spread, so no agreement score.
-        agreed = [s.agreement for s in valid if s.agreement is not None]
-        flagged = sum(1 for s in valid if s.raw.get("disagreement_flag", False))
-        print(f"\n{'─'*50}")
-        print(f"Panel score (context arm): {mean_score:.1f}/100")
-        print("Mean agreement score:     " + (f"{sum(agreed) / len(agreed):.3f}  (1.0 = perfect)"
-                                               if agreed else "n/a"))
-        print(f"Disagreement flags:       {flagged}/{len(valid)} questions")
-    _print_left_out(rows, valid)
+    _print_panel_summary(results)
 
     print(f"\n✅ Saved to {output_path}")
 
@@ -172,8 +144,9 @@ def cmd_eval_panel_score(args: argparse.Namespace) -> None:
 def cmd_eval_score(args: argparse.Namespace) -> None:
     """Evaluate answers using LLM-as-judge."""
     from dokimi.eval import Judge
+    from dokimi.runs.resolve import resolve
 
-    # Load answers
+    args.answers = resolve(args.answers, "answers", flag="--answers")
     run = _load_answers(args.answers)
     answers = list(run.records)
     print(f"Loaded {len(answers)} answers from {args.answers}")
@@ -194,6 +167,10 @@ def cmd_eval_score(args: argparse.Namespace) -> None:
         method_version = answers_method_version(run.meta)
     except ValueError as exc:  # refused before any judge call is paid for
         raise InputError(f"{args.answers}: {exc}") from exc
+    if method_version > ANSWERER_METHOD_VERSION:  # #228 step 4c: answered and judged through ArmRunner
+        print(f"Warning: {args.answers} has method version {method_version} (evaluate, benchmark); this judge is "
+              f"the version {ANSWERER_METHOD_VERSION} one (200-character doc snippets), so its scores are not "
+              "comparable with that run's own eval", file=sys.stderr)
     print(f"Evaluating with judge: {args.judge_provider}/{args.judge_model}")
 
     # Evaluate
@@ -239,7 +216,7 @@ def cmd_eval_score(args: argparse.Namespace) -> None:
 
 def cmd_eval_ragas(args: argparse.Namespace) -> None:
     """Run standalone RAGAS meta-evaluation on an answers JSON."""
-    _require_ragas()
+    require_ragas()
     run = _load_answers(args.answers)
     answers = list(run.records)
     print(f"Loaded {len(answers)} answers from {args.answers}")
@@ -250,7 +227,7 @@ def cmd_eval_ragas(args: argparse.Namespace) -> None:
         ragas_provider = args.ragas_provider
 
     output_path = Path(args.answers)
-    _run_ragas_eval(answers, output_path, _Args())
+    run_ragas_eval(answers, output_path, _Args())
 
 
 def cmd_eval_grounding(args: argparse.Namespace) -> None:
@@ -277,9 +254,9 @@ def _validity_judges(args: argparse.Namespace) -> list[tuple[str, str]]:
     """``(model, provider)`` of the judge, then of the escalation judge; none for a typed scorer."""
     if args.scorer != "judge":  # a typed scorer reads the answer and calls no judge
         return []
-    from dokimi.commands.judge_reliability import _pairwise_judges
+    from dokimi.commands._shared import pairwise_judges
 
-    return _pairwise_judges(args)  # the judges pairwise_judge(args) builds; one copy of the escalation default
+    return pairwise_judges(args)  # the judges pairwise_judge(args) builds; one copy of the escalation default
 
 
 def _judge_arg_problems(args: argparse.Namespace) -> None:
@@ -499,7 +476,8 @@ def register(sub, positive_int):
     # eval score pointwise
     score_p = score_sub.add_parser("pointwise", help="Score answers using LLM-as-judge")
     score_p.add_argument("--product", required=True, help="Product name (e.g., oneTBB)")
-    score_p.add_argument("--answers", required=True, help="Path to answers JSON file")
+    score_p.add_argument("--answers", required=True,
+                         help="Answers JSON file, or a run (its directory, run_id or name) whose answers to read")
     cli_flags.add(score_p, "run_name", "--name", default=None, dest="run_id", metavar="NAME",
                   help="Run name (e.g. gpt4o). Sets output to results/{product}_{name}/eval/{product}.json")
     cli_flags.add(score_p, "output", "--out", dest="output", default=None, help="Output file (default: eval/{product}.json)")

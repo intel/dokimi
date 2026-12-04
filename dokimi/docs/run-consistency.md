@@ -158,6 +158,87 @@ file: a contract that wants an edit reports it missing, so name `Bash:find` /
 A regex value may be a list (`command: [pytest, tox]`), read as one alternation;
 a number or a mapping is refused.
 
+### Added files and changed files
+
+`change: add` or `change: modify` narrows an action to the writes the trace
+labels that way. Without it, `forbids: edit` cannot tell a new test file from
+an edit of an old one, and a contract that forbids edits forbids both.
+
+```yaml
+actions:
+  new_test:  {change: add, file_path: 'tests/'}
+  edit_test: {change: modify, file_path: 'tests/'}
+rules:
+  - forbids: new_test      # no new test files; editing the existing ones is fine
+```
+
+The label is made from the trace alone, in the order its calls were made:
+
+* `Edit`, `MultiEdit` and `NotebookEdit` are `modify`. An `Edit` or a first `MultiEdit`
+  edit with an empty `old_string` creates a missing file, so it is labelled like `Write`.
+* `Write`, a `>` redirect and `tee` without `-a` are `add` when no earlier call in the
+  trace read or wrote the file, and `modify` when one did.
+* `>>`, `tee -a`, `sed -i` and `perl -i` are `modify`.
+* A failed `Read` leaves its file unseen, so a later `Write` to it is an `add`. A refused
+  `Write`, `Edit`, `MultiEdit` or `NotebookEdit` wrote nothing: it gets no label and leaves
+  the file unseen. A failed shell call still opened its redirect target (the redirect runs
+  before the command), so that file counts as seen; the trace does not say whether an
+  earlier command in a chain stopped the redirect from running.
+* A path is compared after `./` and `..` are resolved. Symlinks, `~`, and an absolute
+  and a relative spelling of one file are not matched up unless the trace gives a directory
+  for the relative path. A recorded starting directory or a literal `cd <path> &&` can
+  identify Bash writes. Actions with `change` match either the captured or the resolved
+  spelling of a known path. A relative replacement without a recorded starting directory or after
+  an unresolved directory change receives no label. A later Bash call starts at an
+  unknown directory if an earlier call may have moved its shell. An explicit `CDPATH`
+  that may search other directories makes a bare relative `cd` target unknown.
+  This includes temporary assignments before `cd`, standalone assignments and
+  exports earlier in the same Bash call.
+  A fallback `cd` after `||`, a `cd` in a loop or conditional block, or a shell
+  function that may move the shell leaves the directory unknown. Subagents may
+  share the parent's shell, so their directory changes also make it unknown.
+  Sourcing a literal virtualenv `bin/activate` script preserves it.
+
+`change` is a reserved key: it is not an input regex, and a value other than `add`
+or `modify` is refused. A matcher with `change` and no `tool` matches any write
+with that label, shell writes included. Contracts using `change` require `--shell split`
+(the default).
+
+Shell variable, glob (`*`, `?`, `[...]`), brace (`{a,b}`, `{1..3}`) and leading `~` expansion
+can leave the target of a replacement unknown, even in a known directory.
+The trace retains the captured path for input filters. When a replacement has no label,
+its unknown path could match any path filter. Its tool and other input filters still
+have to match the action. A labelled write whose path is unknown, such as `sed -i` on a
+relative path in an unknown directory, could likewise match any path filter of an action
+with its label, and is counted with the unlabelled writes. A rule is inconclusive if assigning
+labels or paths to those writes could change its verdict. The JSON reports
+`unlabelled_writes` by run and action and lists `inconclusive_rules` by run.
+A confirmed violation makes its run nonconforming. Runs with an inconclusive
+rule and no confirmed violation do not enter `conformance_rate`. The command
+exits 3 when any run's contract result is inconclusive and 1 when any trace
+could not be read.
+
+What the trace cannot tell:
+
+* **The starting tree is not read.** A file that existed before the run and that
+  the trace never read is `add` when it is written with `Write` or `>`. The label is
+  right only where the harness refuses a `Write` over a file the session did not read.
+  As we understand Claude Code's `Write` tool it does; no trace in this repo confirms
+  it. A harness that allows the unread write can get a changed file labelled `add`.
+* **Shell reads do not count.** `cat f`, `grep f` or `sed -n p f` leave `f` unseen, so
+  `echo x > f` after them is `add`.
+* **Only plain writes are seen.** A file made by `touch`, `cp`, `mv`, `git apply`, or a
+  generator script (`python gen.py`) has no label, so neither `add` nor `modify` matches
+  it. Name those commands in an action of their own if they matter.
+* **A refused shell write is labelled as if it ran.** A permission denial comes back as an
+  error result, the same as a command that ran and failed, and the trace does not tell the two
+  apart. A denied `echo x > tests/new.py` is an `add` and its file is seen.
+* **Subagent writes are not labelled**, as they are not in the path at all.
+
+So a `forbids` on `add` misses a file made with `touch`, and flags a file
+rewritten with `>` after only a `cat`. Read the violations next to their paths
+before reading them as a count.
+
 `last_ok` also fails when the status the call reported may be another
 command's: a pipe without `pipefail`, a later command after `||`, or after `;`
 or a newline (not under `set -e`), a trailing `&` (the list or `{ }` / `if ... fi`

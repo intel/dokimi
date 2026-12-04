@@ -160,3 +160,18 @@ def test_cli_panel_score_end_to_end(tmp_path, monkeypatch, capsys, cache_dir):
     texts = [c["messages"][-1]["content"] for c in calls]
     assert all("QTEXT" in t for t in texts) and any("DOCTEXT" in t for t in texts)
     assert data["evaluations"][0]["with_docs"]["aggregate"] == 70.0
+
+
+def test_cli_panel_score_warns_once_per_judge_model(tmp_path, monkeypatch, capsys, cache_dir):
+    """Every role of the default panel runs one model: its family warning prints once, not per role."""
+    from dokimi.cli import main
+    answers = tmp_path / "a.json"
+    answers.write_text(json.dumps({"model": "claude-sonnet-5-5", "provider": "anthropic",
+                                   "answers": [_record("snippet", "question_text")]}))
+    comp, _ = _litellm([_reply()])
+    monkeypatch.setattr("litellm.completion", comp)
+    monkeypatch.setattr(sys, "argv", ["dokimi", "eval", "score", "panel", "--answers", str(answers),
+                                      "--product", "lib", "--out", str(tmp_path / "out.json"),
+                                      "--model", "anthropic/claude-haiku-5-5"])
+    main()
+    assert capsys.readouterr().err.count("one anthropic family") == 1

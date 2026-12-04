@@ -13,14 +13,17 @@ import tempfile
 from pathlib import Path
 
 from dokimi import cli_flags
-from dokimi.utils import InputError
+from dokimi.files import InputError
+from dokimi.repos.sign_in import add_flag as add_preflight_flag, apply_flag as apply_preflight_flag
 
 DEFAULT_BUDGET = 0.10  # USD per scenario, for a harness whose invoke passes {budget}
 
 
 def cmd_repo_skill_reach(args: argparse.Namespace) -> None:
     """Skill-discovery probe: which skills one harness/version/model lists, from a fixture catalogue."""
+    apply_preflight_flag(args)
     from dokimi.repos.harness_profile import ProfileError, load_profile
+    from dokimi.repos.sign_in import NotSignedIn
     from dokimi.repos.reach import ReachError
     from dokimi.repos.skill_reach import (
         SkillReachError,
@@ -67,6 +70,8 @@ def cmd_repo_skill_reach(args: argparse.Namespace) -> None:
             max_turns=args.max_turns, budget_usd=budget, timeout_s=args.timeout, keep=args.keep,
         )
         path = save_skill_reach(payload, out_dir)
+    except NotSignedIn as exc:  # the sign-in preflight: a missing credential, exit 2, no scenario run
+        raise InputError(str(exc)) from exc
     except (ProfileError, SkillReachError, ReachError, OSError) as exc:
         print(f"✗ {exc}", file=sys.stderr)
         sys.exit(1)
@@ -121,7 +126,8 @@ def add_skill_reach_parser(repo_sub, positive_int) -> None:
                          help="Parent of the temporary fixture (default: the system temp dir). No ancestor may "
                          "hold guidance or a skills dir.")
     skill_p.add_argument("--salt", default=None, help="Token salt (default: random per run)")
-    skill_p.add_argument("--max-turns", type=positive_int, default=4, dest="max_turns")
+    skill_p.add_argument("--max-turns", type=positive_int, default=4, dest="max_turns",
+                         help="Agent turns allowed per scenario (default: 4)")
     cli_flags.add(skill_p, "spend", "--max-usd-per-cell", type=float, default=None, dest="budget", metavar="X",
                   help="Per-scenario USD cap (default: 0.10). Refused for a harness with no spend-cap flag "
                        "(codex, copilot): the timeout is their only bound")
@@ -129,4 +135,5 @@ def add_skill_reach_parser(repo_sub, positive_int) -> None:
     skill_p.add_argument("--keep", action="store_true", help="Keep the temporary fixture")
     skill_p.add_argument("--dry-run", action="store_true", dest="dry_run",
                          help="Print the cases, scenarios and argv; run nothing")
+    add_preflight_flag(skill_p)
     skill_p.set_defaults(func=cmd_repo_skill_reach)

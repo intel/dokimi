@@ -13,10 +13,11 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
-from dokimi.utils import question_id
+from dokimi.records import question_id
 from dokimi.artifacts import save_artifact
+from dokimi.eval.ask_outcome import outcome_fields
 from dokimi.defaults import (
-    ANSWERING_METHOD_VERSION,
+    ANSWERER_METHOD_VERSION,
     DEFAULT_ANSWER_MODEL,
     DEFAULT_ANSWER_PROVIDER,
     DEFAULT_RETRIEVAL_TOP_K,
@@ -193,6 +194,7 @@ class Answerer:
                     "without_docs": None,
                     **done_conditions,
                     **_ground_truth_fields(q),  # a kept context answer is graded with its question's rubric
+                    **outcome_fields(q),
                 }
             elapsed = time.time() - t0
             with lock:
@@ -310,6 +312,7 @@ class Answerer:
             "without_docs": without_docs_answer,
         }
         result.update(_ground_truth_fields(question))
+        result.update(outcome_fields(question))  # an ask question is judged by the ask rubric
         return result
     
     def _retrieve_docs(
@@ -431,7 +434,7 @@ class Answerer:
 
         return {
             "generated_at": self._get_timestamp(),
-            "method_version": ANSWERING_METHOD_VERSION,
+            "method_version": ANSWERER_METHOD_VERSION,
             **({"run_intent": self.run_intent} if self.run_intent else {}),
             "model": self.model,
             "provider": self.provider,

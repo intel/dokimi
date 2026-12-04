@@ -15,13 +15,21 @@ SPDX-License-Identifier: Apache-2.0
 
 # Content novelty: what does this skill actually *add*?
 
-The arm comparison answers *does this artifact help?* This layer answers the two questions an author
-asks next: **which parts of it help, and which parts are the model repeating back to you?**
+Before editing a long skill, find one passage worth investigating. Dokimi asks a model the same question with and without the skill, grades both answers, and traces the probe back to the passage that supplied it.
 
-Both matter because a skill is not homogeneous. Measured on 33 skills (see
-[skill-novelty-evidence.md](skill-novelty-evidence.md)): for `claude-opus-5`, **70% of what a skill
-says is something the model already produces unprompted**, 21% is genuinely new, and 2% is knowledge
-the model had and the skill destroyed. A single delta cannot separate those three.
+## Plan a first measurement
+
+From the `dokimi/` project directory in a source checkout, estimate a run on the bundled `fastcontext` skill. This step needs no provider credentials.
+
+```bash
+python cli.py skill novelty analyze --artifact skill:data/skills/fastcontext --tier triage --include-resources --dry-run
+```
+
+Read `estimate.paired_probes` for the planned comparisons and `estimate.by_role` for the calls the extractor, answerer and judge would make. The triage tier samples claims and skips shortening. If the estimate fits your budget, [configure the measurement and its spending cap](skill-novelty-walkthrough.md). Once you have graded answers, use [the four outcomes](#the-four-outcomes) to choose a passage. For a degraded answer, inspect the question, both answers and the source wording before proposing an edit. Re-run the same probes on the revision and check important edits on representative tasks.
+
+## Read a measured example
+
+In the 33-skill prototype study, `claude-opus-5` received a passing grade both with and without the skill on **70.0% of 573 paired probes** under lenient grading. Under strict grading that share was **21.6%** on the same probes. The grading rule changes which answers count as already known, so retain the model, probe set and rule when quoting a result. [Study data and grading definitions](skill-novelty-evidence.md#3-what-the-skill-added).
 
 ```mermaid
 flowchart LR
@@ -286,9 +294,8 @@ Anthropic directly and prints a warning. The same applies to `openai/MODEL`.
 
 `analyze` checks the extractor against the judge before it spends anything; `probe` checks the
 model that wrote the saved answer key (the atoms file's `extractor`) against the judge. The same model,
-or two models of one vendor family (the vendor is read off the model id: `claude`, `sonnet`,
-`haiku`, `opus` and `anthropic` are one family; `gpt` and `openai` another; `gemini` and
-`mistral` likewise; `grok` and `xai` another), prints a `WARNING` on stderr. The vendor is read off the name, so a model
+or two models of one vendor family (the vendor is read off the model id by the same prefix rule as
+`answerer_vendor` in the `provenance` block below), prints a `WARNING` on stderr. The vendor is read off the name, so a model
 served locally under a vendor's name (`gpt-oss-120b` is OpenAI's) counts as that vendor; ids that
 name no known vendor never match. `analyze` records the result in the artifact's
 `run_config.extractor_judge` (`extractor`, `judge`, `same_model`, `same_vendor`); `probe`
@@ -307,10 +314,33 @@ python cli.py skill novelty analyze --artifact skill:path/to/skill \
 ```
 
 With two vendors available, one role must share a family with another. Keep the judge and the
-extractor apart, since the judge grades against the extractor's key. The answerer may share a
-family with one of them, and the warning does not check that; say so when you quote the numbers.
-A third family keeps all three apart. Changing the extractor changes the atoms, so compare
-only cells that name the same extractor.
+extractor apart, since the judge grades against the extractor's key. In this example, `analyze`
+warns that the answerer and extractor share a vendor. Report that pairing when you quote the
+numbers. A third family keeps all three apart. Changing the extractor changes the atoms, so
+compare only cells that name the same extractor.
+
+### On signed-in CLIs: `--cli-preset claude`
+
+With an OAuth token for `claude-cli` and no API key, only Claude models are reachable. One flag sets
+all three roles to different models, in place of six provider and model flags:
+
+```bash
+python cli.py skill novelty analyze --artifact skill:path/to/skill --cli-preset claude
+```
+
+The answerer is `claude-cli/haiku`, the extractor `claude-cli/opus` and the judge `claude-cli/sonnet`.
+When `codex login status` reports a sign-in (no model is called to check), the judge runs on
+`codex-cli` instead, with the `model` set in Codex's own `config.toml` (under `$CODEX_HOME`, else
+`~/.codex`): a vendor other than the answerer's and the answer key's. `codex exec` ignores the rest of
+that file, so the `model` is used only when it sets no `profile` and no `model_provider` other than
+`openai`. Otherwise, or with no `model` set there, the judge stays `sonnet`, and the run says why.
+For `probe` the extractor line of the warnings names the model that wrote the saved atoms. The run prints
+the roles and each validity warning that remains, with its reason: without Codex, the extractor and
+the judge share a vendor, and so do the answerer and the judge. `--cli-preset` cannot be combined with
+`--model`, `--judge`, `--judge-model`, `--judge-provider` or `--extract-model`, and `--judge2` needs
+`--judge2-provider` beside it. `analyze` and `probe` take it; `catalog novelty` refuses it, because
+`claude-cli` replies carry no price and the `--max-usd` cap that command requires would stop the sweep
+at the first reply.
 
 ## A judge panel
 
@@ -415,7 +445,7 @@ Read it in this order:
 
 Top level: `artifact_ref`, `ref_digest` (the artifact revision), `model`, `with_arm` and `conflicts` (the pairs, as `a`, `b`, `why` with atom ids). To check the grader, filter the rows on `outcome.lenient` and `category`, for example `redundant` outcomes with category `known_inert`, and read each row's `statement` and `span_ids` against the spans. The file is always written, so a file left by an earlier run into the same output is replaced.
 
-`skill novelty view --novelty novelty.json --atoms novelty.atoms.json --atom-verdicts novelty.atom_verdicts.json` re-renders the annotated view with outcome and category colours and no model call. Pass the `novelty.atoms.json` of the same run: atom ids hash the statement, so an `atoms.json` from a separate `skill novelty atoms` call holds the same ids only when the extractor worded every atom the same. It exits 2 when the file's `artifact_ref`, `ref_digest`, `model`, `run_id` or `analysis_digest` differs from the `--novelty` artifact's (a `novelty.json` with no `run_id` differs from a file that has one; `analysis_digest` is the digest of the `novelty.json` payload without `schema_version`, `run_id` and `dokimi_version`, so two analyses that share a `DOKIMI_RUN_ID` still differ), or when it names an atom `--atoms` does not hold or cites other `span_ids` for an atom than `--atoms` does (an atoms file extracted again from an edited source keeps the ids and moves the spans). It also exits 2 when the `--atoms` file's `bundle.measured_digest` differs from the `--novelty` artifact's `ref_digest`; an atoms file that records no such digest is not checked against it.
+`skill novelty view --novelty novelty.json --atoms novelty.atoms.json --atom-verdicts novelty.atom_verdicts.json` re-renders the annotated view with outcome and category colours and no model call. Pass the `novelty.atoms.json` of the same run: atom ids hash the statement, so an `atoms.json` from a separate `skill novelty atoms` call holds the same ids only when the extractor worded every atom the same. It exits 2 when the file's `artifact_ref`, `ref_digest`, `model`, `run_id` or `analysis_digest` differs from the `--novelty` artifact's (a `novelty.json` with no `run_id` differs from a file that has one; `analysis_digest` is the digest of the `novelty.json` payload without `schema_version`, `run_id`, `dokimi_version` and `dokimi_commit`, so two analyses that share a `DOKIMI_RUN_ID` still differ), or when it names an atom `--atoms` does not hold or cites other `span_ids` for an atom than `--atoms` does (an atoms file extracted again from an edited source keeps the ids and moves the spans). It also exits 2 when the `--atoms` file's `bundle.measured_digest` differs from the `--novelty` artifact's `ref_digest`; an atoms file that records no such digest is not checked against it.
 
 Add `--atom-labels labels.csv` (it needs `--atom-verdicts`) to see the known and new shares per label of your own. The file has one row per atom: `skill` (the artifact ref, its `skill:` prefix optional), `atom_id` (the `id` of an atom of `--atoms`, as in the verdicts file) and `label`; it is JSON lines, or CSV with a header when the name ends in `.csv`. A JSON label can be a string or a finite number. Numbers use the parsed numeric value as text (`1.10` becomes `1.1` and `1e2` becomes `100.0`). Quote the label to preserve its spelling. The reserved labels `all` and `unlabelled` are matched case-insensitively. The table escapes embedded line breaks. An atom with no label row is counted under `unlabelled`, and labels that match no atom of the run are counted in a `WARNING`. `known` is a category starting `known_`, `new` one starting `novel_`, `other` the rest (`scaffolding`, `harmful_conflicting`); the shares are over the atoms that have a category, and `uncat.` counts the atoms with none: the probed atoms that got no category and, in a capped run, the atoms of `--atoms` outside the sample (a label on one of those raises no warning). The table is printed after the view is saved; nothing is written back to the artifacts.
 
@@ -864,7 +894,9 @@ Two numbers, reported side by side and never merged:
   the gold card was shown at are recorded per query. **An abstention counts against
   `selection_rate`** — not picking anything is the routing failure — with
   `selection_rate_among_answered` beside it; a failed call is excluded from both and
-  counted, and one failed query does not lose the rest.
+  counted, and one failed query does not lose the rest. A run with a failed call writes
+  its result with `"status": "partial"` (no `partial` block unless the cap stopped it too)
+  and exits 1, naming `N of M model call(s) failed` and the first error.
   Each abstention or unparseable pick keeps the model's raw reply under
   `per_query[].raw_reply` (the first 2000 characters), so a decline can be read. A reply cut
   at the output ceiling is an abstention too, whether or not its price is known.
@@ -993,12 +1025,12 @@ fewer calls than the printed count. The response cache is opt-in: without `DOKIM
 set to a writable directory nothing is stored, and a rerun pays for every call again. Set it for
 research runs and for any run you may repeat. `--cache-dir` keeps only the retention verdicts.
 
-**A permanent provider error that every call would meet stops a routing run the way the cap does.** An authentication or permission error, an unknown model ID (`not found`), a parameter the provider does not take (every call sends the same ones) or missing credentials (with `claude-cli`: not logged in, a usage limit, no `claude` binary; with AWS: "Unable to locate credentials", a missing config profile or an expired SSO session, whichever class litellm wraps it in) would fail every later call alike, so the run stops at that call, keeps the rows made before it and writes the partial result below, with `"reason": "permanent_error"` and the error text as the message (`--max-usd` is not involved; the exit line gives `calls_done` of `calls_planned`). Any other failure is one failed row and the run goes on: a refusal, a request one query makes too long, an unparseable reply, an error the client does not recognise, a transient error that ran out of retries. `skill novelty atoms`, `probe` and `analyze` and `skill shorten` stop the same way at the first such error in an atom extraction call, the faithfulness check, a probe wording, an answer, a grade, a value or conflict batch or a retention adjudication, and keep what they paid for as they do at the cap, with `"reason": "permanent_error"`; a refusal, an unparseable reply or a request one item makes too long is still one failed item.
+**A permanent provider error that every call would meet stops a routing run the way the cap does.** An authentication or permission error, an unknown model ID (`not found`), a parameter the provider does not take (every call sends the same ones) or missing credentials (with `claude-cli`: not logged in, a usage limit, no `claude` binary; with AWS: "Unable to locate credentials", a missing config profile or an expired SSO session, whichever class litellm wraps it in) would fail every later call alike, so the run stops at that call, keeps the rows made before it and writes the partial result below, with `"reason": "permanent_error"` and the error text as the message (`--max-usd` is not involved; the exit line gives `calls_done` of `calls_planned`). Any other failure is one failed row and the run goes on: a refusal, a request one query makes too long, an unparseable reply, an error the client does not recognise, a transient error that ran out of retries. Such a failed row or item is a model call that failed and the run went on: `skill routing`, `skill novelty atoms`, `probe` and `analyze` write their result and then exit 1 (an atom extraction call or a probe wording call that raised; a reply that does not parse is not one, and exits 0 as before). `skill novelty atoms`, `probe` and `analyze` and `skill shorten` stop the same way at the first such error in an atom extraction call, the faithfulness check, a probe wording, an answer, a grade, a value or conflict batch or a retention adjudication, and keep what they paid for as they do at the cap, with `"reason": "permanent_error"`; a refusal, an unparseable reply or a request one item makes too long is still one failed item.
 
 **A routing run stopped by `--max-usd` keeps what it paid for.** `skill routing --model`, single
 artifact or `catalog routing`, writes the result of the calls made before the cap (or a call with no
 known price) stopped it, prints the summary and `cost` lines, and exits 3 with the
-cap message and the path of the file (1 for a `permanent_error` stop, and for an all-vs-all run with a failed model call, whose message then ends with `N of M model call(s) failed, so this exits 1`). The file carries
+cap message and the path of the file (1 for a `permanent_error` stop, and for a run with a failed model call, whose message then names the failed calls and ends with `so this exits 1`). The file carries
 `"partial": {"reason": "spend_cap", "calls_done": N, "calls_planned": M, "message": ...}` (`"permanent_error"` for the stop above, `"no_price"` for an unpriced call) at the
 top level (and under the model arm), and no `partial` key when the run finished. The record's
 `status` is then `"partial"` instead of `"ok"` (a single run; an all-vs-all file carries `status`
@@ -1229,10 +1261,14 @@ number can be traced to what produced it:
 - `dokimi_version`, and `git_commit` when dokimi runs from a git checkout (`null` otherwise).
 - `artifact_digest` (the measured text's `ref_digest`) and `prompts_sha256`.
 - `answerer_model`, `judge_model` and `context_framing`.
-- `answerer_vendor` and `judge_vendor`, read off the model id (`claude`/`anthropic`, `gpt`/`openai`,
-  `grok`/`xai`, `gemini`/`google`, `nemotron`/`nvidia`, `llama`/`meta`, else `unknown`), and
-  `same_vendor`. A judge of the answerer's vendor is not refused, as the same model is
-  (`--allow-self-judge`); it is warned about on stderr and, in `analyze`, in `warnings`.
+- `answerer_vendor` and `judge_vendor`, read from recognized prefixes in the model name
+  (`claude`/`anthropic`, `gpt`/`chatgpt`/`ft:gpt`/`openai`, `grok`/`xai`, `gemini`/`gemma`/`google`,
+  `nemotron`/`nvidia`, `llama`/`codellama`/`meta`, `mistral`/`codestral`/`ministral`/`mixtral`/`open-mistral`/
+  `open-mixtral`/`devstral`/`pixtral`/`magistral`) or a standalone Claude CLI alias. A Hub
+  organization alone supplies no vendor. The fields use `unknown` when the name gives no match.
+  `same_vendor` is true when both models match the same vendor. A same-vendor judge triggers a
+  warning on stderr and, in `analyze`, in `warnings`. A same-model judge still requires
+  `--allow-self-judge`.
 
 `--judge2 MODEL` regrades a seeded `--judge2-frac` share (default 0.15) of the graded runs with a
 second judge (`--judge2-provider`, default the judge's provider) and writes `judge2`:
@@ -1360,8 +1396,9 @@ each finishes, so a killed sweep keeps what it paid for. An `ok` skill also gets
 - **Summary.** The first line of the summary is the count of measured, partial and error skills
   and the spend. The second line is the share the model already knew without the
   skill, `k0.lenient`, and the share it did not know (`1 - known`): the new-to-the-model share.
-  Each interval is a 95% percentile bootstrap over the skills (2000 resamples,
-  `--bootstrap-resamples`). `--strata CSV` adds one line per stratum: the CSV has a `skill`
+  Each interval is a 95% Student-t interval of the mean over the skills, clipped to [0, 1]; without
+  SciPy it is a percentile bootstrap (2000 resamples, `--bootstrap-resamples`), which covers less than
+  95% at a few skills. `--strata CSV` adds one line per stratum: the CSV has a `skill`
   column (the skill's directory under ROOT, or its name) and a stratum column (`--stratum-column`,
   default `stratum`); a skill the CSV does not name is `(unassigned)`.
 - **Summary only.** `--summary-only --jsonl FILE` prints the summary of a finished or partial

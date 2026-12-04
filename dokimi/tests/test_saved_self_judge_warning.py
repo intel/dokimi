@@ -11,7 +11,7 @@ import json
 import pytest
 
 from dokimi.cli import parse_args
-from dokimi.utils import warn_recorded_self_judge
+from dokimi.model_names import warn_recorded_self_judge
 
 WARN = "Evaluator independence warning"
 SELF = {"model": "gpt-6.1-sol", "provider": "openai"}
@@ -88,7 +88,7 @@ def _judge_argv(tmp_path):
             ["eval", "score", "ragas", "--answers", a, "--ragas-provider", "openai",
              "--ragas-model", "gpt-6.1-sol"],
         ],
-        "dokimi.utils": [
+        "dokimi.commands.answer_formats": [
             ["eval", "score", "reference", "--answers", a, "--questions", q, "--out", out, *j],
         ],
         "dokimi.commands.questions": [
@@ -105,7 +105,7 @@ CASES = [  # (module whose warn_recorded_self_judge the command calls, command w
     ("dokimi.commands.judge_reliability", ("eval", "judge", "agreement")),
     ("dokimi.commands.evaluate", ("eval", "judge", "validate")),
     ("dokimi.commands.evaluate", ("eval", "score", "ragas")),
-    ("dokimi.utils", ("eval", "score", "reference")),
+    ("dokimi.model_names", ("eval", "score", "reference")),
     ("dokimi.commands.questions", ("eval", "questions", "analyze")),
     ("dokimi.commands.questions", ("eval", "questions", "review")),
 ]
@@ -124,7 +124,8 @@ def test_command_checks_the_recorded_model(module, words, tmp_path, monkeypatch)
         raise Stop
 
     monkeypatch.setattr(importlib.import_module(module), "warn_recorded_self_judge", stop)
-    monkeypatch.setattr("dokimi.commands.evaluate._require_ragas", lambda: None)
+    if words == ("eval", "score", "ragas"):
+        monkeypatch.setattr("dokimi.commands.evaluate.require_ragas", lambda: None)
     args = parse_args(argv)
     with pytest.raises(Stop):
         args.func(args)
@@ -135,11 +136,11 @@ def test_command_checks_the_recorded_model(module, words, tmp_path, monkeypatch)
 
 
 def test_reference_with_no_judge_does_not_warn(tmp_path, monkeypatch):
-    from dokimi.utils import warn_recorded_self_judge as real
-    import dokimi.utils
+    from dokimi.model_names import warn_recorded_self_judge as real
+    import dokimi.model_names
 
     calls = []
-    monkeypatch.setattr(dokimi.utils, "warn_recorded_self_judge", lambda *a, **k: calls.append(a) or real(*a, **k))
+    monkeypatch.setattr(dokimi.model_names, "warn_recorded_self_judge", lambda *a, **k: calls.append(a) or real(*a, **k))
     args = parse_args(["eval", "score", "reference", "--answers", str(_arms_file(tmp_path)),
                        "--questions", str(_questions_file(tmp_path)), "--no-judge",
                        "--out", str(tmp_path / "o.json")])
@@ -177,7 +178,8 @@ def test_pairwise_checks_the_escalation_judge_too(tmp_path, monkeypatch):
 
 
 def test_escalation_defaults_to_the_judge_provider_and_is_in_the_label(tmp_path, monkeypatch):
-    from dokimi.commands.judge_reliability import _pairwise_judges, pairwise_judge
+    from dokimi.commands._shared import pairwise_judges
+    from dokimi.commands.judge_reliability import pairwise_judge
 
     built = []
 
@@ -189,7 +191,7 @@ def test_escalation_defaults_to_the_judge_provider_and_is_in_the_label(tmp_path,
     monkeypatch.setattr("dokimi.eval.judge.Judge", FakeJudge)
     args = parse_args(["eval", "score", "pairwise", "--answers", str(_arms_file(tmp_path)),
                        "--judge", "anthropic/claude-sonnet-5-5", "--escalate-model", "claude-opus-5-5"])
-    assert _pairwise_judges(args)[1] == ("claude-opus-5-5", "anthropic")
+    assert pairwise_judges(args)[1] == ("claude-opus-5-5", "anthropic")
     _, label = pairwise_judge(args)
     assert label.endswith(" pairwise → anthropic/claude-opus-5-5")  # stored as the measure name
     assert ("claude-opus-5-5", "anthropic") in built

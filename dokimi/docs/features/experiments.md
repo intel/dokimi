@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 
 [Feature tree](README.md) · [Detailed guide](../evaluating-treatments.md)
 
-Each card describes one capability. Images use fictional tasks and simplified document excerpts; they are explanations, not captured product screens, runnable configurations or benchmark evidence. Each image shows its own card; Open PR and Research images carry a badge saying so.
+Would a new MCP source earn its place in your agent setup? Give each setup the same work, then compare the answers, verifier results and cost.
 
 <a id="01-does-the-context-help"></a>
 

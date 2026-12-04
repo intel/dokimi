@@ -12,12 +12,16 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from dokimi.repos.sign_in import add_flag as add_preflight_flag, apply_flag as apply_preflight_flag
 from dokimi.cli_model_ref import add_model_flag
 from dokimi import cli_flags
 from dokimi.commands.novelty_budget import fresh_partial_destination
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_USAGE
+from dokimi.report.arms_pairs import print_pairs_note, shown_mean
+from dokimi.report.arms_report import ask_summary_lines
 from dokimi.llm import ANSWER_PROVIDERS
-from dokimi.utils import InputError, question_id, read_json_input
+from dokimi.files import InputError, read_json_input
+from dokimi.records import question_id
 from dokimi.write_probe import can_write
 from dokimi.eval.judge import JUDGE_PROVIDERS
 from dokimi.defaults import (
@@ -28,6 +32,7 @@ from dokimi.defaults import (
     JUDGE_MODEL_HELP,
 )
 from dokimi.eval.question_text import EmptyQuestionError
+from dokimi.artifacts import safe_file_name
 
 if TYPE_CHECKING:
     from dokimi.eval.arms_run import ArmsRunConfig
@@ -75,9 +80,17 @@ def _exit_if_terminated(output: dict) -> None:
         sys.exit(EXIT_FAILURE)
 
 
+def _print_ask_block(output: dict) -> None:
+    """The ask questions' own count and means, printed apart from the summary above."""
+    if output.get("summary", {}).get("ask"):
+        print("\n" + "\n".join(ask_summary_lines(output["summary"]["ask"], output["arms"])))
+
+
 def cmd_arms_run(args: argparse.Namespace) -> None:
     """Run an N-arm treatment comparison and optionally judge it."""
+    apply_preflight_flag(args)
     from dokimi.eval.arms_run import LibraryIdError, ProbeError, prepare_arms, run_prepared
+    from dokimi.llm_cli import NotSignedInError
 
     config = _flags_config(args)
     # Setup (inputs, arms, plugins, sampling, judge) exits 2; a failed sampling probe is a run failure (1).
@@ -91,7 +104,7 @@ def cmd_arms_run(args: argparse.Namespace) -> None:
     except ProbeError as exc:
         print(f"Error running arms: {exc}", file=sys.stderr)
         sys.exit(EXIT_FAILURE)
-    except LibraryIdError as exc:
+    except (LibraryIdError, NotSignedInError) as exc:  # the sign-in message stands alone: no "cannot build" prefix
         raise InputError(str(exc)) from exc
     except (ValueError, OSError, RecursionError) as exc:
         raise InputError(f"cannot build arms/plugins: {exc}") from exc
@@ -112,7 +125,7 @@ def cmd_arms_run(args: argparse.Namespace) -> None:
     if output.get("summary", {}).get("per_arm"):
         print("\nSummary (avg aggregate):")
         for arm, stats in output["summary"]["per_arm"].items():
-            avg = stats.get("avg_aggregate")
+            avg = shown_mean(arm, stats, args.baseline_arm)[0]
             delta = stats.get("delta_vs_baseline")
             avg_s = "n/a" if avg is None else f"{avg:.1f}"
             delta_s = "" if (delta is None or arm == args.baseline_arm) else f" (delta {delta:+.1f})"
@@ -120,11 +133,14 @@ def cmd_arms_run(args: argparse.Namespace) -> None:
                 delta_s = f" (delta not computed: {stats['delta_error']})"
             err_s = f" ({stats['errors']} errors)" if stats.get("errors") else ""
             print(f"  {arm:<24} {avg_s}{delta_s}{err_s}")
+        print_pairs_note(output["summary"]["per_arm"], args.baseline_arm)
+    _print_ask_block(output)
     _exit_if_terminated(output)
 
 
 def cmd_arms_matrix_run(args: argparse.Namespace) -> None:
     """Run every cell in a matrix.cells descriptor and write a rollup."""
+    apply_preflight_flag(args)
     out_dir = Path(args.out_dir) if args.out_dir else Path(f"results/arms/{args.product}-matrix")
     config = _flags_config(args)
     run_matrix(
@@ -217,10 +233,10 @@ def run_matrix(config: ArmsRunConfig, *, arms: str, questions: str, matrix_cells
 
     def before_run() -> None:  # once every cell is set up; each cell names its partial file at its first save
         _make_cells_dir(cells_dir)
-        partials.update((cell.name, _Partial(cells_dir / f"{_safe_name(cell.name)}.json")) for cell in cells)
+        partials.update((cell.name, _Partial(cells_dir / f"{safe_file_name(cell.name)}.json")) for cell in cells)
 
     def save_cell(cell, output: dict) -> None:
-        safe_name = _safe_name(cell.name)
+        safe_name = safe_file_name(cell.name)
         cell_json = cells_dir / f"{safe_name}.json"
         _save_arms_output(output, cell_json, cells_dir / f"{safe_name}.md", partials.get(cell.name))
         cell_artifacts.append((cell.name, cell_json, output))
@@ -269,11 +285,13 @@ def cmd_arms_plugin_delta(args: argparse.Namespace) -> None:
     from dokimi.eval.plugin_delta import PluginDeltaError, compare_plugin_runs
     from dokimi.records import records
     from dokimi.report.plugin_delta_report import render_plugin_delta_report
+    from dokimi.runs.baseline import resolve_ref
 
+    baseline_path = resolve_ref(args.baseline_json, "arms")
     try:
-        baseline = load_artifact("arms", Path(args.baseline_json))
+        baseline = load_artifact("arms", baseline_path)
         plugin = load_artifact("arms", Path(args.plugin_json))
-        for path, artifact in ((args.baseline_json, baseline), (args.plugin_json, plugin)):
+        for path, artifact in ((baseline_path, baseline), (args.plugin_json, plugin)):
             for section in ("answers", "evaluations"):
                 records(artifact.get(section) or [], source=f"{path} {section}", kind=section)
         output = compare_plugin_runs(baseline, plugin)
@@ -351,11 +369,12 @@ def register(sub, positive_int) -> None:
     arms_run_p.add_argument("--judge-model", default=JUDGE_MODEL_FOR_PROVIDER, dest="judge_model",
                             help=JUDGE_MODEL_HELP)
     arms_run_p.add_argument("--judge-provider", default=DEFAULT_JUDGE_PROVIDER, dest="judge_provider",
-                            choices=JUDGE_PROVIDERS)
+                            choices=JUDGE_PROVIDERS, help="Provider the judge model runs on (see --judge-model)")
     _add_judge_context(arms_run_p)
     arms_run_p.add_argument("--top-k", type=positive_int, default=5, dest="top_k",
                             help="Docs to retrieve before reranking, for doc/MCP arms (default: 5)")
-    arms_run_p.add_argument("--rerank-threshold", type=float, default=0.3, dest="rerank_threshold")
+    arms_run_p.add_argument("--rerank-threshold", type=float, default=0.3, dest="rerank_threshold",
+                            help="Min relevance score for a doc to be kept after reranking")
     arms_run_p.add_argument("--max-iterations", type=positive_int, default=6, dest="max_iterations",
                             help="Max tool-call rounds for agentic arms (agent:/skill-agent:, default: 6)")
     cli_flags.add(arms_run_p, "tokens", "--max-output-tokens", metavar="N", type=positive_int, default=None, dest="max_tokens",
@@ -390,11 +409,13 @@ def register(sub, positive_int) -> None:
     arms_run_p.add_argument("--turn-reminder", default=None, dest="turn_reminder",
                             help="With --session-turns, also run each arm as '<arm>+reminder', with this "
                                  "text appended to every user turn in a <system-reminder> block")
-    arms_run_p.add_argument("--concurrency", type=positive_int, default=5)
+    arms_run_p.add_argument("--concurrency", type=positive_int, default=5,
+                            help="Answers in flight at once")
     cli_flags.add(arms_run_p, "output", "--out", default=None, dest="out_json",
                   help="Output JSON path (default: results/arms/{product}.json)")
     arms_run_p.add_argument("--out-md", default=None, dest="out_md",
                             help="Output Markdown report path (default: results/arms/{product}.md)")
+    add_preflight_flag(arms_run_p)
     arms_run_p.set_defaults(func=cmd_arms_run)
 
     matrix_run_p = arms_sub.add_parser(
@@ -410,6 +431,7 @@ def register(sub, positive_int) -> None:
                               help="Matrix rollup Markdown path")
     matrix_run_p.add_argument("--no-plugin-deltas", action="store_false", dest="plugin_deltas",
                               help="Do not compute paired plugin_delta artifacts")
+    add_preflight_flag(matrix_run_p)
     matrix_run_p.set_defaults(func=cmd_arms_matrix_run, plugin_deltas=True)
 
     plugin_delta_p = arms_sub.add_parser(
@@ -417,13 +439,17 @@ def register(sub, positive_int) -> None:
         help="Compare paired arms artifacts that differ only by plugin set",
     )
     cli_flags.add(plugin_delta_p, "baseline", "--baseline", required=True, dest="baseline_json",
-                  metavar="FILE", help="arms.v1 artifact for the baseline/no-plugin cell")
+                  metavar="baseline:NAME|FILE",
+                  help="arms.v1 artifact for the baseline/no-plugin cell, or baseline:NAME for the "
+                       "arms.v1 artifact of the run a runs baseline points to")
     plugin_delta_p.add_argument(
         "--plugin-json", required=True, dest="plugin_json",
         help="arms.v1 artifact for the plugin-enabled cell",
     )
-    cli_flags.add(plugin_delta_p, "output", "--out", default=None, dest="out_json")
-    plugin_delta_p.add_argument("--out-md", default=None, dest="out_md")
+    cli_flags.add(plugin_delta_p, "output", "--out", default=None, dest="out_json",
+                  help="Plugin-delta JSON output path")
+    plugin_delta_p.add_argument("--out-md", default=None, dest="out_md",
+                                help="Plugin-delta Markdown output path (default: next to the JSON output)")
     plugin_delta_p.set_defaults(func=cmd_arms_plugin_delta)
 
 
@@ -473,11 +499,12 @@ def _add_common_run_args(parser, positive_int, *, matrix_required: bool = False)
     parser.add_argument("--judge-model", default=JUDGE_MODEL_FOR_PROVIDER, dest="judge_model",
                         help=JUDGE_MODEL_HELP)
     parser.add_argument("--judge-provider", default=DEFAULT_JUDGE_PROVIDER, dest="judge_provider",
-                        choices=JUDGE_PROVIDERS)
+                        choices=JUDGE_PROVIDERS, help="Provider the judge model runs on (see --judge-model)")
     _add_judge_context(parser)
     parser.add_argument("--top-k", type=positive_int, default=5, dest="top_k",
                         help="Docs to retrieve before reranking, for doc/MCP arms (default: 5)")
-    parser.add_argument("--rerank-threshold", type=float, default=0.3, dest="rerank_threshold")
+    parser.add_argument("--rerank-threshold", type=float, default=0.3, dest="rerank_threshold",
+                        help="Min relevance score for a doc to be kept after reranking")
     parser.add_argument("--max-iterations", type=positive_int, default=6, dest="max_iterations",
                         help="Max tool-call rounds for agentic arms (agent:/skill-agent:, default: 6)")
     cli_flags.add(parser, "tokens", "--max-output-tokens", metavar="N", type=positive_int, default=None, dest="max_tokens",
@@ -504,7 +531,8 @@ def _add_common_run_args(parser, positive_int, *, matrix_required: bool = False)
                              "'technical_expert,developer_advocate,doc_reviewer'). When "
                              "set, --judge scores each answer with a panel and records "
                              "grader spread and agreement instead of one opinion.")
-    parser.add_argument("--concurrency", type=positive_int, default=5)
+    parser.add_argument("--concurrency", type=positive_int, default=5,
+                        help="Answers in flight at once")
 
 
 def _parse_arm_specs(raw: str) -> list[str]:
@@ -598,6 +626,21 @@ def _save_artifact_or_exit(kind: str, payload: dict, path: Path) -> None:
         sys.exit(EXIT_USAGE)
 
 
+def _save_artifact_or_raise(kind: str, payload: dict, path: Path) -> None:
+    """``save_artifact``, or an ``OSError`` naming ``path`` when it cannot be written."""
+    from dokimi.artifacts import save_artifact
+
+    try:
+        save_artifact(kind, payload, path)
+    except OSError as exc:
+        raise OSError(f"cannot write {path}: {exc}") from exc
+
+
+def pipeline_checkpoint(answers_path: Path) -> _Partial:
+    """The checkpoint of ``evaluate``/``benchmark``'s answers file: a failed save fails that run, not the process."""
+    return _Partial(answers_path, exit_on_error=False)
+
+
 class _Partial:
     """The file a run keeps its answered questions in until it saves *out_json* whole (#228 step 4).
 
@@ -606,8 +649,10 @@ class _Partial:
     passes over the files the cells before it finished, and a run running at the same time takes another name.
     """
 
-    def __init__(self, out_json: Path) -> None:
+    def __init__(self, out_json: Path, *, exit_on_error: bool = True) -> None:
         self.out_json = out_json
+        # False for a caller that goes on after a failed run (benchmark batch): a failed save raises OSError.
+        self.exit_on_error = exit_on_error
         self._path: Path | None = None
         self._created = False
         self.recorded = 0
@@ -649,7 +694,11 @@ class _Partial:
         if self.failed:  # the run is stopping on the first failure: the questions still in flight add no message
             return
         try:
-            _save_artifact_or_exit("arms", output, self._reserve())
+            path = self._reserve()
+            if self.exit_on_error:
+                _save_artifact_or_exit("arms", output, path)
+            else:
+                _save_artifact_or_raise("arms", output, path)
         except BaseException:
             self.failed = True
             if self._created and not self.recorded:  # the empty file the reservation made holds nothing
@@ -704,15 +753,10 @@ def _validate_unique_cell_filenames(cells) -> None:
     """Reject matrix cells that would overwrite each other's artifacts."""
     seen: dict[str, str] = {}
     for cell in cells:
-        safe_name = _safe_name(cell.name)
+        safe_name = safe_file_name(cell.name)
         if safe_name in seen:
             raise ValueError(
                 "matrix cell names collide after filename sanitization: "
                 f"{seen[safe_name]!r} and {cell.name!r} both map to {safe_name!r}"
             )
         seen[safe_name] = cell.name
-
-
-def _safe_name(name: str) -> str:
-    safe = "".join(c if c.isalnum() or c in ("-", "_", ".") else "-" for c in name)
-    return safe.strip("-") or "cell"

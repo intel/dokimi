@@ -90,7 +90,7 @@ from typing import Optional, Sequence
 import yaml
 
 from dokimi.skills import Skill
-from dokimi.utils import describe_yaml_error, parse_frontmatter_strict
+from dokimi.frontmatter import describe_yaml_error, parse_frontmatter_strict
 
 from .description_overlap import (NEAR_DUPLICATE_JACCARD, NEAR_DUPLICATE_MIN_SHARED, SIMILAR_JACCARD,
                                   _candidate_pairs, _jaccard, _tokens)
@@ -325,7 +325,8 @@ def _frontmatter_findings(
     opencode = fmt == FORMAT_OPENCODE
     dir_name = _dir_name_of(skill.path.parent)
     findings: list[Finding] = []
-    declared = str(meta.get("name") or "").strip()
+    written = str(meta.get("name") or "")  # name-format reads the name as written, padding included (#1303)
+    declared = written.strip()
     if not declared:
         if not opencode:  # OpenCode falls back to the path-derived ID without a warning
             findings.append(
@@ -351,15 +352,15 @@ def _frontmatter_findings(
             )
         # ``name-format`` also covers the length: a name over 64 characters is not a separate code.
         problems = []
-        if not NAME_PATTERN.fullmatch(declared):
+        if not NAME_PATTERN.fullmatch(written):
             problems.append("is not kebab-case (lowercase letters, digits, single hyphens)")
-        if len(declared) > NAME_MAX:
-            problems.append(f"is {len(declared)} characters; the limit is {NAME_MAX}")
+        if len(written) > NAME_MAX:
+            problems.append(f"is {len(written)} characters; the limit is {NAME_MAX}")
         if problems:
             # OpenCode states the kebab-case rule only for the path-derived ID, and does not enforce it: a warning.
             findings.append(
                 Finding("warn" if opencode else "error", "name-format",
-                        f"name {declared!r} {' and '.join(problems)}; use lowercase letters, digits and single "
+                        f"name {written!r} {' and '.join(problems)}; use lowercase letters, digits and single "
                         f"hyphens, at most {NAME_MAX} characters",
                         line=key_line(text, "name"))
             )

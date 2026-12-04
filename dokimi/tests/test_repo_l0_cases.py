@@ -680,9 +680,10 @@ def test_a_bare_action_a_workflow_step_uses_is_ok(tmp_path, local_action):
     got = _by_file(_scan(tmp_path, agents, files))
     for where in ("AGENTS.md", ".github/AGENTS.md"):
         assert got[(where, "actions/checkout")] == ("ok", "used by .github/workflows/ci.yml")
-    # named only in a `run:` script, so no step uses it: today's verdict, `fail` under an existing .github/actions/
-    assert got[("AGENTS.md", "actions/cache")] == ("unresolved", "tried actions/cache")
-    assert got[(".github/AGENTS.md", "actions/cache")][0] == ("fail" if local_action else "unresolved")
+    # named only in a `run:` script, so no step uses it: GitHub's own Action, never a `fail` under .github/actions/
+    why = "may name GitHub's own Action actions/cache, which no workflow here uses"
+    assert got[("AGENTS.md", "actions/cache")] == ("unresolved", why)
+    assert got[(".github/AGENTS.md", "actions/cache")] == ("unresolved", why)
 
 
 def test_actions_used_by_a_yaml_workflow_a_job_and_a_composite_action_are_ok(tmp_path):
@@ -732,9 +733,9 @@ def test_a_workflow_the_scan_does_not_read_is_named_in_the_reason_of_an_unused_a
         ".github/actions/bin/action.yml": "runs: {using: composite}\n\0", ".gitignore": "gen/\n", "tools/keep/a": ""}))
     note = (f"; .github/actions/bin/action.yml was not read (binary (a NUL byte)); .github/workflows/big.yml was "
             f"not read ({len(big)} bytes, over the 2 MB read limit)")  # in tree order
-    assert got[("AGENTS.md", "actions/only")] == ("unresolved", "tried actions/only" + note)
-    assert got[(".github/AGENTS.md", "actions/only")] == (
-        "fail", ".github/actions/ exists but .github/actions/only does not" + note)
+    why = "may name GitHub's own Action actions/only, which no workflow here uses" + note
+    assert got[("AGENTS.md", "actions/only")] == ("unresolved", why)
+    assert got[(".github/AGENTS.md", "actions/only")] == ("unresolved", why)
     assert got[("AGENTS.md", "actions/checkout")] == ("ok", "used by .github/workflows/ci.yml")
     assert got[("AGENTS.md", "build/out")] == ("unresolved", "tried build/out" + note)
     assert got[("AGENTS.md", "build/out/")] == (  # no Action's shape: only the workflow a branch filter could be in

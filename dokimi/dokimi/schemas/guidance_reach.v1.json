@@ -9,6 +9,7 @@
     "schema_version": {"const": "guidance_reach.v1"},
     "run_id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}(?![\\s\\S])", "description": "The envelope: the id of the run that saved this file (dokimi.artifacts.run_id). Absent from files saved before the envelope."},
     "dokimi_version": {"type": "string", "minLength": 1, "description": "The envelope: the dokimi version that saved this file. Absent from files saved before the envelope."},
+    "dokimi_commit": {"type": ["string", "null"], "pattern": "^[0-9a-f]{40}(?![\\s\\S])", "description": "The envelope: the commit of the dokimi that saved this file (the PEP 610 record of a VCS install, else the HEAD of a source checkout); null when none is known, as for an install from an index. Absent from files saved before the envelope."},
     "generated_at": {"type": "string"},
     "repo": {
       "type": "object",
@@ -118,6 +119,21 @@
           "tail": {"type": "boolean"},
           "read_by_tool": {"type": "boolean"},
           "class": {"enum": ["loaded", "truncated", "fetched", "not_loaded", "error"]}
+        }
+      }
+    },
+    "findings": {
+      "type": "array",
+      "description": "Each probed file set against the profile's declared loading rules (repo budget's start-up rules): as_declared (loaded where expected, or not loaded where turned off), missing (expected, not loaded), unexpected (loaded where turned off or not expected), with the scenarios it was seen in, budget's when, and a fix hint for a known pattern. Only cells whose expected state is known.",
+      "items": {
+        "type": "object",
+        "required": ["kind", "file", "scenarios"],
+        "properties": {
+          "kind": {"type": "string", "enum": ["as_declared", "missing", "unexpected"]},
+          "file": {"type": "string"},
+          "scenarios": {"type": "array", "items": {"type": "string"}},
+          "when": {"type": "string"},
+          "hint": {"type": "string"}
         }
       }
     },

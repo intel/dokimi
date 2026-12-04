@@ -22,6 +22,8 @@ binary artifacts. ``report model-compare`` reads the arms file itself.
 * **Scores.** A score block is copied. ``delta``, ``diagnosis`` and ``retrieval_hit`` are derived as the judge
   derives them (:meth:`dokimi.eval.judge.Judge.evaluate_answers`), from the scores and the answers above;
   ``evaluated_at`` is the run's ``generated_at``, stamped when the judged run was assembled.
+* **Ask questions** keep their rows, stamped ``expected_outcome: ask`` (their scores are the ask rubric's); the
+  readers of the two files leave them out of the headline, as they do for the answerer's and the judge's files.
 * **Not in arms.v1, so absent:** ``retrieval_metadata`` (``fallback_triggered``, see #997), ``token_usage.
   context_chars``, ``token_usage_summary``, ``question_set_hash``, ``judge_placeholder`` (the
   arms judge scores every answer it has). ``method_version`` is carried when the run has one.
@@ -37,15 +39,17 @@ from typing import Any, Dict, List, Mapping, Optional, Tuple
 from dokimi.caching import is_empty_reply
 from dokimi.eval.diagnoser import diagnose
 from dokimi.records import (
-    BASELINE, CONTEXT, KNOWLEDGE_INTENT, PAIRED_INTENT, Answer, Record, RecordError, Run, arm_scores, knowledge_only,
+    ASK, BASELINE, CONTEXT, KNOWLEDGE_INTENT, PAIRED_INTENT, Answer, Record, RecordError, Run, arm_scores, knowledge_only,
     read, record,
 )
-from dokimi.utils import same_evaluator
+from dokimi.model_names import same_evaluator
 
 #: The ``arm_kind`` of a ``DocTreatment`` arm (``treatments/factory.py``): retrieval into the prompt.
 _DOC_KINDS = frozenset({"docs", "mcp_doc"})
 #: Top-level fields of an arms run that its eval file carries under the same name.
-_JUDGE_FIELDS = ("judge_model", "judge_provider", "judge_temperature", "judge_metrics", "judge_resolved_models")
+# ``judge_context``: an ``eval score`` re-judgement (200-char snippets, unstamped) must not pool with this eval.
+_JUDGE_FIELDS = ("judge_model", "judge_provider", "judge_temperature", "judge_metrics", "judge_resolved_models",
+                 "judge_context")
 
 
 def to_binary(data: Mapping[str, Any], *, source: str = "<arms>") -> Tuple[Dict[str, Any], Optional[Dict[str, Any]]]:
@@ -66,7 +70,10 @@ def to_binary(data: Mapping[str, Any], *, source: str = "<arms>") -> Tuple[Dict[
     stop = _stop_block(data)
     context, baseline = _binary_arms(run, source, stopped=stop is not None)
     intent = KNOWLEDGE_INTENT if context is None else PAIRED_INTENT
-    answers = [_answers_record(r, context, baseline) for r in run]
+    # Ask questions keep their rows, stamped expected_outcome: ask as the answerer and the judge stamped them: the
+    # readers of these files leave them out of the headline (the pipeline saves no arms file to keep them in).
+    rows = list(run)
+    answers = [_answers_record(r, context, baseline) for r in rows]
     answers_out: Dict[str, Any] = {
         **_present(data, "generated_at", "method_version"),
         "run_intent": intent,
@@ -87,7 +94,7 @@ def to_binary(data: Mapping[str, Any], *, source: str = "<arms>") -> Tuple[Dict[
         "run_intent": intent,
         **({"terminated": stop} if stop is not None else {}),
     }
-    evaluations = [_eval_record(r, a, context, baseline, meta) for r, a in zip(run, answers, strict=True)]
+    evaluations = [_eval_record(r, a, context, baseline, meta) for r, a in zip(rows, answers, strict=True)]
     return answers_out, {
         # The arms file is assembled after its judging, so its time is the eval's.
         **({"evaluated_at": data["generated_at"]} if "generated_at" in data else {}),
@@ -185,7 +192,11 @@ def _answers_record(rec: Record, context: Optional[str], baseline: str) -> Dict[
         out["error"] = "; ".join(errors)
     if rec.ground_truth:
         out["ground_truth_chunk"] = rec.ground_truth
-    return out
+    return {**out, **_outcome(rec)}
+
+
+def _outcome(rec: Record) -> Dict[str, Any]:
+    return {"expected_outcome": ASK} if rec.expected_outcome == ASK else {}
 
 
 def _answer(cell: Answer, *, with_docs: bool) -> Dict[str, Any]:
@@ -222,4 +233,4 @@ def _eval_record(rec: Record, answers: Dict[str, Any], context: Optional[str], b
     out["diagnosis"] = diagnose(binary.answer(CONTEXT), delta, context_scored=out[CONTEXT] is not None,
                                 single_condition=single)
     out["retrieval_hit"] = binary.retrieval_hit
-    return out
+    return {**out, **_outcome(rec)}

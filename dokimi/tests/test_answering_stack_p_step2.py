@@ -10,6 +10,7 @@ parses to, and where it lands.
 
 import pytest
 
+from dokimi.commands.arms import pipeline_checkpoint
 from tests.test_answering_stack_parity import _subparser
 
 
@@ -27,8 +28,9 @@ class _FakePipeline:
 
     def __init__(self, **kwargs):
         _FakePipeline.built.append(kwargs)
+        self.answers_path = kwargs["output_dir"] / "answers" / f"{kwargs['product_key']}.json"
 
-    def run(self, concurrency):
+    def run(self, concurrency, checkpoint=None):
         return {"steps": {}}
 
 
@@ -51,6 +53,7 @@ def test_benchmark_run_hands_the_judge_flags_to_the_pipeline(monkeypatch, tmp_pa
     for kwargs in _FakePipeline.built:
         assert kwargs["judge_temperature"] == 1.0
         assert kwargs["judge_placeholder"] is True
+        assert kwargs["checkpoint"] is pipeline_checkpoint  # #1004: the answered questions are kept while it answers
 
 
 def test_benchmark_run_leaves_the_judge_flags_off_when_not_given(monkeypatch, tmp_path):
@@ -79,23 +82,32 @@ def test_judge_placeholder_flag_is_off_by_default_and_parses_when_given():
     assert run.parse_args(["--library", "onetbb", "--judge-placeholder"]).judge_placeholder is True
 
 
-def test_judge_placeholder_flag_judges_the_placeholder_answers(monkeypatch, tmp_path, provider_calls):
+def test_judge_placeholder_flag_has_no_effect_on_the_pipeline_and_says_so(monkeypatch, tmp_path, provider_calls,
+                                                                          caplog):
+    """#228 step 4c: the pipeline writes no placeholder any more. q-empty's docs arm answers with the plain
+    prompt and is judged with or without the flag: all 12 answers are judged either way."""
     from tests.answering_stack_parity import run_stack_p
 
-    # q-empty and q-rerank carry the placeholder as their with-docs answer: with the flag they
-    # are judged again, so P's judge calls go back to the 12 that Stack A makes.
-    p = run_stack_p(monkeypatch, tmp_path, provider_calls, judge_placeholder=True)
-    assert len(p.judge_inputs) == 12
-    assert len([e for e in p.evaluations if e["delta"] is not None]) == 6
+    with pytest.MonkeyPatch.context() as mp:
+        default = run_stack_p(mp, tmp_path / "default", provider_calls)
+    with pytest.MonkeyPatch.context() as mp:
+        flagged = run_stack_p(mp, tmp_path / "flagged", provider_calls, judge_placeholder=True)
+
+    assert len(default.judge_inputs) == len(flagged.judge_inputs) == 12
+    assert default.evaluations == flagged.evaluations
+    assert [r.message for r in caplog.records if "--judge-placeholder" in r.message] == [
+        "--judge-placeholder has no effect: a question with no document found is answered with the plain "
+        "prompt in the context arm and judged"]
 
 
 def test_eval_output_is_stamped_with_the_method_version(monkeypatch):
-    from dokimi.defaults import ANSWERING_METHOD_VERSION
+    """``Judge.evaluate_answers`` (``eval score``) is still the answerer's method, v3; the pipeline's is v4."""
+    from dokimi.defaults import ANSWERER_METHOD_VERSION
     from dokimi.eval.judge import Judge
 
     monkeypatch.setenv("OPENAI_API_KEY", "test-key-not-used")
     out = Judge(model="gpt-x", provider="openai")._build_evaluation_output([])
-    assert out["method_version"] == ANSWERING_METHOD_VERSION == 3
+    assert out["method_version"] == ANSWERER_METHOD_VERSION == 3
 
 
 def test_eval_output_says_whether_the_placeholder_was_judged(monkeypatch):

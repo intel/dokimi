@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 
 [Feature tree](README.md) · [Detailed guide](../context-window.md)
 
-Each card describes one capability. Images use fictional tasks and simplified document excerpts; they are explanations, not captured product screens, runnable configurations or benchmark evidence. Each image shows its own card; Open PR and Research images carry a badge saying so.
+Two runs can end with the same answer after very different amounts of work. Inspect what filled the context window and compare the tool calls along the way.
 
 <a id="35-inspect-the-context-window"></a>
 <a id="17-budget-the-context"></a>

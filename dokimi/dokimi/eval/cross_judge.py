@@ -62,11 +62,12 @@ from dokimi.eval.judge_context import (
     JUDGE_CONTEXT_BASELINE, PROTOCOL_WITHHELD, SOURCE_STORED, SOURCE_WITHHELD, JudgeContextStore,
 )
 from dokimi.eval.question_text import require_question_text
-from dokimi.records import Answer, Record, RecordError, RecordLike, Run, arm_answers, arm_scores
+from dokimi.records import ASK, Answer, Record, RecordError, RecordLike, Run, arm_answers, arm_scores
 from dokimi.records import record as as_record
 from dokimi.records import records as as_records
 from dokimi.eval.stats import adjust_pvalues, mean_ci
-from dokimi.utils import InputError, digest_text
+from dokimi.files import InputError
+from dokimi.digest import digest_text
 
 logger = logging.getLogger(__name__)
 
@@ -248,14 +249,15 @@ def unreproducible_arms(data: Dict[str, Any]) -> List[str]:
     see the same thing.
     """
     if isinstance(data, dict) and data.get("judge_context") == PROTOCOL_WITHHELD:
-        return _unverified_withheld_arms(_unjoined(data, "evaluations", skip_malformed=True))
+        return _unverified_withheld_arms([r for r in _unjoined(data, "evaluations", skip_malformed=True)
+                                          if r.expected_outcome != ASK])
     kinds = {
         arm: (a.raw.get("metadata") or {}).get("arm_kind")
         for r in _unjoined(data, "answers", skip_malformed=True) for arm, a in arm_answers(r).items()
     }
     return sorted({
         arm for r in _unjoined(data, "evaluations", skip_malformed=True) for arm, s in arm_scores(r).items()
-        if s.raw.get("judge_context_source") == SOURCE_STORED
+        if r.expected_outcome != ASK and s.raw.get("judge_context_source") == SOURCE_STORED
         and kinds.get(arm) != "baseline"
     })
 
@@ -280,7 +282,7 @@ def stored_measure(data: Dict[str, Any], name: Optional[str] = None) -> Optional
     """
     m = Measure(name=name or stored_label(data), kind="aggregate")
     sources = set()
-    rows = _unjoined(data, "evaluations")
+    rows = [r for r in _unjoined(data, "evaluations") if r.expected_outcome != ASK]
     withheld = isinstance(data, dict) and data.get("judge_context") == PROTOCOL_WITHHELD
     if withheld and (unverified := _unverified_withheld_arms(rows)):
         raise InputError(f"withheld judge_context has no proof of empty material for {', '.join(unverified)}. "
@@ -353,13 +355,14 @@ def scored_answers(
 ) -> List[Tuple[Record, str, Answer, str]]:
     """The (record, arm, answer, question) answers :func:`score_measure` sends to a judge.
 
-    Pure: no judge call. Raises :class:`EmptyQuestionError` for a record with an
+    Ask rows are outside this comparison. Pure: no judge call. Raises :class:`EmptyQuestionError` for a record with an
     answer to score and no question text; a record with only empty answers is
     skipped, not refused.
     """
     return [
         (r, arm, a, require_question_text(r.raw, i))
         for i, r in enumerate(as_records(records, source="answers", kind="answers"))
+        if r.expected_outcome != ASK
         for arm, a in arm_answers(r).items()
         if a.text and (arms is None or arm in arms)
     ]
@@ -372,7 +375,7 @@ def score_measure(
     ground_truth: Optional[Dict[str, str]] = None,
     store: Optional[JudgeContextStore] = None,
 ) -> Measure:
-    """Score every answer; with ``ground_truth`` (question_id -> text), grounded.
+    """Score every answer-mode response; with ``ground_truth`` (question_id -> text), grounded.
 
     Grounding in the golden set's expected points narrowed the spread across
     judges: on the perf skill arm, Haiku, gpt-oss and Sonnet 5 spanned

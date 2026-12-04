@@ -45,7 +45,7 @@ Values are read, not normalised: a question id stays the ``str`` or ``int`` it w
 written as and an aggregate stays the ``int`` or ``float`` it was written as, so a
 report that prints them prints what the file says.
 
-Errors: :class:`RecordError` (an :class:`~dokimi.utils.InputError`, so the CLI exits 2 with its message) for a missing or unparseable file, an
+Errors: :class:`RecordError` (an :class:`~dokimi.files.InputError`, so the CLI exits 2 with its message) for a missing or unparseable file, an
 artifact with no record list, a record that is not an object, has no
 ``question_id`` or has one that is neither a string nor an integer, a condition payload that is neither an object nor ``null``, an
 ``arms``/``scores`` field that is not an object, an ``expected_skill`` that is not a
@@ -60,9 +60,9 @@ import math
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Optional, Union
+from typing import Any, Dict, Optional, Union
 
-from dokimi.utils import InputError, read_json_input
+from dokimi.files import InputError, read_json_input
 
 #: The binary context arm, under its persisted key.
 CONTEXT = "with_docs"
@@ -75,6 +75,39 @@ NO_RETRIEVAL_SOURCES = frozenset({"fallback_none", "none"})
 
 #: A question id as persisted: ``questions.v1`` allows strings and integers.
 QuestionId = Union[str, int]
+
+
+ANSWER = "answer"
+ASK = "ask"
+#: The values ``expected_outcome`` may take (questions.v2 declares the same set).
+EXPECTED_OUTCOMES = (ANSWER, ASK)
+
+
+class AskOutcomeError(InputError):
+    """A record's ``expected_outcome`` is not a known value, or the path cannot judge it.
+
+    An :class:`~dokimi.files.InputError`: the CLI reports ``Error: ...`` with exit 2.
+    """
+
+
+def outcome_of(record: Mapping[str, Any], index: Optional[int] = None) -> str:
+    """The record's expected outcome: ``ask`` or ``answer`` (the default when absent or null).
+
+    Raises :class:`AskOutcomeError` for any other value, so a typo cannot silently grade as an answer.
+    """
+    value = record.get("expected_outcome")
+    if value is None:
+        return ANSWER
+    if isinstance(value, str) and value in EXPECTED_OUTCOMES:
+        return value
+    where = f"record #{index}" if index is not None else "a record"
+    qid = record.get("question_id")
+    if qid is not None:
+        where = f"question {qid!r}"
+    raise AskOutcomeError(
+        f"{where} has expected_outcome {value!r}; it must be one of "
+        f"{', '.join(EXPECTED_OUTCOMES)} (or absent, which means answer)"
+    )
 
 
 class RecordError(InputError):
@@ -166,6 +199,9 @@ class Record:
     #: ``expected_skill``: the acceptable skill names, ``()`` when no skill should
     #: load, ``None`` when the record carries no label (not scored for selection).
     expected_skills: Optional[tuple[str, ...]] = None
+    #: ``answer`` (absent in the record) or ``ask``: what the question expects the reply to do.
+    #: Routes the judge to the answer or the ask rubric (dokimi.eval.ask_outcome).
+    expected_outcome: str = ANSWER
     #: The persisted record, for fields this module does not model. Read-only by
     #: convention. A joined record's is the answers record over the evaluation.
     raw: Mapping[str, Any] = field(default_factory=dict)
@@ -362,6 +398,7 @@ def record(item: RecordLike, *, source: str = "<input>", index: int = 0, kind: O
         diagnosis=diagnosis if isinstance(diagnosis, Mapping) else None,
         retrieval_hit=hit if isinstance(hit, bool) else _retrieval_hit(answers.get(CONTEXT), conditions),
         expected_skills=_expected_skills(item, where),
+        expected_outcome=_expected_outcome(item, where),
         raw=item,
     )
 
@@ -409,7 +446,10 @@ def join(
             diagnosis=e.diagnosis or a.diagnosis,
             retrieval_hit=e.retrieval_hit if e.retrieval_hit is not None else a.retrieval_hit,
             expected_skills=a.expected_skills if a.expected_skills is not None else e.expected_skills,
-            raw={**e.raw, **a.raw},
+            # The answers record copies its question's outcome; an unstamped (absent or null) one takes
+            # the evaluation's, in raw too, since the no-ask-rubric refusals read raw.
+            expected_outcome=a.expected_outcome if a.raw.get("expected_outcome") is not None else e.expected_outcome,
+            raw={**e.raw, **{k: v for k, v in a.raw.items() if v is not None or k != "expected_outcome"}},
         ))
     out.extend(e for e in evs if e.key not in seen)
     return out
@@ -614,6 +654,13 @@ def _expected_skills(item: Mapping[str, Any], where: str) -> Optional[tuple[str,
     return tuple(n for n in names if n)
 
 
+def _expected_outcome(item: Mapping[str, Any], where: str) -> str:
+    try:
+        return outcome_of(item)
+    except AskOutcomeError as exc:
+        raise RecordError(f"{where}: {exc}") from None
+
+
 def _looks_judged(item: Mapping[str, Any]) -> bool:
     """A bare binary record is an evaluation when it carries a delta or a score block."""
     if "delta" in item:
@@ -691,3 +738,15 @@ def _score(payload: Mapping[str, Any], *, key: str = "aggregate") -> Score:
     # A score block keeps its aggregate under ``aggregate``; the legacy inline
     # ``arms[name].evaluation`` kept it under ``aggregate_score``.
     return Score(aggregate=_number(payload.get(key)), error=_text(payload.get("error")), raw=payload)
+
+
+def question_id(q: Dict[str, Any]) -> Any:
+    """The question's ``id`` or ``question_id``; ``None`` when neither is set.
+
+    ``0`` is an id (``questions.v1`` allows integer ids), so ``q.get("id") or ...``
+    — which reads it as missing — is not a substitute.
+    """
+    for key in ("id", "question_id"):
+        if q.get(key) not in (None, ""):
+            return q[key]
+    return None

@@ -28,7 +28,7 @@ from typing import Any
 
 from dokimi.context import shell
 from dokimi.context.session_log import Event, Session
-from dokimi.novelty.spans import segment
+from dokimi.novelty.spans import blank_comments, segment
 from dokimi.repos.rule_frontmatter import blank_frontmatter
 from dokimi.text_spans import quote_after, quote_inert
 
@@ -162,7 +162,8 @@ def claims_from_guidance(text: str) -> list[Claim]:
         if not (keywords or named or span.protection):  # a rule with nothing to match on is no claim
             continue
         protection = tuple(span.protection)
-        if "threshold" not in protection and _LIMIT.search(_BACKTICK.sub(" ", _BACKTICK_NUMBER.sub(r"\1", span.text))):
+        if "threshold" not in protection and _LIMIT.search(
+                _BACKTICK.sub(" ", _BACKTICK_NUMBER.sub(r"\1", blank_comments(span.text, " ")))):
             protection += ("threshold",)
         claims.append(Claim(
             id=span.id, text=span.text.strip(), heading=" > ".join(span.heading_path), keywords=keywords,
@@ -487,7 +488,7 @@ def _key_words(key: str) -> tuple[str, ...]:
 _DESCRIPTOR = re.compile(r"(?<![^\s;&|()])\d+(?=[<>])")
 
 
-def _command_words(command: str) -> tuple[tuple[str, ...], ...]:
+def command_words(command: str) -> tuple[tuple[str, ...], ...]:
     """Each simple command of a shell line as its words, wrappers stripped and redirections left out. A quoted
     operator-like word (``'>x'``) is an argument: words are unmasked only after the redirections are taken out."""
     return tuple(tuple(w.translate(_FROM_MASK) for w in shell.strip_wrappers(
@@ -501,7 +502,7 @@ def _invokes(key: str, commands: tuple[tuple[str, ...], ...]) -> bool:
     ``#`` comment that names it does not count. The key and the command are read the same way, so a quoted
     argument with a space is one word on both sides. The key ends where its last word ends: ``make ci-local``
     does not run ``make ci-local.debug``, while a redirection after it (``make ci-local>log``) still runs it.
-    ``commands`` is the command's ``_command_words``."""
+    ``commands`` is the command's ``command_words``."""
     words = _key_words(key)
     if not words:
         return False
@@ -549,7 +550,7 @@ class _Read:
 
     @functools.cached_property
     def commands(self) -> tuple[tuple[str, ...], ...]:
-        return _command_words(self.event.command) if self.event.kind == "tool" else ()
+        return command_words(self.event.command) if self.event.kind == "tool" else ()
 
 
 def _triggers(claim: Claim, read: _Read) -> bool:

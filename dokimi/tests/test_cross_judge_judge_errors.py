@@ -86,7 +86,7 @@ def test_a_measure_read_from_a_file_asked_no_judge():
 
 
 def _cross_judge(tmp_path, monkeypatch, failing, *extra, data=None):
-    """``eval judge agreement --judges anthropic/m`` with a judge that raises on *failing* answers.
+    """``eval judge agreement --judge anthropic/m`` with a judge that raises on *failing* answers.
 
     Returns ``(exit code, stderr, the written JSON report)``; the code is 0 when it did not exit.
     """
@@ -178,3 +178,44 @@ def test_every_measure_of_a_dead_judge_is_named(tmp_path, monkeypatch, capsys, b
     assert code == 1  # a dead judge is a run failure
     assert ("anthropic/m (aggregate) scored none" in err) is both
     assert "anthropic/m (grounded) scored none" in err
+
+
+def test_agreement_skips_ask_rows_and_counts_them(tmp_path, monkeypatch, capsys):
+    answer, ask = _records(2)
+    ask["expected_outcome"] = "ask"
+    data = {"library_name": "L", "answers": [answer, ask]}
+    code, _ = _cross_judge(tmp_path, monkeypatch, {"b1", "s1"}, "--no-stored", data=data)
+    assert code == 0
+    stderr = capsys.readouterr().err
+    assert "Skipped 1 ask question in judge agreement (own rubric)." in stderr
+    assert KEY_ERROR not in stderr
+
+
+def test_agreement_with_only_ask_rows_refuses_before_building_a_judge(tmp_path, monkeypatch, capsys):
+    from dokimi.files import InputError
+
+    def unexpected_judge(**kwargs):
+        pytest.fail("the ask-only file must not be sent to a judge")
+
+    monkeypatch.setattr(judge_mod, "Judge", unexpected_judge)
+    [ask] = _records(1)
+    ask["expected_outcome"] = "ask"
+    answers = tmp_path / "run.json"
+    answers.write_text(json.dumps({"answers": [ask]}), encoding="utf-8")
+    args = build_parser().parse_args(["eval", "judge", "agreement", "--answers", str(answers),
+                                      "--judge", "anthropic/m"])
+    with pytest.raises(InputError, match="nothing to compare"):
+        args.func(args)
+    assert "Skipped 1 ask question" in capsys.readouterr().err
+
+
+def test_agreement_validates_later_entries_before_building_the_first_judge(tmp_path, monkeypatch):
+    from dokimi.files import InputError
+
+    monkeypatch.setattr(judge_mod, "Judge", lambda **kwargs: pytest.fail("built a judge before validating entries"))
+    answers = tmp_path / "run.json"
+    answers.write_text(json.dumps({"answers": _records()}), encoding="utf-8")
+    args = build_parser().parse_args(["eval", "judge", "agreement", "--answers", str(answers), "--no-stored",
+                                      "--judge", "anthropic/m", "--judge", "nosuchprovider"])
+    with pytest.raises(InputError, match="nosuchprovider"):
+        args.func(args)

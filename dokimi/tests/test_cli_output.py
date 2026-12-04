@@ -18,7 +18,7 @@ import pytest
 
 from dokimi import cli, cli_output
 from dokimi.artifacts import schema_errors
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 def _leaves(parser: argparse.ArgumentParser, prefix: tuple[str, ...] = ()):
     """Every leaf parser under ``parser`` as (path, parser); an alias is the same parser twice."""
@@ -46,6 +46,13 @@ def test_the_envelope_has_every_key_of_the_proposal_and_validates():
     assert doc["verdict"] is None and doc["summary"]["dokimi_version"] and doc["run_id"] is None
     assert doc["cost"]["remaining_usd"] is None and doc["cost"]["calls"] == 0
     assert schema_errors("cli_output.v1", doc) == []
+
+
+def test_a_summary_cannot_override_which_dokimi_wrote_the_document():
+    doc = cli_output.envelope("backends", summary={"dokimi_version": "9.9.9", "dokimi_commit": "f" * 40, "n": 1})
+    assert doc["summary"]["dokimi_version"] == cli_output.__version__
+    assert doc["summary"]["dokimi_commit"] != "f" * 40
+    assert doc["summary"]["n"] == 1
 
 
 def test_an_error_document_carries_the_code_and_the_exit_code_of_the_table():
@@ -485,7 +492,7 @@ def test_an_error_object_is_retryable_only_for_infra_and_an_error_document_takes
 
 
 @pytest.mark.parametrize("argv, kind", [
-    (["eval", "check", "--schema-only", ".", "--json", "--out-json", "f"], "eval check"),  # a moved flag
+    (["agent", "replay", "x", "--json", "--out-json", "f"], "agent replay"),  # a moved flag
     (["tasks", "inspect", "x", "--json"], "eval inspect"),  # a moved command (a tombstone)
 ])
 def test_a_moved_spelling_under_json_prints_its_moved_document_with_exit_2(monkeypatch, capsys, argv, kind):
@@ -497,7 +504,7 @@ def test_a_moved_spelling_under_json_prints_its_moved_document_with_exit_2(monke
     assert doc["reason"].startswith("moved: dokimi ") and schema_errors("cli_output.v1", doc) == []
 
 
-@pytest.mark.parametrize("argv", [["eval", "check", "--schema-only", ".", "--out-json", "f"], ["tasks", "inspect", "x"]])
+@pytest.mark.parametrize("argv", [["agent", "replay", "x", "--out-json", "f"], ["tasks", "inspect", "x"]])
 def test_a_moved_spelling_without_json_prints_no_document(monkeypatch, capsys, argv):
     with pytest.raises(SystemExit) as exc:
         _run_main(monkeypatch, argv)
@@ -576,17 +583,17 @@ def test_a_payload_that_will_not_serialize_leaves_the_fallback_document_to_print
 
 
 def test_a_failed_scan_with_no_incomplete_reason_still_says_what_failed():
-    from dokimi.commands.repo import _scan_reason
+    from dokimi.commands._shared import scan_reason
 
-    assert _scan_reason({"incomplete": True, "incomplete_reasons": [], "counts": {"fail": 0}}, [], True) == "scan incomplete"
-    assert _scan_reason({"incomplete": False, "incomplete_reasons": [], "counts": {"fail": 2}}, [], True) == "2 claim(s) failed"
+    assert scan_reason({"incomplete": True, "incomplete_reasons": [], "counts": {"fail": 0}}, [], True) == "scan incomplete"
+    assert scan_reason({"incomplete": False, "incomplete_reasons": [], "counts": {"fail": 2}}, [], True) == "2 claim(s) failed"
     # every cause the gate tripped on is in the reason, not only the first
-    assert _scan_reason({"incomplete": True, "incomplete_reasons": ["x"], "counts": {"fail": 2}}, [], True) == \
+    assert scan_reason({"incomplete": True, "incomplete_reasons": ["x"], "counts": {"fail": 2}}, [], True) == \
         "2 claim(s) failed; scan incomplete: x"
-    assert _scan_reason({"incomplete": False, "incomplete_reasons": [], "counts": {"fail": 0}}, ["bad"], True) == \
+    assert scan_reason({"incomplete": False, "incomplete_reasons": [], "counts": {"fail": 0}}, ["bad"], True) == \
         "1 --static problem(s) not merged"
     # without --fail-on fail, failed claims and an incomplete scan are not what failed the run
-    assert _scan_reason({"incomplete": True, "incomplete_reasons": ["x"], "counts": {"fail": 2}}, ["bad"], False) == \
+    assert scan_reason({"incomplete": True, "incomplete_reasons": ["x"], "counts": {"fail": 2}}, ["bad"], False) == \
         "1 --static problem(s) not merged"
 
 
@@ -639,7 +646,7 @@ LEAVES_WITHOUT_NEXT_BY_DESIGN = {
     ("delivery", "release"), ("delivery", "report"), ("delivery", "scan"), ("docs", "llms-txt"),
     ("eval", "check"), ("eval", "graph"),
     ("eval", "inspect"), ("memory", "lint"), ("repo", "budget"), ("repo", "compare"), ("repo", "fetch"),
-    ("repo", "hits", "judge"), ("repo", "report"), ("runs", "gc"), ("runs", "rm"), ("runs", "show"),
+    ("repo", "hits", "judge"), ("repo", "report"), ("runs", "gc"), ("runs", "import"), ("runs", "rm"), ("runs", "show"),
     ("runs", "baseline", "list"), ("runs", "baseline", "rm"), ("runs", "baseline", "save"),
     ("skill", "routing"), ("trace", "consistency"), ("trace", "inspect"), ("trace", "prefilter"),
 }
