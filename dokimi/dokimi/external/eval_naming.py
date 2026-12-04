@@ -38,14 +38,20 @@ def _mention(name: str) -> str:
     """A regex for one mention of *name*, with its ``skill`` suffix and any quotes around it.
 
     A mention is the name with a ``$``/``/``/``@`` sigil, or followed by the word ``skill``; a
-    name of several words (``my-skill``) also counts bare. A single word (``pdf``, ``git``) is
-    otherwise just a word of the task. Whole words only.
+    name written as one token (``pdf``, ``my-skill``, ``my_skill``) is a bare mention only when
+    it has a hyphen or underscore. A single word (``pdf``) and a spaced phrase (``brand
+    guidelines``) are otherwise just words of the task. Whole words only.
     """
-    alts = "|".join(re.escape(v).replace(r"\ ", r"[\s_-]+") for v in _variants(name))
-    core = rf"{_QUOTE}(?<![\w-])(?:{alts})(?![\w-]){_QUOTE}"
-    if re.search(r"[\s_-]", name.strip()):
-        return rf"{_QUOTE}[$/@]?{core}(?:{_SKILL_WORD})?"
-    return rf"(?:{_QUOTE}[$/@]{core}(?:{_SKILL_WORD})?|{core}{_SKILL_WORD})"
+    def core(variants: list[str], sep: str = r"[\s_-]+") -> str:
+        alts = "|".join(re.escape(v).replace(r"\ ", sep) for v in variants)
+        return rf"{_QUOTE}(?<![\w-])(?:{alts})(?![\w-]){_QUOTE}"
+
+    every = core(_variants(name))
+    marked = rf"(?:{_QUOTE}[$/@]{every}(?:{_SKILL_WORD})?|{every}{_SKILL_WORD})"
+    if re.search(r"[_-]", name):  # ``my-skill``, ``my_skill``: a bare mention too, unlike ``my skill``
+        joined = core(_variants(name), r"[_-]+")
+        return rf"(?:{marked}|{_QUOTE}[$/@]?{joined}(?:{_SKILL_WORD})?)"
+    return marked
 
 
 def names_skill(text: str, name: str) -> bool:

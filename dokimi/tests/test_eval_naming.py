@@ -135,9 +135,9 @@ def test_derive_keeps_the_original_only_for_stripped_prompts_and_prints_an_inden
 
 
 def test_derive_counts_and_warns_about_queries_that_still_name_the_skill(tmp_path, capsys):
-    skill_dir = _skill(tmp_path, ["Explain sycl-build-$sycl-build-debug debug output"])
+    skill_dir = _skill(tmp_path, ["Explain sycl-build-`$sycl-build-debug`debug output"])
     queries, out = _derive(tmp_path, capsys, skill_dir)
-    assert queries[0]["text"] == "Explain sycl-build- debug output"  # the removal joins a new mention
+    assert queries[0]["text"] == "Explain sycl-build-debug output"  # the removal joins a new mention
     assert json.loads(out.split("\nwarning")[0])["still_named"] == 1
     assert "warning: 1 derived queries still name their skill" in out
 
@@ -165,6 +165,25 @@ def test_strip_leaves_a_whole_request_for_connectors_quotes_and_plural_skills(pr
 def test_a_bare_common_word_is_not_a_mention_and_is_left_alone(prompt):
     assert not names_skill(prompt, "pdf")
     assert strip_skill_name(prompt, "pdf") == prompt[:1].upper() + prompt[1:]
+
+
+@pytest.mark.parametrize("name, prompt", [
+    ("brand-guidelines", "Make this slide deck follow the brand guidelines"),
+    ("frontend-design", "Improve the frontend design of my landing page"),
+    ("webapp-testing", "Set up webapp testing for this Flask app"),
+])
+def test_a_spaced_phrase_is_not_a_mention_but_the_hyphenated_name_is(name, prompt):
+    assert not names_skill(prompt, name)
+    assert strip_skill_name(prompt, name) == prompt
+    assert names_skill(f"Use {name} on this", name) and names_skill(f"Use the {name.replace('-', ' ')} skill", name)
+
+
+@pytest.mark.parametrize("name", ["my-skill", "my_skill"])
+def test_a_bare_underscore_or_hyphen_spelling_is_a_mention(name):
+    assert names_skill("Use my_skill to fix the build", name)
+    assert names_skill("Use my-skill to fix the build", name)
+    assert strip_skill_name("Use my_skill to fix the build", name) == "Fix the build"
+    assert not names_skill("Use my skill to fix the build", name)
 
 
 def test_a_single_word_skill_is_named_by_a_sigil_or_the_word_skill():
