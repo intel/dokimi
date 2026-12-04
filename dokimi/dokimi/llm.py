@@ -941,11 +941,11 @@ def llm_call_with_usage(
     temperature: Optional[float] = None,
     seed: Optional[int] = None,
     draw: int = 0,
-    cache_if: Optional[Callable[[str], bool]] = None,
+    cache_if: Optional[Callable[[str], bool]] = None, adapter: Optional[Adapter] = None,
 ) -> Tuple[str, UsageRecord]:
     """:meth:`LLM.complete` as ``(text, usage)``; ``text`` is ``None`` for no content."""
     llm = LLM(model, provider, api_key, max_tokens=max_tokens, temperature=temperature,
-              seed=seed, max_retries=max_retries, retry_delay=retry_delay)
+              seed=seed, max_retries=max_retries, retry_delay=retry_delay, adapter=adapter)
     reply = llm.complete(prompt, system=system, cache_prefix=cache_prefix, stream=stream,
                          draw=draw, cache_if=cache_if)
     return cast(str, reply.text), replace(reply.usage, truncated=reply.truncated)

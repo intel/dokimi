@@ -230,7 +230,7 @@ def cmd_skill_routing(args: argparse.Namespace) -> None:
     if cost["cap_usd"] is not None and cost["priced"] is not False:  # an unpriced spend leaves no remainder to state
         cost["remaining_usd"] = round(cost["cap_usd"] - cost["spent_usd"], 6)
     partial = payload.get("partial")
-    status = "complete" if partial is None else ("budget_stopped" if partial["reason"] == "spend_cap" else "partial")
+    status = "complete" if partial is None else ("budget_stopped" if partial["reason"] in ("spend_cap", "call_cap") else "partial")
     reason = partial and partial["message"]
     if partial is None and stopped is not None:  # a failed model call, no cap
         status, reason = "partial", str(stopped)
