@@ -143,9 +143,7 @@ def _check_task_json_links(tree, manifest) -> None:
     a link on the host and could copy arbitrary local data into the batch artifacts.
     """
     _eval_dir, tasks = manifest.run_paths()
-    # files() does not enumerate children of a symlinked task directory.
-    # Derive task IDs from ordinary descendants and directory-link entries,
-    # then resolve each task file through the alias as load_tasks() will.
+    # files() skips symlinked task-directory descendants; resolve task.json through each alias.
     task_prefix = f"{tasks}/"
     task_ids = {
         rel[len(task_prefix):].split("/", 1)[0]

@@ -87,10 +87,10 @@ def test_run_refuses_task_link_that_escapes_after_eval_dir_relocation(tmp_path: 
     repo = tmp_path / "fx"
     task_dir = repo / "a" / "b" / "c" / "d" / "tasks" / "t1"
     task_dir.mkdir(parents=True)
-    (repo / "AGENTS.md").write_text("hi\\n", encoding="utf-8")
+    (repo / "AGENTS.md").write_text("hi\n", encoding="utf-8")
     eval_dir = repo / "a" / "b" / "c" / "d"
-    (eval_dir / "Dockerfile").write_text("FROM scratch\\n", encoding="utf-8")
-    (eval_dir / "grade.py").write_text("x\\n", encoding="utf-8")
+    (eval_dir / "Dockerfile").write_text("FROM scratch\n", encoding="utf-8")
+    (eval_dir / "grade.py").write_text("x\n", encoding="utf-8")
     manifest = repo / "repo-eval.yaml"
     manifest.write_text(
         MANIFEST.replace("eval_dir: .agent-eval", "eval_dir: a/b/c/d")
@@ -111,7 +111,7 @@ def test_run_refuses_task_link_that_escapes_after_eval_dir_relocation(tmp_path: 
     _git(repo, "commit", "-qm", "relocated task link")
 
     docker = tmp_path / "fakedocker"
-    docker.write_text("#!/bin/sh\\nexit 0\\n", encoding="utf-8")
+    docker.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
     docker.chmod(0o755)
     batch = tmp_path / "b"
     run = subprocess.run(
@@ -126,4 +126,3 @@ def test_run_refuses_task_link_that_escapes_after_eval_dir_relocation(tmp_path: 
     out = run.stdout + run.stderr
     assert "path escapes the repository" in out, out
     assert run.returncode == 2, out
-\n
