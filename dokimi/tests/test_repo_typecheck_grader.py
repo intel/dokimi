@@ -53,15 +53,24 @@ def test_listed_file_that_type_checks_passes(tmp_path):
     # mypy's main raises the process-wide recursion limit and sets gc.set_threshold(200000, ...); in-process,
     # both leaked into later code, and a long-lived grader piled up mypy's cycles for one long pause
     limit, thresholds = sys.getrecursionlimit(), gc.get_threshold()
+    # values of our own: a state an earlier grade in this process left behind cannot hide a missing restore
+    sys.setrecursionlimit(3456)
+    gc.set_threshold(1234, 5, 6)
+    gc.disable()
     gc.collect()
-    result = typecheck.grade(_task(), tmp_path, "", run)
+    try:
+        result = typecheck.grade(_task(), tmp_path, "", run)
+        left = (sys.getrecursionlimit(), gc.get_threshold(), gc.isenabled(), gc.collect())
+    finally:
+        sys.setrecursionlimit(limit)
+        gc.set_threshold(*thresholds)
+        gc.enable()
     assert result["pass"] is True
     assert result["n_errors"] == 0
     assert result["n_suppressions"] == 0
     assert result["tool_version"] == PINNED
-    assert sys.getrecursionlimit() == limit
-    assert gc.get_threshold() == thresholds
-    assert gc.collect() < 1000  # a grade leaves 26k-188k objects in cycles unless it collects them itself
+    assert left[:3] == (3456, (1234, 5, 6), False)
+    assert left[3] < 1000  # a grade leaves 26k-188k objects in cycles unless it collects them itself
 
 
 def test_listed_file_with_a_type_error_fails_and_names_the_error(tmp_path):
