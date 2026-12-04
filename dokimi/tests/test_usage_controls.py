@@ -485,3 +485,42 @@ def test_owner_interview_does_not_remove_rejected_sibling_input(tmp_path, monkey
         cli.main()
     assert "would overwrite or remove" in capsys.readouterr().err
     assert answers.read_bytes() == original and not out.exists()
+
+
+def test_owner_interview_rejects_directory_as_output(tmp_path, monkeypatch, capsys):
+    from dokimi import cli
+
+    answers = tmp_path / "answers.json"
+    save_artifact("answer_key", {"product": "Fixture", "tasks": ["Diagnose"], "questions": [
+        {"id": str(i), "phrasings": ["What?", "How?", "When?"], "answer": "Use fit"} for i in range(10)
+    ]}, answers)
+    monkeypatch.setattr("sys.argv", ["dokimi", "eval", "tasks", "interview", "--answers", str(answers),
+                                     "--out", str(tmp_path), "--json"])
+    with pytest.raises(SystemExit) as error:
+        cli.main()
+    captured = capsys.readouterr()
+    detail = json.loads(captured.out)["error"]
+    assert error.value.code == 2
+    assert detail["code"] == "input"
+    assert f"--out {tmp_path}" in detail["message"]
+    assert "Traceback" not in captured.err
+
+
+def test_controls_reject_file_as_output_directory(task, tmp_path, monkeypatch, capsys):
+    from dokimi import cli
+    from dokimi.agent_run import controls
+
+    output = tmp_path / "report"
+    output.write_text("keep this file", encoding="utf-8")
+    monkeypatch.setattr(controls, "check_controls", lambda *args: {})
+    monkeypatch.setattr("sys.argv", ["dokimi", "eval", "check", str(task.path), "--controls",
+                                     "--out-dir", str(output), "--json"])
+    with pytest.raises(SystemExit) as error:
+        cli.main()
+    captured = capsys.readouterr()
+    detail = json.loads(captured.out)["error"]
+    assert error.value.code == 2
+    assert detail["code"] == "input"
+    assert f"--out-dir {output}" in detail["message"]
+    assert "Traceback" not in captured.err
+    assert output.read_text(encoding="utf-8") == "keep this file"

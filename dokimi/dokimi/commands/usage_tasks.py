@@ -63,7 +63,11 @@ def control_check(args: Namespace) -> None:
     tasks = _control_tasks(args)
     path = Path(args.out) / "eval-controls.json"
     refuse_control_output(path, [task.path for task in tasks], "--out-dir")
-    data = save_artifact("eval_controls", check_controls(tasks, args.mode or "host"), path)
+    report = check_controls(tasks, args.mode or "host")
+    try:
+        data = save_artifact("eval_controls", report, path)
+    except OSError as exc:
+        raise InputError(f"cannot write --out-dir {args.out}: {exc.strerror or exc}") from exc
     statuses = {row["status"] for row in data["tasks"]}
     if args.json:
         cli_output.emit_leaf("eval check", data, status="partial" if "INCONCLUSIVE" in statuses else "complete",
@@ -108,7 +112,10 @@ def _interview(args: Namespace) -> None:
     ids = [q["id"] for q in data["questions"]]
     if len(set(ids)) != len(ids):
         raise InputError("owner question ids must be unique")
-    data = save_artifact("answer_key", data, args.out)
+    try:
+        data = save_artifact("answer_key", data, args.out)
+    except OSError as exc:
+        raise InputError(f"cannot write --out {args.out}: {exc.strerror or exc}") from exc
     if args.json:
         cli_output.emit_leaf("eval tasks interview", data)
     else:
