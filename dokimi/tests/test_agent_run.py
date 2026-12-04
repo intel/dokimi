@@ -44,9 +44,12 @@ def _task(root):
 def test_checker_decides_even_when_both_agents_claim_success(tmp_path, monkeypatch):
     monkeypatch.setenv("LITELLM_KEY", "test-route-credential")
     monkeypatch.setenv("UNRELATED_AUTH_TOKEN", "unrelated-secret-value")
+    monkeypatch.setenv("LD_LIBRARY_PATH", "/opt/python/lib")  # a setup-python interpreter finds libpython by them,
+    monkeypatch.setenv("DYLD_LIBRARY_PATH", "/opt/python/lib")  # and each spawn below runs it or a venv of it
     workspaces = set()
 
     def execute(argv, *, cwd, env, **kwargs):
+        assert env.resolve()["LD_LIBRARY_PATH"] == env.resolve()["DYLD_LIBRARY_PATH"] == "/opt/python/lib"
         if argv[1:3] == ["-m", "venv"]:
             if Path(argv[-1]).name == ".dokimi-venv":
                 workspaces.add(cwd)
