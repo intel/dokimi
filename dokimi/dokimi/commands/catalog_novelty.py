@@ -434,6 +434,10 @@ def cmd_catalog_novelty(args: argparse.Namespace) -> None:
     from dokimi.novelty.client import SpendCap
     from dokimi.novelty.sweep import load_strata
 
+    if args.cli_preset:  # CLI replies carry no price, so the required --max-usd cap stops at the first reply
+        raise InputError("--cli-preset is not available on catalog novelty: claude-cli replies have no price, so "
+                         "the --max-usd cap it requires stops the sweep at the first reply; "
+                         "use skill novelty analyze")
     root = Path(args.root)
     strata = load_strata(Path(args.strata), args.stratum_column) if args.strata else None
     out_dir = Path(args.out_dir)

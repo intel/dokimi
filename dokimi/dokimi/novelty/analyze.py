@@ -125,6 +125,8 @@ class AnalyzeResult:
     #: Ids of the atoms the conflict check never compared with anything, and the extraction report.
     unchecked: list = field(default_factory=list)
     extraction: object | None = None
+    #: The wordings (:class:`~dokimi.novelty.probes.ProbeSet`), with the calls that failed to make them.
+    probe_set: object | None = None
 
 
 def kind_agreement_warnings(rows: dict[str, dict]) -> list[str]:
@@ -242,7 +244,7 @@ def analyze(
         return AnalyzeResult(
             artifact=record, atoms=progress.atoms, spans=progress.spans,
             measure_result=progress.measure_result, extracted_atoms=progress.extracted,
-            partial=record["partial"])
+            partial=record["partial"], extraction=progress.extraction, probe_set=progress.probe_set)
 
 
 @dataclass
@@ -419,6 +421,12 @@ def _verify_and_probe(sampled: _Sampled, config: AnalyzeConfig, *, extractor: LL
     # reversed, corrupts the answer key the judge grades against. Rejects are dropped,
     # but a high reject rate also means the kind it hit was measured on a thinner probe
     # budget than the run claims, so it has to be visible.
+    if probe_set.failed_calls:
+        warnings.append(
+            f"{len(probe_set.failed_calls)} wording call(s) failed (last error: "
+            f"{probe_set.failed_calls[-1]}); the atoms in them have no reworded probe, and count "
+            "as rejected wordings"
+        )
     for kind, row in probe_set.fidelity.items():
         if row["generated"] and row["rejected"] / row["generated"] > 0.2:
             warnings.append(
@@ -662,6 +670,7 @@ def _assemble(sampled: _Sampled, probed: _Probed, measured: _Measured, classifie
         conflicts=classified.conflicts,
         unchecked=classified.unchecked,
         extraction=sampled.extraction,
+        probe_set=probed.probe_set,
     )
 
 

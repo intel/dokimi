@@ -62,7 +62,7 @@ _ENDS = re.compile(r"[.!?:]\s*$")
 _STARTS = re.compile(r"\s*[A-Z`\-*\d]")
 
 
-def _blank_comments(text: str, fill: str) -> str:
+def blank_comments(text: str, fill: str) -> str:
     """``text`` with each closed comment replaced by ``fill`` (repeated to its length when ``fill`` is one character)."""
     return _COMMENT.sub(
         lambda m: m.group() if not m.group().startswith("<!--") else (fill * len(m.group()) if len(fill) == 1 else fill), text)
@@ -232,7 +232,7 @@ def _close_comment(lines: list[str], i: int, j: int) -> int:
     A comment opened inside a paragraph or list item runs over blank and structural lines to its ``-->``;
     a later ``<!--`` on the line that closes it opens the next one, and the range grows until none is left open.
     """
-    while any(m.group(2) for m in _OPENER.finditer(_blank_comments("".join(lines[i:j]), ""))):
+    while any(m.group(2) for m in _OPENER.finditer(blank_comments("".join(lines[i:j]), ""))):
         n = next((n for n in range(j, len(lines)) if "-->" in lines[n]), -1)
         if n < 0:
             break
@@ -368,7 +368,7 @@ def _emit_span(spans: list[Span], heading_path: list[str], kind: str, chunk: str
         end=begin + len(stripped),
         heading_path=tuple(heading_path),
         # a comment, or one inside a sentence or list item, is not read as a rule
-        protection=() if kind == "comment" else protection_tags(_blank_comments(read or stripped, " ")),
+        protection=() if kind == "comment" else protection_tags(blank_comments(read or stripped, " ")),
     ))
 
 

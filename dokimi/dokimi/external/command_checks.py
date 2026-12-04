@@ -45,7 +45,7 @@ from typing import Iterator
 from dokimi.code_spans import CodeSpan
 from dokimi.skills.loader import VENDORED_DIR_NAMES
 
-from .command_dirs import cwd_at, cwds, join_dir, provided
+from .command_dirs import cwd_at, cwds, install_dir, installs_here, join_dir, npx_provided
 from .command_shell import BLOCK_END, PIPE_TO, SHELL_SCRIPT, SPAN_END, ShellScan, directory_changes, without_printed
 from .lookalikes import readings
 from .skill_markdown import code_spans
@@ -133,12 +133,13 @@ def _pnpm_options(value_options: frozenset[str]) -> str:
 # ``npm`` with options before the subcommand (``npm --no-audit install``)
 NPM = re.compile(
     r"(?<![\w.-])npm" + _pnpm_options(NPM_VALUE_OPTIONS) + r"[ \t]+(?:install|i|add)\b" + WORDS)
+_REMOVE = r"[ \t]+(?:uninstall|remove|rm|un|r)\b"
+NPM_REMOVE = re.compile(r"(?<![\w.-])npm" + _pnpm_options(NPM_VALUE_OPTIONS) + _REMOVE + WORDS)
+PNPM_REMOVE = re.compile(r"(?<![\w.-])pnpm" + _pnpm_options(PNPM_VALUE_OPTIONS) + _REMOVE + WORDS)
 PNPM = re.compile(r"(?<![\w.-])pnpm" + _pnpm_options(PNPM_VALUE_OPTIONS) + r"[ \t]+(?:install|i|add)\b" + WORDS)
 # ``pnpm dlx`` and ``pnpx`` run a package as ``npx`` does; ``--package`` before ``dlx`` is a selection (group 1)
 PNPM_DLX = re.compile(
     r"(?<![\w.-])(?:pnpm(" + _pnpm_options(PNPM_VALUE_OPTIONS | {"--package", "-p"}) + r")[ \t]+dlx|pnpx)\b" + WORDS)
-# options that install somewhere other than the directory the next ``npx`` runs in
-LOCATION_OPTIONS = frozenset({"--prefix", "--dir", "-C", "--workspace", "-w", "--workspaces", "--filter", "-F"})
 # A program ``npx`` runs that an install in the same file provides: ``tsc`` is the ``typescript`` package's, so
 # ``pkg@1.2.3`` applied to ``tsc`` would name another package.
 BIN_PROVIDERS = {"tsc": "typescript", "tsserver": "typescript"}
@@ -409,6 +410,18 @@ NON_INSTALLING = frozenset({"--package-lock-only", "--lockfile-only", "--dry-run
 DEV_ONLY = frozenset({"--save-dev", "-D", "--dev"})  # with ``--omit=dev`` the package is recorded but not put on disk
 
 
+def _removes(call: str) -> bool:
+    """Whether an ``npm uninstall``/``pnpm remove`` takes a package out of the local ``node_modules``: a ``--dry-run``
+    removes nothing and a global one (``-g``, ``--global``, ``--location=global``) leaves the local install."""
+    try:
+        words = shlex.split(call)
+    except ValueError:  # an unbalanced quote: the words as written
+        words = call.split()
+    flags = {name: value for name, _, value in (w.partition("=") for w in words)}
+    off = lambda name: flags.get(name, "false") == "false"  # noqa: E731
+    return off("--dry-run") and off("--global") and "-g" not in words and flags.get("--location") != "global"
+
+
 def _installs(call: str) -> bool:
     """Whether an ``npm``/``pnpm`` install puts a runnable executable on disk: ``--package-lock-only``,
     ``--lockfile-only`` and ``--dry-run`` write nothing, ``--no-bin-links`` / ``--bin-links=false`` leave no ``.bin``
@@ -428,54 +441,6 @@ def _installs(call: str) -> bool:
     omits_dev = omits_dev and "dev" not in values("--include")  # npm keeps a type both included and omitted
     return not (any(on(name) for name in NON_INSTALLING) or "--no-bin-links" in flags
                 or flags.get("--bin-links") == "false" or (omits_dev and any(on(name) for name in DEV_ONLY)))
-
-
-def _installs_here(call: str, pnpm: bool = False) -> bool:
-    """Whether an ``npm``/``pnpm`` install puts its packages where a later ``npx`` finds them: one aimed at another
-    directory or workspace (``--prefix tools``, ``--dir``, ``-C``, ``--workspace``, ``--filter``) does not.
-    pnpm's ``-w`` is a flag for the workspace root, not a target."""
-    try:
-        words = shlex.split(call)
-    except ValueError:  # an unbalanced quote: the words as written
-        words = call.split()
-    targets = LOCATION_OPTIONS - ({"-w"} if pnpm else set())
-    here = (".", "./")  # the current directory is where ``npx`` runs
-    for i, w in enumerate(words):
-        name, eq, value = w.partition("=")
-        if name in targets and name.startswith("--") and eq:
-            if value not in here:
-                return False
-        elif w in targets and (i + 1 >= len(words) or words[i + 1] not in here):
-            return False
-    return True
-
-
-def _install_dir(call: str) -> str | None:
-    """The directory a ``--prefix``/``--dir``/``-C`` install targets, or None when it names none."""
-    try:
-        words = shlex.split(call)
-    except ValueError:  # an unbalanced quote: the words as written
-        words = call.split()
-    try:
-        raw = shlex.split(call, posix=False)  # the words with their quotes, to tell ``'$X'`` from ``$X``
-    except ValueError:
-        raw = words
-    for i, w in enumerate(words):
-        name, eq, value = w.partition("=")
-        if name in ("--prefix", "--dir") and eq:
-            return _literal(value, raw[i].partition("=")[2] if len(raw) == len(words) else value)
-        if w in ("--prefix", "--dir", "-C") and i + 1 < len(words):
-            return _literal(words[i + 1], raw[i + 1] if len(raw) == len(words) else words[i + 1])
-    return None
-
-
-def _literal(value: str, written: str) -> str | None:
-    """``value`` as a directory: one that was written quoted or escaped (``'$X'``, ``\\$X``) and starts with ``$`` or
-    ``~`` is a literal relative name, kept apart from a variable root by a leading ``./``."""
-    value = value.removeprefix("./").rstrip("/")
-    if value.startswith(("~", "$")) and not written.startswith(("~", "$", '"$')):
-        value = "./" + value
-    return value or None
 
 
 def _unpinned_dlx(head: str | None, rest: str) -> list[str]:
@@ -502,7 +467,7 @@ def _unpinned_dlx(head: str | None, rest: str) -> list[str]:
 
 def _npx_installs(
     code: str, own: frozenset[str], scan: ShellScan, track: tuple[list[int], list[str | None]],
-    installs: list[tuple[int, str | None, set[str]]],
+    installs: list[tuple[int, str | None, set[str]]], removals: list[tuple[int, str | None, set[str]]],
 ) -> Iterator[tuple[int, str, int, list[str]]]:
     """Apply the local-bin exemption before a directory change, outside shell script input."""
     changes = directory_changes(code, scan) if own else iter(())
@@ -512,7 +477,8 @@ def _npx_installs(
     piped_text = iter(sorted(scan.piped_text)) if own else iter(())
     piped = next(piped_text, None)
     directories = [own]
-    for m in NPX.finditer(code):
+    npxs = list(NPX.finditer(code))
+    for m, packages in zip(npxs, npx_provided(track, npxs, installs, removals), strict=True):
         while change is not None and change[0] <= m.start():
             event = change[1]
             if event == "enter":
@@ -531,9 +497,17 @@ def _npx_installs(
         shell_input = (script is not None and script.start("script") < m.start()) or (
             piped is not None and piped[0] <= m.start())
         names = frozenset() if shell_input else directories[-1]
-        packages = provided(track, m, installs)
         unpinned = _unpinned_npx(m.group(1), own=names, installed=packages)
         yield m.start(1), "npx", m.end(1), [f"npx {n}" for n in unpinned]
+
+
+def _command_dir(track: tuple[list[int], list[str | None]], m: re.Match, pnpm: bool) -> str | None:
+    """The directory an ``npm``/``pnpm`` call at ``m`` works on: the one in force there, or its ``--prefix``/``--dir``/
+    ``-C`` target; None where that cannot be followed or a ``--workspace``/``--filter`` names another place."""
+    base, here = cwd_at(track, m.start()), installs_here(m.group(0), pnpm)
+    target = None if here else install_dir(m.group(0))
+    root = target if target and target.startswith(("~", "$")) else None  # a root, as ``cd $P`` records it
+    return base if here else (root or (join_dir(base, target) if base and target else None))
 
 
 def _unpinned_at(code: str, own: frozenset[str] = frozenset()) -> list[tuple[int, str, int, list[str]]]:
@@ -550,18 +524,17 @@ def _unpinned_at(code: str, own: frozenset[str] = frozenset()) -> list[tuple[int
         for m in pattern.finditer(code):
             if not _installs(m.group(0)):
                 continue
-            base, here = cwd_at(track, m.start()), _installs_here(m.group(0), pnpm)
-            target = None if here else _install_dir(m.group(0))
-            root = target if target and target.startswith(("~", "$")) else None  # a root, as ``cd $P`` records it
-            where = base if here else (root or (join_dir(base, target) if base and target else None))
-            installs.append((m.end(), where, _installed_npm(m.group(1), options)))
+            installs.append((m.end(), _command_dir(track, m, pnpm), _installed_npm(m.group(1), options)))
+    removals = [(m.end(), _command_dir(track, m, pnpm), _installed_npm(m.group(1), options))
+                for pattern, options, pnpm in ((NPM_REMOVE, NPM_VALUE_OPTIONS, False), (PNPM_REMOVE, PNPM_VALUE_OPTIONS, True))
+                for m in pattern.finditer(code) if _removes(m.group(0))]
     found = [(m.start(1), "pip", m.end(1), [f"pip {n}" for n in _unpinned_pip(m.group(1))]) for m in PIP.finditer(code)]
     found += [(m.start(1), "npm", m.end(1), [f"npm {n}" for n in _unpinned_npm(m.group(1))]) for m in NPM.finditer(code)]
     found += [(m.start(1), "pnpm", m.end(1), [f"pnpm {n}" for n in _unpinned_npm(m.group(1), PNPM_VALUE_OPTIONS)])
               for m in PNPM.finditer(code)]
     found += [(m.start(2), "pnpm", m.end(2), [f"pnpm {n}" for n in _unpinned_dlx(*m.groups())])
               for m in PNPM_DLX.finditer(code)]
-    found.extend(_npx_installs(code, own, scan, track, installs))
+    found.extend(_npx_installs(code, own, scan, track, installs, removals))
     return found
 
 

@@ -1811,6 +1811,20 @@ run and a run alike with a `✗` line naming the directory and exit 1.
 Output: `<out>/reach.json` and `<out>/traces/` (raw stdout and `events.jsonl`
 per scenario).
 
+- `findings` in `reach.json`, printed under the matrix as `Findings`: each
+  probed file set against the profile's declared loading rules (the start-up
+  rules of `repo budget`: displacement, ancestors, lazy loading, imports).
+  `as_declared` is loaded where the rules expect it, or not loaded where they
+  turn it off; `missing` is expected and not loaded; `unexpected` is loaded
+  where the rules turn it off or do not expect it (a nested file loaded outside
+  its subtree). Each names the scenarios and budget's `when`. A known pattern
+  carries a `hint`: an `AGENTS.md` turned off by a `CLAUDE.md` that mentions it
+  without importing it gets "add `@AGENTS.md`", for a profile that declares an
+  import syntax only. Cells with no expected state (a profile without Claude
+  Code's rules, a link, an import), classes other than `loaded` and
+  `not_loaded`, and `not_loaded` cells of a scenario that answered in prose are
+  no finding.
+
 - One record is written per (file, scenario):
 
     ```json
@@ -2401,7 +2415,8 @@ The report keeps observations apart from findings:
   with its `scope` (`root`, `path-specific`, `mode-specific`, `local-private`,
   `legacy`, `capability`, `unknown`), `activation`, the `directory` it applies to
   (for a record whose scope is `unknown`, the one it would apply to) and its size
-  (for a link, the size of the file it names). A link that loops, dangles, escapes the tree or names a directory is left out, with an `instructions.unusable` warning. This is what each
+  (for a link, the size of the file it names). A file the harness cannot load (a link that loops, dangles, escapes the tree or names a directory, a pipe or device, a file that cannot be opened, or an empty file) is left out, with an `instructions.unusable` warning and a `not_observed` line. A source directory that cannot be listed is refused with
+  exit 2. This is what each
   harness documents; which files a given harness version loads is measured by
   the reach probe (§7).
 - `checks`: ways to build, test, lint and type-check, per project root (the
