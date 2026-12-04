@@ -31,7 +31,7 @@ def _git(repo: Path, *args: str) -> str:
 
 @pytest.mark.parametrize(
     ("suffix", "link_kind"),
-    [("", "file"), ("@HEAD", "file"), ("", "directory")],
+    [("", "file"), ("@HEAD", "file"), ("", "directory"), ("", "directory_with_external_file")],
 )
 def test_run_refuses_task_link_leaving_repo(tmp_path: Path, suffix: str, link_kind: str) -> None:
     repo = tmp_path / "fx"
@@ -53,9 +53,15 @@ def test_run_refuses_task_link_leaving_repo(tmp_path: Path, suffix: str, link_ki
     )
     if link_kind == "file":
         (task_dir / "task.json").symlink_to(outside_task / "task.json")
-    else:
+    elif link_kind == "directory":
         task_dir.rmdir()
         task_dir.symlink_to(outside_task, target_is_directory=True)
+    else:
+        shared = repo / ".agent-eval" / "shared"
+        shared.mkdir()
+        (shared / "task.json").symlink_to(outside_task / "task.json")
+        task_dir.rmdir()
+        task_dir.symlink_to(shared, target_is_directory=True)
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "link")
 
@@ -76,3 +82,49 @@ def test_run_refuses_task_link_leaving_repo(tmp_path: Path, suffix: str, link_ki
     assert "path escapes the repository" in out, out
     assert run.returncode == 2, out
     assert not (batch / "run" / "_eval" / "content" / "tasks" / "t1" / "task.json").exists()
+
+def test_run_refuses_task_link_that_escapes_after_eval_dir_relocation(tmp_path: Path) -> None:
+    repo = tmp_path / "fx"
+    task_dir = repo / "a" / "b" / "c" / "d" / "tasks" / "t1"
+    task_dir.mkdir(parents=True)
+    (repo / "AGENTS.md").write_text("hi\\n", encoding="utf-8")
+    eval_dir = repo / "a" / "b" / "c" / "d"
+    (eval_dir / "Dockerfile").write_text("FROM scratch\\n", encoding="utf-8")
+    (eval_dir / "grade.py").write_text("x\\n", encoding="utf-8")
+    manifest = repo / "repo-eval.yaml"
+    manifest.write_text(
+        MANIFEST.replace("eval_dir: .agent-eval", "eval_dir: a/b/c/d")
+        .replace("tasks: .agent-eval/tasks", "tasks: a/b/c/d/tasks")
+        .replace("dockerfile: .agent-eval/Dockerfile", "dockerfile: a/b/c/d/Dockerfile"),
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "base")
+    base = _git(repo, "rev-parse", "HEAD")
+    outside = repo / "outside.json"
+    outside.write_text(
+        '{"id":"t1","base":"%s","instruction":"x","grader":"g"}' % base,
+        encoding="utf-8",
+    )
+    (task_dir / "task.json").symlink_to("../../../../../../outside.json")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "relocated task link")
+
+    docker = tmp_path / "fakedocker"
+    docker.write_text("#!/bin/sh\\nexit 0\\n", encoding="utf-8")
+    docker.chmod(0o755)
+    batch = tmp_path / "b"
+    run = subprocess.run(
+        [
+            sys.executable, str(ROOT / "cli.py"), "repo", "run", str(repo),
+            "--manifest", "repo-eval.yaml", "--arm", "guidance:none",
+            "--model", "m", "--name", "run", "--out-dir", str(batch),
+            "--image", "nonexist", "--bin", "/bin/true", "--docker", str(docker),
+        ],
+        capture_output=True, text=True, cwd=ROOT,
+    )
+    out = run.stdout + run.stderr
+    assert "path escapes the repository" in out, out
+    assert run.returncode == 2, out
+\n
