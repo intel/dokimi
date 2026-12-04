@@ -29,8 +29,11 @@ def _git(repo: Path, *args: str) -> str:
     ).stdout.strip()
 
 
-@pytest.mark.parametrize("suffix", ["", "@HEAD"])
-def test_run_refuses_task_link_leaving_repo(tmp_path: Path, suffix: str) -> None:
+@pytest.mark.parametrize(
+    ("suffix", "link_kind"),
+    [("", "file"), ("@HEAD", "file"), ("", "directory")],
+)
+def test_run_refuses_task_link_leaving_repo(tmp_path: Path, suffix: str, link_kind: str) -> None:
     repo = tmp_path / "fx"
     task_dir = repo / ".agent-eval" / "tasks" / "t1"
     task_dir.mkdir(parents=True)
@@ -42,12 +45,17 @@ def test_run_refuses_task_link_leaving_repo(tmp_path: Path, suffix: str) -> None
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "base")
     base = _git(repo, "rev-parse", "HEAD")
-    outside = tmp_path / "outside.json"
-    outside.write_text(
+    outside_task = tmp_path / "outside" / "t1"
+    outside_task.mkdir(parents=True)
+    (outside_task / "task.json").write_text(
         '{"id":"t1","base":"%s","instruction":"x","grader":"g"}' % base,
         encoding="utf-8",
     )
-    (task_dir / "task.json").symlink_to(outside)
+    if link_kind == "file":
+        (task_dir / "task.json").symlink_to(outside_task / "task.json")
+    else:
+        task_dir.rmdir()
+        task_dir.symlink_to(outside_task, target_is_directory=True)
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "link")
 
