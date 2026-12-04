@@ -235,7 +235,7 @@ def test_exported_task_link_check_refuses_external_dangling_target(tmp_path: Pat
 def test_exported_task_link_resolution_error_is_deferred(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Contract §3: an exported task path that cannot be safely resolved is refused."""
+    """An unresolved in-tree path is deferred to the selection-aware task loader."""
     content = tmp_path / "content"
     task_json = content / "tasks" / "t1" / "task.json"
     task_json.parent.mkdir(parents=True)
