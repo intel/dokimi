@@ -11,6 +11,7 @@ time (not only in CI/Make) and resolves the document set from the spec's
 
 from __future__ import annotations
 
+import errno
 import fnmatch
 import itertools
 import os
@@ -181,6 +182,33 @@ def _symlink_note(root: Path, include: list[str], exclude: list[str], escaped: l
     return (" " + "; ".join(notes) + ".") if notes else ""
 
 
+def _refuse_unlistable(root: Path, pattern: str, exclude: list[str]) -> None:
+    """Raise :class:`DocSelectionError` for a directory the include ``pattern`` has to list and cannot (#1383).
+
+    ``Path.glob`` skips such a directory, so the documents under it would be missing from a set that is then
+    counted against ``min_docs``. A directory the exclude list drops, one no match can lie under, and a path that is
+    not there are not listed by the pattern, so they are not errors.
+    """
+    pattern_parts = Path(pattern).parts
+    base = _literal_prefix(root, pattern)
+    if len(base.parts) >= len(pattern_parts):  # no wildcard left: the pattern names a path and lists nothing
+        return
+    top = root / base
+    # mutation-ok[drop-clause]: a base that is no link stays inside the root, as _literal_prefix stops at the first link
+    if top.is_symlink() and not top.resolve().is_relative_to(root.resolve()):
+        return  # never selected: _outside_links names it
+
+    def unlistable(exc: OSError) -> None:
+        if exc.errno not in (errno.ENOENT, errno.ENOTDIR, errno.ELOOP):  # a path that is not there lists nothing
+            raise DocSelectionError(f"cannot list {exc.filename}: {exc.strerror}") from exc
+
+    for here, dirs, _files in os.walk(top, onerror=unlistable):
+        for d in list(dirs):
+            rel = (Path(here) / d).relative_to(root)
+            if _is_excluded(rel.as_posix(), exclude) or not _could_match(rel.parts, pattern_parts):
+                dirs.remove(d)
+
+
 def select_docs(root: Path, manifest: dict) -> list[Path]:
     """Resolve and bound the document set from a ``golden_manifest``.
 
@@ -200,6 +228,7 @@ def select_docs(root: Path, manifest: dict) -> list[Path]:
             matches = list(root.glob(pattern))
         except (ValueError, NotImplementedError) as exc:  # an empty or absolute pattern
             raise DocSelectionError(f"golden_manifest include pattern {pattern!r}: {exc}") from exc
+        _refuse_unlistable(root, pattern, exclude)
         for p in matches:
             # Reject matches that escape root (e.g. via ".." in a pattern).
             if not p.is_file():
