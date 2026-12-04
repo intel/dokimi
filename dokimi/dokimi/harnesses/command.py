@@ -11,6 +11,7 @@ import shlex
 import shutil
 import time
 from dataclasses import dataclass, field
+from os.path import normcase
 from pathlib import Path
 from typing import Any
 
@@ -486,12 +487,13 @@ def _command_verdict(output_dir: Path | None, returncode: int, stdout: str, stde
 
 
 def _reward_files(output_dir: Path) -> list[Path]:
-    """The ``reward.txt`` files under ``output_dir``, then its ``reward.json`` files, each sorted: what ``rglob`` finds,
-    except that a directory that cannot be listed raises its OSError."""
+    """The ``reward.txt`` files under ``output_dir``, then its ``reward.json`` files, each sorted: what ``rglob`` finds
+    (names compared as the platform's file system does, so ``REWARD.TXT`` counts on Windows), except that a
+    directory that cannot be listed raises its OSError."""
     from dokimi.digest_entries import listed_entries
 
     entries = listed_entries(output_dir) if output_dir.is_dir() else []
-    return [path for name in ("reward.txt", "reward.json") for path in sorted(e for e in entries if e.name == name)]
+    return [path for name in ("reward.txt", "reward.json") for path in sorted(e for e in entries if normcase(e.name) == name)]
 
 
 def _has_reward_file(output_dir: Path | None) -> bool:
@@ -507,7 +509,7 @@ def _find_reward(output_dir: Path | None, stdout: str, stderr: str) -> float | N
             if not path.is_file():  # a directory of that name holds no reward, like an empty file
                 continue
             try:
-                return reward_in_file(path.name, path.read_bytes())
+                return reward_in_file(normcase(path.name), path.read_bytes())
             except ValueError:  # no reward in this one: the next file may have it
                 continue
         if candidates:

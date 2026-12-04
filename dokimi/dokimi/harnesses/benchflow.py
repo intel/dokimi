@@ -222,7 +222,7 @@ class BenchflowHarness:
             # means bench wedged: no verdict, whatever an attempt left behind.
             reward = None
             metrics["timed_out"] = True
-            metrics["error"] = f"benchflow: bench killed after {timeout:.0f}s (outer budget)"
+            metrics["error"] = "; ".join(filter(None, (f"benchflow: bench killed after {timeout:.0f}s (outer budget)", list_error)))
         elif n_attempts > 1:
             # --retry-attempts 0 makes one cell one attempt; more means the
             # flag stopped working, and the row would mix attempts.

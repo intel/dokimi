@@ -8,13 +8,14 @@ the cell's error, not a cell whose exit code is the reward."""
 
 from __future__ import annotations
 
+import ntpath
 import os
 from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
 
-from dokimi.harnesses import load_task
+from dokimi.harnesses import command, load_task
 from dokimi.harnesses.benchflow import remove_rollout_containers, rollout_dirs, rollout_results
 from dokimi.harnesses.command import _command_verdict, _reward_files, read_harbor_job
 from dokimi.harnesses.registry import create_harness
@@ -120,6 +121,39 @@ def test_a_benchflow_cell_reports_the_directory_it_could_not_list(tmp_path: Path
                 path.chmod(0o700)
     assert res.reward is None and res.metrics["n_attempts"] == 0
     assert res.metrics["error"] == f"benchflow: cannot list {directory}: Permission denied"
+
+
+def test_a_benchflow_timeout_keeps_the_directory_it_could_not_list_in_its_error(tmp_path: Path):
+    def bench(cmd, cwd):
+        jobs = Path(cmd[cmd.index("--jobs-dir") + 1])
+        (jobs / "j1" / "sb-task__0").mkdir(parents=True)
+        jobs.chmod(0o111)
+        return 124, "", "", True
+
+    (tmp_path / "probe").mkdir()
+    with unlistable(tmp_path / "probe"):
+        task = load_task(_task(tmp_path))
+        harness = create_harness("benchflow:claude-agent-acp", runner=_Bench(bench))
+        try:
+            res = harness.run(task, model="m", output_dir=tmp_path / "o")
+        finally:
+            (tmp_path / "o" / "jobs").chmod(0o700)
+    assert res.metrics["timed_out"] is True
+    assert res.metrics["error"] == (f"benchflow: bench killed after {res.metrics['timeout_sec']:.0f}s (outer budget); "
+                                    f"benchflow: cannot list {tmp_path / 'o' / 'jobs'}: Permission denied")
+
+
+def test_a_reward_file_is_found_by_the_platforms_name_comparison_and_read_by_its_canonical_name(tmp_path: Path, monkeypatch):
+    (tmp_path / "REWARD.TXT").write_text("0", encoding="utf-8")
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "REWARD.JSON").write_text('{"reward": 0.5}', encoding="utf-8")
+    assert _reward_files(tmp_path) == []
+    assert _command_verdict(tmp_path, 0, "", "") == (1.0, {})
+    monkeypatch.setattr(command, "normcase", ntpath.normcase)
+    assert [p.name for p in _reward_files(tmp_path)] == ["REWARD.TXT", "REWARD.JSON"]
+    assert _command_verdict(tmp_path, 0, "", "") == (0.0, {})
+    (tmp_path / "REWARD.TXT").unlink()
+    assert _command_verdict(tmp_path, 0, "", "") == (0.5, {})
 
 
 def test_the_rollout_lookup_gives_the_error_with_no_result_and_no_attempt(jobs: Path):
