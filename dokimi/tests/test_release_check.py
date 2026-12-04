@@ -160,6 +160,21 @@ def test_html_page_lead_accepts_an_omitted_body_start_tag(head):
     assert page_lead(page) == ("Quick start", "Quick start Install example now.")
 
 
+@pytest.mark.parametrize("head", [
+    "<style>p { color: red }</style>",
+    '<script src="site.js"></script>',
+    "<template><p>Old install</p></template>",
+])
+def test_release_page_opening_accepts_metadata_before_html_title(tmp_path, spec, head):
+    spec["quickstart"]["workaround"] = True
+    spec["retirements"] = []
+    spec["pages"][0]["source"] = "guide.html"
+    (tmp_path / "guide.html").write_text(
+        head + "<title>Quick start</title><p>Install example now.</p>", encoding="utf-8",
+    )
+    assert checks(spec, tmp_path)["actions"]["4"] == "PASS"
+
+
 def test_markdown_page_lead_reads_formatted_text_within_opening_limit():
     page = (
         "---\nauthor: Example\n---\n# Quick **start**\n\n"

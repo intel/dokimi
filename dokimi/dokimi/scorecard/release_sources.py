@@ -21,6 +21,10 @@ from markdown_it import MarkdownIt
 _SOURCE_LIMIT = 4 * 1024 * 1024
 _SOURCE_TIMEOUT = 20.0
 _MARKDOWN = MarkdownIt("commonmark")
+_HTML_EMBEDDABLE_HEAD = {"noscript", "script", "style", "template"}
+_HTML_HEAD_TAGS = {"html", "head", "title", "base", "link", "meta"} | _HTML_EMBEDDABLE_HEAD
+_HTML_DOCUMENT_STARTS = _HTML_HEAD_TAGS | {"body", "!doctype"}
+_START_TAG = re.compile(r"\s*<(!doctype|[a-z][a-z0-9-]*)(?=[\s/>])", re.I)
 
 
 class EvidenceError(RuntimeError):
@@ -134,8 +138,7 @@ def _read_local_source(path: Path) -> str:
 
 
 class _Lead(HTMLParser):
-    _HEAD_TAGS = {"html", "head", "title", "base", "link", "meta", "noscript", "script", "style", "template"}
-    _IGNORED = {"script", "style", "header", "nav", "aside", "footer", "svg", "template"}
+    _IGNORED = {"header", "nav", "aside", "footer", "svg"} | _HTML_EMBEDDABLE_HEAD
     _TEXT = {"h1", "h2", "h3", "p", "pre", "li"}
 
     def __init__(self):
@@ -149,7 +152,7 @@ class _Lead(HTMLParser):
         self._found_title = False
 
     def handle_starttag(self, tag: str, attrs) -> None:
-        if self._in_body is None and tag not in self._HEAD_TAGS and not self._skip:
+        if self._in_body is None and tag not in _HTML_HEAD_TAGS and not self._skip:
             self._in_head = False
             self._in_body = True
         if tag in self._IGNORED:
@@ -186,11 +189,8 @@ class _Lead(HTMLParser):
 
 def page_lead(content: str, lines: int = 5) -> tuple[str, str]:
     visible = re.sub(r"<!--.*?(?:-->|$)", "", content.lstrip("\ufeff"), flags=re.S)
-    if re.match(r"\s*<\s*(?:!doctype\b|(?:html|head|title|body|meta|base|link)(?=[\s/>]))", visible, re.I):
-        page = _Lead()
-        page.feed(content)
-        opening = " ".join([p for p in page.parts if p.strip()][:lines])
-        return " ".join(page.title.split()), " ".join(opening.split())
+    if (html_lead := _html_lead(content, _opening_tag(visible), lines)) is not None:
+        return html_lead
     text = [line.strip() for line in visible.splitlines() if line.strip()]
     if text and text[0] == "---" and "---" in text[1:]:
         text = text[text.index("---", 1) + 1:]
@@ -200,6 +200,22 @@ def page_lead(content: str, lines: int = 5) -> tuple[str, str]:
     if "[" in title or "[" in opening:
         _MARKDOWN.parse(visible, env)  # Reference definitions can be below the opening.
     return _inline_text(title, env), _inline_text(opening, env)
+
+
+def _opening_tag(content: str) -> str:
+    match = _START_TAG.match(content)
+    return match[1].lower() if match else ""
+
+
+def _html_lead(content: str, tag: str, lines: int) -> tuple[str, str] | None:
+    if tag not in _HTML_DOCUMENT_STARTS:
+        return None
+    page = _Lead()
+    page.feed(content)
+    if tag in _HTML_EMBEDDABLE_HEAD and not (page.title or page.parts):
+        return None  # These blocks can also appear at the start of Markdown.
+    opening = " ".join([part for part in page.parts if part.strip()][:lines])
+    return " ".join(page.title.split()), " ".join(opening.split())
 
 
 def _inline_text(line: str, env: dict[str, Any]) -> str:
