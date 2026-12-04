@@ -137,7 +137,7 @@ def _context(args: argparse.Namespace, out: Path, source, pin: bool = False):
 
 
 def _check_task_json_links(tree, manifest) -> None:
-    """Refuse task paths that resolve outside the source repository before exporting eval_dir.
+    """Refuse task links that leave the source repository before export (contract §3).
 
     The export preserves symlinks. Reading task.json from the exported copy would otherwise follow
     a link on the host and could copy arbitrary local data into the batch artifacts.
@@ -146,7 +146,7 @@ def _check_task_json_links(tree, manifest) -> None:
     # files() skips symlinked task-directory descendants; resolve task.json through each alias.
     task_prefix = f"{tasks}/"
     task_ids = {
-        rel[len(task_prefix):].split("/", 1)[0]
+        rel[len(task_prefix):].partition("/")[0]
         for rel in tree.files()
         if rel.startswith(task_prefix) and rel[len(task_prefix):]
     }
@@ -160,7 +160,7 @@ def _check_task_json_links(tree, manifest) -> None:
 
 
 def _check_exported_task_json_links(content: Path, manifest: RepoManifest) -> None:
-    """Refuse task files whose links leave the exported eval directory.
+    """Refuse task links that leave exported eval_dir, as required by contract §3.
 
     Relative links can be safe in the source repository but escape after the eval
     directory is relocated to the batch's content directory. Check the paths in
@@ -176,7 +176,7 @@ def _check_exported_task_json_links(content: Path, manifest: RepoManifest) -> No
         if not task_json.is_file():
             continue
         try:
-            target = task_json.resolve(strict=True)
+            target = task_json.resolve(strict=True)  # mutation-ok[flip-bool]: is_file() already checks existence; containment is unchanged.
             target.relative_to(root)
         except ValueError as exc:
             raise InputError(f"path escapes the repository: {tasks}/{task_dir.name}/task.json") from exc

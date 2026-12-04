@@ -1,13 +1,18 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""repo run must refuse task.json symlinks that leave the source repository."""
+"""repo run rejects escaping task.json links (repository evaluation contract §3)."""
 
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
+
+from dokimi.commands import repo_run
+from dokimi.files import InputError
+from dokimi.repos.source import WorkTree
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -34,6 +39,7 @@ def _git(repo: Path, *args: str) -> str:
     [("", "file"), ("@HEAD", "file"), ("", "directory"), ("", "directory_with_external_file")],
 )
 def test_run_refuses_task_link_leaving_repo(tmp_path: Path, suffix: str, link_kind: str) -> None:
+    """Contract §3: task JSON links cannot leave the source repository."""
     repo = tmp_path / "fx"
     task_dir = repo / ".agent-eval" / "tasks" / "t1"
     task_dir.mkdir(parents=True)
@@ -83,7 +89,9 @@ def test_run_refuses_task_link_leaving_repo(tmp_path: Path, suffix: str, link_ki
     assert run.returncode == 2, out
     assert not (batch / "run" / "_eval" / "content" / "tasks" / "t1" / "task.json").exists()
 
+
 def test_run_refuses_task_link_that_escapes_after_eval_dir_relocation(tmp_path: Path) -> None:
+    """Contract §3: exported eval-directory relocation cannot make a task link escape."""
     repo = tmp_path / "fx"
     task_dir = repo / "a" / "b" / "c" / "d" / "tasks" / "t1"
     task_dir.mkdir(parents=True)
@@ -126,3 +134,129 @@ def test_run_refuses_task_link_that_escapes_after_eval_dir_relocation(tmp_path: 
     out = run.stdout + run.stderr
     assert "path escapes the repository" in out, out
     assert run.returncode == 2, out
+
+
+def test_task_file_paths_are_derived_from_task_tree_entries() -> None:
+    paths = []
+    tree = SimpleNamespace(
+        files=lambda: ["tasks/t1/task.json", "tasks/t2/nested/data", "tasks/", "other/file"],
+        resolve=paths.append,
+    )
+    manifest = SimpleNamespace(run_paths=lambda: (".agent-eval", "tasks"))
+
+    repo_run._check_task_json_links(tree, manifest)
+
+    assert paths == ["tasks/t1/task.json", "tasks/t2/task.json"]
+
+
+def test_task_directory_alias_to_external_file_is_refused(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    shared = root / ".agent-eval" / "shared"
+    tasks = root / ".agent-eval" / "tasks"
+    shared.mkdir(parents=True)
+    tasks.mkdir()
+    outside = tmp_path / "outside.json"
+    outside.write_text("{}", encoding="utf-8")
+    (shared / "task.json").symlink_to(outside)
+    (tasks / "t1").symlink_to(shared, target_is_directory=True)
+    manifest = SimpleNamespace(run_paths=lambda: (".agent-eval", ".agent-eval/tasks"))
+
+    with pytest.raises(InputError, match="path escapes the repository"):
+        repo_run._check_task_json_links(WorkTree(root), manifest)
+
+
+@pytest.mark.parametrize(("create_tasks", "create_task_file"), [(False, False), (True, False), (True, True)])
+def test_exported_task_link_check_skips_missing_tasks(
+    tmp_path: Path, create_tasks: bool, create_task_file: bool
+) -> None:
+    content = tmp_path / "content"
+    task_dir = content / "tasks" / "t1"
+    if create_tasks:
+        task_dir.mkdir(parents=True)
+    if create_task_file:
+        (task_dir / "task.json").write_text("{}", encoding="utf-8")
+    manifest = SimpleNamespace(run_paths=lambda: ("eval", "eval/tasks"))
+
+    repo_run._check_exported_task_json_links(content, manifest)
+
+
+def test_exported_task_link_check_refuses_external_target(tmp_path: Path) -> None:
+    content = tmp_path / "content"
+    task_dir = content / "tasks" / "t1"
+    task_dir.mkdir(parents=True)
+    outside = tmp_path / "outside.json"
+    outside.write_text("{}", encoding="utf-8")
+    (task_dir / "task.json").symlink_to(outside)
+    manifest = SimpleNamespace(run_paths=lambda: ("eval", "eval/tasks"))
+
+    with pytest.raises(InputError, match="path escapes the repository"):
+        repo_run._check_exported_task_json_links(content, manifest)
+
+
+def test_exported_task_link_resolution_error_is_reported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Contract §3: an exported task path that cannot be safely resolved is refused."""
+    content = tmp_path / "content"
+    task_json = content / "tasks" / "t1" / "task.json"
+    task_json.parent.mkdir(parents=True)
+    task_json.write_text("{}", encoding="utf-8")
+    manifest = SimpleNamespace(run_paths=lambda: ("eval", "eval/tasks"))
+    original_is_file = Path.is_file
+    original_resolve = Path.resolve
+
+    def is_file(path: Path, *args, **kwargs) -> bool:
+        return True if path == task_json else original_is_file(path, *args, **kwargs)
+
+    def resolve(path: Path, strict: bool = False) -> Path:
+        if path == task_json:
+            raise OSError("unreadable task path")
+        return original_resolve(path, strict=strict)
+
+    monkeypatch.setattr(Path, "is_file", is_file)
+    monkeypatch.setattr(Path, "resolve", resolve)
+    with pytest.raises(InputError, match="cannot safely resolve task file"):
+        repo_run._check_exported_task_json_links(content, manifest)
+
+
+def test_context_checks_task_links_before_and_after_export(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = []
+    tree = SimpleNamespace(label="source")
+    manifest = SimpleNamespace(
+        id="toy",
+        path="manifest.yaml",
+        image=SimpleNamespace(caches=[]),
+        entry_points={},
+    )
+    content = tmp_path / "content"
+    content.mkdir()
+    args = SimpleNamespace(
+        cache=None,
+        cache_root=str(tmp_path / "cache"),
+        docker="docker",
+        image="existing",
+        task=None,
+        source_dir=None,
+        grade_timeout=1,
+        suite=None,
+    )
+
+    monkeypatch.setattr("dokimi.repos.open_source", lambda *args: tree)
+    monkeypatch.setattr("dokimi.commands.repo.manifest_for_tree", lambda *args: manifest)
+    monkeypatch.setattr("dokimi.repos.manifest.require_runnable", lambda *_: None)
+    monkeypatch.setattr("dokimi.commands._shared.cache_dir_from_args", lambda *_: None)
+    monkeypatch.setattr(repo_run, "_check_task_json_links", lambda got_tree, got_manifest: calls.append(
+        ("source", got_tree, got_manifest)))
+    monkeypatch.setattr(repo_run, "_check_exported_task_json_links", lambda got_content, got_manifest: calls.append(
+        ("exported", got_content, got_manifest)))
+    monkeypatch.setattr(repo_run, "_check_cache_paths", lambda *_: None)
+    monkeypatch.setattr(repo_run, "_require_grade", lambda *_: None)
+    monkeypatch.setattr(repo_run, "_suite_bases", lambda *_: None)
+    monkeypatch.setattr("dokimi.repos.workspace.source_git_dir", lambda *_: tmp_path / "git")
+    monkeypatch.setattr("dokimi.repos.workspace.export_eval_dir", lambda *_: content)
+    monkeypatch.setattr("dokimi.repos.container.DockerRunner", lambda *_: SimpleNamespace(image_exists=lambda _: True))
+    monkeypatch.setattr("dokimi.repos.grading.EvalContext", lambda **kwargs: kwargs)
+
+    repo_run._context(args, tmp_path, SimpleNamespace())
+
+    assert calls == [("source", tree, manifest), ("exported", content, manifest)]

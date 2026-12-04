@@ -377,6 +377,7 @@ read (a link that loops, names a directory or nothing, or leaves the repository,
 
 `repo run` refuses a task whose `task.json` link leaves the source repository, with exit 2.
 It checks again after exporting the eval directory: relocation can make a relative link escape that was contained in the source tree.
+An exported task path that cannot be safely resolved is also refused before the task JSON is read.
 
 | Key | Required | Read by | Meaning |
 |---|---|---|---|
