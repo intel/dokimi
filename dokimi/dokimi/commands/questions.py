@@ -18,8 +18,10 @@ from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE
 from dokimi.llm import ANSWER_PROVIDERS, CALLER_CHOICES
 from dokimi.commands._output import exit_on_rejected, exit_on_unwritable
 from dokimi.defaults import DEFAULT_GENERATOR_MODEL, DEFAULT_GENERATOR_PROVIDER
+from dokimi.files import InputError, read_json_input
+from dokimi.digest import key_bytes
+from dokimi.model_names import warn_recorded_self_judge
 from dokimi.spend import SpendCap, SpendCapReached
-from dokimi.utils import InputError, key_bytes, read_json_input, warn_recorded_self_judge
 
 # Reply tokens assumed per call for the --dry-run estimate and the --max-usd check before the first call.
 # A classification is a short JSON object; a panel vote is one score per dimension, a reason and flags.

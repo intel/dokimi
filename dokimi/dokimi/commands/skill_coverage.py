@@ -22,8 +22,8 @@ from pathlib import Path
 from dokimi import cli_flags
 from dokimi.cli_types import positive_usd
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE
+from dokimi.files import InputError
 from dokimi.spend_preview import cap_refusal as _cap_refusal, estimate_line as _estimate_line
-from dokimi.utils import InputError
 
 def _model_ref(value: str) -> tuple[str, str]:
     from dokimi.eval.judge import JUDGE_PROVIDERS
