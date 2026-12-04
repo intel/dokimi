@@ -36,7 +36,7 @@ from dokimi.repos.source_errors import (
     SourceError,
     _NoSuchPath,
 )
-from dokimi.utils import key_bytes
+from dokimi.digest import key_bytes
 
 # A revision is a SHA, tag or branch (a "/" is allowed: origin/main, refs/heads/x), optionally
 # with ^ / ~N suffixes. No leading "-" (so a revision can never be read as a git option);

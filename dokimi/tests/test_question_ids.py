@@ -6,12 +6,12 @@
 `questions.v1` allows integer ids, and ``q.get("id") or ...`` reads ``0`` as
 missing: a question with id 0 was renamed, dropped, or given a fallback id
 depending on which module read it. Every site now goes through
-``dokimi.utils.question_id``.
+``dokimi.records.question_id``.
 """
 
 import pytest
 
-from dokimi.utils import question_id
+from dokimi.records import question_id
 
 
 @pytest.mark.parametrize("q, expected", [
@@ -41,11 +41,11 @@ def test_normalizer_keeps_id_zero():
 
 
 def test_degradation_pool_keeps_question_zero():
-    from dokimi.eval.degrade import _answer_pool
+    from dokimi.eval.degrade import answer_pool
 
     answer = "word " * 200
-    pool = _answer_pool([{"question_id": 0, "question_text": "q?",
-                          "arms": {"baseline": {"answer": answer}}}])
+    pool = answer_pool([{"question_id": 0, "question_text": "q?",
+                         "arms": {"baseline": {"answer": answer}}}])
     assert [row["question_id"] for row in pool] == [0]
 
 

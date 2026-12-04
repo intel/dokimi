@@ -111,7 +111,8 @@ def _expand(pattern: str, dironly: bool) -> Iterator[str]:
 def _in_directory(directory: str, basename: str, dironly: bool) -> list[str]:
     """The names in ``directory`` that the last segment ``basename`` matches: a literal one is statted, not listed."""
     if basename == "**":
-        return ["", *_below(directory, dironly)]
+        below = list(_below(directory, dironly))
+        return ["", *below] if not directory or _isdir(directory) else below
     if has_magic(basename):
         return _matching(directory, basename, dironly)
     if not basename:
@@ -133,3 +134,33 @@ def expand(pattern: str) -> list[str]:
             literal segment only passes through is not listed, so it does not raise.
     """
     return sorted(set(_expand(pattern, False)))
+
+
+def match_posix_glob(pattern: str, path: str) -> bool:
+    """Match a root-relative POSIX path against a ``**``-aware glob.
+
+    ``*`` and ``?`` stay inside one path segment; ``**/`` matches zero or more
+    directories, so ``**/AGENTS.md`` also matches a root ``AGENTS.md``.
+    """
+    return _glob_regex(pattern).fullmatch(path) is not None
+
+
+def _glob_regex(pattern: str) -> re.Pattern[str]:
+    out, i = [], 0
+    while i < len(pattern):
+        if pattern.startswith("**/", i):
+            out.append("(?:.*/)?")
+            i += 3
+        elif pattern.startswith("**", i):
+            out.append(".*")
+            i += 2
+        elif pattern[i] == "*":
+            out.append("[^/]*")
+            i += 1
+        elif pattern[i] == "?":
+            out.append("[^/]")
+            i += 1
+        else:
+            out.append(re.escape(pattern[i]))
+            i += 1
+    return re.compile("".join(out))

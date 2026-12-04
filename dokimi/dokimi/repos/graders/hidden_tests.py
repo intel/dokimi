@@ -23,7 +23,7 @@ import json
 import os
 import posixpath
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 from xml.etree import ElementTree
 
 if __package__:
@@ -34,6 +34,8 @@ else:  # a script under -I, loaded by main.py, which put this directory on sys.p
 # Bump when a result for the same inputs changes (a metric or ``pass``).
 VERSION = "1"
 HIDDEN_DIR = "hidden"  # task dir: the hidden files, at their repository paths
+ORACLE_SUFFIX = ".oracle"  # task dir: a hidden BUILD file, stored as BUILD.oracle
+BUILD_NAMES = ("BUILD", "BUILD.bazel")
 REPORT = "hidden-tests.xml"  # run dir: the JUnit XML report the test command writes to {out}
 RUN_RECORD = "hidden-tests.json"  # run dir: the test command's exit, written by the framework
 MAX_REPORT_BYTES = 64 * 1024 * 1024
@@ -66,6 +68,17 @@ def task_problems(raw: dict[str, Any]) -> list[str]:
 def hidden_files(raw: dict[str, Any]) -> list[str]:
     """The files the framework copies from ``hidden/`` into the workspace: ``hidden_files``, else ``hidden_tests``."""
     return [posixpath.normpath(p) for p in raw.get("hidden_files") or raw.get("hidden_tests") or []]
+
+
+def hidden_source(rel: str, exists: Callable[[str], bool]) -> str | None:
+    """The path under ``hidden/`` that holds the hidden file ``rel``: ``rel``, else, for a BUILD file only, ``rel`` +
+    ``.oracle`` (the BUILD file is stored so that the eval tree holds no Bazel package), else None. ``exists`` tells
+    whether a candidate under hidden/ is present for validation."""
+    if exists(rel):
+        return rel
+    if posixpath.basename(rel) in BUILD_NAMES and exists(rel + ORACLE_SUFFIX):
+        return rel + ORACLE_SUFFIX
+    return None
 
 
 def _record(run_dir: Path) -> dict[str, Any]:

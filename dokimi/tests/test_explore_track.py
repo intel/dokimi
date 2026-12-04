@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from dokimi.utils import InputError
+from dokimi.files import InputError
 from dokimi.artifacts import validate_artifact
 from dokimi.explore import (
     ExploreRunner,
@@ -36,7 +36,7 @@ from dokimi.explore.tasks import (
     REPO_ROOT,
     ExploreReference,
     ExploreTask,
-    _task_from_data,
+    task_from_data,
 )
 from dokimi.harnesses.operations import load_operations
 from dokimi.metrics.exploration import parse_final_answer
@@ -58,7 +58,7 @@ def _write_task(tmp_path: Path, body: str) -> Path:
 
 def test_task_from_data_builds_reference_locations(tmp_path):
     path = _write_task(tmp_path, "")
-    task = _task_from_data(
+    task = task_from_data(
         {
             "id": "t1",
             "product": "oneTBB",
@@ -77,7 +77,7 @@ def test_task_from_data_builds_reference_locations(tmp_path):
 
 
 def test_task_single_line_reference(tmp_path):
-    task = _task_from_data(
+    task = task_from_data(
         {"id": "t", "query": "q", "references": [{"path": "a.py", "lines": [42]}]},
         _write_task(tmp_path, ""),
     )
@@ -86,13 +86,13 @@ def test_task_single_line_reference(tmp_path):
 
 def test_task_missing_fields_raise(tmp_path):
     with pytest.raises(ValueError):
-        _task_from_data({"id": "t"}, _write_task(tmp_path, ""))
+        task_from_data({"id": "t"}, _write_task(tmp_path, ""))
 
 
 @pytest.mark.parametrize("bad", [[1, 2, 3], [0], [-5, 10], ["x"]])
 def test_parse_lines_rejects_malformed(tmp_path, bad):
     with pytest.raises(ValueError):
-        _task_from_data(
+        task_from_data(
             {"id": "t", "query": "q", "references": [{"path": "a.py", "lines": bad}]},
             _write_task(tmp_path, ""),
         )

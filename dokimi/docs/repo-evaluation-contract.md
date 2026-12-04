@@ -940,6 +940,8 @@ failed the task, and on a task with `score` that is a failed run with score
 | `dokimi:review_seeds` | `manifest.json` (`manifest`); oracle answer `oracle.json` (`oracle_answer`), a list of findings | `null`; for a manifest with no seeds (a clean-diff control), `true` when no finding is `blocker` or `major` | `n_findings`, `n_severe`, `n_decoys`, `unmatched`, `recall` (`null` with no seeds) | `seeds_hit`, `decoys_flagged`, `recall_by_class` (`"hit/total"`) |
 | `dokimi:review_replay` | `gold.json` (`gold`); `task.json` `window`, default 5 | `null` (score-only) | `n_findings`, `n_severe`, `n_threads`, `recall` (= `recall_all`), `recall_addressed`, `precision_proxy` | `threads_hit`, `matches`, `recall_by_kind`, `decoys_flagged` (always `[]`) |
 | `dokimi:hidden_tests` | `hidden/` (the hidden files at their repository paths) and an optional `reference/`; the task's own fields `hidden_tests` (the files `entry_points.test` runs), `hidden_files` (the files copied in, default `hidden_tests`) and `reference_deleted` | `true` when the test command exited 0, did not time out, and its report holds a test case and every one passed (a skipped one fails it), else `false` | `n_tests`, `n_passed`, `n_failed`, `n_errors`, `n_skipped`, `pass_share` (passed over all the cases, skipped ones included; `0` when there is none, so a run that broke the test command counts, §4.2), `tests_rc`, `tests_timed_out` | `not_passed` (the first 50 failed, errored or skipped cases, `classname::name`), `report` (why no case was read) |
+| `dokimi:command` | none: the task's own fields `commands`, `regression`, `cleanup` (argv lists, §4.5 below), `hidden_files`, `artifact` (a workspace glob), `root_cause`, `forbid_commands` (words), `answer_must_contain` (strings), `oracle_answer`, `oracle_patch` or `setup_patch(es)` | `true` when every `commands` argv exited 0 without a timeout, `artifact` (when given) matches a regular file in the run, no `forbid_commands` word ran in the agent's trace and every `answer_must_contain` string is in the final answer; else `false` | `commands_pass`, `regress_pass` (`null` without `regression`), `strict_pass`, `artifact_ok`, `forbidden_run`, `answer_ok`, `root_cause_fixed`, `n_commands`, `n_timed_out` | `run` (per group: `name`, `argv`, `rc`, `timed_out`), `artifact` (the path found) |
+| `dokimi:mutation` | the task's own fields `package` (a package or a list), `oracle_targets` (Bazel labels), `min_kill` (default 0.6), `mutants` (task-relative patch files, default `mutants/*.patch`), and `oracle/` (the reference tests; a `*.oracle` file is stored without the suffix) | `true` when the agent's targets pass on the pristine library, no step was left unfinished and `kill_rate` is at least `min_kill` | `baseline_pass`, `kill_rate`, `n_mutants`, `n_killed`, `n_build_error`, `n_apply_error`, `incomplete`, `targets`, `authored_files`, `src_modified`, `n_tests`, `diff_lines` | `mutants` (per mutant: `rc`, `killed`, `build_error`, `apply_error`), `survived`, `why` |
 | `dokimi:graph_enum` | `gold.json` (`gold`): `answer_key` (`files`, `functions` or `classes`), `gold`, `exclude`, `accepted` (§4.7) | `null` (score-only); `false` with `parse_error: true` and every metric 0 when the answer has no list under the key | `f1`, `recall`, `precision`, `n_gold`, `n_answer`, `n_false_positive` | `missed`, `false_positive`, `accepted_extra` (first 50 each) |
 | `dokimi:typecheck` | none: the task's own fields `tool` (`mypy`), `mypy_version` (the image's mypy, exactly; `version` only as a deprecated fallback), `paths` (workspace-relative files) | `true` when no error is reported on a listed file, every listed file exists, and nothing silences mypy, else `false` | `n_errors`, `n_missing`, `n_suppressions`, `n_files` | `errors` (first 50, `file:line: message [code]`, and each silenced spot), `missing`, `tool`, `tool_version` |
 
@@ -1049,6 +1051,42 @@ review thread of a merged PR, anchored on a line of the reviewed revision.
   non-defects, so neither is a verdict.
 - The oracle answer is one finding per thread, at its anchor.
 - `eval tasks generate --from replay` writes these tasks from recorded review threads (§4.6).
+
+`dokimi:command` grades by running the task's own argv lists, with no repository entry point. The task
+names `commands` (a non-empty list of `{"argv": [...], "name"?}`), and may name `regression` (run after
+the commands, reported as `regress_pass`) and `cleanup` (run last, not graded). Before any of them, the
+framework copies `hidden_files` from `hidden/` into the workspace, as `dokimi:hidden_tests` does; a hidden
+BUILD file is stored as `hidden/<path>.oracle` so that the eval tree holds no Bazel package. All the argv lists
+run in one idle container (one per grade, so a server an argv starts, such as Bazel's, serves the next). Each argv
+is one `docker exec` into it, under `timeout -k 10 <entry timeout>`, with stdin at `/dev/null`, its output in
+`commands/<group>-<n>.out` and `.err`. The exit status is the one the host gets from that `docker exec`, not
+anything the agent's code writes: the run directory's framework files (`events.jsonl` among them) are moved out of
+the run directory while the steps run, so the agent's code cannot forge a record. A step the host gives up on is a
+timed-out result. Every group runs whatever an earlier argv exited with; the host writes `commands.json`
+(`{"problem", "groups"}`) from those results. An argv is a list of words, not a
+shell line: nothing is expanded or substituted in it. `forbid_commands` names command words (such as `bazel`) that
+the agent's own trace (`events.jsonl`) must not show in executable position. The host compares literal
+executable basenames, including inside literal `sh -c` and `bash -lc` scripts, accounts for shell quoting
+and common wrappers, and skips denied events. `answer_must_contain` lists
+strings that the agent's final answer must contain; `oracle_answer` is the answer the oracle writes. `artifact` is
+a workspace-relative glob that must match a regular file that resolves inside the run directory. Before the oracle
+runs, the host applies `oracle_patch` with `git apply`, or reverses the `setup_patch` files when there is none; a
+patch that does not apply fails the oracle.
+
+`dokimi:mutation` grades a test-writing task: the agent's tests must pass on the pristine library and fail on
+each seeded bug (`mutants`). The agent's final answer ends with a fenced block `{"targets": [...]}`. The host
+copies the workspace's recorded `start_sha` to a disposable tree, then overlays changed test and build files.
+Test files include paths under `test/` or `tests/` and names ending in `_test.cpp` or `_test.cc`. Build files
+include `BUILD`, `BUILD.bazel`, and `.bzl` files. The baseline and each mutant start from separate writable
+copies in separate container sessions. Image caches explicitly configured by the manifest are shared.
+The sessions have the disposable workspaces without `.git` or access to
+the task's mutant files. The host streams each patch to `git apply` in the mutant session. A test that
+compares the library's bytes can still distinguish a mutated tree from the baseline. A patch that does not
+apply is an error in the task. Applicability is checked once the targets pass on the pristine library.
+`eval check` requires at least one mutant patch and reference files under `oracle/`. A mutant that
+does not build is a `build_error`, and one whose test run exits 3 is killed. An unsuccessful apply or
+revert ends the sequence and leaves the grade incomplete. Zero applicable mutants never
+pass. The oracle copies `oracle/` into the workspace and answers with `oracle_targets`.
 
 ### 4.6 Replay tasks from review threads
 
@@ -2128,7 +2166,13 @@ when its literal parent directory exists there and nothing in it matches
 directory (`type_dispatch*.hpp`), and `unresolved` otherwise (`build/*.o`, `out/<run>/grade.json`). A `<placeholder>`
 or a wildcard in the directory part is never `fail`. A `*` may span
 directories and `**/` matches zero or more. A trailing slash on a file
-(`src/mod.py/`) is `fail`, and a glob ending in `/` (`src/m*/`) matches only a directory. A GitHub Action reference (`actions/checkout@v6`) is not a
+(`src/mod.py/`) is `fail`, and a glob ending in `/` (`src/m*/`) matches only a directory. A brace with a comma, in the name
+or in any segment (`src/a.{h,cpp}`, `{lib,include}/a.h`), is read as its alternatives, each judged on its own: all `ok*` gives
+the first one's verdict, else the first `fail` (or, with none, the first alternative that is not `ok*`) gives its
+verdict, naming that alternative in the reason. A brace in a brace is expanded by its own alternatives, and an alternative that
+starts with `-` is a path like the others. A pytest node (`tests/{a,b}.py::test_x`) must be defined in every file found, a wildcard alternative (`tests/{test_a*,test_b}.py`) counting every file it matches, as does a placeholder alternative (`{name}`) or a span past the cap (each brace read as `*`), and so does a bare file name (`{test_a,tests/test_b}.py` counts every `test_a.py` of the tree, not the one a path resolves to). The node is read from the file's syntax tree (a leading byte order mark is ignored): a file the running Python cannot parse, such as one with a newer syntax, gives `unresolved` for its node, where a file that parses and lacks the name gives `fail`.
+More than 16 alternatives in all read each brace as `*`, and a brace without a comma
+(`{run_dir}`) is a placeholder. A GitHub Action reference (`actions/checkout@v6`) is not a
 path claim. An Action named without its ref (`actions/checkout`, `owner/repo/path`)
 that the tree does not hold at the file's directory or an ancestor is `ok` when a
 job or step uses it as `uses: <name>@<ref>` (or, for a local reference, `uses: ./<name>`
@@ -2148,7 +2192,11 @@ link `tools` to a directory, or `tools/sub/gone` where `tools/sub` is a director
 through such a link) is judged as a path even when a step uses it, so a
 stale path still fails, below such a link as below a real directory (`tools/ exists but tools/gone does not`); a directory found only
 beside the guidance file does not count. A name only in a `run:` script
-does not count, and an Action no step uses is judged as any other path. When
+does not count, and an Action no step uses is judged as any other path, except a
+two-part `actions/<name>` (GitHub's own Action) no candidate holds, outside a root
+`actions/`: it is `unresolved` (`may name GitHub's own Action actions/<name>, which
+no workflow here uses`, plus the notes below), `ok` when it is a configured branch
+(below), and never a `fail` under a `.github/actions/` beside it. When
 one of those workflows or local actions was not read (too big, binary, a dangling
 link), an `owner/name` the tree does not hold, outside a root directory (or a link to one), that no
 read file uses keeps its `unresolved` (`tried ...`) or `fail` (`<dir>/ exists but
@@ -2301,7 +2349,7 @@ the repository cannot fix:
 - A bare identifier (`` `mkl_random` ``, `` `PyArray_Resize` ``) the tracked non-doc files lack is
   `unresolved_identifier`, not `fail`: it may be an external API, a sibling package or a builtin. A
   name that is the stem of a tracked file (`` `bench_fftnd` `` for `bench_fftnd.py`) is `ok_stem`.
-  Paths, links, scripts and labels still fail when the tree lacks them.
+  Paths, links, scripts and labels still fail when the tree lacks them. The identifier check does not read dokimi's own files as code: everything under `.dokimi/`, the manifest (in a working tree; a pinned `<dir>@<rev>` reads its manifest as code only when `--manifest-file` names it, and skips it without that flag), and any `repo_readiness.v1` report in the tree (the `--out` file, the `--json` document, a baseline), so a name only they hold is not found.
 - `.dokimi/scan.toml` in the tree is the repository's own setting. `identifiers = "fail"` restores
   failing on a missing identifier. Each `[[ignore]]` entry (`pattern`, an fnmatch on the claim text;
   optional `kind`; a required `reason`) turns a matching claim that is not `ok` into
@@ -2314,7 +2362,8 @@ the repository cannot fix:
   `reason`, a non-list `ignore`) is a warning that discards every setting in it and keeps the defaults, and
   makes the scan `incomplete`, so `--fail-on fail` exits 1 until the file is fixed. An ignore applies to the claims of
   `--static` too, after they are merged; the identifier setting applies to the scan's own claims.
-- `--baseline FILE` reads an earlier report (`--out`, or the `--json` document). A `fail` claim that
+- `--baseline FILE` reads an earlier report (`--out`, or the `--json` document); `--baseline baseline:NAME` reads the
+  `repo_readiness.v1` report of the run a [runs baseline](runs.md#reading-a-baseline-baselinename) points to. A `fail` claim that
   report also fails, matched by file, kind and text and not by line, is `baselined` (once per claim the baseline holds), and the gate
   counts only the rest. A key the baseline fails n times covers n claims; a repeat beyond that is new. The `baseline` block gives `known`, `new` and `fixed`. A repository commits
   one report as its baseline, so adoption needs no cleanup first and a PR fails only on drift it
@@ -3002,7 +3051,7 @@ CI for a repository: `.github/workflows/repo-eval.yml` is a reusable workflow
 that runs the no-LLM checks on the caller's checkout and needs no secret.
 
 - `validate` runs `eval check --schema-only` and gates the other two jobs; `scan` runs `repo scan`
-  (report only: the claim counts, the failing claims and the unresolved claims that are not ignored go to the job summary, the
+  (report only by default; `scan-fail-on: fail` passes `--fail-on fail`, so a failed claim or an incomplete scan fails the job after the summary and the artifact are written, and an unresolved claim never does. Report: the claim counts, the failing claims and the unresolved claims that are not ignored go to the job summary, the
   `repo_readiness.v1` report to an artifact; a failing claim is a `warn` finding and an unresolved one an `info` finding,
   so `--format annotations` emits it as a `::notice` and `--format sarif` as a `note`, and neither changes a count or an exit code;
   a claim `unresolved_ignored` by `.dokimi/scan.toml` is no finding); `tasks-check` runs `eval check`
@@ -3033,7 +3082,7 @@ that runs the no-LLM checks on the caller's checkout and needs no secret.
   ref from before that action fails at "Set up dokimi". actionlint 1.7.12 reports
   `job.workflow_sha` and `job.workflow_repository` as not defined, which matters only to a
   repository that lints a copy of this workflow.
-- Other inputs: `manifest`, `max-parallel` (4), `warm` (`--warm`, for a cache that
+- Other inputs: `manifest`, `scan-fail-on` (empty: report only; `fail`; any other value is refused), `max-parallel` (4), `warm` (`--warm`, for a cache that
   starts empty on every runner), `runs-on` (`ubuntu-latest`), `timeout-minutes`
   (180, per task), `dokimi-repository` (the package installed) and
   `dokimi-action-repository` (where the setup action is checked out, at

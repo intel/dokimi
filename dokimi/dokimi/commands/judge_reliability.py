@@ -20,7 +20,8 @@ from dokimi.defaults import (
 )
 from dokimi.eval.judge import JUDGE_PROVIDERS
 from dokimi.eval.judge_validity import DEFAULT_MIN_ACCURACY
-from dokimi.utils import InputError, read_json_input, warn_recorded_self_judge
+from dokimi.files import InputError, read_json_input
+from dokimi.model_names import warn_recorded_self_judge
 from dokimi.commands._output import save_artifact_or_exit, write_text_or_exit
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE, EXIT_INVALID
 from dokimi.commands._shared import pairwise_judges
@@ -329,8 +330,7 @@ def cmd_eval_cross_judge(args: argparse.Namespace) -> None:
     library = args.product or (data.get("library_name") if isinstance(data, dict) else None) or "the library"
     report = CrossJudgeReport(baseline_arm=baseline, require_validated=args.require_validated)
     from dokimi.eval.judge_context import JUDGE_CONTEXT_BASELINE, SOURCE_STORED, JudgeContextStore
-    from dokimi.records import ASK, outcome_of
-    from dokimi.utils import question_id
+    from dokimi.records import ASK, outcome_of, question_id
 
     # What the arms run's judge saw, when the file keeps it (judge_materials). Built
     # once and only for --judge: it is the store the gate checks and the judge reads.
@@ -589,7 +589,8 @@ def register(score_sub, judge_sub, positive_int) -> None:
                     help="Judge sampling temperature, recorded as judge_temperature in the output")
     pw.add_argument("--escalate-model", default=None, dest="escalate_model",
                     help="Re-ask questions the judge left undecided (tie or order-inconsistent) with this model")
-    pw.add_argument("--escalate-provider", default=None, dest="escalate_provider", choices=JUDGE_PROVIDERS)
+    pw.add_argument("--escalate-provider", default=None, dest="escalate_provider", choices=JUDGE_PROVIDERS,
+                    help="Provider for --escalate-model")
     pw.add_argument("--escalate-ties", action="store_true", dest="escalate_ties",
                     help="Also escalate questions the judge called TIE in both orders (default: only "
                          "order-inconsistent ones)")

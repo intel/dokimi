@@ -16,7 +16,8 @@ from typing import Any
 from dokimi._version import __version__
 from dokimi import artifacts
 from dokimi.artifacts import SCHEMA_DIR
-from dokimi.utils import InputError
+from dokimi.dokimi_commit import dokimi_commit
+from dokimi.files import InputError
 
 SCHEMA_VERSION = "cli_output.v1"
 STATUSES = ("complete", "partial", "budget_stopped", "cancelled", "failed")
@@ -56,7 +57,8 @@ def envelope(kind: str, *, run_id: str | None = None, status: str = "complete", 
         "verdict": verdict,
         "reason": reason,
         "error": error,
-        "summary": {"dokimi_version": __version__, **(summary or {})},
+        "summary": {"dokimi_version": __version__, "dokimi_commit": dokimi_commit(),
+                    **{k: v for k, v in (summary or {}).items() if k not in ("dokimi_version", "dokimi_commit")}},
         "subjects": list(subjects or []),
         "artifacts": artifacts,
         "cost": {**_zero_cost(), **(cost or {})},
