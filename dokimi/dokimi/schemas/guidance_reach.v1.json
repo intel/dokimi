@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/intel/dokimi/schemas/guidance_reach.v1.json",
   "title": "Guidance reach probe v1",
-  "description": "L1 reach: which of a repository's guidance files one (harness, version, model) actually loads, measured with head/tail tokens per file and scenario (docs/repo-evaluation-contract.md §7). `class` is loaded (both tokens reported), truncated (one), fetched (reported only after the agent read the file with a tool), not_loaded, or error (no usable answer: none, a non-zero exit, or an error result).",
+  "description": "L1 reach: which of a repository's guidance files one (harness, version, model) actually loads, measured with head/tail tokens per file and scenario (docs/repo-evaluation-contract.md §7). `class` is loaded (both tokens reported), truncated (one), fetched (reported only after the agent read the file with a tool), held (not reported, and an @import from outside the scenario's working directory that the harness holds until a one-time approval the probe did not give: profile `external_import_approval`), not_loaded, or error (no usable answer: none, a non-zero exit, or an error result).",
   "type": "object",
   "required": ["schema_version", "repo", "harness", "model", "files", "scenarios", "records", "summary"],
   "properties": {
@@ -98,7 +98,7 @@
               "head": {"type": "boolean"},
               "tail": {"type": "boolean"},
               "read_by_tool": {"type": "boolean"},
-              "class": {"enum": ["loaded", "truncated", "fetched", "not_loaded", "error"]}
+              "class": {"enum": ["loaded", "truncated", "fetched", "held", "not_loaded", "error"]}
             }
           }
         }
@@ -118,10 +118,16 @@
           "head": {"type": "boolean"},
           "tail": {"type": "boolean"},
           "read_by_tool": {"type": "boolean"},
-          "class": {"enum": ["loaded", "truncated", "fetched", "not_loaded", "error"]}
+          "class": {"enum": ["loaded", "truncated", "fetched", "held", "not_loaded", "error"]},
+          "reps": {"type": "array", "minItems": 2, "items": {"enum": ["loaded", "truncated", "fetched", "not_loaded", "error"]}, "description": "With --reps N > 1: each rep's class, in run order; `class` is their majority (errored reps do not vote; a tie goes to the class seen first)."},
+          "confirmed": {"const": true, "description": "--confirm-surprises: the cell contradicted the profile's declared rules, so its scenario ran again and `class` is voted over every rep."},
+          "agreement": {"type": "number", "minimum": 0, "maximum": 1, "description": "With --reps N > 1: the share of usable reps that gave `class` (0 when every rep errored)."}
         }
       }
     },
+    "reps": {"type": "integer", "minimum": 2, "description": "--reps N > 1: every scenario ran N times. Absent: once."},
+    "confirm_surprises": {"type": "integer", "minimum": 1, "description": "--confirm-surprises: the extra runs of a scenario that held a surprising cell."},
+    "external_imports_approved": {"type": "boolean", "description": "For a profile with `external_import_approval`: whether each scenario's config dir pre-approved external imports (--approve-external-imports). Absent for a profile without the gate."},
     "summary": {
       "type": "object",
       "required": ["cost_usd", "by_class"],

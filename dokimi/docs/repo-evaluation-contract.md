@@ -1864,9 +1864,36 @@ per scenario).
       no shell: the scripts venv, virtualenv and uv write set variables and
       `PATH` and run no `cd`. Any other `source` (`source env.sh`, a computed
       `source $V/bin/activate`, `bin/activate.fish`) may;
+    - `held`: not reported, and an `@` import from outside the scenario's
+      working directory that the harness holds until a one-time per-project
+      approval (Claude Code's external imports). Only for a profile that
+      declares `external_import_approval`, and only when the run did not give
+      the approval: a `not_loaded` cell becomes `held` when a file that loaded
+      in that scenario (or a held file) imports it and the file lies outside
+      the cwd (a held file's own imports are held wherever they lie).
+      `--approve-external-imports` writes the profile's per-project flags into
+      each scenario's config directory for the workspace and the cwd, so both
+      states can be measured; `external_imports_approved` records which;
     - `not_loaded`;
     - `error`: the scenario produced no usable answer: no answer, a non-zero
       exit, or an error result.
+- With `--reps N` (N > 1) each scenario runs N times, each with its own
+  config directory and traces (`NN-<id>-rK.*`). A record's `class` is the
+  majority of its reps; `reps` lists each rep's class and `agreement` the share
+  of usable reps that gave the voted class. An errored rep does not vote (all
+  errored: `error`); a tie goes to the class seen first. The scenario row sums
+  the cost, keeps every rep's row under `reps`, and errs only when every rep
+  did. The payload carries `reps`, and the matrix prints a `split:` line for
+  each cell whose reps disagreed.
+- With `--confirm-surprises` (profiles whose `guidance.resolution` starts from
+  the cwd's ancestors: claude-code, codex) a cell that contradicts the
+  declared rules is a surprise: a `truncated` cell (no size limit is
+  declared), or a file named like the harness's guidance that is `loaded`
+  although its directory is neither the cwd nor an ancestor of it, nor on the
+  path to the file the scenario read, and no file seen there `@`-imports it.
+  Each scenario holding one runs 2 more times; only its surprising cells are
+  voted again over every rep and marked `confirmed`, the others keep their
+  first vote. The payload carries `confirm_surprises: 2`.
 - Each scenario also records:
     - `unknown`: tokens the model reported that were never seeded;
     - `prose`: words besides tokens. A lead-in line of at most 12 words ending
@@ -1944,7 +1971,7 @@ hold, and the receipt describes the tree as committed. Their results stay in
 | `sha256` | the text dokimi reads (LF-normalised UTF-8) | null when the file is not readable as text |
 | `scope` | path | `repo` for a root-level file and for `.claude/CLAUDE.md` and `.claude/AGENTS.md` only; `subtree` for a nested AGENTS.md, CLAUDE.md or CLAUDE.local.md (`.claude/CLAUDE.local.md` included); else `unknown` (a skill, for one) |
 | `expected` | budget `when` | see the table below |
-| `observed` | reach class | `loaded` → loaded, `fetched` → fetched, `not_loaded` → not_loaded, `truncated` and `error` → unknown |
+| `observed` | reach class | `loaded` → loaded, `fetched` → fetched, `not_loaded` → not_loaded, `truncated`, `held` and `error` → unknown |
 | `observation_method` | | `unknown` for every source: the thread vocabulary's method, since no runtime event, prompt capture or hook backs the probe |
 | `dokimi_method` | | `marker_self_report` for a source the probe recorded; null for a start-up file budget found and reach did not probe |
 | `states.accessed` | the harness's read events | `true` if the trace has a read event of the file, neither denied nor failed (a read tool, or a shell read §7 lists, under all three harnesses); for a probed source `false` with tools off, else `unknown`; always `unknown` for a start-up file budget found and reach did not probe |

@@ -63,6 +63,8 @@ class HarnessProfile:
     answer_format: str | None = None  # answers.convert_answer applies it before grading
     delegation: dict[str, dict[str, tuple[str, ...]]] = field(default_factory=dict)
     args_if_present: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    # where a run pre-approves external @imports (repo reach --approve-external-imports, repos/reach_held.py)
+    external_import_approval: dict[str, Any] | None = None
     path: str = "<profile>"
 
     @property
@@ -294,6 +296,7 @@ def parse_profile(raw: Any, path: str = "<profile>") -> HarnessProfile:
         delegation={mode: {t: tuple(args) for t, args in by_tools.items()}
                     for mode, by_tools in (raw.get("delegation") or {}).items()},
         args_if_present={name: tuple(args) for name, args in (raw.get("args_if_present") or {}).items()},
+        external_import_approval=raw.get("external_import_approval"),
         path=path,
     )
 
