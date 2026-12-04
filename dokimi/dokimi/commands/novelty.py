@@ -41,7 +41,12 @@ def cmd_novelty_analyze(args: argparse.Namespace) -> None:
         render_novelty_markdown,
     )
 
-    from dokimi.commands.novelty_budget import print_estimate_only, print_run_estimate
+    from dokimi.commands.novelty_budget import (
+        analyze_failed_calls,
+        exit_if_calls_failed,
+        print_estimate_only,
+        print_run_estimate,
+    )
     from dokimi.novelty import cli_preset
 
     cli_preset.apply(args)
@@ -117,12 +122,18 @@ def cmd_novelty_analyze(args: argparse.Namespace) -> None:
     print(f"OK Saved atom verdicts:    {atom_verdicts_path}")
     print(f"OK Saved atoms:            {atoms_path}")
     _print_headline(result.artifact)
+    exit_if_calls_failed(analyze_failed_calls(result), out_json)
 
 
 def cmd_novelty_atoms(args: argparse.Namespace) -> None:
     """Extract atoms and spans only — the expensive stage, cached for reuse."""
     from dokimi.novelty import cost
-    from dokimi.commands.novelty_budget import save_atoms_run, verify_or_partial
+    from dokimi.commands.novelty_budget import (
+        exit_if_calls_failed,
+        failed_calls_note,
+        save_atoms_run,
+        verify_or_partial,
+    )
     from dokimi.novelty.atoms import ExtractionError, ExtractionReport, extract_atoms, sample_atoms
     from dokimi.novelty.report import cap_warning
     from dokimi.novelty.spans import segment, span_summary
@@ -147,11 +158,13 @@ def cmd_novelty_atoms(args: argparse.Namespace) -> None:
     if settings.values["verify_faithfulness"] and partial is None:
         partial = verify_or_partial(sample, spans, extractor)
     out = Path(args.out) if args.out else default_dir(args.artifact) / "atoms.json"
-    save_atoms_run(atoms, spans, out, partial, extractor=extractor.model,
+    failed = failed_calls_note(extraction, n_spans=len(spans))
+    save_atoms_run(atoms, spans, out, partial, failed=failed, extractor=extractor.model,
                    extractor_provider=extractor.provider, cap=cap,
                    bundle=artifact_bundle.summary(), extraction=extraction, sample=sample)
     print(f"OK Saved {len(atoms)} atoms ({len(sample)} sampled) over {len(spans)} spans: {out}")
     print(json.dumps(span_summary(spans, atoms), indent=2))
+    exit_if_calls_failed(failed, out)
 
 
 def cmd_novelty_probe(args: argparse.Namespace) -> None:
@@ -165,7 +178,7 @@ def cmd_novelty_probe(args: argparse.Namespace) -> None:
     from dokimi.novelty.measure import SelfJudgeError, check_self_judge, run_measurement
     from dokimi.novelty.probes import build_probe_set
     from dokimi.novelty.report import build_probe_record
-    from dokimi.commands.novelty_budget import save_probe_measure
+    from dokimi.commands.novelty_budget import exit_if_calls_failed, failed_calls_note, save_probe_measure
     from dokimi.novelty import cli_preset
 
     preset = cli_preset.apply(args, report=False)  # roles and refusals now; the warnings once the key is known
@@ -225,7 +238,8 @@ def cmd_novelty_probe(args: argparse.Namespace) -> None:
     stamp(payload, args, result, answerer=answerer, judge=judge, judge2=judge2)
     out = Path(args.out) if args.out else default_dir(args.artifact) / "probes.json"
     # A run the cap stopped keeps the answers it paid for, as a partial result (and exits).
-    save_probe_measure(payload, out, result)
+    failed = failed_calls_note(probe_set=probe_set)
+    save_probe_measure(payload, out, result, failed)
     print(f"OK Saved {len(result.runs)} probe runs: {out}")
     for scoring in ("lenient", "strict"):
         row = payload["paired"][scoring]
@@ -234,6 +248,7 @@ def cmd_novelty_probe(args: argparse.Namespace) -> None:
             f"degraded {row['degraded']}  still-missing {row['still_missing']}  "
             f"(n={row['n_paired']})"
         )
+    exit_if_calls_failed(failed, out)
 
 
 def _write_item_analysis(payload: dict, out: Path) -> None:
