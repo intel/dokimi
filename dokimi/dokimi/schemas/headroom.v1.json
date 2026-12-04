@@ -39,7 +39,7 @@
           "arms": {"type": "object", "additionalProperties": {"type": ["number", "null"]}, "description": "Mean over runs of each arm, 0-1; null when no run scored it."},
           "unscored_arms": {"type": "array", "items": {"type": "string"}, "uniqueItems": true, "description": "The arms no run scored (null in arms), sorted; the floor test leaves them out."},
           "flag": {"enum": ["ceiling", "floor", null]},
-          "no_gap": {"type": "boolean", "description": "True when the item has no flag, the no-skill arm and another arm scored it, and no arm beats the no-skill arm by thresholds.min_gap: the skill made no measured difference. Absent from files written before the rule."}
+          "no_gap": {"type": "boolean", "description": "True when the item has no flag, the no-skill arm and another arm scored it, and no arm beats the no-skill arm by thresholds.min_gap: no arm improved on it by the required margin (an arm that scores lower counts too). Absent from files written before the rule."}
         }
       }
     },

@@ -9,7 +9,7 @@ import argparse
 import hashlib
 import sys
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, Optional, Union
 
 from dokimi import cli_flags
 from dokimi.cli_model_ref import add_model_flag
@@ -273,33 +273,35 @@ def print_validation_stats(stats: Dict[str, Any]) -> None:
 
 
 LABEL_SHARE = 0.25
-_DOC_SUFFIXES = {".md", ".markdown", ".rst", ".txt", ".html", ".htm", ".adoc"}
 _DOC_TEXT_CAP = 20_000_000  # mutation-ok[bump-int]: a cap one character larger stops the read at the same file
 
 
 def _local_doc_text(doc_source: Optional[str]) -> Optional[str]:
-    """The text of a ``local:<path>`` doc source (lower-cased, capped), or None for any other source or a read error."""
+    """The text of a ``local:<path>`` doc source (lower-cased), or None for any other source and whenever the text
+    is not the whole of what the generator could read: the files are the ones ``LocalMarkdownClient`` reads (regular
+    files, its suffixes and size limit), and none found, one unreadable or a total past the cap is None."""
     if not doc_source or not doc_source.startswith("local:"):
         return None
+    from dokimi.mcp import MCPConnectionError
+    from dokimi.mcp.local_markdown import LocalMarkdownClient
+
     root = Path(doc_source[len("local:"):]).expanduser()
-    paths = [root] if root.is_file() else sorted(p for p in root.rglob("*") if p.suffix.lower() in _DOC_SUFFIXES)
-    parts, size = [], 0
-    for path in paths:
-        try:
-            text = path.read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            continue
-        parts.append(text.lower())
-        size += len(text)
-        if size > _DOC_TEXT_CAP:
-            break
-    return "\n".join(parts)
+    try:
+        # a single file is read whatever its suffix, as the label may sit in any file the user pointed at
+        paths = [root] if root.is_file() else LocalMarkdownClient(root)._collect_files()
+        paths = sorted(paths)
+        if not paths or sum(p.stat().st_size for p in paths) > _DOC_TEXT_CAP:
+            return None
+        return "\n".join(p.read_text(encoding="utf-8", errors="replace").lower() for p in paths)
+    except (OSError, MCPConnectionError):
+        return None
 
 
-def label_overuse_warning(label: str, questions: list, *, subject: str, doc_text: Optional[str]) -> Optional[str]:
+def label_overuse_warning(label: str, questions: list, *, subject: str,
+                          doc_text: Union[None, str, Callable[[], Optional[str]]]) -> Optional[str]:
     """A warning when the product label reads as a thing to ask about: it is in more than a quarter of the questions
-    and the docs never name it. ``doc_text`` None (docs not read locally: a Context7 product resolved to a real
-    library) warns about nothing. Returns None when nothing is wrong."""
+    and the docs never name it. ``doc_text`` None (docs not read locally, or not read in full) warns about
+    nothing; a callable is called only once the label share is over the limit. Returns None when nothing is wrong."""
     texts = [str((q.get("text") or q.get("question") or "") if isinstance(q, dict) else q) for q in questions]
     if not texts:
         return None
@@ -307,6 +309,8 @@ def label_overuse_warning(label: str, questions: list, *, subject: str, doc_text
     hits = sum(needle in t.lower() for t in texts)
     if hits / len(texts) <= LABEL_SHARE:
         return None
+    if callable(doc_text):
+        doc_text = doc_text()
     if doc_text is None or needle in doc_text:
         return None
     hint = ("" if subject != label else
@@ -363,7 +367,10 @@ def cmd_questions_generate(args: argparse.Namespace) -> None:
             raise InputError(str(exc)) from exc
 
         # Keyed on the source as in the pipeline: a registered product has one library id for every source.
-        source_key = hashlib.sha256(key_bytes(doc_source)).hexdigest()[:16]
+        # A description is part of the key: a rerun with another one must not get the topics of the label back.
+        described = getattr(args, "product_description", None)
+        source_key = hashlib.sha256(
+            key_bytes(doc_source) + (b"\0" + key_bytes(described) if described else b"")).hexdigest()[:16]
         extractor = RagasSeedExtractor(mcp_client=mcp_client, cache_dir=Path(".cache/topics") / source_key)
         topics = extractor.extract_topics(
             library_id=library_id,
@@ -410,7 +417,7 @@ def cmd_questions_generate(args: argparse.Namespace) -> None:
 
     print(f"\n✅ Saved {len(questions)} questions to {output_path}")
     warning = label_overuse_warning(args.product, questions, subject=subject,
-                                    doc_text=_local_doc_text(getattr(args, "doc_source", None)))
+                                    doc_text=lambda: _local_doc_text(getattr(args, "doc_source", None)))
     if warning:
         print(f"warning: {warning}", file=sys.stderr)
     print("note: these questions have no grading block, so `eval leak` cannot check them; bring expected "

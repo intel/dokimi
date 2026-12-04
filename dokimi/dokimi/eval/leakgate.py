@@ -299,6 +299,8 @@ def expected_texts(question: Mapping[str, Any]) -> list[str]:
 
 
 NO_GRADING = "no literal or judge check to compare"
+# An item with checks of its own, none of them an answer to compare (regex, negated): graded, so not "no grading".
+NO_ANSWER = "its checks hold no literal or judge answer to compare"
 
 
 def words(text: str) -> list[str]:
@@ -370,7 +372,9 @@ def assess(questions: Sequence[Mapping[str, Any]], index: Mapping[tuple[str, ...
                                "grams": len(grams), "shared": 0, "fraction": None, "status": "unchecked",
                                "reason": None, "files": [], "verbatim": 0, "flagged_by": []}
         if not texts:
-            row["reason"] = NO_GRADING
+            grading = q.get("grading")
+            checks = grading.get("checks") if isinstance(grading, Mapping) else None
+            row["reason"] = NO_ANSWER if isinstance(checks, list) and checks else NO_GRADING
         elif not grams:
             row["reason"] = f"no {n}-word run left after the allowlist"
         else:

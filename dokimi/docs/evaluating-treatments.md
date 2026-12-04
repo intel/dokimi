@@ -854,7 +854,8 @@ python cli.py eval headroom run1/arms.json run2/arms.json run3/arms.json \
 - **no gap** (`no_gap: true`, beside `flag`, shown as `no_gap` in the table): the item is neither, the
   no-skill arm and another arm scored it, and no arm's mean beats the no-skill arm's by `--min-gap`
   (0-1, default 0.05). A judge rarely gives a baseline 0.9, so on a judge-graded set the ceiling can flag
-  nothing while the skill arm sits level with the baseline; this rule names those items. `--min-gap 0`
+  nothing while the skill arm sits level with the baseline; this rule names those items. It measures
+  the absence of an improvement, so an arm that scores below the baseline is `no_gap` too: read the scores. `--min-gap 0`
   turns it off.
 - **provisional**: fewer than `--min-reps` runs scored the item with its no-skill arm (the
   reps are those runs, less the cached repeats described below). Default 3. A file gives each item zero or one rep (zero when its

@@ -109,7 +109,7 @@ def test_a_docs_arm_level_with_the_baseline_below_the_ceiling_is_no_gap():
     assert (item["flag"], item["no_gap"]) == (None, True)
     assert result["summary"]["no_gap"] == 1
     table = format_table(result)
-    assert "no_gap" in table and "no gap 1" in table
+    assert "no_gap" in table and "(1 of them no gap)" in table
 
 
 def test_a_docs_arm_that_beats_the_baseline_by_the_gap_has_headroom():
@@ -152,15 +152,56 @@ def test_the_headroom_command_takes_min_gap(tmp_path, monkeypatch, capsys):
 
 # --- the local doc text the label is looked up in ------------------------------------------------
 
-def test_local_doc_text_reads_every_doc_suffix_lower_cased_and_skips_other_files(tmp_path):
+def test_local_doc_text_reads_the_files_the_generator_reads_lower_cased(tmp_path):
     from dokimi.commands.questions import _local_doc_text
 
-    for name in ("a.md", "b.markdown", "c.rst", "d.txt", "e.html", "f.htm", "g.adoc", "h.py"):
+    for name in ("a.md", "c.rst", "d.txt", "e.html", "f.htm", "h.py"):
         (tmp_path / name).write_text(f"Text-{name}", encoding="utf-8")
     text = _local_doc_text(f"local:{tmp_path}")
-    for name in ("a.md", "b.markdown", "c.rst", "d.txt", "e.html", "f.htm", "g.adoc"):
+    for name in ("a.md", "c.rst", "d.txt", "e.html", "f.htm"):
         assert f"text-{name}" in text
     assert "h.py" not in text and "Text-" not in text
+
+
+def test_local_doc_text_skips_a_fifo_instead_of_hanging(tmp_path):
+    import os
+    from dokimi.commands.questions import _local_doc_text
+
+    (tmp_path / "a.md").write_text("Alpha", encoding="utf-8")
+    os.mkfifo(tmp_path / "b.md")
+    assert _local_doc_text(f"local:{tmp_path}") == "alpha"
+
+
+def test_local_doc_text_skips_a_file_the_generator_skips_for_size(tmp_path):
+    from dokimi.commands.questions import _local_doc_text
+
+    (tmp_path / "a.md").write_text("Alpha", encoding="utf-8")
+    (tmp_path / "big.md").write_text("x" * (513 * 1024), encoding="utf-8")
+    assert _local_doc_text(f"local:{tmp_path}") == "alpha"
+
+
+def test_local_doc_text_is_none_when_nothing_was_read(tmp_path):
+    from dokimi.commands.questions import _local_doc_text
+
+    (tmp_path / "script.py").write_text("x", encoding="utf-8")
+    assert _local_doc_text(f"local:{tmp_path}") is None
+    assert _local_doc_text(f"local:{tmp_path / 'missing'}") is None
+
+
+def test_local_doc_text_is_none_when_a_file_cannot_be_read(tmp_path):
+    import os
+    from dokimi.commands.questions import _local_doc_text
+
+    (tmp_path / "a.md").write_text("Alpha", encoding="utf-8")
+    bad = tmp_path / "b.md"
+    bad.write_text("Beta", encoding="utf-8")
+    bad.chmod(0)
+    try:
+        if os.access(bad, os.R_OK):
+            pytest.skip("files are readable whatever their mode (root)")
+        assert _local_doc_text(f"local:{tmp_path}") is None
+    finally:
+        bad.chmod(0o644)
 
 
 def test_local_doc_text_of_one_file_reads_that_file_whatever_its_suffix(tmp_path):
@@ -179,13 +220,51 @@ def test_local_doc_text_of_a_source_that_is_not_local_is_none(source, tmp_path, 
     assert _local_doc_text(source) is None
 
 
-def test_local_doc_text_stops_at_the_first_file_past_the_cap(tmp_path, monkeypatch):
+def test_local_doc_text_is_none_when_the_files_are_past_the_cap(tmp_path, monkeypatch):
     from dokimi.commands import questions
 
     monkeypatch.setattr(questions, "_DOC_TEXT_CAP", 10)
     for name in ("a", "b", "c"):
         (tmp_path / f"{name}.md").write_text(name * 10, encoding="utf-8")
-    assert questions._local_doc_text(f"local:{tmp_path}") == "a" * 10 + "\n" + "b" * 10
+    (tmp_path / "c.md").write_text("zzlabel", encoding="utf-8")
+    assert questions._local_doc_text(f"local:{tmp_path}") is None
+    assert label_overuse_warning(LABEL, [{"question": LABEL}] * 3, subject=LABEL,
+                                 doc_text=questions._local_doc_text(f"local:{tmp_path}")) is None
+
+
+def test_the_docs_are_not_read_while_the_label_share_is_low():
+    calls = []
+    qs = [{"question": f"q{i}"} for i in range(4)]
+    assert label_overuse_warning(LABEL, qs, subject=LABEL, doc_text=lambda: calls.append(1)) is None
+    assert calls == []
+
+
+def test_a_description_changes_the_topic_cache_directory(tmp_path, monkeypatch):
+    seen = []
+
+    class Extractor:
+        def __init__(self, mcp_client, cache_dir):
+            seen.append(cache_dir)
+
+        def extract_topics(self, **kw):
+            seen.append(kw["library_name"])
+            raise SystemExit(0)
+
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    (docs / "a.md").write_text("x", encoding="utf-8")
+    (tmp_path / "personas.json").write_text(json.dumps(PERSONAS), encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("dokimi.commands._shared.load_runtime_config", dict)
+    monkeypatch.setattr("dokimi.questions.RagasSeedExtractor", Extractor)
+    for extra in ((), ("--product-description", "NumPy on Xeon"), ("--product-description", "SciPy on Xeon")):
+        monkeypatch.setattr("sys.argv", [
+            "dokimi", "eval", "questions", "generate", "--product", LABEL, "--personas", "personas.json",
+            "--doc-source", f"local:{docs}", "--out", "q.json", *extra])
+        with pytest.raises(SystemExit):
+            cli.main()
+    dirs = seen[0::2]
+    assert len(set(dirs)) == 3
 
 
 def test_plain_string_questions_are_counted():
@@ -214,6 +293,15 @@ def test_an_item_graded_too_short_to_compare_is_not_counted_as_ungraded():
     assert "1 of 2 items have no grading block" in leak_table(result)
 
 
+def test_an_item_with_only_regex_checks_is_graded_not_counted_as_ungraded():
+    questions = [{"id": "1", "question": "How?"},
+                 {"id": "2", "question": "Why?", "grading": {"checks": [{"type": "regex", "values": ["a.*b"]}]}},
+                 {"id": "3", "question": "When?", "grading": {"checks": [
+                     {"type": "match", "values": ["something long enough to compare here"], "negate": True}]}}]
+    table = leak_table(leak_run({"SKILL.md": "body"}, questions))
+    assert "1 of 3 items have no grading block" in table
+
+
 # --- the headroom table ----------------------------------------------------------------------------
 
 def _row(table, qid="1"):
@@ -238,7 +326,7 @@ def test_a_result_written_before_the_gap_rule_reads_as_no_gap_zero():
     del result["summary"]["no_gap"]
     table = format_table(result)
     assert "(no item is flagged or provisional)" in table
-    assert "no gap below 0 over no-skill" in table and "no gap 0," in table
+    assert "no gap below 0 over no-skill" in table and "of them no gap" not in table
     assert "note: no_gap" not in table
 
 
@@ -250,3 +338,13 @@ def test_a_no_gap_note_without_a_recorded_gap_says_zero():
 
 def test_min_gap_zero_is_off_even_where_the_skill_arm_scores_below_the_no_skill_arm():
     assert headroom(_reps(80, 70), min_gap=0)["items"][0]["no_gap"] is False
+
+
+def test_a_no_gap_item_is_a_subset_of_the_unflagged_count_in_the_summary_line():
+    table = format_table(headroom(_reps(80, 80)))
+    assert "unflagged 1 (1 of them no gap)" in table and "no gap 1," not in table
+
+
+def test_a_regression_is_not_described_as_no_difference():
+    table = format_table(headroom(_reps(80, 10)))
+    assert "no arm improved by the required margin" in table and "no measured difference" not in table

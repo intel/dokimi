@@ -17,8 +17,8 @@ nothing either.
 An item is **no gap** (``no_gap`` true, beside ``flag``) when it is neither, the no-skill arm scored it, and no other arm's mean beats the
 no-skill arm's by ``min_gap`` or more (default 0.05: five points of 0-100). A judge rarely gives a
 baseline the ceiling, so a judge-graded set can sit at 0.5-0.9 with the skill arm level with the
-baseline: the ceiling rule says nothing there, this rule says the skill made no difference. ``min_gap``
-0 turns the rule off.
+baseline: the ceiling rule says nothing there, this rule says no arm improved on the baseline by the margin
+(a worse arm is no_gap too). ``min_gap`` 0 turns the rule off.
 
 An item with fewer than ``min_reps`` runs behind it is ``provisional``: one run's flag may be
 noise. Its reps are the number of runs in which the no-skill arm scored it, so a single artifact
@@ -333,7 +333,7 @@ def format_table(result: Dict[str, Any]) -> str:
         lines.append("(no item is flagged or provisional)")
     if result["summary"].get("no_gap"):
         lines.append(f"note: no_gap: no arm beats the no-skill arm by {result['thresholds'].get('min_gap', 0):g} on these "
-                     "items, so the skill made no measured difference there (pass --min-gap 0 to turn this off)")
+                     "items, so no arm improved by the required margin there (a lower score counts too; pass --min-gap 0 to turn this off)")
     unscored: Dict[str, int] = {}
     for item in result["items"]:
         for arm in item["unscored_arms"]:
@@ -353,9 +353,10 @@ def format_table(result: Dict[str, Any]) -> str:
         f"{s['items']} items; no-skill arm {result['no_skill_arm']!r}; ceiling >= {th['ceiling']:g}, "
         f"floor <= {th['floor']:g}, no gap below {th.get('min_gap', 0):g} over no-skill, "
         f"provisional below {th['min_reps']} reps")
+    no_gap_of = f" ({s['no_gap']} of them no gap)" if s.get("no_gap") else ""
     lines.append(
-        f"ceiling {s['ceiling']}, floor {s['floor']}, no gap {s.get('no_gap', 0)}, provisional {s['provisional']} "
-        f"({s['flagged_provisional']} of them flagged), unflagged {s['no_flag']}, unmeasured {s['unmeasured']}")
+        f"ceiling {s['ceiling']}, floor {s['floor']}, provisional {s['provisional']} "
+        f"({s['flagged_provisional']} of them flagged), unflagged {s['no_flag']}{no_gap_of}, unmeasured {s['unmeasured']}")
     return "\n".join(lines)
 
 
