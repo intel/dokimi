@@ -5,7 +5,8 @@
 
 from __future__ import annotations
 
-import sys
+import tempfile
+from pathlib import Path
 
 import pytest
 
@@ -14,21 +15,26 @@ from dokimi.runner.spec import select_docs
 from tests.growth_timing import GROWTH_LIMIT, growth
 
 
-def _resolve_raises_on_loop(version: tuple[int, ...]) -> bool:
-    """`Path.resolve()` raises RuntimeError on a symlink loop up to Python 3.12; 3.13 stopped raising."""
-    return version < (3, 13)
+def _resolve_raises_on_loop() -> bool:
+    """Whether this interpreter's `Path.resolve()` raises RuntimeError on a symlink loop.
 
-
-def test_symlink_loop_xfail_covers_3_11_and_3_12_not_3_13():
-    assert _resolve_raises_on_loop((3, 11)) and _resolve_raises_on_loop((3, 12))
-    assert not _resolve_raises_on_loop((3, 13))
+    3.13 stopped raising, and so did later 3.11 and 3.12 patch releases, so the version alone is not the answer.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        loop = Path(tmp) / "loop"
+        loop.symlink_to(loop)
+        try:
+            loop.resolve()
+        except RuntimeError:
+            return True
+        return False
 
 
 @pytest.mark.xfail(
-    _resolve_raises_on_loop(sys.version_info[:2]),
+    _resolve_raises_on_loop(),
     raises=RuntimeError,
     strict=True,
-    reason="Path.resolve() raises RuntimeError on a symlink loop up to Python 3.12; select_docs is not changed here",
+    reason="Path.resolve() raises RuntimeError on a symlink loop on some Python releases; select_docs is not changed here",
 )
 def test_select_docs_of_a_docs_link_to_itself_is_a_selection_error(tmp_path):
     """`docs` a symlink to itself: the min_docs refusal is a ValueError, not a RuntimeError from `resolve()`."""
