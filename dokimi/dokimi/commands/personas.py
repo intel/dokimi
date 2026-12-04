@@ -18,7 +18,7 @@ from dokimi.commands._output import exit_on_rejected, exit_on_unwritable
 from dokimi.defaults import DEFAULT_GENERATOR_MODEL, DEFAULT_GENERATOR_PROVIDER
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE
 from dokimi.personas.analyzer import PersonaAnalyzer
-from dokimi.personas.generator import PersonaGenerator, UnusableReply, check_can_generate, estimate_generation
+from dokimi.personas.generator import PersonaGenerator, ModelCallFailed, UnusableReply, check_can_generate, estimate_generation
 from dokimi.files import InputError, read_json_input
 
 
@@ -136,8 +136,8 @@ def cmd_personas_discover(args: argparse.Namespace) -> None:
         )
     except UnusableReply as exc:  # the reply came back but is not a persona document
         _fail_generation(f"the reply of the model call to {args.model} was unusable", exc, saved_analysis)
-    except Exception as exc:  # noqa: BLE001 - any error a provider call raises is a failed model call, not a crash
-        _fail_generation(f"model call to {args.model}", exc, saved_analysis)
+    except ModelCallFailed as exc:
+        _fail_generation(f"model call to {args.model}", exc.error, saved_analysis)
 
     # Save personas
     output_path = Path(args.output) if args.output else Path(f"personas/{args.product}.json")

@@ -92,6 +92,14 @@ class UnusableReply(ValueError):
     """The model answered, but the reply is not a persona document (not JSON, no ``personas``, a persona short of fields)."""
 
 
+class ModelCallFailed(RuntimeError):
+    """The model call itself raised (a provider error, a rate limit that outlasted the retries); ``error`` is what it raised."""
+
+    def __init__(self, error: Exception) -> None:
+        super().__init__(str(error))
+        self.error = error
+
+
 #: Reply tokens assumed for the one generation call: 5-8 personas as JSON, a few hundred tokens each.
 REPLY_TOKENS = 1500
 
@@ -180,51 +188,50 @@ class PersonaGenerator:
         logger.info(f"Generating {target_count} personas for {library_name}...")
         
         try:
-            # Call LLM
             response = self.llm.invoke(prompt)
-            response_text = response.content or ""
-            from dokimi.llm import extract_json_object
-            try:
-                personas_data = extract_json_object(response_text)
-            except ValueError as e:
-                if isinstance(e, json.JSONDecodeError):  # the only error whose reply was logged before
-                    logger.error(f"Failed to parse LLM response as JSON: {e}")
-                    logger.error(f"Response was: {response_text[:500]}")
-                raise UnusableReply(str(e)) from e
+        except Exception as e:  # whatever a provider call raises is a failed model call
+            raise ModelCallFailed(e) from e
+        response_text = response.content or ""
+        from dokimi.llm import extract_json_object
+        try:
+            personas_data = extract_json_object(response_text)
+        except ValueError as e:
+            if isinstance(e, json.JSONDecodeError):  # the only error whose reply was logged before
+                logger.debug(f"Failed to parse LLM response as JSON: {e}")
+                logger.debug(f"Response was: {response_text[:500]}")
+            raise UnusableReply(str(e)) from e
 
-            # Validate structure
-            if "personas" not in personas_data:
-                raise UnusableReply("Response missing 'personas' key")
+        # Validate structure
+        if "personas" not in personas_data:
+            raise UnusableReply("Response missing 'personas' key")
 
-            personas = personas_data["personas"]
+        personas = personas_data["personas"]
 
-            if not isinstance(personas, list):
-                raise UnusableReply("'personas' must be a list")
-            
-            # Validate each persona
-            required_fields = {"id", "name", "description", "skill_level", "concerns", "typical_questions"}
-            for persona in personas:
-                if not isinstance(persona, dict):
-                    raise UnusableReply(f"Persona must be an object, got {type(persona).__name__}")
-                missing = required_fields - set(persona.keys())
-                if missing:
-                    raise UnusableReply(f"Persona missing required fields: {missing}")
-            
-            personas = [_typed(persona) for persona in personas]
-            result = {
-                "product": library_name,
-                "generated_at": self._get_timestamp(),
-                "model": self.model,
-                "provider": self.provider,
-                "personas": personas
-            }
-            
-            logger.info(f"✓ Generated {len(personas)} personas")
-            return result
-            
-        except Exception as e:
-            logger.error(f"Persona generation failed: {e}")
-            raise
+        if not isinstance(personas, list):
+            raise UnusableReply("'personas' must be a list")
+        if not personas:
+            raise UnusableReply("'personas' is empty")
+
+        # Validate each persona
+        required_fields = {"id", "name", "description", "skill_level", "concerns", "typical_questions"}
+        for persona in personas:
+            if not isinstance(persona, dict):
+                raise UnusableReply(f"Persona must be an object, got {type(persona).__name__}")
+            missing = required_fields - set(persona.keys())
+            if missing:
+                raise UnusableReply(f"Persona missing required fields: {missing}")
+
+        personas = [_typed(persona) for persona in personas]
+        result = {
+            "product": library_name,
+            "generated_at": self._get_timestamp(),
+            "model": self.model,
+            "provider": self.provider,
+            "personas": personas
+        }
+
+        logger.info(f"✓ Generated {len(personas)} personas")
+        return result
     
     @staticmethod
     def build_prompt(library_name: str, analysis: Dict[str, Any]) -> str:

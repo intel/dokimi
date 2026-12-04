@@ -3,6 +3,10 @@
 
 """personas discover: a failed model call is exit 1 with one error line, not a traceback and exit 5 (#1555)."""
 
+import os
+import subprocess
+import sys
+
 import litellm
 import pytest
 
@@ -26,6 +30,8 @@ CASES = {
     "rate-limit": (_rate_limit, "(model call to gpt-4o-mini): RateLimitError"),
     "runtime": (_runtime, "(model call to gpt-4o-mini): RuntimeError: boom"),
     "not-json": (lambda _request: "this is not json", "the reply of the model call to gpt-4o-mini was unusable"),
+    "empty": (lambda _request: '{"personas": []}',
+              "the reply of the model call to gpt-4o-mini was unusable): UnusableReply: 'personas' is empty"),
     "null-persona": (lambda _request: '{"personas": [null]}',
                      "the reply of the model call to gpt-4o-mini was unusable): UnusableReply: Persona must be an object"),
 }
@@ -119,3 +125,45 @@ def test_a_provider_error_that_is_a_value_error_is_a_failed_call_not_an_unusable
     assert "(model call to gpt-4o-mini): ProviderValueError: provider said no" in err
     assert "unusable" not in err
     assert not out.exists()
+
+
+def test_a_bug_while_reading_a_good_reply_is_a_crash_not_a_failed_call(tmp_path, monkeypatch, capsys):
+    reply = ('{"personas": [{"id": "a", "name": "A", "description": "d", "skill_level": "beginner", '
+             '"concerns": [], "typical_questions": []}]}')
+
+    def broken(_persona):
+        raise KeyError("bug")
+
+    monkeypatch.setattr("dokimi.personas.generator._typed", broken)
+    out = tmp_path / "lib.json"
+    code = _run(monkeypatch, out, lambda _request: reply, "--description", "A library")
+    assert code == 5
+    err = capsys.readouterr().err
+    assert "persona generation failed" not in err
+    assert not out.exists()
+
+
+_CHILD = '''
+import sys
+from dokimi import cli, llm
+
+def respond(_request):
+    raise RuntimeError("boom\\nline2")
+
+sys.argv = ["dokimi", "eval", "personas", "discover", "--product", "lib", "--description", "A library",
+            "--model", "openai/gpt-4o-mini", "--out", sys.argv[1]]
+with llm.use_adapter(llm.FakeAdapter(respond=respond)):
+    cli.main()
+'''
+
+
+def test_a_real_process_writes_one_stderr_line_with_no_log_line_before_it(tmp_path):
+    script = tmp_path / "child.py"
+    script.write_text(_CHILD, encoding="utf-8")
+    env = {**os.environ, "OPENAI_API_KEY": "sk-not-a-real-key", "PYTHONPATH": os.path.dirname(os.path.dirname(cli.__file__))}
+    done = subprocess.run([sys.executable, str(script), str(tmp_path / "lib.json")],
+                          capture_output=True, text=True, env=env, timeout=120, check=False)
+    assert done.returncode == 1
+    lines = done.stderr.strip().splitlines()
+    assert len(lines) == 1, done.stderr
+    assert lines[0].startswith("Error: persona generation failed (model call to gpt-4o-mini): RuntimeError: boom line2;")

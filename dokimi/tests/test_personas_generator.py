@@ -19,7 +19,7 @@ for mod_name in ['langchain_openai', 'langchain_anthropic']:
         mock_mod.ChatAnthropic = Mock
         sys.modules[mod_name] = mock_mod
 
-from dokimi.personas.generator import PersonaGenerator, PERSONA_GENERATION_PROMPT, UnusableReply
+from dokimi.personas.generator import PersonaGenerator, PERSONA_GENERATION_PROMPT, ModelCallFailed, UnusableReply
 
 
 @pytest.fixture
@@ -252,11 +252,40 @@ class TestPersonaGenerator:
         with patch('dokimi.personas.generator.Invoker', mock_cls), \
              patch('dokimi.personas.generator.LANGCHAIN_AVAILABLE', True):
             generator = PersonaGenerator()
-            with caplog.at_level(logging.ERROR, logger="dokimi.personas.generator"):
+            with caplog.at_level(logging.DEBUG, logger="dokimi.personas.generator"):
                 with pytest.raises(UnusableReply):
                     generator.generate_personas("oneTBB", sample_analysis)
         assert ("Response was: " in caplog.text) is logged
         assert "MARKER" not in caplog.text or logged
+        assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
+
+    def test_generate_personas_an_empty_list_is_an_unusable_reply(self, sample_analysis):
+        """{"personas": []} is no result: a missing result must not read as a success."""
+        mock_llm = Mock()
+        mock_llm.invoke.return_value = Mock(content=json.dumps({"personas": []}))
+        with patch('dokimi.personas.generator.Invoker', Mock(return_value=mock_llm)), \
+             patch('dokimi.personas.generator.LANGCHAIN_AVAILABLE', True):
+            generator = PersonaGenerator()
+            with pytest.raises(UnusableReply, match="'personas' is empty"):
+                generator.generate_personas("oneTBB", sample_analysis)
+
+    def test_generate_personas_a_raising_call_is_a_model_call_failed_and_a_bug_after_it_is_not(self, sample_analysis):
+        """Only the invoke is a model call: its error is wrapped, a failure while reading the reply is not."""
+        mock_llm = Mock()
+        mock_llm.invoke.side_effect = RuntimeError("boom")
+        with patch('dokimi.personas.generator.Invoker', Mock(return_value=mock_llm)), \
+             patch('dokimi.personas.generator.LANGCHAIN_AVAILABLE', True):
+            generator = PersonaGenerator()
+            with pytest.raises(ModelCallFailed) as exc_info:
+                generator.generate_personas("oneTBB", sample_analysis)
+            assert isinstance(exc_info.value.error, RuntimeError)
+            mock_llm.invoke.side_effect = None
+            mock_llm.invoke.return_value = Mock(content=json.dumps({"personas": [{
+                "id": "a", "name": "A", "description": "d", "skill_level": "x", "concerns": [],
+                "typical_questions": []}]}))
+            with patch('dokimi.personas.generator._typed', side_effect=KeyError("bug")):
+                with pytest.raises(KeyError):
+                    generator.generate_personas("oneTBB", sample_analysis)
 
     def test_generate_personas_invalid_structure(self, sample_analysis):
         """Test handling of persona with missing required fields."""
