@@ -20,7 +20,16 @@ if TYPE_CHECKING:
     from .core import Scan
 
 WORKFLOWS = ".github/workflows/"
+GITHUB_ACTION = re.compile(r"^actions/[\w.-]+$")  # GitHub's own Actions, `actions/<name>`
 ACTION = re.compile(r"^[\w.-]+/[\w.-]+(?:/[\w./-]+)?$")  # `owner/name` or `owner/repo/path`, before `@<ref>`
+
+
+
+def github_own(name: str, reads_as_action: bool, note: str) -> tuple[str, str] | None:
+    """``unresolved`` for ``actions/<name>`` no step uses: GitHub's own Action, never a missing ``.github/actions/<name>``."""
+    if reads_as_action and GITHUB_ACTION.match(name):
+        return "unresolved", f"may name GitHub's own Action {name}, which no workflow here uses" + note
+    return None
 
 
 def workflow_files(scan: Scan) -> list[str]:

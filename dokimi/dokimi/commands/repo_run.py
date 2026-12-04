@@ -25,8 +25,8 @@ from dokimi import docker_cmd
 from dokimi.exit_codes import EXIT_INCONCLUSIVE, EXIT_INFRA
 from dokimi.repos.harness_profile import DELEGATION_MODES
 from dokimi.repos.source import SourceArgumentError, tree_path
-from dokimi.utils import tree_digest
-from dokimi.utils import InputError
+from dokimi.digest import tree_digest
+from dokimi.files import InputError
 from dokimi.commands._shared import run_errors
 
 
@@ -174,7 +174,7 @@ def _uses_builtin_graders(content: Path, manifest: RepoManifest) -> bool:
     from dokimi.repos.workspace import PrepError, load_tasks
 
     try:
-        tasks = load_tasks(content, manifest)
+        tasks = load_tasks(content, manifest, check_keys=False)
     except (OSError, ValueError, PrepError):  # PrepError: a task.json that is not JSON or nested too deeply (#975)
         return True
     return any(isinstance(t.raw, dict) and builtin_name(t.raw.get("grader")) is not None for t in tasks)

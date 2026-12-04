@@ -23,7 +23,7 @@ from dokimi.artifacts import save_artifact
 from dokimi.runs import baseline, bundle
 from dokimi.runs.rundir import open_run
 from dokimi.runs.scan import RunsRoot, scan
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "artifacts"
 RUN = "20261123T101500Z-1a2b3c4d"

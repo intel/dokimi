@@ -9,7 +9,7 @@ import argparse
 import json
 from pathlib import Path
 
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 
 def add_repair_receipt(catalog_sub) -> None:

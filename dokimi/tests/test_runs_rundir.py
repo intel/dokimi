@@ -26,7 +26,7 @@ from dokimi.novelty.client import SpendCapReached
 from dokimi.runner.plan import completeness
 from dokimi.runs import rundir
 from dokimi.runs.rundir import open_run
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 PROJECT = Path(__file__).resolve().parents[1]
 FIXTURES = PROJECT / "tests" / "fixtures" / "artifacts"
