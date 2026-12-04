@@ -10,7 +10,7 @@ Copyright (C) 2026 Intel Corporation
 SPDX-License-Identifier: Apache-2.0
 -->
 
-# The runs root: `runs list`, `runs show`, `runs rm`, `runs gc`, `runs baseline`, `runs export` and `runs import`
+# The runs root: `runs list`, `runs show`, `runs rm`, `runs gc`, `runs baseline`, `runs export`, `runs import` and `--eval RUN`
 
 Catalog static receipts (`catalog_eval.v1`) are supported too: the subject is the
 catalog root, and `runs show` counts skill rows and problems. Point `DOKIMI_RUNS_DIR`
@@ -338,6 +338,51 @@ $ python cli.py arms plugin-delta --baseline baseline:main --plugin-json results
 - `skill novelty retest --baseline` does not take it yet: it reads a directory of
   `novelty.json` files, not one artifact of the run.
 
+## Reading a run: `--eval RUN`
+
+A command that reads an earlier result can take the run that wrote it in place
+of the file ([#94](https://github.com/intel/dokimi/issues/94) §2.3): `report eval
+--eval RUN` reads the run's eval, `eval score pointwise --answers RUN` its answers.
+Other readers with `--eval` or `--answers` take a file only, for now. Only `subjects run` writes a
+[run directory](run-directories.md) so far, and it lists no `eval` or `answers`: until
+the other command families move to it, an artifact these commands read is read by
+its path. `RUN` is one of:
+
+- **a file**, read as before: a file at that path always wins;
+- **a run's directory**, one that holds a `run.json` ([run directories](run-directories.md)),
+  wherever it is (an output directory given to the run, too);
+- **the `run_id` or the name** (`--name`) of a run directory under the runs root, as
+  its `run.json` records them (only a file named `run.json`: a copy of it beside it,
+  such as `previous-run.json`, is no second run).
+
+```text
+$ python cli.py report eval --product onetbb --eval nightly-7
+```
+
+- The run's `run.json` lists its artifacts by kind, and the command reads the one of
+  the kind it reads (`eval`, `answers`). A run that lists none of that kind, or more
+  than one, exits 2 and says what it lists: give the file's path instead.
+- `report eval --eval RUN` takes the answers for its Q&A sidecar (`.qa.json`) from the
+  `answers` the run lists, where a file's report looks for them in `answers/` next to
+  `eval/`. A run that lists no answers, more than one (one per cell), or answers whose
+  file is not there gets a sidecar without them, even when an `answers/` sits next to
+  its `eval/` (the run does not list it): the report still reads the eval, since
+  `report eval` has no flag to pick the answers by.
+- A run that has not ended `complete` (`running`, `incomplete` after a stop, `failed`)
+  exits 2, since its artifacts may cover only part of it. The error names the file,
+  and its path reads it anyway, as a stopped run's file could always be read.
+- A directory without a `run.json` does not hide a run of its name: `--eval eval`
+  reads the run named `eval` under the root, not the `eval/` directory that
+  `eval score` writes to in the working directory. With no such run, the command
+  gets the directory and the error it got before.
+- A `run_id` or name that no run directory under the root has exits 2, and so does
+  one that two runs have (two `--out-dir` runs that shared a `DOKIMI_RUN_ID`). A path
+  that cannot be a run id (`eval/x.json`) gets the error it got before.
+- Artifacts written outside a run directory have no `run.json` to list them, so the
+  `run_id` of their envelope (`runs list`, `runs show RUN_ID`) is not a `RUN`: read
+  them by path.
+- The `baseline:NAME` reference above is not a `RUN` for these two commands yet.
+
 ## Moving a run: `runs export` and `runs import`
 
 A baseline under `results/` goes with the CI runner that made it. `runs export` writes one
@@ -441,6 +486,7 @@ pull request cannot write.
 | `runs rm`: no root, a directory, a missing file, a path outside the root, a file in `.baselines/`, or a `run_id` no artifact carries | 2 |
 | `runs gc`: no `--older-than`, an age that is not days (`30d`), an entry under the root that cannot be read, or with `--keep-baselines` a baseline manifest, copy or pointer that cannot be read, or a `.baselines/` that cannot be listed or locked (a file, no permission) or is a link | 2 |
 | `runs rm`, `runs gc`: a file that could not be removed | 5 |
+| `--eval RUN`, `--answers RUN`: no run with that `run_id` or name (or no runs root, or a runs root that cannot be listed), two of them, a run that is not `complete`, a `run.json` that cannot be read or does not meet `run.v1`, no artifact of the kind or more than one, or a listed file that is not there | 2 |
 | `runs baseline save`, `rm`: saved or removed; `runs baseline list`, with no root, no baseline or an entry of `.baselines/` that is not a pointer too | 0 |
 | `runs baseline save`, `rm`: no root, a name that is not one or differs from a saved one only in case, a `RUN` or `--expect-previous` that is not a run id, a `RUN` no artifact carries, `rm` of a baseline that does not exist, a `.baselines/` that cannot be locked or listed (a file, no permission) or is a link; `runs baseline list`: a `DOKIMI_RUNS_DIR` that does not exist, or a `.baselines/` that cannot be listed or locked (a file, a `.lock` it may not open or that is a link) or is a link | 2 |
 | `runs baseline save --expect-previous RUN_ID`: the baseline does not point to `RUN_ID` (the pointer is left as it was) | 4 |

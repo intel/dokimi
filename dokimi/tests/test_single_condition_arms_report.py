@@ -8,7 +8,7 @@ import json
 import pytest
 
 from dokimi.records import is_knowledge_run, is_single_condition, records
-from dokimi.report.eval_io import sibling_answers_path
+from dokimi.report.eval_io import answers_for_sidecar, sibling_answers_path
 from dokimi.report.single_condition_report import write_eval_report
 
 
@@ -108,5 +108,5 @@ def test_a_legacy_eval_with_an_unscored_context_block_is_a_paired_run_not_a_know
 def test_the_paired_report_and_the_one_condition_page_find_the_same_answers_file():
     from dokimi.report import eval_report, single_condition_report
 
-    assert eval_report.sibling_answers_path is sibling_answers_path
-    assert single_condition_report.sibling_answers_path is sibling_answers_path
+    assert eval_report.answers_for_sidecar is answers_for_sidecar
+    assert single_condition_report.answers_for_sidecar is answers_for_sidecar
