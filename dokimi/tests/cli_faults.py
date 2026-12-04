@@ -214,7 +214,10 @@ def _param(command: str, action: argparse.Action) -> Param:
 
 @cache
 def _parser() -> argparse.ArgumentParser:
-    """The parser tree, built once: the harness and ``cli.main`` (through ``run()``) only read it."""
+    """The parser tree, built once for the harness and for ``cli.main`` (through ``run()``).
+
+    A parse writes only per-parse state on it (``_LeafParser._json_argv``), set before it is read.
+    """
     return cli.build_parser()
 
 
@@ -459,7 +462,7 @@ def run(command: str, case: Case | None, param: Param | None = None) -> Result:
             patch.setenv("USERPROFILE", str(home))
             patch.chdir(root)
             patch.setattr(sys, "argv", ["dokimi", *argv])
-            patch.setattr(cli, "build_parser", _parser)  # parse_args reads the tree, it does not change it
+            patch.setattr(cli, "build_parser", _parser)  # a parse writes only _json_argv, set before it is read
             with llm.use_adapter(adapter), refusal() as outcome:
                 handler = logging.StreamHandler(sys.stderr)  # warnings reach stderr as they do outside pytest
                 handler.setLevel(logging.WARNING)
