@@ -28,6 +28,7 @@ from .harness_profile import HarnessProfile, ProfileError
 SKIP_ENV = "DOKIMI_NO_PREFLIGHT"
 PROMPT = "Reply with the single word: ok"
 TIMEOUT_SEC = 120
+BUDGET_USD = 0.05  # the call's own --max-budget: what it is counted as when its price is unknown
 # Lowercased text an agent CLI prints when it has no usable credential (Claude Code, Codex, Copilot).
 _SIGN_IN_MARKERS = ("not logged in", "please run /login", "authentication_failed", "invalid api key",
                     "invalid auth token", "invalid x-api-key", "unauthorized", "missing bearer",
@@ -60,7 +61,7 @@ def check_signed_in(profile: HarnessProfile, env: process.Env, model: str, bin_p
     if skipped():
         return
     tools = "none" if "none" in profile.tools else next(iter(profile.tools))  # the fewest tools the profile has
-    argv = profile.argv(prompt=PROMPT, model=model, tools=tools, max_turns=1, budget_usd=0.05, bin_path=bin_path)
+    argv = profile.argv(prompt=PROMPT, model=model, tools=tools, max_turns=1, budget_usd=BUDGET_USD, bin_path=bin_path)
     try:
         proc = runner(argv, env=env, timeout=timeout, cwd=cwd)
     except OSError:
@@ -109,7 +110,8 @@ def check_container_signed_in(ctx, opts, task, work) -> float:
     """``repo run``: the preflight call in the agent's own container, with the cells' mounts, env and network.
 
     Raises :class:`NotSignedIn` on a sign-in failure; any other outcome lets the batch start. Returns what the
-    call charged (0 when it did not run or reported no price), for the batch to count against its cap."""
+    call charged, for the batch to count against its cap: 0 when it did not run, its budget when it timed out with
+    no price or reported none, as a cell is counted."""
     from dokimi.repos.container import HARNESS_DIR, ContainerSpec
     from dokimi.repos.agent_env import add_harness_env
     from dokimi.repos.runner import (CONFIG_DIR, SUPPORT_DIR, SUPPORT_HOST, WORKSPACE, Mount,
@@ -124,23 +126,22 @@ def check_container_signed_in(ctx, opts, task, work) -> float:
     passed = add_harness_env(opts.profile, env, CONFIG_DIR)
     opts.profile.write_config(run_dir / "config", {"config_dir": CONFIG_DIR, "support_dir": SUPPORT_DIR})
     tools = "none" if "none" in opts.profile.tools else next(iter(opts.profile.tools))
-    argv = opts.profile.argv(prompt=PROMPT, model=opts.model, tools=tools, max_turns=1, budget_usd=0.05,
+    argv = opts.profile.argv(prompt=PROMPT, model=opts.model, tools=tools, max_turns=1, budget_usd=BUDGET_USD,
                              bin_path=f"{HARNESS_DIR}/{opts.harness_bin.name}")
     spec = ContainerSpec(image=ctx.image, argv=argv, workdir=WORKSPACE, mounts=mounts, env=env, pass_env=passed,
                          network=agent_network(opts, ctx, task), name=container_name("sign-in", "agent"))
     out, err = run_dir / "agent.stdout", run_dir / "agent.stderr"
     result = ctx.runner.run(spec, stdout=out, stderr=err, timeout_s=min(TIMEOUT_SEC, opts.timeout_s))
-    if result.timed_out:
-        return 0.0
     stdout = out.read_text(encoding="utf-8", errors="replace") if out.exists() else ""
     stderr = err.read_text(encoding="utf-8", errors="replace") if err.exists() else ""
     transcript = convert(opts.profile.trace, stdout)
-    if result.returncode == 0 and not transcript.is_error and transcript.answer:
-        return transcript.cost_usd or 0.0
+    charged = transcript.cost_usd if transcript.cost_usd is not None else BUDGET_USD
+    if result.timed_out or (result.returncode == 0 and not transcript.is_error and transcript.answer):
+        return charged
     marker = sign_in_failure(f"{stdout}\n{stderr}\n{transcript.answer}")
     if marker is not None:
         raise _refuse(opts.profile.name, marker, credential_names(opts.profile), "inside the agent's container")
-    return transcript.cost_usd or 0.0
+    return charged
 
 
 def add_flag(parser) -> None:

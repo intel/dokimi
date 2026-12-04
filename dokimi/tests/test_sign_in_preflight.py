@@ -198,8 +198,8 @@ def test_repo_reach_exits_2_on_a_logged_out_harness(tmp_path, monkeypatch):
 class _ContainerRunner:
     """Writes the agent's stdout as a container run would, and keeps every spec."""
 
-    def __init__(self, stdout: str, rc: int = 1):
-        self.stdout, self.rc, self.specs = stdout, rc, []
+    def __init__(self, stdout: str, rc: int = 1, timed_out: bool = False):
+        self.stdout, self.rc, self.timed_out, self.specs = stdout, rc, timed_out, []
 
     def run(self, spec, *, stdout, stderr, timeout_s):
         from dokimi.repos.container import ContainerResult
@@ -207,10 +207,10 @@ class _ContainerRunner:
         self.specs.append(spec)
         stdout.write_text(self.stdout, encoding="utf-8")
         stderr.write_text("", encoding="utf-8")
-        return ContainerResult(returncode=self.rc, timed_out=False, wall_s=0.1)
+        return ContainerResult(returncode=self.rc, timed_out=self.timed_out, wall_s=0.1)
 
 
-def _container_case(tmp_path, monkeypatch, stdout: str, rc: int = 1):
+def _container_case(tmp_path, monkeypatch, stdout: str, rc: int = 1, timed_out: bool = False):
     from types import SimpleNamespace
 
     from dokimi.repos import runner as repo_runner
@@ -219,7 +219,7 @@ def _container_case(tmp_path, monkeypatch, stdout: str, rc: int = 1):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-not-a-key")
     harness = tmp_path / "claude"
     harness.write_text("", encoding="utf-8")
-    fake = _ContainerRunner(stdout, rc)
+    fake = _ContainerRunner(stdout, rc, timed_out)
     ctx = SimpleNamespace(image="img", runner=fake)
     monkeypatch.setattr(repo_runner, "agent_layout", lambda ctx, run_dir, task: ([], {"HOME": "/eval/run/home"}))
     monkeypatch.setattr(repo_runner, "agent_network", lambda opts, ctx, task: "bridge")
@@ -245,6 +245,24 @@ def test_repo_run_goes_on_when_signed_in_or_with_no_task(tmp_path, monkeypatch):
     check_container_signed_in(ctx, opts, object(), tmp_path / "_eval")
     check_container_signed_in(ctx, opts, None, tmp_path / "_eval")  # every task a suite gap: nothing to check
     assert len(fake.specs) == 1
+
+
+@pytest.mark.parametrize(("priced", "rc", "timed_out", "charged"), [
+    (True, 0, False, 0.04),
+    (False, 0, False, 0.05),  # no price: counted at its budget, as a cell is
+    (True, -9, True, 0.04),  # killed after its result line: the reported price still counts
+    (False, -9, True, 0.05),
+])
+def test_repo_run_counts_the_preflight_charge_or_its_budget(tmp_path, monkeypatch, priced, rc, timed_out, charged):
+    from dokimi.repos.sign_in import check_container_signed_in
+
+    result = {"type": "result", "subtype": "success", "is_error": False, "num_turns": 1, "result": "ok"}
+    stdout = "\n".join(json.dumps(e) for e in (
+        {"type": "system", "subtype": "init", "model": "m", "cwd": "."},
+        {**result, "total_cost_usd": 0.04} if priced else result,
+    ))
+    ctx, opts, _ = _container_case(tmp_path, monkeypatch, stdout, rc=rc, timed_out=timed_out)
+    assert check_container_signed_in(ctx, opts, object(), tmp_path / "_eval") == pytest.approx(charged)
 
 
 def test_arms_run_refuses_a_cli_provider_that_is_not_signed_in(monkeypatch):
