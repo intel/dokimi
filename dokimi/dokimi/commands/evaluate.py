@@ -110,12 +110,13 @@ def cmd_eval_panel_score(args: argparse.Namespace) -> None:
     answer_model = run.meta.get("model", "unknown")
     answer_provider = run.meta.get("provider", "unknown")
     if answer_model != "unknown" and answer_provider != "unknown":
-        for cfg in judges:
+        # one warning per judge model: the roles of the default panel share one
+        for judge_provider, judge_model in dict.fromkeys((cfg.provider, cfg.model) for cfg in judges):
             _warn_judge_independence(
                 answer_provider=answer_provider,
                 answer_model=answer_model,
-                judge_provider=cfg.provider,
-                judge_model=cfg.model,
+                judge_provider=judge_provider,
+                judge_model=judge_model,
                 context="eval score panel",
             )
 

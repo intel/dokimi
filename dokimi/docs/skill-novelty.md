@@ -286,9 +286,8 @@ Anthropic directly and prints a warning. The same applies to `openai/MODEL`.
 
 `analyze` checks the extractor against the judge before it spends anything; `probe` checks the
 model that wrote the saved answer key (the atoms file's `extractor`) against the judge. The same model,
-or two models of one vendor family (the vendor is read off the model id: `claude`, `sonnet`,
-`haiku`, `opus` and `anthropic` are one family; `gpt` and `openai` another; `gemini` and
-`mistral` likewise; `grok` and `xai` another), prints a `WARNING` on stderr. The vendor is read off the name, so a model
+or two models of one vendor family (the vendor is read off the model id by the same prefix rule as
+`answerer_vendor` in the `provenance` block below), prints a `WARNING` on stderr. The vendor is read off the name, so a model
 served locally under a vendor's name (`gpt-oss-120b` is OpenAI's) counts as that vendor; ids that
 name no known vendor never match. `analyze` records the result in the artifact's
 `run_config.extractor_judge` (`extractor`, `judge`, `same_model`, `same_vendor`); `probe`
@@ -307,10 +306,10 @@ python cli.py skill novelty analyze --artifact skill:path/to/skill \
 ```
 
 With two vendors available, one role must share a family with another. Keep the judge and the
-extractor apart, since the judge grades against the extractor's key. The answerer may share a
-family with one of them, and the warning does not check that; say so when you quote the numbers.
-A third family keeps all three apart. Changing the extractor changes the atoms, so compare
-only cells that name the same extractor.
+extractor apart, since the judge grades against the extractor's key. In this example, `analyze`
+warns that the answerer and extractor share a vendor. Report that pairing when you quote the
+numbers. A third family keeps all three apart. Changing the extractor changes the atoms, so
+compare only cells that name the same extractor.
 
 ### On signed-in CLIs: `--cli-preset claude`
 
@@ -1254,10 +1253,14 @@ number can be traced to what produced it:
 - `dokimi_version`, and `git_commit` when dokimi runs from a git checkout (`null` otherwise).
 - `artifact_digest` (the measured text's `ref_digest`) and `prompts_sha256`.
 - `answerer_model`, `judge_model` and `context_framing`.
-- `answerer_vendor` and `judge_vendor`, read off the model id (`claude`/`anthropic`, `gpt`/`openai`,
-  `grok`/`xai`, `gemini`/`google`, `nemotron`/`nvidia`, `llama`/`meta`, else `unknown`), and
-  `same_vendor`. A judge of the answerer's vendor is not refused, as the same model is
-  (`--allow-self-judge`); it is warned about on stderr and, in `analyze`, in `warnings`.
+- `answerer_vendor` and `judge_vendor`, read from recognized prefixes in the model name
+  (`claude`/`anthropic`, `gpt`/`chatgpt`/`ft:gpt`/`openai`, `grok`/`xai`, `gemini`/`gemma`/`google`,
+  `nemotron`/`nvidia`, `llama`/`codellama`/`meta`, `mistral`/`codestral`/`ministral`/`mixtral`/`open-mistral`/
+  `open-mixtral`/`devstral`/`pixtral`/`magistral`) or a standalone Claude CLI alias. A Hub
+  organization alone supplies no vendor. The fields use `unknown` when the name gives no match.
+  `same_vendor` is true when both models match the same vendor. A same-vendor judge triggers a
+  warning on stderr and, in `analyze`, in `warnings`. A same-model judge still requires
+  `--allow-self-judge`.
 
 `--judge2 MODEL` regrades a seeded `--judge2-frac` share (default 0.15) of the graded runs with a
 second judge (`--judge2-provider`, default the judge's provider) and writes `judge2`:
