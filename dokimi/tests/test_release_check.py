@@ -185,6 +185,8 @@ def test_release_page_opening_accepts_metadata_before_html_title(tmp_path, spec,
     "<section><p hidden>Old text.</section><p>Install example now.</p>",
     "<ul><li hidden>Old text.</ul><p>Install example now.</p>",
     "<ul><li hidden>Old text.<ul><li>Old text.<li>Old text.</ul><li>Install example now.</ul>",
+    "<p hidden><template><p>Old text.</p></template></p><p>Install example now.</p>",
+    "<ul><li hidden><template><li>Old text.</li></template><li>Install example now.</ul>",
 ])
 def test_release_page_opening_excludes_hidden_html_and_reads_visible_siblings(tmp_path, spec, body):
     spec["quickstart"]["workaround"] = True

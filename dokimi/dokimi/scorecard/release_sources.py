@@ -139,7 +139,8 @@ def _read_local_source(path: Path) -> str:
 
 
 class _Lead(HTMLParser):
-    _IGNORED = {"header", "nav", "aside", "footer", "svg"} | _HTML_EMBEDDABLE_HEAD
+    _NESTED_DOCUMENTS = {"svg", "template"}
+    _IGNORED = {"header", "nav", "aside", "footer"} | _NESTED_DOCUMENTS | _HTML_EMBEDDABLE_HEAD
     _TEXT = {"h1", "h2", "h3", "p", "pre", "li"}
     _VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"}
     _LISTS = {"menu", "ol", "ul"}
@@ -183,6 +184,10 @@ class _Lead(HTMLParser):
         return True
 
     def _inside_hidden(self, tag: str) -> bool:
+        if self._skip[-1] in self._NESTED_DOCUMENTS:
+            if tag in self._NESTED_DOCUMENTS:
+                self._skip.append(tag)
+            return True
         root = self._skip[0]
         closes_paragraph = root == "p" and tag in self._P_BLOCKS
         closes_item = self._skip == ["li"] and tag == "li"
@@ -191,7 +196,7 @@ class _Lead(HTMLParser):
             return False
         # A new item inside a nested list remains inside the hidden outer item.
         tracked_tags = self._LISTS if root == "li" else {root}
-        if tag in tracked_tags:
+        if tag in tracked_tags or tag in self._NESTED_DOCUMENTS:
             self._skip.append(tag)
         return True
 
