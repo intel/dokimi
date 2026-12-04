@@ -1786,12 +1786,6 @@ per scenario).
 - `class` is one of:
     - `loaded`: both tokens reported;
     - `truncated`: one token reported;
-    A model can miscopy a token (`RC FD1CA3`, `RC3E71A` for `RCB3E71A`, leading
-    characters dropped). A miscopy within two edits of exactly one unreported
-    token of the run, or ending with four or more of its last characters, counts
-    as that token: the record gets `misread` (what the answer said) and the
-    scenario `recovered`. Measured on Haiku 5.5: every `truncated` cell on seven
-    repositories (21) was a miscopy, 19 of them recoverable this way;
     - `fetched`: reported only after the agent read the file with a tool (a
       read that was denied or failed is none; a `..` after a link in the read
       path is followed as in `guidance_read`, by the links of the probe
@@ -1835,8 +1829,17 @@ per scenario).
     - `not_loaded`;
     - `error`: the scenario produced no usable answer: no answer, a non-zero
       exit, or an error result.
+
+- A model can miscopy a token (`RC FD1CA3`, `RC3E71A` for `RCB3E71A`, leading
+  characters dropped). A miscopy that is one edit from exactly one unreported
+  token of the run (a space, a dropped, a wrong or two swapped characters), or
+  is its last four or more characters, counts as that token; one that fits two
+  tokens, or none, does not. The record gets `misread` (what the answer said)
+  and the scenario `recovered`. Measured on Haiku 5.5: every `truncated` cell on
+  seven repositories (21) was a miscopy.
 - Each scenario also records:
-    - `unknown`: tokens the model reported that were never seeded;
+    - `unknown`: tokens the model reported that were never seeded, not counting
+      one that was recovered as a miscopy of a seeded token;
     - `prose`: words besides tokens. A lead-in line of at most 12 words ending
       in `:` before the tokens (the first non-empty line, when a later line holds
       a token) is not counted. A high count usually means an explanation or a

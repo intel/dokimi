@@ -8,10 +8,14 @@ from __future__ import annotations
 import re
 
 TOKEN_RE = re.compile(r"\bRC[0-9A-F]{6}\b")
-# A token as a model may miscopy it: a space or dash after RC, characters dropped or swapped.
 # Haiku's lead-in had 10 words; a longer ':' line is an explanation or a refusal, so it counts.
 LEAD_IN_WORDS = 12
+# A token as a model may miscopy it: a space or dash after RC, characters dropped or swapped.
 NEAR_TOKEN_RE = re.compile(r"\bRC[ -]?([0-9A-Fa-f]{3,8})\b")
+# A dropped head is at most this many characters: the rest is at least 4 of the 6.
+MIN_TAIL = 4
+
+
 def _edits(a: str, b: str) -> int:
     """Levenshtein distance with adjacent swaps counted as one edit."""
     rows = [list(range(len(b) + 1))] + [[i] + [0] * len(b) for i in range(1, len(a) + 1)]
@@ -23,12 +27,20 @@ def _edits(a: str, b: str) -> int:
     return rows[-1][-1]
 
 
+def _fits(hexpart: str, token: str) -> bool:
+    """A miscopy fits a token when it is one edit away, or is the token's last MIN_TAIL or more characters."""
+    tail = token[2:]
+    return _edits(hexpart, tail) <= 1 or (len(hexpart) >= MIN_TAIL and tail.endswith(hexpart))
+
+
 def answer_tokens(answer: str, known: set[str]) -> tuple[set[str], dict[str, str]]:
     """The tokens an answer reports: exact ones, and miscopies of a known token.
 
     A miscopy (``RC FD1CA3``, ``RC3E71A`` for ``RCB3E71A``, ``RC1CA3``) is recovered when exactly one
-    known token, not already reported exactly, is within two edits of it (a dropped head of up to two
-    characters is). Tokens are random, so that match is unambiguous; anything else stays unknown.
+    known token, not already reported exactly, fits it: one edit away (a space, a dropped, a wrong or two
+    swapped characters), or the token's last four or more characters (a dropped head). Tokens are random,
+    so that match is unambiguous; a miscopy that fits two tokens, or none, stays unrecovered. The
+    choice does not depend on the order of the answer's lines.
     Returns (exact | recovered tokens, {recovered token: what the answer said})."""
     exact = set(TOKEN_RE.findall(answer))
     open_ = sorted(known - exact)
@@ -37,10 +49,11 @@ def answer_tokens(answer: str, known: set[str]) -> tuple[set[str], dict[str, str
         seen, hexpart = m.group(0), m.group(1).upper()
         if "RC" + hexpart in exact & known:
             continue
-        hits = [t for t in open_ if t not in recovered and _edits(hexpart, t[2:]) <= 2]
+        hits = [t for t in open_ if _fits(hexpart, t)]
         if len(hits) == 1:
-            recovered[hits[0]] = seen
+            recovered.setdefault(hits[0], seen)
     return exact | set(recovered), recovered
+
 
 def _prose(text: str) -> list[str]:
     words = re.findall(r"[A-Za-z]{2,}", TOKEN_RE.sub(" ", text))

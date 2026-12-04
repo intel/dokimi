@@ -489,17 +489,18 @@ def _score_row(row: dict[str, Any], transcript: Transcript | None, known: set[st
                shadow: SeededFile | None, resolve: Callable[[str], str | None] | None = None) -> None:
     """The row's reported, unknown and prose from the answer, and the result of its shadow file, which is kept on
     the row: it is not a tree file, so it gets no records and no matrix row."""
+    own = {shadow.head, shadow.tail} if shadow else set()
     if transcript is not None:
-        own = {shadow.head, shadow.tail} if shadow else set()
-        exact = set(TOKEN_RE.findall(transcript.answer))
         _, recovered = answer_tokens(transcript.answer, known | own)
-        reported = sorted(exact)
-        row.update(reported=reported, unknown=[t for t in reported if t not in known | own],
+        reported = sorted(set(TOKEN_RE.findall(transcript.answer)))
+        # a token the model miscopied into another valid-looking one was matched to its file: not unknown
+        row.update(reported=reported,
+                   unknown=[t for t in reported if t not in known | own and t not in recovered.values()],
                    prose=prose_words(transcript.answer))
         if recovered:
             row["recovered"] = {t: seen for t, seen in sorted(recovered.items())}
     if shadow is not None:
-        row["shadow"] = {"path": shadow.path, "tokens": [shadow.head, shadow.tail], **classify(shadow, transcript, resolve, known)}
+        row["shadow"] = {"path": shadow.path, "tokens": [shadow.head, shadow.tail], **classify(shadow, transcript, resolve, known | own)}
 
 
 def run_reach(
@@ -560,10 +561,11 @@ def run_reach(
                 (trace_dir / f"{slug}.events.jsonl").write_text(transcript.events_jsonl(), encoding="utf-8")
                 version = transcript.harness_version or version
             _score_row(row, transcript, known, shadow, resolve)
+            shadow_tokens = {shadow.head, shadow.tail} if shadow else set()
             scenario_rows.append(row)
             for item in seeded:
                 records.append({"file": item.path, "scenario": scenario.id, "harness": profile.name,
-                                "harness_version": version, "model": model, **classify(item, transcript, resolve, known)})
+                                "harness_version": version, "model": model, **classify(item, transcript, resolve, known | shadow_tokens)})
     finally:
         if dry_run or not keep:  # a dry run names no workspace, so it keeps none
             shutil.rmtree(base, onerror=retry_writable)

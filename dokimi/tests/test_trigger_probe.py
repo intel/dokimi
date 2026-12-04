@@ -318,7 +318,7 @@ def test_run_query_kills_what_the_run_left_in_its_workspace_only(tmp_path):
 
 
 def _cli(tmp_path, monkeypatch, *extra, init_skills=("sum-fast", "io-read"), expected="sum-fast", known_passed=True,
-         known_error=None, outcomes=None):
+         known_error=None, outcomes=None, loads=("sum-fast",)):
     from dokimi.commands import catalog_probe
 
     seen = {}
@@ -335,7 +335,7 @@ def _cli(tmp_path, monkeypatch, *extra, init_skills=("sum-fast", "io-read"), exp
     def fake_probe(queries, catalog, cfg, *, trials=1, **kw):
         seen.update(cfg=cfg, trials=trials, catalog=catalog)
         seen.setdefault("queries", []).extend(q.id for q in queries)
-        skill = tp.parse_stream(_stream(["sum-fast"]).replace(
+        skill = tp.parse_stream(_stream(list(loads)).replace(
             '["sum-fast", "io-read", "dataviz"]', json.dumps(list(init_skills))))
         recs = []
         for q in queries:
@@ -672,3 +672,64 @@ def test_a_skill_listed_under_neither_name_is_not_listed_not_listed_as_folder(ca
 def test_a_probe_with_nothing_listed_by_folder_writes_no_listed_as_folder(tmp_path, monkeypatch):
     _cli(tmp_path, monkeypatch, "--out", "probe.json")
     assert "listed_as_folder" not in json.loads((tmp_path / "probe.json").read_text(encoding="utf-8"))
+
+
+def test_a_load_under_the_directory_name_is_scored_as_the_skill_it_names(tmp_path, monkeypatch):
+    _catalog(tmp_path)
+    (tmp_path / "cat" / "io-read").rename(tmp_path / "cat" / "skill")
+    _cli(tmp_path, monkeypatch, "--out", "probe.json", init_skills=("sum-fast", "skill"), expected="io-read",
+         loads=("skill",))
+    out = json.loads((tmp_path / "probe.json").read_text(encoding="utf-8"))
+    run = out["answers"][0]["arms"]["claude_code#1"]["tool_usage"]["skill"]
+    assert run["first_turn_loaded"] == ["io-read"] and run["loaded"] == ["io-read"] and run["selected"] == "io-read"
+    assert next(iter(out["skill_selection_summary"].values()))["recall"] == 1.0
+
+
+def test_a_nested_skill_is_not_credited_by_another_skills_directory_name(tmp_path, monkeypatch):
+    # sum-fast/SKILL.md is named sum-fast; nested/sum-fast/SKILL.md is named io-read. A listing with only
+    # `sum-fast` offers the first; the nested skill was not offered and the run is invalid.
+    cat = tmp_path / "cat"
+    for rel, name in (("sum-fast", "sum-fast"), ("nested/sum-fast", "io-read")):
+        d = cat / rel
+        d.mkdir(parents=True)
+        (d / "SKILL.md").write_text(f"---\nname: {name}\ndescription: Use for {name}.\n---\nbody\n",
+                                    encoding="utf-8")
+    with pytest.raises(SystemExit):
+        _cli(tmp_path, monkeypatch, "--out", "probe.json", init_skills=("sum-fast",))
+    out = json.loads((tmp_path / "probe.json").read_text(encoding="utf-8"))
+    assert out["not_listed"] == ["io-read"] and "listed_as_folder" not in out
+    assert out["status"] == "invalid: skill not listed"
+
+
+def _skills(cat: Path, skills: tuple[tuple[str, str], ...]) -> None:
+    for rel, name in skills:
+        d = cat / rel
+        d.mkdir(parents=True)
+        (d / "SKILL.md").write_text(f"---\nname: {name}\ndescription: Use for {name}.\n---\nbody\n",
+                                    encoding="utf-8")
+
+
+def test_a_nested_skill_is_not_credited_by_its_own_directory_name(tmp_path, monkeypatch):
+    # nested/deep/SKILL.md is named io-read: Claude Code offers no nested skill, so `deep` in the listing is
+    # no alias for it, although no other skill is named `deep`.
+    _skills(tmp_path / "cat", (("sum-fast", "sum-fast"), ("nested/deep", "io-read")))
+    with pytest.raises(SystemExit):
+        _cli(tmp_path, monkeypatch, "--out", "probe.json", init_skills=("sum-fast", "deep"))
+    out = json.loads((tmp_path / "probe.json").read_text(encoding="utf-8"))
+    assert out["not_listed"] == ["io-read"] and "listed_as_folder" not in out
+
+
+def test_a_top_level_directory_named_like_another_skill_is_no_alias(tmp_path, monkeypatch):
+    # cat/sum-fast/SKILL.md is named io-read and cat/other/SKILL.md is named sum-fast: `sum-fast` in the
+    # listing is the skill of that name, not io-read under its directory's name.
+    _skills(tmp_path / "cat", (("other", "sum-fast"), ("sum-fast", "io-read")))
+    with pytest.raises(SystemExit):
+        _cli(tmp_path, monkeypatch, "--out", "probe.json", init_skills=("sum-fast",))
+    out = json.loads((tmp_path / "probe.json").read_text(encoding="utf-8"))
+    assert out["not_listed"] == ["io-read"] and "listed_as_folder" not in out
+
+
+def test_a_share_of_exactly_ten_percent_is_not_suspect():
+    runs = [_run(subtype="error_max_turns", loaded=[])] + [_run(["a"]) for _ in range(9)]
+    assert _listing_and_turns(runs, {"a"}, {}, 8)[3] is False
+    assert _listing_and_turns(runs + [_run(["a"], "error_max_turns", [])], {"a"}, {}, 8)[3] is True

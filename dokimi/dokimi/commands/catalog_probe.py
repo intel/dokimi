@@ -40,8 +40,11 @@ def cmd_catalog_trigger_probe(args: argparse.Namespace) -> None:
     try:
         skills = discover_skills(catalog)
         names = {s.name for s in skills}
-        # Claude Code lists a project skill under its directory's name; it still loads it by its frontmatter name.
-        folder_of = {s.name: Path(s.path).parent.name for s in skills}
+        # Claude Code lists a top-level project skill under its directory's name, not its frontmatter name.
+        # A nested skill is not offered at all, and a directory named like another skill is no alias for this one.
+        top = {s.name: Path(s.path).parent.name for s in skills
+               if Path(s.path).parent.parent.resolve() == catalog.resolve()}
+        folder_of = {n: folder for n, folder in top.items() if folder not in names}
     except (OSError, ValueError) as exc:
         raise InputError(f"--catalog: {exc}") from exc
     if args.target and args.target not in names:
@@ -82,6 +85,7 @@ def cmd_catalog_trigger_probe(args: argparse.Namespace) -> None:
         records = list(pool.map(one, queries))
     runs = [v for r in records for v in r["arms"].values()]
     not_listed, listed_as_folder, no_load, suspect = _listing_and_turns(runs, names, folder_of, args.max_turns)
+    _rename_loads(runs, {folder: n for n, folder in listed_as_folder.items()})
     cost = sum(v["metrics"]["cost_usd"] or 0 for r in records for v in r["arms"].values())
     cost += (known or {}).get("cost_usd") or 0
     version = next((v["tool_usage"]["skill"]["claude_code_version"] for r in records
@@ -130,6 +134,15 @@ def _listing_and_turns(runs: list, names: set[str], folder_of: dict[str, str], m
         print(f"warning: {no_load} of {len(runs)} runs hit --max-turns {max_turns} before any skill load; "
               "they score as no load, so recall is understated: raise --max-turns", file=sys.stderr)
     return not_listed, listed_as_folder, no_load, suspect
+
+
+def _rename_loads(runs: list, alias: dict[str, str]) -> None:
+    """Score a load of a skill under its directory's name (``Skill(skill)``) as a load of the skill it names."""
+    for v in runs:
+        skill = v["tool_usage"]["skill"]
+        for key in ("first_turn_loaded", "loaded"):
+            skill[key] = [alias.get(n, n) for n in skill[key]]
+        skill["selected"] = alias.get(skill["selected"], skill["selected"])
 
 
 def _header(args: argparse.Namespace, catalog: Path, known, status: str, cost: float, version) -> dict:

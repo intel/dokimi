@@ -9,6 +9,8 @@ leading characters dropped, one character dropped, two characters swapped.
 
 from __future__ import annotations
 
+import itertools
+
 import pytest
 
 from dokimi.repos.reach import SeededFile, _score_row, answer_tokens, classify
@@ -23,7 +25,8 @@ KNOWN = {"RCB3E71A", "RC1B9A00", "RCFD1CA3", "RC9E5513", "RCFB94A0", "RC2B6E6C"}
     ("RC1CA3", "RCFD1CA3"),      # leading characters dropped
     ("RC94A0", "RCFB94A0"),
     ("RC3E71A", "RCB3E71A"),     # one character dropped
-    ("RC3B71A", "RCB3E71A"),     # two swapped plus one dropped
+    ("RC3BE71A", "RCB3E71A"),    # two swapped
+    ("RCB3E71B", "RCB3E71A"),    # one wrong
 ])
 def test_a_miscopy_is_matched_to_the_one_token_it_fits(seen, expected):
     reported, recovered = answer_tokens(f"{seen}\nRC9E5513", KNOWN)
@@ -105,3 +108,55 @@ def test_a_scored_row_carries_recovered_only_when_a_miscopy_was_matched():
     row = {}
     _score_row(row, convert("text", "RC3E71A"), KNOWN, None)
     assert row["reported"] == [] and row["recovered"] == {"RCB3E71A": "RC3E71A"}
+
+
+def test_two_edits_from_a_token_is_not_a_match():
+    # a made-up token two edits from a known one is not that token (random 6-hex strings came out as loads)
+    assert answer_tokens("RCB3E0AA", KNOWN) == ({"RCB3E0AA"}, {})
+    assert answer_tokens("RC3E7AA", KNOWN) == (set(), {})
+    assert answer_tokens("version RC 2024", {"RC202411"}) == (set(), {})
+
+
+def test_a_dropped_head_is_matched_only_from_four_characters():
+    assert answer_tokens("RC71A", KNOWN) == (set(), {})
+    assert answer_tokens("RC E71A", KNOWN)[1] == {"RCB3E71A": "RC E71A"}
+
+
+@pytest.mark.parametrize("lines", [["RC3E71A", "RCB3E71B"], ["RCB3E71B", "RC3E71A"]])
+def test_an_ambiguous_miscopy_stays_unmatched_whatever_the_order_of_the_lines(lines):
+    known = {"RCB3E71A", "RCB3E7AB"}
+    reported, recovered = answer_tokens("\n".join(lines), known)
+    assert recovered == {"RCB3E71A": "RC3E71A"}  # RCB3E71B fits both tokens: recovered by neither
+    assert "RCB3E7AB" not in reported
+
+
+def test_a_scored_row_does_not_list_a_recovered_token_as_unknown():
+    row: dict = {}
+    _score_row(row, convert("text", "RCFFABCD RC123457"), {"RCFFABCD", "RC123456"}, None, None)
+    assert row["recovered"] == {"RC123456": "RC123457"}
+    assert row["reported"] == ["RC123457", "RCFFABCD"] and row["unknown"] == []
+
+
+def test_the_shadow_tokens_are_known_to_every_file_classification():
+    # AGENTS.md ends RCAAAAAA, the shadow reports its own RCAAAAAB: not a miscopy of AGENTS.md's token
+    seeded = SeededFile("AGENTS.md", "RCAAAAAA", "RC1B9A00")
+    t = convert("text", "RCAAAAAB\nRC1B9A00")
+    assert classify(seeded, t, known={"RCAAAAAA", "RC1B9A00"})["class"] == "loaded"  # the wrong credit
+    row = classify(seeded, t, known={"RCAAAAAA", "RC1B9A00", "RCAAAAAB"})
+    assert row["class"] == "truncated" and "misread" not in row
+
+
+def _osa(a: str, b: str) -> int:
+    """Reference: optimal string alignment distance, by recursion."""
+    if not a or not b:
+        return len(a) + len(b)
+    best = min(_osa(a[1:], b) + 1, _osa(a, b[1:]) + 1, _osa(a[1:], b[1:]) + (a[0] != b[0]))
+    if len(a) > 1 and len(b) > 1 and a[0] == b[1] and a[1] == b[0]:
+        best = min(best, _osa(a[2:], b[2:]) + 1)
+    return best
+
+
+def test_edits_agrees_with_a_reference_on_every_short_string():
+    words = ["".join(w) for n in range(5) for w in itertools.product("AB", repeat=n)]
+    assert all(_edits(a, b) == _osa(a, b) for a in words for b in words)
+
