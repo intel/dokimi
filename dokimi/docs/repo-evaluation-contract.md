@@ -1811,6 +1811,20 @@ run and a run alike with a `✗` line naming the directory and exit 1.
 Output: `<out>/reach.json` and `<out>/traces/` (raw stdout and `events.jsonl`
 per scenario).
 
+- `findings` in `reach.json`, printed under the matrix as `Findings`: each
+  probed file set against the profile's declared loading rules (the start-up
+  rules of `repo budget`: displacement, ancestors, lazy loading, imports).
+  `as_declared` is loaded where the rules expect it, or not loaded where they
+  turn it off; `missing` is expected and not loaded; `unexpected` is loaded
+  where the rules turn it off or do not expect it (a nested file loaded outside
+  its subtree). Each names the scenarios and budget's `when`. A known pattern
+  carries a `hint`: an `AGENTS.md` turned off by a `CLAUDE.md` that mentions it
+  without importing it gets "add `@AGENTS.md`", for a profile that declares an
+  import syntax only. Cells with no expected state (a profile without Claude
+  Code's rules, a link, an import), classes other than `loaded` and
+  `not_loaded`, and `not_loaded` cells of a scenario that answered in prose are
+  no finding.
+
 - One record is written per (file, scenario):
 
     ```json
