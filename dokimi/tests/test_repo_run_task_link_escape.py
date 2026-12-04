@@ -102,11 +102,10 @@ def test_run_refuses_task_link_that_escapes_after_eval_dir_relocation(tmp_path: 
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "base")
     base = _git(repo, "rev-parse", "HEAD")
-    outside = repo / "outside.json"
-    outside.write_text(
-        '{"id":"t1","base":"%s","instruction":"x","grader":"g"}' % base,
-        encoding="utf-8",
-    )
+    outside_data = '{"id":"t1","base":"%s","instruction":"x","grader":"g"}' % base
+    (repo / "outside.json").write_text(outside_data, encoding="utf-8")
+    # After export, the same relative link resolves here, outside the staged eval directory.
+    (tmp_path / "outside.json").write_text(outside_data, encoding="utf-8")
     (task_dir / "task.json").symlink_to("../../../../../../outside.json")
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "relocated task link")
