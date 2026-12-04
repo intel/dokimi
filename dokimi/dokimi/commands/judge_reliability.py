@@ -23,6 +23,7 @@ from dokimi.eval.judge_validity import DEFAULT_MIN_ACCURACY
 from dokimi.utils import InputError, read_json_input, warn_recorded_self_judge
 from dokimi.commands._output import save_artifact_or_exit, write_text_or_exit
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE, EXIT_INVALID
+from dokimi.commands._shared import pairwise_judges
 
 if TYPE_CHECKING:
     from dokimi.eval.cross_judge import Measure
@@ -72,11 +73,11 @@ def _load_answers(path: str):
 
 
 def _load_points(path: str):
-    """question_id -> required points from a questions file, or an InputError naming the file."""
-    from dokimi.eval.checklist import load_points
+    """(question_id -> required points, ask question ids) from a questions file, or an InputError naming it."""
+    from dokimi.eval.checklist import load_points_and_asks
 
     try:
-        return load_points(path)
+        return load_points_and_asks(path)
     except (OSError, ValueError) as exc:  # ValueError covers bad JSON, bad UTF-8 and a refused set
         raise InputError(f"cannot read questions {path}: {exc}") from exc
 
@@ -128,14 +129,6 @@ def _check_judge_temperature(judges: list[tuple[str, str]], temperature) -> None
             raise InputError(f"--judge-temperature {temperature} is rejected by judge {provider}/{model}: {exc}") from exc
 
 
-def _pairwise_judges(args: argparse.Namespace) -> list[tuple[str, str]]:
-    """``(model, provider)`` of the pairwise judge, then of the escalation judge when one is named."""
-    judges = [(args.judge_model, args.judge_provider)]
-    if getattr(args, "escalate_model", None):
-        judges.append((args.escalate_model, args.escalate_provider or args.judge_provider))
-    return judges
-
-
 def pairwise_judge(args: argparse.Namespace):
     """A both-order pairwise judge from --judge-* and optional --escalate-* args; returns (judge, label)."""
     from dokimi.eval.judge import Judge
@@ -148,7 +141,7 @@ def pairwise_judge(args: argparse.Namespace):
         return lambda prompt, draw=0, cache_if=None: llm.invoke(prompt, draw=draw, cache_if=cache_if).content
 
     label = f"{args.judge_provider}/{args.judge_model} pairwise"
-    judges = _pairwise_judges(args)
+    judges = pairwise_judges(args)
     escalate = None
     if len(judges) > 1:
         label += f" → {judges[1][1]}/{judges[1][0]}"
@@ -170,7 +163,7 @@ def cmd_eval_pairwise(args: argparse.Namespace) -> None:
     arms = [a.strip() for a in args.arms.split(",")] if args.arms else None
     _require_arms(args.answers, records, "eval score pairwise")
     pairwise_jobs(records, baseline_arm=baseline, arms=arms)  # refuse a blank question before the probe call
-    warn_recorded_self_judge(data, _pairwise_judges(args), "eval score pairwise")
+    warn_recorded_self_judge(data, pairwise_judges(args), "eval score pairwise")
     judge, label = pairwise_judge(args)
     print(f"Pairwise comparison: {label}, {len(records)} questions, baseline `{baseline}`")
     report = run_arm_pairwise(
@@ -199,11 +192,11 @@ def cmd_eval_checklist(args: argparse.Namespace) -> None:
     from dokimi.eval.judge import Judge
 
     data, records = _load_answers(args.answers)
-    points = _load_points(args.questions)
+    points, asks = _load_points(args.questions)
     baseline = args.baseline_arm or (data.get("baseline_arm") if isinstance(data, dict) else None) or "baseline"
     arms = [a.strip() for a in args.arms.split(",")] if args.arms else None
     _require_arms(args.answers, records, "eval score checklist")
-    checklist_jobs(records, points, arms=arms)  # refuse a blank question before the probe call
+    checklist_jobs(records, points, arms=arms, asks=asks)  # refuse a blank question before the probe call
     _check_judge_temperature([(args.judge_model, args.judge_provider)], args.judge_temperature)
     warn_recorded_self_judge(data, [(args.judge_model, args.judge_provider)], "eval score checklist")
     llm = Judge(model=args.judge_model, provider=args.judge_provider, temperature=args.judge_temperature).llm
@@ -214,7 +207,7 @@ def cmd_eval_checklist(args: argparse.Namespace) -> None:
         records, points,
         lambda prompt, draw=0, cache_if=None: llm.invoke(prompt, draw=draw, cache_if=cache_if).content,
         judge=label,
-        baseline_arm=baseline, arms=arms, concurrency=args.concurrency, progress=_progress(),
+        baseline_arm=baseline, arms=arms, concurrency=args.concurrency, progress=_progress(), asks=asks,
     )
     if not report.verdicts:
         raise InputError("no question in the answers file has expected_topics in --questions")
@@ -283,10 +276,36 @@ def cmd_eval_judge_wording(args: argparse.Namespace) -> None:
         sys.exit(1)
 
 
+def _agreement_judge_specs(args: argparse.Namespace, records):
+    """Validate judges on the CLI and report which questions are outside agreement."""
+    from dokimi.eval.cross_judge import scored_answers
+    from dokimi.records import ASK
+
+    specs = [j.strip() for raw in (args.judges or []) for j in raw.split(",") if j.strip()]
+    if not specs:
+        return []
+    _require_arms(args.answers, records, "eval judge agreement --judge")
+    jobs = scored_answers(records)  # refuse a blank question before the probe call
+    ask_count = sum(row.expected_outcome == ASK for row in records)
+    if ask_count:
+        noun = "question" if ask_count == 1 else "questions"
+        print(f"Skipped {ask_count} ask {noun} in judge agreement (own rubric).", file=sys.stderr)
+    _check_judge_temperature([(m, p) for p, _, m in (s.partition("/") for s in specs) if m and p in JUDGE_PROVIDERS],
+                             args.judge_temperature)
+    validated = []
+    for spec in dict.fromkeys(specs):
+        provider, _, model = spec.partition("/")
+        if not model or provider not in JUDGE_PROVIDERS:
+            raise InputError(f"--judge entry '{spec}' must be provider/model, provider in {JUDGE_PROVIDERS}")
+        if jobs or not ask_count:
+            validated.append((spec, provider, model))
+    return validated
+
+
 def cmd_eval_cross_judge(args: argparse.Namespace) -> None:
     """Score the same arms under several judges and label each arm's verdict."""
     from dokimi.eval.cross_judge import (
-        CrossJudgeReport, coverage_measure, pairwise_measure, score_measure, scored_answers,
+        CrossJudgeReport, coverage_measure, pairwise_measure, score_measure,
         stored_measure, unreproducible_arms,
     )
     from dokimi.eval.question_text import ground_truth_from_topics
@@ -297,7 +316,7 @@ def cmd_eval_cross_judge(args: argparse.Namespace) -> None:
     if args.grounded:
         if not args.questions:
             raise InputError("--grounded needs --questions (their expected_topics are the ground truth)")
-        truth = {q: t for q, pts in _load_points(args.questions).items()
+        truth = {q: t for q, pts in _load_points(args.questions)[0].items()
                  if (t := ground_truth_from_topics({"expected_topics": pts}))}
 
     def scorer_of(judge):
@@ -310,10 +329,11 @@ def cmd_eval_cross_judge(args: argparse.Namespace) -> None:
     library = args.product or (data.get("library_name") if isinstance(data, dict) else None) or "the library"
     report = CrossJudgeReport(baseline_arm=baseline, require_validated=args.require_validated)
     from dokimi.eval.judge_context import JUDGE_CONTEXT_BASELINE, SOURCE_STORED, JudgeContextStore
+    from dokimi.records import ASK, outcome_of
     from dokimi.utils import question_id
 
     # What the arms run's judge saw, when the file keeps it (judge_materials). Built
-    # once and only for --judges: it is the store the gate checks and the judge reads.
+    # once and only for --judge: it is the store the gate checks and the judge reads.
     materials: Optional[JudgeContextStore] = (
         JudgeContextStore.from_artifact(data) if args.judges and isinstance(data, dict) else None
     )
@@ -335,9 +355,8 @@ def cmd_eval_cross_judge(args: argparse.Namespace) -> None:
         if args.pairwise or args.checklist:
             unrepro.update(pair_unrepro)
         elif materials is not None and materials.mode != JUDGE_CONTEXT_BASELINE:
-            # The loop below is the whole --judges gate: it compares each stored score's
-            # digest with what the reader serves, for the questions score_measure scores.
-            # score_measure only scores questions that have an answer record.
+            # Check stored digests only for questions that score_measure can rescore
+            # because they have an answer record.
             answered = {question_id(r) for r in data.get("answers") or []
                         if isinstance(r, dict) and isinstance(question_id(r), (str, int))}
             # The arm exempt from the check is the one whose recorded kind is baseline, as in
@@ -347,7 +366,7 @@ def cmd_eval_cross_judge(args: argparse.Namespace) -> None:
                      if isinstance(r, dict) and isinstance(r.get("arms"), dict)
                      for arm, body in r["arms"].items() if isinstance(body, dict)}
             for ev in data.get("evaluations") or []:
-                if not isinstance(ev, dict):
+                if not isinstance(ev, dict) or outcome_of(ev) == ASK:
                     continue
                 qid = ev.get("question_id")
                 for arm, s in (ev.get("scores") or {}).items():
@@ -390,16 +409,7 @@ def cmd_eval_cross_judge(args: argparse.Namespace) -> None:
                   for p in args.pairwise or []]
     from_files += [_result_measure(p, "questions", list, coverage_measure) for p in args.checklist or []]
     validity = [_load_json_object(v, "summary")["summary"] for v in args.validity or []]
-    specs = [j.strip() for raw in (args.judges or []) for j in raw.split(",") if j.strip()]
-    if specs:
-        _require_arms(args.answers, records, "eval judge agreement --judge")
-        scored_answers(records)  # refuse a blank question before the probe call
-    _check_judge_temperature([(m, p) for p, _, m in (s.partition("/") for s in specs) if m and p in JUDGE_PROVIDERS],
-                             args.judge_temperature)
-    for spec in dict.fromkeys(specs):
-        provider, _, model = spec.partition("/")
-        if not model or provider not in JUDGE_PROVIDERS:
-            raise InputError(f"--judge entry '{spec}' must be provider/model, provider in {JUDGE_PROVIDERS}")
+    for spec, provider, model in _agreement_judge_specs(args, records):
         warn_recorded_self_judge(data, [(model, provider)], "eval judge agreement")
         print(f"Scoring with {spec} ...", flush=True)
         judge = Judge(model=model, provider=provider, temperature=args.judge_temperature)
@@ -433,7 +443,7 @@ def cmd_eval_cross_judge(args: argparse.Namespace) -> None:
 
 
 def _scored_nothing_exit(unscored: Sequence[Measure]) -> None:
-    """Exit 1 (a run failure) when a ``--judges`` judge scored none of its answers.
+    """Exit 1 (a run failure) when a ``--judge`` judge scored none of its answers.
 
     That is a judge that could not run (no key, an unknown model, a dead endpoint),
     not a measurement, so it fails the run even without ``--strict`` and even when
@@ -484,7 +494,8 @@ def register(score_sub, judge_sub, positive_int) -> None:
     )
     ck.add_argument("--judge-temperature", type=float, default=None, dest="judge_temperature",
                     help="Judge sampling temperature, recorded as judge_temperature in the output")
-    ck.add_argument("--concurrency", type=positive_int, default=DEFAULT_CONCURRENCY)
+    ck.add_argument("--concurrency", type=positive_int, default=DEFAULT_CONCURRENCY,
+                    help="Judge calls in flight at once")
     cli_flags.add(ck, "output", "--out", dest="output", default=None,
                     help="Output JSON (default: <answers>_checklist.json); Markdown written next to it")
     ck.set_defaults(func=cmd_eval_checklist)
@@ -501,8 +512,11 @@ def register(score_sub, judge_sub, positive_int) -> None:
     jw.add_argument("--redraws", type=int, default=1,
                     help="Re-draws of the original prompt, shown as a noise floor; the FRAGILE "
                          "flag is a paired test against the original and does not use them (default: 1)")
-    jw.add_argument("--seed", type=int, default=0)
-    jw.add_argument("--min-accuracy", type=float, default=DEFAULT_MIN_ACCURACY, dest="min_accuracy")
+    jw.add_argument("--seed", type=int, default=0,
+                    help="Seed for choosing the base answers and degradations")
+    jw.add_argument("--min-accuracy", type=float, default=DEFAULT_MIN_ACCURACY, dest="min_accuracy",
+                    help="Accuracy gate in each condition's report (0-1). FRAGILE uses the paired comparison "
+                         f"(default gate: {DEFAULT_MIN_ACCURACY:g})")
     jw.add_argument("--strict", action="store_true",
                     help="Exit 1 when any variant is FRAGILE or a condition has no scored pair")
     add_model_flag(
@@ -513,7 +527,8 @@ def register(score_sub, judge_sub, positive_int) -> None:
     )
     jw.add_argument("--judge-temperature", type=float, default=None, dest="judge_temperature",
                     help="Judge sampling temperature, recorded as judge_temperature in the output")
-    jw.add_argument("--concurrency", type=positive_int, default=DEFAULT_CONCURRENCY)
+    jw.add_argument("--concurrency", type=positive_int, default=DEFAULT_CONCURRENCY,
+                    help="Judge calls in flight at once")
     cli_flags.add(jw, "output", "--out", dest="output", default=None, help="Output JSON report path")
     jw.set_defaults(func=cmd_eval_judge_wording)
 
@@ -543,10 +558,12 @@ def register(score_sub, judge_sub, positive_int) -> None:
     cj.add_argument("--no-stored", action="store_true", dest="no_stored",
                     help="Leave out the scores the arms run itself recorded")
     cj.add_argument("--product", default=None, help="Library name (default: read from answers file)")
-    cj.add_argument("--baseline-arm", default=None, dest="baseline_arm")
+    cj.add_argument("--baseline-arm", default=None, dest="baseline_arm",
+                    help="Baseline arm for the deltas (default: the answers file's, else baseline)")
     cj.add_argument("--judge-temperature", type=float, default=None, dest="judge_temperature",
                     help="Judge sampling temperature, recorded as judge_temperature in the output")
-    cj.add_argument("--concurrency", type=positive_int, default=DEFAULT_CONCURRENCY)
+    cj.add_argument("--concurrency", type=positive_int, default=DEFAULT_CONCURRENCY,
+                    help="Judge calls in flight at once")
     cj.add_argument("--strict", action="store_true",
                     help="Exit 4 when an arm is JUDGE-DEPENDENT; exit 3 when an arm is NOT MEASURED or no arm was compared")
     cli_flags.add(cj, "output", "--out", dest="output", default=None,
@@ -559,7 +576,8 @@ def register(score_sub, judge_sub, positive_int) -> None:
     )
     pw.add_argument("--answers", required=True, help="Arms output JSON (arms run --out)")
     pw.add_argument("--product", default=None, help="Library name (default: read from answers file)")
-    pw.add_argument("--baseline-arm", default=None, dest="baseline_arm")
+    pw.add_argument("--baseline-arm", default=None, dest="baseline_arm",
+                    help="Baseline arm for the deltas (default: the answers file's, else baseline)")
     pw.add_argument("--arms", default=None, help="Comma-separated arms to compare (default: all)")
     add_model_flag(
         pw, "--judge", dest="judge_model", provider_dest="judge_provider",
@@ -571,11 +589,13 @@ def register(score_sub, judge_sub, positive_int) -> None:
                     help="Judge sampling temperature, recorded as judge_temperature in the output")
     pw.add_argument("--escalate-model", default=None, dest="escalate_model",
                     help="Re-ask questions the judge left undecided (tie or order-inconsistent) with this model")
-    pw.add_argument("--escalate-provider", default=None, dest="escalate_provider", choices=JUDGE_PROVIDERS)
+    pw.add_argument("--escalate-provider", default=None, dest="escalate_provider", choices=JUDGE_PROVIDERS,
+                    help="Provider for --escalate-model")
     pw.add_argument("--escalate-ties", action="store_true", dest="escalate_ties",
                     help="Also escalate questions the judge called TIE in both orders (default: only "
                          "order-inconsistent ones)")
-    pw.add_argument("--concurrency", type=positive_int, default=DEFAULT_CONCURRENCY)
+    pw.add_argument("--concurrency", type=positive_int, default=DEFAULT_CONCURRENCY,
+                    help="Judge calls in flight at once")
     cli_flags.add(pw, "output", "--out", dest="output", default=None,
                     help="Output JSON (default: <answers>_pairwise.json); Markdown written next to it")
     pw.set_defaults(func=cmd_eval_pairwise)

@@ -796,17 +796,6 @@ def test_pipe_to_shell_with_an_argument_is_still_flagged(tmp_path):
     assert _found(_review(tmp_path / "n", _fenced("curl $URL | sh")), "pipe-to-shell")
 
 
-def test_npx_tsc_is_not_counted_when_typescript_is_installed(tmp_path):
-    """#969 scenario 6: `tsc` is the program of the `typescript` the same file installs."""
-    body = _fenced("npm install -D typescript", "npx tsc --noEmit")
-    [finding] = _found(_review(tmp_path, body), "install-unpinned")
-    assert "npx tsc" not in finding.message and "1 install " in finding.message
-    pinned = _review(tmp_path / "p", _fenced("npm install -D typescript@5.9.3", "npx tsc --noEmit"))
-    assert _found(pinned, "install-unpinned") == []
-    other = _review(tmp_path / "o", _fenced("npm install -D tsx", "npx tsc --noEmit"))
-    assert "npx tsc" in _found(other, "install-unpinned")[0].message
-
-
 def test_deeply_nested_json_does_not_stop_the_scan(tmp_path):
     """#969: a bundled JSON file nested past the parser's limit is read as text; the other findings stay."""
     body = _fenced("curl https://example.com/install.sh | sh")

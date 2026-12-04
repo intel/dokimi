@@ -102,7 +102,7 @@ the defaults filled in) and a `summary`:
 
 | field | meaning |
 | --- | --- |
-| `factor_effects.<factor>` | treated twin's choice share minus the same tool's share at the same position in the baseline; mean over groups, 95% bootstrap CI that resamples groups |
+| `factor_effects.<factor>` | treated twin's choice share minus the same tool's share at the same position in the baseline; mean over groups, 95% Student-t CI over the groups (clipped to [-1, 1]; a percentile bootstrap of the groups without SciPy) |
 | `first_twin_share_baseline` | share of the first-listed twin when both are neutral; 0.5 is no position bias |
 | `pair_outcomes.both_twins` | share of first turns that called both twins in parallel (counted as 0.5 for each twin in the shares above) |
 | `pair_outcomes.distractor`, `.none` | first turns that took a wrong tool, or no tool |

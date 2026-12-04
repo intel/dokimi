@@ -154,6 +154,7 @@ CONCEPTS: tuple[Concept, ...] = (
             Flag("--baseline-arm", "NAME", "text"),
             Flag("--expect-previous", "RUN_ID", "text",
                  meaning="save a baseline only while it points to this run (compare-and-swap)"),
+            Flag("--as", "NAME", "text", meaning="the baseline to point at the run runs import writes"),
         ),
         banned=("--baseline-json", "--plugin-json", "--base"),
     ),
