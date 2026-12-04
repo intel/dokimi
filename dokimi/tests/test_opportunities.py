@@ -4,7 +4,7 @@
 import pytest
 
 from dokimi import llms_txt, opportunities as opp
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 NOVELTY = {
     "artifact": {"kind": "skill", "ref": "skill:skills/acme"},
