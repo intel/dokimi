@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 import sys
-from argparse import ArgumentParser, Namespace
+from argparse import Action, ArgumentParser, Namespace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -37,19 +37,31 @@ def _control_tasks(args: Namespace) -> list[TaskSpec]:
     return tasks
 
 
-def configure_controls_options(parser: ArgumentParser) -> None:
-    """Detect self-check options, including explicit repeats of their effective defaults."""
-    defaults = {
-        "docker": parser.get_default("docker"),
-        "jobs": parser.get_default("jobs"),
-        "manifest": parser.get_default("manifest"),
-    }
-    parser.set_defaults(**dict.fromkeys(defaults))
+class StoreExplicitOption(Action):
+    """Preserve the default while tracking a flag the caller explicitly passed."""
+
+    def __call__(self, parser: ArgumentParser, namespace: Namespace, values: Any,
+                 option_string: str | None = None) -> None:
+        setattr(namespace, self.dest, values)
+        setattr(namespace, f"{self.dest}_set", True)
+
+
+def configure_check_options(parser: ArgumentParser) -> None:
+    """Record the self-check options ignored by --schema-only and --controls."""
+    schema_kept = {"schema_only", "json", "fail_on", "help", "manifest", "manifest_file", "cache_dir"}
+    schema_refused = tuple((action.option_strings[0], action.dest, action.default) for action in parser._actions
+                           if action.option_strings and action.dest not in schema_kept)
     kept = {"controls", "task", "out", "json", "mode", "help"}
-    refused = tuple((action.option_strings[0], action.dest, action.default) for action in parser._actions
-                    if action.option_strings and action.dest not in kept)
-    refused += (("--timeout", "timeout_set", False),)
-    parser.set_defaults(controls_refused=refused, self_check_defaults=defaults)
+    refused: list[tuple[str, str, Any]] = []
+    for action in parser._actions:
+        if action.option_strings and action.dest not in kept:
+            dest, default = ((f"{action.dest}_set", False) if isinstance(action, StoreExplicitOption)
+                             else (action.dest, action.default))
+            refused.append((action.option_strings[0], dest, default))
+    # Refuse explicit phase timeouts in either mode, including the default durations.
+    explicit_timeout = ("--timeout", "timeout_set", False)
+    parser.set_defaults(schema_refused=(*schema_refused, explicit_timeout),
+                        controls_refused=(*refused, explicit_timeout))
 
 
 def control_check(args: Namespace) -> None:

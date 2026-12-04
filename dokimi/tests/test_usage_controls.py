@@ -485,6 +485,18 @@ def test_controls_report_output_cannot_alias_a_task_file(task, tmp_path, monkeyp
     assert checker.read_bytes() == original
 
 
+def test_eval_check_parser_exposes_self_check_defaults():
+    from dokimi import cli
+
+    parser = cli.build_parser()
+    check = cli._leaf_at(parser, ["eval", "check"])
+    assert check is not None
+    options = parser.parse_args(["eval", "check", "source"])
+    for name, default in (("docker", "docker"), ("jobs", 1), ("manifest", ".agent-eval/repo-eval.yaml")):
+        assert check.get_default(name) == default
+        assert getattr(options, name) == default
+
+
 @pytest.mark.parametrize("option", [
     ["--docker", "/custom/docker"], ["--image", "custom-image"], ["--rebuild-image"],
     ["--warm"], ["--arm", "base"], ["-j", "2"], ["--allow-unsupported"], ["--timeout", "build=120"],
