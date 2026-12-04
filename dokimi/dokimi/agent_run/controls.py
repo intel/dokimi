@@ -55,11 +55,24 @@ def _control_link_target(path: Path) -> Path:
     return Path(_plain_path(os.fspath(target))) if os.name == "nt" else target
 
 
+def _absolute_control_suffix(target: Path, task: Path) -> Path:
+    if target.is_relative_to(task):
+        return target.relative_to(task)
+    # TaskSpec holds a resolved root. Find its alias before walking the suffix,
+    # so a link that leaves the task after that prefix is still refused.
+    for prefix in (*reversed(target.parents), target):
+        if ".." in prefix.parts:
+            break
+        if prefix.resolve(strict=True) == task:
+            return target.relative_to(prefix)
+    raise ValueError("target has no task directory prefix")
+
+
 def _check_control_link(path: Path, task: Path) -> None:
     try:
         target = _control_link_target(path)
         position = task if target.is_absolute() else path.parent
-        parts = target.relative_to(task).parts if target.is_absolute() else target.parts
+        parts = _absolute_control_suffix(target, task).parts if target.is_absolute() else target.parts
         for part in parts:
             position = (position / part).resolve(strict=True)
             if not position.is_relative_to(task):
@@ -204,7 +217,7 @@ def _clone_control_task(source: Path, alternate: Path) -> None:
     for link in links:
         target = _control_link_target(link)
         if target.is_absolute():
-            rebased = alternate / target.relative_to(source)
+            rebased = alternate / _absolute_control_suffix(target, source)
             directory = (source / link.relative_to(alternate)).is_dir()
             _replace_control_link(link, rebased, directory=directory)
     # Check once the whole chain points into the clone, including mixed absolute and relative links.

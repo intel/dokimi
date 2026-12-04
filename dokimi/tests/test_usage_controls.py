@@ -248,24 +248,31 @@ def _make_symlink(link, path, *, directory=False):
 @pytest.mark.parametrize("read_only", [False, pytest.param(
     True, marks=pytest.mark.skipif(os.name == "nt", reason="requires POSIX directory permissions"),
 )])
-def test_docker_controls_clone_internal_absolute_links(task, monkeypatch, read_only):
+@pytest.mark.parametrize("alias_root", [False, True], ids=["canonical", "via-parent-link"])
+def test_docker_controls_clone_internal_absolute_links(task, monkeypatch, tmp_path, read_only, alias_root):
     from dokimi.agent_run import controls
 
+    named_task = task.path
+    if alias_root:
+        alias = tmp_path / "alias"
+        _make_symlink(alias, task.path.parent, directory=True)
+        named_task = alias / task.name
+        assert load_task(named_task).path == task.path
     implementation = task.path / "implementation"
     implementation.mkdir()
     oracle = implementation / "solve.sh"
     oracle.write_text("correct solution", encoding="utf-8")
     intermediate = task.path / "oracle-files"
-    _make_symlink(intermediate, implementation, directory=True)
-    _make_symlink(task.path / "solution", intermediate, directory=True)
+    _make_symlink(intermediate, named_task / implementation.name, directory=True)
+    _make_symlink(task.path / "solution", named_task / intermediate.name, directory=True)
     (task.path / "controls/wrong/solve.sh").write_text("plausible wrong", encoding="utf-8")
     verifier = task.path / "verifier-files"
     verifier.mkdir()
     (verifier / "test.sh").write_text("same verifier", encoding="utf-8")
-    _make_symlink(task.path / "tests", verifier, directory=True)
+    _make_symlink(task.path / "tests", named_task / verifier.name, directory=True)
     notes = task.path / "fixture-notes"
     notes.mkdir()
-    _make_symlink(notes / "description", task.path / "instruction.md")
+    _make_symlink(notes / "description", named_task / "instruction.md")
     original_mode = stat.S_IMODE(notes.stat().st_mode)
     if read_only:
         notes.chmod(0o555)
