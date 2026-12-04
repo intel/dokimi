@@ -12,7 +12,7 @@ import warnings
 import pytest
 
 from dokimi.eval.sign_flip import sign_flip_interval, sign_flip_p, sign_flip_row
-from dokimi.eval.stats import _describe_deltas
+from dokimi.eval.stats import describe_deltas
 
 BIG = sys.float_info.max
 SHIFT = 25  # a power of two: scaling by it is exact, so a scaled row has the scaled row's ends
@@ -42,7 +42,7 @@ def test_a_row_near_the_maximum_returns_a_dict_and_warns_nothing(name):
 def test_describe_deltas_of_a_row_near_the_maximum_warns_nothing(name):
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        described = _describe_deltas(ROWS[name], confidence=0.95, seed=0)
+        described = describe_deltas(ROWS[name], confidence=0.95, seed=0)
     assert described["ci_method"] == "sign_flip_inversion"
     assert math.isfinite(described["delta_mean"])
     for end in (described["ci_lo"], described["ci_hi"]):

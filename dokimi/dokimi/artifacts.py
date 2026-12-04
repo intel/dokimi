@@ -29,8 +29,10 @@ forward-compatible and self-describing.
 
 An artifact a run writes (every kind but :data:`INPUT_KINDS`) also carries the run's envelope after
 its ``schema_version``: the ``run_id`` of the process that saved it (:func:`run_id`) and the
-``dokimi_version`` that wrote it. The files one command writes share a ``run_id``; files written
-before the envelope existed have none and stay valid.
+``dokimi_version`` that wrote it and its ``dokimi_commit``: the 40-digit commit of that dokimi (the
+PEP 610 record of a VCS install, else the HEAD of a source checkout), ``null`` for an install from
+an index. The files one command writes share a ``run_id``; files written before the envelope existed
+have none and stay valid.
 
 Every artifact of a registered kind is written through :func:`save_artifact`, partial
 (incremental) saves included: a run that would write an invalid artifact fails on its first
@@ -53,8 +55,9 @@ from typing import Any
 
 from dokimi._version import __version__
 from dokimi.atomic_write import write_bytes_in_place_or_atomic
+from dokimi.dokimi_commit import dokimi_commit
 from dokimi.process_io import json_utf8_bytes
-from dokimi.utils import InputError, read_json_input
+from dokimi.files import InputError, read_json_input
 
 logger = logging.getLogger(__name__)
 
@@ -138,7 +141,7 @@ INPUT_KINDS: frozenset[str] = frozenset({"questions", "dokimi_config", "repo_led
                                          "cli_routes", "report_summary", "baseline_manifest"})
 
 #: The envelope keys :func:`save_artifact` writes on a run kind, after ``schema_version``.
-ENVELOPE_KEYS: tuple[str, ...] = ("run_id", "dokimi_version")
+ENVELOPE_KEYS: tuple[str, ...] = ("run_id", "dokimi_version", "dokimi_commit")
 
 RUN_ID_ENV = "DOKIMI_RUN_ID"
 _RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")  # the schemas' run_id pattern, for fullmatch
@@ -177,11 +180,16 @@ def is_run_id(value: object) -> bool:
     return isinstance(value, str) and _RUN_ID.fullmatch(value) is not None
 
 
-def envelope(kind: str) -> dict[str, str]:
-    """The envelope :func:`save_artifact` writes on a ``kind`` artifact; empty for an input kind."""
+def envelope(kind: str) -> dict[str, str | None]:
+    """The envelope :func:`save_artifact` writes on a ``kind`` artifact; empty for an input kind.
+
+    ``dokimi_commit`` is the commit of the dokimi that writes the file (:func:`dokimi.dokimi_commit.dokimi_commit`),
+    ``None`` when none is known (an install from an index)."""
     if kind not in SCHEMA_VERSIONS:
         raise KeyError(f"Unknown artifact kind: {kind!r}")
-    return {} if kind in INPUT_KINDS else {"run_id": run_id(), "dokimi_version": __version__}
+    if kind in INPUT_KINDS:
+        return {}
+    return {"run_id": run_id(), "dokimi_version": __version__, "dokimi_commit": dokimi_commit()}
 
 
 class ArtifactValidationError(ValueError):
@@ -290,19 +298,19 @@ def save_artifact(kind: str, data: dict, path: Path | str, *, ensure_ascii: bool
     """Write ``data`` to ``path`` as a ``kind`` artifact; return exactly what was written.
 
     - ``schema_version`` is set to the current version for ``kind`` and leads the document,
-      followed by the :func:`envelope` (``run_id``, ``dokimi_version``) unless ``kind`` is an
+      followed by the :func:`envelope` (``run_id``, ``dokimi_version``, ``dokimi_commit``) unless ``kind`` is an
       input kind. Values already in ``data`` under these keys are replaced: the file records the
       process that last saved it, so an artifact built from a loaded one takes the new run's id.
       ``data`` itself is not mutated.
     - A ``novelty`` payload with ``status`` or ``partial`` (what a ``--max-usd`` stop keeps) is
-      refused with :class:`~dokimi.utils.InputError`, as :func:`load_artifact` refuses it: nothing
+      refused with :class:`~dokimi.files.InputError`, as :func:`load_artifact` refuses it: nothing
       is written, since ``runs`` would list the file as a finished run.
     - The payload is validated first. :class:`ArtifactValidationError` means nothing was
       written at ``path`` (a file already there is untouched); the rejected payload is kept
       at ``<name>.rejected`` so a paid run is not lost to a schema problem. A later valid
       save to ``path`` removes that ``<name>.rejected`` (only that sibling), so a leftover
       always belongs to the latest attempt; if it cannot be removed the save still stands and
-      a warning is logged. :class:`~dokimi.utils.InputError` means ``DOKIMI_RUN_ID`` is malformed
+      a warning is logged. :class:`~dokimi.files.InputError` means ``DOKIMI_RUN_ID`` is malformed
       (``cli.main`` refuses it before a command runs): nothing is written at ``path`` and the payload
       is kept at ``<name>.rejected`` the same way. ``KeyError`` means ``kind`` is not registered in
       :data:`SCHEMA_VERSIONS`.
@@ -392,7 +400,7 @@ def _is_partial_novelty(kind: str, data: dict) -> bool:
 def load_artifact(kind: str, path: Path | str, *, validate: bool = True) -> dict:
     """Read and (optionally) validate an artifact of ``kind`` from ``path``.
 
-    Every failure is an :class:`~dokimi.utils.InputError` naming ``path``: a file that is
+    Every failure is an :class:`~dokimi.files.InputError` naming ``path``: a file that is
     missing, unreadable, not UTF-8 or JSON, not a JSON object, or that fails the schema, and
     the partial file of an unfinished novelty or arms run.
     """

@@ -40,7 +40,7 @@ from dokimi.atomic_write import write_text_atomic
 from dokimi.cli_types import unit_interval
 from dokimi.commands.novelty_run import stops_at_cap
 from dokimi.novelty.sweep import bundle_instances, read_rows, resumable, summarize, summary_lines
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 if TYPE_CHECKING:
     from dokimi.novelty.client import SpendCap
@@ -113,7 +113,7 @@ class _Item:
 def _skill_digest(skill_md: Path) -> str:
     """The digest a resumed run compares: the directory tree, and the entry point's loaded content
     (a symlinked SKILL.md changes its target's text without changing the link the tree digest reads)."""
-    from dokimi.utils import tree_digest
+    from dokimi.digest import tree_digest
 
     entry = hashlib.sha256(skill_md.read_bytes()).hexdigest()
     tree = tree_digest(skill_md.parent.resolve(), tracked={})  # resolved: tree_digest hashes a symlinked ROOT by its link text
@@ -673,7 +673,7 @@ def register(catalog_sub, positive_int) -> None:
     p = catalog_sub.add_parser(
         "novelty",
         help="Corpus novelty sweep: analyze every skill under a catalog root under a budget, resumable, "
-             "with bootstrap CIs per stratum [paid]",
+             "with confidence intervals per stratum [paid]",
     )
     p.add_argument("root", help="Catalog root: every SKILL.md under it is one skill. Directories with identical "
                                 "contents (SKILL.md and bundled files) that name the same skill count once: the "
@@ -698,7 +698,7 @@ def register(catalog_sub, positive_int) -> None:
                    help="Only the first N skills in path order (a pilot)")
     p.add_argument("--strata", default=None,
                    help="CSV with a `skill` column (the skill's directory under ROOT, or its name) and a "
-                        "stratum column; the summary gets bootstrap CIs per stratum")
+                        "stratum column; the summary gets confidence intervals per stratum")
     p.add_argument("--stratum-column", default="stratum", dest="stratum_column",
                    help="The stratum column of --strata (default: stratum)")
     p.add_argument("--summary-only", action="store_true", dest="summary_only",
@@ -706,7 +706,7 @@ def register(catalog_sub, positive_int) -> None:
     p.add_argument("--summary-out", default=None, dest="summary_out",
                    help="Also write the summary as JSON here")
     p.add_argument("--bootstrap-resamples", type=positive_int, default=RESAMPLES,
-                   dest="bootstrap_resamples", help=f"Bootstrap resamples per interval (default {RESAMPLES})")
+                   dest="bootstrap_resamples", help=f"Bootstrap resamples per interval, used only when SciPy is absent (default {RESAMPLES})")
     p.add_argument("--tier", default=None, choices=sorted(TIERS),
                    help="Named cost tier for every skill (see skill novelty analyze --tier)")
     cli_flags.add(p, "tokens", "--token-budgets", dest="budgets", metavar="F", type=unit_interval, nargs="+",

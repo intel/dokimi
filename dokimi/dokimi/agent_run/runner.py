@@ -25,7 +25,8 @@ from dokimi.harnesses.solver_stream import redact
 from dokimi.harnesses.tasks import TaskSpec
 from dokimi.repos.events import convert
 from dokimi.repos.transcript import Transcript
-from dokimi.utils import InputError, tree_digest
+from dokimi.digest import tree_digest
+from dokimi.files import InputError
 
 from .adapters import Adapter, Route, Unavailable, adapter_for
 from .checker import SYSTEM_ENV, check, inconclusive, refuse_workspace_checker, session_env

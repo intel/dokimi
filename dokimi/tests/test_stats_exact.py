@@ -31,12 +31,12 @@ def test_exact_p_adjusted_is_the_family_correction_before_rounding():
         stats.paired_test([2.0, 1.5, 2.2, 1.9, 2.4, 1.1, 2.8], [1.0, 0.9, 1.2, 1.0, 1.1, 0.8, 1.5], rounded=False),
     ]
     assert all(r["p"] is not None for r in results)
-    stats._apply_correction(results, correction="holm", label="arms")
+    stats.apply_correction(results, correction="holm", label="arms")
     exact = stats.adjust_pvalues([r["p"] for r in results], method="holm", rounded=False)
 
     for res, p in zip(results, exact, strict=True):
         assert res["exact"]["p_adjusted"] is not None
         assert res["exact"]["p_adjusted"] == p
-        assert res["p_adjusted"] == stats._round_p(p)
+        assert res["p_adjusted"] == stats.round_p(p)
     # The first comparison's exact corrected p is not its displayed value: the rounding is real here.
     assert results[0]["exact"]["p_adjusted"] != results[0]["p_adjusted"]

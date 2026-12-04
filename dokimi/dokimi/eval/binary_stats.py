@@ -45,10 +45,9 @@ import math
 from statistics import NormalDist
 from typing import Any, Dict, List, Optional, Sequence
 
-# _round_p and _wilson are private to the package, not to this module: both
-# tracks must round p-values and bound rates the same way, or the two reports
-# disagree on what "0.0" means.
-from dokimi.eval.stats import ALPHA, _round_p, _wilson, bootstrap_ci
+# Both tracks must round p-values and bound rates the same way, or the two
+# reports disagree on what "0.0" means: round_p and wilson are the shared ones.
+from dokimi.eval.stats import ALPHA, round_p, wilson, bootstrap_ci
 
 #: Fewest paired tasks before a result is returned at all. Unlike the judged
 #: track this is not a power threshold — McNemar's exact p is honest at any n —
@@ -97,7 +96,7 @@ def wilson_interval(
         raise ValueError(f"confidence must be in (0, 1), got {confidence}")
     if trials == 0:
         return None, None
-    lo, hi = _wilson(successes / trials, trials, NormalDist().inv_cdf(0.5 + confidence / 2))
+    lo, hi = wilson(successes / trials, trials, NormalDist().inv_cdf(0.5 + confidence / 2))
     return round(lo, 4), round(hi, 4)
 
 
@@ -211,7 +210,7 @@ def mcnemar_test(
 
     n = len(deltas)
     n_units = len(set(units)) if units is not None else n
-    p_exact = _round_p(exact_binomial_two_sided(gained, gained + lost))
+    p_exact = round_p(exact_binomial_two_sided(gained, gained + lost))
     ci = bootstrap_ci(deltas, confidence=confidence, seed=seed)
     return {
         "test": "mcnemar_exact",

@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from dokimi.commands.repo_scan import baseline_from
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 
 def _baseline_with_nesting(tmp_path, depth: int) -> argparse.Namespace:

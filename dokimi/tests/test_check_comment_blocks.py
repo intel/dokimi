@@ -160,3 +160,10 @@ def test_main_exits_2_for_a_base_git_cannot_diff(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(ccb, "REPO", tmp_path)
     assert ccb.main(["--base", "no-such-ref", "--head", "HEAD"]) == 2
     assert "no-such-ref" in capsys.readouterr().err
+
+
+def test_the_script_finds_its_sibling_git_z_with_pythonsafepath():
+    # ci/test.py sets PYTHONSAFEPATH=1, which keeps scripts/ off sys.path.
+    result = subprocess.run([sys.executable, str(_SCRIPT), "--help"], capture_output=True, text=True,
+                            env={**os.environ, "PYTHONSAFEPATH": "1"}, check=False)
+    assert result.returncode == 0, result.stderr

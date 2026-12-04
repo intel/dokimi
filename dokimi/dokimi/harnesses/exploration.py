@@ -246,6 +246,144 @@ def _subagent_cited_paths(op: OperationRecord) -> set[str]:
     return set()
 
 
+def _pre_edit_shape(
+    classes: Sequence[tuple[Optional[str], OperationRecord]],
+) -> tuple[Optional[int], Optional[int], Optional[float], Optional[int]]:
+    """Trajectory shape before the first edit.
+
+    Returns ``(pre_reads, pre_searches, time_to_first_edit_sec,
+    pre_edit_tool_calls)``. With no edit observed (a pure exploration or Q&A
+    run) the pre-edit frame does not apply, so all four are ``None``, not 0.
+    """
+    first_edit_idx = next(
+        (i for i, (kind, _) in enumerate(classes) if kind == "edit"), None
+    )
+    if first_edit_idx is None:
+        return None, None, None, None
+    pre = classes[:first_edit_idx]
+    pre_reads = sum(1 for kind, _ in pre if kind == "read")
+    pre_searches = sum(1 for kind, _ in pre if kind == "search")
+    pre_elapsed = sum(op.elapsed_sec for _, op in pre)
+    time_to_first_edit = round(pre_elapsed, 4) if pre_elapsed > 0 else None
+    pre_tool_calls = sum(
+        1 for kind, _ in pre if kind in ("read", "search", "subagent")
+    )
+    return pre_reads, pre_searches, time_to_first_edit, pre_tool_calls
+
+
+def _complete_read_paths(reads: Sequence[OperationRecord]) -> Optional[list[str]]:
+    """Normalized path of every read, or ``None`` unless *every* read has one.
+
+    Path-dependent metrics need full coverage: a pathless read could be a repeat
+    or a non-overlapping read, so a subset ratio would misrepresent the run.
+    """
+    read_paths = [p for p in (_op_path(op) for op in reads) if p]
+    if reads and len(read_paths) == len(reads):
+        return read_paths
+    return None
+
+
+def _repeated_read_ratio(read_paths: Optional[list[str]]) -> Optional[float]:
+    if not read_paths:
+        return None
+    seen: set[str] = set()
+    repeats = 0
+    for p in read_paths:
+        if p in seen:
+            repeats += 1
+        seen.add(p)
+    return round(repeats / len(read_paths), 4)
+
+
+def _first_evidence_subagent_idx(
+    classes: Sequence[tuple[Optional[str], OperationRecord]],
+) -> Optional[int]:
+    """Index of the first subagent that returned citations, or ``None``.
+
+    A failed or empty delegation is not a cutoff: a broad search after it is a
+    fallback, not redundant search after focused evidence.
+    """
+    return next(
+        (
+            i
+            for i, (kind, op) in enumerate(classes)
+            if kind == "subagent" and _subagent_returned_evidence(op)
+        ),
+        None,
+    )
+
+
+def _broad_search_counts(
+    classes: Sequence[tuple[Optional[str], OperationRecord]],
+) -> tuple[int, int, int]:
+    """Return ``(broad, broad_inferred, broad_after_subagent)`` search counts."""
+    first_subagent_idx = _first_evidence_subagent_idx(classes)
+    broad_count = 0
+    broad_inferred = 0
+    broad_after_subagent = 0
+    for i, (kind, op) in enumerate(classes):
+        if kind != "search":
+            continue
+        is_broad, inferred = _is_broad(op)
+        if not is_broad:
+            continue
+        broad_count += 1
+        if inferred:
+            broad_inferred += 1
+        if first_subagent_idx is not None and i > first_subagent_idx:
+            broad_after_subagent += 1
+    return broad_count, broad_inferred, broad_after_subagent
+
+
+def _citation_overlap(
+    subagents: Sequence[OperationRecord],
+    read_paths: Optional[list[str]],
+) -> Optional[float]:
+    """Share of main-agent reads that subagents already cited, or ``None``.
+
+    Needs full read-path coverage and at least one cited path.
+    """
+    cited = set().union(*(_subagent_cited_paths(op) for op in subagents)) if subagents else set()
+    if not (cited and read_paths):
+        return None
+    overlap = len(set(read_paths) & cited) / len(set(read_paths))
+    return round(overlap, 4)
+
+
+def _token_accounting(
+    reads: Sequence[OperationRecord],
+    searches: Sequence[OperationRecord],
+    subagents: Sequence[OperationRecord],
+    main_tokens: Optional[int],
+) -> tuple[Optional[int], bool, Optional[float], Optional[int]]:
+    """Return ``(subagent_tokens, subagent_tokens_complete,
+    read_search_token_share, full_system_tokens)``.
+
+    Unmeasured subagent cost never masquerades as free: ``subagent_tokens`` is
+    ``None`` when subagents ran but none reported tokens. ``full_system_tokens``
+    is a number only when main is known and every subagent is accounted for.
+    """
+    known_subagent_tokens, subagents_with_tokens = _subagent_token_totals(subagents)
+    subagent_tokens_complete = subagents_with_tokens == len(subagents)
+    if not subagents:
+        subagent_tokens: Optional[int] = 0
+    elif subagents_with_tokens == 0:
+        subagent_tokens = None  # ran, but cost is entirely unmeasured
+    else:
+        subagent_tokens = known_subagent_tokens
+    read_search_token_share = _read_search_token_share(reads, searches, main_tokens)
+    if main_tokens is not None and subagent_tokens_complete:
+        full_system_tokens: Optional[int] = main_tokens + (subagent_tokens or 0)
+    else:
+        full_system_tokens = None
+    return (
+        subagent_tokens,
+        subagent_tokens_complete,
+        read_search_token_share,
+        full_system_tokens,
+    )
+
+
 def summarize_exploration(
     operations: Sequence[OperationRecord],
     *,
@@ -271,101 +409,17 @@ def summarize_exploration(
     searches = [op for kind, op in classes if kind == "search"]
     subagents = [op for kind, op in classes if kind == "subagent"]
 
-    first_edit_idx = next(
-        (i for i, (kind, _) in enumerate(classes) if kind == "edit"), None
+    pre_reads, pre_searches, time_to_first_edit, pre_edit_tool_calls = (
+        _pre_edit_shape(classes)
     )
-
-    # ── trajectory shape (pre-edit) ─────────────────────────────────────────
-    pre_reads: Optional[int]
-    pre_searches: Optional[int]
-    if first_edit_idx is not None:
-        pre = classes[:first_edit_idx]
-        pre_tool = [op for kind, op in pre if kind in ("read", "search", "subagent")]
-        pre_reads = sum(1 for kind, _ in pre if kind == "read")
-        pre_searches = sum(1 for kind, _ in pre if kind == "search")
-        pre_elapsed = sum(op.elapsed_sec for _, op in pre)
-        time_to_first_edit = round(pre_elapsed, 4) if pre_elapsed > 0 else None
-        pre_edit_tool_calls: Optional[int] = len(pre_tool)
-    else:
-        # No edit observed (e.g. a pure exploration or Q&A run): the pre-edit
-        # frame does not apply, so all pre-edit counts are unavailable (None),
-        # not a misleading 0.
-        pre_reads = pre_searches = None
-        time_to_first_edit = None
-        pre_edit_tool_calls = None
-
-    # ── repeated reads ──────────────────────────────────────────────────────
-    # Path-dependent metrics require *every* read to carry a path: a pathless
-    # read could be a repeat or a non-overlapping read, so a subset ratio would
-    # misrepresent the trajectory. Withhold (None) when coverage is partial.
-    read_paths = [p for p in (_op_path(op) for op in reads) if p]
-    read_paths_complete = bool(reads) and len(read_paths) == len(reads)
-    if read_paths and read_paths_complete:
-        seen: set[str] = set()
-        repeats = 0
-        for p in read_paths:
-            if p in seen:
-                repeats += 1
-            seen.add(p)
-        repeated_read_ratio: Optional[float] = round(repeats / len(read_paths), 4)
-    else:
-        repeated_read_ratio = None
-
-    # ── broad search (and broad search after a subagent returned) ───────────
-    # Cutoff is the first *successful* subagent (returned citations). A broad
-    # search after a failed/empty delegation is a fallback, not redundant search
-    # after focused evidence, so it must not inflate the after-subagent count.
-    first_subagent_idx = next(
-        (
-            i
-            for i, (kind, op) in enumerate(classes)
-            if kind == "subagent" and _subagent_returned_evidence(op)
-        ),
-        None,
-    )
-    broad_count = 0
-    broad_inferred = 0
-    broad_after_subagent = 0
-    for i, (kind, op) in enumerate(classes):
-        if kind != "search":
-            continue
-        is_broad, inferred = _is_broad(op)
-        if not is_broad:
-            continue
-        broad_count += 1
-        if inferred:
-            broad_inferred += 1
-        if first_subagent_idx is not None and i > first_subagent_idx:
-            broad_after_subagent += 1
-
-    # ── delegation health: do main reads overlap subagent citations? ────────
-    cited = set().union(*(_subagent_cited_paths(op) for op in subagents)) if subagents else set()
-    if cited and read_paths and read_paths_complete:
-        overlap = len(set(read_paths) & cited) / len(set(read_paths))
-        main_reads_overlap = round(overlap, 4)
-    else:
-        # Partial read-path coverage → overlap is not derivable.
-        main_reads_overlap = None
-
-    # ── token accounting (main vs subagent) ─────────────────────────────────
-    # Never let unmeasured subagent cost masquerade as free. ``subagent_tokens``
-    # is the summed *known* usage; it is ``None`` when subagents ran but none
-    # reported tokens (0 would falsely read as "free"). ``full_system_tokens``
-    # is a hard number only when main is known *and* every subagent's tokens are
-    # accounted for; otherwise it is ``None`` (unknown), not an understatement.
-    known_subagent_tokens, subagents_with_tokens = _subagent_token_totals(subagents)
-    subagent_tokens_complete = subagents_with_tokens == len(subagents)
-    if not subagents:
-        subagent_tokens: Optional[int] = 0
-    elif subagents_with_tokens == 0:
-        subagent_tokens = None  # ran, but cost is entirely unmeasured
-    else:
-        subagent_tokens = known_subagent_tokens
-    read_search_token_share = _read_search_token_share(reads, searches, main_tokens)
-    if main_tokens is not None and subagent_tokens_complete:
-        full_system_tokens: Optional[int] = main_tokens + (subagent_tokens or 0)
-    else:
-        full_system_tokens = None
+    read_paths = _complete_read_paths(reads)
+    broad_count, broad_inferred, broad_after_subagent = _broad_search_counts(classes)
+    (
+        subagent_tokens,
+        subagent_tokens_complete,
+        read_search_token_share,
+        full_system_tokens,
+    ) = _token_accounting(reads, searches, subagents, main_tokens)
 
     metrics: dict[str, Any] = {
         "read_count": len(reads),
@@ -375,11 +429,11 @@ def summarize_exploration(
         "pre_edit_reads": pre_reads,
         "pre_edit_searches": pre_searches,
         "time_to_first_edit_sec": time_to_first_edit,
-        "repeated_read_ratio": repeated_read_ratio,
+        "repeated_read_ratio": _repeated_read_ratio(read_paths),
         "broad_search_count": broad_count,
         "broad_search_inferred_count": broad_inferred,
         "broad_search_after_subagent_count": broad_after_subagent,
-        "main_reads_overlap_with_citations": main_reads_overlap,
+        "main_reads_overlap_with_citations": _citation_overlap(subagents, read_paths),
         "read_search_token_share": read_search_token_share,
         "main_agent_tokens": main_tokens,
         "subagent_tokens": subagent_tokens,

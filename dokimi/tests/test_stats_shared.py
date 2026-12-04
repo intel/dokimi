@@ -3,8 +3,8 @@
 
 """One eval-side bootstrap and one paired delta (eval/stats.py).
 
-The tool-preference cluster CI used to resample with its own RNG stream. It now calls ``eval.stats.bootstrap_ci``;
-these tests pin the wiring (resample counts, seed, output shape) and the golden values. Novelty's atom-clustered
+The tool-preference group CI is ``eval.stats.mean_ci`` over one value per group (a Student-t interval; the percentile
+bootstrap covered 69-92% at 3-12 groups); these tests pin the wiring, the bounds and the golden values. Novelty's atom-clustered
 ``clustered_ci`` resamples through ``eval.stats.bootstrap_statistics`` with the same integer seed, so with one probe per
 atom it is the same interval as ``bootstrap_ci``. The resampler inventory matches functions by name ("bootstrap" or
 "boot"), so it does not see a resampler under another name.
@@ -27,13 +27,24 @@ from dokimi.tool_preference import _boot as group_boot
 PKG = Path(dokimi.__file__).parent
 
 
-def test_group_boot_is_the_shared_cluster_bootstrap_at_2000_resamples():
+def test_group_boot_is_the_shared_student_t_interval_over_the_groups():
     groups = {f"g{i}": (i * 0.37) % 1 for i in range(30)}
-    shared = stats.bootstrap_ci(list(groups.values()), n_resamples=2000, seed=0)
+    shared = stats.mean_ci(list(groups.values()), bounds=(0.0, 1.0))
     out = group_boot(groups)
     assert out == {"mean": shared["mean"], "ci95": [shared["lo"], shared["hi"]], "n_groups": 30}
-    # Golden value for the integer seed 0 stream.
-    assert out["ci95"] == [0.3893, 0.599]
+    assert shared["method"] == "student_t"
+    assert out["ci95"] == [0.3872, 0.6095]
+
+
+def test_group_boot_of_three_groups_is_wider_than_their_range_and_inside_the_bounds():
+    # The percentile bootstrap of these three shares was [0.2, 0.9], the sample's own min and max, printed as 95%.
+    groups = {"a": 0.2, "b": 0.5, "c": 0.9}
+    shares = group_boot(groups)
+    assert shares == {"mean": 0.5333, "ci95": [0.0, 1.0], "n_groups": 3}
+    # A difference of two shares runs over [-1, 1]: the lower end is not clipped at 0.
+    effects = group_boot(groups, bounds=(-1.0, 1.0))
+    assert effects["ci95"] == [-0.3391, 1.0]
+    assert effects["ci95"][0] < 0.2 < effects["mean"] < 0.9 <= effects["ci95"][1]
 
 
 def test_novelty_clustered_ci_is_the_shared_bootstrap_when_each_atom_has_one_probe():

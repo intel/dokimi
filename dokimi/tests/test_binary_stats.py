@@ -168,7 +168,7 @@ def test_correction_fields_start_empty_for_the_caller_to_fill():
 
 
 def test_small_pvalues_keep_significant_digits():
-    """_round_p must not flatten a tiny exact p to 0.0 in the artifact."""
+    """round_p must not flatten a tiny exact p to 0.0 in the artifact."""
     res = mcnemar_test([True] * 20, [False] * 20)
     assert res["p_exact"] == pytest.approx(2 / 2 ** 20, rel=1e-2)
     assert res["p_exact"] > 0.0

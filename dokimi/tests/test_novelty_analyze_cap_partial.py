@@ -23,7 +23,7 @@ from dokimi.metrics.usage import UsageRecord
 from dokimi.novelty import cost as novelty_cost
 from dokimi.novelty.analyze import AnalyzeConfig, analyze, load_artifact_text
 from dokimi.novelty.client import LLMClient, SpendCap
-from dokimi.utils import InputError
+from dokimi.files import InputError
 from tests.cli_paths import novelty_argv
 from tests.test_novelty_analyze import SKILL, _scripted
 
@@ -202,6 +202,14 @@ def test_a_cap_in_the_paid_classify_stage_keeps_the_complete_measurement(tmp_pat
     partial = result.artifact["partial"]
     assert partial["stage"] == "classify"
     assert partial["calls_done"] == partial["calls_planned"] == len(result.artifact["runs"]) > 0
+    validate_artifact("novelty", result.artifact)
+
+
+def test_a_cap_in_the_retention_oracle_is_named_attribution(tmp_path):
+    # Carrier confirmation and shortening pay the retention oracle; a stop there is the attribution stage.
+    result = _run(tmp_path, _after("Can the STATEMENT be recovered"))
+    partial = result.artifact["partial"]
+    assert partial["stage"] == "attribution" and partial["reason"] == "spend_cap"
     validate_artifact("novelty", result.artifact)
 
 
