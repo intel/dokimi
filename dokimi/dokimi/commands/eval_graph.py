@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NoReturn
 
 from dokimi.exit_codes import EXIT_FAILURE
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 if TYPE_CHECKING:
     from dokimi.novelty.client import LLMClient
@@ -176,7 +176,7 @@ def cmd_eval_graph(args: argparse.Namespace) -> None:
     out = Path(args.out)
     name, description = _preflight(out, args.skill)
     provider, model = _provider_and_model(args)
-    client = LLMClient(model=model, provider=provider, role="graph", cap=spend_cap(args),
+    client = LLMClient(model=model, provider=provider, role="graph", cap=spend_cap(args, provider),
                        output_limit_configurable=False)
     graph, unmetered = _author(name, description, args, client)
     if not graph.nodes:
@@ -238,7 +238,7 @@ def _as_skill(ref: str) -> str:
 def register(eval_sub) -> None:
     """Add ``eval graph`` to the ``eval`` group."""
     from dokimi.commands.novelty_run import add_spend_cap
-    from dokimi.commands.repo_hits import _judge_ref as model_ref
+    from dokimi.commands._shared import judge_ref as model_ref
     from dokimi.defaults import DEFAULT_JUDGE_MODEL, DEFAULT_JUDGE_PROVIDER
 
     default = f"{DEFAULT_JUDGE_PROVIDER}/{DEFAULT_JUDGE_MODEL}"

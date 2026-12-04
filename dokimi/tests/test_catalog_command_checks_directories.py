@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+from dokimi.external import command_dirs, command_shell
 from dokimi.external.command_checks import _findings_in
 
 
@@ -161,3 +162,10 @@ def test_pushd_with_an_option_does_not_enter_the_option_as_a_directory():
     """`pushd -n /tmp` leaves the directory as it is, so `cd ..` from there is not known to return to the install."""
     script = "cd /srv/app\nnpm install typescript@5.9.3\npushd -n /tmp\ncd ..\nnpx tsc\n"
     assert _reports_npx_tsc(script)
+
+
+def test_directory_tracking_uses_the_shell_scan_boundaries(monkeypatch):
+    monkeypatch.setattr(command_shell, "SPAN_END", "\x02")
+    code = "cd tools\necho '" + command_shell.SPAN_END + "\ncd ..\necho '\n"
+    track = command_dirs.cwds(code)
+    assert command_dirs.cwd_at(track, len(code)) == "."

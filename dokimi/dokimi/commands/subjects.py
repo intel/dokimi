@@ -24,7 +24,7 @@ from dokimi.defaults import (
     JUDGE_MODEL_HELP,
 )
 from dokimi.judge_rule import apply_default_judge, follow_answerer_cli, refuse_judge_model
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 # The work's task_runs artifact and its report, in --work-output-dir (else <run directory>/work).
 TASK_RUNS_FILE = "task-runs.json"
@@ -170,8 +170,8 @@ def _run_subject(run, descriptor, args: argparse.Namespace, *, baseline_arm: str
                  work_tasks: list, novelty: tuple[list[dict], list[str]]) -> dict:
     """The cells of a `subjects run` in its run directory: the plan, the awareness matrix per product,
     the work, then the scorecard, saved there and returned (docs/run-directories.md)."""
-    from dokimi.artifacts import load_artifact
-    from dokimi.commands.arms import _safe_name, run_config_from_args, run_matrix
+    from dokimi.artifacts import load_artifact, safe_file_name
+    from dokimi.commands.arms import run_config_from_args, run_matrix
     from dokimi.eval.cells import load_matrix_cells
     from dokimi.subjects import build_subject_scorecard
     from dokimi.subjects.loader import awareness_arm_specs
@@ -194,7 +194,7 @@ def _run_subject(run, descriptor, args: argparse.Namespace, *, baseline_arm: str
 
     awareness_runs: list[dict] = []
     for product, questions_path in zip(descriptor.suite.products, questions, strict=True):
-        run_dir = out_dir / _safe_name(product)
+        run_dir = out_dir / safe_file_name(product)
         rollup_json = run_dir / "matrix-rollup.json"
         rollup_md = run_dir / "matrix-rollup.md"
         try:
@@ -241,10 +241,10 @@ def _run_subject(run, descriptor, args: argparse.Namespace, *, baseline_arm: str
 def _record_product(run, product: str, cells: list, arms: list[str], product_dir: Path) -> None:
     """Give one product's awareness cells the status of the `arms.v1` files its matrix saved, and list
     those, a stopped cell's partial file, the rollup and the plugin deltas in run.json."""
-    from dokimi.commands.arms import _safe_name
+    from dokimi.artifacts import safe_file_name
     from dokimi.subjects.run_plan import record_awareness
 
-    saved = {cell.name: product_dir / "cells" / f"{_safe_name(cell.name)}.json" for cell in cells}
+    saved = {cell.name: product_dir / "cells" / f"{safe_file_name(cell.name)}.json" for cell in cells}
     record_awareness(run, product, cells, arms, {name: path for name, path in saved.items() if path.is_file()})
     run.add_artifact("matrix_rollup", product_dir / "matrix-rollup.json")
     for path in sorted((product_dir / "cells").glob("*.json")):  # finished cells and a stopped one's partial file
@@ -256,15 +256,14 @@ def _record_product(run, product: str, cells: list, arms: list[str], product_dir
 def _refuse_copies_into_a_run(args: argparse.Namespace) -> None:
     """--out and --out-md are copies outside every run directory: in this run's (--out-dir, else
     ``<runs root>/<run_id>``) or one holding a ``run.json`` they could replace its run.json, plan or result."""
-    from dokimi.runs.rundir import RUN_FILE
+    from dokimi.runs.rundir import in_a_run
 
     out_json = Path(args.out_json) if args.out_json else None
     out_md = Path(args.out_md) if args.out_md else (out_json.with_suffix(".md") if out_json else None)
     home = _run_home(args)
     for copy in (path for path in (out_json, out_md) if path is not None):
         try:
-            real, run_home = copy.resolve(), home.resolve()  # resolved: a '..' or a symlink may lead into one
-            inside = real.is_relative_to(run_home) or any((parent / RUN_FILE).exists() for parent in real.parents)
+            inside = in_a_run(copy, home)
         # A symlink loop raises RuntimeError before Python 3.13.
         except (OSError, RuntimeError) as exc:
             raise InputError(f"cannot resolve {copy}: {exc}") from exc
@@ -429,7 +428,8 @@ def register(sub, positive_int) -> None:
                        help="Directory for the matrix cells and the subject scorecard")
     cli_flags.add(run_p, "output", "--out", default=None, dest="out_json",
                   help="Subject scorecard JSON path (default: subject-scorecard.json in --out-dir)")
-    run_p.add_argument("--out-md", default=None, dest="out_md")
+    run_p.add_argument("--out-md", default=None, dest="out_md",
+                       help="Subject scorecard Markdown path (default: --out with .md)")
     add_model_flag(
         run_p, "--model", dest="model", provider_dest="provider",
         providers=ANSWER_PROVIDERS, default_model=DEFAULT_ANSWER_MODEL, default_provider=DEFAULT_ANSWER_PROVIDER,
@@ -438,11 +438,12 @@ def register(sub, positive_int) -> None:
     run_p.add_argument("--harness", default="arms-runner", help=argparse.SUPPRESS)
     run_p.add_argument("--context7-id", default=None, dest="context7_id",
                        help="Explicit Context7 library ID for doc arms (skips resolution)")
-    run_p.add_argument("--judge", action="store_true")
+    run_p.add_argument("--judge", action="store_true",
+                       help="Also score each arm with the LLM-as-judge")
     run_p.add_argument("--judge-model", default=JUDGE_MODEL_FOR_PROVIDER, dest="judge_model",
                        help=JUDGE_MODEL_HELP)
     run_p.add_argument("--judge-provider", default=DEFAULT_JUDGE_PROVIDER, dest="judge_provider",
-                       choices=JUDGE_PROVIDERS)
+                       choices=JUDGE_PROVIDERS, help="Provider the judge model runs on (see --judge-model)")
     run_p.add_argument("--top-k", type=positive_int, default=5, dest="top_k",
                        help="Docs to retrieve before reranking, for doc/MCP arms (default: 5)")
     run_p.add_argument("--rerank-threshold", type=float, default=0.3, dest="rerank_threshold",
@@ -489,7 +490,8 @@ def register(sub, positive_int) -> None:
     )
     run_p.add_argument("--work-baseline-harness", default=None, dest="work_baseline_harness",
                        help="Baseline harness for task-suite deltas (added first if absent from --work-harnesses)")
-    run_p.add_argument("--work-model", default=None, dest="work_model")
+    run_p.add_argument("--work-model", default=None, dest="work_model",
+                       help="Model for the task-suite work harnesses (default: --model)")
     run_p.add_argument("--work-output-dir", default=None, dest="work_output_dir",
                        help="Directory for the task-suite runs (default: <out-dir>/work)")
     run_p.add_argument("--work-command-template", default=None, dest="work_command_template",
@@ -560,9 +562,9 @@ def _run_own_names() -> set[str]:
 
 
 def _validate_unique_product_output_dirs(products: tuple[str, ...]) -> None:
-    from dokimi.commands.arms import _safe_name
+    from dokimi.artifacts import safe_file_name
 
-    safe_names = [_safe_name(product) for product in products]
+    safe_names = [safe_file_name(product) for product in products]
     dot_names = [product for product, safe in zip(products, safe_names, strict=True) if safe in {".", ".."}]
     if dot_names:
         raise ValueError(
@@ -578,7 +580,7 @@ def _validate_unique_product_output_dirs(products: tuple[str, ...]) -> None:
     collisions = sorted({name for name in safe_names if safe_names.count(name) > 1})
     if collisions:
         details = ", ".join(
-            f"{name}: {', '.join(product for product in products if _safe_name(product) == name)}"
+            f"{name}: {', '.join(product for product in products if safe_file_name(product) == name)}"
             for name in collisions
         )
         raise ValueError(f"suite.products collide after output directory sanitization: {details}")

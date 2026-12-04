@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import json
 import sys
 from pathlib import Path
@@ -28,7 +27,9 @@ from dokimi.eval.judge_validity import DEFAULT_MIN_ACCURACY, NoUsablePairs
 from dokimi import cli_flags
 from dokimi.commands._output import save_artifact_or_exit
 from dokimi.exit_codes import EXIT_INCONCLUSIVE
-from dokimi.utils import InputError, warn_judge_independence, warn_recorded_self_judge
+from dokimi.files import InputError
+from dokimi.model_names import warn_judge_independence, warn_recorded_self_judge
+from dokimi.commands._shared import require_ragas, run_ragas_eval
 
 
 _warn_judge_independence = warn_judge_independence
@@ -39,45 +40,6 @@ def _load_answers(path: str):
     from dokimi.records import load
 
     return load(path, section="answers")
-
-
-def _require_ragas() -> None:
-    """Exit before any model call when the ragas extra is not installed."""
-    if importlib.util.find_spec("ragas") is None:
-        sys.exit("RAGAS meta-evaluation needs the ragas extra: pip install 'dokimi[ragas]'")
-
-
-def _run_ragas_eval(answers, output_path, args) -> None:
-    """Run RAGAS meta-evaluation and save results alongside answers."""
-    from dokimi.eval.question_text import EmptyQuestionError
-    from dokimi.eval.ragas_eval import RagasEvaluator
-    from dokimi.records import AskOutcomeError
-
-    ragas_model = getattr(args, "ragas_model", DEFAULT_JUDGE_MODEL)
-    ragas_provider = getattr(args, "ragas_provider", DEFAULT_JUDGE_PROVIDER)
-
-    print(f"\n🔍 Running RAGAS meta-evaluation ({ragas_provider}/{ragas_model})...")
-    try:
-        evaluator = RagasEvaluator(
-            llm_model=ragas_model,
-            provider=ragas_provider,
-        )
-        result = evaluator.evaluate(answers, include_without_docs=True)
-
-        # Save ragas results alongside answers
-        ragas_path = output_path.with_name(output_path.stem + "_ragas.json")
-        payload = {**result.to_dict(), "ragas_model": f"{ragas_provider}/{ragas_model}"}
-        save_artifact_or_exit("ragas", payload, ragas_path, code=2)
-
-        print(result.format_summary())
-        print(f"✅ Saved RAGAS results to {ragas_path}")
-
-    except (AskOutcomeError, EmptyQuestionError):
-        raise  # a bad input record is a refusal, not a RAGAS failure: cli.main reports it (exit 2)
-    except ImportError as exc:
-        sys.exit(f"RAGAS meta-evaluation was requested but cannot run: {exc}")
-    except Exception as exc:  # noqa: BLE001 - RAGAS is an optional extra pass; its failure is printed
-        print(f"\n⚠️  RAGAS evaluation failed: {exc}")
 
 
 def _print_left_out(rows: list, valid: list) -> None:
@@ -180,8 +142,9 @@ def cmd_eval_panel_score(args: argparse.Namespace) -> None:
 def cmd_eval_score(args: argparse.Namespace) -> None:
     """Evaluate answers using LLM-as-judge."""
     from dokimi.eval import Judge
+    from dokimi.runs.resolve import resolve
 
-    # Load answers
+    args.answers = resolve(args.answers, "answers", flag="--answers")
     run = _load_answers(args.answers)
     answers = list(run.records)
     print(f"Loaded {len(answers)} answers from {args.answers}")
@@ -247,7 +210,7 @@ def cmd_eval_score(args: argparse.Namespace) -> None:
 
 def cmd_eval_ragas(args: argparse.Namespace) -> None:
     """Run standalone RAGAS meta-evaluation on an answers JSON."""
-    _require_ragas()
+    require_ragas()
     run = _load_answers(args.answers)
     answers = list(run.records)
     print(f"Loaded {len(answers)} answers from {args.answers}")
@@ -258,7 +221,7 @@ def cmd_eval_ragas(args: argparse.Namespace) -> None:
         ragas_provider = args.ragas_provider
 
     output_path = Path(args.answers)
-    _run_ragas_eval(answers, output_path, _Args())
+    run_ragas_eval(answers, output_path, _Args())
 
 
 def cmd_eval_grounding(args: argparse.Namespace) -> None:
@@ -285,9 +248,9 @@ def _validity_judges(args: argparse.Namespace) -> list[tuple[str, str]]:
     """``(model, provider)`` of the judge, then of the escalation judge; none for a typed scorer."""
     if args.scorer != "judge":  # a typed scorer reads the answer and calls no judge
         return []
-    from dokimi.commands.judge_reliability import _pairwise_judges
+    from dokimi.commands._shared import pairwise_judges
 
-    return _pairwise_judges(args)  # the judges pairwise_judge(args) builds; one copy of the escalation default
+    return pairwise_judges(args)  # the judges pairwise_judge(args) builds; one copy of the escalation default
 
 
 def _judge_arg_problems(args: argparse.Namespace) -> None:
@@ -507,7 +470,8 @@ def register(sub, positive_int):
     # eval score pointwise
     score_p = score_sub.add_parser("pointwise", help="Score answers using LLM-as-judge")
     score_p.add_argument("--product", required=True, help="Product name (e.g., oneTBB)")
-    score_p.add_argument("--answers", required=True, help="Path to answers JSON file")
+    score_p.add_argument("--answers", required=True,
+                         help="Answers JSON file, or a run (its directory, run_id or name) whose answers to read")
     cli_flags.add(score_p, "run_name", "--name", default=None, dest="run_id", metavar="NAME",
                   help="Run name (e.g. gpt4o). Sets output to results/{product}_{name}/eval/{product}.json")
     cli_flags.add(score_p, "output", "--out", dest="output", default=None, help="Output file (default: eval/{product}.json)")

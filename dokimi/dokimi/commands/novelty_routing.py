@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 from typing import NoReturn
 
-from dokimi.commands.novelty import _default_dir
+from dokimi.commands.novelty import default_dir
 from dokimi.commands.novelty_routing_inputs import checked_out_path, load_all_vs_all_field, load_routing_field
 from dokimi.commands.novelty_routing_report import (
     check_all_vs_all_args,
@@ -35,7 +35,7 @@ from dokimi.commands.novelty_routing_report import (
     stop_if_partial,
     warn_blind_skills,
 )
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 
 def _cmd_routing_all_vs_all(args: argparse.Namespace) -> None:
@@ -134,7 +134,7 @@ def cmd_routing(args: argparse.Namespace) -> tuple[dict, Path, str] | None:
         return None
     lexical = dict(lexical_routing(candidates, queries, gold=0),
                    queries_self_derived=self_derived)
-    out = checked_out_path(args.out, "routing", default=str(_default_dir(args.artifact) / "routing.json"))
+    out = checked_out_path(args.out, "routing", default=str(default_dir(args.artifact) / "routing.json"))
     out.parent.mkdir(parents=True, exist_ok=True)
     if not lexical["n_queries_scored"]:
         _refuse_no_queries(args, queries, self_derived, out, len(candidates), queries_source)
@@ -209,7 +209,7 @@ def cmd_skill_routing(args: argparse.Namespace) -> None:
     if cost["cap_usd"] is not None and cost["priced"] is not False:  # an unpriced spend leaves no remainder to state
         cost["remaining_usd"] = round(cost["cap_usd"] - cost["spent_usd"], 6)
     partial = payload.get("partial")
-    status = "complete" if partial is None else ("budget_stopped" if partial["reason"] == "spend_cap" else "partial")
+    status = "complete" if partial is None else ("budget_stopped" if partial["reason"] in ("spend_cap", "call_cap") else "partial")
     cli_output.emit_leaf(
         "skill routing", payload, status=status, reason=partial and partial["message"],
         subjects=[{"subject": skill, "verdict": None}],

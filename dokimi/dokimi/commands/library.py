@@ -11,7 +11,7 @@ products serve which user problems) comes from intents.yaml.
 from __future__ import annotations
 
 import argparse
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 
 def _load_custom(cls, flag: str, value):
@@ -48,7 +48,7 @@ def _load_custom(cls, flag: str, value):
     return loaded
 
 
-def _load_registry(args):
+def load_registry(args):
     """The registry for the `benchmark` commands: the same InputError as `_load_registry_checked`."""
     return _load_registry_checked(args)
 

@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Mapping
 from dokimi.eval.arm_summary import TOOL_COUNTS
 from dokimi.records import ASK, read
 from dokimi.report import fmt
+from dokimi.report.arms_pairs import pairs_note_lines, shown_mean
 from dokimi.report.stop_note import stop_note
 
 
@@ -198,11 +199,12 @@ def render_arms_report(data: Dict[str, Any]) -> str:
         lines.append("| --- | ---: | ---: | ---: | ---: |")
         for arm in arms:
             stats = summary["per_arm"].get(arm, {})
-            avg = stats.get("avg_aggregate")
+            avg, n = shown_mean(arm, stats, baseline)
             delta = stats.get("delta_vs_baseline")
             delta_s = "(baseline)" if arm == baseline else fmt.signed(delta)
-            lines.append(f"| `{arm}` | {fmt.fixed(avg)} | {delta_s} | {stats.get('n', 0)} | {stats.get('errors', '—')} |")
+            lines.append(f"| `{arm}` | {fmt.fixed(avg)} | {delta_s} | {n} | {stats.get('errors', '—')} |")
         lines.append("")
+        lines.extend(pairs_note_lines(summary["per_arm"], baseline))
         lines.extend(_significance_lines(summary, arms, baseline))
         lines.extend(_interaction_lines(summary))
         lines.extend(_ask_block(summary, arms))

@@ -19,7 +19,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import NoReturn
 
-from dokimi.commands.novelty_routing_report import _partial_destinations, stop_partial
+from dokimi.commands.novelty_routing_report import partial_destinations, stop_partial
 
 
 def partial_destination(out: Path) -> Path:
@@ -29,7 +29,7 @@ def partial_destination(out: Path) -> Path:
     ``out`` resolves to (a symlinked ``out``, dangling or not) is passed over: the save of ``out``
     would land in it. The names are compared by :func:`_resolved`'s key, case and Unicode form aside."""
     target = _resolved(out)
-    return next(p for p in _partial_destinations(Path(out)) if _resolved(p) != target)
+    return next(p for p in partial_destinations(Path(out)) if _resolved(p) != target)
 
 
 def _resolved(path: Path) -> str:
@@ -44,7 +44,7 @@ def fresh_partial_destination(out: Path) -> Path:
     its ``--out`` spelling. A name that is the file ``out`` resolves to is passed over as in
     :func:`partial_destination`."""
     target = _resolved(out)
-    return next(p for p in _partial_destinations(Path(out))
+    return next(p for p in partial_destinations(Path(out))
                 if _resolved(p) != target and not os.path.lexists(p))
 
 
@@ -52,7 +52,7 @@ def partial_write(out: Path, write: Callable[[Path], object]) -> Path:
     """Run ``write`` on the first sidecar beside ``out`` that takes a partial result. A read-only
     file that holds one refuses the write, and is passed over for the next name, as the routing
     report's save does; a new file that is refused is raised."""
-    for dest in _partial_destinations(Path(out)):
+    for dest in partial_destinations(Path(out)):
         try:
             write(dest)
         except PermissionError:
@@ -92,6 +92,7 @@ def replay_hint(reason: str = "spend_cap") -> str:
     if response_cache_active():
         rerun = ("a higher --max-usd" if reason == "spend_cap"
                  else "the error fixed," if reason == "permanent_error"
+                 else "a higher --max-calls" if reason == "call_cap"
                  else "the model priced, or without --max-usd,")
         return (f". Rerun with {rerun} and the same {RESPONSE_CACHE_ENV}: the calls "
                 "already paid for replay at $0 (a cut-off or unusable reply is asked again)")
@@ -209,7 +210,7 @@ def run_estimate(args: argparse.Namespace, settings, text: str, estimate_usd) ->
     from dokimi.novelty import cost
     from dokimi.novelty.measure import parse_arms
     from dokimi.novelty.spans import segment
-    from dokimi.utils import InputError
+    from dokimi.files import InputError
 
     try:
         arms = parse_arms(args.arms)

@@ -23,7 +23,7 @@ from dokimi import records
 from dokimi.artifacts import ENVELOPE_KEYS
 from dokimi.commands._output import exit_on_unwritable
 from dokimi.eval.judge_context import PROTOCOL_MIXED
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 
 def _read_json(path) -> Any:
@@ -47,7 +47,7 @@ def _canonical(value: Any) -> Any:
 def _content_digest(data: Any) -> str:
     """Digest of the parsed JSON, so one run re-serialized (whitespace, key order, 95 vs 95.0) counts once.
 
-    The top-level run envelope (``run_id``, ``dokimi_version``) names the process that saved the file,
+    The top-level run envelope (``run_id``, ``dokimi_version``, ``dokimi_commit``) names the process that saved the file,
     not what it holds, so it is left out: one run saved again by another process counts once too.
     """
     if isinstance(data, dict):
@@ -224,7 +224,7 @@ def _exit_unless_metadata_shaped(run, path) -> None:
 
 def cmd_eval_headroom(args: argparse.Namespace) -> None:
     from dokimi.artifacts import ArtifactValidationError, save_artifact
-    from dokimi.eval.headroom import format_table, headroom, repeated_ids
+    from dokimi.eval.headroom import DEFAULT_MIN_GAP, format_table, headroom, repeated_ids
 
     if args.output is not None and _names_a_directory(args.output):
         # A directory has no file name for save_artifact's sibling paths ("." has an empty name), and
@@ -264,7 +264,7 @@ def cmd_eval_headroom(args: argparse.Namespace) -> None:
     _exit_on_conflicting_questions(runs, inputs)
     try:
         result = headroom(runs, no_skill_arm=args.no_skill_arm, ceiling=args.ceiling,
-                          floor=args.floor, min_reps=args.min_reps)
+                          floor=args.floor, min_reps=args.min_reps, min_gap=getattr(args, "min_gap", DEFAULT_MIN_GAP))
     except ValueError as e:
         raise InputError(str(e)) from e
     result["inputs"] = inputs
@@ -280,11 +280,11 @@ def cmd_eval_headroom(args: argparse.Namespace) -> None:
 
 
 def register_eval(eval_sub, positive_int) -> None:
-    from dokimi.eval.headroom import DEFAULT_CEILING, DEFAULT_FLOOR, DEFAULT_MIN_REPS
+    from dokimi.eval.headroom import DEFAULT_CEILING, DEFAULT_FLOOR, DEFAULT_MIN_GAP, DEFAULT_MIN_REPS
 
     h = eval_sub.add_parser(
         "headroom",
-        help="Flag arms items with no headroom: no-skill ceiling, all-zero floor, provisional reps")
+        help="Flag arms items with no headroom: no-skill ceiling, all-zero floor, no gap over no-skill, provisional reps")
     h.add_argument("arms", nargs="+", help="arms.v1 JSON, one per repetition of the question set")
     h.add_argument("--baseline-arm", default=None, dest="no_skill_arm",
                    help="Arm read as the no-skill control (default: the baseline the runs declare)")
@@ -292,6 +292,9 @@ def register_eval(eval_sub, positive_int) -> None:
                    help=f"Flag an item when the no-skill arm scores at least this, 0-1 (default {DEFAULT_CEILING})")
     h.add_argument("--floor", type=float, default=DEFAULT_FLOOR,
                    help=f"Flag an item when every arm scores at most this, 0-1 (default {DEFAULT_FLOOR})")
+    h.add_argument("--min-gap", type=float, default=DEFAULT_MIN_GAP, dest="min_gap",
+                   help="Flag an item no_gap when no arm beats the no-skill arm by this much, 0-1; "
+                        f"0 turns it off (default {DEFAULT_MIN_GAP})")
     h.add_argument("--min-reps", type=positive_int, default=DEFAULT_MIN_REPS, dest="min_reps",
                    help=f"Items with fewer runs than this are provisional (default {DEFAULT_MIN_REPS})")
     h.add_argument("--out", dest="output", default=None, help="headroom.v1 JSON to write")

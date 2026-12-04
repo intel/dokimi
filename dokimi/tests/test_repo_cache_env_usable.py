@@ -11,7 +11,7 @@ import subprocess
 import pytest
 
 from dokimi import cli
-from dokimi.commands.repo import _cache_dir
+from dokimi.commands._shared import cache_dir_from_args
 from tests.cli_refusal import refusal
 
 CLOSING = "pass a directory the repository clones can be cached in"
@@ -117,10 +117,10 @@ def test_a_bad_cache_dir_flag_is_still_named_when_the_variable_is_set(tmp_path, 
 def test_cache_dir_returns_a_good_variable_and_an_empty_one_counts_as_unset(tmp_path, monkeypatch):
     args = argparse.Namespace(cache_dir=None)
     monkeypatch.setenv("DOKIMI_REPO_CACHE", "")
-    assert _cache_dir(args) is None
+    assert cache_dir_from_args(args) is None
     monkeypatch.setenv("DOKIMI_REPO_CACHE", str(tmp_path))
-    assert _cache_dir(args) == tmp_path
-    assert _cache_dir(argparse.Namespace(cache_dir="")) == tmp_path
+    assert cache_dir_from_args(args) == tmp_path
+    assert cache_dir_from_args(argparse.Namespace(cache_dir="")) == tmp_path
     monkeypatch.setenv("DOKIMI_REPO_CACHE", str(tmp_path / "new" / "deeper"))
-    assert _cache_dir(args) == tmp_path / "new" / "deeper"
+    assert cache_dir_from_args(args) == tmp_path / "new" / "deeper"
     assert not (tmp_path / "new").exists()

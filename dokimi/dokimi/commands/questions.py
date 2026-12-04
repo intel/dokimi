@@ -9,14 +9,16 @@ import argparse
 import hashlib
 import sys
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Callable, Dict, Optional, Union
 
 from dokimi import cli_flags
 from dokimi.cli_model_ref import add_model_flag
 from dokimi.llm import ANSWER_PROVIDERS, CALLER_CHOICES
 from dokimi.commands._output import exit_on_rejected, exit_on_unwritable
 from dokimi.defaults import DEFAULT_GENERATOR_MODEL, DEFAULT_GENERATOR_PROVIDER
-from dokimi.utils import InputError, key_bytes, read_json_input, warn_recorded_self_judge
+from dokimi.files import InputError, read_json_input
+from dokimi.digest import key_bytes
+from dokimi.model_names import warn_recorded_self_judge
 
 
 def _load_questions_json(path: str):
@@ -270,17 +272,67 @@ def print_validation_stats(stats: Dict[str, Any]) -> None:
         print(f"  ⚠ Deduplication did NOT run{reason} — duplicates were kept")
 
 
+LABEL_SHARE = 0.25
+_DOC_TEXT_CAP = 20_000_000  # mutation-ok[bump-int]: a cap one character larger stops the read at the same file
+
+
+def _local_doc_text(doc_source: Optional[str]) -> Optional[str]:
+    """The text of a ``local:<path>`` doc source (lower-cased), or None for any other source and whenever the text
+    is not the whole of what the generator could read: the files are the ones ``LocalMarkdownClient`` reads (regular
+    files, its suffixes and size limit), and none found, one unreadable or a total past the cap is None."""
+    if not doc_source or not doc_source.startswith("local:"):
+        return None
+    from dokimi.mcp import MCPConnectionError
+    from dokimi.mcp.local_markdown import LocalMarkdownClient
+
+    root = Path(doc_source[len("local:"):]).expanduser()
+    try:
+        # a single file is read whatever its suffix, as the label may sit in any file the user pointed at
+        paths = [root] if root.is_file() else LocalMarkdownClient(root)._collect_files()
+        paths = sorted(paths)
+        if not paths or sum(p.stat().st_size for p in paths) > _DOC_TEXT_CAP:
+            return None
+        return "\n".join(p.read_text(encoding="utf-8", errors="replace").lower() for p in paths)
+    except (OSError, MCPConnectionError):
+        return None
+
+
+def label_overuse_warning(label: str, questions: list, *, subject: str,
+                          doc_text: Union[None, str, Callable[[], Optional[str]]]) -> Optional[str]:
+    """A warning when the product label reads as a thing to ask about: it is in more than a quarter of the questions
+    and the docs never name it. ``doc_text`` None (docs not read locally, or not read in full) warns about
+    nothing; a callable is called only once the label share is over the limit. Returns None when nothing is wrong."""
+    texts = [str((q.get("text") or q.get("question") or "") if isinstance(q, dict) else q) for q in questions]
+    if not texts:
+        return None
+    needle = label.strip().lower()
+    hits = sum(needle in t.lower() for t in texts)
+    if hits / len(texts) <= LABEL_SHARE:
+        return None
+    if callable(doc_text):
+        doc_text = doc_text()
+    if doc_text is None or needle in doc_text:
+        return None
+    hint = ("" if subject != label else
+            "; pass --product-description with what the docs cover (e.g. \"NumPy and scikit-learn on Intel Xeon\")")
+    return (f"{hits} of {len(texts)} questions name {label!r}, which the docs never mention: the generator took the "
+            f"label for a real package{hint}")
+
+
 def cmd_questions_generate(args: argparse.Namespace) -> None:
     """Generate questions from personas and seed topics."""
-    from dokimi.commands.answers import _load_runtime_config
+    from dokimi.commands._shared import load_runtime_config
     from dokimi.questions import RagasSeedExtractor, QuestionGenerator, QuestionValidator
 
-    config = _load_runtime_config()
+    config = load_runtime_config()
 
     _product_config = (config.get("products") or {}).get(args.product, {})
     _retrieval_cfg = config.get("retrieval") or {}
     if args.top_k is None:
         args.top_k = _retrieval_cfg.get("top_k", 3)
+
+    # The prompts name the subject: the description when given, else the product label (#G-014)
+    subject = getattr(args, "product_description", None) or args.product
 
     # Load personas
     personas = _load_personas(args.personas)
@@ -315,11 +367,14 @@ def cmd_questions_generate(args: argparse.Namespace) -> None:
             raise InputError(str(exc)) from exc
 
         # Keyed on the source as in the pipeline: a registered product has one library id for every source.
-        source_key = hashlib.sha256(key_bytes(doc_source)).hexdigest()[:16]
+        # A description is part of the key: a rerun with another one must not get the topics of the label back.
+        described = getattr(args, "product_description", None)
+        source_key = hashlib.sha256(
+            key_bytes(doc_source) + (b"\0" + key_bytes(described) if described else b"")).hexdigest()[:16]
         extractor = RagasSeedExtractor(mcp_client=mcp_client, cache_dir=Path(".cache/topics") / source_key)
         topics = extractor.extract_topics(
             library_id=library_id,
-            library_name=args.product,
+            library_name=subject,
             max_topics=20
         )
         print(f"✓ Extracted {len(topics)} seed topics")
@@ -329,7 +384,7 @@ def cmd_questions_generate(args: argparse.Namespace) -> None:
     generator = QuestionGenerator(model=args.model, provider=args.provider)
 
     questions = generator.generate_questions(
-        library_name=args.product,
+        library_name=subject,
         personas=personas,
         topics=topics,
         questions_per_topic=args.count
@@ -347,7 +402,7 @@ def cmd_questions_generate(args: argparse.Namespace) -> None:
             embedding_provider=args.embeddings,
         )
 
-        questions, stats = validator.validate_and_dedupe(args.product, questions)
+        questions, stats = validator.validate_and_dedupe(subject, questions)
 
         print_validation_stats(stats)
 
@@ -361,6 +416,12 @@ def cmd_questions_generate(args: argparse.Namespace) -> None:
         sys.exit(1)
 
     print(f"\n✅ Saved {len(questions)} questions to {output_path}")
+    warning = label_overuse_warning(args.product, questions, subject=subject,
+                                    doc_text=lambda: _local_doc_text(getattr(args, "doc_source", None)))
+    if warning:
+        print(f"warning: {warning}", file=sys.stderr)
+    print("note: these questions have no grading block, so `eval leak` cannot check them; bring expected "
+          "answers in with `eval import` first")
 
 
 def register(eval_sub, positive_int) -> None:
@@ -371,6 +432,9 @@ def register(eval_sub, positive_int) -> None:
     # questions generate
     gen_q_p = questions_sub.add_parser("generate", help="Generate questions from personas and topics")
     gen_q_p.add_argument("--product", required=True, help="Product name (e.g., oneTBB)")
+    gen_q_p.add_argument("--product-description", default=None, dest="product_description",
+                         help="What the docs cover, named in the generation prompts in place of --product "
+                              "(use when --product is a label, not a package name)")
     gen_q_p.add_argument("--personas", required=True, help="Path to personas JSON file")
     cli_flags.add(gen_q_p, "output", "--out", dest="output", default=None, help="Output file (default: questions/{product}.json)")
     gen_q_p.add_argument("--topics", default=None, help="Optional: path to topics JSON (auto-extracted if not provided)")
@@ -422,9 +486,10 @@ def register(eval_sub, positive_int) -> None:
                              help="Print report only, do not write output file")
     refine_q_p.add_argument("--fill-gaps", action="store_true", dest="fill_gaps",
                              help="Use LLM to generate questions for under-represented difficulty levels")
-    refine_q_p.add_argument("--fill-model", default=DEFAULT_GENERATOR_MODEL, dest="fill_model")
+    refine_q_p.add_argument("--fill-model", default=DEFAULT_GENERATOR_MODEL, dest="fill_model",
+                             help="Model that writes the questions for --fill-gaps")
     refine_q_p.add_argument("--fill-provider", default=DEFAULT_GENERATOR_PROVIDER, dest="fill_provider",
-                             choices=["openai", "anthropic", "google"])
+                             choices=["openai", "anthropic", "google"], help="Provider for --fill-model")
     refine_q_p.set_defaults(func=cmd_questions_refine)
 
     # questions review (was panel-review)
@@ -437,6 +502,7 @@ def register(eval_sub, positive_int) -> None:
     add_model_flag(
         panel_q_p, "--model", dest="model", provider_dest="provider",
         providers=ANSWER_PROVIDERS, default_model=DEFAULT_GENERATOR_MODEL, default_provider=DEFAULT_GENERATOR_PROVIDER,
+        help="Model the panel reviewers run on",
     )
     panel_q_p.add_argument("--reviewers", default=None,
                             help="Comma-separated reviewers (default: domain_expert,user_advocate,qa_engineer)")

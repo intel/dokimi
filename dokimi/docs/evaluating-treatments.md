@@ -126,6 +126,9 @@ python cli.py arms plugin-delta \
   --out results/arms/oneTBB-caveman-delta.json
 ```
 
+`--baseline baseline:NAME` reads the `arms.v1` artifact of the run a
+[runs baseline](runs.md#reading-a-baseline-baselinename) points to.
+
 The command writes a `plugin_delta.v1` artifact plus a Markdown report with
 judge-score deltas, token/cost deltas, and answer-length deltas. It refuses
 confounded comparisons where model, provider, harness, arms, baseline arm, or
@@ -671,9 +674,10 @@ transcript's `Skill` calls, and the output's `skill_selection_summary` is scored
 same code as the `skill-catalog:` arm, one column per trial. `max_turns_hit` counts every run
 that ended on `--max-turns`, whether or not it had called a `Skill` (one that had keeps that
 call as its choice and is scored as a load), and `max_turns_no_load` counts only those without a
-`Skill` call, which are scored as no load: the runs the cap may have affected. No run is repeated
+`Skill` call, which are scored as no load: the runs the cap may have affected. When more than 10% of all runs are of that kind, `status` is
+`suspect: turn limit` and a warning asks for a higher `--max-turns` (default 8). No run is repeated
 with more turns, so neither count shows whether the cap changed a result. The command exits 1 when Claude Code
-did not list a catalog skill (`not_listed`; `status` is then `invalid: skill not listed`, and the labelled results are still written). When no run listed any skill, `not_listed`
+did not list a catalog skill (`not_listed`; `status` is then `invalid: skill not listed`, and the labelled results are still written). A skill in a top-level directory of another name that Claude Code lists by that directory's name is offered: it is not in `not_listed`, it is recorded in `listed_as_folder` (skill to directory name) with a warning, and a load under the directory's name is scored as a load of the skill. A nested skill, or a directory named like another catalog skill, is not an alias. When no run listed any skill, `not_listed`
 stays empty and a warning on stderr says it was not checked. A trigger set with no
 labelled query exits 2 before any run. Before the labelled queries, one explicit run
 (`Use the <skill> skill.`, for the `--target` skill or the alphabetically first skill name of the
@@ -881,6 +885,12 @@ python cli.py eval headroom run1/arms.json run2/arms.json run3/arms.json \
   `--floor`, and at least one arm other than the no-skill arm scored. Default 0. An arm no run scored is
   left out of this test and listed in the item's `unscored_arms`; the no-skill arm alone at zero
   is not a floor.
+- **no gap** (`no_gap: true`, beside `flag`, shown as `no_gap` in the table): the item is neither, the
+  no-skill arm and another arm scored it, and no arm's mean beats the no-skill arm's by `--min-gap`
+  (0-1, default 0.05). A judge rarely gives a baseline 0.9, so on a judge-graded set the ceiling can flag
+  nothing while the skill arm sits level with the baseline; this rule names those items. It measures
+  the absence of an improvement, so an arm that scores below the baseline is `no_gap` too: read the scores. `--min-gap 0`
+  turns it off.
 - **provisional**: fewer than `--min-reps` runs scored the item with its no-skill arm (the
   reps are those runs, less the cached repeats described below). Default 3. A file gives each item zero or one rep (zero when its
   no-skill arm was not scored in that file), so one file alone makes every item provisional at the

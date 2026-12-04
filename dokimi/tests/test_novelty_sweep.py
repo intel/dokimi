@@ -15,7 +15,7 @@ from dokimi.novelty.sweep import (
     ALL, UNASSIGNED, group_stats, load_strata, make_row, measured_fields, new_share,
     read_rows, resumable, stratum_of, summarize, summary_lines,
 )
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 SETTINGS = {"max_atoms": 120}
 
@@ -161,17 +161,27 @@ def test_resumable_keeps_only_measured_rows_for_the_same_skill_digest_settings_a
     assert resumable(prior, selected, {"max_atoms": 90}, "1.0") == []
 
 
-def test_group_stats_bootstraps_the_new_share_and_flips_the_interval_for_the_known_share():
+def test_group_stats_gives_the_new_share_a_t_interval_and_flips_it_for_the_known_share():
     rows = [_ok("a", 0.2), _ok("b", 0.4), _ok("c", 0.6)]
     stats = group_stats(rows, resamples=300)
     assert stats["n"] == 3
     assert stats["new_lenient"]["mean"] == pytest.approx(0.4, abs=1e-3)
+    # Three skills: the interval is wider than their range 0.2-0.6, and the lower end is clipped at 0.
+    assert stats["new_lenient"]["method"] == "student_t"
+    assert (stats["new_lenient"]["lo"], stats["new_lenient"]["hi"]) == (0.0, pytest.approx(0.8968, abs=1e-4))
+    assert (stats["new_strict"]["lo"], stats["new_strict"]["hi"]) == (pytest.approx(0.0032, abs=1e-4),
+                                                                      pytest.approx(0.9968, abs=1e-4))
     known, new = stats["known_lenient"], stats["new_lenient"]
     assert known["mean"] == pytest.approx(1 - new["mean"], abs=1e-3)
     assert known["lo"] == pytest.approx(1 - new["hi"], abs=1e-3)
     assert known["hi"] == pytest.approx(1 - new["lo"], abs=1e-3)
     assert stats["usd"] == pytest.approx(0.3)
     assert stats["median_tokens"] == 800
+
+
+def test_group_stats_has_no_strict_interval_when_no_row_has_a_strict_share():
+    rows = [dict(_ok("a", 0.2), new_strict=None), dict(_ok("b", 0.4), new_strict=None)]
+    assert group_stats(rows)["new_strict"] is None
 
 
 def test_summarize_counts_every_status_but_measures_only_ok_rows():

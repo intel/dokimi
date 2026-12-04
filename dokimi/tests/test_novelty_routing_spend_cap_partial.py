@@ -511,12 +511,12 @@ def test_a_partial_run_whose_out_name_holds_an_undecodable_byte_is_saved(tmp_pat
 
 @pytest.mark.skipif(os.name != "posix", reason="a non-UTF-8 file name is POSIX")
 def test_a_long_out_name_with_undecodable_bytes_is_shortened_within_name_max(tmp_path):
-    from dokimi.commands.novelty_routing_report import _partial_destinations
+    from dokimi.commands.novelty_routing_report import partial_destinations
 
     name_max = os.pathconf(tmp_path, "PC_NAME_MAX")
     out = tmp_path / (os.fsdecode(b"\xff" * (name_max - len(".json"))) + ".json")
     out.write_text('{"status": "ok"}', encoding="utf-8")
-    name = next(_partial_destinations(out)).name
+    name = next(partial_destinations(out)).name
     assert len(os.fsencode(name)) <= name_max
     assert os.fsencode(name).startswith(b"\xff\xff") and name.endswith(".partial.json")
 
@@ -620,11 +620,11 @@ def test_a_name_limit_too_small_for_a_sidecar_name_is_an_error_not_a_hang(tmp_pa
 
 @pytest.mark.skipif(not hasattr(os, "pathconf"), reason="NAME_MAX is POSIX")
 def test_a_second_long_name_partial_save_goes_to_the_next_numbered_shortened_name(tmp_path):
-    from dokimi.commands.novelty_routing_report import _partial_destinations
+    from dokimi.commands.novelty_routing_report import partial_destinations
 
     out = tmp_path / ("x" * (os.pathconf(tmp_path, "PC_NAME_MAX") - len(".json")) + ".json")
     out.write_text('{"status": "ok"}', encoding="utf-8")
-    names = _partial_destinations(out)
+    names = partial_destinations(out)
     first = next(names)
     first.write_text('{"status": "ok"}', encoding="utf-8")  # a finished result there: taken
     second = next(names)
@@ -646,13 +646,13 @@ def test_a_short_out_at_a_small_name_limit_still_saves_its_partial_result(tmp_pa
 
 
 def test_a_stem_that_fits_its_unnumbered_sidecar_keeps_it_and_its_numbered_ones_fit(tmp_path, monkeypatch):
-    from dokimi.commands.novelty_routing_report import _partial_destinations
+    from dokimi.commands.novelty_routing_report import partial_destinations
 
     monkeypatch.setattr(os, "pathconf", lambda *args: 255, raising=False)
     stem = "x" * 240
     out = tmp_path / f"{stem}.json"
     out.write_text('{"status": "ok"}', encoding="utf-8")
-    names = _partial_destinations(out)
+    names = partial_destinations(out)
     first = next(names)
     first.write_text('{"status": "ok"}', encoding="utf-8")  # a finished result there: taken
     second = next(names)
@@ -899,3 +899,19 @@ def test_skill_routing_json_stopped_by_the_cap_prints_one_document_and_exits_3(
     document = json.loads(shown.out)  # one document: a second one would not parse
     assert document["status"] == "budget_stopped"
     assert shown.err.count("The partial result, 2 of 3 model calls") == 1
+
+
+def test_skill_routing_reports_a_call_cap_stop_as_budget_stopped(tmp_path, monkeypatch, capsys):
+    from dokimi import cli, llm
+
+    provider = llm.FakeAdapter(respond=lambda request: '{"pick": 1}', usage=UsageRecord(cost_usd=None))
+    queries = tmp_path / "q.json"
+    queries.write_text(json.dumps(QUERIES), encoding="utf-8")
+    monkeypatch.setattr("sys.argv", [
+        "dokimi", "skill", "routing", _skill(tmp_path, "a", "profile a binary with perf"),
+        "--competitors", _skill(tmp_path, "b", "tune a database"), "--queries", str(queries),
+        "--model", "claude-cli/sonnet", "--out", str(tmp_path / "routing.json"), "--max-calls", "2", "--json"])
+    with llm.use_adapter(provider), pytest.raises(SystemExit) as stop:
+        cli.main()
+    assert stop.value.code == 3 and len(provider.requests) == 2
+    assert json.loads(capsys.readouterr().out)["status"] == "budget_stopped"

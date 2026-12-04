@@ -19,7 +19,7 @@ from tests.cli_refusal import refusal
 from dokimi import llm, llm_cli, process
 from dokimi.metrics.usage import UsageRecord
 from dokimi.process import FakeRunner, reply
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 
 def _ok(text: str = "PONG", **over) -> str:
@@ -979,7 +979,7 @@ def test_benchmark_preflight_exit_status_follows_the_cli_login(monkeypatch, tmp_
             return ProductEntry(key="onetbb", name="oneTBB", description="TBB", doc_sources=["local:docs"])
 
     monkeypatch.setenv("OPENAI_API_KEY", "test")
-    monkeypatch.setattr(benchmark, "_load_registry", lambda args: Registry())
+    monkeypatch.setattr(benchmark, "load_registry", lambda args: Registry())
     monkeypatch.setattr("dokimi.mcp.factory.create_doc_source_client", lambda doc_source: object())
     monkeypatch.setattr(process, "run", _auth_runner(status))
     args = build_parser().parse_args([

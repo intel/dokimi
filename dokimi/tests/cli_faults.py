@@ -50,6 +50,7 @@ NOT_PATHS: set[tuple[str, str]] = {
     ("arms matrix-run", "--arm"),
     ("arms run", "--arm"),
     ("report eval", "--name"),
+    ("runs export", "run"),
     ("skill novelty analyze", "--model"),
     ("tasks run", "--command-template"),
     ("tasks run", "--tasks"),
@@ -185,7 +186,9 @@ def _is_path(command: str, action: argparse.Action) -> bool:
         return True
     if action.type in (int, float) or getattr(action.type, "__name__", "") in {"positive_int", "float", "int"}:
         return False
-    if action.type is Path or str(action.metavar).upper() in {"FILE", "PATH", "DIR", "DIRECTORY", "DIR...", "JSON", "YAML", "TOML", "JSONL"}:
+    # `baseline:NAME|FILE` is a path when one of its alternatives is.
+    metavars = {part.upper() for part in str(action.metavar).split("|")}
+    if action.type is Path or metavars & {"FILE", "PATH", "DIR", "DIRECTORY", "DIR...", "JSON", "YAML", "TOML", "JSONL"}:
         return True
     if _name_words(action) & _NAME_WORDS:
         return True

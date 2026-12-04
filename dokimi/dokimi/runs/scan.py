@@ -26,12 +26,15 @@ from typing import Mapping
 
 from dokimi.artifacts import INPUT_KINDS, is_run_id
 from dokimi.runs.kinds import FIELDS, VERSION_KINDS, read_field
-from dokimi.utils import InputError, is_symlink_loop
+from dokimi.files import InputError, is_symlink_loop
 
 ENV_VAR = "DOKIMI_RUNS_DIR"
 DEFAULT_ROOT = Path("results")
 #: The baseline pointers (:mod:`dokimi.runs.baseline`): not artifacts, so the scan does not walk it.
 BASELINE_POINTERS = ".baselines"
+#: A run ``runs import`` is writing beside its place (:mod:`dokimi.runs.bundle`), renamed into it
+#: once whole: not walked, so no reader sees part of a run. A run's own name never starts with ".".
+IMPORT_STAGING = re.compile(r"\.[^/]+\.[0-9a-f]{8}\.import")
 #: ``save_artifact`` writes ``{"schema_version": "<kind>.vN", ...`` with ``indent=2``.
 HEAD_BYTES = 256
 _HEAD = re.compile(rb'\A\s*\{\s*"schema_version"\s*:\s*"([^"\\\x00-\x1f]{1,100})"')
@@ -65,7 +68,7 @@ class RunsRoot:
     def exists(self) -> bool:
         """True when the root is a directory; False when the default root is not there yet.
 
-        Raises :class:`~dokimi.utils.InputError` when ``DOKIMI_RUNS_DIR`` names a missing path,
+        Raises :class:`~dokimi.files.InputError` when ``DOKIMI_RUNS_DIR`` names a missing path,
         when the root is something other than a directory, or when it cannot be looked up.
         """
         named = plain(f"{ENV_VAR}={self.path}" if self.from_env else str(self.path))
@@ -89,7 +92,7 @@ def runs_root(environ: Mapping[str, str] | None = None) -> RunsRoot:
 
 
 def existing_root() -> RunsRoot:
-    """The runs root, which must exist. Raises :class:`~dokimi.utils.InputError` otherwise."""
+    """The runs root, which must exist. Raises :class:`~dokimi.files.InputError` otherwise."""
     root = runs_root()
     if not root.exists():
         raise InputError(f"no runs root: {plain(root.path.as_posix())}/ does not exist "
@@ -203,8 +206,19 @@ def plain(text: str) -> str:
 def head_version(path: Path) -> str | None:
     """The ``schema_version`` a file opens with, read from its first bytes; ``None`` if none."""
     with open(path, "rb") as fh:
-        match = _HEAD.match(fh.read(HEAD_BYTES))
+        return leading_version(fh.read(HEAD_BYTES))
+
+
+def leading_version(head: bytes) -> str | None:
+    """The ``schema_version`` that ``head`` opens with within its first :data:`HEAD_BYTES`; ``None`` if none."""
+    match = _HEAD.match(head[:HEAD_BYTES])
     return match.group(1).decode("utf-8", errors="replace") if match else None
+
+
+def artifact_version(name: str, head: bytes) -> str | None:
+    """The ``schema_version`` :func:`scan` reads a file named ``name`` that opens with ``head`` as, or
+    ``None`` when it skips the file (by its name, or bytes that do not open with one)."""
+    return None if _skip_reason(name) else leading_version(head)
 
 
 def load_document(path: Path, version: str) -> dict:
@@ -313,8 +327,9 @@ def newest_first(artifacts: list[Artifact]) -> list[Artifact]:
 
 
 def scan(root: Path) -> ScanResult:
-    """Every artifact under ``root`` (a directory), newest first. Symlinked directories are not
-    walked, and a file symlink is read only when it resolves inside the root."""
+    """Every artifact under ``root`` (a directory), newest first. Symlinked directories, the root's
+    ``.baselines`` and the runs an import is still writing are not walked, and a file symlink is read
+    only when it resolves inside the root."""
     result = ScanResult(root=root)
     real_root = os.path.realpath(root)
 
@@ -327,7 +342,7 @@ def scan(root: Path) -> ScanResult:
         linked = {d for d in dirnames if is_link(base / d)}
         result.skipped["linked_directory"] += len(linked)
         dirnames[:] = sorted(d for d in dirnames if d not in linked
-                             and not (d == BASELINE_POINTERS and base == root))
+                             and not (base == root and (d == BASELINE_POINTERS or IMPORT_STAGING.fullmatch(d))))
         for name in sorted(filenames):
             _scan_file(result, base / name, real_root)
     result.artifacts = newest_first(result.artifacts)
