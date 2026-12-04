@@ -490,6 +490,9 @@ deterministic checks on it; `dokimi memory lint`. Guide: [memory.md](memory.md).
   consistency --arm`, the session paths of `trace prefilter`, `skill novelty ground --header` and
   `--shared-lib`). It matches as `glob.glob(pattern, recursive=True)` does, sorted, but a directory the pattern
   has to list and cannot raises its `OSError` where `glob` skips it; the commands turn that into an `InputError`.
+  `match_posix_glob(pattern, path)` is the match of a manifest glob, a `{a,b}` brace listing alternatives.
+- `dokimi/brace_alternatives.py` — `expand(path)`, the alternatives a comma brace spells (at most 16), shared by
+  that match and by the repository scan's path claims (`dokimi/repos/l0/braces.py`).
 - `dokimi/llm.py` — the entry point for LLM calls. `LLM` (one model at one provider:
   `complete`/`ask`/`chat`, retry, the response cache, usage) sits on one
   adapter seam: `LiteLLMAdapter` in production, `FakeAdapter` in tests (the

@@ -8,10 +8,13 @@ from __future__ import annotations
 
 import errno
 import fnmatch
+import functools
 import os
 import re
 import stat
 from collections.abc import Callable, Iterator
+
+from dokimi.brace_alternatives import expand as expand_braces, pairs as brace_pairs
 
 _MAGIC = re.compile(r"[*?\[]")
 #: Errors of a path that is not there (or not a directory, or a link that loops): ``glob`` lists nothing for it too.
@@ -140,12 +143,35 @@ def match_posix_glob(pattern: str, path: str) -> bool:
     """Match a root-relative POSIX path against a ``**``-aware glob.
 
     ``*`` and ``?`` stay inside one path segment; ``**/`` matches zero or more
-    directories, so ``**/AGENTS.md`` also matches a root ``AGENTS.md``.
+    directories, so ``**/AGENTS.md`` also matches a root ``AGENTS.md``. A closed brace with a comma lists
+    alternatives (``src/{a,b}.h``, nested ones too, an empty one included); a brace with no comma, or no closing
+    ``}``, is literal. Past :data:`~dokimi.brace_alternatives.MAX_ALTERNATIVES` alternatives each outermost
+    comma brace is read as ``*``, as the repository scan reads a code span.
     """
     return _glob_regex(pattern).fullmatch(path) is not None
 
 
+@functools.lru_cache(maxsize=1024)  # mutation-ok[bump-int]: the size bounds the cache, it changes no match
 def _glob_regex(pattern: str) -> re.Pattern[str]:
+    alts = expand_braces(pattern) or [_starred(pattern)]  # no alternatives: no comma brace (nothing to star) or too many
+    return re.compile("|".join(f"(?:{_segment_regex(alt)})" for alt in alts))
+
+
+def _starred(pattern: str) -> str:
+    """``pattern`` with each outermost closed brace that holds a comma read as ``*``."""
+    closed = brace_pairs(pattern)
+    out, i = [], 0
+    while i < len(pattern):
+        if i in closed and "," in pattern[i:closed[i]]:
+            out.append("*")
+            i = closed[i] + 1
+        else:
+            out.append(pattern[i])
+            i += 1
+    return "".join(out)
+
+
+def _segment_regex(pattern: str) -> str:
     out, i = [], 0
     while i < len(pattern):
         if pattern.startswith("**/", i):
@@ -163,4 +189,4 @@ def _glob_regex(pattern: str) -> re.Pattern[str]:
         else:
             out.append(re.escape(pattern[i]))
             i += 1
-    return re.compile("".join(out))
+    return "".join(out)
