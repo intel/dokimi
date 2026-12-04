@@ -13,7 +13,7 @@ import tempfile
 from pathlib import Path
 
 from dokimi import cli_flags
-from dokimi.utils import InputError
+from dokimi.files import InputError
 from dokimi.repos.sign_in import add_flag as add_preflight_flag, apply_flag as apply_preflight_flag
 
 DEFAULT_BUDGET = 0.10  # USD per scenario, for a harness whose invoke passes {budget}

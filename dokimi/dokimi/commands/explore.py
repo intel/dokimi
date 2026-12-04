@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import NoReturn
 
 from dokimi import cli_flags
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 _TASKS_ROOT_HELP = (
     "Directory of exploration task YAML files (default: data/explore_tasks of a "
@@ -183,7 +183,7 @@ def register(sub, positive_int) -> None:
                   "(default: oracle,empty)")
     run_p.add_argument("--baseline-arm", default=None,
                        help="Baseline arm for deltas. Deltas are omitted if the baseline is absent from the run or unspecified")
-    run_p.add_argument("--model", default=None)
+    run_p.add_argument("--model", default=None, help="Model for the explore runner, recorded in the run (default: none)")
     cli_flags.add(run_p, "output", "--out-dir", dest="output_dir", default="results/explore-runs",
                   help="Directory for the run output (default: results/explore-runs)")
     cli_flags.add(run_p, "output", "--out", dest="out_json", default=None,

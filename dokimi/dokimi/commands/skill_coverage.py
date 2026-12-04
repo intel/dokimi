@@ -23,7 +23,7 @@ from dokimi import cli_flags
 from dokimi.cli_types import positive_usd
 from dokimi.commands.novelty_run import add_call_cap
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 def _model_ref(value: str) -> tuple[str, str]:
     from dokimi.eval.judge import JUDGE_PROVIDERS

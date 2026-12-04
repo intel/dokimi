@@ -12,7 +12,7 @@ import posixpath
 import re
 import sys
 
-from dokimi.utils import InputError, read_json_input
+from dokimi.files import InputError, read_json_input
 
 
 def loaded_with_default(tree, manifest) -> tuple[tuple[str, ...], tuple[str, ...]]:
@@ -192,35 +192,54 @@ def _listed(tree, listed: set[str], path: str) -> str | None:
 
 
 def baseline_from(args: argparse.Namespace, payload: dict) -> None:
-    """--baseline FILE: mark the fail claims that earlier report also fails; a file that cannot be read is exit 2."""
+    """--baseline FILE|baseline:NAME: mark the fail claims that earlier report also fails; a file that cannot be read
+    is exit 2. A baseline's name reads the repo_readiness.v1 report of the run it points to, and records its path."""
     from dokimi.repos.l0.config import apply_baseline
+    from dokimi.runs.baseline import is_ref, resolve_ref
 
     if not getattr(args, "baseline", None):
         return
-    doc = read_json_input(args.baseline, flag="--baseline")
+    named = is_ref(args.baseline)
+    source = resolve_ref(args.baseline, "repo_readiness").as_posix() if named else args.baseline  # a path as given
+    doc = read_json_input(source, flag="--baseline")
     doc = doc.get("data", doc) if isinstance(doc, dict) and doc.get("schema_version") == "cli_output.v1" else doc
     if not isinstance(doc, dict) or not isinstance(doc.get("claims"), list):
-        raise InputError(f"--baseline {args.baseline}: not a repo_readiness.v1 report (no claims list)")
+        raise InputError(f"--baseline {source}: not a repo_readiness.v1 report (no claims list)")
     if not all(isinstance(c, dict) for c in doc["claims"]):
-        raise InputError(f"--baseline {args.baseline}: every entry of claims must be an object")
-    apply_baseline(payload, doc, args.baseline)
+        raise InputError(f"--baseline {source}: every entry of claims must be an object")
+    apply_baseline(payload, doc, source)
+
+
+def _claim_finding(claim: dict, severity: str) -> dict:
+    """The finding of one claim: its status as the code, `<kind>: `<claim>`: <why>` as the message, at its file and line."""
+    from dokimi.cli_output import finding
+
+    line = claim.get("line") if type(claim.get("line")) is int and claim["line"] >= 1 else None
+    message = f"{claim.get('kind')}: `{str(claim.get('claim'))[:80]}`: {claim.get('why')}"
+    if claim.get("baselined"):
+        message += " (known: in the baseline)"
+    return finding(severity, str(claim.get("status")), message, str(claim.get("file")), line)
 
 
 def scan_subjects(payload: dict) -> list[dict]:
-    """One report-only subject per guidance file; each failing claim is a finding at its file and line."""
+    """One report-only subject per guidance file; a failing claim is a `warn` finding at its file and line.
+
+    A claim whose status class is `unresolved` (`unresolved`, `unresolved_identifier`, ...) other than `unresolved_ignored`
+    is an `info` finding, so the summary and the annotations name it; no verdict follows from either.
+    """
     from dokimi.cli_output import finding
 
     by_file: dict[str, list[dict]] = {}
     for claim in payload.get("claims") or []:
-        if str(claim.get("status", "")).split("_", 1)[0] != "fail":
+        status = str(claim.get("status", ""))
+        cls = status.split("_", 1)[0]
+        if cls == "fail":
+            severity = "info" if claim.get("baselined") else "warn"
+        elif cls == "unresolved" and status != "unresolved_ignored":
+            severity = "info"
+        else:
             continue
-        file = str(claim.get("file"))
-        line = claim.get("line") if isinstance(claim.get("line"), int) and claim["line"] >= 1 else None
-        message = f"{claim.get('kind')}: `{str(claim.get('claim'))[:80]}`: {claim.get('why')}"
-        if claim.get("baselined"):
-            message += " (known: in the baseline)"
-        by_file.setdefault(file, []).append(
-            finding("info" if claim.get("baselined") else "warn", str(claim.get("status")), message, file, line))
+        by_file.setdefault(str(claim.get("file")), []).append(_claim_finding(claim, severity))
     files = [str(f.get("path", f)) if isinstance(f, dict) else str(f) for f in payload.get("files") or []]
     names = sorted(set(files) | set(by_file))
     if names:

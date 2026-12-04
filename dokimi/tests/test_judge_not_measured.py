@@ -285,7 +285,7 @@ def test_agreement_without_any_scores_names_the_live_judge_flag(tmp_path):
 
     from dokimi.commands.judge_reliability import cmd_eval_cross_judge
     from dokimi.cli import parse_args
-    from dokimi.utils import InputError
+    from dokimi.files import InputError
 
     path = tmp_path / "answers.json"
     path.write_text("[]")

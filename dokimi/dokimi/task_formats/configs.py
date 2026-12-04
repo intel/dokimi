@@ -227,10 +227,10 @@ BY_CATALOG = "catalog"
 
 def _suites_shape(source: FileSource) -> tuple[list[str], int]:
     """Problems a suites manifest has, and the tasks it names, as the catalog reads it."""
-    from dokimi.external.catalog import _manifest_tasks  # the catalog's own reader, so the two cannot drift
+    from dokimi.external.catalog import manifest_tasks  # the catalog's own reader, so the two cannot drift
 
     try:
-        return [], len(_manifest_tasks(source.data, source.path))
+        return [], len(manifest_tasks(source.data, source.path))
     except ValueError as exc:
         return [str(exc).removeprefix(f"invalid suites.json at {source.path}: ")], 0
 

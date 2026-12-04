@@ -18,7 +18,7 @@ from typing import Any, NoReturn
 
 from dokimi import cli_flags
 from dokimi.exit_codes import EXIT_USAGE
-from dokimi.utils import InputError
+from dokimi.files import InputError
 from dokimi.repos.sign_in import add_flag as add_preflight_flag, apply_flag as apply_preflight_flag
 
 # The probe's flags, unset by default: --from refuses any of them given, even at its default value.
