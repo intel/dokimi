@@ -49,8 +49,6 @@ from .command_dirs import cwd_at, cwds, install_dir, installs_here, join_dir, np
 from .command_words import _tokens, _words
 from .command_shell import BLOCK_END, PIPE_TO, SHELL_SCRIPT, SPAN_END, ShellScan, directory_changes, without_printed
 from .lookalikes import readings
-from .own_comma import own_comma
-from .own_dashes import own_dashes
 from .skill_markdown import code_spans
 from .unlisted import recorder
 
