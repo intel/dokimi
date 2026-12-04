@@ -334,10 +334,15 @@ def manifest_for_tree(tree, args: argparse.Namespace, *, guidance_default: bool 
 
 
 def _manifest_file_in_tree(tree, args: argparse.Namespace) -> tuple[str, ...]:
-    """The tree paths ``--manifest-file`` names when it lies inside a work tree, as typed and with links followed; else none."""
+    """The tree paths ``--manifest-file`` names when it lies inside the tree, as typed and with links followed; else none.
+
+    A pinned tree has no file system root: see :func:`_pinned_manifest_file`.
+    """
     root = getattr(tree, "root", None)
-    if not args.manifest_file or root is None:
+    if not args.manifest_file:
         return ()
+    if root is None:
+        return _pinned_manifest_file(tree, args.manifest_file)
     named = Path(args.manifest_file)
     found = []
     for candidate in (named if named.is_absolute() else Path.cwd() / named, named.resolve()):  # no `..` collapsing: after a link it names another file
@@ -345,6 +350,36 @@ def _manifest_file_in_tree(tree, args: argparse.Namespace) -> tuple[str, ...]:
             found.append(candidate.relative_to(root).as_posix())
         except ValueError:
             continue
+    return tuple(found)
+
+
+def _pinned_manifest_file(tree, manifest_file: str) -> tuple[str, ...]:
+    """The path of a pinned commit that ``--manifest-file`` names, and its link target, when the commit lists it; else none.
+
+    The commit has no file system path, so the file is named through the checkout the commit was named by (``git_dir``), as typed:
+    what the commit holds there is read from its own listing, never from the disk.
+    """
+    from dokimi.repos.source import SourceError
+
+    git_dir = getattr(tree, "git_dir", None)
+    if git_dir is None:
+        return ()
+    named = Path(manifest_file)
+    typed = named if named.is_absolute() else Path.cwd() / named
+    listed = set(tree.files())
+    found: list[str] = []
+    for base in (Path(git_dir).absolute(), Path(git_dir).resolve()):
+        try:
+            path = typed.relative_to(base).as_posix()
+        except ValueError:
+            continue
+        if path in listed and path not in found:
+            found.append(path)
+    for path in tuple(found):
+        try:
+            found.append(tree.resolve(path))  # a link in the commit: its target is the manifest's text
+        except SourceError:
+            pass
     return tuple(found)
 
 

@@ -161,12 +161,12 @@ def test_a_pinned_commit_with_an_outside_manifest_file_reads_the_code_at_the_man
     assert _status(data, "real_name") == "ok"
 
 
-def test_a_pinned_commit_skips_its_manifest_without_manifest_file_and_reads_it_as_code_with_the_flag(tmp_path, capsys):
+def test_a_pinned_commit_skips_its_manifest_with_and_without_manifest_file(tmp_path, capsys):  # Test-narrowed: #1530 renamed it; --manifest-file no longer reads the manifest as code
     root = _write(tmp_path / "repo", {**TREE, "AGENTS.md": "Use `repo_manifest`.\n"})
     sha = _commit(root)
     assert _status(_scan(capsys, f"{root}@{sha}"), "repo_manifest") == "unresolved_identifier"
     data = _scan(capsys, f"{root}@{sha}", manifest=("--manifest-file", str(root / MANIFEST), "--manifest", MANIFEST))
-    assert _status(data, "repo_manifest") == "ok"
+    assert _status(data, "repo_manifest") == "unresolved_identifier"
 
 
 def test_a_deeply_nested_data_file_is_read_as_code(tmp_path, capsys):
@@ -182,3 +182,41 @@ def test_other_files_still_resolve_a_name(tmp_path, capsys):
                   "data/broken.json": '{"schema_version": "repo_readiness.v1", sibling_pkg'})
     data = _scan(capsys, root)
     assert _status(data, "old_helper") == _status(data, "sibling_pkg") == "ok"
+
+
+NESTED = "config/nested/eval.yaml"
+
+
+def _pinned_manifest_file_tree(tmp_path: Path, extra: dict[str, str] | None = None) -> tuple[Path, str]:
+    root = _write(tmp_path / "repo", {"AGENTS.md": "Use `repo_manifest`.\n", NESTED: TREE[MANIFEST], **(extra or {})})
+    return root, _commit(root)
+
+
+def test_a_pinned_nested_manifest_file_is_not_read_as_code_and_agents_md_still_claims_the_name(tmp_path, capsys):
+    root, sha = _pinned_manifest_file_tree(tmp_path)
+    data = _scan(capsys, f"{root}@{sha}", manifest=("--manifest-file", str(root / NESTED), "--manifest", NESTED))
+    claims = [c for c in data["claims"] if c["claim"] == "repo_manifest"]
+    assert [(c["file"], c["status"]) for c in claims] == [("AGENTS.md", "unresolved_identifier")]
+    assert _status(_scan(capsys, str(root), manifest=("--manifest-file", str(root / NESTED), "--manifest", NESTED)), "repo_manifest") == "unresolved_identifier"
+
+
+def test_a_pinned_manifest_file_without_manifest_names_its_tree_path(tmp_path, capsys):
+    root, sha = _pinned_manifest_file_tree(tmp_path)
+    data = _scan(capsys, f"{root}@{sha}", manifest=("--manifest-file", str(root / NESTED)))
+    assert _status(data, "repo_manifest") == "unresolved_identifier"
+
+
+def test_a_pinned_manifest_file_named_through_a_link_to_the_checkout_is_skipped(tmp_path, capsys):
+    root, sha = _pinned_manifest_file_tree(tmp_path)
+    alias = tmp_path / "alias"
+    alias.symlink_to(root, target_is_directory=True)
+    data = _scan(capsys, f"{alias}@{sha}", manifest=("--manifest-file", str(root / NESTED)))
+    assert _status(data, "repo_manifest") == "unresolved_identifier"
+
+
+def test_a_pinned_manifest_file_that_is_a_link_in_the_commit_is_skipped_through_its_target(tmp_path, capsys):
+    root = _write(tmp_path / "repo", {"AGENTS.md": "Use `repo_manifest`.\n", "config/eval.yaml": TREE[MANIFEST]})
+    (root / "config/link.yaml").symlink_to("eval.yaml")
+    sha = _commit(root)
+    data = _scan(capsys, f"{root}@{sha}", manifest=("--manifest-file", str(root / "config/link.yaml"), "--manifest", "config/link.yaml"))
+    assert _status(data, "repo_manifest") == "unresolved_identifier"
