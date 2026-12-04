@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import pytest
 
-from dokimi.brace_alternatives import MAX_ALTERNATIVES
+from dokimi.brace_alternatives import MAX_ALTERNATIVES, MAX_DEPTH
 from dokimi.repos.manifest import match_glob
 
 
@@ -52,6 +52,16 @@ def test_a_comma_brace_past_the_cap_reads_as_a_star_within_one_segment():
     assert match_glob(pattern, "src/anything_h") is False  # the text after the brace is kept
     assert match_glob("x{a}/" + pattern, "x{a}/src/q.h") is True
     assert match_glob("x{a}/" + pattern, "xa/src/q.h") is False  # a brace with no comma stays literal past the cap too
+
+
+def test_braces_nested_past_the_depth_cap_stay_literal_not_a_star():
+    pattern = "{" * (MAX_DEPTH + 1) + "a,b" + "}" * (MAX_DEPTH + 1)
+    assert match_glob(pattern, "unrelated.md") is False
+    assert match_glob(pattern, "a") is False
+    assert match_glob(pattern, pattern) is True
+    ok = "{" * MAX_DEPTH + "a,b" + "}" * MAX_DEPTH  # a brace with no comma stays literal around each alternative
+    assert match_glob(ok, "{" * (MAX_DEPTH - 1) + "a" + "}" * (MAX_DEPTH - 1)) is True
+    assert match_glob(ok, "unrelated.md") is False
 
 
 def test_a_brace_past_the_cap_next_to_a_brace_or_a_star_stays_within_one_segment():

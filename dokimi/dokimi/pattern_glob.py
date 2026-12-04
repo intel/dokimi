@@ -14,7 +14,7 @@ import re
 import stat
 from collections.abc import Callable, Iterator
 
-from dokimi.brace_alternatives import expand as expand_braces, pairs as brace_pairs
+from dokimi.brace_alternatives import expand as expand_braces, pairs as brace_pairs, too_deep
 
 _MAGIC = re.compile(r"[*?\[]")
 _STAR = "\0"  # a path holds no NUL: a brace past the cap becomes this, a single-segment wildcard
@@ -147,14 +147,17 @@ def match_posix_glob(pattern: str, path: str) -> bool:
     directories, so ``**/AGENTS.md`` also matches a root ``AGENTS.md``. A closed brace with a comma lists
     alternatives (``src/{a,b}.h``, nested ones too, an empty one included); a brace with no comma, or no closing
     ``}``, is literal. Past :data:`~dokimi.brace_alternatives.MAX_ALTERNATIVES` alternatives each outermost
-    comma brace is read as ``*``, as the repository scan reads a code span.
+    comma brace is read as ``*``, as the repository scan reads a code span. Braces nested deeper than
+    :data:`~dokimi.brace_alternatives.MAX_DEPTH` are not expanded: the pattern is read with its braces literal.
     """
     return _glob_regex(pattern).fullmatch(path) is not None
 
 
 @functools.lru_cache(maxsize=1024)  # mutation-ok[bump-int]: the size bounds the cache, it changes no match
 def _glob_regex(pattern: str) -> re.Pattern[str]:
-    alts = expand_braces(pattern) or [_starred(pattern)]  # no alternatives: no comma brace (nothing to star) or too many
+    alts = expand_braces(pattern)
+    if not alts:  # no comma brace (nothing to star), nested past the depth cap (literal), or too many alternatives (starred)
+        alts = [pattern if too_deep(pattern) else _starred(pattern)]
     return re.compile("|".join(f"(?:{_segment_regex(alt)})" for alt in alts))
 
 

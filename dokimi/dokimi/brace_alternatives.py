@@ -15,6 +15,10 @@ class _TooMany(Exception):
     """More alternatives, or a deeper nesting, than a path is read with."""
 
 
+class _TooDeep(_TooMany):
+    """Braces nested deeper than :data:`MAX_DEPTH`."""
+
+
 def pairs(text: str) -> dict[int, int]:
     """The index of each ``{`` that a ``}`` closes, to that ``}``; a brace with no partner is a plain character."""
     open_at: list[int] = []
@@ -49,10 +53,21 @@ def over_cap(path: str) -> bool:
     return False
 
 
+def too_deep(path: str) -> bool:
+    """Whether ``path`` nests braces deeper than :data:`MAX_DEPTH` (checked before the alternative count is)."""
+    try:
+        _sequence(path, pairs(path), 0, len(path), 0)
+    except _TooDeep:
+        return True
+    except _TooMany:
+        return False
+    return False
+
+
 def _sequence(text: str, closed: dict[int, int], lo: int, hi: int, depth: int) -> tuple[list[str], bool]:
     """The alternatives of ``text[lo:hi]``, and whether a brace in it has a comma; the count is checked before a string is built."""
     if depth > MAX_DEPTH:
-        raise _TooMany
+        raise _TooDeep
     parts: list[list[str]] = []  # a literal run, or the options of a brace, in order; joined once at the end
     count, has_comma, i, run = 1, False, lo, lo
     while i < hi:
