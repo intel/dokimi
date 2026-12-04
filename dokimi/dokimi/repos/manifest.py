@@ -30,10 +30,12 @@ import yaml
 
 from dokimi.artifacts import schema_errors
 from dokimi.measure import SCORE_BOUND, as_float, is_finite
+from dokimi.pattern_glob import match_posix_glob as match_glob
 from dokimi.provenance import ProvenanceError, parse_provenance, parse_version
 
 from .graders import DATA_FILES, NAMES as BUILTIN_NAMES, PREFIX as BUILTIN_PREFIX, TASK_PROBLEMS
-from .graders.hidden_tests import HIDDEN_DIR, hidden_files
+from .graders.hidden_tests import HIDDEN_DIR, hidden_files, hidden_source
+from .graders.mutation import file_problems as mutation_file_problems
 from .host_spec import HostSpecError, parse_host
 from .process_metrics import Counter, parse_counter
 from .probes import validate_config
@@ -69,6 +71,7 @@ RESERVED_RUN_ENTRIES = frozenset({
     "meta.json", "task.json", "answer.txt", "events.jsonl", "run_context.json", "result.json", "grade.json",
     "agent.stdout", "agent.stderr", "grade.log", "grade.err", "oracle.log", "oracle.err",
     "isolation.log", "isolation.err", "test.log", "test.err", "hidden-tests.xml", "hidden-tests.json",
+    "commands.json", "commands", "mutation.json", "mutation",
 })
 _SCRATCH_PART = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 _RUN_DIR_PREFIX = "{run_dir}/"
@@ -533,36 +536,6 @@ def _check_tasks(tree: RepoTree, manifest: RepoManifest, files: list[str], repor
         _check_task(tree, task_dir, report)
 
 
-def match_glob(pattern: str, path: str) -> bool:
-    """Match a root-relative POSIX path against a ``**``-aware glob.
-
-    ``*`` and ``?`` stay inside one path segment; ``**/`` matches zero or more
-    directories, so ``**/AGENTS.md`` also matches a root ``AGENTS.md``.
-    """
-    return _glob_regex(pattern).fullmatch(path) is not None
-
-
-def _glob_regex(pattern: str) -> re.Pattern[str]:
-    out, i = [], 0
-    while i < len(pattern):
-        if pattern.startswith("**/", i):
-            out.append("(?:.*/)?")
-            i += 3
-        elif pattern.startswith("**", i):
-            out.append(".*")
-            i += 2
-        elif pattern[i] == "*":
-            out.append("[^/]*")
-            i += 1
-        elif pattern[i] == "?":
-            out.append("[^/]")
-            i += 1
-        else:
-            out.append(re.escape(pattern[i]))
-            i += 1
-    return re.compile("".join(out))
-
-
 def _expected_skill_problems(raw: dict) -> list[str]:
     expected = raw.get("expected_skill")
     if expected is not None and not (isinstance(expected, str) and expected and "/" not in expected):
@@ -743,14 +716,21 @@ def _provenance_problems(raw: dict[str, Any]) -> list[str]:
 
 def _hidden_file_problem(tree: RepoTree, task_dir: str, rel: str) -> str | None:
     """Why ``hidden/<rel>`` is not a file the grade can copy: it is missing, or a symbolic link (contract §4.5)."""
-    path = f"{task_dir}/{HIDDEN_DIR}/{rel}"
+    prefix = f"{task_dir}/{HIDDEN_DIR}/"
+
+    def present(name: str) -> bool:
+        path = prefix + name
+        return tree.is_file(path) or path in tree.files()
+
     try:
-        if tree.is_file(path):
-            return f"hidden file is a symbolic link: {HIDDEN_DIR}/{rel}" if tree.resolve(path) != path else None
-        linked = path in tree.files()  # listed but not a file: a link that ends at a directory or nothing
+        src = hidden_source(rel, present)
+        if src is None:
+            return f"hidden file does not exist: {HIDDEN_DIR}/{rel}"
+        path = prefix + src
+        linked = not tree.is_file(path) or tree.resolve(path) != path
     except SourceError:  # a link loop
         linked = True
-    return f"hidden file is a symbolic link: {HIDDEN_DIR}/{rel}" if linked else f"hidden file does not exist: {HIDDEN_DIR}/{rel}"
+    return f"hidden file is a symbolic link: {HIDDEN_DIR}/{rel}" if linked else None
 
 
 def _builtin_problems(tree: RepoTree, task_dir: str, raw: dict[str, Any], name: str, report: RepoCheckReport | None = None) -> list[str]:
@@ -760,8 +740,12 @@ def _builtin_problems(tree: RepoTree, task_dir: str, raw: dict[str, Any], name: 
                 + ", ".join(BUILTIN_PREFIX + n for n in BUILTIN_NAMES)]
     if name in TASK_PROBLEMS:
         problems = TASK_PROBLEMS[name](raw)
-        if name == "hidden_tests" and not problems:  # the files the grade copies into the workspace
+        if name in ("hidden_tests", "command") and not problems:  # the files the grade copies into the workspace
             problems = [q for p in hidden_files(raw) if (q := _hidden_file_problem(tree, task_dir, p))]
+        if name == "mutation" and not problems:
+            prefix = f"{task_dir}/"
+            paths = (path.removeprefix(prefix) for path in tree.files() if path.startswith(prefix))
+            problems = mutation_file_problems(raw, paths, lambda path: tree.is_file(prefix + path))
         return problems
     key, default = DATA_FILES[name]
     path = raw.get(key, default)

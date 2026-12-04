@@ -41,3 +41,28 @@ def test_a_rule_with_no_limit_is_not_protected_by_a_number_alone(rule):
     """#937: only a limit word with a number, or a counted noun, reads as a threshold."""
     claims = claims_from_guidance(f"- {rule}\n")
     assert claims and "threshold" not in claims[0].protection
+
+
+@pytest.mark.parametrize("text", [
+    "Maintain changelog. <!-- under 50 lines -->\n",
+    "- Maintain changelog. <!-- at most 3 retries --> Keep it short.\n",
+])
+def test_a_limit_only_in_a_same_line_comment_is_not_protected(text):
+    """A limit written in an HTML comment is no part of the visible rule, so it adds no threshold."""
+    claims = claims_from_guidance(text)
+    assert claims and "threshold" not in claims[0].protection
+
+
+def test_a_limit_outside_a_same_line_comment_is_still_protected():
+    claims = claims_from_guidance("Keep functions under 50 lines. <!-- note -->\n")
+    assert claims and "threshold" in claims[0].protection
+
+
+@pytest.mark.parametrize("text", [
+    "- Keep `<!--` blocks under 50 lines and close them with `-->`.\n",
+    "- Keep \\<!-- blocks under 50 lines and close them with -->.\n",
+])
+def test_a_limit_between_comment_delimiters_in_code_or_escapes_is_still_protected(text):
+    """A `<!--` in a code span or escaped opens no comment, so the limit after it is visible."""
+    claims = claims_from_guidance(text)
+    assert claims and "threshold" in claims[0].protection

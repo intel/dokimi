@@ -12,7 +12,7 @@ import pytest
 from dokimi.novelty.atoms import load_atoms_record
 from dokimi.novelty.atoms_refusal import has_visible_text
 from dokimi.novelty.client import SpendCap, SpendCapReached
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 _BLOCK = {"reason": "spend_cap", "message": "stopped"}
 
@@ -54,12 +54,14 @@ def test_a_partial_file_that_stopped_on_a_missing_price_says_so(tmp_path):
 
 _NO_PRICE = "a call with no known price stopped the run"
 _PERMANENT = "a permanent provider error stopped the run"
-_ADVICE = {"no_price": "Drop --max-usd to run unmetered", "permanent_error": "Fix the error and rerun"}
-_FALLBACK = {"no_price": _NO_PRICE, "permanent_error": _PERMANENT}
+_CALL_CAP = "--max-calls stopped the run"
+_ADVICE = {"no_price": "Drop --max-usd to run unmetered", "permanent_error": "Fix the error and rerun",
+           "call_cap": "Rerun with a higher --max-calls, or without the cap"}
+_FALLBACK = {"no_price": _NO_PRICE, "permanent_error": _PERMANENT, "call_cap": _CALL_CAP}
 _MISSING = object()
 
 
-@pytest.mark.parametrize("reason", ["no_price", "permanent_error"])
+@pytest.mark.parametrize("reason", ["no_price", "permanent_error", "call_cap"])
 @pytest.mark.parametrize("message", [_MISSING, "", "  ", "\n\t", 5, None, ["x"], "\u200b",
                                      "\u3164", "\u115f", "\uffa0", "\u2800", "\u0301", "\u034f"],
                          ids=["absent", "empty", "spaces", "whitespace", "int", "null", "list", "zero-width",
@@ -75,7 +77,7 @@ def test_a_partial_file_without_a_usable_message_names_its_stop(tmp_path, reason
                               f"so it is not a finished atom set. {_ADVICE[reason]}")
 
 
-@pytest.mark.parametrize("reason", ["no_price", "permanent_error"])
+@pytest.mark.parametrize("reason", ["no_price", "permanent_error", "call_cap"])
 @pytest.mark.parametrize("message", [" bad key ", "\u3164 quota exceeded"], ids=["plain", "filler-then-text"])
 def test_a_partial_file_with_a_real_message_prints_it_as_is(tmp_path, reason, message):
     # docs/skill-novelty.md:1216-1217

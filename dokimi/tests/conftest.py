@@ -119,3 +119,10 @@ def provider_calls(monkeypatch):
     with llm.use_adapter(ledger):
         yield ledger
     assert not ledger.bypasses, ledger.bypasses
+
+
+@pytest.fixture(autouse=True)
+def _no_sign_in_preflight(monkeypatch):
+    """A fake harness counts its runs: the sign-in preflight call is off unless a test turns it on
+    (tests/test_sign_in_preflight.py removes the variable)."""
+    monkeypatch.setenv("DOKIMI_NO_PREFLIGHT", "1")

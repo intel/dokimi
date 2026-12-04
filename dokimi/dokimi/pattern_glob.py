@@ -134,3 +134,33 @@ def expand(pattern: str) -> list[str]:
             literal segment only passes through is not listed, so it does not raise.
     """
     return sorted(set(_expand(pattern, False)))
+
+
+def match_posix_glob(pattern: str, path: str) -> bool:
+    """Match a root-relative POSIX path against a ``**``-aware glob.
+
+    ``*`` and ``?`` stay inside one path segment; ``**/`` matches zero or more
+    directories, so ``**/AGENTS.md`` also matches a root ``AGENTS.md``.
+    """
+    return _glob_regex(pattern).fullmatch(path) is not None
+
+
+def _glob_regex(pattern: str) -> re.Pattern[str]:
+    out, i = [], 0
+    while i < len(pattern):
+        if pattern.startswith("**/", i):
+            out.append("(?:.*/)?")
+            i += 3
+        elif pattern.startswith("**", i):
+            out.append(".*")
+            i += 2
+        elif pattern[i] == "*":
+            out.append("[^/]*")
+            i += 1
+        elif pattern[i] == "?":
+            out.append("[^/]")
+            i += 1
+        else:
+            out.append(re.escape(pattern[i]))
+            i += 1
+    return re.compile("".join(out))

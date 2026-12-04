@@ -27,7 +27,8 @@ from dokimi.eval.judge_validity import DEFAULT_MIN_ACCURACY, NoUsablePairs
 from dokimi import cli_flags
 from dokimi.commands._output import save_artifact_or_exit
 from dokimi.exit_codes import EXIT_INCONCLUSIVE
-from dokimi.utils import InputError, warn_judge_independence, warn_recorded_self_judge
+from dokimi.files import InputError
+from dokimi.model_names import warn_judge_independence, warn_recorded_self_judge
 from dokimi.commands._shared import require_ragas, run_ragas_eval
 
 
@@ -141,8 +142,9 @@ def cmd_eval_panel_score(args: argparse.Namespace) -> None:
 def cmd_eval_score(args: argparse.Namespace) -> None:
     """Evaluate answers using LLM-as-judge."""
     from dokimi.eval import Judge
+    from dokimi.runs.resolve import resolve
 
-    # Load answers
+    args.answers = resolve(args.answers, "answers", flag="--answers")
     run = _load_answers(args.answers)
     answers = list(run.records)
     print(f"Loaded {len(answers)} answers from {args.answers}")
@@ -468,7 +470,8 @@ def register(sub, positive_int):
     # eval score pointwise
     score_p = score_sub.add_parser("pointwise", help="Score answers using LLM-as-judge")
     score_p.add_argument("--product", required=True, help="Product name (e.g., oneTBB)")
-    score_p.add_argument("--answers", required=True, help="Path to answers JSON file")
+    score_p.add_argument("--answers", required=True,
+                         help="Answers JSON file, or a run (its directory, run_id or name) whose answers to read")
     cli_flags.add(score_p, "run_name", "--name", default=None, dest="run_id", metavar="NAME",
                   help="Run name (e.g. gpt4o). Sets output to results/{product}_{name}/eval/{product}.json")
     cli_flags.add(score_p, "output", "--out", dest="output", default=None, help="Output file (default: eval/{product}.json)")

@@ -113,7 +113,7 @@ def test_the_run_config_records_an_unsupported_seed_as_unsupported_not_as_seeded
 
 def test_runs_that_differ_only_in_the_dropped_seed_are_replicates_not_rival_models():
     from dokimi.report.model_compare import check_run_consistency, replicate_key
-    from dokimi.utils import InputError
+    from dokimi.files import InputError
 
     def run(**cfg):
         return {"model": "m", "provider": "amazon-bedrock", "judge_model": "j",

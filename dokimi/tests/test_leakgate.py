@@ -97,7 +97,7 @@ def test_a_negated_check_is_not_an_expected_answer():
 def test_a_regex_pattern_is_not_an_expected_answer():
     q = _q("1", [{"type": "regex", "values": [ANSWER]}])
     assert expected_texts(q) == []
-    assert assess([q], skill_index(_skill(ANSWER)))[0]["reason"] == "no literal or judge check to compare"
+    assert assess([q], skill_index(_skill(ANSWER)))[0]["reason"] == "its checks hold no literal or judge answer to compare"
 
 
 def test_a_json_check_value_is_compared_as_its_json_text():

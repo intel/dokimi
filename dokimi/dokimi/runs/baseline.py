@@ -27,6 +27,7 @@ from pathlib import Path
 
 from dokimi.artifacts import is_run_id
 from dokimi.atomic_write import write_text_atomic
+from dokimi.files import InputError
 from dokimi.runs.scan import (
     BASELINE_POINTERS,
     ScanResult,
@@ -37,7 +38,6 @@ from dokimi.runs.scan import (
     read_error_reason,
     scan,
 )
-from dokimi.utils import InputError
 
 LOCK = ".lock"
 #: What makes a ``--baseline`` value a baseline's name, not a path (#94 §2.3: ``compare RUN baseline:NAME``).

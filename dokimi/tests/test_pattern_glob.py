@@ -17,7 +17,7 @@ import pytest
 from dokimi.cli import build_parser
 from dokimi.novelty.symbols import _files
 from dokimi.pattern_glob import expand, has_magic
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 needs_modes = pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0,
                                  reason="root lists a mode 111 directory")

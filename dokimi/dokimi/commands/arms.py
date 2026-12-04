@@ -12,6 +12,7 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from dokimi.repos.sign_in import add_flag as add_preflight_flag, apply_flag as apply_preflight_flag
 from dokimi.cli_model_ref import add_model_flag
 from dokimi import cli_flags
 from dokimi.commands.novelty_budget import fresh_partial_destination
@@ -19,7 +20,8 @@ from dokimi.exit_codes import EXIT_FAILURE, EXIT_USAGE
 from dokimi.report.arms_pairs import print_pairs_note, shown_mean
 from dokimi.report.arms_report import ask_summary_lines
 from dokimi.llm import ANSWER_PROVIDERS
-from dokimi.utils import InputError, question_id, read_json_input
+from dokimi.files import InputError, read_json_input
+from dokimi.records import question_id
 from dokimi.write_probe import can_write
 from dokimi.eval.judge import JUDGE_PROVIDERS
 from dokimi.defaults import (
@@ -86,7 +88,9 @@ def _print_ask_block(output: dict) -> None:
 
 def cmd_arms_run(args: argparse.Namespace) -> None:
     """Run an N-arm treatment comparison and optionally judge it."""
+    apply_preflight_flag(args)
     from dokimi.eval.arms_run import LibraryIdError, ProbeError, prepare_arms, run_prepared
+    from dokimi.llm_cli import NotSignedInError
 
     config = _flags_config(args)
     # Setup (inputs, arms, plugins, sampling, judge) exits 2; a failed sampling probe is a run failure (1).
@@ -100,7 +104,7 @@ def cmd_arms_run(args: argparse.Namespace) -> None:
     except ProbeError as exc:
         print(f"Error running arms: {exc}", file=sys.stderr)
         sys.exit(EXIT_FAILURE)
-    except LibraryIdError as exc:
+    except (LibraryIdError, NotSignedInError) as exc:  # the sign-in message stands alone: no "cannot build" prefix
         raise InputError(str(exc)) from exc
     except (ValueError, OSError, RecursionError) as exc:
         raise InputError(f"cannot build arms/plugins: {exc}") from exc
@@ -136,6 +140,7 @@ def cmd_arms_run(args: argparse.Namespace) -> None:
 
 def cmd_arms_matrix_run(args: argparse.Namespace) -> None:
     """Run every cell in a matrix.cells descriptor and write a rollup."""
+    apply_preflight_flag(args)
     out_dir = Path(args.out_dir) if args.out_dir else Path(f"results/arms/{args.product}-matrix")
     config = _flags_config(args)
     run_matrix(
@@ -410,6 +415,7 @@ def register(sub, positive_int) -> None:
                   help="Output JSON path (default: results/arms/{product}.json)")
     arms_run_p.add_argument("--out-md", default=None, dest="out_md",
                             help="Output Markdown report path (default: results/arms/{product}.md)")
+    add_preflight_flag(arms_run_p)
     arms_run_p.set_defaults(func=cmd_arms_run)
 
     matrix_run_p = arms_sub.add_parser(
@@ -425,6 +431,7 @@ def register(sub, positive_int) -> None:
                               help="Matrix rollup Markdown path")
     matrix_run_p.add_argument("--no-plugin-deltas", action="store_false", dest="plugin_deltas",
                               help="Do not compute paired plugin_delta artifacts")
+    add_preflight_flag(matrix_run_p)
     matrix_run_p.set_defaults(func=cmd_arms_matrix_run, plugin_deltas=True)
 
     plugin_delta_p = arms_sub.add_parser(

@@ -140,6 +140,7 @@
 --pool-replicates
 --probes
 --product  # the subject name label on most leaves; the inputs concept makes the subject a positional, a shape change not a spelling move (a later F1b migration)
+--product-description  # eval questions generate: what the docs cover, named in the prompts in place of the --product label; no registry concept yet
 --prompt-file  # repo tasks replay (#265) adds it: no registry concept yet; a F1b migration names it
 --prs  # eval tasks generate --from prs (#294) adds it: no registry concept yet; a F1b migration names it
 --python-env  # repo scan --typecheck: the interpreter whose site-packages the fences resolve against; no registry concept yet
@@ -226,6 +227,7 @@
 --ceiling  # eval headroom (#279) adds it: no registry concept yet; a F1b migration names it
 --floor  # eval headroom (#279) adds it: no registry concept yet; a F1b migration names it
 --min-reps  # eval headroom (#279): a minimum of repetitions a cell needs to count, a gate threshold, not reps per cell
+--min-gap  # eval headroom no_gap rule: a minimum score gap over the no-skill arm; no registry concept yet
 --graph  # eval coverage: the frozen need graph input, a file no registry concept names yet (#331)
 --min  # eval coverage gate floor, [METRIC=]X like --timeout [PHASE=]SEC (#331)
 --allow  # eval leak (#220 A3) adds it: no registry concept yet; a F1b migration names it
@@ -254,3 +256,4 @@
 --label-host  # host label mode (contract §4.3) has no registry concept yet; F1b moves it with --allow-unsupported
 --no-label-host  # the negation of --label-host (BooleanOptionalAction, manifest label_host override); F1b moves it with --label-host
 --fail-on-code  # catalog check (#942): selects finding codes, not the {warn,fail} severity of the fail_on concept
+--no-preflight  # turns off the sign-in check before the first paid call; also DOKIMI_NO_PREFLIGHT=1

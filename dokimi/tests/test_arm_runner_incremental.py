@@ -27,7 +27,7 @@ from dokimi.cli import build_parser
 from dokimi.commands.arms import _Partial
 from dokimi.treatments import BaselineTreatment
 from dokimi.treatments.base import AgentConfig, Treatment
-from dokimi.utils import InputError
+from dokimi.files import InputError
 from tests.cli_refusal import refusal
 
 PROJECT = Path(__file__).resolve().parents[1]
