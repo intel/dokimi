@@ -164,11 +164,29 @@ digests. Missing question text in both runs for a pair also gives a warning.
 
 ## Quick start
 
+To decide whether to ship a documentation change, start with two conditions. Choose a registered product, configure its [documentation source](adding-doc-source.md) and model access, and bring a fixed question set from your content checkout. From the project directory, this example runs oneTBB questions with and without the configured docs. Answering and judging both make model calls.
+
+Set `content_checkout` to the path of your content repository.
+
+```bash
+content_checkout=/path/to/your/content-repository
+python cli.py arms run --product oneTBB \
+  --questions "$content_checkout/questions/onetbb_golden.json" \
+  --arm baseline,docs --judge \
+  --out results/arms/docs-pair.json --out-md results/arms/docs-pair.md
+```
+
+1. Open the Markdown report and read the docs-versus-baseline difference and its uncertainty. Check the number of questions behind it.
+2. Open the JSON and follow one question through both conditions. For example, if the docs arm earned a higher score on a build question, read both answers. Did the docs supply a missing build flag? Also inspect a question where the score fell.
+3. Check recorded usage and cost where available. Keep the tested question set, model and source revision with the decision so you can [repeat the comparison after the next edit](benchmarking-and-comparison.md#reading-the-significance-tables).
+
+To compare additional sources of context in the same run, add a profile and a skill:
+
 ```bash
 python cli.py arms run \
   --product oneTBB \
-  --questions <content-checkout>/questions/onetbb_golden.json \
-  --arm "baseline,docs,profile:data/agent_profiles/concise_expert.md,skill:<content-checkout>/skills/onetbb-quickstart" \
+  --questions "$content_checkout/questions/onetbb_golden.json" \
+  --arm "baseline,docs,profile:data/agent_profiles/concise_expert.md,skill:$content_checkout/skills/onetbb-quickstart" \
   --judge \
   --out results/arms/oneTBB.json \
   --out-md results/arms/oneTBB.md
