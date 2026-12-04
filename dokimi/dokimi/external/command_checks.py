@@ -44,6 +44,7 @@ from dokimi.skills.loader import VENDORED_DIR_NAMES
 
 from .command_dirs import cwd_at, cwds, join_dir, provided
 from .lookalikes import readings
+from .own_comma import own_comma
 from .own_dashes import own_dashes
 from .skill_markdown import code_spans
 from .unlisted import recorder
@@ -260,14 +261,14 @@ def _words(rest: str, value_options: frozenset[str]) -> list[str]:
     tokens = _tokens(rest, value_options)
     words: list[str] = []
     take_value = skip_target = False
-    for word in tokens:
+    for i, word in enumerate(tokens):
         if skip_target:  # the file a redirection writes to or reads from is not a package
             skip_target = False
         elif take_value:  # the value of an option is never a package, even a bare number
             take_value = False
         elif REDIRECT.match(word):  # ``>log``, ``2>&1``: one token; ``>`` alone takes the next word too
             skip_target = REDIRECT.fullmatch(word) is not None
-        elif word.endswith(",") and (re.match(r"[^@]*[<>=!~]", word) or any(f in rest for f in ("'" + word + "'", '"' + word + '"', word[:-1] + "\\,"))):  # ``'requests>=2.30,' urllib3``: a pip specifier's comma (npm's ``pkg@~1.2,`` is prose); a quoted or escaped comma is its own (``'./local,' flask``, ``./local\\, flask``)
+        elif word.endswith(",") and (re.match(r"[^@]*[<>=!~]", word) or own_comma(rest, word, tokens[:i].count(word))):  # ``'requests>=2.30,' urllib3``: a pip specifier's comma (npm's ``pkg@~1.2,`` is prose); a quoted or escaped comma is its own (``'./local,' flask``, ``./local\\, flask``)
             words.append(word.rstrip(","))
         elif word.startswith(",") or word.endswith(","):  # ``pip install flask, changes X`` is a sentence
             word = word.strip(",")

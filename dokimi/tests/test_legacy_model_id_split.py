@@ -216,3 +216,27 @@ def test_escaped_comma_in_a_path_operand_does_not_end_the_install():
     from dokimi.external.command_checks import _unpinned_in_readings
 
     assert _unpinned_in_readings("pip install ./local\\, flask\n", False) == ["pip flask"]
+
+
+def test_comma_quoting_is_read_per_occurrence():
+    """#1298 review: a quoted `'./local,'` does not make a later unquoted `./local,` a path: that comma ends the sentence."""
+    from dokimi.external.command_checks import _unpinned_in_readings
+
+    assert _unpinned_in_readings("pip install './local,' ./local, then run tests\n", False) == []
+
+
+def test_start_of_a_longer_token_joined_by_backticks_is_not_flagged():
+    """#1298 review: `prefix``gpt‐4` is one token, so the gpt-4 inside it is not a retired ID."""
+    from dokimi.external.content_checks import _legacy_hits
+
+    assert _legacy_hits("SKILL.md", "prefix``gpt\u20104\n") == []
+
+
+@pytest.mark.parametrize("manager", ["npm", "pip"])
+def test_dash_name_is_restored_from_the_unpinned_operand(manager):
+    """#1298 review: `foo-bar@1`/`foo-bar==1` is pinned, so the unpinned `foo–bar` keeps its own spelling."""
+    from dokimi.external.command_checks import _unpinned_in_readings
+
+    pin = "@1" if manager == "npm" else "==1"
+    text = f"```bash\n{manager} install foo-bar{pin} foo\u2013bar\n{manager} install foo-bar\n```\n"
+    assert _unpinned_in_readings(text, True) == [f"{manager} foo\u2013bar", f"{manager} foo-bar"]
