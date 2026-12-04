@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import importlib
+import sys
 import tempfile
 from pathlib import Path
 
@@ -30,17 +32,76 @@ def _resolve_raises_on_loop() -> bool:
         return False
 
 
-@pytest.mark.xfail(
-    _resolve_raises_on_loop(),
-    raises=RuntimeError,
-    strict=True,
-    reason="Path.resolve() raises RuntimeError on a symlink loop on some Python releases; select_docs is not changed here",
-)
+def _mark_xfail_where_resolve_raises(request):
+    try:
+        raises = _resolve_raises_on_loop()
+    except OSError as exc:
+        pytest.skip(f"cannot create a symlink here: {exc}")
+    if raises:
+        request.applymarker(
+            pytest.mark.xfail(
+                raises=RuntimeError,
+                strict=True,
+                reason="Path.resolve() raises RuntimeError on a symlink loop on some Python releases; select_docs is not changed here",
+            )
+        )
+
+
+@pytest.fixture
+def xfail_where_resolve_raises(request):
+    """Probe at test setup, not at import, so a platform that cannot make a symlink skips only the symlink test."""
+    _mark_xfail_where_resolve_raises(request)
+
+
+class _Request:
+    def __init__(self):
+        self.markers = []
+
+    def applymarker(self, marker):
+        self.markers.append(marker)
+
+
+def test_the_xfail_is_applied_only_where_resolve_raises(monkeypatch):
+    def loop(self, *args, **kwargs):
+        raise RuntimeError("Symlink loop")
+
+    monkeypatch.setattr(Path, "resolve", loop)
+    request = _Request()
+    _mark_xfail_where_resolve_raises(request)
+    assert [m.name for m in request.markers] == ["xfail"]
+    assert request.markers[0].kwargs["strict"] is True
+    monkeypatch.setattr(Path, "resolve", lambda self, *args, **kwargs: self)
+    request = _Request()
+    _mark_xfail_where_resolve_raises(request)
+    assert request.markers == []
+
+
+def test_a_platform_without_symlinks_skips_the_symlink_test(monkeypatch):
+    def refuse(self, *args, **kwargs):
+        raise OSError("symlinks need a privilege here")
+
+    monkeypatch.setattr(Path, "symlink_to", refuse)
+    with pytest.raises(pytest.skip.Exception, match="cannot create a symlink"):
+        _mark_xfail_where_resolve_raises(_Request())
+
+
+@pytest.mark.usefixtures("xfail_where_resolve_raises")
 def test_select_docs_of_a_docs_link_to_itself_is_a_selection_error(tmp_path):
     """`docs` a symlink to itself: the min_docs refusal is a ValueError, not a RuntimeError from `resolve()`."""
     (tmp_path / "docs").symlink_to(tmp_path / "docs")
     with pytest.raises(ValueError, match="min_docs"):
         select_docs(tmp_path, {"include": ["docs/**/*.md"], "exclude": [], "min_docs": 1})
+
+
+def test_importing_this_module_makes_no_symlink(monkeypatch):
+    """A platform that cannot create a symlink must still collect the other tests of this module."""
+
+    def refuse(self, *args, **kwargs):
+        raise OSError("symlinks need a privilege here")
+
+    monkeypatch.setattr(Path, "symlink_to", refuse)
+    reloaded = importlib.reload(sys.modules[__name__])
+    assert reloaded.__name__ == __name__
 
 
 def test_subcommand_time_of_many_options_is_linear():
