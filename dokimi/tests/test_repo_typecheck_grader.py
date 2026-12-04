@@ -40,29 +40,26 @@ CLEAN = "def add(a: int, b: int) -> int:\n    return a + b\n"
 WRONG = "def add(a: int, b: int) -> int:\n    return f'{a}{b}'\n"
 
 
+def _grade_each(tmp_path: Path, stem: str, sources: list[str]) -> dict:
+    """One grade over ``pkg/<stem><i>.py`` per source, all listed: mypy's verdicts and markers are per file."""
+    files = {f"pkg/{stem}{i}.py": source for i, source in enumerate(sources)}
+    task = _task(paths=list(files))
+    return typecheck.grade(task, tmp_path, "", _run(tmp_path, {"pkg/__init__.py": "", **files}, task))
+
+
 def test_listed_file_that_type_checks_passes(tmp_path):
     run = _run(tmp_path, {"pkg/__init__.py": "", "pkg/api.py": CLEAN}, _task())
+    # mypy's main raises the process-wide recursion limit and sets gc.set_threshold(200000, ...); in-process,
+    # both leaked into later code, and a long-lived grader piled up mypy's cycles for one long pause
+    limit, thresholds = sys.getrecursionlimit(), gc.get_threshold()
+    gc.collect()
     result = typecheck.grade(_task(), tmp_path, "", run)
     assert result["pass"] is True
     assert result["n_errors"] == 0
+    assert result["n_suppressions"] == 0
     assert result["tool_version"] == PINNED
-
-
-def test_grading_leaves_the_recursion_limit_as_it_was(tmp_path):
-    # mypy's main raises the process-wide recursion limit; in-process, that leaked into later code.
-    before = sys.getrecursionlimit()
-    run = _run(tmp_path, {"pkg/__init__.py": "", "pkg/api.py": CLEAN}, _task())
-    typecheck.grade(_task(), tmp_path, "", run)
-    assert sys.getrecursionlimit() == before
-
-
-def test_grading_leaves_the_gc_thresholds_as_they_were_and_frees_mypys_garbage(tmp_path):
-    # mypy's main sets gc.set_threshold(200000, ...): left on, a long-lived grader piles up cycles for one long pause
-    before = gc.get_threshold()
-    run = _run(tmp_path, {"pkg/__init__.py": "", "pkg/api.py": CLEAN}, _task())
-    gc.collect()
-    typecheck.grade(_task(), tmp_path, "", run)
-    assert gc.get_threshold() == before
+    assert sys.getrecursionlimit() == limit
+    assert gc.get_threshold() == thresholds
     assert gc.collect() < 1000  # a grade leaves 26k-188k objects in cycles unless it collects them itself
 
 
@@ -513,17 +510,14 @@ def test_a_typecheck_task_without_reference_runs_no_oracle_step(tmp_path):
     assert selfcheck._oracle_applies(Task("t", {}, bare)) is True
 
 
-@pytest.mark.parametrize("source", [
-    "def add(a: int, b: int) -> int:\n    return f'{a}{b}'  # type: ignore\n",
-    "# mypy: ignore-errors\n" + WRONG,
-    "# mypy: disable-error-code=return-value\n" + WRONG,
-])
-def test_a_suppression_in_a_listed_file_fails_the_grade(tmp_path, source):
+def test_a_suppression_in_a_listed_file_fails_the_grade(tmp_path):
     # the agent must fix the code, not hide the error: a listed file with a suppression never passes
-    run = _run(tmp_path, {"pkg/__init__.py": "", "pkg/api.py": source}, _task())
-    result = typecheck.grade(_task(), tmp_path, "", run)
+    result = _grade_each(tmp_path, "s", ["def add(a: int, b: int) -> int:\n    return f'{a}{b}'  # type: ignore\n",
+                                         "# mypy: ignore-errors\n" + WRONG,
+                                         "# mypy: disable-error-code=return-value\n" + WRONG])
     assert result["pass"] is False
-    assert result["n_suppressions"] == 1
+    assert result["errors"] == [f"pkg/s{i}.py:{line}: mypy is silenced here (fix the code instead)"
+                                for i, line in enumerate([2, 1, 1])]  # one suppression a file
 
 
 def test_a_stub_in_the_workspace_that_hides_a_module_fails_the_grade(tmp_path):
@@ -545,36 +539,46 @@ def test_an_error_in_an_unannotated_function_still_fails_the_grade(tmp_path):
     assert result["n_errors"] == 1
 
 
-@pytest.mark.parametrize("source", [
-    "from typing import no_type_check\n\n@no_type_check\n" + WRONG,
-    "import typing\n\n@typing.no_type_check\n" + WRONG,
-    "from typing import no_type_check as ok\n\n@ok\n" + WRONG,
-    "from typing import no_type_check\n\n@no_type_check\ndef add(:\n    return 1\n",  # not tokenizable: by line
-])
-def test_no_type_check_in_a_listed_file_is_a_suppression(tmp_path, source):
+def test_no_type_check_in_a_listed_file_is_a_suppression(tmp_path):
     # mypy skips a function under @no_type_check: the error is hidden, not fixed
+    result = _grade_each(tmp_path, "n", ["from typing import no_type_check\n\n@no_type_check\n" + WRONG,
+                                         "import typing\n\n@typing.no_type_check\n" + WRONG,
+                                         "from typing import no_type_check as ok\n\n@ok\n" + WRONG])
+    assert result["pass"] is False
+    # each line that names no_type_check as code: the import and the decorator, or only the one that does
+    assert result["errors"] == [f"pkg/{where}: mypy is silenced here (fix the code instead)"
+                                for where in ("n0.py:1", "n0.py:3", "n1.py:3", "n2.py:1")]
+
+
+def test_no_type_check_in_a_listed_file_that_does_not_tokenize_is_a_suppression(tmp_path):
+    # not tokenizable: found by line; its own grade, since the syntax error stops mypy for every file
+    source = "from typing import no_type_check\n\n@no_type_check\ndef add(:\n    return 1\n"
     run = _run(tmp_path, {"pkg/__init__.py": "", "pkg/api.py": source}, _task())
     result = typecheck.grade(_task(), tmp_path, "", run)
     assert result["pass"] is False
     assert result["n_suppressions"] >= 1
 
 
-@pytest.mark.parametrize("head", [
-    "from typing import TYPE_CHECKING\n\nif not TYPE_CHECKING:\n",
-    "import typing\n\nif not typing.TYPE_CHECKING:\n",
-    "MYPY = False\nif not MYPY:\n",
-    "from typing import TYPE_CHECKING\n\nif TYPE_CHECKING:\n    pass\nelse:\n",
-    "from typing import TYPE_CHECKING\n\nif len('a'):\n    pass\nelif not TYPE_CHECKING:\n",
-    "from typing import TYPE_CHECKING\n\nif TYPE_CHECKING or len('a'):\n    pass\nelse:\n",
-    "from typing import TYPE_CHECKING\n\nif len('a') or TYPE_CHECKING:\n    pass\nelse:\n",
-    "from typing import TYPE_CHECKING\n\nif not TYPE_CHECKING and len('a'):\n",
-    "from typing import TYPE_CHECKING\n\nif not not TYPE_CHECKING:\n    pass\nelse:\n",
-])
-def test_a_branch_mypy_never_checks_is_a_suppression(tmp_path, head):
-    # mypy takes TYPE_CHECKING as true: the bad line under it grades clean unless the guard is counted
-    run = _run(tmp_path, {"pkg/__init__.py": "", "pkg/api.py": head + "    x: int = 'a'\n"}, _task())
-    result = typecheck.grade(_task(), tmp_path, "", run)
-    assert (result["pass"], result["n_errors"], result["n_suppressions"]) == (False, 0, 1)
+UNCHECKED_HEADS = [  # a guard mypy never takes, and the line of the guard that is named
+    ("from typing import TYPE_CHECKING\n\nif not TYPE_CHECKING:\n", 3),
+    ("import typing\n\nif not typing.TYPE_CHECKING:\n", 3),
+    ("MYPY = False\nif not MYPY:\n", 2),
+    ("from typing import TYPE_CHECKING\n\nif TYPE_CHECKING:\n    pass\nelse:\n", 3),
+    ("from typing import TYPE_CHECKING\n\nif len('a'):\n    pass\nelif not TYPE_CHECKING:\n", 5),
+    ("from typing import TYPE_CHECKING\n\nif TYPE_CHECKING or len('a'):\n    pass\nelse:\n", 3),
+    ("from typing import TYPE_CHECKING\n\nif len('a') or TYPE_CHECKING:\n    pass\nelse:\n", 3),
+    ("from typing import TYPE_CHECKING\n\nif not TYPE_CHECKING and len('a'):\n", 3),
+    ("from typing import TYPE_CHECKING\n\nif not not TYPE_CHECKING:\n    pass\nelse:\n", 3),
+]
+
+
+def test_a_branch_mypy_never_checks_is_a_suppression(tmp_path):
+    # mypy takes TYPE_CHECKING as true: the bad line under it grades clean unless the guard is counted.
+    # No error from mypy over all files is none in each: it skips every branch, and each guard is named.
+    result = _grade_each(tmp_path, "h", [head + "    x: int = 'a'\n" for head, _ in UNCHECKED_HEADS])
+    assert (result["pass"], result["n_errors"], result["n_suppressions"]) == (False, 0, len(UNCHECKED_HEADS))
+    assert result["errors"] == [f"pkg/h{i}.py:{line}: mypy is silenced here (fix the code instead)"
+                                for i, (_, line) in enumerate(UNCHECKED_HEADS)]
 
 
 @pytest.mark.parametrize("text", [
@@ -589,14 +593,8 @@ def test_unchecked_finds_no_branch_in_a_plain_type_checking_import(text):
     assert typecheck._unchecked(text) == []
 
 
-def test_no_type_check_in_a_string_is_not_a_suppression(tmp_path):
-    run = _run(tmp_path, {"pkg/__init__.py": "", "pkg/api.py": 'NOTE = "no_type_check"\n' + CLEAN}, _task())
-    assert typecheck.grade(_task(), tmp_path, "", run)["pass"] is True
-
-
 @pytest.mark.parametrize("shadow", [
     {"json.py": "from typing import Any\n\ndef __getattr__(name: str) -> Any: ...\n"},
-    {"json.py": "def nosuch() -> None: ...\n"},
     {"json/__init__.py": "def nosuch() -> None: ...\n"},
 ])
 def test_a_workspace_module_named_as_a_standard_library_one_fails_the_grade(tmp_path, shadow):
@@ -608,12 +606,10 @@ def test_a_workspace_module_named_as_a_standard_library_one_fails_the_grade(tmp_
     assert result["n_suppressions"] == 1
 
 
-@pytest.mark.parametrize("shadow", [
-    {"mypy.py": "def __getattr__(name: str) -> int: ...\n"},
-    {"mypy/__init__.py": "def __getattr__(name: str) -> int: ...\n"},
-])
-def test_a_workspace_module_named_as_an_installed_package_fails_the_grade(tmp_path, shadow):
-    # mypy is in the image's site-packages: a workspace mypy.py would stand in for it, as json.py does for json
+def test_a_workspace_module_named_as_an_installed_package_fails_the_grade(tmp_path):
+    # mypy is in the image's site-packages: a workspace mypy/ would stand in for it, as json.py does for json
+    # (a top-level mypy.py is the path the yaml.py test below takes)
+    shadow = {"mypy/__init__.py": "def __getattr__(name: str) -> int: ...\n"}
     run = _run(tmp_path, {"pkg/__init__.py": "", "pkg/api.py": "import mypy\n\nprint(mypy.nosuch)\n", **shadow},
                _task())
     result = typecheck.grade(_task(), tmp_path, "", run)
@@ -708,22 +704,14 @@ def test_a_standard_library_name_on_a_source_root_fails_the_grade(tmp_path):
     assert "src/json.py: mypy is silenced here (fix the code instead)" in result["errors"]
 
 
-def test_a_clean_listed_file_has_no_suppressions(tmp_path):
-    run = _run(tmp_path, {"pkg/__init__.py": "", "pkg/api.py": CLEAN}, _task())
-    result = typecheck.grade(_task(), tmp_path, "", run)
-    assert result["pass"] is True
-    assert result["n_suppressions"] == 0
-
-
-@pytest.mark.parametrize("source", [
-    'MESSAGE = "# type: ignore"\n' + CLEAN,
-    '"""Show the marker:\n\n    # mypy: ignore-errors\n    x = 1  # type: ignore\n"""\n' + CLEAN,
-])
-def test_a_marker_inside_a_string_is_not_a_suppression(tmp_path, source):
+def test_a_marker_inside_a_string_is_not_a_suppression(tmp_path):
     # mypy reads comments only: the text of a string or a docstring that shows a marker silences nothing
-    run = _run(tmp_path, {"pkg/__init__.py": "", "pkg/api.py": source}, _task())
-    result = typecheck.grade(_task(), tmp_path, "", run)
-    assert result["pass"] is True
+    result = _grade_each(tmp_path, "m", ['MESSAGE = "# type: ignore"\n' + CLEAN,
+                                         '"""Show the marker:\n\n    # mypy: ignore-errors\n    x = 1  # type: ignore\n"""\n'
+                                         + CLEAN,
+                                         'NOTE = "no_type_check"\n' + CLEAN])
+    assert result["pass"] is True  # in each file
+    assert result["n_errors"] == 0
     assert result["n_suppressions"] == 0
 
 
