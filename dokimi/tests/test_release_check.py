@@ -13,6 +13,7 @@ import pytest
 from dokimi import cli, process
 from dokimi.artifacts import save_artifact
 from dokimi.scorecard.release import checks
+from dokimi.scorecard.release_sources import page_lead
 
 
 @pytest.fixture
@@ -144,6 +145,16 @@ def test_public_docs_only_use_the_visible_opening_and_classify_unavailable_sites
         spec["pages"][0]["lead"] = ["Install example"]
         spec["pages"][0]["markdown"] = spec["pages"][0]["source"]
         assert checks(spec, tmp_path)["actions"]["4"] == "FAIL"
+
+
+@pytest.mark.parametrize("head", [
+    "<title>Quick start</title>",
+    "<!doctype html><html><head><title>Quick start</title></head>",
+    "<!doctype html><meta charset=utf-8><title>Quick start</title><style>p { color: red }</style>",
+])
+def test_html_page_lead_accepts_an_omitted_body_start_tag(head):
+    page = head + "<nav><p>Old install</p></nav><h1>Quick start</h1><p>Install example now.</p>"
+    assert page_lead(page) == ("Quick start", "Quick start Install example now.")
 
 
 def test_listing_proxy_failure_is_inconclusive(tmp_path, spec, monkeypatch):

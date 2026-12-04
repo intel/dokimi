@@ -134,7 +134,7 @@ def _read_local_source(path: Path) -> str:
 
 
 class _Lead(HTMLParser):
-    _SECTIONS = {"body", "article", "main"}
+    _HEAD_TAGS = {"html", "head", "title", "base", "link", "meta", "noscript", "script", "style", "template"}
     _IGNORED = {"script", "style", "header", "nav", "aside", "footer", "svg", "template"}
     _TEXT = {"h1", "h2", "h3", "p", "pre", "li"}
 
@@ -142,24 +142,24 @@ class _Lead(HTMLParser):
         super().__init__()
         self.title = ""
         self.parts: list[str] = []
-        self._scope: list[str] = []
         self._skip: list[str] = []
         self._active: str | None = None
         self._in_head = True  # HTML permits the opening <head> tag to be omitted.
+        self._in_body: bool | None = None  # None until the explicit or implicit body starts.
         self._found_title = False
 
     def handle_starttag(self, tag: str, attrs) -> None:
+        if self._in_body is None and tag not in self._HEAD_TAGS and not self._skip:
+            self._in_head = False
+            self._in_body = True
         if tag in self._IGNORED:
             self._skip.append(tag)
         elif self._skip:
             return
-        elif tag in self._SECTIONS:
-            self._in_head = False
-            self._scope.append(tag)
         elif tag == "title" and self._in_head and not self._found_title:
             self._found_title = True
             self._active = tag
-        elif tag in self._TEXT and self._scope:
+        elif tag in self._TEXT and self._in_body:
             self._active = tag
             self.parts.append("")
 
@@ -169,8 +169,9 @@ class _Lead(HTMLParser):
                 self._skip.pop()
         elif tag == "head":
             self._in_head = False
-        elif self._scope and self._scope[-1] == tag:
-            self._scope.pop()
+        elif tag == "body":
+            self._in_body = False
+            self._active = None
         elif self._active == tag:
             self._active = None
 
