@@ -216,7 +216,7 @@ def _pypi_status(item: dict[str, Any], base: Path) -> None:
     url = item.get("simple_api") or f"https://pypi.org/simple/{quote(item['package'], safe='')}/"
     data = _json(read_source(url, base, accept="application/vnd.pypi.simple.v1+json"))
     status = data.get("project-status", {})
-    if not isinstance(status, dict) or status.get("status") not in {"archived", "deprecated"}:
+    if not isinstance(status, dict) or status.get("status") not in ("archived", "deprecated"):
         raise EvidenceError("FAIL", "PyPI has no archived or deprecated project status")
 
 
@@ -256,7 +256,7 @@ def _listing(item: dict[str, Any], base: Path) -> None:
     text = read_source(item["source"], base)
     if item.get("fields"):
         data = _json(text)
-        failed = [name for name, value in item["fields"].items() if _field(data, name) != value]
+        failed = [name for name, value in item["fields"].items() if not _same_json_scalar(_field(data, name), value)]
         if failed:
             raise EvidenceError("FAIL", "metadata differs for " + ", ".join(sorted(failed)))
     if item.get("contains") and not all(value.casefold() in text.casefold() for value in item["contains"]):
@@ -269,6 +269,10 @@ def _field(data: Any, path: str) -> Any:
             return None
         data = data.get(key)
     return data
+
+
+def _same_json_scalar(observed: Any, expected: Any) -> bool:
+    return isinstance(observed, bool) == isinstance(expected, bool) and observed == expected
 
 
 def _page(item: dict[str, Any], base: Path) -> None:

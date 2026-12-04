@@ -256,6 +256,48 @@ def test_release_cli_writes_machine_readable_evidence_and_exit_codes(tmp_path, s
         assert cli_result["data"] == json.loads(out.read_text(encoding="utf-8"))
 
 
+def _failed_release_artifact(tmp_path, spec, monkeypatch):
+    specfile = tmp_path / "spec.json"
+    out = tmp_path / "release-check.json"
+    save_artifact("release_check_spec", spec, specfile)
+    monkeypatch.setattr("sys.argv", ["dokimi", "release", "check", str(specfile), "--out", str(out), "--json"])
+    with pytest.raises(SystemExit) as caught:
+        cli.main()
+    assert caught.value.code == 1
+    return json.loads(out.read_text(encoding="utf-8"))
+
+
+def test_release_listing_distinguishes_booleans_from_numbers_in_dotted_fields(tmp_path, spec, monkeypatch):
+    spec.pop("quickstart")
+    spec["retirements"] = []
+    spec["listings"][0]["fields"] = {"metadata.retired": False, "metadata.releases": 1}
+    listing = tmp_path / "pypi.json"
+    listing.write_text('{"metadata":{"retired":0,"releases":true}}', encoding="utf-8")
+    report = _failed_release_artifact(tmp_path, spec, monkeypatch)
+    [row] = [item for item in report["items"] if item["action"] == 3]
+    assert row["status"] == "FAIL"
+    assert row["reason"] == "metadata differs for metadata.releases, metadata.retired"
+
+    listing.write_text('{"metadata":{"retired":false,"releases":1.0}}', encoding="utf-8")
+    assert checks(spec, tmp_path)["actions"]["3"] == "PASS"
+
+
+@pytest.mark.parametrize("status", [["archived"], {"value": "deprecated"}])
+def test_release_reports_malformed_pypi_status_as_failed_evidence(tmp_path, spec, monkeypatch, status):
+    spec.pop("quickstart")
+    (tmp_path / "simple.json").write_text(json.dumps({"project-status": {"status": status}}), encoding="utf-8")
+
+    def run(argv, **kwargs):
+        warning = b"DeprecationWarning: Use new-package instead\n" if "-W" in argv else b""
+        return process.Completed(tuple(map(str, argv)), 0, stderr_bytes=warning)
+
+    monkeypatch.setattr("dokimi.scorecard.release.checks", partial(checks, runner=run))
+    report = _failed_release_artifact(tmp_path, spec, monkeypatch)
+    [row] = [item for item in report["items"] if item["item"] == "old-package PyPI status"]
+    assert row["status"] == "FAIL"
+    assert row["reason"] == "PyPI has no archived or deprecated project status"
+
+
 def test_bad_spec_error_names_invalid_field(tmp_path, spec, monkeypatch, capsys):
     spec["quickstart"]["install"]["block"] = 0
     source = tmp_path / "spec.json"
