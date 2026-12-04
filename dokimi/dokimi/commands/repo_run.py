@@ -28,8 +28,6 @@ from dokimi.repos.source import SourceArgumentError, tree_path
 from dokimi.digest import tree_digest
 from dokimi.files import InputError
 from dokimi.commands._shared import run_errors
-from dokimi.repos.sign_in import NotSignedIn, check_container_signed_in
-from dokimi.repos.sign_in import add_flag as add_preflight_flag, apply_flag as apply_preflight_flag
 
 
 def refuse_typed(source, args: argparse.Namespace) -> None:
@@ -158,10 +156,13 @@ def _suite_pin(suite) -> dict[str, Any]:
 def _require_grade(content: Path, manifest: RepoManifest, ids: list[str] | None) -> None:
     """Refuse the selected tasks when one needs ``entry_points.grade`` and the manifest has none."""
     from dokimi.repos.manifest import ManifestError, TaskSummary, grade_problems
+    from dokimi.repos.errors import TaskPathEscapeError
     from dokimi.repos.workspace import PrepError, load_tasks
 
     try:
         tasks = load_tasks(content, manifest, ids)
+    except TaskPathEscapeError as exc:
+        raise InputError(str(exc)) from exc
     except (OSError, ValueError, PrepError):
         return  # reported where the run loads its tasks
     graders = [(t.id, str(t.raw.get("grader") or "") if isinstance(t.raw, dict) else "") for t in tasks]
@@ -173,10 +174,13 @@ def _require_grade(content: Path, manifest: RepoManifest, ids: list[str] | None)
 def _uses_builtin_graders(content: Path, manifest: RepoManifest) -> bool:
     """Whether a task of the exported eval dir names a ``dokimi:`` grader; an unreadable task.json counts."""
     from dokimi.repos.graders import builtin_name
+    from dokimi.repos.errors import TaskPathEscapeError
     from dokimi.repos.workspace import PrepError, load_tasks
 
     try:
         tasks = load_tasks(content, manifest, check_keys=False)
+    except TaskPathEscapeError:
+        raise
     except (OSError, ValueError, PrepError):  # PrepError: a task.json that is not JSON or nested too deeply (#975)
         return True
     return any(isinstance(t.raw, dict) and builtin_name(t.raw.get("grader")) is not None for t in tasks)
@@ -403,7 +407,6 @@ def cmd_repo_tasks_authoring(args: argparse.Namespace) -> None:
 
 def cmd_repo_run(args: argparse.Namespace) -> None:
     """Run agents on the tasks, grade every run, write one result.json per cell."""
-    apply_preflight_flag(args)
     arms = [a for spec in args.arm for a in spec.split(",") if a]
     batch_dir = (Path(args.out) / args.batch).resolve()
     with contextlib.ExitStack() as lock:  # held until every cell is graded
@@ -462,8 +465,7 @@ def _run_locked(args: argparse.Namespace, arms: list[str], batch_dir: Path, lock
             write_skill_pin(batch_dir, skill_pin)
         label_host = ctx.manifest.label_host if args.label_host is None else args.label_host  # the flag overrides
         summary = run_batch(ctx, tasks, arms, options, args.reps, batch_dir, jobs=args.jobs, force=args.force,
-                            max_batch_usd=args.max_batch_usd, log=_progress, label_host=label_host,
-                            preflight=lambda task, opts: check_container_signed_in(ctx, opts, task, batch_dir / "_eval"))
+                            max_batch_usd=args.max_batch_usd, log=_progress, label_host=label_host)
     except InputError:  # see cmd_repo_tasks_check (#826)
         raise
     except DockerError as exc:  # the docker CLI or daemon failed: infrastructure, not a verdict (§2.6)
@@ -471,8 +473,6 @@ def _run_locked(args: argparse.Namespace, arms: list[str], batch_dir: Path, lock
         sys.exit(EXIT_INFRA)
     except ConfigRefused as exc:  # a config the agent's CLI rejects: refused before any cell, not rerun (exit 2)
         raise InputError(str(exc)) from exc  # cli.main prints it and exits 2
-    except NotSignedIn as exc:  # the sign-in preflight: a missing credential, exit 2, no cell run
-        raise InputError(str(exc)) from exc
     except run_errors() as exc:
         print(f"✗ {exc}", file=sys.stderr)
         sys.exit(1)
@@ -753,7 +753,6 @@ def register(repo_sub, eval_sub, positive_int, source_help: str, cache_help: str
                        "per field what was met and what was not (host_match in result.json) instead of marking "
                        "the cells unsupported; results carry the host fingerprint, so `repo report` groups them by it. "
                        "Default: the manifest's label_host (off); --no-label-host overrides a manifest that sets it")
-    add_preflight_flag(run_p)
     run_p.set_defaults(func=cmd_repo_run)
 
     report_p = repo_sub.add_parser("report", help="Per (task, arm, model) table over a batch directory")

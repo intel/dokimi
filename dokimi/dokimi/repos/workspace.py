@@ -53,7 +53,7 @@ from dokimi.process_io import exact_path_text
 
 from .arms import ArmError, Skill, resolve_skills, tree_sha256
 from .bases import _patch_paths
-from .errors import PrepError
+from .errors import PrepError, TaskPathEscapeError
 from .export_skips import refuse_skipped
 from .guidance_arms import GUIDANCE_SKILL_DESCRIPTION, _apply_as_skill, _apply_format  # noqa: F401
 from .guidance_format import FORMATS
@@ -264,19 +264,55 @@ def load_tasks(content_dir: Path, manifest: RepoManifest, ids: list[str] | None 
     No task at all is refused: a check or run over none would report 0/0 as a pass."""
     eval_dir, tasks = manifest.run_paths()
     tasks_dir = content_dir / PurePosixPath(tasks).relative_to(eval_dir)
-    found = {p.parent.name: p for p in sorted(tasks_dir.glob("*/task.json"))}
-    if not found:
+    paths = sorted(tasks_dir.glob("*/task.json"))
+    found_paths = {path.parent.name: path for path in paths}
+    if not found_paths:
         raise PrepError(f"no task under {manifest.tasks} (no */task.json): nothing to check or run")
-    wanted = ids or sorted(found)
-    missing = [t for t in wanted if t not in found]
+    wanted = ids or sorted(found_paths)
+    missing = [task_id for task_id in wanted if task_id not in found_paths]
     if missing:
         raise PrepError(f"no such task(s) under {manifest.tasks}: {', '.join(missing)}")
-    raws = {t: _read_task_json(found[t], f"{manifest.tasks}/{t}/task.json") for t in wanted}
-    for t, raw in (raws.items() if check_keys else ()):  # the checks of `eval check --schema-only`, before a cell depends on them (#1301)
-        problems = task_key_problems(raw, t) if isinstance(raw, dict) else ["must be a JSON object"]
+
+    content_root = content_dir.resolve()
+    wanted_set = set(wanted)
+    found: dict[str, tuple[Path, Path]] = {}
+    for task_id, path in found_paths.items():
+        shown = f"{manifest.tasks}/{task_id}/task.json"
+        try:
+            # Non-strict resolution still reveals an escaping symlink whose target is missing.
+            resolved = path.resolve(strict=False)
+        except (OSError, RuntimeError) as exc:
+            # A broken or looping link in an unselected task must not block a selected task.
+            if task_id not in wanted_set:
+                continue
+            raise PrepError(f"{shown}: cannot resolve task.json: {exc}") from exc
+        if not resolved.is_relative_to(content_root):
+            # Remove the escaping link from the exported artifacts as well. The
+            # candidate may be task.json itself or a symlinked task directory.
+            for candidate in (path, *path.parents):
+                if candidate == content_root:
+                    break
+                if candidate.is_symlink():
+                    candidate.unlink()
+                    break
+            raise TaskPathEscapeError(
+                f"{shown}: path escapes the repository (resolves outside the exported eval tree)"
+            )
+        if task_id not in wanted_set:
+            continue
+        try:
+            resolved = path.resolve(strict=True)
+        except (OSError, RuntimeError) as exc:
+            raise PrepError(f"{shown}: cannot resolve task.json: {exc}") from exc
+        found[task_id] = (path, resolved)
+
+    raws = {task_id: _read_task_json(found[task_id][1], f"{manifest.tasks}/{task_id}/task.json")
+            for task_id in wanted}
+    for task_id, raw in (raws.items() if check_keys else ()):  # the checks of `eval check --schema-only`, before a cell depends on them (#1301)
+        problems = task_key_problems(raw, task_id) if isinstance(raw, dict) else ["must be a JSON object"]
         if problems:
-            raise PrepError(f"{manifest.tasks}/{t}/task.json: {'; '.join(problems)}")
-    return [Task(t, raws[t], found[t].parent) for t in wanted]
+            raise PrepError(f"{manifest.tasks}/{task_id}/task.json: {'; '.join(problems)}")
+    return [Task(task_id, raws[task_id], found[task_id][0].parent) for task_id in wanted]
 
 
 def _read_task_json(path: Path, shown: str) -> Any:
