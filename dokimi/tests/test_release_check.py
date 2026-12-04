@@ -175,19 +175,22 @@ def test_release_page_opening_accepts_metadata_before_html_title(tmp_path, spec,
     assert checks(spec, tmp_path)["actions"]["4"] == "PASS"
 
 
-@pytest.mark.parametrize("hidden", [
-    "<p hidden>Old text.</p>",
-    "<section hidden><section><p>Old text.</p></section><p>Old text.</p></section>",
-    '<p hidden="until-found">Old text.</p>',
-    "<br hidden>",
+@pytest.mark.parametrize("body", [
+    "<p hidden>Old text.</p><p>Install example now.</p>",
+    "<section hidden><section><p>Old text.</p></section><p>Old text.</p></section><p>Install example now.</p>",
+    '<p hidden="until-found">Old text.</p><p>Install example now.</p>',
+    "<br hidden><p>Install example now.</p>",
+    "<body><p hidden>Old text.<p>Install example now.</p></body>",
+    "<p hidden>Old text.<section><p>Install example now.</p></section>",
+    "<section><p hidden>Old text.</section><p>Install example now.</p>",
+    "<ul><li hidden>Old text.</ul><p>Install example now.</p>",
+    "<ul><li hidden>Old text.<ul><li>Old text.<li>Old text.</ul><li>Install example now.</ul>",
 ])
-def test_release_page_opening_excludes_hidden_html_and_reads_visible_siblings(tmp_path, spec, hidden):
+def test_release_page_opening_excludes_hidden_html_and_reads_visible_siblings(tmp_path, spec, body):
     spec["quickstart"]["workaround"] = True
     spec["retirements"] = []
     spec["pages"][0]["source"] = "guide.html"
-    (tmp_path / "guide.html").write_text(
-        f"<title>Quick start</title>{hidden}<p>Install example now.</p>", encoding="utf-8",
-    )
+    (tmp_path / "guide.html").write_text(f"<title>Quick start</title>{body}", encoding="utf-8")
     assert checks(spec, tmp_path)["actions"]["4"] == "PASS"
     spec["pages"][0]["lead"] = ["Old text"]
     assert checks(spec, tmp_path)["actions"]["4"] == "FAIL"

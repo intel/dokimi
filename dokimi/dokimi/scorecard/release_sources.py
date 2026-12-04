@@ -142,6 +142,13 @@ class _Lead(HTMLParser):
     _IGNORED = {"header", "nav", "aside", "footer", "svg"} | _HTML_EMBEDDABLE_HEAD
     _TEXT = {"h1", "h2", "h3", "p", "pre", "li"}
     _VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"}
+    _LISTS = {"menu", "ol", "ul"}
+    _P_BLOCKS = {
+        "address", "article", "aside", "blockquote", "dd", "details", "div", "dl", "dt", "fieldset", "figcaption",
+        "figure", "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hgroup", "hr", "li",
+        "main", "nav", "p", "pre", "search", "section", "table",
+    } | _LISTS
+    _P_PARENTS = _P_BLOCKS | {"body", "html", "td", "th"}
 
     def __init__(self):
         super().__init__()
@@ -167,9 +174,7 @@ class _Lead(HTMLParser):
             self.parts.append("")
 
     def _skip_start(self, tag: str, attrs: list[tuple[str, str | None]]) -> bool:
-        if self._skip:
-            if tag == self._skip[-1]:
-                self._skip.append(tag)
+        if self._skip and self._inside_hidden(tag):
             return True
         if tag not in self._IGNORED and not any(name == "hidden" for name, _ in attrs):
             return False
@@ -177,11 +182,33 @@ class _Lead(HTMLParser):
             self._skip.append(tag)
         return True
 
+    def _inside_hidden(self, tag: str) -> bool:
+        root = self._skip[0]
+        closes_paragraph = root == "p" and tag in self._P_BLOCKS
+        closes_item = self._skip == ["li"] and tag == "li"
+        if closes_paragraph or closes_item:
+            self._skip.clear()
+            return False
+        # A new item inside a nested list remains inside the hidden outer item.
+        tracked_tags = self._LISTS if root == "li" else {root}
+        if tag in tracked_tags:
+            self._skip.append(tag)
+        return True
+
+    def _end_hidden(self, tag: str) -> None:
+        if tag == self._skip[-1]:
+            self._skip.pop()
+        elif self._skip == ["p"] and tag in self._P_PARENTS:
+            self._skip.clear()
+        elif self._skip == ["li"] and tag in self._LISTS:
+            self._skip.clear()
+
     def handle_endtag(self, tag: str) -> None:
         if self._skip:
-            if self._skip[-1] == tag:
-                self._skip.pop()
-        elif tag == "head":
+            self._end_hidden(tag)
+            if self._skip:
+                return
+        if tag == "head":
             self._in_head = False
         elif tag == "body":
             self._in_body = False
