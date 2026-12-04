@@ -97,6 +97,16 @@ def test_a_fail_claim_and_a_claim_no_rule_matches_are_not_touched(tmp_path, caps
     assert "gitignore" not in claims["out/bin.so"]
 
 
+def test_a_brace_claim_under_a_gitignored_directory_is_settled(tmp_path, capsys):
+    # contract: "`gitignored = "ignore"` makes each such claim `unresolved_ignored`", a brace claim too
+    files = {".gitignore": "out/\n", "AGENTS.md": "The binaries are `out/{a,b}.bin`.\n"}
+    _, doc = _scan(capsys, _write(tmp_path, files), 'gitignored = "ignore"\n')
+    claim = _by_claim(doc["data"])["out/{a,b}.bin"]
+    assert claim["status"] == "unresolved_ignored"
+    assert claim["gitignore"] == ".gitignore:1 (`out/`)"
+    assert doc["data"]["scan_config"]["gitignored_hits"] == 1
+
+
 def test_an_anchored_rule_keeps_a_misspelled_path_its_own_status(tmp_path, capsys):
     # contract: "an anchored rule such as `doc/reference/generated/` does not match a misspelled path"
     files = {**TREE, "AGENTS.md": "Pages go to `doc/generated/` and `doc/genrated/`.\n"}

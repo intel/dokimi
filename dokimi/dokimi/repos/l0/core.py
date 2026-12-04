@@ -23,7 +23,7 @@ from ..shell_split import substitution_end
 from ..source import GitTree, RepoTree, SourceError
 from . import branches, braces, own_repo, workflows
 from .config_paths import config_fail
-from .gitignore import IGNORES_IT, GitIgnore, Rule
+from .gitignore import IGNORES_IT, GitIgnore, Rule, rule_of
 from .held import held_dirs
 from .identifiers import is_identifier
 from .markdown import PYTHON_LANGS, SHELL_LANGS, STARLARK_LANGS, Fence, split
@@ -272,8 +272,7 @@ class Scan:
         return link[0] if link else None
 
     def add(self, file: str, line: int, kind: str, claim: str, status: str, why: str, ctx: str = "") -> None:
-        self.claims.append(Claim(file, line, kind, claim, status, why, ctx.strip(), self.cached("gitignored", dict).get(
-            why[:why.find(IGNORES_IT) + len(IGNORES_IT)], "")))  # the reason `_missing` wrote ends there; a note may follow
+        self.claims.append(Claim(file, line, kind, claim, status, why, ctx.strip(), rule_of(self.cached("gitignored", dict), why)))
 
     # ---------- generic checks ----------
     def resolve_path(self, file: str, raw: str, *, prose: bool = False, alt: bool = False) -> tuple[str, str] | None:
