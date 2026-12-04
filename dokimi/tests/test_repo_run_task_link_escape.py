@@ -167,7 +167,7 @@ def test_task_directory_alias_to_external_file_is_refused(tmp_path: Path) -> Non
 
 
 @pytest.mark.parametrize(("create_tasks", "create_task_file"), [(False, False), (True, False), (True, True)])
-def test_exported_task_link_check_skips_missing_tasks(
+def test_exported_task_link_check_skips_missing_tasks(  # test-quality: ok must-not-raise smoke test for absent tasks and ordinary task files
     tmp_path: Path, create_tasks: bool, create_task_file: bool
 ) -> None:
     content = tmp_path / "content"
