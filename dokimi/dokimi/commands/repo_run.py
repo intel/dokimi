@@ -25,6 +25,10 @@ from dokimi import docker_cmd
 from dokimi.exit_codes import EXIT_INCONCLUSIVE, EXIT_INFRA
 from dokimi.repos.harness_profile import DELEGATION_MODES
 from dokimi.repos.source import SourceArgumentError, tree_path
+from dokimi.repos.task_source import (
+    check_exported_task_json_links as _check_exported_task_json_links,
+    check_task_json_links as _check_task_json_links,
+)
 from dokimi.digest import tree_digest
 from dokimi.files import InputError
 from dokimi.commands._shared import run_errors
@@ -134,54 +138,6 @@ def _context(args: argparse.Namespace, out: Path, source, pin: bool = False):
     ctx = EvalContext(manifest=manifest, git_dir=git_dir, content_dir=content, image=image, runner=runner,
                       caches=caches, source_dir=source_dir, entry_timeout_s=args.grade_timeout, suite=suite)
     return ctx, tree
-
-
-def _check_task_json_links(tree, manifest) -> None:
-    """Refuse task links that leave the source repository before export (contract §3).
-
-    The export preserves symlinks. Reading task.json from the exported copy would otherwise follow
-    a link on the host and could copy arbitrary local data into the batch artifacts.
-    """
-    _eval_dir, tasks = manifest.run_paths()
-    # files() skips symlinked task-directory descendants; resolve task.json through each alias.
-    task_prefix = f"{tasks}/"
-    task_ids = {
-        rel[len(task_prefix):].partition("/")[0]
-        for rel in tree.files()
-        if rel.startswith(task_prefix) and rel[len(task_prefix):]
-    }
-    for task_id in sorted(task_ids):
-        rel = f"{tasks}/{task_id}/task.json"
-        try:
-            tree.resolve(rel)
-        except SourceArgumentError as exc:
-            if str(exc).startswith("path escapes the repository:"):
-                raise InputError(str(exc)) from exc
-
-
-def _check_exported_task_json_links(content: Path, manifest: RepoManifest) -> None:
-    """Refuse task links that leave exported eval_dir, as required by contract §3.
-
-    Relative links can be safe in the source repository but escape after the eval
-    directory is relocated to the batch's content directory. Check the paths in
-    that final location, before any task JSON is read.
-    """
-    eval_dir, tasks = manifest.run_paths()
-    tasks_dir = content / Path(tasks).relative_to(eval_dir)
-    root = content.resolve()
-    if not tasks_dir.is_dir():
-        return
-    for task_dir in tasks_dir.iterdir():
-        task_json = task_dir / "task.json"
-        if not task_json.is_symlink() and not task_json.exists():
-            continue
-        try:
-            target = task_json.resolve(strict=True)
-            target.relative_to(root)
-        except ValueError as exc:
-            raise InputError(f"path escapes the repository: {tasks}/{task_dir.name}/task.json") from exc
-        except (OSError, RuntimeError) as exc:
-            raise InputError(f"cannot safely resolve task file {tasks}/{task_dir.name}/task.json: {exc}") from exc
 
 
 def _suite_bases(args: argparse.Namespace, tree, content: Path, manifest: RepoManifest, cache_dir: Path | None):
