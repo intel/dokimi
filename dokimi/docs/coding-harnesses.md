@@ -1530,6 +1530,12 @@ directory containing `axpilot/r2/tasks.json` and `axpilot/r2/scored2.json` for
 `--profile sklearnex`, or `tkm/tasks.py` and `tkm/runs/*/session.json` for
 `--profile toolkit-manager`. For sklearnex, every eligible manifest task
 counts toward planned coverage for each recorded agent, model and arm.
+The historical sklearnex aggregate can contain distinct rows with the same
+repeat label. Replay keeps their historical verdicts and records
+`repeat_identity: ambiguous` and the `archived_repeat` label in JSON. The
+assigned slots identify rows in the output. Strict Usage, coverage and
+all-repeats pass exclude those observations. Identical rows with the same
+repeat identity, or more rows than planned repeats, make the archive invalid.
 For example, run
 `dokimi agent replay /path/to/pilot --profile sklearnex --json`.
 Exit 0 means replay read the archive successfully. Archived verdicts are
