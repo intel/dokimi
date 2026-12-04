@@ -105,3 +105,11 @@ def test_topic_only_and_persona_only_questions_stay_apart():
              {"question_id": "q2", "question_text": "q2", "delta": -40,
               "with_docs": {"aggregate": 10}, "without_docs": {"aggregate": 50}}]
     assert _topic_rows(questions, evals).count("| expert | 1 |") == 2
+
+
+def test_markdown_question_set_id_displays_hash_or_missing_marker():
+    for value, expected in (("abc123", "`abc123`"), (None, "_(not recorded)_")):
+        text = ReportGenerator().generate_report(
+            {"run_metadata": {"question_set_hash": value}}, {"questions": []}
+        )
+        assert f"**Question Set ID:** {expected}" in text.splitlines()

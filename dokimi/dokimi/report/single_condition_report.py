@@ -19,18 +19,20 @@ from dokimi.atomic_write import write_bytes_in_place_or_atomic
 from dokimi.process_io import text_file_bytes
 from dokimi.records import (ASK, BASELINE, CONTEXT, KNOWLEDGE_INTENT, Record, held_conditions, is_knowledge_run,
                             is_single_condition, records)
+from dokimi.report.eval_io import (
+    answers_by_id,
+    answers_from_items,
+    difficulty,
+    load_eval,
+    sibling_answers_path,
+    sidecar_question_text,
+    write_qa_json,
+)
 from dokimi.report.eval_report import (
-    _sibling_answers_path,
     DIFFICULTY_ORDER,
-    _answers_by_id,
     _ask_note,
     _ask_section,
-    answers_from_items,
-    _difficulty,
     detect_static_prefix,
-    _load_eval,
-    _sidecar_question_text,
-    _write_qa_json,
     fmt_question,
     generate_report,
 )
@@ -66,13 +68,13 @@ def _unscored_note(qs: Sequence[Record], cond: str) -> List[str]:
 def _difficulty_rows(qs: Sequence[Record], cond: str) -> List[str]:
     groups: Dict[Any, List[Record]] = defaultdict(list)
     for q in qs:
-        groups[_difficulty(q, "unknown")].append(q)
+        groups[difficulty(q, "unknown")].append(q)
     order = [d for d in DIFFICULTY_ORDER if d in groups] + [d for d in groups if d not in DIFFICULTY_ORDER]
     return [_condition_row(str(d), groups[d], cond) for d in order]
 
 
 def _question_row(q: Record, cond: str) -> str:
-    return (f"| {q.question_id} | {_difficulty(q, '—')} | {_cell(q.score(cond))} | "
+    return (f"| {q.question_id} | {difficulty(q, '—')} | {_cell(q.score(cond))} | "
             f"{fmt_question(q.question_text)} |")
 
 
@@ -145,9 +147,9 @@ def _write_qa(eval_path: str, out_path: str, qa_json_out: Optional[str], evals: 
         qa_json_out = os.path.splitext(out_path)[0] + ".qa.json"
     # The artifact's own answers first (an arms artifact keeps them), then the sibling answers file.
     if isinstance(data.get("answers"), list):
-        answers_by_id = answers_from_items(data["answers"], source=eval_path)
+        answers = answers_from_items(data["answers"], source=eval_path)
     else:
-        answers_by_id = _answers_by_id(_sibling_answers_path(eval_path))
+        answers = answers_by_id(sibling_answers_path(eval_path))
 
     def _answer_text(a: Optional[Record]) -> Optional[str]:
         answer = a.answer(cond) if a is not None else None
@@ -157,7 +159,7 @@ def _write_qa(eval_path: str, out_path: str, qa_json_out: Optional[str], evals: 
     qa_records = [
         {
             "question_id": e.question_id,
-            "question_text": _sidecar_question_text(e),
+            "question_text": sidecar_question_text(e),
             "difficulty": e.difficulty,
             "source": "static" if static_prefix and e.key.startswith(static_prefix) else "dynamic",
             "with_docs_score": None,
@@ -165,11 +167,11 @@ def _write_qa(eval_path: str, out_path: str, qa_json_out: Optional[str], evals: 
             "delta": None,
             **({"expected_outcome": ASK} if e.expected_outcome == ASK else {}),
             "with_docs_answer": None,
-            "without_docs_answer": _answer_text(answers_by_id.get(e.key)),
+            "without_docs_answer": _answer_text(answers.get(e.key)),
         }
         for e in evals
     ]
-    _write_qa_json(qa_json_out, {
+    write_qa_json(qa_json_out, {
         "eval_path": eval_path,
         "report_path": out_path,
         "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -189,7 +191,7 @@ def _declared_intent(data: Dict[str, Any]) -> Any:
 
 def write_eval_report(eval_path: str, out_path: str, qa_json_out: Optional[str] = None) -> str:
     """``report eval``: the one-condition page for a knowledge run, else :func:`eval_report.generate_report`."""
-    data = _load_eval(eval_path)
+    data = load_eval(eval_path)
     all_evals = records(data["evaluations"], source=eval_path, kind="evaluations")
     evals = [e for e in all_evals if e.expected_outcome != ASK]
     asks = [e for e in all_evals if e.expected_outcome == ASK]

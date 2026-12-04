@@ -1,0 +1,3 @@
+### Fixed
+
+- **`report model-compare` refuses a file that is not a judged arms file** — given the eval file `evaluate` writes (records with `with_docs` and `without_docs`, no `baseline_arm`), `--regular-runs` or `--golden-runs` wrote a report whose summary row read `N 0` with every cell `—`, printed nothing on stderr and exited 0. `load_run` now stops with exit 2 and `<file> is not a judged arms file: it has no baseline_arm`, which names `report eval` and `report generate` as the readers of an eval file, and no report is written. Arms files from `arms run` (`arms.v1`) and the legacy per-answer format carry `baseline_arm` and load as before.

@@ -41,21 +41,15 @@ from pathlib import Path
 
 import yaml
 
+# Run as a script, sys.path[0] is scripts/; loaded by path or with PYTHONSAFEPATH, it is not.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _git_z import git_z  # noqa: E402
+
 REPO = Path(__file__).resolve().parents[2]
 DOCS = "dokimi/docs"
 # Match front matter with optional UTF-8 BOM and flexible line endings (LF or CRLF)
 # The final line ending after closing --- is optional (handles files ending without a newline)
 _FRONT_MATTER = re.compile(r"\A\ufeff?---[ \t]*\r?\n(.*?\n)---[ \t]*(?:\r?\n|$)", re.DOTALL)
-
-
-def _git_z(*args: str) -> list[str]:
-    """The NUL-separated fields of a ``-z`` listing, each read with ``os.fsdecode``: a path
-    holding a CR or a byte that is not UTF-8 comes back as the name of the file."""
-    result = subprocess.run(["git", *args], cwd=REPO, capture_output=True, check=False)
-    if result.returncode:
-        raise subprocess.CalledProcessError(result.returncode, result.args,
-                                            stderr=result.stderr.decode("utf-8", errors="replace"))
-    return [os.fsdecode(field) for field in result.stdout.split(b"\0")]
 
 
 def _shown(path: str) -> str:
@@ -138,7 +132,7 @@ def stale_globs(pages: dict[str, list[str]], files: list[str]) -> list[str]:
 
 def changed_files(base: str, head: str) -> list[str]:
     """Paths changed in ``base...head``; ``--no-renames`` keeps a moved file's old path."""
-    return [p for p in _git_z("diff", "-z", "--no-renames", "--name-only", f"{base}...{head}") if p]
+    return [p for p in git_z("diff", "-z", "--no-renames", "--name-only", f"{base}...{head}", cwd=REPO) if p]
 
 
 def summary(flagged: dict[str, list[str]]) -> str:

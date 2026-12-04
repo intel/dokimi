@@ -294,215 +294,268 @@ class ReportGenerator:
         trust_verdict=None,
     ) -> str:
         """Format report as Markdown."""
-        lines = [
-            "# Documentation Quality Report",
-            "",
-            f"**Total Questions:** {stats['total_questions']}",
-            f"**Question Set ID:** `{question_set_hash}`" if question_set_hash else "**Question Set ID:** _(not recorded)_",
-            "",
-        ]
-
-        # Trust block — placed right after header, before stats
-        if trust_verdict is not None:
-            lines.append(format_trust_block(trust_verdict))
-
-        lines += [
-            "## Overall Statistics",
-            "",
-            "| Metric | Context Arm | Baseline | Delta |",
-            "|--------|-----------|--------------|-------|",
-            f"| Average | {fmt.fixed(stats['with_docs']['avg'])} | {fmt.fixed(stats['without_docs']['avg'])} "
-            f"| **{fmt.signed(stats['delta']['avg'])}** |",
-            f"| Min | {fmt.fixed(stats['with_docs']['min'])} | {fmt.fixed(stats['without_docs']['min'])} "
-            f"| {fmt.signed(stats['delta']['min'])} |",
-            f"| Max | {fmt.fixed(stats['with_docs']['max'])} | {fmt.fixed(stats['without_docs']['max'])} "
-            f"| {fmt.signed(stats['delta']['max'])} |",
-            "",
-        ]
-        lines += _unpaired_note(stats)
-        lines += [
-            f"- **Improvements:** {stats['doc_improvements']} questions (context helped)",
-            f"- **Degradations:** {stats['doc_degradations']} questions (context hurt)",
-            "",
-        ]
-
+        lines = _md_header(stats, question_set_hash, trust_verdict)
+        lines += _md_overall(stats)
         if evaluator_independence_warning:
-            answer_provider_safe = answer_provider or "unknown"
-            answer_model_safe = answer_model or "unknown"
-            judge_provider_safe = judge_provider or "unknown"
-            judge_model_safe = judge_model or "unknown"
-            lines.extend([
-                "## ⚠️ Evaluation Integrity Warning",
-                "",
-                "Answering and judging used the same model/provider. This can bias scores (self-referential evaluation risk).",
-                "",
-                f"- **Answer model:** {answer_provider_safe}/{answer_model_safe}",
-                f"- **Judge model:** {judge_provider_safe}/{judge_model_safe}",
-                "- **Status:** run completed, but interpret results with caution.",
-                "",
-            ])
-
-        lines.extend([
-            "---",
-            "",
-            "## Top 10: Best Context-Arm Performance",
-            "",
-            "| Question ID | Score | Question Text |",
-            "|-------------|-------|---------------|",
-        ])
-        
-        for item in top_with:
-            lines.append(f"| {item['question_id']} | {fmt.fixed(item['score'])} | {item['question_text']}... |")
-        
-        lines.extend([
-            "",
-            "---",
-            "",
-            "## Bottom 10: Worst Context-Arm Performance",
-            "",
-            "| Question ID | Score | Question Text |",
-            "|-------------|-------|---------------|",
-        ])
-        
-        for item in bottom_with:
-            lines.append(f"| {item['question_id']} | {fmt.fixed(item['score'])} | {item['question_text']}... |")
-        
-        lines.extend([
-            "",
-            "---",
-            "",
-            "## Top 10: Biggest Improvements (context helped most)",
-            "",
-            "| Question ID | Delta | Context Arm | Baseline | Question Text |",
-            "|-------------|-------|------|---------|---------------|",
-        ])
-        
-        for item in top_deltas:
-            lines.append(
-                f"| {item['question_id']} | **{fmt.signed(item['delta'])}** | "
-                f"{fmt.fixed(item['with_score'])} | {fmt.fixed(item['without_score'])} | "
-                f"{item['question_text']}... |"
-            )
-        
-        lines.extend([
-            "",
-            "---",
-            "",
-            "## Bottom 10: Biggest Degradations (context hurt most)",
-            "",
-            "| Question ID | Delta | Context Arm | Baseline | Question Text |",
-            "|-------------|-------|------|---------|---------------|",
-        ])
-        
-        for item in bottom_deltas:
-            lines.append(
-                f"| {item['question_id']} | **{fmt.signed(item['delta'])}** | "
-                f"{fmt.fixed(item['with_score'])} | {fmt.fixed(item['without_score'])} | "
-                f"{item['question_text']}... |"
-            )
-        
-        lines.extend([
-            "",
-            "---",
-            "",
-            "## Performance by Topic/Persona",
-            "",
-            "| Topic | Count | Context Arm Avg | Baseline Avg | Delta |",
-            "|-------|-------|----------|-------------|-------|",
-        ])
-        
-        for cluster in clusters:
-            lines.append(
-                f"| {cluster['topic']} | {_count_cell(cluster)} | "
-                f"{fmt.fixed(cluster['with_avg'])} | {fmt.fixed(cluster['without_avg'])} | "
-                f"**{fmt.signed(cluster['delta_avg'])}** |"
-            )
-            
-        # ── Source Breakdown ─────────────────────────────────────────────
+            lines += _md_integrity_warning(answer_model, answer_provider, judge_model, judge_provider)
+        lines += _md_top_scores(top_with)
+        lines += _md_bottom_scores(bottom_with)
+        lines += _md_top_deltas(top_deltas)
+        lines += _md_bottom_deltas(bottom_deltas)
+        lines += _md_topics(clusters)
         if sources_summary:
-            lines.extend([
-                "",
-                "---",
-                "",
-                "## Performance by Question Source",
-                "",
-                "| Source Type | Count | Context Arm Avg | Baseline Avg | Delta |",
-                "|-------------|-------|----------|-------------|-------|",
-            ])
-            for src in sources_summary:
-                lines.append(
-                    f"| {src['source_type']} | {_count_cell(src)} | "
-                    f"{fmt.fixed(src['with_avg'])} | {fmt.fixed(src['without_avg'])} | "
-                    f"**{fmt.signed(src['delta_avg'])}** |"
-                )
-        
-        # ── Failure Analysis section ─────────────────────────────────────
+            lines += _md_sources(sources_summary)
         if failure_summary:
-            lines.extend([
-                "",
-                "---",
-                "",
-                "## Failure Analysis",
-                "",
-                "Breakdown of *why* documentation helped or failed for each question.",
-                "",
-                "| Diagnosis | Count | Rate | Description |",
-                "|-----------|------:|-----:|-------------|",
-            ])
-            counts = failure_summary.get("counts", {})
-            total_q = failure_summary.get("total", 1)
-            for label, display in DIAGNOSIS_LABELS.items():
-                count = counts.get(label, 0)
-                rate = fmt.percent(count / total_q) if total_q else "n/a"  # the pipeline may judge 0 answers
-                desc = DIAGNOSIS_DESCRIPTIONS.get(label, "")
-                lines.append(f"| {display} | {count} | {rate} | {desc} |")
+            lines += _md_failures(failure_summary)
+        lines += _md_recommendations(stats, clusters)
+        return "\n".join(lines)
 
-            # Detail table for failures (delta < 0)
-            failures = failure_summary.get("failures", [])
-            if failures:
-                lines.extend([
-                    "",
-                    f"### Questions with Negative Delta ({len(failures)} total)",
-                    "",
-                    "| Question ID | Delta | Diagnosis | Evidence |",
-                    "|-------------|------:|-----------|---------|",
-                ])
-                for e in sorted(failures, key=lambda x: x.get("delta") or 0)[:20]:
-                    diag = e.get("diagnosis") or {}
-                    label = diag.get("label", "?")
-                    display = DIAGNOSIS_LABELS.get(label, label)
-                    evidence = diag.get("evidence", {})
-                    ev_str = ", ".join(
-                        f"{k}={v}" for k, v in evidence.items()
-                        if k != "delta" and v is not None
-                    )
-                    lines.append(
-                        f"| {e['question_id']} | **{fmt.signed(e.get('delta') or 0)}** "
-                        f"| {display} | {ev_str} |"
-                    )
 
+def _md_header(stats: Dict, question_set_hash: Optional[str], trust_verdict) -> List[str]:
+    """Title, question count and set id, then the trust block when there is a verdict."""
+    lines = [
+        "# Documentation Quality Report",
+        "",
+        f"**Total Questions:** {stats['total_questions']}",
+        f"**Question Set ID:** `{question_set_hash}`" if question_set_hash else "**Question Set ID:** _(not recorded)_",
+        "",
+    ]
+    # Trust block — placed right after header, before stats
+    if trust_verdict is not None:
+        lines.append(format_trust_block(trust_verdict))
+    return lines
+
+
+def _md_overall(stats: Dict) -> List[str]:
+    """The overall arm means and delta, the unpaired note, and the improvement and degradation counts."""
+    lines = [
+        "## Overall Statistics",
+        "",
+        "| Metric | Context Arm | Baseline | Delta |",
+        "|--------|-----------|--------------|-------|",
+        f"| Average | {fmt.fixed(stats['with_docs']['avg'])} | {fmt.fixed(stats['without_docs']['avg'])} "
+        f"| **{fmt.signed(stats['delta']['avg'])}** |",
+        f"| Min | {fmt.fixed(stats['with_docs']['min'])} | {fmt.fixed(stats['without_docs']['min'])} "
+        f"| {fmt.signed(stats['delta']['min'])} |",
+        f"| Max | {fmt.fixed(stats['with_docs']['max'])} | {fmt.fixed(stats['without_docs']['max'])} "
+        f"| {fmt.signed(stats['delta']['max'])} |",
+        "",
+    ]
+    lines += _unpaired_note(stats)
+    lines += [
+        f"- **Improvements:** {stats['doc_improvements']} questions (context helped)",
+        f"- **Degradations:** {stats['doc_degradations']} questions (context hurt)",
+        "",
+    ]
+    return lines
+
+
+def _md_integrity_warning(
+    answer_model: Optional[str],
+    answer_provider: Optional[str],
+    judge_model: Optional[str],
+    judge_provider: Optional[str],
+) -> List[str]:
+    """Warning that the answering and judging model/provider were the same."""
+    answer_provider_safe = answer_provider or "unknown"
+    answer_model_safe = answer_model or "unknown"
+    judge_provider_safe = judge_provider or "unknown"
+    judge_model_safe = judge_model or "unknown"
+    return [
+        "## ⚠️ Evaluation Integrity Warning",
+        "",
+        "Answering and judging used the same model/provider. This can bias scores (self-referential evaluation risk).",
+        "",
+        f"- **Answer model:** {answer_provider_safe}/{answer_model_safe}",
+        f"- **Judge model:** {judge_provider_safe}/{judge_model_safe}",
+        "- **Status:** run completed, but interpret results with caution.",
+        "",
+    ]
+
+
+def _md_top_scores(top_with: List[Dict]) -> List[str]:
+    """Top 10 questions by context-arm score."""
+    lines = [
+        "---",
+        "",
+        "## Top 10: Best Context-Arm Performance",
+        "",
+        "| Question ID | Score | Question Text |",
+        "|-------------|-------|---------------|",
+    ]
+    lines += _score_rows(top_with)
+    return lines
+
+
+def _md_bottom_scores(bottom_with: List[Dict]) -> List[str]:
+    """Bottom 10 questions by context-arm score."""
+    lines = [
+        "",
+        "---",
+        "",
+        "## Bottom 10: Worst Context-Arm Performance",
+        "",
+        "| Question ID | Score | Question Text |",
+        "|-------------|-------|---------------|",
+    ]
+    lines += _score_rows(bottom_with)
+    return lines
+
+
+def _md_top_deltas(top_deltas: List[Dict]) -> List[str]:
+    """Top 10 questions where the context arm helped most."""
+    lines = [
+        "",
+        "---",
+        "",
+        "## Top 10: Biggest Improvements (context helped most)",
+        "",
+        "| Question ID | Delta | Context Arm | Baseline | Question Text |",
+        "|-------------|-------|------|---------|---------------|",
+    ]
+    lines += _delta_rows(top_deltas)
+    return lines
+
+
+def _md_bottom_deltas(bottom_deltas: List[Dict]) -> List[str]:
+    """Bottom 10 questions where the context arm hurt most."""
+    lines = [
+        "",
+        "---",
+        "",
+        "## Bottom 10: Biggest Degradations (context hurt most)",
+        "",
+        "| Question ID | Delta | Context Arm | Baseline | Question Text |",
+        "|-------------|-------|------|---------|---------------|",
+    ]
+    lines += _delta_rows(bottom_deltas)
+    return lines
+
+
+def _score_rows(items: List[Dict]) -> List[str]:
+    """One row per question with its context-arm score."""
+    return [
+        f"| {item['question_id']} | {fmt.fixed(item['score'])} | {item['question_text']}... |"
+        for item in items
+    ]
+
+
+def _delta_rows(items: List[Dict]) -> List[str]:
+    """One row per question: its delta, the two arm scores and the question text."""
+    return [
+        f"| {item['question_id']} | **{fmt.signed(item['delta'])}** | "
+        f"{fmt.fixed(item['with_score'])} | {fmt.fixed(item['without_score'])} | "
+        f"{item['question_text']}... |"
+        for item in items
+    ]
+
+
+def _md_topics(clusters: List[Dict]) -> List[str]:
+    """Per topic/persona cluster: count and arm means."""
+    lines = [
+        "",
+        "---",
+        "",
+        "## Performance by Topic/Persona",
+        "",
+        "| Topic | Count | Context Arm Avg | Baseline Avg | Delta |",
+        "|-------|-------|----------|-------------|-------|",
+    ]
+    lines += _means_rows(clusters, "topic")
+    return lines
+
+
+def _md_sources(sources_summary: List[Dict]) -> List[str]:
+    """Arm means per question source type (generated vs manual)."""
+    lines = [
+        "",
+        "---",
+        "",
+        "## Performance by Question Source",
+        "",
+        "| Source Type | Count | Context Arm Avg | Baseline Avg | Delta |",
+        "|-------------|-------|----------|-------------|-------|",
+    ]
+    lines += _means_rows(sources_summary, "source_type")
+    return lines
+
+
+def _means_rows(entries: List[Dict], label_key: str) -> List[str]:
+    """One row per group with its counts and arm means."""
+    return [
+        f"| {entry[label_key]} | {_count_cell(entry)} | "
+        f"{fmt.fixed(entry['with_avg'])} | {fmt.fixed(entry['without_avg'])} | "
+        f"**{fmt.signed(entry['delta_avg'])}** |"
+        for entry in entries
+    ]
+
+
+def _md_failures(failure_summary: Dict) -> List[str]:
+    """Diagnosis counts and rates, then the worst questions with a negative delta."""
+    lines = [
+        "",
+        "---",
+        "",
+        "## Failure Analysis",
+        "",
+        "Breakdown of *why* documentation helped or failed for each question.",
+        "",
+        "| Diagnosis | Count | Rate | Description |",
+        "|-----------|------:|-----:|-------------|",
+    ]
+    counts = failure_summary.get("counts", {})
+    total_q = failure_summary.get("total", 1)
+    for label, display in DIAGNOSIS_LABELS.items():
+        count = counts.get(label, 0)
+        rate = fmt.percent(count / total_q) if total_q else "n/a"  # the pipeline may judge 0 answers
+        desc = DIAGNOSIS_DESCRIPTIONS.get(label, "")
+        lines.append(f"| {display} | {count} | {rate} | {desc} |")
+
+    # Detail table for failures (delta < 0)
+    failures = failure_summary.get("failures", [])
+    if failures:
         lines.extend([
             "",
-            "---",
+            f"### Questions with Negative Delta ({len(failures)} total)",
             "",
-            "## Recommendations",
-            "",
+            "| Question ID | Delta | Diagnosis | Evidence |",
+            "|-------------|------:|-----------|---------|",
         ])
-        
-        # Add recommendations based on data
-        lines.extend(_overall_advice(stats))
-        
+        for e in sorted(failures, key=lambda x: x.get("delta") or 0)[:20]:
+            diag = e.get("diagnosis") or {}
+            label = diag.get("label", "?")
+            display = DIAGNOSIS_LABELS.get(label, label)
+            evidence = diag.get("evidence", {})
+            ev_str = ", ".join(
+                f"{k}={v}" for k, v in evidence.items()
+                if k != "delta" and v is not None
+            )
+            lines.append(
+                f"| {e['question_id']} | **{fmt.signed(e.get('delta') or 0)}** "
+                f"| {display} | {ev_str} |"
+            )
+    return lines
+
+
+def _md_recommendations(stats: Dict, clusters: List[Dict]) -> List[str]:
+    """The overall recommendation, then the topics whose context arm is clearly worse."""
+    lines = [
+        "",
+        "---",
+        "",
+        "## Recommendations",
+        "",
+    ]
+    lines += _overall_advice(stats)
+    lines.append("")
+    # Identify worst clusters
+    worst_clusters = [c for c in clusters if c["delta_avg"] is not None and c["delta_avg"] < -1]
+    if worst_clusters:
+        lines.append("### Topics Needing Doc Improvements:")
         lines.append("")
-        
-        # Identify worst clusters
-        worst_clusters = [c for c in clusters if c["delta_avg"] is not None and c["delta_avg"] < -1]
-        if worst_clusters:
-            lines.append("### Topics Needing Doc Improvements:")
-            lines.append("")
-            for c in worst_clusters[:5]:
-                lines.append(f"- **{c['topic']}** (delta: {fmt.signed(c['delta_avg'])})")
-        
-        return "\n".join(lines)
+        for c in worst_clusters[:5]:
+            lines.append(f"- **{c['topic']}** (delta: {fmt.signed(c['delta_avg'])})")
+    return lines
 
 
 def _stat_block(
