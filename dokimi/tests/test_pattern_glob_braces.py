@@ -64,6 +64,16 @@ def test_braces_nested_past_the_depth_cap_stay_literal_not_a_star():
     assert match_glob(ok, "unrelated.md") is False
 
 
+def test_braces_nested_past_the_depth_cap_stay_literal_also_past_the_alternative_cap():
+    many = ",".join(f"f{i}" for i in range(MAX_ALTERNATIVES + 1))
+    deep = "{" * (MAX_DEPTH + 1) + many + "}" * (MAX_DEPTH + 1)
+    assert match_glob(deep, "unrelated.md") is False
+    assert match_glob(deep, deep) is True
+    first = "{" + many + "}" + deep  # an overflowing brace before the deep one
+    assert match_glob(first, "unrelated.md") is False
+    assert match_glob(first, first) is True
+
+
 def test_a_brace_past_the_cap_next_to_a_brace_or_a_star_stays_within_one_segment():
     big = "{" + ",".join(f"f{i}" for i in range(MAX_ALTERNATIVES + 1)) + "}"
     assert match_glob(f"src/{big}{big}.h", "src/x.h") is True

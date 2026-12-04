@@ -54,14 +54,17 @@ def over_cap(path: str) -> bool:
 
 
 def too_deep(path: str) -> bool:
-    """Whether ``path`` nests braces deeper than :data:`MAX_DEPTH` (checked before the alternative count is)."""
-    try:
-        _sequence(path, pairs(path), 0, len(path), 0)
-    except _TooDeep:
-        return True
-    except _TooMany:
-        return False
-    return False
+    """Whether ``path`` nests matched braces deeper than :data:`MAX_DEPTH`, however many alternatives it spells."""
+    depth = 0
+    ends: list[int] = []  # the closing index of each brace open at this point
+    closed = pairs(path)
+    for i in range(len(path)):
+        while ends and ends[-1] < i:
+            ends.pop()
+        if i in closed:
+            ends.append(closed[i])
+            depth = max(depth, len(ends))
+    return depth > MAX_DEPTH
 
 
 def _sequence(text: str, closed: dict[int, int], lo: int, hi: int, depth: int) -> tuple[list[str], bool]:
