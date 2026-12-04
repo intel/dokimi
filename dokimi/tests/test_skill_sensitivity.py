@@ -24,7 +24,7 @@ from dokimi.novelty.sensitivity import (
     run_sensitivity,
     split_sentences,
 )
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 GOLD_DESCRIPTION = ("Triage a failing build log. Use when CI fails on a merge request. "
                     "Never for runtime profiling.")

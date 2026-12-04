@@ -20,7 +20,7 @@ from dokimi.exit_codes import EXIT_USAGE
 from dokimi.commands._shared import (cache_dir_from_args, code_index_for, normalize_whitespace, parse_source,
                                      print_scan_text, scan_gate, scan_reason, typecheck_or_exit)
 from dokimi.commands.repo_scan import loaded_with_default
-from dokimi.utils import InputError, read_json_input
+from dokimi.files import InputError, read_json_input
 
 
 def _open_tree(source: RepoSource, args: argparse.Namespace):

@@ -10,8 +10,8 @@ import json
 import pytest
 
 from dokimi import cli
+from dokimi.files import InputError
 from dokimi.report.model_compare import load_run
-from dokimi.utils import InputError
 
 _EVAL_FILE = {"evaluations": [
     {"question_id": f"q{i}", "question_text": "Q?", "difficulty": "easy",

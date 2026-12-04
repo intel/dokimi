@@ -34,9 +34,8 @@ that escapes the tree, dangles or names a directory is listed as ``unresolved``
 and not probed.
 
 The workspace is a skeleton: guidance files, one probe file per guidance
-directory, and a one-commit git repository. Loading depends on paths and
-names, not on the rest of the tree, and a skeleton keeps a blob-less clone
-from fetching the whole repository.
+directory, and a one-commit git repository. Loading depends on paths and names.
+A skeleton keeps a blob-less clone from fetching the whole repository.
 """
 
 from __future__ import annotations
@@ -58,7 +57,8 @@ from typing import Any
 from dokimi import process
 from dokimi.atomic_write import write_bytes_in_place_or_atomic
 from dokimi.process_io import text_file_bytes
-from dokimi.utils import key_bytes, retry_writable
+from dokimi.digest import key_bytes
+from dokimi.files import retry_writable
 
 from .events import convert
 from .transcript import Transcript

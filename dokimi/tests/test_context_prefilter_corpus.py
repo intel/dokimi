@@ -14,7 +14,7 @@ import pytest
 from dokimi.cli import build_parser
 from dokimi.commands.context import _read_sessions
 from dokimi.context.session_log import read_session_tree
-from dokimi.utils import InputError
+from dokimi.files import InputError
 from tests.test_context_prefilter import GUIDE, _prompt, _report, _row, _tool, _write
 
 RULE = "- Run `make ci-local` when pushing a branch.\n"

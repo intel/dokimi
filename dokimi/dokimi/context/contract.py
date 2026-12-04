@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from dokimi.context import shell
-from dokimi.utils import refuse_device
+from dokimi.files import refuse_device
 
 if TYPE_CHECKING:
     from dokimi.context.consistency import Event, Run
