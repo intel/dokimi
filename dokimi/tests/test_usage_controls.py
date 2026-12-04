@@ -522,6 +522,21 @@ def test_host_controls_can_prepare_an_agent_install(task):
     assert (row["status"], row["good"], row["wrong"]) == ("PASS", "PASS", "FAIL")
 
 
+def test_host_control_setup_uses_task_verifier_timeout(task):
+    setup = task.path / "controls" / "good" / "control_setup.py"
+    setup.touch()
+    task.verifier["timeout_sec"] = 300
+    setup_timeouts = []
+
+    def runner(argv, **kwargs):
+        if str(argv[-1]).endswith("control_setup.py"):
+            setup_timeouts.append(kwargs["timeout"])
+        return process.Completed(tuple(argv), 0, b'{"verdict":"INCONCLUSIVE"}')
+
+    check_controls([task], "host", runner=runner)
+    assert setup_timeouts == [300]
+
+
 def test_unrun_controls_report_the_reason_in_session(task, tmp_path):
     task.metadata.pop("source")
     blocked = Run([task], [Agent("codex", "m")], Route("litellm", None, None),

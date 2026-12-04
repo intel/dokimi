@@ -1492,9 +1492,10 @@ that should pass and one realistic incorrect solution that should fail.
 Each host control gets a fresh `.dokimi-venv/` in its copied workspace. For
 an Install control, place a `control_setup.py` in the control directory. The
 runner executes this trusted setup with that virtual environment's Python
-from the copied workspace before starting the checker. A failed setup makes
-the control inconclusive. The checker still gets its own interpreter via
-`{python}`.
+from the copied workspace before starting the checker. The setup and the
+checker each get `verifier.timeout_sec` seconds (default 120). A failed or
+timed-out setup makes the control inconclusive. The checker gets its own
+interpreter via `{python}`.
 A Docker task uses its oracle for the good control and
 `controls/wrong/solve.sh` for the incorrect solution. Both run through the
 same verifier. Harbor agent runs use the Docker controls.

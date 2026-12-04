@@ -131,12 +131,12 @@ def _host_control(task: TaskSpec, name: str, runner: process.Runner) -> str:
         timeout = float(task.verifier.get("timeout_sec", 120))
         if not math.isfinite(timeout) or timeout <= 0:
             return "INCONCLUSIVE"
-        return _host_fixture(task, source, runner)
+        return _host_fixture(task, source, runner, timeout=timeout)
     except (InputError, OSError, TypeError, ValueError):
         return "INCONCLUSIVE"
 
 
-def _host_fixture(task: TaskSpec, source: Path, runner: process.Runner) -> str:
+def _host_fixture(task: TaskSpec, source: Path, runner: process.Runner, *, timeout: float) -> str:
     with tempfile.TemporaryDirectory(prefix="dokimi-control-", ignore_cleanup_errors=True) as scratch:
         tmp = Path(scratch)
         home, agent_home = tmp / "checker-home", tmp / "agent-home"
@@ -155,7 +155,7 @@ def _host_fixture(task: TaskSpec, source: Path, runner: process.Runner) -> str:
         if setup.is_file():
             python = venv_bin(agent_venv) / ("python.exe" if os.name == "nt" else "python")
             env = process.Env.only(SYSTEM_ENV, session_env(agent_home, agent_venv))
-            if not runner([str(python), str(setup)], cwd=workspace, timeout=120, env=env).ok:
+            if not runner([str(python), str(setup)], cwd=workspace, timeout=timeout, env=env).ok:
                 return "INCONCLUSIVE"
             setup.unlink(missing_ok=True)
         trace = tmp / "transcript.jsonl"
