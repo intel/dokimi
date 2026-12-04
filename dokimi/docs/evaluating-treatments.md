@@ -126,6 +126,9 @@ python cli.py arms plugin-delta \
   --out results/arms/oneTBB-caveman-delta.json
 ```
 
+`--baseline baseline:NAME` reads the `arms.v1` artifact of the run a
+[runs baseline](runs.md#reading-a-baseline-baselinename) points to.
+
 The command writes a `plugin_delta.v1` artifact plus a Markdown report with
 judge-score deltas, token/cost deltas, and answer-length deltas. It refuses
 confounded comparisons where model, provider, harness, arms, baseline arm, or
