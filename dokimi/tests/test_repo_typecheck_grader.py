@@ -11,6 +11,7 @@ import os
 import sys
 from pathlib import Path
 
+import mypy.build
 import mypy.version
 import pytest
 
@@ -550,13 +551,16 @@ def test_no_type_check_in_a_listed_file_is_a_suppression(tmp_path):
                                 for where in ("n0.py:1", "n0.py:3", "n1.py:3", "n2.py:1")]
 
 
-def test_no_type_check_in_a_listed_file_that_does_not_tokenize_is_a_suppression(tmp_path):
+def test_no_type_check_in_a_listed_file_that_does_not_tokenize_is_a_suppression(tmp_path, monkeypatch):
     # not tokenizable: found by line; its own grade, since the syntax error stops mypy for every file
     source = "from typing import no_type_check\n\n@no_type_check\ndef add(:\n    return 1\n"
     run = _run(tmp_path, {"pkg/__init__.py": "", "pkg/api.py": source}, _task())
+    # as the first build of a process: mypy disables gc there, and a blocking error left it off
+    monkeypatch.setattr(mypy.build, "initial_gc_freeze_done", False)
     result = typecheck.grade(_task(), tmp_path, "", run)
     assert result["pass"] is False
     assert result["n_suppressions"] >= 1
+    assert gc.isenabled() is True
 
 
 UNCHECKED_HEADS = [  # a guard mypy never takes, and the line of the guard that is named
