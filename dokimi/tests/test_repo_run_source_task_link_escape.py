@@ -37,7 +37,7 @@ def _git(repo: Path, *args: str) -> str:
 
 @pytest.mark.parametrize(
     ("suffix", "link_kind"),
-    [("", "file"), ("@HEAD", "file"), ("", "directory"), ("", "directory_with_external_file")],
+    [("", "file"), ("@HEAD", "file"), ("", "directory"), ("", "directory_with_external_file"), ("@HEAD", "directory_with_external_file")],
 )
 def test_run_refuses_task_link_leaving_repo(tmp_path: Path, suffix: str, link_kind: str) -> None:
     """Contract §3: task JSON links cannot leave the source repository."""
