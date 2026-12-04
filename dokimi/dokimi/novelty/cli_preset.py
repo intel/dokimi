@@ -22,7 +22,7 @@ import tomllib
 from pathlib import Path
 
 from dokimi.defaults import DEFAULT_ANSWER_MODEL, DEFAULT_ANSWER_PROVIDER
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 #: The presets ``--cli-preset`` takes.
 PRESETS = ("claude",)
@@ -82,7 +82,7 @@ def codex_default_model(env=None) -> str | None:
 def _key_warnings(extractor: str, judge: str) -> list[str]:
     """The warning when the model that wrote the answer key and the judge are one model or one vendor."""
     from dokimi.novelty.provenance import vendor_of
-    from dokimi.utils import same_model
+    from dokimi.model_names import same_model
 
     if same_model(extractor, judge):
         return [f"the extractor and the judge are one model ({judge}): it grades against the answer key it wrote"]

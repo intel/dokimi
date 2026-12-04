@@ -11,7 +11,7 @@ import pytest
 from dokimi import cli
 from dokimi.novelty import cli_preset, cost
 from dokimi.process import FakeRunner, reply
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 
 def _codex(signed_in: bool | None):
@@ -216,8 +216,8 @@ def test_probe_warnings_name_the_model_that_wrote_the_saved_atoms(monkeypatch, c
 
 def test_the_flag_choices_and_resolve_read_the_same_preset_names(monkeypatch):
     monkeypatch.setattr(cli_preset, "PRESETS", ("claude", "other"))
+    monkeypatch.setattr(cli_preset, "codex_signed_in", lambda runner=None: False)
+    assert _args("--cli-preset", "other").cli_preset == "other"  # the flag accepts a name added to PRESETS
+    assert cli_preset.resolve("other").judge == ("claude-cli", "sonnet")  # and so does resolve()
     with pytest.raises(InputError, match="choose one of claude, other"):
         cli_preset.resolve("third")
-    monkeypatch.setattr(cli_preset, "PRESETS", ("claude",))
-    with pytest.raises(InputError, match="choose one of claude$"):
-        cli_preset.resolve("other")
