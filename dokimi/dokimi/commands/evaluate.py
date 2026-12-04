@@ -15,6 +15,7 @@ from dokimi.commands import eval_coverage, eval_graph
 from dokimi.llm import ANSWER_PROVIDERS
 from dokimi.cli_types import non_negative_int
 from dokimi.defaults import (
+    ANSWERER_METHOD_VERSION,
     DEFAULT_CONCURRENCY,
     DEFAULT_JUDGE_MODEL,
     DEFAULT_JUDGE_PROVIDER,
@@ -166,6 +167,10 @@ def cmd_eval_score(args: argparse.Namespace) -> None:
         method_version = answers_method_version(run.meta)
     except ValueError as exc:  # refused before any judge call is paid for
         raise InputError(f"{args.answers}: {exc}") from exc
+    if method_version > ANSWERER_METHOD_VERSION:  # #228 step 4c: answered and judged through ArmRunner
+        print(f"Warning: {args.answers} has method version {method_version} (evaluate, benchmark); this judge is "
+              f"the version {ANSWERER_METHOD_VERSION} one (200-character doc snippets), so its scores are not "
+              "comparable with that run's own eval", file=sys.stderr)
     print(f"Evaluating with judge: {args.judge_provider}/{args.judge_model}")
 
     # Evaluate
