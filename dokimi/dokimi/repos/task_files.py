@@ -25,10 +25,6 @@ def resolve_task_paths(
                 continue
             raise PrepError(f"{shown}: cannot resolve task.json: {exc}") from exc
         if not resolved.is_relative_to(content_root):
-            # Do not unlink anything through this path: an ancestor may itself be
-            # a symlink, in which case Path.is_symlink()/unlink() can operate on
-            # a file in the host filesystem rather than in the exported tree.
-            # The caller owns cleanup of the exported tree after this error.
             raise TaskPathEscapeError(
                 f"{shown}: path escapes the repository (resolves outside the exported eval tree)"
             )
