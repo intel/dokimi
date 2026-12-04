@@ -148,6 +148,8 @@ def test_public_repo_links_pass(root: Path) -> None:
     ("experiment", "X003", "title: Run of #12 at its parent\nidea: I001\nhypothesis: H\noutcome: planned\n", 5),
     ("experiment", "X003", "title: T\nidea: I001\nhypothesis: H\noutcome: planned  # until the window ends\n", 8),
     ("finding", "F002", "title: F\nexperiments:\n- X001  # the first run\nconfidence: med\n", 7),
+    # YAML ends a line at U+2028 too; the line named is the one an editor shows.
+    ("experiment", "X003", "title: \"a\u2028b\"\nidea: I001\nhypothesis: H\noutcome: planned  # x\n", 8),
 ])
 def test_comment_after_value_fails(root: Path, capsys: pytest.CaptureFixture[str],
                                    kind: str, rid: str, front: str, line: int) -> None:
@@ -168,6 +170,13 @@ def test_quoted_value_keeps_its_hash(root: Path) -> None:
     assert rr.main(["--root", str(root), "check"]) == 0
     record = rr.parse(root / "records" / "experiment" / "X003.md")
     assert (record.fields["title"], record.fields["hypothesis"]) == ("Run of #12 at its parent", "H, as #12 said")
+
+
+def test_unicode_line_separator_in_a_value_passes(root: Path) -> None:
+    # U+2028, U+2029 and U+0085 end a line for YAML but not for str.split("\n").
+    _write(root, "experiment", "X003",
+           "title: \"first\u2028second\u2029third\x85fourth\"\nidea: I001\nhypothesis: H\noutcome: planned\n")
+    assert rr.main(["--root", str(root), "check"]) == 0
 
 
 def test_duplicate_id_fails(root: Path, capsys: pytest.CaptureFixture[str]) -> None:

@@ -44,6 +44,7 @@ RESEARCH = PROJECT / "research"
 SCHEMA = RESEARCH / "record.v1.json"
 # The license header every file carries, as an HTML comment after the front matter.
 _HEADER = re.compile(r"\A\s*<!--.*?SPDX-License-Identifier.*?-->\s*", re.DOTALL)
+_YAML_LINE_BREAK = re.compile(r"[\r\n\x85\u2028\u2029]")  # where YAML ends a line
 
 PREFIX = {"idea": "I", "experiment": "X", "finding": "F", "decision": "D", "implref": "R"}
 # field -> record type it must point at, per record type.
@@ -82,12 +83,16 @@ class Record:
 
 
 def _comment_after_value(front: str) -> int | None:
-    """The 1-based line of ``front`` where a comment follows an unquoted value, as ``#1492`` after a word does."""
-    lines = front.split("\n")
+    """The 1-based line of ``front`` where a comment follows an unquoted value, as ``#1492`` after a word does.
+
+    YAML also ends a line at U+0085, U+2028 and U+2029, so the rest of the line is read from the token's
+    offset, and the line is counted in newlines, as an editor shows it.
+    """
     for token in yaml.scan(front, Loader=yaml.SafeLoader):
         if isinstance(token, yaml.ScalarToken) and token.plain:
-            if lines[token.end_mark.line][token.end_mark.column:].lstrip().startswith("#"):
-                return token.end_mark.line + 1
+            end = token.end_mark.index
+            if _YAML_LINE_BREAK.split(front[end:], maxsplit=1)[0].lstrip().startswith("#"):
+                return front.count("\n", 0, end) + 1
     return None
 
 
