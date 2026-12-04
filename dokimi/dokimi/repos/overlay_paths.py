@@ -74,3 +74,12 @@ def supplies_a_file(ws: Path, rel: str) -> bool:
     """Whether the workspace path ``rel`` resolves to a regular file inside the workspace."""
     real = Path(os.path.realpath(ws / rel))
     return real.is_file() and real.is_relative_to(ws.resolve())
+
+
+def check_removable(ws: Path, targets: dict[Path, str]) -> None:
+    """Refuse a removal that leaves the base without a file, or that would remove a directory."""
+    if not supplies_a_file(ws, "AGENTS.md"):  # the base is kept too, so it must supply a file as well
+        raise PrepError("guidance:overlay: AGENTS.md does not resolve to a usable file in the workspace")
+    for canon, rel in targets.items():  # all checks before the first unlink: a refusal leaves the workspace as it was
+        if canon.is_dir() and not canon.is_symlink():
+            raise PrepError(f"guidance:overlay: {rel} is a directory, not an overlay file")

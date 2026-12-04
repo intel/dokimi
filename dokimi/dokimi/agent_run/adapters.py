@@ -16,7 +16,7 @@ from typing import Protocol
 from urllib.parse import urlsplit
 
 from dokimi.repos.events import TRACE_FORMATS
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 _WINDOWS = os.name == "nt"
 _NPM_ENTRYPOINTS = {

@@ -18,8 +18,8 @@ from dokimi import cli
 from dokimi.artifacts import save_artifact
 from dokimi.commands import baseline as manifest_baseline
 from dokimi.commands.repo_scan import baseline_from
+from dokimi.files import InputError
 from dokimi.runs import baseline
-from dokimi.utils import InputError
 
 from test_plugin_delta import _arms_artifact
 

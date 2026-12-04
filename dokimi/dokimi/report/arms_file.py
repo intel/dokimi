@@ -7,12 +7,12 @@ from __future__ import annotations
 
 from typing import Any
 
+from dokimi.files import InputError, read_json_input
 from dokimi.records import read
-from dokimi.utils import InputError, read_json_input
 
 
 def read_arms_file(path: str) -> dict[str, Any]:
-    """The parsed arms JSON at *path*; an :class:`~dokimi.utils.InputError` naming it when it is not one.
+    """The parsed arms JSON at *path*; an :class:`~dokimi.files.InputError` naming it when it is not one.
 
     An arms file is a JSON object with readable ``answers``/``evaluations`` sections and a
     ``baseline_arm`` to pair each question's arms against. An eval file from ``evaluate`` has
