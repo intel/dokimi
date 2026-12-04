@@ -65,7 +65,7 @@ def test_thresholds_are_configurable():
     run = _run([("1", {"baseline": 60, "skill": 10}), ("2", {"baseline": 5, "skill": 15})])
     result = headroom([run], ceiling=0.5, floor=0.2)
     assert _flags(result) == {"1": CEILING, "2": FLOOR}
-    assert result["thresholds"] == {"ceiling": 0.5, "floor": 0.2, "min_reps": 3}
+    assert result["thresholds"] == {"ceiling": 0.5, "floor": 0.2, "min_reps": 3, "min_gap": 0.05}
 
 
 def test_a_single_run_is_provisional_and_three_runs_are_not():
@@ -81,7 +81,7 @@ def test_provisional_flag_is_kept_next_to_the_ceiling_flag():
     result = headroom([_run([("1", {"baseline": 95, "skill": 95})])])
     assert result["summary"] == {"items": 1, "ceiling": 1, "floor": 0, "provisional": 1,
                                  "flagged_provisional": 1, "no_flag": 0, "unmeasured": 0,
-                                 "replayed_repeats": 0}
+                                 "replayed_repeats": 0, "no_gap": 0}
 
 
 def test_summary_counts_each_kind_of_item_apart():
@@ -93,7 +93,7 @@ def test_summary_counts_each_kind_of_item_apart():
     assert _flags(result) == {"cp": CEILING, "up": None, "f1": FLOOR, "f2": FLOOR, "ok": None}
     assert result["summary"] == {"items": 5, "ceiling": 1, "floor": 2, "provisional": 2,
                                  "flagged_provisional": 1, "no_flag": 2, "unmeasured": 0,
-                                 "replayed_repeats": 0}
+                                 "replayed_repeats": 0, "no_gap": 0}
 
 
 def test_an_item_with_no_no_skill_score_is_unmeasured_not_unflagged():
@@ -252,7 +252,7 @@ def test_the_table_lists_the_control_arm_once():
     ({"ceiling": 1.5}, r"ceiling must be in \(0, 1\], not 1\.5"),
     ({"floor": 0.9}, r"floor must be in \[0, ceiling\), not 0\.9 \(ceiling 0\.9\)"),
     ({"floor": -0.1}, r"floor must be in \[0, ceiling\), not -0\.1"),
-    ({"min_reps": 0}, r"min_reps must be at least 1, not 0"),
+    ({"min_reps": 0, "min_gap": 0.05}, r"min_reps must be at least 1, not 0"),
     ({"min_reps": -1}, r"min_reps must be at least 1, not -1"),
     ({"ceiling": 1e-7}, r"ceiling must be at least 1e-06, not 1e-07"),
     ({"floor": 1e-7}, r"floor must be 0 or at least 1e-06, not 1e-07"),
@@ -268,7 +268,7 @@ def test_the_threshold_boundaries_are_accepted():
     run = _run([("1", {"baseline": 100, "skill": 100}), ("2", {"baseline": 99, "skill": 99})])
     result = headroom([run], ceiling=1.0, floor=0.0, min_reps=1)
     assert _flags(result) == {"1": CEILING, "2": None}
-    assert result["thresholds"] == {"ceiling": 1.0, "floor": 0.0, "min_reps": 1}
+    assert result["thresholds"] == {"ceiling": 1.0, "floor": 0.0, "min_reps": 1, "min_gap": 0.05}
     assert headroom([run], ceiling=0.5, floor=0.49)["thresholds"]["floor"] == 0.49
     assert headroom([run], ceiling=0.01, floor=0.0, min_reps=1)["thresholds"]["ceiling"] == 0.01
 
@@ -283,7 +283,7 @@ def test_a_run_with_no_questions_has_no_items():
     assert result["items"] == [] and result["runs"] == 1
     assert result["summary"] == {"items": 0, "ceiling": 0, "floor": 0, "provisional": 0,
                                  "flagged_provisional": 0, "no_flag": 0, "unmeasured": 0,
-                                 "replayed_repeats": 0}
+                                 "replayed_repeats": 0, "no_gap": 0}
 
 
 def test_a_run_nothing_was_judged_in_is_refused():

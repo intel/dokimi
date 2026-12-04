@@ -288,14 +288,14 @@ def run_stack_p(
     )
     qs = QUESTIONS if questions is None else questions
     mark = len(provider_calls.calls)
-    answers = pipe._generate_answers(qs, concurrency=1)
+    arms = pipe._generate_answers(qs, concurrency=1)
     artifact = json.loads(pipe.answers_path.read_text(encoding="utf-8"))
-    evaluations = pipe._evaluate_answers(answers, concurrency=1)
+    evaluations = pipe._evaluate_answers(arms, concurrency=1)
     return Observed(
         stack="P",
         client=client,
         reranker=reranker,
-        answers=answers,
+        answers=artifact["answers"],
         evaluations=evaluations,
         judge_inputs=judge_inputs,
         artifact=artifact,

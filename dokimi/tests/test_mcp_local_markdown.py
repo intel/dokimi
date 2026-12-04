@@ -104,3 +104,18 @@ def test_relevance_score_in_output(docs_dir):
     docs = client.get_library_docs("local:oneTBB", "install pip")
     assert all("relevance_score" in d for d in docs)
     assert all(0.0 <= d["relevance_score"] <= 1.0 for d in docs)
+
+
+def test_single_file_root_ignores_size_cap(tmp_path):
+    single = tmp_path / "big.md"
+    single.write_text("# Big\n\n" + "documentation " * 200)
+    client = LocalMarkdownClient(single, max_file_size_kb=1)
+    assert client.check_connection() is True
+    assert len(client.get_library_docs(f"local:{single}", "documentation")) == 1
+
+
+def test_dir_of_oversize_files_is_not_connected(tmp_path):
+    (tmp_path / "big.md").write_text("# Big\n\n" + "documentation " * 200)
+    client = LocalMarkdownClient(tmp_path, max_file_size_kb=1)
+    assert client.check_connection() is False
+    assert client.get_library_docs("local:x", "documentation") == []

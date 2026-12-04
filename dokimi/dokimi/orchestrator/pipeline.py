@@ -6,16 +6,20 @@
 import hashlib
 import logging
 import json
-from typing import List, Dict, Any, Optional
+import sys
+from typing import Any, Callable, Dict, List, Optional
 from pathlib import Path
 
+from dokimi.artifacts import save_artifact
 from dokimi.atomic_write import write_bytes_in_place_or_atomic
 from dokimi.process_io import text_file_bytes
-from dokimi.defaults import (ANSWERING_METHOD_VERSION, DEFAULT_ANSWER_MODEL, DEFAULT_ANSWER_PROVIDER, DEFAULT_JUDGE_MODEL, DEFAULT_JUDGE_PROVIDER, DEFAULT_RETRIEVAL_TOP_K,
-                             answers_method_version as answers_method_version_of)
+from dokimi.defaults import (DEFAULT_ANSWER_MODEL, DEFAULT_ANSWER_PROVIDER, DEFAULT_JUDGE_MODEL, DEFAULT_JUDGE_PROVIDER,
+                             DEFAULT_RETRIEVAL_TOP_K)
 from dokimi.eval.stats import paired_summary
 from dokimi.mcp.factory import create_doc_source_client, require_local_doc_source, resolve_library_id_for_product
-from dokimi.utils import InputError, key_bytes, read_json_input, refuse_device, same_evaluator
+from dokimi.orchestrator.arm_answering import Checkpoint, PipelineArms
+from dokimi.files import InputError, read_json_input, refuse_device
+from dokimi.digest import key_bytes
 
 from dokimi.orchestrator.question_source import warn_unpinned_questions
 
@@ -46,7 +50,7 @@ def _canonical(questions: List[Dict[str, Any]]) -> List[str]:
     Labels the run adds on reading (``source_type``, ``persona_id``) are left out, so a set
     is equal to what was read unless a record was added, dropped or reworded.
     """
-    from dokimi.utils import question_id
+    from dokimi.records import question_id
 
     return sorted(json.dumps([repr(question_id(q)), q.get("question", q.get("text"))],
                              default=str) for q in questions)
@@ -94,6 +98,22 @@ def _check_custom_questions(path: Path, parse: bool = True) -> None:
         read_json_input(path, flag="--questions")
 
 
+def _warn_judge_placeholder(judge_placeholder: bool) -> None:
+    """``--judge-placeholder`` is accepted and does nothing: #228 step 4c writes no placeholder to judge."""
+    if judge_placeholder:
+        logger.warning("--judge-placeholder has no effect: a question with no document found is "
+                       "answered with the plain prompt in the context arm and judged")
+
+
+def _open_checkpoint(make: Optional[Callable[[Path], Checkpoint]], answers_path: Path) -> Optional[Checkpoint]:
+    """The checkpoint of *answers_path*; one that cannot be named is refused here, before any answer is paid for."""
+    if make is None:
+        return None
+    checkpoint = make(answers_path)
+    checkpoint.name()
+    return checkpoint
+
+
 class EvaluationPipeline:
     """
     Orchestrate full documentation evaluation pipeline.
@@ -133,6 +153,7 @@ class EvaluationPipeline:
         questions_root: Optional[Path] = None,
         registry: Optional[Any] = None,
         judge_placeholder: bool = False,
+        checkpoint: Optional[Callable[[Path], Checkpoint]] = None,
     ):
         """
         Initialize pipeline.
@@ -175,8 +196,12 @@ class EvaluationPipeline:
                 ``custom_questions_path``) the run has no golden set.
             registry: ProductRegistry used to find the declared context7_id
                 (default: the bundled products.yaml)
-            judge_placeholder: Also judge a with-docs answer that is the
-                no-retrieval placeholder (default: recorded, not scored)
+            judge_placeholder: No effect, warned: since method version 4 the
+                context arm answers a question with no document found with the
+                plain prompt, and that answer is judged (#228 step 4c)
+            checkpoint: Makes the file the answered questions are kept in until
+                the answers file is saved, from the answers path
+                (``commands.arms.pipeline_checkpoint``); none by default
         """
         if not repo and not description:
             raise ValueError(
@@ -227,8 +252,7 @@ class EvaluationPipeline:
         self.judge_model = judge_model
         self.judge_provider = judge_provider
         self.judge_temperature = judge_temperature
-        # Judge the no-retrieval placeholder answers too (off: they are not scored).
-        self.judge_placeholder = judge_placeholder
+        _warn_judge_placeholder(judge_placeholder)
 
         self.personas_count = personas_count
         self.questions_per_topic = questions_per_topic
@@ -268,6 +292,7 @@ class EvaluationPipeline:
         # Create output dirs
         for path in [self.personas_path, self.questions_path, self.answers_path, self.eval_path, self.report_path]:
             path.parent.mkdir(parents=True, exist_ok=True)
+        self.checkpoint = _open_checkpoint(checkpoint, self.answers_path)
     
     def run(self, concurrency: int = 5) -> Dict[str, Any]:
         """
@@ -687,87 +712,46 @@ class EvaluationPipeline:
         save_questions_artifact(output, self.questions_path)
     
     def _generate_answers(self, questions: List[Dict[str, Any]], concurrency: int = 5,
-                          question_set_hash: Optional[str] = None) -> List[Dict[str, Any]]:
-        """Generate context-arm and baseline answers."""
-        from dokimi.eval import Answerer
+                          question_set_hash: Optional[str] = None) -> PipelineArms:
+        """Answer every question without and with docs through ``ArmRunner`` (#228 step 4c); save the answers file.
 
-        # Setup documentation source client
+        The run's ``checkpoint`` gets the questions answered so far, and is dropped once the file is saved.
+        A run-wide stop saves what was answered, then raises: a stopped run is not judged or reported as whole.
+        """
+        checkpoint = getattr(self, "checkpoint", None)
         mcp_client = create_doc_source_client(self.doc_source)
-        library_id = self._library_id(mcp_client)
-
-        # Generate answers
-        answerer = Answerer(
-            mcp_client=mcp_client,
-            model=self.model,
-            provider=self.provider,
-            top_k=self.top_k,
-            rerank_threshold=self.rerank_threshold,
-            debug_retrieval=self.debug_retrieval
-        )
-        
-        answers = answerer.generate_answers(
-            library_name=self.product,
-            library_id=library_id,
-            questions=questions,
-            max_tokens_per_question=self.max_tokens_per_question,
-            concurrency=concurrency,
-        )
-        
-        # Save answers
-        answerer.save_answers(answers, self.answers_path, question_set_hash=question_set_hash)
-        if answerer.stop_error is not None:  # saved for what was asked; a stopped run is not judged or reported as whole
+        arms = PipelineArms(mcp_client, self._library_id(mcp_client), product=self.product, model=self.model,
+                            provider=self.provider, top_k=self.top_k, rerank_threshold=self.rerank_threshold,
+                            retrieval_tokens=self.max_tokens_per_question)
+        try:  # until the answers file is saved, a failure names the file that keeps the answers
+            answers = arms.answer(questions, concurrency, checkpoint)
+            output = arms.answers_file(self.debug_retrieval)
+            if question_set_hash:
+                output["question_set_hash"] = question_set_hash
+            save_artifact("answers", output, self.answers_path)
+        except BaseException:
+            if checkpoint is not None and (note := checkpoint.note()):
+                print(f"The run failed before its answers file was saved{note}", file=sys.stderr)
+            raise
+        if checkpoint is not None:  # the answers file holds the run now
+            checkpoint.drop()
+        if arms.stop_error is not None:
             raise RuntimeError(f"answers stopped after {len(answers)} of {len(questions)} questions: "
-                               f"{answerer.stop_error}")
-        
-        return answers
-    
-    def _evaluate_answers(self, answers: Optional[List[Dict[str, Any]] | Dict[str, Any]],
-                          concurrency: int = 5,
-                          question_set_hash: Optional[str] = None) -> List[Dict[str, Any]]:
-        """Evaluate answers using LLM-as-judge."""
-        from dokimi.eval import Judge
-        
-        from dokimi.records import load, read
+                               f"{arms.stop_error}")
+        return arms
 
-        # Use in-memory answers from the previous step; an empty list is this run's
-        # answers (none), so the answers file on disk is read only when none were passed.
-        if answers is not None:
-            run = read(answers, source="answers", section="answers")
-        else:
-            run = load(self.answers_path, section="answers")
-        answers_list = list(run.records)
-        # Fresh in-memory answers are this process's method; an artifact says its own, unstamped is legacy.
-        if isinstance(answers, list):
-            answers_method_version = ANSWERING_METHOD_VERSION
-        else:
-            answers_method_version = answers_method_version_of(run.meta)
-        
-        # Evaluate
-        judge = Judge(
-            model=self.judge_model,
-            provider=self.judge_provider,
-            temperature=self.judge_temperature,
-            judge_placeholder=self.judge_placeholder,
-            answers_method_version=answers_method_version,
-            run_metadata={
-                "question_model": self.model,
-                "question_provider": self.provider,
-                "answer_model": self.model,
-                "answer_provider": self.provider,
-                "judge_model": self.judge_model,
-                "judge_provider": self.judge_provider,
-                "question_set_hash": question_set_hash,
-                "evaluator_independence_warning": same_evaluator(str(self.model), str(self.judge_model)),
-            },
-        )
-        
-        evaluations = judge.evaluate_answers(self.product, answers_list, concurrency=concurrency)
-        
-        # Save evaluations
-        judge.save_evaluations(evaluations, self.eval_path)
-        
-        return evaluations
-    
+    def _evaluate_answers(self, arms: PipelineArms, concurrency: int = 5,
+                          question_set_hash: Optional[str] = None) -> List[Dict[str, Any]]:
+        """Judge both arms' answers with the run's judge, the runner that answered them; save the eval file."""
+        from dokimi.eval import Judge
+
+        judge = Judge(model=self.judge_model, provider=self.judge_provider, temperature=self.judge_temperature)
+        output = arms.eval_file(judge, concurrency)
+        output["run_metadata"].update(question_model=self.model, question_provider=self.provider,
+                                      question_set_hash=question_set_hash)
+        save_artifact("eval", output, self.eval_path)
+        return output["evaluations"]
+
     def _generate_report(
         self,
         evaluations: List[Dict[str, Any]],
@@ -776,7 +760,6 @@ class EvaluationPipeline:
         """Generate comprehensive report."""
         from dokimi.report import ReportGenerator
         
-        # Load data
         eval_data = json.loads(self.eval_path.read_text(encoding="utf-8"))
         questions_data = {
             "product": self.product,
@@ -791,7 +774,6 @@ class EvaluationPipeline:
             output_format="markdown"
         )
         
-        # Save report
         write_bytes_in_place_or_atomic(self.report_path, text_file_bytes(report))
         
         return report

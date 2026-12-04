@@ -11,7 +11,9 @@ import json
 import os
 import sys
 import time
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Callable
 
 from dokimi.cli_model_ref import add_model_flag
 from dokimi import cli_flags
@@ -19,9 +21,11 @@ from dokimi.llm import PROVIDERS as API_PROVIDERS
 from dokimi.cli_types import positive_usd
 from dokimi.defaults import DEFAULT_ANSWER_PROVIDER
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE, EXIT_USAGE
-from dokimi.utils import InputError, read_json_input
+from dokimi.files import InputError, read_json_input
 
 PROVIDERS = list(API_PROVIDERS)  # tool calling: no CLI backend
+#: Where the artifact goes without --out or --out-dir.
+DEFAULT_OUT = "tool_preference.json"
 
 
 class CutBeforeToolCall(RuntimeError):
@@ -90,6 +94,34 @@ def _print_skipped(skipped: dict, n_groups: int) -> None:
         print(f"  {factor}: skipped for {len(ids)} of {n_groups} groups ({', '.join(ids)})")
 
 
+@dataclass
+class _PreferenceResult:
+    """The measured data, published artifact paths and command exit."""
+
+    data: dict
+    payload: dict | None = None
+    artifacts: dict[str, str] = field(default_factory=dict)
+    exit_code: int = 0
+    reason: str | None = None
+    write_error: Exception | None = None
+
+    def save(self, path: str, *, key: str = "out") -> None:
+        from dokimi.artifacts import ArtifactValidationError, save_artifact
+
+        try:
+            written = save_artifact("tool_preference", self.data, path)
+        except (OSError, ValueError) as exc:
+            self.write_error = exc
+            if isinstance(exc, ArtifactValidationError):
+                self.exit_code, self.reason = EXIT_FAILURE, f"tool_preference artifact rejected: {exc}"
+            else:
+                self.exit_code, self.reason = EXIT_USAGE, f"cannot write {path}: {exc}"
+            raise  # the run directory records the write error as its failure reason
+        if key == "out":
+            self.payload = written
+        self.artifacts[key] = path
+
+
 def _write_items(path: str, items: list) -> None:
     """Write the probe items to ``path``, or exit 2 naming it when it cannot be written."""
     from dokimi.process_io import checked_json_text
@@ -98,19 +130,6 @@ def _write_items(path: str, items: list) -> None:
         Path(path).write_text(checked_json_text(json.dumps(items, indent=1)), encoding="utf-8")
     except (OSError, ValueError) as exc:  # a ValueError is two equal keys once read back (#1163)
         raise InputError(f"cannot write --items-out {path}: {exc}") from exc
-
-
-def _save_result(data: dict, path: str) -> tuple[dict | None, int, str]:
-    """Save the tool_preference artifact to ``path``: ``(what was written, 0, "")``, or ``(None, exit code,
-    message)`` when it failed: an unwritable path exits 2 naming it, a payload the schema rejects exits 1."""
-    from dokimi.artifacts import ArtifactValidationError, save_artifact
-
-    try:
-        return save_artifact("tool_preference", data, path), 0, ""
-    except ArtifactValidationError as exc:  # the path was writable; the payload failed the schema
-        return None, EXIT_FAILURE, f"tool_preference artifact rejected: {exc}"
-    except (OSError, ValueError) as exc:  # unwritable path, including an empty one (pathlib ValueError)
-        return None, EXIT_USAGE, f"cannot write {path}: {exc}"
 
 
 def _check_out_json_writable(path: str) -> None:
@@ -137,9 +156,40 @@ def _check_out_json_writable(path: str) -> None:
         raise InputError(f"cannot write {path}: {exc}") from exc
 
 
-def _preference(args: argparse.Namespace) -> dict:
-    """The run: the items are counted and printed; a dry run stops there, else the probe runs and its artifact is
-    saved. Returns what happened, with ``exit`` the code the run ends with (0 when it is complete)."""
+def _preference(args: argparse.Namespace) -> _PreferenceResult:
+    doc, factors, items, pairs = _expand(args)
+    _refuse_files_in_a_run(args)
+    if args.items_out:
+        _write_items(args.items_out, items)
+        print(f"items -> {args.items_out}")
+    if args.dry_run:
+        return _PreferenceResult({"dry_run": True, "groups": len(doc["groups"]), "items": len(items),
+                                  "pairs": pairs, "controls": len(items) - pairs, "reps": args.reps,
+                                  "calls": len(items) * args.reps, "factors": factors})
+    if not args.model:
+        raise InputError("--model is required unless --dry-run")
+    out = args.out_json if args.out_json is not None or args.out_dir is not None else DEFAULT_OUT
+    if out is not None:
+        _check_out_json_writable(out)
+    if args.out_dir is None:
+        result = _PreferenceResult(_probe(args, doc, items, factors))
+    else:
+        result = _probe_in_run(args, doc, items, factors)
+    if result.write_error is None and out is not None:
+        try:
+            result.save(out, key="copy" if args.out_dir is not None else "out")
+        except (OSError, ValueError):
+            pass  # result.save retained the cause and charged usage
+    if result.write_error is not None:
+        print(f"Error: {result.reason}", file=sys.stderr)
+    else:
+        result.exit_code, result.reason = _report(args, result.data, result.artifacts["out"],
+                                                 also=result.artifacts.get("copy"))
+    return result
+
+
+def _expand(args: argparse.Namespace) -> tuple[dict, list, list, int]:
+    """Return the groups document, factors, items and number of pair items, with the counts printed."""
     from dokimi import tool_preference as tp
 
     data = read_json_input(args.groups, flag="--groups")  # InputError names the file
@@ -157,110 +207,169 @@ def _preference(args: argparse.Namespace) -> dict:
           f" x {args.reps} reps = {len(items) * args.reps} calls"
           + (f", stopping at ${args.max_usd:g}" if args.max_usd else ""))
     _print_skipped(tp.skipped_factors(doc, factors), len(doc["groups"]))
-    counts = {"groups": len(doc["groups"]), "items": len(items), "pairs": n_pair,
-              "controls": len(items) - n_pair, "reps": args.reps, "calls": len(items) * args.reps,
-              "factors": factors}
-    if args.items_out:
-        _write_items(args.items_out, items)
-        print(f"items -> {args.items_out}")
-    if args.dry_run:
-        return {"dry_run": True, "counts": counts, "payload": None, "exit": 0, "stop": None}
-    if not args.model:
-        raise InputError("--model is required unless --dry-run")
-    _check_out_json_writable(args.out_json)
+    return doc, factors, items, n_pair
+
+
+def _probe(args: argparse.Namespace, doc: dict, items: list, factors: list,
+           on_result: Callable[[dict], None] | None = None,
+           on_stop: Callable[[dict], None] | None = None) -> dict:
+    """Run every item ``--reps`` times and return the tool_preference.v1 document, unsaved; on a stop,
+    ``on_stop`` gets the document of the calls that ended before it (``tool_preference.run_probe``)."""
+    from dokimi import tool_preference as tp
 
     def progress(done: int, total: int) -> None:
         if done % 100 == 0 or done == total:
             print(f"  {done}/{total}", file=sys.stderr, flush=True)
 
+    def payload(results: list) -> dict:
+        return tp.payload(doc, items, results, model=args.model, provider=args.provider,
+                          reps=args.reps, factors=factors, max_tokens=args.max_tokens,
+                          max_cost_usd=args.max_usd)
+
     results = tp.run_probe(items, _first_turn_caller(args.model, args.provider, args.max_tokens),
                            reps=args.reps, concurrency=args.concurrency, on_progress=progress,
-                           max_cost_usd=args.max_usd)
-    data = tp.payload(doc, items, results, model=args.model, provider=args.provider,
-                      reps=args.reps, factors=factors, max_tokens=args.max_tokens,
-                      max_cost_usd=args.max_usd)
-    written, bad_exit, problem = _save_result(data, args.out_json)  # --json data: the written document itself
-    if problem:
-        print(f"Error: {problem}", file=sys.stderr)
-        return {"dry_run": False, "counts": counts, "payload": None, "usage": data["usage"], "exit": bad_exit,
-                "stop": problem}
+                           max_cost_usd=args.max_usd, on_result=on_result,
+                           on_stop=(lambda kept: on_stop(payload(kept))) if on_stop else None)
+    return payload(results)
+
+
+def _probe_in_run(args: argparse.Namespace, doc: dict, items: list, factors: list) -> _PreferenceResult:
+    """The probe in its run directory, ``--out-dir`` (docs/run-directories.md): its plan, a result.v1 status
+    per call as it ends, the tool_preference.v1 artifact; a --max-usd stop ends the run ``incomplete`` with
+    its reason. Returns the measured data and the saved artifact or write error."""
+    from dokimi import tool_preference as tp
+    from dokimi.runs.rundir import open_run
+    from dokimi.runs.scan import runs_root
+    from dokimi.spend import SpendCapReached
+
+    by_id = {i["id"]: i for i in items}
+    result = None
+    try:
+        with open_run(runs_root().path, out_dir=args.out_dir) as run:
+            run.write_plan(tp.plan(items, model=args.model, reps=args.reps, max_cost_usd=args.max_usd))
+            where = str(run.artifact_path("tool_preference"))
+            data = _probe(args, doc, items, factors,
+                          on_result=lambda r: tp.record_result(run, by_id[r["item_id"]], r, args.model),
+                          on_stop=lambda partial: _keep_stopped(partial, where))
+            result = _PreferenceResult(data)
+            result.save(where)
+            stop = _budget_stop(args, data)
+            if stop is not None:  # rundir records this stop's reason in run.json; _report exits 3
+                raise SpendCapReached(stop[1], reason=stop[0])
+    except SpendCapReached:
+        if result is None:
+            raise
+    except (OSError, ValueError) as exc:
+        if result is None or result.write_error is not exc:
+            raise
+    return result
+
+
+def _keep_stopped(data: dict, path: str) -> None:
+    """Save the tool_preference.v1 of a run a stop ended, the calls not run ``skipped``; a failed save is
+    reported, and the stop goes on (docs/run-directories.md)."""
+    from dokimi.artifacts import save_artifact
+
+    try:
+        save_artifact("tool_preference", data, path)
+    except (OSError, ValueError) as exc:  # a rejected payload (ArtifactValidationError) included
+        print(f"Warning: the run was stopped; cannot save {path}: {exc}", file=sys.stderr)
+        return
+    print(f"The run was stopped: {data['summary']['n_skipped']} of {len(data['results'])} call(s) not run; "
+          f"the calls that ended -> {path}", file=sys.stderr)
+
+
+def _budget_stop(args: argparse.Namespace, data: dict) -> tuple[str, str] | None:
+    """Why calls were skipped (``spend_cap`` or ``no_price``, and the message), or None when none was."""
+    u = data["usage"]
+    if not data["summary"]["n_skipped"]:
+        return None
+    if u["cost_known_calls"] == u["n_calls"]:
+        return "spend_cap", f"--max-usd {args.max_usd:g} reached"
+    return "no_price", "a call came back with no price, so --max-usd cannot be enforced"
+
+
+def _report(args: argparse.Namespace, data: dict, where: str, *, also: str | None) -> tuple[int, str | None]:
+    """Print the summary and cost and return the exit code and reason."""
     _print_summary(data["summary"])
     u = data["usage"]
+    results = data["results"]
     print(f"cost: {u['cost_usd']} USD over {u['n_calls']} calls ({u['cost_known_calls']} priced)")
-    print(f"-> {args.out_json}")
+    print(f"-> {where}" + (f" (copy: {also})" if also else ""))
     if args.max_usd and u["cost_known_calls"] < u["n_calls"] and data["summary"]["n_skipped"] == 0:
         print(f"Warning: {u['n_calls'] - u['cost_known_calls']} call(s) had no price and did not count "
               f"toward --max-usd", file=sys.stderr)
-    done = {"dry_run": False, "counts": counts, "payload": written, "usage": data["usage"]}
-    return {**done, **_settle(args, data, results)}
-
-
-def _settle(args: argparse.Namespace, data: dict, results: list) -> dict:
-    """The exit of a run that made its calls: ``exit`` and ``stop`` (None when the run is complete)."""
-    summary = data["summary"]
-    if summary["n_calls"] and summary["n_errors"] == summary["n_calls"]:
+    if data["summary"]["n_calls"] and data["summary"]["n_errors"] == data["summary"]["n_calls"]:
         first = next(r["error"] for r in results if r["error"])
-        print(f"Error: all {len(results)} call(s) failed ({first}); see results[].error in {args.out_json}",
-              file=sys.stderr)
-        # a runtime failure: every model call failed (docs/quickstart.md)
-        return {"exit": EXIT_FAILURE, "stop": f"all {len(results)} call(s) failed ({first})"}
-    if summary["n_skipped"]:
-        u = data["usage"]
-        why = (f"--max-usd {args.max_usd:g} reached"
-               if u["cost_known_calls"] == u["n_calls"]
-               else "a call came back with no price, so --max-usd cannot be enforced")
-        print(f"Error: {why}; {summary['n_skipped']} of {len(results)} call(s) not run, "
-              f"the summary covers the rest. See {args.out_json}", file=sys.stderr)
-        # the documented "run incomplete" exit (docs/quickstart.md), not a usage refusal
-        return {"exit": EXIT_INCONCLUSIVE, "stop": why}
-    return {"exit": 0, "stop": None}
+        message = f"all {len(results)} call(s) failed ({first}); see results[].error in {where}"
+        print(f"Error: {message}", file=sys.stderr)
+        return EXIT_FAILURE, message
+    stop = _budget_stop(args, data)
+    if stop is not None:
+        print(f"Error: {stop[1]}; {data['summary']['n_skipped']} of {len(results)} call(s) not run, "
+              f"the summary covers the rest. See {where}", file=sys.stderr)
+        return EXIT_INCONCLUSIVE, stop[1]
+    return 0, None
 
 
-def _emit_preference(args: argparse.Namespace, outcome: dict) -> None:
-    """The cli_output.v1 document of a --json run: the counts of a dry run, else the tool_preference.v1 payload."""
+def _emit_preference(args: argparse.Namespace, result: _PreferenceResult) -> None:
+    """Print the dry-run counts or the outcome, with every artifact that was written."""
     from dokimi import cli_output
 
     kind = "tools preference"
-    if outcome["dry_run"]:
-        cli_output.emit_estimate(kind, {"dry_run": True, **outcome["counts"]}, cap_usd=args.max_usd,
-                                 written=args.items_out)
+    if args.dry_run:
+        cli_output.emit_estimate(kind, result.data, cap_usd=args.max_usd, written=args.items_out)
         return
-    u = outcome["usage"]
-    cost = cli_output.cost_of(spent_usd=u["cost_usd"], calls=u["n_calls"], cap_usd=args.max_usd,
-                              priced=u["cost_known_calls"] == u["n_calls"] if u["n_calls"] else None)
-    artifacts = {"out": args.out_json}
-    code = outcome["exit"]
-    if outcome["payload"] is None:  # the save failed after the calls: the document still reports their cost
-        if code == EXIT_USAGE:
-            cli_output.emit(cli_output.error_document(kind, "input", outcome["stop"],
-                                                      run_id=cli_output.current_run_id(), reason=outcome["stop"],
-                                                      cost=cost))
-        else:
-            cli_output.emit(cli_output.envelope(kind, run_id=cli_output.current_run_id(), status="failed",
-                                                reason=outcome["stop"], cost=cost))
-        return
-    payload = outcome["payload"]
-    if code == 0:
-        cli_output.emit_leaf(kind, payload, cost=cost, artifacts=artifacts)
-        return
-    status = "budget_stopped" if code == EXIT_INCONCLUSIVE else "failed"
-    limits = [{"code": "max_usd", "text": outcome["stop"]}] if status == "budget_stopped" else []
-    cli_output.emit(cli_output.envelope(kind, run_id=cli_output.current_run_id(), status=status,
-                                        reason=outcome["stop"], cost=cost, limits=limits, artifacts=artifacts,
-                                        data=payload))
+    usage = result.data["usage"]
+    cost = cli_output.cost_of(spent_usd=usage["cost_usd"], calls=usage["n_calls"], cap_usd=args.max_usd,
+                              priced=usage["cost_known_calls"] == usage["n_calls"] if usage["n_calls"] else None)
+    status = {0: "complete", EXIT_INCONCLUSIVE: "budget_stopped"}.get(result.exit_code, "failed")
+    limits = [{"code": "max_usd", "text": result.reason}] if result.exit_code == EXIT_INCONCLUSIVE else []
+    error = None
+    if result.exit_code == EXIT_USAGE and result.reason is not None:
+        error = cli_output.error_object("input", result.reason)
+    cli_output.emit_leaf(kind, result.payload, status=status, reason=result.reason, error=error,
+                         cost=cost, limits=limits, artifacts=result.artifacts or None)
 
 
 def cmd_tools_preference(args: argparse.Namespace) -> None:
     if not args.json:
-        outcome = _preference(args)
+        result = _preference(args)
     else:
         from dokimi import cli_output
 
-        with cli_output.quiet_stdout():  # the progress and the summary go to stderr: stdout is the document
-            outcome = _preference(args)
-        _emit_preference(args, outcome)
-    if outcome["exit"]:
-        raise SystemExit(outcome["exit"])
+        with cli_output.quiet_stdout():
+            result = _preference(args)
+        _emit_preference(args, result)
+    if result.exit_code:
+        raise SystemExit(result.exit_code)
+
+
+def _refuse_files_in_a_run(args: argparse.Namespace) -> None:
+    """With --out-dir, before anything is written: the directory must be new or empty, and --out and --items-out
+    are files outside every run directory: in this run's or in one holding a ``run.json`` they could replace
+    its run.json, plan or result, and a parent of the run directory becomes a directory (docs/run-directories.md)."""
+    from dokimi.runs.rundir import in_a_run, refuse_taken
+
+    if args.out_dir is None:
+        return
+    if not args.dry_run:
+        refuse_taken(Path(args.out_dir))
+    for flag, path in (("--out", args.out_json), ("--items-out", args.items_out)):
+        if path is None:
+            continue
+        try:
+            inside = in_a_run(Path(path), Path(args.out_dir))
+            holds = Path(args.out_dir).resolve().is_relative_to(Path(path).resolve())
+        # A symlink loop raises RuntimeError before Python 3.13.
+        except (OSError, RuntimeError) as exc:
+            raise InputError(f"cannot resolve {flag} {path}: {exc}") from exc
+        if inside:
+            raise InputError(f"{flag} {path} is in a run directory, where it could replace the run's own files: "
+                             "give a file outside every run directory (docs/run-directories.md)")
+        if holds:
+            raise InputError(f"{flag} {path} holds the run directory {args.out_dir}, which the run makes a directory: "
+                             "give a file outside every run directory (docs/run-directories.md)")
 
 
 def register(sub: argparse._SubParsersAction, positive_int) -> None:
@@ -291,8 +400,11 @@ def register(sub: argparse._SubParsersAction, positive_int) -> None:
                         help="Start no new call once the priced calls have spent this much; the calls "
                              "not started are recorded as skipped and, if there are any, the command "
                              "exits 3 (default: no cap)")
-    cli_flags.add(pref_p, "output", "--out", default="tool_preference.json", dest="out_json",
-                  help="tool_preference.v1 JSON path")
+    cli_flags.add(pref_p, "output", "--out", default=None, dest="out_json",
+                  help=f"tool_preference.v1 JSON path (default: {DEFAULT_OUT}; with --out-dir, a copy only when given)")
+    cli_flags.add(pref_p, "output", "--out-dir", default=None, dest="out_dir", metavar="DIR",
+                  help="Run in this new run directory: run.json, plan.v1, result.v1 and tool_preference.v1.json "
+                       "(docs/run-directories.md)")
     pref_p.add_argument("--items-out", default=None, dest="items_out",
                         help="Also write the expanded items (messages + tools per item) here")
     pref_p.add_argument("--dry-run", action="store_true", dest="dry_run",

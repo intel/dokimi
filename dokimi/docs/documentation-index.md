@@ -25,7 +25,7 @@ code.
 
 ## Feature catalog
 
-The [feature tree](features/README.md) links to all 39 cards, grouped by the question they answer. Availability and limitations live in the owning cards.
+The [feature tree](features/README.md) links to the illustrated feature cards, grouped by the question they answer. Availability and limitations live in the owning cards.
 
 - [Will the agent use it?](features/discovery.md)
 - [Which parts of a skill matter?](features/skills.md)

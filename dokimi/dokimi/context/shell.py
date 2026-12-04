@@ -19,7 +19,9 @@ import shlex
 from bisect import bisect_right
 from pathlib import Path
 
+from dokimi.context.shell_cases import Cases
 from dokimi.context.shell_edit import OPERATORS, edited_files
+from dokimi.context.shell_wrappers import strip_wrappers as strip_wrappers
 from dokimi.repos.shell_redirects import without_redirects
 from dokimi.text_spans import HEREDOC_WORD, HeredocPattern
 
@@ -45,8 +47,8 @@ _HEREDOC = HeredocPattern(re.compile(_HEREDOC_DELIMITER + r"([^\n]*)\n.*?\n\s*\2
 
 
 class _Scan:
-    """The state of the walk over a shell line: the quote open, the ``$(...)`` / ``((...))`` depth, a
-    backtick, the ``[[`` depth."""
+    """The state of the walk over a shell line: the quote open, the ``((...))`` depth (a ``$(...)`` is read whole by
+    `_substitution_end`), a backtick, the ``[[`` depth."""
 
     def __init__(self, command: str):
         self.text, self.i = command, 0
@@ -135,9 +137,14 @@ class _Scan:
         elif ch == "$" and nxt == "'":  # `$'...'`: kept whole, a backslash escapes the next character
             self.eat(_ansi_c_end(self.text, self.i) - self.i)
             return
-        elif ch == "$":
-            self.depth += 1
-            self.eat(2)
+        elif ch == "$":  # `$(...)`: kept whole, ended where `_mask` ends it, an unquoted continued line dropped
+            drops: list[int] = []
+            end, start = _substitution_end(self.text, self.i + 2, drops), self.i
+            for at in drops:
+                self.cur.append(self.text[start:at])
+                start = at + 2
+            self.cur.append(self.text[start:end])
+            self.i = end
             return
         else:
             self.depth += 1 if ch == "(" else -1
@@ -162,7 +169,7 @@ def _param_end(text: str, i: int) -> int:
         if ch == "\\" and quote != "'":
             j += 1
         elif quote != "'" and text[j:j + 2] == "$(":  # `${v:-$(printf })}`: the `}` is the substitution's
-            j = _substitution_end(text, j + 2) - 1
+            j = _substitution_end(text, j + 2, []) - 1
         elif quote != "'" and ch == "`":
             j += 1
             while j < len(text) and text[j] != "`":  # a backslash escapes the next character
@@ -263,23 +270,37 @@ def segments(command: str) -> list[str]:
 def tokens(segment: str) -> list[str]:
     """Shell words with unquoted operators (``|``, ``>``, ``>>``, ``2>&1``) as their own tokens, so a
     ``>`` or ``|`` inside quotes stays part of a word."""
-    lex = shlex.shlex(_mask(segment), posix=True, punctuation_chars=True)
+    held: list[str] = []  # shlex has no ANSI-C quoting: a `$'...'` string is one placeholder word for it, put back after
+    mark = next((c for c in map(chr, range(0xE000, 0x110000)) if c not in segment), "\ue000")  # a character the segment lacks, from the private-use area on: quote removal cannot join one from other characters
+    masked = _mask(segment, held, mark)
+    lex = shlex.shlex(masked, posix=True, punctuation_chars=True)
     lex.whitespace_split = True
     lex.commenters = ""  # `$#` and `${#x}` are words; comments were already cut by split_commands
     try:
-        return list(lex)
+        words = list(lex)
     except ValueError:
-        return segment.split()
+        words = masked.split()  # an unbalanced quote elsewhere: still one word for each `$'...'` string
+    placeholder = re.compile(f"{mark}(\\d+){mark}")
+    return [placeholder.sub(lambda m: held[int(m[1])], w) for w in words]
 
 
-def _substitution_end(text: str, j: int) -> int:
+def _quoted_step(text: str, j: int, quote: str) -> int:
+    """Where the walk goes on after the character at ``j`` of the string ``quote`` is open in: the next one, or past a
+    ``$(...)`` in a double-quoted string, whose quotes are its own (``"$(printf ")")"``)."""
+    return _substitution_end(text, j + 2, []) if quote == '"' and text.startswith("$(", j) else j + 1
+
+
+def _substitution_end(text: str, j: int, drops: list[int]) -> int:
     """Where the ``$(`` whose body starts at ``j`` ends: past the ``)`` that closes it. A ``#`` that starts a word,
     outside quotes and not escaped, comments out the rest of its line (up to the closing backtick of a backtick
-    substitution opened inside), so its ``)`` is no closer."""
-    d, quote, escaped, blank, tick, tick_d = 1, "", False, True, False, 0
+    substitution opened inside), so its ``)`` is no closer. Nor is a quoted or escaped one, or a ``case`` pattern's.
+    ``drops`` gets the index of each backslash that continues a line outside quotes."""
+    d, quote, escaped, blank, tick, tick_d, cases = 1, "", False, True, False, 0, Cases()
     while j < len(text) and d:
         ch = text[j]
+        cases.start(text, j)
         if escaped:
+            drops.extend([j - 1] if ch == "\n" and not quote else [])
             escaped, blank = False, blank and ch == "\n"  # a continued line leaves the word boundary as it was
             j += 1
             continue  # an escaped parenthesis is a word character
@@ -287,30 +308,43 @@ def _substitution_end(text: str, j: int) -> int:
             escaped = True
         elif quote:
             quote, blank = ("" if ch == quote else quote), False
-            j += 1
+            j = _quoted_step(text, j, quote)
             continue  # a parenthesis in a string is no closer
-        elif ch == "$" and text[j + 1:j + 2] == "'":
-            j, blank = _ansi_c_end(text, j), False
+        elif ch == "$" and text[j + 1:j + 2] in ("'", "{"):  # `${v%%(*}` is read whole: its parenthesis is no substitution's
+            j, blank = (_ansi_c_end if text[j + 1] == "'" else _param_end)(text, j), False
             continue
         elif ch in "'\"":
             quote, blank = ch, False  # mutation-ok[flip-bool]: the next character is read inside the quote and sets blank itself
         elif ch == "#" and blank and text[j + 1:j + 2] != ")":
             j = _comment_end(text, j, tick and d == tick_d)
             continue
+        elif (end := cases.word(text, j, d)) > j:
+            j, blank = end, False
+            continue
         else:
             if ch == "`":
                 tick_d = d
             tick = tick != (ch == "`")
             blank = ch in _BLANKS or (ch == "`" and tick)  # an opening backtick starts a word
-        d += (ch == "(") - (ch == ")")
+            d += cases.paren(text, j, d)
         j += 1
     return j
 
 
-def _mask(text: str, *, mark_expansions: bool = False) -> str:
+def _hold(piece: str, held: list[str] | None, mark: str) -> str:
+    """``piece`` as it is, or when ``held`` is given, one placeholder word for it (its index in ``held`` between two ``mark``), with the piece appended to ``held``."""
+    if held is None:
+        return piece
+    held.append(piece)
+    return f"{mark}{len(held) - 1}{mark}"
+
+
+def _mask(text: str, held: list[str] | None = None, mark: str = "\ue000", *, mark_expansions: bool = False) -> str:
     """``text`` with each ``$(...)`` and backtick substitution replaced by one word, so its inner
     spaces, ``;`` and ``&&`` are not read as this command's. When requested, mark expansions
-    without evaluating them."""
+    without evaluating them. With ``held``, ANSI-C strings become placeholders
+    and the original strings are appended to ``held``.
+    """
     out, i, quote = [], 0, ""
     braces: list[tuple[int, bool]] = []
     while i < len(text):
@@ -326,7 +360,7 @@ def _mask(text: str, *, mark_expansions: bool = False) -> str:
             quote = "" if ch == quote else quote
         elif ch == "$" and text[i + 1:i + 2] == "'":
             end = _ansi_c_end(text, i)
-            out.append(text[i:end])
+            out.append(_hold(text[i:end], held, mark))
             i = end
             continue
         elif ch in "'\"":
@@ -345,7 +379,7 @@ def _mask(text: str, *, mark_expansions: bool = False) -> str:
 def _masked_substitution(text: str, i: int, mark_expansions: bool) -> tuple[int, str] | None:
     """Skip constructs whose contents do not participate in the outer brace expansion."""
     if text[i:i + 2] == "$(":
-        return _substitution_end(text, i + 2), "SUBST"
+        return _substitution_end(text, i + 2, []), "SUBST"
     if text[i] == "`":
         end = text.find("`", i + 1)
         return (len(text) if end < 0 else end + 1), "SUBST"
@@ -414,11 +448,17 @@ def clean(segment: str) -> str:
 
 def _drop_unopened(text: str) -> str:
     """``text`` without each unquoted ``)`` no ``(`` opened: the close of a subshell (``pytest)``,
-    ``make) 2>&1 | tail -5``)."""
-    out, depth, quote = [], 0, ""
-    for ch in text:
+    ``make) 2>&1 | tail -5``). A ``$(...)`` is read whole, ended where `_mask` ends it."""
+    out, depth, quote, i = [], 0, "", 0
+    while i < len(text):
+        ch, i = text[i], i + 1
         if quote:
             quote = "" if ch == quote else quote
+        elif ch == "$" and text[i:i + 1] == "(":
+            end = _substitution_end(text, i + 1, [])
+            out.append(text[i - 1:end])
+            i = end
+            continue
         elif ch in "'\"":
             quote = ch
         elif ch == "(":
@@ -436,63 +476,6 @@ def _words(segment: str) -> list[str]:
         return shlex.split(_mask(clean(segment)))
     except ValueError:
         return clean(segment).split()
-
-
-_DURATION = re.compile(r"^\d+(\.\d+)?[smhd]?$")
-#: Options of a wrapper that take the next word as their value (`sudo -u bob`, `env -u FOO`).
-_VALUE_OPTIONS = {
-    "sudo": {"-u", "-g", "-h", "-p", "-C", "-D", "-R", "-T", "-U",
-             "--user", "--group", "--host", "--prompt", "--close-from", "--chdir", "--chroot",
-             "--command-timeout", "--other-user"},
-    "env": {"-u", "-C", "-S", "--unset", "--chdir", "--split-string"},
-    "time": {"-f", "-o", "--format", "--output"},
-    "uv": {"--with", "--python", "--project", "--directory", "--env-file", "-p", "-w", "--extra", "--group",
-           "--package", "--with-requirements"},
-    "nice": {"-n", "--adjustment"}, "timeout": {"-k", "-s", "--kill-after", "--signal"},
-}
-
-
-def _flags_end(words: list[str], start: int, value_options: set[str]) -> int:
-    """The index of the first word after the options from ``start`` and their values."""
-    n = start
-    while n < len(words) and words[n].startswith("-"):
-        n += 2 if words[n] in value_options else 1
-    return n
-
-
-def _wrapper_length(words: list[str]) -> int:
-    """How many leading words only wrap the program (0: ``words[0]`` is the program)."""
-    head = Path(words[0]).name
-    if re.match(r"^\w+=", words[0]) or head in ("exec", "nohup", "builtin"):
-        return 1
-    if head in ("sudo", "env", "nice"):
-        n = 1
-        while n < len(words) and (words[n].startswith("-") or (head == "env" and re.match(r"^\w+=", words[n]))):
-            n += 2 if words[n] in _VALUE_OPTIONS.get(head, ()) else 1
-        return n
-    if head == "command" and any(re.match(r"^-[pvV]*[vV]", w) for w in words[1:_flags_end(words, 1, set())]):
-        return 0  # `command -v pytest` looks pytest up, it does not run it
-    if head in ("time", "command"):
-        return _flags_end(words, 1, _VALUE_OPTIONS.get(head, set()))
-    if head == "timeout":
-        n = 1
-        while n < len(words) and words[n].startswith("-"):
-            n += 2 if words[n] in _VALUE_OPTIONS["timeout"] else 1
-        return n + (n < len(words) and bool(_DURATION.match(words[n])))
-    if words[:2] == ["uv", "run"]:
-        return _flags_end(words, 2, _VALUE_OPTIONS["uv"])
-    if len(words) >= 3 and re.match(r"^python[\d.]*$", head) and words[1] == "-m":
-        return 2
-    return 0
-
-
-def strip_wrappers(words: list[str]) -> list[str]:
-    """``words`` past what only wraps the program: ``VAR=1``, ``sudo``, ``env``, ``time``, ``nohup``,
-    ``nice -n 10``, ``timeout 300``, ``uv run``, ``python -m``."""
-    words = list(words)
-    while words and (n := _wrapper_length(words)):
-        del words[:n]
-    return words
 
 
 def program(command: str) -> str:

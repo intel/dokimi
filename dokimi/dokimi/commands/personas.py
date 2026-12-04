@@ -18,7 +18,7 @@ from dokimi.artifacts import ArtifactValidationError
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE
 from dokimi.personas.analyzer import PersonaAnalyzer
 from dokimi.personas.generator import PersonaGenerator, check_can_generate, estimate_generation
-from dokimi.utils import InputError, read_json_input
+from dokimi.files import InputError, read_json_input
 
 
 def _usd_text(usd: float) -> str:

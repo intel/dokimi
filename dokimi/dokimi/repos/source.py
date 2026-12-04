@@ -36,7 +36,7 @@ from dokimi.repos.source_errors import (
     SourceError,
     _NoSuchPath,
 )
-from dokimi.utils import key_bytes
+from dokimi.digest import key_bytes
 
 # A revision is a SHA, tag or branch (a "/" is allowed: origin/main, refs/heads/x), optionally
 # with ^ / ~N suffixes. No leading "-" (so a revision can never be read as a git option);
@@ -155,6 +155,12 @@ class WorkTree:
         self.skipped.append(f"{path}: {why}; the file and anything it leads to are not counted")
         self.skipped_paths.append(path)
 
+    def check_listable(self) -> None:
+        """:class:`SourceArgumentError` if the root cannot be read and searched."""
+        if not os.access(self.root, os.R_OK | os.X_OK):
+            # #1271: an unsearchable root lists as an empty tree, so its files would read as missing
+            raise SourceArgumentError(f"{self.root} cannot be listed: Permission denied")
+
     def _is_entry(self, path: str) -> bool:
         """Whether a listed path is a file or a link; one that cannot be looked at (a directory above it that
         cannot be searched) is left out and named in ``skipped``."""
@@ -168,17 +174,32 @@ class WorkTree:
             self._skip(path, exc)
             return False
 
+    def _listed(self, path: str) -> bool:
+        """:meth:`_is_entry`; a path that is there but is no file or link (a pipe, socket or device) is named in
+        ``not_regular`` and ``skipped`` too, so scan, budget and inspect report it (#1272, #1271)."""
+        seen = len(self.skipped)
+        if self._is_entry(path):
+            return True
+        if len(self.skipped) == seen and os.path.lexists(self.root / path) and not (self.root / path).is_dir():
+            # one that could not be looked at is in ``skipped``; a directory (a submodule) is no pipe
+            self.not_regular.append(path)
+            self.skipped.append(f"{path}: not a regular file; the file and anything it leads to are not counted")
+            self.skipped_paths.append(path)
+        return False
+
     def files(self) -> list[str]:
         """Every file, or inside a git working tree the files git would show: tracked or not ignored.
         A listed path that cannot be looked at (an unsearchable directory above it) is left out and named in ``skipped``.
 
         The root may be a subdirectory of the working tree; ``ls-files -C`` lists paths relative to it.
         """
+        if self._files is None:
+            self.check_listable()
         if self._files is None and _git(self.root, "rev-parse", "--is-inside-work-tree", check=False).strip() == "true":
             listed = _git_entries(self.root, "ls-files", "-z", "--cached", "--others", "--exclude-standard",
                                   check=False, warn=True)
             if listed:  # a link is an entry even when it dangles or names a directory, as in git
-                self._files = sorted({p for p in dict.fromkeys(listed) if self._is_entry(p)})
+                self._files = sorted({p for p in dict.fromkeys(listed) if self._listed(p)})
         if self._files is None:
             out: list[str] = []
             for dirpath, dirnames, filenames in os.walk(self.root, onerror=self._walk_failed):
@@ -188,14 +209,7 @@ class WorkTree:
                 links = [d for d in dirnames if (Path(dirpath) / d).is_symlink()]
                 # A FIFO, socket or device is no file to read (a read of a FIFO with no writer blocks), as in git (#1273).
                 paths = [(rel / name).as_posix().removeprefix("./") for name in filenames]
-                for p in paths:
-                    seen = len(self.skipped)
-                    if self._is_entry(p):
-                        out.append(p)
-                    elif len(self.skipped) == seen:  # one that could not be looked at is in ``skipped``, not here
-                        self.not_regular.append(p)  # named in ``skipped`` too, so scan and budget report it (#1272)
-                        self.skipped.append(f"{p}: not a regular file; the file and anything it leads to are not counted")
-                        self.skipped_paths.append(p)
+                out.extend(p for p in paths if self._listed(p))
                 out.extend((rel / name).as_posix() for name in links)
             self._files = sorted(p.removeprefix("./") for p in out)
         return self._files
@@ -225,9 +239,9 @@ class WorkTree:
             raise SourceArgumentError(f"{path}: {exc.strerror or exc}") from exc
 
     def _readable(self, path: str) -> Path:
-        """The file or directory ``path`` names; :class:`NotRegularFileError` if it is a FIFO, socket or device, as
-        opening a FIFO waits for a writer (#1272). A directory is let through so that opening it reports its own error;
-        a link to one is :class:`LinkToDirectoryError` (#1331)."""
+        """The file ``path`` names; :class:`NotRegularFileError` if it is a FIFO, socket or device, as opening a
+        FIFO waits for a writer (#1272). A directory is a :class:`SourceArgumentError` (#1271), and a link to one is
+        :class:`LinkToDirectoryError` (#1331)."""
         target = self._loop_checked(path)
         try:
             mode = os.stat(target).st_mode
@@ -237,6 +251,8 @@ class WorkTree:
             raise NotRegularFileError(f"{path} is not a regular file (#1272: opening a FIFO waits for a writer)")
         if stat.S_ISDIR(mode) and _is_link(self.root / path):  # a symlink or a junction, as GitTree.resolve names it (#1331)
             raise LinkToDirectoryError(f"{path} links to a directory: {target.relative_to(self.root).as_posix()}")
+        if stat.S_ISDIR(mode):
+            raise SourceArgumentError(f"{path} is a directory")  # #1271: not an IsADirectoryError traceback
         return target
 
     def read_text(self, path: str) -> str:
@@ -247,16 +263,24 @@ class WorkTree:
 
     def resolve(self, path: str, dirs: bool = False) -> str:
         target = self._loop_checked(path)
-        if target.is_dir() and dirs:
-            return target.relative_to(self.root).as_posix()
-        if target.is_dir():
-            raise LinkToDirectoryError(f"{path} links to a directory: {target.relative_to(self.root).as_posix()}")
-        if not target.is_file():
-            rel = target.relative_to(self.root).as_posix()
-            if target.exists():  # a FIFO, socket or device: present, but not a file to read (#1272)
-                raise NotRegularFileError(f"{path} is not a regular file: {rel}")
+        try:  # os.stat raises on every Python, where Path.is_dir stops raising on 3.14 (#1271)
+            mode: int | None = os.stat(target).st_mode
+        except (FileNotFoundError, NotADirectoryError):
+            mode = None
+        except OSError as exc:  # a directory above the target that cannot be searched
+            raise SourceArgumentError(f"{path} cannot be read: {exc.strerror or type(exc).__name__}") from exc
+        rel = target.relative_to(self.root).as_posix()
+        if mode is not None and stat.S_ISDIR(mode):
+            if dirs:
+                return rel
+            if _is_link(self.root / path) or rel != path:
+                raise LinkToDirectoryError(f"{path} links to a directory: {rel}")
+            raise SourceArgumentError(f"{path} is a directory")  # #1271: no link involved
+        if mode is None:
             raise SourceArgumentError(f"{path} links to nothing: {rel}")
-        return target.relative_to(self.root).as_posix()
+        if not stat.S_ISREG(mode):  # a FIFO, socket or device: present, but not a file to read (#1272)
+            raise NotRegularFileError(f"{path} is not a regular file" + (f": {rel}" if rel != path else ""))
+        return rel
 
     def read_many(self, paths: list[str], max_bytes: int = READ_MANY_LIMIT,
                   skipped: dict[str, str] | None = None) -> dict[str, str]:

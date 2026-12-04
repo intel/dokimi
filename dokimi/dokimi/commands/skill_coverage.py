@@ -21,8 +21,10 @@ from pathlib import Path
 
 from dokimi import cli_flags
 from dokimi.cli_types import positive_usd
+from dokimi.commands.novelty_run import add_call_cap
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE
-from dokimi.utils import InputError
+from dokimi.files import InputError
+
 
 def _model_ref(value: str) -> tuple[str, str]:
     from dokimi.eval.judge import JUDGE_PROVIDERS
@@ -38,7 +40,8 @@ def _client(args: argparse.Namespace):
     from dokimi.novelty.client import LLMClient, SpendCap
 
     provider, model = args.model
-    cap = SpendCap(limit_usd=args.max_usd) if args.max_usd is not None else None
+    max_calls = getattr(args, "max_calls", None)
+    cap = SpendCap(limit_usd=args.max_usd, max_calls=max_calls) if args.max_usd is not None or max_calls else None
     # The client's default output ceiling: a reasoning model spends part of it on hidden reasoning, so a smaller
     # one can return no text. This command always uses that default.
     return LLMClient(model=model, provider=provider, role="coverage", cap=cap, output_limit_configurable=False)
@@ -100,17 +103,20 @@ def _estimate_line(est: dict) -> str:
 def _print_estimate(est: dict, max_usd: float | None, refusal: str | None) -> None:
     """Print the estimated list-price cost and what ``--max-usd`` does to a real run."""
     print(_estimate_line(est))
-    if max_usd is not None:
-        if refusal:
-            print(f"Real run: refused before the first call (exit 3): {refusal}")
-        else:
-            print(f"Real run: within --max-usd {max_usd:g}; the cap is still checked before each call "
-                  "(a stop mid-run exits 1)")
+    if refusal:
+        print(f"Real run: refused before the first call (exit 3): {refusal}")
+    elif max_usd is not None:
+        print(f"Real run: within --max-usd {max_usd:g}; the cap is still checked before each call "
+              "(a stop mid-run exits 1)")
     print("The estimate is not the bill. Dry run: no model was called and nothing was written.")
 
 
-def _cap_refusal(max_usd: float | None, est: dict) -> str | None:
+def _cap_refusal(max_usd: float | None, est: dict, provider: str = "") -> str | None:
     """Why a real run is refused before its first call under ``--max-usd``, or None when it may proceed."""
+    from dokimi.novelty.cost import usd_cap_refusal
+
+    if (cli := usd_cap_refusal(max_usd, [provider])) is not None:  # no price per call: the cap would stop at call 1
+        return cli
     if max_usd is None or (est["usd"] is not None and est["usd"] <= max_usd):
         return None
     if est["usd"] is None:
@@ -118,25 +124,35 @@ def _cap_refusal(max_usd: float | None, est: dict) -> str | None:
     return f"--max-usd {max_usd:g} stops it before the first call: the estimated cost (${est['usd']}) exceeds the cap"
 
 
-def _price_first(args: argparse.Namespace, skill, checks) -> tuple[bool, dict | None, str | None]:
-    """Price the two calls before any client is built. Returns (stop, estimate, refusal): stop when the command
-    ends here, a dry run or a real run whose estimate is over ``--max-usd`` (no call made, the refusal set)."""
-    if not args.dry_run and args.max_usd is None:
-        return False, None, None
+def _calls_refusal(max_calls: int | None, est: dict) -> str | None:
+    """Why ``--max-calls`` stops a real run before it can finish: the cap is below the calls the command makes."""
+    if max_calls is None or max_calls >= est["calls"]:
+        return None
+    return (f"--max-calls {max_calls} is below the {est['calls']} model calls this command makes, so it would "
+            "stop part-way with nothing saved")
+
+
+def _price_first(args: argparse.Namespace, skill, checks) -> tuple[dict | None, str | None, str | None]:
+    """Return the estimate, any refusal, and its limit code before a model client is built."""
+    max_calls = getattr(args, "max_calls", None)
+    if not args.dry_run and args.max_usd is None and max_calls is None:
+        return None, None, None
 
     from dokimi import skill_coverage as sc
 
     provider, model = args.model
     est = sc.estimate_coverage(skill, checks, provider, model)
-    refusal = _cap_refusal(args.max_usd, est)
+    refusal = _cap_refusal(args.max_usd, est, provider)
+    limit = "max_usd" if refusal else None
+    if refusal is None:
+        refusal = _calls_refusal(max_calls, est)
+        limit = "max_calls" if refusal else None
     if args.dry_run:
         _print_estimate(est, args.max_usd, refusal)
-        return True, est, refusal
-    if refusal:
+    elif refusal:
         print(_estimate_line(est), file=sys.stderr)
         print(f"Error: {refusal}; no call was made", file=sys.stderr)
-        return True, est, refusal
-    return False, est, None
+    return est, refusal, limit
 
 
 def _save_report(report: dict, out: str) -> dict:
@@ -175,10 +191,10 @@ def _coverage(args: argparse.Namespace) -> dict:
         raise InputError(str(exc)) from exc
     _check_out_target(args, evals)
 
-    stop, est, refusal = _price_first(args, skill, checks)
-    if stop:
+    est, refusal, limit = _price_first(args, skill, checks)
+    if args.dry_run or refusal:
         return {"dry_run": args.dry_run, "est": est, "refusal": refusal, "report": None, "cost": None,
-                "stop": None, "cap_stop": False}
+                "stop": None, "limit": limit}
     client = _client(args)
 
     def cost() -> dict:
@@ -190,11 +206,13 @@ def _coverage(args: argparse.Namespace) -> dict:
         requirements, requirements_dropped, requirements_unusable = extract_requirements(skill, client)
         links = map_requirements(requirements, checks, client)
     except SpendCapReached as exc:
+        limit = "max_calls" if exc.reason == "call_cap" else "max_usd"
+        flag = "--" + limit.replace("_", "-")
         return {"dry_run": False, "est": None, "refusal": None, "report": None, "cost": cost(),
-                "stop": f"the --max-usd cap was reached: {exc}", "cap_stop": True}
+                "stop": f"the {flag} cap was reached: {exc}", "limit": limit}
     except SkillCoverageError as exc:
         return {"dry_run": False, "est": None, "refusal": None, "report": None, "cost": cost(),
-                "stop": str(exc), "cap_stop": False}
+                "stop": str(exc), "limit": None}
     provider, model = args.model
     report = coverage_report(skill, requirements, checks, links, evals_root=str(evals), model=model,
                              provider=provider, cost=client.cost_summary(),
@@ -202,7 +220,7 @@ def _coverage(args: argparse.Namespace) -> dict:
                              requirements_unusable=requirements_unusable)
     print(render_markdown(report))  # printed first: a failed write after both paid calls must not lose the table
     outcome = {"dry_run": False, "est": None, "refusal": None, "report": report, "cost": cost(),
-               "stop": None, "cap_stop": False}
+               "stop": None, "limit": None}
     if args.out:
         outcome.update(_save_report(report, args.out))
     return outcome
@@ -222,14 +240,16 @@ def _emit_coverage(args: argparse.Namespace, outcome: dict) -> None:
     if outcome["dry_run"] or outcome["refusal"]:
         data = {"dry_run": outcome["dry_run"], "estimate": est, "refusal": outcome["refusal"]}
         refusal = None if outcome["dry_run"] else outcome["refusal"]  # a dry run exits 0 whatever the cap says
-        cli_output.emit_estimate(kind, data, cap_usd=args.max_usd, refusal=refusal)
+        cli_output.emit_estimate(kind, data, cap_usd=args.max_usd, refusal=refusal,
+                                 limit_code=outcome["limit"] or "max_usd")
         return
     if outcome["report"] is not None:
         cli_output.emit_leaf(kind, outcome["report"], cost=outcome["cost"],
                              artifacts={"out": args.out} if args.out else None)
         return
-    status = "budget_stopped" if outcome["cap_stop"] else "failed"
-    limits = [{"code": "max_usd", "text": outcome["stop"]}] if outcome["cap_stop"] else []
+    limit = outcome["limit"]
+    status = "budget_stopped" if limit else "failed"
+    limits = [{"code": limit, "text": outcome["stop"]}] if limit else []
     cli_output.emit(cli_output.envelope(kind, run_id=cli_output.current_run_id(), status=status,
                                         reason=outcome["stop"], cost=outcome["cost"], limits=limits))
 
@@ -264,7 +284,8 @@ def register_eval(eval_sub) -> None:
                    metavar="PROVIDER/MODEL",
                    help=f"Model that lists and maps the requirements (default {DEFAULT_JUDGE_PROVIDER}/{DEFAULT_JUDGE_MODEL})")
     p.add_argument("--max-usd", type=positive_usd, default=None, dest="max_usd", metavar="X",
-                   help="Refuse before the first call when the estimated list-price cost is over this, or the model has no list price (USD, exit 3); a real run also stops at the cap mid-run (exit 1)")
+                   help="Refuse before the first call when the estimated list-price cost is over this, or the model has no list price, or the provider is a CLI login, which reports no price: use --max-calls (USD, exit 3); a real run also stops at the cap mid-run (exit 1)")
+    add_call_cap(p)
     cli_flags.add(p, "dry_run", "--dry-run", action="store_true", dest="dry_run",
                   help="Price the two model calls at list prices and print the estimate; call no model, "
                        "build no client, write nothing. Inputs and --out are still checked")

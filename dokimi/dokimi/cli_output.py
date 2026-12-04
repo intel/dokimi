@@ -17,7 +17,7 @@ from dokimi._version import __version__
 from dokimi import artifacts
 from dokimi.artifacts import SCHEMA_DIR
 from dokimi.dokimi_commit import dokimi_commit
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 SCHEMA_VERSION = "cli_output.v1"
 STATUSES = ("complete", "partial", "budget_stopped", "cancelled", "failed")
@@ -85,8 +85,8 @@ def cost_of(*, spent_usd: float | None = 0.0, calls: int = 0, cap_usd: float | N
 
 
 def emit_estimate(kind: str, data: Any, *, cap_usd: float | None,
-                  refusal: str | None = None, written: str | None = None) -> None:
-    """The document of a paid leaf's price preview: ``--dry-run`` (status ``complete``) or a ``--max-usd`` refusal
+                  refusal: str | None = None, written: str | None = None, limit_code: str = "max_usd") -> None:
+    """The document of a paid leaf's price preview: ``--dry-run`` (status ``complete``) or a budget refusal
     before the first call (status ``budget_stopped``, the refusal under ``limits``). Any estimate is in ``data``.
     ``written`` names the one file a dry run still writes (``--items-out``). The caller exits 3 on a refusal."""
     cost = cost_of(cap_usd=cap_usd)
@@ -95,7 +95,7 @@ def emit_estimate(kind: str, data: Any, *, cap_usd: float | None,
         emit_leaf(kind, data, reason=f"dry run: no model was called, {what}", cost=cost)
         return
     emit_leaf(kind, data, status="budget_stopped", reason=refusal, cost=cost,
-              limits=[{"code": "max_usd", "text": refusal}])
+              limits=[{"code": limit_code, "text": refusal}])
 
 
 def free_step(argv: list[str], why: str) -> dict[str, Any]:

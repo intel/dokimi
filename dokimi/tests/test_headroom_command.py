@@ -18,7 +18,7 @@ import pytest
 from dokimi import records
 from dokimi.cli import build_parser
 from dokimi.commands.headroom import cmd_eval_headroom
-from dokimi.utils import InputError
+from dokimi.files import InputError
 from dokimi.eval.headroom import (
     CEILING, DEFAULT_CEILING, DEFAULT_FLOOR, DEFAULT_MIN_REPS, FLOOR, _fmt, check_thresholds, format_table,
     headroom,
@@ -242,7 +242,7 @@ def test_command_passes_non_default_thresholds_to_the_analysis(tmp_path):
     cmd_eval_headroom(_args([path], ceiling=0.5, floor=0.2, min_reps=1, output=out))
     saved = json.loads(out.read_text(encoding="utf-8"))
     assert {i["question_id"]: i["flag"] for i in saved["items"]} == {"1": CEILING, "2": FLOOR}
-    assert saved["thresholds"] == {"ceiling": 0.5, "floor": 0.2, "min_reps": 1}
+    assert saved["thresholds"] == {"ceiling": 0.5, "floor": 0.2, "min_reps": 1, "min_gap": 0.05}
     assert [i["provisional"] for i in saved["items"]] == [False, False]
 
 
@@ -261,7 +261,7 @@ def test_the_registered_options_reach_the_analysis_through_the_real_parser(tmp_p
                                       "--min-reps", "1", "--baseline-arm", "baseline", "--out", str(out)])
     args.func(args)
     saved = json.loads(out.read_text(encoding="utf-8"))
-    assert saved["thresholds"] == {"ceiling": 0.5, "floor": 0.2, "min_reps": 1}
+    assert saved["thresholds"] == {"ceiling": 0.5, "floor": 0.2, "min_reps": 1, "min_gap": 0.05}
     assert {i["question_id"]: i["flag"] for i in saved["items"]} == {"1": CEILING, "2": FLOOR}
 
 

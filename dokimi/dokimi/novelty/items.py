@@ -282,6 +282,7 @@ def _refuse_partial(raw: str, data: dict) -> None:
                 message = ("a permanent provider error stopped the measurement" if reason == "permanent_error" else
                            "a call with no known price stopped the measurement; "
                            "price the model or drop --max-usd to run unmetered" if reason == "no_price" else
+                           "--max-calls stopped the measurement" if reason == "call_cap" else
                            "--max-usd stopped the measurement")
             raise ProbeFileError(f"{raw} is a partial probe result ({message}); it is not a finished measurement")
         raise ProbeFileError(f"{raw} is a partial probe result (--max-usd stopped the measurement); "

@@ -6,7 +6,7 @@
 import pytest
 
 from dokimi.gate.regression import detect_regressions
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 
 def _score(result):

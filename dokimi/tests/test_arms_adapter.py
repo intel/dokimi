@@ -8,7 +8,8 @@ passes Stack A's ``arms.v1`` run through :func:`dokimi.eval.arms_adapter.to_bina
 and Stack P's own artifacts with every reader of those files: the record reader, the trust gate, ``report
 generate``, ``report eval``, the dashboard, RAGAS, grounding, ``baseline`` and ``report model-compare``.
 On the five questions the stacks answer alike, every reader gives the same result, except the rows of
-:data:`PINNED`. The sixth, q-empty, is #228 D2 (no docs found): :data:`EMPTY_D2` pins how it differs.
+:data:`PINNED`. The sixth, q-empty, is #228 D2 (no docs found): :data:`EMPTY_D2` pins it. Since step 4c
+Stack P (the pipeline) writes its files through the adapter as well.
 """
 
 from __future__ import annotations
@@ -32,35 +33,32 @@ STEM = "fixture-lib.json"
 EMPTY = "q-empty"
 
 # (difference, key, value on Stack P's own files, value on the adapted arms run), on the five questions
-# both stacks answer alike. Every other key of _observe must be equal on both.
+# both stacks answer alike. Every other key of _observe must be equal on both (#228 step 4c: snippets too).
 PINNED: Tuple[Tuple[str, str, Any, Any], ...] = (
-    # The 200-character record snippet: the answerer cuts with "...", the arm runner with "…".
-    ("snippet", "records.snippet_ends", ("...",), ("…",)),
-    ("snippet", "ragas.context_ends", ("...",), ("…",)),
-    # The pipeline's run_metadata names the question model and the question set; an arms run records
-    # neither. The adapter adds the run_intent the arms run declares (paired: a baseline and one more arm).
+    # The pipeline adds the question model and the question set to the run_metadata the adapter writes;
+    # an arms run records neither. Both carry the run_intent the arms run declares (paired).
     (
         "absent",
         "report_eval.run_metadata",
         ("answer_model", "answer_provider", "evaluator_independence_warning", "judge_model", "judge_provider",
-         "question_model", "question_provider", "question_set_hash"),
+         "question_model", "question_provider", "question_set_hash", "run_intent"),
         ("answer_model", "answer_provider", "evaluator_independence_warning", "judge_model", "judge_provider",
          "run_intent"),
     ),
 )
 
-# q-empty alone (#228 D2): Stack P judges no with-docs answer (the placeholder); Stack A answers with the
-# plain prompt and judges it, so its delta is 0. Both record that no document reached the prompt.
+# q-empty alone (#228 D2, resolved in step 4c, when P stopped judging no with-docs answer): both judge a
+# plain-prompt answer, delta 0. Both record that no document reached the prompt: an empty retrieval.
 EMPTY_D2: Tuple[Tuple[str, Any, Any], ...] = (
-    ("with_docs.answer", "[FALLBACK: No relevant documentation found]", "Call parallel_for over a blocked_range."),
+    ("with_docs.answer", "Call parallel_for over a blocked_range.", "Call parallel_for over a blocked_range."),
     ("retrieval_hit", False, False),
     # The baseline answer, as the record reader and the report eval Q&A read it: the same on both.
     ("without_docs.answer", ("Call parallel_for over a blocked_range.",) * 2,
      ("Call parallel_for over a blocked_range.",) * 2),
-    ("scores", (None, 60.0), (60.0, 60.0)),
-    ("delta", None, 0.0),
-    ("diagnosis", "empty_retrieval", "docs_helped"),
-    ("dashboard.unjudged_miss", True, False),
+    ("scores", (60.0, 60.0), (60.0, 60.0)),
+    ("delta", 0.0, 0.0),
+    ("diagnosis", "empty_retrieval", "empty_retrieval"),
+    ("dashboard.unjudged_miss", False, False),
 )
 
 
@@ -188,7 +186,7 @@ def test_every_reader_reads_the_adapted_run_as_the_pipelines_own(tmp_path, provi
     assert [k for k in a if swapped[k] != a[k]] == ["records.doc_texts", "ragas.rows"]
 
 
-def test_q_empty_differs_only_as_parity_d2_pins_it(tmp_path, provider_calls):
+def test_q_empty_reads_as_parity_d2_pins_it(tmp_path, provider_calls):
     p_run, a_run, _ = _stacks(tmp_path, provider_calls)
     got = {side: _empty_fields(_subset(run, tmp_path / f"{side}-empty", [EMPTY]))
            for side, run in (("P", p_run), ("A", a_run))}

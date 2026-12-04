@@ -8,7 +8,7 @@ import math
 import pytest
 
 from dokimi.gate.score_gate import check_gate
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 KINDS = ("soft", "hard")
 

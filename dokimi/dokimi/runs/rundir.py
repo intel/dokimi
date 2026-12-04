@@ -28,7 +28,7 @@ from dokimi import process, process_hooks
 from dokimi.artifacts import SCHEMA_VERSIONS, is_run_id, run_id, save_artifact
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE
 from dokimi.runner.plan import STATUSES, completeness, plan_digest
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 #: The directory's own record, ``run.v1``.
 RUN_FILE = "run.json"
@@ -37,7 +37,7 @@ Status = Literal["complete", "incomplete", "failed"]
 _OWN_KINDS = ("plan", "result", "run")
 #: ``sys.exit`` codes of a run that ran (exit_codes.py: a verdict, inconclusive): its cells decide how it ended.
 _RAN_EXITS = (None, 0, EXIT_FAILURE, EXIT_INCONCLUSIVE)
-StopReason = Literal["interrupted", "terminated", "spend_cap", "no_price", "run_stopped", "error"]
+StopReason = Literal["interrupted", "terminated", "spend_cap", "call_cap", "no_price", "run_stopped", "error"]
 
 
 def _now() -> str:
@@ -85,6 +85,17 @@ def open_run(root: Path | str, name: str | None = None, out_dir: Path | str | No
     return run
 
 
+def in_a_run(path: Path, home: Path) -> bool:
+    """Whether ``path`` is in the run directory ``home`` or in any directory holding a ``run.json``, once
+    ``..`` and symlinks are resolved: a file written there could replace a run's record, plan or result.
+
+    Raises:
+        OSError: a path cannot be resolved; RuntimeError: a symlink loop, before Python 3.13.
+    """
+    real = path.resolve()
+    return real.is_relative_to(home.resolve()) or any((parent / RUN_FILE).exists() for parent in real.parents)
+
+
 def _release(path: Path, *, made: bool) -> None:
     """Remove the ``run.json`` :func:`_claim` created, and the directory if it made it. The run.json
     is this call's own whatever it holds (the claim is exclusive), and no caller got a RunDir to end
@@ -95,12 +106,31 @@ def _release(path: Path, *, made: bool) -> None:
             path.rmdir()
 
 
+def refuse_taken(path: Path) -> None:
+    """Refuse ``path`` as :func:`open_run` does when it exists and is not an empty directory, so a command
+    can check it before it writes anything; the claim in :func:`open_run` still decides a race.
+
+    Raises:
+        InputError: ``path`` exists and is not an empty directory, or cannot be listed.
+    """
+    try:
+        free = not path.exists() or (path.is_dir() and not any(path.iterdir()))
+    except OSError as exc:
+        raise InputError(f"cannot make run directory {path}: {exc.strerror or exc}") from exc
+    if not free:
+        raise InputError(_taken(path))
+
+
+def _taken(path: Path) -> str:
+    return f"run directory {path} already exists: a run never writes into another run's directory"
+
+
 def _claim(path: Path) -> bool:
     """Create ``path`` (or take an empty directory there), then create its
     ``run.json`` exclusively: the file, not the directory, decides which run owns it. Whether
     the directory was made here."""
     made = False
-    taken = f"run directory {path} already exists: a run never writes into another run's directory"
+    taken = _taken(path)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)  # a parent that is a file raises FileExistsError here
     except OSError as exc:
@@ -331,7 +361,7 @@ def _ending(exc: BaseException) -> tuple[Status, dict[str, str | None]]:
 
     detail = str(exc) or None
     if isinstance(exc, SpendCapReached):
-        return "incomplete", {"reason": "no_price" if exc.reason == "no_price" else "spend_cap", "detail": detail}
+        return "incomplete", {"reason": exc.reason if exc.reason in ("no_price", "call_cap") else "spend_cap", "detail": detail}
     stops: tuple[tuple[type[BaseException], StopReason], ...] = (
         (KeyboardInterrupt, "interrupted"), (process.ShuttingDown, "terminated"), (RunStopped, "run_stopped"))
     for kind, reason in stops:

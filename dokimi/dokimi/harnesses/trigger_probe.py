@@ -218,11 +218,13 @@ def run_query(query: str, catalog: Path, cfg: ProbeConfig, *, runner: process.Ru
 
 
 def known_positive(skill: str, catalog: Path, cfg: ProbeConfig, *, runner: process.Runner = process.run,
-                   source_env: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+                   source_env: Optional[Dict[str, str]] = None, folder: Optional[str] = None) -> Dict[str, Any]:
     """One run of an explicit request for *skill*, through the same harness; ``passed`` if it loaded it.
 
     A harness that never shows the skill scores every labelled query 0%, which reads as a
     finding. This run is the check that the skill can be loaded at all, before those queries.
+    *folder*: the name Claude Code lists and loads a top-level project skill under (its directory's), which
+    counts as the skill.
     """
     query = f"Use the {skill} skill."
     try:
@@ -232,7 +234,7 @@ def known_positive(skill: str, catalog: Path, cfg: ProbeConfig, *, runner: proce
                 "claude_code_version": None, "error": f"{type(exc).__name__}: {exc}"}
     # The guard passes on an observed, successful call of exactly this skill (not another plugin's) with no
     # terminal error; ``listed`` records whether the harness showed it.
-    passed = skill in r["skill"]["loaded_ok"] and r["terminal_error"] is None
+    passed = bool({skill, folder} & set(r["skill"]["loaded_ok"])) and r["terminal_error"] is None
     return {"skill": skill, "query": query, "passed": passed,
             "loaded": r["skill"]["loaded"], "listed": r["skill"]["listed"], "cost_usd": r["cost_usd"],
             "claude_code_version": r["skill"]["claude_code_version"],

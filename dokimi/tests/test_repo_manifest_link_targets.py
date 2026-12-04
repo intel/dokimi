@@ -72,3 +72,32 @@ def test_a_failed_read_of_a_link_is_not_reported_as_a_missing_file():
 
     with pytest.raises(SourceError, match="origin unavailable"):
         manifest._file_problem(_Tree(), "x", "image/dockerfile", "x", None)
+
+
+@pytest.mark.parametrize("rev", [False, True], ids=["tree", "at-head"])
+@pytest.mark.parametrize("case", ["oracle-file", "dangling-oracle", "dangling-direct", "missing"])
+def test_hidden_build_file_oracle_fallback_preserves_link_diagnostics(tmp_path, rev, case):
+    from dokimi.repos.manifest import _hidden_file_problem
+
+    root = _repo(tmp_path)
+    task = "dev/evals/tasks/build"
+    hidden = root / task / "hidden"
+    hidden.mkdir(parents=True)
+    if case in {"oracle-file", "dangling-direct"}:
+        (hidden / "BUILD.oracle").write_text("# test build file\n", encoding="utf-8")
+    if case in {"dangling-oracle", "dangling-direct"}:
+        link = hidden / ("BUILD.oracle" if case == "dangling-oracle" else "BUILD")
+        try:
+            link.symlink_to("absent")
+        except OSError:
+            pytest.skip("this file system cannot hold a symlink")
+    if rev:
+        _git_commit(root)
+    tree = GitTree(root, "HEAD") if rev else WorkTree(root)
+    expected = {
+        "oracle-file": None,
+        "dangling-oracle": "hidden file is a symbolic link: hidden/BUILD",
+        "dangling-direct": "hidden file is a symbolic link: hidden/BUILD",
+        "missing": "hidden file does not exist: hidden/BUILD",
+    }
+    assert _hidden_file_problem(tree, task, "BUILD") == expected[case]
