@@ -34,6 +34,11 @@ _WARNING = re.compile(r"\b\w*Warning:")
 _CMD_GUARD = 'if not "%errorlevel%"=="0" exit /b %errorlevel%'
 _CMD_GROUP = re.compile(r"^(?:\(|if\b|for\b|else\b)", re.I)
 _CMD_QUOTED = re.compile(r'\^.|"[^"]*"')
+_CMD_BATCH = re.compile(
+    r'^([ \t]*(?:@[ \t]*)?)(?='
+    r'(?:"[^"]+\.(?:bat|cmd)"|[^\s"@&|<>()=:][^\s"&|<>()=]*\.(?:bat|cmd))(?=$|[\s&|<>]))',
+    re.I,
+)
 _RUN_POWERSHELL = """
 $text = [IO.File]::ReadAllText('quickstart.ps1')
 $tokens = $null
@@ -166,6 +171,9 @@ def _cmd_script(commands: list[str]) -> str:
     continued = ""
     depth = 0
     for line in "\n".join(commands).splitlines():
+        if not continued:
+            # A direct batch command needs CALL to return control to our wrapper.
+            line = _CMD_BATCH.sub(r"\1call ", line)
         lines.append(line)
         carets = len(line) - len(line.rstrip("^"))
         if carets % 2:

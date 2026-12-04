@@ -343,11 +343,25 @@ def test_windows_quickstart_stops_at_nonzero_exit(tmp_path, spec, shell):
     assert checks(spec, tmp_path)["actions"]["1"] == "FAIL"
 
 
+@pytest.mark.skipif(os.name != "nt", reason="requires a native Windows shell")
+@pytest.mark.parametrize("prefix", ["", "call "])
+def test_cmd_quickstart_returns_from_activation(tmp_path, spec, prefix):
+    spec["quickstart"]["shell"] = "cmd"
+    spec["retirements"] = []
+    (tmp_path / "guide.md").write_text(
+        f'```cmd\nset "VIRTUAL_ENV="\n{prefix}venv\\Scripts\\activate.bat\n```\n\n'
+        '```cmd\nif not defined VIRTUAL_ENV exit /b 4\n```\n',
+        encoding="utf-8",
+    )
+    assert checks(spec, tmp_path)["actions"]["1"] == "PASS"
+
+
 def test_cmd_quickstart_checks_each_complete_command(tmp_path, spec):
     spec["quickstart"]["shell"] = "cmd"
     spec["retirements"] = []
     (tmp_path / "guide.md").write_text(
-        '```\nfirst ^\nmore\nif exist marker (\n  second\n)\n```\n\n```\nthird\n```\n',
+        '```\nfirst ^\nmore.bat\nif exist marker (\n  @".\\batch tools\\activate.CMD"\n)\n'
+        'call existing.bat\necho example.bat\n```\n\n```\nthird\n```\n',
         encoding="utf-8",
     )
     scripts = []
@@ -360,8 +374,10 @@ def test_cmd_quickstart_checks_each_complete_command(tmp_path, spec):
 
     assert checks(spec, tmp_path, runner=run)["actions"]["1"] == "PASS"
     [script] = scripts
-    assert "first ^\nmore\nif" in script
-    assert "\nif exist marker (\n  second\n)\nif" in script
+    assert "first ^\nmore.bat\nif" in script
+    assert '\nif exist marker (\n  @call ".\\batch tools\\activate.CMD"\n)\nif' in script
+    assert "\ncall existing.bat\n" in script
+    assert "\necho example.bat\n" in script
 
 
 @pytest.mark.skipif(not shutil.which("sh"), reason="this quickstart documents a POSIX shell")
