@@ -33,8 +33,8 @@ from dokimi.repos.sign_in import add_flag as add_preflight_flag, apply_flag as a
 
 
 def refuse_typed(source, args: argparse.Namespace) -> None:
-    """Exit 2 for what the user typed: a pinned local path inside a repository, or a ``--manifest`` that leaves
-    the tree as written. A path the tree supplies (a link out of it) fails later, with exit 1."""
+    """Exit 2 for what the user typed and for task-file links that leave the tree.
+    Other paths supplied by the tree are checked by the operation that reads them."""
     from dokimi.repos.source import check_pinned_root
 
     try:
