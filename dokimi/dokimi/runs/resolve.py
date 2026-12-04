@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from dokimi.artifacts import is_run_id, schema_errors
+from dokimi.files import InputError
 from dokimi.runs.rundir import RUN_FILE
 from dokimi.runs.scan import (
     Unreadable,
@@ -29,7 +30,6 @@ from dokimi.runs.scan import (
     scan,
     select,
 )
-from dokimi.utils import InputError
 
 
 @dataclass(frozen=True)

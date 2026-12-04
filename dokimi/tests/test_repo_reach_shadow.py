@@ -664,3 +664,18 @@ def test_a_dry_run_builds_and_removes_the_workspace_and_runs_no_harness(tmp_path
     assert plan["files"] == ["AGENTS.md", "sub/AGENTS.md"]
     assert [r["scenario"] for r in plan["runs"]] == ["cwd=.", "shadow=.", "shadow=sub"]
     assert not list((tmp_path / "work").iterdir()) and not (tmp_path / "out").exists()  # --keep keeps none
+
+
+def test_every_file_is_classified_with_the_scenario_shadow_tokens(tmp_path, monkeypatch):
+    # a shadow token the answer reports exactly must not be read as a miscopy of a file's token
+    from dokimi.repos import reach
+
+    seen = []
+    real = reach.classify
+    monkeypatch.setattr(reach, "classify", lambda item, tr, resolve=None, known=None: (
+        seen.append((item.path, known)), real(item, tr, resolve, known))[1])
+    payload = _run(tmp_path, monkeypatch, kinds=("root", "shadow"))
+    shadows = [set(row["shadow"]["tokens"]) for row in payload["scenarios"] if row.get("shadow")]
+    files = [known for path, known in seen if not path.endswith("CLAUDE.local.md")]
+    assert shadows and files
+    assert all(any(tokens <= known for known in files) for tokens in shadows)
