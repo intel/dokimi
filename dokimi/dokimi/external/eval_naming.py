@@ -30,10 +30,22 @@ def _variants(name: str) -> list[str]:
     return sorted({base, base.replace("-", " "), base.replace("_", " "), base.replace("_", "-")})
 
 
+_SKILL_WORD = r"(?:\s+(?:agent\s+)?skills?\b)"
+_QUOTE = "[`\"\u201c\u201d]?"
+
+
 def _mention(name: str) -> str:
-    """A regex for one mention of *name*: an optional ``$``/``/``/``@`` sigil, whole words only."""
+    """A regex for one mention of *name*, with its ``skill`` suffix and any quotes around it.
+
+    A mention is the name with a ``$``/``/``/``@`` sigil, or followed by the word ``skill``; a
+    name of several words (``my-skill``) also counts bare. A single word (``pdf``, ``git``) is
+    otherwise just a word of the task. Whole words only.
+    """
     alts = "|".join(re.escape(v).replace(r"\ ", r"[\s_-]+") for v in _variants(name))
-    return rf"[$/@]?(?<![\w-])(?:{alts})(?![\w-])"
+    core = rf"{_QUOTE}(?<![\w-])(?:{alts})(?![\w-]){_QUOTE}"
+    if re.search(r"[\s_-]", name.strip()):
+        return rf"{_QUOTE}[$/@]?{core}(?:{_SKILL_WORD})?"
+    return rf"(?:{_QUOTE}[$/@]{core}(?:{_SKILL_WORD})?|{core}{_SKILL_WORD})"
 
 
 def names_skill(text: str, name: str) -> bool:
@@ -43,21 +55,22 @@ def names_skill(text: str, name: str) -> bool:
 
 _VERBS = r"use|using|invoke|invoking|run|apply|applying|call|load|with|via|through"
 _VERB = rf"(?:please\s+)?(?:{_VERBS})"
+_CONNECTOR = r"(?:to|in\s+order\s+to|and|for)\b"
 
 
 def strip_skill_name(text: str, name: str) -> str:
     """*text* with every mention of the skill and its lead-in removed.
 
     ``Use $my-skill to add a test`` -> ``Add a test``; ``Fix the build using the my-skill skill.``
-    -> ``Fix the build.``. A mention with no lead-in is removed with its ``skill`` suffix.
+    -> ``Fix the build.``; ``Can you use $my-skill to fix it?`` -> ``Can you fix it?``. The
+    connector after the invocation (``to``, ``and``, ``for``) goes with it.
     """
     mention = _mention(name)
-    skill = r"(?:\s+(?:skill|agent\s+skill))?"
-    lead = rf"^\s*{_VERB}\s+(?:the\s+)?{mention}{skill}\s*(?:to\s+|in\s+order\s+to\s+|and\s+|[,:;.-]\s*|$)"
+    lead = rf"^\s*{_VERB}\s+(?:the\s+)?{mention}\s*(?:{_CONNECTOR}\s*|[,:;.-]\s*|$)"
     out = re.sub(lead, "", text, flags=re.IGNORECASE)  # anchored at ^: one match at most
-    tail = rf"[\s,]*\b(?:{_VERBS})\s+(?:the\s+)?{mention}{skill}"
+    tail = rf"[\s,]*\b(?:{_VERBS})\s+(?:the\s+)?{mention}(?:\s+{_CONNECTOR})?"
     out = re.sub(tail, "", out, flags=re.IGNORECASE)
-    out = re.sub(rf"(?:the\s+)?{mention}{skill}", "", out, flags=re.IGNORECASE)
+    out = re.sub(rf"(?:the\s+)?{mention}", "", out, flags=re.IGNORECASE)
     out = re.sub(r"\s+([,.;:!?])", r"\1", re.sub(r"[ \t]{2,}", " ", out)).strip(" ,;:-")
     return out[:1].upper() + out[1:]
 
@@ -104,11 +117,16 @@ def eval_naming_findings(skill_dir: Path, name: str) -> list[Finding]:
     """``evals-name-skill`` when most prompts of the skill's ``evals/evals.json`` name the skill.
 
     A set where a few prompts name it still tests triggering with the rest, so the warning fires
-    only when more than half do; the message gives the count. A missing
-    or unreadable file gives no finding (the eval commands report that one).
+    only when more than half do; the message gives the count. A missing or unreadable file, a
+    symlink and a file over a megabyte give no finding (the eval commands report the first two).
     """
+    from .content_checks import MAX_BYTES
+
     path = Path(skill_dir) / EVALS_FILE
-    if not path.is_file():
+    try:  # a link could point outside the checkout, and a huge file is not read whole
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_BYTES:
+            return []
+    except OSError:
         return []
     try:
         evals = read_eval_set(path, skill=name)
@@ -129,13 +147,13 @@ def derive_queries(evals: EvalSet) -> list[dict[str, Any]]:
 
     ``stripped`` is False for a prompt that did not name the skill (kept as written); a prompt
     that still names it after stripping (a spelling the stripper does not know) has ``still_named``.
+    A prompt that is nothing but the invocation keeps its row with an empty ``text``, so the
+    caller can report it rather than lose it.
     """
     rows = []
     for eid, prompt in evals.prompts:
         named = names_skill(prompt, evals.skill)
         text = strip_skill_name(prompt, evals.skill) if named else prompt
-        if not text:
-            continue
         rows.append({"id": f"{evals.skill}-{eid}", "text": text, "source_text": prompt, "stripped": named,
                      "still_named": names_skill(text, evals.skill)})
     return rows

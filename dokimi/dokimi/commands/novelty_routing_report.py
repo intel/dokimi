@@ -482,7 +482,7 @@ def print_attractors(result: dict) -> None:
             print(f"{arm}: {row['skill']} picked for {row['wrongly_picked']} of "
                   f"{row['sibling_queries']} sibling {unit} (from {', '.join(row['from'])})")
         for boundary in section.get("boundaries", [])[:5]:
-            print(boundary_line(arm, boundary))
+            print(boundary_line(arm, boundary, unit=unit))
         tied = sum(picks.get(TIE, 0) for picks in section["confusion"].values())
         unscored = sum(section["n_unscored"].values())
         if tied or unscored:

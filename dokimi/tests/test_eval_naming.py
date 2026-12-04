@@ -146,3 +146,52 @@ def test_derive_refuses_the_same_query_id_from_two_eval_sets(tmp_path, capsys):
     skill_dir = _skill(tmp_path, PLAIN)
     with pytest.raises(InputError, match="duplicate query id across --evals: sycl-build-debug-1"):
         _derive(tmp_path, capsys, skill_dir, skill_dir / "evals" / "evals.json")
+
+
+@pytest.mark.parametrize("prompt, expected", [
+    ("Can you use $sycl-build-debug to fix the link error?", "Can you fix the link error?"),
+    ("I need to use $sycl-build-debug to debug", "I need to debug"),
+    ("Run the sycl-build-debug skills on repo", "On repo"),
+    ("Use $sycl-build-debug for the release notes", "The release notes"),
+    ("Use `$sycl-build-debug` to fix the linker error.", "Fix the linker error."),
+    ('Fix the link error using "$sycl-build-debug".', "Fix the link error."),
+])
+def test_strip_leaves_a_whole_request_for_connectors_quotes_and_plural_skills(prompt, expected):
+    assert strip_skill_name(prompt, "sycl-build-debug") == expected
+
+
+@pytest.mark.parametrize("prompt", ["Fill out the form in tax.pdf with my details",
+                                    "Merge these two PDF files into one", "Use pdf to merge these"])
+def test_a_bare_common_word_is_not_a_mention_and_is_left_alone(prompt):
+    assert not names_skill(prompt, "pdf")
+    assert strip_skill_name(prompt, "pdf") == prompt[:1].upper() + prompt[1:]
+
+
+def test_a_single_word_skill_is_named_by_a_sigil_or_the_word_skill():
+    assert names_skill("Use $pdf to merge", "pdf") and names_skill("Use the pdf skill to merge", "pdf")
+    assert strip_skill_name("Use the pdf skill to merge these", "pdf") == "Merge these"
+
+
+def test_a_prompt_that_is_only_the_invocation_is_reported_not_dropped(tmp_path, capsys):
+    skill_dir = _skill(tmp_path, ["Use $sycl-build-debug", "Fix my build"])
+    queries, out = _derive(tmp_path, capsys, skill_dir)
+    assert [q["text"] for q in queries] == ["Fix my build"]
+    assert json.loads(out.split("\nwarning")[0])["dropped"] == ["sycl-build-debug-1"]
+    assert "warning: 1 prompts were only the skill invocation" in out
+
+
+def test_catalog_check_skips_a_symlinked_or_oversized_evals_file_and_a_hidden_skill(tmp_path):
+    skill_dir = _skill(tmp_path / "a", NAMED)
+    real = tmp_path / "real.json"
+    (skill_dir / "evals" / "evals.json").rename(real)
+    (skill_dir / "evals" / "evals.json").symlink_to(real)
+    assert _codes(skill_dir) == []
+    big = _skill(tmp_path / "b", NAMED)
+    with (big / "evals" / "evals.json").open("a", encoding="utf-8") as fh:
+        fh.write(" " * (1 << 20))
+    assert _codes(big) == []
+    hidden = _skill(tmp_path / "c", NAMED)
+    skill_md = hidden / "SKILL.md"
+    skill_md.write_text(skill_md.read_text(encoding="utf-8").replace(
+        "---\n\n# B", "disable-model-invocation: true\n---\n\n# B"), encoding="utf-8")
+    assert _codes(hidden) == []

@@ -18,14 +18,16 @@ from pathlib import Path
 from dokimi.utils import InputError
 
 
-def cmd_eval_triggers_derive(args: argparse.Namespace) -> None:
+def _derive_all(sources: list[str]) -> tuple[list, int, int, list[str]]:
+    """The queries of every eval set, how many were stripped or still name their skill, the dropped ids."""
     from dokimi.external import trigger_set as ts
     from dokimi.external.eval_naming import derive_queries, read_eval_set
 
     queries: list = []
     stripped = still = 0
+    dropped: list[str] = []
     seen: set[str] = set()
-    for source in args.evals:
+    for source in sources:
         try:
             evals = read_eval_set(Path(source))
         except ValueError as exc:
@@ -35,11 +37,23 @@ def cmd_eval_triggers_derive(args: argparse.Namespace) -> None:
                 raise InputError(f"duplicate query id across --evals: {row['id']}")
             seen.add(row["id"])
             stripped += row["stripped"]
+            if not row["text"]:  # nothing was left but the invocation
+                dropped.append(row["id"])
+                continue
             still += row["still_named"]
             queries.append(ts.TriggerQuery(id=row["id"], text=row["text"], expected_skill=evals.skill,
                                            source_text=row["source_text"] if row["stripped"] else None))
+    return queries, stripped, still, dropped
+
+
+def cmd_eval_triggers_derive(args: argparse.Namespace) -> None:
+    from dokimi.external import trigger_set as ts
+
+    queries, stripped, still, dropped = _derive_all(args.evals)
     if not queries:
-        raise InputError("no eval prompts found in --evals")
+        raise InputError("no eval prompts found in --evals" if not dropped else
+                         "every eval prompt was only the skill invocation, nothing is left to query: "
+                         + ", ".join(dropped))
     try:
         if args.format == "questions":
             from dokimi.questions.artifact import save_questions_artifact
@@ -49,7 +63,11 @@ def cmd_eval_triggers_derive(args: argparse.Namespace) -> None:
             Path(args.out).write_text(json.dumps(ts.to_reach(queries), indent=2) + "\n", encoding="utf-8")
     except (OSError, ValueError) as exc:
         raise InputError(f"cannot write --out {args.out}: {exc}") from exc
-    print(json.dumps({"n": len(queries), "stripped": stripped, "still_named": still}, indent=2))
+    summary = {"n": len(queries), "stripped": stripped, "still_named": still}
+    print(json.dumps(summary | ({"dropped": dropped} if dropped else {}), indent=2))
+    if dropped:
+        print(f"warning: {len(dropped)} prompts were only the skill invocation and are left out: "
+              f"{', '.join(dropped)}; write a task for them by hand")
     if still:
         print(f"warning: {still} derived queries still name their skill (a spelling the stripper does not "
               "know); edit them before using the set")

@@ -706,7 +706,8 @@ def review_skills(
             review = SkillReview(findings=findings, disable_model_invocation=hidden)
             review.findings += bundle_findings(skill, entry.source_root)
             review.findings += _body_findings(skill)
-            review.findings += eval_naming_findings(skill.path.parent, skill.name)
+            if not hidden:  # a skill only invoked by name has no trigger set to measure
+                review.findings += eval_naming_findings(skill.path.parent, skill.name)
             unlisted: dict[str, list[str]] = {"command": [], "content": [], "script": []}
             review.findings += [
                 Finding("warn", code, message)
