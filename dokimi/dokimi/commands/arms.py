@@ -108,7 +108,9 @@ def cmd_arms_run(args: argparse.Namespace) -> None:
     from dokimi.eval.arms_run import LibraryIdError, ProbeError, prepare_arms, run_prepared
     from dokimi.llm_cli import NotSignedInError
 
-    from dokimi.commands.arms_reps import refuse_replayed_reps, refuse_stale_reps, refuse_unjudged_reps, run_reps
+    from dokimi.commands.arms_reps import (
+        refuse_colliding_outputs, refuse_replayed_reps, refuse_stale_reps, refuse_unjudged_reps, run_reps,
+    )
 
     config = _flags_config(args)
     reps = getattr(args, "reps", 1)  # a caller that builds its own Namespace runs once
@@ -132,6 +134,7 @@ def cmd_arms_run(args: argparse.Namespace) -> None:
     out_json = Path(args.out_json) if args.out_json else Path(f"results/arms/{args.product}.json")
     out_md = Path(args.out_md) if args.out_md else Path(f"results/arms/{args.product}.md")
     if reps > 1:
+        refuse_colliding_outputs(reps, out_json, out_md)
         refuse_stale_reps(out_json, out_md)
         run_reps(reps, prepared, config, questions, out_json, out_md, sys.modules[__name__])
         return

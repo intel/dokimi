@@ -64,6 +64,23 @@ def refuse_stale_reps(*outs: Path) -> None:
                              f"earlier repetition files or choose another --out / --out-md")
 
 
+def refuse_colliding_outputs(reps: int, out_json: Path, out_md: Path) -> None:
+    """Refuse a run in which two of the files it writes would be the same path.
+
+    The files are ``--out``, ``--out-md`` and each repetition's JSON and report; a collision would overwrite a
+    saved repetition (one the pool lists as an input) with a report or with the pool itself."""
+    seen: dict[Path, str] = {}
+    paths = [("--out", out_json), ("--out-md", out_md)]
+    for k in range(1, reps + 1):
+        paths += [(f"repetition {k} JSON", rep_path(out_json, k)), (f"repetition {k} report", rep_path(out_md, k))]
+    for label, path in paths:
+        key = path.resolve()
+        if key in seen:
+            raise InputError(f"{label} and {seen[key]} are both {path}; give --out and --out-md different "
+                             "stems so no repetition file is overwritten")
+        seen[key] = label
+
+
 def run_reps(reps: int, prepared: PreparedArms, config: ArmsRunConfig, questions: list[dict],
              out_json: Path, out_md: Path, io: Any) -> None:
     """Run *prepared* *reps* times, save each rep and the pooled comparison, and print the verdicts.

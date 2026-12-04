@@ -465,3 +465,16 @@ def test_repetition_files_of_an_earlier_run_are_refused_and_left_alone(monkeypat
     assert seeds == []
     assert (tmp_path / left).read_text("utf-8") == "old"
     assert (tmp_path / "arms.json").read_text("utf-8") == "old pool"
+
+
+def test_an_out_md_that_is_a_repetition_file_is_refused_before_any_rep(monkeypatch, tmp_path):
+    from dokimi.utils import InputError
+
+    monkeypatch.delenv("DOKIMI_RESPONSE_CACHE", raising=False)
+    _, seeds = _stub_run(monkeypatch, [_output(REP1), _output(REP2)])
+    args = _args(tmp_path, "--reps", "2")
+    args.out_md = str(tmp_path / "arms.rep1.json")
+    with pytest.raises(InputError, match="both"):
+        args.func(args)
+    assert seeds == []
+    assert list(tmp_path.iterdir()) == []
