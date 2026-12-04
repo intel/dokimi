@@ -1001,7 +1001,9 @@ The arms differ by the skill and one notice, and by nothing else:
   copied as the files they point to, and only when they point inside the
   skill directory and outside its `evals/`: a link out of the skill could
   ship a task's `solution/` and `tests/`, and a link to an ancestor would copy
-  the checkout into itself. Such a skill fails the cell before the image build.
+  the checkout into itself. Such a skill fails the cell before the image build,
+  and so does one with a folder that cannot be listed (a hidden or vendored one,
+  where a link would go unchecked and the copy would fail on it).
     - `$CLAUDE_CONFIG_DIR/skills` does not work here: it is not loaded under
       `--setting-sources ""` (measured, Claude Code 2.1.286).
     - `--setting-sources project` would also read the task tree's own
