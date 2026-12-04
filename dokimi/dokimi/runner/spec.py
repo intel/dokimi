@@ -194,9 +194,12 @@ def _refuse_unlistable(root: Path, pattern: str, exclude: list[str]) -> None:
     if len(base.parts) >= len(pattern_parts):  # no wildcard left: the pattern names a path and lists nothing
         return
     top = root / base
-    # mutation-ok[drop-clause]: a base that is no link stays inside the root, as _literal_prefix stops at the first link
-    if top.is_symlink() and not top.resolve().is_relative_to(root.resolve()):
-        return  # never selected: _outside_links names it
+    if top.is_symlink():
+        try:
+            if not top.resolve().is_relative_to(root.resolve()):
+                return  # never selected: _outside_links names it
+        except (RuntimeError, OSError):  # a loop of links: it leads nowhere, so nothing is walked
+            return
 
     def unlistable(exc: OSError) -> None:
         if exc.errno not in (errno.ENOENT, errno.ENOTDIR, errno.ELOOP):  # a path that is not there lists nothing
