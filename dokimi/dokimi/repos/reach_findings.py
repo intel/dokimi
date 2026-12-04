@@ -13,7 +13,8 @@ about it:
 
 A cell whose expected state is unknown (a profile without Claude Code's rules, a link, an import) or whose class
 is not ``loaded`` or ``not_loaded`` (an error, a truncated or fetched cell, a class this module does not know) is
-no finding. Known patterns carry a fix hint.
+no finding, nor is a ``not_loaded`` cell of a scenario that answered in prose (it may under-report, as the matrix
+warns). Known patterns carry a fix hint; the ``@`` import hint only for a harness that follows imports.
 """
 
 from __future__ import annotations
@@ -22,7 +23,8 @@ import posixpath
 import re
 from typing import Any
 
-from dokimi.repos.budget import CLAUDE_ROOT, budget
+from dokimi.repos.budget import CLAUDE_ROOT, _imports, _is_resolvable, budget, imported_by
+from dokimi.repos.reach import PROSE_LIMIT
 from dokimi.repos.receipt import build_receipt
 from dokimi.repos.source import RepoTree
 
@@ -37,22 +39,42 @@ def reach_findings(payload: dict[str, Any], tree: RepoTree, profile) -> list[dic
                    claude_displaces_agents=profile.claude_displaces_agents, follow_imports=profile.follows_imports)
     when_of = {e["path"]: e["when"] for e in chain["entries"]}
     receipt = build_receipt(payload, chain, tree)
+    via_unprobed = _via_unprobed(tree, profile, payload)
+    # a scenario that answered in prose may under-report: its not_loaded cells are no observation (conformance.cells_of)
+    prose = {s["id"] for s in payload["scenarios"] if (s.get("prose") or 0) > PROSE_LIMIT}
     grouped: dict[tuple[str, str], list[str]] = {}
     for run in receipt["receipts"]:
         scenario = run["run_id"].removeprefix(f"{payload['salt']}:")
         for source in run["sources"]:
             if source.get("alias_of"):  # a link's cell is its target's
                 continue
+            if scenario in prose and source["observed"] == "not_loaded":
+                continue
             kind = _kind(source["expected"], source["observed"], when_of.get(source["path"]))
+            if kind == "missing" and source["path"] in via_unprobed:
+                continue  # expected only through an import the probe workspace does not hold: no verdict
             if kind:
                 grouped.setdefault((source["path"], kind), []).append(scenario)
     out = []
     for (path, kind), seen in sorted(grouped.items(), key=_order):
         finding = {"kind": kind, "file": path, "scenarios": seen, "when": when_of.get(path, "unknown")}
-        hint = _hint(tree, path, kind, finding["when"], payload["harness"])
+        hint = _hint(tree, path, kind, finding["when"], payload["harness"], profile.follows_imports)
         if hint:
             finding["hint"] = hint
         out.append(finding)
+    return out
+
+
+def _via_unprobed(tree: RepoTree, profile, payload: dict[str, Any]) -> set[str]:
+    """Probed files that budget reaches only by an @import chain through a file the probe workspace leaves out
+    (the workspace holds guidance files, so a plain imported file is absent and the harness cannot follow the route)."""
+    probed = {f["path"] for f in payload["files"]}
+    by = imported_by(tree, sorted(probed), profile.guidance_names, profile.import_max_depth, profile.reads_claude_rules,
+                     claude_displaces_agents=profile.claude_displaces_agents, follow_imports=profile.follows_imports)
+    out = set()
+    for path, roots in by.items():
+        if any(_imports(tree, [r], profile.import_max_depth, profile.reads_claude_rules)[0] - probed for r in roots):
+            out.add(path)
     return out
 
 
@@ -74,11 +96,11 @@ def _kind(expected: Any, observed: str, when: str | None) -> str | None:
 
 def _displacers(tree: RepoTree, path: str) -> list[str]:
     """The CLAUDE* files that turn ``path`` (an AGENTS.md) off: its own directory's, else the root's."""
-    own = [p for c in CLAUDE_ROOT if tree.is_file(p := posixpath.join(posixpath.dirname(path), c))]
-    return own or [c for c in CLAUDE_ROOT if tree.is_file(c)]
+    own = [p for c in CLAUDE_ROOT if _is_resolvable(tree, p := posixpath.join(posixpath.dirname(path), c))]
+    return own or [c for c in CLAUDE_ROOT if _is_resolvable(tree, c)]
 
 
-def _hint(tree: RepoTree, path: str, kind: str, when: str, harness: dict[str, Any]) -> str | None:
+def _hint(tree: RepoTree, path: str, kind: str, when: str, harness: dict[str, Any], imports: bool) -> str | None:
     if when != "off":  # budget turns off only an AGENTS.md
         return None
     displacers = _displacers(tree, path)
@@ -88,6 +110,8 @@ def _hint(tree: RepoTree, path: str, kind: str, when: str, harness: dict[str, An
     if kind == "unexpected":
         return (f"{harness['name']} {harness['version']} loaded it although {by} should turn it off: "
                 "the profile's displacement rule may not hold for this version")
+    if not imports:  # the harness follows no @ import, so adding one cannot load the file
+        return None
     rel = posixpath.relpath(path, posixpath.dirname(by) or ".")
     try:
         text = tree.read_text(by)

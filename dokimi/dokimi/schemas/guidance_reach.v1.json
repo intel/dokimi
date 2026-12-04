@@ -128,7 +128,7 @@
         "type": "object",
         "required": ["kind", "file", "scenarios"],
         "properties": {
-          "kind": {"type": "string"},
+          "kind": {"type": "string", "enum": ["as_declared", "missing", "unexpected"]},
           "file": {"type": "string"},
           "scenarios": {"type": "array", "items": {"type": "string"}},
           "when": {"type": "string"},

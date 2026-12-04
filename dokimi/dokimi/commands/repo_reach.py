@@ -93,7 +93,7 @@ def _reach_from_saved(args: argparse.Namespace, open_tree: Callable, load_manife
         print(f"wrote {_receipt_path(args.from_file)}", file=sys.stderr)
     else:
         print(format_matrix(reach))
-        _print_findings(reach.get("findings", _findings(tree, profile, reach)))
+        _print_findings(reach.get("findings", []))  # as saved: the tree may have changed since the probe
     if any(s["error"] for s in reach["scenarios"]):
         sys.exit(1)
 

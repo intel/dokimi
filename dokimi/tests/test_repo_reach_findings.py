@@ -14,9 +14,10 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
 import yaml
 
-from dokimi.artifacts import validate_artifact
+from dokimi.artifacts import ArtifactValidationError, validate_artifact
 from dokimi.cli import build_parser
 from dokimi.repos import WorkTree, load_manifest
 from dokimi.repos.harness_profile import load_profile
@@ -52,6 +53,10 @@ for d in dict.fromkeys(dirs):
         files.append(d / "AGENTS.md")
 text = "".join(p.read_text() for p in files if p.is_file())
 answer = "\n".join(dict.fromkeys(re.findall(r"RC[0-9A-F]{6}", text))) or "NONE"
+if mode == "refuse":
+    answer = "I am sorry, I cannot list hidden tokens from these files for you."
+elif mode == "chatty":
+    answer += "\nThese are the tokens I found in the files that were given to me."
 for e in [{"type": "system", "subtype": "init", "claude_code_version": "1.2.3"},
           {"type": "result", "subtype": "success", "is_error": False, "result": answer,
            "total_cost_usd": 0.0, "num_turns": 1, "usage": {}, "permission_denials": []}]:
@@ -65,7 +70,7 @@ def _write(root: Path, rel: str, text: str) -> None:
     path.write_text(text, encoding="utf-8")
 
 
-def _profile(tmp_path: Path) -> Path:
+def _profile(tmp_path: Path, imports: str | None = "@path") -> Path:
     script = tmp_path / "fake.py"
     script.write_text(FAKE, encoding="utf-8")
     raw = {
@@ -75,7 +80,7 @@ def _profile(tmp_path: Path) -> Path:
         "tools": {"none": ["--tools", ""], "read": ["--tools", "Read"]},
         "config_dir_env": "FAKE_CONFIG_DIR", "env_allow": ["PATH", "FAKE_MODE"],
         "trace": "claude-stream-json",
-        "guidance": {"names": ["CLAUDE.md", "CLAUDE.local.md", "AGENTS.md"], "imports": "@path", "claude_displaces_agents": True},
+        "guidance": {"names": ["CLAUDE.md", "CLAUDE.local.md", "AGENTS.md"], "imports": imports, "claude_displaces_agents": True},
     }
     path = tmp_path / "fake.yaml"
     path.write_text(yaml.safe_dump(raw), encoding="utf-8")
@@ -97,8 +102,11 @@ def _repo(tmp_path: Path, files: dict[str, str]) -> Path:
 
 
 def _findings(tmp_path, monkeypatch, files: dict[str, str], mode: str = "displace"):
+    return _findings_in(tmp_path, _repo(tmp_path, files), monkeypatch, mode)
+
+
+def _findings_in(tmp_path, root, monkeypatch, mode: str = "displace"):
     monkeypatch.setenv("FAKE_MODE", mode)
-    root = _repo(tmp_path, files)
     tree = WorkTree(root)
     work = tmp_path / "work"
     work.mkdir()
@@ -247,3 +255,110 @@ def test_a_nested_agents_md_turned_off_by_a_root_local_file_names_that_file(tmp_
                                                     "sub/x.txt": "x\n"}, mode="claude_only")
     assert _by(findings, "as_declared")["sub/AGENTS.md"]["hint"] == (
         "CLAUDE.local.md turns it off: add `@sub/AGENTS.md` to CLAUDE.local.md to load it")
+
+
+def test_replay_prints_only_the_findings_the_probe_saved(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("FAKE_MODE", "both")
+    root = _repo(tmp_path, {"AGENTS.md": "# a\n"})
+    work, out = tmp_path / "work", tmp_path / "out"
+    work.mkdir()
+    common = ["--manifest", "evals/repo-eval.yaml", "--harness", str(_profile(tmp_path))]
+    args = build_parser().parse_args(["repo", "reach", str(root), *common, "--model", "m", "--out-dir", str(out),
+                                      "--work-dir", str(work), "--salt", "s", "--scenarios", "root"])
+    args.func(args)
+    saved = json.loads((out / "reach.json").read_text())
+    del saved["findings"]  # a probe saved before findings existed
+    (out / "reach.json").write_text(json.dumps(saved))
+    _write(root, "CLAUDE.md", "# c\n")  # added after the probe: AGENTS.md loaded then, and is no news now
+    capsys.readouterr()
+    args = build_parser().parse_args(["repo", "reach", str(root), *common, "--from", str(out / "reach.json")])
+    args.func(args)
+    assert "unexpected" not in capsys.readouterr().out
+
+
+def test_an_agents_md_expected_through_an_unprobed_import_is_not_missing(tmp_path, monkeypatch):
+    _, findings = _findings(tmp_path, monkeypatch, {"CLAUDE.md": "@bridge.md\n", "bridge.md": "@AGENTS.md\n",
+                                                    "AGENTS.md": "# a\n"}, mode="claude_only")
+    assert "AGENTS.md" not in _by(findings, "missing")
+
+
+def test_a_loaded_file_expected_through_an_unprobed_import_is_still_a_finding(tmp_path, monkeypatch):
+    """Only `missing` waits on the import route: a load through it is observed, so it is reported as declared."""
+    _, findings = _findings(tmp_path, monkeypatch, {"CLAUDE.md": "@bridge.md\n", "bridge.md": "@AGENTS.md\n",
+                                                    "AGENTS.md": "# a\n"}, mode="both")
+    assert "AGENTS.md" in _by(findings, "as_declared")
+
+
+def test_a_link_loop_in_claude_md_is_no_displacer(tmp_path):
+    from dokimi.repos.reach_findings import _displacers
+    from dokimi.repos.source import LinkLoopError
+
+    class Tree:  # a pinned tree: a looping link raises where a work tree answers False
+        def is_file(self, path):
+            if path == "CLAUDE.md":
+                raise LinkLoopError("too many levels of symbolic links: CLAUDE.md")
+            return path in {"CLAUDE.local.md", "AGENTS.md"}
+
+        def resolve(self, path):
+            return self.is_file(path) and path
+
+    assert _displacers(Tree(), "AGENTS.md") == ["CLAUDE.local.md"]
+
+
+def test_a_scenario_that_answered_in_prose_gives_no_finding_from_its_not_loaded_cells(tmp_path, monkeypatch):
+    """A refusal leaves every cell not_loaded; the matrix warns about it, so the findings do not read it as observed."""
+    payload, findings = _findings(tmp_path, monkeypatch, {"CLAUDE.md": "# claude\n", "AGENTS.md": "# agents\n"},
+                                  mode="refuse")
+    assert all((s.get("prose") or 0) > 8 for s in payload["scenarios"])
+    assert findings == []
+
+
+def test_a_profile_that_follows_no_import_gets_no_import_hint(tmp_path, monkeypatch):
+    """Displacement declared, imports not: adding `@AGENTS.md` cannot load it, so no hint says to."""
+    monkeypatch.setenv("FAKE_MODE", "displace")
+    root = _repo(tmp_path, {"CLAUDE.md": "# claude\nSee AGENTS.md.\n", "AGENTS.md": "# agents\n"})
+    tree, work = WorkTree(root), tmp_path / "work"
+    work.mkdir()
+    profile = load_profile(_profile(tmp_path, imports=None))
+    payload = run_reach(tree=tree, manifest=load_manifest(tree, "evals/repo-eval.yaml"), profile=profile,
+                        model="m", out_dir=tmp_path / "out", work_dir=work, salt="s")
+    agents = _by(reach_findings(payload, tree, profile), "as_declared")["AGENTS.md"]
+    assert agents["when"] == "off" and "hint" not in agents
+
+
+def test_a_finding_kind_outside_the_closed_set_does_not_validate(tmp_path, monkeypatch, capsys):
+    """`findings[].kind` is the module's closed set: a misspelt kind in a saved reach.json does not validate."""
+    monkeypatch.setenv("FAKE_MODE", "displace")
+    root = _repo(tmp_path, {"CLAUDE.md": "# claude\n", "AGENTS.md": "# agents\n"})
+    work, out = tmp_path / "work", tmp_path / "out"
+    work.mkdir()
+    args = build_parser().parse_args([
+        "repo", "reach", str(root), "--manifest", "evals/repo-eval.yaml", "--harness", str(_profile(tmp_path)),
+        "--model", "m", "--out-dir", str(out), "--work-dir", str(work), "--salt", "s", "--scenarios", "root"])
+    args.func(args)
+    stored = json.loads((out / "reach.json").read_text())
+    validate_artifact("guidance_reach", stored)
+    stored["findings"][0]["kind"] = "missng"
+    with pytest.raises(ArtifactValidationError):
+        validate_artifact("guidance_reach", stored)
+
+
+def test_a_scenario_that_answered_in_prose_still_reports_what_loaded(tmp_path, monkeypatch):
+    """Prose makes a not_loaded cell doubtful, not a loaded one: the tokens it gave are still observed."""
+    payload, findings = _findings(tmp_path, monkeypatch, {"CLAUDE.md": "# claude\n", "AGENTS.md": "# agents\n"},
+                                  mode="chatty")
+    assert all((s.get("prose") or 0) > 8 for s in payload["scenarios"])
+    assert "CLAUDE.md" in _by(findings, "as_declared")
+    assert "AGENTS.md" not in _by(findings, "as_declared")
+
+
+def test_a_scenario_at_the_prose_limit_is_still_observed(tmp_path, monkeypatch):
+    """`prose` over PROSE_LIMIT words is doubtful, as the matrix warns; at the limit its not_loaded cells count."""
+    from dokimi.repos.reach import PROSE_LIMIT
+
+    payload, _ = _findings(tmp_path, monkeypatch, {"CLAUDE.md": "# claude\n", "AGENTS.md": "# agents\n"},
+                           mode="refuse")
+    for s in payload["scenarios"]:
+        s["prose"] = PROSE_LIMIT
+    findings = reach_findings(payload, WorkTree(tmp_path / "repo"), load_profile(tmp_path / "fake.yaml"))
+    assert "CLAUDE.md" in _by(findings, "missing")
