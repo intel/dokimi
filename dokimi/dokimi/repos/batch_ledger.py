@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import Any
 
 from dokimi.atomic_write import write_text_atomic
+from dokimi.digest_entries import children_holding
 from .arms import resolve_skills, slug, tree_sha256
 from .bases import NOT_UTF8
 from .errors import PrepError
@@ -164,7 +165,12 @@ def check_batch_executions(batch_dir: Path, wanted: set[str], replacing: set[str
     which would stay in the report next to the new ones. A cell whose result cannot be read has no execution
     to compare; a cell of this run's plan reports it when it runs, so it is not an error here."""
     found: set[str] = set()
-    for path in sorted(batch_dir.glob("*/result.json")):
+    try:
+        results = children_holding(batch_dir, "*", "result.json")
+    except OSError as exc:  # its cells cannot be told from none: the batch could be resumed with another execution's
+        raise ExecutionMismatch(f"cannot list {batch_dir}: {exc.strerror or exc}; its cells cannot be checked "
+                                "against this run's execution") from exc
+    for path in results:
         if replacing is not None and path.parent.name in replacing:
             continue
         try:

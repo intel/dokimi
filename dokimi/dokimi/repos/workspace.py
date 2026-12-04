@@ -49,6 +49,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from dokimi import process
+from dokimi.digest_entries import children_holding
 from dokimi.process_io import exact_path_text
 
 from .arms import ArmError, Skill, resolve_skills, tree_sha256
@@ -264,7 +265,10 @@ def load_tasks(content_dir: Path, manifest: RepoManifest, ids: list[str] | None 
     No task at all is refused: a check or run over none would report 0/0 as a pass."""
     eval_dir, tasks = manifest.run_paths()
     tasks_dir = content_dir / PurePosixPath(tasks).relative_to(eval_dir)
-    found = {p.parent.name: p for p in sorted(tasks_dir.glob("*/task.json"))}
+    try:
+        found = {p.parent.name: p for p in children_holding(tasks_dir, "*", "task.json")}
+    except OSError as exc:  # a directory that cannot be listed is not one with no task
+        raise PrepError(f"cannot list {tasks_dir}: {exc.strerror or exc}") from exc
     if not found:
         raise PrepError(f"no task under {manifest.tasks} (no */task.json): nothing to check or run")
     wanted = ids or sorted(found)
