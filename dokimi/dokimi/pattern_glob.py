@@ -17,8 +17,8 @@ from collections.abc import Callable, Iterator
 from dokimi.brace_alternatives import expand as expand_braces, pairs as brace_pairs
 
 _MAGIC = re.compile(r"[*?\[]")
-#: Errors of a path that is not there (or not a directory, or a link that loops): ``glob`` lists nothing for it too.
 _STAR = "\0"  # a path holds no NUL: a brace past the cap becomes this, a single-segment wildcard
+#: Errors of a path that is not there (or not a directory, or a link that loops): ``glob`` lists nothing for it too.
 _ABSENT = frozenset({errno.ENOENT, errno.ENOTDIR, errno.ELOOP, errno.ENAMETOOLONG})
 
 
