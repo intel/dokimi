@@ -180,6 +180,23 @@ def test_a_prompt_that_is_only_the_invocation_is_reported_not_dropped(tmp_path, 
     assert "warning: 1 prompts were only the skill invocation" in out
 
 
+@pytest.mark.parametrize("prompt", ["Use $sycl-build-debug!", "Use $sycl-build-debug?", "Use $sycl-build-debug?!"])
+def test_a_prompt_left_with_only_punctuation_is_reported_not_written(prompt, tmp_path, capsys):
+    assert strip_skill_name(prompt, "sycl-build-debug") == ""
+    skill_dir = _skill(tmp_path, [prompt, "Fix my build"])
+    queries, out = _derive(tmp_path, capsys, skill_dir)
+    assert [q["text"] for q in queries] == ["Fix my build"]
+    assert "warning: 1 prompts were only the skill invocation" in out
+
+
+def test_catalog_check_skips_a_symlinked_evals_directory(tmp_path):
+    skill_dir = _skill(tmp_path / "a", NAMED)
+    outside = tmp_path / "outside"
+    (skill_dir / "evals").rename(outside)
+    (skill_dir / "evals").symlink_to(outside, target_is_directory=True)
+    assert _codes(skill_dir) == []
+
+
 def test_catalog_check_skips_a_symlinked_or_oversized_evals_file_and_a_hidden_skill(tmp_path):
     skill_dir = _skill(tmp_path / "a", NAMED)
     real = tmp_path / "real.json"

@@ -72,6 +72,8 @@ def strip_skill_name(text: str, name: str) -> str:
     out = re.sub(tail, "", out, flags=re.IGNORECASE)
     out = re.sub(rf"(?:the\s+)?{mention}", "", out, flags=re.IGNORECASE)
     out = re.sub(r"\s+([,.;:!?])", r"\1", re.sub(r"[ \t]{2,}", " ", out)).strip(" ,;:-")
+    if not any(ch.isalnum() for ch in out):  # only punctuation left (``Use $x!``): no request remains
+        return ""
     return out[:1].upper() + out[1:]
 
 
@@ -118,13 +120,15 @@ def eval_naming_findings(skill_dir: Path, name: str) -> list[Finding]:
 
     A set where a few prompts name it still tests triggering with the rest, so the warning fires
     only when more than half do; the message gives the count. A missing or unreadable file, a
-    symlink and a file over a megabyte give no finding (the eval commands report the first two).
+    symlink (of the file or of its ``evals`` directory) and a file over a megabyte give no finding (the eval commands report the first two).
     """
     from .content_checks import MAX_BYTES
 
     path = Path(skill_dir) / EVALS_FILE
-    try:  # a link could point outside the checkout, and a huge file is not read whole
-        if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_BYTES:
+    try:  # a link (the file or its ``evals`` directory) could point outside the checkout
+        if (path.is_symlink() or path.parent.is_symlink() or not path.is_file()
+                or not path.resolve().is_relative_to(Path(skill_dir).resolve())
+                or path.stat().st_size > MAX_BYTES):  # and a huge file is not read whole
             return []
     except OSError:
         return []
