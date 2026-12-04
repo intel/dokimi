@@ -15,6 +15,11 @@ from .errors import PrepError, TaskPathEscapeError
 def resolve_task_paths(
     paths: dict[str, Path], wanted: set[str], content_root: Path, task_root: str,
 ) -> dict[str, tuple[Path, Path]]:
+    """Validate containment for every discovered task before resolving selected files.
+
+    This function deliberately does not unlink or otherwise clean up rejected paths:
+    an exported entry can resolve through a directory symlink into caller-owned files.
+    """
     found: dict[str, tuple[Path, Path]] = {}
     for task_id, path in paths.items():
         shown = f"{task_root}/{task_id}/task.json"
