@@ -380,14 +380,16 @@ DEV_ONLY = frozenset({"--save-dev", "-D", "--dev"})  # with ``--omit=dev`` the p
 
 def _removes(call: str) -> bool:
     """Whether an ``npm uninstall``/``pnpm remove`` takes a package out of the local ``node_modules``: a ``--dry-run``
-    removes nothing and a global one (``-g``, ``--global``, ``--location=global``) leaves the local install."""
+    or ``--package-lock-only``/``--lockfile-only`` run removes nothing and a global one (``-g``, ``--global``, ``--location=global``, ``--location global``) leaves the local install."""
     try:
         words = shlex.split(call)
     except ValueError:  # an unbalanced quote: the words as written
         words = call.split()
     flags = {name: value for name, _, value in (w.partition("=") for w in words)}
     off = lambda name: flags.get(name, "false") == "false"  # noqa: E731
-    return off("--dry-run") and off("--global") and "-g" not in words and flags.get("--location") != "global"
+    split = any(w == "--location" and words[i + 1] == "global" for i, w in enumerate(words[:-1]))  # ``--location global``
+    local = all(off(name) for name in NON_INSTALLING | {"--global"})  # a lockfile-only run leaves ``node_modules``
+    return local and "-g" not in words and flags.get("--location") != "global" and not split
 
 
 def _installs(call: str) -> bool:
