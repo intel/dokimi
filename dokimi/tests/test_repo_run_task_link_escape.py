@@ -153,6 +153,31 @@ def test_selected_dangling_task_link_is_still_refused(tmp_path: Path) -> None:
         load_tasks(content, manifest, ["broken"], check_keys=False)
 
 
+def test_external_task_file_symlink_is_not_unlinked_through_directory_symlink(tmp_path: Path) -> None:
+    """Reject a linked task directory without mutating a symlink in the host tree."""
+    root, _ = make_repo(tmp_path / "fixture")
+    outside_dir = tmp_path / "outside-task"
+    outside_dir.mkdir()
+    payload = tmp_path / "outside-payload.json"
+    payload.write_text("{}", encoding="utf-8")
+    external_task = outside_dir / "task.json"
+    external_task.symlink_to(payload)
+
+    task_dir = root / ".agent-eval/tasks/fix_add"
+    shutil.rmtree(task_dir)
+    task_dir.symlink_to(outside_dir, target_is_directory=True)
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "link task directory containing external task symlink")
+
+    content, manifest = _exported_eval(root, tmp_path)
+    with pytest.raises(TaskPathEscapeError, match="path escapes the repository"):
+        load_tasks(content, manifest, ["fix_add"], check_keys=False)
+
+    assert external_task.is_symlink()
+    assert external_task.resolve() == payload.resolve()
+    assert payload.read_text(encoding="utf-8") == "{}"
+
+
 @pytest.mark.parametrize("suffix", ["", "@HEAD"], ids=["working-tree", "committed-tree"])
 @pytest.mark.parametrize("link_kind", ["file", "directory"], ids=["task-file-link", "task-directory-link"])
 def test_run_refuses_task_json_symlink_outside_repository(
@@ -197,3 +222,4 @@ def test_run_refuses_task_json_symlink_outside_repository(
     assert "path escapes the repository" in output, output
     assert run.returncode == 2, output
     assert not (batch / "_eval/content/tasks/fix_add/task.json").exists()
+)
