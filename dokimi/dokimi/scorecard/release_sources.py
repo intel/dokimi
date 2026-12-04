@@ -186,7 +186,7 @@ class _Lead(HTMLParser):
 
 def page_lead(content: str, lines: int = 5) -> tuple[str, str]:
     visible = re.sub(r"<!--.*?(?:-->|$)", "", content.lstrip("\ufeff"), flags=re.S)
-    if re.match(r"\s*<\s*(?:!doctype\b|html\b|head\b|title\b|body\b)", visible, re.I):
+    if re.match(r"\s*<\s*(?:!doctype\b|(?:html|head|title|body|meta|base|link)(?=[\s/>]))", visible, re.I):
         page = _Lead()
         page.feed(content)
         opening = " ".join([p for p in page.parts if p.strip()][:lines])

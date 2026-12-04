@@ -151,6 +151,9 @@ def test_public_docs_only_use_the_visible_opening_and_classify_unavailable_sites
     "<title>Quick start</title>",
     "<!doctype html><html><head><title>Quick start</title></head>",
     "<!doctype html><meta charset=utf-8><title>Quick start</title><style>p { color: red }</style>",
+    '<meta charset="utf-8"><title>Quick start</title>',
+    '<base href="/docs/"><title>Quick start</title>',
+    '<link rel="stylesheet" href="docs.css"><title>Quick start</title>',
 ])
 def test_html_page_lead_accepts_an_omitted_body_start_tag(head):
     page = head + "<nav><p>Old install</p></nav><h1>Quick start</h1><p>Install example now.</p>"
