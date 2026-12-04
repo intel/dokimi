@@ -11,10 +11,10 @@ import shutil
 import sys
 import tempfile
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 from dokimi import process
-from dokimi.digest import tree_digest
+from dokimi.digest import _plain_path, tree_digest
 from dokimi.files import InputError
 from dokimi.harnesses.registry import create_harness
 from dokimi.harnesses.tasks import FORMAT_TBENCH_V1, TaskSpec, load_task
@@ -36,18 +36,27 @@ def _raise_walk_error(exc: OSError) -> None:
 def task_control_digest(task: Path) -> str:
     """Hash task inputs and refuse links whose targets cannot be checked inside the task."""
     task = task.resolve(strict=True)
+    for path in _control_links(task):
+        _check_control_link(path, task)
+    return tree_digest(task, strict=True, tracked={})
+
+
+def _control_links(task: Path) -> Iterator[Path]:
     for directory, dirs, files in os.walk(task, onerror=_raise_walk_error):
         for name in (*dirs, *files):
             path = Path(directory) / name
-            if not path.is_symlink():
-                continue
-            _check_control_link(path, task)
-    return tree_digest(task, strict=True, tracked={})
+            if path.is_symlink():
+                yield path
+
+
+def _control_link_target(path: Path) -> Path:
+    target = path.readlink()
+    return Path(_plain_path(os.fspath(target))) if os.name == "nt" else target
 
 
 def _check_control_link(path: Path, task: Path) -> None:
     try:
-        target = path.readlink()
+        target = _control_link_target(path)
         position = task if target.is_absolute() else path.parent
         parts = target.relative_to(task).parts if target.is_absolute() else target.parts
         for part in parts:
@@ -176,13 +185,28 @@ def _docker_control(task: TaskSpec, name: str, runner: process.Runner) -> str:
 
 
 def _with_wrong_solution(task: TaskSpec, oracle: Path, candidate: Path, tmp: Path) -> TaskSpec:
-    alternate = tmp / task.name
-    shutil.copytree(task.path, alternate, symlinks=True)
+    alternate = tmp.resolve(strict=True) / task.name
+    _clone_control_task(task.path.resolve(strict=True), alternate)
     target = alternate / oracle.relative_to(task.path)
-    if not target.parent.resolve().is_relative_to(alternate.resolve()):
+    if not target.parent.resolve().is_relative_to(alternate):
         raise ValueError("oracle directory points outside the task")
     if target.is_symlink():
         target.unlink()
     target.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(candidate, target)
     return load_task(alternate)
+
+
+def _clone_control_task(source: Path, alternate: Path) -> None:
+    shutil.copytree(source, alternate, symlinks=True)
+    links = list(_control_links(alternate))
+    for link in links:
+        target = _control_link_target(link)
+        if target.is_absolute():
+            rebased = alternate / target.relative_to(source)
+            directory = (source / link.relative_to(alternate)).is_dir()
+            link.unlink()
+            link.symlink_to(rebased, target_is_directory=directory)
+    # Check once the whole chain points into the clone, including mixed absolute and relative links.
+    for link in links:
+        _check_control_link(link, alternate)

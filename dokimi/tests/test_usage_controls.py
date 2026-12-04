@@ -243,6 +243,44 @@ def _make_symlink(link, path, *, directory=False):
         pytest.skip("symlinks unavailable")
 
 
+def test_docker_controls_clone_internal_absolute_links(task, monkeypatch):
+    from dokimi.agent_run import controls
+
+    implementation = task.path / "implementation"
+    implementation.mkdir()
+    oracle = implementation / "solve.sh"
+    oracle.write_text("correct solution", encoding="utf-8")
+    intermediate = task.path / "oracle-files"
+    _make_symlink(intermediate, implementation, directory=True)
+    _make_symlink(task.path / "solution", intermediate, directory=True)
+    (task.path / "controls/wrong/solve.sh").write_text("plausible wrong", encoding="utf-8")
+    verifier = task.path / "verifier-files"
+    verifier.mkdir()
+    (verifier / "test.sh").write_text("same verifier", encoding="utf-8")
+    _make_symlink(task.path / "tests", verifier, directory=True)
+    calls = []
+
+    class Docker:
+        def run(self, subject, *, output_dir):
+            assert subject.solution_dir.resolve() == subject.path / implementation.name
+            assert subject.tests_dir.resolve() == subject.path / verifier.name
+            assert (subject.tests_dir / "test.sh").read_text(encoding="utf-8") == "same verifier"
+            text = (subject.solution_dir / "solve.sh").read_text(encoding="utf-8")
+            calls.append(text)
+            passed = text == "correct solution"
+            return HarnessResult("docker-oracle", subject.name, [], 0, 0, float(passed), passed)
+
+    monkeypatch.setattr(controls.shutil, "which", lambda name: name)
+    monkeypatch.setattr(controls, "create_harness", lambda name, **kwargs: Docker())
+    before = task_control_digest(task.path)
+    [row] = check_controls([task], "docker")["tasks"]
+
+    assert calls == ["correct solution", "plausible wrong"]
+    assert (row["status"], row["good"], row["wrong"], row["task_digest"]) == ("PASS", "PASS", "FAIL", before)
+    assert task_control_digest(task.path) == before
+    assert oracle.read_text(encoding="utf-8") == "correct solution"
+
+
 def test_checker_control_link_cannot_hide_external_inputs(task):
     checker = task.path / "check.py"
     shared = task.path.parent / "shared-check.py"
