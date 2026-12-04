@@ -198,6 +198,21 @@ def test_release_page_opening_excludes_hidden_html_and_reads_visible_siblings(tm
     assert checks(spec, tmp_path)["actions"]["4"] == "FAIL"
 
 
+@pytest.mark.parametrize(("line_break", "expected"), [
+    ("<br>", "Install example"),
+    ("<br />", "Install example"),
+    ("<br hidden>", "Installexample"),
+])
+def test_release_page_opening_preserves_only_visible_html_line_breaks(tmp_path, spec, line_break, expected):
+    spec["quickstart"]["workaround"] = True
+    spec["retirements"] = []
+    spec["pages"][0].update(source="guide.html", lead=[expected])
+    (tmp_path / "guide.html").write_text(
+        f"<title>Quick start</title><p>Install{line_break}example now.</p>", encoding="utf-8",
+    )
+    assert checks(spec, tmp_path)["actions"]["4"] == "PASS"
+
+
 def test_markdown_page_lead_reads_formatted_text_within_opening_limit():
     page = (
         "---\nauthor: Example\n---\n# Quick **start**\n\n"

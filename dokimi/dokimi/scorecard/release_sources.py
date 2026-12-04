@@ -173,6 +173,8 @@ class _Lead(HTMLParser):
         elif tag in self._TEXT and self._in_body:
             self._active = tag
             self.parts.append("")
+        elif tag == "br" and self._active not in {None, "title"}:
+            self.handle_data(" ")
 
     def _skip_start(self, tag: str, attrs: list[tuple[str, str | None]]) -> bool:
         if self._skip and self._inside_hidden(tag):
