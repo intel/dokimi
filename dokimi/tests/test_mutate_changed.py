@@ -185,6 +185,13 @@ def test_markdown_lists_survivors_and_uncovered() -> None:
     assert "`dokimi/dokimi/x.py`: 7" in text
 
 
+def _no_plugin_autoload(monkeypatch: pytest.MonkeyPatch, *plugins: str) -> None:
+    """Child pytest runs of a toy suite load only ``plugins``: autoloading every installed one costs ~0.3 s a start (#1596)."""
+    monkeypatch.setenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
+    if plugins:
+        monkeypatch.setenv("PYTEST_PLUGINS", ",".join(plugins))
+
+
 def _mutation_run(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, src: str, tests: str, cover: dict[int, list[str]], *flags: str,
     skipped: tuple[str, ...] = (), broken: tuple[str, ...] = (),
@@ -217,6 +224,7 @@ def _mutation_run(
     monkeypatch.delenv("PYTHONDONTWRITEBYTECODE", raising=False)
     # ci/test.py sets PYTHONSAFEPATH=1: pytest in the copy would then import the installed dokimi, not its zz.py.
     monkeypatch.delenv("PYTHONSAFEPATH", raising=False)
+    _no_plugin_autoload(monkeypatch)
 
     def covering(work: Path, files: list[str], paths: list[str], budget: float) -> tuple[dict, list[str], list[str]]:
         mc._pytest(work / "dokimi", files, budget)  # imports the unmutated zz.py first, as the coverage pass does
@@ -365,6 +373,7 @@ def test_changed_lines_counts_an_uncommitted_edit(tmp_path: Path, monkeypatch: p
 def test_covering_tests_maps_an_import_time_line_to_the_file_tests(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     pytest.importorskip("pytest_cov")
     monkeypatch.delenv("PYTHONSAFEPATH", raising=False)
+    _no_plugin_autoload(monkeypatch, "pytest_cov")
     pkg = tmp_path / "dokimi" / "dokimi"
     pkg.mkdir(parents=True)
     (pkg / "__init__.py").write_text("", encoding="utf-8")
@@ -596,6 +605,7 @@ def test_mutant_status_by_exit_code(rc: int, log: str, status: str) -> None:
 def test_the_coverage_pass_asks_for_passed_ids(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     pytest.importorskip("pytest_cov")
     monkeypatch.delenv("PYTHONSAFEPATH", raising=False)
+    _no_plugin_autoload(monkeypatch, "pytest_cov")
     pkg = tmp_path / "dokimi" / "dokimi"
     pkg.mkdir(parents=True)
     (pkg / "__init__.py").write_text("", encoding="utf-8")
@@ -705,6 +715,7 @@ def test_a_survivor_is_inconclusive_only_in_the_module_whose_test_file_did_not_r
     monkeypatch.setattr(mc, "REPO", tmp_path)
     monkeypatch.setattr(mc, "PROJECT", tmp_path / "dokimi")
     monkeypatch.delenv("PYTHONSAFEPATH", raising=False)
+    _no_plugin_autoload(monkeypatch)
     covered = {2: ["tests/test_zz.py::test_both_are_called"]}
 
     def covering(work: Path, files: list[str], paths: list[str], budget: float) -> tuple[dict, list[str], list[str]]:
