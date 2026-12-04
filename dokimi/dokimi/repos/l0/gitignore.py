@@ -28,13 +28,15 @@ def rule_of(seen: dict[str, str], why: str) -> str:
     """The rule ``seen`` recorded for the reason ``why``, or ``""`` when no rule made it unresolved.
 
     The reason ends at ``IGNORES_IT`` (a note may follow). ``braces.combine`` may put an alternative before it
-    (``out/a.bin: tried ...``): that miss takes the longest recorded reason the text ends in.
+    (``out/a.bin: tried ...``): that miss takes the longest recorded reason the text ends in after a ``": "``, one lookup per ``": "``.
     """
     end = why[:why.find(IGNORES_IT) + len(IGNORES_IT)] if IGNORES_IT in why else ""
     if not end or end in seen:
         return seen.get(end, "")
-    ends = [r for r in seen if end.endswith(r)]
-    return seen[max(ends, key=len)] if ends else ""
+    for at in (m.end() for m in re.finditer(": ", end)):  # the longest tail first, one lookup each
+        if end[at:] in seen:
+            return seen[end[at:]]
+    return ""
 
 
 @dataclass(frozen=True)

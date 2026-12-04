@@ -203,3 +203,20 @@ def test_adding_a_claim_does_not_read_every_earlier_gitignored_reason(tmp_path):
         scan.add("AGENTS.md", i, "path", f"out/result{i}.bin", status, why + " (a note)")
     assert {c.gitignore for c in scan.claims} == {".gitignore:1 (`out/`)"}
     assert _Counted.reads < 400
+
+
+def test_adding_many_brace_claims_does_not_read_every_earlier_gitignored_reason(tmp_path):
+    # `braces.combine` puts the alternative before the reason, so the exact lookup misses: it must still not walk the cache
+    from dokimi.repos.l0.braces import combine
+    from dokimi.repos.l0.core import Scan
+    from dokimi.repos.source import WorkTree
+
+    scan = Scan(WorkTree(_write(tmp_path, {".gitignore": "out/\n"})), frozenset())
+    scan._cache["gitignored"] = _Counted()
+    _Counted.reads = 0
+    for i in range(400):
+        verdicts = [(f"out/{c}{i}.bin", *scan._missing([f"out/{c}{i}.bin"], False, f"`out/{c}{i}.bin` is not in the tree")) for c in "ab"]
+        status, why = combine(verdicts)
+        scan.add("AGENTS.md", i, "path", f"out/{{a,b}}{i}.bin", status, why)
+    assert {c.gitignore for c in scan.claims} == {".gitignore:1 (`out/`)"}
+    assert _Counted.reads < 400
