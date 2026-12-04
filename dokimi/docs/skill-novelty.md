@@ -307,10 +307,10 @@ python cli.py skill novelty analyze --artifact skill:path/to/skill \
 ```
 
 With two vendors available, one role must share a family with another. Keep the judge and the
-extractor apart, since the judge grades against the extractor's key. The answerer may share a
-family with one of them, and the warning does not check that; say so when you quote the numbers.
-A third family keeps all three apart. Changing the extractor changes the atoms, so compare
-only cells that name the same extractor.
+extractor apart, since the judge grades against the extractor's key. In this example, `analyze`
+warns that the answerer and extractor share a vendor. Report that pairing when you quote the
+numbers. A third family keeps all three apart. Changing the extractor changes the atoms, so
+compare only cells that name the same extractor.
 
 ## A judge panel
 
