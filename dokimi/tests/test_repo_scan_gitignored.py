@@ -205,6 +205,18 @@ def test_adding_a_claim_does_not_read_every_earlier_gitignored_reason(tmp_path):
     assert _Counted.reads < 400
 
 
+def test_rule_of_finds_the_recorded_reason_by_its_longest_tail_and_names_no_rule_for_an_unrecorded_one():
+    from dokimi.repos.l0.gitignore import IGNORES_IT, rule_of
+
+    seen = {"`out/a.bin` is not in the tree;" + IGNORES_IT: ".gitignore:1 (`out/`)"}
+    exact = "`out/a.bin` is not in the tree;" + IGNORES_IT
+    assert rule_of(seen, exact + " (a note)") == ".gitignore:1 (`out/`)"
+    assert rule_of(seen, "out/a.bin: " + exact) == ".gitignore:1 (`out/`)"
+    assert rule_of(seen, "out/b.bin: tried: " + exact) == ".gitignore:1 (`out/`)"
+    assert rule_of(seen, "out/b.bin: `x` is not in the tree;" + IGNORES_IT) == ""
+    assert rule_of(seen, "`out/a.bin` is not in the tree") == ""
+
+
 def test_adding_many_brace_claims_does_not_read_every_earlier_gitignored_reason(tmp_path):
     # `braces.combine` puts the alternative before the reason, so the exact lookup misses: it must still not walk the cache
     from dokimi.repos.l0.braces import combine
