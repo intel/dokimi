@@ -27,6 +27,7 @@ from dokimi.defaults import (
 )
 from dokimi.files import InputError
 from tests.cli_paths import artifact_flag, novelty_argv
+from tests import deep_yaml
 
 
 def _parse(*argv):
@@ -919,7 +920,7 @@ def _deep_skill(tmp_path, name="deep"):
     root = tmp_path / name
     root.mkdir()
     (root / "SKILL.md").write_text(
-        f"---\nname: {name}\ndescription: " + "[" * 5000 + "\n---\n\nBody.\n", encoding="utf-8")
+        f"---\nname: {name}\ndescription: " + deep_yaml.OPEN + "\n---\n\nBody.\n", encoding="utf-8")
     return f"skill:{root}"
 
 

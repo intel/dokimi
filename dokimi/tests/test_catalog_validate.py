@@ -15,6 +15,7 @@ from dokimi.cli import build_parser
 from dokimi.external import read_skill_manifest, review_skills
 from dokimi.skills import discover_skills
 from dokimi.frontmatter import parse_frontmatter, parse_frontmatter_strict
+from tests import deep_yaml
 
 
 def _skill(root: Path, rel: str, name: str | None = None, description: str = "Use for things.",
@@ -287,7 +288,7 @@ def test_strict_parse_raises_and_the_lenient_parse_still_returns_no_metadata():
 
 
 # PyYAML: ValueError, worded by CPython's datetime and not the same on 3.13 and 3.14; RecursionError.
-_UNLOADABLE = [("date: 2026-02-30", ""), ("x: " + "[" * 100000, "maximum recursion depth exceeded")]
+_UNLOADABLE = [("date: 2026-02-30", ""), ("x: " + deep_yaml.OPEN, "maximum recursion depth exceeded")]
 
 
 def test_strict_parse_raises_a_yaml_error_for_frontmatter_nested_too_deep():
