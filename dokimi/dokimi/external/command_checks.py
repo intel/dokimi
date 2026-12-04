@@ -140,7 +140,6 @@ PNPM = re.compile(r"(?<![\w.-])pnpm" + _pnpm_options(PNPM_VALUE_OPTIONS) + r"[ \
 # ``pnpm dlx`` and ``pnpx`` run a package as ``npx`` does; ``--package`` before ``dlx`` is a selection (group 1)
 PNPM_DLX = re.compile(
     r"(?<![\w.-])(?:pnpm(" + _pnpm_options(PNPM_VALUE_OPTIONS | {"--package", "-p"}) + r")[ \t]+dlx|pnpx)\b" + WORDS)
-# options that install somewhere other than the directory the next ``npx`` runs in
 # A program ``npx`` runs that an install in the same file provides: ``tsc`` is the ``typescript`` package's, so
 # ``pkg@1.2.3`` applied to ``tsc`` would name another package.
 BIN_PROVIDERS = {"tsc": "typescript", "tsserver": "typescript"}
@@ -411,6 +410,18 @@ NON_INSTALLING = frozenset({"--package-lock-only", "--lockfile-only", "--dry-run
 DEV_ONLY = frozenset({"--save-dev", "-D", "--dev"})  # with ``--omit=dev`` the package is recorded but not put on disk
 
 
+def _removes(call: str) -> bool:
+    """Whether an ``npm uninstall``/``pnpm remove`` takes a package out of the local ``node_modules``: a ``--dry-run``
+    removes nothing and a global one (``-g``, ``--global``, ``--location=global``) leaves the local install."""
+    try:
+        words = shlex.split(call)
+    except ValueError:  # an unbalanced quote: the words as written
+        words = call.split()
+    flags = {name: value for name, _, value in (w.partition("=") for w in words)}
+    off = lambda name: flags.get(name, "false") == "false"  # noqa: E731
+    return off("--dry-run") and off("--global") and "-g" not in words and flags.get("--location") != "global"
+
+
 def _installs(call: str) -> bool:
     """Whether an ``npm``/``pnpm`` install puts a runnable executable on disk: ``--package-lock-only``,
     ``--lockfile-only`` and ``--dry-run`` write nothing, ``--no-bin-links`` / ``--bin-links=false`` leave no ``.bin``
@@ -456,7 +467,7 @@ def _unpinned_dlx(head: str | None, rest: str) -> list[str]:
 
 def _npx_installs(
     code: str, own: frozenset[str], scan: ShellScan, track: tuple[list[int], list[str | None]],
-    installs: list[tuple[int, str | None, set[str]]],
+    installs: list[tuple[int, str | None, set[str]]], removals: list[tuple[int, str | None, set[str]]],
 ) -> Iterator[tuple[int, str, int, list[str]]]:
     """Apply the local-bin exemption before a directory change, outside shell script input."""
     changes = directory_changes(code, scan) if own else iter(())
@@ -466,7 +477,8 @@ def _npx_installs(
     piped_text = iter(sorted(scan.piped_text)) if own else iter(())
     piped = next(piped_text, None)
     directories = [own]
-    for m in NPX.finditer(code):
+    npxs = list(NPX.finditer(code))
+    for m, packages in zip(npxs, npx_provided(track, npxs, installs, removals), strict=True):
         while change is not None and change[0] <= m.start():
             event = change[1]
             if event == "enter":
@@ -512,11 +524,10 @@ def _unpinned_at(code: str, own: frozenset[str] = frozenset()) -> list[tuple[int
         for m in pattern.finditer(code):
             if not _installs(m.group(0)):
                 continue
-            where = _command_dir(track, m, pnpm)
-            installs.append((m.end(), where, _installed_npm(m.group(1), options)))
+            installs.append((m.end(), _command_dir(track, m, pnpm), _installed_npm(m.group(1), options)))
     removals = [(m.end(), _command_dir(track, m, pnpm), _installed_npm(m.group(1), options))
                 for pattern, options, pnpm in ((NPM_REMOVE, NPM_VALUE_OPTIONS, False), (PNPM_REMOVE, PNPM_VALUE_OPTIONS, True))
-                for m in pattern.finditer(code) if _installs(m.group(0))]  # a ``--dry-run`` removes nothing
+                for m in pattern.finditer(code) if _removes(m.group(0))]
     found = [(m.start(1), "pip", m.end(1), [f"pip {n}" for n in _unpinned_pip(m.group(1))]) for m in PIP.finditer(code)]
     found += [(m.start(1), "npm", m.end(1), [f"npm {n}" for n in _unpinned_npm(m.group(1))]) for m in NPM.finditer(code)]
     found += [(m.start(1), "pnpm", m.end(1), [f"pnpm {n}" for n in _unpinned_npm(m.group(1), PNPM_VALUE_OPTIONS)])

@@ -31,6 +31,14 @@ def test_a_dry_run_uninstall_leaves_typescript_installed():
     assert not _tsc_found("npm install typescript@5.9.3\nnpm uninstall --dry-run typescript\nnpx tsc\n")
 
 
+def test_a_global_uninstall_leaves_the_local_typescript():
+    """``npm uninstall -g typescript`` does not touch ``node_modules``, so ``npx tsc`` stays covered (#1271)."""
+    for removal in ("npm uninstall -g typescript", "npm uninstall --global typescript", "pnpm remove -g typescript",
+                    "npm uninstall --location=global typescript"):
+        install = "pnpm add typescript@5.9.3" if removal.startswith("pnpm") else "npm install typescript@5.9.3"
+        assert not _tsc_found(f"{install}\n{removal}\nnpx tsc\n"), removal
+
+
 def test_many_installs_removals_and_npx_calls_stay_linear(monkeypatch):
     """Each ``npx`` reads the packages present per directory, not every install against every removal."""
     from dokimi.external import command_dirs
