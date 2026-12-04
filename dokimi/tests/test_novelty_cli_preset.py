@@ -214,6 +214,25 @@ def test_probe_warnings_name_the_model_that_wrote_the_saved_atoms(monkeypatch, c
     assert "name no extractor" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("key_extractor", ["haiku", "claude-haiku-4-5"])
+def test_probe_warns_when_the_answerer_wrote_the_saved_atoms(monkeypatch, capsys, key_extractor):
+    monkeypatch.setattr(cli_preset, "codex_signed_in", lambda runner=None: True)
+    monkeypatch.setattr(cli_preset, "codex_config", lambda env=None: ("gpt-5", ""))
+    preset = cli_preset.apply(_args("--cli-preset", "claude"), report=False)
+    cli_preset.print_report(preset, key_saved=True, key_extractor=key_extractor)
+    err = capsys.readouterr().err
+    assert "the answerer (haiku) wrote the saved answer key" in err and "none" not in err
+
+
+def test_two_unknown_vendors_are_not_read_as_one(monkeypatch, capsys):
+    monkeypatch.setattr(cli_preset, "codex_signed_in", lambda runner=None: True)
+    monkeypatch.setattr(cli_preset, "codex_config", lambda env=None: ("o4-mini", ""))
+    preset = cli_preset.apply(_args("--cli-preset", "claude"), report=False)
+    cli_preset.print_report(preset, key_saved=True, key_extractor="deepseek-v4")
+    err = capsys.readouterr().err
+    assert "one vendor" not in err and "Validity warnings that remain: none" in err
+
+
 def test_the_flag_choices_and_resolve_read_the_same_preset_names(monkeypatch):
     monkeypatch.setattr(cli_preset, "PRESETS", ("claude", "other"))
     monkeypatch.setattr(cli_preset, "codex_signed_in", lambda runner=None: False)

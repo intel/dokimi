@@ -81,12 +81,12 @@ def codex_default_model(env=None) -> str | None:
 
 def _key_warnings(extractor: str, judge: str) -> list[str]:
     """The warning when the model that wrote the answer key and the judge are one model or one vendor."""
-    from dokimi.novelty.provenance import vendor_of
+    from dokimi.novelty.provenance import UNKNOWN_VENDOR, vendor_of
     from dokimi.model_names import same_model
 
     if same_model(extractor, judge):
         return [f"the extractor and the judge are one model ({judge}): it grades against the answer key it wrote"]
-    if vendor_of(extractor) == vendor_of(judge):
+    if vendor_of(extractor) == vendor_of(judge) != UNKNOWN_VENDOR:
         return [f"the extractor ({extractor}) and the judge ({judge}) are one vendor: the judge may "
                 "favour an answer key its own vendor wrote"]
     return []
@@ -170,11 +170,16 @@ def print_report(preset: Preset, name: str = "claude", *, key_extractor: str | N
     by a model the saved atoms do not name when that is ``None``. The extractor warnings then read
     that model, not the preset's extractor, which wrote nothing here.
     """
+    from dokimi.model_names import same_model
+
     remaining = preset.remaining
     extractor = f"{preset.extractor[0]}/{preset.extractor[1]}"
     if key_saved:
         extractor = key_extractor or "not named in the saved atoms"
-        remaining = tuple((_key_warnings(key_extractor, preset.judge[1]) if key_extractor else [
+        own_key = [f"the answerer ({preset.answerer[1]}) wrote the saved answer key: the model under "
+                   "measurement is graded against its own key"] if key_extractor and same_model(
+            key_extractor, preset.answerer[1]) else []
+        remaining = tuple(own_key + (_key_warnings(key_extractor, preset.judge[1]) if key_extractor else [
             "the saved atoms name no extractor, so whether the judge shares its vendor is not checked"])
             + _answerer_warnings(preset.answerer[1], preset.judge[1])) + preset.notes
     print(f"--cli-preset {name}: answerer {preset.answerer[0]}/{preset.answerer[1]}, "
