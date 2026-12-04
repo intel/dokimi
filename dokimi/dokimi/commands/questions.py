@@ -16,7 +16,9 @@ from dokimi.cli_model_ref import add_model_flag
 from dokimi.llm import ANSWER_PROVIDERS, CALLER_CHOICES
 from dokimi.commands._output import exit_on_rejected, exit_on_unwritable
 from dokimi.defaults import DEFAULT_GENERATOR_MODEL, DEFAULT_GENERATOR_PROVIDER
-from dokimi.utils import InputError, key_bytes, read_json_input, warn_recorded_self_judge
+from dokimi.files import InputError, read_json_input
+from dokimi.digest import key_bytes
+from dokimi.model_names import warn_recorded_self_judge
 
 
 def _load_questions_json(path: str):

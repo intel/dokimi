@@ -17,7 +17,7 @@ from dokimi import exit_codes
 from dokimi.artifacts import RUN_ID_ENV, load_artifact, save_artifact
 from dokimi.runs import rm, rundir
 from dokimi.runs.rundir import open_run
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 
 @pytest.fixture

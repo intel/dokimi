@@ -60,7 +60,7 @@ from .guidance_format import FORMATS
 from .guidance_history import arm_rev_history, record_imports
 from .harness_profile import HarnessProfile
 from .manifest import RepoManifest, is_within, match_glob, task_key_problems
-from .overlay_paths import overlay_targets, path_hits, supplies_a_file
+from .overlay_paths import check_removable, overlay_targets, path_hits, supplies_a_file
 from .overlays import overlay_names, overlay_of
 from .skill_dirs import only_empty_dirs
 from .source import (GitTree, RepoSource, RepoTree, SourceError, cache_path, clone_once, default_cache_dir,
@@ -327,7 +327,7 @@ def _export(tree: RepoTree, dest: Path, only: str | None, exclude: str | None) -
     if isinstance(tree, GitTree):
         if only and not _has_object(tree.git_dir, f"{tree.sha}:{only}"):
             raise PrepError(f"{only} is not in {tree.label}")
-        _checkout_tree(tree.git_dir, f"{tree.sha}:{only}" if only else tree.sha, tmp, prefix=only)
+        checkout_tree(tree.git_dir, f"{tree.sha}:{only}" if only else tree.sha, tmp, prefix=only)
     else:
         root = Path(tree.label)
         files = tree.files()  # fills ``tree.skipped``
@@ -418,7 +418,7 @@ def prepare_workspace(git_dir: Path, manifest: RepoManifest, task: Task, arm: st
     if ws.exists():
         shutil.rmtree(ws)
     ws.mkdir(parents=True)
-    _checkout_tree(base_dir, base_sha, ws)                                                   # 1
+    checkout_tree(base_dir, base_sha, ws)                                                   # 1
     shutil.rmtree(ws / manifest.run_paths()[0], ignore_errors=True)                          # 2
     env = _git_env(SNAPSHOT_AUTHOR)
     _git(ws, env, "init", "-q")                                                               # 3
@@ -534,7 +534,7 @@ def _apply_rev(ws: Path, git_dir: Path, manifest: RepoManifest, arm: Arm,
     written, links, chains = _guidance_at(git_dir, manifest, arm.rev_sha)
     files = [p for p in written if p not in links]
     if files:  # checked out as files, as in step 1: no object of the source is copied
-        _checkout_tree(git_dir, arm.rev_sha, ws, paths=files)
+        checkout_tree(git_dir, arm.rev_sha, ws, paths=files)
     for rel, target in links.items():  # the target's blob as bytes at the link's path; the base's own copy of it stays
         dest_path = ws / rel
         # Reject symlinked destination components to prevent escaping the workspace
@@ -614,15 +614,6 @@ def _refuse_dangling(ws: Path, tracked: list[str], listed: set[str], gone: set[P
                             "the base would dangle")
 
 
-def _check_removable(ws: Path, targets: dict[Path, str]) -> None:
-    """Refuse a removal that leaves the base without a file, or that would remove a directory."""
-    if not supplies_a_file(ws, "AGENTS.md"):  # the base is kept too, so it must supply a file as well
-        raise PrepError("guidance:overlay: AGENTS.md does not resolve to a usable file in the workspace")
-    for canon, rel in targets.items():  # all checks before the first unlink: a refusal leaves the workspace as it was
-        if canon.is_dir() and not canon.is_symlink():
-            raise PrepError(f"guidance:overlay: {rel} is a directory, not an overlay file")
-
-
 def _apply_overlay(ws: Path, tracked: list[str], own: str) -> tuple[list[str], dict[str, Any]]:
     """Remove the overlays of other agents, keeping the base ``AGENTS.md`` and the ``own`` overlay; refused without
     either (the arm's cell would be the base alone, or an overlay with no base to sit beside)."""
@@ -631,7 +622,7 @@ def _apply_overlay(ws: Path, tracked: list[str], own: str) -> tuple[list[str], d
     targets = overlay_targets(ws, listed)
     if targets:  # the walk is only needed when some overlay is removed
         _refuse_dangling(ws, tracked, set(listed), set(targets))
-    _check_removable(ws, targets)
+    check_removable(ws, targets)
     # Each canonical path has real directories only as its parents, so removing one leaves the others valid, whatever
     # order the aliases sort in (a name under a link is unlinked by its canonical path, not through the link)
     for canon in targets:
@@ -790,7 +781,7 @@ def _run_proc(argv: list[str], env: dict[str, str] | None = None, check: bool = 
     return proc
 
 
-def _checkout_tree(git_dir: Path, treeish: str, dest: Path, prefix: str | None = None,
+def checkout_tree(git_dir: Path, treeish: str, dest: Path, prefix: str | None = None,
                    paths: list[str] | None = None) -> None:
     """``treeish`` (only ``paths`` of it, if given) written into ``dest`` (under ``prefix``) through a
     throwaway index, with no user or system git configuration and no line-ending conversion: the
@@ -798,6 +789,7 @@ def _checkout_tree(git_dir: Path, treeish: str, dest: Path, prefix: str | None =
     ``export-subst`` rewrites none."""
     with tempfile.TemporaryDirectory() as tmp:
         env = {**_git_env(SNAPSHOT_AUTHOR), "GIT_INDEX_FILE": str(Path(tmp) / "index")}
-        git = ["git", "-C", str(git_dir), f"--work-tree={dest.resolve()}", "-c", "core.autocrlf=false", "-c", "core.eol=lf"]
+        git = ["git", "-C", str(git_dir), f"--work-tree={dest.resolve()}", "--no-replace-objects",
+               "-c", "core.autocrlf=false", "-c", "core.eol=lf"]
         _run([*git, "read-tree", *([f"--prefix={prefix}/"] if prefix else []), treeish], env=env)
         _run([*git, "checkout-index", "-f", *(["--", *paths] if paths is not None else ["-a"])], env=env)

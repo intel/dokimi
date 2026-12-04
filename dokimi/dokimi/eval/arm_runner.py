@@ -19,15 +19,15 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from dokimi.caching import is_empty_reply
-from dokimi.utils import question_id  # re-exported: callers import it from here
+from dokimi.records import question_id  # re-exported: callers import it from here
 from dokimi.artifacts import save_artifact
 from dokimi.llm import llm_call_with_usage
 from dokimi.defaults import DEFAULT_ANSWER_MODEL, DEFAULT_ANSWER_PROVIDER
 from dokimi.eval import stats as arm_stats
 from dokimi.eval.interactions import interaction_significance
 from dokimi.eval.arm_summary import (
-    ask_stamp, ask_summary, cell_values, cost_summary, empty_reply_cell, per_arm_block, question_deltas, refusal_kept,
-    split_outcomes, summarize_agentic_usage, summarize_skill_selection, unjudged_cell,
+    ask_stamp, ask_summary, cell_values, cost_summary, empty_reply_cell, paired_mean_fields, per_arm_block,
+    question_deltas, refusal_kept, split_outcomes, summarize_agentic_usage, summarize_skill_selection, unjudged_cell,
 )
 from dokimi.eval.cells import Cell
 from dokimi.eval.ask_outcome import ASK
@@ -769,6 +769,7 @@ class ArmRunner:
             stats["delta_vs_baseline"] = None if arm_name == baseline_arm else refusal_kept(
                 stats, "delta_error", partial(arm_stats.paired_delta, answers, baseline_arm, arm_name)
             )
+            stats.update(paired_mean_fields(stats, arm_stats.paired_vectors(answers, arm_name, baseline_arm)[0]))
 
         # Paired statistics. Every arm is tested against the *same* baseline
         # sample question-by-question, so the arms are mutually comparable and

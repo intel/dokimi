@@ -21,7 +21,7 @@ from dokimi.report.markdown_report import write_compare_report, write_run_report
 from dokimi.runner.compare import CompareInputError, compare_snapshots
 from dokimi.runner.run import DocLoadError, load_benchmark_spec, run_benchmark, save_snapshot
 from dokimi.runner.spec import DocSelectionError
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 logger = logging.getLogger(__name__)
 
@@ -162,7 +162,9 @@ def _non_negative_number(value: object) -> bool:
 
 def cmd_compare(args: argparse.Namespace) -> None:
     """Compare two snapshots and show regression analysis."""
-    base = Path(args.base).resolve()
+    from dokimi.runs.baseline import resolve_ref
+
+    base = resolve_ref(args.base, "docs_run").resolve()
     cand = Path(args.candidate).resolve()
     spec_path = Path(args.spec).resolve() if args.spec else None
     out_json = Path(args.out_json).resolve()
@@ -200,8 +202,9 @@ def register(sub, positive_int) -> None:
 def register_compare(sub, positive_int) -> None:
     """Add the `docs compare` subparser."""
     cmp_p = sub.add_parser("compare", help="Compare two saved benchmark snapshots")
-    cli_flags.add(cmp_p, "baseline", "--baseline", required=True, dest="base", metavar="FILE",
-                  help="The snapshot to compare against (the baseline)")
+    cli_flags.add(cmp_p, "baseline", "--baseline", required=True, dest="base", metavar="baseline:NAME|FILE",
+                  help="The snapshot to compare against (the baseline), or baseline:NAME for the "
+                       "docs_run.v1 snapshot of the run a runs baseline points to")
     cmp_p.add_argument("--candidate", required=True,
                        help="Snapshot to compare against the baseline")
     cmp_p.add_argument("--spec", default=None, help="Spec file for regression thresholds")

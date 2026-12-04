@@ -40,6 +40,16 @@ on:
         required: false
         type: string
         default: .agent-eval/repo-eval.yaml
+      scan-fail-on:
+        description: >-
+          Empty keeps `repo scan` report only: a failed claim goes to the job summary and the
+          annotations, and the job passes. `fail` passes `--fail-on fail` to `repo scan`, so the job
+          fails on a failed claim or an incomplete scan, after the summary, the annotations and the
+          report artifact are written. Any other value is refused. Unresolved claims stay report
+          only either way.
+        required: false
+        type: string
+        default: ''
       tasks:
         description: "`changed`, `all`, or task ids separated by spaces or commas (empty: `changed`)"
         required: false
@@ -375,15 +385,22 @@ jobs:
           dokimi-ref: ${{ needs.validate.outputs.dokimi-sha }}
           dokimi-repository: ${{ needs.validate.outputs.package-repository }}
           python-version: '3.13'
-      # Report only: a failing claim does not fail the job (an unreadable
-      # manifest still does). The table lists the failing claims.
+      # Report only by default; `scan-fail-on: fail` makes a failed claim fail the job
+      # (an unreadable manifest fails it either way).
       - name: repo scan
         env:
           MANIFEST: ${{ inputs.manifest }}
+          SCAN_FAIL_ON: ${{ inputs.scan-fail-on }}
         run: |
+          if [ -n "$SCAN_FAIL_ON" ] && [ "$SCAN_FAIL_ON" != fail ]; then
+            echo "::error title=scan-fail-on::scan-fail-on is neither empty nor fail"
+            exit 1
+          fi
+          flags=()
+          if [ "$SCAN_FAIL_ON" = fail ]; then flags+=(--fail-on fail); fi
           status=0
           dokimi repo scan . --manifest "$MANIFEST" --out "$RUNNER_TEMP/repo-readiness.json" \
-            --json > "$RUNNER_TEMP/repo-scan.json" || status=$?
+            --json "${flags[@]}" > "$RUNNER_TEMP/repo-scan.json" || status=$?
           # The claim counts, and each failing claim at its file and line, from the one renderer (#749).
           dokimi report summary "$RUNNER_TEMP/repo-scan.json" >> "$GITHUB_STEP_SUMMARY"
           dokimi report summary "$RUNNER_TEMP/repo-scan.json" --format annotations
@@ -399,7 +416,7 @@ jobs:
           if-no-files-found: ignore
 
   tasks-check:
-    name: repo tasks check ${{ matrix.task }}
+    name: repo tasks check
     needs: validate
     if: needs.validate.outputs.tasks != '[]'
     runs-on: ${{ inputs.runs-on }}

@@ -16,9 +16,11 @@ from dokimi.cli_model_ref import add_model_flag
 from dokimi import cli_flags
 from dokimi.commands.novelty_budget import fresh_partial_destination
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_USAGE
+from dokimi.report.arms_pairs import print_pairs_note, shown_mean
 from dokimi.report.arms_report import ask_summary_lines
 from dokimi.llm import ANSWER_PROVIDERS
-from dokimi.utils import InputError, question_id, read_json_input
+from dokimi.files import InputError, read_json_input
+from dokimi.records import question_id
 from dokimi.write_probe import can_write
 from dokimi.eval.judge import JUDGE_PROVIDERS
 from dokimi.defaults import (
@@ -120,7 +122,7 @@ def cmd_arms_run(args: argparse.Namespace) -> None:
     if output.get("summary", {}).get("per_arm"):
         print("\nSummary (avg aggregate):")
         for arm, stats in output["summary"]["per_arm"].items():
-            avg = stats.get("avg_aggregate")
+            avg = shown_mean(arm, stats, args.baseline_arm)[0]
             delta = stats.get("delta_vs_baseline")
             avg_s = "n/a" if avg is None else f"{avg:.1f}"
             delta_s = "" if (delta is None or arm == args.baseline_arm) else f" (delta {delta:+.1f})"
@@ -128,6 +130,7 @@ def cmd_arms_run(args: argparse.Namespace) -> None:
                 delta_s = f" (delta not computed: {stats['delta_error']})"
             err_s = f" ({stats['errors']} errors)" if stats.get("errors") else ""
             print(f"  {arm:<24} {avg_s}{delta_s}{err_s}")
+        print_pairs_note(output["summary"]["per_arm"], args.baseline_arm)
     _print_ask_block(output)
     _exit_if_terminated(output)
 
@@ -278,11 +281,13 @@ def cmd_arms_plugin_delta(args: argparse.Namespace) -> None:
     from dokimi.eval.plugin_delta import PluginDeltaError, compare_plugin_runs
     from dokimi.records import records
     from dokimi.report.plugin_delta_report import render_plugin_delta_report
+    from dokimi.runs.baseline import resolve_ref
 
+    baseline_path = resolve_ref(args.baseline_json, "arms")
     try:
-        baseline = load_artifact("arms", Path(args.baseline_json))
+        baseline = load_artifact("arms", baseline_path)
         plugin = load_artifact("arms", Path(args.plugin_json))
-        for path, artifact in ((args.baseline_json, baseline), (args.plugin_json, plugin)):
+        for path, artifact in ((baseline_path, baseline), (args.plugin_json, plugin)):
             for section in ("answers", "evaluations"):
                 records(artifact.get(section) or [], source=f"{path} {section}", kind=section)
         output = compare_plugin_runs(baseline, plugin)
@@ -428,7 +433,9 @@ def register(sub, positive_int) -> None:
         help="Compare paired arms artifacts that differ only by plugin set",
     )
     cli_flags.add(plugin_delta_p, "baseline", "--baseline", required=True, dest="baseline_json",
-                  metavar="FILE", help="arms.v1 artifact for the baseline/no-plugin cell")
+                  metavar="baseline:NAME|FILE",
+                  help="arms.v1 artifact for the baseline/no-plugin cell, or baseline:NAME for the "
+                       "arms.v1 artifact of the run a runs baseline points to")
     plugin_delta_p.add_argument(
         "--plugin-json", required=True, dest="plugin_json",
         help="arms.v1 artifact for the plugin-enabled cell",
