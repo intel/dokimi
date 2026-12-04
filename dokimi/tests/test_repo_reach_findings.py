@@ -296,6 +296,13 @@ def test_a_route_through_a_probed_file_keeps_the_missing_finding(tmp_path, monke
     assert "AGENTS.md" in _by(findings, "missing")
 
 
+def test_a_route_past_a_probed_file_that_is_no_root_keeps_the_missing_finding(tmp_path, monkeypatch):
+    """sub/AGENTS.md is probed but no root of its own, so only a walk past the first hop finds the route to AGENTS.md."""
+    _, findings = _findings(tmp_path, monkeypatch, {"CLAUDE.md": "@sub/AGENTS.md\n", "sub/AGENTS.md": "@../AGENTS.md\n",
+                                                    "AGENTS.md": "# a\n", "notes.md": "# n\n"}, mode="claude_only")
+    assert "AGENTS.md" in _by(findings, "missing")
+
+
 def test_a_loaded_file_expected_through_an_unprobed_import_is_still_a_finding(tmp_path, monkeypatch):
     """Only `missing` waits on the import route: a load through it is observed, so it is reported as declared."""
     _, findings = _findings(tmp_path, monkeypatch, {"CLAUDE.md": "@bridge.md\n", "bridge.md": "@AGENTS.md\n",
