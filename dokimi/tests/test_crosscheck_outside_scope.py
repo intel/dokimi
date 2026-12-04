@@ -18,7 +18,7 @@ from tests.growth_timing import GROWTH_LIMIT, growth
 def _resolve_raises_on_loop() -> bool:
     """Whether this interpreter's `Path.resolve()` raises RuntimeError on a symlink loop.
 
-    3.13 stopped raising, and so did later 3.11 and 3.12 patch releases, so the version alone is not the answer.
+    3.13 stopped raising, and so did later 3.11 and 3.12 patch releases, so the version alone is not the answer; the probe replaces the version check.
     """
     with tempfile.TemporaryDirectory() as tmp:
         loop = Path(tmp) / "loop"
