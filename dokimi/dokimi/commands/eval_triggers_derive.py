@@ -15,7 +15,7 @@ import argparse
 import json
 from pathlib import Path
 
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 
 def _derive_all(sources: list[str]) -> tuple[list, int, int, list[str]]:
