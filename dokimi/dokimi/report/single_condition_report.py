@@ -20,11 +20,10 @@ from dokimi.process_io import text_file_bytes
 from dokimi.records import (ASK, BASELINE, CONTEXT, KNOWLEDGE_INTENT, Record, held_conditions, is_knowledge_run,
                             is_single_condition, records)
 from dokimi.report.eval_io import (
-    answers_by_id,
+    answers_for_sidecar,
     answers_from_items,
     difficulty,
     load_eval,
-    sibling_answers_path,
     sidecar_question_text,
     write_qa_json,
 )
@@ -142,14 +141,14 @@ def _report_metadata(data: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _write_qa(eval_path: str, out_path: str, qa_json_out: Optional[str], evals: Sequence[Record],
-              meta: Dict[str, Any], data: Dict[str, Any], cond: str) -> None:
+              meta: Dict[str, Any], data: Dict[str, Any], cond: str, answers_path: Optional[str]) -> None:
     if qa_json_out is None:
         qa_json_out = os.path.splitext(out_path)[0] + ".qa.json"
-    # The artifact's own answers first (an arms artifact keeps them), then the sibling answers file.
+    # The artifact's own answers first (an arms artifact keeps them), then the run's or the sibling answers file.
     if isinstance(data.get("answers"), list):
         answers = answers_from_items(data["answers"], source=eval_path)
     else:
-        answers = answers_by_id(sibling_answers_path(eval_path))
+        answers = answers_for_sidecar(eval_path, answers_path)
 
     def _answer_text(a: Optional[Record]) -> Optional[str]:
         answer = a.answer(cond) if a is not None else None
@@ -189,8 +188,11 @@ def _declared_intent(data: Dict[str, Any]) -> Any:
     return data.get("run_intent", meta.get("run_intent"))
 
 
-def write_eval_report(eval_path: str, out_path: str, qa_json_out: Optional[str] = None) -> str:
-    """``report eval``: the one-condition page for a knowledge run, else :func:`eval_report.generate_report`."""
+def write_eval_report(eval_path: str, out_path: str, qa_json_out: Optional[str] = None,
+                      answers_path: Optional[str] = None) -> str:
+    """``report eval``: the one-condition page for a knowledge run, else :func:`eval_report.generate_report`;
+    ``answers_path`` (a run's answers; ``""``: a run with none to take) in place of the answers file next
+    to ``eval_path``."""
     data = load_eval(eval_path)
     all_evals = records(data["evaluations"], source=eval_path, kind="evaluations")
     evals = [e for e in all_evals if e.expected_outcome != ASK]
@@ -204,7 +206,7 @@ def write_eval_report(eval_path: str, out_path: str, qa_json_out: Optional[str] 
     elif is_single_condition(all_evals) and is_knowledge_run(all_evals, data):
         cond = held[0]
     else:
-        return generate_report(eval_path, out_path, qa_json_out)
+        return generate_report(eval_path, out_path, qa_json_out, answers_path)
     meta = _report_metadata(data)
     library = os.path.basename(eval_path).replace(".json", "")
     generated = datetime.now(tz=timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
@@ -213,7 +215,7 @@ def write_eval_report(eval_path: str, out_path: str, qa_json_out: Optional[str] 
     if directory:
         os.makedirs(directory, exist_ok=True)
     write_bytes_in_place_or_atomic(out_path, text_file_bytes(text))
-    _write_qa(eval_path, out_path, qa_json_out, all_evals, meta, data, cond)
+    _write_qa(eval_path, out_path, qa_json_out, all_evals, meta, data, cond, answers_path)
     scored = [s for s in (q.score(cond) for q in evals) if s is not None]
     print(f"✅ Report written to: {out_path}")
     print(f"   Questions: {len(evals)} ({len(scored)} scored), one condition: {cond}, "
