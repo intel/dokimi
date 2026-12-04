@@ -175,6 +175,24 @@ def test_release_page_opening_accepts_metadata_before_html_title(tmp_path, spec,
     assert checks(spec, tmp_path)["actions"]["4"] == "PASS"
 
 
+@pytest.mark.parametrize("hidden", [
+    "<p hidden>Old text.</p>",
+    "<section hidden><section><p>Old text.</p></section><p>Old text.</p></section>",
+    '<p hidden="until-found">Old text.</p>',
+    "<br hidden>",
+])
+def test_release_page_opening_excludes_hidden_html_and_reads_visible_siblings(tmp_path, spec, hidden):
+    spec["quickstart"]["workaround"] = True
+    spec["retirements"] = []
+    spec["pages"][0]["source"] = "guide.html"
+    (tmp_path / "guide.html").write_text(
+        f"<title>Quick start</title>{hidden}<p>Install example now.</p>", encoding="utf-8",
+    )
+    assert checks(spec, tmp_path)["actions"]["4"] == "PASS"
+    spec["pages"][0]["lead"] = ["Old text"]
+    assert checks(spec, tmp_path)["actions"]["4"] == "FAIL"
+
+
 def test_markdown_page_lead_reads_formatted_text_within_opening_limit():
     page = (
         "---\nauthor: Example\n---\n# Quick **start**\n\n"

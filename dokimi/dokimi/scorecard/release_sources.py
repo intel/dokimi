@@ -141,6 +141,7 @@ def _read_local_source(path: Path) -> str:
 class _Lead(HTMLParser):
     _IGNORED = {"header", "nav", "aside", "footer", "svg"} | _HTML_EMBEDDABLE_HEAD
     _TEXT = {"h1", "h2", "h3", "p", "pre", "li"}
+    _VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"}
 
     def __init__(self):
         super().__init__()
@@ -152,20 +153,29 @@ class _Lead(HTMLParser):
         self._in_body: bool | None = None  # None until the explicit or implicit body starts.
         self._found_title = False
 
-    def handle_starttag(self, tag: str, attrs) -> None:
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if self._in_body is None and tag not in _HTML_HEAD_TAGS and not self._skip:
             self._in_head = False
             self._in_body = True
-        if tag in self._IGNORED:
-            self._skip.append(tag)
-        elif self._skip:
+        if self._skip_start(tag, attrs):
             return
-        elif tag == "title" and self._in_head and not self._found_title:
+        if tag == "title" and self._in_head and not self._found_title:
             self._found_title = True
             self._active = tag
         elif tag in self._TEXT and self._in_body:
             self._active = tag
             self.parts.append("")
+
+    def _skip_start(self, tag: str, attrs: list[tuple[str, str | None]]) -> bool:
+        if self._skip:
+            if tag == self._skip[-1]:
+                self._skip.append(tag)
+            return True
+        if tag not in self._IGNORED and not any(name == "hidden" for name, _ in attrs):
+            return False
+        if tag not in self._VOID:
+            self._skip.append(tag)
+        return True
 
     def handle_endtag(self, tag: str) -> None:
         if self._skip:
