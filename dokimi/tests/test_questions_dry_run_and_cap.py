@@ -173,6 +173,14 @@ def test_review_dry_run_honours_limit(tmp_path, monkeypatch, capsys, no_client, 
     assert "Estimate: 3 model calls" in capsys.readouterr().out
 
 
+def test_review_dry_run_reports_both_cap_stop_exit_codes(tmp_path, monkeypatch, capsys, no_client, priced):
+    assert _cli(monkeypatch, "eval", "questions", "review", "--questions", str(_questions(tmp_path)),
+                "--product", "oneTBB", "--dry-run", "--max-usd", "5") == 0
+    text = capsys.readouterr().out
+    assert "exits 3 with saved reviews" in text
+    assert "exits 1 before any review is saved" in text
+
+
 def test_review_max_usd_refuses_before_any_client(tmp_path, monkeypatch, capsys, no_client, priced):
     priced["price"] = 1.0  # nine calls, $9.00, over a $5 cap
     assert _cli(monkeypatch, "eval", "questions", "review", "--questions", str(_questions(tmp_path)),

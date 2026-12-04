@@ -116,7 +116,9 @@ def cmd_questions_panel_review(args: argparse.Namespace) -> None:
     verdict = spend_preview.gate(lambda: reviewer.review_prompts(questions, args.product, args.limit),
                                  model=args.model,
                                  provider=args.provider, reply_tokens=REVIEW_REPLY_TOKENS,
-                                 dry_run=args.dry_run, max_usd=args.max_usd)
+                                 dry_run=args.dry_run, max_usd=args.max_usd,
+                                 mid_run_stop_note=f"a stop mid-run exits {EXIT_INCONCLUSIVE} with saved reviews "
+                                                   f"or exits {EXIT_FAILURE} before any review is saved")
     if verdict == spend_preview.DRY:
         return
     if verdict == spend_preview.REFUSED:
