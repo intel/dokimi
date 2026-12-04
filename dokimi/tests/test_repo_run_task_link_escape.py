@@ -176,6 +176,7 @@ def test_external_task_file_symlink_is_not_unlinked_through_directory_symlink(tm
     with pytest.raises(TaskPathEscapeError, match="path escapes the repository"):
         load_tasks(content, manifest, ["fix_add"], check_keys=False)
 
+    assert task_dir.is_symlink()
     assert external_task.is_symlink()
     assert external_task.resolve() == payload.resolve()
     assert payload.read_text(encoding="utf-8") == "{}"
