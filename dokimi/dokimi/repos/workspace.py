@@ -59,8 +59,8 @@ from .guidance_arms import GUIDANCE_SKILL_DESCRIPTION, _apply_as_skill, _apply_f
 from .guidance_format import FORMATS
 from .guidance_history import arm_rev_history, record_imports
 from .harness_profile import HarnessProfile
-from .manifest import RepoManifest, is_within, match_glob
-from .overlay_paths import overlay_targets, path_hits, supplies_a_file
+from .manifest import RepoManifest, is_within, match_glob, task_key_problems
+from .overlay_paths import check_removable, overlay_targets, path_hits, supplies_a_file
 from .overlays import overlay_names, overlay_of
 from .skill_dirs import only_empty_dirs
 from .source import (GitTree, RepoSource, RepoTree, SourceError, cache_path, clone_once, default_cache_dir,
@@ -202,7 +202,7 @@ def pin_arm(arm: Arm, git_dir: Path, fetch: bool = False, worktree_dir: Path | N
     # For refs like HEAD that differ per worktree, use the worktree dir if available
     work_dir = worktree_dir or git_dir
     proc = process.git("-C", str(work_dir), "rev-parse", "--verify", "--quiet", f"{arm.rev}^{{commit}}",
-                       timeout=_GIT_TIMEOUT_S)
+                       timeout=_GIT_TIMEOUT_S, env=process.git_env_unpinned())
     if proc.timed_out:
         raise PrepError(f"git rev-parse: timed out after {_GIT_TIMEOUT_S} seconds")
     sha = proc.stdout.strip() if proc.ok else ""
@@ -257,9 +257,10 @@ class Task:
         return parse_useful(self.raw.get("useful"))
 
 
-def load_tasks(content_dir: Path, manifest: RepoManifest, ids: list[str] | None = None) -> list[Task]:
+def load_tasks(content_dir: Path, manifest: RepoManifest, ids: list[str] | None = None, *, check_keys: bool = True) -> list[Task]:
     """Tasks of the exported eval dir; ``ids`` selects (and must name existing tasks).
 
+    A task.json failing the required-key rule of ``eval check`` is a ``PrepError`` (#1301) unless ``check_keys=False``.
     No task at all is refused: a check or run over none would report 0/0 as a pass."""
     eval_dir, tasks = manifest.run_paths()
     tasks_dir = content_dir / PurePosixPath(tasks).relative_to(eval_dir)
@@ -270,7 +271,12 @@ def load_tasks(content_dir: Path, manifest: RepoManifest, ids: list[str] | None 
     missing = [t for t in wanted if t not in found]
     if missing:
         raise PrepError(f"no such task(s) under {manifest.tasks}: {', '.join(missing)}")
-    return [Task(t, _read_task_json(found[t], f"{manifest.tasks}/{t}/task.json"), found[t].parent) for t in wanted]
+    raws = {t: _read_task_json(found[t], f"{manifest.tasks}/{t}/task.json") for t in wanted}
+    for t, raw in (raws.items() if check_keys else ()):  # the checks of `eval check --schema-only`, before a cell depends on them (#1301)
+        problems = task_key_problems(raw, t) if isinstance(raw, dict) else ["must be a JSON object"]
+        if problems:
+            raise PrepError(f"{manifest.tasks}/{t}/task.json: {'; '.join(problems)}")
+    return [Task(t, raws[t], found[t].parent) for t in wanted]
 
 
 def _read_task_json(path: Path, shown: str) -> Any:
@@ -608,15 +614,6 @@ def _refuse_dangling(ws: Path, tracked: list[str], listed: set[str], gone: set[P
                             "the base would dangle")
 
 
-def _check_removable(ws: Path, targets: dict[Path, str]) -> None:
-    """Refuse a removal that leaves the base without a file, or that would remove a directory."""
-    if not supplies_a_file(ws, "AGENTS.md"):  # the base is kept too, so it must supply a file as well
-        raise PrepError("guidance:overlay: AGENTS.md does not resolve to a usable file in the workspace")
-    for canon, rel in targets.items():  # all checks before the first unlink: a refusal leaves the workspace as it was
-        if canon.is_dir() and not canon.is_symlink():
-            raise PrepError(f"guidance:overlay: {rel} is a directory, not an overlay file")
-
-
 def _apply_overlay(ws: Path, tracked: list[str], own: str) -> tuple[list[str], dict[str, Any]]:
     """Remove the overlays of other agents, keeping the base ``AGENTS.md`` and the ``own`` overlay; refused without
     either (the arm's cell would be the base alone, or an overlay with no base to sit beside)."""
@@ -625,7 +622,7 @@ def _apply_overlay(ws: Path, tracked: list[str], own: str) -> tuple[list[str], d
     targets = overlay_targets(ws, listed)
     if targets:  # the walk is only needed when some overlay is removed
         _refuse_dangling(ws, tracked, set(listed), set(targets))
-    _check_removable(ws, targets)
+    check_removable(ws, targets)
     # Each canonical path has real directories only as its parents, so removing one leaves the others valid, whatever
     # order the aliases sort in (a name under a link is unlinked by its canonical path, not through the link)
     for canon in targets:
@@ -734,7 +731,8 @@ def _has_commit(git_dir: Path, sha: str) -> bool:
 
 
 def _has_object(git_dir: Path, rev: str) -> bool:
-    proc = process.git("-C", str(git_dir), "cat-file", "-e", rev, timeout=_GIT_TIMEOUT_S)
+    proc = process.git("-C", str(git_dir), "cat-file", "-e", rev, timeout=_GIT_TIMEOUT_S,
+                       env=process.git_env_unpinned())
     if proc.timed_out:  # a hang is not an answer: "absent" would trigger a fetch or a wrong "not in tree"
         raise PrepError(f"git cat-file: timed out after {_GIT_TIMEOUT_S} seconds")
     return proc.ok
@@ -763,9 +761,11 @@ def _run(argv: list[str], env: dict[str, str] | None = None, check: bool = True)
 
 
 def _run_proc(argv: list[str], env: dict[str, str] | None = None, check: bool = True) -> process.Completed:
-    """``argv`` (a git command) with exactly ``env``, or the caller's env when it is ``None``
-    (a clone or fetch needs its credential helpers); git never prompts either way. :func:`_run` gives its stdout."""
-    policy = process.GIT_ENV if env is None else process.Env.only((), {**env, "GIT_TERMINAL_PROMPT": "0"})
+    """``argv`` (a git command) with exactly ``env``, or the caller's env without the repository overrides
+    when it is ``None`` (a clone or fetch needs its credential helpers); git never prompts either way.
+    :func:`_run` gives its stdout."""
+    policy = (process.git_env_unpinned() if env is None
+              else process.Env.only((), {**env, "GIT_TERMINAL_PROMPT": "0"}))
     try:
         proc = process.run(argv, env=policy, timeout=_GIT_TIMEOUT_S, capture_limit=None)  # e.g. ls-files
     except OSError as exc:

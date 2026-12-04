@@ -30,6 +30,7 @@ import yaml
 
 from dokimi.artifacts import schema_errors
 from dokimi.measure import SCORE_BOUND, as_float, is_finite
+from dokimi.pattern_glob import match_posix_glob as match_glob
 from dokimi.provenance import ProvenanceError, parse_provenance, parse_version
 
 from .graders import DATA_FILES, NAMES as BUILTIN_NAMES, PREFIX as BUILTIN_PREFIX, TASK_PROBLEMS
@@ -533,36 +534,6 @@ def _check_tasks(tree: RepoTree, manifest: RepoManifest, files: list[str], repor
         _check_task(tree, task_dir, report)
 
 
-def match_glob(pattern: str, path: str) -> bool:
-    """Match a root-relative POSIX path against a ``**``-aware glob.
-
-    ``*`` and ``?`` stay inside one path segment; ``**/`` matches zero or more
-    directories, so ``**/AGENTS.md`` also matches a root ``AGENTS.md``.
-    """
-    return _glob_regex(pattern).fullmatch(path) is not None
-
-
-def _glob_regex(pattern: str) -> re.Pattern[str]:
-    out, i = [], 0
-    while i < len(pattern):
-        if pattern.startswith("**/", i):
-            out.append("(?:.*/)?")
-            i += 3
-        elif pattern.startswith("**", i):
-            out.append(".*")
-            i += 2
-        elif pattern[i] == "*":
-            out.append("[^/]*")
-            i += 1
-        elif pattern[i] == "?":
-            out.append("[^/]")
-            i += 1
-        else:
-            out.append(re.escape(pattern[i]))
-            i += 1
-    return re.compile("".join(out))
-
-
 def _expected_skill_problems(raw: dict) -> list[str]:
     expected = raw.get("expected_skill")
     if expected is not None and not (isinstance(expected, str) and expected and "/" not in expected):
@@ -578,6 +549,16 @@ def _read_task_json(tree: RepoTree, where: str) -> tuple[Any, str]:
         return None, f"not valid JSON: {exc}"
     except (OSError, SourceArgumentError, _NoSuchPath) as exc:  # a link that loops, names a directory or nothing (also past an absent directory), or leaves the tree; a failed git show is raised
         return None, f"cannot read task.json: {exc}"
+
+
+def task_key_problems(raw: dict[str, Any], name: str) -> list[str]:
+    """What is wrong with the required keys of a ``task.json`` in the directory ``name``: one rule for
+    ``eval check`` and for ``repo run`` (#1301)."""
+    problems = [f"missing or empty required key '{k}'" for k in TASK_REQUIRED
+                if not isinstance(raw.get(k), str) or not raw[k].strip()]
+    if isinstance(raw.get("id"), str) and raw["id"] != name:
+        problems.append(f"id {raw['id']!r} does not equal the directory name {name!r}")
+    return problems
 
 
 def _patch_file_problem(tree: RepoTree, task_dir: str, patch: str) -> tuple[str, bool] | None:
@@ -615,10 +596,7 @@ def _check_task(tree: RepoTree, task_dir: str, report: RepoCheckReport) -> None:
     if not isinstance(raw, dict):
         report.errors.append(f"{where}: must be a JSON object")
         return
-    problems = [f"missing or empty required key '{k}'" for k in TASK_REQUIRED
-                if not isinstance(raw.get(k), str) or not raw[k].strip()]
-    if isinstance(raw.get("id"), str) and raw["id"] != name:
-        problems.append(f"id {raw['id']!r} does not equal the directory name {name!r}")
+    problems = task_key_problems(raw, name)
 
     if "setup_patch" in raw and "setup_patches" in raw:
         problems.append("give setup_patch or setup_patches, not both")
