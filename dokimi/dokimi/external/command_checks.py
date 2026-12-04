@@ -45,8 +45,8 @@ from typing import Iterator
 from dokimi.code_spans import CodeSpan
 from dokimi.skills.loader import VENDORED_DIR_NAMES
 
-from .command_words import _tokens, _words
 from .command_dirs import cwd_at, cwds, join_dir, provided
+from .command_words import _tokens, _words
 from .command_shell import BLOCK_END, PIPE_TO, SHELL_SCRIPT, SPAN_END, ShellScan, directory_changes, without_printed
 from .lookalikes import readings
 from .skill_markdown import code_spans
@@ -472,7 +472,7 @@ def _unpinned_dlx(head: str | None, rest: str, raw_head: str | None = None, raw_
 
 def _npx_installs(
     code: str, own: frozenset[str], scan: ShellScan, track: tuple[list[int], list[str | None]],
-    installs: list[tuple[int, str | None, set[str]]],
+    installs: list[tuple[int, str | None, set[str]]], raw: str | None = None,
 ) -> Iterator[tuple[int, str, int, list[str]]]:
     """Apply the local-bin exemption before a directory change, outside shell script input."""
     changes = directory_changes(code, scan) if own else iter(())

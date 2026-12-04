@@ -170,3 +170,20 @@ def test_a_fullwidth_pnpm_dlx_package_is_a_distinct_install(second):
     text = "pnpm dlx eslint\n" + second.format(name=name) + "\n"
     found = _findings_in([("run.sh", text)])
     assert any(code == "install-unpinned" and f"pnpm eslint, pnpm {name}" in msg for code, msg in found)
+
+
+def test_a_look_alike_name_after_a_very_long_quoted_option_value_is_a_distinct_install():
+    """#1303: a word is tracked to its spelling however long the command's text is."""
+    long_value = "x" * 6400
+    text = f'pip install requests\npip install --index-url "https://example.org/simple?q={long_value}" rеquests\n'
+    found = [msg for code, msg in _findings_in([("run.sh", text)]) if code == "install-unpinned"]
+    assert len(found) == 1 and found[0].startswith("2 installs") and "pip requests, pip rеquests" in found[0]
+
+
+def test_a_fullwidth_comma_before_a_name_is_trimmed_from_its_label():
+    """#1303: the comma is cut from the name as written too, so the label keeps all of the name."""
+    text = "npm install lodash\nnpm install ，lodash\n"
+    found = [msg for code, msg in _findings_in([("run.sh", text)]) if code == "install-unpinned"]
+    assert len(found) == 1 and found[0].startswith("1 install ") and "，" not in found[0]
+    assert "npm lodash" in found[0]
+
