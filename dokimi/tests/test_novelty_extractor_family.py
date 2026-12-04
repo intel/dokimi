@@ -34,6 +34,10 @@ def _relation(extractor_model: str, judge: LLMClient, extractor_provider: str = 
     ("gpt-6.1-sol", "openai"),
     ("openai/gpt-6.1-sol", "openai"),
     ("gemini-3-pro", "google"),
+    ("mixtral-8x7b", "mistral"),
+    ("o3-mini", "openai"),
+    ("openai/meta-llama/Llama-3.1-8B", "meta"),
+    ("magnum-opus-7b", None),
     ("my-local-model", None),
     (None, None),
 ])
@@ -66,6 +70,14 @@ def test_two_sizes_or_two_organizations_of_one_model_are_two_models():
 def test_different_vendors_are_not_flagged():
     relation = _relation("claude-haiku-5-5", _judge("gpt-6.1-sol", provider="openai"))
     assert relation["same_model"] is False
+    assert relation["same_vendor"] is False
+
+
+def test_the_extractor_vendor_follows_the_provenance_rule():
+    from dokimi.model_names import vendor_of as provenance_vendor
+
+    relation = _relation("magnum-opus-7b", _judge("claude-sonnet-5-5"))
+    assert provenance_vendor("magnum-opus-7b") == "unknown"
     assert relation["same_vendor"] is False
 
 

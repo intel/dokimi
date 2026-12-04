@@ -22,7 +22,11 @@ RISKY_COMMAND_CODES = ("pipe-to-shell", "permission-bypass-flag")
 
 def is_unrestricted(pattern: Optional[str]) -> bool:
     """Whether a ``Bash`` entry with this ``(pattern)`` (None: no pattern) allows every command."""
-    return pattern is None or pattern.strip() in UNRESTRICTED_BASH_PATTERNS
+    if pattern is None or pattern.strip() in UNRESTRICTED_BASH_PATTERNS:
+        return True
+    # a pattern of only ``*``, ``:`` and blanks that holds a ``*`` matches every command too (``***``, ``*:*:*``)
+    bare = "".join(pattern.split())
+    return "*" in bare and not bare.strip("*:")
 
 
 def _group_end(value: str, start: int, quotes: bool = True) -> Optional[int]:

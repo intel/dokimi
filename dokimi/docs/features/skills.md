@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 
 [Feature tree](README.md) · [Detailed guide](../skill-novelty.md)
 
-Each card describes one capability. Images use fictional tasks and simplified document excerpts; they are explanations, not captured product screens, runnable configurations or benchmark evidence. Each image shows its own card; Open PR and Research images carry a badge saying so.
+Which part of a long skill earns its tokens? Probe what the model already knows, trace the changed answers to passages and test a shorter draft.
 
 <a id="07-what-did-the-skill-teach"></a>
 <a id="08-find-the-useful-passages"></a>

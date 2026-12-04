@@ -15,13 +15,21 @@ SPDX-License-Identifier: Apache-2.0
 
 # Content novelty: what does this skill actually *add*?
 
-The arm comparison answers *does this artifact help?* This layer answers the two questions an author
-asks next: **which parts of it help, and which parts are the model repeating back to you?**
+Before editing a long skill, find one passage worth investigating. Dokimi asks a model the same question with and without the skill, grades both answers, and traces the probe back to the passage that supplied it.
 
-Both matter because a skill is not homogeneous. Measured on 33 skills (see
-[skill-novelty-evidence.md](skill-novelty-evidence.md)): for `claude-opus-5`, **70% of what a skill
-says is something the model already produces unprompted**, 21% is genuinely new, and 2% is knowledge
-the model had and the skill destroyed. A single delta cannot separate those three.
+## Plan a first measurement
+
+From the `dokimi/` project directory in a source checkout, estimate a run on the bundled `fastcontext` skill. This step needs no provider credentials.
+
+```bash
+python cli.py skill novelty analyze --artifact skill:data/skills/fastcontext --tier triage --include-resources --dry-run
+```
+
+Read `estimate.paired_probes` for the planned comparisons and `estimate.by_role` for the calls the extractor, answerer and judge would make. The triage tier samples claims and skips shortening. If the estimate fits your budget, [configure the measurement and its spending cap](skill-novelty-walkthrough.md). Once you have graded answers, use [the four outcomes](#the-four-outcomes) to choose a passage. For a degraded answer, inspect the question, both answers and the source wording before proposing an edit. Re-run the same probes on the revision and check important edits on representative tasks.
+
+## Read a measured example
+
+In the 33-skill prototype study, `claude-opus-5` received a passing grade both with and without the skill on **70.0% of 573 paired probes** under lenient grading. Under strict grading that share was **21.6%** on the same probes. The grading rule changes which answers count as already known, so retain the model, probe set and rule when quoting a result. [Study data and grading definitions](skill-novelty-evidence.md#3-what-the-skill-added).
 
 ```mermaid
 flowchart LR
@@ -286,9 +294,8 @@ Anthropic directly and prints a warning. The same applies to `openai/MODEL`.
 
 `analyze` checks the extractor against the judge before it spends anything; `probe` checks the
 model that wrote the saved answer key (the atoms file's `extractor`) against the judge. The same model,
-or two models of one vendor family (the vendor is read off the model id: `claude`, `sonnet`,
-`haiku`, `opus` and `anthropic` are one family; `gpt` and `openai` another; `gemini` and
-`mistral` likewise; `grok` and `xai` another), prints a `WARNING` on stderr. The vendor is read off the name, so a model
+or two models of one vendor family (the vendor is read off the model id by the same prefix rule as
+`answerer_vendor` in the `provenance` block below), prints a `WARNING` on stderr. The vendor is read off the name, so a model
 served locally under a vendor's name (`gpt-oss-120b` is OpenAI's) counts as that vendor; ids that
 name no known vendor never match. `analyze` records the result in the artifact's
 `run_config.extractor_judge` (`extractor`, `judge`, `same_model`, `same_vendor`); `probe`
@@ -307,10 +314,10 @@ python cli.py skill novelty analyze --artifact skill:path/to/skill \
 ```
 
 With two vendors available, one role must share a family with another. Keep the judge and the
-extractor apart, since the judge grades against the extractor's key. The answerer may share a
-family with one of them, and the warning does not check that; say so when you quote the numbers.
-A third family keeps all three apart. Changing the extractor changes the atoms, so compare
-only cells that name the same extractor.
+extractor apart, since the judge grades against the extractor's key. In this example, `analyze`
+warns that the answerer and extractor share a vendor. Report that pairing when you quote the
+numbers. A third family keeps all three apart. Changing the extractor changes the atoms, so
+compare only cells that name the same extractor.
 
 ### On signed-in CLIs: `--cli-preset claude`
 
@@ -1254,10 +1261,14 @@ number can be traced to what produced it:
 - `dokimi_version`, and `git_commit` when dokimi runs from a git checkout (`null` otherwise).
 - `artifact_digest` (the measured text's `ref_digest`) and `prompts_sha256`.
 - `answerer_model`, `judge_model` and `context_framing`.
-- `answerer_vendor` and `judge_vendor`, read off the model id (`claude`/`anthropic`, `gpt`/`openai`,
-  `grok`/`xai`, `gemini`/`google`, `nemotron`/`nvidia`, `llama`/`meta`, else `unknown`), and
-  `same_vendor`. A judge of the answerer's vendor is not refused, as the same model is
-  (`--allow-self-judge`); it is warned about on stderr and, in `analyze`, in `warnings`.
+- `answerer_vendor` and `judge_vendor`, read from recognized prefixes in the model name
+  (`claude`/`anthropic`, `gpt`/`chatgpt`/`ft:gpt`/`openai`, `grok`/`xai`, `gemini`/`gemma`/`google`,
+  `nemotron`/`nvidia`, `llama`/`codellama`/`meta`, `mistral`/`codestral`/`ministral`/`mixtral`/`open-mistral`/
+  `open-mixtral`/`devstral`/`pixtral`/`magistral`) or a standalone Claude CLI alias. A Hub
+  organization alone supplies no vendor. The fields use `unknown` when the name gives no match.
+  `same_vendor` is true when both models match the same vendor. A same-vendor judge triggers a
+  warning on stderr and, in `analyze`, in `warnings`. A same-model judge still requires
+  `--allow-self-judge`.
 
 `--judge2 MODEL` regrades a seeded `--judge2-frac` share (default 0.15) of the graded runs with a
 second judge (`--judge2-provider`, default the judge's provider) and writes `judge2`:

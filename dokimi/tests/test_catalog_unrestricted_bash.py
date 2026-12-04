@@ -166,3 +166,15 @@ def test_skill_check_strict_help_names_the_unrestricted_bash_gate():
     check = subparser(subparser(build_parser(), "skill"), "check")
     [strict] = [a for a in check._actions if "--strict" in a.option_strings]
     assert "unrestricted Bash" in strict.help
+
+
+@pytest.mark.parametrize("pattern", ["***", "*:*:*", ":*:*", "* :*", "**:*", "*:**"])
+def test_a_wildcard_only_bash_pattern_is_unrestricted(pattern):
+    """#1303: a pattern of only ``*``, ``:`` and blanks that holds a ``*`` matches every command."""
+    assert _unrestricted_bash(f"Bash({pattern})")
+
+
+@pytest.mark.parametrize("pattern", [":", ": :", "*.py", "ls *", "git:*", "*:git"])
+def test_a_scoped_bash_pattern_is_not_unrestricted(pattern):
+    """#1303: a colon alone, or a pattern with any other character, is scoped."""
+    assert not _unrestricted_bash(f"Bash({pattern})")

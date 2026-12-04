@@ -626,6 +626,21 @@ def _save_artifact_or_exit(kind: str, payload: dict, path: Path) -> None:
         sys.exit(EXIT_USAGE)
 
 
+def _save_artifact_or_raise(kind: str, payload: dict, path: Path) -> None:
+    """``save_artifact``, or an ``OSError`` naming ``path`` when it cannot be written."""
+    from dokimi.artifacts import save_artifact
+
+    try:
+        save_artifact(kind, payload, path)
+    except OSError as exc:
+        raise OSError(f"cannot write {path}: {exc}") from exc
+
+
+def pipeline_checkpoint(answers_path: Path) -> _Partial:
+    """The checkpoint of ``evaluate``/``benchmark``'s answers file: a failed save fails that run, not the process."""
+    return _Partial(answers_path, exit_on_error=False)
+
+
 class _Partial:
     """The file a run keeps its answered questions in until it saves *out_json* whole (#228 step 4).
 
@@ -634,8 +649,10 @@ class _Partial:
     passes over the files the cells before it finished, and a run running at the same time takes another name.
     """
 
-    def __init__(self, out_json: Path) -> None:
+    def __init__(self, out_json: Path, *, exit_on_error: bool = True) -> None:
         self.out_json = out_json
+        # False for a caller that goes on after a failed run (benchmark batch): a failed save raises OSError.
+        self.exit_on_error = exit_on_error
         self._path: Path | None = None
         self._created = False
         self.recorded = 0
@@ -677,7 +694,11 @@ class _Partial:
         if self.failed:  # the run is stopping on the first failure: the questions still in flight add no message
             return
         try:
-            _save_artifact_or_exit("arms", output, self._reserve())
+            path = self._reserve()
+            if self.exit_on_error:
+                _save_artifact_or_exit("arms", output, path)
+            else:
+                _save_artifact_or_raise("arms", output, path)
         except BaseException:
             self.failed = True
             if self._created and not self.recorded:  # the empty file the reservation made holds nothing
