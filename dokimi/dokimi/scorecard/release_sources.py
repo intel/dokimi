@@ -11,6 +11,7 @@ import re
 import stat
 from collections.abc import Iterator
 from html.parser import HTMLParser
+from itertools import islice
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -20,7 +21,7 @@ from markdown_it import MarkdownIt
 
 _SOURCE_LIMIT = 4 * 1024 * 1024
 _SOURCE_TIMEOUT = 20.0
-_MARKDOWN = MarkdownIt("commonmark")
+_MARKDOWN = MarkdownIt("commonmark", {"inline_definitions": True})
 _HTML_EMBEDDABLE_HEAD = {"noscript", "script", "style", "template"}
 _HTML_HEAD_TAGS = {"html", "head", "title", "base", "link", "meta"} | _HTML_EMBEDDABLE_HEAD
 _HTML_DOCUMENT_STARTS = _HTML_HEAD_TAGS | {"body", "!doctype"}
@@ -191,15 +192,7 @@ def page_lead(content: str, lines: int = 5) -> tuple[str, str]:
     visible = re.sub(r"<!--.*?(?:-->|$)", "", content.lstrip("\ufeff"), flags=re.S)
     if (html_lead := _html_lead(content, _opening_tag(visible), lines)) is not None:
         return html_lead
-    text = [line.strip() for line in visible.splitlines() if line.strip()]
-    if text and text[0] == "---" and "---" in text[1:]:
-        text = text[text.index("---", 1) + 1:]
-    title = text[0].lstrip("# ") if text else ""
-    opening = " ".join(text[1:lines + 1])
-    env: dict[str, Any] = {}
-    if "[" in title or "[" in opening:
-        _MARKDOWN.parse(visible, env)  # Reference definitions can be below the opening.
-    return _inline_text(title, env), _inline_text(opening, env)
+    return _markdown_lead(visible, lines)
 
 
 def _opening_tag(content: str) -> str:
@@ -216,6 +209,29 @@ def _html_lead(content: str, tag: str, lines: int) -> tuple[str, str] | None:
         return None  # These blocks can also appear at the start of Markdown.
     opening = " ".join([part for part in page.parts if part.strip()][:lines])
     return " ".join(page.title.split()), " ".join(opening.split())
+
+
+def _markdown_lead(content: str, lines: int) -> tuple[str, str]:
+    source = _without_front_matter(content.splitlines())
+    env: dict[str, Any] = {}
+    hidden: set[int] = set()
+    for token in _MARKDOWN.parse("\n".join(source), env):
+        head_block = token.type == "html_block" and _opening_tag(token.content) in _HTML_EMBEDDABLE_HEAD
+        if token.map is not None and (token.type == "definition" or head_block):
+            hidden.update(range(*token.map))
+    nonempty = ((index, line.strip()) for index, line in enumerate(source) if line.strip())
+    title = next((line for index, line in nonempty if index not in hidden), "").lstrip("# ")
+    opening = " ".join(line for index, line in islice(nonempty, lines) if index not in hidden)
+    return _inline_text(title, env), _inline_text(opening, env)
+
+
+def _without_front_matter(source: list[str]) -> list[str]:
+    start = next((i for i, line in enumerate(source) if line.strip()), len(source))
+    if start < len(source) and source[start].strip() == "---":
+        for end in range(start + 1, len(source)):
+            if source[end].strip() == "---":
+                return source[end + 1:]
+    return source
 
 
 def _inline_text(line: str, env: dict[str, Any]) -> str:

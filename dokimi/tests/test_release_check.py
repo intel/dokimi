@@ -191,6 +191,31 @@ def test_markdown_page_lead_resolves_references_below_opening_limit():
     assert page_lead(page, lines=1) == ("Quick start", "Install example now.")
 
 
+@pytest.mark.parametrize(("definition", "limit"), [
+    ("[guide]: /hidden-destination", 2),
+    ('[guide]:\n  /hidden-destination\n  "Hidden link title"', 4),
+    ("[guide]: /hidden-destination\n[guide]: /hidden-destination-again", 3),
+])
+def test_release_page_opening_hides_reference_definitions_inside_limit(tmp_path, spec, definition, limit):
+    spec["quickstart"]["workaround"] = True
+    spec["retirements"] = []
+    page = spec["pages"][0]
+    page["lead_lines"] = limit
+    (tmp_path / "guide.md").write_text(
+        f"# Quick start\n\nInstall [example][guide] now.\n\n{definition}\n\nOutside the opening.",
+        encoding="utf-8",
+    )
+    assert checks(spec, tmp_path)["actions"]["4"] == "PASS"
+    for hidden_text in ("hidden-destination", "Hidden link title", "Outside the opening"):
+        page["lead"] = [hidden_text]
+        assert checks(spec, tmp_path)["actions"]["4"] == "FAIL"
+
+
+def test_style_block_before_markdown_heading_stays_markdown():
+    page = "<style>p { color: red }</style>\n\n# Quick start\n\nInstall example now."
+    assert page_lead(page, lines=1) == ("Quick start", "Install example now.")
+
+
 def test_listing_proxy_failure_is_inconclusive(tmp_path, spec, monkeypatch):
     spec["quickstart"]["workaround"] = True
     spec["retirements"] = []
