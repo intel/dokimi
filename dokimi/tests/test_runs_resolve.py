@@ -16,9 +16,9 @@ import pytest
 
 from dokimi import cli
 from dokimi.artifacts import RUN_ID_ENV, save_artifact
+from dokimi.files import InputError
 from dokimi.runs.resolve import resolve, resolve_with
 from dokimi.runs.rundir import Status, open_run
-from dokimi.utils import InputError
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "artifacts"
 

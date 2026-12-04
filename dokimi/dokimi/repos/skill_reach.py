@@ -79,6 +79,7 @@ from .events import convert
 from .harness_profile import HarnessProfile
 from .reach import ANCESTOR_GUARD, ReachError, check_ancestors, prose_words
 from .runner import SUPPORT_HOST
+from .sign_in import checked_version
 from .transcript import Transcript
 
 CATALOGUE = Path(__file__).with_name("skill_fixtures.yaml")
@@ -451,7 +452,8 @@ def run_skill_reach(
         for scenario_cwd in {c.cwd for c in cases if c.cwd}:
             (roots["project"] / scenario_cwd).mkdir(parents=True, exist_ok=True)
         _git_init(roots["project"])
-        version = profile.version(child_env(profile, base / "cfg-version", roots["home"]), bin_path)
+        version = checked_version(profile, child_env(profile, base / "cfg-version", roots["home"]), model, bin_path,
+                                  timeout_s, config_dir=base / "cfg-version", cwd=roots["project"])
         trace_dir = _trace_dir(out_dir)
         known = {p.token for p in fixture.placed} | {p.body_token for p in fixture.placed}
         rows, records = [], []
