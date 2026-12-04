@@ -156,6 +156,8 @@ class _Lead(HTMLParser):
         self.title = ""
         self.parts: list[str] = []
         self._inline = inline
+        self._inline_at_boundary = False
+        self._inline_previous_prose = False
         self._skip: list[str] = []
         self._active: str | None = None
         self._in_head = True  # HTML permits the opening <head> tag to be omitted.
@@ -167,9 +169,12 @@ class _Lead(HTMLParser):
             self._in_head = False
             self._in_body = True
         if self._skip_start(tag, attrs):
+            self._inline_at_boundary = self._inline
             return
         if tag == "br" and (self._inline or self._active not in {None, "title"}):
+            self._inline_at_boundary = self._inline
             self.handle_data(" ")
+            self._inline_at_boundary = self._inline
         if self._inline:
             return
         if tag == "title" and self._in_head and not self._found_title:
@@ -228,14 +233,17 @@ class _Lead(HTMLParser):
         elif self._active == tag:
             self._active = None
 
-    def handle_data(self, data: str) -> None:
+    def handle_data(self, data: str, *, prose: bool = True) -> None:
         if self._skip:
             return
         if self._inline:
-            if self.parts and self.parts[-1][-1].isspace():
-                data = data.lstrip()
+            # Collapse ordinary prose spaces where markup inserts or removes a boundary.
+            if self._inline_at_boundary and prose and self._inline_previous_prose and self.parts[-1].endswith(" "):
+                data = data.lstrip(" ")
             if data:
                 self.parts.append(data)
+                self._inline_previous_prose = prose
+                self._inline_at_boundary = False
         elif self._active == "title":
             self.title += data
         elif self._active is not None:
@@ -298,8 +306,8 @@ def _inline_text(line: str, env: dict[str, Any]) -> str:
         if token.type == "html_inline":
             parser.feed(token.content)
         elif token.type in {"text", "code_inline"}:
-            parser.handle_data(token.content)
-    return "".join(parser.parts).strip()
+            parser.handle_data(token.content, prose=token.type == "text")
+    return "".join(parser.parts)
 
 
 def fenced_block(content: str, index: int) -> str:

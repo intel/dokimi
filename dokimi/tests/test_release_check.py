@@ -269,9 +269,24 @@ def test_markdown_page_lead_keeps_literal_html_in_code_and_escaped_text():
     assert page_lead(page) == ("Quick start", "<span hidden>literal</span> and <span hidden>escaped</span>")
 
 
-def test_markdown_page_lead_preserves_word_boundaries_around_inline_html():
-    page = "# Quick start\n\nInstall <span hidden>obsolete</span> example<br />now."
+@pytest.mark.parametrize("line_break", ["<br />", " <br /> "])
+def test_markdown_page_lead_preserves_word_boundaries_around_inline_html(line_break):
+    page = f"# Quick start\n\nInstall <span hidden>obsolete</span> example{line_break}now."
     assert page_lead(page) == ("Quick start", "Install example now.")
+
+
+@pytest.mark.parametrize(("opening", "expected"), [
+    ("Use `   value ` <em>now</em>.", "Use   value now."),
+    ("Use <em>&nbsp;value</em> now.", "Use \u00a0value now."),
+    ("`   value ` <em>now</em>.", "  value now."),
+    ("Use <span hidden>obsolete</span>`   value ` now.", "Use   value now."),
+])
+def test_release_page_opening_keeps_significant_markdown_whitespace(tmp_path, spec, opening, expected):
+    spec["quickstart"]["workaround"] = True
+    spec["retirements"] = []
+    spec["pages"][0]["lead"] = [expected]
+    (tmp_path / "guide.md").write_text(f"# Quick start\n\n{opening}", encoding="utf-8")
+    assert checks(spec, tmp_path)["actions"]["4"] == "PASS"
 
 
 @pytest.mark.parametrize(("definition", "limit"), [
