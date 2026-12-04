@@ -366,7 +366,9 @@ def _pinned_manifest_file(tree, manifest_file: str) -> tuple[str, ...]:
     typed = named if named.is_absolute() else Path.cwd() / named
     listed = set(tree.files())
     found: list[str] = []
-    for base in (Path(git_dir).absolute(), Path(git_dir).resolve()):
+    bases = [Path(git_dir).absolute(), Path(git_dir).resolve()]
+    bases += [parent for parent in typed.parents if _same_directory(parent, git_dir)]  # a link to the checkout in the typed prefix
+    for base in bases:
         try:
             path = typed.relative_to(base).as_posix()
         except ValueError:
@@ -380,6 +382,14 @@ def _pinned_manifest_file(tree, manifest_file: str) -> tuple[str, ...]:
         if real in listed and real not in found:
             found.append(real)
     return tuple(found)
+
+
+def _same_directory(path: Path, other) -> bool:
+    """True when both name the same directory on disk (a link followed); false when either cannot be read."""
+    try:
+        return path.samefile(other)
+    except OSError:
+        return False
 
 
 def _is_fd_pipe(path: Path) -> bool:

@@ -214,6 +214,14 @@ def test_a_pinned_manifest_file_named_through_a_link_to_the_checkout_is_skipped(
     assert _status(data, "repo_manifest") == "unresolved_identifier"
 
 
+def test_a_pinned_manifest_file_named_through_a_link_to_the_checkout_when_the_commit_is_named_by_its_real_path_is_skipped(tmp_path, capsys):
+    root, sha = _pinned_manifest_file_tree(tmp_path)
+    alias = tmp_path / "alias"
+    alias.symlink_to(root, target_is_directory=True)
+    data = _scan(capsys, f"{root}@{sha}", manifest=("--manifest-file", str(alias / NESTED)))
+    assert _status(data, "repo_manifest") == "unresolved_identifier"
+
+
 def test_a_pinned_manifest_file_spelled_with_dotdot_is_skipped(tmp_path, capsys):
     root, sha = _pinned_manifest_file_tree(tmp_path)
     spelled = f"{root}/config/nested/../nested/eval.yaml"
