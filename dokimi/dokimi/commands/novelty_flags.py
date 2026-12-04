@@ -13,6 +13,7 @@ from dokimi import cli_flags
 from dokimi.cli_model_ref import add_model_flag
 from dokimi.cli_types import unit_interval
 from dokimi.commands.novelty_run import add_judge2_args, add_panel_args, add_spend_cap
+from dokimi.novelty import cli_preset
 from dokimi.defaults import (
     DEFAULT_ANSWER_MODEL,
     DEFAULT_ANSWER_PROVIDER,
@@ -145,7 +146,7 @@ def add_model_args(parser: argparse.ArgumentParser, positive_int) -> None:
                         help="Provider for the judge. Without --judge-model, the default judge "
                              "that runs on this provider; if none does, the run exits asking "
                              "for --judge-model")
-    parser.add_argument("--cli-preset", default=None, dest="cli_preset", choices=("claude",),
+    parser.add_argument("--cli-preset", default=None, dest="cli_preset", choices=cli_preset.PRESETS,
                         help="Set every role for a run on signed-in CLIs, in place of the six provider "
                              "and model flags: claude answers with claude-cli/haiku, extracts with opus and "
                              "judges with sonnet, or with codex-cli and the model of its config.toml when "

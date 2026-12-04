@@ -324,12 +324,16 @@ python cli.py skill novelty analyze --artifact skill:path/to/skill --cli-preset 
 The answerer is `claude-cli/haiku`, the extractor `claude-cli/opus` and the judge `claude-cli/sonnet`.
 When `codex login status` reports a sign-in (no model is called to check), the judge runs on
 `codex-cli` instead, with the `model` set in Codex's own `config.toml` (under `$CODEX_HOME`, else
-`~/.codex`): a vendor other than the answerer's and the answer key's. With no `model` set there the
-judge stays `sonnet`, and the run says so. The run prints
+`~/.codex`): a vendor other than the answerer's and the answer key's. `codex exec` ignores the rest of
+that file, so the `model` is used only when it sets no `profile` and no `model_provider` other than
+`openai`. Otherwise, or with no `model` set there, the judge stays `sonnet`, and the run says why.
+For `probe` the extractor line of the warnings names the model that wrote the saved atoms. The run prints
 the roles and each validity warning that remains, with its reason: without Codex, the extractor and
 the judge share a vendor, and so do the answerer and the judge. `--cli-preset` cannot be combined with
-`--model`, `--judge`, `--judge-model`, `--judge-provider` or `--extract-model`; `analyze`, `probe`
-and `catalog novelty` take it.
+`--model`, `--judge`, `--judge-model`, `--judge-provider` or `--extract-model`, and `--judge2` needs
+`--judge2-provider` beside it. `analyze` and `probe` take it; `catalog novelty` refuses it, because
+`claude-cli` replies carry no price and the `--max-usd` cap that command requires would stop the sweep
+at the first reply.
 
 ## A judge panel
 
