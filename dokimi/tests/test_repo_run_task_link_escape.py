@@ -65,6 +65,38 @@ def test_unselected_external_task_link_is_still_refused(tmp_path: Path) -> None:
     assert not (content / "tasks/broken/task.json").exists()
 
 
+def test_unselected_dangling_external_task_link_is_still_refused(tmp_path: Path) -> None:
+    root, _ = make_repo(tmp_path / "fixture")
+    broken = root / ".agent-eval/tasks/broken"
+    broken.mkdir()
+    (broken / "task.json").symlink_to(tmp_path / "missing.json")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "add unrelated dangling external task link")
+
+    content, manifest = _exported_eval(root, tmp_path)
+    with pytest.raises(TaskPathEscapeError, match="path escapes the repository"):
+        load_tasks(content, manifest, ["fix_add"], check_keys=False)
+    assert not (content / "tasks/broken/task.json").exists()
+
+
+def test_task_file_link_within_eval_tree_keeps_task_directory(tmp_path: Path) -> None:
+    root, _ = make_repo(tmp_path / "fixture")
+    task = root / ".agent-eval/tasks/fix_add/task.json"
+    alias = root / ".agent-eval/tasks/alias"
+    alias.mkdir()
+    (alias / "task.json").write_bytes(task.read_bytes())
+    task.unlink()
+    task.symlink_to("../alias/task.json")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "link task file within eval tree")
+
+    content, manifest = _exported_eval(root, tmp_path)
+    tasks = load_tasks(content, manifest, ["fix_add"], check_keys=False)
+
+    assert tasks[0].dir == content / "tasks/fix_add"
+    assert tasks[0].raw["id"] == "fix_add"
+
+
 def test_selected_dangling_task_link_is_still_refused(tmp_path: Path) -> None:
     root, _ = make_repo(tmp_path / "fixture")
     broken = root / ".agent-eval/tasks/broken"

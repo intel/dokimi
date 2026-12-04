@@ -38,7 +38,6 @@ holds, and step 8 drops the ones the arm replaced.
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 import posixpath
 import re
@@ -53,7 +52,7 @@ from dokimi.process_io import exact_path_text
 
 from .arms import ArmError, Skill, resolve_skills, tree_sha256
 from .bases import _patch_paths
-from .errors import PrepError, TaskPathEscapeError
+from .errors import PrepError
 from .export_skips import refuse_skipped
 from .guidance_arms import GUIDANCE_SKILL_DESCRIPTION, _apply_as_skill, _apply_format  # noqa: F401
 from .guidance_format import FORMATS
@@ -65,6 +64,7 @@ from .overlays import overlay_names, overlay_of
 from .skill_dirs import only_empty_dirs
 from .source import (GitTree, RepoSource, RepoTree, SourceError, cache_path, clone_once, default_cache_dir,
                      isolated_git_env, resolve_rev)
+from .task_files import read_task_json, resolve_task_paths
 from .uptake import MCP_CONFIG, base_servers, mcp_servers
 from .useful_spec import Useful, parse_useful
 from dokimi.treatments.specs import COMBINE, split_parts
@@ -273,54 +273,15 @@ def load_tasks(content_dir: Path, manifest: RepoManifest, ids: list[str] | None 
     if missing:
         raise PrepError(f"no such task(s) under {manifest.tasks}: {', '.join(missing)}")
 
-    content_root = content_dir.resolve()
-    wanted_set = set(wanted)
-    found: dict[str, tuple[Path, Path]] = {}
-    for task_id, path in found_paths.items():
-        shown = f"{manifest.tasks}/{task_id}/task.json"
-        try:
-            # Non-strict resolution still reveals an escaping symlink whose target is missing.
-            resolved = path.resolve(strict=False)
-        except (OSError, RuntimeError) as exc:
-            # A broken or looping link in an unselected task must not block a selected task.
-            if task_id not in wanted_set:
-                continue
-            raise PrepError(f"{shown}: cannot resolve task.json: {exc}") from exc
-        if not resolved.is_relative_to(content_root):
-            # Remove the escaping link from the exported artifacts as well. The
-            # candidate may be task.json itself or a symlinked task directory.
-            for candidate in (path, *path.parents):
-                if candidate == content_root:
-                    break
-                if candidate.is_symlink():
-                    candidate.unlink()
-                    break
-            raise TaskPathEscapeError(
-                f"{shown}: path escapes the repository (resolves outside the exported eval tree)"
-            )
-        if task_id not in wanted_set:
-            continue
-        try:
-            resolved = path.resolve(strict=True)
-        except (OSError, RuntimeError) as exc:
-            raise PrepError(f"{shown}: cannot resolve task.json: {exc}") from exc
-        found[task_id] = (path, resolved)
+    found = resolve_task_paths(found_paths, set(wanted), content_dir.resolve(), tasks)
 
-    raws = {task_id: _read_task_json(found[task_id][1], f"{manifest.tasks}/{task_id}/task.json")
+    raws = {task_id: read_task_json(found[task_id][1], f"{manifest.tasks}/{task_id}/task.json")
             for task_id in wanted}
     for task_id, raw in (raws.items() if check_keys else ()):  # the checks of `eval check --schema-only`, before a cell depends on them (#1301)
         problems = task_key_problems(raw, task_id) if isinstance(raw, dict) else ["must be a JSON object"]
         if problems:
             raise PrepError(f"{manifest.tasks}/{task_id}/task.json: {'; '.join(problems)}")
     return [Task(task_id, raws[task_id], found[task_id][0].parent) for task_id in wanted]
-
-
-def _read_task_json(path: Path, shown: str) -> Any:
-    """The parsed ``task.json``; one that is not JSON, not UTF-8 or nested too deeply is a ``PrepError`` naming it as ``shown``, its path in the repo (#975)."""
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (ValueError, RecursionError) as exc:
-        raise PrepError(f"{shown}: cannot read task.json: {type(exc).__name__}: {str(exc)[:200]}") from exc
 
 
 def source_git_dir(source: RepoSource, tree: RepoTree, cache_dir: Path | None = None) -> Path:
