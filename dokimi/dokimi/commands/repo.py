@@ -125,7 +125,8 @@ def cmd_repo_scan(args: argparse.Namespace) -> None:
     check = typecheck_or_exit(args)
     try:
         loaded, not_counted = loaded_with_default(tree, manifest)
-        payload = scan_repo(tree, manifest, static, typecheck=check, also=loaded, not_counted=not_counted)
+        payload = scan_repo(tree, manifest, static, typecheck=check, also=loaded, not_counted=not_counted,
+                            manifest_files=_manifest_file_in_tree(tree, args) if args.manifest_file else None)
     except TypecheckError as exc:
         print(f"✗ repo scan --typecheck: {exc}", file=sys.stderr)  # the error says whether the tool or the interpreter
         sys.exit(EXIT_USAGE)
@@ -341,6 +342,21 @@ def manifest_for_tree(tree, args: argparse.Namespace, *, guidance_default: bool 
     return parse_manifest(raw, path)
 
 
+def _manifest_file_in_tree(tree, args: argparse.Namespace) -> tuple[str, ...]:
+    """The tree paths ``--manifest-file`` names when it lies inside a work tree, as typed and with links followed; else none."""
+    root = getattr(tree, "root", None)
+    if not args.manifest_file or root is None:
+        return ()
+    named = Path(args.manifest_file)
+    found = []
+    for candidate in (named if named.is_absolute() else Path.cwd() / named, named.resolve()):  # no `..` collapsing: after a link it names another file
+        try:
+            found.append(candidate.relative_to(root).as_posix())
+        except ValueError:
+            continue
+    return tuple(found)
+
+
 def _is_fd_pipe(path: Path) -> bool:
     """True for ``/dev/fd/N``, ``/dev/stdin`` or ``/proc/<pid>/fd/N`` naming a pipe: process substitution (``<(cat m.yaml)``) and ``cat m.yaml | ... /dev/stdin`` have a writer."""
     import stat
@@ -407,9 +423,10 @@ def register(sub, positive_int, eval_sub) -> None:
                         "are checked against its site-packages. Needs --typecheck")
     scan_p.add_argument("--out", default=None, help="Write the repo_readiness.v1 report to this file")
     scan_p.add_argument("--json", action="store_true", help="Print cli_output.v1 on stdout (the full report under data)")
-    scan_p.add_argument("--baseline", default=None, metavar="FILE",
-                        help="An earlier repo_readiness.v1 report (--out): --fail-on fail then fails only on a "
-                        "claim that report does not also fail")
+    scan_p.add_argument("--baseline", default=None, metavar="baseline:NAME|FILE",
+                        help="An earlier repo_readiness.v1 report (--out), or baseline:NAME for the one of the run "
+                        "a runs baseline points to: --fail-on fail then fails only on a claim that report does "
+                        "not also fail")
     cli_flags.add(scan_p, "fail_on", "--fail-on", choices=("fail",), default=None,
                   help="fail: exit 1 when any claim fails, an also_scan file is missing, a guidance file "
                   "or Bazel build input cannot be read, or no guidance file matched (for a CI gate)")

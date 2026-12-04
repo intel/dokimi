@@ -221,6 +221,37 @@ def test_select_docs_max_docs_violation(tmp_path):
         select_docs(tmp_path, manifest)
 
 
+@pytest.mark.parametrize("rel, pattern, excluded", [
+    ("docs/draft.md", "docs/**/draft.md", True),  # ** matches zero directories
+    ("docs/a/draft.md", "docs/**/draft.md", True),
+    ("docs/a/b/draft.md", "docs/**/draft.md", True),
+    ("draft.md", "**/draft.md", True),
+    ("a/draft.md", "**/draft.md", True),
+    ("docs/keep.md", "docs/**/draft.md", False),
+    ("docs/draft.md.keep", "docs/**/draft.md", False),  # the name must match a whole segment
+    ("docs/archive", "docs/archive/**", True),
+    ("docs/archive/x.md", "docs/archive/**", True),
+    ("docs/archived/x.md", "docs/archive/**", False),
+    ("docs/archive", "docs/**/archive/**", True),  # the directory itself, under a leading and a trailing **
+    ("archive", "**/archive/**", True),
+    ("a/archive", "**/archive/**", True),
+    ("docs/archived", "docs/**/archive/**", False),
+])
+def test_exclude_double_star_matches_zero_or_more_directories(rel, pattern, excluded):
+    from dokimi.runner.spec import _is_excluded
+
+    assert _is_excluded(rel, [pattern]) is excluded
+
+
+def test_select_docs_exclude_double_star_drops_a_file_directly_under_the_prefix(tmp_path):
+    _make_docs(tmp_path)
+    (tmp_path / "docs" / "draft.md").write_text("d")
+    (tmp_path / "docs" / "keep.md").write_text("k")
+    manifest = {"include": ["docs/**/*.md"], "exclude": ["docs/**/draft.md"], "min_docs": 1}
+    assert sorted(p.relative_to(tmp_path).as_posix() for p in select_docs(tmp_path, manifest)) == [
+        "docs/a.md", "docs/archive/old.md", "docs/b.md", "docs/keep.md"]
+
+
 def test_run_benchmark_uses_manifest(tmp_path):
     """run_benchmark must select docs from the manifest, not a fixed docs/ glob."""
     from dokimi.runner.run import run_benchmark
