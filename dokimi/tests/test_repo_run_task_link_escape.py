@@ -97,6 +97,49 @@ def test_task_file_link_within_eval_tree_keeps_task_directory(tmp_path: Path) ->
     assert tasks[0].raw["id"] == "fix_add"
 
 
+def test_unselected_task_symlink_loop_does_not_block_selected_task(tmp_path: Path) -> None:
+    root, _ = make_repo(tmp_path / "fixture")
+    broken = root / ".agent-eval/tasks/broken"
+    broken.mkdir()
+    (broken / "task.json").symlink_to("task.json")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "add unrelated task symlink loop")
+
+    content, manifest = _exported_eval(root, tmp_path)
+    tasks = load_tasks(content, manifest, ["fix_add"], check_keys=False)
+
+    assert [task.id for task in tasks] == ["fix_add"]
+
+
+def test_selected_task_symlink_loop_is_reported(tmp_path: Path) -> None:
+    root, _ = make_repo(tmp_path / "fixture")
+    broken = root / ".agent-eval/tasks/broken"
+    broken.mkdir()
+    (broken / "task.json").symlink_to("task.json")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "add selected task symlink loop")
+
+    content, manifest = _exported_eval(root, tmp_path)
+    with pytest.raises(PrepError, match="cannot resolve task.json"):
+        load_tasks(content, manifest, ["broken"], check_keys=False)
+
+
+def test_repo_run_helpers_surface_task_path_escapes(tmp_path: Path, monkeypatch) -> None:
+    from dokimi.commands.repo_run import InputError, _require_grade, _uses_builtin_graders
+
+    root, _ = make_repo(tmp_path / "fixture")
+    content, manifest = _exported_eval(root, tmp_path)
+
+    def reject_task_paths(*args, **kwargs):
+        raise TaskPathEscapeError("task path escapes the exported tree")
+
+    monkeypatch.setattr("dokimi.repos.workspace.load_tasks", reject_task_paths)
+    with pytest.raises(InputError, match="task path escapes"):
+        _require_grade(content, manifest, ["fix_add"])
+    with pytest.raises(TaskPathEscapeError, match="task path escapes"):
+        _uses_builtin_graders(content, manifest)
+
+
 def test_selected_dangling_task_link_is_still_refused(tmp_path: Path) -> None:
     root, _ = make_repo(tmp_path / "fixture")
     broken = root / ".agent-eval/tasks/broken"

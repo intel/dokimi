@@ -372,8 +372,11 @@ The schema is `dokimi/schemas/suite_manifest.v1.json`; an example is
 
 The framework interprets the **core** and **workspace** keys. Every other key
 belongs to the repository's grader and is passed through unread, except `grader`, which the framework reads to tell a `dokimi:` name (§4.5) from a repository's.
-`eval check --schema-only` reports a `task.json` that is not valid JSON, not a JSON object, or cannot be
-read (a link that loops, names a directory or nothing, or leaves the repository, in a tree or at `<dir>@rev`) as an `error:` line, and exits 1.
+`eval check --schema-only` reports a `task.json` that is not valid JSON, not a JSON
+object, or cannot be read (a link that loops, names a directory or nothing, or
+leaves the repository, in a tree or at `<dir>@rev`) as an `error:` line, and exits 1.
+`repo run` also refuses task paths that escape the exported eval tree; an unrelated
+dangling task link does not block a run that selects other tasks.
 
 | Key | Required | Read by | Meaning |
 |---|---|---|---|
