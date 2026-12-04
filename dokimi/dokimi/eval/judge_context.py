@@ -38,7 +38,9 @@ from collections import Counter
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple, Union
 
 from dokimi.records import arm_answers, read
-from dokimi.utils import InputError, digest_text, question_id
+from dokimi.files import InputError
+from dokimi.digest import digest_text
+from dokimi.records import question_id
 
 logger = logging.getLogger(__name__)
 

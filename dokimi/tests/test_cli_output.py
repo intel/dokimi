@@ -18,7 +18,7 @@ import pytest
 
 from dokimi import cli, cli_output
 from dokimi.artifacts import schema_errors
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 def _leaves(parser: argparse.ArgumentParser, prefix: tuple[str, ...] = ()):
     """Every leaf parser under ``parser`` as (path, parser); an alias is the same parser twice."""
@@ -46,6 +46,13 @@ def test_the_envelope_has_every_key_of_the_proposal_and_validates():
     assert doc["verdict"] is None and doc["summary"]["dokimi_version"] and doc["run_id"] is None
     assert doc["cost"]["remaining_usd"] is None and doc["cost"]["calls"] == 0
     assert schema_errors("cli_output.v1", doc) == []
+
+
+def test_a_summary_cannot_override_which_dokimi_wrote_the_document():
+    doc = cli_output.envelope("backends", summary={"dokimi_version": "9.9.9", "dokimi_commit": "f" * 40, "n": 1})
+    assert doc["summary"]["dokimi_version"] == cli_output.__version__
+    assert doc["summary"]["dokimi_commit"] != "f" * 40
+    assert doc["summary"]["n"] == 1
 
 
 def test_an_error_document_carries_the_code_and_the_exit_code_of_the_table():

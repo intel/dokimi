@@ -11,7 +11,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 from .scoring import usage_summary
 

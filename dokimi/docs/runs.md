@@ -308,6 +308,36 @@ saved baseline skill/a@main -> 20261029T140211Z-3f9a0c1e (1 artifact); before: 2
   store: `runs baseline` does not read or change them. `runs gc --keep-baselines`
   keeps the runs of both.
 
+### Reading a baseline: `baseline:NAME`
+
+The commands below take `baseline:NAME` where they read a baseline file
+([#94](https://github.com/intel/dokimi/issues/94) §2.3). Each reads the artifact of
+its kind in the run the baseline points to, under the runs root:
+
+| Command | Reads from the run |
+| --- | --- |
+| `arms plugin-delta --baseline` | the `arms.v1` artifact |
+| `docs compare --baseline` | the `docs_run.v1` snapshot (`docs check` writes it to `baselines/` unless `--out` puts it under the root) |
+| `repo scan --baseline` | the `repo_readiness.v1` report; the report's `baseline.source` is its path |
+| `baseline compare --baseline` | the `eval.v1` artifact, and `saved` is when the pointer was saved; an entry of `baselines/eval/manifest.json` saved under that very name (`baseline save --name baseline:main`) is read instead, as before: to read the runs baseline, save its pointer under another name (`runs baseline save NAME2 RUN`) |
+
+```text
+$ python cli.py runs baseline save main 20261028T093512Z-77c2e0b4
+$ python cli.py arms plugin-delta --baseline baseline:main --plugin-json results/arms/plugin.json
+```
+
+- It exits 2 when there is no runs root, the name is not a baseline name, no
+  baseline has that name (one that matches a saved one only in case is named, as `rm`
+  names it), or the pointer cannot be read or holds no run id. It exits 2 as well when
+  the run has no artifact of that kind (removed since the save, say) or more than one:
+  the message names up to three of them, and the one to compare against is then given
+  by its path.
+- A value without the prefix is a path, as before; a file whose name starts with
+  `baseline:` is given as `./baseline:...`.
+- A run id (`--baseline RUN`, the registry's `RUN|baseline:NAME|FILE`) is not read yet.
+- `skill novelty retest --baseline` does not take it yet: it reads a directory of
+  `novelty.json` files, not one artifact of the run.
+
 ## Moving a run: `runs export` and `runs import`
 
 A baseline under `results/` goes with the CI runner that made it. `runs export` writes one
