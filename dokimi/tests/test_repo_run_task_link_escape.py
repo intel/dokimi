@@ -3,6 +3,7 @@
 
 """repo run rejects escaping task.json links (repository evaluation contract §3)."""
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -193,6 +194,32 @@ def test_exported_task_link_check_refuses_external_target(tmp_path: Path) -> Non
         repo_run._check_exported_task_json_links(content, manifest)
 
 
+def test_exported_task_link_check_refuses_external_fifo(tmp_path: Path) -> None:
+    if not hasattr(os, "mkfifo"):
+        pytest.skip("FIFO creation is unavailable")
+    content = tmp_path / "content"
+    task_dir = content / "tasks" / "t1"
+    task_dir.mkdir(parents=True)
+    outside_fifo = tmp_path / "outside.fifo"
+    os.mkfifo(outside_fifo)
+    (task_dir / "task.json").symlink_to(outside_fifo)
+    manifest = SimpleNamespace(run_paths=lambda: ("eval", "eval/tasks"))
+
+    with pytest.raises(InputError, match="path escapes the repository"):
+        repo_run._check_exported_task_json_links(content, manifest)
+
+
+def test_exported_task_link_check_refuses_dangling_symlink(tmp_path: Path) -> None:
+    content = tmp_path / "content"
+    task_dir = content / "tasks" / "t1"
+    task_dir.mkdir(parents=True)
+    (task_dir / "task.json").symlink_to("missing.json")
+    manifest = SimpleNamespace(run_paths=lambda: ("eval", "eval/tasks"))
+
+    with pytest.raises(InputError, match="cannot safely resolve task file"):
+        repo_run._check_exported_task_json_links(content, manifest)
+
+
 def test_exported_task_link_resolution_error_is_reported(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -202,18 +229,13 @@ def test_exported_task_link_resolution_error_is_reported(
     task_json.parent.mkdir(parents=True)
     task_json.write_text("{}", encoding="utf-8")
     manifest = SimpleNamespace(run_paths=lambda: ("eval", "eval/tasks"))
-    original_is_file = Path.is_file
     original_resolve = Path.resolve
-
-    def is_file(path: Path, *args, **kwargs) -> bool:
-        return True if path == task_json else original_is_file(path, *args, **kwargs)
 
     def resolve(path: Path, strict: bool = False) -> Path:
         if path == task_json:
             raise OSError("unreadable task path")
         return original_resolve(path, strict=strict)
 
-    monkeypatch.setattr(Path, "is_file", is_file)
     monkeypatch.setattr(Path, "resolve", resolve)
     with pytest.raises(InputError, match="cannot safely resolve task file"):
         repo_run._check_exported_task_json_links(content, manifest)
@@ -245,18 +267,16 @@ def test_context_checks_task_links_before_and_after_export(tmp_path: Path, monke
     monkeypatch.setattr("dokimi.commands.repo.manifest_for_tree", lambda *args: manifest)
     monkeypatch.setattr("dokimi.repos.manifest.require_runnable", lambda *_: None)
     monkeypatch.setattr("dokimi.commands._shared.cache_dir_from_args", lambda *_: None)
-    monkeypatch.setattr(repo_run, "_check_task_json_links", lambda got_tree, got_manifest: calls.append(
-        ("source", got_tree, got_manifest)))
-    monkeypatch.setattr(repo_run, "_check_exported_task_json_links", lambda got_content, got_manifest: calls.append(
-        ("exported", got_content, got_manifest)))
+    monkeypatch.setattr(repo_run, "_check_task_json_links", lambda *_: calls.append("source"))
+    monkeypatch.setattr(repo_run, "_check_exported_task_json_links", lambda *_: calls.append("exported"))
     monkeypatch.setattr(repo_run, "_check_cache_paths", lambda *_: None)
-    monkeypatch.setattr(repo_run, "_require_grade", lambda *_: None)
+    monkeypatch.setattr(repo_run, "_require_grade", lambda *_: calls.append("grade"))
     monkeypatch.setattr(repo_run, "_suite_bases", lambda *_: None)
     monkeypatch.setattr("dokimi.repos.workspace.source_git_dir", lambda *_: tmp_path / "git")
-    monkeypatch.setattr("dokimi.repos.workspace.export_eval_dir", lambda *_: content)
+    monkeypatch.setattr("dokimi.repos.workspace.export_eval_dir", lambda *_: calls.append("export") or content)
     monkeypatch.setattr("dokimi.repos.container.DockerRunner", lambda *_: SimpleNamespace(image_exists=lambda _: True))
     monkeypatch.setattr("dokimi.repos.grading.EvalContext", lambda **kwargs: kwargs)
 
     repo_run._context(args, tmp_path, SimpleNamespace())
 
-    assert calls == [("source", tree, manifest), ("exported", content, manifest)]
+    assert calls == ["source", "export", "exported", "grade"]

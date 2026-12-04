@@ -173,10 +173,10 @@ def _check_exported_task_json_links(content: Path, manifest: RepoManifest) -> No
         return
     for task_dir in tasks_dir.iterdir():
         task_json = task_dir / "task.json"
-        if not task_json.is_file():
+        if not task_json.is_symlink() and not task_json.exists():
             continue
         try:
-            target = task_json.resolve(strict=True)  # mutation-ok[flip-bool]: is_file() already checks existence; containment is unchanged.
+            target = task_json.resolve(strict=True)
             target.relative_to(root)
         except ValueError as exc:
             raise InputError(f"path escapes the repository: {tasks}/{task_dir.name}/task.json") from exc
