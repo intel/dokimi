@@ -168,6 +168,14 @@ def test_markdown_page_lead_reads_formatted_text_within_opening_limit():
     assert page_lead(page, lines=2) == ("Quick start", "Install example now. Run example --help.")
 
 
+def test_markdown_page_lead_resolves_references_below_opening_limit():
+    page = (
+        "# Quick [start][guide]\n\nInstall [example][guide] now.\n\n"
+        "Excluded later text.\n\n[guide]: /hidden-destination"
+    )
+    assert page_lead(page, lines=1) == ("Quick start", "Install example now.")
+
+
 def test_listing_proxy_failure_is_inconclusive(tmp_path, spec, monkeypatch):
     spec["quickstart"]["workaround"] = True
     spec["retirements"] = []

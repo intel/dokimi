@@ -194,12 +194,16 @@ def page_lead(content: str, lines: int = 5) -> tuple[str, str]:
     text = [line.strip() for line in visible.splitlines() if line.strip()]
     if text and text[0] == "---" and "---" in text[1:]:
         text = text[text.index("---", 1) + 1:]
-    title = _inline_text(text[0].lstrip("# ")) if text else ""
-    return title, _inline_text(" ".join(text[1:lines + 1]))
+    title = text[0].lstrip("# ") if text else ""
+    opening = " ".join(text[1:lines + 1])
+    env: dict[str, Any] = {}
+    if "[" in title or "[" in opening:
+        _MARKDOWN.parse(visible, env)  # Reference definitions can be below the opening.
+    return _inline_text(title, env), _inline_text(opening, env)
 
 
-def _inline_text(line: str) -> str:
-    inline, = _MARKDOWN.parseInline(line)
+def _inline_text(line: str, env: dict[str, Any]) -> str:
+    inline, = _MARKDOWN.parseInline(line, env)
     return "".join(token.content for token in inline.children or [] if token.type in {"text", "code_inline"})
 
 
