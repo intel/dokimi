@@ -18,7 +18,13 @@ _VERDICT_TEXT = {
 
 
 def _num(x: Optional[float]) -> str:
-    return fmt.DASH if x is None else f"{x:+.1f}"
+    """A signed delta at one decimal; a small non-zero one keeps 2 significant digits, so it keeps its side of 0."""
+    return fmt.ci_end(x)
+
+
+def _floor(x: Optional[float]) -> str:
+    """A noise floor, by the same rule as :func:`_num`, without the sign."""
+    return fmt.ci_end(x).lstrip("+")
 
 
 def _plain(x: Optional[float]) -> str:
@@ -62,7 +68,7 @@ def render_arms_reps_report(pooled: Dict[str, Any]) -> str:
         agree = cmp.get("rep_sign_agreement")
         lines.append(
             f"| `{arm}` | " + " | ".join(_num(d) for d in cmp["per_rep_delta"])
-            + f" | {_plain(cmp.get('noise_floor'))} | {fmt.ci_end(test.get('delta_mean'))} | "
+            + f" | {_floor(cmp.get('noise_floor'))} | {fmt.ci_end(test.get('delta_mean'))} | "
             f"{fmt.ci(test.get('ci_lo'), test.get('ci_hi'))} | {fmt.p_value(test.get('p_adjusted'))} | "
             f"{fmt.DASH if agree is None else ('yes' if agree else 'no')} | {_share(cmp.get('question_agreement'))} | "
             f"{test.get('n', 0)} | **{_VERDICT_TEXT.get(cmp['verdict'], cmp['verdict'])}** |"

@@ -11,12 +11,13 @@ holds the ``arms_reps.v1`` pooled comparison (:func:`dokimi.eval.arms_reps.pool_
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from dokimi.exit_codes import EXIT_FAILURE
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 if TYPE_CHECKING:  # mutation-ok[negate-condition]: type-only names; annotations are strings under `from __future__ import annotations`
     from dokimi.eval.arms_run import ArmsRunConfig, PreparedArms
@@ -38,9 +39,29 @@ def refuse_replayed_reps(reps: int) -> None:
                          f"answers in every other one, measuring no noise; unset {RESPONSE_CACHE_ENV} to repeat")
 
 
+def refuse_unjudged_reps(reps: int, config: ArmsRunConfig) -> None:
+    """Refuse ``--reps`` above 1 without ``--judge``: with no scores every repetition pools nothing."""
+    if reps > 1 and not config.judge:
+        raise InputError(f"--reps {reps} needs --judge: with no judge nothing is scored, so the {reps} repetitions "
+                         "would be paid for and every verdict would be inconclusive")
+
+
 def rep_path(path: Path, k: int) -> Path:
     """``<stem>.rep<k><suffix>`` beside *path*."""
     return path.with_name(f"{path.stem}.rep{k}{path.suffix}")
+
+
+def refuse_stale_reps(*outs: Path) -> None:
+    """Refuse a run whose ``<stem>.rep<k><suffix>`` files already exist beside an ``--out`` / ``--out-md``.
+
+    Rerunning over them would overwrite what an earlier pooled file lists as its ``inputs`` (and leave the
+    ``.rep4`` of a ``--reps 5`` beside the pool of a later ``--reps 3``), so no file would say which run it belongs to."""
+    for out in outs:
+        pattern = re.compile(re.escape(out.stem) + r"\.rep\d+" + re.escape(out.suffix))
+        found = sorted(p for p in out.parent.glob("*") if pattern.fullmatch(p.name)) if out.parent.is_dir() else []
+        if found:
+            raise InputError(f"{found[0]} is left from an earlier --reps run and would be overwritten; remove the "
+                             f"earlier repetition files or choose another --out / --out-md")
 
 
 def run_reps(reps: int, prepared: PreparedArms, config: ArmsRunConfig, questions: list[dict],
@@ -51,6 +72,7 @@ def run_reps(reps: int, prepared: PreparedArms, config: ArmsRunConfig, questions
     imported, so the two modules do not import each other)."""
     from dokimi.eval.arms_reps import pool_reps
     from dokimi.eval.arms_run import run_prepared
+    from dokimi.eval.judge_context import JudgeContextStore
     from dokimi.eval.question_text import EmptyQuestionError
     from dokimi.report.arms_reps_report import render_arms_reps_report
 
@@ -61,6 +83,10 @@ def run_reps(reps: int, prepared: PreparedArms, config: ArmsRunConfig, questions
     for k in range(1, reps + 1):
         # A pinned seed would ask the same sample every rep; each rep takes the next seed, recorded in its run_config.
         runner.seed = None if base_seed is None else base_seed + k - 1
+        # Each rep judges as a fresh run: the same key stored again with other skills would be marked ambiguous
+        # and fall back to snippets, and the judge's usage would carry the earlier reps' calls into this file.
+        runner.judge_context = JudgeContextStore(runner.judge_context_mode)
+        _reset_judge_usage(prepared.judge)
         rep_json, rep_md = rep_path(out_json, k), rep_path(out_md, k)
         partial = io._Partial(rep_json)
         partial.name()
@@ -90,13 +116,25 @@ def run_reps(reps: int, prepared: PreparedArms, config: ArmsRunConfig, questions
     print_pooled(pooled)
 
 
+def _reset_judge_usage(judge: Any) -> None:
+    """Zero a judge's call, token and cost counters, so the next rep's ``judge_metrics`` hold its own spend."""
+    spend = getattr(judge, "_spend", None)
+    if spend is None:
+        return
+    with judge._usage_lock:
+        judge._spend = type(spend)()
+        judge._redrawn_judgements = 0
+
+
 def print_pooled(pooled: dict) -> None:
     """The console lines of a pooled comparison: each treatment arm's pooled delta, noise floor and verdict."""
+    from dokimi.report import fmt
+
     print(f"\nPaired delta vs {pooled['baseline_arm']} over {pooled['reps']} repetitions:")
     for arm, cmp in pooled["comparisons"].items():
         test = cmp.get("test") or {}
         delta = test.get("delta_mean")
         floor = cmp.get("noise_floor")
-        delta_s = "n/a" if delta is None else f"{delta:+.1f}"
-        floor_s = "n/a" if floor is None else f"{floor:.1f}"
+        delta_s = fmt.ci_end(delta, missing="n/a")
+        floor_s = fmt.ci_end(floor, missing="n/a").lstrip("+")
         print(f"  {arm:<24} {delta_s} (noise floor {floor_s}): {cmp['verdict'].replace('_', ' ')}")

@@ -41,7 +41,7 @@ def _ttest_note(results: List[Dict[str, Any]]) -> List[str]:
 #: The Sig. cell of a single run. One run cannot tell an effect from run-to-run noise: on one
 #: question set a docs arm was -5.6 points at p 0.025 in one run, and -0.5 and -2.0 in the next two.
 ONE_RUN = "1 run"
-_ONE_RUN_NOTE = (f"_**Sig.** reads `{ONE_RUN}` where p < 0.05 could be claimed: one run gives no verdict, since "
+_ONE_RUN_NOTE = (f"_**Sig.** reads `{ONE_RUN}` instead of yes or no: one run gives no verdict, since "
                  "the answers and the judge vary from run to run. `arms run --reps N` (N >= 2) pools the "
                  "repetitions per question and gives one against their noise floor._")
 

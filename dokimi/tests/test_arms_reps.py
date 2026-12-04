@@ -120,6 +120,13 @@ def test_a_single_run_report_gives_no_significance_verdict(verdict):
     assert "--reps N" in text
 
 
+def test_the_one_run_note_does_not_promise_p_below_005_on_every_row():
+    # `1 run` also shows on a row with p 0.9, so the note must not say it stands where p < 0.05 could be claimed
+    text = render_arms_report(_one_run_with(False))
+    assert f"reads `{ONE_RUN}` instead of yes or no" in text
+    assert "could be claimed" not in text
+
+
 def test_a_single_run_without_a_p_keeps_the_dash():
     from dokimi.report import fmt
 
@@ -131,21 +138,23 @@ def test_a_single_run_without_a_p_keeps_the_dash():
 # ---- the command ---------------------------------------------------------------------------------
 
 
-def _stub_run(monkeypatch, scripted):
+def _stub_run(monkeypatch, scripted, judge=None, run_hook=None):
     """``arms run`` with no model: prepare returns a runner holding a seed, each run returns the next scripted rep."""
     import dokimi.eval.arms_run as arms_run
     from dokimi.commands import arms as arms_cmd
 
-    runner = SimpleNamespace(seed=7)
+    runner = SimpleNamespace(seed=7, judge_context_mode="arm", judge_context=None)
     seeds = []
     outputs = iter(scripted)
 
     def run(prepared, config, questions, on_partial=None):
         seeds.append(prepared.runner.seed)
+        if run_hook:
+            run_hook(prepared)
         return next(outputs)
 
     monkeypatch.setattr(arms_cmd, "_load_questions", lambda path: [{"id": q, "question": "?"} for q in QIDS])
-    monkeypatch.setattr(arms_run, "prepare_arms", lambda *a, **k: SimpleNamespace(runner=runner, judge=None))
+    monkeypatch.setattr(arms_run, "prepare_arms", lambda *a, **k: SimpleNamespace(runner=runner, judge=judge))
     monkeypatch.setattr(arms_run, "run_prepared", run)
     return runner, seeds
 
@@ -154,7 +163,7 @@ def _args(tmp_path, *extra):
     from dokimi.cli import build_parser
 
     return build_parser().parse_args([
-        "arms", "run", "--product", "p", "--questions", "q.json", "--arm", "baseline,docs",
+        "arms", "run", "--product", "p", "--questions", "q.json", "--arm", "baseline,docs", "--judge",
         "--out", str(tmp_path / "arms.json"), "--out-md", str(tmp_path / "arms.md"), *extra])
 
 
@@ -230,7 +239,7 @@ def test_a_rep_with_no_scored_treatment_has_no_floor_and_no_verdict():
     assert docs["per_rep_delta"] == [10.0, None]
     assert docs["noise_floor"] is None and docs["rep_sign_agreement"] is None
     assert docs["test"]["significant_adjusted"] is True  # one rep alone rejects, but it cannot be told from noise
-    assert docs["verdict"] == WITHIN_NOISE
+    assert docs["verdict"] == INCONCLUSIVE  # one measured rep gives no spread to compare with
     assert pooled["per_arm"]["docs"] == {"per_rep_mean": [60.0, None], "mean": 60.0}
     assert set(pooled["comparisons"]) == {"docs"}  # the baseline is never compared with itself
 
@@ -345,3 +354,114 @@ def test_a_row_without_n_shows_zero():
     one["summary"]["interactions"] = [{"interaction": 1.0, "p": 0.5, "significant_adjusted": None}]
     rows = [line for line in render_arms_report(one).splitlines() if line.endswith("| 0 |")]
     assert len(rows) == 2
+
+
+# ---- review round ---------------------------------------------------------------------------------
+
+
+def test_each_rep_judges_with_a_fresh_context_store_and_its_own_usage(monkeypatch, tmp_path):
+    from dokimi.eval.judge_context import JudgeContextStore
+    from dokimi.spend import Spend
+
+    monkeypatch.delenv("DOKIMI_RESPONSE_CACHE", raising=False)
+    import threading
+
+    judge = SimpleNamespace(_spend=Spend(), _redrawn_judgements=0, _usage_lock=threading.Lock())
+    stores, calls_at_start = [], []
+
+    def hook(prepared):
+        stores.append(prepared.runner.judge_context)
+        calls_at_start.append(judge._spend.calls)
+        for _ in range(20):
+            judge._spend.add_call(None)
+        judge._redrawn_judgements += 1
+
+    runner, _ = _stub_run(monkeypatch, [_output(REP1), _output(REP2), _output(REP3)], judge=judge, run_hook=hook)
+    args = _args(tmp_path, "--reps", "3")
+    args.func(args)
+    assert calls_at_start == [0, 0, 0]  # the second and third rep do not start from the earlier reps' 20 calls
+    assert all(isinstance(st, JudgeContextStore) and st.mode == "arm" for st in stores)
+    assert len({id(st) for st in stores}) == 3
+    stores[0].put("q0", "docs", "skill A")
+    stores[1].put("q0", "docs", "skill B")  # other skills for the same key: not ambiguous in a fresh store
+    assert stores[1].digest_of("q0", "docs") is not None
+
+
+def test_ask_rows_are_not_pooled_with_the_answer_rows():
+    def with_ask(delta):
+        out = _output([0] * 10)
+        out["evaluations"] += [
+            {"question_id": f"a{i}", "expected_outcome": "ask",
+             "scores": {"baseline": {"aggregate": 40.0}, "docs": {"aggregate": 40.0 + delta}}} for i in range(10)]
+        return out
+
+    docs = pool_reps([with_ask(20), with_ask(20)], baseline_arm="baseline")["comparisons"]["docs"]
+    assert docs["test"]["delta_mean"] == 0 and docs["test"]["n"] == 10
+    assert len(docs["questions"]) == 10
+    assert docs["verdict"] != DIFFERS
+
+
+def test_the_floor_is_compared_unrounded():
+    # delta 0.012 against a floor of 0.014, which rounds to 0.01: the rounded floor would call it a difference
+    docs = pool_reps([_output([0.005] * 10), _output([0.019] * 10)], baseline_arm="baseline")["comparisons"]["docs"]
+    assert docs["noise_floor"] == 0.01
+    assert docs["test"]["significant_adjusted"] is True
+    assert docs["verdict"] == WITHIN_NOISE
+    assert "_exact" not in docs
+
+
+def test_a_pooled_delta_against_the_sign_of_every_rep_is_within_noise():
+    reps = []
+    for i in range(10):  # every rep: a shared question at +11 and one question of its own at -10
+        out = _output([0] * 10)
+        out["evaluations"] = [
+            {"question_id": "shared", "scores": {"baseline": {"aggregate": 50.0}, "docs": {"aggregate": 61.0}}},
+            {"question_id": f"own{i}", "scores": {"baseline": {"aggregate": 50.0}, "docs": {"aggregate": 40.0}}}]
+        reps.append(out)
+    docs = pool_reps(reps, baseline_arm="baseline")["comparisons"]["docs"]
+    assert docs["per_rep_delta"] == [0.5] * 10
+    assert docs["test"]["delta_mean"] < 0 and docs["test"]["significant_adjusted"] is True
+    assert docs["verdict"] == WITHIN_NOISE
+
+
+def test_small_deltas_and_floors_keep_their_digits_in_the_report():
+    pooled = pool_reps([_output([0.01] * 10), _output([0.04] * 10)], baseline_arm="baseline")
+    text = render_arms_reps_report({**pooled, "library_name": "p"})
+    row = next(line for line in text.splitlines() if line.startswith("| `docs` | +0.01"))
+    assert "| +0.04 | 0.03 |" in row
+    assert "+0.0 " not in row
+
+
+def test_the_pooled_artifact_takes_the_run_envelope_commit():
+    pooled = pool_reps([_output(REP1), _output(REP2)], baseline_arm="baseline")
+    doc = {"schema_version": "arms_reps.v1", **pooled, "inputs": ["a.rep1.json"], "dokimi_commit": None}
+    validate_artifact("arms_reps", json.loads(json.dumps(doc)))
+    validate_artifact("arms_reps", {**json.loads(json.dumps(doc)), "dokimi_commit": "a" * 40})
+
+
+def test_reps_without_a_judge_are_refused_before_any_rep(monkeypatch, tmp_path):
+    from dokimi.utils import InputError
+
+    monkeypatch.delenv("DOKIMI_RESPONSE_CACHE", raising=False)
+    _, seeds = _stub_run(monkeypatch, [])
+    args = _args(tmp_path, "--reps", "2")
+    args.judge = False
+    with pytest.raises(InputError, match="--judge"):
+        args.func(args)
+    assert seeds == []
+
+
+@pytest.mark.parametrize("left", ["arms.rep1.json", "arms.rep4.md"])
+def test_repetition_files_of_an_earlier_run_are_refused_and_left_alone(monkeypatch, tmp_path, left):
+    from dokimi.utils import InputError
+
+    monkeypatch.delenv("DOKIMI_RESPONSE_CACHE", raising=False)
+    _, seeds = _stub_run(monkeypatch, [_output(REP1), _output(REP2), _output(REP3)])
+    (tmp_path / left).write_text("old", "utf-8")
+    (tmp_path / "arms.json").write_text("old pool", "utf-8")
+    args = _args(tmp_path, "--reps", "3")
+    with pytest.raises(InputError, match="earlier --reps run"):
+        args.func(args)
+    assert seeds == []
+    assert (tmp_path / left).read_text("utf-8") == "old"
+    assert (tmp_path / "arms.json").read_text("utf-8") == "old pool"

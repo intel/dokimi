@@ -85,7 +85,7 @@ def _print_summary(output: dict, baseline_arm: str) -> None:
     if output.get("summary", {}).get("per_arm"):
         print("\nSummary (avg aggregate):")
         for arm, stats in output["summary"]["per_arm"].items():
-            avg = stats.get("avg_aggregate")
+            avg = shown_mean(arm, stats, baseline_arm)[0]
             delta = stats.get("delta_vs_baseline")
             avg_s = "n/a" if avg is None else f"{avg:.1f}"
             delta_s = "" if (delta is None or arm == baseline_arm) else f" (delta {delta:+.1f})"
@@ -93,6 +93,7 @@ def _print_summary(output: dict, baseline_arm: str) -> None:
                 delta_s = f" (delta not computed: {stats['delta_error']})"
             err_s = f" ({stats['errors']} errors)" if stats.get("errors") else ""
             print(f"  {arm:<24} {avg_s}{delta_s}{err_s}")
+        print_pairs_note(output["summary"]["per_arm"], baseline_arm)
 
 
 def _print_ask_block(output: dict) -> None:
@@ -107,11 +108,12 @@ def cmd_arms_run(args: argparse.Namespace) -> None:
     from dokimi.eval.arms_run import LibraryIdError, ProbeError, prepare_arms, run_prepared
     from dokimi.llm_cli import NotSignedInError
 
-    from dokimi.commands.arms_reps import refuse_replayed_reps, run_reps
+    from dokimi.commands.arms_reps import refuse_replayed_reps, refuse_stale_reps, refuse_unjudged_reps, run_reps
 
     config = _flags_config(args)
     reps = getattr(args, "reps", 1)  # a caller that builds its own Namespace runs once
     refuse_replayed_reps(reps)
+    refuse_unjudged_reps(reps, config)
     # Setup (inputs, arms, plugins, sampling, judge) exits 2; a failed sampling probe is a run failure (1).
     try:
         specs = _parse_arm_specs(args.arms)
@@ -130,6 +132,7 @@ def cmd_arms_run(args: argparse.Namespace) -> None:
     out_json = Path(args.out_json) if args.out_json else Path(f"results/arms/{args.product}.json")
     out_md = Path(args.out_md) if args.out_md else Path(f"results/arms/{args.product}.md")
     if reps > 1:
+        refuse_stale_reps(out_json, out_md)
         run_reps(reps, prepared, config, questions, out_json, out_md, sys.modules[__name__])
         return
     partial = _Partial(out_json)

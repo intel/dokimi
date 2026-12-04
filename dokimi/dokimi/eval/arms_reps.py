@@ -21,13 +21,14 @@ import math
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 from dokimi.eval import stats
+from dokimi.eval.ask_outcome import ASK
 from dokimi.records import records as as_records
 
 #: The verdict of a treatment arm against the baseline over the repetitions.
 DIFFERS = "differs"  # significant after correction, the same sign in every rep, and past the noise floor
-WITHIN_NOISE = "within_noise"  # the reps disagree in sign, or the pooled delta is no larger than their spread
+WITHIN_NOISE = "within_noise"  # a rep disagrees in sign with the others or with the pooled delta, or the delta is no larger than the spread
 NOT_SIGNIFICANT = "not_significant"  # the paired test over the question means does not reject
-INCONCLUSIVE = "inconclusive"  # too few paired questions (or reps) for the test to give a verdict
+INCONCLUSIVE = "inconclusive"  # too few paired questions, or fewer than two reps that measured the comparison
 VERDICTS = (DIFFERS, WITHIN_NOISE, NOT_SIGNIFICANT, INCONCLUSIVE)
 
 
@@ -44,9 +45,14 @@ def _round(x: Optional[float], places: int = 2) -> Optional[float]:
 
 
 def rep_scores(output: Mapping[str, Any]) -> Dict[str, Dict[str, float]]:
-    """``{question_id: {arm: aggregate}}`` of one ``arms.v1`` output; an unscored or errored cell is left out."""
+    """``{question_id: {arm: aggregate}}`` of one ``arms.v1`` output; an unscored or errored cell is left out.
+
+    An ``expected_outcome: ask`` row is graded on its own rubric (``docs/methodology.md``), so it is not
+    pooled with the answer rows; the per-rep files keep it."""
     scores: Dict[str, Dict[str, float]] = {}
     for ev in as_records(output.get("evaluations") or [], source="evaluations", kind="evaluations"):
+        if ev.expected_outcome == ASK:
+            continue
         for arm in ev.scores:
             value = ev.score(arm)
             if value is not None and math.isfinite(float(value)):
@@ -86,6 +92,8 @@ def _arm_comparison(reps: List[Dict[str, Dict[str, float]]], arm: str, baseline:
     floor = max(measured) - min(measured) if len(measured) >= 2 else None
     rep_signs = {_sign(d) for d in measured}
     return {
+        # Unrounded, for the verdict only: pool_reps removes it. Rounding first can move a delta across the floor.
+        "_exact": {"per_rep": per_rep, "floor": floor},
         "per_rep_delta": [_round(d) for d in per_rep],
         "noise_floor": _round(floor),
         "rep_sign_agreement": None if len(measured) < 2 else len(rep_signs) == 1,
@@ -97,11 +105,13 @@ def _arm_comparison(reps: List[Dict[str, Dict[str, float]]], arm: str, baseline:
 
 def _verdict(cmp: Dict[str, Any], n_reps: int) -> str:
     test = cmp["test"]
-    if n_reps < 2 or test is None or test.get("significant_adjusted") is None:
+    measured = [d for d in cmp["_exact"]["per_rep"] if d is not None]
+    if n_reps < 2 or len(measured) < 2 or test is None or test.get("significant_adjusted") is None:
         return INCONCLUSIVE
     delta = test["exact"]["delta_mean"]
-    floor = cmp["noise_floor"]
-    if not cmp["rep_sign_agreement"] or (floor is not None and abs(delta) <= floor):
+    # The pooled delta runs over question means, which can differ from the rep means when reps score different
+    # questions, so it must itself have the sign every rep has.
+    if {_sign(d) for d in measured} != {_sign(delta)} or abs(delta) <= cmp["_exact"]["floor"]:
         return WITHIN_NOISE
     return DIFFERS if test["significant_adjusted"] else NOT_SIGNIFICANT
 
@@ -113,7 +123,8 @@ def pool_reps(outputs: Sequence[Mapping[str, Any]], *, baseline_arm: str, correc
     the mean delta of each rep, the noise floor (the spread of those deltas, max - min), whether
     every rep and every question moved the same way, the paired sign-flip test over the
     per-question means (corrected with *correction* across the treatment arms) and a verdict
-    from :data:`VERDICTS`. A single rep is pooled too, but its verdict is ``inconclusive``.
+    from :data:`VERDICTS`. A single rep, or one that is the only rep to score the comparison, is pooled too,
+    but its verdict is ``inconclusive``. ``ask`` rows are left out (see :func:`rep_scores`).
     """
     reps = [rep_scores(o) for o in outputs]
     arms: List[str] = []
@@ -128,11 +139,12 @@ def pool_reps(outputs: Sequence[Mapping[str, Any]], *, baseline_arm: str, correc
     comparisons = {arm: _arm_comparison(reps, arm, baseline_arm) for arm in treatments}
     tests = [c["test"] for c in comparisons.values() if c["test"] is not None]
     if tests:
-        stats._apply_correction(tests, correction=correction, label="arms_reps")
+        stats.apply_correction(tests, correction=correction, label="arms_reps")
     for cmp in comparisons.values():
         cmp["verdict"] = _verdict(cmp, len(outputs))
+        del cmp["_exact"]
         if cmp["test"] is not None:
-            stats._finalize(cmp["test"])
+            stats.finalize_result(cmp["test"])
     return {
         "reps": len(outputs),
         "baseline_arm": baseline_arm,

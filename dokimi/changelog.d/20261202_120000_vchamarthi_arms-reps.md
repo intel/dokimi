@@ -12,7 +12,8 @@ SPDX-License-Identifier: Apache-2.0
   per-question deltas and sign agreement, the paired sign-flip test over the per-question means
   (the question is the unit, not question x repetition) and a verdict: `differs`, `within_noise`,
   `not_significant` or `inconclusive`. A pinned `--seed` advances by one per repetition; `--reps`
-  above 1 is refused while `DOKIMI_RESPONSE_CACHE` would replay the first repetition.
+  above 1 is refused without `--judge`, while `DOKIMI_RESPONSE_CACHE` would replay the first
+  repetition, and when repetition files of an earlier run sit beside `--out`.
 
 ### Changed
 
