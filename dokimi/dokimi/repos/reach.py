@@ -67,7 +67,7 @@ from .held_guidance import HeldGuidance
 from .manifest import RepoManifest, check_repo
 from .overlays import overlay_of
 from .reach_overlays import native_in_probe, overlay_report
-from .reach_tokens import LEAD_IN_WORDS, TOKEN_RE, answer_tokens, prose_words  # noqa: F401  (re-exported)
+from .reach_tokens import LEAD_IN_WORDS, TOKEN_RE, answer_tokens, miscopied, prose_words  # noqa: F401  (re-exported)
 from .runner import SUPPORT_HOST
 from .source import RepoTree, SourceError
 
@@ -493,9 +493,11 @@ def _score_row(row: dict[str, Any], transcript: Transcript | None, known: set[st
     if transcript is not None:
         _, recovered = answer_tokens(transcript.answer, known | own)
         reported = sorted(set(TOKEN_RE.findall(transcript.answer)))
-        # a token the model miscopied into another valid-looking one was matched to its file: not unknown
+        # a token the model miscopied into another valid-looking one was matched to its file: not unknown, in any
+        # of its spellings (recovered keeps only the first)
+        matched = miscopied(transcript.answer, known | own)
         row.update(reported=reported,
-                   unknown=[t for t in reported if t not in known | own and t not in recovered.values()],
+                   unknown=[t for t in reported if t not in known | own and t not in matched],
                    prose=prose_words(transcript.answer))
         if recovered:
             row["recovered"] = {t: seen for t, seen in sorted(recovered.items())}

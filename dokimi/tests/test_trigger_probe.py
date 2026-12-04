@@ -328,6 +328,7 @@ def _cli(tmp_path, monkeypatch, *extra, init_skills=("sum-fast", "io-read"), exp
         if seen.get("queries"):
             seen.setdefault("order_violation", []).append(skill)
         seen.setdefault("known", []).append(skill)
+        seen["known_folder"] = kw.get("folder")
         return {"skill": skill, "query": f"Use the {skill} skill.", "passed": known_passed,
                 "loaded": [skill] if known_passed else [], "listed": list(init_skills), "cost_usd": 0.01,
                 "claude_code_version": "2.1.3xx", "error": known_error}
@@ -733,3 +734,29 @@ def test_a_share_of_exactly_ten_percent_is_not_suspect():
     runs = [_run(subtype="error_max_turns", loaded=[])] + [_run(["a"]) for _ in range(9)]
     assert _listing_and_turns(runs, {"a"}, {}, 8)[3] is False
     assert _listing_and_turns(runs + [_run(["a"], "error_max_turns", [])], {"a"}, {}, 8)[3] is True
+
+
+def test_known_positive_passes_on_a_load_under_the_skills_folder_name(tmp_path):
+    # skill/SKILL.md is named io-read: Claude Code loads it as Skill(skill), which is the skill's own load
+    def runner(argv, **kw):
+        return process.run(argv, **kw) if argv[0] == "git" else process.reply(_skill_stream("skill"))
+
+    cat = _catalog(tmp_path)
+    args = {"runner": runner, "source_env": {"PATH": "/usr/bin:/bin"}}
+    assert tp.known_positive("io-read", cat, tp.ProbeConfig(), folder="skill", **args)["passed"] is True
+    assert tp.known_positive("io-read", cat, tp.ProbeConfig(), **args)["passed"] is False
+
+
+def test_the_guard_gives_the_known_positive_the_skills_folder_name(tmp_path, monkeypatch):
+    _catalog(tmp_path)
+    (tmp_path / "cat" / "io-read").rename(tmp_path / "cat" / "skill")
+    seen = _cli(tmp_path, monkeypatch, "--out", "probe.json", init_skills=("sum-fast", "skill"))
+    assert seen["known"] == ["io-read"] and seen["known_folder"] == "skill"
+
+
+def test_a_guard_that_saw_the_skill_listed_under_its_folder_says_not_loaded(tmp_path, monkeypatch):
+    _catalog(tmp_path)
+    (tmp_path / "cat" / "io-read").rename(tmp_path / "cat" / "skill")
+    with pytest.raises(SystemExit):
+        _cli(tmp_path, monkeypatch, "--out", "probe.json", init_skills=("sum-fast", "skill"), known_passed=False)
+    assert json.loads((tmp_path / "probe.json").read_text(encoding="utf-8"))["status"] == "invalid: skill not loaded"

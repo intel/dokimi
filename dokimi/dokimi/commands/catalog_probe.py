@@ -65,7 +65,7 @@ def cmd_catalog_trigger_probe(args: argparse.Namespace) -> None:
     cfg = tp.ProbeConfig(model=args.model, max_turns=args.max_turns, timeout_sec=args.timeout,
                          stock=not args.sealed, listing_budget_fraction=args.listing_budget_fraction,
                          claude=os.path.abspath(claude))
-    known = _known_positive_guard(args, names, catalog, cfg, out_path)
+    known = _known_positive_guard(args, names, catalog, cfg, out_path, folder_of)
 
     done: list = []
     lock = threading.Lock()
@@ -162,7 +162,8 @@ def _header(args: argparse.Namespace, catalog: Path, known, status: str, cost: f
     }
 
 
-def _known_positive_guard(args: argparse.Namespace, names: set, catalog: Path, cfg, out_path: Path):
+def _known_positive_guard(args: argparse.Namespace, names: set, catalog: Path, cfg, out_path: Path,
+                          folder_of: dict[str, str]):
     """The known-positive record, or None when skipped. A failed guard writes the invalid output and exits 1.
 
     A skill the harness never loads on an explicit request would score every query 0%, which reads as a
@@ -174,14 +175,15 @@ def _known_positive_guard(args: argparse.Namespace, names: set, catalog: Path, c
 
     if not names:  # the guard's default target is the first catalog skill: with none, nothing to probe
         raise InputError(f"--catalog holds no skills: {catalog}")
-    known = tp.known_positive(args.target or sorted(names)[0], catalog, cfg)
+    skill = args.target or sorted(names)[0]
+    known = tp.known_positive(skill, catalog, cfg, folder=folder_of.get(skill))
     if known["passed"]:
         return known
     # A run that errored says so: "not visible" would read as the harness hiding the skill.
     if known["error"]:
         status = _ERROR
     else:
-        status = _NOT_LOADED if known["skill"] in known["listed"] else _INVALID
+        status = _NOT_LOADED if {skill, folder_of.get(skill)} & set(known["listed"]) else _INVALID
     _write(out_path, {**_header(args, catalog, known, status, known.get("cost_usd") or 0,
                                 known.get("claude_code_version")),
                       "max_turns_hit": 0, "max_turns_no_load": 0, "not_listed": [], "answers": [], "skill_selection_summary": {}})

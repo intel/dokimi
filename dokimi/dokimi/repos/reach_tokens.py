@@ -42,17 +42,32 @@ def answer_tokens(answer: str, known: set[str]) -> tuple[set[str], dict[str, str
     so that match is unambiguous; a miscopy that fits two tokens, or none, stays unrecovered. The
     choice does not depend on the order of the answer's lines.
     Returns (exact | recovered tokens, {recovered token: what the answer said})."""
+    recovered: dict[str, str] = {}
+    for token, seen, _ in _miscopies(answer, known):
+        recovered.setdefault(token, seen)
+    return set(TOKEN_RE.findall(answer)) | set(recovered), recovered
+
+
+def miscopied(answer: str, known: set[str]) -> set[str]:
+    """Every spelling in the answer that was matched to a known token (``RC123457`` and ``RC123458`` both, for
+    ``RC123456``), as ``RC`` and its characters: none of them is an unknown token, whichever is kept as the one
+    the answer said."""
+    return {"RC" + hexpart for _, _, hexpart in _miscopies(answer, known)}
+
+
+def _miscopies(answer: str, known: set[str]) -> list[tuple[str, str, str]]:
+    """(known token, what the answer said, its characters after RC) for each miscopy that fits exactly one known token not reported exactly."""
     exact = set(TOKEN_RE.findall(answer))
     open_ = sorted(known - exact)
-    recovered: dict[str, str] = {}
+    out = []
     for m in NEAR_TOKEN_RE.finditer(answer):
         seen, hexpart = m.group(0), m.group(1).upper()
         if "RC" + hexpart in exact & known:
             continue
         hits = [t for t in open_ if _fits(hexpart, t)]
         if len(hits) == 1:
-            recovered.setdefault(hits[0], seen)
-    return exact | set(recovered), recovered
+            out.append((hits[0], seen, hexpart))
+    return out
 
 
 def _prose(text: str) -> list[str]:

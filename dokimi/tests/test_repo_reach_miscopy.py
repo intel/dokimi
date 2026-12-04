@@ -160,3 +160,10 @@ def test_edits_agrees_with_a_reference_on_every_short_string():
     words = ["".join(w) for n in range(5) for w in itertools.product("AB", repeat=n)]
     assert all(_edits(a, b) == _osa(a, b) for a in words for b in words)
 
+
+@pytest.mark.parametrize("answer", ["RC123457 RC123458", "RC123458 RC123457"])
+def test_every_spelling_of_one_miscopied_token_is_kept_out_of_unknown(answer):
+    row = {}
+    _score_row(row, convert("text", answer), {"RC123456"}, None)
+    assert row["unknown"] == [] and row["recovered"] == {"RC123456": answer.split()[0]}
+
