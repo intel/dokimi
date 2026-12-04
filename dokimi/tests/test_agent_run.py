@@ -795,7 +795,9 @@ def test_replay_sklearnex_keeps_repeat_ids_and_two_score_definitions(tmp_path, m
     assert (payload["cost"]["spent_usd"], payload["cost"]["calls"], payload["cost"]["priced"]) == (0, 0, None)
 
 
-@pytest.mark.parametrize("labels", [("run1", "run1", "run1"), ("run01", "run1", "command")])
+@pytest.mark.parametrize("labels", [
+    ("run1", "run1", "run1"), ("run01", "run1", "command"), ("command", "command", "run2"),
+])
 def test_replay_sklearnex_rejects_duplicate_explicit_repeats(tmp_path, labels):
     r2 = tmp_path / "axpilot" / "r2"
     r2.mkdir(parents=True)

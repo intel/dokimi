@@ -30,10 +30,9 @@ from dokimi.eval import stats as eval_stats
 from dokimi.eval.arm_summary import mean_in_range
 from dokimi.records import ASK, BASELINE, CONTEXT, Record, records
 from dokimi.report.eval_io import (
-    answers_by_id,
+    answers_for_sidecar,
     difficulty,
     load_eval,
-    sibling_answers_path,
     sidecar_question_text,
     write_qa_json,
 )
@@ -594,7 +593,10 @@ def _qa_records(r: _Report, answers: dict[str, Record]) -> list[dict]:
     return qa_records
 
 
-def generate_report(eval_path: str, out_path: str, qa_json_out: str | None = None):
+def generate_report(eval_path: str, out_path: str, qa_json_out: str | None = None,
+                    answers_path: str | None = None):
+    """The report of ``eval_path`` and its Q&A sidecar, whose answers come from ``answers_path``
+    (a run's answers; ``""``: a run with none to take), else from the answers file next to the eval file."""
     r = _report_context(eval_path)
     report = "\n".join(_report_lines(r))
 
@@ -607,7 +609,7 @@ def generate_report(eval_path: str, out_path: str, qa_json_out: str | None = Non
     if qa_json_out is None:
         qa_json_out = os.path.splitext(out_path)[0] + ".qa.json"
 
-    answers = answers_by_id(sibling_answers_path(eval_path))
+    answers = answers_for_sidecar(eval_path, answers_path)
     qa_records = _qa_records(r, answers)
     write_qa_json(qa_json_out, {
         "eval_path": eval_path,

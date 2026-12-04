@@ -200,11 +200,12 @@ CONCEPTS: tuple[Concept, ...] = (
     ),
     Concept(
         name="spend",
-        help="caps on paid calls, in USD",
+        help="caps on paid calls, in USD or in calls",
         canonical=(
             Flag("--max-usd", "X", "usd", meaning="the cap on the whole command"),
             Flag("--max-usd-per-cell", "X", "usd"),
             Flag("--max-cells", "N", "int"),
+            Flag("--max-calls", "N", "int", meaning="the cap on model calls, for a provider with no price"),
             Flag("--budget-ledger", "FILE", "path", meaning="one ledger shared across commands"),
         ),
         banned=("--max-cost-usd", "--max-batch-usd", "--budget"),
