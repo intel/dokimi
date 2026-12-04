@@ -19,7 +19,7 @@ from dokimi.agent_run.scoring import PROCESS_POINTS, usage_summary
 from dokimi.artifacts import ArtifactValidationError, save_artifact, validate_artifact
 from dokimi.harnesses.models import HarnessResult
 from dokimi.harnesses.tasks import TaskSpec
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 
 def _done(argv, *records, rc=0, stderr=""):

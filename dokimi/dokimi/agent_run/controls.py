@@ -14,9 +14,10 @@ from pathlib import Path
 from typing import Any
 
 from dokimi import process
+from dokimi.digest import tree_digest
+from dokimi.files import InputError
 from dokimi.harnesses.registry import create_harness
 from dokimi.harnesses.tasks import FORMAT_TBENCH_V1, TaskSpec, load_task
-from dokimi.utils import InputError, tree_digest
 
 from .checker import SYSTEM_ENV, check, refuse_workspace_checker, session_env, venv_bin
 from .container import assess_container

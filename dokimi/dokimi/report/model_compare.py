@@ -40,10 +40,10 @@ from dokimi.records import ASK, Record, arm_answers, arm_names, arm_scores, prof
 from dokimi.eval.judge_context import PROTOCOL_MIXED as JUDGE_CONTEXT_MIXED
 from dokimi.eval import finite_delta, stats as arm_stats
 from dokimi.eval.arm_summary import pooled_spend_fields
+from dokimi.files import InputError
 from dokimi.report import fmt
-from dokimi.report.compare_limits import no_delta_limitation
 from dokimi.report.arms_file import read_arms_file
-from dokimi.utils import InputError
+from dokimi.report.compare_limits import no_delta_limitation
 
 try:
     from zoneinfo import ZoneInfo
@@ -59,7 +59,7 @@ except ImportError:
 
 
 def load_run(path: str) -> dict[str, Any]:
-    """Load a judged arms JSON file, an :class:`~dokimi.utils.InputError` naming it when it is not one."""
+    """Load a judged arms JSON file, an :class:`~dokimi.files.InputError` naming it when it is not one."""
     return read_arms_file(path)
 
 

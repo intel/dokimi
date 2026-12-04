@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 from dokimi import cli_flags, cli_output
 from dokimi.artifacts import load_artifact, save_artifact
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 if TYPE_CHECKING:
     from dokimi.harnesses.tasks import TaskSpec

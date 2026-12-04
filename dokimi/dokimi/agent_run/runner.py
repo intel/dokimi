@@ -19,13 +19,13 @@ from typing import Any
 
 from dokimi import process
 from dokimi.atomic_write import write_json_atomic
+from dokimi.files import InputError
 from dokimi.harnesses.command import MAX_TIMEOUT_SEC
 from dokimi.harnesses.registry import create_harness
 from dokimi.harnesses.solver_stream import redact
 from dokimi.harnesses.tasks import TaskSpec
 from dokimi.repos.events import convert
 from dokimi.repos.transcript import Transcript
-from dokimi.utils import InputError
 
 from .adapters import Adapter, Route, Unavailable, adapter_for
 from .checker import SYSTEM_ENV, check, inconclusive, refuse_workspace_checker, session_env

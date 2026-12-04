@@ -524,10 +524,45 @@ FLAG_JOINS: tuple[FlagJoin, ...] = (
 )
 
 
+# Leaves that take `--out-dir`; `--output-dir` moves to it on each.
+OUT_DIR_LEAVES: tuple[tuple[str, ...], ...] = (
+    ("agent", "run"), ("arms", "matrix-run"), ("benchmark", "batch"), ("benchmark", "preflight"),
+    ("benchmark", "run"), ("catalog", "eval"), ("catalog", "novelty"), ("dashboard", "generate"),
+    ("data", "export"), ("data", "import", "docling"), ("eval", "check"), ("eval", "tasks", "generate"),
+    ("evaluate",), ("explore", "run"), ("repo", "reach"), ("repo", "run"), ("repo", "skill-reach"),
+    ("skill", "novelty", "analyze"), ("skill", "novelty", "retest"), ("subjects", "run"), ("tasks", "run"),
+)
+
+# Leaves where `--out` names a directory (it moves to `--out-dir` below); `--out` is a file on every other leaf.
+OUT_AS_DIR_LEAVES: tuple[tuple[str, ...], ...] = (
+    ("repo", "run"), ("repo", "reach"), ("repo", "skill-reach"), ("eval", "check"), ("eval", "tasks", "generate"),
+)
+
+# Leaves that take `--out` as a file, the JSON artifact's file: `--out-json` moves to it on each of these.
+OUT_FILE_LEAVES: tuple[tuple[str, ...], ...] = (
+    ("agent", "replay"), ("answers", "generate"), ("arms", "matrix-run"), ("arms", "plugin-delta"), ("arms", "run"),
+    ("catalog", "repair-receipt"), ("catalog", "routing"), ("catalog", "routing-compare"),
+    ("catalog", "trigger-probe"), ("delivery", "release"), ("delivery", "scan"), ("docs", "check"),
+    ("docs", "compare"), ("eval", "coverage"), ("eval", "graph"), ("eval", "headroom"), ("eval", "import"),
+    ("eval", "inspect"), ("eval", "judge", "agreement"), ("eval", "judge", "validate"), ("eval", "judge", "wording"),
+    ("eval", "leak"), ("eval", "personas", "discover"), ("eval", "questions", "analyze"),
+    ("eval", "questions", "generate"), ("eval", "questions", "refine"), ("eval", "questions", "review"),
+    ("eval", "redteam"), ("eval", "score", "checklist"), ("eval", "score", "grounding"),
+    ("eval", "score", "pairwise"), ("eval", "score", "panel"), ("eval", "score", "pointwise"),
+    ("eval", "score", "reference"), ("eval", "skill-coverage"), ("eval", "triggers", "generate"), ("explore", "run"),
+    ("repo", "budget"), ("repo", "hits", "sheet"), ("repo", "inspect"), ("repo", "scan"), ("repo", "security"),
+    ("report", "eval"), ("report", "generate"), ("report", "model-compare"), ("report", "opportunities"),
+    ("report", "summary"), ("skill", "novelty", "analyze"), ("skill", "novelty", "atoms"),
+    ("skill", "novelty", "ground"), ("skill", "novelty", "items"), ("skill", "novelty", "probe"),
+    ("skill", "novelty", "view"), ("skill", "routing"), ("skill", "sensitivity"), ("skill", "shorten"),
+    ("subjects", "evidence"), ("subjects", "run"), ("tasks", "run"), ("tools", "preference"),
+)
+
+
 FLAG_MOVES: tuple[FlagMove, ...] = (
-    # Output concept (F1b): every directory is `--out-dir`, every JSON artifact is `--out`.
-    FlagMove("--output-dir", "--out-dir"),
-    FlagMove("--out-json", "--out"),
+    # Output concept (F1b): directories use `--out-dir` and JSON artifacts use `--out`.
+    FlagMove("--output-dir", "--out-dir", leaves=OUT_DIR_LEAVES),
+    FlagMove("--out-json", "--out", leaves=OUT_FILE_LEAVES),
     # the file every `--output` leaf writes, as `--out` (`-o` stays); other leaves keep their argparse error
     FlagMove("--output", "--out", leaves=(
         ("answers", "generate"), ("eval", "import"), ("eval", "judge", "agreement"), ("eval", "judge", "validate"),
@@ -540,10 +575,7 @@ FLAG_MOVES: tuple[FlagMove, ...] = (
     # The view file of `skill novelty analyze` is a render format, as `skill novelty view --format` is.
     FlagMove("--view-format", "--format", leaves=(("skill", "novelty", "analyze"),)),
     # `--out` names a file everywhere else, so the directory leaves move on their own.
-    FlagMove("--out", "--out-dir", leaves=(
-        ("repo", "run"), ("repo", "reach"), ("repo", "skill-reach"),
-        ("eval", "check"), ("eval", "tasks", "generate"),
-    )),
+    FlagMove("--out", "--out-dir", leaves=OUT_AS_DIR_LEAVES),
     # Tokens concept (F1b): `--max-tokens` was retrieval on four leaves and the output ceiling on eleven.
     FlagMove("--max-tokens", "--retrieval-tokens", leaves=(
         ("answers", "generate"), ("benchmark", "run"), ("benchmark", "preflight"), ("benchmark", "batch"),

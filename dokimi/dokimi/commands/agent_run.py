@@ -15,7 +15,7 @@ from typing import Any
 from dokimi import cli_flags, cli_output
 from dokimi.artifacts import save_artifact, stamp
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 
 def _live_cost(rows: list[dict[str, Any]]) -> dict[str, Any]:

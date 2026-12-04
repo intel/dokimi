@@ -13,7 +13,7 @@ from typing import Any
 
 from dokimi import process
 from dokimi.harnesses.tasks import TaskSpec
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 from .scoring import PROCESS_POINTS
 
