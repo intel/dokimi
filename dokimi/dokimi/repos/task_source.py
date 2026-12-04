@@ -31,7 +31,7 @@ def check_task_json_links(tree, manifest) -> None:
 
 
 def check_exported_task_json_links(content: Path, manifest) -> None:
-    """Refuse task links that leave exported eval_dir, before any task JSON is read."""
+    """Reject exported links outside eval_dir without pre-empting selection-aware loading."""
     eval_dir, tasks = manifest.run_paths()
     tasks_dir = content / Path(tasks).relative_to(eval_dir)
     root = content.resolve()
@@ -42,9 +42,14 @@ def check_exported_task_json_links(content: Path, manifest) -> None:
         if not task_json.is_symlink() and not task_json.exists():
             continue
         try:
-            target = task_json.resolve(strict=True)
+            # strict=False still resolves dangling symlinks, so an external missing target
+            # is rejected. In-tree dangling links and loops are left to load_tasks(),
+            # which knows whether the task was selected.
+            target = task_json.resolve(strict=False)
             target.relative_to(root)
         except ValueError as exc:
             raise InputError(f"path escapes the repository: {tasks}/{task_dir.name}/task.json") from exc
-        except (OSError, RuntimeError) as exc:
-            raise InputError(f"cannot safely resolve task file {tasks}/{task_dir.name}/task.json: {exc}") from exc
+        except (OSError, RuntimeError):
+            # Do not let an unrelated broken link block a selected task; the loader
+            # reports unresolved paths only when that task is actually selected.
+            continue
