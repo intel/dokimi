@@ -229,6 +229,51 @@ def test_markdown_page_lead_resolves_references_below_opening_limit():
     assert page_lead(page, lines=1) == ("Quick start", "Install example now.")
 
 
+@pytest.mark.parametrize("hidden", [
+    "<span hidden>Install example now.</span>",
+    "<span hidden><span>Install</span> example now.</span>",
+])
+def test_release_page_opening_excludes_hidden_inline_markdown(tmp_path, spec, hidden):
+    spec["quickstart"]["workaround"] = True
+    spec["retirements"] = []
+    page = spec["pages"][0]
+    page["lead_lines"] = 2
+    (tmp_path / "guide.md").write_text(
+        f"# Quick start\n\n{hidden}\n\nUse the obsolete command.\n\nOutside the opening.", encoding="utf-8",
+    )
+    assert checks(spec, tmp_path)["actions"]["4"] == "FAIL"
+    page["lead"] = ["Use the obsolete command"]
+    assert checks(spec, tmp_path)["actions"]["4"] == "PASS"
+    page["lead_lines"] = 1
+    assert checks(spec, tmp_path)["actions"]["4"] == "FAIL"
+
+
+def test_retirement_does_not_accept_successor_hidden_by_inline_markdown(tmp_path, spec):
+    spec["quickstart"]["workaround"] = True
+
+    def run(argv, **kwargs):
+        warning = b"DeprecationWarning: Use new-package instead\n" if "-W" in argv else b""
+        return process.Completed(tuple(map(str, argv)), 0, stderr_bytes=warning)
+
+    retirement = tmp_path / "old.md"
+    retirement.write_text(
+        "# Archived\n\n<span hidden>Use new-package instead.</span>\n\nUse the existing version.", encoding="utf-8",
+    )
+    assert checks(spec, tmp_path, runner=run)["actions"]["2"] == "FAIL"
+    retirement.write_text("# Archived\n\n<span>Use new-package instead.</span>", encoding="utf-8")
+    assert checks(spec, tmp_path, runner=run)["actions"]["2"] == "PASS"
+
+
+def test_markdown_page_lead_keeps_literal_html_in_code_and_escaped_text():
+    page = "# Quick start\n\n`<span hidden>literal</span>` and \\<span hidden>escaped\\</span>"
+    assert page_lead(page) == ("Quick start", "<span hidden>literal</span> and <span hidden>escaped</span>")
+
+
+def test_markdown_page_lead_preserves_word_boundaries_around_inline_html():
+    page = "# Quick start\n\nInstall <span hidden>obsolete</span> example<br />now."
+    assert page_lead(page) == ("Quick start", "Install example now.")
+
+
 @pytest.mark.parametrize(("definition", "limit"), [
     ("[guide]: /hidden-destination", 2),
     ('[guide]:\n  /hidden-destination\n  "Hidden link title"', 4),

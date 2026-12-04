@@ -151,10 +151,11 @@ class _Lead(HTMLParser):
     } | _LISTS
     _P_PARENTS = _P_BLOCKS | {"body", "html", "td", "th"}
 
-    def __init__(self):
+    def __init__(self, *, inline: bool = False):
         super().__init__()
         self.title = ""
         self.parts: list[str] = []
+        self._inline = inline
         self._skip: list[str] = []
         self._active: str | None = None
         self._in_head = True  # HTML permits the opening <head> tag to be omitted.
@@ -162,10 +163,14 @@ class _Lead(HTMLParser):
         self._found_title = False
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        if self._in_body is None and tag not in _HTML_HEAD_TAGS and not self._skip:
+        if not self._inline and self._in_body is None and tag not in _HTML_HEAD_TAGS and not self._skip:
             self._in_head = False
             self._in_body = True
         if self._skip_start(tag, attrs):
+            return
+        if tag == "br" and (self._inline or self._active not in {None, "title"}):
+            self.handle_data(" ")
+        if self._inline:
             return
         if tag == "title" and self._in_head and not self._found_title:
             self._found_title = True
@@ -173,8 +178,6 @@ class _Lead(HTMLParser):
         elif tag in self._TEXT and self._in_body:
             self._active = tag
             self.parts.append("")
-        elif tag == "br" and self._active not in {None, "title"}:
-            self.handle_data(" ")
 
     def _skip_start(self, tag: str, attrs: list[tuple[str, str | None]]) -> bool:
         if self._skip and self._inside_hidden(tag):
@@ -215,6 +218,8 @@ class _Lead(HTMLParser):
             self._end_hidden(tag)
             if self._skip:
                 return
+        if self._inline:
+            return
         if tag == "head":
             self._in_head = False
         elif tag == "body":
@@ -226,7 +231,12 @@ class _Lead(HTMLParser):
     def handle_data(self, data: str) -> None:
         if self._skip:
             return
-        if self._active == "title":
+        if self._inline:
+            if self.parts and self.parts[-1][-1].isspace():
+                data = data.lstrip()
+            if data:
+                self.parts.append(data)
+        elif self._active == "title":
             self.title += data
         elif self._active is not None:
             self.parts[-1] += data
@@ -280,7 +290,16 @@ def _without_front_matter(source: list[str]) -> list[str]:
 
 def _inline_text(line: str, env: dict[str, Any]) -> str:
     inline, = _MARKDOWN.parseInline(line, env)
-    return "".join(token.content for token in inline.children or [] if token.type in {"text", "code_inline"})
+    tokens = inline.children or []
+    if not any(token.type == "html_inline" for token in tokens):
+        return "".join(token.content for token in tokens if token.type in {"text", "code_inline"})
+    parser = _Lead(inline=True)
+    for token in tokens:
+        if token.type == "html_inline":
+            parser.feed(token.content)
+        elif token.type in {"text", "code_inline"}:
+            parser.handle_data(token.content)
+    return "".join(parser.parts).strip()
 
 
 def fenced_block(content: str, index: int) -> str:
