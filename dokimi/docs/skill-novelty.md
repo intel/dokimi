@@ -1229,8 +1229,9 @@ number can be traced to what produced it:
 - `artifact_digest` (the measured text's `ref_digest`) and `prompts_sha256`.
 - `answerer_model`, `judge_model` and `context_framing`.
 - `answerer_vendor` and `judge_vendor`, read from recognized prefixes in the model name
-  (`claude`/`anthropic`, `gpt`/`chatgpt`/`openai`, `grok`/`xai`, `gemini`/`gemma`/`google`, `nemotron`/`nvidia`,
-  `llama`/`meta`, `mistral`/`codestral`/`ministral`/`mixtral`) or a standalone Claude CLI alias. A Hub
+  (`claude`/`anthropic`, `gpt`/`chatgpt`/`ft:gpt`/`openai`, `grok`/`xai`, `gemini`/`gemma`/`google`,
+  `nemotron`/`nvidia`, `llama`/`codellama`/`meta`, `mistral`/`codestral`/`ministral`/`mixtral`/`open-mistral`/
+  `open-mixtral`/`devstral`/`pixtral`/`magistral`) or a standalone Claude CLI alias. A Hub
   organization alone supplies no vendor. The fields use `unknown` when the name gives no match.
   `same_vendor` is true when both models match the same vendor. A same-vendor judge triggers a
   warning on stderr and, in `analyze`, in `warnings`. A same-model judge still requires

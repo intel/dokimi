@@ -158,6 +158,7 @@ _VENDOR_MARKERS = (
     ("anthropic", "anthropic"),
     ("gpt", "openai"),
     ("chatgpt", "openai"),
+    ("ft:gpt", "openai"),
     ("o1", "openai"),
     ("o3", "openai"),
     ("o4", "openai"),
@@ -170,11 +171,17 @@ _VENDOR_MARKERS = (
     ("nemotron", "nvidia"),
     ("nvidia", "nvidia"),
     ("llama", "meta"),
+    ("codellama", "meta"),
     ("meta", "meta"),
     ("mistral", "mistral"),
     ("codestral", "mistral"),
     ("ministral", "mistral"),
     ("mixtral", "mistral"),
+    ("open-mistral", "mistral"),
+    ("open-mixtral", "mistral"),
+    ("devstral", "mistral"),
+    ("pixtral", "mistral"),
+    ("magistral", "mistral"),
 )
 UNKNOWN_VENDOR = "unknown"
 
