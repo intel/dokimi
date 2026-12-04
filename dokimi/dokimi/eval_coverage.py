@@ -246,6 +246,18 @@ def render_markdown(report: dict) -> str:
         f"{_pct(c['core_rare_critical'])}; rare_critical {_pct(c['rare_critical'])}. "
         f"{g['hypotheses']} of {g['nodes']} nodes are unconfirmed hypotheses.",
         "",
+    ]
+    if controls := report.get("controls"):
+        mix = controls["source_mix"]
+        lines += [
+            "| Checker control evidence | Result |",
+            "|---|---|",
+            f"| Verified tasks | {mix['real']} real, {mix['modified real']} modified real, and {mix['synthetic']} synthetic |",
+            f"| Excluded evals | {controls['excluded']} |",
+            f"| Mostly synthetic | {'Yes' if controls['mostly_synthetic'] else 'No'} |",
+            "",
+        ]
+    lines += [
         "| Eval | Source | Needs | Relevance |",
         "|---|---|---|---|",
     ]

@@ -329,6 +329,21 @@ def _coverage_argv(task, tmp_path):
             "--controls-report", str(report)]
 
 
+def test_controlled_coverage_prints_source_mix(task, tmp_path, monkeypatch, capsys):
+    from shutil import copytree
+
+    from dokimi import cli
+
+    copytree(task.path, task.path.parent / "unverified")
+    monkeypatch.setattr("sys.argv", _coverage_argv(task, tmp_path))
+    cli.main()
+
+    text = capsys.readouterr().out
+    assert "0 real, 0 modified real, and 1 synthetic" in text
+    assert "Excluded evals | 1" in text
+    assert "Mostly synthetic | Yes" in text
+
+
 @pytest.mark.parametrize("sibling", [False, True])
 def test_coverage_output_cannot_modify_task_digest(task, tmp_path, monkeypatch, capsys, sibling):
     from dokimi import cli
