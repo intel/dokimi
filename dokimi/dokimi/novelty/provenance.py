@@ -17,8 +17,8 @@ from pathlib import Path
 from dokimi import __version__
 from dokimi.dokimi_commit import checkout_commit, source_root
 
-# The vendor table lives in dokimi.model_identity, where the eval judge warning reads it too.
-from dokimi.model_identity import UNKNOWN_VENDOR, vendor_of
+# The vendor table lives in dokimi.model_names, where the eval judge warning reads it too.
+from dokimi.model_names import UNKNOWN_VENDOR, vendor_of
 
 
 def vendor_record(answerer_model: str, judge_model: str) -> dict:

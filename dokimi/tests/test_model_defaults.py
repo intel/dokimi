@@ -168,7 +168,7 @@ def test_independence_warning_sees_a_bedrock_alias_and_its_profile_as_one_model(
     assert "family" in err
     assert "the judge can favour what its own family produced" in err
     # the ending names the second role, so a generator/reviewer pair does not read as a judge
-    from dokimi.model_identity import warn_judge_independence
+    from dokimi.model_names import warn_judge_independence
     assert not warn_judge_independence(
         "anthropic", "claude-sonnet-5-5", "anthropic", "claude-haiku-5-5", roles=("generator", "reviewer"))
     err = capsys.readouterr().err

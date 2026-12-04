@@ -10,7 +10,7 @@ from typing import Literal
 
 from dokimi.gate._numbers import as_number
 from dokimi.gate.verdict import Check, Verdict
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 Severity = Literal["OK", "WARN", "CRITICAL"]
 

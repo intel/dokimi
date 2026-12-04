@@ -1,87 +1,46 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""Model identity: whether two model ids are the same model, and the warnings for a judge that is the answerer or its vendor family.
+"""Model names: whether two names are one model, and the evaluator-independence warnings built on it.
 
-The judge warning and the provenance record share ``vendor_of``. The extractor–judge comparison
-in ``novelty/client.py`` still uses its own table.
+A name is reduced to its id and snapshot date, with its route, region profile, vendor prefix and Bedrock
+revision dropped. :func:`check_bedrock_model` refuses a judge name Bedrock cannot run before a run pays
+for answers.
 """
 
-from __future__ import annotations
-
 import re
+from typing import Any, Mapping, Sequence
 
 from dokimi import llm_cli
+from dokimi.defaults import BEDROCK_MODEL_IDS
+from dokimi.files import InputError
 
+
+# Bedrock cross-region inference profiles: the same model served from another region. They are dropped
+# from any provider's name, not only Bedrock's: no non-Bedrock id is known to start with one of them.
 _REGION_PROFILES = ("us-gov.", "global.", "apac.", "us.", "eu.", "jp.", "au.", "ca.")
 
 
 # Leading segments that name a route (provider or gateway: ``anthropic/``, ``openrouter/``), not a model; any other
 # segment (an HF org such as ``meta-llama/``) is part of the id. Holds ``llm.ANSWER_PROVIDERS`` (test-pinned) + litellm routes.
-_ROUTES = frozenset(
-    {
-        "openai",
-        "openai-codex",
-        "anthropic",
-        "google",
-        "gemini",
-        "google-vertex",
-        "openrouter",
-        "amazon-bedrock",
-        "bedrock",
-        "converse",
-        "vertex_ai",
-        "azure",
-        "azure_ai",
-        "models",
-        "groq",
-        "ollama",
-        "mistral",
-        "deepseek",
-        "together_ai",
-        "fireworks_ai",
-        "xai",
-        "cohere",
-        "huggingface",
-        "claude-cli",
-        "codex-cli",
-        "copilot-cli",
-    }
-)
+_ROUTES = frozenset({
+    "openai", "openai-codex", "anthropic", "google", "gemini", "google-vertex", "openrouter", "amazon-bedrock",
+    "bedrock", "converse", "vertex_ai", "azure", "azure_ai", "models", "groq", "ollama", "mistral", "deepseek",
+    "together_ai", "fireworks_ai", "xai", "cohere", "huggingface", "claude-cli", "codex-cli", "copilot-cli",
+})
 
 
 # Vendors whose Bedrock ids start with ``vendor.`` (``anthropic.claude-...``, ``zai.glm-4.7``, ``xai.grok-4.6``).
-_VENDORS = frozenset(
-    {
-        "ai21",
-        "amazon",
-        "anthropic",
-        "cohere",
-        "deepseek",
-        "google",
-        "luma",
-        "meta",
-        "minimax",
-        "mistral",
-        "moonshotai",
-        "nvidia",
-        "openai",
-        "qwen",
-        "stability",
-        "twelvelabs",
-        "writer",
-        "xai",
-        "zai",
-    }
-)
-_VENDOR_SLUGS = {
-    "z-ai": "zai",
-    "x-ai": "xai",
-    "mistralai": "mistral",
-}  # OpenRouter's spelling of a vendor
-_BEDROCK_ARN = re.compile(
-    r"(?:^|/)arn:aws[a-z-]*:bedrock:[a-z0-9-]*:\d*:(?:inference-profile|foundation-model)/"
-)
+_VENDORS = frozenset({
+    "ai21", "amazon", "anthropic", "cohere", "deepseek", "google", "luma", "meta", "minimax", "mistral",
+    "moonshotai", "nvidia", "openai", "qwen", "stability", "twelvelabs", "writer", "xai", "zai",
+})
+
+
+_VENDOR_SLUGS = {"z-ai": "zai", "x-ai": "xai", "mistralai": "mistral"}  # OpenRouter's spelling of a vendor
+
+
+_BEDROCK_ARN = re.compile(r"(?:^|/)arn:aws[a-z-]*:bedrock:[a-z0-9-]*:\d*:(?:inference-profile|foundation-model)/")
 
 
 def _model_core(model: str) -> tuple[str, str | None]:
@@ -96,11 +55,9 @@ def _model_core(model: str) -> tuple[str, str | None]:
     # sonnet[1m] is the same model with a larger window: the 1M context form goes, and no other bracket
     # (qwen3[8b] and qwen3[32b] are two models)
     name = re.sub(r"\[1m\]$", "", (model or "").strip().lower())
-    arn = _BEDROCK_ARN.search(
-        name
-    )  # only a Bedrock ARN's tail: ``foundation-model/X`` alone is an org/name id
+    arn = _BEDROCK_ARN.search(name)  # only a Bedrock ARN's tail: ``foundation-model/X`` alone is an org/name id
     if arn:
-        name = name[arn.end() :]
+        name = name[arn.end():]
     parts = name.split("/")
     hub = False
     while len(parts) > 1 and parts[0] in _ROUTES:
@@ -108,20 +65,16 @@ def _model_core(model: str) -> tuple[str, str | None]:
         if hub:  # a Hub id: the route goes, its organization stays, even behind another route
             break
     if not hub and len(parts) > 1 and _VENDOR_SLUGS.get(parts[0], parts[0]) in _VENDORS:
-        parts.pop(
-            0
-        )  # OpenRouter's ``qwen/X`` is Bedrock's ``qwen.X``: the vendor, not an organization
+        parts.pop(0)  # OpenRouter's ``qwen/X`` is Bedrock's ``qwen.X``: the vendor, not an organization
     name = "/".join(parts)
     name = re.sub(r"(?<!claude)-v?\d+:\d+$", "", name)  # not Claude 2's own version: claude-v2:1
     for prefix in _REGION_PROFILES:
         if name.startswith(prefix):
-            name = name[len(prefix) :]
+            name = name[len(prefix):]
             break
     name = re.sub(r"@(?=\d{8}$)", "-", name)
     snapshot = re.search(r"-(\d{8}|\d{4}-\d{2}-\d{2})$", name)
-    return (
-        (name[: snapshot.start()], snapshot.group(1).replace("-", "")) if snapshot else (name, None)
-    )
+    return (name[:snapshot.start()], snapshot.group(1).replace("-", "")) if snapshot else (name, None)
 
 
 def model_identity(model: str) -> tuple[str | None, str | None]:
@@ -134,9 +87,7 @@ def model_identity(model: str) -> tuple[str | None, str | None]:
     # dotted name is part of the id (``alice.model``), and so is a dot after a digit or a dash (``gpt-4.1``)
     head, dot, rest = base.partition(".")
     ident = rest if dot and head in _VENDORS else base
-    return (
-        ident if re.search(r"[a-z0-9]", ident) else None
-    ), date  # separators alone name no model
+    return (ident if re.search(r"[a-z0-9]", ident) else None), date  # separators alone name no model
 
 
 def same_model(a: str, b: str) -> bool:
@@ -238,3 +189,41 @@ def vendor_of(model: str | None) -> str:
         if name == marker or (name.startswith(marker) and name[len(marker)] in "-.:@0123456789"):
             return vendor
     return UNKNOWN_VENDOR
+
+
+def warn_recorded_self_judge(
+    data: Any,
+    judges: Sequence[tuple[str, str]],
+    context: str,
+    roles: tuple[str, str] = ("answer", "judge"),
+) -> bool:
+    """Warn (never refuse) for each ``(model, provider)`` judge that is the model a file records.
+
+    ``data`` is a parsed answers or questions file; its top-level ``model`` and ``provider``
+    name what produced it. Silent, and False, when either is missing.
+    """
+    if not isinstance(data, Mapping):
+        return False
+    model, provider = data.get("model"), data.get("provider")
+    if not (isinstance(model, str) and isinstance(provider, str)):
+        return False
+    hits = [warn_judge_independence(provider, model, jp, jm, context=context, roles=roles)
+            for jm, jp in dict.fromkeys(judges)]
+    return any(hits)
+
+
+_BEDROCK_ID = re.compile(r"[a-z0-9]+\.", re.IGNORECASE)
+
+
+def check_bedrock_model(provider: str, model: str) -> None:
+    """Raise :class:`InputError` for a judge name Bedrock cannot run, before a run pays for answers.
+
+    A Bedrock id starts with a region or vendor and a dot (``us.anthropic.``, ``amazon.``); a dot
+    after a hyphen is a version (``claude-sonnet-4.5``), not an id. An ARN or a litellm route has a
+    ``/``, and a bare name runs only when ``BEDROCK_MODEL_IDS`` maps it to a profile.
+    """
+    if (provider == "amazon-bedrock" and "/" not in model and not _BEDROCK_ID.match(model)
+            and model not in BEDROCK_MODEL_IDS):
+        raise InputError(f"Bedrock has no model '{model}': pass its inference profile id "
+                         f"(us.anthropic.<name>) or an ARN; the bare names that run are "
+                         f"{', '.join(BEDROCK_MODEL_IDS)}")
