@@ -3,6 +3,8 @@
 
 """Tests for OKFClient (Google Open Knowledge Format doc source)."""
 
+from pathlib import Path
+
 import pytest
 
 from dokimi.mcp import MCPConnectionError
@@ -227,3 +229,27 @@ def test_determinism(okf_bundle):
     first = client.get_library_docs("okf:oneTBB", "library install parallel")
     second = client.get_library_docs("okf:oneTBB", "library install parallel")
     assert [d["file"] for d in first] == [d["file"] for d in second]
+
+
+def test_single_file_root_over_size_cap_is_skipped(tmp_path):
+    single = tmp_path / "big.md"
+    single.write_text("# Big\n\n" + "documentation " * 200)
+    client = OKFClient(single, max_file_size_kb=1)
+    assert client.get_library_docs(f"okf:{single}", "documentation") == []
+
+
+def test_dir_of_oversize_files_is_still_connected(tmp_path):
+    (tmp_path / "big.md").write_text("# Big\n\n" + "documentation " * 200)
+    client = OKFClient(tmp_path, max_file_size_kb=1)
+    assert client.check_connection() is True
+    assert client.get_library_docs("okf:x", "documentation") == []
+
+
+def test_file_whose_stat_fails_is_skipped(tmp_path, monkeypatch):
+    good = tmp_path / "good.md"
+    good.write_text("# Good\n\ndocumentation here")
+    gone = tmp_path / "gone.md"
+    # Simulate a candidate removed between the walk and the size check.
+    monkeypatch.setattr(OKFClient, "_iter_candidate_files", lambda self: iter([good, gone]))
+    docs = OKFClient(tmp_path).get_library_docs("okf:x", "documentation")
+    assert [Path(d["file"]).name for d in docs] == ["good.md"]
