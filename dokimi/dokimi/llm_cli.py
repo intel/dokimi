@@ -624,7 +624,8 @@ def detect(provider: str, runner: Optional[process.Runner] = None) -> AuthStatus
         return AuthStatus(provider, cli.binary, installed=False, hint=f"install '{cli.binary}'")
     try:
         auth = runner(list(cli.auth_argv), timeout=30, env=env)
-        authenticated, method = cli.parse_auth(auth)
+        # A status probe that timed out says nothing about the login: unknown, not signed out.
+        authenticated, method = (None, "") if auth.timed_out else cli.parse_auth(auth)
     except OSError:
         authenticated, method = None, ""
     return AuthStatus(

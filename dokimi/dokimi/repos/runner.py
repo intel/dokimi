@@ -478,7 +478,8 @@ def _run_unsupported(batch_dir: Path, name: str, cell: tuple[Task, str, AgentOpt
 
 def run_batch(ctx: EvalContext, tasks: list[Task], arms: list[str], options: list[AgentOptions], reps: int,
               batch_dir: Path, jobs: int = 1, force: bool = False, max_batch_usd: float | None = None,
-              log=print, label_host: bool = False) -> dict[str, Any]:
+              log=print, label_host: bool = False, preflight: Callable[[Task, AgentOptions], float] | None = None,
+              ) -> dict[str, Any]:
     """Every (task, arm, model, rep) cell; returns counts. Cells that crash are reported, not raised.
 
     The host is probed once, before any cell (``_eval/host.json``); a cell of a task whose ``host``
@@ -487,7 +488,8 @@ def run_batch(ctx: EvalContext, tasks: list[Task], arms: list[str], options: lis
     that cell's error.
 
     ``label_host`` runs every cell whatever the host: a cell of a task whose requirements it misses runs and
-    records its :func:`.host.match_report` (``host_match`` in ``meta.json`` and ``result.json``) instead."""
+    records its :func:`.host.match_report` (``host_match`` in ``meta.json`` and ``result.json``) instead.
+    ``preflight`` (the sign-in check) runs once, in the first cell left to run, and its charge counts."""
     validate_tasks(tasks)
     cells = [(t, a, o, r) for t in tasks for a in arms for o in options for r in range(1, reps + 1)]
     _refuse_shared_cells(cells)
@@ -512,6 +514,8 @@ def run_batch(ctx: EvalContext, tasks: list[Task], arms: list[str], options: lis
     state: dict[str, Any] = {"spent": _read_batch_spend(batch_dir, max_batch_usd is not None), "reserved": 0.0,
                              "ran": 0, "skipped": 0, "errors": [], "budget_stopped": 0, "unsupported": 0,
                              "this_run": 0.0}
+    spent_out = max_batch_usd is not None and state["spent"] >= max_batch_usd
+    _settle(state, lock, batch_dir, 0.0, batch_ledger.preflight_charge(preflight, cells, unsupported, batch_dir, force, spent_out), None)
 
     def one(cell: tuple[Task, str, AgentOptions, int]) -> None:
         task, arm, opts, rep = cell

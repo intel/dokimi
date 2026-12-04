@@ -102,12 +102,11 @@ def _estimate_line(est: dict) -> str:
 def _print_estimate(est: dict, max_usd: float | None, refusal: str | None) -> None:
     """Print the estimated list-price cost and what ``--max-usd`` does to a real run."""
     print(_estimate_line(est))
-    if max_usd is not None:
-        if refusal:
-            print(f"Real run: refused before the first call (exit 3): {refusal}")
-        else:
-            print(f"Real run: within --max-usd {max_usd:g}; the cap is still checked before each call "
-                  "(a stop mid-run exits 1)")
+    if refusal:
+        print(f"Real run: refused before the first call (exit 3): {refusal}")
+    elif max_usd is not None:
+        print(f"Real run: within --max-usd {max_usd:g}; the cap is still checked before each call "
+              "(a stop mid-run exits 1)")
     print("The estimate is not the bill. Dry run: no model was called and nothing was written.")
 
 
@@ -124,17 +123,26 @@ def _cap_refusal(max_usd: float | None, est: dict, provider: str = "") -> str | 
     return f"--max-usd {max_usd:g} stops it before the first call: the estimated cost (${est['usd']}) exceeds the cap"
 
 
+def _calls_refusal(max_calls: int | None, est: dict) -> str | None:
+    """Why ``--max-calls`` stops a real run before it can finish: the cap is below the calls the command makes."""
+    if max_calls is None or max_calls >= est["calls"]:
+        return None
+    return (f"--max-calls {max_calls} is below the {est['calls']} model calls this command makes, so it would "
+            "stop part-way with nothing saved")
+
+
 def _price_first(args: argparse.Namespace, skill, checks) -> bool:
     """Price the two calls before any client is built. True when the command stops here: a dry run (exit 0), or a
-    real run whose estimate is over ``--max-usd`` (exit 3, no call made)."""
-    if not args.dry_run and args.max_usd is None:
+    real run whose estimate is over ``--max-usd``, or whose ``--max-calls`` is below the calls it makes (exit 3, no call made)."""
+    max_calls = getattr(args, "max_calls", None)
+    if not args.dry_run and args.max_usd is None and max_calls is None:
         return False
 
     from dokimi import skill_coverage as sc
 
     provider, model = args.model
     est = sc.estimate_coverage(skill, checks, provider, model)
-    refusal = _cap_refusal(args.max_usd, est, provider)
+    refusal = _cap_refusal(args.max_usd, est, provider) or _calls_refusal(max_calls, est)
     if args.dry_run:
         _print_estimate(est, args.max_usd, refusal)
         return True

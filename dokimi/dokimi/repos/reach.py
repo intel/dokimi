@@ -548,7 +548,7 @@ def run_reach(
         if dry_run:
             return {"files": files, "runs": planned(probed, profile, model, kinds, only, bin_path, max_turns,
                                                     budget_usd, shadows)}
-        version = checked_version(profile, profile.env(base / "cfg-version"), model, bin_path, timeout_s)  # then the sign-in check
+        version = checked_version(profile, profile.env(base / "cfg-version"), model, bin_path, timeout_s, config_dir=base / "cfg-version", cwd=workspace)
         trace_dir = out_dir / "traces"
         trace_dir.mkdir(parents=True, exist_ok=True)
         for old in trace_dir.iterdir():  # traces/ is the record of this run only

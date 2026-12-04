@@ -155,9 +155,11 @@ class SpendCap(Spend):
     resumed with the same cap spends only on the calls it had not made.
 
     The call limit (``--max-calls``) needs no price, so it works on a provider that reports none
-    (a CLI login): each call takes its slot in :meth:`before_call`, under the lock, so calls in
-    flight cannot overshoot it. A replayed call gives its slot back: like its $0, it was not paid for,
-    so a run stopped at the cap resumes with the same cap.
+    (a CLI login): each provider request takes its slot in :meth:`before_call`, under the lock, so
+    calls in flight cannot overshoot it, and a retry takes a slot of its own. A client with a response
+    cache looks the cache up first and takes a slot only for a request it sends (``reserve=False`` for
+    the lookup), so a cache hit is never refused at a full cap. A transport that cannot tell a hit
+    in advance reserves up front and gives the slot back in :meth:`record` when the reply was replayed.
     """
 
     limit_usd: float | None
@@ -174,7 +176,12 @@ class SpendCap(Spend):
         self.started_calls = calls
         self._lock = threading.Lock()
 
-    def before_call(self, model: str) -> None:
+    def before_call(self, model: str, *, reserve: bool = True) -> None:
+        """Refuse a call the limits forbid; with ``reserve`` (the default) take its call slot too.
+
+        ``reserve=False`` checks the USD limit only: for a call that may be answered from the response
+        cache, whose provider requests (if any) reserve their slots one by one.
+        """
         with self._lock:
             # An unpriced call stops every worker, not just the one whose call raised.
             if self.limit_usd is not None and self.unpriced_calls:
@@ -189,6 +196,8 @@ class SpendCap(Spend):
                     f"after {self.calls} calls (next call: {model}). "
                     "Raise --max-usd, or measure less (a cheaper --tier, a lower --max-atoms)"
                 )
+            if not reserve:
+                return
             if self.max_calls is not None and self.started_calls >= self.max_calls:
                 raise SpendCapReached(
                     f"call cap reached: {self.started_calls} of {self.max_calls} calls made "
@@ -197,11 +206,12 @@ class SpendCap(Spend):
                 )
             self.started_calls += 1
 
-    def record(self, usage: UsageRecord | None, model: str) -> None:
+    def record(self, usage: UsageRecord | None, model: str, *, reserved: bool = True) -> None:
+        """Count a finished call; ``reserved`` says :meth:`before_call` took a slot for it up front."""
         with self._lock:
             unpriced = self.unpriced_calls
             self.add_call(usage)
-            if usage is not None and usage.replayed:
+            if reserved and usage is not None and usage.replayed:
                 self.release_call()
             if self.limit_usd is not None and self.unpriced_calls > unpriced:
                 raise SpendCapReached(

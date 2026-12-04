@@ -391,7 +391,8 @@ def _review_one(item: _Item, *, args: argparse.Namespace, run_cap: "SpendCap", p
     def row(status: str, **fields: Any) -> dict:
         return make_row(key=item.key, name=item.name, path=str(item.skill_md),
                         skill_sha256=item.sha256, bundle_instance=item.bundle_instance, status=status, settings=fingerprint,
-                        version=__version__, usd=cap.spent_usd, calls=cap.calls, **fields)
+                        version=__version__, usd=cap.spent_usd, calls=cap.calls,
+                        unpriced_calls=cap.unpriced_calls, **fields)
 
     novelty_json = out_dir / _dirname(item.key) / "novelty.json"
     if (refusal := _refuse_to_run(item, novelty_json)) is not None:

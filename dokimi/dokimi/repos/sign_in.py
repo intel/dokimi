@@ -18,6 +18,7 @@ is one real model call. ``DOKIMI_NO_PREFLIGHT=1`` skips it.
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 from dokimi import process
 
@@ -51,14 +52,17 @@ def sign_in_failure(text: str) -> str | None:
 
 
 def check_signed_in(profile: HarnessProfile, env: process.Env, model: str, bin_path: str | None = None, *,
-                    runner: process.Runner = process.run, timeout: int = TIMEOUT_SEC) -> None:
-    """Make one zero-tool call under ``env``; raise :class:`NotSignedIn` when it fails for want of a sign-in."""
+                    runner: process.Runner = process.run, timeout: int = TIMEOUT_SEC,
+                    cwd: Path | None = None) -> None:
+    """Make one zero-tool call under ``env`` in ``cwd``; raise :class:`NotSignedIn` when it fails for want of a sign-in.
+
+    ``cwd`` is the run's own workspace: the caller's directory would let its project settings reach the call."""
     if skipped():
         return
     tools = "none" if "none" in profile.tools else next(iter(profile.tools))  # the fewest tools the profile has
     argv = profile.argv(prompt=PROMPT, model=model, tools=tools, max_turns=1, budget_usd=0.05, bin_path=bin_path)
     try:
-        proc = runner(argv, env=env, timeout=timeout)
+        proc = runner(argv, env=env, timeout=timeout, cwd=cwd)
     except OSError:
         return  # a binary that cannot start is the version command's error to report
     if proc.timed_out:
@@ -73,12 +77,18 @@ def check_signed_in(profile: HarnessProfile, env: process.Env, model: str, bin_p
 
 
 def checked_version(profile: HarnessProfile, env: process.Env, model: str, bin_path: str | None = None,
-                    timeout_s: int = TIMEOUT_SEC) -> str:
+                    timeout_s: int = TIMEOUT_SEC, *, config_dir: Path, cwd: Path) -> str:
     """The harness version, then the sign-in preflight under the same environment: what a run checks first.
 
-    The preflight waits no longer than one scenario may (``timeout_s``)."""
+    The profile's ``config_files`` are written into ``config_dir`` (the one ``env`` points at) and the call
+    runs in ``cwd``, the run's workspace, as a scenario does. The preflight waits no longer than one
+    scenario may (``timeout_s``)."""
+    from .runner import SUPPORT_HOST
+
     version = profile.version(env, bin_path)
-    check_signed_in(profile, env, model, bin_path, timeout=min(TIMEOUT_SEC, timeout_s))
+    if not skipped():
+        profile.write_config(config_dir, {"config_dir": config_dir.as_posix(), "support_dir": SUPPORT_HOST.as_posix()})
+    check_signed_in(profile, env, model, bin_path, timeout=min(TIMEOUT_SEC, timeout_s), cwd=cwd)
     return version
 
 
@@ -95,17 +105,18 @@ def _refuse(profile_name: str, marker: str, names: list[str], where: str) -> Not
                        f"--no-preflight or {SKIP_ENV}=1 skips this check")
 
 
-def check_container_signed_in(ctx, opts, task, work) -> None:
+def check_container_signed_in(ctx, opts, task, work) -> float:
     """``repo run``: the preflight call in the agent's own container, with the cells' mounts, env and network.
 
-    Raises :class:`NotSignedIn` on a sign-in failure; any other outcome lets the batch start."""
+    Raises :class:`NotSignedIn` on a sign-in failure; any other outcome lets the batch start. Returns what the
+    call charged (0 when it did not run or reported no price), for the batch to count against its cap."""
     from dokimi.repos.container import HARNESS_DIR, ContainerSpec
     from dokimi.repos.agent_env import add_harness_env
     from dokimi.repos.runner import (CONFIG_DIR, SUPPORT_DIR, SUPPORT_HOST, WORKSPACE, Mount,
                                      agent_layout, agent_network, container_name, harness_mounts)
 
     if skipped() or task is None:  # no task runs: no agent call to check
-        return
+        return 0.0
     run_dir = work / "sign-in"
     (run_dir / "workspace").mkdir(parents=True, exist_ok=True)
     mounts, env = agent_layout(ctx, run_dir, task)
@@ -120,15 +131,16 @@ def check_container_signed_in(ctx, opts, task, work) -> None:
     out, err = run_dir / "agent.stdout", run_dir / "agent.stderr"
     result = ctx.runner.run(spec, stdout=out, stderr=err, timeout_s=min(TIMEOUT_SEC, opts.timeout_s))
     if result.timed_out:
-        return
+        return 0.0
     stdout = out.read_text(encoding="utf-8", errors="replace") if out.exists() else ""
     stderr = err.read_text(encoding="utf-8", errors="replace") if err.exists() else ""
     transcript = convert(opts.profile.trace, stdout)
     if result.returncode == 0 and not transcript.is_error and transcript.answer:
-        return
+        return transcript.cost_usd or 0.0
     marker = sign_in_failure(f"{stdout}\n{stderr}\n{transcript.answer}")
     if marker is not None:
         raise _refuse(opts.profile.name, marker, credential_names(opts.profile), "inside the agent's container")
+    return transcript.cost_usd or 0.0
 
 
 def add_flag(parser) -> None:

@@ -39,6 +39,8 @@ if "--version" in sys.argv:
     print("fake 1.2.3"); sys.exit(0)
 with open(os.environ["FAKE_LOG"], "a") as f:
     f.write(json.dumps(sys.argv[1:]) + "\n")
+with open(os.environ["FAKE_LOG"] + ".ctx", "a") as f:  # where it ran, and whether its config file was there
+    f.write(json.dumps([os.getcwd(), os.path.exists(os.path.join(os.environ.get("FAKE_CONFIG_DIR", ""), "config.toml"))]) + "\n")
 sys.stdout.write(open(os.environ["FAKE_OUT"]).read())
 sys.exit(int(os.environ.get("FAKE_RC", "0")))
 '''
@@ -110,8 +112,24 @@ def test_a_logged_out_harness_stops_reach_after_one_call(tmp_path, monkeypatch):
 def test_a_signed_in_harness_passes_and_the_run_goes_on(tmp_path, monkeypatch):
     log = _fake(tmp_path, monkeypatch, SIGNED_IN)
     profile = load_profile(_profile(tmp_path))
-    assert checked_version(profile, profile.env(tmp_path / "cfg"), "m") == "1.2.3"
+    cfg = tmp_path / "cfg"
+    assert checked_version(profile, profile.env(cfg), "m", config_dir=cfg, cwd=tmp_path) == "1.2.3"
     assert len(_calls(log)) == 1
+
+
+def test_the_preflight_sees_the_profiles_config_files_and_runs_in_the_workspace(tmp_path, monkeypatch):
+    log = _fake(tmp_path, monkeypatch, SIGNED_IN)
+    raw = yaml.safe_load(_profile(tmp_path).read_text(encoding="utf-8"))
+    raw["config_files"] = {"config.toml": "dir = {config_dir}\n"}
+    path = tmp_path / "with_config.yaml"
+    path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    profile = load_profile(path)
+    cfg, workspace = tmp_path / "cfg", tmp_path / "ws"
+    workspace.mkdir()
+    checked_version(profile, profile.env(cfg), "m", config_dir=cfg, cwd=workspace)
+    (ran_in, configured), = [json.loads(line) for line in Path(str(log) + ".ctx").read_text().splitlines()]
+    assert Path(ran_in).resolve() == workspace.resolve() and configured  # configured, and not in the caller's directory
+    assert (cfg / "config.toml").read_text(encoding="utf-8") == f"dir = {cfg.as_posix()}\n"
 
 
 @pytest.mark.parametrize("out, rc", [
@@ -263,7 +281,7 @@ def test_no_preflight_flag_on_the_paid_commands(monkeypatch):
             parser = sub.choices[name]
         return parser
 
-    for path in (("repo", "reach"), ("repo", "skill-reach"), ("repo", "run"), ("arms", "run")):
+    for path in (("repo", "reach"), ("repo", "skill-reach"), ("repo", "run"), ("arms", "run"), ("arms", "matrix-run")):
         assert "--no-preflight" in leaf(path)._option_string_actions, path
     args = argparse.Namespace(no_preflight=True)
     apply_flag(args)
@@ -281,3 +299,72 @@ def test_host_only_names_are_never_passed_into_the_agent_container(monkeypatch):
     assert add_harness_env(profile, env, "/cfg") == ("MY_KEY",)  # by name only, and never the host's PATH or HOME
     assert not {"PATH", "HOME", "SYSTEMROOT", "MY_KEY"} & set(env)
     assert env[profile.config_dir_env] == "/cfg"
+
+
+# --- repo run: the check waits for a cell that can run, and its charge counts against the batch ---
+
+from tests.test_repo_arms import _run, setup, toy  # noqa: E402,F401  (fixtures)
+
+
+@pytest.fixture
+def container_checks(monkeypatch):
+    calls: list[str] = []
+
+    def check(ctx, opts, task, work):
+        calls.append(task.id)
+        return 0.04
+
+    monkeypatch.setattr("dokimi.commands.repo_run.check_container_signed_in", check)
+    return calls
+
+
+def test_repo_run_checks_the_sign_in_once_and_only_when_a_cell_is_left_to_run(setup, container_checks):  # noqa: F811
+    _run(setup, "guidance:raw")
+    assert container_checks == ["fix_add"]
+    spent = json.loads((setup["out"] / "b1" / "_eval" / "spend.json").read_text())["spent_usd"]
+    assert spent >= 0.04  # the call is charged to the batch
+    _run(setup, "guidance:raw")  # every cell is already done: nothing to run, so no call
+    assert container_checks == ["fix_add"]
+
+
+def test_repo_run_refuses_a_repeated_model_before_the_sign_in_call(setup, container_checks, capsys):  # noqa: F811
+    from dokimi.cli import build_parser
+
+    argv = ["repo", "run", f"{setup['root']}@HEAD", "--manifest", ".agent-eval/repo-eval.yaml", "--harness",
+            str(setup["profile"]), "--bin", str(setup["exe"]), "--model", "m-1", "--model", "m-1", "--name", "b2",
+            "--out", str(setup["out"]), "--cache-root", str(setup["out"] / "caches"), "--agent-network", "host",
+            "--task", "fix_add", "--arm", "guidance:raw"]
+    args = build_parser().parse_args(argv)
+    with pytest.raises(SystemExit):
+        args.func(args)
+    assert container_checks == []
+
+
+def test_arms_run_prints_the_sign_in_refusal_without_a_cannot_build_prefix(tmp_path, monkeypatch, capsys):
+    from dokimi import cli
+    from dokimi.llm_cli import AuthStatus
+
+    monkeypatch.delenv("DOKIMI_NO_PREFLIGHT", raising=False)
+    monkeypatch.setattr("dokimi.llm_cli.detect", lambda p: AuthStatus(p, "claude", installed=True,
+                                                                       authenticated=False, hint="claude login"))
+    questions = tmp_path / "q.json"
+    questions.write_text(json.dumps([{"id": "q1", "question": "what?"}]), encoding="utf-8")
+    monkeypatch.setattr("sys.argv", ["dokimi", "arms", "run", "--product", "p", "--questions", str(questions),
+                                     "--arm", "baseline", "--model", "claude-cli/sonnet",
+                                     "--out", str(tmp_path / "a.json")])
+    with pytest.raises(SystemExit) as stop:
+        cli.main()
+    err = capsys.readouterr().err
+    assert stop.value.code == 2 and "claude-cli is not signed in" in err and "cannot build" not in err
+
+
+def test_a_status_probe_that_times_out_is_unknown_not_signed_out():
+    from dokimi import process
+    from dokimi.llm_cli import detect
+
+    def runner(argv, **kwargs):
+        timed_out = "status" in argv
+        return process.Completed(argv=tuple(argv), returncode=process.TIMEOUT_RC if timed_out else 0,
+                                 stdout_bytes=b"" if timed_out else b"codex 1.0", timed_out=timed_out)
+
+    assert detect("codex-cli", runner).authenticated is None

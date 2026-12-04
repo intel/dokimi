@@ -450,7 +450,6 @@ def _run_locked(args: argparse.Namespace, arms: list[str], batch_dir: Path, lock
                                 max_turns=args.max_turns, budget_usd=args.budget, probes=probes, candidates=candidates) for m in args.model]
         _refuse_before_any_cell(ctx, tasks, options[0])
         version = harness_version(ctx, options[0], batch_dir / "_eval")
-        check_container_signed_in(ctx, options[0], next((t for t in tasks if t.id not in ctx.base_gaps()), None), batch_dir / "_eval")
         for opt in options:
             opt.harness_version = version
         names = tuple(dict.fromkeys(ANCESTOR_NAMES + profile.guidance_names))
@@ -463,7 +462,8 @@ def _run_locked(args: argparse.Namespace, arms: list[str], batch_dir: Path, lock
             write_skill_pin(batch_dir, skill_pin)
         label_host = ctx.manifest.label_host if args.label_host is None else args.label_host  # the flag overrides
         summary = run_batch(ctx, tasks, arms, options, args.reps, batch_dir, jobs=args.jobs, force=args.force,
-                            max_batch_usd=args.max_batch_usd, log=_progress, label_host=label_host)
+                            max_batch_usd=args.max_batch_usd, log=_progress, label_host=label_host,
+                            preflight=lambda task, opts: check_container_signed_in(ctx, opts, task, batch_dir / "_eval"))
     except InputError:  # see cmd_repo_tasks_check (#826)
         raise
     except DockerError as exc:  # the docker CLI or daemon failed: infrastructure, not a verdict (§2.6)

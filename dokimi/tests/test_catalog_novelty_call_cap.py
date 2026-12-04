@@ -11,7 +11,7 @@ import pytest
 
 from dokimi.metrics.usage import UsageRecord
 from dokimi.novelty import cost as novelty_cost
-from dokimi.utils import InputError
+from dokimi.files import InputError
 from tests.test_catalog_novelty import _root, _rows, _sweep
 from tests.test_novelty_analyze import _scripted
 
@@ -61,3 +61,11 @@ def test_max_usd_on_a_cli_provider_is_refused_before_any_call(tmp_path, unpriced
         _sweep(_root(tmp_path), tmp_path / "out", *argv_extra)
     assert unpriced == []
     assert not (tmp_path / "out" / "sweep.jsonl").exists()
+
+
+def test_an_unpriced_sweep_does_not_report_its_spend_as_zero(tmp_path, unpriced, capsys):
+    out = tmp_path / "out"
+    with pytest.raises(SystemExit):
+        _sweep(_root(tmp_path), out, "--max-calls", "3", "--jobs", "1")
+    assert _rows(out / "sweep.jsonl")[0]["unpriced_calls"] == 3
+    assert "3 call(s) with no known price: the spend is not known" in capsys.readouterr().out

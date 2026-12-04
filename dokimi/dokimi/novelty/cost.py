@@ -224,17 +224,17 @@ def spend_cap(args: argparse.Namespace, provider: str | None = None):
 
     ``provider`` is the client's: a ``--max-usd`` that cannot be enforced on it (a CLI login reports
     no charged price) is refused here, before any call, with exit 2 and a pointer to ``--max-calls``.
-    A cap a caller set itself (``args._spend_cap``, a catalog sweep) is used as it is.
+    A cap a caller set itself (``args._spend_cap``, a catalog sweep) is used as it is, after the same check.
     """
     from dokimi.novelty.client import SpendCap
 
-    if getattr(args, "_spend_cap", None) is not None:
-        return args._spend_cap
     limit = getattr(args, "max_usd", None)
     max_calls = getattr(args, "max_calls", None)
-    refusal = usd_cap_refusal(limit, [provider] if provider else [])
+    refusal = usd_cap_refusal(limit, [provider] if provider else [])  # every role's provider, not only the first's
     if refusal:
         raise InputError(refusal)
+    if getattr(args, "_spend_cap", None) is not None:
+        return args._spend_cap
     if limit is None and max_calls is None:
         return None
     args._spend_cap = SpendCap(limit_usd=limit, max_calls=max_calls)

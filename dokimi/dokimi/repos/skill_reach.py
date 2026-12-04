@@ -452,7 +452,8 @@ def run_skill_reach(
         for scenario_cwd in {c.cwd for c in cases if c.cwd}:
             (roots["project"] / scenario_cwd).mkdir(parents=True, exist_ok=True)
         _git_init(roots["project"])
-        version = checked_version(profile, child_env(profile, base / "cfg-version", roots["home"]), model, bin_path, timeout_s)
+        version = checked_version(profile, child_env(profile, base / "cfg-version", roots["home"]), model, bin_path,
+                                  timeout_s, config_dir=base / "cfg-version", cwd=roots["project"])
         trace_dir = _trace_dir(out_dir)
         known = {p.token for p in fixture.placed} | {p.body_token for p in fixture.placed}
         rows, records = [], []
