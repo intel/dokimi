@@ -14,6 +14,7 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import os
+import stat
 import threading
 from collections.abc import Mapping
 from pathlib import Path
@@ -66,9 +67,10 @@ def with_login(profile: HarnessProfile, environ: Mapping[str, str] | None = None
             source.open("rb").close()
         except OSError as exc:
             raise LoginError(f"--carry-login: cannot read the {profile.name} login {source}: {exc.strerror}") from exc
-    winners = [n for n in OVERRIDES.get(profile.config_dir_env or "", ()) if n in profile.env_allow and environ.get(n)]
+    winners = [n for n in OVERRIDES.get(profile.config_dir_env or "", ())
+               if (n in profile.env_allow and environ.get(n)) or profile.env_set.get(n)]  # env_set wins over a forward
     if winners:
-        raise LoginError(f"--carry-login: {', '.join(winners)} is set and wins over the {profile.name} login, so the "
+        raise LoginError(f"--carry-login: {', '.join(winners)} is set (in the environment or the profile's env_set) and wins over the {profile.name} login, so the "
                          f"run would not use it; unset it, or run without --carry-login")
     if names and not any(environ.get(n) for n in names):
         raise LoginError(f"--carry-login: {profile.name} carries {', '.join(names)}, which is not set")
@@ -89,6 +91,27 @@ def _digest(path: Path) -> str | None:
         return hashlib.sha256(path.read_bytes()).hexdigest()
     except OSError:
         return None
+
+
+def _read_regular(path: Path) -> bytes | None:
+    """The bytes of a regular file at ``path``, else None for a missing file, a link or anything not a regular file:
+    the run's config dir is writable by the container, so a link there must not make the host read another file.
+    A file that exists but cannot be read raises OSError, so a lost refresh is reported, not skipped.
+
+    The link is refused by ``lstat`` first (``O_NOFOLLOW`` does not exist on Windows), then the opened file must be
+    the one ``lstat`` saw."""
+    try:
+        before = os.lstat(path)
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(before.st_mode):
+        return None
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    with os.fdopen(fd, "rb") as handle:
+        after = os.fstat(handle.fileno())
+        if not stat.S_ISREG(after.st_mode) or (before.st_ino and after.st_ino and before.st_ino != after.st_ino):
+            return None
+        return handle.read()
 
 
 def _write_private(target: Path, data: bytes) -> None:
@@ -132,7 +155,7 @@ def drop_login(profile: HarnessProfile, config_dir: Path) -> None:
         try:
             if copied is not None:
                 source, digest = copied
-                changed = target.read_bytes() if target.is_file() else None
+                changed = _read_regular(target)
                 if changed is not None and hashlib.sha256(changed).hexdigest() != digest and _digest(source) == digest:
                     _write_private(source, changed)
         finally:

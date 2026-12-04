@@ -267,6 +267,7 @@ def run_cell(ctx: EvalContext, task: Task, arm: str, rep: int, batch_dir: Path, 
     present = _workspace_args(task, opts, rd, meta)
     _write_json(rd / "meta.json", meta)
     skills: dict[str, Any] | None = None
+    login_note = ""
 
     mounts, env = agent_layout(ctx, rd, task)
     bin_in = f"{HARNESS_DIR}/{opts.harness_bin.name}"
@@ -283,8 +284,11 @@ def run_cell(ctx: EvalContext, task: Task, arm: str, rep: int, batch_dir: Path, 
                              network=network, name=container_name(rd.name, "agent"))
         result = ctx.runner.run(spec, stdout=rd / "agent.stdout", stderr=rd / "agent.stderr",
                                 timeout_s=caps["timeout_s"])
-    finally:
-        drop_login(opts.profile, rd / "config")
+    finally:  # a failed write-back is noted below: it must not cost the finished call its grade and charge
+        try:
+            drop_login(opts.profile, rd / "config")
+        except OSError as exc:
+            login_note = f"the carried login could not be written back or removed: {exc}"
 
     # The agent has run and may have spent its cap: from here on the cell is graded, never dropped,
     # except a crash before its first trace line (CellCrash below).
@@ -294,7 +298,8 @@ def run_cell(ctx: EvalContext, task: Task, arm: str, rep: int, batch_dir: Path, 
         "charged_usd": caps["budget_usd"], "num_turns": None, "is_error": None, "result_subtype": None,
         "input_tokens": None, "output_tokens": None, "cache_read_tokens": None,
         "cache_write_tokens": None, "usage_scope": None, "first_prompt_tokens": None, "subagent_calls": None,
-        "plugins": [], "over_budget": False, "caps": caps, "network": network, "trace_errors": []}
+        "plugins": [], "over_budget": False, "caps": caps, "network": network,
+        "trace_errors": [login_note] if login_note else []}
     process: dict[str, Any] | None = None  # null when the trace could not be read
     added = meta.get("arm_patch") or {}
     uptake_of = (added.get("added") or [], added.get("mcp_servers") or [])
@@ -329,7 +334,7 @@ def run_cell(ctx: EvalContext, task: Task, arm: str, rep: int, batch_dir: Path, 
             first_prompt_tokens=transcript.first_prompt_tokens,
             subagent_calls=transcript.subagent_calls, plugins=transcript.plugins,
             over_budget=cost is not None and cost > caps["budget_usd"],
-            trace_errors=(transcript.errors + probe_errors[:1])[:5])  # one probe note: five would fill the list
+            trace_errors=([login_note] if login_note else []) + (transcript.errors + probe_errors[:1])[:5])  # one probe note: five would fill the list
         run_context.save(rd, run_context.build(opts.profile, model=opts.model, harness_version=opts.harness_version,
                                                argv=argv, transcript=transcript, config_sha256=config_sha),
                          agent["trace_errors"])

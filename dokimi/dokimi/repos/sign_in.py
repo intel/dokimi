@@ -24,6 +24,7 @@ from dokimi import process
 
 from .events import convert
 from .harness_profile import HarnessProfile, ProfileError
+from .login_carry import drop_login
 
 SKIP_ENV = "DOKIMI_NO_PREFLIGHT"
 PROMPT = "Reply with the single word: ok"
@@ -87,9 +88,13 @@ def checked_version(profile: HarnessProfile, env: process.Env, model: str, bin_p
     from .runner import SUPPORT_HOST
 
     version = profile.version(env, bin_path)
-    if not skipped():
-        profile.write_config(config_dir, {"config_dir": config_dir.as_posix(), "support_dir": SUPPORT_HOST.as_posix()})
-    check_signed_in(profile, env, model, bin_path, timeout=min(TIMEOUT_SEC, timeout_s), cwd=cwd)
+    try:  # the dir may be kept: a carried login must not stay in it, and a refreshed one is written back
+        if not skipped():
+            profile.write_config(config_dir,
+                                 {"config_dir": config_dir.as_posix(), "support_dir": SUPPORT_HOST.as_posix()})
+        check_signed_in(profile, env, model, bin_path, timeout=min(TIMEOUT_SEC, timeout_s), cwd=cwd)
+    finally:
+        drop_login(profile, config_dir)
     return version
 
 
@@ -124,14 +129,17 @@ def check_container_signed_in(ctx, opts, task, work) -> float:
     mounts, env = agent_layout(ctx, run_dir, task)
     mounts += [*harness_mounts(opts), Mount(SUPPORT_HOST, SUPPORT_DIR, read_only=True)]
     passed = add_harness_env(opts.profile, env, CONFIG_DIR)
-    opts.profile.write_config(run_dir / "config", {"config_dir": CONFIG_DIR, "support_dir": SUPPORT_DIR})
     tools = "none" if "none" in opts.profile.tools else next(iter(opts.profile.tools))
     argv = opts.profile.argv(prompt=PROMPT, model=opts.model, tools=tools, max_turns=1, budget_usd=BUDGET_USD,
                              bin_path=f"{HARNESS_DIR}/{opts.harness_bin.name}")
     spec = ContainerSpec(image=ctx.image, argv=argv, workdir=WORKSPACE, mounts=mounts, env=env, pass_env=passed,
                          network=agent_network(opts, ctx, task), name=container_name("sign-in", "agent"))
     out, err = run_dir / "agent.stdout", run_dir / "agent.stderr"
-    result = ctx.runner.run(spec, stdout=out, stderr=err, timeout_s=min(TIMEOUT_SEC, opts.timeout_s))
+    try:  # `_eval` stays in the batch: the carried login must not
+        opts.profile.write_config(run_dir / "config", {"config_dir": CONFIG_DIR, "support_dir": SUPPORT_DIR})
+        result = ctx.runner.run(spec, stdout=out, stderr=err, timeout_s=min(TIMEOUT_SEC, opts.timeout_s))
+    finally:
+        drop_login(opts.profile, run_dir / "config")
     stdout = out.read_text(encoding="utf-8", errors="replace") if out.exists() else ""
     stderr = err.read_text(encoding="utf-8", errors="replace") if err.exists() else ""
     transcript = convert(opts.profile.trace, stdout)
