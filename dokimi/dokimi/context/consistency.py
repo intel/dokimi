@@ -59,7 +59,7 @@ from dokimi.context.trace import TraceError
 from dokimi.eval.stats import _mean as stats_mean
 from dokimi.eval.stats import _pow2_scale as pow2_scale
 from dokimi.eval.stats import _sample_sd as sample_sd
-from dokimi.utils import InputError, refuse_device
+from dokimi.files import InputError, refuse_device
 
 #: How a write tool writes its file: "replace" the whole file, or "modify" what it holds.
 _TOOL_WRITES = {"Write": "replace", "Edit": "modify", "MultiEdit": "modify", "NotebookEdit": "modify"}

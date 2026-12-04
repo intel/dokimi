@@ -17,7 +17,7 @@ from dokimi.artifacts import is_run_id
 from dokimi.exit_codes import EXIT_INFRA, EXIT_INVALID, EXIT_USAGE
 from dokimi.runs import baseline, bundle
 from dokimi.runs.scan import existing_root, plain, runs_root
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 
 def _count(n: int, noun: str) -> str:

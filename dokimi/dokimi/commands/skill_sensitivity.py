@@ -20,7 +20,7 @@ from dokimi.commands.novelty_routing_report import (
     save_result,
     stop_if_partial,
 )
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 
 def cmd_skill_sensitivity(args: argparse.Namespace) -> None:
