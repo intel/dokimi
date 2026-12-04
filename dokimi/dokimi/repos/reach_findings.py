@@ -66,16 +66,29 @@ def reach_findings(payload: dict[str, Any], tree: RepoTree, profile) -> list[dic
 
 
 def _via_unprobed(tree: RepoTree, profile, payload: dict[str, Any]) -> set[str]:
-    """Probed files that budget reaches only by an @import chain through a file the probe workspace leaves out
-    (the workspace holds guidance files, so a plain imported file is absent and the harness cannot follow the route)."""
+    """Probed files that budget reaches only by @import chains through a file the probe workspace leaves out
+    (the workspace holds guidance files, so a plain imported file is absent and the harness cannot follow the route).
+    A file one chain reaches through probed files alone is not one: that route is there to load it."""
     probed = {f["path"] for f in payload["files"]}
     by = imported_by(tree, sorted(probed), profile.guidance_names, profile.import_max_depth, profile.reads_claude_rules,
                      claude_displaces_agents=profile.claude_displaces_agents, follow_imports=profile.follows_imports)
-    out = set()
-    for path, roots in by.items():
-        if any(_imports(tree, [r], profile.import_max_depth, profile.reads_claude_rules)[0] - probed for r in roots):
-            out.add(path)
-    return out
+    return {path for path, roots in by.items() if not any(_probed_route(tree, profile, r, path, probed) for r in roots)}
+
+
+def _probed_route(tree: RepoTree, profile, root: str, path: str, probed: set[str]) -> bool:
+    """Whether ``root``'s @import chain reaches ``path`` through probed files only, within the profile's hop limit."""
+    level, seen, hops = [root], {root}, 0
+    while level and (profile.import_max_depth is None or hops < profile.import_max_depth):
+        nxt = []
+        for f in level:
+            for g in sorted(_imports(tree, [f], 1, profile.reads_claude_rules)[0]):  # f's own imports
+                if g == path:
+                    return True
+                if g in probed and g not in seen:
+                    seen.add(g)
+                    nxt.append(g)
+        level, hops = nxt, hops + 1
+    return False
 
 
 def _order(item: tuple[tuple[str, str], list[str]]) -> tuple[int, str]:

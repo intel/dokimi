@@ -282,6 +282,20 @@ def test_an_agents_md_expected_through_an_unprobed_import_is_not_missing(tmp_pat
     assert "AGENTS.md" not in _by(findings, "missing")
 
 
+def test_a_direct_import_beside_an_unprobed_one_keeps_the_missing_finding(tmp_path, monkeypatch):
+    """CLAUDE.md imports AGENTS.md directly and notes.md, which the workspace leaves out: the direct route is there."""
+    _, findings = _findings(tmp_path, monkeypatch, {"CLAUDE.md": "@AGENTS.md\n@notes.md\n", "notes.md": "# n\n",
+                                                    "AGENTS.md": "# a\n"}, mode="claude_only")
+    assert "cwd=." in _by(findings, "missing")["AGENTS.md"]["scenarios"]
+
+
+def test_a_route_through_a_probed_file_keeps_the_missing_finding(tmp_path, monkeypatch):
+    """CLAUDE.md imports sub/CLAUDE.md, a probed guidance file, which imports AGENTS.md: every hop is there."""
+    _, findings = _findings(tmp_path, monkeypatch, {"CLAUDE.md": "@sub/CLAUDE.md\n", "sub/CLAUDE.md": "@../AGENTS.md\n",
+                                                    "AGENTS.md": "# a\n", "notes.md": "# n\n"}, mode="claude_only")
+    assert "AGENTS.md" in _by(findings, "missing")
+
+
 def test_a_loaded_file_expected_through_an_unprobed_import_is_still_a_finding(tmp_path, monkeypatch):
     """Only `missing` waits on the import route: a load through it is observed, so it is reported as declared."""
     _, findings = _findings(tmp_path, monkeypatch, {"CLAUDE.md": "@bridge.md\n", "bridge.md": "@AGENTS.md\n",
