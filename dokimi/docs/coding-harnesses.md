@@ -1490,11 +1490,13 @@ Use `--mode docker` to check the container controls. `--controls` accepts
 `--docker` require the ordinary `eval check` mode. Exit 1 indicates a
 failed control or missing task source. Exit 3 indicates an unavailable
 checker or environment. Exit 2 indicates invalid input. The recorded task
-fingerprint ties a result to the checker and its control fixtures. Coverage
-counts only still-matching successful controls and defaults to a 70% weighted
-floor. It uses the need graph's
-rarity weights and reports the task source mix separately from the fraction
-of completed sessions. More than half synthetic counts as mostly synthetic.
+fingerprint ties a result to the checker and its control fixtures.
+With `--controls-report`, coverage counts only tasks whose current revision
+passed both controls and defaults to a 70% weighted floor. The report uses
+the need graph's rarity weights and lists verified task sources separately
+from coverage. More than half synthetic counts as mostly synthetic. Ordinary
+coverage counts the supplied eval labels without checking controls and
+applies a floor only if you supply `--min`.
 `dokimi agent run` checks both controls first and skips model calls for tasks
 that lack a passing control record.
 
