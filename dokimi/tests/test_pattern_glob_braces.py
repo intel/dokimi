@@ -52,3 +52,13 @@ def test_a_comma_brace_past_the_cap_reads_as_a_star_within_one_segment():
     assert match_glob(pattern, "src/anything_h") is False  # the text after the brace is kept
     assert match_glob("x{a}/" + pattern, "x{a}/src/q.h") is True
     assert match_glob("x{a}/" + pattern, "xa/src/q.h") is False  # a brace with no comma stays literal past the cap too
+
+
+def test_a_brace_past_the_cap_next_to_a_brace_or_a_star_stays_within_one_segment():
+    big = "{" + ",".join(f"f{i}" for i in range(MAX_ALTERNATIVES + 1)) + "}"
+    assert match_glob(f"src/{big}{big}.h", "src/x.h") is True
+    assert match_glob(f"src/{big}{big}.h", "src/deep/x.h") is False
+    assert match_glob(f"src/*{big}.h", "src/deep/x.h") is False
+    assert match_glob(f"src/{big}*.h", "src/deep/x.h") is False
+    assert match_glob(f"src/*{big}.h", "src/xy.h") is True
+    assert match_glob("src/{a,b,c,d,e}{f,g,h,i}.h", "src/deep/x.h") is False

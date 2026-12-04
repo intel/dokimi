@@ -18,6 +18,7 @@ from dokimi.brace_alternatives import expand as expand_braces, pairs as brace_pa
 
 _MAGIC = re.compile(r"[*?\[]")
 #: Errors of a path that is not there (or not a directory, or a link that loops): ``glob`` lists nothing for it too.
+_STAR = "\0"  # a path holds no NUL: a brace past the cap becomes this, a single-segment wildcard
 _ABSENT = frozenset({errno.ENOENT, errno.ENOTDIR, errno.ELOOP, errno.ENAMETOOLONG})
 
 
@@ -158,12 +159,13 @@ def _glob_regex(pattern: str) -> re.Pattern[str]:
 
 
 def _starred(pattern: str) -> str:
-    """``pattern`` with each outermost closed brace that holds a comma read as ``*``."""
+    """``pattern`` with each outermost closed brace that holds a comma read as :data:`_STAR`, one segment's worth of
+    any characters, never joined with a neighbouring ``*`` or brace into ``**``."""
     closed = brace_pairs(pattern)
     out, i = [], 0
     while i < len(pattern):
         if i in closed and "," in pattern[i:closed[i]]:
-            out.append("*")
+            out.append(_STAR)
             i = closed[i] + 1
         else:
             out.append(pattern[i])
@@ -180,7 +182,7 @@ def _segment_regex(pattern: str) -> str:
         elif pattern.startswith("**", i):
             out.append(".*")
             i += 2
-        elif pattern[i] == "*":
+        elif pattern[i] in ("*", _STAR):
             out.append("[^/]*")
             i += 1
         elif pattern[i] == "?":
