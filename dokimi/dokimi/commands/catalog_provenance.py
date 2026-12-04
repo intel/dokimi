@@ -82,6 +82,19 @@ def _skill_file(entry, root: Path) -> Path | None:
     return path
 
 
+def _refuse_unlisted(entries: list) -> None:
+    """Refuse the scan's error row of a directory above the skills that cannot be listed (#1480).
+
+    The row has no ``SKILL.md`` under its path, so :func:`_skill_file` gives None for it; the table would describe a
+    smaller tree than ``--root``. A row of a skill that does load or fails its own load is not one.
+    """
+    for entry in entries:
+        folder = entry.path
+        if entry.unlisted and entry.error and folder is not None and folder.is_dir() \
+                and not (folder / "SKILL.md").exists() and not (folder / "SKILL.md").is_symlink():
+            raise InputError(f"--root: {entry.error}")
+
+
 def cmd_catalog_provenance(args: argparse.Namespace) -> None:
     from dokimi.external import read_skill_manifest
     from dokimi.external import upstream
@@ -98,10 +111,13 @@ def cmd_catalog_provenance(args: argparse.Namespace) -> None:
         entries = read_skill_manifest(root)
     except ValueError as exc:
         raise InputError(f"skills.yaml: {exc}") from exc
+    _refuse_unlisted(entries)
     if (root / "skills.yaml").is_file():
         # The manifest lists some skills; every other SKILL.md under --root is still a copy to report.
         listed = {f.resolve() for f in (_skill_file(e, root) for e in entries) if f is not None}
-        entries = [*entries, *(e for e in _scan_skill_files(root)
+        scanned = _scan_skill_files(root)
+        _refuse_unlisted(scanned)
+        entries = [*entries, *(e for e in scanned
                                if (f := _skill_file(e, root)) is not None and f.resolve() not in listed)]
     rows = []
     for entry in entries:
