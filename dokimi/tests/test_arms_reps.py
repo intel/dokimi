@@ -478,3 +478,20 @@ def test_an_out_md_that_is_a_repetition_file_is_refused_before_any_rep(monkeypat
         args.func(args)
     assert seeds == []
     assert list(tmp_path.iterdir()) == []
+
+
+def test_an_out_md_hard_linked_to_out_is_refused_before_any_rep(monkeypatch, tmp_path):
+    import os
+
+    from dokimi.utils import InputError
+
+    monkeypatch.delenv("DOKIMI_RESPONSE_CACHE", raising=False)
+    _, seeds = _stub_run(monkeypatch, [_output(REP1), _output(REP2)])
+    (tmp_path / "pool.json").write_text("", "utf-8")
+    os.link(tmp_path / "pool.json", tmp_path / "report.md")
+    args = _args(tmp_path, "--reps", "2")
+    args.out_json = str(tmp_path / "pool.json")
+    args.out_md = str(tmp_path / "report.md")
+    with pytest.raises(InputError, match="both"):
+        args.func(args)
+    assert seeds == []

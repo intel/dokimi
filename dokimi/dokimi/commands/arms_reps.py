@@ -69,12 +69,18 @@ def refuse_colliding_outputs(reps: int, out_json: Path, out_md: Path) -> None:
 
     The files are ``--out``, ``--out-md`` and each repetition's JSON and report; a collision would overwrite a
     saved repetition (one the pool lists as an input) with a report or with the pool itself."""
-    seen: dict[Path, str] = {}
+    seen: dict[Any, str] = {}
     paths = [("--out", out_json), ("--out-md", out_md)]
     for k in range(1, reps + 1):
         paths += [(f"repetition {k} JSON", rep_path(out_json, k)), (f"repetition {k} report", rep_path(out_md, k))]
     for label, path in paths:
-        key = path.resolve()
+        # A hard link has its own resolved path but writes through to the same file, so an existing path is
+        # keyed by (device, inode).
+        try:
+            st = path.stat()
+            key: Any = (st.st_dev, st.st_ino)
+        except OSError:
+            key = path.resolve()
         if key in seen:
             raise InputError(f"{label} and {seen[key]} are both {path}; give --out and --out-md different "
                              "stems so no repetition file is overwritten")
