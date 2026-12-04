@@ -38,6 +38,7 @@ from .arms import resolve_skills, slug, tree_sha256
 from .bases import NOT_UTF8
 from .errors import PrepError
 from .harness_profile import HarnessProfile
+from .login_carry import login_env_names, login_files
 from .source import RepoSource
 from .workspace import Arm, parse_arm, pin_arm
 
@@ -97,6 +98,8 @@ def execution_id(profile: HarnessProfile, tools: str, delegation: str = "native"
                                  else {n: companion_sha256.get(n) for n in profile.bin_companions})
     if overlay is not None:
         key["overlay"] = overlay
+    if profile.carry_login:  # a carried login is another run; the default adds no key, so its ids stay as they were
+        key["login"] = {"files": login_files(profile), "env": list(login_env_names(profile))}
     given = {n: v for n, v in sorted((inputs or {}).items()) if v is not None}  # unset adds no key, as overlay does
     if given:  # the run's own files (--candidates, --probes): a resume with other ones is another execution
         key["inputs"] = {n: hashlib.sha256(json.dumps(v, sort_keys=True, default=list).encode("utf-8")).hexdigest()

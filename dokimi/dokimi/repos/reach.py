@@ -64,9 +64,10 @@ from .events import convert
 from .transcript import Transcript
 from .harness_profile import HarnessProfile
 from .held_guidance import HeldGuidance
+from .login_carry import drop_login
 from .manifest import RepoManifest, check_repo
 from .overlays import overlay_of
-from .reach_overlays import native_in_probe, overlay_report
+from .reach_overlays import native_in_probe, overlay_lines, overlay_report
 from .runner import SUPPORT_HOST
 from .source import RepoTree, SourceError
 
@@ -640,6 +641,16 @@ def _guarded(profile: HarnessProfile, plan: list[Scenario]) -> tuple[str, ...]:
 def _run_one(profile: HarnessProfile, scenario: Scenario, model: str, workspace: Path,
              config_dir: Path, bin_path: str | None, max_turns: int, budget_usd: float,
              timeout_s: int) -> tuple[Transcript | None, dict[str, Any]]:
+    try:
+        return _run_scenario(profile, scenario, model, workspace, config_dir, bin_path, max_turns, budget_usd,
+                             timeout_s)
+    finally:  # --keep leaves the config dir behind: a carried login must not stay in it, however the run ended
+        drop_login(profile, config_dir)
+
+
+def _run_scenario(profile: HarnessProfile, scenario: Scenario, model: str, workspace: Path,
+                  config_dir: Path, bin_path: str | None, max_turns: int, budget_usd: float,
+                  timeout_s: int) -> tuple[Transcript | None, dict[str, Any]]:
     config_dir.mkdir()
     # As repo run does: a profile's config files (a Codex provider, a Claude Code hook) apply to the probe too.
     profile.write_config(config_dir, {"config_dir": config_dir.as_posix(), "support_dir": SUPPORT_HOST.as_posix()})
@@ -649,7 +660,8 @@ def _run_one(profile: HarnessProfile, scenario: Scenario, model: str, workspace:
                            "read": scenario.read, "returncode": None, "error": None,
                            "cost_usd": None, "num_turns": None, "reported": [], "unknown": [], "prose": None}
     try:
-        proc = process.run(argv, cwd=workspace / scenario.cwd, env=scenario_env(profile, scenario, config_dir),
+        env = scenario_env(profile, scenario, config_dir, config_dir.parent / "home")
+        proc = process.run(argv, cwd=workspace / scenario.cwd, env=env,
                            timeout=timeout_s, capture_limit=None)  # the trace is parsed whole
     except OSError as exc:
         row.update(error=f"{type(exc).__name__}: {exc}", _stdout="")
@@ -669,9 +681,17 @@ def _run_one(profile: HarnessProfile, scenario: Scenario, model: str, workspace:
     return transcript, row
 
 
-def scenario_env(profile: HarnessProfile, scenario: Scenario, config_dir: Path) -> process.Env:
-    """The profile's child environment, plus, in a bash scenario, the one command its shell may run."""
+def scenario_env(profile: HarnessProfile, scenario: Scenario, config_dir: Path,
+                 home: Path | None = None) -> process.Env:
+    """The profile's child environment, plus, in a bash scenario, the one command its shell may run.
+
+    A profile that carries the login gets ``home`` as HOME (USERPROFILE, XDG_CONFIG_HOME): the operator's own
+    ``~/.agents/skills`` and the like must not reach a run that promises none of their settings."""
     env = profile.env(config_dir)
+    if profile.carry_login and home is not None:
+        home.mkdir(exist_ok=True)
+        env = process.Env.only(env.allow or (), {**env.set, "HOME": str(home), "USERPROFILE": str(home),
+                                                 "XDG_CONFIG_HOME": str(home / ".config")})
     if not scenario.command:
         return env
     return process.Env(env.allow, {**env.set, ONLY_COMMAND_ENV: scenario.command})
@@ -683,23 +703,6 @@ def _matrix(records: list[dict[str, Any]]) -> dict[str, dict[str, str]]:
     for r in records:
         matrix.setdefault(r["file"], {})[r["scenario"]] = r["class"]
     return matrix
-
-
-def _own_overlay_note(payload: dict[str, Any], overlays: dict[str, Any]) -> str:
-    """A "not loaded" note needs a usable negative record and no error: an errored scenario says nothing about loading."""
-    group = {f["path"]: (f["path"], *f.get("aliases", ())) for f in payload["files"]}
-    own = set(overlays["own_files"])
-    own_records = [r for r in payload["records"] if own & set(group.get(r["file"], (r["file"],)))]
-    seen = {r["class"] for r in own_records}
-    probed = {r["scenario"] for r in own_records}
-    # a scenario that errored, or answered with prose (a refusal), says nothing about what it loaded
-    usable = {s["id"] for s in payload["scenarios"] if not s.get("error") and (s.get("prose") or 0) <= PROSE_LIMIT}
-    negative = {r["class"] for r in own_records if r["scenario"] in usable}
-    files = ", ".join(overlays["own_files"])
-    # a usable negative in one scenario does not clear a refusal in another: every probed scenario must be usable
-    if "not_loaded" in negative and "error" not in seen and probed <= usable:
-        return f"note: no {overlays['own']} overlay ({files}) was loaded in any scenario"
-    return f"note: could not determine whether the {overlays['own']} overlay ({files}) was loaded"
 
 
 def saved_gaps(payload: dict[str, Any], fmt: str) -> list[str]:
@@ -727,19 +730,6 @@ def saved_matrix_problem(payload: dict[str, Any]) -> str | None:
     return None
 
 
-def _overlay_lines(payload: dict[str, Any]) -> list[str]:
-    """The overlay lines of the table: a ``finding:`` per foreign overlay that loaded, and the own-overlay note."""
-    lines: list[str] = []
-    overlays = payload.get("overlays") or {}
-    for path, seen in (overlays.get("cross_loaded") or {}).items():
-        where = ", ".join(f"{sid} ({cls})" for sid, cls in seen.items())
-        lines.append(f"finding: {path}, an overlay for another agent, was loaded by {payload['harness']['name']} in {where}")
-    own_ambiguous = set(overlays.get("own_files") or ()) & set(overlays.get("ambiguous") or ())
-    if overlays.get("own_files") and not overlays.get("own_loaded") and not own_ambiguous:
-        lines.append(_own_overlay_note(payload, overlays))
-    return lines
-
-
 def format_matrix(payload: dict[str, Any]) -> str:
     """A plain-text table: one row per guidance file, one column per scenario."""
     short = _SHORT
@@ -755,7 +745,7 @@ def format_matrix(payload: dict[str, Any]) -> str:
         row = payload["summary"]["matrix"].get(f["path"], {})
         lines.append(f"{label[f['path']]:<{width}}  " + " ".join(f"{short[row.get(s, 'error')]:>2}" for s in ids))
     lines.append("L loaded  T truncated  F fetched (after a tool read)  . not loaded  E error")
-    lines += _overlay_lines(payload)
+    lines += overlay_lines(payload, PROSE_LIMIT)
     if any(f.get("alias_kind") == "copy" for f in payload["files"]):
         lines.append("note: the paths after = are copies, not links (this OS refused a symlink); "
                      "a harness that skips symlinks would still load them")

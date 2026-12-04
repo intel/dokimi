@@ -278,17 +278,17 @@ def run_cell(ctx: EvalContext, task: Task, arm: str, rep: int, batch_dir: Path, 
                    if k in harness_env and k not in _HOST_ONLY_ENV and harness_env[k] == os.environ.get(k))
     env.update({k: v for k, v in harness_env.items() if k not in _HOST_ONLY_ENV and k not in passed})
     env["DOKIMI_HOOK_LOG"] = f"{CONFIG_DIR}/hook.log"
-    opts.profile.write_config(rd / "config", {"config_dir": CONFIG_DIR, "support_dir": SUPPORT_DIR})
-    config_sha = run_context.config_digests(rd, opts.profile, present)  # before the agent can change them
-    argv = opts.profile.argv(prompt=opts.profile.prompt(str(task.raw["prompt"])), model=opts.model,
-                             tools=opts.tools, delegation=opts.delegation, max_turns=int(caps["max_turns"]),
-                             budget_usd=caps["budget_usd"], bin_path=bin_in, present=present)
-    spec = ContainerSpec(image=ctx.image, argv=argv, workdir=WORKSPACE, mounts=mounts, env=env, pass_env=passed,
-                         network=network, name=container_name(rd.name, "agent"))
-    try:
+    try:  # the cell's dir is kept: a carried login must not stay in it, whatever fails once it is copied
+        opts.profile.write_config(rd / "config", {"config_dir": CONFIG_DIR, "support_dir": SUPPORT_DIR})
+        config_sha = run_context.config_digests(rd, opts.profile, present)  # before the agent can change them
+        argv = opts.profile.argv(prompt=opts.profile.prompt(str(task.raw["prompt"])), model=opts.model,
+                                 tools=opts.tools, delegation=opts.delegation, max_turns=int(caps["max_turns"]),
+                                 budget_usd=caps["budget_usd"], bin_path=bin_in, present=present)
+        spec = ContainerSpec(image=ctx.image, argv=argv, workdir=WORKSPACE, mounts=mounts, env=env, pass_env=passed,
+                             network=network, name=container_name(rd.name, "agent"))
         result = ctx.runner.run(spec, stdout=rd / "agent.stdout", stderr=rd / "agent.stderr",
                                 timeout_s=caps["timeout_s"])
-    finally:  # the cell's dir is kept: a carried login must not stay in it
+    finally:
         drop_login(opts.profile, rd / "config")
 
     # The agent has run and may have spent its cap: from here on the cell is graded, never dropped,

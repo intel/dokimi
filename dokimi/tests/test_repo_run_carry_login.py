@@ -97,3 +97,16 @@ def test_a_carried_token_is_passed_by_name_never_by_value(setup, monkeypatch):
     for spec in agents:
         assert "CLAUDE_CODE_OAUTH_TOKEN" in spec.pass_env
         assert "secret-token" not in json.dumps(spec.env)
+
+
+def test_a_setup_that_fails_after_the_copy_keeps_no_login(setup, monkeypatch):
+    def boom(*args, **kwargs):
+        raise OSError("setup failed after the login was copied")
+
+    monkeypatch.setattr("dokimi.repos.runner.run_context.config_digests", boom)
+    try:
+        _run(setup, "--carry-login")
+    except (OSError, SystemExit):
+        pass
+    assert list((setup["out"] / "b1").rglob("auth.json")) == []
+    assert not setup["runner"].seen  # the agent never started: the copy was made and then dropped

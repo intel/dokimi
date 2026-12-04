@@ -14,3 +14,6 @@ SPDX-License-Identifier: Apache-2.0
   note "login carried, settings not".
   In `repo run` the token goes to the agent's container by name only, the copied file is removed from the cell's
   kept config dir once the agent exits, and each cell's `meta.json` carries the same `isolation` record.
+  A carried login is part of a batch's execution id, so resuming a batch with the flag switched does not reuse
+  the other mode's cells. The probes remove the copied file from a kept fixture (`--keep`), and a carried reach
+  run gets a fixture HOME so your own `~/.agents/skills` stay out.

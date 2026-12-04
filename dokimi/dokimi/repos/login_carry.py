@@ -70,8 +70,15 @@ def copy_login(profile: HarnessProfile, config_dir: Path, environ: Mapping[str, 
     if source is None:
         return []
     target = config_dir / source.name
-    shutil.copyfile(source, target)
-    target.chmod(0o600)
+    temp = config_dir / f".{source.name}.{os.getpid()}.tmp"
+    temp.unlink(missing_ok=True)
+    try:  # born 0600, so no moment of it is readable by others; replace never follows a symlink at the target
+        fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "wb") as out, source.open("rb") as src:
+            shutil.copyfileobj(src, out)
+        os.replace(temp, target)
+    finally:
+        temp.unlink(missing_ok=True)
     return [source.name]
 
 
@@ -82,10 +89,15 @@ def drop_login(profile: HarnessProfile, config_dir: Path) -> None:
         (config_dir / spec[0]).unlink(missing_ok=True)
 
 
+def login_files(profile: HarnessProfile) -> list[str]:
+    """The login files the profile carries into the run's config dir."""
+    spec = LOGIN_FILES.get(profile.config_dir_env or "") if profile.carry_login else None
+    return [spec[0]] if spec else []
+
+
 def isolation(profile: HarnessProfile) -> dict[str, object]:
     """The run's isolation record: whether the operator's login was carried, and that their settings were not."""
     if not profile.carry_login:
         return {"login": "isolated", "note": ISOLATED}
-    spec = LOGIN_FILES.get(profile.config_dir_env or "")
-    return {"login": "carried", "note": CARRIED, "files": [spec[0]] if spec else [],
+    return {"login": "carried", "note": CARRIED, "files": login_files(profile),
             "env": list(login_env_names(profile))}
