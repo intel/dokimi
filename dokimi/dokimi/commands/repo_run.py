@@ -93,6 +93,7 @@ def _context(args: argparse.Namespace, out: Path, source, pin: bool = False):
     content = out / "_eval" / "content"
     # a pinned batch keeps its content until the pin is checked
     staged = export_eval_dir(tree, manifest, content.with_name("content.next") if pin else content)
+    _check_exported_task_json_links(staged, manifest)
     _require_grade(staged, manifest, args.task)  # before the pin and the image build
     suite = _suite_bases(args, tree, staged, manifest, cache_dir_from_args(args))  # its pins go in the batch pin
     runner = DockerRunner(args.docker)
@@ -142,14 +143,47 @@ def _check_task_json_links(tree, manifest) -> None:
     a link on the host and could copy arbitrary local data into the batch artifacts.
     """
     _eval_dir, tasks = manifest.run_paths()
-    for rel in tree.files():
-        if rel != tasks and not rel.startswith(f"{tasks}/"):
-            continue
+    # files() does not enumerate children of a symlinked task directory.
+    # Derive task IDs from ordinary descendants and directory-link entries,
+    # then resolve each task file through the alias as load_tasks() will.
+    task_prefix = f"{tasks}/"
+    task_ids = {
+        rel[len(task_prefix):].split("/", 1)[0]
+        for rel in tree.files()
+        if rel.startswith(task_prefix) and rel[len(task_prefix):]
+    }
+    for task_id in sorted(task_ids):
+        rel = f"{tasks}/{task_id}/task.json"
         try:
-            tree.resolve(rel, dirs=True)
+            tree.resolve(rel)
         except SourceArgumentError as exc:
             if str(exc).startswith("path escapes the repository:"):
                 raise InputError(str(exc)) from exc
+
+
+def _check_exported_task_json_links(content: Path, manifest: RepoManifest) -> None:
+    """Refuse task files whose links leave the exported eval directory.
+
+    Relative links can be safe in the source repository but escape after the eval
+    directory is relocated to the batch's content directory. Check the paths in
+    that final location, before any task JSON is read.
+    """
+    eval_dir, tasks = manifest.run_paths()
+    tasks_dir = content / Path(tasks).relative_to(eval_dir)
+    root = content.resolve()
+    if not tasks_dir.is_dir():
+        return
+    for task_dir in tasks_dir.iterdir():
+        task_json = task_dir / "task.json"
+        if not task_json.is_file():
+            continue
+        try:
+            target = task_json.resolve(strict=True)
+            target.relative_to(root)
+        except ValueError as exc:
+            raise InputError(f"path escapes the repository: {tasks}/{task_dir.name}/task.json") from exc
+        except (OSError, RuntimeError) as exc:
+            raise InputError(f"cannot safely resolve task file {tasks}/{task_dir.name}/task.json: {exc}") from exc
 
 
 def _suite_bases(args: argparse.Namespace, tree, content: Path, manifest: RepoManifest, cache_dir: Path | None):
