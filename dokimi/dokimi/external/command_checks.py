@@ -136,10 +136,11 @@ def _pnpm_options(value_options: frozenset[str]) -> str:
 # ``npm`` with options before the subcommand (``npm --no-audit install``)
 NPM = re.compile(
     r"(?<![\w.-])npm" + _pnpm_options(NPM_VALUE_OPTIONS) + _SEP + r"(?:install|i|add)\b" + WORDS)
-PNPM = re.compile(r"(?<![\w.-])pnpm" + _pnpm_options(PNPM_VALUE_OPTIONS) + r"[ \t]+(?:install|i|add)\b" + WORDS)
+PNPM = re.compile(r"(?<![\w.-])pnpm" + _pnpm_options(PNPM_VALUE_OPTIONS) + _SEP + r"(?:install|i|add)\b" + WORDS)
 # ``pnpm dlx`` and ``pnpx`` run a package as ``npx`` does; ``--package`` before ``dlx`` is a selection (group 1)
 PNPM_DLX = re.compile(
-    r"(?<![\w.-])(?:pnpm(" + _pnpm_options(PNPM_VALUE_OPTIONS | {"--package", "-p"}) + r")[ \t]+dlx|pnpx)\b" + WORDS)
+    r"(?<![\w.-])(?:pnpm(" + _pnpm_options(PNPM_VALUE_OPTIONS | {"--package", "-p"}) + r")" + _SEP
+    + r"dlx|pnpx)\b" + WORDS)
 # options that install somewhere other than the directory the next ``npx`` runs in
 LOCATION_OPTIONS = frozenset({"--prefix", "--dir", "-C", "--workspace", "-w", "--workspaces", "--filter", "-F"})
 # A program ``npx`` runs that an install in the same file provides: ``tsc`` is the ``typescript`` package's, so

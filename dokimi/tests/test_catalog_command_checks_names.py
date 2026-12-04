@@ -38,6 +38,8 @@ def test_enclosed_letters_in_a_download_without_a_pipe_are_not_flagged(tmp_path)
 @pytest.mark.parametrize("lines", [
     ("pip \\", "  install requests"),
     ("npm \\", "  install left-pad"),
+    ("pnpm \\", "  add left-pad"),
+    ("pnpm \\", "  dlx left-pad"),
     ("\u0440ip \\", "  install requests"),
     ("pip \\", "  \u0456nstall requests"),
     ("n\u0440m \\", "  install left-pad"),
