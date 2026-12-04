@@ -214,6 +214,31 @@ def test_a_pinned_manifest_file_named_through_a_link_to_the_checkout_is_skipped(
     assert _status(data, "repo_manifest") == "unresolved_identifier"
 
 
+def test_a_pinned_manifest_file_spelled_with_dotdot_is_skipped(tmp_path, capsys):
+    root, sha = _pinned_manifest_file_tree(tmp_path)
+    spelled = f"{root}/config/nested/../nested/eval.yaml"
+    assert _status(_scan(capsys, f"{root}@{sha}", manifest=("--manifest-file", spelled)), "repo_manifest") == "unresolved_identifier"
+
+
+def test_a_pinned_dotdot_after_a_link_in_the_commit_names_the_file_beside_the_link_target(tmp_path, capsys):
+    root = _write(tmp_path / "repo", {"AGENTS.md": "Use `repo_manifest` and `old_helper`.\n", "dir/sub/keep.txt": "x\n",
+                                      "dir/eval.yaml": TREE[MANIFEST], "eval.yaml": "old_helper = 1\n"})
+    (root / "link").symlink_to("dir/sub", target_is_directory=True)
+    sha = _commit(root)
+    data = _scan(capsys, f"{root}@{sha}", manifest=("--manifest-file", f"{root}/link/../eval.yaml"))
+    assert (_status(data, "repo_manifest"), _status(data, "old_helper")) == ("unresolved_identifier", "ok")
+
+
+def test_a_pinned_manifest_file_through_a_link_out_of_the_commit_is_not_skipped(tmp_path, capsys):
+    root = _write(tmp_path / "repo", {"AGENTS.md": "Use `repo_manifest`.\n", "eval.yaml": TREE[MANIFEST]})
+    (tmp_path / "elsewhere").mkdir()
+    (tmp_path / "eval.yaml").write_text(TREE[MANIFEST], encoding="utf-8")
+    (root / "out").symlink_to("../elsewhere", target_is_directory=True)
+    sha = _commit(root)
+    data = _scan(capsys, f"{root}@{sha}", manifest=("--manifest-file", f"{root}/out/../eval.yaml"))
+    assert _status(data, "repo_manifest") == "ok"
+
+
 def test_a_pinned_manifest_file_that_is_a_link_in_the_commit_is_skipped_through_its_target(tmp_path, capsys):
     root = _write(tmp_path / "repo", {"AGENTS.md": "Use `repo_manifest`.\n", "config/eval.yaml": TREE[MANIFEST]})
     (root / "config/link.yaml").symlink_to("eval.yaml")

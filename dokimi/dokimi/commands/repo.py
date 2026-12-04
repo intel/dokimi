@@ -361,9 +361,7 @@ def _pinned_manifest_file(tree, manifest_file: str) -> tuple[str, ...]:
     """
     from dokimi.repos.source import SourceError
 
-    git_dir = getattr(tree, "git_dir", None)
-    if git_dir is None:
-        return ()
+    git_dir = tree.git_dir
     named = Path(manifest_file)
     typed = named if named.is_absolute() else Path.cwd() / named
     listed = set(tree.files())
@@ -375,11 +373,12 @@ def _pinned_manifest_file(tree, manifest_file: str) -> tuple[str, ...]:
             continue
         if path in listed and path not in found:
             found.append(path)
-    for path in tuple(found):
         try:
-            found.append(tree.resolve(path))  # a link in the commit: its target is the manifest's text
+            real = tree.resolve(path)  # the commit's own walk: a link's target, and a `..` after a link, are the manifest's text
         except SourceError:
-            pass
+            continue
+        if real in listed and real not in found:
+            found.append(real)
     return tuple(found)
 
 
