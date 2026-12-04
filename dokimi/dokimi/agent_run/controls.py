@@ -8,6 +8,7 @@ from __future__ import annotations
 import math
 import os
 import shutil
+import stat
 import sys
 import tempfile
 from pathlib import Path
@@ -205,8 +206,22 @@ def _clone_control_task(source: Path, alternate: Path) -> None:
         if target.is_absolute():
             rebased = alternate / target.relative_to(source)
             directory = (source / link.relative_to(alternate)).is_dir()
-            link.unlink()
-            link.symlink_to(rebased, target_is_directory=directory)
+            _replace_control_link(link, rebased, directory=directory)
     # Check once the whole chain points into the clone, including mixed absolute and relative links.
     for link in links:
         _check_control_link(link, alternate)
+
+
+def _replace_control_link(link: Path, target: Path, *, directory: bool) -> None:
+    # copytree preserves permissions, including those of read-only fixture directories.
+    parent = link.parent
+    mode = stat.S_IMODE(parent.stat().st_mode)
+    make_writable = not mode & stat.S_IWUSR
+    if make_writable:
+        parent.chmod(mode | stat.S_IWUSR)
+    try:
+        link.unlink()
+        link.symlink_to(target, target_is_directory=directory)
+    finally:
+        if make_writable:
+            parent.chmod(mode)

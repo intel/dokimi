@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import json
+import os
+import stat
 
 import pytest
 
@@ -243,7 +245,10 @@ def _make_symlink(link, path, *, directory=False):
         pytest.skip("symlinks unavailable")
 
 
-def test_docker_controls_clone_internal_absolute_links(task, monkeypatch):
+@pytest.mark.parametrize("read_only", [False, pytest.param(
+    True, marks=pytest.mark.skipif(os.name == "nt", reason="requires POSIX directory permissions"),
+)])
+def test_docker_controls_clone_internal_absolute_links(task, monkeypatch, read_only):
     from dokimi.agent_run import controls
 
     implementation = task.path / "implementation"
@@ -258,12 +263,22 @@ def test_docker_controls_clone_internal_absolute_links(task, monkeypatch):
     verifier.mkdir()
     (verifier / "test.sh").write_text("same verifier", encoding="utf-8")
     _make_symlink(task.path / "tests", verifier, directory=True)
+    notes = task.path / "fixture-notes"
+    notes.mkdir()
+    _make_symlink(notes / "description", task.path / "instruction.md")
+    original_mode = stat.S_IMODE(notes.stat().st_mode)
+    if read_only:
+        notes.chmod(0o555)
+    expected_mode = stat.S_IMODE(notes.stat().st_mode)
     calls = []
 
     class Docker:
         def run(self, subject, *, output_dir):
             assert subject.solution_dir.resolve() == subject.path / implementation.name
             assert subject.tests_dir.resolve() == subject.path / verifier.name
+            subject_notes = subject.path / notes.name
+            assert (subject_notes / "description").resolve() == subject.path / "instruction.md"
+            assert stat.S_IMODE(subject_notes.stat().st_mode) == expected_mode
             assert (subject.tests_dir / "test.sh").read_text(encoding="utf-8") == "same verifier"
             text = (subject.solution_dir / "solve.sh").read_text(encoding="utf-8")
             calls.append(text)
@@ -272,13 +287,18 @@ def test_docker_controls_clone_internal_absolute_links(task, monkeypatch):
 
     monkeypatch.setattr(controls.shutil, "which", lambda name: name)
     monkeypatch.setattr(controls, "create_harness", lambda name, **kwargs: Docker())
-    before = task_control_digest(task.path)
-    [row] = check_controls([task], "docker")["tasks"]
+    try:
+        before = task_control_digest(task.path)
+        [row] = check_controls([task], "docker")["tasks"]
 
-    assert calls == ["correct solution", "plausible wrong"]
-    assert (row["status"], row["good"], row["wrong"], row["task_digest"]) == ("PASS", "PASS", "FAIL", before)
-    assert task_control_digest(task.path) == before
-    assert oracle.read_text(encoding="utf-8") == "correct solution"
+        assert calls == ["correct solution", "plausible wrong"]
+        assert (row["status"], row["good"], row["wrong"], row["task_digest"]) == ("PASS", "PASS", "FAIL", before)
+        assert task_control_digest(task.path) == before
+        assert stat.S_IMODE(notes.stat().st_mode) == expected_mode
+        assert oracle.read_text(encoding="utf-8") == "correct solution"
+    finally:
+        if read_only:
+            notes.chmod(original_mode)
 
 
 def test_checker_control_link_cannot_hide_external_inputs(task):
