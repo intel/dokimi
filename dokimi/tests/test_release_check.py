@@ -157,6 +157,14 @@ def test_html_page_lead_accepts_an_omitted_body_start_tag(head):
     assert page_lead(page) == ("Quick start", "Quick start Install example now.")
 
 
+def test_markdown_page_lead_reads_formatted_text_within_opening_limit():
+    page = (
+        "---\nauthor: Example\n---\n# Quick **start**\n\n"
+        "Install [**example**](guide.md) now.\nRun `example --help`.\nExcluded later text."
+    )
+    assert page_lead(page, lines=2) == ("Quick start", "Install example now. Run example --help.")
+
+
 def test_listing_proxy_failure_is_inconclusive(tmp_path, spec, monkeypatch):
     spec["quickstart"]["workaround"] = True
     spec["retirements"] = []

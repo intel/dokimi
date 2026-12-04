@@ -194,7 +194,13 @@ def page_lead(content: str, lines: int = 5) -> tuple[str, str]:
     text = [line.strip() for line in visible.splitlines() if line.strip()]
     if text and text[0] == "---" and "---" in text[1:]:
         text = text[text.index("---", 1) + 1:]
-    return (text[0].lstrip("# ") if text else "", " ".join(text[1:lines + 1]))
+    title = _inline_text(text[0].lstrip("# ")) if text else ""
+    return title, _inline_text(" ".join(text[1:lines + 1]))
+
+
+def _inline_text(line: str) -> str:
+    inline, = _MARKDOWN.parseInline(line)
+    return "".join(token.content for token in inline.children or [] if token.type in {"text", "code_inline"})
 
 
 def fenced_block(content: str, index: int) -> str:
