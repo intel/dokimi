@@ -22,7 +22,7 @@ from dokimi.artifacts import validate_artifact
 from dokimi.cli import build_parser
 from dokimi.repos import WorkTree, load_manifest
 from dokimi.repos.harness_profile import load_profile
-from dokimi.repos.login_carry import CARRIED, LoginError, copy_login, with_login
+from dokimi.repos.login_carry import CARRIED, ISOLATED, LoginError, copy_login, with_login
 from dokimi.repos.reach import run_reach
 from tests.cli_refusal import refusal
 from tests.test_repo_reach import _profile, _repo
@@ -84,8 +84,8 @@ def test_default_stays_isolated(tmp_path):
     assert copy_login(profile, run_home, {"CODEX_HOME": str(home)}) == []
     assert list(run_home.iterdir()) == []
     assert profile.isolation["login"] == "isolated"
-    claude = load_profile("claude-code")
-    assert "CLAUDE_CODE_OAUTH_TOKEN" not in claude.env(tmp_path).resolve({"CLAUDE_CODE_OAUTH_TOKEN": "t"})
+    assert profile.isolation["note"] == ISOLATED
+    assert "no login" not in ISOLATED  # a default run still gets the profile's env_allow credentials
 
 
 def test_a_missing_login_is_refused_before_any_run(tmp_path):

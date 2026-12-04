@@ -635,7 +635,7 @@ FLAG_MOVES: tuple[FlagMove, ...] = (
 
 
 
-# `repo reach` and `repo skill-reach` --carry-login (dokimi/repos/login_carry.py)
+# `repo reach`, `repo skill-reach` and `repo run` --carry-login (dokimi/repos/login_carry.py)
 CARRY_LOGIN_HELP = ("Let the harness use your own sign-in and nothing else of yours: copy only the Codex login file "
                     "(auth.json) into the run's fresh CODEX_HOME, or forward CLAUDE_CODE_OAUTH_TOKEN to Claude Code. "
                     "Settings, skills and memory stay out; the output's harness.isolation records it. Default: isolated")

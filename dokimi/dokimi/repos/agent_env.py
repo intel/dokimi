@@ -20,7 +20,7 @@ def add_harness_env(profile: HarnessProfile, env: dict[str, str], config_dir: st
     Allow-listed host values (credentials among them) go by name only, never into ``env``; the rest are the
     framework's."""
     harness_env = profile.env(Path(config_dir)).resolve()
-    passed = tuple(k for k in profile.env_allow
+    passed = tuple(k for k in profile.forwarded
                    if k in harness_env and k not in HOST_ONLY_ENV and harness_env[k] == os.environ.get(k))
     env.update({k: v for k, v in harness_env.items() if k not in HOST_ONLY_ENV and k not in passed})
     return passed

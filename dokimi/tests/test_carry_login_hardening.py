@@ -16,7 +16,7 @@ import yaml
 from dokimi.repos import WorkTree, load_manifest
 from dokimi.repos.batch_ledger import execution_id
 from dokimi.repos.harness_profile import load_profile
-from dokimi.repos.login_carry import copy_login, with_login
+from dokimi.repos.login_carry import LoginError, copy_login, drop_login, with_login
 from dokimi.repos.reach import Scenario, run_reach, scenario_env
 from dokimi.repos.skill_reach import load_catalogue, run_skill_reach
 from tests.test_repo_reach import _profile, _repo
@@ -53,7 +53,7 @@ def test_the_login_is_never_written_readable_and_a_failed_copy_leaves_none(tmp_p
         copy_login(profile, run_home, {"CODEX_HOME": str(home)})  # no chmod is needed: the file is born 0600
         assert stat.S_IMODE((run_home / "auth.json").stat().st_mode) == 0o600
         (run_home / "auth.json").unlink()
-        monkeypatch.setattr("shutil.copyfileobj", lambda *a, **k: (_ for _ in ()).throw(OSError("disk full")))
+        monkeypatch.setattr("os.replace", lambda *a, **k: (_ for _ in ()).throw(OSError("disk full")))
         with pytest.raises(OSError, match="disk full"):
             copy_login(profile, run_home, {"CODEX_HOME": str(home)})
     finally:
@@ -136,3 +136,58 @@ def test_skill_reach_cli_carries_the_login_only_when_asked(tmp_path, monkeypatch
     with refusal() as out:
         args.func(args)
     assert out.code == 2 and "no fake login" in capsys.readouterr().err
+
+
+def test_a_refreshed_login_is_written_back_before_the_copy_is_dropped(tmp_path):
+    home = _codex_home(tmp_path)
+    environ = {"CODEX_HOME": str(home)}
+    profile = with_login(load_profile("codex"), environ)
+    run_home = tmp_path / "run-home"
+    run_home.mkdir()
+    copy_login(profile, run_home, environ)
+    (run_home / "auth.json").write_text('{"tokens": {"refresh_token": "rotated"}}', encoding="utf-8")
+    drop_login(profile, run_home)
+    assert not (run_home / "auth.json").exists()
+    assert "rotated" in (home / "auth.json").read_text(encoding="utf-8")
+    if os.name == "posix":
+        assert stat.S_IMODE((home / "auth.json").stat().st_mode) == 0o600
+
+
+def test_an_unchanged_copy_or_a_source_that_moved_on_is_not_written_back(tmp_path):
+    home = _codex_home(tmp_path)
+    environ = {"CODEX_HOME": str(home)}
+    profile = with_login(load_profile("codex"), environ)
+    run_home = tmp_path / "run-home"
+    run_home.mkdir()
+    copy_login(profile, run_home, environ)
+    drop_login(profile, run_home)
+    assert (home / "auth.json").read_text(encoding="utf-8") == LOGIN
+    copy_login(profile, run_home, environ)
+    (run_home / "auth.json").write_text("stale refresh", encoding="utf-8")
+    (home / "auth.json").write_text("newer login", encoding="utf-8")  # another run already wrote its refresh back
+    drop_login(profile, run_home)
+    assert (home / "auth.json").read_text(encoding="utf-8") == "newer login"
+    assert not (run_home / "auth.json").exists()
+
+
+@pytest.mark.skipif(os.name != "posix" or (hasattr(os, "geteuid") and os.geteuid() == 0), reason="file modes")
+def test_an_unreadable_login_is_refused_before_any_run(tmp_path):
+    home = _codex_home(tmp_path)
+    (home / "auth.json").chmod(0)
+    with pytest.raises(LoginError, match="cannot read the codex login"):
+        with_login(load_profile("codex"), {"CODEX_HOME": str(home)})
+
+
+@pytest.mark.parametrize("harness, environ", [
+    ("codex", {"CODEX_API_KEY": "k"}),
+    ("claude-code", {"CLAUDE_CODE_OAUTH_TOKEN": "t", "ANTHROPIC_API_KEY": "k"}),
+])
+def test_a_credential_that_wins_over_the_login_is_refused(tmp_path, harness, environ):
+    home = _codex_home(tmp_path)
+    with pytest.raises(LoginError, match="wins over"):
+        with_login(load_profile(harness), {"CODEX_HOME": str(home), **environ})
+
+
+def test_the_login_variable_is_forwarded_once():
+    profile = with_login(load_profile("claude-code"), {"CLAUDE_CODE_OAUTH_TOKEN": "t"})
+    assert profile.forwarded.count("CLAUDE_CODE_OAUTH_TOKEN") == 1

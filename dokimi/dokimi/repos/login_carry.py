@@ -12,8 +12,9 @@ Claude Code it forwards ``CLAUDE_CODE_OAUTH_TOKEN`` (``claude setup-token``). Th
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import os
-import shutil
+import threading
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -22,14 +23,19 @@ HarnessProfile = Any  # harness_profile.HarnessProfile, which imports this modul
 
 
 class LoginError(ValueError):
-    """A login --carry-login cannot carry: none known for the harness, or none signed in."""
+    """A login --carry-login cannot carry: none known for the harness, none signed in, or one that cannot be used."""
+
 
 # config_dir_env -> (the login file in it, the dir the harness uses when the variable is unset, under HOME)
 LOGIN_FILES = {"CODEX_HOME": ("auth.json", ".codex")}
 # config_dir_env -> the variables that hold a login, forwarded as they are
 LOGIN_ENV = {"CLAUDE_CONFIG_DIR": ("CLAUDE_CODE_OAUTH_TOKEN",)}
+# config_dir_env -> the variables that win over the carried login when the profile forwards them and they are set
+OVERRIDES = {"CODEX_HOME": ("CODEX_API_KEY",),
+             "CLAUDE_CONFIG_DIR": ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "AWS_BEARER_TOKEN_BEDROCK",
+                                   "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX")}
 CARRIED = "login carried, settings not"
-ISOLATED = "isolated: no login or settings of the operator"
+ISOLATED = "isolated: a fresh config dir; only the profile's env_allow variables are passed"
 
 
 def login_source(profile: HarnessProfile, environ: Mapping[str, str] | None = None) -> Path | None:
@@ -45,7 +51,8 @@ def login_source(profile: HarnessProfile, environ: Mapping[str, str] | None = No
 
 
 def with_login(profile: HarnessProfile, environ: Mapping[str, str] | None = None) -> HarnessProfile:
-    """``profile`` set to carry the login; a ProfileError when it has no known login or the login is missing."""
+    """``profile`` set to carry the login; a LoginError when it has no known login, the login is missing or unreadable,
+    or a credential that wins over it is forwarded too."""
     environ = os.environ if environ is None else environ
     names = LOGIN_ENV.get(profile.config_dir_env or "", ())
     source = login_source(profile, environ)
@@ -54,6 +61,15 @@ def with_login(profile: HarnessProfile, environ: Mapping[str, str] | None = None
                            f"(config dir {profile.config_dir_env or 'none'})")
     if source is not None and not source.is_file():
         raise LoginError(f"--carry-login: no {profile.name} login at {source} (sign in with the harness first)")
+    if source is not None:
+        try:
+            source.open("rb").close()
+        except OSError as exc:
+            raise LoginError(f"--carry-login: cannot read the {profile.name} login {source}: {exc.strerror}") from exc
+    winners = [n for n in OVERRIDES.get(profile.config_dir_env or "", ()) if n in profile.env_allow and environ.get(n)]
+    if winners:
+        raise LoginError(f"--carry-login: {', '.join(winners)} is set and wins over the {profile.name} login, so the "
+                         f"run would not use it; unset it, or run without --carry-login")
     if names and not any(environ.get(n) for n in names):
         raise LoginError(f"--carry-login: {profile.name} carries {', '.join(names)}, which is not set")
     return dataclasses.replace(profile, carry_login=True)
@@ -64,29 +80,63 @@ def login_env_names(profile: HarnessProfile) -> tuple[str, ...]:
     return LOGIN_ENV.get(profile.config_dir_env or "", ()) if profile.carry_login else ()
 
 
+_COPIED: dict[Path, tuple[Path, str]] = {}  # copy -> (its source, the source's digest when copied)
+_LOCK = threading.Lock()
+
+
+def _digest(path: Path) -> str | None:
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+def _write_private(target: Path, data: bytes) -> None:
+    """``data`` at ``target``, born 0600 and put in place atomically; replace never follows a symlink at the target."""
+    temp = target.with_name(f".{target.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    temp.unlink(missing_ok=True)
+    try:
+        fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "wb") as out:
+            out.write(data)
+        os.replace(temp, target)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
 def copy_login(profile: HarnessProfile, config_dir: Path, environ: Mapping[str, str] | None = None) -> list[str]:
     """Copy the login file, and only it, into the run's ``config_dir``, readable by the owner alone; the names copied."""
     source = login_source(profile, environ) if profile.carry_login else None
     if source is None:
         return []
+    data = source.read_bytes()
     target = config_dir / source.name
-    temp = config_dir / f".{source.name}.{os.getpid()}.tmp"
-    temp.unlink(missing_ok=True)
-    try:  # born 0600, so no moment of it is readable by others; replace never follows a symlink at the target
-        fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "wb") as out, source.open("rb") as src:
-            shutil.copyfileobj(src, out)
-        os.replace(temp, target)
-    finally:
-        temp.unlink(missing_ok=True)
+    _write_private(target, data)
+    with _LOCK:
+        _COPIED[target] = (source, hashlib.sha256(data).hexdigest())
     return [source.name]
 
 
 def drop_login(profile: HarnessProfile, config_dir: Path) -> None:
-    """Remove the copied login from a run dir that outlives the run (`repo run` keeps its cells)."""
+    """Remove the copied login from a run dir that outlives the run (`repo run` keeps its cells).
+
+    A copy the harness changed (a token refresh rotates the refresh token) is first written back to its source,
+    when that is still as it was copied, so the operator's own login is not left with a refresh token the server
+    has retired."""
     spec = LOGIN_FILES.get(profile.config_dir_env or "") if profile.carry_login else None
-    if spec is not None:
-        (config_dir / spec[0]).unlink(missing_ok=True)
+    if spec is None:
+        return
+    target = config_dir / spec[0]
+    with _LOCK:
+        copied = _COPIED.pop(target, None)
+        try:
+            if copied is not None:
+                source, digest = copied
+                changed = target.read_bytes() if target.is_file() else None
+                if changed is not None and hashlib.sha256(changed).hexdigest() != digest and _digest(source) == digest:
+                    _write_private(source, changed)
+        finally:
+            target.unlink(missing_ok=True)
 
 
 def login_files(profile: HarnessProfile) -> list[str]:

@@ -471,12 +471,8 @@ def _run_locked(args: argparse.Namespace, arms: list[str], batch_dir: Path, lock
     except DockerError as exc:  # the docker CLI or daemon failed: infrastructure, not a verdict (§2.6)
         print(f"✗ {exc}", file=sys.stderr)
         sys.exit(EXIT_INFRA)
-    except LoginError as exc:  # --carry-login with no login to carry: a usage error before any cell
-        raise InputError(str(exc)) from exc
-    except ConfigRefused as exc:  # a config the agent's CLI rejects: refused before any cell, not rerun (exit 2)
-        raise InputError(str(exc)) from exc  # cli.main prints it and exits 2
-    except NotSignedIn as exc:  # the sign-in preflight: a missing credential, exit 2, no cell run
-        raise InputError(str(exc)) from exc
+    except (LoginError, ConfigRefused, NotSignedIn) as exc:  # no login to carry, a config the agent's CLI rejects, or
+        raise InputError(str(exc)) from exc  # no credential: refused before any cell, not rerun (cli.main exits 2)
     except run_errors() as exc:
         print(f"✗ {exc}", file=sys.stderr)
         sys.exit(1)

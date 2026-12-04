@@ -194,7 +194,7 @@ class HarnessProfile:
     @property
     def forwarded(self) -> tuple[str, ...]:
         """The names taken from the parent: ``env_allow``, and with --carry-login the login variables."""
-        return self.env_allow + login_env_names(self)
+        return tuple(dict.fromkeys(self.env_allow + login_env_names(self)))
 
     def version(self, env: process.Env, bin_path: str | None = None, timeout: int = 60,
                 runner: process.Runner = process.run) -> str:

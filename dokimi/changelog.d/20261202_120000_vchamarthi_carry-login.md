@@ -9,9 +9,11 @@ SPDX-License-Identifier: Apache-2.0
   The probe gives the harness a fresh config dir, so a Codex signed in with `codex login` had no bearer there and
   every scenario failed 401 "Missing bearer". `--carry-login` copies only the login file (`auth.json`, from
   `$CODEX_HOME` or `~/.codex`) into the run's own CODEX_HOME, owner-readable; config, skills, memory and guidance
-  stay out. For Claude Code it forwards `CLAUDE_CODE_OAUTH_TOKEN`. A missing login is a usage error before any
-  run. The output's `harness.isolation` records `login: isolated` (the default) or `login: carried` with the
-  note "login carried, settings not".
+  stay out. For Claude Code it forwards `CLAUDE_CODE_OAUTH_TOKEN`. A missing or unreadable login, or a credential that wins over it (`CODEX_API_KEY`,
+  `ANTHROPIC_API_KEY`) set in the shell, is a usage error before any run. A Codex token refresh that lands in the
+  run's copy is written back to the original (0600, atomic) before the copy is removed. The output's `harness.isolation` records `login: isolated` (the default) or `login: carried` with the
+  note "login carried, settings not"; the default note says only that the config dir is fresh and the profile's
+  `env_allow` variables are passed.
   In `repo run` the token goes to the agent's container by name only, the copied file is removed from the cell's
   kept config dir once the agent exits, and each cell's `meta.json` carries the same `isolation` record.
   A carried login is part of a batch's execution id, so resuming a batch with the flag switched does not reuse
