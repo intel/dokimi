@@ -17,6 +17,7 @@ time; mypy is imported by :func:`grade` and must be importable by the image's ``
 from __future__ import annotations
 
 import ast
+import gc
 import importlib.metadata
 import importlib.util
 import io
@@ -317,6 +318,7 @@ def grade(task: dict[str, Any], task_dir: Path, answer: str, run_dir: Path | Non
         cache = tempfile.mkdtemp(prefix="dokimi-mypy-")
         neutral = tempfile.mkdtemp(prefix="dokimi-mypy-cfg-")
         limit = sys.getrecursionlimit()  # mypy's main raises it for the whole process
+        thresholds = gc.get_threshold()  # and sets gc.set_threshold(200000, ...): restored, with its garbage collected
         # mypy reads MYPYPATH ahead of mypy_path, so an externally supplied stub directory could stand in for a
         # module the image lacks: it is out of the run, and restored afterwards.
         mypypath = os.environ.pop("MYPYPATH", None)
@@ -338,6 +340,8 @@ def grade(task: dict[str, Any], task_dir: Path, answer: str, run_dir: Path | Non
                                               *[str(workspace / p) for p in present]])
         finally:
             sys.setrecursionlimit(limit)
+            gc.set_threshold(*thresholds)
+            gc.collect()
             if mypypath is not None:
                 os.environ["MYPYPATH"] = mypypath
             shutil.rmtree(cache, ignore_errors=True)

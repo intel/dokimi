@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import gc
 import json
 import os
 import sys
@@ -53,6 +54,16 @@ def test_grading_leaves_the_recursion_limit_as_it_was(tmp_path):
     run = _run(tmp_path, {"pkg/__init__.py": "", "pkg/api.py": CLEAN}, _task())
     typecheck.grade(_task(), tmp_path, "", run)
     assert sys.getrecursionlimit() == before
+
+
+def test_grading_leaves_the_gc_thresholds_as_they_were_and_frees_mypys_garbage(tmp_path):
+    # mypy's main sets gc.set_threshold(200000, ...): left on, a long-lived grader piles up cycles for one long pause
+    before = gc.get_threshold()
+    run = _run(tmp_path, {"pkg/__init__.py": "", "pkg/api.py": CLEAN}, _task())
+    gc.collect()
+    typecheck.grade(_task(), tmp_path, "", run)
+    assert gc.get_threshold() == before
+    assert gc.collect() < 1000  # a grade leaves 26k-188k objects in cycles unless it collects them itself
 
 
 def test_listed_file_with_a_type_error_fails_and_names_the_error(tmp_path):
