@@ -69,6 +69,7 @@ from .overlays import overlay_of
 from .reach_overlays import native_in_probe, overlay_report
 from .reach_tokens import LEAD_IN_WORDS, TOKEN_RE, answer_tokens, miscopied, prose_words  # noqa: F401  (re-exported)
 from .runner import SUPPORT_HOST
+from .sign_in import checked_version
 from .source import RepoTree, SourceError
 
 PROBE_FILE = "REACH_PROBE.txt"
@@ -542,8 +543,7 @@ def run_reach(
         if dry_run:
             return {"files": files, "runs": planned(probed, profile, model, kinds, only, bin_path, max_turns,
                                                     budget_usd, shadows)}
-        version_env = profile.env(base / "cfg-version")
-        version = profile.version(version_env, bin_path)
+        version = checked_version(profile, profile.env(base / "cfg-version"), model, bin_path, timeout_s, config_dir=base / "cfg-version", cwd=workspace)
         trace_dir = out_dir / "traces"
         trace_dir.mkdir(parents=True, exist_ok=True)
         for old in trace_dir.iterdir():  # traces/ is the record of this run only

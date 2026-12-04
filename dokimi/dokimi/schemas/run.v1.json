@@ -22,7 +22,7 @@
       "required": ["reason", "detail"],
       "description": "Why the run ended before it finished; null for a run that runs or finished.",
       "properties": {
-        "reason": {"enum": ["interrupted", "terminated", "spend_cap", "no_price", "run_stopped", "error"]},
+        "reason": {"enum": ["interrupted", "terminated", "spend_cap", "call_cap", "no_price", "run_stopped", "error"]},
         "detail": {"type": ["string", "null"]}
       }
     },

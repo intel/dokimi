@@ -176,7 +176,7 @@ def cmd_eval_graph(args: argparse.Namespace) -> None:
     out = Path(args.out)
     name, description = _preflight(out, args.skill)
     provider, model = _provider_and_model(args)
-    client = LLMClient(model=model, provider=provider, role="graph", cap=spend_cap(args),
+    client = LLMClient(model=model, provider=provider, role="graph", cap=spend_cap(args, provider),
                        output_limit_configurable=False)
     graph, unmetered = _author(name, description, args, client)
     if not graph.nodes:
