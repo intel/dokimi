@@ -30,6 +30,7 @@ import yaml
 
 from dokimi.artifacts import schema_errors
 from dokimi.measure import SCORE_BOUND, as_float, is_finite
+from dokimi.pattern_glob import match_posix_glob as match_glob
 from dokimi.provenance import ProvenanceError, parse_provenance, parse_version
 
 from .graders import DATA_FILES, NAMES as BUILTIN_NAMES, PREFIX as BUILTIN_PREFIX, TASK_PROBLEMS
@@ -531,36 +532,6 @@ def _check_tasks(tree: RepoTree, manifest: RepoManifest, files: list[str], repor
         report.errors.append(f"no <task>/task.json found under {manifest.tasks}")
     for task_dir in task_dirs:
         _check_task(tree, task_dir, report)
-
-
-def match_glob(pattern: str, path: str) -> bool:
-    """Match a root-relative POSIX path against a ``**``-aware glob.
-
-    ``*`` and ``?`` stay inside one path segment; ``**/`` matches zero or more
-    directories, so ``**/AGENTS.md`` also matches a root ``AGENTS.md``.
-    """
-    return _glob_regex(pattern).fullmatch(path) is not None
-
-
-def _glob_regex(pattern: str) -> re.Pattern[str]:
-    out, i = [], 0
-    while i < len(pattern):
-        if pattern.startswith("**/", i):
-            out.append("(?:.*/)?")
-            i += 3
-        elif pattern.startswith("**", i):
-            out.append(".*")
-            i += 2
-        elif pattern[i] == "*":
-            out.append("[^/]*")
-            i += 1
-        elif pattern[i] == "?":
-            out.append("[^/]")
-            i += 1
-        else:
-            out.append(re.escape(pattern[i]))
-            i += 1
-    return re.compile("".join(out))
 
 
 def _expected_skill_problems(raw: dict) -> list[str]:
