@@ -3,7 +3,7 @@
 
 """A judge of the answering model's vendor family is warned about on stderr, never refused."""
 
-from dokimi.utils import warn_judge_independence
+from dokimi.model_names import vendor_of, warn_judge_independence
 
 
 def test_claude_judging_claude_warns_about_one_family(capsys):
@@ -39,3 +39,11 @@ def test_family_warnings_require_a_recognized_model_name(capsys):
     assert "mistral family" in capsys.readouterr().err
     warning = extractor_vendor_warning("mistral-large", "mistral-small")
     assert warning and "mistral models" in warning
+
+
+def test_vendor_markers_match_whole_names_and_skip_routed_aliases():
+    from dokimi.novelty.provenance import extractor_vendor_warning
+
+    assert vendor_of("o3") == "openai"
+    assert vendor_of("local/haiku") == "unknown"
+    assert extractor_vendor_warning("gpt-6.1-sol", "claude-sonnet-5-5") is None
