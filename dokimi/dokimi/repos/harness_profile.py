@@ -232,7 +232,7 @@ def _check_config_placeholders(raw: dict[str, Any], path: str) -> None:
         unknown = set(_PLACEHOLDER_RE.findall(content)) - CONFIG_PLACEHOLDERS
         if unknown:
             raise ProfileError(f"{path}: config_files/{name} uses unknown placeholder(s) {sorted(unknown)}")
-        try:
+        try:  # docs/repo-evaluation-contract.md, the profile-refusal sentence (#1617)
             content.encode("utf-8", errors="strict")
         except UnicodeEncodeError as exc:  # a "\ud800" escape: the file could not be written as UTF-8
             raise ProfileError(f"{path}: config_files/{name} is not valid UTF-8 text (a lone surrogate)") from exc

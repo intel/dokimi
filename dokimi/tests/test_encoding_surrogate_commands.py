@@ -18,6 +18,7 @@ from pathlib import Path
 
 import pytest
 
+import dokimi.commands.novelty_retest  # noqa: F401  # bound to the real save_artifact now, not to a patch of another test
 from dokimi.cli import build_parser
 from dokimi.novelty.atoms import Atom, save_atoms
 from dokimi.novelty.spans import segment
@@ -37,6 +38,7 @@ def _opportunity(target: str = "AGENTS.md", **fields) -> Opportunity:
 
 
 def test_an_opportunity_key_is_a_digest_for_a_target_with_a_lone_surrogate():
+    """#1617, `report opportunities` row."""
     assert _opportunity().source_key == "991d9233259f5640"  # the value main gives; valid text keeps it
     assert _opportunity(identity="id", identity_target="x.md").source_key == "364e0f3751016560"
     key = _opportunity("a\udcff.txt").source_key
@@ -46,6 +48,7 @@ def test_an_opportunity_key_is_a_digest_for_a_target_with_a_lone_surrogate():
 
 @pytest.mark.skipif(os.name == "nt", reason="a file name that is not UTF-8 needs a POSIX file system")
 def test_report_opportunities_reads_a_file_whose_name_is_not_utf8(tmp_path):
+    """#1617, `report opportunities` row: a file named a\\xff.txt."""
     path = Path(os.fsdecode(os.fsencode(tmp_path) + b"/a\xff.txt"))
     path.write_text("# t\n\n> s\n\n- [a](https://example.com/a): d\n", encoding="utf-8")
     cli = Path(__file__).resolve().parent.parent / "cli.py"
@@ -56,6 +59,7 @@ def test_report_opportunities_reads_a_file_whose_name_is_not_utf8(tmp_path):
 
 
 def test_skill_shorten_lexical_only_writes_a_lone_surrogate_of_a_span_as_a_question_mark(tmp_path, capsys):
+    """#1617, `skill shorten --lexical-only` row."""
     skill = tmp_path / "sk"
     skill.mkdir()
     body = "# H\n\nDo not enable the legacy driver.\n\nUse the new driver.\n"
@@ -89,6 +93,7 @@ def _retest_runs(root: Path, name: str, seed: int, column: int, ref_suffix: str)
 
 
 def test_skill_novelty_retest_writes_the_markdown_with_a_question_mark_and_the_json_as_before(tmp_path):
+    """#1617, `skill novelty retest` row."""
     _retest_runs(tmp_path, "a", 0, 0, "\ud800")
     _retest_runs(tmp_path, "b", 2, 1, "\ud800")
     out = tmp_path / "out"
@@ -115,6 +120,7 @@ def _profile_with_config(tmp_path: Path, value: str) -> Path:
 
 
 def test_a_profile_config_file_with_a_lone_surrogate_is_refused_when_it_loads(tmp_path):
+    """docs/repo-evaluation-contract.md, the profile-refusal sentence (#1617)."""
     path = _profile_with_config(tmp_path, '"\\ud800"')
     with pytest.raises(ProfileError) as raised:
         load_profile(path)
@@ -122,11 +128,13 @@ def test_a_profile_config_file_with_a_lone_surrogate_is_refused_when_it_loads(tm
 
 
 def test_a_profile_config_file_that_is_valid_text_still_loads(tmp_path):
+    """The profile-refusal sentence of docs/repo-evaluation-contract.md refuses only a lone surrogate (#1617)."""
     profile = load_profile(_profile_with_config(tmp_path, '"caf\\u00e9"'))
     assert profile.config_files == {"x.json": "café"}
 
 
 def test_repo_reach_exits_2_naming_the_config_file_with_a_lone_surrogate(tmp_path, capsys):
+    """#1617, `repo reach --harness` row; docs/repo-evaluation-contract.md: exit 2 in `repo reach`."""
     path = _profile_with_config(tmp_path, '"\\ud800"')
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -136,3 +144,14 @@ def test_repo_reach_exits_2_naming_the_config_file_with_a_lone_surrogate(tmp_pat
              "--bin", str(tmp_path / "no-such-bin"), "--out-dir", str(tmp_path / "out"))
     assert exit_info.code == 2
     assert f"Error: {path}: config_files/x.json is not valid UTF-8 text" in capsys.readouterr().err
+
+
+def test_repo_run_ends_the_profile_refusal_with_a_cross_and_exit_1_before_any_harness_call(tmp_path, capsys):
+    """docs/repo-evaluation-contract.md, the profile-refusal sentence (#1617): `repo run` ends it with `✗` and exit 1."""
+    path = _profile_with_config(tmp_path, '"\\ud800"')
+    (tmp_path / "repo").mkdir()
+    with refusal() as exit_info:
+        _run("repo", "run", str(tmp_path / "repo"), "--arm", "guidance:none", "--model", "m", "--name", "b",
+             "--harness", str(path), "--bin", str(tmp_path / "no-such-bin"), "--out-dir", str(tmp_path / "out"))
+    assert exit_info.code == 1
+    assert f"✗ {path}: config_files/x.json is not valid UTF-8 text" in capsys.readouterr().err
