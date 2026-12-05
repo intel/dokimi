@@ -525,6 +525,27 @@ def test_report_cannot_replace_or_remove_a_local_source(tmp_path, spec, monkeypa
     assert evidence.read_bytes() == original
 
 
+def test_release_report_accepts_a_new_file_beside_the_spec(tmp_path, spec, monkeypatch):
+    spec["retirements"] = []
+    specfile = tmp_path / "spec.json"
+    out = tmp_path / "report.json"
+    save_artifact("release_check_spec", spec, specfile)
+    monkeypatch.setattr("sys.argv", ["dokimi", "release", "check", str(specfile), "--out", str(out)])
+    calls = []
+
+    def run(argv, *, env, **kwargs):
+        calls.append(argv)
+        _mark_quickstart(env)
+        return process.Completed(tuple(map(str, argv)), 0)
+
+    monkeypatch.setattr("dokimi.scorecard.release.checks", partial(checks, runner=run))
+    cli.main()
+    assert calls
+    report = json.loads(out.read_text(encoding="utf-8"))
+    assert report["schema_version"] == "release_check.v1"
+    assert set(report["actions"].values()) == {"PASS"}
+
+
 def test_release_report_directory_is_rejected_before_checking(tmp_path, spec, monkeypatch, capsys):
     specfile = tmp_path / "spec.json"
     save_artifact("release_check_spec", spec, specfile)
