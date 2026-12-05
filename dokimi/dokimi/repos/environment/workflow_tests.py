@@ -52,6 +52,7 @@ def _python_test(scan: Scan, words: list[str], uv_run: bool, directory: str) -> 
     if not words or not words[0].endswith(".py"):
         return False
     script = posixpath.normpath(posixpath.join(directory, words[0]))
+    # mutation-ok[drop-clause]: ``scan.text`` of a path outside the scan is empty, which is no unittest script
     return script in scan.file_set and not is_generated(script) and _unittest_script(scan.text(script))
 
 
@@ -97,7 +98,7 @@ def _steps(workflow: dict) -> Iterator[tuple[str, str]]:
 def _workflow_runners(scan: Scan) -> Iterator[tuple[str, str, str, str]]:
     """Yield ecosystem, workflow, runner and working directory. The commands are never executed."""
     paths = runnable(scan)
-    scan.preload(paths)
+    scan.preload(paths)  # mutation-ok[delete-statement]: one fetch for all; ``scan.text`` reads the same without it
     for path in paths:
         try:
             workflow = yaml.safe_load(scan.text(path))
@@ -123,6 +124,7 @@ def _node_test_script(text: str) -> bool:
     from pygments.token import Keyword, Name
 
     # Only a real import/require token qualifies. A quoted example, template string or comment cannot declare a runner.
+    # mutation-ok[drop-clause]: a string or comment token holding just the bare word is never followed by the import
     return any(value in ("import", "require") and (token in Keyword or token in Name)
                and _NODE_TEST_IMPORT.match(text, offset) is not None
                for offset, token, value in JavascriptLexer().get_tokens_unprocessed(text))
@@ -130,9 +132,9 @@ def _node_test_script(text: str) -> bool:
 
 def _first_test(scan: Scan, paths: list[str], uses_runner: Callable[[str], bool]) -> str | None:
     """Fetch candidates in small batches on a blob-less clone and stop once the runner is verified."""
-    for start in range(0, len(paths), 32):
-        batch = paths[start:start + 32]
-        scan.preload(batch)
+    for start in range(0, len(paths), 32):  # mutation-ok[bump-int]: the batch size only sets how many are fetched at once
+        batch = paths[start:start + 32]  # mutation-ok[bump-int]: as above
+        scan.preload(batch)  # mutation-ok[delete-statement]: ``scan.text`` reads the same without it
         for path in batch:
             if uses_runner(scan.text(path)):
                 return path

@@ -107,3 +107,8 @@ def test_path_notation_example_preserves_actual_claims(tmp_path):
     claims = [(c["line"], c["claim"]) for c in result["claims"] if c["kind"] == "path"]
     assert claims == [(1, "scripts/demo.py"), (2, "scripts/also-missing.py"),
                       (3, "scripts/input.py"), (3, "elsewhere/output.py")]
+
+
+def test_a_code_span_of_only_spaces_is_no_path_claim():
+    """repo-evaluation-contract.md: a blank code span names no path."""
+    assert [span for _, span, _ in split("Run ` ` then `src/a.py`.\n").spans] == ["src/a.py"]

@@ -285,6 +285,7 @@ def _decoded_destination(raw: str) -> str:
     if text.startswith("<") and text.endswith(">"):
         text = text[1:-1].strip()
     text = ESCAPE_RE.sub(r"\1", text)
+    # mutation-ok[bump-int]: only the piece before the first ``#`` or ``?`` is read
     return unquote(text.split("#", 1)[0].split("?", 1)[0].strip())
 
 
@@ -425,6 +426,7 @@ def _descriptive_labels(paragraph: str, masked: str, definitions: dict[str, str]
     found: list[tuple[int, int]] = []
     for close, destination in closes:
         start = pairs.get(close)
+        # mutation-ok[drop-clause]: every close _link_closes returns has its opener in ``pairs``; this guards the lookup
         if start is None or destination is None or not _descriptive_label(paragraph, start, close, destination):
             continue
         inner = bisect_right(link_starts, start)  # brackets pair up, so a link that starts inside the label ends inside it
@@ -465,7 +467,9 @@ def link_pieces(lines: list[str]) -> tuple[list[str], list[str]]:
         _unlinked_brackets(replace_code_spans(p, lambda m: " " * len(m.group()), not_after="\\")) for p in paragraphs
     ]
     definitions: dict[str, str] = {}
+    # mutation-ok[flip-bool]: both lists are built from ``paragraphs``, so the zips never see unequal lengths
     block_targets = [_reference_definitions(p, m, definitions) for p, m in zip(paragraphs, maskeds, strict=True)]
+    # mutation-ok[flip-bool]: as above
     for paragraph, masked, refs in zip(paragraphs, maskeds, block_targets, strict=True):
         labels = _merged(_descriptive_labels(paragraph, masked, definitions))
         label_starts = [a for a, _ in labels]

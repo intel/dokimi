@@ -102,6 +102,7 @@ def _js_bindings(where: str, text: str, matches: list[re.Match]) -> set[int]:
     """Offsets where a model-like word is a declared JS variable. Keep string literals and comments."""
     if not where.endswith((".js", ".mjs", ".cjs", ".ts", ".tsx")):
         return set()
+    # mutation-ok[drop-filter]: skips the lexer early; a declared name is an identifier, so the result is the same
     names = {m.group() for m in matches if m.group().isidentifier()}
     if not names:
         return set()

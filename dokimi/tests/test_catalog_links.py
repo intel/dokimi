@@ -604,3 +604,16 @@ def test_parent_notation_without_a_named_target_is_not_a_bundle_reference(tmp_pa
     [warning] = review.findings
     assert warning.code == "path-escapes-skill"
     assert "'../notes.md'" in warning.message
+
+
+@pytest.mark.parametrize(("raw", "escapes"), [
+    ("../notes.md", True),
+    ("../${OTHER}/notes.md", False),  # a template variable names no file to check
+    ("sub/../../notes.md", False),  # only a span that starts with ``../`` is read as leaving the skill
+])
+def test_a_span_escapes_the_skill_only_from_a_leading_parent_to_a_named_file(tmp_path, raw, escapes):
+    from dokimi.external.bundle_findings import _span_finding
+    skill_dir = _skill(tmp_path, "sample", name="sample")
+    (tmp_path / "notes.md").touch()
+    finding = _span_finding(raw, skill_dir, tmp_path, skill_dir.resolve())
+    assert (finding is not None and finding.code == "path-escapes-skill") is escapes

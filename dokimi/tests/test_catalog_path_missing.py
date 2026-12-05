@@ -884,3 +884,47 @@ def test_missing_sibling_target_is_reported_even_if_local_copy_exists(tmp_path):
     assert [(f.line, f.message) for f in _path_findings(review)] == [
         (5, "'references/types.md' names no file in the referenced sibling skill 'engine'; fix the path")
     ]
+
+
+def _router_review(tmp_path, doc, sibling="engine", marker=True):
+    root = tmp_path / "skills"
+    _skill(root, "router", name="router", body=doc)
+    other = root / sibling
+    if marker == "outside":  # its SKILL.md is a link out of the folder: no verified skill
+        other.mkdir(parents=True)
+        (tmp_path / "SKILL.md").write_text(f"---\nname: {sibling}\ndescription: Use it.\n---\n", encoding="utf-8")
+        (other / "SKILL.md").symlink_to(tmp_path / "SKILL.md")
+    elif marker:
+        other = _skill(root, sibling, name=sibling)
+    (other / "references").mkdir(parents=True, exist_ok=True)
+    entries = read_skill_manifest(tmp_path)
+    return next(r for e, r in zip(entries, review_skills(entries), strict=True) if e.name == "router")
+
+
+@pytest.mark.parametrize(("sibling", "marker", "ref", "between"), [
+    ("Engine", True, "references/types.md", " skill's "),
+    ("engine", False, "references/types.md", " skill's "),
+    ("engine", "outside", "references/types.md", " skill's "),
+    ("engine", True, "references/types.md", " skill reads "),  # not "<name> skill's" or "<name> skill, its"
+    ("engine", True, "references/types.md#intro", " skill's "),  # not a bare file
+    ("e" * 65, True, "references/types.md", " skill's "),  # longer than a skill name may be
+])
+def test_an_owner_that_is_not_a_sibling_skill_leaves_the_path_local(tmp_path, sibling, marker, ref, between):
+    """external-content.md: only a lowercase skill name whose folder holds its own SKILL.md owns the path."""
+    review = _router_review(tmp_path, f"Use the `{sibling}`{between}`{ref}`.\n", sibling, marker)
+    [finding] = _path_findings(review)
+    assert "names no file in the skill directory" in finding.message and "sibling" not in finding.message
+
+
+def test_a_sibling_name_of_the_longest_allowed_length_owns_its_path(tmp_path):
+    """external-content.md: a skill name is at most 64 characters."""
+    review = _router_review(tmp_path, f"Use the `{'e' * 64}` skill's `references/types.md`.\n", "e" * 64)
+    [finding] = _path_findings(review)
+    assert "referenced sibling skill" in finding.message
+
+
+def test_a_local_path_before_a_sibling_reference_on_one_line_is_still_checked(tmp_path):
+    """external-content.md: a sibling owns only the reference after its name."""
+    review = _router_review(tmp_path, "`scripts/run.py` then the `engine` skill's `references/types.md`.\n")
+    assert sorted(f.message.split(" ")[0] for f in _path_findings(review)) == ["'references/types.md'", "'scripts/run.py'"]
+    assert any("sibling skill 'engine'" in f.message for f in _path_findings(review))

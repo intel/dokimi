@@ -63,6 +63,7 @@ def mask_non_input_paths(text: str) -> str:
 
         return replace_code_spans(line, mask, not_after="\\")
 
+    # mutation-ok[take-branch]: a line without a backtick has no code span to mask; the test only skips the work
     return "".join(mask_line(line) if "`" in line else line for line in text.splitlines(keepends=True))
 
 
@@ -213,6 +214,7 @@ def sibling_input_paths(view: list[tuple[int, str]], skill_dir: Path, root: Path
     missing: dict[tuple[str, str], tuple[int, str]] = {}
     for index, (number, line) in enumerate(view):
         if "skill" not in line.lower():
+            # mutation-ok[delete-statement]: a fast path; an owner needs the word "skill" after it
             continue
         pieces: list[str] = []
         end = 0
@@ -224,6 +226,7 @@ def sibling_input_paths(view: list[tuple[int, str]], skill_dir: Path, root: Path
             if target is None:
                 continue
             pieces.append(line[end:path.start()])
+            # mutation-ok[delete-statement,swap-addsub]: the blank only keeps the line's length; spans are read from text, not columns
             pieces.append(" " * (path.end() - path.start()))
             end = path.end()
             if not _exists(target):

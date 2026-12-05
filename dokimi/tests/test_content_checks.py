@@ -957,3 +957,16 @@ def test_a_long_run_of_blank_braille_patterns_is_scanned_in_linear_time():
     ratio, found = growth(lambda k: partial(_hidden_indices, "x" + "\u2800" * k), 500)
     assert found == list(range(1, 8001))
     assert ratio < GROWTH_LIMIT
+
+
+@pytest.mark.parametrize(("name", "bound"), [
+    ("a.js", {6}), ("a.mjs", {6}), ("a.cjs", {6}), ("a.ts", {6}), ("a.tsx", {6}), ("a.py", set()),
+])
+def test_only_a_declared_javascript_name_is_a_binding(name, bound):
+    """A model-like name used but not declared, or written in a template string, is still a mention; only a JS or
+    TS file is lexed (external-content.md, legacy model IDs)."""
+    import re
+
+    from dokimi.external.content_checks import _js_bindings
+    text = "const o1 = 1;\nuse(o3);\nsend(`o1`);\n"
+    assert _js_bindings(name, text, list(re.finditer(r"o1|o3", text))) == bound
