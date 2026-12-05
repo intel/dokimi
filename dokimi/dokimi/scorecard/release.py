@@ -33,6 +33,18 @@ _RETIRED = re.compile(
     r"\b(?:deprecated|retired|archived|superseded|no longer maintained|replaced by)\b", re.I,
 )
 _WARNING = re.compile(r"\b(\w*Warning):")
+_IMPORT_WITH_WARNINGS = r"""
+import importlib
+import sys
+import warnings
+
+def format_warning(message, category, filename, lineno, line=None):
+    text = " ".join(str(message).split())
+    return f"{category.__name__}: {text}\n"
+
+warnings.formatwarning = format_warning
+importlib.import_module(sys.argv[1])
+"""
 _CMD_GUARD = 'if not "%errorlevel%"=="0" exit %errorlevel%'
 _CMD_GROUP = re.compile(r"^(?:\(|if\b|for\b|else\b)", re.I)
 _CMD_QUOTED = re.compile(r'\^.|"[^"]*"')
@@ -234,8 +246,7 @@ def _warning(item: dict[str, Any], runner: process.Runner) -> None:
         installed = runner([interpreter, "-m", "pip", "install", "--", f"{item['package']}=={item['final_version']}"],
                            cwd=work, env=env, timeout=600)
         _require_success(installed, "final release install")
-        imported = runner([interpreter, "-W", "always", "-c", "import sys,importlib; importlib.import_module(sys.argv[1])",
-                           item["module"]], cwd=work, env=env, timeout=60)
+        imported = runner([interpreter, "-W", "always", "-c", _IMPORT_WITH_WARNINGS, item["module"]], cwd=work, env=env, timeout=60)
         _require_success(imported, "import of final release")
         successor = item["successor"].casefold()
         if not any(_retirement_warning(line, successor) for line in imported.stderr.splitlines()):

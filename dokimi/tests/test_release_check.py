@@ -4,6 +4,7 @@
 import json
 import os
 import shutil
+import sys
 from functools import partial
 from pathlib import Path
 
@@ -104,6 +105,27 @@ def test_retirement_requires_explicit_retirement_wording(tmp_path, spec, prose):
     assert {row["item"] for row in report["items"] if row["action"] == 2 and row["status"] == "FAIL"} == {
         "old-package readme banner", "old-package docs banner", "old-package import warning",
     }
+
+
+@pytest.mark.parametrize(("messages", "expected"), [
+    (["This package is deprecated.\nRead the migration guide.\nUse new-package instead."], "PASS"),
+    (["This package is deprecated.", "Use new-package instead."], "FAIL"),
+])
+def test_retirement_reads_complete_python_warning_messages(tmp_path, spec, messages, expected):
+    spec.pop("quickstart")
+
+    def run(argv, *, cwd, **kwargs):
+        if "-W" not in argv:
+            return process.Completed(tuple(map(str, argv)), 0)
+        (cwd / "old_package.py").write_text(
+            "import warnings\n" + f"for message in {messages!r}:\n    warnings.warn(message, UserWarning)\n",
+            encoding="utf-8",
+        )
+        return process.run([sys.executable, *argv[1:]], cwd=cwd, **kwargs)
+
+    report = checks(spec, tmp_path, runner=run)
+    [warning] = [row for row in report["items"] if row["item"] == "old-package import warning"]
+    assert warning["status"] == expected
 
 
 @pytest.mark.skipif(not shutil.which("sh"), reason="this quickstart documents a POSIX shell")
