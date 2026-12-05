@@ -316,6 +316,8 @@ def test_context_checks_task_links_before_and_after_export(tmp_path: Path, monke
 
     assert calls == ["source", "export", "exported", "grade"]
 
+
+
 def test_source_task_directory_link_without_task_json_is_refused(tmp_path: Path) -> None:
     root = tmp_path / "repo"
     tasks = root / ".agent-eval" / "tasks"
@@ -327,6 +329,7 @@ def test_source_task_directory_link_without_task_json_is_refused(tmp_path: Path)
 
     with pytest.raises(InputError, match="path escapes the repository"):
         repo_run._check_task_json_links(WorkTree(root), manifest)
+
 
 
 def test_source_task_directory_link_cannot_hide_a_task_file_inside_repo(tmp_path: Path) -> None:
@@ -347,6 +350,7 @@ def test_source_task_directory_link_cannot_hide_a_task_file_inside_repo(tmp_path
         repo_run._check_task_json_links(WorkTree(root), manifest)
 
 
+
 def test_source_tasks_root_link_without_children_is_refused(tmp_path: Path) -> None:
     root = tmp_path / "repo"
     eval_dir = root / ".agent-eval"
@@ -358,6 +362,7 @@ def test_source_tasks_root_link_without_children_is_refused(tmp_path: Path) -> N
 
     with pytest.raises(InputError, match="path escapes the repository"):
         repo_run._check_task_json_links(WorkTree(root), manifest)
+
 
 
 def test_source_non_escape_resolution_error_is_deferred() -> None:
@@ -377,6 +382,7 @@ def test_source_non_escape_resolution_error_is_deferred() -> None:
     assert calls == [("tasks/t1", True), ("tasks/t1/task.json", False)]
 
 
+
 def test_exported_empty_external_task_directory_is_refused(tmp_path: Path) -> None:
     content = tmp_path / "content"
     tasks = content / "tasks"
@@ -388,6 +394,7 @@ def test_exported_empty_external_task_directory_is_refused(tmp_path: Path) -> No
 
     with pytest.raises(InputError, match="task directory escapes the exported eval directory"):
         repo_run._check_exported_task_json_links(content, manifest)
+
 
 
 def test_exported_task_directory_is_refused_even_if_task_json_resolves_inside(tmp_path: Path) -> None:
@@ -406,6 +413,7 @@ def test_exported_task_directory_is_refused_even_if_task_json_resolves_inside(tm
         repo_run._check_exported_task_json_links(content, manifest)
 
 
+
 def test_exported_empty_tasks_root_link_is_refused(tmp_path: Path) -> None:
     content = tmp_path / "content"
     content.mkdir()
@@ -418,6 +426,7 @@ def test_exported_empty_tasks_root_link_is_refused(tmp_path: Path) -> None:
         repo_run._check_exported_task_json_links(content, manifest)
 
 
+
 def test_run_refuses_task_directory_that_escapes_after_eval_dir_relocation_without_task_json(
     tmp_path: Path,
 ) -> None:
@@ -427,10 +436,10 @@ def test_run_refuses_task_directory_that_escapes_after_eval_dir_relocation_witho
     task_dir.parent.mkdir(parents=True)
     outside_task = repo / "outside-task"
     outside_task.mkdir()
-    (repo / "AGENTS.md").write_text("hi\\n", encoding="utf-8")
+    (repo / "AGENTS.md").write_text("hi\n", encoding="utf-8")
     eval_dir = repo / "a" / "b" / "c" / "d"
-    (eval_dir / "Dockerfile").write_text("FROM scratch\\n", encoding="utf-8")
-    (eval_dir / "grade.py").write_text("x\\n", encoding="utf-8")
+    (eval_dir / "Dockerfile").write_text("FROM scratch\n", encoding="utf-8")
+    (eval_dir / "grade.py").write_text("x\n", encoding="utf-8")
     manifest = repo / "repo-eval.yaml"
     manifest.write_text(
         MANIFEST.replace("eval_dir: .agent-eval", "eval_dir: a/b/c/d")
@@ -438,12 +447,12 @@ def test_run_refuses_task_directory_that_escapes_after_eval_dir_relocation_witho
         .replace("dockerfile: .agent-eval/Dockerfile", "dockerfile: a/b/c/d/Dockerfile"),
         encoding="utf-8",
     )
-    task_dir.symlink_to(os.path.relpath(outside_task, task_dir), target_is_directory=True)
+    task_dir.symlink_to(os.path.relpath(outside_task, task_dir.parent), target_is_directory=True)
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "base with external task directory")
     docker = tmp_path / "fakedocker"
-    docker.write_text("#!/bin/sh\\nexit 0\\n", encoding="utf-8")
+    docker.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
     docker.chmod(0o755)
     batch = tmp_path / "b"
     run = subprocess.run(
