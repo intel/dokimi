@@ -7,7 +7,7 @@ import hashlib
 import logging
 import json
 import sys
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 from pathlib import Path
 
 from dokimi.artifacts import save_artifact
@@ -22,26 +22,10 @@ from dokimi.files import InputError, read_json_input, refuse_device
 from dokimi.digest import key_bytes
 
 from dokimi.orchestrator.question_source import warn_unpinned_questions
+from dokimi.orchestrator.question_sets import (
+    compute_question_set_hash, load_questions_payload, resolve_questions_from_path)
 
 logger = logging.getLogger(__name__)
-
-
-def resolve_questions_from_path(questions_from: Path, product_slug: str) -> Path:
-    """Resolve a --questions-from file or run directory for a target slug."""
-    qf = Path(questions_from)
-    if qf.is_dir():
-        qf = qf / "questions" / f"{product_slug}.json"
-    return qf
-
-
-def compute_question_set_hash(questions: List[Dict[str, Any]]) -> str:
-    """Return 12-char SHA-256 prefix over sorted question texts + ids."""
-    fingerprints = sorted(
-        f"{q.get('id', '')}:{q.get('question', q.get('question_text', q.get('text', '')))}"
-        for q in questions
-    )
-    raw = "\n".join(fingerprints).encode("utf-8", "surrogatepass")  # a `\ud800` JSON escape loads as a lone surrogate
-    return hashlib.sha256(raw).hexdigest()[:12]
 
 
 def _canonical(questions: List[Dict[str, Any]]) -> List[str]:
@@ -54,19 +38,6 @@ def _canonical(questions: List[Dict[str, Any]]) -> List[str]:
 
     return sorted(json.dumps([repr(question_id(q)), q.get("question", q.get("text"))],
                              default=str) for q in questions)
-
-
-def load_questions_payload(path: Path, flag: Optional[str] = None) -> List[Dict[str, Any]]:
-    """The records of the question set at ``path``, in the questions.v2 shape.
-
-    :func:`dokimi.questions.artifact.load_questions` reads it: v1, v2, a bare list, or a legacy
-    shape (logged once); a set still invalid after that raises ``ArtifactValidationError`` (a
-    ``ValueError``) naming the record. ``flag`` is the option ``path`` came from: a file that is
-    not UTF-8 or JSON then raises ``InputError`` ``<flag> <path>: <reason>``. ``path`` is not written.
-    """
-    from dokimi.questions.artifact import load_questions
-
-    return load_questions(path, flag=flag).questions
 
 
 def _read_input_set(path: Path, what: str, fix: str = "") -> List[Dict[str, Any]]:
@@ -216,10 +187,48 @@ class EvaluationPipeline:
         self.description = description
         self.output_dir = Path(output_dir)
 
+        self.questions_root = Path(questions_root) if questions_root else None
+        self._resolve_question_source(custom_questions_path, questions_from, force_regen)
+
+        self.model = model
+        self.provider = provider
+        self.judge_model = judge_model
+        self.judge_provider = judge_provider
+        self.judge_temperature = judge_temperature
+        _warn_judge_placeholder(judge_placeholder)
+
+        self.personas_count = personas_count
+        self.questions_per_topic = questions_per_topic
+        self.top_k = top_k
+        self.rerank_threshold = rerank_threshold
+        self.debug_retrieval = debug_retrieval
+        self.doc_source = doc_source
+        self.context7_id = context7_id
+        # Product registry for the library id (defaults to the bundled products.yaml).
+        self.registry = registry
+        self.max_tokens_per_question = max_tokens_per_question
+        self.force_regen = force_regen
+
+        self._resolve_external_questions(questions_from)
+
+        # Output paths
+        self.personas_path = self.output_dir / "personas" / f"{self.product_key}.json"
+        self.questions_path = self.output_dir / "questions" / f"{self.product_key}.json"
+        self.answers_path = self.output_dir / "answers" / f"{self.product_key}.json"
+        self.eval_path = self.output_dir / "eval" / f"{self.product_key}.json"
+        self.report_path = self.output_dir / "reports" / f"{self.product_key}.md"
+        
+        # Create output dirs
+        for path in [self.personas_path, self.questions_path, self.answers_path, self.eval_path, self.report_path]:
+            path.parent.mkdir(parents=True, exist_ok=True)
+        self.checkpoint = _open_checkpoint(checkpoint, self.answers_path)
+    
+    def _resolve_question_source(self, custom_questions_path: Optional[Path], questions_from: Optional[Path],
+                                 force_regen: bool) -> None:
+        """Set the custom question file, and whether a golden set pins the run (called by ``__init__``)."""
         # Golden question set: explicit path wins; otherwise look for the
         # convention name <product_key>_golden.json under the caller-supplied
         # questions root (the question sets live outside this repository).
-        self.questions_root = Path(questions_root) if questions_root else None
         # A golden set found under the root *is* the question set: generation is
         # skipped, so two runs on one root answer the same questions. An explicit
         # custom_questions_path is still merged into generated questions.
@@ -247,25 +256,8 @@ class EvaluationPipeline:
             if questions_from is None and self.questions_root is None:
                 warn_unpinned_questions(self.output_dir / "questions" / f"{self.product_key}.json", force_regen, self.product_key)
 
-        self.model = model
-        self.provider = provider
-        self.judge_model = judge_model
-        self.judge_provider = judge_provider
-        self.judge_temperature = judge_temperature
-        _warn_judge_placeholder(judge_placeholder)
-
-        self.personas_count = personas_count
-        self.questions_per_topic = questions_per_topic
-        self.top_k = top_k
-        self.rerank_threshold = rerank_threshold
-        self.debug_retrieval = debug_retrieval
-        self.doc_source = doc_source
-        self.context7_id = context7_id
-        # Product registry for the library id (defaults to the bundled products.yaml).
-        self.registry = registry
-        self.max_tokens_per_question = max_tokens_per_question
-        self.force_regen = force_regen
-
+    def _resolve_external_questions(self, questions_from: Optional[Path]) -> None:
+        """Set ``external_questions_path``: the --questions-from set this run reuses, if one is given."""
         # External questions source (skip generation, load from this path/dir)
         if questions_from is not None:
             # Accept either a directory (auto-find <target>.json) or a file path.
@@ -282,27 +274,15 @@ class EvaluationPipeline:
         else:
             self.external_questions_path = None
 
-        # Output paths
-        self.personas_path = self.output_dir / "personas" / f"{self.product_key}.json"
-        self.questions_path = self.output_dir / "questions" / f"{self.product_key}.json"
-        self.answers_path = self.output_dir / "answers" / f"{self.product_key}.json"
-        self.eval_path = self.output_dir / "eval" / f"{self.product_key}.json"
-        self.report_path = self.output_dir / "reports" / f"{self.product_key}.md"
-        
-        # Create output dirs
-        for path in [self.personas_path, self.questions_path, self.answers_path, self.eval_path, self.report_path]:
-            path.parent.mkdir(parents=True, exist_ok=True)
-        self.checkpoint = _open_checkpoint(checkpoint, self.answers_path)
-    
     def run(self, concurrency: int = 5) -> Dict[str, Any]:
         """
         Run full pipeline.
-        
+
         Returns:
             Summary dict with results and paths
         """
         logger.info(f"Starting evaluation pipeline for {self.product}")
-        
+
         results: Dict[str, Any] = {
             "product": self.product,
             "repo": self.repo,
@@ -313,7 +293,48 @@ class EvaluationPipeline:
         # model call: --questions-from, the cached set, or --questions.
         reused = self._read_question_inputs()
 
-        # Step 1: Discover personas (cached if already exists)
+        personas = self._personas_step(results)
+        merged_questions, write_over_input = self._questions_step(personas, reused, results)
+        self._require_questions(merged_questions)
+        # Compute and record question_set_hash for reproducibility
+        question_set_hash = compute_question_set_hash(merged_questions)
+        results["question_set_hash"] = question_set_hash
+        self._save_questions_artifact(merged_questions, question_set_hash, write_over_input=write_over_input)
+        print(f"  question_set_hash: {question_set_hash}")
+
+        # Step 4: Generate answers
+        logger.info("Step 4/6: Generating context-arm and baseline answers...")
+        answers = self._generate_answers(merged_questions, concurrency=concurrency,
+                                         question_set_hash=question_set_hash)
+        results["steps"]["answers"] = {
+            "count": len(answers),
+            "path": str(self.answers_path)
+        }
+        print(f"✓ Generated answers for {len(answers)} questions")
+
+        # Step 5: Evaluate answers
+        logger.info("Step 5/6: Evaluating answers...")
+        evaluations = self._evaluate_answers(answers, concurrency=concurrency,
+                                              question_set_hash=question_set_hash)
+        results["steps"]["evaluation"] = {
+            "count": len(evaluations),
+            "path": str(self.eval_path)
+        }
+        self._summarize_evaluations(evaluations, results)
+
+        # Step 6: Generate report
+        logger.info("Step 6/6: Generating report...")
+        self._generate_report(evaluations, merged_questions)
+        results["steps"]["report"] = {
+            "path": str(self.report_path)
+        }
+        print(f"✓ Generated report: {self.report_path}")
+
+        results["status"] = "success"
+        return results
+
+    def _personas_step(self, results: Dict[str, Any]) -> Dict[str, Any]:
+        """Step 1: the personas questions are generated from (cached unless forced); none when the set is pinned or reused."""
         # Skip if using golden pinned or external questions (personas not needed)
         if self.golden_pinned or self.external_questions_path is not None:
             logger.info("Step 1/6: Skipping persona discovery (using pinned or external questions)")
@@ -334,121 +355,123 @@ class EvaluationPipeline:
                 "count": len(personas.get("personas", [])),
                 "path": str(self.personas_path)
             }
+        return personas
 
-        # Step 2+3: Generate & merge questions (external / cached / fresh)
-        write_over_input = False  # Default: never write over input files
+    def _questions_step(self, personas: Dict[str, Any], reused: Optional[List[Dict[str, Any]]],
+                        results: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], bool]:
+        """Steps 2-3: the merged question set, and whether a ``--questions`` file this run wrote is written over.
 
+        The external (--questions-from), cached and golden sets are reused as read; otherwise the set is generated and merged.
+        """
         if self.external_questions_path is not None:
-            # Reuse question set from another run — skip generation entirely
-            logger.info(f"Step 2-3/6: Loading external questions from {self.external_questions_path}...")
-            merged_questions = reused or []
-            print(f"✓ Loaded {len(merged_questions)} questions (from --questions-from, skipping generation)")
-            results["steps"]["questions_generated"] = {
-                "count": len(merged_questions),
-                "external_source": str(self.external_questions_path),
-            }
-            results["steps"]["questions_merged"] = {
-                "total": len(merged_questions),
-                "external_source": str(self.external_questions_path),
-                "path": str(self.questions_path),
-            }
-        elif (not self.force_regen) and self.questions_path.exists():
-            logger.info("Step 2-3/6: Loading cached questions (skipping generation)...")
-            merged_questions = reused or []
-            print(f"✓ Loaded {len(merged_questions)} questions (cached — skipping generation)")
-            # Warn if cached questions differ from the golden set
-            if self.golden_pinned and self.custom_questions_path is not None:
-                try:
-                    golden_questions = load_questions_payload(self.custom_questions_path)
-                    cached_hash = compute_question_set_hash(merged_questions)
-                    golden_hash = compute_question_set_hash(golden_questions)
-                    if cached_hash != golden_hash:
-                        cached_count = len(merged_questions)
-                        golden_count = len(golden_questions)
-                        logger.warning(
-                            f"cached question set (n={cached_count}, hash={cached_hash}) differs from "
-                            f"golden set (n={golden_count}, hash={golden_hash}); "
-                            f"use a fresh output directory (or --force with benchmark run) to use the golden set"
-                        )
-                except (json.JSONDecodeError, ValueError, TypeError, AttributeError, OSError) as e:
+            return self._external_questions(reused, results), False
+        if (not self.force_regen) and self.questions_path.exists():
+            return self._cached_questions(reused, results), False
+        if self.golden_pinned:
+            return self._golden_questions(results), False
+        return self._generated_questions(personas, results)
+
+    def _external_questions(self, reused: Optional[List[Dict[str, Any]]], results: Dict[str, Any]) -> List[Dict[str, Any]]:
+        """Reuse the question set of another run (--questions-from): generation is skipped entirely."""
+        logger.info(f"Step 2-3/6: Loading external questions from {self.external_questions_path}...")
+        merged_questions = reused or []
+        print(f"✓ Loaded {len(merged_questions)} questions (from --questions-from, skipping generation)")
+        results["steps"]["questions_generated"] = {
+            "count": len(merged_questions),
+            "external_source": str(self.external_questions_path),
+        }
+        results["steps"]["questions_merged"] = {
+            "total": len(merged_questions),
+            "external_source": str(self.external_questions_path),
+            "path": str(self.questions_path),
+        }
+        return merged_questions
+
+    def _cached_questions(self, reused: Optional[List[Dict[str, Any]]], results: Dict[str, Any]) -> List[Dict[str, Any]]:
+        """Reuse the question set this output directory already holds: generation is skipped."""
+        logger.info("Step 2-3/6: Loading cached questions (skipping generation)...")
+        merged_questions = reused or []
+        print(f"✓ Loaded {len(merged_questions)} questions (cached — skipping generation)")
+        # Warn if cached questions differ from the golden set
+        if self.golden_pinned and self.custom_questions_path is not None:
+            try:
+                golden_questions = load_questions_payload(self.custom_questions_path)
+                cached_hash = compute_question_set_hash(merged_questions)
+                golden_hash = compute_question_set_hash(golden_questions)
+                if cached_hash != golden_hash:
+                    cached_count = len(merged_questions)
+                    golden_count = len(golden_questions)
                     logger.warning(
-                        f"Could not load golden set for comparison: {e}; "
-                        f"using cached questions"
+                        f"cached question set (n={cached_count}, hash={cached_hash}) differs from "
+                        f"golden set (n={golden_count}, hash={golden_hash}); "
+                        f"use a fresh output directory (or --force with benchmark run) to use the golden set"
                     )
-            results["steps"]["questions_generated"] = {"count": len(merged_questions), "cached": True}
-            results["steps"]["questions_merged"] = {"total": len(merged_questions), "cached": True,
-                                                     "path": str(self.questions_path)}
-        elif self.golden_pinned:
-            logger.info(f"Step 2-3/6: Loading golden questions from {self.custom_questions_path}...")
-            # Read (and refused, if unusable) before any model call by _read_question_inputs.
-            merged_questions = getattr(self, "_custom_questions", None) or self._load_custom_questions()
-            if not merged_questions:
-                raise ValueError(f"Golden set is empty: {self.custom_questions_path}")
-            print(f"✓ Loaded {len(merged_questions)} golden questions (skipping generation)")
-            results["steps"]["questions_generated"] = {
-                "count": len(merged_questions),
-                "golden_source": str(self.custom_questions_path),
-            }
-            results["steps"]["questions_merged"] = {
-                "total": len(merged_questions),
-                "manual": len(merged_questions),
-                "golden_source": str(self.custom_questions_path),
-                "path": str(self.questions_path),
-            }
-        else:
-            logger.info("Step 2/6: Generating questions...")
-            generated_questions = self._generate_questions(personas)
-            results["steps"]["questions_generated"] = {
-                "count": len(generated_questions),
-                "path": "temp"
-            }
-            print(f"✓ Generated {len(generated_questions)} questions from personas")
+            except (json.JSONDecodeError, ValueError, TypeError, AttributeError, OSError) as e:
+                logger.warning(
+                    f"Could not load golden set for comparison: {e}; "
+                    f"using cached questions"
+                )
+        results["steps"]["questions_generated"] = {"count": len(merged_questions), "cached": True}
+        results["steps"]["questions_merged"] = {"total": len(merged_questions), "cached": True,
+                                                 "path": str(self.questions_path)}
+        return merged_questions
 
-            # Step 3: Merge with custom questions + deduplicate
-            logger.info("Step 3/6: Merging and deduplicating questions...")
-            read_custom = getattr(self, "_custom_questions", None)
-            read_snapshot = None if read_custom is None else _canonical(read_custom)
-            merged_questions = self._merge_questions(generated_questions)
-            # A --questions file that is this run's own output is written only when the
-            # merged set differs from what was read from it; without a read set, never.
-            write_over_input = read_snapshot is not None and _canonical(merged_questions) != read_snapshot
-
-            results["steps"]["questions_merged"] = {
-                "total": len(merged_questions),
-                "generated": sum(1 for q in merged_questions if q.get("source_type") == "generated"),
-                "manual": sum(1 for q in merged_questions if q.get("source_type") == "manual"),
-                "path": str(self.questions_path)
-            }
-            print(f"✓ Merged to {len(merged_questions)} unique questions "
-                  f"({results['steps']['questions_merged']['generated']} generated, "
-                  f"{results['steps']['questions_merged']['manual']} manual)")
-
-        self._require_questions(merged_questions)
-        # Compute and record question_set_hash for reproducibility
-        question_set_hash = compute_question_set_hash(merged_questions)
-        results["question_set_hash"] = question_set_hash
-        self._save_questions_artifact(merged_questions, question_set_hash, write_over_input=write_over_input)
-        print(f"  question_set_hash: {question_set_hash}")
-
-        # Step 4: Generate answers
-        logger.info("Step 4/6: Generating context-arm and baseline answers...")
-        answers = self._generate_answers(merged_questions, concurrency=concurrency,
-                                         question_set_hash=question_set_hash)
-        results["steps"]["answers"] = {
-            "count": len(answers),
-            "path": str(self.answers_path)
+    def _golden_questions(self, results: Dict[str, Any]) -> List[Dict[str, Any]]:
+        """The golden set of ``questions_root`` is the whole question set; generation is skipped."""
+        logger.info(f"Step 2-3/6: Loading golden questions from {self.custom_questions_path}...")
+        # Read (and refused, if unusable) before any model call by _read_question_inputs.
+        merged_questions = getattr(self, "_custom_questions", None) or self._load_custom_questions()
+        if not merged_questions:
+            raise ValueError(f"Golden set is empty: {self.custom_questions_path}")
+        print(f"✓ Loaded {len(merged_questions)} golden questions (skipping generation)")
+        results["steps"]["questions_generated"] = {
+            "count": len(merged_questions),
+            "golden_source": str(self.custom_questions_path),
         }
-        print(f"✓ Generated answers for {len(answers)} questions")
-        
-        # Step 5: Evaluate answers
-        logger.info("Step 5/6: Evaluating answers...")
-        evaluations = self._evaluate_answers(answers, concurrency=concurrency,
-                                              question_set_hash=question_set_hash)
-        results["steps"]["evaluation"] = {
-            "count": len(evaluations),
-            "path": str(self.eval_path)
+        results["steps"]["questions_merged"] = {
+            "total": len(merged_questions),
+            "manual": len(merged_questions),
+            "golden_source": str(self.custom_questions_path),
+            "path": str(self.questions_path),
         }
-        
+        return merged_questions
+
+    def _generated_questions(self, personas: Dict[str, Any],
+                             results: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], bool]:
+        """Generate the questions from the personas and merge them with the custom set.
+
+        Returns the merged set and whether the run's ``--questions`` input is written over (see below).
+        """
+        logger.info("Step 2/6: Generating questions...")
+        generated_questions = self._generate_questions(personas)
+        results["steps"]["questions_generated"] = {
+            "count": len(generated_questions),
+            "path": "temp"
+        }
+        print(f"✓ Generated {len(generated_questions)} questions from personas")
+
+        # Step 3: Merge with custom questions + deduplicate
+        logger.info("Step 3/6: Merging and deduplicating questions...")
+        read_custom = getattr(self, "_custom_questions", None)
+        read_snapshot = None if read_custom is None else _canonical(read_custom)
+        merged_questions = self._merge_questions(generated_questions)
+        # A --questions file that is this run's own output is written only when the
+        # merged set differs from what was read from it; without a read set, never.
+        write_over_input = read_snapshot is not None and _canonical(merged_questions) != read_snapshot
+
+        results["steps"]["questions_merged"] = {
+            "total": len(merged_questions),
+            "generated": sum(1 for q in merged_questions if q.get("source_type") == "generated"),
+            "manual": sum(1 for q in merged_questions if q.get("source_type") == "manual"),
+            "path": str(self.questions_path)
+        }
+        print(f"✓ Merged to {len(merged_questions)} unique questions "
+              f"({results['steps']['questions_merged']['generated']} generated, "
+              f"{results['steps']['questions_merged']['manual']} manual)")
+        return merged_questions, write_over_input
+
+    def _summarize_evaluations(self, evaluations: List[Dict[str, Any]], results: Dict[str, Any]) -> None:
+        """Step 5's summary: the paired means and delta over the complete pairs, printed and kept in ``results``."""
         # Summary stats over the complete pairs, the numbers the reports print for the same file.
         summary = paired_summary(evaluations)
         ask_count = len(evaluations) - summary.total
@@ -472,18 +495,7 @@ class EvaluationPipeline:
                      if summary.unpaired else "") + ask_note)
         else:
             print(f"✓ Evaluated {len(evaluations)} answers (summary unavailable){ask_note}")
-        
-        # Step 6: Generate report
-        logger.info("Step 6/6: Generating report...")
-        self._generate_report(evaluations, merged_questions)
-        results["steps"]["report"] = {
-            "path": str(self.report_path)
-        }
-        print(f"✓ Generated report: {self.report_path}")
-        
-        results["status"] = "success"
-        return results
-    
+
     def _discover_personas(self) -> Dict[str, Any]:
         """Discover personas — from GitHub repo or from a plain description."""
         import os
