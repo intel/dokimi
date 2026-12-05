@@ -82,6 +82,30 @@ def _skill_file(entry, root: Path) -> Path | None:
     return path
 
 
+def _holds_skill_file(folder: Path) -> bool:
+    """Whether ``folder/SKILL.md`` is a file; a folder that cannot even be searched (mode 000) holds none we can load.
+
+    A directory or a dangling link named ``SKILL.md`` is no file for :func:`_skill_file`, so it hides the skills beside it.
+    """
+    skill_file = folder / "SKILL.md"
+    try:
+        return skill_file.is_file()
+    except OSError:
+        return False
+
+
+def _refuse_unlisted(entries: list) -> None:
+    """Refuse the scan's error row of a directory above the skills that cannot be listed (#1480).
+
+    The row has no ``SKILL.md`` under its path, so :func:`_skill_file` gives None for it; the table would describe a
+    smaller tree than ``--root``. A row of a skill that does load or fails its own load is not one.
+    """
+    for entry in entries:
+        folder = entry.path
+        if entry.unlisted and entry.error and folder is not None and folder.is_dir() and not _holds_skill_file(folder):
+            raise InputError(f"--root: {entry.error}")
+
+
 def cmd_catalog_provenance(args: argparse.Namespace) -> None:
     from dokimi.external import read_skill_manifest
     from dokimi.external import upstream
@@ -98,10 +122,13 @@ def cmd_catalog_provenance(args: argparse.Namespace) -> None:
         entries = read_skill_manifest(root)
     except ValueError as exc:
         raise InputError(f"skills.yaml: {exc}") from exc
+    _refuse_unlisted(entries)
     if (root / "skills.yaml").is_file():
         # The manifest lists some skills; every other SKILL.md under --root is still a copy to report.
         listed = {f.resolve() for f in (_skill_file(e, root) for e in entries) if f is not None}
-        entries = [*entries, *(e for e in _scan_skill_files(root)
+        scanned = _scan_skill_files(root)
+        _refuse_unlisted(scanned)
+        entries = [*entries, *(e for e in scanned
                                if (f := _skill_file(e, root)) is not None and f.resolve() not in listed)]
     rows = []
     for entry in entries:
