@@ -97,22 +97,15 @@ class EvaluationPipeline:
     6. Generate report
     """
     
-    def __init__(self, *args: Any, settings: Optional[EvaluationSettings] = None, **kwargs: Any):
+    def __init__(self, settings: EvaluationSettings):
         """
-        Initialize pipeline.
+        Initialize pipeline from the run's inputs.
 
-        Takes the run's inputs as an :class:`EvaluationSettings` (``settings=``), or as
-        the same fields given as keyword arguments, which build one. The fields are
-        described on :class:`EvaluationSettings`. The fields may also be given
-        positionally, in field order, as the keyword signature always allowed.
+        The fields are described on :class:`EvaluationSettings`.
         """
-        if settings is None:
-            try:
-                settings = EvaluationSettings(*args, **kwargs)
-            except TypeError as exc:  # preserve the original parameter binding error under the pipeline name
-                raise TypeError(str(exc).replace("EvaluationSettings.__init__()", "EvaluationPipeline.__init__()", 1)) from None
-        elif args or kwargs:
-            raise TypeError("EvaluationPipeline() takes settings or keyword arguments, not both")
+        if not isinstance(settings, EvaluationSettings):
+            raise TypeError(f"EvaluationPipeline.__init__() settings must be an EvaluationSettings, "
+                            f"not {type(settings).__name__}")
         if not settings.repo and not settings.description:
             raise ValueError(
                 "Either 'repo' or 'description' must be provided. "
