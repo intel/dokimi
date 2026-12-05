@@ -12,11 +12,12 @@ Claude Code it forwards ``CLAUDE_CODE_OAUTH_TOKEN`` (``claude setup-token``). Th
 from __future__ import annotations
 
 import dataclasses
+import contextlib
 import hashlib
 import os
 import stat
 import threading
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -127,6 +128,32 @@ def _write_private(target: Path, data: bytes) -> None:
         temp.unlink(missing_ok=True)
 
 
+@contextlib.contextmanager
+def _source_lock(source: Path) -> Iterator[None]:
+    """An exclusive lock across processes on ``source``, held through a sidecar file next to it (the login file itself is
+    replaced atomically, so a lock on it would not last). It makes the compare of the source's digest and the
+    write-back one step against another ``dokimi`` run refreshing the same login."""
+    fd = os.open(source.with_name(f".{source.name}.lock"), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        if os.name == "nt":
+            import msvcrt
+
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_LOCK, 1)  # type: ignore[attr-defined]  # retries for about 10 s, then raises
+        else:
+            import fcntl
+
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            if os.name == "nt":
+                os.lseek(fd, 0, os.SEEK_SET)
+                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)  # type: ignore[attr-defined]
+    finally:
+        os.close(fd)
+
+
 def copy_login(profile: HarnessProfile, config_dir: Path, environ: Mapping[str, str] | None = None) -> list[str]:
     """Copy the login file, and only it, into the run's ``config_dir``, readable by the owner alone; the names copied."""
     source = login_source(profile, environ) if profile.carry_login else None
@@ -146,7 +173,7 @@ def drop_login(profile: HarnessProfile, config_dir: Path) -> None:
     """Remove the copied login from a run dir that outlives the run (`repo run` keeps its cells).
 
     A copy the harness changed (a token refresh rotates the refresh token) is first written back to its source,
-    when that is still as it was copied, so the operator's own login is not left with a refresh token the server
+    when that is still as it was copied (checked under a lock shared with other dokimi processes), so the operator's own login is not left with a refresh token the server
     has retired."""
     spec = LOGIN_FILES.get(profile.config_dir_env or "") if profile.carry_login else None
     if spec is None:
@@ -158,8 +185,10 @@ def drop_login(profile: HarnessProfile, config_dir: Path) -> None:
             if copied is not None:
                 source, digest = copied
                 changed = _read_regular(target)
-                if changed is not None and hashlib.sha256(changed).hexdigest() != digest and _digest(source) == digest:
-                    _write_private(source, changed)
+                if changed is not None and hashlib.sha256(changed).hexdigest() != digest:
+                    with _source_lock(source):  # another dokimi process may be refreshing the same login
+                        if _digest(source) == digest:
+                            _write_private(source, changed)
         finally:
             target.unlink(missing_ok=True)
 

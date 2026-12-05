@@ -8,6 +8,9 @@ from __future__ import annotations
 import dataclasses
 import os
 import stat
+import subprocess
+import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -168,6 +171,48 @@ def test_an_unchanged_copy_or_a_source_that_moved_on_is_not_written_back(tmp_pat
     drop_login(profile, run_home)
     assert (home / "auth.json").read_text(encoding="utf-8") == "newer login"
     assert not (run_home / "auth.json").exists()
+
+
+_HOLDER = """
+import sys
+from pathlib import Path
+from dokimi.repos.login_carry import _source_lock
+source = Path(sys.argv[1])
+with _source_lock(source):
+    print("locked", flush=True)
+    sys.stdin.readline()
+    source.write_text("newer login", encoding="utf-8")
+"""
+
+
+@pytest.mark.skipif(os.name != "posix", reason="flock")
+def test_a_write_back_waits_for_another_process_refreshing_the_same_login(tmp_path):
+    home = _codex_home(tmp_path)
+    environ = {"CODEX_HOME": str(home)}
+    profile = with_login(load_profile("codex"), environ)
+    run_home = tmp_path / "run-home"
+    run_home.mkdir()
+    copy_login(profile, run_home, environ)
+    (run_home / "auth.json").write_text("stale refresh", encoding="utf-8")
+    done = threading.Event()
+    other = subprocess.Popen([sys.executable, "-c", _HOLDER, str(home / "auth.json")], stdin=subprocess.PIPE,
+                             stdout=subprocess.PIPE, text=True, cwd=Path(__file__).resolve().parents[1])
+    try:
+        assert other.stdout.readline().strip() == "locked"  # a second dokimi process holds the login lock
+        worker = threading.Thread(target=lambda: (drop_login(profile, run_home), done.set()))
+        worker.start()
+        assert not done.wait(0.3)  # the compare and write wait for that process; they do not race its refresh
+        other.stdin.write("go\n")
+        other.stdin.flush()
+        worker.join(10)
+        other.wait(10)
+    finally:
+        other.kill()
+        other.wait()
+        other.stdin.close()
+        other.stdout.close()
+    assert done.is_set()
+    assert (home / "auth.json").read_text(encoding="utf-8") == "newer login"
 
 
 @pytest.mark.skipif(os.name != "posix" or (hasattr(os, "geteuid") and os.geteuid() == 0), reason="file modes")
