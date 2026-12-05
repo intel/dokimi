@@ -1,0 +1,167 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""A deeply nested user file is refused (or read as bad, as the loader reads bad input), never a RecursionError.
+
+Each case is a user-supplied file read by a loader that catches bad input: the loader's own refusal is what the
+user sees. ``json.loads`` and ``yaml.safe_load`` raise RecursionError, not ValueError, past the interpreter's limit.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+DEEP = "[" * 200000 + "]" * 200000  # balanced: the parsers recurse on the nesting before they reach the end
+
+
+def _deep(tmp_path: Path, name: str = "input.json", text: str = DEEP) -> Path:
+    path = tmp_path / name
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def test_load_ledger_refuses_a_deeply_nested_ledger_naming_it(tmp_path):
+    from dokimi.repos.ledger import LedgerError, load_ledger
+
+    path = _deep(tmp_path, "ledger.json")
+    with pytest.raises(LedgerError) as exc:
+        load_ledger(path)
+    assert "cannot read the ledger" in str(exc.value) and str(path) in str(exc.value)
+
+
+def test_repo_compare_ledger_deeply_nested_exits_2_naming_it(tmp_path, monkeypatch, capsys):
+    from dokimi.cli import build_parser
+    from tests.cli_refusal import refusal
+
+    path = _deep(tmp_path, "ledger.json")
+    monkeypatch.setattr("dokimi.repos.compare.compare", lambda *a, **k: {})  # the ledger is the input under test
+    args = build_parser().parse_args(["repo", "compare", str(tmp_path), "--baseline", "a", "--ledger", str(path)])
+    with refusal() as outcome:
+        args.func(args)
+    assert outcome.code == 2
+    assert f"cannot read the ledger: {path} is not valid JSON" in outcome.err and "Traceback" not in outcome.err
+
+
+def test_batch_stamp_reads_a_deeply_nested_stamp_as_no_stamp(tmp_path):
+    from dokimi.repos.compare import batch_stamp
+
+    (tmp_path / "_eval").mkdir()
+    (tmp_path / "_eval" / "batch.json").write_text(DEEP, encoding="utf-8")
+    assert batch_stamp(tmp_path) == {}
+
+
+def test_load_expectations_refuses_a_deeply_nested_yaml_naming_it(tmp_path):
+    from dokimi.repos.conformance import ConformanceError, load_expectations
+
+    path = _deep(tmp_path, "expectations.yaml")
+    with pytest.raises(ConformanceError, match="expectations.yaml"):
+        load_expectations(path)
+
+
+def test_load_eval_refuses_a_deeply_nested_eval_naming_it(tmp_path):
+    from dokimi.report.eval_io import load_eval
+    from dokimi.records import RecordError
+
+    path = _deep(tmp_path, "eval.json")
+    with pytest.raises(RecordError) as exc:
+        load_eval(str(path))
+    assert str(exc.value) == f"{path} is nested too deeply to read as JSON"
+
+
+def test_answers_by_id_reads_a_deeply_nested_answers_file_as_no_answers(tmp_path):
+    from dokimi.report.eval_io import answers_by_id
+
+    assert answers_by_id(str(_deep(tmp_path, "answers.json"))) == {}
+
+
+def test_repair_receipt_refuses_a_deeply_nested_report_naming_it(tmp_path):
+    from dokimi.commands.repair_receipt import _load
+    from dokimi.files import InputError
+
+    path = _deep(tmp_path, "report.json")
+    with pytest.raises(InputError, match="report.json"):
+        _load(str(path))
+
+
+def test_opportunities_refuses_a_deeply_nested_input_naming_it(tmp_path):
+    from dokimi.commands.opportunities import _read
+    from dokimi.files import InputError
+
+    path = _deep(tmp_path, "input.json")
+    with pytest.raises(InputError) as exc:
+        _read(str(path), None)
+    assert str(exc.value).startswith(f"{path}: not valid JSON")
+
+
+def test_catalog_scan_resume_refuses_a_deeply_nested_complete_row_naming_it(tmp_path):
+    from dokimi.commands.catalog_scan import _parse_row
+    from dokimi.files import InputError
+
+    path = _deep(tmp_path, "scan.jsonl")
+    with pytest.raises(InputError, match="is not a scan row"):
+        _parse_row((DEEP + "\n").encode(), path, 1)
+
+
+def test_sweep_resume_refuses_a_deeply_nested_row_naming_it(tmp_path):
+    from dokimi.files import InputError
+    from dokimi.novelty.sweep import read_rows
+
+    path = _deep(tmp_path, "sweep.jsonl", DEEP + "\n")
+    with pytest.raises(InputError, match=f"--jsonl {path} line 1 is not a sweep row"):
+        read_rows(path)
+
+
+def test_task_source_jsonl_counts_a_deeply_nested_line_as_bad(tmp_path):
+    from dokimi.task_formats.source import _parse_jsonl
+
+    problems: list[str] = []
+    assert _parse_jsonl(DEEP + "\n", problems) == []
+    assert problems and problems[0].startswith("line 1: not valid JSON")
+
+
+def test_upstream_manifest_refuses_a_deeply_nested_manifest_naming_it(tmp_path):
+    from dokimi.external.upstream import load_manifest
+    from dokimi.files import InputError
+
+    path = _deep(tmp_path, "manifest.json")
+    with pytest.raises(InputError, match="not a readable JSON manifest"):
+        load_manifest(path, 0)
+
+
+def test_skill_manifest_reports_a_deeply_nested_manifest_as_unreadable(tmp_path):
+    from dokimi.skills.formats import _manifest
+
+    path = _deep(tmp_path, "plugin.json")
+    pkg = _manifest(path, "plugin")
+    assert pkg.problems and pkg.problems[0].startswith("unreadable JSON")
+
+
+def test_context7_settings_refuses_a_deeply_nested_runtime_config_naming_it(tmp_path, monkeypatch):
+    import dokimi.config
+    from dokimi.files import InputError
+    from dokimi.mcp.factory import _context7_settings
+
+    path = _deep(tmp_path, "config.yaml")
+    monkeypatch.setattr(dokimi.config, "runtime_config_path", lambda: path)
+    with pytest.raises(InputError, match="cannot read the runtime config"):
+        _context7_settings()
+
+
+def test_eval_coverage_refuses_a_deeply_nested_evals_json_naming_it(tmp_path):
+    from dokimi.eval_coverage import read_labels
+
+    path = _deep(tmp_path, "evals.json")  # a file root: _evals_files reads it as the one evals.json
+    with pytest.raises(ValueError, match="not a skill-creator evals.json") as exc:
+        read_labels(path)
+    assert str(path) in str(exc.value)
+
+
+def test_skill_coverage_refuses_a_deeply_nested_evals_json_naming_it(tmp_path):
+    from dokimi.skill_coverage import _evals_checks
+
+    path = _deep(tmp_path, "evals.json")
+    with pytest.raises(ValueError, match="not a skill-creator evals.json") as exc:
+        _evals_checks(path)
+    assert str(path) in str(exc.value)

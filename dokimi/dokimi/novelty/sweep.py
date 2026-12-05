@@ -170,7 +170,7 @@ def read_rows(path: Path) -> list[dict]:
             continue
         try:
             row = json.loads(raw.decode("utf-8"))
-        except (UnicodeDecodeError, ValueError) as exc:
+        except (UnicodeDecodeError, ValueError, RecursionError) as exc:
             if lineno == len(lines) and not raw.endswith(b"\n"):
                 break
             raise InputError(f"--jsonl {path} line {lineno} is not a sweep row: {exc}") from exc
