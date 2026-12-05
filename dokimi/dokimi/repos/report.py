@@ -58,6 +58,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+from dokimi.digest_entries import children_holding
 from dokimi.eval.sign_flip import round_off_zero
 from dokimi.measure import as_float, is_number
 from dokimi.provenance import STATUSES, UNKNOWN
@@ -201,13 +202,22 @@ def _check_cell(path: Path, rec: dict[str, Any]) -> None:
         raise CellFileError(f"{path} has no usable `batch`")
 
 
+def _cell_files(batch_dir: Path, name: str) -> list[Path]:
+    """``batch_dir/<cell>/name`` for each cell that has it, sorted; a :class:`CellFileError` naming ``batch_dir`` when
+    it cannot be listed (a missing one has no cell)."""
+    try:
+        return children_holding(batch_dir, "*", name)
+    except OSError as exc:
+        raise CellFileError(f"cannot list {batch_dir}: {exc.strerror or exc}") from exc
+
+
 def load_cells(batch_dir: Path) -> tuple[list[dict[str, Any]], list[str]]:
     """Finished cells (their ``result.json``) and the names of missing ones."""
+    started = {p.parent.name for p in _cell_files(batch_dir, "meta.json")}  # first: it names a directory that cannot be listed
     plan_path = batch_dir / "_eval" / "plan.json"
     planned = _planned_cells(plan_path) if plan_path.is_file() else set()
-    started = {p.parent.name for p in batch_dir.glob("*/meta.json")}
     finished = []
-    for path in sorted(batch_dir.glob("*/result.json")):
+    for path in _cell_files(batch_dir, "result.json"):
         rec = _read_object(path)
         _fail_unmeasurable_score(rec)
         _check_cell(path, rec)
@@ -218,7 +228,7 @@ def load_cells(batch_dir: Path) -> tuple[list[dict[str, Any]], list[str]]:
             rec["score_task"] = bool(rec["score_task"] if "score_task" in rec else rec["grade"]["score_only"])
         finished.append(rec)
     done = {r["cell"] for r in finished}
-    unsupported = {p.parent.name for p in batch_dir.glob(f"*/{UNSUPPORTED_FILE}")}
+    unsupported = {p.parent.name for p in _cell_files(batch_dir, UNSUPPORTED_FILE)}
     return finished, sorted((planned | started) - done - unsupported)
 
 
@@ -252,7 +262,7 @@ def refuse_mixed_executions(cells: list[dict[str, Any]], where: str) -> None:
 def load_unsupported(batch_dir: Path) -> list[dict[str, Any]]:
     """Cells the runner did not run on a host that missed their task's ``host`` requirements."""
     out = []
-    for path in sorted(batch_dir.glob(f"*/{UNSUPPORTED_FILE}")):
+    for path in _cell_files(batch_dir, UNSUPPORTED_FILE):
         if (path.parent / "result.json").is_file():
             continue
         rec = _read_object(path)
