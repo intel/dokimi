@@ -52,7 +52,7 @@ def test_rmtree_removes_a_tree_with_an_unlistable_directory(tmp_path, mode, nest
 @_NOT_ROOT
 @_CAN_UNLOCK
 def test_the_new_tree_copied_after_rmtree_holds_only_the_new_files(tmp_path):
-    """The merge #1511 names: the kept tree stayed and ``copytree`` wrote the new tree into it."""
+    """#1511: a kept tree that stayed made ``copytree`` fail with ``FileExistsError``, so the old snapshot was kept."""
     work = _tree(tmp_path, 0o111, nested=True)
     fresh = tmp_path / "fresh"
     (fresh / "sub").mkdir(parents=True)
