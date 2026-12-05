@@ -78,6 +78,26 @@ def test_environment_failure_during_as_pasted_install_is_inconclusive(tmp_path, 
     assert report["actions"]["2"] == "PASS"
 
 
+@pytest.mark.parametrize(("missing_evidence", "status", "reason"), [
+    (True, "FAIL", "source does not exist"),
+    (False, "INCONCLUSIVE", "could not launch or prepare check"),
+])
+def test_release_records_evidence_and_launch_errors(tmp_path, spec, missing_evidence, status, reason):
+    spec["retirements"] = []
+    if missing_evidence:
+        spec["quickstart"]["install"]["source"] = "missing-guide.md"
+
+    def run(*args, **kwargs):
+        if missing_evidence:
+            pytest.fail("quickstart ran without its published install instructions")
+        raise PermissionError("cannot launch venv")
+
+    report = checks(spec, tmp_path, runner=run)
+    [row] = [item for item in report["items"] if item["action"] == 1]
+    assert row["status"] == report["actions"]["1"] == status
+    assert row["reason"] == reason
+
+
 def test_import_information_is_not_considered_a_retirement_warning(tmp_path, spec):
     def run(argv, **kwargs):
         _mark_quickstart(kwargs["env"])
