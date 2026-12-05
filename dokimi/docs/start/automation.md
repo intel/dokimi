@@ -71,8 +71,8 @@ these fields. Relative source paths are relative to the specification.
   `readme` and `docs` for each retirement. The check uses PyPI's Simple API
   project status, the opening text on both pages and a clean import of the
   pinned final version. Set `simple_api` to read an alternate Simple API
-  response. The banner check reads the title and the first five nonempty
-  Markdown lines or visible HTML text blocks. An empty list explicitly
+  response. The banner check reads the title and the first five visible
+  Markdown text lines or HTML text blocks. An empty list explicitly
   declares no retirements.
 - `listings` names the checked listings by `id` and `source`. Set `fields`
   to exact dotted JSON values or `contains` to the expected text on that
@@ -80,7 +80,7 @@ these fields. Relative source paths are relative to the specification.
   any other channel the release claims.
 - `pages` lists the top doc pages, with `id`, `source`, expected `title`
   and `lead` phrases, and the `markdown` source. Set `lead_lines` to
-  change how many opening Markdown lines or HTML text blocks are read. The
+  change how many visible Markdown text lines or HTML text blocks are read. The
   default is five. Set `docs_files` to the locations of `llms.txt` and `llms-full.txt`.
 
 Exit 0 means all four checks pass, 1 means a failed check, 2 means invalid

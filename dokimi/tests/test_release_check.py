@@ -244,14 +244,14 @@ def test_release_page_opening_excludes_hidden_inline_markdown(tmp_path, spec, hi
     spec["quickstart"]["workaround"] = True
     spec["retirements"] = []
     page = spec["pages"][0]
-    page["lead_lines"] = 2
+    page["lead_lines"] = 1
     (tmp_path / "guide.md").write_text(
         f"# Quick start\n\n{hidden}\n\nUse the obsolete command.\n\nOutside the opening.", encoding="utf-8",
     )
     assert checks(spec, tmp_path)["actions"]["4"] == "FAIL"
     page["lead"] = ["Use the obsolete command"]
     assert checks(spec, tmp_path)["actions"]["4"] == "PASS"
-    page["lead_lines"] = 1
+    page["lead"] = ["Outside the opening"]
     assert checks(spec, tmp_path)["actions"]["4"] == "FAIL"
 
 
@@ -296,18 +296,18 @@ def test_release_page_opening_keeps_significant_markdown_whitespace(tmp_path, sp
     assert checks(spec, tmp_path)["actions"]["4"] == "PASS"
 
 
-@pytest.mark.parametrize(("definition", "limit"), [
-    ("[guide]: /hidden-destination", 2),
-    ('[guide]:\n  /hidden-destination\n  "Hidden link title"', 4),
-    ("[guide]: /hidden-destination\n[guide]: /hidden-destination-again", 3),
+@pytest.mark.parametrize("definition", [
+    "[guide]: /hidden-destination",
+    '[guide]:\n  /hidden-destination\n  "Hidden link title"',
+    "[guide]: /hidden-destination\n[guide]: /hidden-destination-again",
 ])
-def test_release_page_opening_hides_reference_definitions_inside_limit(tmp_path, spec, definition, limit):
+def test_release_page_opening_hides_reference_definitions_inside_limit(tmp_path, spec, definition):
     spec["quickstart"]["workaround"] = True
     spec["retirements"] = []
     page = spec["pages"][0]
-    page["lead_lines"] = limit
+    page["lead_lines"] = 1
     (tmp_path / "guide.md").write_text(
-        f"# Quick start\n\nInstall [example][guide] now.\n\n{definition}\n\nOutside the opening.",
+        f"# Quick start\n\n{definition}\n\nInstall [example][guide] now.\n\nOutside the opening.",
         encoding="utf-8",
     )
     assert checks(spec, tmp_path)["actions"]["4"] == "PASS"

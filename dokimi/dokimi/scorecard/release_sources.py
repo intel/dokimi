@@ -18,10 +18,13 @@ from urllib.parse import urlsplit
 
 import httpx
 from markdown_it import MarkdownIt
+from markdown_it.token import Token
+
+from dokimi.frontmatter import parse_frontmatter
 
 _SOURCE_LIMIT = 4 * 1024 * 1024
 _SOURCE_TIMEOUT = 20.0
-_MARKDOWN = MarkdownIt("commonmark", {"inline_definitions": True})
+_MARKDOWN = MarkdownIt("commonmark")
 _HTML_EMBEDDABLE_HEAD = {"noscript", "script", "style", "template"}
 _HTML_HEAD_TAGS = {"html", "head", "title", "base", "link", "meta"} | _HTML_EMBEDDABLE_HEAD
 _HTML_DOCUMENT_STARTS = _HTML_HEAD_TAGS | {"body", "!doctype"}
@@ -249,12 +252,21 @@ class _Lead(HTMLParser):
         elif self._active is not None:
             self.parts[-1] += data
 
+    def take_inline_text(self) -> str:
+        text = "".join(self.parts)
+        self.parts.clear()
+        self._inline_at_boundary = False
+        self._inline_previous_prose = False
+        return text
+
 
 def page_lead(content: str, lines: int = 5) -> tuple[str, str]:
-    visible = re.sub(r"<!--.*?(?:-->|$)", "", content.lstrip("\ufeff"), flags=re.S)
+    content = content.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
+    visible = re.sub(r"<!--.*?(?:-->|$)", "", content, flags=re.S)
     if (html_lead := _html_lead(content, _opening_tag(visible), lines)) is not None:
         return html_lead
-    return _markdown_lead(visible, lines)
+    opening = _markdown_lines(_markdown_body(content))
+    return next(opening, ""), " ".join(islice(opening, lines))
 
 
 def _opening_tag(content: str) -> str:
@@ -273,41 +285,45 @@ def _html_lead(content: str, tag: str, lines: int) -> tuple[str, str] | None:
     return " ".join(page.title.split()), " ".join(opening.split())
 
 
-def _markdown_lead(content: str, lines: int) -> tuple[str, str]:
-    source = _without_front_matter(content.splitlines())
-    env: dict[str, Any] = {}
-    hidden: set[int] = set()
-    for token in _MARKDOWN.parse("\n".join(source), env):
-        head_block = token.type == "html_block" and _opening_tag(token.content) in _HTML_EMBEDDABLE_HEAD
-        if token.map is not None and (token.type == "definition" or head_block):
-            hidden.update(range(*token.map))
-    nonempty = ((index, line.strip()) for index, line in enumerate(source) if line.strip())
-    title = next((line for index, line in nonempty if index not in hidden), "").lstrip("# ")
-    opening = " ".join(line for index, line in islice(nonempty, lines) if index not in hidden)
-    return _inline_text(title, env), _inline_text(opening, env)
+def _markdown_body(content: str) -> str:
+    candidate = re.sub(r"\A(?:[ \t\n]*<!--.*?-->)*(?:[ \t]*\n)*", "", content, flags=re.S)
+    fence, _, after_fence = candidate.partition("\n")
+    first_field = after_fence.partition("\n")[0].strip()
+    # A leading rule separated from the document, or followed by a Markdown
+    # heading, can also look like YAML when the prose uses a colon.
+    if fence.rstrip() == "---" and first_field and not first_field.startswith("#"):
+        metadata, body = parse_frontmatter(candidate)
+        if metadata:
+            return body
+    return content
 
 
-def _without_front_matter(source: list[str]) -> list[str]:
-    start = next((i for i, line in enumerate(source) if line.strip()), len(source))
-    if start < len(source) and source[start].strip() == "---":
-        for end in range(start + 1, len(source)):
-            if source[end].strip() == "---":
-                return source[end + 1:]
-    return source
-
-
-def _inline_text(line: str, env: dict[str, Any]) -> str:
-    inline, = _MARKDOWN.parseInline(line, env)
-    tokens = inline.children or []
-    if not any(token.type == "html_inline" for token in tokens):
-        return "".join(token.content for token in tokens if token.type in {"text", "code_inline"})
+def _markdown_lines(content: str) -> Iterator[str]:
+    # A raw HTML container can open in one token and close after Markdown
+    # paragraphs, so keep its visibility state across block boundaries.
     parser = _Lead(inline=True)
+    for token in _MARKDOWN.parse(content):
+        if token.type == "inline":
+            _feed_inline_tokens(parser, token.children or [])
+        elif token.type == "html_block":
+            parser.feed(token.content)
+        elif token.type in {"fence", "code_block"}:
+            parser.handle_data(token.content, prose=False)
+        else:
+            continue
+        for line in parser.take_inline_text().split("\n"):
+            if line.strip():
+                yield line.strip() if token.type == "html_block" else line
+
+
+def _feed_inline_tokens(parser: _Lead, tokens: list[Token]) -> None:
     for token in tokens:
         if token.type == "html_inline":
             parser.feed(token.content)
         elif token.type in {"text", "code_inline"}:
             parser.handle_data(token.content, prose=token.type == "text")
-    return "".join(parser.parts)
+        elif token.type in {"softbreak", "hardbreak"}:
+            parser.parts.append("\n")
 
 
 def fenced_block(content: str, index: int) -> str:

@@ -106,3 +106,33 @@ def test_release_markdown_fences_keep_published_order_and_contents(markdown):
 def test_markdown_with_an_html_example_keeps_its_own_title():
     markdown = "# Published guide\nInstall example.\n\n```html\n<title>Example application</title>\n```\n"
     assert release_sources.page_lead(markdown, lines=1) == ("Published guide", "Install example.")
+
+
+@pytest.mark.parametrize("markdown", [
+    "# Old pkg\n\n<script>\nignored();\nignored();\n</script>\n\nDeprecated: use new.",
+    "---\n\n# Old pkg\n\nDeprecated: use new.\n\n---\n\nOther text.",
+    "---\n# Old pkg\n\nDeprecated: use new.\n\n---\n\nOther text.",
+    "Old pkg\n=======\n\nDeprecated: use new.",
+])
+def test_markdown_opening_counts_only_visible_text_lines(markdown):
+    assert release_sources.page_lead(markdown, lines=1) == ("Old pkg", "Deprecated: use new.")
+
+
+def test_markdown_opening_reads_frontmatter_before_cr_delimited_text():
+    markdown = "---\rauthor: Example\r---\r# Old pkg\rDeprecated: use new."
+    assert release_sources.page_lead(markdown, lines=1) == ("Old pkg", "Deprecated: use new.")
+
+
+def test_markdown_opening_reads_frontmatter_after_a_license_comment():
+    markdown = (
+        "<!-- License -->\n\n---\nauthor: Example\n---\n"
+        "# Old pkg\n\nDeprecated: use new."
+    )
+    assert release_sources.page_lead(markdown, lines=1) == ("Old pkg", "Deprecated: use new.")
+
+
+def test_markdown_opening_ignores_markdown_inside_a_hidden_html_container():
+    markdown = (
+        "# Old pkg\n\n<div hidden>\n\nUse the obsolete version.\n\n</div>\n\nDeprecated: use new."
+    )
+    assert release_sources.page_lead(markdown, lines=1) == ("Old pkg", "Deprecated: use new.")
