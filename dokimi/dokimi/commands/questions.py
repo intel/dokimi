@@ -13,6 +13,7 @@ from typing import Any, Callable, Dict, Optional, Union
 
 from dokimi import cli_flags
 from dokimi.cli_model_ref import add_model_flag
+from dokimi.exit_codes import EXIT_FAILURE
 from dokimi.llm import ANSWER_PROVIDERS, CALLER_CHOICES
 from dokimi.commands._output import exit_on_rejected, exit_on_unwritable
 from dokimi.defaults import DEFAULT_GENERATOR_MODEL, DEFAULT_GENERATOR_PROVIDER
@@ -189,7 +190,7 @@ def cmd_questions_refine(args: argparse.Namespace) -> None:
                 }, out)
         except ValueError as exc:  # ArtifactValidationError: the refined set is not valid v2
             print(f"Error: {exc}", file=sys.stderr)
-            sys.exit(1)
+            sys.exit(EXIT_FAILURE)
         print(f"\n✅ Refined questions saved to {out}")
     else:
         print("\n(dry-run: no file written)")
@@ -413,7 +414,7 @@ def cmd_questions_generate(args: argparse.Namespace) -> None:
             generator.save_questions(questions, output_path, product=args.product)
     except ValueError as exc:  # ArtifactValidationError: the generated set is not valid v2
         print(f"Error: {exc}", file=sys.stderr)
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
 
     print(f"\n✅ Saved {len(questions)} questions to {output_path}")
     warning = label_overuse_warning(args.product, questions, subject=subject,

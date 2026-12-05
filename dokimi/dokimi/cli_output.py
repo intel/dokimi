@@ -17,13 +17,19 @@ from dokimi._version import __version__
 from dokimi import artifacts
 from dokimi.artifacts import SCHEMA_DIR
 from dokimi.dokimi_commit import dokimi_commit
+from dokimi.exit_codes import EXIT_INFRA, EXIT_USAGE
 from dokimi.files import InputError
 
 SCHEMA_VERSION = "cli_output.v1"
 STATUSES = ("complete", "partial", "budget_stopped", "cancelled", "failed")
 ERROR_CODES = ("moved", "input", "no_credentials", "infra")
 #: The exit code of each error code, as §2.6 gives them. ``moved`` and ``input`` are exit 2.
-EXIT_OF_ERROR = {"moved": 2, "input": 2, "no_credentials": 2, "infra": 5}
+EXIT_OF_ERROR = {
+    "moved": EXIT_USAGE,
+    "input": EXIT_USAGE,
+    "no_credentials": EXIT_USAGE,
+    "infra": EXIT_INFRA,
+}
 
 
 def _zero_cost() -> dict[str, Any]:

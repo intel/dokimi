@@ -21,6 +21,7 @@ from typing import Any
 from dokimi import __version__
 from dokimi.atomic_write import keep_owner_group_mode
 from dokimi.artifacts import save_artifact
+from dokimi.exit_codes import EXIT_FAILURE
 from dokimi.files import InputError
 
 _OUTPUTS = ("catalog.json", "plan.json", "result.json", "report.md")
@@ -222,7 +223,7 @@ def _finish(args: argparse.Namespace, report: dict[str, Any], out: Path) -> None
     else:
         print(f"Static catalog checks: {report['status']}; receipts: {out}")
     if report["status"] != "pass":
-        raise SystemExit(1)
+        raise SystemExit(EXIT_FAILURE)
 
 
 def _emit(report: dict[str, Any], out: Path, root: Path) -> None:

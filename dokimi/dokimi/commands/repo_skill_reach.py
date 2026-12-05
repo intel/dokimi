@@ -13,6 +13,7 @@ import tempfile
 from pathlib import Path
 
 from dokimi import cli_flags
+from dokimi.exit_codes import EXIT_FAILURE
 from dokimi.files import InputError
 from dokimi.repos.sign_in import add_flag as add_preflight_flag, apply_flag as apply_preflight_flag
 
@@ -74,11 +75,11 @@ def cmd_repo_skill_reach(args: argparse.Namespace) -> None:
         raise InputError(str(exc)) from exc
     except (ProfileError, SkillReachError, ReachError, OSError) as exc:
         print(f"✗ {exc}", file=sys.stderr)
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
     print(format_table(payload))
     print(f"wrote {path}")
     if any(s["error"] for s in payload["scenarios"]):
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
 
 
 def _refuse_what_a_run_would_refuse(args: argparse.Namespace, profile, selected: list) -> None:

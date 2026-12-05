@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, NoReturn
 
 from dokimi import cli_flags
-from dokimi.exit_codes import EXIT_USAGE
+from dokimi.exit_codes import EXIT_FAILURE, EXIT_USAGE
 from dokimi.files import InputError
 from dokimi.repos.sign_in import add_flag as add_preflight_flag, apply_flag as apply_preflight_flag
 
@@ -96,7 +96,7 @@ def _reach_from_saved(args: argparse.Namespace, open_tree: Callable, load_manife
         print(format_matrix(reach))
         _print_findings(reach.get("findings", []))  # as saved: the tree may have changed since the probe
     if any(s["error"] for s in reach["scenarios"]):
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
 
 
 def _tree_read_exit_code(exc: Exception) -> int:
@@ -114,7 +114,7 @@ def _refuse_tree_read(exc: Exception) -> NoReturn:
     if _tree_read_exit_code(exc) == EXIT_USAGE:
         raise InputError(str(exc)) from exc
     print(f"✗ {exc}", file=sys.stderr)
-    sys.exit(1)
+    sys.exit(EXIT_FAILURE)
 
 
 def _refuse_receipt_over_probe(args: argparse.Namespace, out_dir: Path) -> None:
@@ -154,7 +154,7 @@ def _reach_plan(args: argparse.Namespace, tree, profile, kinds: tuple[str, ...],
         probed = followable(tree, files)[0]
     except ReachError as exc:
         print(f"✗ {exc}", file=sys.stderr)
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
     try:  # the scenarios they select: a usage error; a failed git read is a fetch failure (1)
         shadow = shadow_for(profile, tree, kinds)
         available = [s.id for s in scenarios(probed, kinds, shadow=shadow)]
@@ -205,7 +205,7 @@ def cmd_repo_reach(args: argparse.Namespace, open_tree: Callable, load_manifest:
         raise InputError(str(exc)) from exc
     except (SourceError, ProfileError, ReachError) as exc:  # ProfileError: --bin cannot run its version command
         print(f"✗ {exc}", file=sys.stderr)
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
     if args.dry_run:
         print(json.dumps(payload, indent=2))
         return
@@ -213,7 +213,7 @@ def cmd_repo_reach(args: argparse.Namespace, open_tree: Callable, load_manifest:
     path = save_reach(payload, out_dir)
     _print_reach_output(tree, profile, payload, out_dir, path, receipt=args.format == "receipt")
     if any(s["error"] for s in payload["scenarios"]):
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
 
 
 def _print_reach_output(tree, profile, payload: dict, out_dir: Path, path: Path, receipt: bool) -> None:
@@ -287,7 +287,7 @@ def _print_receipt(tree, profile, payload: dict, out_dir: Path) -> None:
         written = save_artifact("effective_instructions", receipt, out_dir / RECEIPT_NAME)
     except OSError as exc:
         print(f"✗ cannot write {out_dir / RECEIPT_NAME}: {exc}", file=sys.stderr)
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
     print(json.dumps(written, indent=2))
 
 
