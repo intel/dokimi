@@ -68,6 +68,9 @@ def test_counters_search_text_output_or_both():
 @pytest.mark.parametrize("value, needle", [
     ("bazel(", "not a valid regex"),
     ({"regex": "[a-"}, "not a valid regex"),
+    # re.compile raises OverflowError and RecursionError for these, not re.error: a refusal, not a traceback
+    ("a{999999999999}", "not a valid regex"),
+    ("(" * 2000 + ")" * 2000, "not a valid regex"),
     ({"regex": "x", "match": "stderr"}, "match must be one of"),
     ({"match": "text"}, "give a regex"),
     ("", "give a regex"),
