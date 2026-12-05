@@ -441,10 +441,11 @@ def test_tools_preference_a_cap_reached_mid_run_json_is_budget_stopped_and_exits
 
     monkeypatch.setattr(tools_cmd, "_first_turn_caller", lambda *_a, **_k: caller)
     code, doc = _cli(monkeypatch, capsys, *_tools_argv("--model", "m", "--out", str(tmp_path / "p.json"),
-                                                        "--max-usd", "0.005", "--concurrency", "1", "--json"))
+                                                        "--max-usd", "0.0045", "--concurrency", "1", "--json"))
 
     assert code == 3 and doc["status"] == "budget_stopped"
-    assert doc["limits"][0]["code"] == "max_usd" and doc["cost"]["cap_usd"] == 0.005
+    assert doc["limits"][0]["code"] == "max_usd" and doc["cost"]["cap_usd"] == 0.0045
+    assert doc["cost"]["spent_usd"] == 0.005 and doc["cost"]["remaining_usd"] == 0.0
     assert doc["data"]["summary"]["n_skipped"] > 0
 
 
