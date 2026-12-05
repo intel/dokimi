@@ -64,7 +64,7 @@
           },
           "text_preview": {"type": "string"},
           "usage": {"type": ["object", "null"]},
-          "skipped": {"type": "boolean", "description": "Not run: --max-usd was reached first. Left out of the summary."},
+          "skipped": {"type": "boolean", "description": "Not run: --max-usd was reached first, or the run was stopped (Ctrl-C, a signal) before the call ended. Left out of the summary."},
           "truncated": {"type": "boolean", "description": "The reply hit max_tokens after its tool call: the choice is scored, its arguments may be cut."},
           "error": {"type": ["string", "null"], "description": "Why the call produced no choice; such records are left out of the summary."},
           "elapsed_sec": {"type": "number"}

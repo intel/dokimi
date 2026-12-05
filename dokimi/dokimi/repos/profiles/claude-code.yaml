@@ -59,6 +59,7 @@ env_allow:
   - AWS_REGION
   - AWS_BEARER_TOKEN_BEDROCK
   - ANTHROPIC_API_KEY
+  - CLAUDE_CODE_OAUTH_TOKEN  # an OAuth token login (claude setup-token); the keychain login is not in the scratch config dir
   - ANTHROPIC_BASE_URL
   - CLAUDE_CODE_USE_BEDROCK
   - http_proxy

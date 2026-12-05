@@ -416,6 +416,7 @@ def load_artifact(kind: str, path: Path | str, *, validate: bool = True) -> dict
                          "finished, so it is not a finished analysis. " + (
                              "Drop --max-usd to run unmetered" if reason == "no_price" else
                              "Fix the provider error and rerun" if reason == "permanent_error" else
+                             "Rerun with a higher --max-calls, or without the cap" if reason == "call_cap" else
                              "Rerun with a higher --max-usd, or without the cap"))
     if kind == "arms":
         from dokimi.records import partial_refusal

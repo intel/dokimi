@@ -19,7 +19,8 @@
       "properties": {
         "ceiling": {"type": "number", "exclusiveMinimum": 0, "maximum": 1},
         "floor": {"type": "number", "minimum": 0},
-        "min_reps": {"type": "integer", "minimum": 1}
+        "min_reps": {"type": "integer", "minimum": 1},
+        "min_gap": {"type": "number", "minimum": 0, "exclusiveMaximum": 1, "description": "An item is no_gap when no other arm beats the no-skill arm by this much (0-1); 0 turns the rule off. Absent from files written before the rule."}
       }
     },
     "runs": {"type": "integer", "minimum": 1, "description": "Number of distinct arms.v1 runs; a repeated input file counts once."},
@@ -37,7 +38,8 @@
           "no_skill": {"type": ["number", "null"], "description": "Unrounded mean over runs of the no-skill arm, 0-1."},
           "arms": {"type": "object", "additionalProperties": {"type": ["number", "null"]}, "description": "Mean over runs of each arm, 0-1; null when no run scored it."},
           "unscored_arms": {"type": "array", "items": {"type": "string"}, "uniqueItems": true, "description": "The arms no run scored (null in arms), sorted; the floor test leaves them out."},
-          "flag": {"enum": ["ceiling", "floor", null]}
+          "flag": {"enum": ["ceiling", "floor", null]},
+          "no_gap": {"type": "boolean", "description": "True when the item has no flag, the no-skill arm and another arm scored it, and no arm beats the no-skill arm by thresholds.min_gap: no arm improved on it by the required margin (an arm that scores lower counts too). Absent from files written before the rule."}
         }
       }
     },
@@ -49,6 +51,7 @@
         "items": {"type": "integer", "minimum": 0},
         "ceiling": {"type": "integer", "minimum": 0},
         "floor": {"type": "integer", "minimum": 0},
+        "no_gap": {"type": "integer", "minimum": 0, "description": "Items no other arm beats the no-skill arm on by thresholds.min_gap. Absent from files written before the rule."},
         "provisional": {"type": "integer", "minimum": 0},
         "flagged_provisional": {"type": "integer", "minimum": 0},
         "no_flag": {"type": "integer", "minimum": 0},

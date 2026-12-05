@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 
 [Feature tree](README.md) · [Detailed guide](../runs.md)
 
-Each card describes one capability. Images use fictional tasks and simplified document excerpts; they are explanations, not captured product screens, runnable configurations or benchmark evidence. Each image shows its own card; Open PR and Research images carry a badge saying so.
+When guidance or models change, revisit the evidence behind the last decision. Compare against a saved baseline and inspect the cases that regressed.
 
 <a id="40-catch-the-next-regression"></a>
 <a id="39-keep-results-usable"></a>
@@ -19,6 +19,8 @@ Each card describes one capability. Images use fictional tasks and simplified do
 **Availability:** Partial.
 
 Inspect persisted run artifacts, reports and dashboards without rerunning the model, keeping source and configuration provenance; resume and re-render only where the selected track supports them. Gate a Q&A eval file against a saved baseline with `dokimi baseline compare --max-context-drop/--max-lift-drop` in your own CI job, and compare repository task batches with `dokimi repo compare --baseline <arm>` (or `<batch>/<arm>`); the reusable `repo-eval.yml` workflow runs `eval check --schema-only`, `repo scan` and `eval check` only. The broader record/revalidate lifecycle is not one complete shipped workflow.
+
+For a subject with a suite, [open the subject run directory](../run-directories.md#subjects-run). Compare the plan with the recorded cells before reading the scorecard. A finished work cell carries its verifier verdict, a dry-run work cell is `not_run`, and cells already recorded are kept if a later cell stops. This lets you tell an incomplete run from a completed run with failing tasks.
 
 **Input:** Stored run artifacts readable by the selected report reader, a saved baseline, comparable candidate results and explicit regression thresholds.
 

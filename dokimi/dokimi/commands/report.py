@@ -84,18 +84,22 @@ def cmd_report_model_compare(args: argparse.Namespace) -> None:
     _write_combined_report(args, regular_runs, golden_runs, run_ids, all_warnings)
 
 
-def _generate_eval_report(eval_path: str, out_path: str) -> None:
+def _generate_eval_report(eval_path: str, out_path: str, answers_path: str | None = None) -> None:
     """``generate_report``, or the one-condition page of a knowledge run; exit 1 when the schema refuses the Q&A
-    sidecar (the markdown is written by then)."""
+    sidecar (the markdown is written by then). ``answers_path``: the run's answers for the sidecar."""
     from dokimi.report.single_condition_report import write_eval_report
 
     with exit_on_rejected("report_qa"):
-        write_eval_report(eval_path=eval_path, out_path=out_path)
+        write_eval_report(eval_path=eval_path, out_path=out_path, answers_path=answers_path)
 
 
 def cmd_report_eval(args: argparse.Namespace) -> None:
     """Generate quality report from eval JSON (dynamic vs static breakdown)."""
     from dokimi.records import RecordError
+    from dokimi.runs.resolve import resolve_with
+
+    # A run keeps its answers beside its eval, not in the answers/ the sidecar looks in for a file.
+    args.eval, answers = resolve_with(args.eval, "eval", flag="--eval", beside="answers")
 
     if args.out:
         out = args.out
@@ -104,7 +108,7 @@ def cmd_report_eval(args: argparse.Namespace) -> None:
     else:
         out = f"results/{args.product}/reports/{args.product}_full.md"
     try:
-        _generate_eval_report(args.eval, out)
+        _generate_eval_report(args.eval, out, answers)
     except RecordError as exc:
         raise InputError(str(exc)) from exc
     except OSError as exc:
@@ -217,7 +221,8 @@ def register(sub, positive_int) -> None:
     # report eval — lightweight, no questions needed
     eval_r_p = report_sub.add_parser("eval", help="Generate quality report from eval JSON (dynamic vs static breakdown)")
     eval_r_p.add_argument("--product", required=True, help="Product name (e.g., oneDAL)")
-    eval_r_p.add_argument("--eval", required=True, help="Path to eval JSON file")
+    eval_r_p.add_argument("--eval", required=True,
+                          help="Eval JSON file, or a run (its directory, run_id or name) whose eval to read")
     cli_flags.add(eval_r_p, "run_name", "--name", default=None, dest="run_id", metavar="NAME",
                   help="Run name (e.g. gpt4o). Auto-sets output path.")
     eval_r_p.add_argument("--out", default=None, help="Output .md file (default: results/{product}/reports/{product}_full.md)")

@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 
 [Feature tree](README.md) · [Detailed guide](../methodology.md)
 
-Each card describes one capability. Images use fictional tasks and simplified document excerpts; they are explanations, not captured product screens, runnable configurations or benchmark evidence. Each image shows its own card; Open PR and Research images carry a badge saying so.
+Would the grader accept a convincing answer with the wrong result? Choose a grading method, check its verdicts and investigate disagreements before relying on the score.
 
 <a id="32-choose-the-grading-method"></a>
 

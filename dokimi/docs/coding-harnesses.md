@@ -13,12 +13,31 @@ SPDX-License-Identifier: Apache-2.0
 
 # Coding Harnesses And Task Runs
 
-For a pinned binary or installer with an external consumer and hidden stdin, see [delivery contracts and AX replay](delivery.md).
+Use a task with a verifier when you need to know whether the agent produced working output. Start by checking that Dokimi can schedule the task and that its reference solution passes. Both checks come before spending money on agent runs.
 
-Executable task runs measure whether an agent can do the work, not only answer
-questions about an API. The `tasks run` command runs executable task
-directories through named harnesses, records operation telemetry, and compares
-pass rate against a baseline harness.
+## Plan one run from a source checkout
+
+From the `dokimi/` project directory, use the bundled lake-warming fixture. It includes input data, a reference solution (the oracle) and a verifier. The dry run needs neither Docker nor provider credentials.
+
+```bash
+python cli.py tasks run --tasks-root tests/fixtures/task_formats/skillsbench/tasks \
+  --tasks lake-warming-attribution --harness docker-oracle --dry-run \
+  --out results/task-runs/lake-plan.json
+```
+
+Look for `Plan: 1 supported cells; not executed`. The JSON records `metrics.dry_run` on the planned run. At this stage the printed `0/1 pass` carries no verdict because the verifier has not run.
+
+With Docker running and network access to build the fixture image, execute the reference solution and save the result separately:
+
+```bash
+python cli.py tasks run --tasks-root tests/fixtures/task_formats/skillsbench/tasks \
+  --tasks lake-warming-attribution --harness docker-oracle \
+  --out results/task-runs/lake-oracle.json
+```
+
+Open `lake-oracle.md` beside the JSON. The successful run on this fixture reported `docker-oracle: 1/1 pass`. Its single row in `results` had `passed: true` and `reward: 1.0`. That establishes that the reference solution satisfied this verifier in this environment. If it fails or the run errors, inspect the cell output and fix the setup before comparing agents. For an agent comparison, choose a [harness that supports your task layout](#supported-harnesses), configure its credentials and follow the [run examples](#run-examples). Use the [paired results](#statistics-on-the-execution-verified-track) to see which tasks changed outcome across conditions.
+
+For an installer or binary exercised by an external consumer, use the [delivery workflow](delivery.md).
 
 ## Task Layouts
 
@@ -1511,6 +1530,12 @@ directory containing `axpilot/r2/tasks.json` and `axpilot/r2/scored2.json` for
 `--profile sklearnex`, or `tkm/tasks.py` and `tkm/runs/*/session.json` for
 `--profile toolkit-manager`. For sklearnex, every eligible manifest task
 counts toward planned coverage for each recorded agent, model and arm.
+The historical sklearnex aggregate can contain distinct rows with the same
+repeat label. Replay keeps their historical verdicts and records
+`repeat_identity: ambiguous` and the `archived_repeat` label in JSON. The
+assigned slots identify rows in the output. Strict Usage, coverage and
+all-repeats pass exclude those observations. Identical rows with the same
+repeat identity, or more rows than planned repeats, make the archive invalid.
 For example, run
 `dokimi agent replay /path/to/pilot --profile sklearnex --json`.
 Exit 0 means replay read the archive successfully. Archived verdicts are

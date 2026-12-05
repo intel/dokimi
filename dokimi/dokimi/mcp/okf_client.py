@@ -23,13 +23,14 @@ from typing import Any, Dict, List, Tuple
 
 import yaml
 
-from . import MCPClient, MCPConnectionError
-from .utils import list_doc_tree, score_chunk
+from . import MCPConnectionError
+from .file_doc import _FileDocClient
+from .utils import score_chunk
 
 logger = logging.getLogger(__name__)
 
 # OKF bundles are Markdown-only.
-_OKF_EXTENSIONS = {".md", ".markdown"}
+_OKF_EXTENSIONS = frozenset({".md", ".markdown"})
 
 # Frontmatter fields that carry curated retrieval signal.
 _FRONTMATTER_SIGNAL_FIELDS = ("title", "tags", "type", "description")
@@ -75,7 +76,7 @@ def split_frontmatter(text: str) -> Tuple[Dict[str, Any], str]:
     return {}, text
 
 
-class OKFClient(MCPClient):
+class OKFClient(_FileDocClient):
     """Documentation client that reads a Google OKF knowledge bundle.
 
     Usage::
@@ -84,27 +85,13 @@ class OKFClient(MCPClient):
         docs = client.get_library_docs("okf:/path/to/okf-bundle", "parallel_for")
     """
 
-    def __init__(
-        self,
-        path: Path,
-        encoding: str = "utf-8",
-        max_file_size_kb: int = 512,
-    ):
-        """
-        Args:
-            path: Root directory (or single ``.md`` file) of the OKF bundle.
-            encoding: Text encoding used when reading files.
-            max_file_size_kb: Skip files larger than this (avoids OOM).
-        """
-        self.path = Path(path)
-        self.encoding = encoding
-        self.max_file_size_bytes = max_file_size_kb * 1024
+    _EXTENSIONS = _OKF_EXTENSIONS
+    _ID_PREFIX = "okf"
+    _CAP_SINGLE_FILE = True
+    _SKIP_UNSTATABLE = True
+    _CONNECTION_COUNTS_CAPPED = False
 
     # ── MCPClient interface ────────────────────────────────────────────────
-
-    def resolve_library_id(self, library_name: str) -> str:
-        """Return a canonical ID for this OKF bundle."""
-        return f"okf:{self.path}"
 
     def get_library_docs(
         self,
@@ -196,45 +183,6 @@ class OKFClient(MCPClient):
             query[:40],
         )
         return results
-
-    def check_connection(self) -> bool:
-        """Return True if the path exists, can be listed and holds at least one OKF document.
-
-        A directory that cannot be listed gives False and a warning that names it; this never raises for it.
-        """
-        if not self.path.exists():
-            return False
-        try:
-            return any(True for _ in self._iter_candidate_files())
-        except MCPConnectionError as exc:
-            logger.warning("%s", exc)
-            return False
-
-    # ── internals ──────────────────────────────────────────────────────────
-
-    def _iter_candidate_files(self):
-        """Yield candidate OKF files (single file or recursive directory)."""
-        if self.path.is_file():
-            if self.path.suffix.lower() in _OKF_EXTENSIONS:
-                yield self.path
-            return
-        for fp in list_doc_tree("OKFClient", self.path):
-            if fp.is_file() and fp.suffix.lower() in _OKF_EXTENSIONS:
-                yield fp
-
-    def _collect_files(self) -> List[Path]:
-        """Collect OKF files under the size limit, sorted for determinism."""
-        files = []
-        for fp in self._iter_candidate_files():
-            try:
-                if fp.stat().st_size > self.max_file_size_bytes:
-                    logger.debug("OKFClient: skipping oversize file %s", fp)
-                    continue
-            except OSError:
-                continue
-            files.append(fp)
-        return sorted(files, key=str)
-
 
 def _stringify(value: Any) -> str:
     """Flatten a frontmatter value (str, list, scalar) into searchable text."""
