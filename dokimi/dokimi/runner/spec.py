@@ -186,7 +186,8 @@ def _refuse_unlistable(root: Path, pattern: str, exclude: list[str]) -> None:
     """Raise :class:`DocSelectionError` for a directory the include ``pattern`` has to list and cannot (#1383).
 
     ``Path.glob`` skips such a directory, so the documents under it would be missing from a set that is then
-    counted against ``min_docs``. Only a directory a wildcard part lists is an error: one the exclude list drops, one
+    counted against ``min_docs``. Only a directory a wildcard part lists is an error: one the exclude list drops with
+    everything below it (``docs/sub`` or ``docs/sub/**``, not ``docs/[s]ub``, which drops the directory and no file), one
     outside ``root``, one only named (a literal part, however it is reached) and a path that is not there are not.
     """
     root_resolved = root.resolve()
@@ -201,8 +202,10 @@ def _refuse_unlistable(root: Path, pattern: str, exclude: list[str]) -> None:
         if not real.is_relative_to(root_resolved) or (real, parts) in seen:  # outside: never selected
             return
         seen.add((real, parts))  # mutation-ok[delete-statement]: see above
-        if real != root_resolved and _is_excluded(real.relative_to(root_resolved).as_posix(), exclude):
-            return
+        if real != root_resolved:
+            rel = real.relative_to(root_resolved).as_posix()
+            if _is_excluded(rel + "/x", exclude):  # a file below goes: the exclude covers the directory's files
+                return
         for child, remaining in _next_steps(directory, parts):
             walk(child, remaining)
 

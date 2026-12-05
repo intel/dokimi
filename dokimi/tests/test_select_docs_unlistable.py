@@ -69,6 +69,13 @@ def test_select_docs_ignores_an_unlistable_directory_the_exclude_list_drops(tmp_
         assert _names(root, ["docs/**/*.md"], ["docs/sub/**"]) == ["top.md"]
 
 
+def test_select_docs_refuses_a_directory_the_exclude_list_drops_without_the_files_below_it(tmp_path: Path):
+    root = _docs(tmp_path)
+    assert _names(root, ["docs/**/*.md"], ["docs/[s]ub"]) == ["a.md", "top.md", "x.md"]
+    with unlistable(root / "docs/sub"), pytest.raises(DocSelectionError, match=r"cannot list .*docs/sub"):
+        select_docs(root, {"include": ["docs/**/*.md"], "exclude": ["docs/[s]ub"]})
+
+
 def test_select_docs_does_not_list_a_path_the_pattern_only_names(tmp_path: Path):
     root = _docs(tmp_path)
     with unlistable(root / "docs/sub"):

@@ -54,6 +54,22 @@ def test_provenance_refuses_a_directory_above_the_skills_that_cannot_be_listed(
     assert capsys.readouterr().out == ""
 
 
+@pytest.mark.parametrize("manifest", [False, True])
+@pytest.mark.parametrize("kind", ["directory", "dangling link"])
+def test_provenance_refuses_an_unlistable_folder_whose_skill_md_is_no_file(
+        tmp_path: Path, capsys: pytest.CaptureFixture[str], manifest: bool, kind: str):
+    root = _root(tmp_path, {"a/SKILL.md": FRONTMATTER, "sub/x/SKILL.md": FRONTMATTER})
+    if kind == "directory":
+        (root / "sub/SKILL.md").mkdir()
+    else:
+        (root / "sub/SKILL.md").symlink_to("nowhere")
+    if manifest:
+        (root / "skills.yaml").write_text("skills:\n  - name: demo\n    catalog_path: a\n", encoding="utf-8")
+    with unlistable(root / "sub"), pytest.raises(InputError, match=r"--root: .*root/sub cannot be listed"):
+        _provenance(tmp_path, root, capsys)
+    assert capsys.readouterr().out == ""
+
+
 def test_provenance_keeps_a_skill_whose_own_folder_cannot_be_listed(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
     root = _root(tmp_path, {"a/SKILL.md": FRONTMATTER, "a/references/r.md": "r"})
     with unlistable(root / "a/references"):

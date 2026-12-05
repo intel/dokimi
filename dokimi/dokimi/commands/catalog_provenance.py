@@ -83,10 +83,13 @@ def _skill_file(entry, root: Path) -> Path | None:
 
 
 def _holds_skill_file(folder: Path) -> bool:
-    """Whether ``folder/SKILL.md`` is there; a folder that cannot even be searched (mode 000) holds none we can load."""
+    """Whether ``folder/SKILL.md`` is a file; a folder that cannot even be searched (mode 000) holds none we can load.
+
+    A directory or a dangling link named ``SKILL.md`` is no file for :func:`_skill_file`, so it hides the skills beside it.
+    """
     skill_file = folder / "SKILL.md"
     try:
-        return skill_file.exists() or skill_file.is_symlink()
+        return skill_file.is_file()
     except OSError:
         return False
 
