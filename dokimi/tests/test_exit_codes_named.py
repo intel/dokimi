@@ -1,11 +1,11 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""Every exit code of the package is a name from dokimi/exit_codes.py, the one table (R6-7).
+"""Check that process exit statuses in the package are named (R6-7).
 
 ``sys.exit(2)`` and ``sys.exit(EXIT_USAGE)`` end the process the same way, but only the name says what
-the 2 means, and a renumbering of the table would not reach a literal. The scan reads the AST, so a
-comment or a string that mentions a number is not a site.
+the 2 means. Commands share ``dokimi.exit_codes`` and standalone scripts define their statuses
+locally. The AST scan checks exit calls and the local entry points that supply their statuses.
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.exit_site_scan import status_exit_calls
+from tests.exit_site_scan import exit_status_sites
 
 PACKAGE = Path(__file__).resolve().parents[1] / "dokimi"
 TABLE = PACKAGE / "exit_codes.py"
@@ -30,20 +30,20 @@ def _int_codes(node: ast.AST) -> list[int]:
     return []
 
 
-def _status_arguments(call: ast.Call) -> list[ast.expr]:
-    return call.args[:1] + [keyword.value for keyword in call.keywords if keyword.arg == "status"]
-
-
 def literal_exit_sites(path: Path) -> list[int]:
     """The line of each process exit whose code is an integer literal, bare or as an arm of a conditional.
 
     A helper that ends the process with its ``code=`` argument (``save_artifact_or_exit``) counts too.
+    For a local function returning the status to an exit call, the conventional success return of 0 is allowed.
     """
     tree = ast.parse(path.read_text(encoding="utf-8"))
-    lines = [node.lineno for node in status_exit_calls(tree)
-             if any(_int_codes(status) for status in _status_arguments(node))]
-    lines += [node.lineno for node in ast.walk(tree)
-              if isinstance(node, ast.Call) and any(k.arg == "code" and _int_codes(k.value) for k in node.keywords)]
+    lines = set()
+    for call, statuses, returns in exit_status_sites(tree):
+        if any(_int_codes(status) for status in statuses):
+            lines.add(call.lineno)
+        lines.update(result.lineno for result in returns if result.value is not None and any(_int_codes(result.value)))
+    lines.update(node.lineno for node in ast.walk(tree)
+                 if isinstance(node, ast.Call) and any(k.arg == "code" and _int_codes(k.value) for k in node.keywords))
     return sorted(lines)
 
 
@@ -72,6 +72,39 @@ def test_literal_exit_sites_reads_argparse_status_keyword(tmp_path):
     assert literal_exit_sites(path) == [3]
 
 
+def test_literal_exit_sites_reads_returns_from_local_entry_point(tmp_path):
+    path = tmp_path / "script.py"
+    path.write_text(
+        "from sys import exit as bye\n"
+        "def other():\n"
+        "    return 11\n"
+        "def main():\n"
+        "    def nested():\n"
+        "        return 12\n"
+        "    if invalid_input():\n"
+        "        return 2\n"
+        "    return 1 if failed() else 0\n"
+        "if __name__ == '__main__':\n"
+        "    bye(main())\n",
+        encoding="utf-8",
+    )
+    assert literal_exit_sites(path) == [8, 9]
+
+
+def test_literal_exit_sites_respects_the_entry_point_binding(tmp_path):
+    path = tmp_path / "script.py"
+    path.write_text(
+        "def main():\n"
+        "    return 2\n"
+        "def run():\n"
+        "    def main():\n"
+        "        return 0\n"
+        "    raise SystemExit(main())\n",
+        encoding="utf-8",
+    )
+    assert literal_exit_sites(path) == []
+
+
 def test_no_module_exits_with_a_literal_code():
     sites = {}
     for path in sorted(PACKAGE.rglob("*.py")):
@@ -80,7 +113,7 @@ def test_no_module_exits_with_a_literal_code():
         lines = literal_exit_sites(path)
         if lines:
             sites[str(path.relative_to(PACKAGE.parent))] = lines
-    assert sites == {}, "exit with a name from dokimi/exit_codes.py, not a number: " + repr(sites)
+    assert sites == {}, "use a named exit status: " + repr(sites)
 
 
 def test_the_error_code_table_names_its_exit_codes():

@@ -160,7 +160,7 @@ def _shadowing_bindings(tree: ast.Module, owner: dict[int, ast.AST], table: Exit
         elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             # a def binds after its header, which the body follows; a class binds after its body has run
             at = _after(n) if isinstance(n, ast.ClassDef) else _at(n.body[0])
-            _bind(table, owner[id(n)], n.name, at, "other")
+            _bind(table, owner[id(n)], n.name, at, "other", n)
         elif isinstance(n, ast.ExceptHandler) and n.name:
             _bind(table, owner[id(n)], n.name, _at(n.body[0]), "other")
             _bind(table, owner[id(n)], n.name, _after(n), "del")  # Python clears the target when the handler ends
@@ -456,10 +456,23 @@ def may_end_process(tree: ast.Module) -> bool:
     return False
 
 
-def status_exit_calls(tree: ast.Module) -> Iterator[ast.Call]:
-    """Calls with an explicit exit-status argument, including argparse's ``parser.exit``.
+def _local_exit_returns(status: ast.expr, table: ExitTable, owner: dict[int, ast.AST]) -> Iterator[ast.Return]:
+    """Returns of a local function called directly to produce an exit status."""
+    if isinstance(status, ast.IfExp):
+        yield from _local_exit_returns(status.body, table, owner)
+        yield from _local_exit_returns(status.orelse, table, owner)
+    if not isinstance(status, ast.Call) or not isinstance(status.func, ast.Name):
+        return
+    for binding in _candidates(status.func.id, owner[id(status)], _at(status), table, owner):
+        if binding is not None and isinstance(function := binding[2], ast.FunctionDef):
+            for stmt in function.body:
+                yield from (node for node in _own_nodes(stmt) if isinstance(node, ast.Return))
 
-    This also scans the module entry point and calls that construct ``SystemExit`` for a later raise.
+
+def exit_status_sites(tree: ast.Module) -> Iterator[tuple[ast.Call, list[ast.expr], set[ast.Return]]]:
+    """For each exit call, yield its status arguments and direct local functions' return statements.
+
+    Includes argparse's ``parser.exit``, module entry points and ``SystemExit`` constructors.
     """
     if not may_end_process(tree):
         return
@@ -473,7 +486,9 @@ def status_exit_calls(tree: ast.Module) -> Iterator[ast.Call]:
         if (_is_sysexit_expr(node.func, scope, _at(node), table, owner)
                 or _calls_exit(node, scope, table, owner, _STATUS_CALLS)
                 or isinstance(node.func, ast.Attribute) and node.func.attr in ("exit", "_exit")):
-            yield node
+            statuses = node.args[:1] + [keyword.value for keyword in node.keywords if keyword.arg == "status"]
+            returns = {result for status in statuses for result in _local_exit_returns(status, table, owner)}
+            yield node, statuses, returns
 
 
 def _unevaluated(tree: ast.Module, owner: dict[int, ast.AST]) -> set[int]:
