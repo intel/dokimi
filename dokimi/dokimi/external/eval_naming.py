@@ -61,7 +61,28 @@ def names_skill(text: str, name: str) -> bool:
 
 _VERBS = r"use|using|invoke|invoking|run|apply|applying|call|load|with|via|through"
 _VERB = rf"(?:please\s+)?(?:{_VERBS})"
-_CONNECTOR = r"(?:to|in\s+order\s+to|and|for)\b"
+_CONNECTOR = r"(?:to|in\s+order\s+to|and(?:\s+then)?|for)\b"
+_FILLER = r"(?:[,;.]\s*|\b(?:first|then|next|also|now)\b[\s,]*)"
+
+
+def _unstrippable(text: str, mention: str) -> bool:
+    """Whether removing the invocation would invert or break the request, so it is left as written.
+
+    ``Do not use $x for this`` and ``without using $x`` ask for the opposite of an invocation;
+    ``First, run $x on the log`` leaves ``on the log`` with no verb. Such a prompt keeps its name,
+    so ``derive`` counts it as still naming the skill for the author to edit by hand.
+    """
+    negated = rf"(?:\bnot|\bnever|\bwithout|n't)\s+(?:(?:please|ever|just)\s+)?(?:(?:{_VERBS})\s+)?(?:the\s+)?{mention}"
+    orphaned = rf"{_FILLER}(?:{_VERBS})\s+(?:the\s+)?{mention}\s+(?:on|against|over)\b"
+    return any(re.search(rx, text, re.IGNORECASE) for rx in (negated, orphaned))
+
+
+def _drop_tail(match: "re.Match[str]", text: str) -> str:
+    """Replacement for a removed ``use $x``: nothing, but a sentence end the removal doubled goes too."""
+    before, after = text[:match.start()][-1:], text[match.end():][:1]
+    if before in (".", "!", "?") and after == "." and text[match.end():][1:2] in ("", " ", "\n"):
+        return "\0"  # marker for the doubled stop; removed below
+    return ""
 
 
 def strip_skill_name(text: str, name: str) -> str:
@@ -69,15 +90,19 @@ def strip_skill_name(text: str, name: str) -> str:
 
     ``Use $my-skill to add a test`` -> ``Add a test``; ``Fix the build using the my-skill skill.``
     -> ``Fix the build.``; ``Can you use $my-skill to fix it?`` -> ``Can you fix it?``. The
-    connector after the invocation (``to``, ``and``, ``for``) goes with it.
+    connector after the invocation (``to``, ``and``, ``for``) goes with it. A negated invocation
+    (``Do not use $x``) or one whose object would be orphaned (``First, run $x on the log``) is
+    returned as written, still naming the skill.
     """
     mention = _mention(name)
+    if _unstrippable(text, mention):
+        return text.strip()
     lead = rf"^\s*{_VERB}\s+(?:the\s+)?{mention}\s*(?:{_CONNECTOR}\s*|[,:;.-]\s*|$)"
     out = re.sub(lead, "", text, flags=re.IGNORECASE)  # anchored at ^: one match at most
     tail = rf"[\s,]*\b(?:{_VERBS})\s+(?:the\s+)?{mention}(?:\s+{_CONNECTOR})?"
-    out = re.sub(tail, "", out, flags=re.IGNORECASE)
+    out = re.sub(tail, lambda m: _drop_tail(m, out), out, flags=re.IGNORECASE).replace("\0.", "")
     out = re.sub(rf"(?:the\s+)?{mention}", "", out, flags=re.IGNORECASE)
-    out = re.sub(r"\s+([,.;:!?])", r"\1", re.sub(r"[ \t]{2,}", " ", out)).strip(" ,;:-")
+    out = re.sub(r"\s+([,;:!?]|\.(?![.\w/]))", r"\1", re.sub(r"[ \t]{2,}", " ", out)).strip(" ,;:-")
     if not any(ch.isalnum() for ch in out):  # only punctuation left (``Use $x!``): no request remains
         return ""
     return out[:1].upper() + out[1:]

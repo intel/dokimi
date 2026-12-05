@@ -231,3 +231,37 @@ def test_catalog_check_skips_a_symlinked_or_oversized_evals_file_and_a_hidden_sk
     skill_md.write_text(skill_md.read_text(encoding="utf-8").replace(
         "---\n\n# B", "disable-model-invocation: true\n---\n\n# B"), encoding="utf-8")
     assert _codes(hidden) == []
+
+
+@pytest.mark.parametrize("prompt", [
+    "Do not use $sycl-build-debug for this; just fix the typo",
+    "Fix it without using the sycl-build-debug skill",
+    "Don't use $sycl-build-debug here",
+    "First, run $sycl-build-debug on the log, then fix the error",
+])
+def test_an_invocation_that_cannot_be_stripped_cleanly_is_left_named(prompt, tmp_path, capsys):
+    assert strip_skill_name(prompt, "sycl-build-debug") == prompt
+    queries, out = _derive(tmp_path, capsys, _skill(tmp_path, [prompt]))
+    assert queries[0]["text"] == prompt
+    assert json.loads(out.split("\nwarning")[0])["still_named"] == 1
+
+
+@pytest.mark.parametrize("prompt, expected", [
+    ("Fix the build. Use $sycl-build-debug.", "Fix the build."),
+    ("Is the build broken? Use $sycl-build-debug.", "Is the build broken?"),
+    ("Use $sycl-build-debug and then fix the build", "Fix the build"),
+])
+def test_strip_leaves_no_doubled_punctuation_or_dangling_then(prompt, expected):
+    assert strip_skill_name(prompt, "sycl-build-debug") == expected
+
+
+def test_strip_keeps_dot_dot_paths_inside_the_task():
+    prompt = "Use $sycl-build-debug to run `cd ..` and inspect `../src`"
+    assert strip_skill_name(prompt, "sycl-build-debug") == "Run `cd ..` and inspect `../src`"
+
+
+def test_strip_keeps_a_git_revision_range_inside_the_task():
+    prompt = "Use $sycl-build-debug to run `git log main.. --oneline`"
+    assert strip_skill_name(prompt, "sycl-build-debug") == "Run `git log main.. --oneline`"
+    assert strip_skill_name("Fix it. Use $sycl-build-debug. Then run `git diff a..b`",
+                            "sycl-build-debug") == "Fix it. Then run `git diff a..b`"
