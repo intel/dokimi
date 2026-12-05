@@ -21,6 +21,7 @@ from dokimi.context.consistency import (_cv, apply_outcomes, check_contract, jsd
 from dokimi.context.shell import program as _program
 from dokimi.files import InputError
 from dokimi.context.shell import written as _written
+from tests import deep_yaml
 
 
 def _trace(*steps, ok=True, turns=None):
@@ -440,7 +441,7 @@ def test_cli_refuses_malformed_files_cleanly(tmp_path, flag, content):
     assert str(f) in str(exc.value)
 
 
-@pytest.mark.parametrize("content", ["a: 2026-99-99\n", "[" * 100000], ids=["bad-date", "deep"])
+@pytest.mark.parametrize("content", ["a: 2026-99-99\n", deep_yaml.OPEN], ids=["bad-date", "deep"])
 def test_cli_names_a_contract_whose_yaml_does_not_load(tmp_path, content):
     (tmp_path / "t.jsonl").write_text(_trace(READ))
     f = tmp_path / "c.yaml"
