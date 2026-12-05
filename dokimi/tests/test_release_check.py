@@ -271,6 +271,27 @@ def test_retirement_does_not_accept_successor_hidden_by_inline_markdown(tmp_path
     assert checks(spec, tmp_path, runner=run)["actions"]["2"] == "PASS"
 
 
+@pytest.mark.parametrize("tag", ["aside", "header"])
+def test_retirement_requires_the_banner_in_the_html_opening(tmp_path, spec, tag):
+    spec.pop("quickstart")
+    spec["retirements"][0]["docs"] = "old.html"
+    page = tmp_path / "old.html"
+    banner = "This project is deprecated, use new-package."
+
+    def run(argv, **kwargs):
+        warning = b"DeprecationWarning: Use new-package instead\n" if "-W" in argv else b""
+        return process.Completed(tuple(map(str, argv)), 0, stderr_bytes=warning)
+
+    page.write_text(
+        f'<title>Old package</title><body><{tag} class="md-banner"><p>{banner}</p></{tag}>'
+        '<main><p>Old intro.</p></main></body>', encoding="utf-8",
+    )
+    assert checks(spec, tmp_path, runner=run)["actions"]["2"] == "FAIL"
+
+    page.write_text(f"<title>Old package</title><body><main><p>{banner}</p></main></body>", encoding="utf-8")
+    assert checks(spec, tmp_path, runner=run)["actions"]["2"] == "PASS"
+
+
 def test_markdown_page_lead_keeps_literal_html_in_code_and_escaped_text():
     page = "# Quick start\n\n`<span hidden>literal</span>` and \\<span hidden>escaped\\</span>"
     assert page_lead(page) == ("Quick start", "<span hidden>literal</span> and <span hidden>escaped</span>")

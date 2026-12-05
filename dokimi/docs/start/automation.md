@@ -72,8 +72,9 @@ these fields. Relative source paths are relative to the specification.
   project status, the opening text on both pages and a clean import of the
   pinned final version. Set `simple_api` to read an alternate Simple API
   response. The banner check reads the title and the first five visible
-  Markdown text lines or HTML text blocks. An empty list explicitly
-  declares no retirements.
+  Markdown text lines or HTML text blocks. Place the retirement banner in the
+  main page body. A theme announcement in the header or sidebar falls outside
+  the check. An empty list explicitly declares no retirements.
 - `listings` names the checked listings by `id` and `source`. Set `fields`
   to exact dotted JSON values or `contains` to the expected text on that
   listing. Include PyPI, conda-forge, Docker Hub, Hugging Face, GitHub and
