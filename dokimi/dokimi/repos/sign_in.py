@@ -18,6 +18,7 @@ is one real model call. ``DOKIMI_NO_PREFLIGHT=1`` skips it.
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 from dokimi import process
@@ -138,8 +139,11 @@ def check_container_signed_in(ctx, opts, task, work) -> float:
     try:  # `_eval` stays in the batch: the carried login must not
         opts.profile.write_config(run_dir / "config", {"config_dir": CONFIG_DIR, "support_dir": SUPPORT_DIR})
         result = ctx.runner.run(spec, stdout=out, stderr=err, timeout_s=min(TIMEOUT_SEC, opts.timeout_s))
-    finally:
-        drop_login(opts.profile, run_dir / "config")
+    finally:  # a failed write-back must not cost the finished call its charge: it is reported, not raised
+        try:
+            drop_login(opts.profile, run_dir / "config")
+        except OSError as exc:
+            print(f"warning: the carried login could not be written back or removed: {exc}", file=sys.stderr)
     stdout = out.read_text(encoding="utf-8", errors="replace") if out.exists() else ""
     stderr = err.read_text(encoding="utf-8", errors="replace") if err.exists() else ""
     transcript = convert(opts.profile.trace, stdout)

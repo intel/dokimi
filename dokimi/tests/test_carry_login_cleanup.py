@@ -6,6 +6,7 @@ write-back that fails after the agent ran (no LLM)."""
 
 from __future__ import annotations
 
+import json
 import os
 
 import pytest
@@ -131,3 +132,18 @@ def test_a_refreshed_copy_that_cannot_be_read_is_reported_not_swallowed(tmp_path
     with pytest.raises(PermissionError):
         drop_login(profile, run_home)
     assert not (run_home / "auth.json").exists()  # still removed: the login must not stay in a kept dir
+
+
+def test_a_failed_login_write_back_keeps_the_preflight_charge(tmp_path, monkeypatch, capsys):
+    stdout = "\n".join(json.dumps(e) for e in (
+        {"type": "system", "subtype": "init", "model": "m", "cwd": "."},
+        {"type": "result", "subtype": "success", "is_error": False, "num_turns": 1, "result": "ok",
+         "total_cost_usd": 0.04}))
+    ctx, opts, _ = _container_case(tmp_path, monkeypatch, stdout, rc=0)
+
+    def failing(profile, config_dir):
+        raise OSError("read-only login directory")
+
+    monkeypatch.setattr("dokimi.repos.sign_in.drop_login", failing)
+    assert check_container_signed_in(ctx, opts, object(), tmp_path / "_eval") == pytest.approx(0.04)
+    assert "read-only login directory" in capsys.readouterr().err
