@@ -42,13 +42,14 @@ def test_provenance_of_a_listable_root_gives_one_row_per_skill(tmp_path: Path, c
     assert _provenance(tmp_path, root, capsys) == ["a", "sub/x"]
 
 
+@pytest.mark.parametrize("mode", [0o111, 0o000])
 @pytest.mark.parametrize("manifest", [False, True])
 def test_provenance_refuses_a_directory_above_the_skills_that_cannot_be_listed(
-        tmp_path: Path, capsys: pytest.CaptureFixture[str], manifest: bool):
+        tmp_path: Path, capsys: pytest.CaptureFixture[str], manifest: bool, mode: int):
     root = _root(tmp_path, {"a/SKILL.md": FRONTMATTER, "sub/x/SKILL.md": FRONTMATTER})
     if manifest:
         (root / "skills.yaml").write_text("skills:\n  - name: demo\n    catalog_path: a\n", encoding="utf-8")
-    with unlistable(root / "sub"), pytest.raises(InputError, match=r"--root: .*root/sub cannot be listed"):
+    with unlistable(root / "sub", mode), pytest.raises(InputError, match=r"--root: .*root/sub cannot be listed"):
         _provenance(tmp_path, root, capsys)
     assert capsys.readouterr().out == ""
 

@@ -140,14 +140,15 @@ def check_skill(skill_dir: Path) -> str:
     return skill.name
 
 
-def _refuse_unlisted(exc: OSError) -> None:
+def _refuse_unlisted(exc: OSError, skill_dir: Path) -> None:
     """``os.walk``'s ``onerror`` and the loop check's: a folder that cannot be listed is a ``ValueError`` (#1479).
 
     A link in it would go unchecked, and the copy would then fail on it with a ``shutil.Error``. A folder
-    :func:`load_skill` refuses (any but a dot-named, vendored or ``__pycache__`` one) is left to it, which names it.
+    :func:`load_skill` refuses (not under a dot-named, vendored or ``__pycache__`` one it leaves out) is left to it.
     """
     folder = Path(str(exc.filename))
-    if _not_listed_as_resource(folder):
+    inside = [folder, *folder.parents][:len(folder.relative_to(skill_dir).parts)]  # up to the skill, not above it
+    if any(_not_listed_as_resource(p) for p in inside):
         raise ValueError(f"skill folder {folder} cannot be listed ({exc.strerror}), "
                          "so the links in it are not checked and the copy would fail")
 
@@ -161,7 +162,7 @@ def _check_links(skill_dir: Path) -> None:
     the checkout into itself until ``ELOOP``.
     """
     root = skill_dir.resolve()
-    for dirpath, dirnames, filenames in os.walk(skill_dir, onerror=_refuse_unlisted):  # does not descend into links
+    for dirpath, dirnames, filenames in os.walk(skill_dir, onerror=lambda exc: _refuse_unlisted(exc, skill_dir)):  # does not descend into links
         here = Path(dirpath)
         if here == skill_dir:  # the top-level evals/ is not copied, see build_plugin
             dirnames[:] = [d for d in dirnames if d != "evals"]
@@ -197,7 +198,7 @@ def _check_link_loops(skill_dir: Path, root: Path) -> None:
                 children = [Path(e.path) for e in entries if e.is_dir()
                             and not (directory == skill_dir and e.name == "evals")]
         except OSError as exc:
-            _refuse_unlisted(exc)
+            _refuse_unlisted(exc, skill_dir)
             return  # one load_skill refuses next, naming it
         for child in children:
             target = child.resolve()

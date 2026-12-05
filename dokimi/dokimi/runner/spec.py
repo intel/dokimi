@@ -186,30 +186,64 @@ def _refuse_unlistable(root: Path, pattern: str, exclude: list[str]) -> None:
     """Raise :class:`DocSelectionError` for a directory the include ``pattern`` has to list and cannot (#1383).
 
     ``Path.glob`` skips such a directory, so the documents under it would be missing from a set that is then
-    counted against ``min_docs``. A directory the exclude list drops, one no match can lie under, and a path that is
-    not there are not listed by the pattern, so they are not errors.
+    counted against ``min_docs``. Only a directory a wildcard part lists is an error: one the exclude list drops, one
+    outside ``root``, one only named (a literal part, however it is reached) and a path that is not there are not.
     """
-    pattern_parts = Path(pattern).parts
-    base = _literal_prefix(root, pattern)
-    if len(base.parts) >= len(pattern_parts):  # no wildcard left: the pattern names a path and lists nothing
-        return
-    top = root / base
-    if top.is_symlink():
+    root_resolved = root.resolve()
+    seen: set[tuple[Path, tuple[str, ...]]] = set()
+
+    def walk(directory: Path, parts: tuple[str, ...]) -> None:
         try:
-            if not top.resolve().is_relative_to(root.resolve()):
-                return  # never selected: _outside_links names it
-        except (RuntimeError, OSError):  # a loop of links: it leads nowhere, so nothing is walked
+            real = directory.resolve()
+        except (RuntimeError, OSError):  # a loop of links leads nowhere
             return
+        # mutation-ok[drop-clause]: ``seen`` only keeps ``**/**`` from walking a directory twice
+        if not real.is_relative_to(root_resolved) or (real, parts) in seen:  # outside: never selected
+            return
+        seen.add((real, parts))  # mutation-ok[delete-statement]: see above
+        if real != root_resolved and _is_excluded(real.relative_to(root_resolved).as_posix(), exclude):
+            return
+        for child, remaining in _next_steps(directory, parts):
+            walk(child, remaining)
 
-    def unlistable(exc: OSError) -> None:
-        if exc.errno not in (errno.ENOENT, errno.ENOTDIR, errno.ELOOP):  # a path that is not there lists nothing
-            raise DocSelectionError(f"cannot list {exc.filename}: {exc.strerror}") from exc
+    walk(root, Path(pattern).parts)
 
-    for here, dirs, _files in os.walk(top, onerror=unlistable):
-        for d in list(dirs):
-            rel = (Path(here) / d).relative_to(root)
-            if _is_excluded(rel.as_posix(), exclude) or not _could_match(rel.parts, pattern_parts):
-                dirs.remove(d)
+
+def _next_steps(directory: Path, parts: tuple[str, ...]) -> list[tuple[Path, tuple[str, ...]]]:
+    """Where ``Path.glob`` goes from ``directory`` with ``parts``: a name is entered, a wildcard lists, ``**`` skips links."""
+    head, rest = parts[0], parts[1:]
+    recursive = head == "**"
+    if not any(c in head for c in "*?["):  # ``**`` has a ``*``
+        return [(directory / head, rest)] if rest else []  # the last name is looked up, not listed
+    steps = []
+    for entry in _scan(directory):
+        if recursive and _is_dir(entry, follow_symlinks=False):
+            steps.append((Path(entry.path), parts))
+        elif not recursive and rest and fnmatch.fnmatch(entry.name, head) and _is_dir(entry):
+            steps.append((Path(entry.path), rest))
+    # mutation-ok[drop-clause]: a wildcard part walking its own directory again lists only what it listed already
+    if recursive and rest:  # ``**`` also matches no directory
+        steps.append((directory, rest))
+    return steps
+
+
+def _scan(directory: Path) -> list[os.DirEntry[str]]:
+    """The entries of ``directory``; none for a path that is not there, :class:`DocSelectionError` if it cannot be listed."""
+    try:
+        with os.scandir(directory) as entries:
+            return list(entries)
+    except OSError as exc:
+        if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.ELOOP):
+            return []
+        raise DocSelectionError(f"cannot list {exc.filename}: {exc.strerror}") from exc
+
+
+def _is_dir(entry: os.DirEntry[str], follow_symlinks: bool = True) -> bool:
+    """``entry.is_dir``, false for a link whose target cannot be reached (``Path.glob`` leaves it out too)."""
+    try:
+        return entry.is_dir(follow_symlinks=follow_symlinks)
+    except OSError:
+        return False  # mutation-ok[return-none]: None is as false as False
 
 
 def select_docs(root: Path, manifest: dict) -> list[Path]:

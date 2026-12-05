@@ -26,7 +26,7 @@ def _skill_with_link_out(tmp_path: Path, folder: str) -> Path:
     outside = tmp_path / "outside.txt"
     outside.write_text("x", encoding="utf-8")
     skill = _skill(tmp_path / "skill", {})
-    (skill / folder).mkdir()
+    (skill / folder).mkdir(parents=True)
     try:
         (skill / folder / "link.txt").symlink_to(outside)
     except (OSError, NotImplementedError):
@@ -38,6 +38,18 @@ def _skill_with_link_out(tmp_path: Path, folder: str) -> Path:
 def test_check_skill_refuses_a_hidden_or_vendored_folder_it_cannot_list(tmp_path: Path, folder: str):
     skill = _skill_with_link_out(tmp_path, folder)
     with unlistable(skill / folder), pytest.raises(ValueError, match=rf"skill folder .*{folder} cannot be listed \(\S.*\), so the links"):
+        check_skill(skill)
+
+
+def test_check_skill_refuses_a_folder_below_pycache_it_cannot_list(tmp_path: Path):
+    skill = _skill_with_link_out(tmp_path, "__pycache__/sub")
+    with unlistable(skill / "__pycache__/sub"), pytest.raises(ValueError, match=r"skill folder .*sub cannot be listed"):
+        check_skill(skill)
+
+
+def test_check_skill_leaves_a_folder_below_a_listable_hidden_one_to_load_skill(tmp_path: Path):
+    skill = _skill_with_link_out(tmp_path, ".h/sub")
+    with unlistable(skill / ".h/sub"), pytest.raises(ValueError, match="cannot load skill.*sub"):
         check_skill(skill)
 
 

@@ -82,6 +82,15 @@ def _skill_file(entry, root: Path) -> Path | None:
     return path
 
 
+def _holds_skill_file(folder: Path) -> bool:
+    """Whether ``folder/SKILL.md`` is there; a folder that cannot even be searched (mode 000) holds none we can load."""
+    skill_file = folder / "SKILL.md"
+    try:
+        return skill_file.exists() or skill_file.is_symlink()
+    except OSError:
+        return False
+
+
 def _refuse_unlisted(entries: list) -> None:
     """Refuse the scan's error row of a directory above the skills that cannot be listed (#1480).
 
@@ -90,8 +99,7 @@ def _refuse_unlisted(entries: list) -> None:
     """
     for entry in entries:
         folder = entry.path
-        if entry.unlisted and entry.error and folder is not None and folder.is_dir() \
-                and not (folder / "SKILL.md").exists() and not (folder / "SKILL.md").is_symlink():
+        if entry.unlisted and entry.error and folder is not None and folder.is_dir() and not _holds_skill_file(folder):
             raise InputError(f"--root: {entry.error}")
 
 
