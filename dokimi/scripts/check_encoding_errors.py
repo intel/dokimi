@@ -23,7 +23,8 @@ Name the handler by use:
 * ``errors="strict"`` where the raise is the guard, because a caller catches the
   ``UnicodeEncodeError`` and turns it into a refusal, a row or a note.
 
-Not covered: an encode through a helper, ``bytes(text, "utf-8")``, an encoding that is not a string
+A literal ``*(...)``, ``*[...]`` or ``**{"key": ...}`` is read as the arguments it holds. Not covered: a ``*`` or
+``**`` of anything else (``**options``), an encode through a helper, ``bytes(text, "utf-8")``, an encoding that is not a string
 literal, other codecs, and the decoding side. There is no baseline file and no waiver::
 
     python scripts/check_encoding_errors.py [PATH ...]   # default: the dokimi package; exit 1 on a finding
@@ -74,16 +75,37 @@ def _arg(call: ast.Call, index: int, name: str) -> ast.expr | None:
     return None
 
 
-def _has_star(call: ast.Call) -> bool:
-    return any(isinstance(a, ast.Starred) for a in call.args) or any(
-        kw.arg is None for kw in call.keywords
-    )
+def _unpacked(call: ast.Call) -> ast.Call | None:
+    """The call with each literal ``*(a, b)`` and ``**{"k": v}`` written out; None when a pack is not a literal."""
+    args: list[ast.expr] = []
+    for arg in call.args:
+        if not isinstance(arg, ast.Starred):
+            args.append(arg)
+        elif isinstance(arg.value, (ast.Tuple, ast.List)) and not any(isinstance(e, ast.Starred) for e in arg.value.elts):
+            args.extend(arg.value.elts)
+        else:
+            return None
+    keywords: list[ast.keyword] = []
+    for kw in call.keywords:
+        if kw.arg is not None:
+            keywords.append(kw)
+        elif isinstance(kw.value, ast.Dict) and all(
+            isinstance(k, ast.Constant) and isinstance(k.value, str) for k in kw.value.keys
+        ):
+            keywords.extend(
+                ast.keyword(arg=k.value, value=v) for k, v in zip(kw.value.keys, kw.value.values, strict=True)  # type: ignore[union-attr]
+            )
+        else:
+            return None
+    return ast.Call(func=call.func, args=args, keywords=keywords)
 
 
 def _flagged(call: ast.Call) -> bool:
     func = call.func
-    if _has_star(call):
+    unpacked = _unpacked(call)
+    if unpacked is None:
         return False
+    call = unpacked
     if isinstance(func, ast.Attribute):
         if func.attr == "encode":
             if _arg(call, 1, "errors") is not None:

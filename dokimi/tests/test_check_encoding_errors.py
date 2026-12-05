@@ -32,6 +32,10 @@ FLAGGED = [
     'path.open(mode="w+", encoding="utf-8")',
     'open(path, "w", -1, "utf-8")',
     'path.open("w", -1, "utf-8")',
+    'text.encode("utf-8", **{})',
+    'path.write_text(text, encoding="utf-8", **{"newline": "\\n"})',
+    'path.write_text(text, *("utf-8",))',
+    'open(path, *["w"], encoding="utf-8")',
 ]
 
 PASSING = [
@@ -55,6 +59,11 @@ PASSING = [
     'open(path, "wb")',
     'path.open(encoding="utf-8")',
     'open(path, "w", encoding="latin-1")',
+    'text.encode("utf-8", **{"errors": "replace"})',
+    'path.write_text(text, "utf-8", *("replace",))',
+    'text.encode("utf-8", **options)',
+    'text.encode(*args)',
+    'text.encode("utf-8", **{**options})',
 ]
 
 
@@ -69,7 +78,8 @@ def _check(tmp_path: Path, call: str, capsys: pytest.CaptureFixture[str]) -> tup
 def test_a_utf8_encode_or_write_with_no_errors_is_flagged_with_its_line(tmp_path, capsys, call):
     code, lines = _check(tmp_path, call, capsys)
     assert code == 1
-    assert lines[0] == f"{tmp_path / 'module.py'}:2: {ast.unparse(ast.parse(call, mode='eval').body)}"
+    shown = cee._shown(tmp_path / "module.py")  # as_posix: forward slashes on Windows too
+    assert lines[0] == f"{shown}:2: {ast.unparse(ast.parse(call, mode='eval').body)}"
     assert "1 encode or write without errors=" in lines[-1]
 
 
@@ -91,7 +101,7 @@ def test_every_finding_of_a_file_is_listed_in_line_order(tmp_path, capsys):
     source.write_text('b = "x".encode()\n\n\npath.write_text(b, encoding="utf-8")\n', encoding="utf-8")
     assert cee.main([str(source)]) == 1
     lines = capsys.readouterr().out.splitlines()
-    assert [line.split(":")[1] for line in lines[:-1]] == ["1", "4"]
+    assert [line.rsplit(":", 2)[1] for line in lines[:-1]] == ["1", "4"]  # a drive prefix `C:` holds a colon too
     assert "2 encode or write without errors=" in lines[-1]
 
 

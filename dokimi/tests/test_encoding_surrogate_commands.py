@@ -133,6 +133,13 @@ def test_a_profile_config_file_that_is_valid_text_still_loads(tmp_path):
     assert profile.config_files == {"x.json": "café"}
 
 
+def test_a_profile_config_file_with_a_surrogate_pair_loads_and_is_written_as_the_character(tmp_path):
+    """A YAML "\\ud83d\\ude00" escape is one character, not a lone surrogate: it loads and `write_config` writes it (#1617)."""
+    profile = load_profile(_profile_with_config(tmp_path, '"\\ud83d\\ude00"'))
+    assert profile.write_config(tmp_path / "cfg", {"config_dir": "c", "support_dir": "s"}) == ["x.json"]
+    assert (tmp_path / "cfg" / "x.json").read_bytes() == "😀".encode()
+
+
 def test_repo_reach_exits_2_naming_the_config_file_with_a_lone_surrogate(tmp_path, capsys):
     """#1617, `repo reach --harness` row; docs/repo-evaluation-contract.md: exit 2 in `repo reach`."""
     path = _profile_with_config(tmp_path, '"\\ud800"')
