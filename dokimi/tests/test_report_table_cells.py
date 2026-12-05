@@ -7,9 +7,12 @@ from __future__ import annotations
 
 import re
 
+import pytest
+from markdown_it import MarkdownIt
+
 from dokimi.report.generator import ReportGenerator
 
-_UNESCAPED_PIPE = re.compile(r"(?<!\\)\|")
+_UNESCAPED_PIPE = re.compile(r"(?<!\\)(?:\\\\)*\|")
 
 
 def _tables(md: str) -> list[list[str]]:
@@ -52,6 +55,34 @@ def test_question_text_and_topic_with_pipe_and_newline_keep_every_row_whole():
 
     assert r"How is a\|b split across lines?" in md
     assert r"ranges\|x" in md
+
+
+@pytest.mark.parametrize("topic", [r"a\|b", r"a\\|b"])
+def test_backslashes_before_a_pipe_keep_the_topic_and_scores_in_their_cells(topic: str):
+    md = _report("question with a topic", topic)
+    html = MarkdownIt("commonmark").enable("table").render(md)
+
+    assert (
+        f"<td>{topic} / expert</td>\n"
+        "<td>1</td>\n"
+        "<td>79.0</td>\n"
+        "<td>60.0</td>\n"
+        "<td><strong>+19.0</strong></td>"
+    ) in html
+    row = next(line for line in md.splitlines() if "/ expert | 1 | 79.0" in line)
+    assert len(_UNESCAPED_PIPE.findall(row)) == 6, row
+
+
+@pytest.mark.parametrize(("source", "rendered"), [
+    (r"`a\|b` with a\|b", r"<code>a\|b</code> with a\|b"),
+    (r"``a` \|b``", r"<code>a` \|b</code>"),
+    (r"\`a\|b`", r"`a\|b`"),
+])
+def test_backslash_escaping_preserves_inline_code(source: str, rendered: str):
+    md = _report("question with a topic", source)
+    html = MarkdownIt("commonmark").enable("table").render(md)
+
+    assert f"<td>{rendered} / expert</td>\n<td>1</td>\n<td>79.0</td>" in html
 
 
 def test_question_id_with_pipe_is_escaped():
