@@ -116,6 +116,11 @@ def cmd_arms_run(args: argparse.Namespace) -> None:
     reps = getattr(args, "reps", 1)  # a caller that builds its own Namespace runs once
     refuse_replayed_reps(reps)
     refuse_unjudged_reps(reps, config)
+    out_json = Path(args.out_json) if args.out_json else Path(f"results/arms/{args.product}.json")
+    out_md = Path(args.out_md) if args.out_md else Path(f"results/arms/{args.product}.md")
+    if reps > 1:  # a destination known to be invalid is refused before any provider call
+        refuse_colliding_outputs(reps, out_json, out_md)
+        refuse_stale_reps(out_json, out_md)
     # Setup (inputs, arms, plugins, sampling, judge) exits 2; a failed sampling probe is a run failure (1).
     try:
         specs = _parse_arm_specs(args.arms)
@@ -131,11 +136,7 @@ def cmd_arms_run(args: argparse.Namespace) -> None:
         raise InputError(str(exc)) from exc
     except (ValueError, OSError, RecursionError) as exc:
         raise InputError(f"cannot build arms/plugins: {exc}") from exc
-    out_json = Path(args.out_json) if args.out_json else Path(f"results/arms/{args.product}.json")
-    out_md = Path(args.out_md) if args.out_md else Path(f"results/arms/{args.product}.md")
     if reps > 1:
-        refuse_colliding_outputs(reps, out_json, out_md)
-        refuse_stale_reps(out_json, out_md)
         run_reps(reps, prepared, config, questions, out_json, out_md, sys.modules[__name__])
         return
     partial = _Partial(out_json)

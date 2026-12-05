@@ -497,3 +497,29 @@ def test_an_out_md_hard_linked_to_out_is_refused_before_any_rep(monkeypatch, tmp
     with pytest.raises(InputError, match="both"):
         args.func(args)
     assert seeds == []
+
+
+def test_a_rep_that_left_the_comparison_unscored_cannot_differ():
+    unscored = _output([10] * 10)
+    for ev in unscored["evaluations"]:
+        ev["scores"]["docs"] = {"aggregate": None, "error": "judge failed"}
+    pooled = pool_reps([_output([10] * 10), _output([10] * 10), unscored], baseline_arm="baseline")
+    docs = pooled["comparisons"]["docs"]
+    assert docs["per_rep_delta"] == [10.0, 10.0, None]
+    assert docs["verdict"] == INCONCLUSIVE
+
+
+def test_stale_rep_files_are_refused_before_any_arm_is_prepared(monkeypatch, tmp_path):
+    from dokimi.files import InputError
+
+    _stub_run(monkeypatch, [])
+    import dokimi.eval.arms_run as arms_run
+
+    def prepare(*a, **k):
+        raise AssertionError("prepare_arms ran before the output check")
+
+    monkeypatch.setattr(arms_run, "prepare_arms", prepare)
+    (tmp_path / "arms.rep1.json").write_text("{}", "utf-8")
+    args = _args(tmp_path, "--reps", "2")
+    with pytest.raises(InputError):
+        args.func(args)

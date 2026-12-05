@@ -106,7 +106,7 @@ def _arm_comparison(reps: List[Dict[str, Dict[str, float]]], arm: str, baseline:
 def _verdict(cmp: Dict[str, Any], n_reps: int) -> str:
     test = cmp["test"]
     measured = [d for d in cmp["_exact"]["per_rep"] if d is not None]
-    if n_reps < 2 or len(measured) < 2 or test is None or test.get("significant_adjusted") is None:
+    if n_reps < 2 or len(measured) < n_reps or test is None or test.get("significant_adjusted") is None:
         return INCONCLUSIVE
     delta = test["exact"]["delta_mean"]
     # The pooled delta runs over question means, which can differ from the rep means when reps score different
@@ -123,7 +123,7 @@ def pool_reps(outputs: Sequence[Mapping[str, Any]], *, baseline_arm: str, correc
     the mean delta of each rep, the noise floor (the spread of those deltas, max - min), whether
     every rep and every question moved the same way, the paired sign-flip test over the
     per-question means (corrected with *correction* across the treatment arms) and a verdict
-    from :data:`VERDICTS`. A single rep, or one that is the only rep to score the comparison, is pooled too,
+    from :data:`VERDICTS`. A single rep, or a comparison that any rep left unscored, is pooled too,
     but its verdict is ``inconclusive``. ``ask`` rows are left out (see :func:`rep_scores`).
     """
     reps = [rep_scores(o) for o in outputs]
