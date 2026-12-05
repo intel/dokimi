@@ -129,7 +129,7 @@ def _host_path() -> list[str]:
         resolved = path.resolve()
         if resolved == user_scripts:
             continue
-        if any(parent in active_roots or (parent / "pyvenv.cfg").is_file() or (parent / "conda-meta").is_dir()
+        if any(parent in active_roots or (parent / "pyvenv.cfg").is_file() or (parent / "conda-meta" / "history").is_file()
                for parent in (resolved, *resolved.parents)):
             continue
         paths.append(entry)

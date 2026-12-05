@@ -549,6 +549,30 @@ def test_quickstart_does_not_pick_up_host_venv_commands(tmp_path, spec, monkeypa
     assert checks(spec, tmp_path)["actions"]["1"] == "FAIL"
 
 
+@pytest.mark.skipif(os.name == "nt" or not shutil.which("sh"), reason="requires a POSIX shell")
+@pytest.mark.parametrize(("history", "active", "expected"), [
+    (False, False, "PASS"), (True, False, "FAIL"), (False, True, "FAIL"),
+])
+def test_quickstart_keeps_host_tools_outside_conda_environments(tmp_path, spec, monkeypatch, history, active, expected):
+    root = tmp_path / "env"
+    host_bin = root / "bin"
+    metadata = root / "conda-meta"
+    host_bin.mkdir(parents=True)
+    metadata.mkdir()
+    if history:
+        (metadata / "history").touch()
+    program = host_bin / "release-helper"
+    program.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    program.chmod(0o700)
+    monkeypatch.setenv("PATH", str(host_bin) + os.pathsep + os.environ.get("PATH", ""))
+    monkeypatch.delenv("CONDA_PREFIX", raising=False)
+    if active:
+        monkeypatch.setenv("CONDA_PREFIX", str(root))
+    spec["retirements"] = []
+    (tmp_path / "guide.md").write_text("```sh\ntrue\n```\n\n```sh\nrelease-helper\n```\n", encoding="utf-8")
+    assert checks(spec, tmp_path)["actions"]["1"] == expected
+
+
 def test_retirement_install_and_import_use_the_fresh_interpreter(tmp_path, spec):
     commands = []
 
