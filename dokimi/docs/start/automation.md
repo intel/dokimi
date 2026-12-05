@@ -61,8 +61,10 @@ these fields. Relative source paths are relative to the specification.
   Run specifications that execute remote snippets on a disposable machine
   or in a container.
   Set `shell` to `sh`, `bash`, `cmd` or `powershell` if the snippets use a
-  specific shell. Commands in a pipeline or compound statement must
-  propagate failures that should fail the check.
+  specific shell. Write `cmd` snippets as commands for the Command Prompt.
+  Supply input to commands through redirection within the snippet. Commands
+  in a pipeline or compound statement must propagate failures that should
+  fail the check.
   Optional `preflight` lists the arguments of a hardware probe. Set
   `workaround` if the corresponding agent install required a command change.
 - `retirements` lists the `package`, `module`, `final_version`, `successor`,

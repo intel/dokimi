@@ -31,14 +31,9 @@ _ENV_ERROR = re.compile(
 )
 _RETIRED = re.compile(r"deprecat|retir|archiv|replac|supersed|formerly", re.I)
 _WARNING = re.compile(r"\b\w*Warning:")
-_CMD_GUARD = 'if not "%errorlevel%"=="0" exit /b %errorlevel%'
+_CMD_GUARD = 'if not "%errorlevel%"=="0" exit %errorlevel%'
 _CMD_GROUP = re.compile(r"^(?:\(|if\b|for\b|else\b)", re.I)
 _CMD_QUOTED = re.compile(r'\^.|"[^"]*"')
-_CMD_BATCH = re.compile(
-    r'^([ \t]*(?:@[ \t]*)?)(?='
-    r'(?:"[^"]+\.(?:bat|cmd)"|[^\s"@&|<>()=:][^\s"&|<>()=]*\.(?:bat|cmd))(?=$|[\s&|<>]))',
-    re.I,
-)
 _RUN_POWERSHELL = """
 $text = [IO.File]::ReadAllText('quickstart.ps1')
 $tokens = $null
@@ -145,10 +140,16 @@ def _quickstart_command(commands: list[str], workspace: Path, env: process.Env,
     phase = workspace / "quickstart-started"
     env = replace(env, set={**env.set, "DOKIMI_RELEASE_PHASE": str(phase)})
     install, quickstart = commands
+    shell_input = None
     if selected == "cmd":
-        script = workspace / "quickstart.cmd"
-        script.write_text(_cmd_script([install, '>"%DOKIMI_RELEASE_PHASE%" echo run', quickstart]), encoding="utf-8")
-        argv = ["cmd", "/d", "/s", "/c", script.name]
+        # Stdin uses interactive syntax, including single-percent FOR variables
+        # and returning from batch shims discovered through PATH/PATHEXT.
+        argv = ["cmd", "/d", "/q", "/k", "prompt $"]
+        text = _cmd_script([install, '>"%DOKIMI_RELEASE_PHASE%" echo run', quickstart])
+        try:
+            shell_input = text.encode("oem" if os.name == "nt" else "utf-8")
+        except UnicodeEncodeError as exc:
+            raise EvidenceError("INCONCLUSIVE", "cmd cannot encode the published commands in the OEM code page") from exc
     elif selected == "powershell":
         script = workspace / "quickstart.ps1"
         start = "[IO.File]::WriteAllText($env:DOKIMI_RELEASE_PHASE, 'run')"
@@ -157,7 +158,7 @@ def _quickstart_command(commands: list[str], workspace: Path, env: process.Env,
         argv = ["powershell", "-NoProfile", "-NonInteractive", "-Command", _RUN_POWERSHELL]
     else:
         argv = [selected, "-e", "-c", "\n".join([install, ': > "$DOKIMI_RELEASE_PHASE"', quickstart])]
-    result = runner(argv, cwd=workspace, env=env, timeout=600)
+    result = runner(argv, cwd=workspace, env=env, timeout=600, input=shell_input)
     if phase.is_file():
         _require_success(result, "documented quickstart", infer_environment=False)
     else:
@@ -167,13 +168,10 @@ def _quickstart_command(commands: list[str], workspace: Path, env: process.Env,
 
 def _cmd_script(commands: list[str]) -> str:
     """Check status between logical lines without interrupting continuations or groups."""
-    lines = ["@echo off"]
+    lines = []
     continued = ""
     depth = 0
     for line in "\n".join(commands).splitlines():
-        if not continued:
-            # A direct batch command needs CALL to return control to our wrapper.
-            line = _CMD_BATCH.sub(r"\1call ", line)
         lines.append(line)
         carets = len(line) - len(line.rstrip("^"))
         if carets % 2:
@@ -188,7 +186,7 @@ def _cmd_script(commands: list[str]) -> str:
             depth += 1
         if line.strip() and depth == 0:
             lines.append(_CMD_GUARD)
-    return "\n".join([*lines, ""])
+    return "\r\n".join([*lines, "exit 0", ""])
 
 
 def _require_success(result: process.Completed, name: str, *, infer_environment: bool = True) -> None:

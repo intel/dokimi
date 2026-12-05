@@ -100,7 +100,7 @@ def test_as_pasted_quickstart_preserves_shell_state(tmp_path, spec, expected):
 
 
 @pytest.mark.parametrize("shell, name, check", [
-    ("cmd", "quickstart.cmd", 'if not "%errorlevel%"=="0" exit /b %errorlevel%'),
+    ("cmd", None, 'if not "%errorlevel%"=="0" exit %errorlevel%'),
     ("powershell", "quickstart.ps1", None),
 ])
 def test_windows_quickstart_runs_both_published_snippets_in_one_shell(tmp_path, spec, shell, name, check):
@@ -114,7 +114,14 @@ def test_windows_quickstart_runs_both_published_snippets_in_one_shell(tmp_path, 
             if shell == "powershell":
                 assert "-Command" in argv and "-File" not in argv
                 assert "EndBlock.Statements" in argv[-1]
-            scripts.append((cwd / name).read_text(encoding="utf-8-sig"))
+            if name is None:
+                assert argv == ["cmd", "/d", "/q", "/k", "prompt $"]
+                source = kwargs["input"]
+                assert source.endswith(b"exit 0\r\n")
+                assert b"\n" not in source.replace(b"\r\n", b"")
+                scripts.append(source.decode("ascii").replace("\r\n", "\n"))
+            else:
+                scripts.append((cwd / name).read_text(encoding="utf-8-sig"))
         return process.Completed(tuple(argv), 0)
 
     assert checks(spec, tmp_path, runner=run)["actions"]["1"] == "PASS"
@@ -535,13 +542,18 @@ def test_windows_quickstart_stops_at_nonzero_exit(tmp_path, spec, shell):
 
 
 @pytest.mark.skipif(os.name != "nt", reason="requires a native Windows shell")
-@pytest.mark.parametrize("prefix", ["", "call "])
-def test_cmd_quickstart_returns_from_activation(tmp_path, spec, prefix):
+@pytest.mark.parametrize("activation", ["activate.bat", "call activate.bat", "activate"])
+def test_cmd_quickstart_returns_from_activation(tmp_path, spec, activation):
     spec["quickstart"]["shell"] = "cmd"
     spec["retirements"] = []
+    verb, _, name = activation.rpartition(" ")
+    activate = f"{verb} venv\\Scripts\\{name}".lstrip()
     (tmp_path / "guide.md").write_text(
-        f'```cmd\nset "VIRTUAL_ENV="\n{prefix}venv\\Scripts\\activate.bat\n```\n\n'
-        '```cmd\nif not defined VIRTUAL_ENV exit /b 4\n```\n',
+        f'```cmd\nset "VIRTUAL_ENV="\n{activate}\n'
+        '>venv\\Scripts\\release-shim.cmd echo @set "RELEASE_SHIM=ready"\nrelease-shim\n```\n\n'
+        '```cmd\nif not defined VIRTUAL_ENV exit 4\nif not "%RELEASE_SHIM%"=="ready" exit 5\n'
+        'for %i in (one two) do @echo %i>>iterations.txt\n'
+        'findstr /x one iterations.txt\nfindstr /x two iterations.txt\n```\n',
         encoding="utf-8",
     )
     assert checks(spec, tmp_path)["actions"]["1"] == "PASS"
@@ -560,13 +572,13 @@ def test_cmd_quickstart_checks_each_complete_command(tmp_path, spec):
     def run(argv, *, cwd, env, **kwargs):
         _mark_quickstart(env)
         if argv[0] == "cmd":
-            scripts.append((cwd / "quickstart.cmd").read_text(encoding="utf-8"))
+            scripts.append(kwargs["input"].decode("ascii").replace("\r\n", "\n"))
         return process.Completed(tuple(map(str, argv)), 0)
 
     assert checks(spec, tmp_path, runner=run)["actions"]["1"] == "PASS"
     [script] = scripts
     assert "first ^\nmore.bat\nif" in script
-    assert '\nif exist marker (\n  @call ".\\batch tools\\activate.CMD"\n)\nif' in script
+    assert '\nif exist marker (\n  @".\\batch tools\\activate.CMD"\n)\nif' in script
     assert "\ncall existing.bat\n" in script
     assert "\necho example.bat\n" in script
 
