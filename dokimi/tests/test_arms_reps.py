@@ -367,11 +367,12 @@ def test_each_rep_judges_with_a_fresh_context_store_and_its_own_usage(monkeypatc
     import threading
 
     judge = SimpleNamespace(_spend=Spend(), _redrawn_judgements=0, _usage_lock=threading.Lock())
-    stores, calls_at_start = [], []
+    stores, calls_at_start, redrawn_at_start = [], [], []
 
     def hook(prepared):
         stores.append(prepared.runner.judge_context)
         calls_at_start.append(judge._spend.calls)
+        redrawn_at_start.append(judge._redrawn_judgements)
         for _ in range(20):
             judge._spend.add_call(None)
         judge._redrawn_judgements += 1
@@ -380,6 +381,7 @@ def test_each_rep_judges_with_a_fresh_context_store_and_its_own_usage(monkeypatc
     args = _args(tmp_path, "--reps", "3")
     args.func(args)
     assert calls_at_start == [0, 0, 0]  # the second and third rep do not start from the earlier reps' 20 calls
+    assert redrawn_at_start == [0, 0, 0]  # the redraw count is reset too, not carried from earlier reps
     assert all(isinstance(st, JudgeContextStore) and st.mode == "arm" for st in stores)
     assert len({id(st) for st in stores}) == 3
     stores[0].put("q0", "docs", "skill A")
