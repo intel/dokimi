@@ -132,12 +132,14 @@ def copy_login(profile: HarnessProfile, config_dir: Path, environ: Mapping[str, 
     source = login_source(profile, environ) if profile.carry_login else None
     if source is None:
         return []
+    name = source.name
+    source = source.resolve()  # a link to the real file (a dotfiles repo): write back to that file, not over the link
     data = source.read_bytes()
-    target = config_dir / source.name
+    target = config_dir / name
     _write_private(target, data)
     with _LOCK:
         _COPIED[target] = (source, hashlib.sha256(data).hexdigest())
-    return [source.name]
+    return [name]
 
 
 def drop_login(profile: HarnessProfile, config_dir: Path) -> None:

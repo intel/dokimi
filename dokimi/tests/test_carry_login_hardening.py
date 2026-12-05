@@ -16,7 +16,7 @@ import yaml
 from dokimi.repos import WorkTree, load_manifest
 from dokimi.repos.batch_ledger import execution_id
 from dokimi.repos.harness_profile import load_profile
-from dokimi.repos.login_carry import LoginError, copy_login, drop_login, with_login
+from dokimi.repos.login_carry import OVERRIDES, LoginError, copy_login, drop_login, with_login
 from dokimi.repos.reach import Scenario, run_reach, scenario_env
 from dokimi.repos.skill_reach import load_catalogue, run_skill_reach
 from tests.test_repo_reach import _profile, _repo
@@ -186,6 +186,34 @@ def test_a_credential_that_wins_over_the_login_is_refused(tmp_path, harness, env
     home = _codex_home(tmp_path)
     with pytest.raises(LoginError, match="wins over"):
         with_login(load_profile(harness), {"CODEX_HOME": str(home), **environ})
+
+
+@pytest.mark.parametrize("name", OVERRIDES["CLAUDE_CONFIG_DIR"] + OVERRIDES["CODEX_HOME"])
+def test_every_listed_override_is_refused(tmp_path, name):
+    home = _codex_home(tmp_path)
+    harness = "codex" if name in OVERRIDES["CODEX_HOME"] else "claude-code"
+    profile = dataclasses.replace(load_profile(harness), env_set={name: "1"})
+    with pytest.raises(LoginError, match=name):
+        with_login(profile, {"CODEX_HOME": str(home), "CLAUDE_CODE_OAUTH_TOKEN": "t"})
+
+
+@pytest.mark.skipif(os.name != "posix", reason="symlinks")
+def test_a_refreshed_login_is_written_to_the_file_a_link_points_at(tmp_path):
+    real = tmp_path / "dotfiles"
+    real.mkdir()
+    (real / "auth.json").write_text("old", encoding="utf-8")
+    home = tmp_path / "operator-codex"
+    home.mkdir()
+    (home / "auth.json").symlink_to(real / "auth.json")
+    environ = {"CODEX_HOME": str(home)}
+    profile = with_login(load_profile("codex"), environ)
+    run_home = tmp_path / "run-home"
+    run_home.mkdir()
+    copy_login(profile, run_home, environ)
+    (run_home / "auth.json").write_text("refreshed", encoding="utf-8")
+    drop_login(profile, run_home)
+    assert (home / "auth.json").is_symlink()
+    assert (real / "auth.json").read_text(encoding="utf-8") == "refreshed"
 
 
 def test_the_login_variable_is_forwarded_once():
