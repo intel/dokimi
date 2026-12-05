@@ -131,7 +131,7 @@ def _write_result(data: dict, path: str) -> None:
 
 def _rejected(exc: Exception) -> NoReturn:
     print(f"Error: tool_preference artifact rejected: {exc}", file=sys.stderr)
-    raise SystemExit(1) from None
+    raise SystemExit(EXIT_FAILURE) from None
 
 
 def _check_out_json_writable(path: str) -> None:
