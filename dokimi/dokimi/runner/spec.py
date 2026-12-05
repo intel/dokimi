@@ -122,13 +122,14 @@ def _excludes_subtree(rel_dir: str, patterns: list[str]) -> bool:
     """Whether the exclude ``patterns`` drop every file below the directory ``rel_dir``, not only one name in it.
 
     A pattern does when it names the directory or a parent (``docs/sub``, ``docs/sub/**``), or ends in ``*``, which
-    crosses ``/`` in fnmatch, and matches the directory (``docs/s*``). ``docs/*/x`` drops one file name below it, not the subtree.
+    crosses ``/`` in fnmatch, and matches the directory (``docs/s*``) or the directory and a ``/`` (``docs/sub/*``).
+    ``docs/*/x`` drops one file name below it, not the subtree.
     """
     for pattern in patterns:
         prefix = pattern.rstrip("/").removesuffix("/**").rstrip("/")
         if rel_dir == prefix or rel_dir.startswith(prefix + "/"):
             return True
-        if pattern.endswith("*") and any(fnmatch.fnmatch(rel_dir, form) for form in _zero_dir_forms(pattern)):
+        if pattern.endswith("*") and any(fnmatch.fnmatch(rel_dir + "/", form) for form in _zero_dir_forms(pattern)):
             return True
     return False  # mutation-ok[return-none]: None is as false as False
 

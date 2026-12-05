@@ -90,6 +90,15 @@ def test_select_docs_ignores_an_unlistable_directory_a_trailing_wildcard_exclude
         assert _names(root, ["docs/**/*.md"], ["docs/s*"]) == ["top.md"]
 
 
+def test_select_docs_ignores_an_unlistable_directory_an_exclude_of_everything_in_it_drops(tmp_path: Path):
+    root = _docs(tmp_path)
+    with unlistable(root / "docs/sub"):
+        assert _names(root, ["docs/**/*.md"], ["docs/sub/*"]) == ["top.md"]
+        assert _names(root, ["docs/**/*.md"], ["docs/*/*"]) == ["top.md"]
+    with unlistable(root / "docs/sub"), pytest.raises(DocSelectionError, match=r"cannot list .*docs/sub"):
+        select_docs(root, {"include": ["docs/**/*.md"], "exclude": ["docs/sub/a*"]})
+
+
 def test_select_docs_does_not_list_a_path_the_pattern_only_names(tmp_path: Path):
     root = _docs(tmp_path)
     with unlistable(root / "docs/sub"):
