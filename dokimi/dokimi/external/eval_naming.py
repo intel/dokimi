@@ -39,7 +39,8 @@ def _mention(name: str) -> str:
 
     A mention is the name with a ``$``/``/``/``@`` sigil, or followed by the word ``skill``; a
     name written as one token (``pdf``, ``my-skill``, ``my_skill``) is a bare mention only when
-    it has a hyphen or underscore. A single word (``pdf``) and a spaced phrase (``brand
+    it has a hyphen or underscore. A sigil must start a token, so a path or URL (``https://x.org/pdf``,
+    ``docs/pdf``) is no mention. A single word (``pdf``) and a spaced phrase (``brand
     guidelines``) are otherwise just words of the task. Whole words only.
     """
     def core(variants: list[str], sep: str = r"[\s_-]+") -> str:
@@ -47,10 +48,13 @@ def _mention(name: str) -> str:
         return rf"{_QUOTE}(?<![\w-])(?:{alts})(?![\w-]){_QUOTE}"
 
     every = core(_variants(name))
-    marked = rf"(?:{_QUOTE}[$/@]{every}(?:{_SKILL_WORD})?|{every}{_SKILL_WORD})"
+    # A sigil starts a token: ``https://x.org/pdf``, ``docs/pdf`` and ``/pdf/a.md`` are paths.
+    sigil = rf"{_QUOTE}(?<![\w/.:~\\-])[$/@]{every}(?![/\\]|\.\w)"
+    marked = rf"(?:{sigil}(?:{_SKILL_WORD})?|{every}{_SKILL_WORD})"
     if re.search(r"[_-]", name):  # ``my-skill``, ``my_skill``: a bare mention too, unlike ``my skill``
         joined = core(_variants(name), r"[_-]+")
-        return rf"(?:{marked}|{_QUOTE}[$/@]?{joined}(?:{_SKILL_WORD})?)"
+        bare = rf"{_QUOTE}(?<![\w/.:~\\-])[$/@]{joined}(?![/\\]|\.\w)|{_QUOTE}(?<![/\\.:~$@]){joined}(?![/\\]|\.\w)"
+        return rf"(?:{marked}|(?:{bare})(?:{_SKILL_WORD})?)"
     return marked
 
 

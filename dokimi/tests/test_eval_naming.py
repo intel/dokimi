@@ -265,3 +265,22 @@ def test_strip_keeps_a_git_revision_range_inside_the_task():
     assert strip_skill_name(prompt, "sycl-build-debug") == "Run `git log main.. --oneline`"
     assert strip_skill_name("Fix it. Use $sycl-build-debug. Then run `git diff a..b`",
                             "sycl-build-debug") == "Fix it. Then run `git diff a..b`"
+
+
+@pytest.mark.parametrize("name, prompt", [
+    ("pdf", "Open https://example.org/pdf and summarize it."),
+    ("pdf", "Read docs/pdf and list the headings."),
+    ("pdf", "Open ./pdf/readme.md and summarize it."),
+    ("pdf", "Open /pdf/readme.md and summarize it."),
+    ("my-skill", "Open https://example.org/my-skill and summarize it."),
+    ("my-skill", "Read src/my-skill/run.py and explain it."),
+])
+def test_a_path_or_url_is_not_a_mention_and_is_left_alone(name, prompt):
+    assert not names_skill(prompt, name)
+    assert strip_skill_name(prompt, name) == prompt
+
+
+def test_a_slash_command_at_a_token_start_is_still_a_mention():
+    assert strip_skill_name("Use /pdf to summarize the report", "pdf") == "Summarize the report"
+    assert strip_skill_name("Run (/pdf) on the report, then open https://example.org/pdf", "pdf").endswith(
+        "https://example.org/pdf")
