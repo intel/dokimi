@@ -125,3 +125,13 @@ def test_failure_rows_escape_the_label_and_evidence():
     }
     rows = [line for line in _md_failures(failure_summary) if line.startswith("| q")]
     assert rows == [r"| q\|1 | **-2.0** | a\|b | note=x\|y |"], rows
+
+
+def test_diagnosis_summary_escapes_description(monkeypatch: pytest.MonkeyPatch):
+    from dokimi.eval.diagnoser import EMPTY_RETRIEVAL
+    from dokimi.report import generator
+
+    monkeypatch.setitem(generator.DIAGNOSIS_DESCRIPTIONS, EMPTY_RETRIEVAL, "First|second\nNext")
+    lines = generator._md_failures({"counts": {EMPTY_RETRIEVAL: 1}, "total": 2})
+
+    assert r"| 🔴 Empty retrieval | 1 | 50% | First\|second Next |" in lines
