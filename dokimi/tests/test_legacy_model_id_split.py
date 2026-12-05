@@ -211,6 +211,15 @@ def test_quoted_word_ending_in_a_comma_does_not_end_the_install():
     assert _unpinned_in_readings("pip install './local,' flask\n", False) == ["pip flask"]
 
 
+@pytest.mark.parametrize("tail", ["\"\"", "''"])
+def test_empty_quotes_after_a_quoted_comma_keep_it_quoted(tail):
+    """#1298 review: `'./local,'""` is one operand whose comma is quoted; the empty quotes do not unquote it."""
+    from dokimi.external.command_checks import _unpinned_in_readings as u
+
+    assert u("pip install './local,'" + tail + " flask\n", False) == ["pip flask"]
+    assert u("pip install ./local\\,\"\" flask\n", False) == ["pip flask"]
+
+
 def test_escaped_comma_in_a_path_operand_does_not_end_the_install():
     """#1298 review: `./local\\,` is a path whose comma is escaped, so `flask` after it is still read."""
     from dokimi.external.command_checks import _unpinned_in_readings

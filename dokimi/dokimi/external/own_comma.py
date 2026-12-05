@@ -30,7 +30,6 @@ def _shell_words(rest: str) -> list[tuple[str, bool]]:
         elif c in "'\"":
             quote = c
             started = True
-            quoted_last = False
         elif c == "\\" and i + 1 < len(rest):
             i += 1
             cur.append(rest[i])
