@@ -163,6 +163,7 @@ class _Lead(HTMLParser):
         self._inline_previous_prose = False
         self._skip: list[str] = []
         self._active: str | None = None
+        self._div_depth = 0
         self._in_head = True  # HTML permits the opening <head> tag to be omitted.
         self._in_body: bool | None = None  # None until the explicit or implicit body starts.
         self._found_title = False
@@ -183,9 +184,18 @@ class _Lead(HTMLParser):
         if tag == "title" and self._in_head and not self._found_title:
             self._found_title = True
             self._active = tag
-        elif tag in self._TEXT and self._in_body:
+        elif self._in_body:
+            self._start_body_block(tag)
+
+    def _start_body_block(self, tag: str) -> None:
+        if tag == "div":
+            self._div_depth += 1
+            self._active = None
+        elif tag in self._TEXT:
             self._active = tag
             self.parts.append("")
+        elif self._active == "div" and tag in self._P_BLOCKS:
+            self._active = None
 
     def _skip_start(self, tag: str, attrs: list[tuple[str, str | None]]) -> bool:
         if self._skip and self._inside_hidden(tag):
@@ -213,19 +223,19 @@ class _Lead(HTMLParser):
             self._skip.append(tag)
         return True
 
-    def _end_hidden(self, tag: str) -> None:
+    def _end_hidden(self, tag: str) -> bool:
         if tag == self._skip[-1]:
             self._skip.pop()
+            return True
         elif self._skip == ["p"] and tag in self._P_PARENTS:
             self._skip.clear()
         elif self._skip == ["li"] and tag in self._LISTS:
             self._skip.clear()
+        return bool(self._skip)
 
     def handle_endtag(self, tag: str) -> None:
-        if self._skip:
-            self._end_hidden(tag)
-            if self._skip:
-                return
+        if self._skip and self._end_hidden(tag):
+            return
         if self._inline:
             return
         if tag == "head":
@@ -233,7 +243,11 @@ class _Lead(HTMLParser):
         elif tag == "body":
             self._in_body = False
             self._active = None
-        elif self._active == tag:
+            self._div_depth = 0
+        elif tag == "div" and self._div_depth:
+            self._div_depth -= 1
+            self._active = None
+        elif self._active == tag or (self._active == "div" and tag in self._P_BLOCKS):
             self._active = None
 
     def handle_data(self, data: str, *, prose: bool = True) -> None:
@@ -251,6 +265,9 @@ class _Lead(HTMLParser):
             self.title += data
         elif self._active is not None:
             self.parts[-1] += data
+        elif self._div_depth and data.strip():
+            self._active = "div"
+            self.parts.append(data)
 
     def take_inline_text(self) -> str:
         text = "".join(self.parts)

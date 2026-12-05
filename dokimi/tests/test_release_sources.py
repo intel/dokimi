@@ -92,6 +92,21 @@ def test_html_lead_uses_document_title_and_normalized_visible_words():
     assert release_sources.page_lead(content) == ("Old package", "Install example now.")
 
 
+def test_html_opening_counts_direct_text_in_nested_divs():
+    html = (
+        '<title>Old package</title><main><div><div class="alert alert-warning">'
+        'This package is <strong>deprecated</strong>. Use new-package.</div>'
+        '<div hidden><div>Old install command.</div></div>'
+        '<p>Installation instructions follow.</p>More visible text.</div></main>'
+    )
+    assert release_sources.page_lead(html, lines=1) == (
+        "Old package", "This package is deprecated. Use new-package.",
+    )
+    assert release_sources.page_lead(html, lines=3) == (
+        "Old package", "This package is deprecated. Use new-package. Installation instructions follow. More visible text.",
+    )
+
+
 @pytest.mark.parametrize("markdown", [
     "  ```sh\n  echo ready\n  ```\n",
     "```sh\necho ready\n````\n",
