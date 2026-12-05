@@ -49,6 +49,7 @@ The CLI never emits `not-loaded` (only `review_skill_dir` does), so `--ignore no
 | `description-too-long` | error | the description is over 1024 characters | yes |
 | `description-when-not-checked` | note | the description is in a script no when-cue covers, so it is not checked | yes |
 | `duplicate` | warn | the SKILL.md is identical to another copy; the copy is counted twice | yes |
+| `evals-name-skill` | warn | more than half of the prompts in the skill's `evals/evals.json` name the skill (for example "Use $my-skill to ..."), so the set tests explicit invocation only, never whether the skill triggers (a single-word name counts only with a `$`, `/` or `@` sigil or the word `skill` after it; a skill that sets `disable-model-invocation` is skipped); `dokimi eval triggers derive` writes the prompts with the name stripped | yes |
 | `frontmatter-parse` | error | the frontmatter is not valid YAML | no |
 | `frontmatter-unknown-key` | note or warn | a key outside the Agent Skills spec and Claude Code conventions gets a note. `allowed_tools` gets a warning that points to the `allowed-tools` grant key | yes |
 | `hidden-unicode` | warn | a bidi control or mark, Unicode tag, soft hyphen, invisible format character, variation selector, blank filler or stray zero-width character in SKILL.md or a bundled text file | yes |
