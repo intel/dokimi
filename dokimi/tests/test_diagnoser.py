@@ -38,14 +38,48 @@ def _make_answer(doc_source="context7", retrieved_docs=None, error=None):
 
 # ── diagnose() ────────────────────────────────────────────────────────────────
 
+RETRIEVED = [{"source": "docs/a.md", "snippet": "parallel_for splits the range", "relevance_score": 0.8}]
+
+
 def test_docs_helped_positive_delta():
-    result = diagnose(_make_answer(), 5.0)
+    result = diagnose(_make_answer(retrieved_docs=RETRIEVED), 5.0)
     assert result["label"] == DOCS_HELPED
 
 
 def test_docs_helped_zero_delta():
-    result = diagnose(_make_answer(), 0.0)
+    result = diagnose(_make_answer(retrieved_docs=RETRIEVED), 0.0)
     assert result["label"] == DOCS_HELPED
+
+
+@pytest.mark.parametrize("delta", [0.0, 5.0])
+def test_a_judged_miss_is_an_empty_retrieval_whatever_its_delta(delta):
+    """#228 step 4c: the context arm answers a question with no document with the plain prompt, and it
+    is judged; its delta is two answers to one prompt, so no document helped."""
+    result = diagnose(_make_answer(retrieved_docs=[]), delta, context_scored=True)
+    assert result["label"] == EMPTY_RETRIEVAL
+    assert result["evidence"] == {"delta": delta, "doc_source": "context7", "retrieved_count": 0}
+
+
+def _answer_without_doc_source(retrieved_docs):
+    data = artifact_fixture("answers", {"answers": [{
+        "question_id": "q1", "question_text": "How?",
+        "with_docs": {"answer": "an answer", "retrieved_docs": retrieved_docs},
+        "without_docs": {"answer": "some answer"},
+    }]})
+    return records.read(data).records[0]
+
+
+@pytest.mark.parametrize("retrieved, delta, label", [
+    (RETRIEVED, 10.0, DOCS_HELPED),
+    (RETRIEVED, -3.0, KNOWLEDGE_SUFFICIENT),
+    ([], 10.0, EMPTY_RETRIEVAL),
+], ids=["docs-helped", "docs-did-not-help", "miss"])
+def test_a_miss_is_the_trust_gates_miss(retrieved, delta, label):
+    """A docs answer with no doc_source: diagnosed by the test the gate reads (``retrieval_hit``)."""
+    rec = _answer_without_doc_source(retrieved)
+
+    assert rec.retrieval_hit is bool(retrieved)
+    assert diagnose(rec.answer(CONTEXT), delta, context_scored=True)["label"] == label
 
 
 def test_insufficient_data_no_delta():

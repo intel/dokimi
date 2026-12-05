@@ -21,12 +21,8 @@ from dokimi.coverage import _task_product_tags
 from dokimi.external.catalog import read_task_manifest
 from dokimi.harnesses import discover_tasks, load_task
 from dokimi.harnesses.command import _parse_reward_text
-from dokimi.harnesses.tasks import (
-    FORMAT_HARBOR,
-    FORMAT_TASK_MD,
-    read_task_config,
-    task_format,
-)
+from dokimi.harnesses.tasks import FORMAT_HARBOR, FORMAT_TASK_MD, read_task_config, task_format
+from tests import deep_yaml
 
 _TASK_MD = """---
 schema_version: '1.3'
@@ -756,7 +752,7 @@ _ALIAS_BOMB = (
     [
         (_ALIAS_BOMB, "uses a YAML alias, which is refused"),
         ("---\nmetadata: &m\n  self: *m\n---\nDo it.\n", "uses a YAML alias"),
-        ("---\nmetadata:\n  x: " + "[" * 3000 + "]" * 3000 + "\n---\nDo it.\n", "nested too deeply"),
+        ("---\nmetadata:\n  x: " + deep_yaml.CLOSED + "\n---\nDo it.\n", "nested too deeply"),
         ("---\n[]\n---\nnotes\n", "must be a mapping"),
     ],
     ids=["alias-bomb", "self-alias", "deep-nesting", "empty-list"],

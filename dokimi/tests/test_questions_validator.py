@@ -425,6 +425,44 @@ class TestCliStatsLines:
         assert "⚠" not in capsys.readouterr().out
 
 
+_MERGE_PROBE = '''
+import json
+from unittest.mock import Mock, patch
+from dokimi.questions import validator as v
+
+encoder = Mock()
+encoder.encode.return_value = [[1.0, 0.0], [1.0, 0.0], [1.0, 0.0]]
+questions = [
+    {"text": "Q", "personas": ["persona-security"]},
+    {"text": "Q!", "personas": ["persona-beginner", "persona-maintainer"]},
+    {"text": "Q!!", "personas": ["persona-ops", "persona-security"]},
+]
+with patch.object(v, "SENTENCE_TRANSFORMERS_AVAILABLE", True), \\
+     patch.object(v, "SentenceTransformer", Mock(return_value=encoder), create=True):
+    val = v.QuestionValidator(embedding_provider="local", similarity_threshold=0.9)
+    kept, _ = val._deduplicate(questions)
+print(json.dumps(kept[0]["personas"]))
+'''
+
+
+def _merged_personas_under_seed(seed):
+    """Run the dedupe merge in a child interpreter pinned to one hash seed."""
+    import os
+    import subprocess
+    from pathlib import Path
+
+    import dokimi
+
+    # The child must import this checkout's dokimi, whatever the cwd is.
+    root = str(Path(dokimi.__file__).resolve().parents[1])
+    env = {**os.environ, "PYTHONHASHSEED": seed,
+           "PYTHONPATH": os.pathsep.join(filter(None, [root, os.environ.get("PYTHONPATH")]))}
+    # -P: the cwd stays off sys.path, so a big cwd is not scanned on every import.
+    out = subprocess.run([sys.executable, "-P", "-c", _MERGE_PROBE], env=env,
+                         capture_output=True, text=True, check=True, timeout=120)
+    return json.loads(out.stdout.strip().splitlines()[-1])
+
+
 class TestDedupeRobustness:
     """Round-2 review: a local backend must not turn a skipped step into a crash,
     and curated questions must survive a merge."""
@@ -501,6 +539,16 @@ class TestDedupeRobustness:
         assert [q["id"] for q in unprotected] == ["gen"]   # the old behaviour
         assert [q["id"] for q in protected] == ["gold"]
         assert len(groups) == 1
+
+    def test_merged_personas_keep_first_seen_order_on_every_hash_seed(self):
+        """The persona merge built `list(set(...))`, so a merged question's persona
+        order followed PYTHONHASHSEED and two runs on the same input wrote
+        different question files. Each run is a fresh process, so the seed is
+        pinned per child."""
+        expected = ["persona-ops", "persona-security", "persona-beginner", "persona-maintainer"]
+        seen = {seed: _merged_personas_under_seed(seed) for seed in ("0", "1")}
+        assert seen["0"] == seen["1"], seen
+        assert seen["0"] == expected
 
     def test_two_protected_duplicates_are_both_kept(self):
         questions = [{"id": "a", "text": "Q one", "source_type": "manual"},

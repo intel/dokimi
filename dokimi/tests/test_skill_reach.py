@@ -19,6 +19,7 @@ import pytest
 import yaml
 
 from tests.cli_refusal import refusal
+from tests import deep_yaml
 
 from dokimi import process
 from dokimi.artifacts import schema_errors, validate_artifact
@@ -593,7 +594,7 @@ def test_cli_dry_run_refuses_a_catalogue_location_a_run_would_refuse(tmp_path, c
     assert out.code == EXIT_USAGE and "must be project:|home:|config:" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("text", [CATALOGUE_HEAD + "  - {id: a, at: 2026-99-99}\n", "[" * 100000],
+@pytest.mark.parametrize("text", [CATALOGUE_HEAD + "  - {id: a, at: 2026-99-99}\n", deep_yaml.OPEN],
                          ids=["bad-date", "deep"])
 def test_cli_dry_run_refuses_a_catalogue_whose_yaml_does_not_load(tmp_path, capsys, text):
     path = tmp_path / "cat.yaml"
@@ -778,7 +779,7 @@ def test_the_bundled_agents_dir_collision_places_one_copy(tmp_path):
 
 
 @pytest.mark.parametrize("name", ["null", "true", "123", "a: b", "project-client", "2026-99-99",
-                                  pytest.param("[" * 100000, id="deep")])
+                                  pytest.param(deep_yaml.OPEN, id="deep")])
 def test_the_skill_name_loads_back_as_the_same_string(name):
     text = skill_text(Case(id="c", at="project:x", name=name, dirname="c"), "SK000001", "SB000001")
     assert yaml.safe_load(text.split("---")[1])["name"] == name
