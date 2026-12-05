@@ -209,7 +209,7 @@ def test_exported_task_link_check_refuses_external_fifo(tmp_path: Path) -> None:
         repo_run._check_exported_task_json_links(content, manifest)
 
 
-def test_exported_task_link_check_defers_in_tree_dangling_symlink(tmp_path: Path) -> None:
+def test_exported_task_link_check_defers_in_tree_dangling_symlink(tmp_path: Path) -> None:  # test-quality: ok must-not-raise smoke test for selection-aware link loading
     content = tmp_path / "content"
     task_dir = content / "tasks" / "t1"
     task_dir.mkdir(parents=True)
@@ -232,7 +232,7 @@ def test_exported_task_link_check_refuses_external_dangling_target(tmp_path: Pat
         repo_run._check_exported_task_json_links(content, manifest)
 
 
-def test_exported_task_link_resolution_error_is_deferred(
+def test_exported_task_link_resolution_error_is_deferred(  # test-quality: ok must-not-raise smoke test for selection-aware link loading
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """An unresolved in-tree path is deferred to the selection-aware task loader."""

@@ -42,9 +42,8 @@ def check_exported_task_json_links(content: Path, manifest) -> None:
         if not task_json.is_symlink() and not task_json.exists():
             continue
         try:
-            # strict=False still resolves dangling symlinks, so an external missing target
-            # is rejected. In-tree dangling links and loops are left to load_tasks(),
-            # which knows whether the task was selected.
+            # strict=False resolves dangling symlinks, rejecting external targets.
+            # In-tree unresolved links remain selection-aware in load_tasks().
             target = task_json.resolve(strict=False)
             target.relative_to(root)
         except ValueError as exc:
