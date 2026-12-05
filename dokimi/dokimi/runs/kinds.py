@@ -58,6 +58,8 @@ FIELDS: dict[str, KindFields] = {
                             counts=("tasks", "harnesses", "results")),
     "agent_run": KindFields(subject=("profile",), model=("sessions[].model",), time=("generated_at",),
                             counts=("sessions", "usage", "pilot_usage")),
+    "eval_controls": KindFields(counts=("tasks",)),
+    "answer_key": KindFields(subject=("product",), counts=("questions", "tasks")),
     "release_check_spec": KindFields(subject=("product",), counts=("retirements", "listings", "pages")),
     "release_check": KindFields(subject=("product",), counts=("items",)),
     "explore_runs": KindFields(model=("model",), time=("generated_at",),

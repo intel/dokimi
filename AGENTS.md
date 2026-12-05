@@ -94,6 +94,8 @@ Registries, bundled in the package (`dokimi/dokimi/`) so they ship in the wheel:
 
 `dokimi/docs/coding-harnesses.md` describes the external task and checker contract of `dokimi agent run`. `dokimi agent replay --help` describes the offline November pilot replay.
 
+For AI-Ready tasks, tag the source and run `dokimi eval check ./evals --controls --mode host --json` before including them in Usage or weighted coverage.
+
 ## Persisted formats
 
 - Every artifact format is a versioned JSON Schema in

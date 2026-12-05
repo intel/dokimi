@@ -349,6 +349,9 @@ def register(sub, positive_int, eval_sub) -> None:
     from .tasks_generate import add_parser as add_generate_parser
 
     add_generate_parser(eval_tasks_sub, positive_int)
+    from dokimi.commands.usage_tasks import register as register_usage_tasks
+
+    register_usage_tasks(eval_tasks_sub)
 
     # eval inspect (#94 M1)
     inspect_p = eval_sub.add_parser(

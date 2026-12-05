@@ -22,6 +22,7 @@ import sys
 import tempfile
 from collections.abc import Iterator
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 
 import pytest
@@ -212,10 +213,19 @@ def _param(command: str, action: argparse.Action) -> Param:
                  (command, name) in CONFINED)
 
 
+@cache
+def _parser() -> argparse.ArgumentParser:
+    """The parser tree, built once for the harness and for ``cli.main`` (through ``run()``).
+
+    A parse writes only per-parse state on it (``_LeafParser._json_argv``), set before it is read.
+    """
+    return cli.build_parser()
+
+
 def path_params() -> dict[str, list[Param]]:
     """Every path parameter of every command, from ``cli.build_parser()``: ``{"repo scan": [Param, ...]}``."""
     found: dict[str, list[Param]] = {}
-    for path, leaf in _leaves(cli.build_parser()):
+    for path, leaf in _leaves(_parser()):
         command = " ".join(path)
         params = [_param(command, a) for a in leaf._actions if _is_path(command, a)]
         if params:
@@ -223,13 +233,16 @@ def path_params() -> dict[str, list[Param]]:
     return found
 
 
+_path_params = cache(path_params)
+
+
 def _leaf(command: str) -> argparse.ArgumentParser:
-    return next(leaf for path, leaf in _leaves(cli.build_parser()) if " ".join(path) == command)
+    return next(leaf for path, leaf in _leaves(_parser()) if " ".join(path) == command)
 
 
 def commands() -> set[str]:
     """Every leaf command of the parser tree."""
-    return {" ".join(p) for p, _ in _leaves(cli.build_parser())}
+    return {" ".join(p) for p, _ in _leaves(_parser())}
 
 
 def options_of(command: str) -> set[str]:
@@ -399,7 +412,7 @@ def _filler(command: str, action: argparse.Action, params: dict[str, Param], roo
 
 def _argv(command: str, target: Param | None, value: str | None, root: Path) -> list[str]:
     """``command`` with every required argument filled; ``target`` gets ``value``."""
-    params = {p.name: p for p in path_params().get(command, [])}
+    params = {p.name: p for p in _path_params().get(command, [])}
     options: list[str] = []
     operands: list[str] = []
     for action in _leaf(command)._actions:
@@ -450,6 +463,7 @@ def run(command: str, case: Case | None, param: Param | None = None) -> Result:
             patch.setenv("USERPROFILE", str(home))
             patch.chdir(root)
             patch.setattr(sys, "argv", ["dokimi", *argv])
+            patch.setattr(cli, "build_parser", _parser)  # a parse writes only _json_argv, set before it is read
             with llm.use_adapter(adapter), refusal() as outcome:
                 handler = logging.StreamHandler(sys.stderr)  # warnings reach stderr as they do outside pytest
                 handler.setLevel(logging.WARNING)

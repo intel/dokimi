@@ -185,6 +185,13 @@ def test_markdown_lists_survivors_and_uncovered() -> None:
     assert "`dokimi/dokimi/x.py`: 7" in text
 
 
+def _no_plugin_autoload(monkeypatch: pytest.MonkeyPatch, *plugins: str) -> None:
+    """Child pytest runs of a toy suite load only ``plugins``: autoloading every installed one costs ~0.3 s a start (#1596)."""
+    monkeypatch.setenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
+    if plugins:
+        monkeypatch.setenv("PYTEST_PLUGINS", ",".join(plugins))
+
+
 def _mutation_run(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, src: str, tests: str, cover: dict[int, list[str]], *flags: str,
     skipped: tuple[str, ...] = (), broken: tuple[str, ...] = (),
@@ -217,6 +224,7 @@ def _mutation_run(
     monkeypatch.delenv("PYTHONDONTWRITEBYTECODE", raising=False)
     # ci/test.py sets PYTHONSAFEPATH=1: pytest in the copy would then import the installed dokimi, not its zz.py.
     monkeypatch.delenv("PYTHONSAFEPATH", raising=False)
+    _no_plugin_autoload(monkeypatch)
 
     def covering(work: Path, files: list[str], paths: list[str], budget: float) -> tuple[dict, list[str], list[str]]:
         mc._pytest(work / "dokimi", files, budget)  # imports the unmutated zz.py first, as the coverage pass does
@@ -242,8 +250,9 @@ def test_a_same_size_mutant_in_the_same_second_runs_its_own_source(tmp_path: Pat
     monkeypatch.setattr(mc, "_pytest", same_second)
     src = "def a(x):\n    return x == 1\n"
     tests = "from dokimi.zz import a\n\n\ndef test_a():\n    assert a(1) is True\n    assert a(2) is False\n"
-    _, report = _mutation_run(tmp_path, monkeypatch, src, tests, {2: ["tests/test_zz.py::test_a"]})
+    rc, report = _mutation_run(tmp_path, monkeypatch, src, tests, {2: ["tests/test_zz.py::test_a"]}, "--fail-on-survivor")
     assert _statuses(report) == {(2, "x != 1"): "killed", (2, "2"): "killed", (2, "None"): "killed"}
+    assert rc == 0  # --fail-on-survivor passes when every mutant is killed
 
 
 def test_a_mutant_only_the_last_of_many_covering_tests_catches_is_killed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -273,7 +282,6 @@ def test_survivors_kills_and_the_fail_on_survivor_exit_code(tmp_path: Path, monk
         (6, "x != 2"): "survived", (6, "3"): "survived", (6, "None"): "survived",
     }
     assert rc == 1
-    assert _mutation_run(tmp_path, monkeypatch, src, tests, cover)[0] == 0
 
 
 def test_covering_tests_leaves_out_a_test_that_fails_unmutated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -365,6 +373,7 @@ def test_changed_lines_counts_an_uncommitted_edit(tmp_path: Path, monkeypatch: p
 def test_covering_tests_maps_an_import_time_line_to_the_file_tests(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     pytest.importorskip("pytest_cov")
     monkeypatch.delenv("PYTHONSAFEPATH", raising=False)
+    _no_plugin_autoload(monkeypatch, "pytest_cov")
     pkg = tmp_path / "dokimi" / "dokimi"
     pkg.mkdir(parents=True)
     (pkg / "__init__.py").write_text("", encoding="utf-8")
@@ -402,26 +411,6 @@ def test_a_mutant_is_restored_to_the_source_after_its_run(tmp_path: Path, monkey
     tests = "from dokimi.zz import a\n\n\ndef test_a():\n    assert a(1) is True\n"
     _mutation_run(tmp_path, monkeypatch, src, tests, {2: ["tests/test_zz.py::test_a"]}, "--max-mutants", "1")
     assert len(writes) == 2 and writes[-1] == ("zz.py", src)
-
-
-def test_fail_on_survivor_passes_when_every_mutant_is_killed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    tests = "from dokimi.zz import a\n\n\ndef test_a():\n    assert a(1) is True\n    assert a(2) is False\n"
-    rc, report = _mutation_run(tmp_path, monkeypatch, "def a(x):\n    return x == 1\n", tests,
-                               {2: ["tests/test_zz.py::test_a"]}, "--fail-on-survivor")
-    assert rc == 0
-    assert report["mutants"] and {m["status"] for m in report["mutants"]} == {"killed"}
-
-
-def test_a_survivor_is_a_warning_unless_fail_on_survivor(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    src = "def b(x):\n    return x == 2\n"
-    tests = "from dokimi.zz import b\n\n\ndef test_b_is_only_called():\n    b(2)\n"
-    cover = {2: ["tests/test_zz.py::test_b_is_only_called"]}
-    _mutation_run(tmp_path, monkeypatch, src, tests, cover)
-    out = capsys.readouterr().out
-    assert "::warning file=dokimi/dokimi/zz.py,line=2::mutant survived" in out and "::error" not in out
-    _mutation_run(tmp_path, monkeypatch, src, tests, cover, "--fail-on-survivor")
-    out = capsys.readouterr().out
-    assert "::error file=dokimi/dokimi/zz.py,line=2::mutant survived" in out
 
 
 def test_no_mutable_changed_line_exits_clean(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -596,6 +585,7 @@ def test_mutant_status_by_exit_code(rc: int, log: str, status: str) -> None:
 def test_the_coverage_pass_asks_for_passed_ids(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     pytest.importorskip("pytest_cov")
     monkeypatch.delenv("PYTHONSAFEPATH", raising=False)
+    _no_plugin_autoload(monkeypatch, "pytest_cov")
     pkg = tmp_path / "dokimi" / "dokimi"
     pkg.mkdir(parents=True)
     (pkg / "__init__.py").write_text("", encoding="utf-8")
@@ -705,6 +695,7 @@ def test_a_survivor_is_inconclusive_only_in_the_module_whose_test_file_did_not_r
     monkeypatch.setattr(mc, "REPO", tmp_path)
     monkeypatch.setattr(mc, "PROJECT", tmp_path / "dokimi")
     monkeypatch.delenv("PYTHONSAFEPATH", raising=False)
+    _no_plugin_autoload(monkeypatch)
     covered = {2: ["tests/test_zz.py::test_both_are_called"]}
 
     def covering(work: Path, files: list[str], paths: list[str], budget: float) -> tuple[dict, list[str], list[str]]:
@@ -862,7 +853,7 @@ def test_a_waived_survivor_is_reported_with_its_reason_and_does_not_fail_the_gat
 
 
 def test_with_every_survivor_waived_the_gate_passes_and_unwaived_it_fails_only_when_on(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     src = "def b(x):\n    return x == 2  # mutation-ok[flip-compare,bump-int,return-none]: equivalent here\n"
     tests = "from dokimi.zz import b\n\n\ndef test_b_is_only_called():\n    b(2)\n"
@@ -870,8 +861,12 @@ def test_with_every_survivor_waived_the_gate_passes_and_unwaived_it_fails_only_w
     rc, report = _mutation_run(tmp_path, monkeypatch, src, tests, cover, "--fail-on-survivor")
     assert rc == 0 and {m["status"] for m in report["mutants"]} == {"waived"} and report["survivors"] == []
     unwaived = "def b(x):\n    return x == 2\n"
+    capsys.readouterr()
     assert _mutation_run(tmp_path / "plain", monkeypatch, unwaived, tests, cover)[0] == 0
+    out = capsys.readouterr().out  # a survivor is a warning unless --fail-on-survivor
+    assert "::warning file=dokimi/dokimi/zz.py,line=2::mutant survived" in out and "::error" not in out
     assert _mutation_run(tmp_path / "plain", monkeypatch, unwaived, tests, cover, "--fail-on-survivor")[0] == 1
+    assert "::error file=dokimi/dokimi/zz.py,line=2::mutant survived" in capsys.readouterr().out
 
 
 def test_markdown_lists_waived_mutants_with_their_reason_and_bare_waivers() -> None:

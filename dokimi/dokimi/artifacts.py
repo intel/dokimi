@@ -79,6 +79,8 @@ SCHEMA_VERSIONS: dict[str, str] = {
     "novelty_retest": "novelty_retest.v1",
     "task_runs": "task_runs.v1",
     "agent_run": "agent_run.v1",
+    "eval_controls": "eval_controls.v1",
+    "answer_key": "answer_key.v1",
     "release_check": "release_check.v1",
     "release_check_spec": "release_check_spec.v1",
     "explore_runs": "explore_runs.v1",
