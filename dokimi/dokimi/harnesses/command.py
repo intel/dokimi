@@ -489,10 +489,14 @@ def _command_verdict(output_dir: Path | None, returncode: int, stdout: str, stde
 def _reward_files(output_dir: Path) -> list[Path]:
     """The ``reward.txt`` files under ``output_dir``, then its ``reward.json`` files, each sorted: what ``rglob`` finds
     (names compared as the platform's file system does, so ``REWARD.TXT`` counts on Windows), except that a
-    directory that cannot be listed raises its OSError."""
+    directory that cannot be listed, or sit behind one that cannot be searched, raises its OSError (an absent
+    ``output_dir``, or one that is no directory, has no reward files)."""
     from dokimi.digest_entries import listed_entries
 
-    entries = listed_entries(output_dir) if output_dir.is_dir() else []
+    try:
+        entries = listed_entries(output_dir)
+    except (FileNotFoundError, NotADirectoryError):
+        entries = []
     return [path for name in ("reward.txt", "reward.json") for path in sorted(e for e in entries if normcase(e.name) == name)]
 
 

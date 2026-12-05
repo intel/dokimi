@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import ntpath
 import os
+import posixpath
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -92,6 +93,31 @@ def test_a_command_cell_names_a_directory_it_could_not_list_instead_of_reading_i
     assert metrics == {"solver_error": f"no verdict: cannot list {out / 'sub'}: Permission denied"}
 
 
+def test_a_command_cell_whose_output_dir_sits_behind_an_unsearchable_directory_has_no_verdict(tmp_path: Path, monkeypatch):
+    parent = tmp_path / "parent"
+    (parent / "out").mkdir(parents=True)
+    (parent / "out" / "reward.txt").write_text("0", encoding="utf-8")
+    # Python 3.14 Path.is_dir() answers False for a path it cannot stat because of permissions
+    monkeypatch.setattr(Path, "is_dir", lambda self, **kw: os.path.isdir(self))
+    parent.chmod(0o600)
+    try:
+        try:
+            os.stat(parent / "out")
+        except PermissionError:
+            reward, metrics = _command_verdict(parent / "out", 0, "", "")
+        else:
+            pytest.skip("this process searches a mode 600 directory (root)")
+    finally:
+        parent.chmod(0o700)
+    assert reward is None
+    assert metrics == {"solver_error": f"no verdict: cannot list {parent / 'out'}: Permission denied"}
+
+
+def test_a_file_as_the_output_dir_holds_no_reward_file(tmp_path: Path):
+    (tmp_path / "f").write_text("0", encoding="utf-8")
+    assert _reward_files(tmp_path / "f") == []
+
+
 def test_a_command_cell_with_no_reward_file_keeps_its_exit_code_verdict(tmp_path: Path):
     (tmp_path / "out").mkdir()
     for output_dir in (tmp_path / "out", tmp_path / "missing", None):
@@ -147,6 +173,7 @@ def test_a_reward_file_is_found_by_the_platforms_name_comparison_and_read_by_its
     (tmp_path / "REWARD.TXT").write_text("0", encoding="utf-8")
     (tmp_path / "sub").mkdir()
     (tmp_path / "sub" / "REWARD.JSON").write_text('{"reward": 0.5}', encoding="utf-8")
+    monkeypatch.setattr(command, "normcase", posixpath.normcase)
     assert _reward_files(tmp_path) == []
     assert _command_verdict(tmp_path, 0, "", "") == (1.0, {})
     monkeypatch.setattr(command, "normcase", ntpath.normcase)
