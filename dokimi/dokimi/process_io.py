@@ -38,7 +38,7 @@ def json_utf8_bytes(text: str) -> bytes:
     character (also as ``\\ud83d\\ude00`` escapes), or an integer, boolean, float or ``None`` key beside the string
     ``json.dumps`` writes it as (``{1: "a", "1": "b"}``). A reader keeps one of them. Equal keys in different objects are fine."""
     joined = joined_pairs(checked_json_text(text))
-    return _LONE_SURROGATE.sub(lambda m: f"\\u{ord(m.group()):04x}", joined).encode("utf-8")
+    return _LONE_SURROGATE.sub(lambda m: f"\\u{ord(m.group()):04x}", joined).encode("utf-8", errors="replace")
 
 
 def checked_json_text(text: str) -> str:
@@ -168,7 +168,7 @@ def join_capture(head: bytes, tail: bytes, total: int) -> tuple[bytes, bool]:
     dropped = total - len(head) - len(tail)
     if dropped <= 0:
         return head + tail, False
-    return head + TRUNCATION_MARKER.format(dropped=dropped).encode("utf-8") + tail, True
+    return head + TRUNCATION_MARKER.format(dropped=dropped).encode("utf-8", errors="replace") + tail, True
 
 
 def read_spool(path: str | os.PathLike[str], limit: int | None) -> tuple[bytes, bool]:

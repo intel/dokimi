@@ -108,9 +108,9 @@ def execution_id(profile: HarnessProfile, tools: str, delegation: str = "native"
         key["overlay"] = overlay
     given = {n: v for n, v in sorted((inputs or {}).items()) if v is not None}  # unset adds no key, as overlay does
     if given:  # the run's own files (--candidates, --probes): a resume with other ones is another execution
-        key["inputs"] = {n: hashlib.sha256(json.dumps(v, sort_keys=True, default=list).encode("utf-8")).hexdigest()
+        key["inputs"] = {n: hashlib.sha256(json.dumps(v, sort_keys=True, default=list).encode("utf-8", errors="surrogatepass")).hexdigest()
                          for n, v in given.items()}
-    return hashlib.sha256(json.dumps(key, sort_keys=True).encode("utf-8")).hexdigest()[:12]
+    return hashlib.sha256(json.dumps(key, sort_keys=True).encode("utf-8", errors="surrogatepass")).hexdigest()[:12]
 
 
 def execution_record(profile: HarnessProfile, tools: str, delegation: str, harness_sha256: str,

@@ -165,7 +165,7 @@ __CONTEXT__
 
 #: Identity of the judge prompts, stamped on judged artifacts: a prompt edit is a different judge.
 JUDGE_PROMPT_SHA256 = "sha256:" + hashlib.sha256(
-    (JUDGE_PROMPT + "\0" + JUDGE_PROMPT_GROUNDED).encode("utf-8")
+    (JUDGE_PROMPT + "\0" + JUDGE_PROMPT_GROUNDED).encode("utf-8", errors="surrogatepass")
 ).hexdigest()
 
 MAX_GROUND_TRUTH_CHARS = 4000

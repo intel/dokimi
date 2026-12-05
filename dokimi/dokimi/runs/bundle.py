@@ -222,7 +222,7 @@ def manifest(bundle: Bundle) -> dict[str, Any]:
 
 
 def _manifest_bytes(bundle: Bundle) -> bytes:
-    return (json.dumps(manifest(bundle), indent=2) + "\n").encode("utf-8")
+    return (json.dumps(manifest(bundle), indent=2) + "\n").encode("utf-8", errors="replace")
 
 
 def _add(tar: tarfile.TarFile, name: str, data: bytes) -> None:

@@ -117,7 +117,7 @@ def _skill_digest(skill_md: Path) -> str:
 
     entry = hashlib.sha256(skill_md.read_bytes()).hexdigest()
     tree = tree_digest(skill_md.parent.resolve(), tracked={})  # resolved: tree_digest hashes a symlinked ROOT by its link text
-    return hashlib.sha256(f"{tree}:{entry}".encode("utf-8")).hexdigest()
+    return hashlib.sha256(f"{tree}:{entry}".encode("utf-8", errors="surrogatepass")).hexdigest()
 
 
 def _candidate(skill_md: Path, root: Path, unlisted: dict[Path, OSError]) -> Optional[_Item]:
@@ -208,7 +208,7 @@ def _fingerprint(args: argparse.Namespace, placebo_text: Optional[str]) -> dict[
         "allow_self_judge": args.allow_self_judge,
         "max_file_words": args.max_file_words,
         "max_resource_words": args.max_resource_words,
-        "placebo_text": hashlib.sha256(placebo_text.encode("utf-8")).hexdigest() if placebo_text else None,
+        "placebo_text": hashlib.sha256(placebo_text.encode("utf-8", errors="surrogatepass")).hexdigest() if placebo_text else None,
     }
     return json.loads(json.dumps(fingerprint, default=str))
 
@@ -251,7 +251,7 @@ class _Sink:
         try:
             if resume:
                 tmp = path.with_name(path.name + ".part")
-                with tmp.open("w", encoding="utf-8") as fh:
+                with tmp.open("w", encoding="utf-8", errors="replace") as fh:
                     for row in kept:
                         fh.write(json.dumps(row) + "\n")
                 tmp.replace(path)

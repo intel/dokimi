@@ -176,7 +176,7 @@ def resolve_recorded(task: Any, overrides: Sequence[str], *, agent: bool, record
     except ValueError as exc:
         if record is not None:
             record.mkdir(parents=True, exist_ok=True)
-            (record / "network.json").write_text(json.dumps({"error": str(exc)}, indent=1), encoding="utf-8")
+            (record / "network.json").write_text(json.dumps({"error": str(exc)}, indent=1), encoding="utf-8", errors="replace")
         raise
 
 

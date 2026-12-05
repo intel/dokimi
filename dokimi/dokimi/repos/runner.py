@@ -235,7 +235,7 @@ def _write_trace_events(rd: Path, transcript: Transcript, ctx: EvalContext, opts
     except Exception as exc:  # noqa: BLE001  # optional choice evidence must not cost a cell its grade
         shown = probed
         errors.append(f"choice matching failed ({type(exc).__name__}): {str(exc)[:200]}")
-    (rd / "events.jsonl").write_text(transcript.events_jsonl(shown), encoding="utf-8")
+    (rd / "events.jsonl").write_text(transcript.events_jsonl(shown), encoding="utf-8", errors="replace")
 
 
 def run_cell(ctx: EvalContext, task: Task, arm: str, rep: int, batch_dir: Path, opts: AgentOptions,
@@ -304,7 +304,7 @@ def run_cell(ctx: EvalContext, task: Task, arm: str, rep: int, batch_dir: Path, 
         failed = transcript.is_error or not result.ok  # a crashed review is missing, not clean
         answer = convert_answer(opts.profile.answer_format, transcript.answer, WORKSPACE, failed=failed,
                                 messages=transcript.agent_messages)
-        (rd / "answer.txt").write_text(answer, encoding="utf-8")
+        (rd / "answer.txt").write_text(answer, encoding="utf-8", errors="strict")
         _write_json(rd / "task.json", task.raw)
         meta["harness_version"] = transcript.harness_version or opts.harness_version
         meta["model_resolved"] = transcript.model_resolved()  # an alias can map `model` to another one
@@ -733,7 +733,7 @@ def batch_lock(batch_dir: Path) -> Iterator[None]:
     cells' run directories while their agents run, and grade them."""
     path = batch_dir / "_eval" / "lock"
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "a+", encoding="utf-8") as f:
+    with open(path, "a+", encoding="utf-8", errors="replace") as f:
         try:
             _lock_file(f)
         except OSError as exc:

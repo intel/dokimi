@@ -529,7 +529,7 @@ _CHECKABLE = re.compile(
 
 def _digest_text(text: str) -> str:
     """Digest of a file's text, as read."""
-    return "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest()
+    return "sha256:" + hashlib.sha256(text.encode("utf-8", errors="surrogatepass")).hexdigest()
 
 
 def _role_of(relative: Path) -> str:

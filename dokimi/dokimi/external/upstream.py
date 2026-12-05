@@ -252,7 +252,7 @@ def _read_blobs(root: Path, shas: Sequence[str]) -> dict[str, bytes]:
     unique = sorted(set(shas))
     if not unique:
         return {}
-    done = _git(root, "cat-file", "--batch", input=("\n".join(unique) + "\n").encode())
+    done = _git(root, "cat-file", "--batch", input=("\n".join(unique) + "\n").encode(errors="replace"))
     if done.returncode:
         raise ValueError(f"{root}: cannot read blobs: {_git_error(done)}. "
                          "Use a checkout with all skill blobs available locally.")
@@ -387,7 +387,7 @@ def load_manifest(path: Path, order: int) -> tuple[Upstream, list[Version]]:
         if entry.get("head") is not None and not isinstance(entry["head"], bool):
             raise InputError(f"{path}: \"head\" in {where} must be true or false")
         versions.append(Version(
-            upstream=upstream, path=entry["path"], blob_sha=blob_sha(text.encode("utf-8")),
+            upstream=upstream, path=entry["path"], blob_sha=blob_sha(text.encode("utf-8", errors="strict")),
             name=_norm_name(meta.get("name")), version=_version_label(meta), text=text,
             commit=_optional_str(entry, "commit", path, where),
             date=_parse_date(_optional_str(entry, "date", path, where)),

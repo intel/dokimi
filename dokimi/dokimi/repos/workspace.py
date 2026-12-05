@@ -580,7 +580,7 @@ def _apply_bridge(ws: Path, matched: list[str], bridge: dict[str, str]) -> tuple
         if (ws / target).exists():
             skipped.append(target.as_posix())  # the repository's own file wins; recorded in meta.json
             continue
-        (ws / target).write_text(bridge["content"] + "\n", encoding="utf-8")
+        (ws / target).write_text(bridge["content"] + "\n", encoding="utf-8", errors="strict")
         written.append(target.as_posix())
     return written, ({"bridge_skipped": skipped} if skipped else {})
 

@@ -56,7 +56,7 @@ def _normal(value: Any) -> Any:
 def canonical_json(value: Any) -> bytes:
     """Sorted keys, no whitespace, UTF-8, no NaN, integral floats as ints: the bytes the digest is over."""
     return json.dumps(_normal(value), sort_keys=True, separators=(",", ":"), ensure_ascii=False,
-                      allow_nan=False).encode("utf-8")
+                      allow_nan=False).encode("utf-8", errors="strict")
 
 
 def _encodable(value: Any) -> bool:
