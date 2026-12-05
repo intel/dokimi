@@ -265,6 +265,12 @@ def cmd_eval_check(args: argparse.Namespace) -> None:
     """`eval check`: the self-check, or with --schema-only the manifest and task checks (`repo validate`, #94 M1)."""
     from .repo import cmd_repo_validate
 
+    if args.controls:
+        from .usage_tasks import control_check
+
+        return control_check(args)
+    if args.mode is not None:
+        raise InputError("--mode needs --controls")
     if args.schema_only:
         for opt, dest, default in args.schema_refused:  # the self-check's options, which --schema-only would ignore
             if getattr(args, dest, default) != default:
@@ -623,9 +629,9 @@ def _timeout_flag(p: argparse.ArgumentParser, phases: tuple[str, ...], positive_
 
 
 def _common(p: argparse.ArgumentParser, source_help: str, cache_help: str, positive_int,
-            timeout_phases: tuple[str, ...]) -> None:
+            timeout_phases: tuple[str, ...], store_action: str | type[argparse.Action] = "store") -> None:
     p.add_argument("source", help=source_help)
-    p.add_argument("--manifest", default=".agent-eval/repo-eval.yaml",
+    p.add_argument("--manifest", default=".agent-eval/repo-eval.yaml", action=store_action,
                    help="Manifest path relative to the repository root")
     p.add_argument("--suite", default=None,
                    help="Suite manifest (suite_manifest.v1) path relative to the repository root: tasks whose "
@@ -649,9 +655,9 @@ def _common(p: argparse.ArgumentParser, source_help: str, cache_help: str, posit
                    "(default: ~/.cache/dokimi/caches/<repo id>)")
     p.add_argument("--source-dir", default=None, dest="source_dir",
                    help="Full-history clone mounted as {source_dir} (default: the source's own git dir)")
-    cli_flags.add(p, "concurrency", "--concurrency", "-j", type=positive_int, default=1, dest="jobs", metavar="N",
+    cli_flags.add(p, "concurrency", "--concurrency", "-j", type=positive_int, default=1, dest="jobs", metavar="N", action=store_action,
                   help="Parallel tasks or cells (default 1)")
-    p.add_argument("--docker", default="docker", help="docker CLI (default: docker)")
+    p.add_argument("--docker", default="docker", action=store_action, help="docker CLI (default: docker)")
     p.add_argument("--cache-dir", default=None, dest="cache_dir", help=cache_help)
 
 
@@ -665,6 +671,8 @@ RUN_EXIT = _SOURCE_EXIT + "for a cell that crashed or an incomplete batch; exit 
 
 
 def register(repo_sub, eval_sub, positive_int, source_help: str, cache_help: str) -> None:
+    from .usage_tasks import StoreExplicitOption, configure_check_options
+
     # eval check (#94 M1): the self-check that `repo tasks check` ran, now `eval check`; with --schema-only,
     # the manifest and task checks that `repo validate` ran.
     check_p = eval_sub.add_parser(
@@ -672,7 +680,8 @@ def register(repo_sub, eval_sub, positive_int, source_help: str, cache_help: str
         "pass it (score-only: reach score.max), and the agent's container must not see tasks or source; "
         "--schema-only: the manifest and task.json checks of `repo validate`",
         description=CHECK_EXIT)
-    _common(check_p, source_help, cache_help, positive_int, timeout_phases=("build", "verify"))
+    _common(check_p, source_help, cache_help, positive_int, timeout_phases=("build", "verify"),
+            store_action=StoreExplicitOption)
     check_p.add_argument("--schema-only", action="store_true", dest="schema_only",
                          help="Check the manifest and every task.json against one snapshot, with no self-check run "
                          "(what `repo validate` did); --json and --fail-on apply to it")
@@ -680,6 +689,8 @@ def register(repo_sub, eval_sub, positive_int, source_help: str, cache_help: str
                   help="Print cli_output.v1 on stdout (--schema-only: the full report under data)")
     cli_flags.add(check_p, "fail_on", "--fail-on", choices=("warn", "fail"),
                          help="--schema-only: warn exits 1 on a warning or error, fail on an error")
+    cli_flags.add(check_p, "usage_evidence", "--controls", action="store_true", help="[free] Check both executable controls. Exit 0 on pass, 1 on failure, 2 for invalid input, 3 if inconclusive")
+    check_p.add_argument("--mode", choices=("host", "docker"), help="Execution mode for --controls (default: host)")
     check_p.add_argument("--warm", action="store_true",
                          help="Run null and oracle with network to fill the caches before offline runs")
     check_p.add_argument("--arm", action="append", default=None,
@@ -692,15 +703,8 @@ def register(repo_sub, eval_sub, positive_int, source_help: str, cache_help: str
                          "and tasks whose host probe failed still exit 1, and so does a check in "
                          "which no task is ok")
     cli_flags.add(check_p, "output", "--out-dir", dest="out", default="repo-check", help="Work directory (default: repo-check)")
-    # Every option of the self-check that --schema-only does not read: passing one with --schema-only is a refusal.
-    schema_kept = {"schema_only", "json", "fail_on", "help", "manifest", "manifest_file", "cache_dir"}
-    schema_refused = tuple((a.option_strings[0], a.dest, a.default) for a in check_p._actions
-                           if a.option_strings and a.dest not in schema_kept
-                           and not isinstance(a, argparse._HelpAction))
-    # Refuse explicit `--timeout` values even when they equal the phase defaults.
-    schema_refused += (("--timeout", "timeout_set", False),)
-    check_p.set_defaults(func=cmd_eval_check, emits_cli_output=True, cli_kind="eval check",
-                         schema_refused=schema_refused)
+    configure_check_options(check_p)
+    check_p.set_defaults(func=cmd_eval_check, emits_cli_output=True, cli_kind="eval check")
 
     run_p = repo_sub.add_parser(
         "run", help="Run an agent per (task, arm, model, rep) in the image and grade each run; one "

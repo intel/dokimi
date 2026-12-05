@@ -328,7 +328,8 @@ class FakeRunner:
         # FAKE_CONTAINER_CWD: the fake harness reports paths as a harness in the container would
         # The host's loader path is kept: a CI interpreter (setup-python) cannot start without it.
         loader = {k: os.environ[k] for k in ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH") if k in os.environ}
-        env = {"PATH": "/usr/bin:/bin", "FAKE_CONTAINER_CWD": spec.workdir, **loader,
+        # A toy suite's pytest (a `test` entry point) needs no plugin: autoloading the venv's costs ~0.3 s a run (#1596).
+        env = {"PATH": "/usr/bin:/bin", "FAKE_CONTAINER_CWD": spec.workdir, "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1", **loader,
                **{k: os.environ[k] for k in spec.pass_env if k in os.environ},
                **{k: host(v) for k, v in spec.env.items()}}
         cwd = Path(host(spec.workdir))
