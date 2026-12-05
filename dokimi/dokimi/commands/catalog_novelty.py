@@ -184,7 +184,7 @@ DIRNAME_CHARS = 80
 def _dirname(key: str) -> str:
     """A directory name for one skill's outputs: readable, and unique even when two keys read alike."""
     readable = re.sub(r"[^A-Za-z0-9._-]+", "_", key).strip("_")[-DIRNAME_CHARS:].strip("_") or "root"
-    return f"{readable}-{hashlib.sha256(key.encode('utf-8')).hexdigest()[:8]}"
+    return f"{readable}-{hashlib.sha256(key.encode('utf-8', errors='surrogatepass')).hexdigest()[:8]}"
 
 
 def _fingerprint(args: argparse.Namespace, placebo_text: Optional[str]) -> dict[str, Any]:
@@ -368,7 +368,8 @@ def _save_novelty(artifact: dict, novelty_json: Path) -> Optional[str]:
 
     try:
         save_artifact("novelty", artifact, novelty_json)
-        novelty_json.with_suffix(".md").write_text(render_novelty_markdown(artifact), encoding="utf-8")
+        novelty_json.with_suffix(".md").write_text(render_novelty_markdown(artifact), encoding="utf-8",
+                                                               errors="replace")
     except (OSError, ValueError) as exc:
         return f"could not save its novelty file: {exc}"
     return None

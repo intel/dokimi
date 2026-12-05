@@ -365,7 +365,7 @@ def cmd_novelty_shorten(args: argparse.Namespace) -> None:
 
         Path(args.out).parent.mkdir(parents=True, exist_ok=True)
         Path(args.out).write_text(
-            render(spans, best.kept_span_ids, frontmatter=frontmatter), encoding="utf-8"
+            render(spans, best.kept_span_ids, frontmatter=frontmatter), encoding="utf-8", errors="replace"
         )
         print(f"OK Wrote candidate: {args.out}")
 
