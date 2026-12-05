@@ -83,6 +83,17 @@ def _labelled(eid: str, source: str, value: Any) -> LabelledEval:
     return LabelledEval(eid, source, None, malformed=True)
 
 
+def read_evals_rows(path: Path) -> list[Any]:
+    """The ``evals`` list of one skill-creator ``evals.json``. Raises ``ValueError`` on an unreadable or malformed file."""
+    try:
+        rows = json.loads(path.read_text(encoding="utf-8")).get("evals", [])
+    except (OSError, ValueError, AttributeError, RecursionError) as exc:  # RecursionError: nested too deeply
+        raise ValueError(f"{path}: not a skill-creator evals.json ({exc})") from exc
+    if not isinstance(rows, list):
+        raise ValueError(f"{path}: \"evals\" is not a list")
+    return rows
+
+
 def _evals_files(root: Path) -> list[Path]:
     if root.is_file():
         return [root]
@@ -141,12 +152,7 @@ def read_labels(root: Path) -> list[LabelledEval]:
     """
     out: list[LabelledEval] = []
     for path in _evals_files(root):
-        try:
-            rows = json.loads(path.read_text(encoding="utf-8")).get("evals", [])
-        except (OSError, ValueError, AttributeError) as exc:
-            raise ValueError(f"{path}: not a skill-creator evals.json ({exc})") from exc
-        if not isinstance(rows, list):
-            raise ValueError(f"{path}: \"evals\" is not a list")
+        rows = read_evals_rows(path)
         for index, row in enumerate(rows):
             if isinstance(row, dict):
                 out.append(_labelled(str(row.get("id", index)), path.name, row.get("needs", _ABSENT)))
