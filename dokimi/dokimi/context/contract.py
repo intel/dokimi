@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 from dokimi.context import shell
 from dokimi.files import refuse_device
+from dokimi.user_regex import compile_user_regex
 
 if TYPE_CHECKING:
     from dokimi.context.consistency import Event, Run
@@ -74,12 +75,35 @@ def _names(value: Any, where: str) -> tuple[str, ...]:
 
 def _pattern(value: Any, where: str) -> str:
     """A regex, or a list of them as one alternation; anything else (a number, a mapping) is refused,
-    so that `[pytest, tox]` is not read as the character class `['pytest', 'tox']`."""
+    so that `[pytest, tox]` is not read as the character class `['pytest', 'tox']`. Each element must be a regex
+    on its own: joined, `a)|(?:b` would compile as two groups and pass. So a list element cannot refer to a group
+    of another element (`["(a)", "\\1"]`), though the joined pattern compiled before."""
     if isinstance(value, list) and value:
-        return "|".join(f"(?:{p})" for p in _names(value, where))
+        parts = []
+        for p in _names(value, where):
+            try:
+                compile_user_regex(p)
+            except ValueError as exc:
+                raise ValueError(f"{where}: element {p!r}: bad regex ({exc})") from exc
+            parts.append(f"(?:{p})")
+        return "|".join(parts)
     if isinstance(value, str):
         return value
     raise ValueError(f"{where} wants a regex or a list of regexes, got {value!r}")
+
+
+def _action_patterns(where: str, name: Any, spec: dict[str, Any]) -> dict[str, re.Pattern[str]]:
+    """The regex of each matcher key of one action (every key but `tool` and `change`); a bad one is a ValueError."""
+    patterns: dict[str, re.Pattern[str]] = {}
+    for k, v in spec.items():
+        if k in ("tool", "change"):
+            continue
+        source = _pattern(v, f"{where}: action {name!r}: `{k}`")
+        try:
+            patterns[str(k)] = compile_user_regex(source)
+        except ValueError as exc:
+            raise ValueError(f"{where}: action {name!r}: bad regex ({exc})") from exc
+    return patterns
 
 
 def parse_contract(data: Any, where: str = "contract") -> dict[str, Any]:
@@ -93,12 +117,7 @@ def parse_contract(data: Any, where: str = "contract") -> dict[str, Any]:
         change = spec.get("change", "")
         if "change" in spec and change not in CHANGES:
             raise ValueError(f"{where}: action {name!r}: `change` wants add or modify, got {change!r}")
-        try:
-            patterns = {str(k): re.compile(_pattern(v, f"{where}: action {name!r}: `{k}`"))
-                        for k, v in spec.items() if k not in ("tool", "change")}
-        except re.error as exc:
-            raise ValueError(f"{where}: action {name!r}: bad regex ({exc})") from exc
-        actions[str(name)] = Matcher(tools, patterns, change)
+        actions[str(name)] = Matcher(tools, _action_patterns(where, name, spec), change)
     rules = []
     raw_rules = data.get("rules") or []
     if not isinstance(raw_rules, list):
