@@ -42,13 +42,11 @@ def check_exported_task_json_links(content: Path, manifest) -> None:
         if not task_json.is_symlink() and not task_json.exists():
             continue
         try:
-            # strict=False resolves dangling symlinks, rejecting external targets.
-            # In-tree unresolved links remain selection-aware in load_tasks().
+            # Resolve dangling targets to reject escapes; defer in-tree broken links
+            # and loops to selection-aware load_tasks().
             target = task_json.resolve(strict=False)
             target.relative_to(root)
         except ValueError as exc:
             raise InputError(f"path escapes the repository: {tasks}/{task_dir.name}/task.json") from exc
         except (OSError, RuntimeError):
-            # Do not let an unrelated broken link block a selected task; the loader
-            # reports unresolved paths only when that task is actually selected.
             continue
