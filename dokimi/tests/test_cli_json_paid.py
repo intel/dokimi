@@ -220,15 +220,18 @@ def _tools_argv(*extra: str) -> list[str]:
     return ["tools", "preference", "--groups", str(GROUPS), "--reps", "1", *extra]
 
 
-def test_tools_preference_dry_run_json_counts_the_items_and_calls_nothing(monkeypatch, capsys):
+@pytest.mark.parametrize("reps", [1, 3])
+def test_tools_preference_dry_run_json_counts_the_items_and_calls_nothing(monkeypatch, capsys, reps):
     import dokimi.llm as llm
 
     monkeypatch.setattr(llm, "chat_completion", lambda *a, **k: pytest.fail("called the model"))
-    code, doc = _cli(monkeypatch, capsys, *_tools_argv("--dry-run", "--json"))
+    code, doc = _cli(monkeypatch, capsys, "tools", "preference", "--groups", str(GROUPS),
+                     "--reps", str(reps), "--dry-run", "--json")
 
     assert code == 0 and doc["status"] == "complete"
     assert doc["kind"] == "tools preference"
-    assert doc["data"]["dry_run"] is True and doc["data"]["items"] == 40 and doc["data"]["calls"] == 40
+    assert doc["data"]["dry_run"] is True and doc["data"]["items"] == 40
+    assert doc["data"]["calls"] == reps * doc["data"]["items"]
     assert doc["cost"]["calls"] == 0 and doc["cost"]["spent_usd"] == 0.0
 
 
