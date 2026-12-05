@@ -19,6 +19,7 @@ from dokimi.atomic_write import write_bytes_in_place_or_atomic
 from dokimi.process_io import text_file_bytes
 from dokimi.records import (ASK, BASELINE, CONTEXT, KNOWLEDGE_INTENT, Record, held_conditions, is_knowledge_run,
                             is_single_condition, records)
+from dokimi.report import fmt
 from dokimi.report.eval_io import (
     answers_for_sidecar,
     answers_from_items,
@@ -73,7 +74,7 @@ def _difficulty_rows(qs: Sequence[Record], cond: str) -> List[str]:
 
 
 def _question_row(q: Record, cond: str) -> str:
-    return (f"| {q.question_id} | {difficulty(q, '—')} | {_cell(q.score(cond))} | "
+    return (f"| {fmt.cell(q.question_id)} | {difficulty(q, '—')} | {_cell(q.score(cond))} | "
             f"{fmt_question(q.question_text)} |")
 
 
@@ -91,14 +92,14 @@ def render(evals: Sequence[Record], meta: Dict[str, Any], library: str, generate
         "## Run Configuration",
         "| | |",
         "|---|---|",
-        f'| Answer model | {meta.get("answer_model", "—")} ({meta.get("answer_provider", "—")}) |',
+        f'| Answer model | {fmt.cell(meta.get("answer_model", "—"))} ({fmt.cell(meta.get("answer_provider", "—"))}) |',
         f"| Questions | {len(evals)} ({len(scored)} scored) |",
-        f"| Conditions | one: `{cond}` |",
+        f"| Conditions | one: `{fmt.cell(cond)}` |",
         "",
         "## Summary",
         "| Condition | Questions | Scored | Mean | Lowest | Highest |",
         "|---|---:|---:|---:|---:|---:|",
-        _condition_row(f"`{cond}` (knowledge)", evals, cond),
+        _condition_row(f"`{fmt.cell(cond)}` (knowledge)", evals, cond),
         "",
     ]
     lines += _unscored_note(evals, cond)

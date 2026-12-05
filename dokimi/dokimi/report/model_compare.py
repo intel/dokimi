@@ -783,8 +783,9 @@ def _models_compared_lines(
         provider = run_data.get("provider", "unknown")
         judge = f"{run_data.get('judge_model', 'same')} ({run_data.get('judge_provider', provider)})"
         run_arms = sorted({s["treatment_arm"] for s in all_run_scores.get(run_id, []) if s.get("treatment_arm")})
-        arm_cell = ", ".join(f"`{a}`" for a in run_arms) if run_arms else "— (baseline only)"
-        lines.append(f"| **{run_id}** | {run_data.get('model', 'unknown')} ({provider}) | {judge} | {arm_cell} |")
+        arm_cell = ", ".join(f"`{fmt.cell(a)}`" for a in run_arms) if run_arms else "— (baseline only)"
+        lines.append(f"| **{fmt.cell(run_id)}** | {fmt.cell(run_data.get('model', 'unknown'))} "
+                     f"({fmt.cell(provider)}) | {fmt.cell(judge)} | {arm_cell} |")
     return lines + [
         "",
         f"Common questions evaluated: **{len(common_questions)}**",
@@ -821,7 +822,7 @@ def _resource_usage_lines(runs: list[tuple[str, dict]], pooled: bool) -> list[st
     for run_id, run_data in runs:
         cs = run_data.get("cost_summary", {}).get(run_data.get("baseline_arm", "baseline"), {})
         cells = [_cost_cell(cs), *("—" if cs.get(f) is None else t.format(cs.get(f)) for f, t in _RESOURCE_CELLS)]
-        lines.append(f"| **{run_id}** | " + " | ".join(cells) + " |")
+        lines.append(f"| **{fmt.cell(run_id)}** | " + " | ".join(cells) + " |")
     if pooled:
         lines += ["", "_A pooled `[n=k]` row shows the total cost, calls and tokens of its k runs "
                       "and their mean latency._"]
@@ -859,7 +860,7 @@ def _overall_summary_lines(run_ids: list[str], summary_stats: dict[str, dict], a
         "_Delta is the mean of per-question paired differences. Scored pairs is the"
         " number of questions with a usable score in both arms; Delta, Improved and"
         " Degraded are computed over those only._",
-        f"| Run | N | Scored pairs | {arm_label} | Baseline | Delta | Improved | Degraded |",
+        f"| Run | N | Scored pairs | {fmt.cell(arm_label)} | Baseline | Delta | Improved | Degraded |",
         "|---|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for run_id in run_ids:
@@ -872,7 +873,7 @@ def _overall_summary_lines(run_ids: list[str], summary_stats: dict[str, dict], a
         scored_str = f"{st['n_paired']} ({st['unpaired']} unscored)" if st["unpaired"] else str(st["n_paired"])
         cells = [str(st["n"]), scored_str, fmt.plain(st["with_avg"]), fmt.plain(st["without_avg"]),
                  delta_str, fmt.plain(st["improved"]), fmt.plain(st["degraded"])]
-        lines.append(f"| **{run_id}** | " + " | ".join(cells) + " |")
+        lines.append(f"| **{fmt.cell(run_id)}** | " + " | ".join(cells) + " |")
     return lines + [""]
 
 
@@ -919,7 +920,7 @@ def _significance_row(run_id: str, sig: dict) -> str:
     p_adj = sig.get("p_adjusted")
     p_adj_str = p_adj if p_adj is not None else "N/A"
     return (
-        f"| **{run_id}** | {fmt.delta(sig['delta_mean'], missing='N/A')} | {p} | "
+        f"| **{fmt.cell(run_id)}** | {fmt.delta(sig['delta_mean'], missing='N/A')} | {p} | "
         f"{p_adj_str} | {sig['n_changed']} of {sig['n']} | {fmt.delta(sig['cohens_d'], missing='N/A')} "
         f"| {sig['effect']} | {sig_mark} |"
     )
@@ -981,12 +982,11 @@ def _difficulty_lines(run_ids: list[str], all_run_scores: dict[str, list[dict]],
             groups[s["difficulty"]][run_id].append(s)
     if not groups:
         return []
-    # Adapt header to single-arm vs multi-arm scenario
     if has_treatment:
-        header = "| Difficulty | N | " + " | ".join(f"{rid} context | {rid} Δ" for rid in run_ids) + " |"
+        header = "| Difficulty | N | " + " | ".join(f"{fmt.cell(rid)} context | {fmt.cell(rid)} Δ" for rid in run_ids) + " |"
         separator = "|---|---:|" + "|".join([" :---: | :---: "] * len(run_ids)) + "|"
     else:
-        header = "| Difficulty | N | " + " | ".join(f"{rid} baseline" for rid in run_ids) + " |"
+        header = "| Difficulty | N | " + " | ".join(f"{fmt.cell(rid)} baseline" for rid in run_ids) + " |"
         separator = "|---|---:|" + "| :---: " * len(run_ids) + "|"
     lines = ["## By Difficulty (common questions only)", header, separator]
     for diff in [d for d in _DIFFICULTY_ORDER if d in groups]:
@@ -1031,7 +1031,7 @@ def _head_to_head_lines(
     winner_counts = _winner_counts(run_ids, all_run_scores, common_questions)
     total = len(common_questions)
     lines += ["| Winner | Count | % |", "|---|---:|---:|"]
-    for label, key in [*((f"**{rid}**", rid) for rid in run_ids), ("tie", "tie")]:
+    for label, key in [*((f"**{fmt.cell(rid)}**", rid) for rid in run_ids), ("tie", "tie")]:
         count = winner_counts.get(key, 0)
         lines.append(f"| {label} | {count} | {round(100 * count / total) if total > 0 else 0}% |")
     return lines + [""]
@@ -1063,12 +1063,12 @@ def _benefit_lines(
         # improved/degraded counts come from.
         n_paired = st["n_paired"]
         if st["improved"] is None or not n_paired:
-            lines.append(f"| **{run_id}** | — | — | — |")
+            lines.append(f"| **{fmt.cell(run_id)}** | — | — | — |")
             continue
         helped_pct = round(100 * st["improved"] / n_paired)
         hurt_pct = round(100 * st["degraded"] / n_paired)
         lines.append(
-            f"| **{run_id}** | **{fmt.delta(st['delta_avg'], missing='N/A')}** | "
+            f"| **{fmt.cell(run_id)}** | **{fmt.delta(st['delta_avg'], missing='N/A')}** | "
             f"{st['improved']} ({helped_pct}%) | {st['degraded']} ({hurt_pct}%) |"
         )
     return lines + [""]
@@ -1078,7 +1078,7 @@ def _rank_table(summary_stats: dict[str, dict], field: str, column: str, cell) -
     """Runs ranked by *field*, those without a value last."""
     ranked = sorted(summary_stats.items(), key=_rank_key(field), reverse=True)
     return [f"| Rank | Run | {column} |", "|---:|---|---:|",
-            *(f"| {rank} | **{run_id}** | {cell(st[field])} |" for rank, (run_id, st) in enumerate(ranked, 1))]
+            *(f"| {rank} | **{fmt.cell(run_id)}** | {cell(st[field])} |" for rank, (run_id, st) in enumerate(ranked, 1))]
 
 
 def _ranking_lines(summary_stats: dict[str, dict], has_treatment: bool, arm_label: str) -> list[str]:
@@ -1094,7 +1094,7 @@ def _ranking_lines(summary_stats: dict[str, dict], has_treatment: bool, arm_labe
         ]
     return lines + [
         f"### By absolute quality ({arm_label})",
-        *_rank_table(summary_stats, "with_avg", f"{arm_label} avg", fmt.plain),
+        *_rank_table(summary_stats, "with_avg", f"{fmt.cell(arm_label)} avg", fmt.plain),
         "",
         "### By treatment utilisation (Delta)",
         *_rank_table(summary_stats, "delta_avg", "Delta", lambda d: fmt.delta(d, missing="N/A")),

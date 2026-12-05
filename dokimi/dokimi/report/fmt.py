@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""The number cells of the Markdown reports: one formatter per kind of number.
+"""The cells of the Markdown reports: one formatter per kind of number, and :func:`cell` for any other value.
 
 Each number formatter prints ``missing`` (an em dash unless the renderer passes its own mark) for a value
 that is not a number, so a missing measurement never reads as a zero; a bool is not a number here
@@ -17,6 +17,12 @@ from dokimi.eval.sign_flip import fmt_delta, fmt_small
 from dokimi.measure import is_number
 
 DASH = "—"
+
+
+def cell(value: Any) -> str:
+    """A value as one Markdown table cell: a pipe is escaped and a line break becomes
+    a space, so no value splits its row."""
+    return str(value).replace("\r\n", " ").replace("\r", " ").replace("\n", " ").replace("|", r"\|")
 
 
 def fixed(value: Any, digits: int = 1, *, missing: str = DASH) -> str:
