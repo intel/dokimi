@@ -118,6 +118,21 @@ def _is_excluded(rel_path: str, patterns: list[str]) -> bool:
     return False
 
 
+def _excludes_subtree(rel_dir: str, patterns: list[str]) -> bool:
+    """Whether the exclude ``patterns`` drop every file below the directory ``rel_dir``, not only one name in it.
+
+    A pattern does when it names the directory or a parent (``docs/sub``, ``docs/sub/**``), or ends in ``*``, which
+    crosses ``/`` in fnmatch, and matches the directory (``docs/s*``). ``docs/*/x`` drops one file name below it, not the subtree.
+    """
+    for pattern in patterns:
+        prefix = pattern.rstrip("/").removesuffix("/**").rstrip("/")
+        if rel_dir == prefix or rel_dir.startswith(prefix + "/"):
+            return True
+        if pattern.endswith("*") and any(fnmatch.fnmatch(rel_dir, form) for form in _zero_dir_forms(pattern)):
+            return True
+    return False  # mutation-ok[return-none]: None is as false as False
+
+
 def _literal_prefix(root: Path, pattern: str) -> Path:
     """The leading path of ``pattern`` without wildcards, cut at the first part that is a symlink."""
     base = Path()
@@ -204,7 +219,7 @@ def _refuse_unlistable(root: Path, pattern: str, exclude: list[str]) -> None:
         seen.add((real, parts))  # mutation-ok[delete-statement]: see above
         if real != root_resolved:
             rel = real.relative_to(root_resolved).as_posix()
-            if _is_excluded(rel + "/x", exclude):  # a file below goes: the exclude covers the directory's files
+            if _excludes_subtree(rel, exclude):
                 return
         for child, remaining in _next_steps(directory, parts):
             walk(child, remaining)

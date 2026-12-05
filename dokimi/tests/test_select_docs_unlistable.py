@@ -67,6 +67,7 @@ def test_select_docs_ignores_an_unlistable_directory_the_exclude_list_drops(tmp_
     root = _docs(tmp_path)
     with unlistable(root / "docs/sub"):
         assert _names(root, ["docs/**/*.md"], ["docs/sub/**"]) == ["top.md"]
+        assert _names(root, ["docs/**/*.md"], ["docs/sub"]) == ["top.md"]
 
 
 def test_select_docs_refuses_a_directory_the_exclude_list_drops_without_the_files_below_it(tmp_path: Path):
@@ -74,6 +75,19 @@ def test_select_docs_refuses_a_directory_the_exclude_list_drops_without_the_file
     assert _names(root, ["docs/**/*.md"], ["docs/[s]ub"]) == ["a.md", "top.md", "x.md"]
     with unlistable(root / "docs/sub"), pytest.raises(DocSelectionError, match=r"cannot list .*docs/sub"):
         select_docs(root, {"include": ["docs/**/*.md"], "exclude": ["docs/[s]ub"]})
+
+
+def test_select_docs_refuses_a_directory_an_exclude_of_one_file_name_below_it_leaves_documents_in(tmp_path: Path):
+    root = _docs(tmp_path)
+    assert _names(root, ["docs/**/*.md"], ["docs/*/x"]) == ["a.md", "top.md", "x.md"]
+    with unlistable(root / "docs/sub"), pytest.raises(DocSelectionError, match=r"cannot list .*docs/sub"):
+        select_docs(root, {"include": ["docs/**/*.md"], "exclude": ["docs/*/x"]})
+
+
+def test_select_docs_ignores_an_unlistable_directory_a_trailing_wildcard_exclude_drops(tmp_path: Path):
+    root = _docs(tmp_path)
+    with unlistable(root / "docs/sub"):
+        assert _names(root, ["docs/**/*.md"], ["docs/s*"]) == ["top.md"]
 
 
 def test_select_docs_does_not_list_a_path_the_pattern_only_names(tmp_path: Path):
@@ -122,6 +136,15 @@ def test_select_docs_does_not_list_the_directory_an_exclude_drops_where_a_litera
     root = _docs(tmp_path)
     with unlistable(root / "docs/sub"):
         assert _names(root, ["docs/top.md", "docs/sub/**/*.md"], ["docs/sub/**"]) == ["top.md"]
+
+
+def test_select_docs_ignores_an_unlistable_directory_below_one_the_exclude_list_names(tmp_path: Path):
+    root = _docs(tmp_path)
+    _link(root / "alias", root / "docs/sub/deep")
+    with unlistable(root / "docs/sub/deep"):
+        assert _names(root, ["alias/*.md"], ["docs/sub"]) == []
+        with pytest.raises(DocSelectionError, match=r"cannot list .*/root/alias"):
+            select_docs(root, {"include": ["alias/*.md"], "exclude": ["docs/other"]})
 
 
 def test_select_docs_does_not_list_a_directory_a_literal_path_reaches_through_a_link(tmp_path: Path):

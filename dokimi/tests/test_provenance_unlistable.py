@@ -70,6 +70,22 @@ def test_provenance_refuses_an_unlistable_folder_whose_skill_md_is_no_file(
     assert capsys.readouterr().out == ""
 
 
+def test_provenance_refuses_an_unlistable_folder_when_the_skill_md_lookup_raises(
+        tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch):
+    """Python 3.11 and 3.12 raise PermissionError from ``is_file`` for a name inside a folder with mode 000."""
+    root = _root(tmp_path, {"a/SKILL.md": FRONTMATTER, "sub/x/SKILL.md": FRONTMATTER})
+    is_file = Path.is_file
+
+    def raising(self: Path) -> bool:
+        if self.name == "SKILL.md" and self.parent.name == "sub":
+            raise PermissionError(13, "Permission denied", str(self))
+        return is_file(self)
+
+    monkeypatch.setattr(Path, "is_file", raising)
+    with unlistable(root / "sub"), pytest.raises(InputError, match=r"--root: .*root/sub cannot be listed"):
+        _provenance(tmp_path, root, capsys)
+
+
 def test_provenance_keeps_a_skill_whose_own_folder_cannot_be_listed(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
     root = _root(tmp_path, {"a/SKILL.md": FRONTMATTER, "a/references/r.md": "r"})
     with unlistable(root / "a/references"):
