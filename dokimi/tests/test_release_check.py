@@ -88,6 +88,24 @@ def test_import_information_is_not_considered_a_retirement_warning(tmp_path, spe
     assert next(row for row in report["items"] if row["item"].endswith("import warning"))["status"] == "FAIL"
 
 
+@pytest.mark.parametrize("prose", [
+    "Install new-package to replace your hand-written config.",
+    "This project is maintained; see new-package for the archive format.",
+])
+def test_retirement_requires_explicit_retirement_wording(tmp_path, spec, prose):
+    spec.pop("quickstart")
+    (tmp_path / "old.md").write_text(f"# Old package\n\n{prose}", encoding="utf-8")
+
+    def run(argv, **kwargs):
+        warning = f"UserWarning: {prose}\n".encode() if "-W" in argv else b""
+        return process.Completed(tuple(map(str, argv)), 0, stderr_bytes=warning)
+
+    report = checks(spec, tmp_path, runner=run)
+    assert {row["item"] for row in report["items"] if row["action"] == 2 and row["status"] == "FAIL"} == {
+        "old-package readme banner", "old-package docs banner", "old-package import warning",
+    }
+
+
 @pytest.mark.skipif(not shutil.which("sh"), reason="this quickstart documents a POSIX shell")
 @pytest.mark.parametrize("expected", ["ready", "different"])
 def test_as_pasted_quickstart_preserves_shell_state(tmp_path, spec, expected):

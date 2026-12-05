@@ -29,8 +29,10 @@ _ENV_ERROR = re.compile(
     r"cannot connect to the docker daemon|(?:gpu|docker) (?:is )?not available",
     re.I,
 )
-_RETIRED = re.compile(r"deprecat|retir|archiv|replac|supersed|formerly", re.I)
-_WARNING = re.compile(r"\b\w*Warning:")
+_RETIRED = re.compile(
+    r"\b(?:deprecated|retired|archived|superseded|no longer maintained|replaced by)\b", re.I,
+)
+_WARNING = re.compile(r"\b(\w*Warning):")
 _CMD_GUARD = 'if not "%errorlevel%"=="0" exit %errorlevel%'
 _CMD_GROUP = re.compile(r"^(?:\(|if\b|for\b|else\b)", re.I)
 _CMD_QUOTED = re.compile(r'\^.|"[^"]*"')
@@ -235,9 +237,18 @@ def _warning(item: dict[str, Any], runner: process.Runner) -> None:
         imported = runner([interpreter, "-W", "always", "-c", "import sys,importlib; importlib.import_module(sys.argv[1])",
                            item["module"]], cwd=work, env=env, timeout=60)
         _require_success(imported, "import of final release")
-        if not any(_WARNING.search(line) and _RETIRED.search(line) and item["successor"].casefold() in line.casefold()
-                   for line in imported.stderr.splitlines()):
+        successor = item["successor"].casefold()
+        if not any(_retirement_warning(line, successor) for line in imported.stderr.splitlines()):
             raise EvidenceError("FAIL", "final release import emitted no warning naming the successor")
+
+
+def _retirement_warning(line: str, successor: str) -> bool:
+    marker = _WARNING.search(line)
+    if marker is None:
+        return False
+    message = line[marker.end():]
+    retires = marker[1] in {"DeprecationWarning", "PendingDeprecationWarning"} or _RETIRED.search(message)
+    return bool(retires) and successor in message.casefold()
 
 
 def _json(text: str) -> dict[str, Any]:
