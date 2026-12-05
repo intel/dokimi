@@ -124,7 +124,8 @@ def _legacy_hits(where: str, text: str) -> list[Hit]:
     found = [(m.start(), m.end(), m.group()) for reading in readings(text) for m in pattern.finditer(reading)]
     # Each reading again with the joins removed, its matches mapped back to the text; one counts only where the
     # letters-folded text (superscripts kept) ends the ID too: ``gpt-\n4.１`` is gpt-4.1, not gpt-4 (#1298).
-    letters, letters_origin = _joined(fold(text, nfkc="letters"))
+    folded = fold(text, nfkc="letters")
+    letters, letters_origin = _joined(folded)
     valid = {(letters_origin[m.start()], letters_origin[m.end() - 1] + 1) for m in pattern.finditer(letters)}
     # Where a join was removed, the ID goes on: an earlier match that ends there and is not valid is a piece
     # (``gpt-4``.1`` reads gpt-4.1, not gpt-4).
@@ -132,7 +133,20 @@ def _legacy_hits(where: str, text: str) -> list[Hit]:
     # The pattern also looks one character past the ID (``.`` then a letter), so a join just after that dot counts.
     # Likewise where a join was removed just before it: ``prefix``gpt-4`` is one token, not gpt-4.
     join_to = {b for a, b in zip(letters_origin, letters_origin[1:], strict=False) if b != a + 1}
-    found = [span for span in found if (span[1] not in join_at and span[1] + 1 not in join_at and span[0] not in join_to) or span[:2] in valid]
+    # A line break that continues with a dash (``gpt-4\n-v`` reads gpt-4-v) cuts the ID short only where a different listed
+    # ID overlaps it (``gpt-4\n-turbo``); any other join cuts it, as ``gpt-4``.1`` reads gpt-4.1.
+    dash_at = {a + 1 for a, b in zip(letters_origin, letters_origin[1:], strict=False) if b != a + 1 and folded[b] == "-" and "\n" in text[a + 1 : b]}
+
+    def _cut(span: tuple[int, int, str]) -> bool:
+        if span[0] in join_to:
+            return True
+        if span[1] not in join_at and span[1] + 1 not in join_at:
+            return False
+        if span[1] in dash_at:
+            return any(v != span[:2] and v[0] < span[1] and span[0] < v[1] for v in valid)
+        return True
+
+    found = [span for span in found if not _cut(span) or span[:2] in valid]
     for reading in readings(text):
         joined, origin = _joined(reading)
         if len(joined) != len(text):

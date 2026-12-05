@@ -263,3 +263,29 @@ def test_dash_name_is_restored_from_the_unpinned_operand(manager):
     pin = "@1" if manager == "npm" else "==1"
     text = f"```bash\n{manager} install foo-bar{pin} foo\u2013bar\n{manager} install foo-bar\n```\n"
     assert _unpinned_in_readings(text, True) == [f"{manager} foo\u2013bar", f"{manager} foo-bar"]
+
+
+@pytest.mark.parametrize("body", [
+    "# d\nuse gpt-4\n-v flag\n",
+    "# d\nuse gpt-4\n-o out\n",
+    "# d\nmodel: gpt-4\n-1 is the default\n",
+])
+def test_retired_model_id_before_a_line_starting_with_a_dash_is_flagged(tmp_path, body):
+    """#1298: a line break before ``-x`` joins only where the joined text lists an ID; ``gpt-4`` then stays."""
+    _skill(tmp_path, "dl", body=body)
+    [message] = _messages(tmp_path, "legacy-model-id")
+    assert "'gpt-4'" in message
+
+
+def test_retired_model_id_continued_on_a_dash_line_is_one_id(tmp_path):
+    """#1298: ``gpt-4\n-turbo`` reads as gpt-4-turbo, not gpt-4."""
+    _skill(tmp_path, "dt", body="# d\nuse gpt-4\n-turbo now\n")
+    [message] = _messages(tmp_path, "legacy-model-id")
+    assert "'gpt-4-turbo'" in message
+
+
+def test_backtick_join_before_a_dash_is_one_token_not_a_retired_id():
+    """#1298: ``gpt-4`` + closed and reopened backticks + ``-notes`` is one token; only a line break gets the dash exception."""
+    from dokimi.external.content_checks import _legacy_hits
+
+    assert _legacy_hits("SKILL.md", "`gpt-4``-notes`") == []
