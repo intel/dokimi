@@ -16,7 +16,7 @@ from dokimi import cli_flags
 from dokimi.cli_model_ref import add_model_flag
 from dokimi.eval.judge_sampling import check_judge_sampling
 from dokimi.llm import CALLER_CHOICES, PROVIDER_ALIASES, PROVIDERS, credential_env_var, resolve_api_key, resolve_model
-from dokimi.utils import warn_judge_independence as _warn_judge_independence
+from dokimi.model_names import warn_judge_independence as _warn_judge_independence
 from dokimi.eval.judge import JUDGE_PROVIDERS
 from dokimi.defaults import (
     DEFAULT_ANSWER_MODEL,
@@ -32,7 +32,8 @@ from dokimi.defaults import (
 from dokimi.commands.library import load_registry
 from dokimi.exit_codes import EXIT_USAGE
 from dokimi.llm_cli import SamplingError
-from dokimi.utils import InputError, check_bedrock_model, refuse_device
+from dokimi.files import InputError, refuse_device
+from dokimi.model_names import check_bedrock_model
 
 
 def _refuse_judge_sampling(args: argparse.Namespace) -> None:
@@ -50,6 +51,7 @@ def _refuse_judge_sampling(args: argparse.Namespace) -> None:
 
 def _run_single_library(entry, output_dir: str, model: str, provider: str, judge_model: str, judge_provider: str = DEFAULT_JUDGE_PROVIDER, doc_source_override=None, max_tokens_per_question: int = DEFAULT_MAX_TOKENS_PER_QUESTION, force_regen: bool = False, concurrency: int = DEFAULT_CONCURRENCY, questions_from=None, questions_root=None, judge_temperature=None, judge_placeholder=False, registry=None) -> dict:
     """Run full evaluation pipeline for one ProductEntry. Returns result dict."""
+    from dokimi.commands.arms import pipeline_checkpoint
     from dokimi.orchestrator import EvaluationPipeline
     from pathlib import Path as _Path
 
@@ -91,6 +93,7 @@ def _run_single_library(entry, output_dir: str, model: str, provider: str, judge
         product_key=entry.key,
         registry=registry,
         questions_root=_Path(questions_root) if questions_root else None,
+        checkpoint=pipeline_checkpoint,  # the answered questions, until the answers file is saved (#1004)
     )
     result = pipeline.run(concurrency=concurrency)
     return {"library": entry.key, "name": entry.name, "status": "ok", "result": result}
@@ -596,7 +599,8 @@ def register(sub, positive_int) -> None:
     bench_run_p.add_argument("--judge-temperature", type=float, default=None, dest="judge_temperature",
                              help="Judge sampling temperature, recorded as judge_temperature in the eval output (default: provider default)")
     bench_run_p.add_argument("--judge-placeholder", action="store_true", dest="judge_placeholder",
-                             help="Judge the no-retrieval placeholder answers too (default: they are not scored)")
+                             help="No effect, warned: a question with no document found is answered with the "
+                                  "plain prompt and judged (eval score keeps the flag for older answers files)")
     bench_run_p.add_argument("--registry", default=None, help="Path to custom products.yaml")
     cli_flags.add(bench_run_p, "tokens", "--retrieval-tokens", metavar="N", type=positive_int,
                   default=DEFAULT_MAX_TOKENS_PER_QUESTION, dest="max_tokens",

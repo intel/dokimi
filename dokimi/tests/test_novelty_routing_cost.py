@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from dokimi.cli import build_parser
 
 
@@ -104,7 +106,10 @@ def test_a_model_run_whose_every_call_fails_prints_no_price_blame(tmp_path, monk
         raise RuntimeError("provider refused")
 
     monkeypatch.setattr(llm, "llm_call_with_usage", failing)
-    payload = _model_run(tmp_path)
+    with pytest.raises(SystemExit) as stop:  # a failed model call makes the run exit 1, after the result is written
+        _model_run(tmp_path)
+    assert stop.value.code == 1
+    payload = json.loads((tmp_path / "routing.json").read_text(encoding="utf-8"))
     assert payload["cost"]["llm_calls"] == 0
     assert payload["cost"]["usd"] is None   # no calls: nothing known, not "free"
     out = capsys.readouterr().out

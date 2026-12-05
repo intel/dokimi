@@ -29,7 +29,7 @@ import hashlib
 import json
 import shutil
 import sys
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Container, Iterable
 from pathlib import Path
 from typing import Any
 
@@ -56,6 +56,15 @@ class UnreadableResult(PrepError):
 
 def cell_name(task: str, arm: str, model: str, rep: int) -> str:
     return f"{task}__{slug(arm.replace(':', '-'))}__{slug(model)}__r{rep}"
+
+
+def preflight_charge(preflight: Callable[[Any, Any], float] | None, cells: list[Any], unsupported: Container[str],
+                     batch_dir: Path, force: bool, spent_out: bool) -> float:
+    """Run ``preflight(task, options)`` for the first cell left to run, and return what it charged (0 with
+    no check, no such cell, or a spent batch cap): the check never starts for a batch that runs nothing."""
+    first = next((c for c in cells if c[0].id not in unsupported
+                  and (force or not is_done(batch_dir / cell_name(c[0].id, c[1], c[2].model, c[3])))), None)
+    return 0.0 if preflight is None or spent_out or first is None else preflight(first[0], first[2])
 
 
 def harness_sha256(path: Path) -> str:

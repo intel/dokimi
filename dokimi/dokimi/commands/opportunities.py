@@ -18,7 +18,7 @@ from pathlib import Path
 from dokimi import cli_flags, llms_txt, opportunities
 from dokimi.artifacts import schema_errors
 from dokimi.commands._output import write_report_text
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 
 def _looks_like_json(path: str, text: str) -> bool:

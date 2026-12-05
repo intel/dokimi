@@ -43,7 +43,7 @@ from dokimi.runner.plan import plan_digest
 from dokimi.runs import baseline
 from dokimi.runs.rundir import RUN_FILE
 from dokimi.runs.scan import artifact_version, inside, is_link, plain, read_error_reason, scan
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 MANIFEST = "bundle.json"
 SCHEMA = "run_bundle.v1"

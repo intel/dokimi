@@ -8,7 +8,7 @@ from __future__ import annotations
 import math
 from typing import Any
 
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 
 def as_number(value: Any, where: str, *, finite: bool = False) -> float:

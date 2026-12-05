@@ -140,6 +140,16 @@ def _could_match(parts: tuple[str, ...], pattern_parts: tuple[str, ...]) -> bool
     return fnmatch.fnmatch(parts[0], pattern_parts[0]) and _could_match(parts[1:], pattern_parts[1:])
 
 
+def _leaves_root(root_resolved: Path, path: Path) -> bool:
+    """Whether ``path`` is a link that leads out of the root; a link loop (RuntimeError before Python 3.13) leads nowhere."""
+    if not path.is_symlink():
+        return False
+    try:
+        return not path.resolve().is_relative_to(root_resolved)
+    except (RuntimeError, OSError):
+        return False
+
+
 def _outside_links(root: Path, include: list[str], exclude: list[str]) -> list[str]:
     """Directory links that lead out of ``root`` where an include pattern looks: they are never entered.
 
@@ -147,15 +157,11 @@ def _outside_links(root: Path, include: list[str], exclude: list[str]) -> list[s
     """
     root_resolved = root.resolve()
     links: list[str] = []
-
-    def leaves_root(path: Path) -> bool:
-        return path.is_symlink() and not path.resolve().is_relative_to(root_resolved)
-
     for pattern in include:
         pattern_parts = Path(pattern).parts
         base = _literal_prefix(root, pattern)
         if (root / base).is_symlink():
-            if leaves_root(root / base):
+            if _leaves_root(root_resolved, root / base):
                 if not _is_excluded(base.as_posix(), exclude):
                     links.append(base.as_posix())
                 continue
@@ -165,7 +171,7 @@ def _outside_links(root: Path, include: list[str], exclude: list[str]) -> list[s
                 rel = (Path(here) / d).relative_to(root)
                 if _is_excluded(rel.as_posix(), exclude) or not _could_match(rel.parts, pattern_parts):
                     dirs.remove(d)
-                elif leaves_root(Path(here) / d):
+                elif _leaves_root(root_resolved, Path(here) / d):
                     links.append(rel.as_posix())
     return sorted(set(links))[:3]
 

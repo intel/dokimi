@@ -12,7 +12,7 @@ import posixpath
 import re
 import sys
 
-from dokimi.utils import InputError, read_json_input
+from dokimi.files import InputError, read_json_input
 
 
 def loaded_with_default(tree, manifest) -> tuple[tuple[str, ...], tuple[str, ...]]:

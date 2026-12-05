@@ -192,7 +192,7 @@ def test_agreement_skips_ask_rows_and_counts_them(tmp_path, monkeypatch, capsys)
 
 
 def test_agreement_with_only_ask_rows_refuses_before_building_a_judge(tmp_path, monkeypatch, capsys):
-    from dokimi.utils import InputError
+    from dokimi.files import InputError
 
     def unexpected_judge(**kwargs):
         pytest.fail("the ask-only file must not be sent to a judge")
@@ -210,7 +210,7 @@ def test_agreement_with_only_ask_rows_refuses_before_building_a_judge(tmp_path, 
 
 
 def test_agreement_validates_later_entries_before_building_the_first_judge(tmp_path, monkeypatch):
-    from dokimi.utils import InputError
+    from dokimi.files import InputError
 
     monkeypatch.setattr(judge_mod, "Judge", lambda **kwargs: pytest.fail("built a judge before validating entries"))
     answers = tmp_path / "run.json"
