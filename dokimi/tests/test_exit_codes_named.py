@@ -30,13 +30,18 @@ def _int_codes(node: ast.AST) -> list[int]:
     return []
 
 
+def _status_arguments(call: ast.Call) -> list[ast.expr]:
+    return call.args[:1] + [keyword.value for keyword in call.keywords if keyword.arg == "status"]
+
+
 def literal_exit_sites(path: Path) -> list[int]:
     """The line of each process exit whose code is an integer literal, bare or as an arm of a conditional.
 
     A helper that ends the process with its ``code=`` argument (``save_artifact_or_exit``) counts too.
     """
     tree = ast.parse(path.read_text(encoding="utf-8"))
-    lines = [node.lineno for node in status_exit_calls(tree) if node.args and _int_codes(node.args[0])]
+    lines = [node.lineno for node in status_exit_calls(tree)
+             if any(_int_codes(status) for status in _status_arguments(node))]
     lines += [node.lineno for node in ast.walk(tree)
               if isinstance(node, ast.Call) and any(k.arg == "code" and _int_codes(k.value) for k in node.keywords)]
     return sorted(lines)
@@ -52,6 +57,19 @@ def test_literal_exit_sites_resolves_exit_aliases(tmp_path, source):
     path = tmp_path / "script.py"
     path.write_text(source, encoding="utf-8")
     assert literal_exit_sites(path) == [len(source.splitlines())]
+
+
+def test_literal_exit_sites_reads_argparse_status_keyword(tmp_path):
+    path = tmp_path / "script.py"
+    path.write_text(
+        "import argparse\n"
+        "parser = argparse.ArgumentParser()\n"
+        "parser.exit(message='bad input', status=2)\n"
+        "parser.exit(status=EXIT_USAGE)\n"
+        "other(status=2)\n",
+        encoding="utf-8",
+    )
+    assert literal_exit_sites(path) == [3]
 
 
 def test_no_module_exits_with_a_literal_code():
