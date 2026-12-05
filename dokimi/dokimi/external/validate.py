@@ -520,8 +520,8 @@ def _description_findings(skill: Skill) -> list[Finding]:
             Finding(
                 "warn",
                 "description-no-when",
-                "description has no 'when' clause (e.g. 'use when ...'); the model chooses "
-                "the skill from the description alone",
+                "no recognized trigger phrase (e.g. 'use when ...'); check whether the description makes clear when to choose "
+                "this skill",
             )
         ]
     return []

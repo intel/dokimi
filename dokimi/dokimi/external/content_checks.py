@@ -61,6 +61,8 @@ INVISIBLE_FORMAT = frozenset(range(0x2061, 0x2065)) | frozenset(range(0x206A, 0x
 VARIATION_SELECTORS = frozenset(range(0xFE00, 0xFE10)) | frozenset(range(0xE0100, 0xE01F0))
 KEYCAP_BASES = frozenset("#*0123456789")  # an ASCII character a selector may follow (keycap sequences)
 BLANK_FILLERS = frozenset({0x034F, 0x180E, 0x115F, 0x1160, 0x3164, 0xFFA0, 0x2800})  # draw nothing
+# Non-symbol, non-ASCII bases in Unicode emoji/emoji-variation-sequences.txt.
+EMOJI_PRESENTATION_BASES = frozenset("‼⁉ℹ〰〽")
 JOINERS = frozenset({0x200C, 0x200D})  # ZWNJ, ZWJ: exempt in emoji and Arabic or Indic text
 
 Hit = tuple[str, str]  # (finding code, message)
@@ -96,6 +98,24 @@ def _legacy_message(where: str, line: int, model_id: str, entry: dict, sources: 
     return f"{where} line {line}: model ID {model_id!r} is {state}; {advice}"
 
 
+def _js_bindings(where: str, text: str, matches: list[re.Match]) -> set[int]:
+    """Offsets where a model-like word is a declared JS variable. Keep string literals and comments."""
+    if not where.endswith((".js", ".mjs", ".cjs", ".ts", ".tsx")):
+        return set()
+    names = {m.group() for m in matches if m.group().isidentifier()}
+    if not names:
+        return set()
+
+    from pygments.lexers.javascript import JavascriptLexer
+    from pygments.token import Name
+
+    declared = set(re.findall(r"\b(?:var|const|let)\s+([A-Za-z_$][\w$]*)", text)) & names
+    if not declared:
+        return set()
+    return {i for i, token, value in JavascriptLexer().get_tokens_unprocessed(text)
+            if token in Name and value in declared}
+
+
 def _legacy_hits(where: str, text: str) -> list[Hit]:
     """One finding per listed ID per file, on its first line."""
     pattern, by_id, sources = _legacy_index()
@@ -103,10 +123,11 @@ def _legacy_hits(where: str, text: str) -> list[Hit]:
     seen: set[str] = set()
     # Every reading has the length of the text, so the line is the line of the original.
     found = [m for reading in readings(text) for m in pattern.finditer(reading)]
+    bindings = _js_bindings(where, text, found)
     end = 0
     # First occurrence first, whichever reading found it; of matches at one place the longest, and none inside it.
     for match in sorted(found, key=lambda m: (m.start(), -m.end())):
-        if match.start() < end:
+        if match.start() < end or match.start() in bindings:
             continue
         end = match.end()
         model_id = match.group()
@@ -156,10 +177,12 @@ def _bidi_mark_exempt(text: str) -> set[int]:
 
 def _selector_stray(text: str, index: int) -> bool:
     """A variation selector at the start, after another selector, or after a base that takes none: ASCII that is not
-    a keycap base, or a non-ASCII character that is not a symbol (``S*``) or an ideograph."""
+    a keycap base, or a non-ASCII base outside the supported symbol, ideograph and emoji sequences."""
     if index == 0 or ord(text[index - 1]) in VARIATION_SELECTORS:
         return True
     before = text[index - 1]
+    if before in EMOJI_PRESENTATION_BASES:
+        return text[index] not in "\ufe0e\ufe0f"
     if before.isascii():
         return before not in KEYCAP_BASES
     return not (unicodedata.category(before).startswith("S") or unicodedata.name(before, "").startswith("CJK"))

@@ -25,6 +25,11 @@ _LINK_RE = re.compile(rf"\]\(\s*(<[^<>\n]*>|(?:[^()\s]|\([^()\s]*\))+){_TITLE}\s
 # A reference definition, `[label]: target "title"`, on a line of its own. Not a footnote (`[^1]: text`).
 _REFDEF_RE = re.compile(rf"^ {{0,3}}\[(?!\^)[^\]]+\]:\s*(<[^<>\n]*>|\S+){_TITLE}\s*$")
 _SPAN_RE = re.compile(r"(?<!`)`([^`\n]+)`(?!`)")
+_PATH_NOTATION = re.compile(
+    r"\b(?:for example|for instance|e\.g\.)[:,]?[ \t]+[^`.;\n]{0,100}"
+    r"`(?P<path>[^`\s]+/[^`\s]+)`[ \t]+(?:would|could) be (?:referenced|written|expressed) as "
+    r"`[^`\s]+/(?P=path)`", re.I,
+)
 _FENCE_RE = re.compile(r"^\s*(```+|~~~+)\s*([\w+-]*)")
 
 
@@ -69,7 +74,8 @@ def split(text: str) -> Pieces:
         prose = _SPAN_RE.sub("", line)  # not in code
         ref = _REFDEF_RE.match(prose)
         out.links.extend((n, t, line) for t in ([ref.group(1)] if ref else _LINK_RE.findall(prose)))
-        out.spans.extend((n, s.strip(), line) for s in _SPAN_RE.findall(line) if s.strip())
+        spans = _SPAN_RE.findall(_PATH_NOTATION.sub("", line))
+        out.spans.extend((n, s.strip(), line) for s in spans if s.strip())
     if fence is not None:  # unterminated: still checked
         out.fences.append(fence)
     return out

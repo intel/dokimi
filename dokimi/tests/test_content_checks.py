@@ -44,6 +44,18 @@ def _messages(root: Path, code: str) -> list[str]:
 # ---- legacy-model-id ----------------------------------------------------------------------------
 
 
+def test_model_like_javascript_binding_keeps_real_mentions(tmp_path):
+    script = "const o1 = first.opacity;\nif (o1 < 0.5) fade();\n"
+    _skill(tmp_path / "skills", "animation", body="Use this tool.", files={
+        "scripts/animation.mjs": script,
+        "scripts/call.js": script + 'send({model: "o1"});\n',
+        "scripts/help.ts": script + "// The o1 model is retired.\n",
+    })
+    messages = _messages(tmp_path, "legacy-model-id")
+    assert len(messages) == 2
+    assert all(any(m.startswith(f"scripts/{name} line 3:") for m in messages) for name in ("call.js", "help.ts"))
+
+
 def test_retired_model_id_in_skill_body_is_a_warning_with_its_replacement(tmp_path):
     _skill(tmp_path / "skills", "triage", body="# Triage\n\nRoute tickets with claude-3-haiku-20240307.\n")
 
@@ -634,6 +646,13 @@ def test_variation_selector_at_the_start_and_in_a_run_are_reported(tmp_path):
     assert len(_hidden(tmp_path, "x" + chr(0xE0100) * 3)) == 3
     _skill(tmp_path / "skills2", "hid", body=chr(0xFE0F) + "x")
     assert len(_messages(tmp_path / "skills2", "hidden-unicode")) == 1
+
+
+@pytest.mark.parametrize("base", "‼⁉ℹ〰〽")
+def test_emoji_punctuation_and_letters_accept_only_presentation_selectors(tmp_path, base):
+    """Unicode emoji-variation-sequences.txt lists text and emoji presentation for these bases."""
+    [message] = _hidden(tmp_path, f"{base}\ufe0e {base}\ufe0f {base}\U000e0100")
+    assert "U+E0100" in message
 
 
 @pytest.mark.parametrize("text", ["❤️", "1️⃣", "#️⃣", "葛\U000e0100", "❤︎"],

@@ -93,3 +93,17 @@ def test_code_after_a_separator_on_the_opening_line_is_claimed_on_that_line(code
 
     _claims(Scan(), "mypy", [("AGENTS.md", fence, "")], {0: [(code_line, "boom")]}, set())
     assert [c[1] for c in added] == [claimed]
+
+
+def test_path_notation_example_preserves_actual_claims(tmp_path):
+    """Contract §8 exempts a hypothetical prefix illustration and checks the other paths."""
+    from tests.test_repo_l0_cases import _scan
+
+    text = ("For example, the kit `scripts/demo.py` would be referenced as `kit/scripts/demo.py`. "
+            "Open `scripts/demo.py`.\n"
+            "For instance, run `scripts/also-missing.py`.\n"
+            "For example, `scripts/input.py` could be written as `elsewhere/output.py`.\n")
+    result = _scan(tmp_path, text, {"scripts/exists.py": ""})
+    claims = [(c["line"], c["claim"]) for c in result["claims"] if c["kind"] == "path"]
+    assert claims == [(1, "scripts/demo.py"), (2, "scripts/also-missing.py"),
+                      (3, "scripts/input.py"), (3, "elsewhere/output.py")]

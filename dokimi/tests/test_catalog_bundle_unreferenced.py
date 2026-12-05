@@ -73,6 +73,7 @@ def test_unnamed_files_are_one_warning_with_the_count(tmp_path):
     [
         "LICENSE.txt",
         "README.md",
+        "skill-card.md",
         "scripts/__init__.py",
         "tests/test_build.py",
         ".hidden/x.py",
@@ -93,7 +94,7 @@ def test_test_files_outside_a_tests_folder_are_not_counted(tmp_path, rel):
     assert "bundle-file-unreferenced" not in _codes(review)
 
 
-@pytest.mark.parametrize("doc", ["README.md", "AGENTS.md"])
+@pytest.mark.parametrize("doc", ["README.md", "AGENTS.md", "skill-card.md"])
 def test_a_skipped_document_that_skill_md_names_is_still_read(tmp_path, doc):
     # Not counted itself, but an agent that opens it is pointed at the script it names.
     skill_dir = _skill(tmp_path / "skills", "kit", name="kit", description="Use when testing.", body=f"See {doc}.\n")
@@ -102,6 +103,26 @@ def test_a_skipped_document_that_skill_md_names_is_still_read(tmp_path, doc):
     (skill_dir / "scripts" / "run.py").write_text("x\n", encoding="utf-8")
     [review] = review_skills(read_skill_manifest(tmp_path))
     assert "bundle-file-unreferenced" not in _codes(review)
+
+
+def test_only_root_benchmark_reports_are_excluded(tmp_path):
+    # external-content.md: root publication reports are paperwork; procedure guides remain task resources.
+    skill = _skill(tmp_path / "skills", "kit", name="kit", description="Use when testing.", body="# Body\n")
+    (skill / "references").mkdir()
+    report = "# Benchmark results\n\nThree of four tasks passed.\n"
+    (skill / "BENCHMARK.md").write_text(report, encoding="utf-8")
+    (skill / "references" / "BENCHMARK.md").write_text(report, encoding="utf-8")
+    (skill / "references" / "skill-card.md").write_text("Task reference.\n", encoding="utf-8")
+
+    [review] = review_skills(read_skill_manifest(tmp_path))
+    [finding] = [f for f in review.findings if f.code == "bundle-file-unreferenced"]
+    assert "2 of 2" in finding.message
+    assert "(references/BENCHMARK.md, references/skill-card.md)" in finding.message
+
+    (skill / "BENCHMARK.md").write_text("# Running the benchmarks\nRun the timing script.\n", encoding="utf-8")
+    [review] = review_skills(read_skill_manifest(tmp_path))
+    [finding] = [f for f in review.findings if f.code == "bundle-file-unreferenced"]
+    assert "(BENCHMARK.md, references/BENCHMARK.md, references/skill-card.md)" in finding.message
 
 
 @pytest.mark.parametrize(

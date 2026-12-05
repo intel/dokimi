@@ -36,6 +36,7 @@ COUNTED_SUFFIXES = frozenset(
 # Files no agent is meant to open for the task: licence and project paperwork, package markers.
 SKIPPED_STEMS = frozenset({"license", "licence", "readme", "changelog", "notice", "copying", "authors", "contributing"})
 SKIPPED_NAMES = frozenset({"__init__.py", "conftest.py", "requirements.txt", "agents.md", "claude.md"})
+REPORT_HEADING = re.compile(r"^#{1,6}[ \t]+(?:evaluation|benchmark) (?:report|results|metadata|summary)\b", re.I | re.M)
 SKIPPED_DIRS = frozenset({"tests", "test", "__tests__", "evals"})
 TEST_STEM = re.compile(r"test_.*|.*_test|.*\.(?:test|spec)")  # test_build.py, build_test.py, build.test.js
 # A root translation of SKILL.md (SKILL.ru.md, SKILL.zh-CN.md) holds the same instructions: no file to browse to.
@@ -57,6 +58,13 @@ LOCALIZED_SKILL = re.compile(r"skill\.([a-z]{2})(?:[-_](?:(?-i:[A-Z][a-z]{3})|[a
 def _is_localized_skill(name: str) -> bool:
     match = LOCALIZED_SKILL.fullmatch(name)
     return match is not None and match.group(1).lower() in LANGUAGE_CODES
+
+
+def _root_paperwork(path: Path) -> bool:
+    name = path.name.lower()
+    if name == "benchmark.md":
+        return REPORT_HEADING.search(_read_doc(path) or "") is not None
+    return name == "skill-card.md" or _is_localized_skill(path.name)
 
 
 WALK_MAX_FILES = 2000  # a skill with more files is a checkout, not a bundle: it is not checked
@@ -111,7 +119,7 @@ def _walk(skill_dir: Path, *, counted: bool, failed: list[OSError]) -> list[str]
                 or suffix.lower() not in COUNTED_SUFFIXES
                 or (here == skill_dir and name == "SKILL.md")
                 or (counted and (
-                    (here == skill_dir and _is_localized_skill(name))  # SKILL.ru.md: a translation
+                    (here == skill_dir and _root_paperwork(here / name))
                     or name.startswith("_")  # a private helper (``_common.py``) scripts import
                     or stem.lower() in SKIPPED_STEMS
                     or name.lower() in SKIPPED_NAMES

@@ -811,3 +811,76 @@ def test_missing_span_is_reported_when_the_destination_is_not_a_url(tmp_path, bo
     """#1089: a label is skipped only for a real URL link; these four forms are not one."""
     review, _ = _review(tmp_path, body, files=("notes.md",))
     assert "scripts/deploy.sh" in " ".join(f.message for f in _path_findings(review))
+
+@pytest.mark.parametrize("phrase", ["does not ship", "emits", "writes advisory", "write it to"])
+def test_non_input_path_is_skipped_but_missing_input_on_same_line_remains(tmp_path, phrase):
+    """external-content.md: a directly described output or absent file is not a bundled input."""
+    review, _ = _review(tmp_path, f"The runner {phrase} `resources/plan.json`; read `references/guide.md`.\n")
+    [finding] = _path_findings(review)
+    assert "'references/guide.md'" in finding.message
+
+
+def test_missing_input_points_to_the_use_after_a_negated_mention(tmp_path):
+    review, _ = _review(tmp_path, "This skill does not ship `scripts/run.py`.\nRun `scripts/run.py`.\n")
+    [finding] = _path_findings(review)
+    assert "'scripts/run.py'" in finding.message
+    assert finding.line == 6
+
+
+def test_output_cue_does_not_hide_a_command_reference(tmp_path):
+    review, _ = _review(tmp_path, "The tool emits `resources/plan.json; python scripts/format.py` as its suggestion.\n")
+    assert len(_path_findings(review)) == 2
+
+
+
+@pytest.mark.parametrize("link", [
+    "[`templates/ledger.md`](../../templates/ledger.md)",
+    "[``templates/ledger.md``](<../templates/ledger.md#record>)",
+    "[`templates/ledger.md`][ledger]\n\n[ledger]: ../../templates/ledger.md",
+])
+def test_parent_relative_target_and_its_exact_path_label_are_one_claim(tmp_path, link):
+    """external-content.md: shortened path labels do not add a second skill-root path."""
+    review, _ = _review(tmp_path, link)
+    assert not _path_findings(review)
+    assert any(f.code == "link-escapes-skill" and "templates/ledger.md" in f.message for f in review.findings)
+
+
+@pytest.mark.parametrize("body", [
+    "[`templates/ledger.md`](../../references/ledger.md)",
+    "[read `templates/ledger.md`](../../templates/ledger.md)",
+    "[`templates/ledger.md`](../../templates/ledger.md). Also read `templates/ledger.md`.",
+])
+def test_different_parent_relative_label_or_separate_mention_keeps_its_check(tmp_path, body):
+    review, _ = _review(tmp_path, body)
+    [finding] = _path_findings(review)
+    assert "'templates/ledger.md'" in finding.message
+
+
+def test_explicit_sibling_owner_does_not_hide_a_local_missing_path(tmp_path):
+    """external-content.md: an explicitly named sibling owns only the following reference."""
+    root = tmp_path / "skills"
+    doc = "Use the `engine` skill, its `references/types.md`.\nRead `references/types.md` here.\n"
+    _skill(root, "router", name="router", body=doc)
+    other = _skill(root, "engine", name="engine")
+    (other / "references").mkdir()
+    (other / "references/types.md").write_text("## Types\n")
+    entries = read_skill_manifest(tmp_path)
+    review = next(r for e, r in zip(entries, review_skills(entries), strict=True) if e.name == "router")
+    assert [(f.line, f.message) for f in _path_findings(review)] == [
+        (6, "'references/types.md' (in 'references/types.md') names no file in the skill directory; add the file or fix the path")
+    ]
+
+
+def test_missing_sibling_target_is_reported_even_if_local_copy_exists(tmp_path):
+    """external-content.md: verify the referenced skill rather than satisfying its path from the current skill."""
+    root = tmp_path / "skills"
+    here = _skill(root, "router", name="router", body="Use the `engine` skill's `references/types.md`.\n"
+                  "See the `engine` skill, its `references/types.md`, and the `engine` skill's `references/x.py`.\n")
+    _skill(root, "engine", name="engine")
+    (here / "references").mkdir()
+    (here / "references/types.md").write_text("## Local types\n")
+    entries = read_skill_manifest(tmp_path)
+    review = next(r for e, r in zip(entries, review_skills(entries), strict=True) if e.name == "router")
+    assert [(f.line, f.message) for f in _path_findings(review)] == [
+        (5, "'references/types.md' names no file in the referenced sibling skill 'engine'; fix the path")
+    ]

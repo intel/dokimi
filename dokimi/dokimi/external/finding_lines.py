@@ -53,7 +53,11 @@ def text_line(text: str, *needles: "str | tuple[str, ...]") -> Optional[int]:
     The arguments are tried in order and the first that is found wins; an argument that is a tuple is one
     group, whose earliest line counts (so ``]: x`` above ``(x)`` is the first occurrence of the same target).
     """
-    view = _body_view(text)
+    return view_line(body_view(text), *needles)
+
+
+def view_line(view: list[tuple[int, str]], *needles: "str | tuple[str, ...]") -> Optional[int]:
+    """Find the first matching source line in an already filtered Markdown body."""
     for group in needles:
         group = (group,) if isinstance(group, str) else group
         for number, line in view:
@@ -62,7 +66,7 @@ def text_line(text: str, *needles: "str | tuple[str, ...]") -> Optional[int]:
     return None
 
 
-def _body_view(text: str) -> list[tuple[int, str]]:
+def body_view(text: str) -> list[tuple[int, str]]:
     """The body lines the check reads (:func:`fenced_view`: no fenced code, no quote markers), each with its 1-based
     line in ``text``, or 0 for the blank line the view puts where a block or a quote ends."""
     lines = _lines(text)
@@ -84,7 +88,7 @@ def link_line(text: str, raw: str) -> Optional[int]:
     returned), and an inline link counts only when its ``)`` comes before the paragraph ends, as the check reads it;
     a line that merely contains ``raw`` is the fallback when no link form matches.
     """
-    view = _body_view(text)
+    view = body_view(text)
     body = "\n".join(line for _, line in view)
     word = re.escape(raw)
     gap = r"[ \t]*(?:\n[ \t]*)?"  # spaces, and at most one line break: a blank line ends the paragraph

@@ -252,14 +252,16 @@ def _emit(report: dict[str, Any], out: Path, root: Path) -> None:
     shared = shared_problems(report["problems"], report["skills"])
     evaluation = {row["name"]: row["evaluation"] for row in report["skills"]}
     states: dict[str, int] = {}
-    for state in evaluation.values():
+    rows = [{"name": row["name"], "path": row.get("path"), "evaluation": row["evaluation"]} for row in report["skills"]]
+    for row in rows:
+        state = row["evaluation"]
         states[state] = states.get(state, 0) + 1
     failed = report["status"] != "pass"
     reason = None
     if failed:
         reason = f"{sum(s['verdict'] == 'fail' for s in subjects)} skill(s) fail, {len(shared)} shared finding(s)"
     cli_output.emit_leaf(
-        "catalog eval", {"evaluation": evaluation, "shared_findings": shared, "plan_digest": report.get("plan_digest")},
+        "catalog eval", {"evaluation": evaluation, "evaluation_rows": rows, "shared_findings": shared, "plan_digest": report.get("plan_digest")},
         verdict=report["status"], reason=reason, subjects=subjects,
         summary={"tier": report["tier"], "skills": len(subjects), "evaluation": states},
         artifacts={"out_dir": str(out), "files": [str(out / name) for name in _OUTPUTS]})

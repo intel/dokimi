@@ -15,6 +15,7 @@ from tests.test_catalog_command_checks import _fenced, _found, _review
     "Do not `pip install lemonade-sdk` to get it.",
     "Please don't `pip install lemonade-sdk` here.",
     "Never run `pip install lemonade-sdk`.",
+    "Never use bare interactive `npx tsc` to detect the compiler.",
     "We avoid `pip install lemonade-sdk` for it.",
     "**Do not** use `pip install lemonade-sdk`.",
 ])
