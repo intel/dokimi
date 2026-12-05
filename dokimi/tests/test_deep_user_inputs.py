@@ -165,3 +165,39 @@ def test_skill_coverage_refuses_a_deeply_nested_evals_json_naming_it(tmp_path):
     with pytest.raises(ValueError, match="not a skill-creator evals.json") as exc:
         _evals_checks(path)
     assert str(path) in str(exc.value)
+
+
+def test_read_log_refuses_a_deeply_nested_log_naming_it(tmp_path):
+    from dokimi.task_formats.imports.native_logs import read_log
+
+    path = _deep(tmp_path, "log.json")
+    with pytest.raises(ValueError, match="is not valid JSON") as exc:
+        read_log(path)
+    assert str(path) in str(exc.value)
+
+
+def test_load_subject_refuses_a_deeply_nested_descriptor_naming_it(tmp_path):
+    from dokimi.subjects.loader import load_subject
+
+    path = _deep(tmp_path, "subject.json")
+    with pytest.raises(ValueError, match="is not valid JSON") as exc:
+        load_subject(path)
+    assert str(path) in str(exc.value)
+
+
+def test_swe_bench_test_list_reads_a_deeply_nested_cell_as_no_list():
+    from dokimi.task_formats.datasets import _test_list
+
+    assert _test_list(DEEP) is None  # a cell that is not a JSON list, as a malformed one is
+
+
+def test_openai_evals_json_match_deep_ideal_is_dropped_with_a_note(tmp_path):
+    import json
+
+    from dokimi.task_formats.imports.openai_evals import import_file
+
+    path = tmp_path / "samples.json"
+    path.write_text(json.dumps([{"input": "q", "ideal": DEEP}]), encoding="utf-8")  # the ideal is a deep JSON string
+    imp = import_file(path, grader="json_match")
+    assert imp.lossy["ideal that is not JSON dropped"] == 1
+    assert imp.questions and imp.questions[0]["grading"]["checks"][0]["type"] == "unsupported"
