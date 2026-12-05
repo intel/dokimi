@@ -53,6 +53,9 @@ python scripts/research_register.py gaps --live
 
 - `check` validates every record against its schema, its path and id prefix, and every
   reference. `tests/test_research_register.py` runs it in CI, so a broken record fails the PR.
+  It also refuses a ` #` after an unquoted value in the front matter, because YAML reads it as
+  a comment and drops the rest of the line. Quote a title or hypothesis that names an issue:
+  `title: "The contract of #1492 as a gate"`.
 - `next` prints the next free id for a type. Two PRs can claim the same id; both add the same
   file, so the second PR to merge gets an add/add conflict (`check` never sees a duplicate)
   and renumbers then. To renumber: take the new id
