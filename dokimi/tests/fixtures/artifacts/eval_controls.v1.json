@@ -1,0 +1,22 @@
+{
+  "schema_version": "eval_controls.v1",
+  "run_id": "20261203T051613Z-1b45563a",
+  "dokimi_version": "0.2.0",
+  "mode": "host",
+  "tasks": [
+    {
+      "task": "fit-data",
+      "source": "synthetic",
+      "status": "PASS",
+      "good": "PASS",
+      "wrong": "FAIL",
+      "task_digest": "1111111111111111111111111111111111111111111111111111111111111111"
+    }
+  ],
+  "source_mix": {
+    "real": 0,
+    "modified real": 0,
+    "synthetic": 1
+  },
+  "mostly_synthetic": true
+}

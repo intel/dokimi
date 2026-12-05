@@ -40,6 +40,7 @@ from pathlib import PurePosixPath
 from typing import Any
 
 from dokimi.repos.event_format import TOOL_KINDS, followed_path, plain_path
+from dokimi.user_regex import compile_user_regex
 
 COUNTER_FIELDS = ("text", "output", "any")
 
@@ -69,8 +70,8 @@ def parse_counter(name: str, value: Any) -> Counter:
     if where not in COUNTER_FIELDS:
         raise ValueError(f"process_metrics/{name}: match must be one of {', '.join(COUNTER_FIELDS)}, got {where!r}")
     try:
-        return Counter(re.compile(regex), where)
-    except re.error as exc:
+        return Counter(compile_user_regex(regex), where)
+    except ValueError as exc:
         raise ValueError(f"process_metrics/{name}: not a valid regex: {exc}") from exc
 
 
