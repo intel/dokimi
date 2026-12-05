@@ -408,7 +408,7 @@ def _call_usage(usage: Optional[dict]) -> Optional[UsageRecord]:
 
 
 def groups_sha256(doc: dict) -> str:
-    return hashlib.sha256(json.dumps(doc, sort_keys=True).encode()).hexdigest()
+    return hashlib.sha256(json.dumps(doc, sort_keys=True).encode(errors="surrogatepass")).hexdigest()
 
 
 def _cell(item: dict, model: str, rep: int) -> Dict[str, Any]:
@@ -430,7 +430,7 @@ def plan(items: Sequence[dict], *, model: str, reps: int, max_cost_usd: Optional
     sent = json.dumps([{k: i[k] for k in ("id", "messages", "tools")} for i in items], sort_keys=True)
     return {
         "subjects": [],
-        "suites": [{"id": "groups", "hash": "sha256:" + hashlib.sha256(sent.encode()).hexdigest(),
+        "suites": [{"id": "groups", "hash": "sha256:" + hashlib.sha256(sent.encode(errors="surrogatepass")).hexdigest(),
                     "reasons": ["--groups"]}],
         "models": [model],
         "harnesses": ["first-turn-tool-call"],

@@ -161,7 +161,7 @@ class Run:
                     "model_activity": model_activity(trace) or bool(proc.stdout.strip())}
         secrets = [v for k, v in route_env.items() if _SECRET_NAME.search(k)] + _environment_secrets()
         trace_path = output / "transcript.jsonl"
-        trace_path.write_text(redact(proc.stdout, secrets), encoding="utf-8")
+        trace_path.write_text(redact(proc.stdout, secrets), encoding="utf-8", errors="replace")
         reason = _unavailable(proc, trace)
         verdict = (inconclusive(reason) if reason else self._host_check(task, workspace, trace_path, task_digest))
         activity = model_activity(trace) or (trace_format == "text" and proc.ok and bool(trace.answer))

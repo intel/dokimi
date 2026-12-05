@@ -439,7 +439,7 @@ def run_skill_reach(
     check_profile(profile)
     cases, catalogue_sha256 = _cases_and_digest(cases, catalogue, catalogue_sha256)
     cases = _select(cases, only)
-    salt = salt or hashlib.sha256(datetime.now(timezone.utc).isoformat().encode()).hexdigest()[:12]
+    salt = salt or hashlib.sha256(datetime.now(timezone.utc).isoformat().encode(errors="surrogatepass")).hexdigest()[:12]
     base = Path(tempfile.mkdtemp(prefix="skill-reach-", dir=str(work_dir) if work_dir else None)).resolve()
     roots = {"project": base / "ws", "home": base / "home", "config": base / "cfg"}
     try:
@@ -460,10 +460,10 @@ def run_skill_reach(
         for n, (sid, cwd) in enumerate(scenario_ids(cases)):
             transcript, row = _run_one(profile, sid, cwd, model, roots, bin_path, max_turns, budget_usd, timeout_s)
             slug = f"{n:02d}-" + re.sub(r"[^A-Za-z0-9._-]+", "_", sid)
-            (trace_dir / f"{slug}.stdout").write_text(row.pop("_stdout"), encoding="utf-8")
+            (trace_dir / f"{slug}.stdout").write_text(row.pop("_stdout"), encoding="utf-8", errors="replace")
             looked = False
             if transcript is not None:
-                (trace_dir / f"{slug}.events.jsonl").write_text(transcript.events_jsonl(), encoding="utf-8")
+                (trace_dir / f"{slug}.events.jsonl").write_text(transcript.events_jsonl(), encoding="utf-8", errors="replace")
                 reported = sorted(set(TOKEN_RE.findall(transcript.answer)))
                 looked = _looked_for_itself(transcript.events)
                 row.update(reported=reported, unknown=[t for t in reported if t not in known],

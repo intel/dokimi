@@ -246,7 +246,7 @@ def _write(task_dir: Path, files: dict[str, str]) -> None:
     for rel, text in files.items():
         dest = task_dir / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_text(text, encoding="utf-8")
+        dest.write_text(text, encoding="utf-8", errors="strict")
 
 
 def _build(row: dict[str, Any], root: Path, *, patch: str | None,

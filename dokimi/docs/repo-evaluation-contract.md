@@ -1540,6 +1540,10 @@ args_if_present:                     # argv added after the "{tools}" element wh
   directory, with `{config_dir}` and `{support_dir}` (the framework's helper
   scripts) as the agent's container sees them. The built-in `claude-code`
   profile uses them for a hook that refuses backgrounded shell commands.
+  The profile is refused when it loads (exit 2 in `repo reach` and `repo budget`;
+  `repo run` ends it with `✗` and exit 1)
+  if a `config_files` name is `.` or `..`, a value uses another placeholder, or
+  a value holds a lone surrogate (a `"\ud800"` escape), which no file can hold.
 - Optional `delegation.none` maps a tool mode to the arguments `repo run
   --delegation none` uses instead, so the agent cannot start a subagent. It
   is an allow-list: list every tool mode the run may use (for `none` and
