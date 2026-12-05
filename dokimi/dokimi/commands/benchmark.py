@@ -52,7 +52,7 @@ def _refuse_judge_sampling(args: argparse.Namespace) -> None:
 def _run_single_library(entry, output_dir: str, model: str, provider: str, judge_model: str, judge_provider: str = DEFAULT_JUDGE_PROVIDER, doc_source_override=None, max_tokens_per_question: int = DEFAULT_MAX_TOKENS_PER_QUESTION, force_regen: bool = False, concurrency: int = DEFAULT_CONCURRENCY, questions_from=None, questions_root=None, judge_temperature=None, judge_placeholder=False, registry=None) -> dict:
     """Run full evaluation pipeline for one ProductEntry. Returns result dict."""
     from dokimi.commands.arms import pipeline_checkpoint
-    from dokimi.orchestrator import EvaluationPipeline
+    from dokimi.orchestrator import EvaluationPipeline, EvaluationSettings
     from pathlib import Path as _Path
 
     doc_source = doc_source_override or (entry.doc_sources[0] if entry.doc_sources else "context7")
@@ -72,7 +72,7 @@ def _run_single_library(entry, output_dir: str, model: str, provider: str, judge
         context=f"benchmark:{entry.key}",
     )
 
-    pipeline = EvaluationPipeline(
+    pipeline = EvaluationPipeline(settings=EvaluationSettings(
         product=entry.name,
         repo=entry.repo,
         description=entry.description,
@@ -94,7 +94,7 @@ def _run_single_library(entry, output_dir: str, model: str, provider: str, judge
         registry=registry,
         questions_root=_Path(questions_root) if questions_root else None,
         checkpoint=pipeline_checkpoint,  # the answered questions, until the answers file is saved (#1004)
-    )
+    ))
     result = pipeline.run(concurrency=concurrency)
     return {"library": entry.key, "name": entry.name, "status": "ok", "result": result}
 

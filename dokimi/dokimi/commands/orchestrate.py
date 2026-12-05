@@ -31,7 +31,7 @@ def cmd_evaluate(args: argparse.Namespace) -> None:
     """Run full evaluation pipeline (orchestrator)."""
     from dokimi.commands.arms import pipeline_checkpoint
     from dokimi.mcp.factory import require_local_doc_source
-    from dokimi.orchestrator import EvaluationPipeline
+    from dokimi.orchestrator import EvaluationPipeline, EvaluationSettings
 
     if not getattr(args, "repo", None) and not getattr(args, "description", None):
         raise InputError("either --repo or --description must be provided.")
@@ -65,7 +65,7 @@ def cmd_evaluate(args: argparse.Namespace) -> None:
     require_local_doc_source(getattr(args, "doc_source", "context7"))
     # Create pipeline; it checks --questions and creates the output directories
     try:
-        pipeline = EvaluationPipeline(
+        pipeline = EvaluationPipeline(settings=EvaluationSettings(
             product=args.product,
             repo=getattr(args, "repo", None),
             description=getattr(args, "description", None),
@@ -87,7 +87,7 @@ def cmd_evaluate(args: argparse.Namespace) -> None:
             doc_source=getattr(args, "doc_source", "context7"),
             context7_id=getattr(args, "context7_id", None),
             checkpoint=pipeline_checkpoint,  # the answered questions, until the answers file is saved (#1004)
-        )
+        ))
     except OSError as exc:  # a missing --questions file, an unusable --out-dir
         raise InputError(str(exc)) from exc
 
