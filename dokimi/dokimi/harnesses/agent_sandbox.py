@@ -234,23 +234,28 @@ class AgentWorkspace:
             return True, exc
 
     def cleanup(self) -> None:
-        """Remove the root, never raising (it runs in ``finally`` paths): a directory the agent made unlistable or
-        read-only is made searchable and writable first; a tree that is still there is logged with the reason."""
-        if _can_unlock():
-            try:
-                root = _open_searchable(str(self.root), None)
-                try:
-                    _unlock_below(root)
-                finally:
-                    os.close(root)
-            except (OSError, RecursionError):  # gone, or not ours to change: rmtree below reports what stays
-                pass
+        """Remove the root, never raising (it runs in ``finally`` paths): see :func:`remove_tree`."""
+        remove_tree(self.root)
+
+
+def remove_tree(path: Path) -> None:
+    """Remove the tree at *path*, never raising (it runs in cleanup paths): a directory the agent made unlistable or
+    read-only is made searchable and writable first; a tree that is still there is logged with the reason."""
+    if _can_unlock():
         try:
-            shutil.rmtree(self.root)
-        except FileNotFoundError:
+            root = _open_searchable(str(path), None)
+            try:
+                _unlock_below(root)
+            finally:
+                os.close(root)
+        except (OSError, RecursionError):  # gone, or not ours to change: rmtree below reports what stays
             pass
-        except OSError as exc:
-            _LOG.warning("work tree %s was not removed: %s", self.root, exc)
+    try:
+        shutil.rmtree(path)
+    except FileNotFoundError:
+        pass
+    except OSError as exc:
+        _LOG.warning("tree %s was not removed: %s", path, exc)
 
 
 def _can_unlock() -> bool:
