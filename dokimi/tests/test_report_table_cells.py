@@ -76,6 +76,7 @@ def test_backslashes_before_a_pipe_keep_the_topic_and_scores_in_their_cells(topi
 @pytest.mark.parametrize(("source", "rendered"), [
     (r"`a\|b` with a\|b", r"<code>a\|b</code> with a\|b"),
     (r"x|y `a\|b` c|d", r"x|y <code>a\|b</code> c|d"),
+    (r"`a\|b` `", r"<code>a\|b</code> `"),
     (r"``a` \|b``", r"<code>a` \|b</code>"),
     (r"\`a\|b`", r"`a\|b`"),
 ])
