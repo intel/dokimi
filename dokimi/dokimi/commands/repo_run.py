@@ -28,6 +28,7 @@ from dokimi.repos.source import SourceArgumentError, tree_path
 from dokimi.digest import tree_digest
 from dokimi.files import InputError
 from dokimi.commands._shared import run_errors
+from dokimi.commands.repo_run_reports import cmd_repo_compare, cmd_repo_report
 from dokimi.repos.sign_in import NotSignedIn, check_container_signed_in
 from dokimi.repos.sign_in import add_flag as add_preflight_flag, apply_flag as apply_preflight_flag
 
@@ -417,6 +418,7 @@ def _run_locked(args: argparse.Namespace, arms: list[str], batch_dir: Path, lock
     from dokimi.repos.bases import ConfigRefused, check_mcp_configs
     from dokimi.repos.container import DockerError
     from dokimi.repos.harness_profile import load_profile
+    from dokimi.repos.login_carry import LoginError, with_login
     from dokimi.repos.choices import load_candidate_file
     from dokimi.repos.probes import load_probe_file
     from dokimi.repos.runner import AgentOptions, batch_lock, harness_version, run_batch, validate_tasks
@@ -430,7 +432,7 @@ def _run_locked(args: argparse.Namespace, arms: list[str], batch_dir: Path, lock
     _check_cache_flags(args)  # before `pin_arms` opens the source
     try:
         parsed = [parse_arm(a) for a in arms]  # before the image build: a typo or an unreadable patch fails now
-        profile = load_profile(args.harness)
+        profile = with_login(load_profile(args.harness)) if args.carry_login else load_profile(args.harness)
         probes = load_probe_file(args.probes) if args.probes else None  # a bad file fails before the containers start
         candidates = load_candidate_file(args.candidates) if args.candidates else None
         profile.tool_args(args.tools, args.delegation)  # a profile that cannot turn subagents off: refuse now
@@ -469,10 +471,8 @@ def _run_locked(args: argparse.Namespace, arms: list[str], batch_dir: Path, lock
     except DockerError as exc:  # the docker CLI or daemon failed: infrastructure, not a verdict (§2.6)
         print(f"✗ {exc}", file=sys.stderr)
         sys.exit(EXIT_INFRA)
-    except ConfigRefused as exc:  # a config the agent's CLI rejects: refused before any cell, not rerun (exit 2)
-        raise InputError(str(exc)) from exc  # cli.main prints it and exits 2
-    except NotSignedIn as exc:  # the sign-in preflight: a missing credential, exit 2, no cell run
-        raise InputError(str(exc)) from exc
+    except (LoginError, ConfigRefused, NotSignedIn) as exc:  # no login to carry, a config the agent's CLI rejects, or
+        raise InputError(str(exc)) from exc  # no credential: refused before any cell, not rerun (cli.main exits 2)
     except run_errors() as exc:
         print(f"✗ {exc}", file=sys.stderr)
         sys.exit(1)
@@ -521,66 +521,6 @@ def _harness_bin(name: str) -> Path:
     if not found:
         raise ValueError(f"harness executable {name!r} not found; pass --bin <path>")
     return Path(found).resolve()
-
-
-def cmd_repo_report(args: argparse.Namespace) -> None:
-    """Per (task, arm, model): gated success, grader failures, missing cells, cost, turns; or the replay hits."""
-    from dokimi.repos.report import CellFileError, format_hits, format_report, load_hits, summarize
-
-    batch_dir = Path(args.batch_dir)
-    if not batch_dir.is_dir():
-        raise InputError(f"not a directory: {batch_dir}")
-    try:
-        if args.hits:
-            found = load_hits(batch_dir)
-            _print_leaf(args, "repo report", found, format_hits)
-            return
-        summary = summarize(batch_dir)
-    except CellFileError as exc:  # a cell file that is not the JSON repo run wrote: an input refusal
-        raise InputError(str(exc)) from exc
-    _print_leaf(args, "repo report", summary, format_report)
-
-
-def _print_leaf(args: argparse.Namespace, kind: str, data, text_of) -> None:
-    """The leaf's ``--json`` document (its payload under ``data``) or, without ``--json``, ``text_of(data)``
-    (built only when printed, as before the envelope)."""
-    if args.json:
-        from dokimi import cli_output
-
-        cli_output.emit_leaf(kind, data)
-    else:
-        print(text_of(data))
-
-
-def cmd_repo_compare(args: argparse.Namespace) -> None:
-    """Per (treatment, model, measure): per-task deltas against the baseline, 95% CI, sign-flip p; ``--ledger``
-    adds one verdict per guidance rule."""
-    from dokimi.repos.compare import CompareError, compare, format_compare
-    from dokimi.repos.ledger import LedgerError, evaluate, format_ledger, load_ledger
-    from dokimi.repos.report import CellFileError
-
-    dirs = [Path(d) for d in args.batch_dirs]
-    for d in dirs:
-        if not d.is_dir():
-            raise InputError(f"not a directory: {d}")
-    arms = [a for spec in args.arm for a in spec.split(",") if a] if args.arm else None
-    try:
-        summary = compare(dirs, args.baseline, arms, args.model, tuple(args.metric or ()),
-                          pass_k=args.pass_k, path_stability=args.path_stability, tasks=args.task)
-        if args.ledger is not None:
-            summary["ledger"] = evaluate(load_ledger(Path(args.ledger)), dirs, args.baseline, args.model,
-                                         ledger_name=args.ledger)
-    except (CompareError, CellFileError, LedgerError) as exc:  # an unusable baseline, arm, metric, cell or ledger
-        raise InputError(str(exc)) from exc
-    if args.json:
-        from dokimi import cli_output
-
-        cli_output.emit_leaf("repo compare", summary)
-        return
-    text = format_compare(summary)
-    if "ledger" in summary:
-        text += "\n\n" + format_ledger(summary["ledger"])
-    print(text)
 
 
 # The phase of a `--timeout [PHASE=]SEC` value and the argparse dest it sets (#94 F1b; the network's phases).
@@ -724,6 +664,7 @@ def register(repo_sub, eval_sub, positive_int, source_help: str, cache_help: str
                   help="Batch name: cells go to <out-dir>/<name>/ (a batch's directory is its name)")
     cli_flags.add(run_p, "output", "--out-dir", dest="out", default="repo-runs", help="Parent of batch directories (default: repo-runs)")
     run_p.add_argument("--harness", default="claude-code", help="Built-in profile name or profile YAML path")
+    run_p.add_argument("--carry-login", action="store_true", dest="carry_login", help=cli_flags.CARRY_LOGIN_HELP)
     run_p.add_argument("--bin", default=None,
                        help="Harness executable on this host, mounted read-only into the agent's container "
                        "(default: the profile's `bin` on PATH)")
