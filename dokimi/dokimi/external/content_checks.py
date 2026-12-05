@@ -129,9 +129,10 @@ def _legacy_hits(where: str, text: str) -> list[Hit]:
     # Where a join was removed, the ID goes on: an earlier match that ends there and is not valid is a piece
     # (``gpt-4``.1`` reads gpt-4.1, not gpt-4).
     join_at = {a + 1 for a, b in zip(letters_origin, letters_origin[1:], strict=False) if b != a + 1}
+    # The pattern also looks one character past the ID (``.`` then a letter), so a join just after that dot counts.
     # Likewise where a join was removed just before it: ``prefix``gpt-4`` is one token, not gpt-4.
     join_to = {b for a, b in zip(letters_origin, letters_origin[1:], strict=False) if b != a + 1}
-    found = [span for span in found if (span[1] not in join_at and span[0] not in join_to) or span[:2] in valid]
+    found = [span for span in found if (span[1] not in join_at and span[1] + 1 not in join_at and span[0] not in join_to) or span[:2] in valid]
     for reading in readings(text):
         joined, origin = _joined(reading)
         if len(joined) != len(text):

@@ -127,7 +127,7 @@ def test_line_before_a_list_item_is_not_joined_to_it():
     assert _legacy_hits("SKILL.md", "claude-3-opus\n- 20240229\n") == []
 
 
-@pytest.mark.parametrize("text", ["gpt-\n4.１", "gpt-``4.１", "claude-3-\nopus-20240229‐notes"])
+@pytest.mark.parametrize("text", ["gpt-\n4.１", "gpt-``4.１", "claude-3-\nopus-20240229‐notes", "gpt\u20104.``1"])
 def test_joined_match_inside_a_longer_token_is_not_flagged(text):
     """#1298: a joined ID is checked against the letters-folded text: gpt-4.1 is not gpt-4, and a dash then letters goes on."""
     from dokimi.external.content_checks import _legacy_hits
@@ -216,6 +216,20 @@ def test_escaped_comma_in_a_path_operand_does_not_end_the_install():
     from dokimi.external.command_checks import _unpinned_in_readings
 
     assert _unpinned_in_readings("pip install ./local\\, flask\n", False) == ["pip flask"]
+
+
+def test_comma_quoted_in_part_of_a_shell_word_is_its_own():
+    """#1298 review: `./local','` is one shell word whose comma is quoted, so `flask` after it is still read."""
+    from dokimi.external.command_checks import _unpinned_in_readings
+
+    assert _unpinned_in_readings("pip install ./local\',\' flask\n", False) == ["pip flask"]
+
+
+def test_backslash_before_a_letter_in_double_quotes_is_kept():
+    """#1298 review: `"C:\\work,"` keeps its backslash, as the shell lexer does, so its quoted comma is its own."""
+    from dokimi.external.command_checks import _unpinned_in_readings
+
+    assert _unpinned_in_readings('pip install "C:\\work," flask\n', False) == ["pip flask"]
 
 
 def test_comma_quoting_is_read_per_occurrence():
