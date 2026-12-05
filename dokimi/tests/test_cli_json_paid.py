@@ -22,7 +22,7 @@ from dokimi.commands import personas as personas_cmd
 from dokimi.commands import skill_coverage as coverage_cmd
 from dokimi.commands import tools as tools_cmd
 from dokimi.defaults import DEFAULT_GENERATOR_MODEL
-from dokimi.artifacts import validate_artifact
+from dokimi.artifacts import ArtifactValidationError, validate_artifact
 from dokimi.metrics.usage import UsageRecord
 from dokimi.novelty import client as client_mod
 from dokimi.personas import generator as generator_mod
@@ -137,6 +137,21 @@ def test_personas_real_run_json_is_one_complete_document(tmp_path, monkeypatch, 
     assert doc["cost"]["calls"] == 1 and doc["cost"]["estimate_kind"] == "estimate"
     assert doc["artifacts"]["personas"] == str(out)
     assert out.exists()
+
+
+def _reject_artifact(*_args, **_kwargs):
+    raise ArtifactValidationError("schema refused the artifact")
+
+
+def test_personas_schema_rejection_exits_1_and_keeps_cost(tmp_path, monkeypatch, capsys, reply, priced):
+    monkeypatch.setattr(generator_mod, "save_artifact", _reject_artifact)
+    out = tmp_path / "personas" / "lib.json"
+    code, doc = _cli(monkeypatch, capsys, *_personas_argv(out, "--json"))
+
+    assert code == 1 and doc["status"] == "failed" and doc["error"] is None
+    assert doc["reason"].startswith("personas artifact rejected:")
+    assert doc["cost"]["calls"] == 1 and doc["cost"]["spent_usd"] == pytest.approx(0.01)
+    assert not out.exists()
 
 
 def test_personas_input_error_json_names_its_help_as_the_next_step(tmp_path, monkeypatch, capsys, no_client):
@@ -469,6 +484,19 @@ def preference_calls(monkeypatch):
                                                      "cost_usd": 0.001}}
 
     monkeypatch.setattr(tools_cmd, "_first_turn_caller", lambda *_a, **_k: caller)
+
+
+def test_tools_preference_schema_rejection_exits_1_and_keeps_cost(monkeypatch, capsys, tmp_path, preference_calls):
+    from dokimi import artifacts
+
+    monkeypatch.setattr(artifacts, "save_artifact", _reject_artifact)
+    out = tmp_path / "p.json"
+    code, doc = _cli(monkeypatch, capsys, *_tools_argv("--model", "m", "--out", str(out), "--json"))
+
+    assert code == 1 and doc["status"] == "failed" and doc["error"] is None
+    assert doc["reason"].startswith("tool_preference artifact rejected:")
+    assert doc["cost"]["calls"] == 40 and doc["cost"]["spent_usd"] == pytest.approx(0.04)
+    assert not out.exists()
 
 
 def _assert_preference_report(doc, report, *, copy=None):
