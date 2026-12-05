@@ -464,6 +464,20 @@ def test_tools_preference_a_cap_reached_mid_run_json_is_budget_stopped_and_exits
     assert doc["data"]["summary"]["n_skipped"] > 0
 
 
+def test_tools_preference_an_unpriced_call_explains_why_the_budget_stopped(monkeypatch, capsys, tmp_path):
+    def caller(item):
+        return {"called": [], "text": "", "usage": {"prompt_tokens": 10, "completion_tokens": 2}}
+
+    monkeypatch.setattr(tools_cmd, "_first_turn_caller", lambda *_a, **_k: caller)
+    code, doc = _cli(monkeypatch, capsys, *_tools_argv("--model", "m", "--out", str(tmp_path / "p.json"),
+                                                        "--max-usd", "1", "--concurrency", "1", "--json"))
+
+    assert (code, doc["status"]) == (3, "budget_stopped")
+    assert doc["limits"] == [{"code": "max_usd", "text": doc["reason"]}]
+    assert "no price" in doc["reason"] and "cannot be enforced" in doc["reason"]
+    assert doc["cost"]["calls"] == 1 and doc["cost"]["remaining_usd"] is None
+
+
 def test_personas_a_write_failure_after_the_call_keeps_its_cost(tmp_path, monkeypatch, capsys, reply, priced):
     def full_disk(self, *_a, **_k):
         raise OSError("disk full")

@@ -99,8 +99,9 @@ call starts. The calls not run are kept as `skipped`, left out of the summary
 spend can pass the cap by up to `--concurrency` − 1 calls. A reply cut at
 `--max-output-tokens` before any tool call is billed, so it counts. A call that comes
 back with no price leaves the cap blind: no new call starts after it. If that
-left calls unstarted, the command exits 3; otherwise it prints a warning.
-Items run group by group, and each call is checked against the cap as it is
+left calls unstarted, the command exits 3 and the JSON `max_usd` limit explains
+that the missing price prevented cap enforcement. If every call started, the
+command prints a warning. Items run group by group, and each call is checked against the cap as it is
 taken, so the calls that ran are a prefix: only the last group reached may be
 partial. Partial groups are summarized from the cells that ran, so their A/B
 counterbalancing is incomplete. A call priced at exactly 0 does not move the cap.
