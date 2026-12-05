@@ -75,6 +75,7 @@ def test_backslashes_before_a_pipe_keep_the_topic_and_scores_in_their_cells(topi
 
 @pytest.mark.parametrize(("source", "rendered"), [
     (r"`a\|b` with a\|b", r"<code>a\|b</code> with a\|b"),
+    (r"x|y `a\|b` c|d", r"x|y <code>a\|b</code> c|d"),
     (r"``a` \|b``", r"<code>a` \|b</code>"),
     (r"\`a\|b`", r"`a\|b`"),
 ])
@@ -82,7 +83,15 @@ def test_backslash_escaping_preserves_inline_code(source: str, rendered: str):
     md = _report("question with a topic", source)
     html = MarkdownIt("commonmark").enable("table").render(md)
 
-    assert f"<td>{rendered} / expert</td>\n<td>1</td>\n<td>79.0</td>" in html
+    assert (
+        "<tr>\n"
+        f"<td>{rendered} / expert</td>\n"
+        "<td>1</td>\n"
+        "<td>79.0</td>\n"
+        "<td>60.0</td>\n"
+        "<td><strong>+19.0</strong></td>\n"
+        "</tr>"
+    ) in html
 
 
 def test_question_id_with_pipe_is_escaped():
