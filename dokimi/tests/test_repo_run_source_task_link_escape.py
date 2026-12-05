@@ -194,6 +194,21 @@ def test_exported_task_link_check_refuses_external_target(tmp_path: Path) -> Non
         repo_run._check_exported_task_json_links(content, manifest)
 
 
+def test_exported_task_link_check_refuses_external_task_directory_alias(tmp_path: Path) -> None:
+    """A task directory symlink must be checked even when task.json itself is not a symlink."""
+    content = tmp_path / "content"
+    tasks = content / "tasks"
+    tasks.mkdir(parents=True)
+    outside_task = tmp_path / "outside-task"
+    outside_task.mkdir()
+    (outside_task / "task.json").write_text("{}", encoding="utf-8")
+    (tasks / "t1").symlink_to(outside_task, target_is_directory=True)
+    manifest = SimpleNamespace(run_paths=lambda: ("eval", "eval/tasks"))
+
+    with pytest.raises(InputError, match="path escapes the repository"):
+        repo_run._check_exported_task_json_links(content, manifest)
+
+
 def test_exported_task_link_check_refuses_external_fifo(tmp_path: Path) -> None:
     if not hasattr(os, "mkfifo"):
         pytest.skip("FIFO creation is unavailable")

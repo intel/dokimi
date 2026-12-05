@@ -40,7 +40,7 @@ def check_exported_task_json_links(content: Path, manifest) -> None:
     for task_dir in tasks_dir.iterdir():
         task_json = task_dir / "task.json"
         if not task_json.is_symlink() and not task_json.exists():
-            continue
+            continue  # mutation-ok[delete-statement]: resolving an absent in-tree path is still contained
         try:
             # Resolve dangling targets to reject escapes; defer in-tree broken links
             # and loops to selection-aware load_tasks().
@@ -49,4 +49,4 @@ def check_exported_task_json_links(content: Path, manifest) -> None:
         except ValueError as exc:
             raise InputError(f"path escapes the repository: {tasks}/{task_dir.name}/task.json") from exc
         except (OSError, RuntimeError):
-            continue
+            continue  # mutation-ok[delete-statement]: end-of-loop naturally defers this path
