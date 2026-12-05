@@ -45,7 +45,6 @@
     "dokimi/plugins.py::create_plugin": {"complexity": 11},
     "dokimi/process.py::_select_pipes": {"complexity": 13},
     "dokimi/questions/validator.py::QuestionValidator.__init__": {"complexity": 11},
-    "dokimi/questions/validator.py::QuestionValidator._deduplicate": {"complexity": 13},
     "dokimi/records.py::record": {"complexity": 14, "rationale": "pre-existing when the gate was introduced"},
     "dokimi/report/model_compare.py::check_run_consistency": {"complexity": 13},
     "dokimi/report/model_compare.py::extract_scores": {"complexity": 16},
