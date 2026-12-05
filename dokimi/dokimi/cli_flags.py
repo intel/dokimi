@@ -94,6 +94,16 @@ CONCEPTS: tuple[Concept, ...] = (
         ),
     ),
     Concept(
+        name="usage_evidence",
+        help="AI-Ready controls, task catalogs and task groups",
+        canonical=(
+            Flag("--controls", kind="flag"),
+            Flag("--controls-report", "PATH", "path"),
+            Flag("--evals", "PATH", "path", meaning="the eval catalog whose need labels are already covered"),
+            Flag("--group", "GROUP", "choice", meaning="the checklist Usage group of proposed tasks"),
+        ),
+    ),
+    Concept(
         name="role_models",
         help="the model a role runs on: judge, extractor, escalation, fill, RAGAS",
         canonical=(

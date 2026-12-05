@@ -167,6 +167,8 @@ LEAVES: tuple[Leaf, ...] = (
     Leaf(("eval", "native-import"), FREE),
     Leaf(("eval", "tasks", "list"), FREE),
     Leaf(("eval", "tasks", "generate"), FREE),
+    Leaf(("eval", "tasks", "propose"), FREE),
+    Leaf(("eval", "tasks", "interview"), FREE),
     Leaf(("eval", "personas", "discover"), PAID),
     Leaf(("eval", "personas", "validate"), FREE),
     Leaf(("eval", "questions", "generate"), PAID),

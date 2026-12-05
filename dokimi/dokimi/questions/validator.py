@@ -385,8 +385,20 @@ class QuestionValidator:
             )
             return questions, []
         self.dedupe_ran = True
-        
-        # Build similarity matrix and find duplicates
+
+        sim_get = self._similarity_getter(embeddings, len(questions))
+        unique_indices, duplicate_groups, persona_merge_map = self._groups(
+            sim_get, questions, protect)
+        unique_questions = [questions[i] for i in sorted(unique_indices)]
+        self._merge_personas(questions, persona_merge_map)
+        return unique_questions, duplicate_groups
+
+    @staticmethod
+    def _similarity_getter(
+        embeddings: List[List[float]], n: int,
+    ) -> Callable[[int, int], float]:
+        """Cosine similarity between two questions by index: numpy when it is
+        importable, pure python otherwise."""
         try:
             import numpy as np
 
@@ -397,7 +409,7 @@ class QuestionValidator:
 
             # Cosine similarity matrix
             similarity = embeddings_norm @ embeddings_norm.T
-            sim_get = lambda i, j: float(similarity[i, j])
+            return lambda i, j: float(similarity[i, j])
         except ImportError:
             logger.warning("numpy not available - using pure-python cosine similarity")
 
@@ -409,56 +421,78 @@ class QuestionValidator:
                     return 0.0
                 return dot / (na * nb)
 
-            similarity = [[_cos(embeddings[i], embeddings[j]) for j in range(len(questions))] for i in range(len(questions))]
-            sim_get = lambda i, j: similarity[i][j]
-        
-        # Find duplicate groups (similarity > threshold)
-        unique_indices = []
-        duplicate_groups = []
-        persona_merge_map = {}  # best_idx -> list of all similar indices
+            similarity = [[_cos(embeddings[i], embeddings[j]) for j in range(n)] for i in range(n)]
+            return lambda i, j: similarity[i][j]
+
+    def _groups(
+        self,
+        sim_get: Callable[[int, int], float],
+        questions: List[Dict[str, Any]],
+        protect: Optional[Callable[[Dict[str, Any]], bool]],
+    ) -> Tuple[List[int], List[List[str]], Dict[int, List[int]]]:
+        """Group questions whose similarity is above the threshold.
+
+        Returns the indices to keep, the duplicate groups as texts (groups of
+        more than one only), and for each kept index the indices of its group,
+        whose personas it absorbs.
+        """
+        unique_indices: List[int] = []
+        duplicate_groups: List[List[str]] = []
+        persona_merge_map: Dict[int, List[int]] = {}  # kept idx -> whole group
         seen = set()
-        
+
         for i in range(len(questions)):
             if i in seen:
                 continue
-            
+
             # Find all questions similar to i (including i itself)
             similar = [j for j in range(i, len(questions))
-                      if sim_get(i, j) > self.similarity_threshold and j not in seen]
-            
+                       if sim_get(i, j) > self.similarity_threshold and j not in seen]
+
             if len(similar) > 1:
-                # Duplicate group found
                 duplicate_groups.append([self._q_text(questions[j]) for j in similar])
-                protected = [j for j in similar if protect and protect(questions[j])]
-                if protected:
-                    # Keep every protected member; personas go to the first.
-                    unique_indices.extend(protected)
-                    persona_merge_map[protected[0]] = similar
-                else:
-                    best_idx = max(similar, key=lambda j: len(self._q_text(questions[j])))
-                    unique_indices.append(best_idx)
-                    persona_merge_map[best_idx] = similar  # Save for merging later
+                kept = self._kept_of_group(similar, questions, protect)
+                unique_indices.extend(kept)
+                persona_merge_map[kept[0]] = similar
                 seen.update(similar)
             else:
                 unique_indices.append(i)
                 seen.add(i)
-        
-        # Build unique questions list
-        unique_questions = [questions[i] for i in sorted(unique_indices)]
-        
-        # Merge persona lists for kept questions from duplicate groups. The kept
-        # question is the same object in `unique_questions`, so update it
-        # directly: matching it back by `id` sent the personas to the first
-        # id-less question in the list (None == None).
+
+        return unique_indices, duplicate_groups, persona_merge_map
+
+    def _kept_of_group(
+        self,
+        similar: List[int],
+        questions: List[Dict[str, Any]],
+        protect: Optional[Callable[[Dict[str, Any]], bool]],
+    ) -> List[int]:
+        """The members a duplicate group keeps: every protected one, else the
+        one with the longest text."""
+        protected = [j for j in similar if protect and protect(questions[j])]
+        if protected:
+            return protected
+        return [max(similar, key=lambda j: len(self._q_text(questions[j])))]
+
+    @staticmethod
+    def _merge_personas(
+        questions: List[Dict[str, Any]],
+        persona_merge_map: Dict[int, List[int]],
+    ) -> None:
+        """Give each kept question the personas of its whole duplicate group.
+
+        The kept question is the same object the caller returns, so update
+        it directly: matching it back by `id` sent the personas to the first
+        id-less question in the list (None == None). Personas keep first-seen
+        order: a set would order them by PYTHONHASHSEED.
+        """
         for kept_idx, similar_indices in persona_merge_map.items():
             kept_q = questions[kept_idx]
-            all_personas = set(kept_q.get("personas", []))
+            all_personas = dict.fromkeys(kept_q.get("personas", []))
             for j in similar_indices:
-                all_personas.update(questions[j].get("personas", []))
+                all_personas.update(dict.fromkeys(questions[j].get("personas", [])))
             kept_q["personas"] = list(all_personas)
-        
-        return unique_questions, duplicate_groups
-    
+
     def _embeddings_available(self) -> bool:
         return self.openai_client is not None or self.embedding_provider == "local"
 
