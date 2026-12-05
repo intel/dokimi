@@ -213,9 +213,9 @@ def _cell_files(batch_dir: Path, name: str) -> list[Path]:
 
 def load_cells(batch_dir: Path) -> tuple[list[dict[str, Any]], list[str]]:
     """Finished cells (their ``result.json``) and the names of missing ones."""
+    started = {p.parent.name for p in _cell_files(batch_dir, "meta.json")}  # first: it names a directory that cannot be listed
     plan_path = batch_dir / "_eval" / "plan.json"
     planned = _planned_cells(plan_path) if plan_path.is_file() else set()
-    started = {p.parent.name for p in _cell_files(batch_dir, "meta.json")}
     finished = []
     for path in _cell_files(batch_dir, "result.json"):
         rec = _read_object(path)

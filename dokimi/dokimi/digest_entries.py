@@ -50,7 +50,7 @@ def children_holding(directory: Path, pattern: str, filename: str) -> list[Path]
     hits = []
     for path in (child / filename for child in children_matching(directory, pattern)):
         try:
-            path.stat()
+            path.lstat()
         except (FileNotFoundError, NotADirectoryError):
             continue
         except OSError as exc:
