@@ -14,8 +14,9 @@ from dokimi.repos.harness_profile import ProfileError, load_profile
 from dokimi.repos.manifest import ManifestError, load_manifest
 from dokimi.repos.source import RepoSource, open_source
 from tests.cli_refusal import refusal
+from tests import deep_yaml
 
-DEEP = "[" * 100000
+DEEP = "[" * 100000  # for the JSON readers: the YAML ones get tests.deep_yaml
 
 
 def _run(*argv: str) -> None:
@@ -42,7 +43,7 @@ def repo(tmp_path):
 @pytest.mark.parametrize("command", [["scan"], ["validate"], ["reach", "--model", "m", "--dry-run"]])
 def test_a_deeply_nested_manifest_file_exits_2_naming_it(repo, tmp_path, capsys, command):
     manifest = tmp_path / "deep.yaml"
-    manifest.write_text(DEEP, encoding="utf-8")
+    manifest.write_text(deep_yaml.OPEN, encoding="utf-8")
     _exits_2_naming(capsys, manifest, command[0], str(repo), "--manifest-file", str(manifest), *command[1:])
 
 
@@ -61,18 +62,18 @@ def test_a_deeply_nested_static_file_exits_2(repo, tmp_path, capsys):
 @pytest.mark.parametrize("command", [["budget"], ["reach", "--model", "m", "--dry-run"]])
 def test_a_deeply_nested_harness_file_exits_2_naming_it(repo, tmp_path, capsys, command):
     profile = tmp_path / "profile.yaml"
-    profile.write_text(DEEP, encoding="utf-8")
+    profile.write_text(deep_yaml.OPEN, encoding="utf-8")
     _exits_2_naming(capsys, profile, command[0], str(repo), "--harness", str(profile), *command[1:])
 
 
 def test_load_profile_reports_a_deeply_nested_file(tmp_path):
     profile = tmp_path / "profile.yaml"
-    profile.write_text(DEEP, encoding="utf-8")
+    profile.write_text(deep_yaml.OPEN, encoding="utf-8")
     with pytest.raises(ProfileError, match="profile.yaml"):
         load_profile(profile)
 
 
-@pytest.mark.parametrize("content", [b"\xff\xfe\x00bad", DEEP.encode()])
+@pytest.mark.parametrize("content", [b"\xff\xfe\x00bad", deep_yaml.OPEN.encode()])
 def test_load_manifest_reports_a_repo_manifest_it_cannot_read(repo, content):
     (repo / ".agent-eval" / "repo-eval.yaml").write_bytes(content)
     tree = open_source(RepoSource.parse(str(repo)), repo.parent / "cache")
@@ -122,7 +123,7 @@ def test_a_deeply_nested_suite_file_is_refused_like_a_bad_one(tmp_path):
 
     root = tmp_path / "repo"
     root.mkdir()
-    (root / "suite.json").write_text(DEEP + "]" * 100000, encoding="utf-8")
+    (root / "suite.json").write_text(deep_yaml.CLOSED, encoding="utf-8")
     tree = open_source(RepoSource.parse(str(root)), tmp_path / "cache")
     with pytest.raises(SuiteError, match="not valid YAML"):
         load_suite(tree, "suite.json")
