@@ -13,6 +13,10 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
+import pytest
+
+from tests.exit_site_scan import status_exit_calls
+
 PACKAGE = Path(__file__).resolve().parents[1] / "dokimi"
 TABLE = PACKAGE / "exit_codes.py"
 
@@ -26,28 +30,28 @@ def _int_codes(node: ast.AST) -> list[int]:
     return []
 
 
-_PROCESS_EXIT_ATTRS = {"exit", "_exit"}  # sys.exit, os._exit, parser.exit (argparse ends the process too)
-_PROCESS_EXIT_NAMES = {"SystemExit", "exit", "quit"}
-
-
-def _is_process_exit(func: ast.expr) -> bool:
-    if isinstance(func, ast.Attribute):
-        return func.attr in _PROCESS_EXIT_ATTRS
-    return isinstance(func, ast.Name) and func.id in _PROCESS_EXIT_NAMES
-
-
 def literal_exit_sites(path: Path) -> list[int]:
     """The line of each process exit whose code is an integer literal, bare or as an arm of a conditional.
 
     A helper that ends the process with its ``code=`` argument (``save_artifact_or_exit``) counts too.
     """
     tree = ast.parse(path.read_text(encoding="utf-8"))
-    lines = [node.lineno for node in ast.walk(tree)
-             if isinstance(node, ast.Call) and _is_process_exit(node.func)
-             and node.args and _int_codes(node.args[0])]
+    lines = [node.lineno for node in status_exit_calls(tree) if node.args and _int_codes(node.args[0])]
     lines += [node.lineno for node in ast.walk(tree)
               if isinstance(node, ast.Call) and any(k.arg == "code" and _int_codes(k.value) for k in node.keywords)]
     return sorted(lines)
+
+
+@pytest.mark.parametrize("source", [
+    "import builtins\nraise builtins.SystemExit(2)\n",
+    "from builtins import SystemExit as Stop\nraise Stop(2)\n",
+    "from sys import exit as bye\nbye(2)\n",
+    "import sys\nbye = sys.exit\nbye(2)\n",
+])
+def test_literal_exit_sites_resolves_exit_aliases(tmp_path, source):
+    path = tmp_path / "script.py"
+    path.write_text(source, encoding="utf-8")
+    assert literal_exit_sites(path) == [len(source.splitlines())]
 
 
 def test_no_module_exits_with_a_literal_code():
