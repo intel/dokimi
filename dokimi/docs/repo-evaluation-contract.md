@@ -377,7 +377,7 @@ read (a link that loops, names a directory or nothing, or leaves the repository,
 
 `repo run` refuses a task whose `task.json` link leaves the source repository, with exit 2.
 It checks again after exporting the eval directory: relocation can make a relative link escape that was contained in the source tree.
-After export, a task target that resolves outside the exported eval directory is refused before it is read.
+After export, a task directory or task target that resolves outside the exported eval directory is refused before it is read.
 Unresolved in-tree links are left to the selection-aware loader: a selected broken task fails, while an unrelated unselected broken task does not block the run.
 
 | Key | Required | Read by | Meaning |

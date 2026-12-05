@@ -37,8 +37,8 @@ from dokimi.repos.sign_in import add_flag as add_preflight_flag, apply_flag as a
 
 
 def refuse_typed(source, args: argparse.Namespace) -> None:
-    """Exit 2 for what the user typed and for task-file links that leave the tree.
-    Other paths supplied by the tree are checked by the operation that reads them."""
+    """Exit 2 for what the user typed, and for a ``--manifest`` or ``--suite`` leaving the tree.
+    Task links are checked in ``_context``; other tree paths fail later, with exit 1."""
     from dokimi.repos.source import check_pinned_root
 
     try:

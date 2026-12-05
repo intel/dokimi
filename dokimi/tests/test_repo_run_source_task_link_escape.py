@@ -13,7 +13,7 @@ import pytest
 
 from dokimi.commands import repo_run
 from dokimi.files import InputError
-from dokimi.repos.source import WorkTree
+from dokimi.repos.source import SourceArgumentError, WorkTree
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -133,21 +133,29 @@ def test_run_refuses_task_link_that_escapes_after_eval_dir_relocation(tmp_path: 
         capture_output=True, text=True, cwd=ROOT,
     )
     out = run.stdout + run.stderr
-    assert "path escapes the repository" in out, out
+    assert "task link escapes the exported eval directory" in out, out
     assert run.returncode == 2, out
 
 
-def test_task_file_paths_are_derived_from_task_tree_entries() -> None:
+def test_task_paths_are_derived_from_task_tree_entries() -> None:
     paths = []
+
+    def resolve(path: str, dirs: bool = False) -> str:
+        paths.append((path, dirs))
+        return path
+
     tree = SimpleNamespace(
         files=lambda: ["tasks/t1/task.json", "tasks/t2/nested/data", "tasks/", "other/file"],
-        resolve=paths.append,
+        resolve=resolve,
     )
     manifest = SimpleNamespace(run_paths=lambda: (".agent-eval", "tasks"))
 
     repo_run._check_task_json_links(tree, manifest)
 
-    assert paths == ["tasks/t1/task.json", "tasks/t2/task.json"]
+    assert paths == [
+        ("tasks/t1", True), ("tasks/t1/task.json", False),
+        ("tasks/t2", True), ("tasks/t2/task.json", False),
+    ]
 
 
 def test_task_directory_alias_to_external_file_is_refused(tmp_path: Path) -> None:
@@ -190,7 +198,7 @@ def test_exported_task_link_check_refuses_external_target(tmp_path: Path) -> Non
     (task_dir / "task.json").symlink_to(outside)
     manifest = SimpleNamespace(run_paths=lambda: ("eval", "eval/tasks"))
 
-    with pytest.raises(InputError, match="path escapes the repository"):
+    with pytest.raises(InputError, match="task link escapes the exported eval directory"):
         repo_run._check_exported_task_json_links(content, manifest)
 
 
@@ -205,7 +213,7 @@ def test_exported_task_link_check_refuses_external_task_directory_alias(tmp_path
     (tasks / "t1").symlink_to(outside_task, target_is_directory=True)
     manifest = SimpleNamespace(run_paths=lambda: ("eval", "eval/tasks"))
 
-    with pytest.raises(InputError, match="path escapes the repository"):
+    with pytest.raises(InputError, match="task directory escapes the exported eval directory"):
         repo_run._check_exported_task_json_links(content, manifest)
 
 
@@ -220,7 +228,7 @@ def test_exported_task_link_check_refuses_external_fifo(tmp_path: Path) -> None:
     (task_dir / "task.json").symlink_to(outside_fifo)
     manifest = SimpleNamespace(run_paths=lambda: ("eval", "eval/tasks"))
 
-    with pytest.raises(InputError, match="path escapes the repository"):
+    with pytest.raises(InputError, match="task link escapes the exported eval directory"):
         repo_run._check_exported_task_json_links(content, manifest)
 
 
@@ -243,7 +251,7 @@ def test_exported_task_link_check_refuses_external_dangling_target(tmp_path: Pat
     (task_dir / "task.json").symlink_to(outside)
     manifest = SimpleNamespace(run_paths=lambda: ("eval", "eval/tasks"))
 
-    with pytest.raises(InputError, match="path escapes the repository"):
+    with pytest.raises(InputError, match="task link escapes the exported eval directory"):
         repo_run._check_exported_task_json_links(content, manifest)
 
 
@@ -307,3 +315,147 @@ def test_context_checks_task_links_before_and_after_export(tmp_path: Path, monke
     repo_run._context(args, tmp_path, SimpleNamespace())
 
     assert calls == ["source", "export", "exported", "grade"]
+
+def test_source_task_directory_link_without_task_json_is_refused(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    tasks = root / ".agent-eval" / "tasks"
+    tasks.mkdir(parents=True)
+    outside = tmp_path / "outside-empty"
+    outside.mkdir()
+    (tasks / "t1").symlink_to(outside, target_is_directory=True)
+    manifest = SimpleNamespace(run_paths=lambda: (".agent-eval", ".agent-eval/tasks"))
+
+    with pytest.raises(InputError, match="path escapes the repository"):
+        repo_run._check_task_json_links(WorkTree(root), manifest)
+
+
+def test_source_task_directory_link_cannot_hide_a_task_file_inside_repo(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    tasks = root / ".agent-eval" / "tasks"
+    shared = root / ".agent-eval" / "shared"
+    tasks.mkdir(parents=True)
+    shared.mkdir()
+    inside_task = shared / "task.json"
+    inside_task.write_text("{}", encoding="utf-8")
+    outside = tmp_path / "outside-task"
+    outside.mkdir()
+    (outside / "task.json").symlink_to(inside_task)
+    (tasks / "t1").symlink_to(outside, target_is_directory=True)
+    manifest = SimpleNamespace(run_paths=lambda: (".agent-eval", ".agent-eval/tasks"))
+
+    with pytest.raises(InputError, match="path escapes the repository"):
+        repo_run._check_task_json_links(WorkTree(root), manifest)
+
+
+def test_source_tasks_root_link_without_children_is_refused(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    eval_dir = root / ".agent-eval"
+    eval_dir.mkdir(parents=True)
+    outside = tmp_path / "outside-empty-tasks"
+    outside.mkdir()
+    (eval_dir / "tasks").symlink_to(outside, target_is_directory=True)
+    manifest = SimpleNamespace(run_paths=lambda: (".agent-eval", ".agent-eval/tasks"))
+
+    with pytest.raises(InputError, match="path escapes the repository"):
+        repo_run._check_task_json_links(WorkTree(root), manifest)
+
+
+def test_source_non_escape_resolution_error_is_deferred() -> None:
+    calls = []
+
+    def resolve(path: str, dirs: bool = False) -> str:
+        calls.append((path, dirs))
+        if dirs:
+            return path
+        raise SourceArgumentError("tasks/t1/task.json links to nothing: missing")
+
+    tree = SimpleNamespace(files=lambda: ["tasks/t1/task.json"], resolve=resolve)
+    manifest = SimpleNamespace(run_paths=lambda: (".agent-eval", "tasks"))
+
+    repo_run._check_task_json_links(tree, manifest)
+
+    assert calls == [("tasks/t1", True), ("tasks/t1/task.json", False)]
+
+
+def test_exported_empty_external_task_directory_is_refused(tmp_path: Path) -> None:
+    content = tmp_path / "content"
+    tasks = content / "tasks"
+    tasks.mkdir(parents=True)
+    outside = tmp_path / "outside-empty-task"
+    outside.mkdir()
+    (tasks / "t1").symlink_to(outside, target_is_directory=True)
+    manifest = SimpleNamespace(run_paths=lambda: ("eval", "eval/tasks"))
+
+    with pytest.raises(InputError, match="task directory escapes the exported eval directory"):
+        repo_run._check_exported_task_json_links(content, manifest)
+
+
+def test_exported_task_directory_is_refused_even_if_task_json_resolves_inside(tmp_path: Path) -> None:
+    content = tmp_path / "content"
+    tasks = content / "tasks"
+    shared = tasks / "shared"
+    shared.mkdir(parents=True)
+    (shared / "task.json").write_text("{}", encoding="utf-8")
+    outside = tmp_path / "outside-task"
+    outside.mkdir()
+    (outside / "task.json").symlink_to(shared / "task.json")
+    (tasks / "t1").symlink_to(outside, target_is_directory=True)
+    manifest = SimpleNamespace(run_paths=lambda: ("eval", "eval/tasks"))
+
+    with pytest.raises(InputError, match="task directory escapes the exported eval directory"):
+        repo_run._check_exported_task_json_links(content, manifest)
+
+
+def test_exported_empty_tasks_root_link_is_refused(tmp_path: Path) -> None:
+    content = tmp_path / "content"
+    content.mkdir()
+    outside = tmp_path / "outside-empty-tasks"
+    outside.mkdir()
+    (content / "tasks").symlink_to(outside, target_is_directory=True)
+    manifest = SimpleNamespace(run_paths=lambda: ("eval", "eval/tasks"))
+
+    with pytest.raises(InputError, match="tasks directory escapes the exported eval directory"):
+        repo_run._check_exported_task_json_links(content, manifest)
+
+
+def test_run_refuses_task_directory_that_escapes_after_eval_dir_relocation_without_task_json(
+    tmp_path: Path,
+) -> None:
+    """An in-repository directory link can leave the exported eval tree after relocation."""
+    repo = tmp_path / "fx"
+    task_dir = repo / "a" / "b" / "c" / "d" / "tasks" / "t1"
+    task_dir.parent.mkdir(parents=True)
+    outside_task = repo / "outside-task"
+    outside_task.mkdir()
+    (repo / "AGENTS.md").write_text("hi\\n", encoding="utf-8")
+    eval_dir = repo / "a" / "b" / "c" / "d"
+    (eval_dir / "Dockerfile").write_text("FROM scratch\\n", encoding="utf-8")
+    (eval_dir / "grade.py").write_text("x\\n", encoding="utf-8")
+    manifest = repo / "repo-eval.yaml"
+    manifest.write_text(
+        MANIFEST.replace("eval_dir: .agent-eval", "eval_dir: a/b/c/d")
+        .replace("tasks: .agent-eval/tasks", "tasks: a/b/c/d/tasks")
+        .replace("dockerfile: .agent-eval/Dockerfile", "dockerfile: a/b/c/d/Dockerfile"),
+        encoding="utf-8",
+    )
+    task_dir.symlink_to(os.path.relpath(outside_task, task_dir), target_is_directory=True)
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "base with external task directory")
+    docker = tmp_path / "fakedocker"
+    docker.write_text("#!/bin/sh\\nexit 0\\n", encoding="utf-8")
+    docker.chmod(0o755)
+    batch = tmp_path / "b"
+    run = subprocess.run(
+        [
+            sys.executable, str(ROOT / "cli.py"), "repo", "run", str(repo),
+            "--manifest", "repo-eval.yaml", "--arm", "guidance:none",
+            "--model", "m", "--name", "run", "--out-dir", str(batch),
+            "--image", "nonexist", "--bin", "/bin/true", "--docker", str(docker),
+        ],
+        capture_output=True, text=True, cwd=ROOT,
+    )
+    out = run.stdout + run.stderr
+    assert "task directory escapes the exported eval directory" in out, out
+    assert "no task under" not in out, out
+    assert run.returncode == 2, out
