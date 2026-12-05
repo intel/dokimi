@@ -452,9 +452,9 @@ class QuestionValidator:
         # id-less question in the list (None == None).
         for kept_idx, similar_indices in persona_merge_map.items():
             kept_q = questions[kept_idx]
-            all_personas = set(kept_q.get("personas", []))
+            all_personas = dict.fromkeys(kept_q.get("personas", []))
             for j in similar_indices:
-                all_personas.update(questions[j].get("personas", []))
+                all_personas.update(dict.fromkeys(questions[j].get("personas", [])))
             kept_q["personas"] = list(all_personas)
         
         return unique_questions, duplicate_groups
