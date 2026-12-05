@@ -127,6 +127,29 @@ def test_selected_task_symlink_loop_is_reported(tmp_path: Path) -> None:
         load_tasks(content, manifest, ["broken"], check_keys=False)
 
 
+def test_selected_task_strict_resolution_is_rechecked_for_escape(tmp_path: Path, monkeypatch) -> None:
+    from dokimi.repos.task_files import resolve_task_paths
+
+    content = tmp_path / "content"
+    task = content / "tasks/broken/task.json"
+    outside = tmp_path / "outside.json"
+    original_resolve = Path.resolve
+
+    def changing_resolve(path: Path, *, strict: bool = False) -> Path:
+        if path == task:
+            return task if strict is False else outside
+        return original_resolve(path, strict=strict)
+
+    monkeypatch.setattr(Path, "resolve", changing_resolve)
+    with pytest.raises(TaskPathEscapeError, match="path escapes the repository"):
+        resolve_task_paths(
+            {"broken": task},
+            {"broken"},
+            content,
+            "tasks",
+        )
+
+
 def test_repo_run_helpers_surface_task_path_escapes(tmp_path: Path, monkeypatch) -> None:
     from dokimi.commands.repo_run import InputError, _require_grade, _uses_builtin_graders
 

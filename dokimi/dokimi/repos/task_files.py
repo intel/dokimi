@@ -39,6 +39,10 @@ def resolve_task_paths(
             resolved = path.resolve(strict=True)
         except (OSError, RuntimeError) as exc:
             raise PrepError(f"{shown}: cannot resolve task.json: {exc}") from exc
+        if not resolved.is_relative_to(content_root):
+            raise TaskPathEscapeError(
+                f"{shown}: path escapes the repository (resolves outside the exported eval tree)"
+            )
         found[task_id] = (path, resolved)
     return found
 
