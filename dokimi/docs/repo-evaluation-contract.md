@@ -294,6 +294,11 @@ belongs to the repository's grader and is passed through unread, except `grader`
 `eval check --schema-only` reports a `task.json` that is not valid JSON, not a JSON object, or cannot be
 read (a link that loops, names a directory or nothing, or leaves the repository, in a tree or at `<dir>@rev`) as an `error:` line, and exits 1.
 
+`repo run` refuses a task whose `task.json` link leaves the source repository, with exit 2.
+It checks again after exporting the eval directory: relocation can make a relative link escape that was contained in the source tree.
+After export, a task directory or task target that resolves outside the exported eval directory is refused before it is read.
+Unresolved in-tree links are left to the selection-aware loader: a selected broken task fails, while an unrelated unselected broken task does not block the run.
+
 | Key | Required | Read by | Meaning |
 |---|---|---|---|
 | `id` | yes | framework | equals the directory name, and contains no whitespace or comma: the workflow's `tasks`, `smoke-tasks` and `exclude-tasks` inputs are lists of ids split on whitespace and commas, so `eval check --schema-only` refuses an id containing either |
