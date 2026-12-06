@@ -117,6 +117,7 @@ def test_valid_repo_passes_and_reports_tasks_and_guidance(tmp_path):
         (lambda m: m.update(surprise=1), "surprise"),
         (lambda m: m.pop("entry_points"), "entry_points"),
         (lambda m: m.update(process_metrics={"bazel": "bazel("}), "process_metrics/bazel: not a valid regex"),
+        (lambda m: m.update(process_metrics={"bazel": "a{999999999999}"}), "process_metrics/bazel: not a valid regex"),
         (lambda m: m.update(process_metrics={"icpx": {"regex": "icpx", "match": "stderr"}}), "match"),
         (lambda m: m.update(process_metrics={"bad name": "x"}), "process_metrics"),
         (lambda m: m.update(process_metrics={"icpx": {"regex": "icpx", "mach": "output"}}), "mach"),

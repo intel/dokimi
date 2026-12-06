@@ -33,7 +33,7 @@ from dokimi.eval.judge_validity import (
     PairScorer,
     Scorer,
     ValidityReport,
-    _build,
+    build_validity_pairs,
     _score_pairs,
     refuse_unpaired_arms,
     require_context_scorer,
@@ -138,8 +138,8 @@ def run_sequential(
         require_context_scorer(scorer)
     noop: Dict[str, int] = {}
     by_arm: Dict[str, Dict[str, int]] = {}
-    built = _build(answers, noop, n_bases=max_bases, seed=seed, variants=variants, library=library,
-                   store=store, by_arm=by_arm)
+    built = build_validity_pairs(answers, noop, n_bases=max_bases, seed=seed, variants=variants,
+                                 library=library, store=store, by_arm=by_arm)
     pairs = built.pairs
     if store is not None:
         refuse_unpaired_arms(pairs, by_arm, "--max-bases", variants)

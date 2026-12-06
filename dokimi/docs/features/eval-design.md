@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 
 [Feature tree](README.md) · [Detailed guide](../external-content.md) · [Skill for designing evals](../../data/skills/dokimi-design-evals/SKILL.md)
 
-Each card describes one capability. Images use fictional tasks and simplified document excerpts; they are explanations, not captured product screens, runnable configurations or benchmark evidence. Each image shows its own card; Open PR and Research images carry a badge saying so.
+A suite can pass every case and still miss the work users care about. Map real requests to cases, inspect the gaps and check that your grader catches a known failure.
 
 <a id="25-build-tasks-from-real-work"></a>
 

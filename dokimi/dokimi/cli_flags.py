@@ -94,6 +94,16 @@ CONCEPTS: tuple[Concept, ...] = (
         ),
     ),
     Concept(
+        name="usage_evidence",
+        help="AI-Ready controls, task catalogs and task groups",
+        canonical=(
+            Flag("--controls", kind="flag"),
+            Flag("--controls-report", "PATH", "path"),
+            Flag("--evals", "PATH", "path", meaning="the eval catalog whose need labels are already covered"),
+            Flag("--group", "GROUP", "choice", meaning="the checklist Usage group of proposed tasks"),
+        ),
+    ),
+    Concept(
         name="role_models",
         help="the model a role runs on: judge, extractor, escalation, fill, RAGAS",
         canonical=(
@@ -190,11 +200,12 @@ CONCEPTS: tuple[Concept, ...] = (
     ),
     Concept(
         name="spend",
-        help="caps on paid calls, in USD",
+        help="caps on paid calls, in USD or in calls",
         canonical=(
             Flag("--max-usd", "X", "usd", meaning="the cap on the whole command"),
             Flag("--max-usd-per-cell", "X", "usd"),
             Flag("--max-cells", "N", "int"),
+            Flag("--max-calls", "N", "int", meaning="the cap on model calls, for a provider with no price"),
             Flag("--budget-ledger", "FILE", "path", meaning="one ledger shared across commands"),
         ),
         banned=("--max-cost-usd", "--max-batch-usd", "--budget"),
@@ -632,3 +643,9 @@ FLAG_MOVES: tuple[FlagMove, ...] = (
     FlagMove("--base", "--baseline", leaves=(("docs", "compare"),)),
 )
 
+
+
+# `repo reach`, `repo skill-reach` and `repo run` --carry-login (dokimi/repos/login_carry.py)
+CARRY_LOGIN_HELP = ("Let the harness use your own sign-in and nothing else of yours: copy only the Codex login file "
+                    "(auth.json) into the run's fresh CODEX_HOME, or forward CLAUDE_CODE_OAUTH_TOKEN to Claude Code. "
+                    "Settings, skills and memory stay out; the output's harness.isolation records it. Default: isolated")

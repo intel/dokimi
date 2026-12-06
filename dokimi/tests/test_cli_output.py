@@ -644,11 +644,13 @@ LEAVES_WITHOUT_NEXT_BY_DESIGN = {
     ("agent", "run"), ("agent", "replay"),
     ("backends",), ("catalog", "check"), ("catalog", "eval"), ("catalog", "formats"),
     ("delivery", "release"), ("delivery", "report"), ("delivery", "scan"), ("docs", "llms-txt"),
-    ("eval", "check"), ("eval", "graph"),
+    ("eval", "check"), ("eval", "coverage"), ("eval", "graph"),
+    ("eval", "tasks", "interview"), ("eval", "tasks", "propose"),
     ("eval", "inspect"), ("memory", "lint"), ("repo", "budget"), ("repo", "compare"), ("repo", "fetch"),
     ("repo", "hits", "judge"), ("repo", "report"), ("runs", "gc"), ("runs", "import"), ("runs", "rm"), ("runs", "show"),
     ("runs", "baseline", "list"), ("runs", "baseline", "rm"), ("runs", "baseline", "save"),
     ("skill", "routing"), ("trace", "consistency"), ("trace", "inspect"), ("trace", "prefilter"),
+    ("eval", "personas", "discover"), ("eval", "skill-coverage"), ("tools", "preference"),
 }
 
 

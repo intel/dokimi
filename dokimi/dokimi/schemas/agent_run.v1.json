@@ -40,6 +40,8 @@
         "model": {"type": "string", "minLength": 1},
         "arm": {"type": "string", "minLength": 1},
         "repeat": {"type": "integer", "minimum": 1},
+        "repeat_identity": {"const": "ambiguous"},
+        "archived_repeat": {"type": "string", "minLength": 1},
         "verdict": {"enum": ["PASS", "FAIL", "INCONCLUSIVE"]},
         "claimed": {"type": ["boolean", "null"]},
         "false_success": {"type": "boolean"},

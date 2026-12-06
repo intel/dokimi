@@ -9,6 +9,7 @@ import pytest
 
 from dokimi.cli import build_parser
 from tests.cli_refusal import refusal
+from tests import deep_yaml
 
 GOOD = "id: ok\nproduct: p\nquery: q\nreferences:\n  - path: a.py\n"
 
@@ -34,7 +35,7 @@ def _explore_argv(tail):
     [
         (b"id: [unclosed\n", "is not valid UTF-8 YAML"),
         (bytes([0xFF, 0xFE, 0x00]), "is not valid UTF-8 YAML"),
-        pytest.param(b"[" * 100000, "is not valid UTF-8 YAML", id="too-deep"),
+        pytest.param(deep_yaml.OPEN.encode(), "is not valid UTF-8 YAML", id="too-deep"),
         (b"- just\n- a list\n", "must hold a YAML mapping"),
         (b"id: only-an-id\n", "missing required field(s)"),
         (b"id: x\nquery: q\nreferences: 5\n", "references must be a list"),
