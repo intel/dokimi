@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/intel/dokimi/schemas/release_check_spec.v1.json",
+  "title": "AI-Ready release check inputs",
+  "type": "object",
+  "required": ["product", "profile"],
+  "properties": {
+    "schema_version": {"const": "release_check_spec.v1"},
+    "product": {"$ref": "#/$defs/text"},
+    "profile": {"$ref": "#/$defs/text"},
+    "quickstart": {
+      "type": "object", "required": ["install", "run"],
+      "properties": {
+        "install": {"$ref": "#/$defs/block"}, "run": {"$ref": "#/$defs/block"},
+        "preflight": {"$ref": "#/$defs/texts"}, "shell": {"enum": ["sh", "bash", "cmd", "powershell"]},
+        "workaround": {"type": "boolean"}
+      }
+    },
+    "retirements": {
+      "type": "array", "items": {
+        "type": "object", "required": ["package", "module", "final_version", "successor", "readme", "docs"],
+        "properties": {
+          "package": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"},
+          "module": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_.]*$"},
+          "final_version": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9.+!-]*$"},
+          "successor": {"$ref": "#/$defs/text"}, "readme": {"$ref": "#/$defs/text"},
+          "docs": {"$ref": "#/$defs/text"}, "simple_api": {"$ref": "#/$defs/text"}
+        }
+      }
+    },
+    "listings": {
+      "type": "array", "minItems": 1, "items": {
+        "type": "object", "required": ["id", "source"],
+        "anyOf": [{"required": ["fields"]}, {"required": ["contains"]}],
+        "properties": {
+          "id": {"$ref": "#/$defs/text"}, "source": {"$ref": "#/$defs/text"},
+          "fields": {"type": "object", "minProperties": 1, "additionalProperties": {"type": ["string", "boolean", "number"]}},
+          "contains": {"$ref": "#/$defs/texts"}
+        }
+      }
+    },
+    "pages": {
+      "type": "array", "minItems": 1, "items": {
+        "type": "object", "required": ["id", "source", "title", "lead", "markdown"],
+        "properties": {
+          "id": {"$ref": "#/$defs/text"}, "source": {"$ref": "#/$defs/text"},
+          "lead_lines": {"type": "integer", "minimum": 1, "maximum": 20},
+          "title": {"$ref": "#/$defs/texts"}, "lead": {"$ref": "#/$defs/texts"}, "markdown": {"$ref": "#/$defs/text"}
+        }
+      }
+    },
+    "docs_files": {
+      "type": "object", "required": ["llms.txt", "llms-full.txt"], "additionalProperties": {"$ref": "#/$defs/text"}
+    }
+  },
+  "$defs": {
+    "text": {"type": "string", "minLength": 1},
+    "texts": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/text"}},
+    "block": {
+      "type": "object", "required": ["source", "block"],
+      "properties": {"source": {"$ref": "#/$defs/text"}, "block": {"type": "integer", "minimum": 1}}
+    }
+  }
+}
