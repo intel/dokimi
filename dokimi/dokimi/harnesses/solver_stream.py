@@ -85,10 +85,10 @@ def record_stream(stdout: str, output_dir: Path, extra_metrics: dict[str, Any],
     *edited*: the work tree changed during the run (see :func:`solver_error`).
     """
     stdout = redact(stdout or "", secrets)
-    (output_dir / "solver.jsonl").write_text(stdout, encoding="utf-8")
+    (output_dir / "solver.jsonl").write_text(stdout, encoding="utf-8", errors="replace")
     result = result_event(stdout)
     (output_dir / "solver.json").write_text(json.dumps(result) if result else "",
-                                            encoding="utf-8")
+                                            encoding="utf-8", errors="replace")
     stats = stream_stats(stdout, treatment)
     extra_metrics.update(stats)
     reason = terminal_reason(stdout)

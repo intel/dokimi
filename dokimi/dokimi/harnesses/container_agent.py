@@ -376,7 +376,7 @@ class ContainerSandbox:
             if side is not None:
                 side.stop_proxy_quietly(docker, log)
         if output_dir is not None and self.log_known:
-            with (output_dir / "egress.jsonl").open("w", encoding="utf-8") as fh:
+            with (output_dir / "egress.jsonl").open("w", encoding="utf-8", errors="replace") as fh:
                 for row in self.log:
                     fh.write(json.dumps(row) + "\n")
         elif output_dir is not None:  # an earlier run's file in a reused dir is not this run's

@@ -52,7 +52,7 @@ def _content_digest(data: Any) -> str:
     """
     if isinstance(data, dict):
         data = {k: v for k, v in data.items() if k not in ENVELOPE_KEYS}
-    return hashlib.sha256(json.dumps(_canonical(data), sort_keys=True).encode("utf-8")).hexdigest()
+    return hashlib.sha256(json.dumps(_canonical(data), sort_keys=True).encode("utf-8", errors="surrogatepass")).hexdigest()
 
 
 def _same_file(a, b) -> bool:

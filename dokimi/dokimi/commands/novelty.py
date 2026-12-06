@@ -335,7 +335,7 @@ def _write_item_analysis(payload: dict, out: Path) -> None:
     except ValueError as exc:
         raise InputError(f"cannot write the item analysis to {out}: {exc}") from exc
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(text, encoding="utf-8")
+    out.write_text(text, encoding="utf-8", errors="replace")
 
 
 def cmd_novelty_items(args: argparse.Namespace) -> None:
@@ -440,7 +440,7 @@ def cmd_novelty_shorten(args: argparse.Namespace) -> None:
 
         Path(args.out).parent.mkdir(parents=True, exist_ok=True)
         Path(args.out).write_text(
-            render(spans, best.kept_span_ids, frontmatter=frontmatter), encoding="utf-8"
+            render(spans, best.kept_span_ids, frontmatter=frontmatter), encoding="utf-8", errors="replace"
         )
         print(f"OK Wrote candidate: {args.out}")
 

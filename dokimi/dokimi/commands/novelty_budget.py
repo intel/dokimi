@@ -155,9 +155,9 @@ def write_run(payload: dict, out: Path, partial: dict | None = None) -> Path:
     text = json.dumps(payload, indent=2)
     out.parent.mkdir(parents=True, exist_ok=True)
     if not partial:
-        out.write_text(text, encoding="utf-8")
+        out.write_text(text, encoding="utf-8", errors="replace")
         return out
-    return partial_write(out, lambda dest: dest.write_text(text, encoding="utf-8"))
+    return partial_write(out, lambda dest: dest.write_text(text, encoding="utf-8", errors="replace"))
 
 
 #: The probe record's summary blocks over the runs a partial file keeps. judge2 too: the
