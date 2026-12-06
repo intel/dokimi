@@ -126,7 +126,7 @@ def record_awareness(run: RunDir, product: str, cells: list[MatrixCellDescriptor
         except OSError as exc:  # unreadable, as the TOML descriptor is named
             reason = getattr(exc, "strerror", None) or exc
             raise InputError(f"cannot read {path}: {reason}") from exc
-        except RecursionError as exc:  # nested past the parser's limit: named; a malformed file keeps its error
+        except (json.JSONDecodeError, RecursionError) as exc:  # cut short, malformed or nested past the limit: named
             raise InputError(f"{path} is not valid JSON: {exc}") from exc
         if not isinstance(data, dict):
             raise InputError(f"{path}: expected a JSON object, got {type(data).__name__}")
