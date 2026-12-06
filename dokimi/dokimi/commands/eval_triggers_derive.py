@@ -60,7 +60,8 @@ def cmd_eval_triggers_derive(args: argparse.Namespace) -> None:
 
             save_questions_artifact(ts.to_questions(queries), args.out)
         else:
-            Path(args.out).write_text(json.dumps(ts.to_reach(queries), indent=2) + "\n", encoding="utf-8")
+            Path(args.out).write_text(json.dumps(ts.to_reach(queries), indent=2) + "\n", encoding="utf-8",
+                                         errors="strict")
     except (OSError, ValueError) as exc:
         raise InputError(f"cannot write --out {args.out}: {exc}") from exc
     summary = {"n": len(queries), "stripped": stripped, "still_named": still}
