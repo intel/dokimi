@@ -8,6 +8,8 @@ from __future__ import annotations
 import re
 import shlex
 
+from .own_comma import own_comma
+
 VERSION_ONLY = re.compile(r"v?\d[\d.]*")
 REDIRECT = re.compile(r"(?:\d|&)?(?:>>?|<)")  # a redirection operator, with its file descriptor
 
@@ -80,14 +82,18 @@ def _words(
     """
     words: list[tuple[str, str]] = []
     take_value = skip_target = False
-    for word, was in _tokens(rest, value_options - keep_options, raw):
+    tokens = _tokens(rest, value_options - keep_options, raw)
+    for i, (word, was) in enumerate(tokens):
         if skip_target:  # the file a redirection writes to or reads from is not a package
             skip_target = False
         elif take_value:  # the value of an option is never a package, even a bare number
             take_value = False
         elif REDIRECT.match(word):  # ``>log``, ``2>&1``: one token; ``>`` alone takes the next word too
             skip_target = REDIRECT.fullmatch(word) is not None
-        elif word.endswith(",") and re.match(r"[^@]*[<>=!~]", word):  # ``'requests>=2.30,' urllib3``: a pip specifier's comma (npm's ``pkg@~1.2,`` is prose)
+        elif word.endswith(",") and (re.match(r"[^@]*[<>=!~]", word)
+                                     or own_comma(rest, word, sum(t == word for t, _ in tokens[:i]))):
+            # ``'requests>=2.30,' urllib3``: a pip specifier's comma (npm's ``pkg@~1.2,`` is prose); a quoted or
+            # escaped comma is its own (``'./local,' flask``, ``./local\\, flask``)
             words.append(_trimmed(word, was, 0, len(word.rstrip(","))))
         elif word.startswith(",") or word.endswith(","):  # ``pip install flask, changes X`` is a sentence
             word, was = _trimmed(word, was, len(word) - len(word.lstrip(",")), len(word.rstrip(",")))

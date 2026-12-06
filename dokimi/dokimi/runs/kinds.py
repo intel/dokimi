@@ -88,6 +88,7 @@ FIELDS: dict[str, KindFields] = {
     "repo_ledger": KindFields(counts=("rules",)),
     "dokimi_config": KindFields(subject=("subjects[].id",), counts=("subjects", "shared")),
     "headroom": KindFields(counts=("items", "inputs")),
+    "arms_reps": KindFields(subject=("library_name",), counts=("arms", "inputs")),
     "redteam": KindFields(subject=("questions_path",), model=("judge_model",),
                           counts=("violations", "questions")),
     "leak": KindFields(subject=("questions_path",), counts=("violations", "items")),

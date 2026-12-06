@@ -18,7 +18,8 @@
         "name": {"type": "string"},
         "version": {"type": "string"},
         "profile": {"type": "string"},
-        "declared": {"type": "object"}
+        "declared": {"type": "object"},
+        "isolation": {"type": "object", "description": "What of the operator's own the run carried: login isolated, or carried (--carry-login) with no settings", "required": ["login"], "properties": {"login": {"enum": ["isolated", "carried"]}, "note": {"type": "string"}, "files": {"type": "array", "items": {"type": "string"}}, "env": {"type": "array", "items": {"type": "string"}}}}
       }
     },
     "model": {"type": "string"},

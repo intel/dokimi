@@ -281,6 +281,10 @@ the budget or an unpriced call stops them and they keep a partial file, and 1 wh
 nothing (`skill shorten`, and a stop that leaves no partial file: "nothing was written") or a permanent provider error
 stopped them or a model call failed and the run went on (`catalog novelty` exits 1 too, once it has written
 its rows, when any skill it took on is `partial`, `error` or not run).
+`eval questions analyze` and `eval questions review` exit 3 before the first call if `--max-usd` is used with a CLI login.
+`eval questions analyze` exits 1 on a mid-run budget stop and discards completed classifications.
+`eval questions review` exits 3 if a mid-run stop leaves a checkpoint from this run, or 1 if it saved no complete review.
+Its JSON records how many questions were planned and how many were reviewed.
 `eval judge agreement` with a repeated `--judge` and `eval score pairwise` exit 1, not 2, when
 every judge call fails, a missing provider credential included.
 
