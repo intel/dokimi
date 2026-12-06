@@ -156,7 +156,11 @@ file: a contract that wants an edit reports it missing, so name `Bash:find` /
 `Bash:xargs` in the edit action if agents edit that way.
 
 A regex value may be a list (`command: [pytest, tox]`), read as one alternation;
-a number or a mapping is refused.
+a number or a mapping is refused. Each element must be a regex on its own, so a
+list element cannot refer to a group of another element. A list element also cannot
+carry a backreference (`\1`-`\99`, `(?P=name)` or `(?(1)...)`): joined, the group numbers shift,
+so `(a)\1` after `(x)` would refer to `(x)`, and the contract refuses it. A single
+string keeps its backreferences.
 
 ### Added files and changed files
 
