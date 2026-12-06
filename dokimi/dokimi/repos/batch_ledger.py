@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any
 
 from dokimi.atomic_write import write_text_atomic
-from dokimi.digest_entries import children_holding
+from dokimi.digest_entries import children_holding, unlistable_message
 from .arms import resolve_skills, slug, tree_sha256
 from .bases import NOT_UTF8
 from .errors import PrepError
@@ -178,9 +178,10 @@ def check_batch_executions(batch_dir: Path, wanted: set[str], replacing: set[str
     to compare; a cell of this run's plan reports it when it runs, so it is not an error here."""
     found: set[str] = set()
     try:
-        results = children_holding(batch_dir, "*", "result.json")
+        results = children_holding(batch_dir, "*", "result.json",
+                                   checked=lambda cell: replacing is None or cell not in replacing)
     except OSError as exc:  # its cells cannot be told from none: the batch could be resumed with another execution's
-        raise ExecutionMismatch(f"cannot list {batch_dir}: {exc.strerror or exc}; its cells cannot be checked "
+        raise ExecutionMismatch(f"{unlistable_message(batch_dir, exc)}; its cells cannot be checked "
                                 "against this run's execution") from exc
     for path in results:
         if replacing is not None and path.parent.name in replacing:

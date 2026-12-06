@@ -26,3 +26,18 @@ def unlistable(path: Path) -> Iterator[None]:
             pytest.skip("this process lists a mode 111 directory (root)")
     finally:
         path.chmod(0o700)
+
+
+@contextmanager
+def unsearchable(path: Path) -> Iterator[None]:
+    """``path`` at mode 000 for the block, so what is under it cannot be looked up; skipped when this process can (root)."""
+    path.chmod(0)
+    try:
+        try:
+            os.lstat(path / "x")
+        except PermissionError:
+            yield
+        except FileNotFoundError:
+            pytest.skip("this process searches a mode 000 directory (root)")
+    finally:
+        path.chmod(0o700)

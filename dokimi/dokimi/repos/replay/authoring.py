@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from dokimi.atomic_write import write_json_atomic
-from dokimi.digest_entries import children_holding
+from dokimi.digest_entries import children_holding, unlistable_message
 from ...provenance import generated_by
 from ..errors import PrepError
 from ..graders.hidden_tests import HIDDEN_DIR
@@ -108,7 +108,7 @@ def tasks_by_pr(out: Path) -> dict[int, str]:
     try:
         paths = children_holding(out, "authoring_*", "task.json")
     except OSError as exc:  # its tasks cannot be told from none: a pull request would be authored again
-        raise PrepError(f"cannot list {out}: {exc.strerror or exc}") from exc
+        raise PrepError(unlistable_message(out, exc)) from exc
     for path in paths:
         suffix = path.parent.name.removeprefix("authoring_pr")
         if suffix.isascii() and suffix.isdecimal():

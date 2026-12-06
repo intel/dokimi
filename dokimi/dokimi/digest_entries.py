@@ -43,10 +43,12 @@ def pack_files(directory: Path, filename: str) -> list[Path]:
     return [path for path in (child / filename for child in children_matching(directory, "*")) if _is_regular(path)]
 
 
-def children_holding(directory: Path, pattern: str, filename: str) -> list[Path]:
+def children_holding(directory: Path, pattern: str, filename: str,
+                     checked: Callable[[str], bool] | None = None) -> list[Path]:
     """``directory/<child>/filename`` for each child whose name ``pattern`` matches and that holds ``filename`` as any
     kind of entry, sorted: ``directory.glob(pattern + "/" + filename)`` where a directory that cannot be listed, or a
-    child that cannot be searched, raises its OSError. An absent ``filename`` or a child that is no directory is no hit."""
+    child that cannot be searched, raises its OSError. An absent ``filename`` or a child that is no directory is no hit.
+    A child whose name ``checked`` rejects is one the caller does not use: when it cannot be searched it is no hit."""
     hits = []
     for path in (child / filename for child in children_matching(directory, pattern)):
         try:
@@ -54,11 +56,20 @@ def children_holding(directory: Path, pattern: str, filename: str) -> list[Path]
         except (FileNotFoundError, NotADirectoryError):
             continue
         except OSError as exc:
-            if exc.errno == errno.ELOOP:
+            if exc.errno == errno.ELOOP or (checked is not None and not checked(path.parent.name)):
                 continue
             raise
         hits.append(path)
     return hits
+
+
+def unlistable_message(directory: Path, exc: OSError) -> str:
+    """``cannot list <where>: <reason>`` for an OSError raised while listing ``directory``'s children: ``where`` is
+    ``directory`` when it is the one that failed, else the child ``exc`` names (one that cannot be searched)."""
+    named = directory
+    if exc.filename is not None and Path(os.fsdecode(exc.filename)) != directory:
+        named = Path(os.fsdecode(exc.filename)).parent
+    return f"cannot list {named}: {exc.strerror or exc}"
 
 
 def _is_regular(path: Path) -> bool:

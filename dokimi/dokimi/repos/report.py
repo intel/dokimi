@@ -58,7 +58,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from dokimi.digest_entries import children_holding
+from dokimi.digest_entries import children_holding, unlistable_message
 from dokimi.eval.sign_flip import round_off_zero
 from dokimi.measure import as_float, is_number
 from dokimi.provenance import STATUSES, UNKNOWN
@@ -208,7 +208,7 @@ def _cell_files(batch_dir: Path, name: str) -> list[Path]:
     try:
         return children_holding(batch_dir, "*", name)
     except OSError as exc:
-        raise CellFileError(f"cannot list {batch_dir}: {exc.strerror or exc}") from exc
+        raise CellFileError(unlistable_message(batch_dir, exc)) from exc
 
 
 def load_cells(batch_dir: Path) -> tuple[list[dict[str, Any]], list[str]]:

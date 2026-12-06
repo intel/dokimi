@@ -2583,9 +2583,11 @@ python cli.py repo compare repo-runs/authoring --baseline guidance:none --metric
   `result.json`, the framework's verdict. A cell with `result.json` is skipped
   on a rerun unless `--force`; a cell without one is reported as missing, not
   failed, and the next run of the batch fills it. A batch directory that cannot be listed is refused
-  (`repo run`: it cannot tell whether the cells of another execution are in it; `repo report`,
-  `repo compare`: exit 2), not read as one with no cell; so is an eval `tasks` directory that cannot be listed
-  (`no task under ...` would blame a missing task). `meta.json` and
+  (`repo run`'s check of the batch against another execution: it cannot tell whether the cells of another
+  execution are in it; `repo report`, `repo compare`: exit 2), not read as one with no cell, and the message names
+  the cell directory that cannot be searched when that is the one. So is the `tasks` directory of an exported eval dir
+  that cannot be listed (`no task under ...` would blame a missing task), or a task directory the run selects; a sibling
+  it does not select is left out. `meta.json` and
   `result.json` record `execution`: the tool mode, the delegation mode (the one
   whose arguments ran; a skill with `context: fork` can still start a subagent
   under `none`) and an

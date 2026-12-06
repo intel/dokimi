@@ -10,8 +10,9 @@ import os
 import pytest
 
 from dokimi.cli import build_parser
-from dokimi.digest_entries import children_holding
+from dokimi.digest_entries import children_holding, unlistable_message
 from tests.cli_refusal import refusal
+from tests.unlistable_dir import unsearchable
 
 
 def _names(root, hits):
@@ -89,3 +90,84 @@ def test_report_reads_a_leaf_link_it_cannot_follow_and_refuses_it_naming_the_fil
         args.func(args)
     assert exc.code == 2
     assert f"cannot read {cell / 'result.json'}" in capsys.readouterr().err
+
+
+def _cell(root, name):
+    cell = root / name
+    cell.mkdir(parents=True)
+    (cell / "result.json").write_text("{}")
+    return cell
+
+
+def test_a_child_the_caller_does_not_use_that_cannot_be_searched_is_no_hit(tmp_path):
+    keep, shut = _cell(tmp_path, "keep"), _cell(tmp_path, "shut")
+    with unsearchable(shut):
+        assert children_holding(tmp_path, "*", "result.json", checked=lambda name: name != "shut") == [keep / "result.json"]
+        with pytest.raises(PermissionError):
+            children_holding(tmp_path, "*", "result.json", checked=lambda name: True)
+        with pytest.raises(PermissionError):
+            children_holding(tmp_path, "*", "result.json")
+
+
+def test_the_unlistable_message_names_the_directory_that_failed_and_a_bare_error_by_its_text(tmp_path):
+    batch = tmp_path / "b"
+    batch_error = PermissionError(13, "Permission denied", str(batch))
+    cell_error = PermissionError(13, "Permission denied", str(batch / "cell2" / "result.json"))
+    assert unlistable_message(batch, batch_error) == f"cannot list {batch}: Permission denied"
+    assert unlistable_message(batch, cell_error) == f"cannot list {batch / 'cell2'}: Permission denied"
+    assert unlistable_message(batch, OSError("boom")) == f"cannot list {batch}: boom"
+
+
+def test_a_cell_that_cannot_be_searched_is_named_not_the_batch_that_lists_fine(tmp_path):
+    from dokimi.repos.report import CellFileError, load_cells
+
+    batch = tmp_path / "b1"
+    _cell(batch, "cell1")
+    shut = _cell(batch, "cell2")
+    with unsearchable(shut), pytest.raises(CellFileError) as err:
+        load_cells(batch)
+    assert str(err.value) == f"cannot list {shut}: Permission denied"
+
+
+def test_an_authoring_task_that_cannot_be_searched_is_named_not_the_out_directory(tmp_path):
+    from dokimi.repos.errors import PrepError
+    from dokimi.repos.replay.authoring import tasks_by_pr
+
+    shut = _cell(tmp_path, "authoring_pr2")
+    with unsearchable(shut), pytest.raises(PrepError) as err:
+        tasks_by_pr(tmp_path)
+    assert str(err.value) == f"cannot list {shut}: Permission denied"
+
+
+def test_a_cell_a_force_run_replaces_is_not_searched_by_the_execution_check(tmp_path):
+    from dokimi.repos.batch_ledger import ExecutionMismatch, check_batch_executions
+
+    batch = tmp_path / "b"
+    _cell(batch, "kept")
+    (batch / "kept" / "result.json").write_text('{"execution": {"id": "mine"}}')
+    shut = _cell(batch, "replaced")
+    with unsearchable(shut):
+        check_batch_executions(batch, {"mine"}, {"replaced"})
+        with pytest.raises(ExecutionMismatch) as err:
+            check_batch_executions(batch, {"mine"}, {"kept"})
+        with pytest.raises(ExecutionMismatch):
+            check_batch_executions(batch, {"mine"})
+    assert f"cannot list {shut}: Permission denied" in str(err.value)
+
+
+def test_a_sibling_task_the_run_does_not_select_that_cannot_be_searched_does_not_block_the_selected_one(tmp_path):
+    from types import SimpleNamespace
+
+    from dokimi.repos.workspace import PrepError, load_tasks
+
+    for name in ("wanted", "other"):
+        (tmp_path / "tasks" / name).mkdir(parents=True)
+        (tmp_path / "tasks" / name / "task.json").write_text("{}")
+    manifest = SimpleNamespace(tasks="ev/tasks", run_paths=lambda: ("ev", "ev/tasks"))
+    with unsearchable(tmp_path / "tasks" / "other"):
+        assert [t.id for t in load_tasks(tmp_path, manifest, ["wanted"], check_keys=False)] == ["wanted"]
+        with pytest.raises(PrepError) as err:
+            load_tasks(tmp_path, manifest, ["other"], check_keys=False)
+        with pytest.raises(PrepError, match="cannot list"):
+            load_tasks(tmp_path, manifest, check_keys=False)
+    assert str(err.value).startswith(f"cannot list {tmp_path / 'tasks' / 'other'}: Permission denied")
