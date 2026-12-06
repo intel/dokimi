@@ -23,14 +23,7 @@
     "competitors": {"$ref": "#/$defs/texts"},
     "questions": {
       "type": "array", "minItems": 10, "maxItems": 10,
-      "items": {"$ref": "#/$defs/question"}
-    },
-    "migration": {"type": "object", "propertyNames": {"enum": ["CUDA", "ROCm", "Arm"]},
-                  "additionalProperties": {"type": "array", "items": {"$ref": "#/$defs/question"}}},
-    "tasks": {"type": "array", "$ref": "#/$defs/texts", "minItems": 1}
-  },
-  "$defs": {
-    "question": {
+      "items": {
       "type": "object", "required": ["id", "phrasings", "answer"],
       "properties": {
         "id": {"type": "string", "minLength": 1},
@@ -40,7 +33,13 @@
         "page": {"type": "string"},
         "expected_terms": {"$ref": "#/$defs/texts"}
       }
+      }
     },
+    "migration": {"type": "object", "propertyNames": {"enum": ["CUDA", "ROCm", "Arm"]},
+                  "additionalProperties": {"type": "array", "items": {"$ref": "#/properties/questions/items"}}},
+    "tasks": {"type": "array", "$ref": "#/$defs/texts", "minItems": 1}
+  },
+  "$defs": {
     "texts": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}}
   }
 }

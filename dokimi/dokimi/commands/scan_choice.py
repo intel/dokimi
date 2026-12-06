@@ -96,8 +96,9 @@ def register(sub, positive_int) -> None:
                                          "or 3 for missing or inconclusive evidence.")
     cli_flags.add(live, "visibility", "--answer-key", required=True, type=Path, help="Product owner's current answer_key.v1 record")
     cli_flags.add(live, "model", "--model", required=True, action="append", type=lambda value: _pair(value, "/"),
-                  metavar="PROVIDER/MODEL")
-    cli_flags.add(live, "role_models", "--judge", required=True, type=lambda value: _pair(value, "/"), metavar="PROVIDER/MODEL")
+                  metavar="PROVIDER/MODEL", help="Answering model. Repeat to scan multiple models.")
+    cli_flags.add(live, "role_models", "--judge", required=True, type=lambda value: _pair(value, "/"),
+                  metavar="PROVIDER/MODEL", help="Independent model for grading the recommendation.")
     live.add_argument("--mode", choices=("training", "web"), action="append", help="Run either or both modes (default: both)")
     cli_flags.add(live, "reps", "--reps", type=positive_int, default=3, help="Independent draws per phrasing and model (default: 3)")
     cli_flags.add(live, "visibility", "--web-route", action="append", type=lambda value: _pair(value, "="),
@@ -112,7 +113,8 @@ def register(sub, positive_int) -> None:
     replay = leaves.add_parser("replay", help="Recalculate historical Choice without model calls",
                                description="[free] Exit 0 on a loaded archive or 2 for invalid pilot data.")
     replay.add_argument("archive", type=Path, help="Round 2 pilot archive directory")
-    cli_flags.add(replay, "coding_agent", "--profile", choices=("sklearnex", "toolkit-manager"), required=True)
+    cli_flags.add(replay, "coding_agent", "--profile", choices=("sklearnex", "toolkit-manager"), required=True,
+                  help="Product profile in the November pilot archive")
     cli_flags.add(replay, "output", "--out", type=Path, help="Write the replay evidence")
     cli_flags.add(replay, "output", "--json", action="store_true", help="Print cli_output.v1 on stdout")
     replay.set_defaults(func=_replay, emits_cli_output=True, cli_kind="scan replay")

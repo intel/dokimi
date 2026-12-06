@@ -21,7 +21,7 @@ from dokimi.defaults import DEFAULT_ANSWER_PROVIDER
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE, EXIT_USAGE
 from dokimi.files import InputError, read_json_input
 
-from ._output import check_artifact_output
+from ._output import check_artifact_output as _check_out_json_writable
 
 PROVIDERS = list(API_PROVIDERS)  # tool calling: no CLI backend
 #: Where the artifact goes without --out or --out-dir.
@@ -146,7 +146,7 @@ def _preference(args: argparse.Namespace) -> _PreferenceResult:
         raise InputError("--model is required unless --dry-run")
     out = args.out_json if args.out_json is not None or args.out_dir is not None else DEFAULT_OUT
     if out is not None:
-        check_artifact_output(out)
+        _check_out_json_writable(out)
     if args.out_dir is None:
         result = _PreferenceResult(_probe(args, doc, items, factors))
     else:
