@@ -73,11 +73,52 @@ def _names(value: Any, where: str) -> tuple[str, ...]:
     raise ValueError(f"{where} wants a name or a list of names, got {value!r}")
 
 
+def _has_backreference(source: str) -> bool:
+    """A group reference by number or name: `\\1`-`\\99`, `(?P=name)` or a conditional `(?(1)...)`. An escaped
+    backslash (`\\\\1`) is not one, and neither is anything in a character class, where `\\1` is an octal escape."""
+    i, in_class = 0, False
+    while i < len(source):
+        c = source[i]
+        if c == "\\":
+            if not in_class and i + 1 < len(source) and source[i + 1] in "123456789":
+                return True
+            i += 2
+        elif in_class:
+            in_class = c != "]"
+            i += 1
+        elif c == "[":
+            in_class = True
+            i += 1
+            if source.startswith("^", i):
+                i += 1
+            if source.startswith("]", i):  # a `]` first in the class is a literal
+                i += 1
+        elif source.startswith("(?P=", i) or (source.startswith("(?(", i) and source[i + 3:i + 4].isdigit()):
+            return True
+        else:
+            i += 1
+    return False
+
+
 def _pattern(value: Any, where: str) -> str:
     """A regex, or a list of them as one alternation; anything else (a number, a mapping) is refused,
-    so that `[pytest, tox]` is not read as the character class `['pytest', 'tox']`."""
+    so that `[pytest, tox]` is not read as the character class `['pytest', 'tox']`. Each element must be a regex
+    on its own: joined, `a)|(?:b` would compile as two groups and pass. So a list element cannot refer to a group
+    of another element (`["(a)", "\\1"]`), though the joined pattern compiled before. Nor can it carry a
+    backreference of its own: joined after another element, group numbers shift, so `(a)\\1` after `(x)` refers
+    to `(x)` (a `(?P=name)` is refused for the same reason). A single string keeps its backreferences."""
     if isinstance(value, list) and value:
-        return "|".join(f"(?:{p})" for p in _names(value, where))
+        parts = []
+        for p in _names(value, where):
+            try:
+                compile_user_regex(p)
+            except ValueError as exc:
+                raise ValueError(f"{where}: element {p!r}: bad regex ({exc})") from exc
+            if _has_backreference(p):
+                raise ValueError(f"{where}: element {p!r}: a backreference is refused in a list pattern, "
+                                 "since the group numbers shift when the elements are joined")
+            parts.append(f"(?:{p})")
+        return "|".join(parts)
     if isinstance(value, str):
         return value
     raise ValueError(f"{where} wants a regex or a list of regexes, got {value!r}")

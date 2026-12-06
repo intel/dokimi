@@ -132,6 +132,42 @@ def test_a_pattern_that_is_not_a_regex_is_refused(value):
         parse_contract({"actions": {"test": {"tool": "Bash", "command": value}}, "rules": []})
 
 
+@pytest.mark.parametrize("value", [
+    ["a)|(?:b"], [r"\bpytest\b", "a)|(?:b"], ["(", "x"],
+    ["(a)", "\\1"], ["(?P<x>a)", "(?P=x)"],  # each joins to a pattern that compiled before; alone, neither element does
+])
+def test_each_element_of_a_list_pattern_must_be_a_valid_regex_on_its_own(value):
+    """Joined with `|` and each wrapped in `(?:...)`, `a)|(?:b` compiles; it is not a regex on its own. The
+    backreference cases are refused on the same rule: `\\1` alone is not a regex."""
+    with pytest.raises(ValueError, match="bad regex"):
+        parse_contract({"actions": {"test": {"tool": "Bash", "command": value}}, "rules": []})
+
+
+@pytest.mark.parametrize("value", [
+    [r"(x)", r"(a)\1"], [r"(a)\1", "b"], [r"(?P<n>a)(?P=n)", "b"], [r"(a)(b)\2"], [r"(a)\1"],
+    [r"(x)", r"(a)(?(1)b|c)"],
+])
+def test_a_backreference_in_a_list_pattern_is_refused(value):
+    """Joined, the elements get new group numbers: `(a)\\1` after `(x)` refers to `(x)`, so the alternation
+    does not match `aa`, though `(a)\\1` alone does. A single string keeps its backreferences."""
+    with pytest.raises(ValueError, match="backreference"):
+        parse_contract({"actions": {"test": {"tool": "Bash", "command": value}}, "rules": []})
+
+
+@pytest.mark.parametrize("element, text", [(r"a\\1", "a\\1"), (r"[\1]x", "\x01x"), (r"[]\1]", "]")])
+def test_a_digit_that_is_not_a_backreference_is_allowed_in_a_list(element, text):
+    """`\\\\1` is a backslash and a 1; `[\\1]` is an octal escape in a character class, not a group."""
+    c = parse_contract({"actions": {"test": {"tool": "Bash", "command": [element, "b"]}},
+                        "rules": [{"requires": "test"}]})
+    assert check_contract(_run("r", ("Bash", {"command": text})), c) == []
+
+
+def test_a_backreference_in_a_single_string_pattern_still_matches():
+    c = parse_contract({"actions": {"test": {"tool": "Bash", "command": r"(a)\1"}}, "rules": [{"requires": "test"}]})
+    assert check_contract(_run("r", ("Bash", {"command": "aa"})), c) == []
+    assert check_contract(_run("r", ("Bash", {"command": "ab"})), c) == ["requires: test"]
+
+
 @pytest.mark.parametrize("value", ["a{999999999999}", "(" * 2000 + ")" * 2000])
 def test_a_regex_that_overflows_or_nests_too_deep_is_refused(value):
     """re.compile raises OverflowError or RecursionError for these; the contract refuses them as bad input."""
