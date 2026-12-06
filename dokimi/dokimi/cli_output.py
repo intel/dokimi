@@ -98,6 +98,55 @@ def emit_estimate(kind: str, data: Any, *, cap_usd: float | None,
               limits=[{"code": limit_code, "text": refusal}])
 
 
+def limit_code_of(data: Any) -> str:
+    """The ``limits`` code of a budget stop: ``max_calls`` when the run's partial block says --max-calls stopped it."""
+    block = data.get("partial") if isinstance(data, dict) else None
+    reason = block.get("reason") if isinstance(block, dict) else None
+    return "max_calls" if reason == "call_cap" else "max_usd"
+
+
+def stop_document(kind: str, data: Any, stop: SystemExit, *, limit_code: str = "max_usd",
+                  reason: str | None = None, **fields: Any) -> dict[str, Any]:
+    """The document of a run that stopped with ``stop`` (#94 F2, X1).
+
+    Exit 3 is a budget stop: status ``budget_stopped``, the message under ``limits``. Any other exit is ``partial``
+    when the run kept a result (``data`` is not None) and ``failed`` when it kept none. ``reason`` overrides the
+    message, which otherwise is the stop's own text; an int-coded ``SystemExit(3)`` has no text of its own. The
+    caller prints this, then re-raises ``stop`` to keep its exit code.
+    """
+    from dokimi.exit_codes import EXIT_INCONCLUSIVE
+
+    text = str(stop)
+    if not text or text == str(stop.code):
+        text = f"the run stopped (exit {stop.code})"
+    message = reason or text
+    budget = stop.code == EXIT_INCONCLUSIVE
+    limits = [{"code": limit_code, "text": message}] if budget else []
+    status = "budget_stopped" if budget else ("partial" if data is not None else "failed")
+    return envelope(kind, run_id=current_run_id(), status=status, reason=message, data=data, limits=limits, **fields)
+
+
+def write_failure_document(kind: str, exc: BaseException, cost: dict[str, Any], *, help_argv: list[str] | None = None,
+                           subjects: list[dict[str, Any]] | None = None,
+                           artifacts: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The document of a run that made its paid calls and then failed to write its output (#94 F2): the cost of the
+    calls is kept. An input refusal is exit 2 and names the leaf's help step; any other failure is ``failed``. The
+    caller prints this, then re-raises ``exc`` (cli.py then sees a printed document and keeps the exit code)."""
+    from dokimi.files import InputError
+
+    reason = f"the run made its calls, then it failed: {str(exc) or type(exc).__name__}"
+    if isinstance(exc, InputError):
+        doc = error_document(kind, "input", str(exc) or type(exc).__name__, run_id=current_run_id(), reason=reason,
+                             cost=cost)
+        if help_argv:
+            doc["next"] = [free_step(help_argv, "Show the accepted syntax of this command.")]
+        return doc
+    # the exit is 5 (infra) and the error says so, as the crash document does
+    return envelope(kind, run_id=current_run_id(), status="failed", reason=reason, subjects=subjects,
+                    artifacts=artifacts, cost=cost,
+                    error=error_object("infra", str(exc) or type(exc).__name__))
+
+
 def free_step(argv: list[str], why: str) -> dict[str, Any]:
     """One ``next`` entry for a command that costs nothing to run: ``spends`` false, ``est_usd`` 0 (#941)."""
     return {"argv": argv, "why": why, "spends": False, "est_usd": 0, "kind": "sequence"}

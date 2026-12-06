@@ -280,8 +280,8 @@ def print_run_estimate(args: argparse.Namespace, settings, text: str, estimate_u
           file=sys.stderr)
 
 
-def print_estimate_only(args: argparse.Namespace, settings, text: str, estimate_usd) -> None:
-    """The ``--dry-run`` output of ``analyze``: the projection as JSON, and what it rests on."""
+def print_estimate_only(args: argparse.Namespace, settings, text: str, estimate_usd) -> dict:
+    """The ``--dry-run`` output of ``analyze``: the projection as JSON, and what it rests on. Returns the estimate."""
     from dokimi.novelty import cost
     from dokimi.novelty.tiers import FITTED_TOKENS_MAX
 
@@ -308,3 +308,4 @@ def print_estimate_only(args: argparse.Namespace, settings, text: str, estimate_
             "dollar figure.",
             file=sys.stderr,
         )
+    return estimate
