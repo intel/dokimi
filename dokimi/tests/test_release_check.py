@@ -133,6 +133,8 @@ def test_retirement_requires_explicit_retirement_wording(tmp_path, spec, prose):
     "Retirement notice: use new-package.",
     "This package is archived. Use new-package instead.",
     "This package has been archived. Use new-package instead.",
+    "This package is replaced by new-package.",
+    "This package is retired. Use new-package instead.",
 ])
 def test_release_accepts_retirement_announcement(tmp_path, spec, announcement):
     spec.pop("quickstart")
