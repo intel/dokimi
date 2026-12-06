@@ -178,6 +178,7 @@ def _record_result(event: dict[str, Any], output: str | None, failed: bool, deni
     kind, name = event["kind"], event.get("name")
     if not denied and (kind in {"read", "edit", "command"} or name == "Skill" or "mcp_arguments_sha256" in event):
         event["rc"] = int(failed)
+    # mutation-ok[drop-clause]: Only Grep can have searched before Bash events are settled.
     if name == _GREP_TOOL and (failed or (output or "").strip() in _NO_GREP_LINES):
         event.pop("searched", None)
     if kind == "command" and output is not None:

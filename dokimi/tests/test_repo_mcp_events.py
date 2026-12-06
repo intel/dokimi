@@ -31,3 +31,19 @@ def test_mcp_event_proves_arguments_and_result(outcome):
     if outcome in {"success", "error"}:
         expected["rc"] = int(outcome == "error")
     assert event == expected
+
+
+@pytest.mark.parametrize(("name", "arguments", "content", "expected"), [
+    ("Glob", {"pattern": "*.md"}, "README.md", {"kind": "tool", "name": "Glob"}),
+    ("Bash", {"command": "true"}, [], {"kind": "command", "text": "true", "rc": 0}),
+])
+def test_mcp_result_recording_preserves_other_tool_events(name, arguments, content, expected):
+    call = {"type": "tool_use", "id": "tool-1", "name": name, "input": arguments}
+    response = {"type": "tool_result", "tool_use_id": "tool-1", "is_error": False, "content": content}
+    records = [
+        {"type": "assistant", "message": {"content": [call]}},
+        {"type": "user", "message": {"content": [response]}},
+    ]
+    transcript = convert("claude-stream-json", "\n".join(map(json.dumps, records)))
+    assert transcript.events == [{"t": None, **expected}]
+    assert transcript.dropped_lines == 0
