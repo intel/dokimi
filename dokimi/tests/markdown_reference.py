@@ -14,6 +14,7 @@ from __future__ import annotations
 import bisect
 import hashlib
 import re
+from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -23,8 +24,8 @@ from markdown_it import MarkdownIt
 DATA = Path(__file__).resolve().parent / "data" / "markdown_reference_baseline.txt"
 
 # The baseline only shrinks: a row added, deleted or swapped changes this count or digest, so review sees it.
-BASELINE_ROWS = 329
-BASELINE_DIGEST = "fd0061a1b43a"
+BASELINE_ROWS = 356
+BASELINE_DIGEST = "0d954b85ffce"
 
 Place = int | str
 Discrepancy = tuple[str, Place]
@@ -131,16 +132,19 @@ def _extra_rows(label: dict[int, str], ref: dict[str, Any]) -> list[tuple[str, i
             out.append(("prose-read-as-code", k))
         if got == "heading" and k not in ref["heading_any"]:
             out.append(("not-a-heading-read-as-heading", k))
+        if got == "comment" and k not in ref["comment"]:
+            out.append(("prose-read-as-comment", k))
     return out
 
 
 def check_segment(text: str, ref: dict[str, Any]) -> list[Discrepancy]:
     label = _segment_labels(text)
+    src = text.split("\n")
     rows = _code_rows(label, ref) + _extra_rows(label, ref)
-    rows += [(f"heading-read-as-{label.get(k) or 'nothing'}", k) for k in sorted(ref["headings"])
-             if label.get(k) != "heading"]
-    rows += [(f"comment-read-as-{label[k]}", k) for k in sorted(ref["comment"])
-             if label.get(k) in ("text", "heading", "code")]
+    rows += [(f"heading-read-as-{label.get(k) or 'nothing'}", k) for k in sorted(ref["heading_any"])
+             if src[k].strip() and label.get(k) != "heading"]
+    rows += [(f"comment-read-as-{label.get(k) or 'nothing'}", k) for k in sorted(ref["comment"])
+             if label.get(k) != "comment"]
     return [(kind, k + 1) for kind, k in rows]
 
 
@@ -163,8 +167,15 @@ def check_headings(text: str, ref: dict[str, Any]) -> list[Discrepancy]:
     offered = [_closing_trimmed(h) for h in routing.headings_as_queries(text, limit=10_000)]
     wanted = {k: _closing_trimmed(t) for k, (level, t) in sorted(ref["headings"].items())
               if level in (2, 3) and len(routing.tokenize(t)) >= 2}
-    missed: list[Discrepancy] = [("h2-h3-missed", k + 1) for k, h in wanted.items() if h not in offered]
-    return missed + [("not-a-heading-offered", h) for h in offered if h not in wanted.values()]
+    # One for one: a text offered once answers the first heading with that text; the later ones are missed.
+    left = Counter(offered)
+    missed: list[Discrepancy] = []
+    for k, h in wanted.items():
+        if left[h] > 0:
+            left[h] -= 1
+        else:
+            missed.append(("h2-h3-missed", k + 1))
+    return missed + [("not-a-heading-offered", h) for h, n in left.items() if n > 0]
 
 
 # reader -> (its function, the kinds it can report)
@@ -172,7 +183,7 @@ READERS: dict[str, tuple[Callable[[str, dict[str, Any]], list[Discrepancy]], tup
     "novelty.spans.segment": (check_segment, tuple(
         [f"code-read-as-{x}" for x in ("text", "heading", "comment")] + ["code-in-no-span", "prose-read-as-code",
          "not-a-heading-read-as-heading"] + [f"heading-read-as-{x}" for x in ("text", "code", "comment", "nothing")]
-        + [f"comment-read-as-{x}" for x in ("text", "heading", "code")])),
+        + [f"comment-read-as-{x}" for x in ("text", "heading", "code", "nothing")] + ["prose-read-as-comment"])),
     "repos.l0.markdown.split": (check_split, ("fence-line-missed", "not-fenced-read-as-fenced")),
     "novelty.routing.headings_as_queries": (check_headings, ("h2-h3-missed", "not-a-heading-offered")),
 }

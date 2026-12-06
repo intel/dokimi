@@ -235,6 +235,51 @@ def test_a_text_offered_twice_that_is_no_heading_is_one_discrepancy(monkeypatch:
     assert found == [("not-a-heading-offered", "Alpha beta")]
 
 
+def _first_line_of_a_heading_only(text: str) -> list[_Span]:
+    lines = text.splitlines(keepends=True)
+    return [_Span("heading", 0, len(lines[0])), _Span("sentence", len(lines[0]), len(text))]
+
+
+def test_the_check_reports_the_later_lines_of_a_heading_read_as_text(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1672: every line of a heading counts, not only its first: a setext heading of two lines and its underline."""
+    from dokimi.novelty import spans
+
+    monkeypatch.setattr(spans, "segment", _first_line_of_a_heading_only)
+    found = ref.discrepancies("novelty.spans.segment", _text_of("top:setext2_two_lines"))
+    assert found == [("heading-read-as-text", 2), ("heading-read-as-text", 3)]
+
+
+def test_the_check_reports_an_html_comment_the_reader_drops(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1672: an HTML comment block the reader gives no span is reported, line by line."""
+    from dokimi.novelty import spans
+
+    real = spans.segment
+    monkeypatch.setattr(spans, "segment", lambda text: [s for s in real(text) if s.kind != "comment"])
+    found = ref.discrepancies("novelty.spans.segment", _text_of("top:html_comment_lines"))
+    assert found == [("comment-read-as-nothing", n) for n in (1, 2, 3)]
+
+
+def test_the_check_reports_prose_read_as_an_html_comment(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1672: a comment span over a line CommonMark takes as prose is reported; a real comment block is not."""
+    from dokimi.novelty import spans
+
+    monkeypatch.setattr(spans, "segment", lambda text: [_Span("comment", 0, len(text))])
+    assert ref.discrepancies("novelty.spans.segment", _text_of("top:para")) == [("prose-read-as-comment", 1)]
+    assert ref.discrepancies("novelty.spans.segment", _text_of("top:html_comment_lines")) == []
+
+
+def test_the_check_matches_offered_headings_one_for_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1672: a text two headings share, offered once, leaves the second missed; offered twice for one heading, once too many."""
+    from dokimi.novelty import routing
+
+    monkeypatch.setattr(routing, "headings_as_queries", lambda text, limit=0: ["Alpha beta"])
+    missing = ref.discrepancies("novelty.routing.headings_as_queries", "## Alpha beta\n\nAlpha beta\n---\n")
+    assert missing == [("h2-h3-missed", 3)]
+    monkeypatch.setattr(routing, "headings_as_queries", _every_hash_line)
+    excess = ref.discrepancies("novelty.routing.headings_as_queries", "## Alpha beta\n\n```\n## Alpha beta\n```\n")
+    assert excess == [("not-a-heading-offered", "Alpha beta")]
+
+
 def _raises(text: str, reference: dict[str, Any]) -> list[ref.Discrepancy]:
     raise ValueError("boom")
 

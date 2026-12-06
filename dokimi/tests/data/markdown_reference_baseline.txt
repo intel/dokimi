@@ -66,7 +66,9 @@ novelty.routing.headings_as_queries | indent3:atx_closed | 1 | h2-h3-missed
 novelty.routing.headings_as_queries | indent3:setext2 | 1 | h2-h3-missed
 novelty.routing.headings_as_queries | indent3:setext2_two_lines | 1 | h2-h3-missed
 
-# novelty.routing.headings_as_queries | h2-h3-missed | pair: 39 rows
+# novelty.routing.headings_as_queries | h2-h3-missed | pair: 43 rows
+novelty.routing.headings_as_queries | pair:atx2+setext2:adjacent | 2 | h2-h3-missed
+novelty.routing.headings_as_queries | pair:atx2+setext2:blank | 3 | h2-h3-missed
 novelty.routing.headings_as_queries | pair:fence3+setext2:adjacent | 5 | h2-h3-missed
 novelty.routing.headings_as_queries | pair:fence3+setext2:blank | 6 | h2-h3-missed
 novelty.routing.headings_as_queries | pair:fence_tilde+setext2:adjacent | 4 | h2-h3-missed
@@ -82,6 +84,8 @@ novelty.routing.headings_as_queries | pair:para+setext2:adjacent | 1 | h2-h3-mis
 novelty.routing.headings_as_queries | pair:para+setext2:blank | 3 | h2-h3-missed
 novelty.routing.headings_as_queries | pair:setext1+setext2:adjacent | 3 | h2-h3-missed
 novelty.routing.headings_as_queries | pair:setext1+setext2:blank | 4 | h2-h3-missed
+novelty.routing.headings_as_queries | pair:setext2+atx2:adjacent | 3 | h2-h3-missed
+novelty.routing.headings_as_queries | pair:setext2+atx2:blank | 4 | h2-h3-missed
 novelty.routing.headings_as_queries | pair:setext2+fence3:adjacent | 1 | h2-h3-missed
 novelty.routing.headings_as_queries | pair:setext2+fence3:blank | 1 | h2-h3-missed
 novelty.routing.headings_as_queries | pair:setext2+fence_tilde:adjacent | 1 | h2-h3-missed
@@ -250,49 +254,69 @@ novelty.spans.segment | quote_in_bullet:html_comment_lines | 2 | comment-read-as
 novelty.spans.segment | quote_in_bullet:html_comment_lines | 3 | comment-read-as-text
 novelty.spans.segment | quote_in_bullet:html_comment_then_text | 1 | comment-read-as-text
 
-# novelty.spans.segment | heading-read-as-text | quote: 9 rows
+# novelty.spans.segment | heading-read-as-text | quote: 14 rows
 novelty.spans.segment | quote:atx1 | 1 | heading-read-as-text
 novelty.spans.segment | quote:atx2 | 1 | heading-read-as-text
 novelty.spans.segment | quote:atx3 | 1 | heading-read-as-text
 novelty.spans.segment | quote:atx6 | 1 | heading-read-as-text
 novelty.spans.segment | quote:atx_closed | 1 | heading-read-as-text
 novelty.spans.segment | quote:setext1 | 1 | heading-read-as-text
+novelty.spans.segment | quote:setext1 | 2 | heading-read-as-text
 novelty.spans.segment | quote:setext1_one_char | 1 | heading-read-as-text
+novelty.spans.segment | quote:setext1_one_char | 2 | heading-read-as-text
 novelty.spans.segment | quote:setext2 | 1 | heading-read-as-text
+novelty.spans.segment | quote:setext2 | 2 | heading-read-as-text
 novelty.spans.segment | quote:setext2_two_lines | 1 | heading-read-as-text
+novelty.spans.segment | quote:setext2_two_lines | 2 | heading-read-as-text
+novelty.spans.segment | quote:setext2_two_lines | 3 | heading-read-as-text
 
-# novelty.spans.segment | heading-read-as-text | bullet: 9 rows
+# novelty.spans.segment | heading-read-as-text | bullet: 14 rows
 novelty.spans.segment | bullet:atx1 | 1 | heading-read-as-text
 novelty.spans.segment | bullet:atx2 | 1 | heading-read-as-text
 novelty.spans.segment | bullet:atx3 | 1 | heading-read-as-text
 novelty.spans.segment | bullet:atx6 | 1 | heading-read-as-text
 novelty.spans.segment | bullet:atx_closed | 1 | heading-read-as-text
 novelty.spans.segment | bullet:setext1 | 1 | heading-read-as-text
+novelty.spans.segment | bullet:setext1 | 2 | heading-read-as-text
 novelty.spans.segment | bullet:setext1_one_char | 1 | heading-read-as-text
+novelty.spans.segment | bullet:setext1_one_char | 2 | heading-read-as-text
 novelty.spans.segment | bullet:setext2 | 1 | heading-read-as-text
+novelty.spans.segment | bullet:setext2 | 2 | heading-read-as-text
 novelty.spans.segment | bullet:setext2_two_lines | 1 | heading-read-as-text
+novelty.spans.segment | bullet:setext2_two_lines | 2 | heading-read-as-text
+novelty.spans.segment | bullet:setext2_two_lines | 3 | heading-read-as-text
 
-# novelty.spans.segment | heading-read-as-text | ordered: 9 rows
+# novelty.spans.segment | heading-read-as-text | ordered: 14 rows
 novelty.spans.segment | ordered:atx1 | 1 | heading-read-as-text
 novelty.spans.segment | ordered:atx2 | 1 | heading-read-as-text
 novelty.spans.segment | ordered:atx3 | 1 | heading-read-as-text
 novelty.spans.segment | ordered:atx6 | 1 | heading-read-as-text
 novelty.spans.segment | ordered:atx_closed | 1 | heading-read-as-text
 novelty.spans.segment | ordered:setext1 | 1 | heading-read-as-text
+novelty.spans.segment | ordered:setext1 | 2 | heading-read-as-text
 novelty.spans.segment | ordered:setext1_one_char | 1 | heading-read-as-text
+novelty.spans.segment | ordered:setext1_one_char | 2 | heading-read-as-text
 novelty.spans.segment | ordered:setext2 | 1 | heading-read-as-text
+novelty.spans.segment | ordered:setext2 | 2 | heading-read-as-text
 novelty.spans.segment | ordered:setext2_two_lines | 1 | heading-read-as-text
+novelty.spans.segment | ordered:setext2_two_lines | 2 | heading-read-as-text
+novelty.spans.segment | ordered:setext2_two_lines | 3 | heading-read-as-text
 
-# novelty.spans.segment | heading-read-as-text | quote_in_bullet: 9 rows
+# novelty.spans.segment | heading-read-as-text | quote_in_bullet: 14 rows
 novelty.spans.segment | quote_in_bullet:atx1 | 1 | heading-read-as-text
 novelty.spans.segment | quote_in_bullet:atx2 | 1 | heading-read-as-text
 novelty.spans.segment | quote_in_bullet:atx3 | 1 | heading-read-as-text
 novelty.spans.segment | quote_in_bullet:atx6 | 1 | heading-read-as-text
 novelty.spans.segment | quote_in_bullet:atx_closed | 1 | heading-read-as-text
 novelty.spans.segment | quote_in_bullet:setext1 | 1 | heading-read-as-text
+novelty.spans.segment | quote_in_bullet:setext1 | 2 | heading-read-as-text
 novelty.spans.segment | quote_in_bullet:setext1_one_char | 1 | heading-read-as-text
+novelty.spans.segment | quote_in_bullet:setext1_one_char | 2 | heading-read-as-text
 novelty.spans.segment | quote_in_bullet:setext2 | 1 | heading-read-as-text
+novelty.spans.segment | quote_in_bullet:setext2 | 2 | heading-read-as-text
 novelty.spans.segment | quote_in_bullet:setext2_two_lines | 1 | heading-read-as-text
+novelty.spans.segment | quote_in_bullet:setext2_two_lines | 2 | heading-read-as-text
+novelty.spans.segment | quote_in_bullet:setext2_two_lines | 3 | heading-read-as-text
 
 # novelty.spans.segment | not-a-heading-read-as-heading | bullet: 2 rows
 novelty.spans.segment | bullet:fence_holds_atx2 | 2 | not-a-heading-read-as-heading
@@ -325,6 +349,11 @@ novelty.spans.segment | pair:html_div+fence3:adjacent | 7 | prose-read-as-code
 novelty.spans.segment | pair:html_div+fence_tilde:adjacent | 4 | prose-read-as-code
 novelty.spans.segment | pair:html_div+fence_tilde:adjacent | 5 | prose-read-as-code
 novelty.spans.segment | pair:html_div+fence_tilde:adjacent | 6 | prose-read-as-code
+
+# novelty.spans.segment | prose-read-as-comment | pair: 3 rows
+novelty.spans.segment | pair:html_div+html_comment_lines:adjacent | 4 | prose-read-as-comment
+novelty.spans.segment | pair:html_div+html_comment_lines:adjacent | 5 | prose-read-as-comment
+novelty.spans.segment | pair:html_div+html_comment_lines:adjacent | 6 | prose-read-as-comment
 
 # repos.l0.markdown.split | fence-line-missed | quote: 18 rows
 repos.l0.markdown.split | quote:fence3 | 2 | fence-line-missed
