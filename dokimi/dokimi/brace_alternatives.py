@@ -55,7 +55,7 @@ def over_cap(path: str) -> bool:
 
 def too_deep(path: str) -> bool:
     """Whether ``path`` nests matched braces deeper than :data:`MAX_DEPTH`, however many alternatives it spells."""
-    depth = 0
+    depth = 0  # mutation-ok[bump-int]: max() with len(ends) >= 1 replaces the start whenever a brace exists, and 1 is not above the cap
     ends: list[int] = []  # the closing index of each brace open at this point
     closed = pairs(path)
     for i in range(len(path)):
