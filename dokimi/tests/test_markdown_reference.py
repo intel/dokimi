@@ -102,6 +102,7 @@ def test_the_repository_markdown_has_no_discrepancy(reader: str) -> None:
 
 
 def test_the_files_left_out_for_front_matter_that_never_closes_are_known() -> None:
+    """#1672: a leading front matter block is cut for both sides; a file whose block never closes is left out, listed."""
     found = _repository_markdown()
     assert len(found.files) > 100
     assert found.never_closed == NEVER_CLOSED
@@ -116,10 +117,12 @@ def test_the_files_left_out_for_front_matter_that_never_closes_are_known() -> No
     ("---\na: 1\n", None),
 ])
 def test_cut_front_matter(text: str, want: tuple[str, int] | None) -> None:
+    """#1672: a leading front matter block is cut for both sides, up to its closing `---` line."""
     assert ref.cut_front_matter(text) == want
 
 
 def test_every_baseline_row_names_a_reader_a_generated_document_and_a_kind_it_reports() -> None:
+    """#1672, step 2: a row that names no reader, generated document or reportable kind is stale."""
     rows = ref.load_baseline()
     ids = {d.id for d in _compared()}
     stale = []
@@ -132,6 +135,7 @@ def test_every_baseline_row_names_a_reader_a_generated_document_and_a_kind_it_re
 
 
 def test_the_baseline_only_shrinks() -> None:
+    """#1672, step 2: a baseline that only shrinks; its row count and digest are pinned."""
     rows = ref.load_baseline()
     assert ref.digest(rows) == ref.BASELINE_DIGEST, (
         f"the rows differ from BASELINE_DIGEST in tests/markdown_reference.py: set it to {ref.digest(rows)!r}, and "
@@ -153,6 +157,7 @@ def test_the_baseline_only_shrinks() -> None:
     ("<div>\ninner\n</div>\n", {}),
 ], ids=["fence-info", "longer-fence", "open-fence", "indented-code", "atx", "setext", "comment", "html-no-comment"])
 def test_the_reference_reads_blocks_as_commonmark_does(text: str, expected: dict[str, Any]) -> None:
+    """#1672: reference() takes fences, indented code, headings and comment blocks as CommonMark does."""
     assert ref.reference(text) == {**EMPTY, **expected}
 
 
@@ -204,6 +209,7 @@ def test_the_check_reports_a_fence_that_closes_on_a_shorter_fence_line(monkeypat
 
 
 def test_the_check_reports_a_fence_reader_that_knows_no_tilde_fence(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1672: a `split` that knows no `~~~` fence misses its content line."""
     from dokimi.repos.l0 import markdown
 
     monkeypatch.setattr(markdown, "split", _backtick_fences_only)
@@ -220,7 +226,36 @@ def test_the_check_reports_a_heading_offered_from_inside_a_fence(monkeypatch: py
     assert found == [("not-a-heading-offered", "Alpha beta")]
 
 
+def test_a_text_offered_twice_that_is_no_heading_is_one_discrepancy(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1672: one row per (kind, place); the place of a heading offered by mistake is its text."""
+    from dokimi.novelty import routing
+
+    monkeypatch.setattr(routing, "headings_as_queries", _every_hash_line)
+    found = ref.discrepancies("novelty.routing.headings_as_queries", "```\n## Alpha beta\n## Alpha beta\n```\n")
+    assert found == [("not-a-heading-offered", "Alpha beta")]
+
+
+def _raises(text: str, reference: dict[str, Any]) -> list[ref.Discrepancy]:
+    raise ValueError("boom")
+
+
+def test_a_reader_that_raises_fails_both_checks_and_names_the_document_and_the_file(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1672: a reader that raises on a document fails the test and names it; no row waives a crash."""
+    reader = "repos.l0.markdown.split"
+    monkeypatch.setitem(ref.READERS, reader, (_raises, ref.READERS[reader][1]))
+    doc_id = _compared()[0].id
+    with pytest.raises(AssertionError) as generated:
+        test_a_generated_document_differs_from_markdown_it_only_by_a_baseline_row(reader)
+    assert f"{reader} raised on {doc_id}" in str(generated.value)
+    path = _repository_markdown().files[0][0]
+    with pytest.raises(AssertionError) as files:
+        test_the_repository_markdown_has_no_discrepancy(reader)
+    assert f"{reader} raised on {path}" in str(files.value)
+
+
 def test_the_generated_set_is_stable() -> None:
+    """#1672: the generator returns the same documents, with unique ids that carry no sequence number."""
     first = documents()
     assert len(first) == 36 * 6 + 36 * 3 + 11 * 11 * 2
     assert len({d.id for d in first}) == len(first)

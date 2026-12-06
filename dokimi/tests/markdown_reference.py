@@ -179,7 +179,11 @@ READERS: dict[str, tuple[Callable[[str, dict[str, Any]], list[Discrepancy]], tup
 
 
 def discrepancies(reader: str, text: str) -> list[Discrepancy]:
-    """The discrepancies of one reader on one document, one per (kind, place)."""
+    """The discrepancies of one reader on one document, one per (kind, place).
+
+    Only `check_headings` can name one twice: a text offered twice that is no heading gives
+    `not-a-heading-offered` with the same place (the text) each time.
+    """
     return list(dict.fromkeys(READERS[reader][0](text, reference(text))))
 
 
