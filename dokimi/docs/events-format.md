@@ -32,12 +32,19 @@ depend on the kind:
 | `command` | `text`; `rc` (integer, or `null` when no result came back); `rc_from: "success"` when Copilot reported a completion status without an exit code; `output` and `output_truncated` when the harness returned output; `searched` (a list of workspace paths) when a `grep`, `egrep`, `fgrep`, `rg` or `git grep` part of it named files and showed lines of them (see below) |
 | `read` | `path` (absent on a refused relative read whose file is not known; a relative path joined to the working directory the CLI started in loses its `.` components and repeated `/`, while an absolute path, or a relative one with no working directory known, is kept as written; a `..` always stays as written, since the name before it may be a link); `rc` 0 or 1 when the harness reported one |
 | `edit` | `path`; `rc`; `deleted` when the file was deleted |
-| `tool` | `name`; `skill` on a `Skill` call; `searched` (one path) on a Claude Code `Grep` call whose `path` is given and whose `output_mode` is `content`; `searched` (the call's `paths`, one or a list) on a Copilot `grep` call whose `output_mode` is `content` and whose result is not empty, `No matches found.` or a failure |
+| `tool` | `name`; `skill` on a `Skill` call; `searched` (one path) on a Claude Code `Grep` call whose `path` is given and whose `output_mode` is `content`; `searched` (the call's `paths`, one or a list) on a Copilot `grep` call whose `output_mode` is `content` and whose result is not empty, `No matches found.` or a failure. Claude Code MCP calls carry `mcp_arguments_sha256` and the result's `rc` when available. |
 | `probe` | `target`, `pattern`, `text`, `rc`: written by the runner after the `command` event it matched, never by a converter ([§4.1](repo-evaluation-contract.md#41-eventsjsonl)) |
 | `choice` | `candidate`, `act` (install, import, use or remove), `path` (edit path or null). The runner writes these after their source event when the run names candidates. |
 | `turn` | `turn` (the model call's index in the trace, from 0; a subagent's calls count too); `input` (uncached input), `output` (on Claude, the call's `output_tokens` as its assistant records streamed them: records that share a message id merge to the largest count, and the streamed count can be below the billed one, see `usage_remainder`), `cache_read`, `cache_write`, `prompt_tokens` (the whole prompt: `input + cache_read + cache_write`); each `null` when the harness reported no such count (a Claude `prompt_tokens` sums the parts it reported, so it is low when a part is `null`) |
 | `compaction` | `turn`: the index of the turn it came after, `null` before the first call |
 | `usage_remainder` | `input`, `output`, `cache_read`, `cache_write`: the result's token totals (the scope `usage_scope` names) minus the `turn` events of that scope, each `null` when a turn in the scope has a `null` for it, or the result does not report that total as a number (a `modelUsage` entry in the scope that lacks it counts); no `turn`, `t` is `null`. Written once, after the turns, on a Claude trace whose result has usage. Negative when the turns sum above the total |
+
+For a Claude Code MCP tool, `rc` is 0 on a successful tool result and 1 on a
+tool error. It is absent for a denied call or a call with no result.
+`mcp_arguments_sha256` hashes the UTF-8 bytes of
+`json.dumps(arguments, sort_keys=True, separators=(",", ":"), ensure_ascii=True)`
+and prefixes the hex digest with `sha256:`. Graders can compare it to the digest
+of expected arguments. The raw trace still contains the original arguments.
 
 A `turn` is one model call, so a Claude run's trace has one per call. A call
 whose assistant record has no `usage` object writes no `turn`; a `compaction`

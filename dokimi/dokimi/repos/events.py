@@ -52,6 +52,7 @@ from pathlib import PureWindowsPath
 from typing import Any
 
 from dokimi.context.trace import parse_trace
+from dokimi.digest import digest_text
 
 from .cli_traces import _failed_read, codex_json, copilot_json, failed_search, shell_walked
 from .turn_events import claude_events, usage_remainder
@@ -66,6 +67,7 @@ _COMMAND_TOOLS = {_SHELL_TOOL, "PowerShell"}
 _READ_TOOLS = {"Read"}
 _EDIT_TOOLS = {"Edit", "MultiEdit", "Write", "NotebookEdit"}
 _AGENT_TOOLS = {"Agent", "Task"}
+_MCP_TOOL_PREFIX = "mcp__"
 _HOOK_DENIAL = re.compile(r"\s*PreToolUse:\w+ hook error")
 
 
@@ -166,24 +168,20 @@ def _apply_result(out: Transcript, block: dict[str, Any], stream: _Stream) -> No
     denied = bool(block.get("is_error")) and bool(_HOOK_DENIAL.match(output or ""))
     if denied:
         _deny(stream, tool_id)
-    elif id(result_of) in stream.bash:
-        call = stream.bash[id(result_of)]
+    elif (call := stream.bash.get(id(result_of))) is not None:
         call.result = "error" if block.get("is_error") else "ok"
         call.silent = output == ""
-    if (result_of["kind"] == "read" or result_of.get("name") == "Skill") and not denied:
-        # A read that failed (the file does not exist) shows nothing of the file; a failed Skill call, no skill.
-        result_of["rc"] = 1 if block.get("is_error") else 0
-    if result_of.get("name") == _GREP_TOOL and (block.get("is_error") or (output or "").strip() in _NO_GREP_LINES):
-        result_of.pop("searched", None)  # a search that failed, or found no line to show (``offset`` past the last), showed none
-    if result_of["kind"] == "edit" and not denied:
-        # A failed edit (old_string not found) left the file as it was: rc 1, so it is no useful result.
-        result_of["rc"] = 1 if block.get("is_error") else 0
-    if result_of["kind"] == "command":
-        # Claude Code reports success or failure only, with stdout and stderr merged into one text.
-        if not denied:
-            result_of["rc"] = 1 if block.get("is_error") else 0
-        if output is not None:
-            result_of["output"], result_of["output_truncated"] = clip_output(output)
+    _record_result(result_of, output, bool(block.get("is_error")), denied)
+
+
+def _record_result(event: dict[str, Any], output: str | None, failed: bool, denied: bool) -> None:
+    kind, name = event["kind"], event.get("name")
+    if not denied and (kind in {"read", "edit", "command"} or name == "Skill" or "mcp_arguments_sha256" in event):
+        event["rc"] = int(failed)
+    if name == _GREP_TOOL and (failed or (output or "").strip() in _NO_GREP_LINES):
+        event.pop("searched", None)
+    if kind == "command" and output is not None:
+        event["output"], event["output_truncated"] = clip_output(output)
 
 
 def _set_num_turns(out: Transcript, turns: Any) -> None:
@@ -197,6 +195,8 @@ def _deny(stream: _Stream, tool_id: Any) -> None:
     event = stream.by_id[tool_id]
     event["denied"] = True
     event.pop("searched", None)  # a refused Grep call showed no line
+    if "mcp_arguments_sha256" in event:
+        event.pop("rc", None)
     if id(event) in stream.bash:
         stream.bash[id(event)].result = "denied"
 
@@ -427,6 +427,8 @@ def _tool_event(block: dict[str, Any], t: float | None, workdir: str | None, cwd
         event.update(kind="tool", name=name)
         if name == "Skill":  # Claude Code names the skill in `skill`; older versions in `command`
             event["skill"] = str(args.get("skill") or args.get("command") or "")
+        if name.startswith(_MCP_TOOL_PREFIX):
+            event["mcp_arguments_sha256"] = digest_text(json.dumps(args, sort_keys=True, separators=(",", ":")))
         if name == _GREP_TOOL and args.get("output_mode") == "content" and args.get("path"):
             # the default mode prints names only; a relative path starts at the directory the harness started in
             event["searched"] = [relative_path(_from_cwd(str(args["path"]), cwd), workdir)]

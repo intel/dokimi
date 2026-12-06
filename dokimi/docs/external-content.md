@@ -11,6 +11,31 @@ SPDX-License-Identifier: Apache-2.0
 
 # Pointing Dokimi At An External Content Repository
 
+## API, CLI, MCP, custom and skill evals
+
+An external suite can exercise the same operation through several interfaces.
+For a package catalog lookup, use one seeded catalog and one expected release
+across the tasks. Keep the fixture, prompts and graders in the content
+checkout. Pin the repository base and keep the model, agent and task fixed
+when comparing treatment arms.
+
+| What to evaluate | Runner and evidence |
+|---|---|
+| HTTP or SDK API | `tasks run` or `repo run`. Pin the SDK or supply a fixture endpoint. Verify the operation's response or resulting state. A fixture can test an error path with a known missing record. |
+| CLI | `tasks run` or `repo run`. Install the pinned binary in the image. Check discovery via help, output, exit status and any resulting files. |
+| Native MCP tool | `repo run` with Claude Code and `--tools all`. Use a workspace `.mcp.json` or add it in a `patch:` arm. Grade the tool name, argument digest, tool status and any task output using [normalized events](events-format.md). The `mcp:` answer arm measures [document retrieval](evaluating-treatments.md). |
+| Custom workflow | `tasks run --harness command` with an external wrapper. Write a `reward.txt` for the verdict and keep its evidence in the cell's output directory. For supported Inspect or promptfoo runs, `eval native-import` reads the [native verdicts](answer-formats.md#delegating-to-the-native-tool). |
+| Skill | Compare `guidance:raw` against a `skill:` arm on the same `repo run` tasks. Use labelled positive and negative requests with [`catalog trigger-probe`](evaluating-treatments.md#skill-selection-does-the-agent-load-the-right-skill) to measure skill selection in Claude Code. |
+
+Give the suite a preflight that records the exact content and fixture revisions
+and exercises each dependency from the network environment the agent uses.
+Surface an unavailable service before launching the model. Use
+`eval check --schema-only` to verify the repository task inputs and `eval check`
+to run the untouched and reference controls. Save the preflight receipt with
+the batch so a dependency failure can be distinguished from a failed task.
+See the [repository eval contract](repo-evaluation-contract.md) and
+[coding harnesses](coding-harnesses.md) for the runnable inputs and outputs.
+
 ## Key-free catalog planning and checks
 
 Run the deterministic catalog path against a local checkout:
