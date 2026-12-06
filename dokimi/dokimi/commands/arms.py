@@ -452,7 +452,7 @@ def register(sub, positive_int) -> None:
                             help="Output Markdown report path (default: results/arms/{product}.md). "
                                  "For a single run, choose a path outside the skill directories.")
     cli_flags.add(arms_run_p, "checkpoint", "--resume-from", metavar="FILE",
-                  help="Reuse complete questions from an interrupted local-skill arms checkpoint JSON file")
+                  help="Resume complete questions from an interrupted run with baseline, profile, or local-skill arms")
     add_preflight_flag(arms_run_p)
     arms_run_p.set_defaults(func=cmd_arms_run)
 

@@ -55,3 +55,10 @@ def test_the_exit_2_help_of_a_source_command_names_the_cache_dir_case(path, caps
     with pytest.raises(SystemExit):
         build_parser().parse_args([*path, "--help"])
     assert "a --cache-dir that is not a usable directory" in " ".join(capsys.readouterr().out.split())
+
+
+def test_arms_resume_help_names_supported_arm_kinds(capsys):
+    with pytest.raises(SystemExit) as exc:
+        build_parser().parse_args(["arms", "run", "--help"])
+    assert exc.value.code == 0
+    assert "baseline, profile, or local-skill arms" in " ".join(capsys.readouterr().out.split())
