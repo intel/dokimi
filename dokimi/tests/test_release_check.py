@@ -109,6 +109,22 @@ def test_import_information_is_not_considered_a_retirement_warning(tmp_path, spe
     assert next(row for row in report["items"] if row["item"].endswith("import warning"))["status"] == "FAIL"
 
 
+@pytest.mark.parametrize(("category", "expected"), [
+    ("DeprecationWarning", "PASS"),
+    ("PendingDeprecationWarning", "PASS"),
+    ("UserWarning", "FAIL"),
+])
+def test_deprecation_warning_category_qualifies_with_successor(tmp_path, spec, category, expected):
+    spec.pop("quickstart")
+
+    def run(argv, **kwargs):
+        warning = f"{category}: Install new-package to replace your hand-written config.\n" if "-W" in argv else ""
+        return process.Completed(tuple(map(str, argv)), 0, stderr_bytes=warning.encode())
+
+    [row] = [item for item in checks(spec, tmp_path, runner=run)["items"] if item["item"].endswith("import warning")]
+    assert row["status"] == expected
+
+
 @pytest.mark.parametrize("prose", [
     "Install new-package to replace your hand-written config.",
     "This project is maintained; see new-package for the archive format.",
