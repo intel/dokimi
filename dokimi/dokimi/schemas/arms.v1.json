@@ -106,13 +106,19 @@
     "total_questions": {
       "type": "integer"
     },
+    "resumed_questions": {
+      "description": "Number of completed questions restored from the checkpoint named by --resume-from."
+    },
     "partial": {
       "type": "object",
       "required": ["questions_requested", "questions_recorded"],
       "description": "Present only in <out stem>.partial.json, the file an arms run rewrites after each answered question until it saves its output whole (and then removes): what a killed or crashed run had paid for. answers holds the questions done, none judged (no evaluations or summary). Readers of arms files refuse it (issue #228 step 4).",
       "properties": {
         "questions_requested": {"type": "integer", "minimum": 0},
-        "questions_recorded": {"type": "integer", "minimum": 0}
+        "questions_recorded": {"type": "integer", "minimum": 0},
+        "resume_fingerprint": {
+          "description": "sha256:<hex> digest of ordered inputs and settings for a resumable arms run."
+        }
       }
     },
     "answers": {

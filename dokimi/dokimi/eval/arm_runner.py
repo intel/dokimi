@@ -216,6 +216,7 @@ class ArmRunner:
         library_id: Optional[str] = None,
         concurrency: int = 5,
         on_record: Optional[Callable[[List[Dict[str, Any]]], None]] = None,
+        *, completed: Optional[Dict[int, Dict[str, Any]]] = None,
     ) -> List[Dict[str, Any]]:
         """Answer every question under every arm. Returns one record per question; *on_record* gets the records so far, in question order, as each question is done."""
         n = len(questions)
@@ -224,8 +225,8 @@ class ArmRunner:
         if self.session_turns is not None:
             # Before any answer is paid for: a question short of follow-ups fails the run.
             check_session_questions(questions, self.session_turns)
-        results: Dict[int, Dict[str, Any]] = {}
-        lock, done = threading.Lock(), [0]
+        results = dict(completed or {})
+        lock, done = threading.Lock(), [len(results)]
         stop = threading.Event()  # set by a run-wide error: questions not yet started are not asked
 
         def _keep(idx: int, rec: Dict[str, Any]) -> None:  # under the lock
@@ -259,7 +260,7 @@ class ArmRunner:
         print(f"Running {len(self.treatments)} arms over {n} questions "
               f"(arms: {', '.join(self.arm_names)})", flush=True)
         with ThreadPoolExecutor(max_workers=concurrency) as pool:
-            futures = [pool.submit(_process, i, q) for i, q in enumerate(questions)]
+            futures = [pool.submit(_process, i, q) for i, q in enumerate(questions) if i not in results]
             for f in as_completed(futures):
                 f.result()
 

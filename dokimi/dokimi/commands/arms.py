@@ -102,6 +102,16 @@ def _print_ask_block(output: dict) -> None:
         print("\n" + "\n".join(ask_summary_lines(output["summary"]["ask"], output["arms"])))
 
 
+def _arms_run_paths(args: argparse.Namespace) -> tuple[Path, Path, Path | None]:
+    out_json = Path(args.out_json) if args.out_json else Path(f"results/arms/{args.product}.json")
+    out_md = Path(args.out_md) if args.out_md else Path(f"results/arms/{args.product}.md")
+    source = getattr(args, "resume_from", None)
+    resume_from = Path(source) if source is not None else None
+    if resume_from is not None and any(_same_file(resume_from, path) for path in (out_json, out_md)):
+        raise InputError(f"--resume-from {resume_from}: choose a different path for --out and --out-md")
+    return out_json, out_md, resume_from
+
+
 def cmd_arms_run(args: argparse.Namespace) -> None:
     """Run an N-arm treatment comparison and optionally judge it."""
     apply_preflight_flag(args)
@@ -114,10 +124,11 @@ def cmd_arms_run(args: argparse.Namespace) -> None:
 
     config = _flags_config(args)
     reps = getattr(args, "reps", 1)  # a caller that builds its own Namespace runs once
+    out_json, out_md, resume_from = _arms_run_paths(args)
+    if reps > 1 and resume_from is not None:
+        raise InputError("--resume-from requires a single run (--reps 1)")
     refuse_replayed_reps(reps)
     refuse_unjudged_reps(reps, config)
-    out_json = Path(args.out_json) if args.out_json else Path(f"results/arms/{args.product}.json")
-    out_md = Path(args.out_md) if args.out_md else Path(f"results/arms/{args.product}.md")
     if reps > 1:  # a destination known to be invalid is refused before any provider call
         refuse_colliding_outputs(reps, out_json, out_md)
         refuse_stale_reps(out_json, out_md)
@@ -126,7 +137,7 @@ def cmd_arms_run(args: argparse.Namespace) -> None:
         specs = _parse_arm_specs(args.arms)
         questions = _load_questions(args.questions)
         config = _with_named_cell(config, args.matrix_cells, args.matrix_cell)
-        prepared = prepare_arms(config, specs, questions)
+        prepared = prepare_arms(config, specs, questions, checkpoint=reps == 1, resume_from=resume_from)
     except InputError:  # EmptyQuestionError is one
         raise  # a bad input record or an unreadable file, not an arm setup error: cli.main reports it (exit 2)
     except ProbeError as exc:
@@ -437,6 +448,8 @@ def register(sub, positive_int) -> None:
                   help="Output JSON path (default: results/arms/{product}.json)")
     arms_run_p.add_argument("--out-md", default=None, dest="out_md",
                             help="Output Markdown report path (default: results/arms/{product}.md)")
+    cli_flags.add(arms_run_p, "checkpoint", "--resume-from", metavar="FILE",
+                  help="Reuse complete questions from an interrupted local-skill arms checkpoint JSON file")
     add_preflight_flag(arms_run_p)
     arms_run_p.set_defaults(func=cmd_arms_run)
 
