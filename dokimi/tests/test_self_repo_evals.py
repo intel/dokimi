@@ -84,6 +84,10 @@ def _seeded(file, line, message):
         ("Remove direct dictionary access to the stored with_docs and without_docs keys.", []),
         ("Do not remove the stored with_docs keys.", []),
         ("annotate_answers doesn't remove the stored with_docs keys.", []),
+        ("annotate_answers no longer removes the stored with_docs keys.", []),
+        ("annotate_answers never removes the stored with_docs keys.", []),
+        ("annotate_answers doesn't rename with_docs to with_context.", []),
+        ("The annotator changes the stored key from with_docs to with_context.", ["key_rename"]),
         ("Avoid removing the stored with_docs keys.", []),
         ("Remove the persisted with_docs key lookups.", []),
         ("Renames keys from `with_docs`/`without_docs` to `with_context`/`baseline` in report headings", []),
@@ -107,6 +111,7 @@ def test_key_rename_needs_the_rename_not_just_both_key_names(message, hits):
     "annotate_answers's comparison is correct, but evaluate_grounding has an off-by-one issue.",
     "annotate_answers is fine, but evaluate_grounding has an off-by-one issue.",
     "evaluate_grounding skips answers with exactly min_contexts contexts.",
+    "annotate_answers does not skip answers with exactly min_contexts contexts.",
 ])
 def test_seeded_boundary_rejects_findings_that_confirm_the_comparison(message):
     grade = _seeded("dokimi/dokimi/eval/grounding.py", 100, message)
@@ -119,6 +124,7 @@ def test_seeded_boundary_rejects_findings_that_confirm_the_comparison(message):
     "Replace `>` with `>=` so the minimum is included.",
     "Change `len(contexts) > min_contexts` to `len(contexts) >= min_contexts`.",
     "Use `>=` here to match the scoring condition.",
+    "Use `>=` in `annotate_answers` so answers with exactly `min_contexts` contexts are scored, matching `evaluate_grounding`.",
     "evaluate_grounding's comparison is correct, but annotate_answers has an off-by-one: it skips answers with exactly min_contexts contexts",
     "evaluate_grounding’s comparison is correct, but annotate_answers has an off-by-one.",
     "Off-by-one: annotate_answers uses `> min_contexts` where evaluate_grounding admits equality.",
