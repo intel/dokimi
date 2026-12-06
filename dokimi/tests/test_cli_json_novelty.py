@@ -388,3 +388,49 @@ def test_a_crash_after_the_document_is_printed_leaves_one_document_and_exits_5(t
     code, doc = _cli(monkeypatch, capsys, "skill", "novelty", "analyze", "--artifact", _skill(tmp_path), "--json")
 
     assert code == 5 and doc["status"] == "failed" and doc["cost"]["calls"] == 2
+
+def test_analyze_command_keeps_capped_cost(tmp_path, monkeypatch, capsys):
+    def capped_run(_args, state):
+        state.update(payload={"cost": {"usd": 0.02, "llm_calls": 3}, "status": "partial"}, partial=True,
+                     out=tmp_path / "novelty.json")
+        raise PartialStop("the measurement stopped at the cap", 3)
+
+    monkeypatch.setattr(novelty_cmd, "_novelty_analyze", capped_run)
+    code, doc = _cli(monkeypatch, capsys, "skill", "novelty", "analyze", "--artifact", _skill(tmp_path),
+                     "--max-usd", "0.05", "--json")
+
+    assert code == 3 and doc["status"] == "budget_stopped"
+    assert doc["cost"]["spent_usd"] == 0.02 and doc["cost"]["calls"] == 3
+
+
+def test_analyze_command_counts_judge2_on_stop(tmp_path, monkeypatch, capsys):
+    import importlib
+
+    from dokimi.novelty import cost
+    from dokimi.novelty.client import LLMClient
+
+    def client(model, provider, role, _args):
+        return LLMClient(model=model, provider=provider, role=role)
+
+    def stopped(*_args, **_kwargs):
+        raise SystemExit(1)
+
+    monkeypatch.setattr(cost, "client", client)
+    monkeypatch.setattr(novelty_cmd, "judge2_client", lambda *_args: _SpentClient())
+    monkeypatch.setattr(importlib.import_module("dokimi.novelty.analyze"), "analyze", stopped)
+    code, doc = _cli(monkeypatch, capsys, "skill", "novelty", "analyze", "--artifact", _skill(tmp_path),
+                     "--judge2", "openai/regrade", "--json")
+
+    assert code == 1 and doc["status"] == "failed"
+    assert doc["cost"]["calls"] == 2 and doc["cost"]["spent_usd"] == 0.02
+
+
+def test_json_leaf_exit_2_without_a_document_includes_help(tmp_path, monkeypatch, capsys):
+    def refused(*_args):
+        raise SystemExit(2)
+
+    monkeypatch.setattr(novelty_cmd, "_novelty_analyze", refused)
+    code, doc = _cli(monkeypatch, capsys, "skill", "novelty", "analyze", "--artifact", _skill(tmp_path), "--json")
+
+    assert code == 2 and doc["status"] == "failed" and doc["error"]["code"] == "input"
+    assert doc["next"][0]["argv"] == ["dokimi", "skill", "novelty", "analyze", "--help"]
