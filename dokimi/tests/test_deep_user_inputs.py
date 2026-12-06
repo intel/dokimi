@@ -201,3 +201,120 @@ def test_openai_evals_json_match_deep_ideal_is_dropped_with_a_note(tmp_path):
     imp = import_file(path, grader="json_match")
     assert imp.lossy["ideal that is not JSON dropped"] == 1
     assert imp.questions and imp.questions[0]["grading"]["checks"][0]["type"] == "unsupported"
+
+
+def test_awareness_record_refuses_a_deeply_nested_arms_file_naming_it(tmp_path):
+    from types import SimpleNamespace
+
+    from dokimi.files import InputError
+    from dokimi.subjects.run_plan import record_awareness
+
+    path = _deep(tmp_path, "arms.v1.json")
+    with pytest.raises(InputError, match="is not valid JSON") as exc:
+        record_awareness(None, "product", [SimpleNamespace(name="cell")], ["arm"], {"cell": path})
+    assert str(path) in str(exc.value)
+
+
+def test_awareness_record_refuses_a_non_utf8_arms_file_naming_it(tmp_path):
+    from types import SimpleNamespace
+
+    from dokimi.files import InputError
+    from dokimi.subjects.run_plan import record_awareness
+
+    path = tmp_path / "arms.v1.json"
+    path.write_bytes(b'{"terminated": "\xff\xfe"}')
+    with pytest.raises(InputError, match="is not UTF-8 text") as exc:
+        record_awareness(None, "product", [SimpleNamespace(name="cell")], ["arm"], {"cell": path})
+    assert str(path) in str(exc.value)
+
+
+def test_awareness_record_refuses_an_unreadable_arms_file_naming_it(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from dokimi.files import InputError
+    from dokimi.subjects.run_plan import record_awareness
+
+    path = tmp_path / "arms.v1.json"
+    path.write_text("{}", encoding="utf-8")
+
+    def denied(self, *args, **kwargs):  # root reads a chmod-000 file, so the denial is simulated
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(Path, "read_text", denied)
+    with pytest.raises(InputError, match="cannot read") as exc:
+        record_awareness(None, "product", [SimpleNamespace(name="cell")], ["arm"], {"cell": path})
+    assert str(path) in str(exc.value)
+
+
+def _fake_node(monkeypatch, write):
+    """Stand in for node: ``write(out)`` leaves whatever the config reader would have written at ``out``."""
+    from types import SimpleNamespace
+
+    import dokimi.process
+
+    def fake_run(argv, **_kwargs):
+        write(Path(argv[-1]))
+        return SimpleNamespace(ok=True, stderr="")
+
+    monkeypatch.setattr("shutil.which", lambda _name: "/usr/bin/node")
+    monkeypatch.setattr(dokimi.process, "run", fake_run)
+
+
+def test_promptfoo_code_config_refuses_a_deeply_nested_output_naming_the_config(tmp_path, monkeypatch):
+    from dokimi.files import InputError
+    from dokimi.task_formats.imports.promptfoo import import_file
+
+    path = tmp_path / "promptfooconfig.mjs"
+    path.write_text("export default {}\n", encoding="utf-8")
+    _fake_node(monkeypatch, lambda out: out.write_text(DEEP, encoding="utf-8"))
+    with pytest.raises(InputError) as exc:
+        import_file(path)
+    assert str(path) in str(exc.value) and "Traceback" not in str(exc.value)
+
+
+def test_promptfoo_code_config_refuses_a_non_utf8_output_naming_the_config(tmp_path, monkeypatch):
+    from dokimi.task_formats.imports.promptfoo import import_file
+
+    path = tmp_path / "promptfooconfig.mjs"
+    path.write_text("export default {}\n", encoding="utf-8")
+    _fake_node(monkeypatch, lambda out: out.write_bytes(b'{"x": "\xff"}'))
+    with pytest.raises(ValueError, match="node wrote no JSON") as exc:
+        import_file(path)
+    assert str(path) in str(exc.value)
+
+
+def test_subject_toml_refuses_a_deeply_nested_descriptor_naming_it(tmp_path):
+    from dokimi.files import InputError
+    from dokimi.subjects.loader import load_subject
+
+    path = _deep(tmp_path, "subject.toml", text="a = " + DEEP)
+    with pytest.raises(InputError, match="is not valid TOML") as exc:
+        load_subject(path)
+    assert str(path) in str(exc.value) and "Traceback" not in str(exc.value)
+
+
+def test_subject_toml_refuses_an_unreadable_descriptor_naming_it(tmp_path, monkeypatch):
+    from dokimi.files import InputError
+    from dokimi.subjects.loader import load_subject
+
+    path = tmp_path / "subject.toml"
+    path.write_text('id = "x"\n', encoding="utf-8")
+
+    def denied(self, *args, **kwargs):  # root reads a chmod-000 file, so the denial is simulated
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(Path, "read_text", denied)
+    with pytest.raises(InputError, match="cannot read") as exc:
+        load_subject(path)
+    assert str(path) in str(exc.value)
+
+
+def test_subject_toml_refuses_a_non_utf8_descriptor_naming_it(tmp_path):
+    from dokimi.files import InputError
+    from dokimi.subjects.loader import load_subject
+
+    path = tmp_path / "subject.toml"
+    path.write_bytes(b'id = "\xff"\n')
+    with pytest.raises(InputError, match="is not UTF-8 text") as exc:
+        load_subject(path)
+    assert str(path) in str(exc.value)
