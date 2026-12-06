@@ -354,6 +354,23 @@ def test_a_python_env_that_reports_no_version_is_a_usage_error_not_a_traceback(t
     assert "did not report its version" in capsys.readouterr().err
 
 
+@pytest.mark.skipif(sys.platform in ("win32", "darwin"),
+                    reason="the stand-in interpreter is a POSIX shell script, and macOS strips DYLD_* from /bin/sh")
+def test_a_python_env_that_needs_the_loader_path_reports_its_version(tmp_path, monkeypatch):
+    # a setup-python interpreter on a CI runner finds libpython through LD_LIBRARY_PATH, so the tool keeps it
+    from dokimi.repos.l0 import typecheck as l0_typecheck
+
+    lib = str(tmp_path / "lib")
+    for name in ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"):
+        monkeypatch.setenv(name, os.pathsep.join(filter(None, [os.environ.get(name), lib])))
+    python = tmp_path / "relocatable-python"
+    python.write_text(f'#!/bin/sh\ncase ":$LD_LIBRARY_PATH:|:$DYLD_LIBRARY_PATH:" in *":{lib}:"*"|"*":{lib}:"*) ;; *)\n'
+                      '  echo "libpython3.14.so.1.0: cannot open shared object file" >&2; exit 127;;\nesac\n'
+                      f'exec "{sys.executable}" "$@"\n', encoding="utf-8")
+    python.chmod(0o755)
+    assert l0_typecheck.python_version(Check("mypy", python)) == sys.version_info[:2]
+
+
 def test_the_version_probe_is_not_shadowed_by_a_module_in_the_checkout(tmp_path, monkeypatch):
     from dokimi.repos.l0 import typecheck as l0_typecheck
 

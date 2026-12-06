@@ -77,6 +77,7 @@ from dokimi.files import retry_writable
 
 from .events import convert
 from .harness_profile import HarnessProfile
+from .login_carry import drop_login
 from .reach import ANCESTOR_GUARD, ReachError, check_ancestors, prose_words
 from .runner import SUPPORT_HOST
 from .sign_in import checked_version
@@ -479,7 +480,7 @@ def run_skill_reach(
     return {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "harness": {"name": profile.name, "version": version, "profile": profile.path,
-                    "declared": profile.skills},
+                    "declared": profile.skills, "isolation": profile.isolation},
         "model": model,
         "salt": salt,
         "ask": ASK,
@@ -526,6 +527,15 @@ def _git_init(workspace: Path) -> None:
 def _run_one(profile: HarnessProfile, sid: str, cwd: str, model: str, roots: dict[str, Path],
              bin_path: str | None, max_turns: int, budget_usd: float,
              timeout_s: int) -> tuple[Transcript | None, dict[str, Any]]:
+    try:
+        return _run_scenario(profile, sid, cwd, model, roots, bin_path, max_turns, budget_usd, timeout_s)
+    finally:  # --keep leaves the config dir behind: a carried login must not stay in it, however the run ended
+        drop_login(profile, roots["config"])
+
+
+def _run_scenario(profile: HarnessProfile, sid: str, cwd: str, model: str, roots: dict[str, Path],
+                  bin_path: str | None, max_turns: int, budget_usd: float,
+                  timeout_s: int) -> tuple[Transcript | None, dict[str, Any]]:
     config_dir = roots["config"]
     # The config dir holds the config-scope skills, so it is shared by the scenarios; the profile's files are rewritten.
     profile.write_config(config_dir, {"config_dir": config_dir.as_posix(), "support_dir": SUPPORT_HOST.as_posix()})

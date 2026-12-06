@@ -12,6 +12,7 @@ import pytest
 from dokimi.cli import build_parser
 from dokimi.repos.harness_profile import ProfileError, load_profile
 from tests.cli_refusal import refusal
+from tests import deep_yaml
 
 
 def _run(*argv: str) -> None:
@@ -58,7 +59,7 @@ def test_repo_budget_exits_2_on_a_harness_file_it_cannot_read(tmp_path, capsys, 
     assert f"{path}: cannot read: " in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("text", ["name: 2026-99-99\n", "[" * 100000], ids=["bad-date", "deep"])
+@pytest.mark.parametrize("text", ["name: 2026-99-99\n", deep_yaml.OPEN], ids=["bad-date", "deep"])
 def test_repo_budget_exits_2_on_a_harness_file_whose_yaml_does_not_load(tmp_path, capsys, text):
     # The message of a YAML syntax error, as the changelog promises; PyYAML words the rest.
     path = tmp_path / "profile.yaml"

@@ -1,0 +1,102 @@
+{
+  "schema_version": "answer_key.v1",
+  "run_id": "20261203T051613Z-1b45563a",
+  "dokimi_version": "0.2.0",
+  "product": "example",
+  "questions": [
+    {
+      "id": "q1",
+      "phrasings": [
+        "How do I complete task 1?",
+        "Where do I start task 1?",
+        "What runs task 1?"
+      ],
+      "answer": "Use the instructions for task 1."
+    },
+    {
+      "id": "q2",
+      "phrasings": [
+        "How do I complete task 2?",
+        "Where do I start task 2?",
+        "What runs task 2?"
+      ],
+      "answer": "Use the instructions for task 2."
+    },
+    {
+      "id": "q3",
+      "phrasings": [
+        "How do I complete task 3?",
+        "Where do I start task 3?",
+        "What runs task 3?"
+      ],
+      "answer": "Use the instructions for task 3."
+    },
+    {
+      "id": "q4",
+      "phrasings": [
+        "How do I complete task 4?",
+        "Where do I start task 4?",
+        "What runs task 4?"
+      ],
+      "answer": "Use the instructions for task 4."
+    },
+    {
+      "id": "q5",
+      "phrasings": [
+        "How do I complete task 5?",
+        "Where do I start task 5?",
+        "What runs task 5?"
+      ],
+      "answer": "Use the instructions for task 5."
+    },
+    {
+      "id": "q6",
+      "phrasings": [
+        "How do I complete task 6?",
+        "Where do I start task 6?",
+        "What runs task 6?"
+      ],
+      "answer": "Use the instructions for task 6."
+    },
+    {
+      "id": "q7",
+      "phrasings": [
+        "How do I complete task 7?",
+        "Where do I start task 7?",
+        "What runs task 7?"
+      ],
+      "answer": "Use the instructions for task 7."
+    },
+    {
+      "id": "q8",
+      "phrasings": [
+        "How do I complete task 8?",
+        "Where do I start task 8?",
+        "What runs task 8?"
+      ],
+      "answer": "Use the instructions for task 8."
+    },
+    {
+      "id": "q9",
+      "phrasings": [
+        "How do I complete task 9?",
+        "Where do I start task 9?",
+        "What runs task 9?"
+      ],
+      "answer": "Use the instructions for task 9."
+    },
+    {
+      "id": "q10",
+      "phrasings": [
+        "How do I complete task 10?",
+        "Where do I start task 10?",
+        "What runs task 10?"
+      ],
+      "answer": "Use the instructions for task 10."
+    }
+  ],
+  "tasks": [
+    "Install the library",
+    "Run an example"
+  ]
+}

@@ -366,7 +366,8 @@ def _run(check: Check, codes: list[str],
 
 # What a tool run may inherit from the host. Not the whole environment: MYPYPATH, for one, adds modules to
 # mypy's search path, so a fence could pass on a module the pinned environment does not have.
-_TOOL_ENV = ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TEMP", "TMP", "SYSTEMROOT")
+_TOOL_ENV = ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TEMP", "TMP", "SYSTEMROOT",
+             "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH")  # a relocatable (setup-python) interpreter finds libpython by it
 
 
 def _run_tool(argv: list[str], cwd: str, stdin: str | None = None):

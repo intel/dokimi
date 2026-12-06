@@ -178,13 +178,15 @@ def _share(nodes: list[dict], covered: set[str]) -> float | None:
     return round(sum(n["id"] in covered for n in nodes) / len(nodes), 4) if nodes else None
 
 
-def coverage_report(graph: dict, evals: list[LabelledEval], evals_root: str) -> dict:
+def coverage_report(graph: dict, evals: list[LabelledEval], evals_root: str, *,
+                    label_catalog: list[LabelledEval] | None = None) -> dict:
     """The ``eval_coverage.v1`` payload (unstamped) for ``graph`` and ``evals``."""
     classes = {n["id"]: n["path_class"] for n in graph["nodes"]}
+    labels = evals if label_catalog is None else label_catalog
     problems = [{"eval": e.id, "source": e.source, "kind": "malformed_needs", "need": None}
-                for e in evals if e.malformed]
+                for e in labels if e.malformed]
     problems += [{"eval": e.id, "source": e.source, "kind": "unknown_need", "need": n}
-                 for e in evals for n in (e.needs or ()) if n not in classes]
+                 for e in labels for n in (e.needs or ()) if n not in classes]
     covered = {n for e in evals for n in (e.needs or ()) if n in classes}
     scope = [n for n in graph["nodes"] if n["path_class"] != "out_of_scope"]
     weight = sum(PATH_WEIGHTS[n["path_class"]] for n in scope)
@@ -244,6 +246,18 @@ def render_markdown(report: dict) -> str:
         f"{_pct(c['core_rare_critical'])}; rare_critical {_pct(c['rare_critical'])}. "
         f"{g['hypotheses']} of {g['nodes']} nodes are unconfirmed hypotheses.",
         "",
+    ]
+    if controls := report.get("controls"):
+        mix = controls["source_mix"]
+        lines += [
+            "| Checker control evidence | Result |",
+            "|---|---|",
+            f"| Verified tasks | {mix['real']} real, {mix['modified real']} modified real, and {mix['synthetic']} synthetic |",
+            f"| Excluded evals | {controls['excluded']} |",
+            f"| Mostly synthetic | {'Yes' if controls['mostly_synthetic'] else 'No'} |",
+            "",
+        ]
+    lines += [
         "| Eval | Source | Needs | Relevance |",
         "|---|---|---|---|",
     ]

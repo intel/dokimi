@@ -20,6 +20,7 @@ import pytest
 from dokimi.cli import build_parser
 from dokimi.skills import discover_skills
 from dokimi.skills import formats as sf
+from tests import deep_yaml
 
 
 def _w(path: Path, text: str) -> Path:
@@ -145,7 +146,7 @@ def test_catalog_formats_survives_a_skill_md_that_is_not_utf8(tmp_path, capsys):
     assert json.loads(capsys.readouterr().out)["data"]["summary"]["agent-skill"]["n"] == 1
 
 
-@pytest.mark.parametrize("frontmatter", ["name: 2026-99-99", "[" * 100000], ids=["bad-date", "deep"])
+@pytest.mark.parametrize("frontmatter", ["name: 2026-99-99", deep_yaml.OPEN], ids=["bad-date", "deep"])
 def test_catalog_formats_survives_a_skill_md_whose_yaml_does_not_load(tmp_path, capsys, frontmatter):
     _w(tmp_path / "bad" / "SKILL.md", f"---\n{frontmatter}\n---\nbody\n")
     args = build_parser().parse_args(["catalog", "formats", "--root", str(tmp_path), "--json"])
