@@ -16,8 +16,8 @@ import pytest
 from dokimi import process
 
 from dokimi.repos.container import RUN_DIR, ContainerError, ContainerResult, ContainerSpec, DockerError, DockerRunner, Mount
-from dokimi.repos.graders import command, main
-from dokimi.repos.grading import EvalContext, _apply_reference, _run_commands, _stashed, _Steps
+from dokimi.repos.graders import command, hidden_tests, main
+from dokimi.repos.grading import EvalContext, _apply_reference, _run_commands, _run_hidden_tests, _stashed, _Steps
 from dokimi.repos.manifest import parse_manifest
 from dokimi.repos.workspace import Task
 from repo_eval_fixture import FakeRunner, write
@@ -236,7 +236,7 @@ def _run_task(tmp_path: Path, task: Task, timeout_s: float = 3600) -> tuple[Path
 
 def test_the_framework_runs_every_command_in_one_container_in_order(tmp_path):
     task = _hidden_task(tmp_path, hidden_files=["tests/test_a.py"], regression=[
-        {"name": "reg", "argv": [PY, "-c", "import sys; sys.exit(0)"]}],
+        {"name": "reg", "argv": [PY, "-c", "import os, sys; sys.exit(0 if os.path.isfile('tests/test_a.py') else 1)"]}],
         cleanup=[{"argv": [PY, "-c", "pass"]}],
         commands=[{"name": "run", "argv": [PY, "-c", "import sys; sys.exit(4)"]}])
     rd, runner = _run_task(tmp_path, task)
@@ -245,7 +245,7 @@ def test_the_framework_runs_every_command_in_one_container_in_order(tmp_path):
     assert [e["rc"] for e in record["groups"]["commands"]] == [4]
     assert [e["rc"] for e in record["groups"]["regression"]] == [0]
     assert [e["rc"] for e in record["groups"]["cleanup"]] == [0]
-    assert (rd / "workspace/tests/test_a.py").is_file()  # the hidden file is staged for the grade
+    assert not (rd / "workspace/tests/test_a.py").exists()  # the regression saw it staged; it is taken back after
     assert len(runner.specs) == 1 and runner.specs[0].argv == ["sleep", "infinity"]  # one idle container
     assert len(runner.execs) == 3  # the three steps are docker exec calls into it
     assert (rd / "commands/commands-0.out").is_file() and (rd / "commands/cleanup-0.out").is_file()
@@ -556,3 +556,72 @@ def test_docker_session_streams_input_only_for_steps_that_supply_it(tmp_path):
     assert patch.input == b"patch\n"
     assert regular.argv[1:] == ("exec", "test-session", "true")
     assert regular.input is None
+
+
+def _agent_run(tmp_path: Path, agent: dict[str, str]) -> Path:
+    """A run dir whose workspace holds what the agent left: ``agent`` maps each path to its text."""
+    rd = tmp_path / "rd"
+    (rd / "workspace").mkdir(parents=True)
+    for rel, text in agent.items():
+        write(rd / "workspace", rel, text)
+    return rd
+
+
+def _tree(root: Path) -> dict[str, str]:
+    return {p.relative_to(root).as_posix(): p.read_text(encoding="utf-8") for p in sorted(root.rglob("*")) if p.is_file()}
+
+
+def test_the_workspace_is_as_the_agent_left_it_once_the_hidden_files_are_graded(tmp_path):
+    task = _hidden_task(tmp_path, hidden_files=["tests/test_a.py", "tests/test_b.py", "deep/x/test_c.py"])
+    write(tmp_path / "content/t", "hidden/tests/test_b.py", "def test_b():\n    pass\n")
+    write(tmp_path / "content/t", "hidden/deep/x/test_c.py", "def test_c():\n    pass\n")
+    agent = {"tests/test_a.py": "agent's own\n", "src/app.py": "x = 1\n"}
+    rd = _agent_run(tmp_path, agent)
+    (rd / "task.json").write_text(json.dumps(task.raw))
+    runner = FakeRunner()
+    _run_commands(_ctx(tmp_path, runner), task, rd, "none", [Mount(rd.resolve(), RUN_DIR)], None)
+    assert json.loads((rd / command.RECORD).read_text())["problem"] is None  # the hidden files were staged
+    assert _tree(rd / "workspace") == agent  # the agent's copy is back, the hidden files that it lacked are gone
+    assert not (rd / "workspace/deep").exists()  # and so are the directories the staging made
+
+
+def test_a_regrade_of_the_same_run_gives_the_same_verdict_and_leaves_the_same_tree(tmp_path):
+    task = _hidden_task(tmp_path, hidden_files=["tests/test_a.py"], regression=[
+        {"name": "reg", "argv": [PY, "-c", "import sys; sys.exit(0)"]}])
+    agent = {"tests/test_a.py": "agent's own\n", "src/app.py": "x = 1\n"}
+    rd = _agent_run(tmp_path, agent)
+    (rd / "task.json").write_text(json.dumps(task.raw))
+    verdicts = []
+    for _ in range(2):
+        _run_commands(_ctx(tmp_path, FakeRunner()), task, rd, "none", [Mount(rd.resolve(), RUN_DIR)], None)
+        assert _tree(rd / "workspace") == agent  # a regrade starts from the agent's tree, not the grader's files
+        verdicts.append(_grade(tmp_path, rd))
+    assert verdicts[0] == verdicts[1] and verdicts[0]["pass"] is True
+
+
+def test_the_hidden_tests_grader_takes_its_files_back_too(tmp_path):
+    task = _hidden_task(tmp_path, grader="dokimi:hidden_tests", hidden_tests=["tests/test_a.py"])
+    manifest = parse_manifest({**MANIFEST, "entry_points": {**MANIFEST["entry_points"], "test": f"{PY} -c pass {{out}} {{tests}}"}})
+    agent = {"tests/test_a.py": "agent's own\n", "src/app.py": "x = 1\n"}
+    rd = _agent_run(tmp_path, agent)
+    ctx = EvalContext(manifest=manifest, git_dir=tmp_path, content_dir=tmp_path / "content", image="img",
+                      runner=FakeRunner(), entry_timeout_s=3600)
+    _run_hidden_tests(ctx, task, rd, "none", [Mount(rd.resolve(), RUN_DIR)], None)
+    record = json.loads((rd / hidden_tests.RUN_RECORD).read_text())
+    assert record["rc"] == 0  # the test command ran with the hidden file staged
+    assert _tree(rd / "workspace") == agent
+
+
+def test_a_link_on_the_way_of_a_hidden_file_is_neither_written_nor_cleared(tmp_path):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "test_x.py").write_text("host\n", encoding="utf-8")
+    task = _hidden_task(tmp_path, hidden_files=["tests/test_a.py", "link/test_x.py"])
+    write(tmp_path / "content/t", "hidden/link/test_x.py", "def test_x():\n    pass\n")
+    rd = _agent_run(tmp_path, {"tests/test_a.py": "agent's own\n"})
+    (rd / "workspace/link").symlink_to(outside)
+    _run_commands(_ctx(tmp_path, FakeRunner()), task, rd, "none", [Mount(rd.resolve(), RUN_DIR)], None)
+    assert "symbolic link" in json.loads((rd / command.RECORD).read_text())["problem"]
+    assert (outside / "test_x.py").read_text(encoding="utf-8") == "host\n"  # the host file is not the task's to touch
+    assert (rd / "workspace/link").is_symlink()
+    assert (rd / "workspace/tests/test_a.py").read_text(encoding="utf-8") == "agent's own\n"

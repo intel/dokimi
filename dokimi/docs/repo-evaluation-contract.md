@@ -907,7 +907,8 @@ stops the copy and the grade is a grader error; so does a hidden file that is a 
 container like the grading one (same mounts, network and environment, no grader code), with
 its output in `test.log` and `test.err`, records its exit in `hidden-tests.json`, and runs
 the grader, which reads that record and the JUnit report at `{out}`
-(`hidden-tests.xml`). A test case with a `failure` element failed, one with `error` errored,
+(`hidden-tests.xml`). Then each hidden path is put back as the agent left it: the agent's own copy returns, and a staged file it
+did not have is removed, so a regrade of the run reads the same hidden paths. Files the grader's commands write elsewhere in the workspace (a build cache, for one) are not removed. A test case with a `failure` element failed, one with `error` errored,
 one with `skipped` was skipped, and any other passed. No report, an unreadable one, one over 64 MB,
 or one that declares a DOCTYPE or an entity is a failed run with no test case (`n_tests` 0,
 `details.report` says why), not a grader error: the subject's code may break the test command.

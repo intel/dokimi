@@ -443,7 +443,7 @@ def test_the_task_passes_eval_check_base_fails_and_the_oracle_passes_twice(toy, 
     null = _metrics(out, "authoring_pr1", "null")
     assert null["n_errors"] == 1 and null["pass_share"] == 0.0 and null["tests_rc"] != 0  # mul cannot be imported
     ws = out / "check/authoring_pr1__oracle/workspace"
-    assert (ws / "src/calc.py").read_text() == MUL and (ws / "tests/test_mul.py").read_text() == TEST_MUL
+    assert (ws / "src/calc.py").read_text() == MUL and not (ws / "tests/test_mul.py").exists()  # taken back after grading
     assert not (out / "check/authoring_pr1__null/workspace/docs/mul.md").exists()
 
 

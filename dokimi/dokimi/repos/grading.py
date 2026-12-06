@@ -57,6 +57,7 @@ from .container import (
     Mount,
 )
 from .graders import ENTRY as BUILTIN_ENTRY
+from .restore import restored
 from .graders import HOST_DIR as GRADERS_HOST
 from .graders import NAMES as BUILTIN_NAMES
 from .graders import PREFIX as BUILTIN_PREFIX
@@ -269,18 +270,18 @@ def _run_hidden_tests(ctx: EvalContext, task: Task, run_dir: Path, network: str,
         raise ContainerError("the manifest declares no `test` entry point, which dokimi:hidden_tests runs")
     for entry in (HIDDEN_REPORT, HIDDEN_RECORD, "test.log", "test.err"):  # a stale report is never read
         _clear(run_dir / entry)
-    problem = _stage_hidden(task, run_dir / "workspace")
-    record: dict[str, Any] = {"problem": problem}
-    if problem is None:
-        tests = [posixpath.normpath(p) for p in task.raw["hidden_tests"]]
-        values = {**CONTAINER_PATHS, "task": task.id, "out": f"{RUN_DIR}/{HIDDEN_REPORT}", "tests": " ".join(tests)}
-        argv = [w for word in shlex.split(template) for w in (tests if word == "{tests}" else [substitute(word, values)])]
-        spec = ContainerSpec(image=ctx.image, argv=argv, workdir=WORKSPACE, mounts=mounts + ctx.cache_mounts(),
-                             env=ctx.grade_env(task), network=network, name=name and f"{name}-test",
-                             survives_halt=True)
-        run = ctx.runner.run(spec, stdout=run_dir / "test.log", stderr=run_dir / "test.err",
-                             timeout_s=ctx.entry_timeout_s)
-        record = {"rc": run.returncode, "timed_out": run.timed_out, "wall_s": run.wall_s}
+    with _staged_hidden(task, run_dir / "workspace") as problem:
+        record: dict[str, Any] = {"problem": problem}
+        if problem is None:
+            tests = [posixpath.normpath(p) for p in task.raw["hidden_tests"]]
+            values = {**CONTAINER_PATHS, "task": task.id, "out": f"{RUN_DIR}/{HIDDEN_REPORT}", "tests": " ".join(tests)}
+            argv = [w for word in shlex.split(template) for w in (tests if word == "{tests}" else [substitute(word, values)])]
+            spec = ContainerSpec(image=ctx.image, argv=argv, workdir=WORKSPACE, mounts=mounts + ctx.cache_mounts(),
+                                 env=ctx.grade_env(task), network=network, name=name and f"{name}-test",
+                                 survives_halt=True)
+            run = ctx.runner.run(spec, stdout=run_dir / "test.log", stderr=run_dir / "test.err",
+                                 timeout_s=ctx.entry_timeout_s)
+            record = {"rc": run.returncode, "timed_out": run.timed_out, "wall_s": run.wall_s}
     _clear(run_dir / HIDDEN_RECORD)  # the test command ran the subject's code with the run dir writable
     fd = os.open(run_dir / HIDDEN_RECORD, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o644)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -330,22 +331,22 @@ def _run_commands(ctx: EvalContext, task: Task, run_dir: Path, network: str, mou
     (``dokimi.repos.graders.command``). Every command runs whatever an earlier one exited with."""
     for entry in (COMMAND_RECORD, COMMAND_LOG_DIR):  # a stale record or log is never read
         _clear(run_dir / entry)
-    problem = _stage_hidden(task, run_dir / "workspace", command_hidden_problems)
-    record: dict[str, Any] = {"problem": problem, "groups": {group: [] for group in COMMAND_GROUPS}}
-    if problem is None and (words := task.raw.get("forbid_commands")):
-        try:
-            record["forbidden_run"] = _forbidden_run(run_dir, words)
-        except ContainerError as exc:
-            record["problem"] = str(exc)
-    plan = command_steps(task.raw) if record["problem"] is None else []
-    if plan:
-        with _grading_container(ctx, task, run_dir, network, mounts, name, COMMAND_LOG_DIR) as steps:
-            for group, k, _name, argv in plan:  # every command runs, whatever the earlier ones exited with
-                steps(f"{group}-{k}", argv)
-        for group, k, step_name, argv in plan:
-            r = steps.results[f"{group}-{k}"]
-            record["groups"][group].append({"name": step_name, "argv": argv, "rc": r["rc"],
-                                            "timed_out": r["timed_out"]})
+    with _staged_hidden(task, run_dir / "workspace", command_hidden_problems) as problem:
+        record: dict[str, Any] = {"problem": problem, "groups": {group: [] for group in COMMAND_GROUPS}}
+        if problem is None and (words := task.raw.get("forbid_commands")):
+            try:
+                record["forbidden_run"] = _forbidden_run(run_dir, words)
+            except ContainerError as exc:
+                record["problem"] = str(exc)
+        plan = command_steps(task.raw) if record["problem"] is None else []
+        if plan:
+            with _grading_container(ctx, task, run_dir, network, mounts, name, COMMAND_LOG_DIR) as steps:
+                for group, k, _name, argv in plan:  # every command runs, whatever the earlier ones exited with
+                    steps(f"{group}-{k}", argv)
+            for group, k, step_name, argv in plan:
+                r = steps.results[f"{group}-{k}"]
+                record["groups"][group].append({"name": step_name, "argv": argv, "rc": r["rc"],
+                                                "timed_out": r["timed_out"]})
     _write_record(run_dir / COMMAND_RECORD, record)
 
 
@@ -607,6 +608,17 @@ def _stage_hidden(task: Task, workspace: Path,
         except OSError as exc:
             return f"hidden file {rel}: {exc}"
     return None
+
+
+@contextlib.contextmanager
+def _staged_hidden(task: Task, workspace: Path,
+                   problems_of: Callable[[dict[str, Any]], list[str]] = hidden_task_problems) -> Iterator[str | None]:
+    """:func:`_stage_hidden` for the length of a grade; the workspace is then as the agent left it (see
+    :func:`restore.restored`), so a regrade of the run never reads the grader's files as the agent's changes."""
+    usable = not problems_of(task.raw) and workspace.is_dir() and not workspace.is_symlink()
+    rels = list(hidden_files(task.raw)) if usable else []
+    with restored(workspace, rels, lambda: _stage_hidden(task, workspace, problems_of)) as problem:
+        yield problem
 
 
 def _present_in_task(path: Path) -> bool:
