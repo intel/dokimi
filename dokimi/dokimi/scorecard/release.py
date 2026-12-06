@@ -20,7 +20,7 @@ from urllib.parse import quote
 from dokimi import process
 from dokimi.agent_run.checker import SYSTEM_ENV, venv_bin
 
-from .release_sources import EvidenceError, fenced_block, opening_tag, page_lead, read_source
+from .release_sources import EvidenceError, fenced_block, is_html_document, page_lead, read_source
 
 _ENV_ERROR = re.compile(
     r"proxy\s*error|connecttimeout|connection (?:refused|timed out|broken)|certificate verify failed|"
@@ -30,7 +30,7 @@ _ENV_ERROR = re.compile(
     re.I,
 )
 _RETIRED = re.compile(
-    r"\b(?:deprecated|retired|retirement|(?:is|has been) archived|superseded|"
+    r"\b(?:deprecated|retired|retirement|(?:is(?: now)?|has been) archived|superseded|"
     r"no longer maintained|replaced (?:by|with))\b", re.I,
 )
 _ARCHIVED_TITLE = re.compile(r"archived(?:\s*:|[.!]?$)", re.I)
@@ -309,5 +309,5 @@ def _page(item: dict[str, Any], base: Path) -> None:
 
 def _text_file(path: str, base: Path) -> None:
     text = read_source(path, base, accept="text/plain, text/markdown")
-    if not text.strip() or opening_tag(text) in {"!doctype", "html"}:
+    if not text.strip() or is_html_document(text):
         raise EvidenceError("FAIL", "expected a nonempty text or Markdown response")

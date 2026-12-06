@@ -29,6 +29,7 @@ _HTML_EMBEDDABLE_HEAD = {"noscript", "script", "style", "template"}
 _HTML_HEAD_TAGS = {"html", "head", "title", "base", "link", "meta"} | _HTML_EMBEDDABLE_HEAD
 _HTML_DOCUMENT_STARTS = _HTML_HEAD_TAGS | {"body", "!doctype"}
 _START_TAG = re.compile(r"\s*<(!doctype|[a-z][a-z0-9-]*)(?=[\s/>])", re.I)
+_XML_DECLARATION = re.compile(r"\A\s*<\?xml\s[^?]*\?>", re.I)
 
 
 class EvidenceError(RuntimeError):
@@ -279,13 +280,19 @@ class _Lead(HTMLParser):
 
 def page_lead(content: str, lines: int = 5) -> tuple[str, str]:
     content = content.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
-    if (html_lead := _html_lead(content, opening_tag(content), lines)) is not None:
+    if (html_lead := _html_lead(content, _opening_tag(content), lines)) is not None:
         return html_lead
     opening = _markdown_lines(_markdown_body(content))
     return next(opening, ""), " ".join(islice(opening, lines))
 
 
-def opening_tag(content: str) -> str:
+def is_html_document(content: str) -> bool:
+    """Recognize an HTML document's opening without searching Markdown examples."""
+    opening = _XML_DECLARATION.sub("", content.lstrip("\ufeff"), count=1)
+    return _opening_tag(opening) in _HTML_DOCUMENT_STARTS - _HTML_EMBEDDABLE_HEAD
+
+
+def _opening_tag(content: str) -> str:
     visible = re.sub(r"<!--.*?(?:-->|$)", "", content.lstrip("\ufeff"), flags=re.S)
     match = _START_TAG.match(visible)
     return match[1].lower() if match else ""
