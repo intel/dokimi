@@ -40,6 +40,7 @@ def _publish(args: argparse.Namespace, data: dict[str, Any], kind: str, *, spend
 
 
 def _choice(args: argparse.Namespace) -> None:
+    from dokimi.mcp.context7 import index_observation, index_path
     from dokimi.scorecard.choice import Scan
     from dokimi.scorecard.web import check_route
 
@@ -55,10 +56,13 @@ def _choice(args: argparse.Namespace) -> None:
     models = list(dict.fromkeys(args.model))
     if _model_route(args.judge) in {_model_route(pair) for pair in models}:
         raise InputError("use a different provider/model for the Choice judge")
+    index = index_path(args.context7_index) if args.context7_index else None
     args.mode = list(dict.fromkeys(args.mode or ["training", "web"]))
     scan = Scan(key, models, args.judge, args.mode, args.reps, web,
                 args.web_key_env, args.human_sample, notes)
     data, spend = scan.run_with_spend()
+    if index:
+        data["freshness"]["Context7"] = index_observation(index)
     _publish(args, data, "scan choice", spend=spend)
 
 
@@ -142,6 +146,8 @@ def register(sub, positive_int) -> None:
     cli_flags.add(live, "visibility", "--human-sample", type=positive_int, default=10,
                   help="Number of judged answer ids selected for human review")
     cli_flags.add(live, "visibility", "--notes", type=Path, help="Human verdicts, page fixes, content plans and index freshness")
+    cli_flags.add(live, "visibility", "--context7-index",
+                  help="Look up the exact Context7 index path and record its last update date")
     cli_flags.add(live, "output", "--out", type=Path, help="Write the choice_scan.v1 evidence and response traces")
     cli_flags.add(live, "output", "--json", action="store_true", help="Print cli_output.v1 on stdout")
     live.set_defaults(func=_choice, emits_cli_output=True, cli_kind="scan choice")

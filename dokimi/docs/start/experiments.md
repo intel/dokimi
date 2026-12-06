@@ -71,6 +71,11 @@ binds the verdict to the prompt, answer and grading key. The same notes can
 supply `page_fixes` keyed by URL, `content_plans`
 keyed by question ID, and `freshness` entries for Context7 and DeepWiki with
 `updated` dates and source `record` URLs.
+Pass `--context7-index uxlfoundation/scikit-learn-intelex` to fetch the latest
+published Context7 index date for that exact library. The live observation
+takes precedence over the notes for Context7. Missing or inaccessible
+timestamps leave the freshness check inconclusive. Record the DeepWiki date
+in notes when it can be verified from the service.
 
 Live JSON counts model and web calls. `cost.priced: false` means some pricing
 is unavailable and `cost.spent_usd` is the known subtotal. Exit 0 means the

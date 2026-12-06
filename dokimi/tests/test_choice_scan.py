@@ -129,16 +129,36 @@ def test_scan_cli_uses_the_configured_web_route_and_exits_zero(tmp_path, monkeyp
         return WebAnswer("COMPLETE", answer="Use Example Toolkit. Install the current wheel.")
 
     monkeypatch.setattr("dokimi.scorecard.choice.responses_search", search)
+    def freshness(path):
+        assert path == "org/example"
+        return {"status": "COMPLETE", "updated": "2026-11-01", "age_days": 36}
+
+    monkeypatch.setattr("dokimi.mcp.context7.index_observation", freshness)
     monkeypatch.setattr(LLMClient, "json_object",
                         lambda *args, **kwargs: {"current": True, "rank": True, "no_retired": True})
     monkeypatch.setattr("sys.argv", ["dokimi", "scan", "choice", "--answer-key", str(tmp_path / "key.json"),
                                      "--model", "openai/fixture", "--judge", "anthropic/fixture", "--reps", "1",
                                      "--mode", "web", "--web-route", f"openai={endpoint}", "--web-key-env",
-                                     "WEB_TEST_KEY", "--json"])
+                                     "WEB_TEST_KEY", "--context7-index", "/Org/Example", "--json"])
     cli.main()
     data = json.loads(capsys.readouterr().out)["data"]
     assert data["scores"]["web"]["choice"] == 10.0
     assert data["scores"]["training"]["status"] == "NOT RUN"
+    assert data["freshness"]["Context7"]["updated"] == "2026-11-01"
+    assert data["freshness"]["DeepWiki"]["status"] == "NOT RUN"
+
+
+def test_invalid_context7_index_cannot_start_a_scan(tmp_path, monkeypatch, capsys, answer_key):
+    def unexpected_call(*args, **kwargs):
+        pytest.fail("a model was called with invalid inputs")
+
+    monkeypatch.setattr(LLMClient, "_default_transport", unexpected_call)
+    monkeypatch.setattr("sys.argv", ["dokimi", "scan", "choice", "--answer-key", str(tmp_path / "key.json"),
+                                     "--model", "openai/fixture", "--judge", "anthropic/fixture",
+                                     "--context7-index", "https://private@example.org/repo", "--json"])
+    with pytest.raises(SystemExit, match="2"):
+        cli.main()
+    assert "--context7-index needs a Context7 path" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("profile", ["sklearnex", "toolkit-manager"])

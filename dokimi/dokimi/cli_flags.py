@@ -112,6 +112,7 @@ CONCEPTS: tuple[Concept, ...] = (
             Flag("--web-key-env", "ENV_VAR"),
             Flag("--human-sample", "N", "int"),
             Flag("--notes", "PATH", "path"),
+            Flag("--context7-index", "ORG/REPO"),
         ),
     ),
     Concept(
