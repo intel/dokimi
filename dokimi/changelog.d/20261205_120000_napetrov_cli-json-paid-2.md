@@ -16,7 +16,8 @@ SPDX-License-Identifier: Apache-2.0
   Question reports count failed classifications or votes in `data.failed_calls`, with `partial` if any
   succeeded and `failed` if every call failed. An output error after panel review saved checkpoints points
   to the saved report. Paid-run documents keep the known subtotal when a call has no price, and a cap
-  overshoot leaves a zero-dollar remainder.
+  overshoot leaves a zero-dollar remainder. Novelty analysis reports metered spend even if it fails
+  before building its result.
 
 ### Fixed
 

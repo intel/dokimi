@@ -392,6 +392,36 @@ def test_a_crash_after_the_document_is_printed_leaves_one_document_and_exits_5(t
     assert code == 5 and doc["status"] == "failed" and doc["cost"]["calls"] == 2
 
 
+def test_novelty_crash_before_the_payload_keeps_paid_calls(tmp_path, monkeypatch, capsys):
+    import importlib
+
+    from dokimi.metrics.usage import UsageRecord
+    from dokimi.novelty import cost
+    from dokimi.novelty.client import LLMClient
+
+    def client(model, provider, role, _args):
+        return LLMClient(model=model, provider=provider, role=role,
+                         transport=lambda _prompt, _system: ("reply", UsageRecord(cost_usd=0.01)))
+
+    def fail_after_calls(_text, _config, *, extractor, answerer, **_kwargs):
+        extractor.text("extract")
+        answerer.text("answer")
+        raise OSError("analysis stopped before building its payload")
+
+    monkeypatch.setattr(cost, "client", client)
+    monkeypatch.setattr(importlib.import_module("dokimi.novelty.analyze"), "analyze", fail_after_calls)
+    out = tmp_path / "novelty.json"
+    out.write_text("previous run", encoding="utf-8")
+    code, doc = _cli(monkeypatch, capsys, "skill", "novelty", "analyze", "--artifact", _skill(tmp_path),
+                     "--max-usd", "0.05", "--out", str(out), "--json")
+
+    assert code == 5 and doc["status"] == "failed" and doc["error"]["code"] == "infra"
+    assert "analysis stopped before building its payload" in doc["error"]["message"]
+    assert doc["cost"]["calls"] == 2 and doc["cost"]["spent_usd"] == 0.02
+    assert doc["artifacts"] is None and doc["data"] is None
+    assert out.read_text(encoding="utf-8") == "previous run"
+
+
 def test_analyze_command_keeps_capped_cost(tmp_path, monkeypatch, capsys):
     def capped_run(_args, state):
         state.update(payload={"cost": {"usd": 0.02, "llm_calls": 3}, "status": "partial"}, partial=True,

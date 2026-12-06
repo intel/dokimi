@@ -42,10 +42,11 @@ def cmd_novelty_analyze(args: argparse.Namespace) -> None:
         stop = exc
     except SpendCapReached as exc:  # what stops_at_cap says of it, so the document reports the same exit
         stop = SystemExit(f"{exc}; nothing was written")
-    except Exception as exc:  # a write after the paid calls keeps their cost in the document, then it re-raises
-        if "payload" in state:
+    except Exception as exc:  # keep the recorded spend even if the analysis never built a payload
+        cost = _spent_so_far(args, state)
+        if cost["calls"] or "payload" in state:
             cli_output.emit(cli_output.write_failure_document(
-                "skill novelty analyze", exc, _spent_so_far(args, state),
+                "skill novelty analyze", exc, cost,
                 help_argv=getattr(args, "_leaf_help_argv", None), subjects=[{"subject": args.artifact, "verdict": None}],
                 artifacts={"out": str(state["out"])} if state.get("saved") else None))
         raise
