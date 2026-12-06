@@ -166,7 +166,7 @@ def _handler_for(bridge: _Bridge):
                 reply = bridge.handle(request.get("tool"), request.get("args", {}))
             except (ValueError, TypeError, AttributeError) as exc:
                 reply = {"error": f"bad request: {exc}"}
-            data = json.dumps(reply).encode()
+            data = json.dumps(reply).encode("utf-8", errors="replace")
             try:
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
