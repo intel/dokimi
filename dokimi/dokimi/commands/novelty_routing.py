@@ -254,6 +254,6 @@ def _refuse_no_queries(args: argparse.Namespace, queries: list[str], self_derive
                                "reason": reason, "queries_self_derived": self_derived,
                                "queries_source": queries_source or ("none" if self_derived else None),
                                "n_candidates": n_candidates}, indent=2),
-                   encoding="utf-8")
+                   encoding="utf-8", errors="replace")
     raise InputError(f"no usable queries: {reason}. Pass --queries <file> with requests written independently "
                f"of the artifact, one per line or a JSON list. Wrote {out} with status no_queries")

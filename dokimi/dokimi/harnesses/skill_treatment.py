@@ -203,7 +203,7 @@ def build_plugin(skill_dir: Path, dest: Path) -> Treatment:
     treatment = Treatment(name=name, plugin=plugin_slug(name))
     (dest / ".claude-plugin").mkdir(parents=True, exist_ok=True)
     (dest / ".claude-plugin" / "plugin.json").write_text(
-        json.dumps({"name": treatment.plugin, "version": "0.0.0"}), encoding="utf-8")
+        json.dumps({"name": treatment.plugin, "version": "0.0.0"}), encoding="utf-8", errors="replace")
     # Follow links (all inside the skill, see _check_links): a relative one would
     # dangle in the copy. The skill's own evals/ (its prompts and expected
     # outputs) is an answer key, not part of the skill.

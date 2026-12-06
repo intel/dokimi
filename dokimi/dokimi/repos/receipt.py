@@ -168,7 +168,7 @@ def source_digests(tree: RepoTree, paths: list[str]) -> dict[str, str | None]:
     out: dict[str, str | None] = {}
     for path in dict.fromkeys(paths):
         try:
-            out[path] = hashlib.sha256(tree.read_text(path).encode("utf-8")).hexdigest()
+            out[path] = hashlib.sha256(tree.read_text(path).encode("utf-8", errors="surrogatepass")).hexdigest()
         except (OSError, ValueError, RuntimeError):  # SourceError and UnicodeDecodeError are ValueErrors
             out[path] = None
     return out

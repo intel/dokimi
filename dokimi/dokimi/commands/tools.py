@@ -127,7 +127,7 @@ def _write_items(path: str, items: list) -> None:
     from dokimi.process_io import checked_json_text
 
     try:
-        Path(path).write_text(checked_json_text(json.dumps(items, indent=1)), encoding="utf-8")
+        Path(path).write_text(checked_json_text(json.dumps(items, indent=1)), encoding="utf-8", errors="replace")
     except (OSError, ValueError) as exc:  # a ValueError is two equal keys once read back (#1163)
         raise InputError(f"cannot write --items-out {path}: {exc}") from exc
 
