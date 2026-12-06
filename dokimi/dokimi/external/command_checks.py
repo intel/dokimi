@@ -49,8 +49,11 @@ from .command_dirs import cwd_at, cwds, install_dir, installs_here, join_dir, np
 from .command_words import _tokens, _words
 from .command_shell import BLOCK_END, PIPE_TO, SHELL_SCRIPT, SPAN_END, ShellScan, directory_changes, without_printed
 from .lookalikes import readings
+from .skill_folder import holds_skill_md
 from .skill_markdown import code_spans
 from .unlisted import recorder
+
+_is_skill_dir = holds_skill_md  # bundle_refs.py imports this name; switch it and drop this alias
 
 BUNDLED_MAX_BYTES = 256 * 1024
 BUNDLED_MAX_FILES = 200
@@ -613,14 +616,6 @@ def _own_names(skill_dir: Path) -> frozenset[str]:
     return frozenset(names)
 
 
-def _is_skill_dir(path: Path) -> bool:
-    """Whether a directory holds a SKILL.md of its own. One it cannot read is not one: the walk skips it."""
-    try:
-        return (path / "SKILL.md").is_file()
-    except OSError:  # e.g. EACCES: is_file re-raises it, and the scan must not stop on a directory it cannot read
-        return False
-
-
 def _bundled_texts(skill_dir: Path, unlisted: list[str] | None = None) -> Iterator[tuple[str, str]]:
     """(path relative to the skill, text) of each bundled text file, sorted; SKILL.md is not one of them.
 
@@ -634,7 +629,7 @@ def _bundled_texts(skill_dir: Path, unlisted: list[str] | None = None) -> Iterat
         here = Path(dirpath)
         dirnames[:] = sorted(
             d for d in dirnames
-            if not d.startswith(".") and d not in VENDORED_DIR_NAMES and not _is_skill_dir(here / d)
+            if not d.startswith(".") and d not in VENDORED_DIR_NAMES and not holds_skill_md(here / d)
         )
         for name in sorted(filenames):
             path = here / name
