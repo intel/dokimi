@@ -11,13 +11,16 @@ key has the meaning the proposal gives it. The schema is ``dokimi/schemas/cli_ou
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from dokimi._version import __version__
 from dokimi import artifacts
 from dokimi.artifacts import SCHEMA_DIR
 from dokimi.dokimi_commit import dokimi_commit
 from dokimi.files import InputError
+
+if TYPE_CHECKING:
+    from dokimi.spend import Spend
 
 SCHEMA_VERSION = "cli_output.v1"
 STATUSES = ("complete", "partial", "budget_stopped", "cancelled", "failed")
@@ -82,6 +85,12 @@ def cost_of(*, spent_usd: float | None = 0.0, calls: int = 0, cap_usd: float | N
     remaining = None if cap_usd is None or priced is False else round(max(cap_usd - spent, 0.0), 6)
     return {"spent_usd": spent, "cap_usd": cap_usd, "remaining_usd": remaining,
             "estimate_kind": estimate_kind, "calls": calls, "priced": priced}
+
+
+def cost_from_spend(spend: Spend, *, cap_usd: float | None = None) -> dict[str, Any]:
+    """Keep the known subtotal and flag any unpriced calls in a metered run."""
+    return cost_of(spent_usd=spend.spent_usd, calls=spend.calls, cap_usd=cap_usd,
+                   priced=not spend.unpriced_calls if spend.calls else None)
 
 
 def emit_estimate(kind: str, data: Any, *, cap_usd: float | None,

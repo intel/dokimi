@@ -300,8 +300,10 @@ def test_catalog_routing_status_follows_the_exit_the_stop_took():
         return json.loads(buf.getvalue())
 
     # a cap reached with a failed call too: the run exits 1 (failed call), so the document is partial
-    assert doc_of(PartialStop("1 of 4 model call(s) failed", 1), "spend_cap")["status"] == "partial"
-    assert doc_of(SystemExit(3), "no_price")["status"] == "budget_stopped"
+    failed = doc_of(PartialStop("1 of 4 model call(s) failed", 1), "spend_cap")
+    assert failed["status"] == "partial" and "1 of 4 model call(s) failed" in failed["reason"]
+    budget = doc_of(SystemExit(3), "no_price")
+    assert budget["status"] == "budget_stopped" and budget["reason"] == "m"
 
 
 class _SpentClient:
@@ -350,12 +352,12 @@ def test_skill_sensitivity_whose_saved_result_failed_is_a_failed_document(tmp_pa
     from dokimi.commands import skill_sensitivity as sens
 
     payload = {"status": "failed", "cost": {"usd": 0.0, "llm_calls": 3}}
-    state = {"payload": payload, "out": tmp_path / "sensitivity.json"}
+    state = {"payload": payload, "out": tmp_path / "sensitivity.json", "selector": _SpentClient()}
     sens._emit(argparse.Namespace(artifact="skill:x", max_usd=None, json=True), state,
                SystemExit("Model call failures left no shared queries for a measurement."))
 
     doc = json.loads(capsys.readouterr().out)
-    assert doc["status"] == "failed" and doc["cost"]["calls"] == 3
+    assert doc["status"] == "failed" and doc["cost"]["calls"] == 2
 
 
 def test_catalog_routing_a_write_failing_after_the_calls_keeps_their_cost(monkeypatch, capsys):
@@ -388,6 +390,7 @@ def test_a_crash_after_the_document_is_printed_leaves_one_document_and_exits_5(t
     code, doc = _cli(monkeypatch, capsys, "skill", "novelty", "analyze", "--artifact", _skill(tmp_path), "--json")
 
     assert code == 5 and doc["status"] == "failed" and doc["cost"]["calls"] == 2
+
 
 def test_analyze_command_keeps_capped_cost(tmp_path, monkeypatch, capsys):
     def capped_run(_args, state):
@@ -434,3 +437,53 @@ def test_json_leaf_exit_2_without_a_document_includes_help(tmp_path, monkeypatch
 
     assert code == 2 and doc["status"] == "failed" and doc["error"]["code"] == "input"
     assert doc["next"][0]["argv"] == ["dokimi", "skill", "novelty", "analyze", "--help"]
+
+
+def test_analyze_keeps_known_subtotal_before_an_unpriced_call(capsys):
+    from dokimi.spend import Spend
+
+    class MixedClient:
+        def spend(self):
+            return Spend(calls=2, spent_usd=0.02, unpriced_calls=1)
+
+        def cost_summary(self):
+            return {"role": "answerer", "usd": None, "llm_calls": 2}
+
+    doc = _doc(capsys, {"clients": [MixedClient()]}, SystemExit("unpriced call"))
+    assert doc["cost"]["spent_usd"] == 0.02 and doc["cost"]["calls"] == 2
+    assert doc["cost"]["priced"] is False and doc["cost"]["remaining_usd"] is None
+
+
+@pytest.mark.parametrize("save_fails", [False, True])
+def test_sensitivity_keeps_the_known_subtotal(tmp_path, monkeypatch, capsys, save_fails):
+    from dokimi import llm
+    from dokimi.commands import skill_sensitivity
+    from dokimi.metrics.usage import UsageRecord
+
+    def skill(name, description):
+        path = tmp_path / name
+        path.mkdir()
+        (path / "SKILL.md").write_text(f"---\nname: {name}\ndescription: {description}\n---\n\n# {name}\n",
+                                       encoding="utf-8")
+        return str(path)
+
+    usage = iter([UsageRecord(cost_usd=0.02), None])
+    monkeypatch.setattr(llm, "llm_call_with_usage", lambda *_args, **_kwargs: ('{"pick": 1}', next(usage)))
+    if save_fails:
+        def disk_full(*_args):
+            raise OSError("disk full")
+        monkeypatch.setattr(skill_sensitivity, "save_result", disk_full)
+    queries = tmp_path / "queries.json"
+    queries.write_text(json.dumps(["speed up my loop"]), encoding="utf-8")
+    out = tmp_path / "sensitivity.json"
+    code, doc = _cli(monkeypatch, capsys, "skill", "sensitivity", skill("gold", "Tunes parallel loops."),
+                     "--competitors", skill("rival", "Formats dates for reports."), "--queries", str(queries),
+                     "--model", "selector-m", "--out", str(out), "--json")
+
+    assert doc["cost"]["calls"] == 2 and doc["cost"]["spent_usd"] == 0.02
+    assert doc["cost"]["priced"] is False and doc["cost"]["remaining_usd"] is None
+    if save_fails:
+        assert code == 5 and doc["error"]["code"] == "infra" and doc["artifacts"] is None
+        assert not out.exists()
+    else:
+        assert code == 0 and doc["status"] == "complete" and doc["artifacts"] == {"out": str(out)}

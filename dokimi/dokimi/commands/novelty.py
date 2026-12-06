@@ -57,12 +57,11 @@ def cmd_novelty_analyze(args: argparse.Namespace) -> None:
 def _spent_so_far(args: argparse.Namespace, state: dict) -> dict:
     """The cost of the run so far: the calls its clients made (the judge2 regrade included), if they were built."""
     from dokimi import cli_output
-    from dokimi.novelty.client import roll_up_cost
+    from dokimi.novelty.client import total_spend
 
     if "clients" not in state:
         return cli_output.cost_of(cap_usd=args.max_usd)
-    rolled = roll_up_cost(state["clients"])
-    return cli_output.cost_of(spent_usd=rolled.get("usd"), calls=rolled.get("llm_calls", 0), cap_usd=args.max_usd)
+    return cli_output.cost_from_spend(total_spend(state["clients"]), cap_usd=args.max_usd)
 
 
 def _emit_analyze(args: argparse.Namespace, state: dict, stop: SystemExit | None) -> None:

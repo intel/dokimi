@@ -36,6 +36,7 @@ from dokimi.commands.novelty_routing_report import (
     stop_partial,
     warn_blind_skills,
 )
+from dokimi.exit_codes import EXIT_INCONCLUSIVE
 from dokimi.files import InputError
 
 
@@ -130,11 +131,9 @@ def cmd_catalog_routing(args: argparse.Namespace) -> None:
     if failure is not None:
         clients = getattr(args, "cost_clients", None)  # the calls made before the failure, if any were made
         if clients is not None:
-            from dokimi.novelty.client import roll_up_cost
+            from dokimi.novelty.client import total_spend
 
-            rolled = roll_up_cost(clients)
-            cost = cli_output.cost_of(spent_usd=rolled.get("usd"), calls=rolled.get("llm_calls", 0),
-                                      cap_usd=args.max_usd)
+            cost = cli_output.cost_from_spend(total_spend(clients), cap_usd=args.max_usd)
             cli_output.emit(cli_output.write_failure_document(
                 "catalog routing", failure, cost, help_argv=getattr(args, "_leaf_help_argv", None)))
         raise failure
@@ -271,15 +270,12 @@ def _emit_saved(kind: str, args: argparse.Namespace, done: tuple, stopped: Syste
                 subjects: list | None) -> None:
     """The document of a routing result that was saved: complete, budget_stopped (exit 3), partial (a failed call)."""
     from dokimi import cli_output
+    from dokimi.novelty.client import total_spend
 
     payload, out, _skill = done
     lexical, model = payload.get("lexical") or {}, payload.get("model") or {}
-    spent = (payload.get("cost") or {}).get("usd")
-    calls = (payload.get("cost") or {}).get("llm_calls", 0)
-    cost = {"spent_usd": spent or 0.0, "cap_usd": getattr(args, "max_usd", None), "calls": calls,
-            "priced": None if not calls else spent is not None}
-    if cost["cap_usd"] is not None and cost["priced"] is not False:  # an unpriced spend leaves no remainder to state
-        cost["remaining_usd"] = round(cost["cap_usd"] - cost["spent_usd"], 6)
+    cost = cli_output.cost_from_spend(total_spend(getattr(args, "cost_clients", None) or []),
+                                      cap_usd=args.max_usd)
     summary = {"n_candidates": payload["n_candidates"]}
     if "lexical" in payload:  # a skill routing measurement: the lexical floor and the model's rate
         summary.update(queries_self_derived=payload["queries_self_derived"],
@@ -289,9 +285,9 @@ def _emit_saved(kind: str, args: argparse.Namespace, done: tuple, stopped: Syste
     if stopped is None:
         cli_output.emit_leaf(kind, payload, **fields)
     else:  # the exit the run took decides the status: 3 budget_stopped, 1 partial (a failed call)
-        message = (payload.get("partial") or {}).get("message")  # the run's own words; the stop text adds the path
+        message = (payload.get("partial") or {}).get("message") if stopped.code == EXIT_INCONCLUSIVE else None
         cli_output.emit(cli_output.stop_document(kind, payload, stopped, limit_code=cli_output.limit_code_of(payload),
-                                                 reason=message or None, **fields))
+                                                  reason=message, **fields))
 
 
 def _refuse_no_queries(args: argparse.Namespace, queries: list[str], self_derived: bool,

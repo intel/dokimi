@@ -38,6 +38,13 @@ def cmd_skill_sensitivity(args: argparse.Namespace) -> None:
     except SystemExit as stop:
         _emit(args, state, stop)
         raise
+    except (OSError, InputError) as exc:
+        if "selector" in state:
+            cost = cli_output.cost_from_spend(state["selector"].spend(), cap_usd=args.max_usd)
+            cli_output.emit(cli_output.write_failure_document(
+                "skill sensitivity", exc, cost, help_argv=getattr(args, "_leaf_help_argv", None),
+                subjects=[{"subject": args.artifact, "verdict": None}]))
+        raise
     _emit(args, state, None)
 
 
@@ -50,10 +57,7 @@ def _emit(args: argparse.Namespace, state: dict, stop: SystemExit | None) -> Non
                                  cap_usd=args.max_usd)
     elif "payload" in state:
         payload = state["payload"]
-        calls = (payload.get("cost") or {}).get("llm_calls", 0)
-        spent = (payload.get("cost") or {}).get("usd")
-        cost = cli_output.cost_of(spent_usd=spent, calls=calls, cap_usd=args.max_usd,
-                                  priced=None if not calls else spent is not None)
+        cost = cli_output.cost_from_spend(state["selector"].spend(), cap_usd=args.max_usd)
         fields: dict[str, Any] = {"cost": cost, "artifacts": {"out": str(state["out"])}}
         if stop is not None and payload.get("status") == "failed" and getattr(stop, "code", None) != 3:
             # every selector call failed: as the file says (a budget stop keeps its budget_stopped status)
@@ -92,6 +96,7 @@ def _sensitivity(args: argparse.Namespace, state: dict) -> None:
     out = checked_out_path(args.out, "skill sensitivity", default=str(default_dir(args.artifact) / "sensitivity.json"))
     out.parent.mkdir(parents=True, exist_ok=True)
     selector = cost.client(args.model, args.provider, "selector", args)
+    state["selector"] = selector
     result = run_sensitivity(gold, competitors, queries, client=selector, seed=args.seed,
                              repeats=args.repeats)
     baseline = result["baseline"]

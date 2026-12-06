@@ -272,14 +272,14 @@ def accepting(parse: Callable[[str], Any]) -> Accept:
     return accept
 
 
-def roll_up_cost(clients: list[LLMClient]) -> dict[str, Any]:
-    """Total cost across roles, with the per-role breakdown kept.
+def total_spend(clients: list[LLMClient]) -> Spend:
+    """Aggregate metered calls across roles, including known and unpriced spend."""
+    return sum((client.spend() for client in clients), Spend())
 
-    The roles' calls are summed as one :class:`Spend`: a role that made no call adds nothing,
-    so a run stopped before the judge's first call still has a dollar total.
-    """
-    return {**_cost_block(sum((c.spend() for c in clients), Spend())),
-            "by_role": [c.cost_summary() for c in clients]}
+
+def roll_up_cost(clients: list[LLMClient]) -> dict[str, Any]:
+    """Total cost across roles, with the per-role breakdown kept."""
+    return {**_cost_block(total_spend(clients)), "by_role": [c.cost_summary() for c in clients]}
 
 
 def _cost_block(spend: Spend) -> dict[str, Any]:
