@@ -126,6 +126,12 @@ def test_a_list_pattern_is_an_alternation_not_a_character_class():
     assert check_contract(_run("r", ("Bash", {"command": "tox -e py"})), c) == []
 
 
+def test_list_pattern_wraps_each_alternative_in_a_noncapturing_group():
+    contract = parse_contract({"actions": {"test": {"tool": "Bash", "command": [r"a|b", r"(c)\1"]}}, "rules": []})
+    pattern = contract["actions"]["test"].patterns["command"]
+    assert pattern.pattern == r"(?:a|b)|(?:(c)\1)"
+
+
 @pytest.mark.parametrize("value", [3, {"a": 1}, [1, 2], []])
 def test_a_pattern_that_is_not_a_regex_is_refused(value):
     with pytest.raises(ValueError, match="wants a"):
