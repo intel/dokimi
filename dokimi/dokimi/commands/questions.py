@@ -244,8 +244,9 @@ def _panel_review(args: argparse.Namespace, state: dict[str, Any]) -> None:
     print(f"\n✅ Full report: {output_path}")
     state.update(data={"product": args.product, "total": report.total, "summary": s},
                  artifacts={"out": str(output_path)})
-    _record_question_call_results(state, sum(vote["error"] is not None for q in report.questions for vote in q["votes"]),
-                                  report.total * len(reviewers))
+    if getattr(args, "json", False):
+        failed = sum(vote["error"] is not None for q in report.questions for vote in q["votes"])
+        _record_question_call_results(state, failed, report.total * len(reviewers))
 
 
 def cmd_questions_refine(args: argparse.Namespace) -> None:
@@ -411,7 +412,8 @@ def _questions_analyze(args: argparse.Namespace, state: dict[str, Any]) -> None:
                        "trivial_pct": report.trivial_pct, "diversity_score": report.diversity_score,
                        "difficulty_distribution": dist, "recommendations": report.recommendations},
                  artifacts={"out": str(output_path)})
-    _record_question_call_results(state, sum(q["error"] is not None for q in report.questions), report.total)
+    if getattr(args, "json", False):
+        _record_question_call_results(state, sum(q["error"] is not None for q in report.questions), report.total)
 
 
 def print_validation_stats(stats: Dict[str, Any]) -> None:
