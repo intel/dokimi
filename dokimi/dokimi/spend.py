@@ -70,12 +70,15 @@ class Spend:
         # A row claiming more priced calls than it has must not offset another row's unpriced one.
         priced = 0 if cost is None else min(max(_count(usage.priced_calls), 0), n)
         self.unpriced_calls += n - priced
-        self.spent_usd += cost or 0.0
+        self._add_cost(cost or 0.0)
         self.prompt_tokens += _count(usage.prompt_tokens)
         self.completion_tokens += _count(usage.completion_tokens)
         self.total_tokens += _count(usage.total_tokens)
         self.cache_read_tokens += _count(usage.cache_read_tokens)
         self.cache_write_tokens += _count(usage.cache_write_tokens)
+
+    def _add_cost(self, cost: float) -> None:
+        self.spent_usd += cost
 
     def add_call(self, usage: UsageRecord | None) -> None:
         """Count one call, whatever its row's ``n_calls`` says; ``None`` is a call that returned no usage."""
@@ -170,6 +173,7 @@ class SpendCap(Spend):
     started_calls: int = field(default=0, init=False)
     #: The list-price estimates of the calls in flight: a call's estimate is held until it finishes.
     _reserved_usd: Decimal = field(default=Decimal(0), init=False, repr=False)
+    _spent_usd: Decimal = field(default=Decimal(0), init=False, repr=False)
     _lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False, compare=False)
 
     def __init__(self, limit_usd: float | None, spent_usd: float = 0.0, calls: int = 0, *,
@@ -181,7 +185,16 @@ class SpendCap(Spend):
         self.measure_less = measure_less
         self.started_calls = calls
         self._reserved_usd = Decimal(0)
+        self._spent_usd = Decimal(str(spent_usd))
         self._lock = threading.Lock()
+
+    def _add_cost(self, cost: float) -> None:
+        self._spent_usd = self._settled_usd() + Decimal(str(cost))
+        self.spent_usd = float(self._spent_usd)
+
+    def _settled_usd(self) -> Decimal:
+        # Keep the float field available to callers, including callers who set it directly.
+        return self._spent_usd if self.spent_usd == float(self._spent_usd) else Decimal(str(self.spent_usd))
 
     def before_call(self, model: str, *, reserve: bool = True, reserve_usd: float = 0.0) -> None:
         """Refuse a call the limits forbid; with ``reserve`` (the default) take its call slot too.
@@ -210,7 +223,7 @@ class SpendCap(Spend):
             # Convert estimates before adding them so decimal-dollar equality stays admissible.
             estimate = Decimal(str(reserve_usd)) if reserve_usd > 0 and self.limit_usd is not None else Decimal(0)
             if estimate and self.limit_usd is not None and (
-                    Decimal(str(self.spent_usd)) + self._reserved_usd + estimate > Decimal(str(self.limit_usd))):
+                    self._settled_usd() + self._reserved_usd + estimate > Decimal(str(self.limit_usd))):
                 raise SpendCapReached(
                     f"spend cap would be passed: ${self.spent_usd:.2f} spent and ${self.reserved_usd:.2f} "
                     f"in flight, plus about ${reserve_usd:.2f} for the next call ({model}), is over "

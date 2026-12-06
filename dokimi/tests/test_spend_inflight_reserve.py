@@ -134,3 +134,16 @@ def test_failed_nested_call_releases_both_reservations():
     assert parent.reserved_usd == child.reserved_usd == 0
     child.before_call("m", reserve_usd=0.6)
     assert parent.reserved_usd == child.reserved_usd == 0.6
+
+
+def test_settled_cost_and_next_reservation_fit_the_cap_exactly():
+    cap = SpendCap(0.4)
+    for cost in (0.1, 0.2):
+        cap.before_call("m", reserve_usd=cost)
+        cap.record(_usage(cost), "m", reserve_usd=cost)
+    cap.before_call("m", reserve_usd=0.1)
+    assert cap.reserved_usd == 0.1
+    with pytest.raises(SpendCapReached):
+        cap.before_call("m", reserve_usd=0.00000000000000001)
+    cap.record(_usage(0.1), "m", reserve_usd=0.1)
+    assert cap.spent
