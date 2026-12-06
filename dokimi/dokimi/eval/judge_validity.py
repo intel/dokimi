@@ -539,8 +539,8 @@ def run_validity(
     noop: Dict[str, int] = {}
     variants = list(variants or DEGRADATIONS)
     by_arm: Dict[str, Dict[str, int]] = {}
-    built = _build(answers, noop, n_bases=n_bases, seed=seed, variants=variants, library=library,
-                   store=store, by_arm=by_arm)
+    built = build_validity_pairs(answers, noop, n_bases=n_bases, seed=seed, variants=variants,
+                                 library=library, store=store, by_arm=by_arm)
     pairs = built.pairs
     if store is not None:
         refuse_unpaired_arms(pairs, by_arm, "--bases", variants)
@@ -575,14 +575,14 @@ def attach_stored_context(pairs: List[Dict[str, Any]], store: Any) -> List[Dict[
 
 @dataclass(frozen=True)
 class Built:
-    """Output of :func:`_build`: the pairs, and how many answers had no stored material."""
+    """Output of :func:`build_validity_pairs`: the pairs, and how many answers had no stored material."""
 
     pairs: List[Dict[str, Any]]
     n_dropped: int = 0
 
 
-def _build(answers, noop, *, n_bases, seed, variants, library, store=None,
-           by_arm=None) -> Built:
+def build_validity_pairs(answers, noop, *, n_bases, seed, variants, library, store=None,
+                         by_arm=None) -> Built:
     dropped_from_pairs: Dict[str, int] = {}
     arms: Dict[str, Dict[str, int]] = by_arm if by_arm is not None else {}
     pairs = build_pairs(
