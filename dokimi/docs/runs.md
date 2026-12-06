@@ -405,8 +405,10 @@ saved baseline main -> 20261123T101500Z-1a2b3c4d; before: none
   and every artifact it lists: the plan, the result and the run's own artifacts. An artifact
   that carries the `run_id` but that `run.json` does not list (saved outside the directory) is
   left out and named (`left out: 1 artifact ...`), and so is any other file in the run directory
-  that `run.json` does not list, such as a report (`left out: 1 file in the run directory ...`).
-  It refuses, and writes nothing to stdout, a
+  that `run.json` does not list, such as a report (`left out: 1 file in the run directory ...`);
+  a directory in the run directory that cannot be listed is named the same way (`left out: 1
+  directory in the run directory that cannot be listed ...`), so a file in it is not silently
+  missing from that count. It refuses, and writes nothing to stdout, a
   run with no `run.json`, more than one, a run without exactly one plan and one result (the
   bundle is addressed by them), a listed file that is missing, is not a regular file or leads out
   of the run directory, anything an import would refuse (below), a `bundle.json` past its

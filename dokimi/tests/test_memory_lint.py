@@ -13,6 +13,7 @@ import pytest
 
 from dokimi.memory import MemoryStoreError, read_claude_memory
 from dokimi.memory.lint import lint
+from tests import deep_yaml
 
 
 def _entry(name: str, kind: str = "project", body: str = "fact") -> str:
@@ -62,7 +63,7 @@ def test_frontmatter_rules(mem):
 
 
 @pytest.mark.parametrize("value", ["modified: 2026-02-30", "x: !!float abc", "x: !!timestamp abc",
-                                   "x: " + "[" * 3000 + "]" * 3000])
+                                   "x: " + deep_yaml.CLOSED])
 def test_bad_frontmatter_value_is_a_finding_and_the_run_goes_on(mem, value):
     (mem / "b.md").write_text(f"---\nname: b\ndescription: d\ntype: project\n{value}\n---\n")
     (mem / "c.md").write_text(_entry("c"))

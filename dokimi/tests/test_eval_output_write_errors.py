@@ -77,7 +77,7 @@ def _stub_judge_commands(monkeypatch):
     monkeypatch.setattr(checklist, "checklist_jobs", lambda *a, **k: None)
     monkeypatch.setattr(checklist, "run_checklist", lambda *a, **k: _Report())
     monkeypatch.setattr(judge, "Judge", lambda **kw: types.SimpleNamespace(llm=None))
-    monkeypatch.setattr(judge_validity, "_build", lambda *a, **k: types.SimpleNamespace(pairs=[]))
+    monkeypatch.setattr(judge_validity, "build_validity_pairs", lambda *a, **k: types.SimpleNamespace(pairs=[]))
     monkeypatch.setattr(judge_wording, "run_wording", lambda *a, **k: _Report())
     monkeypatch.setattr(cross_judge, "CrossJudgeReport", _Report)
     monkeypatch.setattr(cross_judge, "scored_answers", lambda *a, **k: None)

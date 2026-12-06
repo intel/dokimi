@@ -17,7 +17,7 @@ from dokimi.questions.quality_analyzer import (
 # ---------------------------------------------------------------------------
 
 def _mock_llm(response: str):
-    return patch("dokimi.questions.quality_analyzer.llm_call", return_value=response)
+    return patch("dokimi.questions.quality_analyzer.llm_call_with_usage", return_value=(response, None))
 
 
 def test_classify_question_success():
@@ -48,7 +48,7 @@ def test_classify_question_strips_markdown_fence():
 
 
 def test_classify_question_llm_error_returns_default():
-    with patch("dokimi.questions.quality_analyzer.llm_call", side_effect=RuntimeError("boom")):
+    with patch("dokimi.questions.quality_analyzer.llm_call_with_usage", side_effect=RuntimeError("boom")):
         analyzer = QuestionQualityAnalyzer()
         result = analyzer.classify_question("Some question?", "oneTBB")
     assert result.difficulty == "intermediate"
@@ -93,7 +93,8 @@ def test_analyze_builds_report():
     ]
     responses = _make_classifications(specs)
     call_iter = iter(responses)
-    with patch("dokimi.questions.quality_analyzer.llm_call", side_effect=lambda *a, **kw: next(call_iter)):
+    with patch("dokimi.questions.quality_analyzer.llm_call_with_usage",
+               side_effect=lambda *a, **kw: (next(call_iter), None)):
         analyzer = QuestionQualityAnalyzer(concurrency=2)
         report = analyzer.analyze(questions, "oneTBB")
 

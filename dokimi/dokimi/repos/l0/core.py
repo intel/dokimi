@@ -23,7 +23,7 @@ from ..shell_split import substitution_end
 from ..source import GitTree, RepoTree, SourceError
 from . import branches, braces, own_repo, workflows
 from .config_paths import config_fail
-from .gitignore import GitIgnore, Rule
+from .gitignore import IGNORES_IT, GitIgnore, Rule, rule_of
 from .held import held_dirs
 from .identifiers import is_identifier
 from .markdown import PYTHON_LANGS, SHELL_LANGS, STARLARK_LANGS, Fence, split
@@ -112,10 +112,14 @@ class Claim:
     status: str
     why: str
     ctx: str = ""
+    gitignore: str = ""  # the rule that made it unresolved, as `.gitignore:1 (`.asv/`)`; empty when none did
 
     def to_dict(self) -> dict[str, Any]:
-        return {"file": self.file, "line": self.line, "kind": self.kind, "claim": self.claim,
-                "status": self.status, "why": self.why, "ctx": self.ctx[:200]}
+        out = {"file": self.file, "line": self.line, "kind": self.kind, "claim": self.claim,
+               "status": self.status, "why": self.why, "ctx": self.ctx[:200]}
+        if self.gitignore:
+            out["gitignore"] = self.gitignore
+        return out
 
 
 @dataclass
@@ -268,7 +272,7 @@ class Scan:
         return link[0] if link else None
 
     def add(self, file: str, line: int, kind: str, claim: str, status: str, why: str, ctx: str = "") -> None:
-        self.claims.append(Claim(file, line, kind, claim, status, why, ctx.strip()))
+        self.claims.append(Claim(file, line, kind, claim, status, why, ctx.strip(), rule_of(self.cached("gitignored", dict), why)))
 
     # ---------- generic checks ----------
     def resolve_path(self, file: str, raw: str, *, prose: bool = False, alt: bool = False) -> tuple[str, str] | None:
@@ -474,11 +478,11 @@ class Scan:
         ``paths`` are the files a glob names, or the path at each base it is tried from; any of them
         being ignored is enough.
         """
-        rule = next(filter(None, (self._ignored_by(p, is_dir) for p in paths)), None)
-        if rule is None:
+        if (rule := next(filter(None, (self._ignored_by(p, is_dir) for p in paths)), None)) is None:
             return status, why
-        return "unresolved", (f"{why}; {rule.source}:{rule.line} (`{rule.pattern}`) ignores it, "
-                              "so it is likely generated rather than tracked")
+        text = f"{rule.source}:{rule.line} (`{rule.pattern}`)"
+        self.cached("gitignored", dict)[reason := f"{why}; {text}{IGNORES_IT}"] = text
+        return "unresolved", reason
 
     def _ignored_by(self, path: str, is_dir: bool) -> Rule | None:
         """The rule that ignores ``path``, read as a directory too: without a trailing slash it may
