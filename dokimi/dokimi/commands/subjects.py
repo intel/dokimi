@@ -204,8 +204,15 @@ def _run_subject(run, descriptor, args: argparse.Namespace, *, baseline_arm: str
                 matrix_cells=str(matrix_path), out_dir=run_dir, out_json=rollup_json, out_md=rollup_md,
                 plugin_deltas=not args.no_plugin_deltas,
             )
-        finally:  # a stop in a later matrix cell keeps the cells saved before it measured and listed
-            _record_product(run, product, cells, arms, run_dir)
+        except BaseException as exc:  # a stop in a later matrix cell keeps the cells saved before it measured
+            try:  # and listed; a failure to record must not replace the error that ended the matrix
+                _record_product(run, product, cells, arms, run_dir)
+            except Exception as record_exc:  # noqa: BLE001 - reported below, and the error below is raised
+                msg = f"recording {product} also failed: {type(record_exc).__name__}: {record_exc}"
+                exc.add_note(msg)  # shown in a traceback
+                print(f"Error: {msg}", file=sys.stderr)  # shown for an InputError, which prints no traceback
+            raise
+        _record_product(run, product, cells, arms, run_dir)
         rollup = load_artifact("matrix_rollup", rollup_json)
         awareness_runs.append({
             "product": product,
