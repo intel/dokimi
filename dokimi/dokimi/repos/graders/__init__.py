@@ -47,6 +47,6 @@ def graders_digest() -> str:
 
     h = hashlib.sha256()
     for path in sorted(HOST_DIR.glob("*.py")):
-        h.update(f"{path.name}\0".encode())
+        h.update(f"{path.name}\0".encode(errors="surrogatepass"))
         h.update(hashlib.sha256(path.read_bytes()).digest())
     return h.hexdigest()

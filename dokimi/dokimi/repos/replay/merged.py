@@ -28,7 +28,7 @@ def need_utf8_paths(paths: list[str]) -> None:
     """:class:`Skip` when a path git gave is not UTF-8 (``os.fsdecode`` keeps its byte): ``task.json`` is UTF-8 text."""
     for path in paths:
         try:
-            path.encode()
+            path.encode(errors="strict")
         except UnicodeEncodeError:
             shown = os.fsencode(path).decode("utf-8", "backslashreplace")
             raise Skip(f"{shown} is not a UTF-8 file name, which task.json cannot hold") from None

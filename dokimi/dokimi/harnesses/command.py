@@ -165,8 +165,8 @@ class CommandHarness:
         metrics: dict[str, Any] = {
             "dry_run": False,
             "timeout_sec": timeout,
-            "stdout_bytes": len(stdout.encode("utf-8")),
-            "stderr_bytes": len(stderr.encode("utf-8")),
+            "stdout_bytes": len(stdout.encode("utf-8", errors="replace")),
+            "stderr_bytes": len(stderr.encode("utf-8", errors="replace")),
         }
         metrics.update(harbor_metrics)
         if timed_out:

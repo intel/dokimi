@@ -38,10 +38,8 @@ delivery scan
 eval judge agreement
 eval judge validate
 eval judge wording
-eval questions analyze
 eval questions generate
 eval questions refine
-eval questions review
 eval redteam
 eval score checklist
 eval score pairwise

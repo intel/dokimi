@@ -241,7 +241,9 @@ def _label(name: str, was: str, lower: bool = False) -> str:
     """The package ``name`` found at the start of a folded word, as its word ``was`` written: a name written with a
     look-alike character is its own package, and an ASCII name is not changed by what follows it."""
     spelled = was[:len(name)]
-    return spelled if not spelled.isascii() else name.lower() if lower else name
+    if not spelled.isascii():
+        return spelled.lower() if lower else spelled  # pip lowercases a name, whichever dash it is spelled with
+    return name.lower() if lower else name
 
 
 def _unpinned_pip(rest: str, raw: str | None = None) -> list[str]:

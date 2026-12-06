@@ -215,6 +215,46 @@ the first attempt and keep that directory for the rerun. The rerun can reuse
 cached answers for identical requests and marks them as replays. The original
 checkpoint stays available for inspection.
 
+### Repetitions: `--reps N`
+
+One run cannot tell an arm's effect from run-to-run noise. On one 10-question set a
+docs arm came out 5.6 points down at p 0.025 in one run, and 0.5 and 2.0 down in the
+next two. So the report of a single run never says `yes` or `no` under **Sig.**: it says
+`1 run` instead. To get a verdict, repeat the run:
+
+```bash
+python cli.py arms run --product oneTBB --questions "$QUESTIONS" \
+  --arm baseline,docs --judge --reps 3 --out results/arms/oneTBB.json
+```
+
+`--reps N` answers and judges the question set N times (N times the calls). Each
+repetition is a whole `arms.v1` run saved as `<out stem>.rep<k>.json` (with its
+`.rep<k>.md` report): the per-repetition files `eval headroom` reads. `--out` then holds
+an `arms_reps.v1` file pooling them, and `--out-md` its report. For each treatment arm
+against `--baseline-arm` it gives:
+
+- the mean delta of every repetition, and the **noise floor**: their spread (max - min);
+- whether every repetition moved the same way, and the share of questions whose deltas all
+  have one sign;
+- the paired sign-flip test over the **per-question means** (each question's score is
+  averaged over the repetitions first; the question is the unit, never question x rep),
+  corrected across the treatment arms with `--correction`;
+- a verdict: `differs` (significant, the same sign in every repetition and in the pooled
+  delta, and larger than the noise floor), `within_noise` (a repetition disagrees in sign
+  with the others or with the pooled delta, or the delta is no larger than the floor),
+  `not_significant`, or `inconclusive` (fewer than two repetitions measured the comparison).
+
+Questions with `expected_outcome: ask` are graded on their own rubric and are not pooled;
+their results stay in the per-repetition files. Each repetition file's `judge_metrics` holds
+that repetition's own judge calls, tokens and cost.
+
+A pinned `--seed` is advanced by one per repetition (recorded in each run's `run_config`),
+so the repetitions are not the same sample. `--reps` above 1 is refused without `--judge`
+(nothing would be scored), while `DOKIMI_RESPONSE_CACHE` is set (every repetition would
+replay the first), and when `<out stem>.rep<k>.json` or `<md stem>.rep<k>.md` files from an
+earlier run exist (remove them or pick another `--out`). A repetition that
+stops is saved and the command exits 1 without pooling.
+
 Example Caveman plugin cell:
 
 ```bash

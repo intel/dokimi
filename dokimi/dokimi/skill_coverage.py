@@ -102,7 +102,7 @@ def read_skill(path: Path) -> SkillDoc:
         raise ValueError(f"{target}: {len(text)} characters, over the {MAX_SKILL_CHARS} one mapping call takes")
     name = target.resolve().parent.name if target.name == "SKILL.md" else target.stem
     return SkillDoc(path=str(target), name=name, text=text,
-                    sha256=hashlib.sha256(text.encode("utf-8")).hexdigest())
+                    sha256=hashlib.sha256(text.encode("utf-8", errors="surrogatepass")).hexdigest())
 
 
 def _evals_checks(root: Path) -> list[tuple[str, str, str]]:

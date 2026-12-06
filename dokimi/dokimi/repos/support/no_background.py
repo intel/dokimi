@@ -69,7 +69,7 @@ def main() -> int:
         return 0
     log = os.environ.get("DOKIMI_HOOK_LOG")
     if log:
-        with open(log, "a", encoding="utf-8") as f:
+        with open(log, "a", encoding="utf-8", errors="replace") as f:
             f.write(json.dumps({"denied": bad, "command": str(tool_input.get("command", ""))[:500]}) + "\n")
     print(f"Background commands are disabled in this environment ({bad}). Run the command in the "
           "foreground; long builds are fine, the tool timeout can be raised with the timeout parameter.",
