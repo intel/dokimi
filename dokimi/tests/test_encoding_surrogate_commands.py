@@ -162,3 +162,13 @@ def test_repo_run_ends_the_profile_refusal_with_a_cross_and_exit_1_before_any_ha
              "--harness", str(path), "--bin", str(tmp_path / "no-such-bin"), "--out-dir", str(tmp_path / "out"))
     assert exit_info.code == 1
     assert f"✗ {path}: config_files/x.json is not valid UTF-8 text" in capsys.readouterr().err
+
+
+def test_a_draft_task_of_a_need_with_a_lone_surrogate_writes_a_question_mark(tmp_path):
+    """`eval tasks propose` writes its drafts with errors="replace" (the encoding check, #1619)."""
+    from dokimi.agent_run.authoring import propose
+
+    graph = {"artifact_name": "fixture", "nodes": [{"id": "n1", "text": "bad \ud800 text", "path_class": "core"}]}
+    drafts = propose(graph, [], tmp_path / "drafts", "Diagnose")
+    assert (tmp_path / "drafts" / "usage-001" / "instruction.md").read_text(encoding="utf-8").endswith("bad ? text\n")
+    assert [draft["need"] for draft in drafts] == ["n1"]

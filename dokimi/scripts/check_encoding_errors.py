@@ -11,9 +11,9 @@ traceback and exit 5. This walks every ``*.py`` under the package and flags:
 * ``.encode()`` and ``.encode(<utf-8>)`` with no ``errors`` (a second positional argument or
   ``errors=``), where ``<utf-8>`` is a string literal Python reads as UTF-8 (``"utf-8"``,
   ``"utf8"``, ``"UTF-8"``, ``'utf_8'``), positional or ``encoding=``;
-* ``.write_text(...)`` with ``encoding=<utf-8>`` and no ``errors``;
+* ``.write_text(...)`` with ``encoding=<utf-8>`` and no ``errors``, or ``errors=None``, which selects strict;
 * ``open(...)``, ``io.open(...)`` and ``<path>.open(...)`` with a mode that writes (``w``, ``a``, ``x``
-  or ``+``, positional or ``mode=``), ``encoding=<utf-8>`` and no ``errors``.
+  or ``+``, positional or ``mode=``), ``encoding=<utf-8>`` and no ``errors``, or ``errors=None``.
 
 Name the handler by use:
 
@@ -75,6 +75,12 @@ def _arg(call: ast.Call, index: int, name: str) -> ast.expr | None:
     return None
 
 
+def _no_handler(call: ast.Call, index: int) -> bool:
+    """True when ``errors`` is omitted or a literal ``None``, which both select strict encoding."""
+    node = _arg(call, index, "errors")
+    return node is None or (isinstance(node, ast.Constant) and node.value is None)
+
+
 def _unpacked(call: ast.Call) -> ast.Call | None:
     """The call with each literal ``*(a, b)`` and ``**{"k": v}`` written out; None when a pack is not a literal."""
     args: list[ast.expr] = []
@@ -113,7 +119,7 @@ def _flagged(call: ast.Call) -> bool:
             encoding = _arg(call, 0, "encoding")
             return encoding is None or _is_utf8(encoding)
         if func.attr == "write_text":
-            return _is_utf8(_arg(call, 1, "encoding")) and _arg(call, 2, "errors") is None
+            return _is_utf8(_arg(call, 1, "encoding")) and _no_handler(call, 2)
         if func.attr == "open":
             builtin_layout = isinstance(func.value, ast.Name) and func.value.id == "io"
             return _open_flagged(call, builtin_layout)
@@ -129,7 +135,7 @@ def _open_flagged(call: ast.Call, builtin_layout: bool) -> bool:
     return (
         _is_write_mode(_arg(call, 1 - shift, "mode"))
         and _is_utf8(_arg(call, 3 - shift, "encoding"))
-        and _arg(call, 4 - shift, "errors") is None
+        and _no_handler(call, 4 - shift)
     )
 
 

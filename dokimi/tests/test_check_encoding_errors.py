@@ -36,6 +36,11 @@ FLAGGED = [
     'path.write_text(text, encoding="utf-8", **{"newline": "\\n"})',
     'path.write_text(text, *("utf-8",))',
     'open(path, *["w"], encoding="utf-8")',
+    'path.write_text(text, encoding="utf-8", errors=None)',
+    'path.write_text(text, "utf-8", None)',
+    'open(path, "w", encoding="utf-8", errors=None)',
+    'path.open("w", -1, "utf-8", None)',
+    'path.open("w", encoding="utf-8", errors=None)',
 ]
 
 PASSING = [
