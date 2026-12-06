@@ -17,6 +17,7 @@ import pytest
 from dokimi.cli import build_parser
 from dokimi.commands import benchmark
 from dokimi.orchestrator.pipeline import EvaluationPipeline
+from dokimi.orchestrator.pipeline_settings import EvaluationSettings
 from dokimi.registry import ProductEntry
 from tests.cli_refusal import refusal
 
@@ -157,12 +158,12 @@ def test_questions_root_is_forwarded_to_every_run(monkeypatch, tmp_path):
 
 
 def test_questions_root_reaches_the_pipeline(monkeypatch, tmp_path):
-    """--questions-root ends up as EvaluationPipeline(questions_root=...)."""
+    """--questions-root ends up as EvaluationSettings(questions_root=...)."""
     seen: dict[str, object] = {}
 
     class FakePipeline:
-        def __init__(self, **kwargs):
-            seen.update(kwargs)
+        def __init__(self, settings):
+            seen.update(vars(settings))
 
         def run(self, concurrency=5):
             return {}
@@ -622,10 +623,10 @@ def test_bare_run_with_cached_questions_says_it_reuses_them(tmp_path, caplog, fo
     (out / "questions" / "demo.json").write_text(json.dumps({"questions": [{"id": "old", "question": "Q?"}]}), encoding="utf-8")
 
     with caplog.at_level(logging.INFO):
-        EvaluationPipeline(
+        EvaluationPipeline(settings=EvaluationSettings(
             product="DemoProduct", product_key="demo", output_dir=out,
             description="A demo product", force_regen=force_regen,
-        )
+        ))
 
     assert ("questions will be generated" not in caplog.text) is reused
     assert ("reusing the questions cached" in caplog.text) is reused

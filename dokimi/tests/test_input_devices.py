@@ -21,6 +21,7 @@ from dokimi import cli
 from dokimi.commands import benchmark
 from dokimi.commands.inputs import read_text_or_exit
 from dokimi.orchestrator.pipeline import EvaluationPipeline
+from dokimi.orchestrator.pipeline_settings import EvaluationSettings
 from dokimi.registry import ProductEntry
 from dokimi.files import InputError, read_json_input, refuse_device
 
@@ -122,12 +123,12 @@ def test_arms_questions_loader_refuses_a_device_with_its_flag_name():
 
 def test_the_pipeline_refuses_a_device_as_questions_from(tmp_path):
     with pytest.raises(InputError, match=r"^--questions-from /dev/null: not a file$"):
-        EvaluationPipeline(product="Demo", output_dir=tmp_path / "out", description="d", questions_from=DEVICE)
+        EvaluationPipeline(settings=EvaluationSettings(product="Demo", output_dir=tmp_path / "out", description="d", questions_from=DEVICE))
 
 
 def test_the_custom_set_loader_refuses_a_device_set_after_construction(tmp_path):
     """The Python API can point ``custom_questions_path`` at a device after the constructor's check."""
-    pipeline = EvaluationPipeline(product="Demo", output_dir=tmp_path / "out", description="d")
+    pipeline = EvaluationPipeline(settings=EvaluationSettings(product="Demo", output_dir=tmp_path / "out", description="d"))
     pipeline.custom_questions_path = Path(DEVICE)
     with pytest.raises(InputError, match=r"^--questions /dev/null: not a file$"):
         pipeline._load_custom_questions()

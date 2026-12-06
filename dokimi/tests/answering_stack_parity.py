@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from dokimi import llm
+from dokimi.orchestrator.pipeline_settings import EvaluationSettings
 
 PRODUCT = "fixture-lib"
 PRODUCT_KEY = "fixture-lib"
@@ -271,7 +272,7 @@ def run_stack_p(
     answer_with_canned_reply(provider_calls)
     judge_inputs = install_judge_spy(monkeypatch)
 
-    pipe = pipeline_mod.EvaluationPipeline(
+    pipe = pipeline_mod.EvaluationPipeline(settings=EvaluationSettings(
         product=PRODUCT,
         output_dir=tmp_path,
         description=DESCRIPTION,
@@ -285,7 +286,7 @@ def run_stack_p(
         product_key=PRODUCT_KEY,
         registry=registry,
         judge_placeholder=judge_placeholder,
-    )
+    ))
     qs = QUESTIONS if questions is None else questions
     mark = len(provider_calls.calls)
     arms = pipe._generate_answers(qs, concurrency=1)

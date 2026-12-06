@@ -11,11 +11,8 @@ from pathlib import Path
 
 import pytest
 
-from dokimi.orchestrator.pipeline import (
-    EvaluationPipeline,
-    compute_question_set_hash,
-    load_questions_payload,
-)
+from dokimi.orchestrator.pipeline import EvaluationPipeline, compute_question_set_hash, load_questions_payload
+from dokimi.orchestrator.pipeline_settings import EvaluationSettings
 
 
 def _write_json(path: Path, data: object) -> None:
@@ -68,11 +65,11 @@ def test_cached_questions_skip_generation_and_get_question_set_id(tmp_path, monk
     _write_json(output_dir / "personas" / "oneTBB.json", {"personas": []})
     _write_json(output_dir / "questions" / "oneTBB.json", {"questions": questions})
 
-    pipeline = EvaluationPipeline(
+    pipeline = EvaluationPipeline(settings=EvaluationSettings(
         product="oneTBB",
         output_dir=output_dir,
         description="Threading Building Blocks",
-    )
+    ))
     result = pipeline.run(concurrency=1)
 
     expected_hash = compute_question_set_hash(questions)
@@ -96,12 +93,12 @@ def test_questions_from_directory_is_reused_and_normalized(tmp_path, monkeypatch
     _write_json(output_dir / "personas" / "oneTBB.json", {"personas": []})
     source_bytes = (source_dir / "questions" / "oneTBB.json").read_bytes()
 
-    pipeline = EvaluationPipeline(
+    pipeline = EvaluationPipeline(settings=EvaluationSettings(
         product="oneTBB",
         output_dir=output_dir,
         description="Threading Building Blocks",
         questions_from=source_dir,
-    )
+    ))
     result = pipeline.run(concurrency=1)
 
     # The id is stamped on this run's copy; the source set is read, never written.
@@ -127,13 +124,13 @@ def test_questions_from_directory_uses_product_key_when_provided(tmp_path, monke
     _write_json(source_dir / "questions" / "onetbb.json", questions)
     _write_json(output_dir / "personas" / "onetbb.json", {"personas": []})
 
-    pipeline = EvaluationPipeline(
+    pipeline = EvaluationPipeline(settings=EvaluationSettings(
         product="oneTBB",
         product_key="onetbb",
         output_dir=output_dir,
         description="Threading Building Blocks",
         questions_from=source_dir,
-    )
+    ))
     result = pipeline.run(concurrency=1)
 
     saved = json.loads((output_dir / "questions" / "onetbb.json").read_text())
@@ -150,13 +147,13 @@ def test_auto_golden_discovery_uses_product_key(tmp_path):
     # A set named after the display name must not be picked up instead.
     _write_json(questions_root / "demoproduct_golden.json", {"questions": []})
 
-    pipeline = EvaluationPipeline(
+    pipeline = EvaluationPipeline(settings=EvaluationSettings(
         product="DemoProduct",
         product_key="demo",
         output_dir=tmp_path / "out",
         description="A demo product",
         questions_root=questions_root,
-    )
+    ))
 
     assert pipeline.custom_questions_path is not None
     assert pipeline.custom_questions_path.name == "demo_golden.json"
@@ -168,13 +165,13 @@ def test_missing_golden_set_under_questions_root_warns(tmp_path, caplog):
     questions_root.mkdir()
 
     with caplog.at_level(logging.WARNING):
-        pipeline = EvaluationPipeline(
+        pipeline = EvaluationPipeline(settings=EvaluationSettings(
             product="DemoProduct",
             product_key="demo",
             output_dir=tmp_path / "out",
             description="A demo product",
             questions_root=questions_root,
-        )
+        ))
 
     assert pipeline.custom_questions_path is None
     assert "has no golden set for demo" in caplog.text
@@ -188,12 +185,12 @@ def test_no_questions_root_means_no_golden_set(tmp_path, caplog):
     incomparable, so it must say so and name the flag.
     """
     with caplog.at_level(logging.WARNING):
-        pipeline = EvaluationPipeline(
+        pipeline = EvaluationPipeline(settings=EvaluationSettings(
             product="DemoProduct",
             product_key="demo",
             output_dir=tmp_path / "out",
             description="A demo product",
-        )
+        ))
 
     assert pipeline.custom_questions_path is None
     assert pipeline.questions_root is None
@@ -209,14 +206,14 @@ def test_custom_questions_path_wins_over_questions_root(tmp_path):
     explicit = tmp_path / "explicit.json"
     _write_json(explicit, {"questions": []})
 
-    pipeline = EvaluationPipeline(
+    pipeline = EvaluationPipeline(settings=EvaluationSettings(
         product="DemoProduct",
         product_key="demo",
         output_dir=tmp_path / "out",
         description="A demo product",
         custom_questions_path=explicit,
         questions_root=questions_root,
-    )
+    ))
 
     assert pipeline.custom_questions_path == explicit
 
@@ -228,8 +225,8 @@ def test_evaluate_command_forwards_questions_root(tmp_path, monkeypatch):
     seen: dict[str, object] = {}
 
     class FakePipeline:
-        def __init__(self, **kwargs):
-            seen.update(kwargs)
+        def __init__(self, settings):
+            seen.update(vars(settings))
 
         def run(self, concurrency=5):
             return {
@@ -283,12 +280,12 @@ def test_questions_from_wins_over_cache(tmp_path, monkeypatch):
     _write_json(output_dir / "personas" / "oneTBB.json", {"personas": []})
     _write_json(output_dir / "questions" / "oneTBB.json", cached_questions)
 
-    pipeline = EvaluationPipeline(
+    pipeline = EvaluationPipeline(settings=EvaluationSettings(
         product="oneTBB",
         output_dir=output_dir,
         description="Threading Building Blocks",
         questions_from=external_dir,
-    )
+    ))
     pipeline.run(concurrency=1)
 
     # Verify external set was used, not cache
@@ -318,12 +315,12 @@ def test_relative_questions_from_path_not_confused_with_output(tmp_path, monkeyp
         os.chdir(tmp_path)
         (tmp_path / "sub").mkdir()
         # The same directory, spelled two ways: only a resolved comparison sees one path
-        pipeline = EvaluationPipeline(
+        pipeline = EvaluationPipeline(settings=EvaluationSettings(
             product="oneTBB",
             output_dir=Path("shared"),
             description="Threading Building Blocks",
             questions_from=Path("sub/../shared"),
-        )
+        ))
         pipeline.run(concurrency=1)
 
         # External input files (--questions-from) are never written, even if they're the output path
@@ -380,13 +377,13 @@ def test_same_path_force_regen_merge_persists_merged_set(tmp_path, monkeypatch):
     monkeypatch.setattr(EvaluationPipeline, "_evaluate_answers", evaluate_answers)
     monkeypatch.setattr(EvaluationPipeline, "_generate_report", generate_report)
 
-    pipeline = EvaluationPipeline(
+    pipeline = EvaluationPipeline(settings=EvaluationSettings(
         product="oneTBB",
         output_dir=tmp_path,
         description="Threading Building Blocks",
         custom_questions_path=custom_file,
         force_regen=True,
-    )
+    ))
     pipeline.run(concurrency=1)
 
     # The merged set (g1 + c1) should be saved with question_set_id
@@ -452,13 +449,13 @@ def test_same_path_force_regen_preserves_source_types(tmp_path, monkeypatch):
     monkeypatch.setattr(EvaluationPipeline, "_generate_report", generate_report)
 
     # Run 1: force_regen with custom input at same path
-    pipeline1 = EvaluationPipeline(
+    pipeline1 = EvaluationPipeline(settings=EvaluationSettings(
         product="oneTBB",
         output_dir=tmp_path,
         description="Threading Building Blocks",
         custom_questions_path=custom_file,
         force_regen=True,
-    )
+    ))
     pipeline1.run(concurrency=1)
 
     saved1 = json.loads(custom_file.read_text())
@@ -466,13 +463,13 @@ def test_same_path_force_regen_preserves_source_types(tmp_path, monkeypatch):
     assert {q.get("source_type") for q in saved1["questions"]} == {"generated", "manual"}
 
     # Run 2: force_regen again; g1 should still be "generated", not downgraded to "manual"
-    pipeline2 = EvaluationPipeline(
+    pipeline2 = EvaluationPipeline(settings=EvaluationSettings(
         product="oneTBB",
         output_dir=tmp_path,
         description="Threading Building Blocks",
         custom_questions_path=custom_file,
         force_regen=True,
-    )
+    ))
     pipeline2.run(concurrency=1)
 
     saved2 = json.loads(custom_file.read_text())
@@ -529,13 +526,13 @@ def test_same_path_force_regen_with_empty_generation_leaves_input_unchanged(tmp_
     monkeypatch.setattr(EvaluationPipeline, "_evaluate_answers", evaluate_answers)
     monkeypatch.setattr(EvaluationPipeline, "_generate_report", generate_report)
 
-    pipeline = EvaluationPipeline(
+    pipeline = EvaluationPipeline(settings=EvaluationSettings(
         product="oneTBB",
         output_dir=tmp_path,
         description="Threading Building Blocks",
         custom_questions_path=custom_file,
         force_regen=True,
-    )
+    ))
     pipeline.run(concurrency=1)
 
     # Input file must not be rewritten (no generated questions to merge)
@@ -555,11 +552,11 @@ def test_generation_returning_empty_question_fails_before_answers(tmp_path, monk
     monkeypatch.setattr(EvaluationPipeline, "_discover_personas", stub_discover)
     monkeypatch.setattr(EvaluationPipeline, "_generate_questions", stub_generate)
 
-    pipeline = EvaluationPipeline(
+    pipeline = EvaluationPipeline(settings=EvaluationSettings(
         product="oneTBB",
         output_dir=tmp_path,
         description="Threading Building Blocks",
-    )
+    ))
 
     # Should raise ArtifactValidationError before generating answers
     with pytest.raises(Exception, match="should be non-empty"):
@@ -578,12 +575,12 @@ def test_cached_resume_with_custom_input_at_same_path_leaves_input_unchanged(tmp
     _write_json(tmp_path / "personas" / "oneTBB.json", {"personas": []})
 
     # Use the cache file as custom_questions_path (same location)
-    pipeline = EvaluationPipeline(
+    pipeline = EvaluationPipeline(settings=EvaluationSettings(
         product="oneTBB",
         output_dir=tmp_path,
         description="Threading Building Blocks",
         custom_questions_path=cache_file,
-    )
+    ))
     pipeline.run(concurrency=1)
 
     # The input file must not be rewritten (same bytes)
@@ -641,13 +638,13 @@ def test_same_path_force_regen_with_deduped_generation_leaves_input_unchanged(tm
     monkeypatch.setattr(EvaluationPipeline, "_evaluate_answers", evaluate_answers)
     monkeypatch.setattr(EvaluationPipeline, "_generate_report", generate_report)
 
-    pipeline = EvaluationPipeline(
+    pipeline = EvaluationPipeline(settings=EvaluationSettings(
         product="oneTBB",
         output_dir=tmp_path,
         description="Threading Building Blocks",
         custom_questions_path=custom_file,
         force_regen=True,
-    )
+    ))
     pipeline.run(concurrency=1)
 
     # Input file must not be rewritten (no generated questions to merge)
@@ -664,13 +661,13 @@ def _stub_regen_steps(monkeypatch: pytest.MonkeyPatch, generated: list[dict]) ->
 
 
 def _own_output_pipeline(tmp_path: Path) -> EvaluationPipeline:
-    return EvaluationPipeline(
+    return EvaluationPipeline(settings=EvaluationSettings(
         product="oneTBB",
         output_dir=tmp_path,
         description="Threading Building Blocks",
         custom_questions_path=tmp_path / "questions" / "oneTBB.json",
         force_regen=True,
-    )
+    ))
 
 
 def test_a_stubbed_merge_that_returns_the_custom_set_does_not_write_it(tmp_path, monkeypatch):
@@ -710,9 +707,9 @@ def test_a_custom_set_elsewhere_is_still_tagged_manual(tmp_path, monkeypatch):
     _write_json(custom_file, [{"id": "c1", "question": "Custom?", "source_type": "generated"}])
     _stub_regen_steps(monkeypatch, [])
 
-    pipeline = EvaluationPipeline(product="oneTBB", output_dir=tmp_path / "run",
+    pipeline = EvaluationPipeline(settings=EvaluationSettings(product="oneTBB", output_dir=tmp_path / "run",
                                   description="Threading Building Blocks",
-                                  custom_questions_path=custom_file, force_regen=True)
+                                  custom_questions_path=custom_file, force_regen=True))
     pipeline.run(concurrency=1)
 
     saved = json.loads((tmp_path / "run" / "questions" / "oneTBB.json").read_text())
@@ -772,13 +769,13 @@ def test_two_runs_on_one_questions_root_answer_the_same_questions(tmp_path, monk
     for run in ("run_a", "run_b"):
         output_dir = tmp_path / run
         _write_json(output_dir / "personas" / "demo.json", {"personas": []})
-        EvaluationPipeline(
+        EvaluationPipeline(settings=EvaluationSettings(
             product="DemoProduct",
             product_key="demo",
             output_dir=output_dir,
             description="A demo product",
             questions_root=questions_root,
-        ).run(concurrency=1)
+        )).run(concurrency=1)
 
     assert answered == [["g1", "g2"], ["g1", "g2"]]
 
@@ -790,13 +787,13 @@ def test_empty_golden_set_fails_the_run_and_writes_no_cache(tmp_path, monkeypatc
     output_dir = tmp_path / "out"
     _write_json(output_dir / "personas" / "demo.json", {"personas": []})
     _stub_expensive_steps(monkeypatch)
-    pipeline = EvaluationPipeline(
+    pipeline = EvaluationPipeline(settings=EvaluationSettings(
         product="DemoProduct",
         product_key="demo",
         output_dir=output_dir,
         description="A demo product",
         questions_root=questions_root,
-    )
+    ))
 
     with pytest.raises(ValueError, match="Golden set is empty"):
         pipeline.run(concurrency=1)
@@ -823,14 +820,14 @@ def test_cached_set_wins_over_questions_root_until_force_regen(tmp_path, monkeyp
     monkeypatch.setattr(EvaluationPipeline, "_generate_report", lambda self, e, q: "report")
 
     for force_regen in (False, True):
-        EvaluationPipeline(
+        EvaluationPipeline(settings=EvaluationSettings(
             product="DemoProduct",
             product_key="demo",
             output_dir=output_dir,
             description="A demo product",
             questions_root=questions_root,
             force_regen=force_regen,
-        ).run(concurrency=1)
+        )).run(concurrency=1)
 
     assert answered == [["old"], ["g1"]]
 
@@ -841,13 +838,13 @@ def test_questions_from_does_not_warn_that_questions_are_generated(tmp_path, cap
     _write_json(source_dir / "questions" / "demo.json", [{"id": "q1", "question": "Q?"}])
 
     with caplog.at_level(logging.WARNING):
-        EvaluationPipeline(
+        EvaluationPipeline(settings=EvaluationSettings(
             product="DemoProduct",
             product_key="demo",
             output_dir=tmp_path / "out",
             description="A demo product",
             questions_from=source_dir,
-        )
+        ))
 
     assert "questions will be generated" not in caplog.text
 
@@ -870,13 +867,13 @@ def test_cached_questions_differing_from_golden_warns(tmp_path, monkeypatch, cap
     ])
 
     with caplog.at_level(logging.WARNING):
-        pipeline = EvaluationPipeline(
+        pipeline = EvaluationPipeline(settings=EvaluationSettings(
             product="DemoProduct",
             product_key="demo",
             output_dir=output_dir,
             description="A demo product",
             questions_root=questions_root,
-        )
+        ))
         pipeline.run(concurrency=1)
 
     assert "cached question set" in caplog.text
@@ -900,13 +897,13 @@ def test_golden_pinned_run_skips_persona_discovery(tmp_path, monkeypatch):
 
     monkeypatch.setattr(EvaluationPipeline, "_discover_personas", track_discover_personas)
 
-    pipeline = EvaluationPipeline(
+    pipeline = EvaluationPipeline(settings=EvaluationSettings(
         product="DemoProduct",
         product_key="demo",
         output_dir=output_dir,
         description="A demo product",
         questions_root=questions_root,
-    )
+    ))
     result = pipeline.run(concurrency=1)
 
     assert not discover_personas_called, "persona discovery should not have been called"
@@ -922,8 +919,8 @@ def test_a_pinned_run_records_its_golden_source_and_question_path(tmp_path, monk
     golden = questions_root / "demo_golden.json"
     _write_json(golden, [{"id": "g1", "question": "Q1?"}, {"id": "g2", "question": "Q2?"}])
 
-    pipeline = EvaluationPipeline(product="DemoProduct", product_key="demo", output_dir=tmp_path / "out",
-                                  description="A demo product", questions_root=questions_root)
+    pipeline = EvaluationPipeline(settings=EvaluationSettings(product="DemoProduct", product_key="demo", output_dir=tmp_path / "out",
+                                  description="A demo product", questions_root=questions_root))
     steps = pipeline.run(concurrency=1)["steps"]
 
     assert steps["questions_generated"] == {"count": 2, "golden_source": str(golden)}
@@ -947,13 +944,13 @@ def test_questions_from_run_skips_persona_discovery(tmp_path, monkeypatch):
 
     monkeypatch.setattr(EvaluationPipeline, "_discover_personas", track_discover_personas)
 
-    pipeline = EvaluationPipeline(
+    pipeline = EvaluationPipeline(settings=EvaluationSettings(
         product="DemoProduct",
         product_key="demo",
         output_dir=output_dir,
         description="A demo product",
         questions_from=source_dir,
-    )
+    ))
     result = pipeline.run(concurrency=1)
 
     assert not discover_personas_called, "persona discovery should not have been called"
@@ -969,14 +966,14 @@ def test_questions_from_with_root_ignores_root(tmp_path, caplog):
     _write_json(questions_root / "demo_golden.json", [{"id": "g1", "question": "Golden?"}])
 
     with caplog.at_level(logging.WARNING):
-        pipeline = EvaluationPipeline(
+        pipeline = EvaluationPipeline(settings=EvaluationSettings(
             product="DemoProduct",
             product_key="demo",
             output_dir=output_dir,
             description="A demo product",
             questions_from=source_dir,
             questions_root=questions_root,
-        )
+        ))
 
     # golden_pinned should be False and external_questions_path should be set
     assert pipeline.golden_pinned is False
@@ -1018,14 +1015,14 @@ def test_custom_questions_path_with_root(tmp_path, monkeypatch):
     monkeypatch.setattr(EvaluationPipeline, "_evaluate_answers", evaluate_answers)
     monkeypatch.setattr(EvaluationPipeline, "_generate_report", generate_report)
 
-    pipeline = EvaluationPipeline(
+    pipeline = EvaluationPipeline(settings=EvaluationSettings(
         product="DemoProduct",
         product_key="demo",
         output_dir=output_dir,
         description="A demo product",
         custom_questions_path=custom_q,
         questions_root=questions_root,
-    )
+    ))
 
     # custom_questions_path is set, but golden_pinned stays False (explicit custom != auto-golden)
     assert pipeline.custom_questions_path == custom_q
@@ -1052,10 +1049,10 @@ def _golden_run(tmp_path, golden, cached, *, raw=False, custom=False):
     if cached is not None:
         _write_json(out / "questions" / "demo.json", cached)
     kwargs = {"custom_questions_path": root / "demo_golden.json"} if custom else {"questions_root": root}
-    return EvaluationPipeline(
+    return EvaluationPipeline(settings=EvaluationSettings(
         product="DemoProduct", product_key="demo", output_dir=out,
         description="A demo product", **kwargs,
-    ).run(concurrency=1)
+    )).run(concurrency=1)
 
 
 @pytest.mark.parametrize("golden,raw", [(["just a string"], False), ('{"questions": [', True)])
@@ -1213,10 +1210,10 @@ def test_a_relative_own_output_path_keeps_source_types(tmp_path, monkeypatch):
     old = os.getcwd()
     try:
         os.chdir(tmp_path)
-        EvaluationPipeline(product="oneTBB", output_dir=Path("."),
+        EvaluationPipeline(settings=EvaluationSettings(product="oneTBB", output_dir=Path("."),
                            description="Threading Building Blocks",
                            custom_questions_path=Path("sub/../questions/oneTBB.json"),
-                           force_regen=True).run(concurrency=1)
+                           force_regen=True)).run(concurrency=1)
     finally:
         os.chdir(old)
     by_id = {q["id"]: q for q in json.loads(custom_file.read_text())["questions"]}

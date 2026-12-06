@@ -13,14 +13,13 @@ from pathlib import Path
 from dokimi.artifacts import save_artifact
 from dokimi.atomic_write import write_bytes_in_place_or_atomic
 from dokimi.process_io import text_file_bytes
-from dokimi.defaults import (DEFAULT_ANSWER_MODEL, DEFAULT_ANSWER_PROVIDER, DEFAULT_JUDGE_MODEL, DEFAULT_JUDGE_PROVIDER,
-                             DEFAULT_RETRIEVAL_TOP_K)
 from dokimi.eval.stats import paired_summary
 from dokimi.mcp.factory import create_doc_source_client, require_local_doc_source, resolve_library_id_for_product
 from dokimi.orchestrator.arm_answering import Checkpoint, PipelineArms
 from dokimi.files import InputError, read_json_input, refuse_device
 from dokimi.digest import key_bytes
 
+from dokimi.orchestrator.pipeline_settings import EvaluationSettings
 from dokimi.orchestrator.question_source import warn_unpinned_questions
 from dokimi.orchestrator.question_sets import (
     compute_question_set_hash, load_questions_payload, resolve_questions_from_path)
@@ -98,118 +97,51 @@ class EvaluationPipeline:
     6. Generate report
     """
     
-    def __init__(
-        self,
-        product: str,
-        output_dir: Path,
-        repo: Optional[str] = None,
-        description: Optional[str] = None,
-        custom_questions_path: Optional[Path] = None,
-        model: str = DEFAULT_ANSWER_MODEL,
-        provider: str = DEFAULT_ANSWER_PROVIDER,
-        judge_model: str = DEFAULT_JUDGE_MODEL,
-        judge_provider: str = DEFAULT_JUDGE_PROVIDER,
-        judge_temperature: Optional[float] = None,
-        personas_count: int = 5,
-        questions_per_topic: int = 2,
-        top_k: int = DEFAULT_RETRIEVAL_TOP_K,
-        rerank_threshold: float = 0.3,
-        debug_retrieval: bool = False,
-        doc_source: str = "context7",
-        context7_id: Optional[str] = None,
-        max_tokens_per_question: int = 4000,
-        force_regen: bool = False,
-        questions_from: Optional[Path] = None,
-        product_key: Optional[str] = None,
-        questions_root: Optional[Path] = None,
-        registry: Optional[Any] = None,
-        judge_placeholder: bool = False,
-        checkpoint: Optional[Callable[[Path], Checkpoint]] = None,
-    ):
+    def __init__(self, settings: EvaluationSettings):
         """
-        Initialize pipeline.
+        Initialize pipeline from the run's inputs.
 
-        Args:
-            product: Product name (e.g., "oneDNN")
-            output_dir: Base directory for outputs
-            repo: GitHub repo (e.g., "oneapi-src/oneDNN").  Optional — when
-                omitted, ``description`` must be provided so the LLM can
-                generate personas without GitHub data.
-            description: Plain-text description of the product.  Used as the
-                sole signal for persona generation when ``repo`` is not given.
-                Also useful to supplement GitHub data.
-            custom_questions_path: Optional path to manual questions JSON
-            model: LLM model for generation/answering
-            provider: Provider for generation/answering
-            judge_model: LLM model for evaluation
-            judge_provider: Provider for evaluation
-            judge_temperature: Optional judge sampling temperature; unset leaves
-                the provider default
-            personas_count: Target number of personas
-            questions_per_topic: Questions per topic per persona
-            top_k: Docs to retrieve before reranking
-            rerank_threshold: Min relevance score
-            debug_retrieval: Include retrieval metadata
-            doc_source: Documentation source descriptor — 'context7' (default),
-                'local:<path>', or 'url:<url>'
-            context7_id: Explicit Context7 library ID (e.g., 'intel/mkl-dnn').
-                Overrides the auto-resolved ID when doc_source is 'context7'.
-            questions_from: Reuse an existing question set (file, or a run
-                directory holding questions/<product_key>.json).
-            product_key: Registry key used for output file names and golden
-                question-set lookup (defaults to ``product``).
-            questions_root: Directory holding golden question sets named
-                ``<product_key>_golden.json``, for example a checkout of the
-                evaluation-content repository. When given and the file is
-                present it is the run's whole question set and generation is
-                skipped; when it is absent a warning is logged and questions are
-                generated. Without this argument (and without
-                ``custom_questions_path``) the run has no golden set.
-            registry: ProductRegistry used to find the declared context7_id
-                (default: the bundled products.yaml)
-            judge_placeholder: No effect, warned: since method version 4 the
-                context arm answers a question with no document found with the
-                plain prompt, and that answer is judged (#228 step 4c)
-            checkpoint: Makes the file the answered questions are kept in until
-                the answers file is saved, from the answers path
-                (``commands.arms.pipeline_checkpoint``); none by default
+        The fields are described on :class:`EvaluationSettings`.
         """
-        if not repo and not description:
+        if not isinstance(settings, EvaluationSettings):
+            raise TypeError(f"EvaluationPipeline.__init__() settings must be an EvaluationSettings, "
+                            f"not {type(settings).__name__}")
+        if not settings.repo and not settings.description:
             raise ValueError(
                 "Either 'repo' or 'description' must be provided. "
                 "Supply 'repo' for GitHub-based persona discovery, or "
                 "'description' for products without a public repository."
             )
 
-        self.product = product
-        self.product_key = product_key or product
-        self.repo = repo
-        self.description = description
-        self.output_dir = Path(output_dir)
+        self.product = settings.product
+        self.product_key = settings.product_key or settings.product
+        self.repo = settings.repo
+        self.description = settings.description
+        self.output_dir = Path(settings.output_dir)
 
-        self.questions_root = Path(questions_root) if questions_root else None
-        self._resolve_question_source(custom_questions_path, questions_from, force_regen)
+        self.questions_root = Path(settings.questions_root) if settings.questions_root else None
+        self._resolve_question_source(settings.custom_questions_path, settings.questions_from, settings.force_regen)
 
-        self.model = model
-        self.provider = provider
-        self.judge_model = judge_model
-        self.judge_provider = judge_provider
-        self.judge_temperature = judge_temperature
-        _warn_judge_placeholder(judge_placeholder)
+        self.model = settings.model
+        self.provider = settings.provider
+        self.judge_model = settings.judge_model
+        self.judge_provider = settings.judge_provider
+        self.judge_temperature = settings.judge_temperature
+        _warn_judge_placeholder(settings.judge_placeholder)
 
-        self.personas_count = personas_count
-        self.questions_per_topic = questions_per_topic
-        self.top_k = top_k
-        self.rerank_threshold = rerank_threshold
-        self.debug_retrieval = debug_retrieval
-        self.doc_source = doc_source
-        self.context7_id = context7_id
+        self.personas_count = settings.personas_count
+        self.questions_per_topic = settings.questions_per_topic
+        self.top_k = settings.top_k
+        self.rerank_threshold = settings.rerank_threshold
+        self.debug_retrieval = settings.debug_retrieval
+        self.doc_source = settings.doc_source
+        self.context7_id = settings.context7_id
         # Product registry for the library id (defaults to the bundled products.yaml).
-        self.registry = registry
-        self.max_tokens_per_question = max_tokens_per_question
-        self.force_regen = force_regen
+        self.registry = settings.registry
+        self.max_tokens_per_question = settings.max_tokens_per_question
+        self.force_regen = settings.force_regen
 
-        self._resolve_external_questions(questions_from)
+        self._resolve_external_questions(settings.questions_from)
 
         # Output paths
         self.personas_path = self.output_dir / "personas" / f"{self.product_key}.json"
@@ -221,7 +153,7 @@ class EvaluationPipeline:
         # Create output dirs
         for path in [self.personas_path, self.questions_path, self.answers_path, self.eval_path, self.report_path]:
             path.parent.mkdir(parents=True, exist_ok=True)
-        self.checkpoint = _open_checkpoint(checkpoint, self.answers_path)
+        self.checkpoint = _open_checkpoint(settings.checkpoint, self.answers_path)
     
     def _resolve_question_source(self, custom_questions_path: Optional[Path], questions_from: Optional[Path],
                                  force_regen: bool) -> None:
