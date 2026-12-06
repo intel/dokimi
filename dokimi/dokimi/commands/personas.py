@@ -90,6 +90,16 @@ def _fail_generation(what: str, exc: Exception, saved_analysis: Path | None) -> 
     raise SystemExit(EXIT_FAILURE) from None
 
 
+def _generate(generator, args: argparse.Namespace, analysis: dict, saved_analysis: Path | None) -> dict:
+    """The one generation call; a failed call or an unusable reply ends the command with exit 1."""
+    try:
+        return generator.generate_personas(library_name=args.product, analysis=analysis, target_count=args.count)
+    except UnusableReply as exc:  # the reply came back but is not a persona document
+        _fail_generation(f"the reply of the model call to {args.model} was unusable", exc, saved_analysis)
+    except ModelCallFailed as exc:
+        _fail_generation(f"model call to {args.model}", exc.error, saved_analysis)
+
+
 def _save_analysis(analyzer, analysis: dict, analysis_path: Path) -> None:
     """The analysis save, before the paid call: nothing was spent yet, so a failure is an input error (exit 2) or
     a rejected artifact (exit 1)."""
@@ -157,16 +167,7 @@ def _discover(args: argparse.Namespace) -> dict:
 
     # Generate personas
     print(f"Generating personas using {args.model}...")
-    try:
-        personas = generator.generate_personas(
-            library_name=args.product,
-            analysis=analysis,
-            target_count=args.count
-        )
-    except UnusableReply as exc:  # the reply came back but is not a persona document
-        _fail_generation(f"the reply of the model call to {args.model} was unusable", exc, saved_analysis)
-    except ModelCallFailed as exc:
-        _fail_generation(f"model call to {args.model}", exc.error, saved_analysis)
+    personas = _generate(generator, args, analysis, saved_analysis)
 
     output_path = Path(args.output) if args.output else Path(f"personas/{args.product}.json")
     failed = _save_after_call(generator, personas, output_path, est)

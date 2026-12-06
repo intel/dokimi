@@ -259,6 +259,32 @@ class TestPersonaGenerator:
         assert "MARKER" not in caplog.text or logged
         assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
 
+    def test_generate_personas_logs_at_most_500_characters_of_the_reply(self, sample_analysis, caplog):
+        reply = "{ not json } " + "x" * 600
+        mock_llm = Mock()
+        mock_llm.invoke.return_value = Mock(content=reply)
+        with patch('dokimi.personas.generator.Invoker', Mock(return_value=mock_llm)), \
+             patch('dokimi.personas.generator.LANGCHAIN_AVAILABLE', True):
+            generator = PersonaGenerator()
+            with caplog.at_level(logging.DEBUG, logger="dokimi.personas.generator"):
+                with pytest.raises(UnusableReply):
+                    generator.generate_personas("oneTBB", sample_analysis)
+        assert f"Response was: {reply[:500]}" in caplog.messages
+
+    @pytest.mark.parametrize("field", ["id", "name", "description", "skill_level", "concerns", "typical_questions"])
+    def test_generate_personas_each_required_field_is_required(self, sample_analysis, field):
+        persona = {"id": "a", "name": "A", "description": "d", "skill_level": "x", "concerns": [],
+                   "typical_questions": []}
+        del persona[field]
+        mock_llm = Mock()
+        mock_llm.invoke.return_value = Mock(content=json.dumps({"personas": [persona]}))
+        with patch('dokimi.personas.generator.Invoker', Mock(return_value=mock_llm)), \
+             patch('dokimi.personas.generator.LANGCHAIN_AVAILABLE', True):
+            generator = PersonaGenerator()
+            with pytest.raises(UnusableReply) as exc_info:
+                generator.generate_personas("oneTBB", sample_analysis)
+        assert str(exc_info.value) == f"Persona missing required fields: {{'{field}'}}"
+
     def test_generate_personas_an_empty_list_is_an_unusable_reply(self, sample_analysis):
         """{"personas": []} is no result: a missing result must not read as a success."""
         mock_llm = Mock()
@@ -279,6 +305,7 @@ class TestPersonaGenerator:
             with pytest.raises(ModelCallFailed) as exc_info:
                 generator.generate_personas("oneTBB", sample_analysis)
             assert isinstance(exc_info.value.error, RuntimeError)
+            assert str(exc_info.value) == "boom"
             mock_llm.invoke.side_effect = None
             mock_llm.invoke.return_value = Mock(content=json.dumps({"personas": [{
                 "id": "a", "name": "A", "description": "d", "skill_level": "x", "concerns": [],

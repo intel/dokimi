@@ -96,7 +96,7 @@ class ModelCallFailed(RuntimeError):
     """The model call itself raised (a provider error, a rate limit that outlasted the retries); ``error`` is what it raised."""
 
     def __init__(self, error: Exception) -> None:
-        super().__init__(str(error))
+        super().__init__(str(error))  # mutation-ok[delete-statement]: BaseException.__new__ already stores args=(error,), so str() of the exception is the same without this call
         self.error = error
 
 

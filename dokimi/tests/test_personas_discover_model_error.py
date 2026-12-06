@@ -54,6 +54,7 @@ def test_a_failed_model_call_exits_1_with_one_line_and_no_file(tmp_path, monkeyp
     assert "Error: persona generation failed " in err
     assert fragment in err
     assert "Traceback" not in err
+    assert err.strip().endswith("; nothing was written")
     assert len(err.strip().splitlines()) == 1
     assert not out.exists()
 
