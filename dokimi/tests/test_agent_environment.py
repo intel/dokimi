@@ -25,7 +25,8 @@ def test_codex_needs_an_independent_sandbox_failure_before_omitting_a_score(
 ):
     monkeypatch.setattr(adapters, "_WINDOWS", False)
     monkeypatch.setattr(runner.sys, "platform", "linux")
-    monkeypatch.setattr(runner.shutil, "which", lambda _: "/usr/bin/codex")
+    executable = str(tmp_path / "bin" / "codex")
+    monkeypatch.setattr(runner.shutil, "which", lambda _: executable)
     monkeypatch.setenv("LITELLM_KEY", "test-route-value")
     root = tmp_path / "task"
     root.mkdir()
@@ -46,7 +47,7 @@ def test_codex_needs_an_independent_sandbox_failure_before_omitting_a_score(
                 {"type": "turn.completed", "usage": {"input_tokens": 5, "output_tokens": 2}},
             ]
             return process.Completed(tuple(argv), 0, "\n".join(map(json.dumps, messages)).encode())
-        if argv[0] == "/usr/bin/codex":
+        if argv[0] == executable:
             assert argv[1:] == ["sandbox", "linux", "--", "/bin/true"]
             assert Path(cwd, "workspace").is_dir()
             assert "DOKIMI_AGENT_ROUTE_KEY" not in env.resolve()
