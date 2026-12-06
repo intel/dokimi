@@ -585,3 +585,45 @@ def test_a_placeholder_link_in_a_code_span_or_fence_is_not_checked(tmp_path, bod
 
     [review] = review_skills(read_skill_manifest(tmp_path))
     assert review.findings == []
+
+
+def test_type_signatures_inside_a_paragraph_are_not_reference_definitions(tmp_path):
+    """CommonMark §4.7 allows reference definitions only at a block boundary."""
+    body = "interface Fields {\n[key: string]: string\n}\n\n[guide]: references/missing.md\n"
+    _skill(tmp_path / "skills", "types", name="types", description="Use for types.", body=body)
+    [review] = review_skills(read_skill_manifest(tmp_path))
+    [finding] = review.findings
+    assert finding.code == "link-missing" and "references/missing.md" in finding.message
+
+
+def test_parent_notation_without_a_named_target_is_not_a_bundle_reference(tmp_path):
+    """A parent-directory escape warning needs a named file or directory outside the skill."""
+    _skill(tmp_path, "sample", name="sample", body="Avoid `../` or `../../` paths. Read `../notes.md`.")
+    (tmp_path / "notes.md").touch()
+    [review] = review_skills(read_skill_manifest(tmp_path))
+    [warning] = review.findings
+    assert warning.code == "path-escapes-skill"
+    assert "'../notes.md'" in warning.message
+
+
+@pytest.mark.parametrize(("raw", "escapes"), [
+    ("../notes.md", True),
+    ("../${OTHER}/notes.md", False),  # a template variable names no file to check
+    ("sub/../../notes.md", False),  # only a span that starts with ``../`` is read as leaving the skill
+])
+def test_a_span_escapes_the_skill_only_from_a_leading_parent_to_a_named_file(tmp_path, raw, escapes):
+    from dokimi.external.bundle_findings import _span_finding
+    skill_dir = _skill(tmp_path, "sample", name="sample")
+    (tmp_path / "notes.md").touch()
+    finding = _span_finding(raw, skill_dir, tmp_path, skill_dir.resolve())
+    assert (finding is not None and finding.code == "path-escapes-skill") is escapes
+
+
+@pytest.mark.parametrize("underline", ["=====", "--", "==  "], ids=["equals", "two-dashes", "trailing-space"])
+def test_a_definition_after_a_setext_heading_is_checked(tmp_path, underline):
+    """A setext underline ends the heading, so the definition under it is a block of its own (CommonMark §4.7)."""
+    body = f"Guide\n{underline}\n[guide]: references/missing.md\n\nRead [guide].\n"
+    _skill(tmp_path / "skills", "setext", name="setext", description="Use for guides.", body=body)
+    [review] = review_skills(read_skill_manifest(tmp_path))
+    [finding] = review.findings
+    assert finding.code == "link-missing" and "references/missing.md" in finding.message

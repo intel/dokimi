@@ -44,6 +44,18 @@ def _messages(root: Path, code: str) -> list[str]:
 # ---- legacy-model-id ----------------------------------------------------------------------------
 
 
+def test_model_like_javascript_binding_keeps_real_mentions(tmp_path):
+    script = "const o1 = first.opacity;\nif (o1 < 0.5) fade();\n"
+    _skill(tmp_path / "skills", "animation", body="Use this tool.", files={
+        "scripts/animation.mjs": script,
+        "scripts/call.js": script + 'send({model: "o1"});\n',
+        "scripts/help.ts": script + "// The o1 model is retired.\n",
+    })
+    messages = _messages(tmp_path, "legacy-model-id")
+    assert len(messages) == 2
+    assert all(any(m.startswith(f"scripts/{name} line 3:") for m in messages) for name in ("call.js", "help.ts"))
+
+
 def test_retired_model_id_in_skill_body_is_a_warning_with_its_replacement(tmp_path):
     _skill(tmp_path / "skills", "triage", body="# Triage\n\nRoute tickets with claude-3-haiku-20240307.\n")
 
@@ -636,6 +648,13 @@ def test_variation_selector_at_the_start_and_in_a_run_are_reported(tmp_path):
     assert len(_messages(tmp_path / "skills2", "hidden-unicode")) == 1
 
 
+@pytest.mark.parametrize("base", "‼⁉ℹ〰〽")
+def test_emoji_punctuation_and_letters_accept_only_presentation_selectors(tmp_path, base):
+    """Unicode emoji-variation-sequences.txt lists text and emoji presentation for these bases."""
+    [message] = _hidden(tmp_path, f"{base}\ufe0e {base}\ufe0f {base}\U000e0100")
+    assert "U+E0100" in message
+
+
 @pytest.mark.parametrize("text", ["❤️", "1️⃣", "#️⃣", "葛\U000e0100", "❤︎"],
                          ids=["emoji", "keycap-digit", "keycap-hash", "ideograph", "symbol-text"])
 def test_variation_selector_in_emoji_keycap_and_ideograph_sequences_is_not_reported(tmp_path, text):
@@ -938,3 +957,37 @@ def test_a_long_run_of_blank_braille_patterns_is_scanned_in_linear_time():
     ratio, found = growth(lambda k: partial(_hidden_indices, "x" + "\u2800" * k), 500)
     assert found == list(range(1, 8001))
     assert ratio < GROWTH_LIMIT
+
+
+@pytest.mark.parametrize(("name", "bound"), [
+    ("a.js", {6}), ("a.mjs", {6}), ("a.cjs", {6}), ("a.ts", {6}), ("a.tsx", {6}), ("a.py", set()),
+])
+def test_only_a_declared_javascript_name_is_a_binding(name, bound):
+    """A model-like name used but not declared, or written in a template string, is still a mention; only a JS or
+    TS file is lexed (external-content.md, legacy model IDs)."""
+    import re
+
+    from dokimi.external.content_checks import _js_bindings
+    text = "const o1 = 1;\nuse(o3);\nsend(`o1`);\n"
+    assert _js_bindings(name, text, list(re.finditer(r"o1|o3", text))) == bound
+
+
+@pytest.mark.parametrize(("text", "count"), [
+    ("const first = 1, o1 = first;\nconsume(o1);\n", 2),
+    ("const {o1} = settings;\nconsume(o1);\n", 2),
+    ("const {a: o1, b = o3} = settings;\nconsume(o1, o3);\n", 2),
+    ("const [x, o1] = pair;\nconsume(o1);\n", 2),
+    ("const o1 = first.opacity;\nclient.create({model: models.o1});\n", 1),
+    ("const o1 = first.opacity;\nclient.create({o1: 1});\n", 1),
+    ("const first = 1;\nconst second = o1;\n", 0),
+    ("const f = () => { const o1 = 1; return o1; };\n", 2),
+], ids=["declarators", "destructured", "renamed-and-default", "array", "property", "key", "initializer-only", "nested"])
+def test_javascript_binding_covers_declarators_and_not_properties(text, count):
+    """Every declarator and destructured name is a variable and so are its uses; a property or key is a mention."""
+    import re
+
+    from dokimi.external.content_checks import _js_bindings
+    found = list(re.finditer(r"\bo[13]\b", text))
+    bound = _js_bindings("a.js", text, found)
+    assert len(bound) == count
+    assert all(text[i : i + 2] in ("o1", "o3") for i in bound)

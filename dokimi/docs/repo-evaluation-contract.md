@@ -2083,6 +2083,8 @@ fence or span, and a subshell ends at its closing parenthesis. After a `cd` to a
 directory the tree lacks or to a non-literal one, after `pushd`/`popd`, and
 after a `cd` that follows `||` or `|`, relative paths are `unresolved`.
 
+An example of adding a prefix, such as “For example, `src/a.py` would be referenced as `kit/src/a.py`”,
+contributes no path claims for that pair. Other path references on the same line are checked.
 A path in a code span is tried at the file's directory and each of its
 ancestors. If none has it, the path is `fail` when its parent directory exists
 at one of those bases (a rename or a deleted file), `ok_suffix` when it ends a
@@ -2359,13 +2361,22 @@ The report keeps observations apart from findings:
   harness documents; which files a given harness version loads is measured by
   the reach probe (§7).
 - `checks`: ways to build, test, lint and type-check, per project root (the
-  root and every directory below it with a `package.json`, makefile,
+  root and every directory below it with a `package.json`, `tsconfig.json`, makefile,
   `pyproject.toml`, `setup.py`, `setup.cfg`, `Pipfile`, `go.mod` or `Cargo.toml`; Bazel, CMake,
   Gradle, Maven, .NET and Autotools are read tree-wide). `basis: declared`
   means the repository names it: a script, a make target, a config section,
   a pre-commit hook. `basis: toolchain` means the tool offers the command
   whether or not there is anything for it to run (`go test` beside a
-  `go.mod`): a place to start, not evidence of tests.
+  `go.mod`): a place to start, not evidence of tests. A `tsconfig.json`
+  identifies a TypeScript compiler project. Its toolchain record does not
+  verify the configuration, compiler installation or outcome.
+  With no runner found in the project configuration, inspection also checks
+  literal GitHub Actions `run` steps for `node --test`, `python -m unittest`,
+  or a Python script that calls `unittest.main()` in its main guard. A
+  workflow can declare these directly or through `uv run`. If neither a manifest nor
+  a workflow declares a test, a standalone test file can identify its own runner
+  through a `unittest.main()` entry point or a literal JavaScript import or
+  require of `node:test`. The evidence path identifies the source of each declaration.
 - `capabilities`: what the harness gets from the repository: MCP configs,
   Claude Code hooks of any type (`command`, `http`, `prompt`, `agent`) and
   plugins, settings commands (`statusLine`, `apiKeyHelper`),

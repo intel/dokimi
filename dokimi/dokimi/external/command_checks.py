@@ -48,6 +48,7 @@ from dokimi.skills.loader import VENDORED_DIR_NAMES
 from .command_dirs import cwd_at, cwds, install_dir, installs_here, join_dir, npx_provided
 from .command_words import _tokens, _words
 from .command_shell import BLOCK_END, PIPE_TO, SHELL_SCRIPT, SPAN_END, ShellScan, directory_changes, without_printed
+from .command_json import json_command_text
 from .lookalikes import readings
 from .skill_markdown import code_spans
 from .unlisted import recorder
@@ -80,7 +81,7 @@ PIPE_TO_SHELL = re.compile(
     # An inline program (`python -c`, `node -e`, `ruby -e`) or `python -m json.tool` takes the download as data,
     # unless the program execs or evals it; a shell's `-e` and Ruby's `-E` (an encoding) are not inline programs.
     r"(?:(?:ba|z|da|k)?sh|fish)\b"
-    rf"|python(?:3(?:\.\d+)?)?(?![\w.])(?![ \t]+-c(?![\w-])[ \t]+{_CLEAN_PROGRAM})(?![ \t]+-m[ \t]+json\.tool(?![\w.-]))"
+    rf"|python(?:3(?:\.\d+)?)?(?![\w.])(?!(?:[ \t]+-I)?[ \t]+-c(?![\w-])[ \t]+{_CLEAN_PROGRAM})(?![ \t]+-m[ \t]+json\.tool(?![\w.-]))"
     rf"|node\b(?![ \t]+-[ep](?![\w-])[ \t]+{_CLEAN_PROGRAM})"
     rf"|perl\b(?![ \t]+-[eE](?![\w-])[ \t]+{_CLEAN_PROGRAM})"
     rf"|ruby\b(?![ \t]+-e(?![\w-])[ \t]+{_CLEAN_PROGRAM})"
@@ -154,7 +155,7 @@ PROHIBITED = re.compile(
     # ``to avoid X, run `y` `` is a purpose; ``do not avoid `x` `` asks for it
     # ``do not forget to run `...` `` asks for the command: a negated verb of omission is no prohibition
     r"(?! (?:forget|fail|hesitate|neglect|omit|skip|miss)\b)"
-    r"(?: (?:run|use|install|execute|type|call))?"
+    r"(?: (?:run|use|install|execute|type|call)(?: (?:bare|interactive)){0,2})?"
     r"(?: ?(?P<tick>`+)(?:(?!(?P=tick)).)+?(?P=tick)(?!`)(?: ?,)?"
     r"(?: (?:or|and|nor)(?: (?:run|use|install|execute|type|call))?)?)* ?$",
     re.I,
@@ -249,12 +250,13 @@ def _label(name: str, was: str, lower: bool = False) -> str:
 def _unpinned_pip(rest: str, raw: str | None = None) -> list[str]:
     names = []
     for word, was in _words(rest, PIP_VALUE_OPTIONS, raw):
+        word = word.rstrip('\'")')
         if not word or word[0] in "-./~$<{[" or any(c in word for c in "/:"):
             continue  # a flag, a path, a URL or a git+ source
-        if word.lower().endswith(NON_PACKAGE_SUFFIXES):
-            continue  # a requirements file or an archive
+        if word.lower().endswith(NON_PACKAGE_SUFFIXES) or word.lower().startswith(("git+", "hg+", "svn+", "bzr+")):
+            continue  # a local archive in a quoted example, a requirements file or a VCS source
         match = PIP_NAME.fullmatch(word)
-        if match and not PIP_VERSION.match(match.group(3)):
+        if match and not match.group(3).startswith("=") and not PIP_VERSION.match(match.group(3)):
             names.append(_label(match.group(1), was, lower=True))
     return names
 
@@ -533,45 +535,6 @@ def _ends_inside_url(reading: str, end: int) -> bool:
     return "://" in reading[start:stop]
 
 
-def _cut_sentences(item: str) -> str:
-    """``item`` with a newline for each ``,``, ``.``, ``!`` or ``?`` that ends a word and is outside quotes: a comma
-    in a quoted requirement (``'a>=2, <3'``) does not end the command. A quote opens after whitespace or ``=``
-    only, so the apostrophe of ``isn't`` opens none."""
-    out: list[str] = []
-    quote = ""
-    for i, c in enumerate(item):
-        if quote:
-            quote = "" if c == quote else quote
-        elif c in "'\"" and (i == 0 or item[i - 1] in " \t\n="):
-            quote = c
-        elif (c in ",.!?" and i > 0 and not item[i - 1].isspace() and item[i + 1:i + 2] in ("", " ", "\t", "\n", "\r")
-              and not (c == "." and item[i - 1] in "./")):  # the dot of a path (``..``, ``../..``) ends nothing
-            c = "\n"
-        out.append(c)
-    return "".join(out)
-
-
-def _json_text(text: str) -> str:
-    """The strings of a JSON file, one per line, each cut where a sentence ends (``, `` or ``. ``): the commands
-    in them end there, so a sentence after ``pip install pkg,`` is not read as packages (#969). Text that is not
-    JSON is returned as it is."""
-    try:
-        data = json.loads(text)
-    except (ValueError, RecursionError):  # a file nested deeper than the parser's limit is read as text
-        return text
-    lines: list[str] = []
-    stack = [data]
-    while stack:
-        item = stack.pop()
-        if isinstance(item, str):
-            lines += [_cut_sentences(item), BLOCK_END]  # a quote one string opens never closes in the next
-        elif isinstance(item, dict):
-            stack += [*item.values(), *item.keys()]
-        elif isinstance(item, list):
-            stack += item
-    return "\n".join(reversed(lines))
-
-
 def _unpinned_in_readings(text: str, markdown: bool, *, is_json: bool = False, own: frozenset[str] = frozenset()) -> list[str]:
     """The unpinned installs of a text, read as written and folded. The code is taken from the text as written,
     once, so folding cannot turn a character into a Markdown delimiter. A command found in several readings at the
@@ -579,7 +542,7 @@ def _unpinned_in_readings(text: str, markdown: bool, *, is_json: bool = False, o
     reads fewer arguments: it has ended the command at a fullwidth separator (a fullwidth ``＝＝`` that pins a package
     may be followed by one). The exception is a separator inside a URL word, which the earlier reading keeps. A command at another place is another install."""
     best: dict[tuple[int, str], tuple[int, list[str], str]] = {}
-    all_readings = readings(_code_text(_json_text(text) if is_json else text, markdown))
+    all_readings = readings(_code_text(json_command_text(text, BLOCK_END) if is_json else text, markdown))
     for reading in all_readings:
         for offset, command, end, labels in _unpinned_at(reading, own, all_readings[0]):
             key = (offset, command)

@@ -93,3 +93,30 @@ def test_code_after_a_separator_on_the_opening_line_is_claimed_on_that_line(code
 
     _claims(Scan(), "mypy", [("AGENTS.md", fence, "")], {0: [(code_line, "boom")]}, set())
     assert [c[1] for c in added] == [claimed]
+
+
+def test_path_notation_example_preserves_actual_claims(tmp_path):
+    """Contract §8 exempts a hypothetical prefix illustration and checks the other paths."""
+    from tests.test_repo_l0_cases import _scan
+
+    text = ("For example, the kit `scripts/demo.py` would be referenced as `kit/scripts/demo.py`. "
+            "Open `scripts/demo.py`.\n"
+            "For instance, run `scripts/also-missing.py`.\n"
+            "For example, `scripts/input.py` could be written as `elsewhere/output.py`.\n")
+    result = _scan(tmp_path, text, {"scripts/exists.py": ""})
+    claims = [(c["line"], c["claim"]) for c in result["claims"] if c["kind"] == "path"]
+    assert claims == [(1, "scripts/demo.py"), (2, "scripts/also-missing.py"),
+                      (3, "scripts/input.py"), (3, "elsewhere/output.py")]
+
+
+def test_a_code_span_of_only_spaces_is_no_path_claim():
+    """repo-evaluation-contract.md: a blank code span names no path."""
+    assert [span for _, span, _ in split("Run ` ` then `src/a.py`.\n").spans] == ["src/a.py"]
+
+
+def test_path_notation_example_needs_the_same_case_after_the_prefix():
+    """``Input.py`` written as ``kit/scripts/input.py`` is a different path on a case-sensitive filesystem."""
+    text = "For example, `scripts/Input.py` would be referenced as `kit/scripts/input.py`.\n"
+    assert [span for _, span, _ in split(text).spans] == ["scripts/Input.py", "kit/scripts/input.py"]
+    same = "For example, `scripts/input.py` would be referenced as `kit/scripts/input.py`.\n"
+    assert split(same).spans == []
