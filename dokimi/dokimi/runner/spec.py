@@ -144,7 +144,7 @@ def _excludes_selection(rel_dir: str, parts: tuple[str, ...], patterns: list[str
     take the place of whatever the wildcards match. ``docs/*.md`` covers ``docs/restricted/**/*.md``. A form with ``?``
     or ``[`` is never taken to cover, so that the directory is refused as before.
     """
-    include_forms = {f"{rel_dir}/{form}" for form in _zero_dir_forms("/".join(parts))}
+    include_forms = {f"{rel_dir}/{form}" if rel_dir else form for form in _zero_dir_forms("/".join(parts))}
     samples = {re.sub(r"\[[^\]]*\]|[*?]", "\0", form) for form in include_forms}
     forms = {form for pattern in patterns for form in _zero_dir_forms(pattern) if not any(c in form for c in "?[")}
     return any(all(fnmatch.fnmatchcase(sample, form) for sample in samples) for form in forms)
@@ -222,6 +222,8 @@ def _refuse_unlistable(root: Path, pattern: str, exclude: list[str]) -> None:
     everything below it (``docs/sub`` or ``docs/sub/**``, not ``docs/[s]ub``, which drops the directory and no file), one
     outside ``root``, one whose every document the include can still select an exclude pattern drops (``docs/*.md``
     for the ``docs/**/*.md`` below ``docs/sub``), one only named (a literal part, however it is reached) and a path that is not there are not.
+    A literal part is followed also outside ``root`` and through an excluded directory, since ``..`` or a link can lead
+    back in; only a directory a wildcard lists is pruned.
     """
     root_resolved = root.resolve()
     seen: set[tuple[Path, tuple[str, ...]]] = set()
@@ -231,13 +233,14 @@ def _refuse_unlistable(root: Path, pattern: str, exclude: list[str]) -> None:
             real = directory.resolve()
         except (RuntimeError, OSError):  # a loop of links leads nowhere
             return
+        lists = any(c in parts[0] for c in "*?[")  # a name is only looked up, so it needs no pruning
         # mutation-ok[drop-clause]: ``seen`` only keeps ``**/**`` from walking a directory twice
-        if not real.is_relative_to(root_resolved) or (real, parts) in seen:  # outside: never selected
+        if (lists and not real.is_relative_to(root_resolved)) or (real, parts) in seen:  # outside: never selected
             return
         seen.add((real, parts))  # mutation-ok[delete-statement]: see above
-        if real != root_resolved:
-            rel = real.relative_to(root_resolved).as_posix()
-            if _excludes_subtree(rel, exclude) or _excludes_selection(rel, parts, exclude):
+        if lists:
+            rel = "" if real == root_resolved else real.relative_to(root_resolved).as_posix()
+            if (rel and _excludes_subtree(rel, exclude)) or _excludes_selection(rel, parts, exclude):
                 return
         for child, remaining in _next_steps(directory, parts):
             walk(child, remaining)
