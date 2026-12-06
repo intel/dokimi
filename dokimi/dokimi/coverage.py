@@ -306,23 +306,24 @@ def _print_matrix(
             print(f"  - {i}")
 
 
+def add_roots_args(parser: argparse.ArgumentParser, tasks_help: str, questions_help: str) -> None:
+    """The ``--tasks-root`` and ``--questions-root`` options that the coverage CLIs share; each CLI gives its help."""
+    parser.add_argument("--tasks-root", default=None, help=tasks_help)
+    parser.add_argument("--questions-root", default=None, help=questions_help)
+
+
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="python -m dokimi.coverage",
         description="Print the product x {awareness, work} coverage matrix.",
     )
-    parser.add_argument(
-        "--tasks-root",
-        default=None,
-        help="Directory of executable task dirs (each with task.toml or task.md) whose "
-             "tags derive the work half, e.g. "
-             "/path/to/content-repo/evaluation/harbor/tasks",
-    )
-    parser.add_argument(
-        "--questions-root",
-        default=None,
-        help="Directory holding <product_key>_golden.json question sets that "
-             "derive the awareness half, e.g. /path/to/content-repo/questions",
+    add_roots_args(
+        parser,
+        tasks_help="Directory of executable task dirs (each with task.toml or task.md) whose "
+                   "tags derive the work half, e.g. "
+                   "/path/to/content-repo/evaluation/harbor/tasks",
+        questions_help="Directory holding <product_key>_golden.json question sets that "
+                       "derive the awareness half, e.g. /path/to/content-repo/questions",
     )
     return parser.parse_args(argv)
 

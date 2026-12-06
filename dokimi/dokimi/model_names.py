@@ -126,22 +126,76 @@ def warn_judge_independence(
     context: str = "run",
     roles: tuple[str, str] = ("answer", "judge"),
 ) -> bool:
-    """Emit a non-fatal warning when answer and judge are the same model (on any provider route).
+    """Emit a non-fatal warning when answer and judge are the same model (on any provider route),
+    or a different model of the same vendor family. Never refuses.
 
     ``roles`` names the two sides in the message, e.g. ``("generator", "reviewer")``.
     """
     import sys
 
     same = same_evaluator(answer_model, judge_model)
+    first, second = roles
     if same:
-        first, second = roles
         print(
             "⚠ Evaluator independence warning "
             f"({context}): {first} model equals {second} model "
             f"[{answer_provider}/{answer_model}] and [{judge_provider}/{judge_model}] — potential self-referential bias.",
             file=sys.stderr,
         )
+    elif (family := vendor_of(answer_model)) != UNKNOWN_VENDOR and family == vendor_of(judge_model):
+        print(
+            "⚠ Evaluator independence warning "
+            f"({context}): {first} [{answer_provider}/{answer_model}] and {second} [{judge_provider}/{judge_model}] "
+            f"are one {family} family — the {second} can favour what its own family produced.",
+            file=sys.stderr,
+        )
     return same
+
+
+# Recognized model-name prefixes and vendor prefixes on routed model IDs.
+_VENDOR_MARKERS = (
+    ("claude", "anthropic"),
+    ("anthropic", "anthropic"),
+    ("gpt", "openai"),
+    ("chatgpt", "openai"),
+    ("ft:gpt", "openai"),
+    ("o1", "openai"),
+    ("o3", "openai"),
+    ("o4", "openai"),
+    ("openai", "openai"),
+    ("grok", "xai"),
+    ("xai", "xai"),
+    ("gemini", "google"),
+    ("gemma", "google"),
+    ("google", "google"),
+    ("nemotron", "nvidia"),
+    ("nvidia", "nvidia"),
+    ("llama", "meta"),
+    ("codellama", "meta"),
+    ("meta", "meta"),
+    ("mistral", "mistral"),
+    ("codestral", "mistral"),
+    ("ministral", "mistral"),
+    ("mixtral", "mistral"),
+    ("open-mistral", "mistral"),
+    ("open-mixtral", "mistral"),
+    ("devstral", "mistral"),
+    ("pixtral", "mistral"),
+    ("magistral", "mistral"),
+)
+UNKNOWN_VENDOR = "unknown"
+
+
+def vendor_of(model: str | None) -> str:
+    """The vendor a model id names (``us.anthropic.claude-...`` -> ``anthropic``), else ``unknown``."""
+    base, _ = _model_core(model or "")
+    _, slash, name = base.rpartition("/")
+    if not slash and name in llm_cli.CLAUDE_CLI.aliases:
+        return "anthropic"
+    for marker, vendor in _VENDOR_MARKERS:
+        if name == marker or (name.startswith(marker) and name[len(marker)] in "-.:@0123456789"):
+            return vendor
+    return UNKNOWN_VENDOR
 
 
 def warn_recorded_self_judge(

@@ -34,9 +34,9 @@ def _patch_llm(responses):
     def _side_effect(prompt, **kw):
         for role in role_map:
             if role in prompt:
-                return role_map[role]
-        return next(it_fallback)
-    return patch("dokimi.questions.panel_reviewer.llm_call", side_effect=_side_effect)
+                return role_map[role], None
+        return next(it_fallback), None
+    return patch("dokimi.questions.panel_reviewer.llm_call_with_usage", side_effect=_side_effect)
 
 
 # ── _call_reviewer ────────────────────────────────────────────────────────────
@@ -71,7 +71,7 @@ def test_call_reviewer_extracts_flags():
 
 def test_call_reviewer_error_returns_vote_with_error():
     pr = QuestionPanelReviewer()
-    with patch("dokimi.questions.panel_reviewer.llm_call",
+    with patch("dokimi.questions.panel_reviewer.llm_call_with_usage",
                side_effect=RuntimeError("boom")):
         vote = pr._call_reviewer("domain_expert", "Q?", "oneTBB")
     assert vote.error is not None
@@ -192,7 +192,7 @@ def test_review_questions_saves_flagged_question(tmp_path):
                           "usefulness": 40, "evaluability": 40, "answerability": 40,
                           "specificity": 40})
     out = tmp_path / "report.json"
-    with patch("dokimi.questions.panel_reviewer.llm_call", return_value=flagged):
+    with patch("dokimi.questions.panel_reviewer.llm_call_with_usage", return_value=(flagged, None)):
         pr.review_questions(["Q1?", "Q2?"], "oneTBB", output_path=out)
     data = json.loads(out.read_text())
     assert data["summary"]["top_flags"] == [["too_generic", 2]]

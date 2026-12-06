@@ -19,7 +19,7 @@ from dokimi.cli import build_parser
 from dokimi.repos import parse_manifest
 from dokimi.repos.l0 import scan_repo
 from dokimi.repos.source import READ_MANY_LIMIT, GitTree, WorkTree
-from tests.cli_refusal import refusal
+from tests import cli_refusal, deep_yaml
 
 FENCE = "```"
 U = "https://github.com/acme/case"
@@ -227,7 +227,7 @@ CASES = [
     ("pre-commit config with a bad date", _shell("pre-commit run lint"),
      {".pre-commit-config.yaml": "repos: 2026-99-99\n"}, {("precommit_hook", "lint"): "fail"}),
     ("pre-commit config nested too deep", _shell("pre-commit run lint"),
-     {".pre-commit-config.yaml": "[" * 100000}, {("precommit_hook", "lint"): "fail"}),
+     {".pre-commit-config.yaml": deep_yaml.OPEN}, {("precommit_hook", "lint"): "fail"}),
     # bazel
     ("URLs and comments are not labels", "`https://x.org/a//b`, `// clang-format off`, `//github.com/acme`",
      {"BUILD": ""}, {}),
@@ -746,7 +746,7 @@ def test_a_workflow_the_scan_does_not_read_is_named_in_the_reason_of_an_unused_a
 
 
 @pytest.mark.parametrize("bad", ["env: {DATE: 2026-02-30}\njobs: {}\n",  # ValueError: no such day
-                                 "jobs: " + "[" * 5000 + "\n",  # RecursionError
+                                 "jobs: " + deep_yaml.OPEN + "\n",  # RecursionError
                                  "env: {X: !!bool maybe}\njobs: {}\n",  # KeyError
                                  "env: {X: !!timestamp foo}\njobs: {}\n"],  # AttributeError
                          ids=["bad-date", "deep", "bad-bool", "bad-timestamp"])
@@ -835,7 +835,7 @@ def _cli(tmp_path, root: Path, *extra: str) -> int:
         "schema": "repo_manifest.v1", "id": "case", "eval_dir": "ev", "guidance": {"globs": ["**/AGENTS.md"]},
         "entry_points": {"grade": "true"}, "tasks": "ev/tasks"}), encoding="utf-8")
     args = build_parser().parse_args(["repo", "scan", str(root), "--manifest-file", str(manifest), *extra])
-    with refusal() as outcome:
+    with cli_refusal.refusal() as outcome:
         args.func(args)
     return outcome.code
 
@@ -869,7 +869,7 @@ def test_scan_exits_2_with_a_message_on_a_file_that_is_not_utf8(tmp_path, capsys
     manifest = tmp_path / "m.yaml"
     manifest.write_bytes(b"id: \xff\xfe\n")
     args = build_parser().parse_args(["repo", "scan", str(root), "--manifest-file", str(manifest)])
-    with refusal() as exc:
+    with cli_refusal.refusal() as exc:
         args.func(args)
     assert exc.code == 2
     err = capsys.readouterr().err
@@ -946,7 +946,7 @@ def test_gate_fails_when_globbed_guidance_deleted(tmp_path, monkeypatch, capsys)
     manifest = framework / "benchmarks" / "self-scan.repo-eval.yaml"
     args = build_parser().parse_args(["repo", "scan", str(framework.parent), "--manifest-file", str(manifest),
                                       "--fail-on", "fail"])
-    with refusal() as exc:
+    with cli_refusal.refusal() as exc:
         args.func(args)
     assert exc.code == 1
     assert "guidance/also_scan matches no file: AGENTS.md" in capsys.readouterr().out

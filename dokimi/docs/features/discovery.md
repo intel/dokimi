@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 
 [Feature tree](README.md) · [Detailed guide](../reviewing.md)
 
-Each card describes one capability. Images use fictional tasks and simplified document excerpts; they are explanations, not captured product screens, runnable configurations or benchmark evidence. Each image shows its own card; Open PR and Research images carry a badge saying so.
+A user describes a problem in their own words. See whether the agent can find your skill, whether it picks a competing skill, and how the description affects that choice.
 
 <a id="13-will-the-agent-discover-it"></a>
 <a id="16-what-instructions-loaded"></a>

@@ -13,12 +13,31 @@ SPDX-License-Identifier: Apache-2.0
 
 # Coding Harnesses And Task Runs
 
-For a pinned binary or installer with an external consumer and hidden stdin, see [delivery contracts and AX replay](delivery.md).
+Use a task with a verifier when you need to know whether the agent produced working output. Start by checking that Dokimi can schedule the task and that its reference solution passes. Both checks come before spending money on agent runs.
 
-Executable task runs measure whether an agent can do the work, not only answer
-questions about an API. The `tasks run` command runs executable task
-directories through named harnesses, records operation telemetry, and compares
-pass rate against a baseline harness.
+## Plan one run from a source checkout
+
+From the `dokimi/` project directory, use the bundled lake-warming fixture. It includes input data, a reference solution (the oracle) and a verifier. The dry run needs neither Docker nor provider credentials.
+
+```bash
+python cli.py tasks run --tasks-root tests/fixtures/task_formats/skillsbench/tasks \
+  --tasks lake-warming-attribution --harness docker-oracle --dry-run \
+  --out results/task-runs/lake-plan.json
+```
+
+Look for `Plan: 1 supported cells; not executed`. The JSON records `metrics.dry_run` on the planned run. At this stage the printed `0/1 pass` carries no verdict because the verifier has not run.
+
+With Docker running and network access to build the fixture image, execute the reference solution and save the result separately:
+
+```bash
+python cli.py tasks run --tasks-root tests/fixtures/task_formats/skillsbench/tasks \
+  --tasks lake-warming-attribution --harness docker-oracle \
+  --out results/task-runs/lake-oracle.json
+```
+
+Open `lake-oracle.md` beside the JSON. The successful run on this fixture reported `docker-oracle: 1/1 pass`. Its single row in `results` had `passed: true` and `reward: 1.0`. That establishes that the reference solution satisfied this verifier in this environment. If it fails or the run errors, inspect the cell output and fix the setup before comparing agents. For an agent comparison, choose a [harness that supports your task layout](#supported-harnesses), configure its credentials and follow the [run examples](#run-examples). Use the [paired results](#statistics-on-the-execution-verified-track) to see which tasks changed outcome across conditions.
+
+For an installer or binary exercised by an external consumer, use the [delivery workflow](delivery.md).
 
 ## Task Layouts
 
@@ -1450,17 +1469,64 @@ For a host task, use `instruction.md` and `task.toml`. Set
 `metadata.usage_group` to Discover, Install, Core, Integrate, Diagnose or
 Upgrade. An optional `workspace/` supplies the starting project.
 `verifier.host_command` is a list of arguments run from the session workspace
-with stdin closed. `{python}`, `{task_path}`, `{workspace}` and `{transcript}`
+with stdin closed. `{python}`, `{task_path}`, `{workspace}`, `{transcript}` and `{checker}`
 expand anywhere in an argument, for example `["{python}", "{task_path}/tests/check.py", "{workspace}"]`.
 A relative argument resolves in the workspace the agent writes, so `agent run` refuses one that names a
 file in the task directory or its `workspace/` before any session starts. The host runner creates a fresh checker environment after the agent exits.
-`{python}` names that environment’s interpreter. For a `{python} -m` checker, Python starts with `-P` and resolves the module
+`{python}` names that environment’s interpreter. `{checker}` names `check.py` at the task root. For a `{python} -m` checker, Python starts with `-P` and resolves the module
 from the checker environment. A checker that inspects the agent’s installation
 can find it under `.dokimi-venv/` in the session workspace. The checker exits zero and prints a JSON object
 with booleans `correct`, `integrity` and `no_hallucination` plus a `process`
 object with integer scores up to `friction` 12, `speed` 10, `efficiency` 10,
 `recovery` 8 and `docs` 10. If the environment is unavailable, it can print
 `{"verdict":"INCONCLUSIVE"}`. Keep the checker outside `workspace/`.
+
+### Validate a Usage checker [free]
+
+Tag each task with `metadata.source = "real"`, `"modified real"` or
+`"synthetic"`. A host task has two control workspaces under `controls/good/`
+and `controls/wrong/`. If the checker needs command evidence, place a
+`transcript.jsonl` alongside each control's files. The verifier receives
+that fixture via `{transcript}` outside the workspace. Write one control
+that should pass and one realistic incorrect solution that should fail.
+Each host control gets a fresh `.dokimi-venv/` in its copied workspace. For
+an Install control, place a `control_setup.py` in the control directory. The
+runner executes this trusted setup with that virtual environment's Python
+from the copied workspace before starting the checker. The setup and the
+checker each get `verifier.timeout_sec` seconds (default 120). A failed or
+timed-out setup makes the control inconclusive. The checker gets its own
+interpreter via `{python}`.
+A Docker task uses its oracle for the good control and
+`controls/wrong/solve.sh` for the incorrect solution. Both run through the
+same verifier. Harbor agent runs use the Docker controls.
+
+```bash
+dokimi eval check ./evals --controls --mode host --out-dir results/controls --json
+dokimi eval coverage ./evals --graph need-graph.json --controls-report results/controls/eval-controls.json --min 0.7 --json
+```
+
+Use `--mode docker` to check the container controls. `--controls` accepts
+`--task`, `--out-dir`, `--json` and `--mode`. Self-check options such as
+`--docker` require the ordinary `eval check` mode. Exit 1 indicates a
+failed control or missing task source. Exit 3 indicates an unavailable
+checker or environment. Exit 2 indicates invalid input. The recorded task
+fingerprint ties a result to the checker and its control fixtures.
+With `--controls-report`, coverage counts only tasks whose current revision
+passed both controls and defaults to a 70% weighted floor. The report uses
+the need graph's rarity weights and lists verified task sources separately
+from coverage. More than half synthetic counts as mostly synthetic. Ordinary
+coverage counts the supplied eval labels without checking controls and
+applies a floor only if you supply `--min`.
+`dokimi agent run` checks both controls first and skips model calls for tasks
+that lack a passing control record.
+
+To start an eval set, `dokimi eval tasks propose --graph need-graph.json
+--out-dir drafts` generates host checker stubs for in-scope uncovered nodes.
+Use `--evals` to supply existing need labels. Drafts stay inconclusive until
+the checker and both controls are implemented. `dokimi eval tasks interview
+--answers owner-answers.json --out answer-key.json` validates a completed
+owner answer key with ten questions, three distinct phrasings each,
+current answers and a list of top tasks. Both commands are [free].
 
 The artifact records checked verdicts, the agent's explicit `DONE` claim,
 false success, available cost and token totals, wall time, and the path to
@@ -1477,9 +1543,9 @@ sessions. Usage is reported only at or above 70% rubric coverage. For example,
 three sessions at 100 points and one inconclusive session yield 75% rubric
 coverage and Usage 10.0. Missing checker or model infrastructure makes a
 session inconclusive. The report includes tasks passing every configured
-repeat and a Wilson 95% interval for the checker pass rate. Exit 0 means all sessions passed, 1 that
-one or more failed, 2 that input was invalid, and 3 that evidence was
-inconclusive with no checker failure.
+repeat and a Wilson 95% interval for the checker pass rate. Exit 0 means all
+controls and sessions passed, 1 that at least one failed, 2 that input was
+invalid, and 3 that evidence was inconclusive without a failure.
 
 With `--json`, `cost.spent_usd` sums known session costs and `cost.priced`
 is false when any counted session lacks a price, or null when no calls were
@@ -1511,6 +1577,12 @@ directory containing `axpilot/r2/tasks.json` and `axpilot/r2/scored2.json` for
 `--profile sklearnex`, or `tkm/tasks.py` and `tkm/runs/*/session.json` for
 `--profile toolkit-manager`. For sklearnex, every eligible manifest task
 counts toward planned coverage for each recorded agent, model and arm.
+The historical sklearnex aggregate can contain distinct rows with the same
+repeat label. Replay keeps their historical verdicts and records
+`repeat_identity: ambiguous` and the `archived_repeat` label in JSON. The
+assigned slots identify rows in the output. Strict Usage, coverage and
+all-repeats pass exclude those observations. Identical rows with the same
+repeat identity, or more rows than planned repeats, make the archive invalid.
 For example, run
 `dokimi agent replay /path/to/pilot --profile sklearnex --json`.
 Exit 0 means replay read the archive successfully. Archived verdicts are

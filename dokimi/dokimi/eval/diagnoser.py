@@ -9,7 +9,8 @@ scored differently from the baseline answer.
 Diagnosis categories
 --------------------
 docs_helped
-    delta >= 0. Documentation improved or matched the baseline.
+    delta >= 0, and documentation reached the prompt. Documentation improved or
+    matched the baseline.
 
 empty_retrieval
     No documentation was retrieved at all (MCP returned nothing,
@@ -117,10 +118,12 @@ def diagnose(
             return _result(EMPTY_RETRIEVAL, {"doc_source": context_answer.doc_source, "retrieved_count": 0})
         return _result(INSUFFICIENT_DATA, {})
 
-    if delta >= 0:
+    # A judged miss (the context arm answered with no document, #228 step 4c) is not docs that helped.
+    missed = context_answer is not None and _missed(context_answer)
+    if delta >= 0 and not missed:
         return _result(DOCS_HELPED, {"delta": delta})
 
-    # delta < 0 — classify the failure
+    # delta < 0, or a judged miss — classify the failure
     doc_source = (context_answer.doc_source if context_answer else None) or ""
     retrieved_docs = context_answer.docs if context_answer else ()
 
@@ -131,7 +134,7 @@ def diagnose(
     }
 
     # 1. Nothing retrieved at all
-    if doc_source in ("fallback_none", "none", "") or not retrieved_docs:
+    if context_answer is None or missed:
         # Distinguish: was source unavailable vs docs below threshold?
         if doc_source == "none":
             return _result(EMPTY_RETRIEVAL, {**evidence, "reason": "no_mcp_client"})
@@ -153,6 +156,11 @@ def diagnose(
 
     # 3. Docs were relevant — model already knew the answer
     return _result(KNOWLEDGE_SUFFICIENT, evidence)
+
+
+def _missed(context_answer: Answer) -> bool:
+    """No document reached the context arm's prompt: the trust gate's test (``records._retrieval_hit``)."""
+    return context_answer.doc_source in NO_RETRIEVAL_SOURCES or not context_answer.raw.get("retrieved_docs")
 
 
 def summarise_diagnoses(evaluations: Iterable[RecordLike]) -> Dict[str, Any]:

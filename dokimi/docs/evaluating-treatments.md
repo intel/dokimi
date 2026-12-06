@@ -164,11 +164,29 @@ digests. Missing question text in both runs for a pair also gives a warning.
 
 ## Quick start
 
+To decide whether to ship a documentation change, start with two conditions. Choose a registered product, configure its [documentation source](adding-doc-source.md) and model access, and bring a fixed question set from your content checkout. From the project directory, this example runs oneTBB questions with and without the configured docs. Answering and judging both make model calls.
+
+Set `content_checkout` to the path of your content repository.
+
+```bash
+content_checkout=/path/to/your/content-repository
+python cli.py arms run --product oneTBB \
+  --questions "$content_checkout/questions/onetbb_golden.json" \
+  --arm baseline,docs --judge \
+  --out results/arms/docs-pair.json --out-md results/arms/docs-pair.md
+```
+
+1. Open the Markdown report and read the docs-versus-baseline difference and its uncertainty. Check the number of questions behind it.
+2. Open the JSON and follow one question through both conditions. For example, if the docs arm earned a higher score on a build question, read both answers. Did the docs supply a missing build flag? Also inspect a question where the score fell.
+3. Check recorded usage and cost where available. Keep the tested question set, model and source revision with the decision so you can [repeat the comparison after the next edit](benchmarking-and-comparison.md#reading-the-significance-tables).
+
+To compare additional sources of context in the same run, add a profile and a skill:
+
 ```bash
 python cli.py arms run \
   --product oneTBB \
-  --questions <content-checkout>/questions/onetbb_golden.json \
-  --arm "baseline,docs,profile:data/agent_profiles/concise_expert.md,skill:<content-checkout>/skills/onetbb-quickstart" \
+  --questions "$content_checkout/questions/onetbb_golden.json" \
+  --arm "baseline,docs,profile:data/agent_profiles/concise_expert.md,skill:$content_checkout/skills/onetbb-quickstart" \
   --judge \
   --out results/arms/oneTBB.json \
   --out-md results/arms/oneTBB.md
@@ -196,6 +214,46 @@ For single-turn model calls without tools, set `DOKIMI_RESPONSE_CACHE` before
 the first attempt and keep that directory for the rerun. The rerun can reuse
 cached answers for identical requests and marks them as replays. The original
 checkpoint stays available for inspection.
+
+### Repetitions: `--reps N`
+
+One run cannot tell an arm's effect from run-to-run noise. On one 10-question set a
+docs arm came out 5.6 points down at p 0.025 in one run, and 0.5 and 2.0 down in the
+next two. So the report of a single run never says `yes` or `no` under **Sig.**: it says
+`1 run` instead. To get a verdict, repeat the run:
+
+```bash
+python cli.py arms run --product oneTBB --questions "$QUESTIONS" \
+  --arm baseline,docs --judge --reps 3 --out results/arms/oneTBB.json
+```
+
+`--reps N` answers and judges the question set N times (N times the calls). Each
+repetition is a whole `arms.v1` run saved as `<out stem>.rep<k>.json` (with its
+`.rep<k>.md` report): the per-repetition files `eval headroom` reads. `--out` then holds
+an `arms_reps.v1` file pooling them, and `--out-md` its report. For each treatment arm
+against `--baseline-arm` it gives:
+
+- the mean delta of every repetition, and the **noise floor**: their spread (max - min);
+- whether every repetition moved the same way, and the share of questions whose deltas all
+  have one sign;
+- the paired sign-flip test over the **per-question means** (each question's score is
+  averaged over the repetitions first; the question is the unit, never question x rep),
+  corrected across the treatment arms with `--correction`;
+- a verdict: `differs` (significant, the same sign in every repetition and in the pooled
+  delta, and larger than the noise floor), `within_noise` (a repetition disagrees in sign
+  with the others or with the pooled delta, or the delta is no larger than the floor),
+  `not_significant`, or `inconclusive` (fewer than two repetitions measured the comparison).
+
+Questions with `expected_outcome: ask` are graded on their own rubric and are not pooled;
+their results stay in the per-repetition files. Each repetition file's `judge_metrics` holds
+that repetition's own judge calls, tokens and cost.
+
+A pinned `--seed` is advanced by one per repetition (recorded in each run's `run_config`),
+so the repetitions are not the same sample. `--reps` above 1 is refused without `--judge`
+(nothing would be scored), while `DOKIMI_RESPONSE_CACHE` is set (every repetition would
+replay the first), and when `<out stem>.rep<k>.json` or `<md stem>.rep<k>.md` files from an
+earlier run exist (remove them or pick another `--out`). A repetition that
+stops is saved and the command exits 1 without pooling.
 
 Example Caveman plugin cell:
 
@@ -641,9 +699,10 @@ transcript's `Skill` calls, and the output's `skill_selection_summary` is scored
 same code as the `skill-catalog:` arm, one column per trial. `max_turns_hit` counts every run
 that ended on `--max-turns`, whether or not it had called a `Skill` (one that had keeps that
 call as its choice and is scored as a load), and `max_turns_no_load` counts only those without a
-`Skill` call, which are scored as no load: the runs the cap may have affected. No run is repeated
+`Skill` call, which are scored as no load: the runs the cap may have affected. When more than 10% of all runs are of that kind, `status` is
+`suspect: turn limit` and a warning asks for a higher `--max-turns` (default 8). No run is repeated
 with more turns, so neither count shows whether the cap changed a result. The command exits 1 when Claude Code
-did not list a catalog skill (`not_listed`; `status` is then `invalid: skill not listed`, and the labelled results are still written). When no run listed any skill, `not_listed`
+did not list a catalog skill (`not_listed`; `status` is then `invalid: skill not listed`, and the labelled results are still written). A skill in a top-level directory of another name that Claude Code lists by that directory's name is offered: it is not in `not_listed`, it is recorded in `listed_as_folder` (skill to directory name) with a warning, and a load under the directory's name is scored as a load of the skill. A nested skill, or a directory named like another catalog skill, is not an alias. When no run listed any skill, `not_listed`
 stays empty and a warning on stderr says it was not checked. A trigger set with no
 labelled query exits 2 before any run. Before the labelled queries, one explicit run
 (`Use the <skill> skill.`, for the `--target` skill or the alphabetically first skill name of the
@@ -851,6 +910,12 @@ python cli.py eval headroom run1/arms.json run2/arms.json run3/arms.json \
   `--floor`, and at least one arm other than the no-skill arm scored. Default 0. An arm no run scored is
   left out of this test and listed in the item's `unscored_arms`; the no-skill arm alone at zero
   is not a floor.
+- **no gap** (`no_gap: true`, beside `flag`, shown as `no_gap` in the table): the item is neither, the
+  no-skill arm and another arm scored it, and no arm's mean beats the no-skill arm's by `--min-gap`
+  (0-1, default 0.05). A judge rarely gives a baseline 0.9, so on a judge-graded set the ceiling can flag
+  nothing while the skill arm sits level with the baseline; this rule names those items. It measures
+  the absence of an improvement, so an arm that scores below the baseline is `no_gap` too: read the scores. `--min-gap 0`
+  turns it off.
 - **provisional**: fewer than `--min-reps` runs scored the item with its no-skill arm (the
   reps are those runs, less the cached repeats described below). Default 3. A file gives each item zero or one rep (zero when its
   no-skill arm was not scored in that file), so one file alone makes every item provisional at the
@@ -913,6 +978,10 @@ python cli.py eval skill-coverage skills/demo/SKILL.md evals/evals.json \
 - With `--max-usd`, an estimate over the cap or a missing list price exits 3 before any model call and prints
   the estimate. A run that starts still checks the cap before each call. A stop during the run exits 1 with
   nothing written. The call that crosses the cap is already paid, so spend can exceed the cap by that call.
+- `--json` prints one `cli_output.v1` document on stdout. `data` holds the coverage report on success or the
+  estimate for a dry run or a pre-call refusal. `cost` reports known spend.
+- If the report fails schema validation, the command exits 1, retains the report at `<out>.rejected`, and
+  includes known spend in the `--json` document.
 - The map is LLM-estimated. On a prototype's labelled calibration set of 88 items (not shipped),
   item precision was about .92 and recall 1.0, and link precision about .70, with the model and the
   check text of that time. Neither figure was re-measured on the current check text, and the report
