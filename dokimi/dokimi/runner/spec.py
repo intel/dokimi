@@ -140,15 +140,16 @@ def _excludes_subtree(rel_dir: str, patterns: list[str]) -> bool:
 _BRACKET_OR_WILDCARD = re.compile(r"\[!?\]?[^\]]*\]|[*?]")
 
 
-def _links_leave(directory: Path) -> bool:
-    """Whether a link to a directory below ``directory`` leads out of it, where an exclude is judged on the resolved path."""
-    real = directory.resolve()
-    for here, dirs, _files in os.walk(directory):  # a directory it cannot list is skipped: it shows no link
-        for name in dirs:
-            link = Path(here) / name
-            if link.is_symlink() and not link.resolve().is_relative_to(real):
-                return True
-    return False
+def _can_rename(directory: Path, parts: tuple[str, ...]) -> bool:
+    """Whether a path below ``directory`` can resolve to another name than the one the walk reaches it by.
+
+    An exclude is judged on the resolved name of a document, so it drops a directory's documents by that directory's
+    name only when no link to a directory (it may lead out or to a sibling) and no ``..`` part of the include is left.
+    """
+    if ".." in parts:
+        return True
+    # a directory it cannot list is skipped: it shows no link
+    return any((Path(here) / name).is_symlink() for here, dirs, _files in os.walk(directory) for name in dirs)
 
 
 def _excludes_selection(rel_dir: str, parts: tuple[str, ...], patterns: list[str]) -> bool:
@@ -238,7 +239,8 @@ def _refuse_unlistable(root: Path, pattern: str, exclude: list[str]) -> None:
     outside ``root``, one whose every document the include can still select an exclude pattern drops (``docs/*.md``
     for the ``docs/**/*.md`` below ``docs/sub``), one only named (a literal part, however it is reached) and a path that is not there are not.
     A literal part is followed also outside ``root`` and through an excluded directory, since ``..`` or a link can lead
-    back in; only a directory a wildcard lists is pruned.
+    back in; only a directory a wildcard lists is pruned, and not one with a link to a directory below it or a ``..``
+    part of the include left (:func:`_can_rename`).
     """
     root_resolved = root.resolve()
     seen: set[tuple[Path, tuple[str, ...]]] = set()
@@ -256,7 +258,7 @@ def _refuse_unlistable(root: Path, pattern: str, exclude: list[str]) -> None:
         if lists:
             rel = "" if real == root_resolved else real.relative_to(root_resolved).as_posix()
             dropped = (rel and _excludes_subtree(rel, exclude)) or _excludes_selection(rel, parts, exclude)
-            if dropped and not _links_leave(real):  # a link out is judged by where it leads, not by its name here
+            if dropped and not _can_rename(real, parts):  # a link or a ``..`` below is judged by where it leads
                 return
         for child, remaining in _next_steps(directory, parts):
             walk(child, remaining)

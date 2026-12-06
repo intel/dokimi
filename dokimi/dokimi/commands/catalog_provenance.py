@@ -82,19 +82,19 @@ def _skill_file(entry, root: Path) -> Path | None:
     return path
 
 
-def _holds_skill_file(folder: Path) -> bool:
-    """Whether ``folder/SKILL.md`` is a file; a folder that cannot even be searched (mode 000) holds none we can load.
+def _holds_skill_file(folder: Path, root: Path) -> bool:
+    """Whether ``folder/SKILL.md`` is a file under *root*; a folder that cannot even be searched (mode 000) holds none we can load.
 
-    A directory or a dangling link named ``SKILL.md`` is no file for :func:`_skill_file`, so it hides the skills beside it.
+    A directory, a dangling link or a link out of *root* named ``SKILL.md`` is no file for :func:`_skill_file`, so it hides the skills beside it.
     """
     skill_file = folder / "SKILL.md"
     try:
-        return skill_file.is_file()
+        return skill_file.is_file() and skill_file.resolve().is_relative_to(root.resolve())
     except OSError:
         return False
 
 
-def _refuse_unlisted(entries: list) -> None:
+def _refuse_unlisted(entries: list, root: Path) -> None:
     """Refuse the scan's error row of a directory above the skills that cannot be listed (#1480).
 
     The row has no ``SKILL.md`` under its path, so :func:`_skill_file` gives None for it; the table would describe a
@@ -102,7 +102,7 @@ def _refuse_unlisted(entries: list) -> None:
     """
     for entry in entries:
         folder = entry.path
-        if entry.unlisted and entry.error and folder is not None and folder.is_dir() and not _holds_skill_file(folder):
+        if entry.unlisted and entry.error and folder is not None and folder.is_dir() and not _holds_skill_file(folder, root):
             raise InputError(f"--root: {entry.error}")
 
 
@@ -122,12 +122,12 @@ def cmd_catalog_provenance(args: argparse.Namespace) -> None:
         entries = read_skill_manifest(root)
     except ValueError as exc:
         raise InputError(f"skills.yaml: {exc}") from exc
-    _refuse_unlisted(entries)
+    _refuse_unlisted(entries, root)
     if (root / "skills.yaml").is_file():
         # The manifest lists some skills; every other SKILL.md under --root is still a copy to report.
         listed = {f.resolve() for f in (_skill_file(e, root) for e in entries) if f is not None}
         scanned = _scan_skill_files(root)
-        _refuse_unlisted(scanned)
+        _refuse_unlisted(scanned, root)
         entries = [*entries, *(e for e in scanned
                                if (f := _skill_file(e, root)) is not None and f.resolve() not in listed)]
     rows = []

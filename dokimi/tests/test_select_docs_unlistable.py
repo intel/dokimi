@@ -313,6 +313,29 @@ def test_select_docs_lists_a_directory_a_link_below_an_excluded_one_leads_to(tmp
         select_docs(root, {"include": include, "exclude": ["docs/sub/**"], "min_docs": 1})
 
 
+def test_select_docs_lists_a_directory_a_dotdot_after_an_excluded_wildcard_branch_leads_to(tmp_path: Path):
+    root = _docs(tmp_path)
+    (root / "README.md").write_text("readme", encoding="utf-8")
+    (root / "shared").mkdir()
+    (root / "shared/a.md").write_text("a", encoding="utf-8")
+    include = ["README.md", "docs/*/../../shared/*.md"]
+    assert _names(root, include, ["docs/**"]) == ["README.md", "a.md"]
+    with unlistable(root / "shared"), pytest.raises(DocSelectionError, match=r"cannot list .*shared"):
+        select_docs(root, {"include": include, "exclude": ["docs/**"], "min_docs": 1})
+
+
+def test_select_docs_lists_the_target_of_a_link_that_stays_inside_an_excluded_directory(tmp_path: Path):
+    root = _docs(tmp_path)
+    (root / "README.md").write_text("readme", encoding="utf-8")
+    (root / "docs/real").mkdir()
+    (root / "docs/real/x.md").write_text("x", encoding="utf-8")
+    _link(root / "docs/alias", root / "docs/real")
+    include, exclude = ["README.md", "docs/a*/*.md"], ["docs/a*/*.md"]
+    assert _names(root, include, exclude) == ["README.md", "x.md"]
+    with unlistable(root / "docs/real"), pytest.raises(DocSelectionError, match=r"cannot list .*docs/alias"):
+        select_docs(root, {"include": include, "exclude": exclude, "min_docs": 1})
+
+
 def _link(path: Path, target: Path) -> None:
     try:
         path.symlink_to(target, target_is_directory=True)

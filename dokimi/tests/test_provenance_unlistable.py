@@ -70,6 +70,20 @@ def test_provenance_refuses_an_unlistable_folder_whose_skill_md_is_no_file(
     assert capsys.readouterr().out == ""
 
 
+@pytest.mark.parametrize("manifest", [False, True])
+def test_provenance_refuses_an_unlistable_folder_whose_skill_md_is_a_link_out_of_the_root(
+        tmp_path: Path, capsys: pytest.CaptureFixture[str], manifest: bool):
+    root = _root(tmp_path, {"a/SKILL.md": FRONTMATTER, "sub/x/SKILL.md": FRONTMATTER})
+    outside = tmp_path / "outside.md"
+    outside.write_text(FRONTMATTER, encoding="utf-8")
+    (root / "sub/SKILL.md").symlink_to(outside)
+    if manifest:
+        (root / "skills.yaml").write_text("skills:\n  - name: demo\n    catalog_path: a\n", encoding="utf-8")
+    with unlistable(root / "sub"), pytest.raises(InputError, match=r"--root: .*root/sub cannot be listed"):
+        _provenance(tmp_path, root, capsys)
+    assert capsys.readouterr().out == ""
+
+
 def test_provenance_refuses_an_unlistable_folder_when_the_skill_md_lookup_raises(
         tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch):
     """Python 3.11 and 3.12 raise PermissionError from ``is_file`` for a name inside a folder with mode 000."""
