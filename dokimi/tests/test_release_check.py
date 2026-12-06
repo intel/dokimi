@@ -229,6 +229,24 @@ def test_public_docs_only_use_the_visible_opening_and_classify_unavailable_sites
         assert checks(spec, tmp_path)["actions"]["4"] == "FAIL"
 
 
+@pytest.mark.parametrize(("markdown", "expected"), [
+    ("# Quick start\n\nInstall example.\n\n```html\n<!doctype html>\n<html><body>Hello</body></html>\n```\n", "PASS"),
+    (" \n<!doctype html>\n<html><body>Hello</body></html>\n", "FAIL"),
+    ("\ufeff<!-- Site notice -->\n<html><body>Hello</body></html>\n", "FAIL"),
+])
+def test_release_text_sources_allow_html_examples_and_reject_html_documents(tmp_path, spec, markdown, expected):
+    spec.pop("quickstart")
+    spec["retirements"] = []
+    (tmp_path / "reference.md").write_text(markdown, encoding="utf-8")
+    spec["pages"][0]["markdown"] = "reference.md"
+    spec["docs_files"]["llms-full.txt"] = "reference.md"
+
+    items = checks(spec, tmp_path)["items"]
+    assert {item["item"]: item["status"] for item in items if item["action"] == 4} == {
+        "guide": expected, "llms.txt": "PASS", "llms-full.txt": expected,
+    }
+
+
 @pytest.mark.parametrize("head", [
     "<title>Quick start</title>",
     "<!doctype html><html><head><title>Quick start</title></head>",

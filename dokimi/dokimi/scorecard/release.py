@@ -20,7 +20,7 @@ from urllib.parse import quote
 from dokimi import process
 from dokimi.agent_run.checker import SYSTEM_ENV, venv_bin
 
-from .release_sources import EvidenceError, fenced_block, page_lead, read_source
+from .release_sources import EvidenceError, fenced_block, opening_tag, page_lead, read_source
 
 _ENV_ERROR = re.compile(
     r"proxy\s*error|connecttimeout|connection (?:refused|timed out|broken)|certificate verify failed|"
@@ -306,5 +306,5 @@ def _page(item: dict[str, Any], base: Path) -> None:
 
 def _text_file(path: str, base: Path) -> None:
     text = read_source(path, base, accept="text/plain, text/markdown")
-    if not text.strip() or re.search(r"<\s*(?:!doctype|html\b)", text[:1000], re.I):
+    if not text.strip() or opening_tag(text) in {"!doctype", "html"}:
         raise EvidenceError("FAIL", "expected a nonempty text or Markdown response")

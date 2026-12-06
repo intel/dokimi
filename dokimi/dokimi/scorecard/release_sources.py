@@ -279,15 +279,15 @@ class _Lead(HTMLParser):
 
 def page_lead(content: str, lines: int = 5) -> tuple[str, str]:
     content = content.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
-    visible = re.sub(r"<!--.*?(?:-->|$)", "", content, flags=re.S)
-    if (html_lead := _html_lead(content, _opening_tag(visible), lines)) is not None:
+    if (html_lead := _html_lead(content, opening_tag(content), lines)) is not None:
         return html_lead
     opening = _markdown_lines(_markdown_body(content))
     return next(opening, ""), " ".join(islice(opening, lines))
 
 
-def _opening_tag(content: str) -> str:
-    match = _START_TAG.match(content)
+def opening_tag(content: str) -> str:
+    visible = re.sub(r"<!--.*?(?:-->|$)", "", content.lstrip("\ufeff"), flags=re.S)
+    match = _START_TAG.match(visible)
     return match[1].lower() if match else ""
 
 
