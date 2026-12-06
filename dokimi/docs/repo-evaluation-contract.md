@@ -176,9 +176,10 @@ label_host: false                         # optional: true runs a task the host 
 Rules:
 
 - Every path is relative to the repository root.
-- `eval_dir`, `tasks` and `entry_points` come together or not at all. Without them the
-  manifest is *guidance-only*: `scan` and `reach` run on it and `validate` checks its
-  globs, while `eval check` and `run` refuse it. `image` and `explore_tasks` need
+- `eval_dir` and `tasks` come together or not at all, and `entry_points` needs both. Without
+  them the manifest is *guidance-only*: `scan` and `reach` run on it and `validate` checks its
+  globs, while `eval check` and `run` refuse it. `entry_points` may be left out when every
+  task's `grader` starts with `dokimi:`. `image` and `explore_tasks` need
   `eval_dir`, and so does `process_metrics` and `label_host`.
 - `entry_points.grade` is required only when some task's `grader` does not
   start with `dokimi:` (a grader built into the framework); `eval check --schema-only`
@@ -839,7 +840,7 @@ on its metrics is not applied (`success` is null), and without `score` the run
 is a grader failure. A clean-diff control (no seeds) has `recall: null`, so it
 takes no `score`; its gate is the default `["pass"]`. The manifest's
 `entry_points.grade` is optional when every task's `grader` starts with
-`dokimi:`.
+`dokimi:` (the manifest may then omit `entry_points`).
 
 Both review graders read the answer the same way. Its last parseable
 ` ```json ` fence (one nesting arrays or objects more than 100 deep counts
@@ -1228,7 +1229,7 @@ second defining file (a `.pyi` next to its `.py`); a person may add more;
 `distinct`: the other functions (for function answers) or classes (for class
 answers) of a gold file whose last name is a gold item's, so a bare name that
 fits one of them names no gold item). The
-manifest needs `entry_points: {}` when every task uses a built-in grader. A
+manifest needs no `entry_points` when every task uses a built-in grader. A
 task directory that has a `task.json` is kept and printed as `kept <id>`;
 `--force` rewrites it.
 
