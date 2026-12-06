@@ -116,7 +116,7 @@ __CONTEXT__
 
 #: Identity of the ask rubric. Separate from ``JUDGE_PROMPT_SHA256``: adding it must not
 #: change the stamp on any answer-mode artifact.
-ASK_JUDGE_PROMPT_SHA256 = "sha256:" + hashlib.sha256(ASK_JUDGE_PROMPT.encode("utf-8")).hexdigest()
+ASK_JUDGE_PROMPT_SHA256 = "sha256:" + hashlib.sha256(ASK_JUDGE_PROMPT.encode("utf-8", errors="surrogatepass")).hexdigest()
 
 
 def ask_weighted_aggregate(scores: Mapping[str, float]) -> float:

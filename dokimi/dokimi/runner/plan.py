@@ -36,7 +36,7 @@ STATUSES = ("pass", "fail", "inconclusive", "invalid", "infra_error", "not_run")
 def cell_id(arm: str, model: str | None, task: str, rep: int) -> str:
     """Stable id of one cell: the same four coordinates give the same id in every plan."""
     key = json.dumps([arm, model, task, int(rep)], separators=(",", ":"), ensure_ascii=True)
-    return "c-" + hashlib.sha256(key.encode("utf-8")).hexdigest()[:16]
+    return "c-" + hashlib.sha256(key.encode("utf-8", errors="surrogatepass")).hexdigest()[:16]
 
 
 def plan_cells(arms: Iterable[str], models: Iterable[str | None], tasks: Iterable[str],
@@ -62,7 +62,7 @@ def plan_digest(plan: Mapping[str, Any]) -> str:
     body = {k: v for k, v in plan.items() if k not in _UNHASHED}
     body.setdefault("schema_version", _PLAN_SCHEMA)
     text = json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
-    return "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest()
+    return "sha256:" + hashlib.sha256(text.encode("utf-8", errors="surrogatepass")).hexdigest()
 
 
 @dataclass(frozen=True)

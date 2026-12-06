@@ -641,7 +641,7 @@ def _set_git_config_aside(run_dir: Path, *, include_info: bool = False) -> None:
     for _, path in _git_config_sources(dot_git, include_info):  # what a grader wrote since the first move
         _clear(path)
     if dot_git.is_dir() and not dot_git.is_symlink():
-        (dot_git / "config").write_text(_PLAIN_GIT_CONFIG, encoding="utf-8")
+        (dot_git / "config").write_text(_PLAIN_GIT_CONFIG, encoding="utf-8", errors="replace")
 
 
 def _git_config_sources(dot_git: Path, include_info: bool) -> list[tuple[str, Path]]:

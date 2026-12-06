@@ -166,7 +166,7 @@ def attempt(
                 answer = None
         else:
             answer = task["fixture"].get(
-                digest("\n".join(supplied).encode()), task["fixture"]["default"]
+                digest("\n".join(supplied).encode(errors="surrogatepass")), task["fixture"]["default"]
             )
         fields = answer if isinstance(answer, dict) else {}
         row["claimed_success"] = fields.get("claimed_success")
