@@ -10,7 +10,7 @@ import pytest
 from dokimi import cli
 from dokimi.artifacts import save_artifact
 from dokimi.novelty.client import LLMClient
-from dokimi.scorecard.choice import Scan
+from dokimi.scorecard.choice import Scan, report
 from dokimi.scorecard.web import responses_search
 
 
@@ -58,6 +58,17 @@ def test_route_without_a_search_tool_result_is_not_run(monkeypatch):
     assert responses_search("What fits?", "m", None, "WEB_TEST_KEY").status == "NOT RUN"
 
 
+def test_migration_prompts_are_reported_without_changing_component_choice():
+    # The visibility guide puts migration prompts in the per-question report.
+    answer = {"id": "core", "question": "install", "component": "cli", "mode": "training", "status": "COMPLETE",
+              "competitors": [], "checks": {"recall": True, "rank": True, "current": True, "no_retired": True}}
+    migration = {**answer, "id": "mig", "question": "migrate", "migration": "CUDA",
+                 "checks": dict.fromkeys(answer["checks"], False), "competitors": ["Other Toolkit"]}
+    data = report("Example Toolkit", [answer, migration], 1, {})
+    assert data["components"]["cli"]["training"]["choice"] == data["scores"]["training"]["choice"] == 10.0
+    assert data["competitor_share"]["migrate"]["share"] == {"Other Toolkit": 1.0}
+
+
 @pytest.fixture
 def answer_key(tmp_path):
     source = Path(__file__).parent / "fixtures" / "artifacts" / "answer_key.v1.json"
@@ -65,6 +76,22 @@ def answer_key(tmp_path):
     key["product"] = "Example Toolkit"
     key["questions"] = [{**row, "answer": "Install the current wheel."} for row in key["questions"]]
     return save_artifact("answer_key", key, tmp_path / "key.json")
+
+
+def test_scan_refuses_duplicate_question_ids_before_model_calls(tmp_path, monkeypatch, capsys, answer_key):
+    # Each per-question report entry and human verdict must identify one question.
+    key = {**answer_key, "migration": {"CUDA": [answer_key["questions"][0]]}}
+    save_artifact("answer_key", key, tmp_path / "key.json")
+
+    def unexpected_call(*args, **kwargs):
+        pytest.fail("a model was called before validating the question IDs")
+
+    monkeypatch.setattr(LLMClient, "_default_transport", unexpected_call)
+    monkeypatch.setattr("sys.argv", ["dokimi", "scan", "choice", "--answer-key", str(tmp_path / "key.json"),
+                                     "--model", "openai/fixture", "--judge", "anthropic/fixture", "--json"])
+    with pytest.raises(SystemExit, match="2"):
+        cli.main()
+    assert "question IDs must be unique" in capsys.readouterr().out
 
 
 def test_scan_cli_reports_training_and_unavailable_web_separately(tmp_path, monkeypatch, capsys, answer_key):

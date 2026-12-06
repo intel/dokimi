@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from typing import Any
 
+from dokimi.files import InputError
 from dokimi.harnesses.solver_stream import redact
 from dokimi.novelty.client import LLMClient
 
@@ -46,11 +47,14 @@ class Scan:
     notes: dict[str, Any]
 
     def run(self) -> dict[str, Any]:
+        questions = _questions(self.key)
+        if len({q["id"] for q in questions}) != len(questions):
+            raise InputError("answer-key question IDs must be unique across the core and migration prompts")
         judge = LLMClient(provider=self.judge[0], model=self.judge[1], role="choice-judge")
         rows = []
         for (provider, model), mode in itertools.product(self.models, self.modes):
             client = LLMClient(provider=provider, model=model, role="choice-answer")
-            for question in _questions(self.key):
+            for question in questions:
                 cells = itertools.product(range(1, len(question["phrasings"]) + 1), range(1, self.repeats + 1))
                 for phrasing, repeat in cells:
                     rows.append(self._measure(client, judge, mode, question, phrasing, repeat))
@@ -133,16 +137,14 @@ def score_counts(counts: dict[str, int], total: int) -> float | None:
 
 
 def report(product: str, rows: list[dict[str, Any]], sample: int, notes: dict[str, Any]) -> dict[str, Any]:
-    scores = {}
-    components = sorted({r["component"] for r in rows if r.get("component")})
-    for mode in ("training", "web"):
-        selected = [r for r in rows if r["mode"] == mode and not r.get("migration")]
-        scores[mode] = summarize(selected)
+    core = [r for r in rows if not r.get("migration")]
+    components = sorted({r["component"] for r in core if r.get("component")})
+    scores = {mode: summarize([r for r in core if r["mode"] == mode]) for mode in ("training", "web")}
     wrong = _wrong_pages(rows, notes.get("page_fixes", {}))
     complete = [r for r in rows if r["status"] == "COMPLETE"]
     return {
         "product": product, "observed_at": datetime.now(timezone.utc).isoformat(), "scores": scores, "answers": rows,
-        "components": {name: {mode: summarize([r for r in rows if r["component"] == name and r["mode"] == mode])
+        "components": {name: {mode: summarize([r for r in core if r["component"] == name and r["mode"] == mode])
                               for mode in scores} for name in components},
         "human_sample": [r["id"] for r in sorted(complete, key=lambda r: r["id"])[:sample]],
         "wrong_pages": wrong, "competitor_share": _competitors(complete),

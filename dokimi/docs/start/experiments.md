@@ -56,8 +56,10 @@ Choice weights Recall 30%, Rank 20%, Current-Path 30% and No-Retired 20%.
 Name the product aliases, competitors, and retired names in the key. The
 judge measures the current path, whether the answer recommends the product
 first, and whether it recommends retired items without a caveat. Current-Path
-also checks any `expected_terms`. Put migration prompts under `migration` for `CUDA`, `ROCm`
-and `Arm`. These are included in the per-question report.
+also checks any `expected_terms`. Put migration prompts under `migration` for
+`CUDA`, `ROCm` and `Arm`. Migration prompts appear in the per-question report.
+Product and component Choice use the core questions. Give each core or
+migration question a unique ID.
 
 The JSON records answers, citations, returned search-source order and
 competitor mentions. Associate an answer-key `page` with a question to check
