@@ -269,6 +269,25 @@ def test_a_missing_argument_document_carries_the_same_help_step(monkeypatch, cap
     assert [s["argv"] for s in doc["next"]] == [["dokimi", "repo", "budget", "--help"]]
 
 
+def _wrapped_leaves() -> list[tuple[str, ...]]:
+    """Every leaf that wraps its errors in cli_output.v1 (``emits_cli_output``)."""
+    return sorted(path for path, p in _leaves(cli.build_parser()) if p._defaults.get("emits_cli_output"))
+
+
+@pytest.mark.parametrize("path", _wrapped_leaves(), ids=" ".join)
+def test_an_input_error_of_a_wrapped_leaf_names_its_help_step(capsys, path):
+    # #94 F2: an InputError raised by the leaf's run (not by argparse) prints a document whose next is the free --help
+    cli_output.reset()
+    leaf = dict(_leaves(cli.build_parser()))[path]
+    args = argparse.Namespace(**leaf._defaults, cmd=path[0], _leaf_help_argv=[*leaf.prog.split(), "--help"])
+    with pytest.raises(SystemExit) as exc:
+        cli._exit_with_document(args, "input", "a bad value")
+    assert exc.value.code == 2
+    doc = json.loads(capsys.readouterr().out)
+    assert schema_errors("cli_output.v1", doc) == []
+    assert [s["argv"] for s in doc["next"]] == [["dokimi", *path, "--help"]]
+
+
 def test_an_empty_help_argv_adds_no_next_step(capsys):
     cli_output.reset()
     # an empty argv is no runnable step, and cli_output.v1 requires a non-empty `argv` in `next`
@@ -857,5 +876,5 @@ def test_a_source_starting_with_a_dash_is_refused_so_no_budget_step_is_suggested
     assert _exit_code(monkeypatch, ["repo", leaf, "--json", "--", "-repo"]) == 2
     doc = json.loads(capsys.readouterr().out)
     assert doc["status"] != "complete"
-    assert not doc.get("next")
+    assert [s["argv"] for s in doc["next"]] == [["dokimi", "repo", leaf, "--help"]]  # the default --help, no budget step
     assert "invalid repository source" in json.dumps(doc)
