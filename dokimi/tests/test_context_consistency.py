@@ -132,6 +132,17 @@ def test_a_pattern_that_is_not_a_regex_is_refused(value):
         parse_contract({"actions": {"test": {"tool": "Bash", "command": value}}, "rules": []})
 
 
+@pytest.mark.parametrize("value", [
+    ["a)|(?:b"], [r"\bpytest\b", "a)|(?:b"], ["(", "x"],
+    ["(a)", "\\1"], ["(?P<x>a)", "(?P=x)"],  # each joins to a pattern that compiled before; alone, neither element does
+])
+def test_each_element_of_a_list_pattern_must_be_a_valid_regex_on_its_own(value):
+    """Joined with `|` and each wrapped in `(?:...)`, `a)|(?:b` compiles; it is not a regex on its own. The
+    backreference cases are refused on the same rule: `\\1` alone is not a regex."""
+    with pytest.raises(ValueError, match="bad regex"):
+        parse_contract({"actions": {"test": {"tool": "Bash", "command": value}}, "rules": []})
+
+
 @pytest.mark.parametrize("value", ["a{999999999999}", "(" * 2000 + ")" * 2000])
 def test_a_regex_that_overflows_or_nests_too_deep_is_refused(value):
     """re.compile raises OverflowError or RecursionError for these; the contract refuses them as bad input."""
