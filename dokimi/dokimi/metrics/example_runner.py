@@ -190,7 +190,7 @@ def _run_subprocess(lang: str, code: str, policy: ExecutionPolicy,
         env = process.Env.only(("LD_LIBRARY_PATH",),
                                {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": tmp})
         script = Path(tmp) / f"snippet{suffix}"
-        script.write_text(code, encoding="utf-8")
+        script.write_text(code, encoding="utf-8", errors="replace")
         try:  # stdout is not reported
             proc = runner(argv_prefix + [str(script)], cwd=tmp, env=env, timeout=policy.timeout,
                           capture_stdout=False, limits=limits)
@@ -214,7 +214,7 @@ def _run_docker(lang: str, code: str, policy: ExecutionPolicy,
     suffix, argv_prefix = EXECUTORS[lang]
     with tempfile.TemporaryDirectory() as tmp:
         script = Path(tmp) / f"snippet{suffix}"
-        script.write_text(code, encoding="utf-8")
+        script.write_text(code, encoding="utf-8", errors="replace")
         # Root without CAP_DAC_OVERRIDE cannot enter a 0700 dir it does not own (#229),
         # so the :ro mount is world-readable; it holds only the document's own snippet.
         os.chmod(tmp, 0o755)  # nosec B103 - read and entered as "other", not writable

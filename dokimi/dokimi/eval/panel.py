@@ -295,7 +295,7 @@ class JudgePanel:
             "aggregation": _aggregation_policy(),
         }
         text = json.dumps(config, sort_keys=True)
-        return "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest()
+        return "sha256:" + hashlib.sha256(text.encode("utf-8", errors="surrogatepass")).hexdigest()
 
     @property
     def temperature(self) -> Optional[float]:

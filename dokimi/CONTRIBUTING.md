@@ -92,6 +92,16 @@ CI additionally holds a PR to:
   it (`python scripts/check_growth.py --update`). Raising or adding an entry needs a
   `"rationale"` of at most 300 characters. `--report` prints the totals; the static
   job adds them to its step summary.
+- **Every UTF-8 encode and text write names its error handler.** The `Encoding error
+  handlers` step (`python scripts/check_encoding_errors.py`, also in `make ci-local`)
+  fails a `.encode()` or `.encode("utf-8")`, a `write_text(..., encoding="utf-8")` or a
+  write-mode `open(..., encoding="utf-8")` in the package with no `errors=`, and
+  names the file and line. A name that is not UTF-8 or a `"\ud800"` escape reaches such
+  a site as a lone surrogate, which strict UTF-8 refuses with a traceback and exit 5
+  (#1617). Use `errors="surrogatepass"` where the bytes go into a hash or digest (valid
+  text hashes as before), `errors="replace"` where the text is written or sent (the
+  surrogate becomes `?`), and `errors="strict"` where the raise is the guard. It has no
+  baseline and no waiver (#1619).
 - **Tests that fail loudly.** `pytest` fails a test that runs over 60 s
   (`@pytest.mark.timeout(N)` allows more), turns a warning into an error, and
   shuffles the test order (pytest-randomly). The header prints

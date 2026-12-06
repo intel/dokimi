@@ -44,5 +44,5 @@ def cmd_novelty_retest(args: argparse.Namespace) -> None:
                 raise InputError(f"{out / name} is a directory; remove it or pick another --out-dir")
         save_artifact("novelty_retest", summary, out / "retest.json")
         (out / "retest.md").write_text(render_markdown(summary, warnings=paired["warnings"]),
-                                       encoding="utf-8")
+                                       encoding="utf-8", errors="replace")
         print(f"OK Saved retest report: {out / 'retest.md'}")

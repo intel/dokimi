@@ -180,7 +180,7 @@ def _run_subject(run, descriptor, args: argparse.Namespace, *, baseline_arm: str
     out_dir = run.path
     matrix_path = out_dir / "matrix.cells.json"
     try:
-        matrix_path.write_text(json.dumps(_matrix_config_for_run(descriptor, args), indent=2), encoding="utf-8")
+        matrix_path.write_text(json.dumps(_matrix_config_for_run(descriptor, args), indent=2), encoding="utf-8", errors="replace")
     except OSError as exc:
         raise InputError(f"cannot write {out_dir}: {exc}") from exc
     try:

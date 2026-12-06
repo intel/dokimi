@@ -16,4 +16,4 @@ def write_json(data: dict, path: Path) -> None:
     would hold two equal keys once read back (:func:`dokimi.process_io.checked_json_text`)."""
     text = checked_json_text(json.dumps(data, indent=2))
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
+    path.write_text(text, encoding="utf-8", errors="replace")
