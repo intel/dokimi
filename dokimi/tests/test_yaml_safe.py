@@ -50,3 +50,13 @@ def test_a_repo_config_with_an_alias_is_a_config_error_naming_the_file(tmp_path)
     with pytest.raises(ConfigError, match="anchors and aliases are not supported") as caught:
         load(cfg, root=tmp_path)
     assert str(cfg) in str(caught.value)
+
+
+def test_a_catalog_yaml_file_nested_too_deeply_is_reported_not_read(tmp_path):
+    from dokimi.task_formats.source import FileSource
+
+    path = tmp_path / "deep.yaml"
+    path.write_text("x: " + deep_yaml.CLOSED + "\n", encoding="utf-8")
+    source = FileSource(path)
+    assert source.data is None
+    assert source.problems == ["not valid YAML: nested too deeply to load"]

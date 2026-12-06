@@ -98,7 +98,7 @@ def has_instruction(path: Path, load_yaml: Callable[[str], Any]) -> bool:
 def read(path: Path, load_yaml: Callable[[str], Any]) -> tuple[dict[str, Any], str]:
     """The TaskSpec tables of the task at *path*, and its instruction.
 
-    ``load_yaml`` parses YAML text (the alias-refusing loader of :mod:`.tasks`).
+    ``load_yaml`` parses YAML text (``dokimi.yaml_safe.load_no_alias_yaml`` from the callers).
     Raises ``ValueError`` for a ``task.yaml`` or compose file that does not parse
     or has no instruction.
     """
