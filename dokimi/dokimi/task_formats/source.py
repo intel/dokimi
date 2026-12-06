@@ -23,7 +23,7 @@ from typing import Any
 
 import yaml
 
-from dokimi.harnesses.tasks import _AliasRefused, _load_yaml
+from dokimi.yaml_safe import YamlRefused, load_no_alias_yaml
 
 #: Files larger than this are not parsed (their structure is reported as unread).
 MAX_BYTES = 64 * 1024 * 1024
@@ -92,10 +92,13 @@ class FileSource:
             return None
         try:
             return _parse(self.suffix, text, self.problems)
-        except _AliasRefused as exc:
-            # Valid YAML (promptfoo configs share blocks with &anchors): refused, not malformed.
-            self.problems.append(f"uses YAML aliases, which are not expanded here, so its structure "
-                                 f"was not read ({_one_line(exc)})")
+        except YamlRefused as exc:
+            if exc.too_deep:
+                self.problems.append(f"not valid {_LANG.get(self.suffix, 'data')}: {_one_line(exc)}")
+            else:
+                # Valid YAML (promptfoo configs share blocks with &anchors): refused, not malformed.
+                self.problems.append(f"uses YAML aliases, which are not expanded here, so its structure "
+                                     f"was not read ({_one_line(exc)})")
             return None
         except (ValueError, yaml.YAMLError, RecursionError) as exc:
             self.problems.append(f"not valid {_LANG.get(self.suffix, 'data')}: {_one_line(exc)}")
@@ -132,7 +135,7 @@ def _parse(suffix: str, text: str, problems: list[str]) -> Any:
     if suffix == ".toml":
         return tomllib.loads(text)
     if suffix in (".yaml", ".yml"):
-        return _load_yaml(text)
+        return load_no_alias_yaml(text)
     return None  # a binary or unknown suffix (.parquet) is offered only for its LFS pointer
 
 
