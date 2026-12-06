@@ -386,7 +386,8 @@ def _review_one(item: _Item, *, args: argparse.Namespace, run_cap: "SpendCap", p
 
     if run_cap.spent:
         return None
-    cap = NestedSpendCap(limit_usd=per_skill, parent=run_cap, hard_stop=hard_stop)
+    cap = NestedSpendCap(limit_usd=per_skill, parent=run_cap, hard_stop=hard_stop,
+                         measure_less=run_cap.measure_less)
 
     def row(status: str, **fields: Any) -> dict:
         return make_row(key=item.key, name=item.name, path=str(item.skill_md),
@@ -460,7 +461,10 @@ def cmd_catalog_novelty(args: argparse.Namespace) -> None:
     kept, todo, others = _plan(items, all_items, jsonl, args, fingerprint)
     print(f"# catalog novelty: {len(items)} skills under {root}; {len(kept)} measured and kept, "
           f"{len(todo)} to run", file=sys.stderr)
-    run_cap = SpendCap(limit_usd=args.max_usd, max_calls=getattr(args, "max_calls", None))
+    from dokimi.novelty.cost import measure_less
+
+    run_cap = SpendCap(limit_usd=args.max_usd, max_calls=getattr(args, "max_calls", None),
+                       measure_less=measure_less(args))
     per = f", ${args.max_usd_per_skill:g} per skill" if args.max_usd_per_skill else ""
     whole = " and ".join(([f"${args.max_usd:g}"] if args.max_usd is not None else [])
                          + ([f"{args.max_calls} calls"] if getattr(args, "max_calls", None) else []))

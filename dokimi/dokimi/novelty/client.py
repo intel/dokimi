@@ -73,27 +73,29 @@ class NestedSpendCap(SpendCap):
 
     def __init__(self, limit_usd: float | None, spent_usd: float = 0.0, calls: int = 0, *,
                  parent: SpendCap | None = None, hard_stop: threading.Event | None = None,
-                 **counts: int) -> None:
-        super().__init__(limit_usd, spent_usd, calls, **counts)
+                 measure_less: str = "measure less", **counts: int) -> None:
+        super().__init__(limit_usd, spent_usd, calls, measure_less=measure_less, **counts)
         self.parent, self.hard_stop = parent, hard_stop
 
-    def before_call(self, model: str, *, reserve: bool = True) -> None:
+    def before_call(self, model: str, *, reserve: bool = True, reserve_usd: float = 0.0) -> None:
         if self.hard_stop is not None and self.hard_stop.is_set():
             raise SpendCapReached(f"stopped by a second signal; not calling {model}", reason="stopped")
-        super().before_call(model, reserve=reserve)
+        super().before_call(model, reserve=reserve, reserve_usd=reserve_usd)
         if self.parent is not None:
             try:
-                self.parent.before_call(model, reserve=reserve)
+                self.parent.before_call(model, reserve=reserve, reserve_usd=reserve_usd)
             except SpendCapReached:
                 if reserve:
                     with self._lock:
                         self.release_call()  # the call is not made: its slot here is free again
+                        self._release_usd_locked(reserve_usd)
                 raise
 
-    def record(self, usage: UsageRecord | None, model: str, *, reserved: bool = True) -> None:
+    def record(self, usage: UsageRecord | None, model: str, *, reserved: bool = True,
+               reserve_usd: float = 0.0) -> None:
         if self.parent is not None:
-            self.parent.record(usage, model, reserved=reserved)
-        super().record(usage, model, reserved=reserved)
+            self.parent.record(usage, model, reserved=reserved, reserve_usd=reserve_usd)
+        super().record(usage, model, reserved=reserved, reserve_usd=reserve_usd)
 
 
 @dataclass

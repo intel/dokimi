@@ -23,10 +23,7 @@ from dokimi.digest import key_bytes
 from dokimi.model_names import warn_recorded_self_judge
 from dokimi.spend import SpendCap, SpendCapReached
 
-# Reply tokens assumed per call for the --dry-run estimate and the --max-usd check before the first call.
-# A classification is a short JSON object; a panel vote is one score per dimension, a reason and flags.
-CLASSIFY_REPLY_TOKENS = 400
-REVIEW_REPLY_TOKENS = 800
+from dokimi.spend_preview import CLASSIFY_REPLY_TOKENS, REVIEW_REPLY_TOKENS
 
 
 def _load_questions_json(path: str):
