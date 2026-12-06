@@ -153,6 +153,39 @@ def _moved(leaf: str, option: str, moves: Iterable[cli_flags.FlagMove]) -> bool:
     return any(move.old == option and (not move.leaves or path in move.leaves) for move in moves)
 
 
+def _use_problem(use: Use, banned: Mapping[str, cli_flags.Concept],
+                 moves: Sequence[cli_flags.FlagMove]) -> str | None:
+    """The strict-contract break of one spelling that is neither canonical nor allowlisted with a reason."""
+    concept = banned.get(use.option)
+    if concept is not None:
+        if _moved(use.leaf, use.option, moves):
+            return None
+        if concept.canonical:
+            spellings = ", ".join(f"`{f.spelling}`" for f in concept.canonical)
+            return (f"{use.leaf}: `{use.option}` is a banned synonym of `{concept.name}`. Use "
+                    f"{spellings} ({_REGISTRY_REL}), or tombstone it in FLAG_MOVES. If the old spelling "
+                    f"must stay, add `{use.option}  # <reason>` to {_ALLOWLIST_REL}.")
+        return (f"{use.leaf}: `{use.option}` is a banned synonym of `{concept.name}`, which has no "
+                f"canonical spelling yet. Keep it with `{use.option}  # <reason>` in {_ALLOWLIST_REL}.")
+    if stem(use.option) in STEM_OWNERS:
+        return (f"{use.leaf}: `{use.option}` is a local flag that ends in `{stem(use.option)}`, a stem the "
+                f"registry owns ({_REGISTRY_REL}). Rename it, or with a reason add "
+                f"`{use.option}  # <reason>` to {_ALLOWLIST_REL}.")
+    return None
+
+
+def _row_problem(spelling: str, reason: str, used: set[str], canonical: Mapping[str, object]) -> str | None:
+    """The break of one allowlist row: unused, canonical now, or without a reason (unless legacy)."""
+    if spelling not in used:
+        return f"{_ALLOWLIST_REL}: `{spelling}` is used by no parser any more; delete the row."
+    if spelling in canonical:
+        return f"{_ALLOWLIST_REL}: `{spelling}` is a canonical spelling now; delete the row."
+    if not reason and spelling not in LEGACY_NO_REASON:
+        return (f"{_ALLOWLIST_REL}: `{spelling}` has no reason; add `# <why>` after it, or "
+                "delete the row if no rule needs it.")
+    return None
+
+
 def violations(found: Sequence[Use], allowlist: Mapping[str, str],
                concepts: Iterable[cli_flags.Concept] = cli_flags.CONCEPTS,
                moves: Iterable[cli_flags.FlagMove] = cli_flags.FLAG_MOVES) -> list[str]:
@@ -175,36 +208,14 @@ def violations(found: Sequence[Use], allowlist: Mapping[str, str],
         seen.add((use.leaf, use.option))
         if use.option in canonical or allowlist.get(use.option, ""):
             continue
-        concept = banned.get(use.option)
-        if concept is not None:
-            if _moved(use.leaf, use.option, moves):
-                continue
-            if concept.canonical:
-                spellings = ", ".join(f"`{f.spelling}`" for f in concept.canonical)
-                problems.append(
-                    f"{use.leaf}: `{use.option}` is a banned synonym of `{concept.name}`. Use "
-                    f"{spellings} ({_REGISTRY_REL}), or tombstone it in FLAG_MOVES. If the old spelling "
-                    f"must stay, add `{use.option}  # <reason>` to {_ALLOWLIST_REL}.")
-            else:
-                problems.append(
-                    f"{use.leaf}: `{use.option}` is a banned synonym of `{concept.name}`, which has no "
-                    f"canonical spelling yet. Keep it with `{use.option}  # <reason>` in {_ALLOWLIST_REL}.")
-        elif stem(use.option) in STEM_OWNERS:
-            problems.append(
-                f"{use.leaf}: `{use.option}` is a local flag that ends in `{stem(use.option)}`, a stem the "
-                f"registry owns ({_REGISTRY_REL}). Rename it, or with a reason add "
-                f"`{use.option}  # <reason>` to {_ALLOWLIST_REL}.")
+        problem = _use_problem(use, banned, moves)
+        if problem is not None:
+            problems.append(problem)
     used = {use.option for use in found}
     for spelling, reason in sorted(allowlist.items()):
-        if spelling not in used:
-            problems.append(f"{_ALLOWLIST_REL}: `{spelling}` is used by no parser any more; "
-                            "delete the row.")
-        elif spelling in canonical:
-            problems.append(f"{_ALLOWLIST_REL}: `{spelling}` is a canonical spelling now; "
-                            "delete the row.")
-        elif not reason and spelling not in LEGACY_NO_REASON:
-            problems.append(f"{_ALLOWLIST_REL}: `{spelling}` has no reason; add `# <why>` after it, or "
-                            "delete the row if no rule needs it.")
+        problem = _row_problem(spelling, reason, used, canonical)
+        if problem is not None:
+            problems.append(problem)
     return problems
 
 
