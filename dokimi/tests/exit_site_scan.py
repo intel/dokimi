@@ -9,13 +9,14 @@ Used by tests/test_import_architecture.py and tests/test_exit_sites.py. No impor
 from __future__ import annotations
 
 import ast
+from collections.abc import Iterator
 
 
 #: The exit helper: its own raise is not counted, a call to it is (like SPAWN_WRAPPER).
 EXIT_HELPER = "dokimi.exit_codes"
 
-_EXIT_CALLS = {("sys", "exit"), ("os", "_exit"), ("builtins", "exit"), ("builtins", "quit"),
-               (EXIT_HELPER, "usage_exit")}
+_STATUS_CALLS = {("sys", "exit"), ("os", "_exit"), ("builtins", "exit"), ("builtins", "quit")}
+_EXIT_CALLS = _STATUS_CALLS | {(EXIT_HELPER, "usage_exit")}
 _EXIT_MODULES = {m for m, _ in _EXIT_CALLS}
 
 
@@ -87,7 +88,7 @@ def _bind(table: ExitTable, scope: ast.AST, name: str, pos: tuple[int, int], kin
     """Record a binding of ``name`` in ``scope`` at ``pos``.
 
     Kinds: ``mod`` (payload: modules), ``del`` (the name is unbound again), ``fn`` (payload: ``(module, attr)`` of an exit callable), ``sysexit``
-    (SystemExit, a name for it, or an instance), ``other`` (any other binding, shadowing outer names), and
+    (SystemExit, a name for it, or an instance), ``other`` (any other binding, with the expression for assignments), and
     ``global`` / ``nonlocal`` (payload: the scope the name is declared in, where it is bound).
     """
     table.setdefault((id(scope), name), []).append((pos, kind, payload))
@@ -159,7 +160,7 @@ def _shadowing_bindings(tree: ast.Module, owner: dict[int, ast.AST], table: Exit
         elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             # a def binds after its header, which the body follows; a class binds after its body has run
             at = _after(n) if isinstance(n, ast.ClassDef) else _at(n.body[0])
-            _bind(table, owner[id(n)], n.name, at, "other")
+            _bind(table, owner[id(n)], n.name, at, "other", n)
         elif isinstance(n, ast.ExceptHandler) and n.name:
             _bind(table, owner[id(n)], n.name, _at(n.body[0]), "other")
             _bind(table, owner[id(n)], n.name, _after(n), "del")  # Python clears the target when the handler ends
@@ -254,7 +255,7 @@ def _assigned(assigns: list[tuple[ast.AST, list[ast.expr]]], owner: dict[int, as
                 target = _target_scope(scope, name.id, table)
                 pos = _after(n) if target is scope else _LATER
                 for kind, payload in _value_bindings(expr, owner[id(n)], _at(expr), table, owner):
-                    out.append(((id(target), name.id), (pos, kind, payload)))
+                    out.append(((id(target), name.id), (pos, kind, expr if kind == "other" else payload)))
     return out
 
 
@@ -428,14 +429,95 @@ def _is_sysexit_expr(expr: ast.expr, scope: ast.AST, pos: tuple[int, int], table
     return False
 
 
-def _calls_exit(node: ast.Call, scope: ast.AST, table: ExitTable, owner: dict[int, ast.AST]) -> bool:
+def _calls_exit(node: ast.Call, scope: ast.AST, table: ExitTable, owner: dict[int, ast.AST],
+                targets: set[tuple[str, str]] = _EXIT_CALLS) -> bool:
     func = node.func
     pos = _at(node)
     if isinstance(func, ast.Name):  # exit(), quit(), or a name bound to sys.exit and the like
-        return any(func.id in ("exit", "quit") if b is None else b[1] == "fn" and b[2] in _EXIT_CALLS
+        return any(func.id in ("exit", "quit") if b is None else b[1] == "fn" and b[2] in targets
                    for b in _candidates(func.id, scope, pos, table, owner))
     return isinstance(func, ast.Attribute) and any(
-        (m, func.attr) in _EXIT_CALLS for m in _modules(ast.unparse(func.value), scope, pos, table, owner))
+        (m, func.attr) in targets for m in _modules(ast.unparse(func.value), scope, pos, table, owner))
+
+
+def may_end_process(tree: ast.Module) -> bool:
+    """Every exit site names an exit callable, directly or where it creates an alias."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name):
+            name = node.id
+        elif isinstance(node, ast.Attribute):
+            name = node.attr
+        elif isinstance(node, ast.alias):
+            name = node.name
+        else:
+            continue
+        if "exit" in name.lower() or "quit" in name.lower():
+            return True
+    return False
+
+
+def _local_exit_returns(status: ast.expr, table: ExitTable, owner: dict[int, ast.AST]) -> Iterator[ast.Return]:
+    """Returns of a local function called directly to produce an exit status."""
+    if isinstance(status, ast.IfExp):
+        yield from _local_exit_returns(status.body, table, owner)
+        yield from _local_exit_returns(status.orelse, table, owner)
+    if not isinstance(status, ast.Call) or not isinstance(status.func, ast.Name):
+        return
+    for binding in _candidates(status.func.id, owner[id(status)], _at(status), table, owner):
+        if binding is not None and isinstance(function := binding[2], ast.FunctionDef):
+            for stmt in function.body:
+                yield from (node for node in _own_nodes(stmt) if isinstance(node, ast.Return))
+
+
+def _status_values(expr: ast.expr, table: ExitTable, owner: dict[int, ast.AST],
+                   seen: frozenset[ast.expr] = frozenset()) -> Iterator[ast.expr]:
+    """The exit-status expression, following conditional arms and assignments to ordinary variables."""
+    if expr in seen:
+        return
+    if isinstance(expr, ast.IfExp):
+        for branch in (expr.body, expr.orelse):
+            yield from _status_values(branch, table, owner, seen | {expr})
+    elif isinstance(expr, ast.Name) and not expr.id.startswith("EXIT_"):
+        for binding in _candidates(expr.id, owner[id(expr)], _at(expr), table, owner):
+            if binding is not None and isinstance(value := binding[2], ast.expr):
+                yield from _status_values(value, table, owner, seen | {expr})
+    else:
+        yield expr
+
+
+def _has_nonzero_status(expr: ast.expr, table: ExitTable, owner: dict[int, ast.AST]) -> bool:
+    return any(
+        isinstance(value, ast.Constant) and type(value.value) is int and value.value != 0
+        for value in _status_values(expr, table, owner)
+    )
+
+
+def literal_exit_status_lines(tree: ast.Module) -> Iterator[int]:
+    """Lines that pass or return a nonzero literal exit status.
+
+    An ``EXIT_*`` constant counts as a named status. Variable lookup uses source order and scopes
+    as in the exit-site scan. It does not follow arbitrary expressions or branch-dependent assignments.
+    Includes argparse's ``parser.exit``, module entry points and ``SystemExit`` constructors.
+    """
+    if not may_end_process(tree):
+        return
+    owner = _scope_owners(tree)
+    table = _exit_table(tree, owner)
+    unevaluated = _unevaluated(tree, owner)
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or id(node) in unevaluated:
+            continue
+        scope = owner[id(node)]
+        if (_is_sysexit_expr(node.func, scope, _at(node), table, owner)
+                or _calls_exit(node, scope, table, owner, _STATUS_CALLS)
+                or isinstance(node.func, ast.Attribute) and node.func.attr in ("exit", "_exit")):
+            statuses = node.args[:1] + [keyword.value for keyword in node.keywords if keyword.arg == "status"]
+            if any(_has_nonzero_status(status, table, owner) for status in statuses):
+                yield node.lineno
+            for status in statuses:
+                for result in _local_exit_returns(status, table, owner):
+                    if result.value is not None and _has_nonzero_status(result.value, table, owner):
+                        yield result.lineno
 
 
 def _unevaluated(tree: ast.Module, owner: dict[int, ast.AST]) -> set[int]:

@@ -12,6 +12,7 @@ from pathlib import Path
 from dokimi.cli_model_ref import add_model_flag
 from dokimi import cli_flags
 from dokimi.eval.judge_sampling import check_judge_sampling
+from dokimi.exit_codes import EXIT_FAILURE
 from dokimi.llm import CALLER_CHOICES
 from dokimi.llm_cli import SamplingError
 from dokimi.model_names import check_bedrock_model
@@ -122,7 +123,7 @@ def cmd_evaluate(args: argparse.Namespace) -> None:
         print(f"\n❌ Pipeline failed: {e}", file=sys.stderr)
         import traceback
         traceback.print_exc()
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
 
 
 def register(sub, positive_int) -> None:

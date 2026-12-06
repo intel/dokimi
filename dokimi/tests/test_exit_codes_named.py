@@ -1,0 +1,156 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""Check that process exit statuses in the package are named (R6-7).
+
+``sys.exit(2)`` and ``sys.exit(EXIT_USAGE)`` end the process the same way, but only the name says what
+the 2 means. Package commands share ``dokimi.exit_codes``. The AST scan checks exit calls and the
+local entry points that supply their statuses.
+"""
+
+from __future__ import annotations
+
+import ast
+from pathlib import Path
+
+import pytest
+
+from tests.exit_site_scan import literal_exit_status_lines
+
+PACKAGE = Path(__file__).resolve().parents[1] / "dokimi"
+TABLE = PACKAGE / "exit_codes.py"
+
+
+def _int_codes(node: ast.AST) -> list[int]:
+    """The integer literals an exit code can be: the node itself, or either arm of a conditional."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, int) and not isinstance(node.value, bool):
+        return [node.value]
+    if isinstance(node, ast.IfExp):
+        return _int_codes(node.body) + _int_codes(node.orelse)
+    return []
+
+
+def literal_exit_sites(path: Path) -> list[int]:
+    """Exit call and entry-point return lines that use literal statuses, including through an assignment.
+
+    A helper that ends the process with its ``code=`` argument (``save_artifact_or_exit``) counts too.
+    """
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    lines = set(literal_exit_status_lines(tree))
+    lines.update(node.lineno for node in ast.walk(tree)
+                 if isinstance(node, ast.Call) and any(k.arg == "code" and _int_codes(k.value) for k in node.keywords))
+    return sorted(lines)
+
+
+@pytest.mark.parametrize("source", [
+    "import builtins\nraise builtins.SystemExit(2)\n",
+    "from builtins import SystemExit as Stop\nraise Stop(2)\n",
+    "from sys import exit as bye\nbye(2)\n",
+    "import sys\nbye = sys.exit\nbye(2)\n",
+])
+def test_literal_exit_sites_resolves_exit_aliases(tmp_path, source):
+    path = tmp_path / "script.py"
+    path.write_text(source, encoding="utf-8")
+    assert literal_exit_sites(path) == [len(source.splitlines())]
+
+
+@pytest.mark.parametrize("value", ["2", "2 if bad else 0"])
+def test_literal_exit_sites_reads_assigned_status(tmp_path, value):
+    path = tmp_path / "script.py"
+    path.write_text(f"import sys\nstatus = {value}\nsys.exit(status)\n", encoding="utf-8")
+    assert literal_exit_sites(path) == [3]
+
+
+def test_literal_exit_sites_allows_success_status(tmp_path):
+    path = tmp_path / "script.py"
+    path.write_text("import sys\nstatus = 0\nsys.exit(status)\nsys.exit(0)\n", encoding="utf-8")
+    assert literal_exit_sites(path) == []
+
+
+def test_literal_exit_sites_respects_status_scope_and_rebinding(tmp_path):
+    path = tmp_path / "script.py"
+    path.write_text(
+        "import sys\n"
+        "EXIT_USAGE = 2\n"
+        "status = 1\n"
+        "def using_parameter(status):\n"
+        "    sys.exit(status)\n"
+        "def using_named_status():\n"
+        "    status = EXIT_USAGE\n"
+        "    sys.exit(status)\n"
+        "def using_literal():\n"
+        "    status = 2\n"
+        "    code = status\n"
+        "    sys.exit(code)\n"
+        "    code = EXIT_USAGE\n"
+        "    sys.exit(code)\n",
+        encoding="utf-8",
+    )
+    assert literal_exit_sites(path) == [12]
+
+
+def test_literal_exit_sites_reads_argparse_status_keyword(tmp_path):
+    path = tmp_path / "script.py"
+    path.write_text(
+        "import argparse\n"
+        "parser = argparse.ArgumentParser()\n"
+        "parser.exit(message='bad input', status=2)\n"
+        "parser.exit(status=EXIT_USAGE)\n"
+        "other(status=2)\n",
+        encoding="utf-8",
+    )
+    assert literal_exit_sites(path) == [3]
+
+
+def test_literal_exit_sites_reads_returns_from_local_entry_point(tmp_path):
+    path = tmp_path / "script.py"
+    path.write_text(
+        "from sys import exit as bye\n"
+        "def other():\n"
+        "    return 11\n"
+        "def main():\n"
+        "    def nested():\n"
+        "        return 12\n"
+        "    if invalid_input():\n"
+        "        return 2\n"
+        "    status = 1 if failed() else 0\n"
+        "    return status\n"
+        "if __name__ == '__main__':\n"
+        "    bye(main())\n",
+        encoding="utf-8",
+    )
+    assert literal_exit_sites(path) == [8, 10]
+
+
+def test_literal_exit_sites_respects_the_entry_point_binding(tmp_path):
+    path = tmp_path / "script.py"
+    path.write_text(
+        "def main():\n"
+        "    return 2\n"
+        "def run():\n"
+        "    def main():\n"
+        "        return 0\n"
+        "    raise SystemExit(main())\n",
+        encoding="utf-8",
+    )
+    assert literal_exit_sites(path) == []
+
+
+def test_no_module_exits_with_a_literal_code():
+    sites = {}
+    for path in sorted(PACKAGE.rglob("*.py")):
+        if path == TABLE:
+            continue
+        lines = literal_exit_sites(path)
+        if lines:
+            sites[str(path.relative_to(PACKAGE.parent))] = lines
+    assert sites == {}, "use a named exit status: " + repr(sites)
+
+
+def test_the_error_code_table_names_its_exit_codes():
+    tree = ast.parse((PACKAGE / "cli_output.py").read_text(encoding="utf-8"))
+    table = next(node.value for node in tree.body
+                 if isinstance(node, ast.Assign) and any(getattr(t, "id", "") == "EXIT_OF_ERROR" for t in node.targets))
+    assert isinstance(table, ast.Dict)
+    not_names = [line for line, v in enumerate(table.values, 1) if not isinstance(v, ast.Name)]
+    assert not_names == [], "EXIT_OF_ERROR values must be exit_codes names, not expressions or numbers"
