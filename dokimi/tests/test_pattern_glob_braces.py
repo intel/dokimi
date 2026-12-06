@@ -5,6 +5,10 @@
 
 from __future__ import annotations
 
+import subprocess
+import sys
+from pathlib import Path
+
 import pytest
 
 from dokimi.brace_alternatives import MAX_ALTERNATIVES, MAX_DEPTH
@@ -72,6 +76,27 @@ def test_braces_nested_past_the_depth_cap_stay_literal_also_past_the_alternative
     first = "{" + many + "}" + deep  # an overflowing brace before the deep one
     assert match_glob(first, "unrelated.md") is False
     assert match_glob(first, first) is True
+
+
+def test_adjacent_one_segment_wildcards_do_not_backtrack_on_a_failed_match():
+    pattern = "{a,b}" * 20 + ".h"
+    code = (
+        "import sys; sys.path.insert(0, sys.argv[1])\n"
+        "from dokimi.pattern_glob import match_posix_glob\n"
+        f"assert match_posix_glob({pattern!r}, 'x' * 100 + '.md') is False\n"
+        f"assert match_posix_glob({pattern!r}, 'x' * 100 + '.h') is True\n"
+        "assert match_posix_glob('*' + '{a,b}' * 20 + '*.h', 'x' * 100 + '.md') is False\n"
+    )
+    root = str(Path(__file__).resolve().parents[1])
+    done = subprocess.run([sys.executable, "-c", code, root], timeout=20, capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+
+
+def test_adjacent_wildcards_still_stay_within_one_segment():
+    pattern = "{a,b}" * 20 + ".h"
+    assert match_glob(pattern, "x/y.h") is False
+    assert match_glob("*{a,b}*.h", "x/y.h") is False
+    assert match_glob("a*{x,y}*b", "azxzb") is True
 
 
 def test_a_brace_past_the_cap_next_to_a_brace_or_a_star_stays_within_one_segment():

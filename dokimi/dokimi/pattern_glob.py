@@ -186,7 +186,8 @@ def _segment_regex(pattern: str) -> str:
             out.append(".*")
             i += 2
         elif pattern[i] in ("*", _STAR):
-            out.append("[^/]*")
+            if not out or out[-1] != "[^/]*":  # adjacent one-segment wildcards are one: no partitions to backtrack over
+                out.append("[^/]*")
             i += 1
         elif pattern[i] == "?":
             out.append("[^/]")
