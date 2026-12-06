@@ -19,7 +19,7 @@
 --allow-unsafe
 --allow-unsupported
 --answers-out
---arms  # novelty measurement arms (no_artifact,full,placebo) on skill novelty and catalog novelty; arm-name filters on eval score checklist and pairwise; not subject arm specs
+--arms  # novelty measurement arms, checks on named arms in eval score, or the baseline/helper design in agent run; not subject arm specs
 --artifact
 --atoms  # skill probe, ground, view and shorten: the atoms.json of skill novelty atoms; no canonical input names it
 --baseline-harness

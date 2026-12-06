@@ -94,6 +94,8 @@ Registries, bundled in the package (`dokimi/dokimi/`) so they ship in the wheel:
 
 For AI-Ready tasks, tag the source and run `dokimi eval check ./evals --controls --mode host --json` before including them in Usage or weighted coverage.
 
+Measure each shipping helper on the same tasks and agents with `dokimi agent run --arms base,assets`.
+
 ## Persisted formats
 
 - Every artifact format is a versioned JSON Schema in
