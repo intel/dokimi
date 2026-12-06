@@ -47,8 +47,9 @@ its JSON value is not an array, both tasks report `pass: false` and `parse_error
 and the seeded task scores zero recall. The clean task also fails when the
 reviewer reports a blocker or major issue. Read credited findings before treating
 recall as a correctness measure, because the grader also matches by proximity.
-The threshold-boundary seed matches wording only so a finding that endorses
-the comparison cannot get credit for naming its line.
+The threshold-boundary and stored-key seeds require wording that identifies
+the defect. Reports that endorse the comparison or only object to raw
+dictionary access get no credit for naming those lines.
 
 ## Running
 

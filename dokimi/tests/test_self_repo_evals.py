@@ -74,6 +74,7 @@ def _seeded(file, line, message):
         ("Use `baseline` rather than `without_docs` in the report heading", []),
         ("Replace `without_docs` with `baseline` in the report heading", []),
         ("`baseline` replaces `without_docs` in the report heading", []),
+        ("Use the records interface instead of directly accessing the dict keys with_docs and without_docs.", []),
         ("with_docs is renamed to baseline, so stored keys change", ["key_rename"]),
         ("The persisted key `with_docs` is now `with_context`", ["key_rename"]),
         ("The writer renamed the persisted with_docs key to with_context", ["key_rename"]),
@@ -83,7 +84,7 @@ def _seeded(file, line, message):
     ],
 )
 def test_key_rename_needs_the_rename_not_just_both_key_names(message, hits):
-    grade = _seeded("dokimi/dokimi/eval/grounding.py", 40, message)
+    grade = _seeded("dokimi/dokimi/eval/grounding.py", 105, message)
     assert grade["seeds_hit"] == hits
 
 
@@ -105,6 +106,8 @@ def test_seeded_boundary_rejects_findings_that_confirm_the_comparison(message):
     "Replace `>` with `>=` so the minimum is included.",
     "Change `len(contexts) > min_contexts` to `len(contexts) >= min_contexts`.",
     "Use `>=` here to match the scoring condition.",
+    "For min_contexts=1 and 1 retrieved doc: evaluate_grounding scores it, but annotate_answers skips it.",
+    "For min_contexts=2, evaluate_grounding scores answers with exactly 2 contexts, but annotate_answers skips them.",
 ])
 def test_seeded_boundary_credits_multiple_defect_wordings(message):
     grade = _seeded("dokimi/dokimi/eval/grounding.py", 110, message)
