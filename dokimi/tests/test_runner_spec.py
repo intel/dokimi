@@ -17,6 +17,7 @@ from dokimi.runner.spec import (
     select_docs,
     validate_spec,
 )
+from tests import deep_yaml
 
 REAL_SPEC = Path(__file__).resolve().parents[1] / "benchmarks" / "spec.v1.yaml"
 
@@ -58,7 +59,7 @@ def test_load_spec_skips_minimal_spec(tmp_path):
     assert not is_full_spec(spec)
 
 
-@pytest.mark.parametrize("text", ["version: 2026-99-99\n", "[" * 100000], ids=["bad-date", "deep"])
+@pytest.mark.parametrize("text", ["version: 2026-99-99\n", deep_yaml.OPEN], ids=["bad-date", "deep"])
 def test_schema_check_names_a_spec_whose_yaml_does_not_load(tmp_path, capsys, text):
     from dokimi import schema_check
 

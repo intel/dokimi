@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/intel/dokimi/schemas/arms_reps.v1.json",
+  "title": "Arms repetitions v1",
+  "description": "The pooled comparison of one `arms run --reps N`: N arms.v1 runs of one question set (listed in inputs), paired per question against the baseline arm. The question is the unit of the test: each question's arm score is averaged over the reps first.",
+  "type": "object",
+  "required": ["schema_version", "reps", "baseline_arm", "arms", "per_arm", "comparisons", "inputs"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {"const": "arms_reps.v1"},
+    "run_id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}(?![\\s\\S])", "description": "The envelope: the id of the run that saved this file (dokimi.artifacts.run_id). Absent from files saved before the envelope."},
+    "dokimi_version": {"type": "string", "minLength": 1, "description": "The envelope: the dokimi version that saved this file. Absent from files saved before the envelope."},
+    "dokimi_commit": {"type": ["string", "null"], "pattern": "^[0-9a-f]{40}(?![\\s\\S])", "description": "The envelope: the commit of the dokimi that saved this file (the PEP 610 record of a VCS install, else the HEAD of a source checkout); null when none is known, as for an install from an index. Absent from files saved before the envelope."},
+    "library_name": {"type": ["string", "null"]},
+    "reps": {"type": "integer", "minimum": 1, "description": "Number of repetitions pooled."},
+    "baseline_arm": {"type": "string"},
+    "arms": {"type": "array", "items": {"type": "string"}},
+    "inputs": {"type": "array", "items": {"type": "string"}, "description": "The arms.v1 file of each repetition, in order."},
+    "per_arm": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["per_rep_mean", "mean"],
+        "additionalProperties": false,
+        "properties": {
+          "per_rep_mean": {"type": "array", "items": {"type": ["number", "null"]}, "description": "The arm's mean aggregate score in each rep; null where it scored nothing."},
+          "mean": {"type": ["number", "null"]}
+        }
+      }
+    },
+    "comparisons": {
+      "type": "object",
+      "description": "Each treatment arm against baseline_arm.",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["per_rep_delta", "noise_floor", "rep_sign_agreement", "question_agreement", "questions", "test", "verdict"],
+        "additionalProperties": false,
+        "properties": {
+          "per_rep_delta": {"type": "array", "items": {"type": ["number", "null"]}, "description": "Mean paired delta (arm - baseline) of each rep."},
+          "noise_floor": {"type": ["number", "null"], "description": "max - min of per_rep_delta: how far apart the reps put this comparison. Null under 2 measured reps."},
+          "rep_sign_agreement": {"type": ["boolean", "null"], "description": "Whether every measured rep's delta has the same sign. Null under 2 reps."},
+          "question_agreement": {"type": ["number", "null"], "minimum": 0, "maximum": 1, "description": "Share of the questions scored in 2+ reps whose deltas all have one sign."},
+          "questions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["question_id", "reps", "deltas", "delta_mean", "agree"],
+              "additionalProperties": false,
+              "properties": {
+                "question_id": {"type": "string"},
+                "reps": {"type": "integer", "minimum": 1},
+                "deltas": {"type": "array", "items": {"type": "number"}},
+                "delta_mean": {"type": "number"},
+                "agree": {"type": ["boolean", "null"]}
+              }
+            }
+          },
+          "test": {"type": ["object", "null"], "description": "dokimi.eval.stats.paired_test over the per-question means, corrected across the treatment arms (correction_family arms_reps). Null under 2 paired questions."},
+          "verdict": {"enum": ["differs", "within_noise", "not_significant", "inconclusive"], "description": "differs: significant after correction, one sign in every rep, and larger than the noise floor. within_noise: the reps disagree in sign or the delta is no larger than the floor. inconclusive: one rep, or no testable verdict."}
+        }
+      }
+    }
+  }
+}

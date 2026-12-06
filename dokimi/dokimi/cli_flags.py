@@ -94,6 +94,16 @@ CONCEPTS: tuple[Concept, ...] = (
         ),
     ),
     Concept(
+        name="usage_evidence",
+        help="AI-Ready controls, task catalogs and task groups",
+        canonical=(
+            Flag("--controls", kind="flag"),
+            Flag("--controls-report", "PATH", "path"),
+            Flag("--evals", "PATH", "path", meaning="the eval catalog whose need labels are already covered"),
+            Flag("--group", "GROUP", "choice", meaning="the checklist Usage group of proposed tasks"),
+        ),
+    ),
+    Concept(
         name="role_models",
         help="the model a role runs on: judge, extractor, escalation, fill, RAGAS",
         canonical=(
@@ -633,3 +643,9 @@ FLAG_MOVES: tuple[FlagMove, ...] = (
     FlagMove("--base", "--baseline", leaves=(("docs", "compare"),)),
 )
 
+
+
+# `repo reach`, `repo skill-reach` and `repo run` --carry-login (dokimi/repos/login_carry.py)
+CARRY_LOGIN_HELP = ("Let the harness use your own sign-in and nothing else of yours: copy only the Codex login file "
+                    "(auth.json) into the run's fresh CODEX_HOME, or forward CLAUDE_CODE_OAUTH_TOKEN to Claude Code. "
+                    "Settings, skills and memory stay out; the output's harness.isolation records it. Default: isolated")

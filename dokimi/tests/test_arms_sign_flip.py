@@ -211,8 +211,8 @@ def _rows(md: str) -> list[str]:
 def test_arms_report_prints_p_from_a_new_record_and_p_ttest_from_an_old_one():
     new_md, old_md = render_arms_report(_arms_data({"p": 0.0312})), render_arms_report(_arms_data({"p_ttest": 0.0339}))
     new, old = _rows(new_md), _rows(old_md)
-    assert new[0].endswith("| [+1.0, +9.0] | +0.80 | large | 0.0312 | 0.0625 | no | 6 |")
-    assert old[0].endswith("| [+1.0, +9.0] | +0.80 | large | 0.0339† | 0.0625 | no | 6 |")
+    assert new[0].endswith("| [+1.0, +9.0] | +0.80 | large | 0.0312 | 0.0625 | 1 run | 6 |")
+    assert old[0].endswith("| [+1.0, +9.0] | +0.80 | large | 0.0339† | 0.0625 | 1 run | 6 |")
     assert new[1].endswith("| 0.0312 | — | — | 6 |") and old[1].endswith("| 0.0339† | — | — | 6 |")  # interaction
     # the old record's t-test p is named under each table; a new record's p gets no note
     note = "† t-test p, and p (adj) its correction: the record predates the sign-flip test."
@@ -239,7 +239,7 @@ def test_arms_report_prints_a_small_estimate_inside_its_interval():
     summary = {"per_arm": per_arm, "interactions": interaction_significance(ev, arms, "baseline")}
     arm, interaction = _rows(render_arms_report({"arms": arms, "baseline_arm": "baseline", "answers": [],
                                                  "summary": summary}))
-    assert arm.startswith("| `docs` | +0.04 | [+0.04, +0.04] |") and arm.endswith("| yes | 8 |")
+    assert arm.startswith("| `docs` | +0.04 | [+0.04, +0.04] |") and arm.endswith("| 1 run | 8 |")
     assert interaction.startswith("| `docs` | `skill:x` | +0.04 | -0.03 | +0.01 | +0.02 | **+0.01** | [+0.01, +0.01] | "
                                   "0.0078 |")
 

@@ -21,11 +21,17 @@ The format of ``answer.txt`` is not graded beyond its targets. Standard library 
 
 from __future__ import annotations
 
+import importlib
 import json
 import re
 import shutil
 from pathlib import Path
 from typing import Any, Callable, Iterable
+
+if __package__:
+    from . import run_record
+else:  # a script under -I, loaded by main.py, which put this directory on sys.path
+    run_record = importlib.import_module("run_record")
 
 # Bump when a result for the same inputs changes (a metric or ``pass``).
 VERSION = "1"
@@ -116,18 +122,6 @@ def file_problems(raw: dict[str, Any], relative_files: Iterable[str], has_file: 
     return problems
 
 
-def _record(run_dir: Path) -> dict[str, Any]:
-    path = run_dir / RECORD
-    if not path.is_file():
-        raise ValueError(f"no {RECORD}: the mutation run did not record")
-    doc = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(doc, dict):
-        raise ValueError(f"{RECORD} is not an object")
-    if doc.get("problem"):
-        raise ValueError(str(doc["problem"]))
-    return doc
-
-
 def _executed(run_dir: Path, label: str) -> int:
     """``Executed N out of M test`` in the output of step ``label``; 0 when there is none."""
     for suffix in (".out", ".err"):
@@ -151,7 +145,7 @@ def grade(task: dict[str, Any], task_dir: Path, answer: str, run_dir: Path | Non
     if problems:
         raise ValueError("; ".join(problems))
     rd = Path(run_dir or "/eval/run")
-    rec = _record(rd)
+    rec = run_record.read_run_record(rd, RECORD, "the mutation run did not record")
     min_kill = task.get("min_kill", DEFAULT_MIN_KILL)
     base = {"targets": rec.get("targets"), "authored_files": rec.get("authored_files", []),
             "src_modified": rec.get("src_modified", []), "n_tests": rec.get("n_tests", 0),

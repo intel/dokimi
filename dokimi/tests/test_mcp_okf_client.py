@@ -9,6 +9,7 @@ import pytest
 
 from dokimi.mcp import MCPConnectionError
 from dokimi.mcp.okf_client import OKFClient, split_frontmatter
+from tests import deep_yaml
 
 
 @pytest.fixture
@@ -131,7 +132,7 @@ def test_get_library_docs_returns_results(okf_bundle):
     assert all("content" in d and "relevance_score" in d for d in docs)
 
 
-@pytest.mark.parametrize("frontmatter", ["title: 2026-99-99", "[" * 100000], ids=["bad-date", "deep"])
+@pytest.mark.parametrize("frontmatter", ["title: 2026-99-99", deep_yaml.OPEN], ids=["bad-date", "deep"])
 def test_get_library_docs_reads_a_card_whose_yaml_does_not_load_as_body_only(okf_bundle, frontmatter):
     (okf_bundle / "broken.md").write_text(f"---\n{frontmatter}\n---\n# Broken\n\nparallel_for broken card.")
     docs = OKFClient(okf_bundle).get_library_docs("okf:oneTBB", "parallel_for")
