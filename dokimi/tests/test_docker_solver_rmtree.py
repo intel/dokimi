@@ -87,10 +87,34 @@ def test_rmtree_leaves_the_target_of_a_link_out_of_the_tree_alone(tmp_path):
             _unlock(work)
 
 
+@_NOT_ROOT
+@_CAN_UNLOCK
+def test_rmtree_closes_the_descriptors_it_opens(tmp_path):
+    work = _tree(tmp_path, 0o111, nested=True)
+    before = set(os.listdir("/proc/self/fd"))
+    try:
+        docker_solver._rmtree(work)
+        assert not work.exists()
+        assert set(os.listdir("/proc/self/fd")) == before
+    finally:
+        if work.exists():
+            _unlock(work)
+
+
 def test_rmtree_of_a_path_that_does_not_exist_is_no_error_and_no_warning(tmp_path, caplog):
     with caplog.at_level("WARNING", logger=sandbox._LOG.name):
         docker_solver._rmtree(tmp_path / "absent")
     assert not [r for r in caplog.records if r.name == sandbox._LOG.name]
+
+
+def test_rmtree_of_a_dangling_link_logs_that_it_stayed(tmp_path, caplog):
+    link = tmp_path / "work"
+    link.symlink_to(tmp_path / "nowhere")
+    with caplog.at_level("WARNING", logger=sandbox._LOG.name):
+        docker_solver._rmtree(link)
+    assert link.is_symlink()
+    (record,) = [r for r in caplog.records if r.name == sandbox._LOG.name]
+    assert str(link) in record.getMessage()
 
 
 def test_rmtree_that_cannot_remove_the_tree_logs_its_path_and_does_not_raise(tmp_path, monkeypatch, caplog):

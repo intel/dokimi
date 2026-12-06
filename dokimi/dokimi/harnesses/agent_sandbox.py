@@ -252,10 +252,9 @@ def remove_tree(path: Path) -> None:
             pass
     try:
         shutil.rmtree(path)
-    except FileNotFoundError:
-        pass
     except OSError as exc:
-        _LOG.warning("tree %s was not removed: %s", path, exc)
+        if not (isinstance(exc, FileNotFoundError) and not path.is_symlink()):  # a dangling link stays: not "gone"
+            _LOG.warning("tree %s was not removed: %s", path, exc)
 
 
 def _can_unlock() -> bool:
