@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -37,6 +38,33 @@ def _skill_identity(skill: Skill) -> str:
     # on-disk bytes, including untracked files, as well as the loaded body.
     files = tree_digest(skill.path.parent.resolve(), strict=True, tracked={})
     return digest_text(json.dumps([skill.name, skill.description, skill.body, files]))
+
+
+def _arm_skills(treatment: Treatment) -> Iterator[Skill]:
+    if isinstance(treatment, PluginWrappedTreatment):
+        yield from _arm_skills(treatment.inner)
+    elif isinstance(treatment, CombinedTreatment):
+        for child in treatment.treatments:
+            yield from _arm_skills(child)
+    elif isinstance(treatment, SkillCatalogTreatment):
+        yield from treatment.skills
+    elif isinstance(treatment, (SkillAgentTreatment, SkillTreatment)):
+        yield treatment.skill
+
+
+def _refuse_skill_outputs(treatments: list[Treatment], outputs: tuple[tuple[str, Path], ...]) -> None:
+    roots = {skill.path.parent.resolve() for treatment in treatments for skill in _arm_skills(treatment)}
+    if not roots:
+        return
+    for flag, path in outputs:
+        try:
+            parent, target = path.parent.resolve(), path.resolve()
+        except (OSError, RuntimeError) as exc:
+            raise InputError(f"{flag} {path}: cannot resolve the output path: {exc}") from exc
+        # A checkpoint is written beside --out, even if --out links elsewhere.
+        for root in sorted(roots):
+            if parent.is_relative_to(root) or target.is_relative_to(root):
+                raise InputError(f"{flag} {path}: choose a path outside the skill directory {root}")
 
 
 def _treatment_identity(treatment: Treatment) -> list[Any]:
@@ -129,7 +157,10 @@ def restore(data: dict, expected: str, questions: list[dict], arms: list[str],
 
 
 def checkpoint_setup(config: dict, treatments: list[Treatment], questions: list[dict],
-                     source: Path | None) -> tuple[str | None, RestoredAnswers | None]:
+                     source: Path | None, *, outputs: tuple[tuple[str, Path], ...] = (),
+                     ) -> tuple[str | None, RestoredAnswers | None]:
+    if outputs:
+        _refuse_skill_outputs(treatments, outputs)
     data = read_checkpoint(source) if source is not None else None
     try:
         identity = fingerprint(config, treatments, questions)

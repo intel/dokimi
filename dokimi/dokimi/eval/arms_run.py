@@ -471,7 +471,8 @@ class PreparedArms:
 
 
 def prepare_arms(config: ArmsRunConfig, specs: list[str], questions: list[dict], *,
-                 checkpoint: bool = False, resume_from: Path | None = None) -> PreparedArms:
+                 checkpoint: bool = False, resume_from: Path | None = None,
+                 checkpoint_outputs: tuple[tuple[str, Path], ...] = ()) -> PreparedArms:
     """Setup and every refusal: the config, the arms, the plugins, the sampling, the judge.
 
     Nothing here answers a question. A refused input raises ``ValueError`` (a usage error, exit 2),
@@ -490,7 +491,7 @@ def prepare_arms(config: ArmsRunConfig, specs: list[str], questions: list[dict],
     treatments, library_id, plugin_set = _treatments(config, specs, questions)
     refuse_cli_arms(config, treatments)
     identity, restored = (
-        checkpoint_setup(asdict(config), treatments, questions, resume_from)
+        checkpoint_setup(asdict(config), treatments, questions, resume_from, outputs=checkpoint_outputs)
         if checkpoint or resume_from is not None else (None, None)
     )
     check_clis_signed_in((config.provider, config.judge_provider if config.judge else None))

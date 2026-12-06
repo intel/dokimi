@@ -217,8 +217,10 @@ To resume an interrupted single-turn or local-tool `arms run`, rerun the command
 checkpoint with a resume fingerprint. Keep the ordered question set, arm inputs,
 model and settings identical. You can change `--concurrency` and the output paths.
 Supported arms include `skill-agent:`, `skill-catalog:`, `skill:`, `profile:` and
-`baseline`, including combinations and runtime plugins. The run checks the
-contents of bundled skill files and the effective model route. Pin the model to a
+`baseline`, including combinations and runtime plugins. For a single run, keep
+`--out` and `--out-md` outside all skill directories so saved outputs do not
+change treatment contents. The run checks the contents of bundled skill files
+and the effective model route. Pin the model to a
 provider snapshot when you need protection against a provider changing an alias.
 
 The resumed run restores completed questions and their judge material, and answers

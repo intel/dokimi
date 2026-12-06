@@ -270,10 +270,7 @@ def test_a_judge_failure_names_the_partial_file_it_kept(tmp_path, monkeypatch, c
 
 
 @pytest.fixture
-def resumable_skill_run(tmp_path, monkeypatch):
-    """Keep the regular CLI checkpoint from an interrupted run with read-only skill tools."""
-    from dokimi.eval import agent_runner
-
+def local_skill(tmp_path):
     skill = tmp_path / "local-skill"
     skill.mkdir()
     (skill / "SKILL.md").write_text(
@@ -281,6 +278,52 @@ def resumable_skill_run(tmp_path, monkeypatch):
     )
     resource = skill / "reference.md"
     resource.write_text("reference text\n", encoding="utf-8")
+    return skill
+
+
+@pytest.mark.parametrize(("flag", "arm"), [
+    ("--out", "skill-agent:{skill}"),
+    ("--out-md", "skill:{skill}"),
+    ("--out", "baseline+skill:{skill}/SKILL.md"),
+    ("--out", "skill-catalog:{parent}"),
+])
+def test_resume_outputs_stay_outside_skill_roots(tmp_path, monkeypatch, local_skill, flag, arm):
+    def paid_call(config):
+        pytest.fail("The output must be refused before the paid sampling probe")
+
+    monkeypatch.setattr(arms_run, "check_sampling_support", paid_call)
+    destination = local_skill / "results" / ("arms.json" if flag == "--out" else "arms.md")
+    args = _arms_argv(tmp_path, flag, str(destination), "--plugins", "caveman",
+                     arms=arm.format(skill=local_skill, parent=tmp_path))
+    with pytest.raises(InputError, match=rf"{flag} .*outside the skill directory"):
+        _run(args)
+    assert not destination.parent.exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="symlinks need privileges on Windows")
+@pytest.mark.parametrize("link_inside_skill", [False, True])
+def test_resume_refuses_an_output_link_overlapping_a_skill(
+    tmp_path, monkeypatch, local_skill, link_inside_skill,
+):
+    def paid_call(config):
+        pytest.fail("The output must be refused before the paid sampling probe")
+
+    monkeypatch.setattr(arms_run, "check_sampling_support", paid_call)
+    inside = local_skill / "answers.json"
+    outside = tmp_path / "answers.json"
+    destination, target = (inside, outside) if link_inside_skill else (outside, inside)
+    destination.symlink_to(target)
+    args = _arms_argv(tmp_path, "--out", str(destination), arms=f"skill:{local_skill}")
+    with pytest.raises(InputError, match=r"--out .*outside the skill directory"):
+        _run(args)
+    assert not target.exists()
+
+
+@pytest.fixture
+def resumable_skill_run(tmp_path, monkeypatch, local_skill):
+    """Keep the regular CLI checkpoint from an interrupted run with read-only skill tools."""
+    from dokimi.eval import agent_runner
+
     calls = _fake_llm(monkeypatch)
     agent_calls = []
     judged = []
@@ -303,7 +346,7 @@ def resumable_skill_run(tmp_path, monkeypatch):
 
     monkeypatch.setattr(agent_runner, "run_agent_loop", agent)
     monkeypatch.setattr(arms_run, "_build_judge", lambda config: Judge())
-    args = _arms_argv(tmp_path, "--judge", arms=f"baseline,skill-agent:{skill}")
+    args = _arms_argv(tmp_path, "--judge", arms=f"baseline,skill-agent:{local_skill}")
     save = _Partial.save
 
     def interrupt(self, output):
@@ -320,7 +363,7 @@ def resumable_skill_run(tmp_path, monkeypatch):
     assert len(calls) == len(agent_calls) == 2
     calls.clear()
     agent_calls.clear()
-    return args, checkpoint, resource, calls, agent_calls, judged
+    return args, checkpoint, local_skill / "reference.md", calls, agent_calls, judged
 
 
 @pytest.mark.parametrize("complete", [True, False])

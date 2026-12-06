@@ -137,7 +137,8 @@ def cmd_arms_run(args: argparse.Namespace) -> None:
         specs = _parse_arm_specs(args.arms)
         questions = _load_questions(args.questions)
         config = _with_named_cell(config, args.matrix_cells, args.matrix_cell)
-        prepared = prepare_arms(config, specs, questions, checkpoint=reps == 1, resume_from=resume_from)
+        prepared = prepare_arms(config, specs, questions, checkpoint=reps == 1, resume_from=resume_from,
+                                checkpoint_outputs=(("--out", out_json), ("--out-md", out_md)))
     except InputError:  # EmptyQuestionError is one
         raise  # a bad input record or an unreadable file, not an arm setup error: cli.main reports it (exit 2)
     except ProbeError as exc:
@@ -445,9 +446,11 @@ def register(sub, positive_int) -> None:
                        "<out stem>.rep<k>.json; --out then holds the arms_reps.v1 pooled comparison: per-question "
                        "paired deltas, the noise floor across reps and a verdict. One run gives no verdict (default 1)")
     cli_flags.add(arms_run_p, "output", "--out", default=None, dest="out_json",
-                  help="Output JSON path (default: results/arms/{product}.json)")
+                  help="Output JSON path (default: results/arms/{product}.json). "
+                       "For a single run, choose a path outside the skill directories.")
     arms_run_p.add_argument("--out-md", default=None, dest="out_md",
-                            help="Output Markdown report path (default: results/arms/{product}.md)")
+                            help="Output Markdown report path (default: results/arms/{product}.md). "
+                                 "For a single run, choose a path outside the skill directories.")
     cli_flags.add(arms_run_p, "checkpoint", "--resume-from", metavar="FILE",
                   help="Reuse complete questions from an interrupted local-skill arms checkpoint JSON file")
     add_preflight_flag(arms_run_p)
