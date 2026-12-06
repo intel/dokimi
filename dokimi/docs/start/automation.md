@@ -73,11 +73,12 @@ these fields. Relative source paths are relative to the specification.
   pinned final version. Set `simple_api` to read an alternate Simple API
   response. The banner check reads the title and the first five visible
   Markdown text lines or HTML text blocks. Place the retirement banner in the
-  main page body. Use an `Archived` heading or explicit wording such as
+  main page body. Use `Archived` as the page title or explicit wording such as
   `is archived` or `replaced by`. A theme announcement in the header or sidebar
-  falls outside the check. The import warning must name the successor. A `DeprecationWarning`
-  or `PendingDeprecationWarning` qualifies by category. Other warnings must
-  include retirement wording. An empty list explicitly declares no retirements.
+  falls outside the check. The import warning must name the successor. The
+  categories `DeprecationWarning` and `PendingDeprecationWarning` qualify by
+  category. Other warnings must include retirement wording. An empty list
+  explicitly declares no retirements.
 - `listings` names the checked listings by `id` and `source`. Set `fields`
   to exact dotted JSON values or `contains` to the expected text on that
   listing. Include PyPI, conda-forge, Docker Hub, Hugging Face, GitHub and

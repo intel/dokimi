@@ -254,10 +254,12 @@ def test_public_docs_only_use_the_visible_opening_and_classify_unavailable_sites
 @pytest.mark.parametrize(("markdown", "expected"), [
     ("```html\n<!doctype html>\n<html><body>Hello</body></html>\n```\n", "PASS"),
     ("# Quick start\n\nInstall example.\n\n```html\n<!doctype html>\n<html><body>Hello</body></html>\n```\n", "PASS"),
+    ("<style>body { color: black }</style>\n\n# Quick start", "PASS"),
     (" \n<!doctype html>\n<html><body>Hello</body></html>\n", "FAIL"),
     ("\ufeff<!-- Site notice -->\n<html><body>Hello</body></html>\n", "FAIL"),
     ("<meta charset=utf-8>\n<html><body>Hello</body></html>\n", "FAIL"),
     ("<head><title>Not found</title></head><body>Not found</body>", "FAIL"),
+    ("<script>console.log('ready')</script>\n<html><body>Hello</body></html>", "FAIL"),
     ('<?xml version="1.0"?>\n<!doctype html><html><body>Hello</body></html>', "FAIL"),
 ])
 def test_release_text_sources_allow_html_examples_and_reject_html_documents(tmp_path, spec, markdown, expected):
