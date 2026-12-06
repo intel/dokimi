@@ -73,15 +73,15 @@ def _names(value: Any, where: str) -> tuple[str, ...]:
     raise ValueError(f"{where} wants a name or a list of names, got {value!r}")
 
 
-def _has_backreference(source: str) -> bool:
-    """A group reference by number or name: `\\1`-`\\99`, `(?P=name)` or a conditional `(?(1)...)`. An escaped
-    backslash (`\\\\1`) is not one, and neither is anything in a character class, where `\\1` is an octal escape."""
+def _backreference_kind(source: str) -> str | None:
+    """The first group reference in a regex: "numbered" (`\\1`-`\\99` or `(?(1)...)`), "named" (`(?P=name)`), or None.
+    An escaped backslash (`\\\\1`) is not one, and neither is anything in a character class, where `\\1` is an octal escape."""
     i, in_class = 0, False
     while i < len(source):
         c = source[i]
         if c == "\\":
             if not in_class and i + 1 < len(source) and source[i + 1] in "123456789":
-                return True
+                return "numbered"
             i += 2
         elif in_class:
             in_class = c != "]"
@@ -93,11 +93,13 @@ def _has_backreference(source: str) -> bool:
                 i += 1
             if source.startswith("]", i):  # a `]` first in the class is a literal
                 i += 1
-        elif source.startswith("(?P=", i) or (source.startswith("(?(", i) and source[i + 3:i + 4].isdigit()):
-            return True
+        elif source.startswith("(?P=", i):
+            return "named"
+        elif source.startswith("(?(", i) and source[i + 3:i + 4].isdigit():
+            return "numbered"
         else:
             i += 1
-    return False
+    return None
 
 
 def _pattern(value: Any, where: str) -> str:
@@ -117,9 +119,13 @@ def _pattern(value: Any, where: str) -> str:
                 compile_user_regex(p)
             except ValueError as exc:
                 raise ValueError(f"{where}: element {p!r}: bad regex ({exc})") from exc
-            if _has_backreference(p):
+            kind = _backreference_kind(p)
+            if kind == "numbered":
                 raise ValueError(f"{where}: element {p!r}: a backreference is refused in a list pattern, "
                                  "since the group numbers shift when the elements are joined")
+            if kind == "named":
+                raise ValueError(f"{where}: element {p!r}: a named backreference is refused in a list pattern, "
+                                 "since its group may sit in another element, or another element may reuse its name")
             parts.append(f"(?:{p})")
         return "|".join(parts)
     if isinstance(value, str):

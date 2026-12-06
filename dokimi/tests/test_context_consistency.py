@@ -160,6 +160,19 @@ def test_a_backreference_in_a_list_pattern_is_refused(value):
         parse_contract({"actions": {"test": {"tool": "Bash", "command": value}}, "rules": []})
 
 
+@pytest.mark.parametrize("value, reason", [
+    ([r"(x)", r"(a)\1"], "group numbers shift"),
+    ([r"(x)", r"(a)(?(1)b|c)"], "group numbers shift"),
+    ([r"(?P<n>a)(?P=n)", "b"], "may sit in another element"),
+])
+def test_the_refusal_gives_the_reason_for_a_numbered_or_a_named_reference(value, reason):
+    """A numbered reference breaks when the group numbers shift; a name does not shift, so a named one gets its own reason."""
+    with pytest.raises(ValueError, match="backreference is refused") as exc:
+        parse_contract({"actions": {"test": {"tool": "Bash", "command": value}}, "rules": []})
+    assert reason in str(exc.value)
+    assert ("group numbers shift" in str(exc.value)) == (reason == "group numbers shift")
+
+
 @pytest.mark.parametrize("element, text", [(r"a\\1", "a\\1"), (r"[\1]x", "\x01x"), (r"[]\1]", "]")])
 def test_a_digit_that_is_not_a_backreference_is_allowed_in_a_list(element, text):
     """`\\\\1` is a backslash and a 1; `[\\1]` is an octal escape in a character class, not a group."""
