@@ -60,7 +60,8 @@ def test_helper_rejects_empty_or_malformed_mcp(tmp_path, text):
         Helper("docs", tmp_path).validate()
 
 
-def test_mcp_treatment_does_not_silently_pass_for_unconfigured_agent(tmp_path):
+@pytest.mark.parametrize("launcher", [["claude"], ["node.exe", "C:/npm/claude/cli.js"]])
+def test_mcp_treatment_does_not_silently_pass_for_unconfigured_agent(tmp_path, launcher):
     mcp = tmp_path / "claude-mcp.json"
     mcp.write_text('{"mcpServers":{"docs":{"url":"https://example.org/mcp"}}}', encoding="utf-8")
     config = tmp_path / "config"
@@ -69,9 +70,10 @@ def test_mcp_treatment_does_not_silently_pass_for_unconfigured_agent(tmp_path):
     helper.validate()
     assert helper.applies_to("claude-code")
     assert not helper.applies_to("codex")
-    argv = ["claude", "--print"]
+    argv = [*launcher, "-p", "--", "Which package is current?"]
     helper.install(tmp_path / "workspace", config, "claude-code", argv)
-    assert argv[1:4] == ["--strict-mcp-config", "--mcp-config", str(config / mcp.name)]
+    assert argv == [*launcher, "-p", "--strict-mcp-config", "--mcp-config", str(config / mcp.name),
+                    "--", "Which package is current?"]
     assert (config / mcp.name).read_bytes() == mcp.read_bytes()
 
 

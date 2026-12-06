@@ -49,7 +49,8 @@ class Helper:
         if agent == "claude-code" and (server := self.root / "claude-mcp.json").is_file():
             local = config / server.name
             shutil.copyfile(server, local)
-            argv[1:1] = ["--strict-mcp-config", "--mcp-config", str(local)]
+            # The launcher may be node.exe plus a script. Add flags before `-- PROMPT`.
+            argv[-2:-2] = ["--strict-mcp-config", "--mcp-config", str(local)]
         if agent == "codex" and (server := self.root / "codex-mcp.toml").is_file():
             with (config / "config.toml").open("a", encoding="utf-8") as file:
                 file.write("\n" + server.read_text(encoding="utf-8"))
