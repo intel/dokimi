@@ -41,8 +41,8 @@ Read [results and next steps](results.md) and [comparison statistics](../benchma
 
 `dokimi scan choice` [paid] asks each versioned answer-key phrasing three
 times per model by default. Training-only and web-search results are reported
-independently. A web route must support the Responses API's `web_search` tool
-and return its trace. Dokimi marks this mode `NOT RUN` for routes without it.
+independently. Use an HTTPS route that supports the Responses API's `web_search`
+tool and returns its trace. Dokimi marks this mode `NOT RUN` for routes without it.
 The judge must use a different provider/model pair from each answering model.
 
 ```bash
@@ -61,16 +61,23 @@ also checks any `expected_terms`. Put migration prompts under `migration` for
 Product and component Choice use the core questions. Give each core or
 migration question a unique ID.
 
-The JSON records answers, citations, returned search-source order and
-competitor mentions. Associate an answer-key `page` with a question to check
-whether it is both among the first 10 sources returned and cited. The report
-selects stable answer IDs for human review. Supply `--notes` with
-`human_reviews` keyed by ID and a boolean Current-Path verdict to apply the
-review. The same notes can supply `page_fixes` keyed by URL, `content_plans`
+The JSON records answers, citations, original search-source ranks and
+competitor mentions. Associate a query-free canonical `page` with a question
+to check whether it is both among the first 10 sources returned and cited.
+Search coverage is available when the trace is usable, including if the judge
+fails. The report selects stable answer IDs for human review. Supply `--notes`
+with `human_reviews` keyed by ID and a boolean Current-Path verdict. The ID
+binds the verdict to the prompt, answer and grading key. The same notes can
+supply `page_fixes` keyed by URL, `content_plans`
 keyed by question ID, and `freshness` entries for Context7 and DeepWiki with
 `updated` dates and source `record` URLs.
 
-Exit 0 means the requested modes have usable results, 2 means invalid input,
-and 3 means a requested mode is inconclusive or was not run. `dokimi scan replay`
-[free] recalculates the November pilot using its historical Choice rules.
+Live JSON counts model and web calls. `cost.priced: false` means some pricing
+is unavailable and `cost.spent_usd` is the known subtotal. Exit 0 means the
+requested modes have usable results, 2 means invalid input, and 3 means a
+requested mode is inconclusive or was not run.
+
+`dokimi scan replay` [free] recalculates the November pilot using its historical
+Choice rules. It exits 0 for usable training evidence, 2 for invalid archive
+data, and 3 with JSON status `partial` when the archive is inconclusive.
 Run `pytest tests/test_choice_scan.py` after changing the scan or its grading.

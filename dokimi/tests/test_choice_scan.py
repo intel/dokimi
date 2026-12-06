@@ -163,3 +163,232 @@ def test_scan_replay_uses_only_archived_evidence(tmp_path, monkeypatch, capsys, 
     assert evidence["cost"]["calls"] == 0
     assert evidence["data"]["scores"]["training"]["choice"] == pytest.approx(expected)
     assert evidence["data"]["scores"]["web"]["status"] == "NOT RUN"
+
+
+def _scan_cli(monkeypatch, *argv):
+    monkeypatch.setattr("sys.argv", ["dokimi", "scan", *map(str, argv), "--json"])
+    try:
+        cli.main()
+    except SystemExit as exc:
+        return exc.code
+    return 0
+
+
+@pytest.mark.parametrize(("extra", "message"), [
+    (["--model", "google/gemini-example", "--judge", "gemini/gemini-example"], "different provider/model"),
+    (["--model", "openai/gpt-4o", "--judge", "openai/openai/gpt-4o"], "different provider/model"),
+    (["--model", "nope/fixture"], "Unsupported provider"),
+    (["--judge", "nope/fixture"], "Unsupported provider"),
+    (["--web-route", "openai=http://example.org/responses"], "HTTPS"),
+    (["--web-route", "openai=https://example.org:800O/responses"], "port"),
+])
+def test_scan_refuses_bad_paid_configuration(tmp_path, monkeypatch, capsys, answer_key, extra, message):
+    def unexpected(*args, **kwargs):
+        pytest.fail("configured a model call before validating input")
+
+    monkeypatch.setattr(LLMClient, "_default_transport", unexpected)
+    args = ["choice", "--answer-key", tmp_path / "key.json", "--judge", "anthropic/fixture",
+            "--mode", "training", "--reps", "1", *extra]
+    if "--model" not in extra:
+        args.extend(["--model", "openai/fixture"])
+    assert _scan_cli(monkeypatch, *args) == 2
+    assert message in json.loads(capsys.readouterr().out)["error"]["message"]
+
+
+@pytest.mark.parametrize("use_current_directory", [False, True])
+def test_scan_refuses_existing_directory_before_calls(tmp_path, monkeypatch, capsys, answer_key, use_current_directory):
+    def unexpected(*args, **kwargs):
+        pytest.fail("called a model before validating --out")
+
+    monkeypatch.setattr(LLMClient, "_default_transport", unexpected)
+    output = "." if use_current_directory else tmp_path
+    assert _scan_cli(monkeypatch, "choice", "--answer-key", tmp_path / "key.json", "--model", "openai/fixture",
+                     "--judge", "anthropic/fixture", "--out", output, "--reps", "1") == 2
+    assert "cannot write" in json.loads(capsys.readouterr().out)["error"]["message"]
+
+
+@pytest.mark.parametrize("profile", ["sklearnex", "toolkit-manager"])
+def test_replay_refuses_output_that_aliases_its_archive(tmp_path, monkeypatch, capsys, profile):
+    if profile == "sklearnex":
+        archive = tmp_path / "pilot-sklearnex-dokimi-2026-11.md"
+        source = "## A1 — scikit-learn-intelex\n| **All** | 10 | 7 (70%) | 2 (20%) | 6 (60%) | 9 (90%) |\n"
+    else:
+        archive = tmp_path / "tkm" / "choice.jsonl"
+        archive.parent.mkdir()
+        source = json.dumps({"prompt": "q", "card": "cli", "model": "m", "run": 1, "answer": "Use toolkit-manager"})
+    archive.write_text(source, encoding="utf-8")
+    assert _scan_cli(monkeypatch, "replay", tmp_path, "--profile", profile, "--out", archive) == 2
+    assert archive.read_text(encoding="utf-8") == source
+    assert "overwrite" in json.loads(capsys.readouterr().out)["error"]["message"]
+
+
+@pytest.mark.parametrize(("answer", "code", "status"), [(None, 2, "failed"), ("ERROR route unavailable", 3, "partial")])
+def test_replay_reports_invalid_and_inconclusive_archives(tmp_path, monkeypatch, capsys, answer, code, status):
+    tkm = tmp_path / "tkm"
+    tkm.mkdir()
+    (tkm / "choice.jsonl").write_text(json.dumps({"prompt": "q", "card": "cli", "model": "m", "run": 1, "answer": answer}),
+                                     encoding="utf-8")
+    assert _scan_cli(monkeypatch, "replay", tmp_path, "--profile", "toolkit-manager") == code
+    assert json.loads(capsys.readouterr().out)["status"] == status
+
+
+def test_replay_needs_sklearnex_section_before_using_totals(tmp_path, monkeypatch, capsys):
+    (tmp_path / "pilot-sklearnex-dokimi-2026-11.md").write_text(
+        "## A1 — Other product\n| **All** | 10 | 7 (70%) | 2 (20%) | 6 (60%) | 9 (90%) |\n", encoding="utf-8")
+    assert _scan_cli(monkeypatch, "replay", tmp_path, "--profile", "sklearnex") == 2
+    assert json.loads(capsys.readouterr().out)["error"]["code"] == "input"
+
+
+@pytest.mark.parametrize("content", ["", "  \n "])
+def test_blank_training_reply_is_not_graded(monkeypatch, content):
+    def transport(self, *args, **kwargs):
+        assert self.role == "choice-answer"
+        return content, None
+
+    monkeypatch.setattr(LLMClient, "_default_transport", transport)
+    key = {"product": "Product", "questions": [{"id": "q", "phrasings": ["question"], "answer": "expected"}]}
+    report = Scan(key, [("openai", "m")], ("anthropic", "j"), ["training"], 1, {}, "OPENAI_API_KEY", 1, {}).run()
+    assert report["answers"][0]["status"] == "INCONCLUSIVE"
+    assert "without an answer" in report["answers"][0]["reason"]
+    assert report["scores"]["training"]["choice"] is None
+
+
+@pytest.mark.parametrize("change", ["prompt", "answer", "key", "expected_terms"])
+def test_human_verdict_only_applies_to_the_evidence_reviewed(monkeypatch, change):
+    result = {"answer": "Product installs a wheel."}
+
+    def transport(self, *args, **kwargs):
+        if self.role == "choice-answer":
+            return result["answer"], None
+        return '{"current":false,"rank":true,"no_retired":true}', None
+
+    monkeypatch.setattr(LLMClient, "_default_transport", transport)
+    question = {"id": "q", "phrasings": ["How do I install it?"], "answer": "Install a wheel."}
+    key = {"product": "Product", "questions": [question]}
+    reviews = {}
+
+    def run():
+        return Scan(key, [("openai", "m")], ("anthropic", "j"), ["training"], 1, {}, "OPENAI_API_KEY", 1,
+                    {"human_reviews": reviews}).run()["answers"][0]
+
+    first = run()
+    reviews[first["id"]] = True
+    assert run()["checks"]["current"] is True
+    if change == "prompt":
+        question["phrasings"][0] = "How do I install on Linux?"
+    elif change == "answer":
+        result["answer"] = "Product installs the source bundle."
+    elif change == "key":
+        question["answer"] = "Install a package."
+    else:
+        question["expected_terms"] = ["wheel"]
+    changed = run()
+    assert changed["id"] != first["id"]
+    assert changed["checks"]["current"] is False
+
+
+def _web_payload(text="Use Product.", *, sources=(), cited=(), response_status=None, message_status=None):
+    search = {"type": "web_search_call", "status": "completed", "action": {"sources": [{"url": url} for url in sources]}}
+    message = {"type": "message", "content": [{"type": "output_text", "text": text,
+               "annotations": [{"type": "url_citation", "url": url} for url in cited]}]}
+    if message_status is not None:
+        message["status"] = message_status
+    return {"output": [search, message], **({"status": response_status} if response_status is not None else {})}
+
+
+@pytest.mark.parametrize(("response_status", "message_status", "text"), [
+    ("incomplete", "completed", "partial"), ("completed", "incomplete", "partial"), ("completed", "completed", " \n"),
+])
+def test_unfinished_web_answer_does_not_supply_completed_evidence(monkeypatch, response_status, message_status, text):
+    monkeypatch.setenv("WEB_TEST_KEY", "declared-test-secret")
+    payload = _web_payload(text, response_status=response_status, message_status=message_status)
+    monkeypatch.setattr("dokimi.scorecard.web.httpx.post", lambda *a, **k: SimpleNamespace(status_code=200, json=lambda: payload))
+    answer = responses_search("question", "m", "https://example.org/responses", "WEB_TEST_KEY")
+    assert answer.status == "INCONCLUSIVE"
+    assert answer.answer == ""
+
+
+def test_web_coverage_keeps_source_ranks_and_survives_a_failed_judge(monkeypatch):
+    monkeypatch.setenv("WEB_TEST_KEY", "declared-test-secret")
+    guide = "https://example.org/guide"
+    repeats = [f"https://example.org/another?query={i}" for i in range(9)]
+    payload = _web_payload(sources=[*repeats, "https://:placeholder@example.org/invalid", guide], cited=[guide])
+    monkeypatch.setattr("dokimi.scorecard.web.httpx.post", lambda *a, **k: SimpleNamespace(status_code=200, json=lambda: payload))
+
+    def reject_judge(*args, **kwargs):
+        raise ValueError("missing verdict")
+
+    monkeypatch.setattr(LLMClient, "json_object", reject_judge)
+    key = {"product": "Product", "questions": [{"id": "q", "phrasings": ["question"], "answer": "expected", "page": guide}]}
+    scan = Scan(key, [("openai", "m")], ("anthropic", "j"), ["web"], 1,
+                {"openai": "https://example.org/responses"}, "WEB_TEST_KEY", 1, {})
+    data = scan.run()
+    row = data["answers"][0]
+    assert row["status"] == "INCONCLUSIVE"
+    assert row["search_results"] == ["https://example.org/another"] * 9 + [guide]
+    assert row["search_result_ranks"] == [*range(1, 10), 11]
+    assert data["coverage_pages"]["q"] == [{"id": row["id"], "page": guide, "rank": 11, "cited": True, "pass": False}]
+
+
+@pytest.mark.parametrize("url", ["https://example.org/declared-test-secret/path", "https://example.org/%64eclared-test-secret/path"])
+def test_web_artifacts_discard_urls_with_secrets(monkeypatch, url):
+    monkeypatch.setenv("WEB_TEST_KEY", "declared-test-secret")
+    payload = _web_payload(sources=[url], cited=[url])
+    monkeypatch.setattr("dokimi.scorecard.web.httpx.post", lambda *a, **k: SimpleNamespace(status_code=200, json=lambda: payload))
+    monkeypatch.setattr(LLMClient, "json_object", lambda *a, **k: {"current": True, "rank": True, "no_retired": True})
+    key = {"product": "Product", "questions": [{"id": "q", "phrasings": ["question"], "answer": "expected", "page": url}]}
+    scan = Scan(key, [("openai", "m")], ("anthropic", "j"), ["web"], 1,
+                {"openai": "https://example.org/responses"}, "WEB_TEST_KEY", 1, {})
+    data = scan.run()
+    row = data["answers"][0]
+    assert row["page"] is None and row["search_results"] == [] and row["citations"] == []
+    assert data["coverage_pages"] == {} and "declared-test-secret" not in json.dumps(data)
+
+
+def test_scan_refuses_query_addressed_page_before_any_calls(tmp_path, monkeypatch, capsys, answer_key):
+    answer_key["questions"][0]["page"] = "https://example.org/docs?page=install"
+    save_artifact("answer_key", answer_key, tmp_path / "key.json")
+    monkeypatch.setattr(LLMClient, "_default_transport", lambda *a, **k: pytest.fail("called before checking pages"))
+    assert _scan_cli(monkeypatch, "choice", "--answer-key", tmp_path / "key.json", "--model", "openai/fixture",
+                     "--judge", "anthropic/fixture", "--mode", "training", "--reps", "1") == 2
+    assert "query-free" in json.loads(capsys.readouterr().out)["error"]["message"]
+
+
+@pytest.mark.parametrize("mode", ["training", "web"])
+def test_scan_json_reports_calls_and_known_subtotal(tmp_path, monkeypatch, capsys, answer_key, mode):
+    from dokimi.metrics.usage import UsageRecord
+
+    def transport(self, *args, **kwargs):
+        if self.role == "choice-answer":
+            return "Use Example Toolkit. Install the current wheel.", UsageRecord(cost_usd=0.01)
+        return '{"current":true,"rank":true,"no_retired":true}', UsageRecord(cost_usd=0.05)
+
+    monkeypatch.setattr(LLMClient, "_default_transport", transport)
+    monkeypatch.setenv("WEB_TEST_KEY", "declared-test-secret")
+    payload = _web_payload("Use Example Toolkit. Install the current wheel.")
+    monkeypatch.setattr("dokimi.scorecard.web.httpx.post", lambda *a, **k: SimpleNamespace(status_code=200, json=lambda: payload))
+    assert _scan_cli(monkeypatch, "choice", "--answer-key", tmp_path / "key.json", "--model", "openai/fixture",
+                     "--judge", "anthropic/fixture", "--mode", mode, "--reps", "1", "--web-route",
+                     "openai=https://example.org/responses", "--web-key-env", "WEB_TEST_KEY") == 0
+    cost = json.loads(capsys.readouterr().out)["cost"]
+    cells = sum(len(q["phrasings"]) for q in answer_key["questions"])
+    assert cost["calls"] == 2 * cells
+    assert cost["spent_usd"] == pytest.approx(cells * (0.06 if mode == "training" else 0.05))
+    assert cost["priced"] is (mode == "training")
+
+
+def test_invalid_web_result_is_inconclusive(monkeypatch):
+    monkeypatch.setenv("WEB_TEST_KEY", "declared-test-secret")
+    monkeypatch.setattr("dokimi.scorecard.web.httpx.post",
+                        lambda *a, **k: SimpleNamespace(status_code=200, json=lambda: {"output": [None]}))
+    answer = responses_search("question", "m", "https://example.org/responses", "WEB_TEST_KEY")
+    assert answer.status == "INCONCLUSIVE" and answer.reason == "web route returned an invalid result"
+
+
+def test_failed_training_attempt_is_counted_with_unknown_price(fake_llm):
+    fake_llm.push(ValueError("provider rejected request"))
+    key = {"product": "Product", "questions": [{"id": "q", "phrasings": ["question"], "answer": "expected"}]}
+    scan = Scan(key, [("openai", "m")], ("anthropic", "j"), ["training"], 1, {}, "WEB_TEST_KEY", 1, {})
+    data, spend = scan.run_with_spend()
+    assert len(fake_llm.requests) == spend.calls == spend.unpriced_calls == 1
+    assert data["scores"]["training"]["status"] == "INCONCLUSIVE"

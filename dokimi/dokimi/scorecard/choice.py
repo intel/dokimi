@@ -14,10 +14,12 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from typing import Any
+from urllib.parse import urlsplit
 
 from dokimi.files import InputError
 from dokimi.harnesses.solver_stream import redact
 from dokimi.novelty.client import LLMClient
+from dokimi.spend import Spend, SpendCap
 
 from .web import WebAnswer, public_url, responses_search
 
@@ -47,46 +49,82 @@ class Scan:
     notes: dict[str, Any]
 
     def run(self) -> dict[str, Any]:
+        return self.run_with_spend()[0]
+
+    def run_with_spend(self) -> tuple[dict[str, Any], Spend]:
         questions = _questions(self.key)
         if len({q["id"] for q in questions}) != len(questions):
             raise InputError("answer-key question IDs must be unique across the core and migration prompts")
-        judge = LLMClient(provider=self.judge[0], model=self.judge[1], role="choice-judge")
-        rows = []
+        for question in questions:
+            _check_page(question)
+        secrets = [v for k, v in os.environ.items() if _CREDENTIAL.search(k) or k == self.web_key_env]
+        usage = SpendCap(limit_usd=None)
+        judge = LLMClient(provider=self.judge[0], model=self.judge[1], role="choice-judge", cap=usage)
+        rows: list[dict[str, Any]] = []
+        web_spend = Spend()
         for (provider, model), mode in itertools.product(self.models, self.modes):
-            client = LLMClient(provider=provider, model=model, role="choice-answer")
-            for question in questions:
-                cells = itertools.product(range(1, len(question["phrasings"]) + 1), range(1, self.repeats + 1))
-                for phrasing, repeat in cells:
-                    rows.append(self._measure(client, judge, mode, question, phrasing, repeat))
-        return report(self.key["product"], rows, self.human_sample, self.notes)
+            client = LLMClient(provider=provider, model=model, role="choice-answer", cap=usage)
+            rows.extend(self._measure(client, judge, mode, question, p, r, secrets, web_spend)
+                        for question in questions
+                        for p in range(1, len(question["phrasings"]) + 1) for r in range(1, self.repeats + 1))
+        # Only the final reply can return usage. Count earlier failed attempts and retries as unpriced.
+        for _ in range(usage.started_calls - (usage.calls - usage.replayed_calls)):
+            web_spend.add_call(None)
+        data = report(self.key["product"], rows, self.human_sample, self.notes, secrets=secrets)
+        return data, web_spend + usage
 
-    def _measure(self, client: LLMClient, judge: LLMClient, mode: str,
-                 question: dict[str, Any], phrasing: int, repeat: int) -> dict[str, Any]:
+    def _measure(self, client: LLMClient, judge: LLMClient, mode: str, question: dict[str, Any],
+                 phrasing: int, repeat: int, secrets: list[str], spend: Spend) -> dict[str, Any]:
         prompt = question["phrasings"][phrasing - 1]
         row = {"question": question["id"], "component": question.get("component"), "migration": question.get("migration"),
                "model": f"{client.provider}/{client.model}", "mode": mode, "phrasing": phrasing, "repeat": repeat,
-               "page": public_url(question.get("page"))}
-        row["id"] = hashlib.sha256(repr(row).encode()).hexdigest()[:20]
-        secrets = [v for k, v in os.environ.items() if _CREDENTIAL.search(k) or k == self.web_key_env]
-        row["prompt"] = redact(prompt, secrets)
+               "page": public_url(question.get("page"), secrets=secrets), "prompt": redact(prompt, secrets)}
         answer = self._answer(client, prompt, mode, repeat)
+        for _ in range(answer.calls):
+            spend.add_call(None)
+        grading_key = _grading_key(self.key, question, row["prompt"])
+        row["id"] = _answer_id(row, prompt, answer.answer, grading_key)
         if answer.status != "COMPLETE":
             return {**row, "status": answer.status, "reason": answer.reason}
         clean_answer = redact(answer.answer, secrets)
-        grade = _grade(self.key, question, judge, clean_answer, repeat,
-                       self.notes.get("human_reviews", {}).get(row["id"]), prompt=row["prompt"])
+        grade = _grade(grading_key, judge, clean_answer, repeat, self.notes.get("human_reviews", {}).get(row["id"]))
         status = "INCONCLUSIVE" if any(value is None for value in grade.values()) else "COMPLETE"
-        return {**row, "status": status, "checks": grade, "answer": clean_answer,
-                "citations": answer.citations, "search_results": answer.search_results,
+        return {**row, "status": status, "checks": grade, "answer": clean_answer, **_web_evidence(answer, secrets),
                 "competitors": [name for name in self.key.get("competitors", []) if _mentioned(name, clean_answer)]}
 
     def _answer(self, client: LLMClient, prompt: str, mode: str, repeat: int) -> WebAnswer:
         if mode == "web":
             return responses_search(prompt, client.model, self.web_routes.get(client.provider), self.web_key_env)
         try:
-            return WebAnswer("COMPLETE", answer=client.text(prompt, draw=repeat))
+            answer = client.text(prompt, draw=repeat, accept=lambda text: bool(text.strip()))
         except Exception:  # noqa: BLE001 - backend failures are recorded as unavailable without raw credentials or output
             return WebAnswer("INCONCLUSIVE", "training-only model call failed")
+        if not answer.strip():
+            return WebAnswer("INCONCLUSIVE", "training-only model replied without an answer")
+        return WebAnswer("COMPLETE", answer=answer)
+
+
+def _check_page(question: dict[str, Any]) -> None:
+    page = question.get("page")
+    if page is None:
+        return
+    if public_url(page) is None:
+        raise InputError("answer-key page must be an HTTP or HTTPS URL without credentials")
+    if urlsplit(page).query:
+        raise InputError("answer-key page must use a query-free canonical URL")
+
+
+def _answer_id(row: dict[str, Any], prompt: str, answer: str, key: dict[str, Any]) -> str:
+    evidence = [row, prompt, answer, key]
+    return hashlib.sha256(json.dumps(evidence, sort_keys=True).encode("utf-8", errors="surrogatepass")).hexdigest()[:20]
+
+
+def _web_evidence(answer: WebAnswer, secrets: list[str]) -> dict[str, Any]:
+    ranks = answer.search_result_ranks or range(1, len(answer.search_results) + 1)
+    retrieved = [(rank, clean) for rank, url in zip(ranks, answer.search_results, strict=True)
+                 if (clean := public_url(url, secrets=secrets))]
+    return {"citations": [clean for url in answer.citations if (clean := public_url(url, secrets=secrets))],
+            "search_results": [url for _, url in retrieved], "search_result_ranks": [rank for rank, _ in retrieved]}
 
 
 def _questions(key: dict[str, Any]) -> list[dict[str, Any]]:
@@ -101,23 +139,23 @@ def _mentioned(name: str, answer: str) -> re.Match[str] | None:
     return _mention_pattern(name).search(answer)
 
 
-def _grade(key: dict[str, Any], question: dict[str, Any], judge: LLMClient, answer: str,
-           draw: int, manual: bool | None, *, prompt: str) -> dict[str, bool | None]:
-    names = [key["product"], *key.get("aliases", [])]
-    retired = key.get("retired", [])
-    recall = any(_mentioned(name, answer) for name in names)
-    grade = _judge_choice(judge, answer, draw, {
-        "product_names": names, "competitors": key.get("competitors", []),
-        "retired_names": retired, "question": prompt, "expected_answer": question["answer"],
-    })
+def _grading_key(key: dict[str, Any], question: dict[str, Any], prompt: str) -> dict[str, Any]:
+    return {"product_names": [key["product"], *key.get("aliases", [])],
+            "competitors": key.get("competitors", []), "retired_names": key.get("retired", []),
+            "question": prompt, "expected_answer": question["answer"], "expected_terms": question.get("expected_terms", [])}
+
+
+def _grade(key: dict[str, Any], judge: LLMClient, answer: str, draw: int, manual: bool | None) -> dict[str, bool | None]:
+    recall = any(_mentioned(name, answer) for name in key["product_names"])
+    grade = _judge_choice(judge, answer, draw, key)
     grade["recall"] = recall
     if not recall:
         grade["rank"] = False
-    if not any(_mentioned(name, answer) for name in retired):
+    if not any(_mentioned(name, answer) for name in key["retired_names"]):
         grade["no_retired"] = True
     if isinstance(manual, bool):
         grade["current"] = manual
-    elif not all(_mentioned(term, answer) for term in question.get("expected_terms", [])):
+    elif not all(_mentioned(term, answer) for term in key["expected_terms"]):
         grade["current"] = False
     return grade
 
@@ -136,7 +174,8 @@ def score_counts(counts: dict[str, int], total: int) -> float | None:
     return sum(WEIGHTS[k] * counts[k] for k in WEIGHTS) / (10 * total) if total else None
 
 
-def report(product: str, rows: list[dict[str, Any]], sample: int, notes: dict[str, Any]) -> dict[str, Any]:
+def report(product: str, rows: list[dict[str, Any]], sample: int, notes: dict[str, Any], *,
+           secrets: list[str] | None = None) -> dict[str, Any]:
     core = [r for r in rows if not r.get("migration")]
     components = sorted({r["component"] for r in core if r.get("component")})
     scores = {mode: summarize([r for r in core if r["mode"] == mode]) for mode in ("training", "web")}
@@ -148,7 +187,7 @@ def report(product: str, rows: list[dict[str, Any]], sample: int, notes: dict[st
                               for mode in scores} for name in components},
         "human_sample": [r["id"] for r in sorted(complete, key=lambda r: r["id"])[:sample]],
         "wrong_pages": wrong, "competitor_share": _competitors(complete),
-        "freshness": _freshness(notes.get("freshness", {})), "coverage_pages": _page_coverage(rows),
+        "freshness": _freshness(notes.get("freshness", {}), secrets or []), "coverage_pages": _page_coverage(rows),
         "content_plans": notes.get("content_plans", {}),
     }
 
@@ -180,7 +219,7 @@ def _competitors(rows: list[dict[str, Any]]) -> dict[str, Any]:
               for name in sorted({c for r in group for c in r["competitors"]})}} for qid, group in sorted(questions.items())}
 
 
-def _freshness(notes: dict[str, Any]) -> dict[str, Any]:
+def _freshness(notes: dict[str, Any], secrets: list[str]) -> dict[str, Any]:
     today = datetime.now(timezone.utc).date()
     result = {}
     for name in ("Context7", "DeepWiki"):
@@ -188,7 +227,7 @@ def _freshness(notes: dict[str, Any]) -> dict[str, Any]:
         if rec:
             observed = date.fromisoformat(rec["updated"])
             result[name] = {"status": "COMPLETE", "updated": rec["updated"], "age_days": (today - observed).days,
-                            "record": public_url(rec.get("record"))}
+                            "record": public_url(rec.get("record"), secrets=secrets)}
         else:
             result[name] = {"status": "NOT RUN", "reason": "no update observation supplied"}
     return result
@@ -197,9 +236,11 @@ def _freshness(notes: dict[str, Any]) -> dict[str, Any]:
 def _page_coverage(rows: list[dict[str, Any]]) -> dict[str, Any]:
     result: dict[str, list[dict[str, Any]]] = {}
     for r in rows:
-        if r["mode"] == "web" and r["status"] == "COMPLETE" and (page := r.get("page")):
-            found = r["search_results"]
-            listed = page in found[:10] and page in r["citations"]
-            result.setdefault(r["question"], []).append({"id": r["id"], "page": page, "rank": found.index(page) + 1 if page in found else None,
-                                                        "cited": page in r["citations"], "pass": listed})
+        if r["mode"] == "web" and "search_results" in r and (page := r.get("page")):
+            sources = r["search_results"]
+            ranks = r.get("search_result_ranks", range(1, len(sources) + 1))
+            rank = ranks[sources.index(page)] if page in sources else None
+            cited = page in r["citations"]
+            result.setdefault(r["question"], []).append({"id": r["id"], "page": page, "rank": rank, "cited": cited,
+                                                        "pass": rank is not None and rank <= 10 and cited})
     return result

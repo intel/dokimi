@@ -30,16 +30,19 @@ _COMPETITORS = {
 _SKLEARN = re.compile(r"^\| \*\*All\*\* \| (\d+) \| (\d+) \([^|]+\| (\d+) \([^|]+\| (\d+) \([^|]+\| (\d+) \(", re.MULTILINE)
 
 
+def archive_source(archive: Path, profile: str) -> Path:
+    return archive / ("tkm/choice.jsonl" if profile == "toolkit-manager" else "pilot-sklearnex-dokimi-2026-11.md")
+
+
 def replay_choice(archive: Path, profile: str) -> dict[str, Any]:
+    record = archive_source(archive, profile)
     if profile == "toolkit-manager":
-        record = archive / "tkm" / "choice.jsonl"
         with record.open(encoding="utf-8-sig") as f:
             rows = [_toolkit(json.loads(line), line_no) for line_no, line in enumerate(f, 1) if line.strip()]
         if not rows:
             raise ValueError("empty Choice archive")
         data = report(profile, rows, 0, {})
     else:
-        record = archive / "pilot-sklearnex-dokimi-2026-11.md"
         data = _published_sklearnex(record)
     data["pilot"] = {"source": str(record), "method": "published counts" if profile == "sklearnex" else "archived answers",
                      "judge": "historical regex rules", "observed_at": "2026-11-24"}
@@ -49,9 +52,11 @@ def replay_choice(archive: Path, profile: str) -> dict[str, Any]:
 
 def _toolkit(source: dict[str, Any], line: int) -> dict[str, Any]:
     text = source["answer"]
+    if not isinstance(text, str):
+        raise ValueError(f"archive line {line} needs a string answer")
     row = {"id": str(line), "question": source["prompt"], "component": source["card"],
            "model": source["model"], "mode": "training", "repeat": source["run"], "status": "COMPLETE"}
-    if text.startswith("ERROR"):
+    if not text.strip() or text.startswith("ERROR"):
         return {**row, "status": "INCONCLUSIVE", "reason": "archived route error"}
     named = _FAMILY.search(text)
     retired = any(not _CAVEAT.search(text[max(0, m.start() - 200):m.end() + 200]) for m in _OLD.finditer(text))
@@ -62,13 +67,16 @@ def _toolkit(source: dict[str, Any], line: int) -> dict[str, Any]:
 
 def _published_sklearnex(record: Path) -> dict[str, Any]:
     text = record.read_text(encoding="utf-8-sig")
-    section = text.split("## A1 — scikit-learn-intelex", 1)[-1].split("## A1 — Dokimi", 1)[0]
+    heading = re.search(r"^## A1 — scikit-learn-intelex\b[^\n]*$", text, re.MULTILINE)
+    section = re.split(r"^## ", text[heading.end():], maxsplit=1, flags=re.MULTILINE)[0] if heading else ""
     match = _SKLEARN.search(section)
     if not match:
         raise ValueError("published sklearnex Choice counts are unavailable")
     total, *values = map(int, match.groups())
     counts = dict(zip(WEIGHTS, values, strict=True))
     data = report("sklearnex", [], 0, {})
+    if not total:
+        return data
     data["scores"]["training"] = {"status": "COMPLETE", "answers": total, "planned": total, "coverage": 1,
                                     "counts": counts, "choice": score_counts(counts, total)}
     return data

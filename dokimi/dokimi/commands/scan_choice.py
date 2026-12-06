@@ -17,17 +17,20 @@ from dokimi.artifacts import load_artifact, save_artifact, stamp
 from dokimi.commands._output import check_artifact_output, exit_on_unwritable
 from dokimi.exit_codes import EXIT_INCONCLUSIVE
 from dokimi.files import InputError
+from dokimi.spend import Spend
 
 
-def _publish(args: argparse.Namespace, data: dict[str, Any], kind: str) -> None:
+def _publish(args: argparse.Namespace, data: dict[str, Any], kind: str, *, spend: Spend | None = None) -> None:
     if args.out:
         with exit_on_unwritable(args.out):
             payload = save_artifact("choice_scan", data, args.out)
     else:
         payload = stamp("choice_scan", data)
-    unavailable = any(payload["scores"][mode]["status"] != "COMPLETE" for mode in getattr(args, "mode", []) or [])
+    unavailable = any(payload["scores"][mode]["status"] != "COMPLETE" for mode in args.mode)
     if args.json:
-        cli_output.emit_leaf(kind, payload, status="partial" if unavailable else "complete")
+        cost = (cli_output.cost_of(spent_usd=spend.spent_usd, calls=spend.calls, priced=not spend.unpriced_calls)
+                if spend is not None and spend.calls else None)
+        cli_output.emit_leaf(kind, payload, status="partial" if unavailable else "complete", cost=cost)
     else:
         for mode, row in payload["scores"].items():
             state = f"{row['choice']:.1f}/10 ({row['answers']} answers)" if row["choice"] is not None else row["status"]
@@ -38,26 +41,56 @@ def _publish(args: argparse.Namespace, data: dict[str, Any], kind: str) -> None:
 
 def _choice(args: argparse.Namespace) -> None:
     from dokimi.scorecard.choice import Scan
-    from dokimi.scorecard.web import public_url
+    from dokimi.scorecard.web import check_route
 
     try:
         key = load_artifact("answer_key", args.answer_key)
         notes = _notes(args.notes)
     except (ValueError, OSError, TypeError, KeyError) as exc:
         raise InputError(f"cannot read Choice inputs ({type(exc).__name__})") from exc
-    if args.out and args.out.resolve() in {args.answer_key.resolve(), args.notes.resolve() if args.notes else None}:
-        raise InputError("--out would overwrite a Choice input")
+    _check_output(args.out, [p for p in (args.answer_key, args.notes) if p is not None])
     web = dict(args.web_route or [])
-    if any(public_url(url) != url for url in web.values()):
-        raise InputError("web route URLs must omit credentials, query and fragment")
-    if args.judge in args.model:
+    for url in web.values():
+        check_route(url)
+    models = list(dict.fromkeys(args.model))
+    if _model_route(args.judge) in {_model_route(pair) for pair in models}:
         raise InputError("use a different provider/model for the Choice judge")
-    if args.out:
-        check_artifact_output(str(args.out))
     args.mode = list(dict.fromkeys(args.mode or ["training", "web"]))
-    scan = Scan(key, list(dict.fromkeys(args.model)), args.judge, args.mode, args.reps, web,
+    scan = Scan(key, models, args.judge, args.mode, args.reps, web,
                 args.web_key_env, args.human_sample, notes)
-    _publish(args, scan.run(), "scan choice")
+    data, spend = scan.run_with_spend()
+    _publish(args, data, "scan choice", spend=spend)
+
+
+def _model_route(pair: tuple[str, str]) -> str:
+    from dokimi.llm import resolve_model
+    from dokimi.llm_cli import backend
+    from dokimi.llm_providers import canonical_provider, check_caller_provider
+
+    provider, model = pair
+    try:
+        check_caller_provider(provider)
+    except ValueError as exc:
+        raise InputError(str(exc)) from exc
+    if backend(provider):
+        return f"{provider}/{model}"
+    route = resolve_model(model, canonical_provider(provider))
+    # LiteLLM may leave recognized OpenAI names bare or accept an explicit openai/ prefix.
+    return route if "/" in route else f"openai/{route}"
+
+
+def _check_output(out: Path | None, sources: list[Path]) -> None:
+    if out is None:
+        return
+    targets = (out, out.with_name(out.name + ".rejected")) if out.name else (out,)
+    for target in targets:
+        try:
+            if any(target.resolve() == source.resolve() or
+                   (target.exists() and source.exists() and target.samefile(source)) for source in sources):
+                raise InputError("--out would overwrite a Choice input")
+        except (OSError, RuntimeError) as exc:
+            raise InputError(f"cannot resolve --out: {exc}") from exc
+    check_artifact_output(str(out))
 
 
 def _notes(path: Path | None) -> dict[str, Any]:
@@ -72,12 +105,14 @@ def _notes(path: Path | None) -> dict[str, Any]:
 
 
 def _replay(args: argparse.Namespace) -> None:
-    from dokimi.scorecard.pilot_choice import replay_choice
+    from dokimi.scorecard.pilot_choice import archive_source, replay_choice
 
+    _check_output(args.out, [archive_source(args.archive, args.profile)])
     try:
         data = replay_choice(args.archive.resolve(), args.profile)
-    except (ValueError, OSError, TypeError, KeyError) as exc:
+    except (ValueError, OSError, RuntimeError, TypeError, KeyError) as exc:
         raise InputError(f"cannot read Choice pilot archive ({type(exc).__name__})") from exc
+    args.mode = ["training"]
     _publish(args, data, "scan replay")
 
 
@@ -102,7 +137,7 @@ def register(sub, positive_int) -> None:
     live.add_argument("--mode", choices=("training", "web"), action="append", help="Run either or both modes (default: both)")
     cli_flags.add(live, "reps", "--reps", type=positive_int, default=3, help="Independent draws per phrasing and model (default: 3)")
     cli_flags.add(live, "visibility", "--web-route", action="append", type=lambda value: _pair(value, "="),
-                  metavar="PROVIDER=URL", help="Full Responses endpoint supporting the web_search tool for this provider")
+                  metavar="PROVIDER=URL", help="HTTPS Responses endpoint supporting the web_search tool for this provider")
     cli_flags.add(live, "visibility", "--web-key-env", default="OPENAI_API_KEY", help="Variable holding the web route credential")
     cli_flags.add(live, "visibility", "--human-sample", type=positive_int, default=10,
                   help="Number of judged answer ids selected for human review")
@@ -111,7 +146,8 @@ def register(sub, positive_int) -> None:
     cli_flags.add(live, "output", "--json", action="store_true", help="Print cli_output.v1 on stdout")
     live.set_defaults(func=_choice, emits_cli_output=True, cli_kind="scan choice")
     replay = leaves.add_parser("replay", help="Recalculate historical Choice without model calls",
-                               description="[free] Exit 0 on a loaded archive or 2 for invalid pilot data.")
+                               description="[free] Exit 0 on usable training evidence, 2 for invalid pilot data, "
+                                           "or 3 when the archive has inconclusive evidence.")
     replay.add_argument("archive", type=Path, help="Round 2 pilot archive directory")
     cli_flags.add(replay, "coding_agent", "--profile", choices=("sklearnex", "toolkit-manager"), required=True,
                   help="Product profile in the November pilot archive")
