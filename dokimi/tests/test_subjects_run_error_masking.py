@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
 """A `subjects run` whose matrix stops with an error reports that error, even if recording fails too."""
 
 from __future__ import annotations
