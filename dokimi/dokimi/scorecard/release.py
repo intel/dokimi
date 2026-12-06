@@ -30,7 +30,7 @@ _ENV_ERROR = re.compile(
     re.I,
 )
 _RETIRED = re.compile(
-    r"\b(?:deprecated|retired|archived|superseded|no longer maintained|replaced by)\b", re.I,
+    r"\b(?:deprecated|retired|retirement|archived|superseded|no longer maintained|replaced (?:by|with))\b", re.I,
 )
 _WARNING = re.compile(r"\b(\w*Warning):")
 _IMPORT_WITH_WARNINGS = r"""

@@ -127,6 +127,21 @@ def test_retirement_requires_explicit_retirement_wording(tmp_path, spec, prose):
     }
 
 
+@pytest.mark.parametrize("announcement", [
+    "This package has been replaced with new-package.",
+    "Retirement notice: use new-package.",
+])
+def test_release_accepts_retirement_announcement(tmp_path, spec, announcement):
+    spec.pop("quickstart")
+    (tmp_path / "old.md").write_text(f"# Old package\n\n{announcement}", encoding="utf-8")
+
+    def run(argv, **kwargs):
+        warning = f"UserWarning: {announcement}\n".encode() if "-W" in argv else b""
+        return process.Completed(tuple(map(str, argv)), 0, stderr_bytes=warning)
+
+    assert checks(spec, tmp_path, runner=run)["actions"]["2"] == "PASS"
+
+
 @pytest.mark.parametrize(("messages", "expected"), [
     (["This package is deprecated.\nRead the migration guide.\nUse new-package instead."], "PASS"),
     (["This package is deprecated.", "Use new-package instead."], "FAIL"),
