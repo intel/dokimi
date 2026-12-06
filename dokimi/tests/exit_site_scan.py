@@ -485,14 +485,15 @@ def _status_values(expr: ast.expr, table: ExitTable, owner: dict[int, ast.AST],
         yield expr
 
 
-def _literal_status_codes(expr: ast.expr, table: ExitTable, owner: dict[int, ast.AST]) -> Iterator[int]:
-    for value in _status_values(expr, table, owner):
-        if isinstance(value, ast.Constant) and type(value.value) is int:
-            yield value.value
+def _has_nonzero_status(expr: ast.expr, table: ExitTable, owner: dict[int, ast.AST]) -> bool:
+    return any(
+        isinstance(value, ast.Constant) and type(value.value) is int and value.value != 0
+        for value in _status_values(expr, table, owner)
+    )
 
 
 def literal_exit_status_lines(tree: ast.Module) -> Iterator[int]:
-    """Lines that pass a literal status to an exit or return a nonzero one from an entry point.
+    """Lines that pass or return a nonzero literal exit status.
 
     An ``EXIT_*`` constant counts as a named status. Variable lookup uses source order and scopes
     as in the exit-site scan. It does not follow arbitrary expressions or branch-dependent assignments.
@@ -511,11 +512,11 @@ def literal_exit_status_lines(tree: ast.Module) -> Iterator[int]:
                 or _calls_exit(node, scope, table, owner, _STATUS_CALLS)
                 or isinstance(node.func, ast.Attribute) and node.func.attr in ("exit", "_exit")):
             statuses = node.args[:1] + [keyword.value for keyword in node.keywords if keyword.arg == "status"]
-            if any(next(_literal_status_codes(status, table, owner), None) is not None for status in statuses):
+            if any(_has_nonzero_status(status, table, owner) for status in statuses):
                 yield node.lineno
             for status in statuses:
                 for result in _local_exit_returns(status, table, owner):
-                    if result.value is not None and any(_literal_status_codes(result.value, table, owner)):
+                    if result.value is not None and _has_nonzero_status(result.value, table, owner):
                         yield result.lineno
 
 

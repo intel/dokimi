@@ -61,6 +61,12 @@ def test_literal_exit_sites_reads_assigned_status(tmp_path, value):
     assert literal_exit_sites(path) == [3]
 
 
+def test_literal_exit_sites_allows_success_status(tmp_path):
+    path = tmp_path / "script.py"
+    path.write_text("import sys\nstatus = 0\nsys.exit(status)\nsys.exit(0)\n", encoding="utf-8")
+    assert literal_exit_sites(path) == []
+
+
 def test_literal_exit_sites_respects_status_scope_and_rebinding(tmp_path):
     path = tmp_path / "script.py"
     path.write_text(
