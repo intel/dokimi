@@ -145,7 +145,7 @@ def test_sig_column_follows_the_adjusted_verdict_not_the_raw_one():
         )
     )
     row = next(line for line in md.splitlines() if line.startswith("| `docs` | +"))
-    assert row.endswith("| 0.0339 | 0.0678 | no | 6 |")
+    assert row.endswith("| 0.0339 | 0.0678 | 1 run | 6 |")
 
 
 def test_sig_column_shows_a_dash_when_no_test_could_run():
@@ -186,7 +186,7 @@ def test_interaction_row_reports_its_own_adjusted_verdict():
     row = next(
         line for line in md.splitlines() if line.startswith("| `docs` | `skill:x` |")
     )
-    assert row.endswith("| 0.0300 | 0.0600 | no | 6 |")
+    assert row.endswith("| 0.0300 | 0.0600 | 1 run | 6 |")
     assert "interaction contrast(s)" in md
 
 
