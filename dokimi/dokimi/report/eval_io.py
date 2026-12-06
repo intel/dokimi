@@ -86,6 +86,14 @@ def write_qa_json(path: str, payload: dict) -> None:
         raise RecordError(f"cannot write {path}: {exc.strerror or exc}") from exc
 
 
+def answers_for_sidecar(eval_path: str, answers_path: str | None) -> dict[str, Record]:
+    """The sidecar's answers: ``answers_path``'s, none when it is ``""`` (a run whose answers cannot
+    be taken: the answers file next to its eval is not the run's), else the file next to ``eval_path``."""
+    if answers_path == "":
+        return {}
+    return answers_by_id(answers_path or sibling_answers_path(eval_path))
+
+
 def sibling_answers_path(eval_path: str) -> str:
     """The answers file an eval file was judged from: its parent directory ``eval`` becomes ``answers``,
     for a relative, absolute or native path (``eval/demo.json`` as well as ``/x/eval/demo.json``)."""

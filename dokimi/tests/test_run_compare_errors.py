@@ -7,6 +7,7 @@ import json
 import pytest
 
 from dokimi import cli
+from tests import deep_yaml
 
 SNAPSHOT = {"summary": {"docs": 1, "score": 0.5, "coverage": 0.5, "freshness_lite": 0.5, "readability": 0.5}}
 
@@ -61,7 +62,7 @@ def test_compare_exits_2_on_a_bad_snapshot(tmp_path, monkeypatch, capsys, which,
 
 @pytest.mark.parametrize(
     "content",
-    [None, "a: [", "- a\n", "[" * 100000, "thresholds:\n", "thresholds: []\n", "thresholds: {regressions: 3}\n",
+    [None, "a: [", "- a\n", deep_yaml.OPEN, "thresholds:\n", "thresholds: []\n", "thresholds: {regressions: 3}\n",
      "thresholds: {regressions: }\n", "thresholds: {regressions: {score_drop_warn: null}}\n",
      "thresholds: {regressions: {score_drop_warn: [1]}}\n",
      "thresholds: {regressions: {score_drop_warn: .nan}}\n",

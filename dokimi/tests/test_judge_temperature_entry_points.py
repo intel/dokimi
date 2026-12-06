@@ -82,17 +82,17 @@ def test_eval_panel_score_judge_configs_also_take_judge_temperature(tmp_path, re
 
 
 def test_evaluate_pipeline_forwards_and_records_judge_temperature(tmp_path, requests, monkeypatch):
-    from dokimi.orchestrator import EvaluationPipeline
+    from tests.pipeline_fakes import answer_then_judge
 
-    def run(self, **kw):
-        self._evaluate_answers(ANSWERS)
-        raise RuntimeError("stop after the judge step")
-
-    monkeypatch.setattr(EvaluationPipeline, "run", run)
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key-not-used")  # the default answer provider
+    answer_then_judge(monkeypatch)
     with pytest.raises(SystemExit):
         _run(["evaluate", "--product", "L", "--description", "d", "--out-dir", str(tmp_path),
               "--judge", "amazon-bedrock/us.anthropic.x", "--judge-temperature", "0"])
-    assert len(requests) == 2 and all(r["temperature"] == 0.0 for r in requests)
+    judged = [r for r in requests if "us.anthropic.x" in r["model"]]
+    answered = [r for r in requests if "us.anthropic.x" not in r["model"]]
+    assert len(judged) == 2 and all(r["temperature"] == 0.0 for r in judged)
+    assert len(answered) == 2 and all("temperature" not in r for r in answered)  # the answers are not the judge's
     assert json.loads((tmp_path / "eval" / "L.json").read_text())["judge_temperature"] == 0.0
 
 

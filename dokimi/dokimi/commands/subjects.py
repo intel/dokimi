@@ -256,15 +256,14 @@ def _record_product(run, product: str, cells: list, arms: list[str], product_dir
 def _refuse_copies_into_a_run(args: argparse.Namespace) -> None:
     """--out and --out-md are copies outside every run directory: in this run's (--out-dir, else
     ``<runs root>/<run_id>``) or one holding a ``run.json`` they could replace its run.json, plan or result."""
-    from dokimi.runs.rundir import RUN_FILE
+    from dokimi.runs.rundir import in_a_run
 
     out_json = Path(args.out_json) if args.out_json else None
     out_md = Path(args.out_md) if args.out_md else (out_json.with_suffix(".md") if out_json else None)
     home = _run_home(args)
     for copy in (path for path in (out_json, out_md) if path is not None):
         try:
-            real, run_home = copy.resolve(), home.resolve()  # resolved: a '..' or a symlink may lead into one
-            inside = real.is_relative_to(run_home) or any((parent / RUN_FILE).exists() for parent in real.parents)
+            inside = in_a_run(copy, home)
         # A symlink loop raises RuntimeError before Python 3.13.
         except (OSError, RuntimeError) as exc:
             raise InputError(f"cannot resolve {copy}: {exc}") from exc

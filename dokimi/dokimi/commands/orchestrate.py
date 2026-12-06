@@ -29,6 +29,7 @@ from dokimi.files import InputError
 
 def cmd_evaluate(args: argparse.Namespace) -> None:
     """Run full evaluation pipeline (orchestrator)."""
+    from dokimi.commands.arms import pipeline_checkpoint
     from dokimi.mcp.factory import require_local_doc_source
     from dokimi.orchestrator import EvaluationPipeline
 
@@ -85,6 +86,7 @@ def cmd_evaluate(args: argparse.Namespace) -> None:
             debug_retrieval=args.debug_retrieval,
             doc_source=getattr(args, "doc_source", "context7"),
             context7_id=getattr(args, "context7_id", None),
+            checkpoint=pipeline_checkpoint,  # the answered questions, until the answers file is saved (#1004)
         )
     except OSError as exc:  # a missing --questions file, an unusable --out-dir
         raise InputError(str(exc)) from exc
@@ -150,7 +152,8 @@ def register(sub, positive_int) -> None:
     eval_p.add_argument("--judge-temperature", type=float, default=None, dest="judge_temperature",
                         help="Judge sampling temperature, recorded as judge_temperature in the eval output")
     eval_p.add_argument("--judge-placeholder", action="store_true", dest="judge_placeholder",
-                        help="Judge the no-retrieval placeholder answers too (default: they are not scored)")
+                        help="No effect, warned: a question with no document found is answered with the plain "
+                             "prompt and judged (eval score keeps the flag for older answers files)")
     eval_p.add_argument("--personas-count", type=positive_int, default=5, help="Target number of personas")
     eval_p.add_argument("--questions-per-topic", type=positive_int, default=2, help="Questions per topic per persona")
     eval_p.add_argument("--top-k", type=positive_int, default=None, help="Docs to retrieve before reranking (default from config/products.yaml retrieval.top_k)")

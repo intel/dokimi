@@ -9,6 +9,7 @@ import os
 
 import pytest
 
+from tests import deep_yaml
 from tests.cli_refusal import refusal
 from tests.test_benchmark_registry_wiring import fifo_fed_with, too_long_name
 
@@ -33,7 +34,7 @@ def _bad_files(tmp_path):
     bad_date = tmp_path / "date.yaml"
     bad_date.write_text("products: 2026-99-99\n", encoding="utf-8")
     deep = tmp_path / "deep.yaml"
-    deep.write_text("[" * 100000, encoding="utf-8")
+    deep.write_text(deep_yaml.OPEN, encoding="utf-8")
     return {"binary": binary, "broken": broken, "bad-date": bad_date, "deep": deep}
 
 

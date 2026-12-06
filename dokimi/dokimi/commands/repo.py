@@ -173,6 +173,15 @@ def _print_structure(section: dict[str, Any] | None) -> None:
               + ("" if m["in_guidance"] else ", not in guidance"))
 
 
+def _inspected(inspect_repo, tree, args: argparse.Namespace) -> dict:
+    from dokimi.repos.source import SourceArgumentError
+
+    try:
+        return inspect_repo(tree, large=args.large_bytes, index=code_index_for(args.index))
+    except SourceArgumentError as exc:  # #1271: a directory that cannot be listed is bad input, exit 2
+        raise InputError(str(exc)) from exc
+
+
 def _budget_step(args: argparse.Namespace) -> dict:
     """The free next step of a complete ``repo scan`` or ``repo inspect`` document: ``repo budget`` on the same
     source, with ``--cache-dir`` when it was given (#941)."""
@@ -190,7 +199,7 @@ def cmd_repo_inspect(args: argparse.Namespace) -> None:
     from dokimi.repos.environment import inspect_repo
 
     _, tree = source_tree(args)
-    payload = inspect_repo(tree, large=args.large_bytes, index=code_index_for(args.index))
+    payload = _inspected(inspect_repo, tree, args)
     if "structure" in payload and not payload["structure"]["index"]["documents_in_tree"]:
         raise InputError(f"no document of the code index {args.index} is a file of this tree")
     if args.out:

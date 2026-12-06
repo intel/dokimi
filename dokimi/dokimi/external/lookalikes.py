@@ -5,7 +5,8 @@
 
 ``fold`` keeps the length of the text, so an offset or a line number found in the folded text is the same in
 the original. The table is a short hand-picked list of Cyrillic and Greek letters that read as a Latin letter,
-not the full Unicode confusables list: a letter outside it still escapes.
+not the full Unicode confusables list: a letter outside it still escapes. The three enclosed alphabets NFKC
+leaves alone are folded by range.
 """
 
 from __future__ import annotations
@@ -21,6 +22,10 @@ _PAIRS = (
     "Α=A Β=B Ε=E Ζ=Z Η=H Ι=I Κ=K Μ=M Ν=N Ο=O Ρ=P Τ=T Υ=Y Χ=X"
 )
 CONFUSABLES = {ord(pair[0]): pair[2] for pair in _PAIRS.split()}
+# The enclosed alphabets NFKC does not map (negative circled, negative squared, regional indicators): a letter drawn
+# as the Latin letter, 26 code points each, in order from ``a`` (#1303)
+for _first in (0x1F150, 0x1F170, 0x1F1E6):
+    CONFUSABLES.update({_first + i: chr(97 + i) for i in range(26)})
 
 
 def _fold_char(ch: str, nfkc: str) -> str:

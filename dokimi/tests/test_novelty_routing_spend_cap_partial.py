@@ -899,3 +899,19 @@ def test_skill_routing_json_stopped_by_the_cap_prints_one_document_and_exits_3(
     document = json.loads(shown.out)  # one document: a second one would not parse
     assert document["status"] == "budget_stopped"
     assert shown.err.count("The partial result, 2 of 3 model calls") == 1
+
+
+def test_skill_routing_reports_a_call_cap_stop_as_budget_stopped(tmp_path, monkeypatch, capsys):
+    from dokimi import cli, llm
+
+    provider = llm.FakeAdapter(respond=lambda request: '{"pick": 1}', usage=UsageRecord(cost_usd=None))
+    queries = tmp_path / "q.json"
+    queries.write_text(json.dumps(QUERIES), encoding="utf-8")
+    monkeypatch.setattr("sys.argv", [
+        "dokimi", "skill", "routing", _skill(tmp_path, "a", "profile a binary with perf"),
+        "--competitors", _skill(tmp_path, "b", "tune a database"), "--queries", str(queries),
+        "--model", "claude-cli/sonnet", "--out", str(tmp_path / "routing.json"), "--max-calls", "2", "--json"])
+    with llm.use_adapter(provider), pytest.raises(SystemExit) as stop:
+        cli.main()
+    assert stop.value.code == 3 and len(provider.requests) == 2
+    assert json.loads(capsys.readouterr().out)["status"] == "budget_stopped"

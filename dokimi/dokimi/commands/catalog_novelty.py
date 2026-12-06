@@ -374,7 +374,7 @@ def _save_novelty(artifact: dict, novelty_json: Path) -> Optional[str]:
     return None
 
 
-def _review_one(item: _Item, *, args: argparse.Namespace, run_cap: "SpendCap", per_skill: float,
+def _review_one(item: _Item, *, args: argparse.Namespace, run_cap: "SpendCap", per_skill: float | None,
                 hard_stop: Optional[threading.Event] = None,
                 placebo_text: Optional[str], cache_dir: Optional[Path], out_dir: Path,
                 fingerprint: dict) -> Optional[dict]:
@@ -384,14 +384,15 @@ def _review_one(item: _Item, *, args: argparse.Namespace, run_cap: "SpendCap", p
     from dokimi.novelty.measure import SelfJudgeError
     from dokimi.novelty.sweep import has_measure, make_row, measured_fields
 
-    if run_cap.spent_usd >= run_cap.limit_usd:
+    if run_cap.spent:
         return None
     cap = NestedSpendCap(limit_usd=per_skill, parent=run_cap, hard_stop=hard_stop)
 
     def row(status: str, **fields: Any) -> dict:
         return make_row(key=item.key, name=item.name, path=str(item.skill_md),
                         skill_sha256=item.sha256, bundle_instance=item.bundle_instance, status=status, settings=fingerprint,
-                        version=__version__, usd=cap.spent_usd, calls=cap.calls, **fields)
+                        version=__version__, usd=cap.spent_usd, calls=cap.calls,
+                        unpriced_calls=cap.unpriced_calls, **fields)
 
     novelty_json = out_dir / _dirname(item.key) / "novelty.json"
     if (refusal := _refuse_to_run(item, novelty_json)) is not None:
@@ -433,6 +434,10 @@ def cmd_catalog_novelty(args: argparse.Namespace) -> None:
     from dokimi.novelty.client import SpendCap
     from dokimi.novelty.sweep import load_strata
 
+    if args.cli_preset:  # CLI replies carry no price, so the required --max-usd cap stops at the first reply
+        raise InputError("--cli-preset is not available on catalog novelty: claude-cli replies have no price, so "
+                         "the --max-usd cap it requires stops the sweep at the first reply; "
+                         "use skill novelty analyze")
     root = Path(args.root)
     strata = load_strata(Path(args.strata), args.stratum_column) if args.strata else None
     out_dir = Path(args.out_dir)
@@ -455,9 +460,11 @@ def cmd_catalog_novelty(args: argparse.Namespace) -> None:
     kept, todo, others = _plan(items, all_items, jsonl, args, fingerprint)
     print(f"# catalog novelty: {len(items)} skills under {root}; {len(kept)} measured and kept, "
           f"{len(todo)} to run", file=sys.stderr)
-    run_cap = SpendCap(limit_usd=args.max_usd)
+    run_cap = SpendCap(limit_usd=args.max_usd, max_calls=getattr(args, "max_calls", None))
     per = f", ${args.max_usd_per_skill:g} per skill" if args.max_usd_per_skill else ""
-    print(f"# budget ${args.max_usd:g} for the whole run{per}", file=sys.stderr)
+    whole = " and ".join(([f"${args.max_usd:g}"] if args.max_usd is not None else [])
+                         + ([f"{args.max_calls} calls"] if getattr(args, "max_calls", None) else []))
+    print(f"# budget {whole} for the whole run{per}", file=sys.stderr)
     out_dir.mkdir(parents=True, exist_ok=True)
     new_rows = _sweep_rows(todo, args=args, run_cap=run_cap, kept=kept, others=others, total=len(items),
                            jsonl=jsonl,
@@ -540,9 +547,19 @@ def _refuse_unsafe_run(args: argparse.Namespace, jsonl: Path, out_dir: Path) -> 
     if len(args.judges or ()) > 1 or args.judge_aggregate != "median":
         raise InputError("a judge panel (--judge given more than once, --judge-aggregate) is not part of catalog "
                          "novelty: the sweep grades with one judge; run a panel on one skill with skill novelty analyze")
-    if args.max_usd is None:
+    if args.max_usd is None and getattr(args, "max_calls", None) is None:
         raise InputError("catalog novelty makes paid calls: pass --max-usd, the whole-run budget "
-                         "(--max-usd-per-skill caps one skill inside it)")
+                         "(--max-usd-per-skill caps one skill inside it), or --max-calls on a CLI provider")
+    from dokimi.novelty.cost import role_models, usd_cap_refusal
+
+    try:
+        providers = [provider for _model, provider in role_models(args).values()]
+    except ValueError as exc:
+        raise InputError(str(exc)) from exc
+    refusal = usd_cap_refusal(args.max_usd, providers)
+    per_skill = usd_cap_refusal(args.max_usd_per_skill, providers)
+    if refusal or per_skill:
+        raise InputError(refusal or str(per_skill).replace("--max-usd", "--max-usd-per-skill", 1))
     if _is_a_novelty_file(jsonl, out_dir):
         raise InputError(f"--jsonl {jsonl} is a skill's novelty file under --out-dir: the sweep would delete or replace it")
     if jsonl.exists() and not args.resume:
@@ -616,7 +633,7 @@ def _sweep_rows(todo: list[_Item], *, args: argparse.Namespace, run_cap, kept: l
               f"${row['usd']:.3f}", file=sys.stderr)
 
     def out_of_budget() -> bool:
-        return run_cap.spent_usd >= run_cap.limit_usd
+        return run_cap.spent
 
     try:
         with _interruptible(stop):
@@ -630,7 +647,7 @@ def _sweep_rows(todo: list[_Item], *, args: argparse.Namespace, run_cap, kept: l
     if not_run:
         print(f"# {not_run} skill(s) not run: the budget was spent, a call had no price, a provider error every "
               "call would meet stopped it, or the run was stopped. Rerun with "
-              "--resume (and a higher --max-usd if the budget was spent); set DOKIMI_RESPONSE_CACHE so the "
+              "--resume (and a higher --max-usd or --max-calls if the budget was spent); set DOKIMI_RESPONSE_CACHE so the "
               "calls already paid replay at $0", file=sys.stderr)
     if stop.requested:
         print(f"# stopped by signal {stop.signum}: queued skills were cancelled, {len(new_rows)} row(s) "
@@ -641,7 +658,8 @@ def _sweep_rows(todo: list[_Item], *, args: argparse.Namespace, run_cap, kept: l
 
 def _bound(args: argparse.Namespace, **shared: Any) -> Callable[[_Item], Optional[dict]]:
     """The per-skill review with this run's shared pieces bound: the arguments, the budget and the output dir."""
-    per_skill = args.max_usd_per_skill or math.inf  # unset: no cap of its own, only the run's
+    # unset: no USD cap of its own, only the run's (None, not inf, under --max-calls alone: an unpriced call is no stop)
+    per_skill = args.max_usd_per_skill or (math.inf if args.max_usd is not None else None)
     halted = threading.Event()  # a skill met a stop every later skill would meet: none starts after it
 
     def review(item: _Item) -> Optional[dict]:

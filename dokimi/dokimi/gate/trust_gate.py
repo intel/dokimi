@@ -46,6 +46,18 @@ DEFAULTS = {
 }
 
 
+def _unpaired_miss(r: Record) -> bool:
+    """A recorded miss outside the both-arms rows that was meant to be scored: one arm's score, or an error.
+
+    Either arm may be the one missing: ArmRunner (#228 step 4c) judges the arms apart, so a miss can keep
+    its context score while its baseline call fails.
+    """
+    context, baseline = r.score(CONTEXT), r.score(BASELINE)
+    if r.retrieval_hit is not False or (context is not None and baseline is not None):
+        return False
+    return context is not None or baseline is not None or r.error is not None
+
+
 def _retrieval_check(every: List[Record], cfg: Dict[str, Any]) -> Check:
     """The retrieval hit rate over every evaluation, ``measured=False`` when it cannot be read.
 
@@ -150,12 +162,10 @@ def evaluate_trust(
 
     # ── 2. Zero-score fraction ─────────────────────────────────────────────
     # Misses count as unusable, judge-error misses too (by their error field): else many misses would pass.
-    unjudged_misses = [
-        r for r in every
-        if r.score(CONTEXT) is None and r.retrieval_hit is False
-        and (r.score(BASELINE) is not None or r.error is not None)
-    ]
-    zero_with = sum(1 for v in with_scores if v == 0) + len(unjudged_misses)
+    unjudged_misses = [r for r in every if _unpaired_miss(r)]
+    # A judged miss counts whatever its score: since #228 step 4c the context arm answers a question with
+    # no document with the plain prompt, so its score is the baseline's, not a with-docs one.
+    zero_with = sum(1 for r in valid if r.score(CONTEXT) == 0 or r.retrieval_hit is False) + len(unjudged_misses)
     unusable_n = n + len(unjudged_misses)
     zero_frac = zero_with / unusable_n
     checks.append(Check(

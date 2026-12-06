@@ -20,6 +20,8 @@ from typing import TYPE_CHECKING, Any
 
 import yaml
 
+from dokimi.user_regex import compile_user_regex
+
 from . import workflows
 
 if TYPE_CHECKING:
@@ -311,7 +313,7 @@ class _Glob:
 
     def __init__(self, atoms: list[list[str]]) -> None:
         self.pattern = "".join(a + q for a, q in atoms) + r"\Z"  # the regex it matches as
-        self._atoms = [(re.compile(a), q) for a, q in atoms]
+        self._atoms = [(compile_user_regex(a), q) for a, q in atoms]
 
     def _skip(self, at: set[int]) -> set[int]:
         """``at`` and each atom after a run of optional atoms (``?``, ``*``) that starts at one of them."""
