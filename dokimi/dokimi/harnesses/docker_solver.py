@@ -68,6 +68,7 @@ from .agent_sandbox import (
     default_forbidden,
     operator_source_env,
     probe_reward,
+    remove_tree,
     run_probe,
     solver_cli_flags,
 )
@@ -776,7 +777,7 @@ def _docker(args: list[str], log, *, check: bool = True, timeout: Optional[float
 
 
 def _rmtree(path: Path) -> None:
-    shutil.rmtree(path, ignore_errors=True)
+    remove_tree(path)
 
 
 def _host_plugin_dir(workspace: AgentWorkspace) -> Path:
