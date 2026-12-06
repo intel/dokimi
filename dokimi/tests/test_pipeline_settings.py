@@ -3,11 +3,14 @@
 
 """EvaluationPipeline takes its inputs as an EvaluationSettings, or as the same fields as keywords."""
 
-from dataclasses import fields
+from dataclasses import FrozenInstanceError, fields
 from pathlib import Path
 
 import pytest
 
+from dokimi import orchestrator
+from dokimi.defaults import (DEFAULT_ANSWER_MODEL, DEFAULT_ANSWER_PROVIDER, DEFAULT_JUDGE_MODEL, DEFAULT_JUDGE_PROVIDER,
+                             DEFAULT_RETRIEVAL_TOP_K)
 from dokimi.orchestrator import EvaluationPipeline, EvaluationSettings
 
 
@@ -72,3 +75,32 @@ def test_a_missing_required_field_is_refused_under_the_pipeline_name(tmp_path):
 def test_the_settings_are_not_stored_on_the_pipeline(tmp_path):
     pipe = EvaluationPipeline(settings=EvaluationSettings(product="oneTBB", output_dir=Path(tmp_path), description="d"))
     assert not any(isinstance(v, EvaluationSettings) for v in vars(pipe).values())
+
+
+def test_settings_keep_the_previous_constructor_defaults(tmp_path):
+    settings = EvaluationSettings(product="oneTBB", output_dir=tmp_path)
+    assert vars(settings) == {
+        "product": "oneTBB", "output_dir": tmp_path, "repo": None, "description": None,
+        "custom_questions_path": None, "model": DEFAULT_ANSWER_MODEL, "provider": DEFAULT_ANSWER_PROVIDER,
+        "judge_model": DEFAULT_JUDGE_MODEL, "judge_provider": DEFAULT_JUDGE_PROVIDER, "judge_temperature": None,
+        "personas_count": 5, "questions_per_topic": 2, "top_k": DEFAULT_RETRIEVAL_TOP_K, "rerank_threshold": 0.3,
+        "debug_retrieval": False, "doc_source": "context7", "context7_id": None, "max_tokens_per_question": 4000,
+        "force_regen": False, "questions_from": None, "product_key": None, "questions_root": None,
+        "registry": None, "judge_placeholder": False, "checkpoint": None,
+    }
+
+
+def test_settings_and_positional_arguments_together_are_refused(tmp_path):
+    settings = EvaluationSettings(product="oneTBB", output_dir=tmp_path)
+    with pytest.raises(TypeError, match="takes settings or keyword arguments, not both"):
+        EvaluationPipeline("other", settings=settings)
+
+
+def test_settings_are_frozen(tmp_path):
+    settings = EvaluationSettings(product="oneTBB", output_dir=tmp_path)
+    with pytest.raises(FrozenInstanceError):
+        settings.product = "other"
+
+
+def test_settings_are_publicly_exported():
+    assert "EvaluationSettings" in orchestrator.__all__
