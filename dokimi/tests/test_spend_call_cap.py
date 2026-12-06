@@ -167,7 +167,6 @@ def test_skill_coverage_stops_at_max_calls_with_exit_1_when_the_cap_is_met_mid_r
                        transport=lambda prompt, system: (json.dumps({"requirements": [
                            {"section": "must_hold", "text": "Use the -x flag."}]}), UNPRICED))
     monkeypatch.setattr(cmd, "_client", lambda args: client)
-    monkeypatch.setattr(cmd, "_price_first", lambda *a: False)
     code = _main(monkeypatch, "eval", "skill-coverage", str(skill), str(evals), "--model", "claude-cli/sonnet")
     assert code == 1
     assert "call cap reached: 1 of 1 calls" in capsys.readouterr().err

@@ -33,7 +33,6 @@ EXIT2_BASELINE: dict[str, tuple[int, str]] = {
     "dokimi.commands.repo_hits": (1, "--out lock or write on a read-only batch: a user-path write"),
     "dokimi.commands.report": (3, "--out and output writes that cannot be made: user-path writes"),
     "dokimi.commands.run": (1, "_write_outputs: an output path that cannot be written: a user-path write"),
-    "dokimi.commands.tools": (3, "output writes that cannot be made (--items-out, tool preference): user-path writes"),
 }
 
 
