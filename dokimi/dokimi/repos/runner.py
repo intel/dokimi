@@ -51,6 +51,7 @@ from dokimi.provenance import UNKNOWN, status_of
 
 from .agent_env import add_harness_env
 from .container import (
+    DEFAULT_NAME_PREFIX,
     HARNESS_DIR,
     RUN_DIR,
     SUPPORT_DIR,
@@ -750,7 +751,7 @@ def harness_mounts(opts: AgentOptions) -> list[Mount]:
 
 
 def container_name(cell: str, kind: str) -> str:
-    return f"dokimi-{slug(cell)[:90]}-{kind}-{uuid.uuid4().hex[:8]}"
+    return f"{DEFAULT_NAME_PREFIX}-{slug(cell)[:90]}-{kind}-{uuid.uuid4().hex[:8]}"
 
 
 def _rmtree(path: Path) -> None:

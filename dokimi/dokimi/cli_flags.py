@@ -393,6 +393,15 @@ CONCEPTS: tuple[Concept, ...] = (
         banned=("--force-regen",),
     ),
     Concept(
+        name="container",
+        help="the docker containers a repo command starts: the first part of their names and their CPU cap",
+        canonical=(
+            Flag("--container-prefix", "PREFIX", "text",
+                 meaning="the first part of each container's name, in place of dokimi"),
+            Flag("--cpus", "N", "float", meaning="docker --cpus for each container a run starts"),
+        ),
+    ),
+    Concept(
         name="policy",
         help="the gate policy and the statistics of a comparison",
         canonical=(

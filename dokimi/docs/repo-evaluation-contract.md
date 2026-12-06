@@ -2514,7 +2514,10 @@ the `dokimi:typecheck` grader above.
 `eval check` and `repo run` need docker. Both export `eval_dir` from the
 eval tree to `<out>/_eval/content`, and build the image from the eval tree
 without its tasks directory (tag `dokimi/<id>:<sha>`) unless
-`--image` names one. Cache directories default to
+`--image` names one. `--container-prefix PREFIX` (default `dokimi`) is the first part of
+every container name the command starts (`PREFIX-<cell>-<kind>-<hex>`), so a wrapper around
+docker can name and find its own containers, and `--cpus N` passes `docker --cpus N` to each
+container a run starts, so a shared host caps them. Cache directories default to
 `~/.cache/dokimi/caches/<id>/<name>`; `--cache-root` moves them all and
 `--cache NAME=DIR` points one elsewhere. A `--cache-root` or `--cache NAME=DIR` that is a regular file or
 below one (checked before a remote source is cloned), or a `--cache-root` that holds a regular file named after a

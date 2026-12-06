@@ -23,6 +23,7 @@ from dokimi import cli_flags
 from dokimi.cli_types import positive_usd
 from dokimi import docker_cmd
 from dokimi.exit_codes import EXIT_INCONCLUSIVE, EXIT_INFRA
+from dokimi.repos.container import DEFAULT_NAME_PREFIX
 from dokimi.repos.harness_profile import DELEGATION_MODES
 from dokimi.repos.source import SourceArgumentError, tree_path
 from dokimi.digest import tree_digest
@@ -95,7 +96,7 @@ def _context(args: argparse.Namespace, out: Path, source, pin: bool = False):
     staged = export_eval_dir(tree, manifest, content.with_name("content.next") if pin else content)
     _require_grade(staged, manifest, args.task)  # before the pin and the image build
     suite = _suite_bases(args, tree, staged, manifest, cache_dir_from_args(args))  # its pins go in the batch pin
-    runner = DockerRunner(args.docker)
+    runner = DockerRunner(args.docker, name_prefix=args.container_prefix, cpus=args.cpus)
     image, ctx_dir = args.image, None
     if not image:
         sha = getattr(tree, "sha", None)
@@ -594,6 +595,11 @@ def _common(p: argparse.ArgumentParser, source_help: str, cache_help: str, posit
     p.add_argument("--build-network", default=None, dest="build_network",
                    help="docker build --network (for example host, behind a local proxy)")
     _timeout_flag(p, timeout_phases, positive_int)
+    cli_flags.add(p, "container", "--container-prefix", default=DEFAULT_NAME_PREFIX, dest="container_prefix",
+                  metavar="PREFIX", help="The first part of each container's name (default dokimi), so a wrapper "
+                                         "around docker can name its own containers")
+    cli_flags.add(p, "container", "--cpus", type=float, default=None, metavar="N",
+                  help="docker --cpus for each container a run starts: a cap on the CPUs a shared host gives it")
     p.add_argument("--cache", action="append", default=None, metavar="NAME=DIR",
                    help="Host directory for the manifest cache NAME; repeatable")
     p.add_argument("--cache-root", default=None, dest="cache_root",
