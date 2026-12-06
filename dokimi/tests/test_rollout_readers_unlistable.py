@@ -21,6 +21,7 @@ from dokimi.harnesses.benchflow import remove_rollout_containers, rollout_dirs, 
 from dokimi.harnesses.command import _command_verdict, _reward_files, read_harbor_job
 from dokimi.harnesses.registry import create_harness
 from dokimi.harnesses.rollouts import cannot_list, look_for_rollouts
+from dokimi.process import FakeRunner, reply
 from tests.test_benchflow_harness import _Bench, _task
 
 
@@ -64,6 +65,56 @@ def test_rollout_readers_return_nothing_for_a_missing_jobs_directory(jobs: Path)
 def test_a_cleanup_after_a_timeout_goes_on_when_the_jobs_directory_cannot_be_listed(jobs: Path):
     with unlistable(jobs):
         assert remove_rollout_containers(jobs) == []
+
+
+def test_a_cleanup_after_a_timeout_removes_the_rollouts_of_the_job_directories_it_can_list(jobs: Path):
+    (jobs / "j2").mkdir()
+    fake = FakeRunner(lambda call: reply("c1\n" if call.argv[1] == "ps" else ""))
+    with unlistable(jobs / "j2"):
+        assert remove_rollout_containers(jobs, runner=fake) == ["t__abc"]
+
+
+def test_a_command_cell_whose_output_subdirectory_vanishes_mid_walk_has_no_verdict(tmp_path: Path, monkeypatch):
+    out = tmp_path / "out"
+    (out / "gone").mkdir(parents=True)
+    (out / "reward.txt").write_text("0", encoding="utf-8")
+    real_scandir = os.scandir
+
+    def scandir(path):
+        if os.fspath(path) == str(out / "gone"):
+            raise FileNotFoundError(2, "No such file or directory", os.fspath(path))
+        return real_scandir(path)
+
+    monkeypatch.setattr(os, "scandir", scandir)
+    reward, metrics = _command_verdict(out, 0, "", "")
+    assert reward is None
+    assert metrics == {"solver_error": f"no verdict: cannot list {out / 'gone'}: No such file or directory"}
+
+
+def test_a_command_cell_with_an_unreadable_reward_file_says_it_cannot_read_it(tmp_path: Path):
+    (tmp_path / "reward.txt").write_text("1", encoding="utf-8")
+    (tmp_path / "reward.txt").chmod(0o000)
+    try:
+        try:
+            (tmp_path / "reward.txt").read_bytes()
+        except PermissionError:
+            reward, metrics = _command_verdict(tmp_path, 0, "", "")
+        else:
+            pytest.skip("this process reads a mode 000 file (root)")
+    finally:
+        (tmp_path / "reward.txt").chmod(0o600)
+    assert reward is None
+    assert metrics == {"solver_error": f"no verdict: cannot read {tmp_path / 'reward.txt'}: Permission denied"}
+
+
+def test_a_read_error_with_no_reason_text_is_worded_by_the_error_itself(tmp_path: Path, monkeypatch):
+    (tmp_path / "reward.txt").write_text("1", encoding="utf-8")
+
+    def broken(self):
+        raise OSError("boom")
+
+    monkeypatch.setattr(Path, "read_bytes", broken)
+    assert _command_verdict(tmp_path, 0, "", "") == (None, {"solver_error": f"no verdict: cannot read {tmp_path / 'reward.txt'}: boom"})
 
 
 @pytest.mark.parametrize("name", ["jobs", "j1"])

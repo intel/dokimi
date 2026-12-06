@@ -36,6 +36,7 @@ def log(tmp_path: Path) -> Path:
     _write(tmp_path / "s.jsonl", [_prompt("push the branch"), _tool("Bash", command="ls")])
     (tmp_path / "s" / "subagents").mkdir(parents=True)
     _write(tmp_path / "s" / "subagents" / "a.jsonl", [_tool("Bash", command="make ci-local")])
+    (tmp_path / "s" / "subagents" / "notes.txt").write_text("not a transcript\n", encoding="utf-8")
     return tmp_path / "s.jsonl"
 
 
@@ -51,6 +52,7 @@ def test_a_session_with_no_subagents_directory_has_no_subagents(log: Path):
     assert subagent_files(log.parent / "other.jsonl") == []
     assert subagent_files(log.parent / "s.txt") == []
     (log.parent / "s" / "subagents" / "a.jsonl").unlink()
+    (log.parent / "s" / "subagents" / "notes.txt").unlink()
     (log.parent / "s" / "subagents").rmdir()
     assert subagent_files(log) == []
 

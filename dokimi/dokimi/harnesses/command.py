@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import shlex
 import shutil
 import time
@@ -471,6 +472,10 @@ def _no_verdict(reward: float | None, returncode: int, output_dir: Path | None) 
     return {"solver_error": f"no verdict: exit {returncode}{no_reward}"}
 
 
+class _UnreadableReward(Exception):
+    """A reward file that is listed but cannot be read, not one that cannot be listed."""
+
+
 def _command_verdict(output_dir: Path | None, returncode: int, stdout: str, stderr: str) -> tuple[float | None, dict[str, Any]]:
     """``(reward, metrics)`` of a command cell. A directory of the output dir that cannot be listed is no verdict
     that names it: a reward file in it would be missed, and the exit code read as the reward."""
@@ -481,6 +486,8 @@ def _command_verdict(output_dir: Path | None, returncode: int, stdout: str, stde
         if reward is None:
             reward = _exit_code_reward(returncode, output_dir)
             return reward, _no_verdict(reward, returncode, output_dir)
+    except _UnreadableReward as exc:
+        return None, {"solver_error": f"no verdict: {exc}"}
     except OSError as exc:
         return None, {"solver_error": f"no verdict: {cannot_list(exc, output_dir)}"}
     return reward, {}
@@ -489,13 +496,15 @@ def _command_verdict(output_dir: Path | None, returncode: int, stdout: str, stde
 def _reward_files(output_dir: Path) -> list[Path]:
     """The ``reward.txt`` files under ``output_dir``, then its ``reward.json`` files, each sorted: what ``rglob`` finds
     (names compared as the platform's file system does, so ``REWARD.TXT`` counts on Windows), except that a
-    directory that cannot be listed, or sit behind one that cannot be searched, raises its OSError (an absent
-    ``output_dir``, or one that is no directory, has no reward files)."""
+    directory that cannot be listed, or sit behind one that cannot be searched, raises its OSError, and so does one
+    that vanishes mid-walk (an absent ``output_dir``, or one that is no directory, has no reward files)."""
     from dokimi.digest_entries import listed_entries
 
     try:
         entries = listed_entries(output_dir)
-    except (FileNotFoundError, NotADirectoryError):
+    except (FileNotFoundError, NotADirectoryError) as exc:
+        if os.fspath(exc.filename) != os.fspath(output_dir):
+            raise  # a directory under it went away mid-walk: the walk is incomplete, not the output dir absent
         entries = []
     return [path for name in ("reward.txt", "reward.json") for path in sorted(e for e in entries if normcase(e.name) == name)]
 
@@ -513,7 +522,11 @@ def _find_reward(output_dir: Path | None, stdout: str, stderr: str) -> float | N
             if not path.is_file():  # a directory of that name holds no reward, like an empty file
                 continue
             try:
-                return reward_in_file(normcase(path.name), path.read_bytes())
+                data = path.read_bytes()
+            except OSError as exc:
+                raise _UnreadableReward(f"cannot read {path}: {exc.strerror or exc}") from exc
+            try:
+                return reward_in_file(normcase(path.name), data)
             except ValueError:  # no reward in this one: the next file may have it
                 continue
         if candidates:

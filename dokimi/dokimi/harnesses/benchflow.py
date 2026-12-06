@@ -635,8 +635,8 @@ def remove_rollout_containers(jobs_dir: Path, runner: process.Runner = process.r
     removed: list[str] = []
     try:
         rollouts = rollout_dirs(jobs_dir)
-    except OSError:  # the cell's error names the directory (look_for_rollouts)
-        return removed
+    except OSError:  # a job dir that cannot be listed: glob skips it; look_for_rollouts names it in the cell's error
+        rollouts = sorted(p for p in jobs_dir.glob("*/*__*") if p.is_dir())
     for rollout in rollouts:
         project = _compose_project_name(rollout.name)
         # Bounded like BenchFlow's own _force_kill_project: a wedged daemon
