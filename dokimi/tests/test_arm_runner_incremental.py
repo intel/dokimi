@@ -432,6 +432,31 @@ def test_resume_refuses_incompatible_checkpoints_before_answers(resumable_skill_
     assert checkpoint.read_bytes() == before
 
 
+def test_resume_refuses_an_edited_profile_before_answers(tmp_path, monkeypatch):
+    calls = _fake_llm(monkeypatch)
+    profile = tmp_path / "profile.md"
+    profile.write_text("Answer briefly.\n", encoding="utf-8")
+    args = _arms_argv(tmp_path, arms=f"baseline,profile:{profile}")
+    save = _Partial.save
+
+    def interrupt(partial, output):
+        save(partial, output)
+        raise OSError("interrupted")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(_Partial, "save", interrupt)
+        with pytest.raises(SystemExit) as outcome:
+            _run(args)
+        assert outcome.value.code == 1
+    assert len(calls) == 2
+    calls.clear()
+    profile.write_text("Answer at length.\n", encoding="utf-8")
+    checkpoint = tmp_path / "arms.partial.json"
+    with pytest.raises(InputError, match="treatment contents differ"):
+        _run([*args, "--resume-from", str(checkpoint)])
+    assert calls == []
+
+
 def test_a_matrix_cell_keeps_its_partial_file_until_its_save(tmp_path, monkeypatch, capsys):
     calls = _fake_llm(monkeypatch)
     cells = tmp_path / "cells.json"
