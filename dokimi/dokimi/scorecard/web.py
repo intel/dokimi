@@ -12,7 +12,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 
 @dataclass
