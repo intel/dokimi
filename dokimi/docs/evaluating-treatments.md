@@ -224,11 +224,12 @@ and the effective model route. Pin the model to a
 provider snapshot when you need protection against a provider changing an alias.
 
 The resumed run restores completed questions and their judge material, and answers
-the remaining questions. If a saved question contains an errored or missing answer,
+the remaining questions. If a saved question contains an errored, missing, or empty answer,
 the resumed run answers that question again. With `--judge`, it scores all answers
 after generation. The original checkpoint stays available. Resume requires a single
-run (`--reps 1`). For `--session-turns`, documentation or MCP arms, and older
-checkpoints, rerun the original command.
+run (`--reps 1`). A first attempt with `--session-turns`, documentation or MCP arms
+saves a checkpoint without a resume fingerprint and gives no warning about it.
+Rerun the original command for those runs and for checkpoints without a fingerprint.
 
 For single-turn model calls without tools, set `DOKIMI_RESPONSE_CACHE` before
 the first attempt and keep that directory for the rerun. The rerun can reuse
