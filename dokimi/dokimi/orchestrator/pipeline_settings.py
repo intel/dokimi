@@ -45,7 +45,7 @@ class EvaluationSettings:
             'local:<path>', or 'url:<url>'
         context7_id: Explicit Context7 library ID (e.g., 'intel/mkl-dnn').
             Overrides the auto-resolved ID when doc_source is 'context7'.
-        max_tokens_per_question: Output token budget per question
+        max_tokens_per_question: Token budget for documentation retrieved per question
         force_regen: Regenerate the question set even when a cached one exists
         questions_from: Reuse an existing question set (file, or a run
             directory holding questions/<product_key>.json).
