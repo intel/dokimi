@@ -89,7 +89,7 @@ def clip_output(text: str) -> tuple[str, bool]:
     head = data[:OUTPUT_KEEP].decode("utf-8", "ignore")
     tail = data[-OUTPUT_KEEP:].decode("utf-8", "ignore")
     # A character cut at either end is dropped whole, so count what was really left out.
-    omitted = len(data) - len(head.encode("utf-8")) - len(tail.encode("utf-8"))
+    omitted = len(data) - len(head.encode("utf-8", errors="replace")) - len(tail.encode("utf-8", errors="replace"))
     return f"{head}\n[... {omitted} bytes omitted ...]\n{tail}", True
 
 
