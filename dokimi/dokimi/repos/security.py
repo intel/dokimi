@@ -268,7 +268,7 @@ def _strace_text(text: str) -> str:
             return bytes([int(m.group(2), 16)])
         return _STRACE_CONTROL.get(m.group(3)[0], m.group(3))
 
-    return _STRACE_ESCAPE.sub(byte, text.encode("utf-8")).decode("utf-8", "replace")
+    return _STRACE_ESCAPE.sub(byte, text.encode("utf-8", errors="replace")).decode("utf-8", "replace")
 
 
 def parse_exec_log(text: str) -> list[str]:

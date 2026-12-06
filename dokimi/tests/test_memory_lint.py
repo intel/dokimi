@@ -184,6 +184,15 @@ def test_index_size_counts_crlf_bytes_on_disk(mem):
     assert lint(store, max_bytes=on_disk - 1)[0].message.startswith(f"2 lines / {on_disk} bytes")
 
 
+def test_index_size_without_the_file_counts_a_lone_surrogate_as_one_byte(mem):
+    store = read_claude_memory(mem)
+    store.index.text = "x\ud800\n"  # a "\ud800" escape of the text; the index file is gone from disk
+    (mem / "MEMORY.md").unlink()
+    found = lint(store, max_bytes=2)
+    assert [(f.rule, f.message.split(";")[0]) for f in found if f.rule == "index-over-limit"] == [
+        ("index-over-limit", "1 lines / 3 bytes")]  # `x`, `?`, newline
+
+
 def test_bom_alias_archive_and_date_false_positives(mem):
     (mem / "a.md").write_text("﻿" + _entry("a", body="[[b|alias]] [[b#Why]]\nFixed 2026-11-13 (today).\n"
                                                  "See `today()` and yesterday.md."))

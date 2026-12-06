@@ -151,7 +151,7 @@ def identifiers_check(tool: str, text: str, *, version: str | None = None) -> di
     option after ``--sort comm dso`` is not checked: that errs toward passing.
     """
     head = _mention(tool)
-    source = {"tool": tool, "sha256": hashlib.sha256(text.encode()).hexdigest()}
+    source = {"tool": tool, "sha256": hashlib.sha256(text.encode(errors="surrogatepass")).hexdigest()}
     if version:
         source["version"] = version
     return {
