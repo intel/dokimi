@@ -67,8 +67,11 @@ def _toolkit(source: dict[str, Any], line: int) -> dict[str, Any]:
 
 def _published_sklearnex(record: Path) -> dict[str, Any]:
     text = record.read_text(encoding="utf-8-sig")
-    heading = re.search(r"^## A1 — scikit-learn-intelex\b[^\n]*$", text, re.MULTILINE)
-    section = re.split(r"^## ", text[heading.end():], maxsplit=1, flags=re.MULTILINE)[0] if heading else ""
+    heading = re.search(r"^(#{2,3}) A1 — scikit-learn-intelex\b[^\n]*$", text, re.MULTILINE)
+    if not heading:
+        raise ValueError("published sklearnex Choice counts are unavailable")
+    boundary = rf"^#{{1,{len(heading[1])}}} "
+    section = re.split(boundary, text[heading.end():], maxsplit=1, flags=re.MULTILINE)[0]
     match = _SKLEARN.search(section)
     if not match:
         raise ValueError("published sklearnex Choice counts are unavailable")

@@ -259,6 +259,23 @@ def test_replay_needs_sklearnex_section_before_using_totals(tmp_path, monkeypatc
     assert json.loads(capsys.readouterr().out)["error"]["code"] == "input"
 
 
+@pytest.mark.parametrize("has_own_counts", [True, False])
+def test_replay_bounds_the_real_round_two_sklearnex_subsection(tmp_path, monkeypatch, capsys, has_own_counts):
+    counts = "| **All** | 10 | 7 (70%) | 2 (20%) | 6 (60%) | 9 (90%) |\n"
+    (tmp_path / "pilot-sklearnex-dokimi-2026-11.md").write_text(
+        "## A1. Training-only mode\n### A1 — scikit-learn-intelex — Choice\n"
+        + (counts if has_own_counts else "")
+        + "### A1 — Dokimi — Choice\n| **All** | 10 | 0 (0%) | 0 (0%) | 0 (0%) | 10 (100%) |\n",
+        encoding="utf-8",
+    )
+    assert _scan_cli(monkeypatch, "replay", tmp_path, "--profile", "sklearnex") == (0 if has_own_counts else 2)
+    output = json.loads(capsys.readouterr().out)
+    if has_own_counts:
+        assert output["data"]["scores"]["training"]["choice"] == 6.1
+    else:
+        assert output["error"]["code"] == "input"
+
+
 @pytest.mark.parametrize("content", ["", "  \n "])
 def test_blank_training_reply_is_not_graded(monkeypatch, content):
     def transport(self, *args, **kwargs):
