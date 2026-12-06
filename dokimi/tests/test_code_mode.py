@@ -89,6 +89,22 @@ class _LeadingNewline(Tool):
         return "\nok"
 
 
+class _WideLead(Tool):
+    name = "wide"
+    description = "Leading blanks and a newline push the raw head past the probe; the stripped text fits it."
+
+    def call(self):
+        return "   a\nb" + "c" * 55  # 61 raw characters, 58 stripped
+
+
+class _BlankHead(Tool):
+    name = "blank"
+    description = "A result whose first 60 characters are all spaces."
+
+    def call(self):
+        return " " * 60 + "secret"
+
+
 def _run(code, tools, limits=LIMITS):
     tool = RunCodeTool(tools, limits)
     text = tool.call(code=code)
@@ -353,6 +369,17 @@ def test_padded_result_printed_inside_a_longer_line_is_reached():
 def test_leading_newline_inside_a_container_is_reached_through_its_repr():
     text, side = _run("print({'k': lead()})", [_LeadingNewline()])
     assert side["inner"][0]["reached_model"] is True
+
+
+def test_repr_match_uses_the_raw_length_when_the_stripped_result_fits_the_probe():
+    text, side = _run("print({'k': wide()})", [_WideLead()])
+    assert side["inner"][0]["reached_model"] is True
+
+
+def test_unprinted_result_with_a_blank_head_is_not_reached_by_a_run_of_spaces():
+    text, side = _run("blank()\nprint('a' + ' ' * 80 + 'b')", [_BlankHead()])
+    assert text == "a" + " " * 80 + "b"
+    assert side["inner"][0]["reached_model"] is False
 
 
 def test_result_printed_inside_a_container_is_reached_through_its_repr():

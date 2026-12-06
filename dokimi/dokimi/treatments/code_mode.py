@@ -307,11 +307,15 @@ def _reached(full: str, shown: str) -> bool:
     text = full.strip()
     if not text:
         return False
-    tail = r"(?!\w)" if len(text) <= REACHED_PROBE_CHARS else ""
-    # The model-visible text is stripped (see _model_text), so the plain probe is too. A dict or list
-    # shows the raw result in repr form, where leading and trailing whitespace stay escaped.
-    probes = {text[:REACHED_PROBE_CHARS], repr(full[:REACHED_PROBE_CHARS])[1:-1]}
-    return any(re.search(r"(?<!\w)" + re.escape(probe) + tail, shown) for probe in probes)
+    head = full[:REACHED_PROBE_CHARS]
+    # Each probe's word-boundary tail follows its own length. A blank head is skipped for the repr
+    # probe: it would match any run of spaces in the output.
+    probes = [(text[:REACHED_PROBE_CHARS], len(text) <= REACHED_PROBE_CHARS)]
+    if head.strip():
+        probes.append((repr(head)[1:-1], len(full) <= REACHED_PROBE_CHARS))
+    return any(
+        re.search(r"(?<!\w)" + re.escape(probe) + (r"(?!\w)" if whole else ""), shown)
+        for probe, whole in probes)
 
 
 def _side_records(run: SnippetRun, shown: str) -> Dict[str, Any]:
