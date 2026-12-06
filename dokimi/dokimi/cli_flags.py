@@ -94,6 +94,16 @@ CONCEPTS: tuple[Concept, ...] = (
         ),
     ),
     Concept(
+        name="usage_evidence",
+        help="AI-Ready controls, task catalogs and task groups",
+        canonical=(
+            Flag("--controls", kind="flag"),
+            Flag("--controls-report", "PATH", "path"),
+            Flag("--evals", "PATH", "path", meaning="the eval catalog whose need labels are already covered"),
+            Flag("--group", "GROUP", "choice", meaning="the checklist Usage group of proposed tasks"),
+        ),
+    ),
+    Concept(
         name="role_models",
         help="the model a role runs on: judge, extractor, escalation, fill, RAGAS",
         canonical=(
@@ -190,11 +200,12 @@ CONCEPTS: tuple[Concept, ...] = (
     ),
     Concept(
         name="spend",
-        help="caps on paid calls, in USD",
+        help="caps on paid calls, in USD or in calls",
         canonical=(
             Flag("--max-usd", "X", "usd", meaning="the cap on the whole command"),
             Flag("--max-usd-per-cell", "X", "usd"),
             Flag("--max-cells", "N", "int"),
+            Flag("--max-calls", "N", "int", meaning="the cap on model calls, for a provider with no price"),
             Flag("--budget-ledger", "FILE", "path", meaning="one ledger shared across commands"),
         ),
         banned=("--max-cost-usd", "--max-batch-usd", "--budget"),
@@ -514,10 +525,45 @@ FLAG_JOINS: tuple[FlagJoin, ...] = (
 )
 
 
+# Leaves that take `--out-dir`; `--output-dir` moves to it on each.
+OUT_DIR_LEAVES: tuple[tuple[str, ...], ...] = (
+    ("agent", "run"), ("arms", "matrix-run"), ("benchmark", "batch"), ("benchmark", "preflight"),
+    ("benchmark", "run"), ("catalog", "eval"), ("catalog", "novelty"), ("dashboard", "generate"),
+    ("data", "export"), ("data", "import", "docling"), ("eval", "check"), ("eval", "tasks", "generate"),
+    ("evaluate",), ("explore", "run"), ("repo", "reach"), ("repo", "run"), ("repo", "skill-reach"),
+    ("skill", "novelty", "analyze"), ("skill", "novelty", "retest"), ("subjects", "run"), ("tasks", "run"),
+)
+
+# Leaves where `--out` names a directory (it moves to `--out-dir` below); `--out` is a file on every other leaf.
+OUT_AS_DIR_LEAVES: tuple[tuple[str, ...], ...] = (
+    ("repo", "run"), ("repo", "reach"), ("repo", "skill-reach"), ("eval", "check"), ("eval", "tasks", "generate"),
+)
+
+# Leaves that take `--out` as a file, the JSON artifact's file: `--out-json` moves to it on each of these.
+OUT_FILE_LEAVES: tuple[tuple[str, ...], ...] = (
+    ("agent", "replay"), ("answers", "generate"), ("arms", "matrix-run"), ("arms", "plugin-delta"), ("arms", "run"),
+    ("catalog", "repair-receipt"), ("catalog", "routing"), ("catalog", "routing-compare"),
+    ("catalog", "trigger-probe"), ("delivery", "release"), ("delivery", "scan"), ("docs", "check"),
+    ("docs", "compare"), ("eval", "coverage"), ("eval", "graph"), ("eval", "headroom"), ("eval", "import"),
+    ("eval", "inspect"), ("eval", "judge", "agreement"), ("eval", "judge", "validate"), ("eval", "judge", "wording"),
+    ("eval", "leak"), ("eval", "personas", "discover"), ("eval", "questions", "analyze"),
+    ("eval", "questions", "generate"), ("eval", "questions", "refine"), ("eval", "questions", "review"),
+    ("eval", "redteam"), ("eval", "score", "checklist"), ("eval", "score", "grounding"),
+    ("eval", "score", "pairwise"), ("eval", "score", "panel"), ("eval", "score", "pointwise"),
+    ("eval", "score", "reference"), ("eval", "skill-coverage"), ("eval", "triggers", "generate"), ("explore", "run"),
+    ("repo", "budget"), ("repo", "hits", "sheet"), ("repo", "inspect"), ("repo", "scan"), ("repo", "security"),
+    ("report", "eval"), ("report", "generate"), ("report", "model-compare"), ("report", "opportunities"),
+    ("report", "summary"), ("skill", "novelty", "analyze"), ("skill", "novelty", "atoms"),
+    ("skill", "novelty", "ground"), ("skill", "novelty", "items"), ("skill", "novelty", "probe"),
+    ("skill", "novelty", "view"), ("skill", "routing"), ("skill", "sensitivity"), ("skill", "shorten"),
+    ("subjects", "evidence"), ("subjects", "run"), ("tasks", "run"), ("tools", "preference"),
+)
+
+
 FLAG_MOVES: tuple[FlagMove, ...] = (
-    # Output concept (F1b): every directory is `--out-dir`, every JSON artifact is `--out`.
-    FlagMove("--output-dir", "--out-dir"),
-    FlagMove("--out-json", "--out"),
+    # Output concept (F1b): directories use `--out-dir` and JSON artifacts use `--out`.
+    FlagMove("--output-dir", "--out-dir", leaves=OUT_DIR_LEAVES),
+    FlagMove("--out-json", "--out", leaves=OUT_FILE_LEAVES),
     # the file every `--output` leaf writes, as `--out` (`-o` stays); other leaves keep their argparse error
     FlagMove("--output", "--out", leaves=(
         ("answers", "generate"), ("eval", "import"), ("eval", "judge", "agreement"), ("eval", "judge", "validate"),
@@ -530,10 +576,7 @@ FLAG_MOVES: tuple[FlagMove, ...] = (
     # The view file of `skill novelty analyze` is a render format, as `skill novelty view --format` is.
     FlagMove("--view-format", "--format", leaves=(("skill", "novelty", "analyze"),)),
     # `--out` names a file everywhere else, so the directory leaves move on their own.
-    FlagMove("--out", "--out-dir", leaves=(
-        ("repo", "run"), ("repo", "reach"), ("repo", "skill-reach"),
-        ("eval", "check"), ("eval", "tasks", "generate"),
-    )),
+    FlagMove("--out", "--out-dir", leaves=OUT_AS_DIR_LEAVES),
     # Tokens concept (F1b): `--max-tokens` was retrieval on four leaves and the output ceiling on eleven.
     FlagMove("--max-tokens", "--retrieval-tokens", leaves=(
         ("answers", "generate"), ("benchmark", "run"), ("benchmark", "preflight"), ("benchmark", "batch"),
@@ -600,3 +643,9 @@ FLAG_MOVES: tuple[FlagMove, ...] = (
     FlagMove("--base", "--baseline", leaves=(("docs", "compare"),)),
 )
 
+
+
+# `repo reach`, `repo skill-reach` and `repo run` --carry-login (dokimi/repos/login_carry.py)
+CARRY_LOGIN_HELP = ("Let the harness use your own sign-in and nothing else of yours: copy only the Codex login file "
+                    "(auth.json) into the run's fresh CODEX_HOME, or forward CLAUDE_CODE_OAUTH_TOKEN to Claude Code. "
+                    "Settings, skills and memory stay out; the output's harness.isolation records it. Default: isolated")

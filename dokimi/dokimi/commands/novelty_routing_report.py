@@ -630,7 +630,7 @@ def _wrote(path: Path, text: str) -> bool:
     the test, since ``os.access`` on Windows reads the read-only attribute and not the file's ACL.
     A refused new file is raised: the directory refuses it, and would refuse every later name."""
     try:
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text, encoding="utf-8", errors="replace")
     except PermissionError:
         if not path.exists():
             raise
@@ -656,7 +656,7 @@ def save_result(payload: dict, out: Path, model_arm: dict) -> Path:
         raise InputError(f"cannot write the routing result to {out}: {exc}") from exc
     if "partial" in payload and out.exists() and not _is_partial_file(out):
         return next(side for side in partial_destinations(out) if _wrote(side, text))
-    out.write_text(text, encoding="utf-8")
+    out.write_text(text, encoding="utf-8", errors="replace")
     return out
 
 
@@ -690,8 +690,8 @@ class PartialStop(SystemExit):
 
 def partial_exit_code(reason: str) -> int:
     """The exit code of a stop that kept its partial result (docs/quickstart.md, exit codes): 3 for a budget
-    stop (``spend_cap``, ``no_price``), 1 for a runtime failure (``permanent_error``) or any other reason."""
-    return EXIT_INCONCLUSIVE if reason in ("spend_cap", "no_price") else EXIT_FAILURE
+    stop (``spend_cap``, ``call_cap``, ``no_price``), 1 for a runtime failure (``permanent_error``) or any other reason."""
+    return EXIT_INCONCLUSIVE if reason in ("spend_cap", "call_cap", "no_price") else EXIT_FAILURE
 
 
 def stop_partial(message: str, reason: str) -> NoReturn:

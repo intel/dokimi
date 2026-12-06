@@ -438,7 +438,7 @@ def _load_prior(path: Path, selected: dict[str, Optional[str]], ignore: frozense
 def _rewrite(path: Path, rows: list[dict]) -> None:
     tmp = path.with_name(path.name + ".part")
     try:
-        with tmp.open("w", encoding="utf-8") as fh:
+        with tmp.open("w", encoding="utf-8", errors="replace") as fh:
             for row in rows:
                 fh.write(json.dumps(row) + "\n")
         tmp.replace(path)

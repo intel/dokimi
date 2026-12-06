@@ -173,7 +173,7 @@ def cmd_repo_hits_sheet(args: argparse.Namespace) -> None:
                          "move it aside or pass another --out")
     with exit_on_unwritable(out):
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(json.dumps(entries, indent=2) + "\n", encoding="utf-8")
+        out.write_text(json.dumps(entries, indent=2) + "\n", encoding="utf-8", errors="replace")
     left = [p for p in pairs if p.problem is not None]
     if left:
         print(f"{len(left)} pair(s) left out, full text not found (see `repo hits judge`)", file=sys.stderr)

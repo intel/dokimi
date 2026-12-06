@@ -70,6 +70,7 @@ SCHEMA_VERSIONS: dict[str, str] = {
     "answers": "answers.v1",
     "eval": "eval.v1",
     "arms": "arms.v1",
+    "arms_reps": "arms_reps.v1",
     "matrix_rollup": "matrix_rollup.v1",
     "plugin_delta": "plugin_delta.v1",
     "subject_scorecard": "subject_scorecard.v2",
@@ -79,6 +80,8 @@ SCHEMA_VERSIONS: dict[str, str] = {
     "novelty_retest": "novelty_retest.v1",
     "task_runs": "task_runs.v1",
     "agent_run": "agent_run.v1",
+    "eval_controls": "eval_controls.v1",
+    "answer_key": "answer_key.v1",
     "explore_runs": "explore_runs.v1",
     "guidance_reach": "guidance_reach.v1",
     "skill_discovery": "skill_discovery.v1",
@@ -414,6 +417,7 @@ def load_artifact(kind: str, path: Path | str, *, validate: bool = True) -> dict
                          "finished, so it is not a finished analysis. " + (
                              "Drop --max-usd to run unmetered" if reason == "no_price" else
                              "Fix the provider error and rerun" if reason == "permanent_error" else
+                             "Rerun with a higher --max-calls, or without the cap" if reason == "call_cap" else
                              "Rerun with a higher --max-usd, or without the cap"))
     if kind == "arms":
         from dokimi.records import partial_refusal

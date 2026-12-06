@@ -51,12 +51,20 @@ def _flaky(n_fail, payload=GOOD):
     return fn, state
 
 
+@pytest.fixture
+def sleeps(monkeypatch):
+    """The back-off delays, recorded instead of slept (``LLM._send`` calls ``time.sleep``)."""
+    slept: list = []
+    monkeypatch.setattr("time.sleep", slept.append)
+    return slept
+
+
 # ── transport layer ─────────────────────────────────────────────────────────
 def _bedrock():
     return Invoker(LLM("us.anthropic.x", "amazon-bedrock", "k"))
 
 
-def test_the_judge_transport_retries_transient_and_succeeds(monkeypatch):
+def test_the_judge_transport_retries_transient_and_succeeds(monkeypatch, sleeps):
     import litellm
     fn, state = _flaky(2)
     monkeypatch.setattr(litellm, "completion", fn)
@@ -64,19 +72,21 @@ def test_the_judge_transport_retries_transient_and_succeeds(monkeypatch):
     resp = llm.invoke("p")
     assert resp.content == GOOD
     assert state["calls"] == 3, "should have retried twice then succeeded"
+    assert sleeps == [2.0, 4.0], "the back-off starts at retry_delay and doubles"
 
 
-def test_the_judge_transport_gives_up_after_exhausting_retries(monkeypatch):
+def test_the_judge_transport_gives_up_after_exhausting_retries(monkeypatch, sleeps):
     import litellm
     fn, state = _flaky(99)
     monkeypatch.setattr(litellm, "completion", fn)
     llm = _bedrock()
     with pytest.raises(Exception, match="ServiceUnavailable"):
         llm.invoke("p")
-    assert state["calls"] > 1, "must have attempted more than once"
+    assert state["calls"] == 4, "the first call and max_retries (3) retries"
+    assert sleeps == [2.0, 4.0, 8.0], "no sleep after the last failure"
 
 
-def test_the_judge_transport_does_not_retry_permanent_errors(monkeypatch):
+def test_the_judge_transport_does_not_retry_permanent_errors(monkeypatch, sleeps):
     import litellm
     state = {"calls": 0}
 
@@ -89,10 +99,11 @@ def test_the_judge_transport_does_not_retry_permanent_errors(monkeypatch):
     with pytest.raises(Exception, match="Authentication"):
         llm.invoke("p")
     assert state["calls"] == 1, "a bad key must not be retried"
+    assert sleeps == []
 
 
 # ── judge end to end over the bedrock path ──────────────────────────────────
-def test_judge_survives_transient_fault_on_bedrock_path(monkeypatch):
+def test_judge_survives_transient_fault_on_bedrock_path(monkeypatch, sleeps):
     # The regression that cost the pilot 11 questions.
     import litellm
     fn, state = _flaky(2)
@@ -101,6 +112,7 @@ def test_judge_survives_transient_fault_on_bedrock_path(monkeypatch):
     out = j.score_answer(library_name="L", question="q", answer="a")
     assert out["aggregate"] == 80
     assert state["calls"] == 3
+    assert sleeps == [2.0, 4.0], "the transport's back-off only: the judge adds no sleep of its own"
 
 
 def test_judge_raises_a_permanent_transport_error_on_the_first_call(monkeypatch):

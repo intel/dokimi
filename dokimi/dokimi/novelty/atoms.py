@@ -222,6 +222,12 @@ class ExtractionReport:
             return self.call_error or self.parse_error or self.unusable_error
         return _EMPTY_REPLY if self.empty_span_ids else ""
 
+    @property
+    def failed_spans(self) -> int:
+        """How many spans a call that failed left unread (a cap's own are not among them)."""
+        unread = self.pre_cap[0] if self.pre_cap else len(self.unread_span_ids)
+        return unread - len(self.unparseable_span_ids) - len(self.empty_span_ids) - len(self.unusable_span_ids)
+
     def warnings(self, n_spans: int) -> list[str]:
         """Artifact warnings: spans left unread, and the calls re-asking cost. Spans a cap stopped
         are left out: the exit names them."""
@@ -231,7 +237,7 @@ class ExtractionReport:
             unparseable = len(self.unparseable_span_ids)
             empty = len(self.empty_span_ids)
             unusable = len(self.unusable_span_ids)
-            failed = unread - unparseable - empty - unusable
+            failed = self.failed_spans
             causes = []
             if unparseable:
                 causes.append(

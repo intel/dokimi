@@ -65,7 +65,7 @@ def _read_jsonl(path: Path) -> list[OperationRecord]:
 def _is_utf8(line: str) -> bool:
     """Whether ``line`` was UTF-8 in the file: a byte that was not is kept as a lone surrogate."""
     try:
-        line.encode("utf-8")
+        line.encode("utf-8", errors="strict")
     except UnicodeEncodeError:
         return False
     return True

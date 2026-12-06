@@ -162,7 +162,7 @@ def _checker() -> dict[str, str]:
     digest = hashlib.sha256()
     for path in sorted(package.rglob("*")):
         if path.is_file() and (path.suffix == ".py" or path.parent.name == "schemas"):
-            name = path.relative_to(package).as_posix().encode("utf-8")
+            name = path.relative_to(package).as_posix().encode("utf-8", errors="surrogatepass")
             content = path.read_bytes()
             digest.update(len(name).to_bytes(8, "big") + name)
             digest.update(len(content).to_bytes(8, "big") + content)

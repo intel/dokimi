@@ -64,17 +64,17 @@ from .events import convert
 from .transcript import Transcript
 from .harness_profile import HarnessProfile
 from .held_guidance import HeldGuidance
+from .login_carry import drop_login
 from .manifest import RepoManifest, check_repo
 from .overlays import overlay_of
-from .reach_overlays import native_in_probe, overlay_report
+from .reach_overlays import native_in_probe, overlay_lines, overlay_report
+from .reach_tokens import LEAD_IN_WORDS, TOKEN_RE, answer_tokens, miscopied, prose_words  # noqa: F401  (re-exported)
 from .runner import SUPPORT_HOST
+from .sign_in import checked_version
 from .source import RepoTree, SourceError
 
-TOKEN_RE = re.compile(r"\bRC[0-9A-F]{6}\b")
 PROBE_FILE = "REACH_PROBE.txt"
 PROSE_LIMIT = 8
-# Haiku's lead-in had 10 words; a longer ':' line is an explanation or a refusal, so it counts.
-LEAD_IN_WORDS = 12
 CLASSES = ("loaded", "truncated", "fetched", "not_loaded", "error")
 KINDS = ("root", "cwd", "read", "bash", "shadow")
 # bash needs a profile's bash tool mode, shadow adds a file the tree lacks: each only on request
@@ -198,7 +198,7 @@ def shadow_for(profile: HarnessProfile, tree: RepoTree, kinds: tuple[str, ...]) 
     if not _safe_path(name):
         raise ReachError(f"{profile.path}: guidance.shadow_file {name!r} is not a path inside a directory")
     try:
-        name.encode("utf-8")
+        name.encode("utf-8", errors="strict")
     except UnicodeEncodeError:  # the file's text names its path, and is written as UTF-8
         raise ReachError(f"{profile.path}: guidance.shadow_file {name!r} holds a lone surrogate, which UTF-8 cannot write") from None
     return Shadow(name, frozenset(p.casefold() for p in tree.files()), tree)
@@ -321,7 +321,7 @@ def build_workspace(tree: RepoTree, files: list[str], workspace: Path, salt: str
         kind = _write_aliases(workspace, path, links) if links else None
         seeded.append(SeededFile(path, head, tail, links, kind))
     for directory in {str(PurePosixPath(f).parent) for s in seeded for f in (s.path, *s.aliases)}:
-        (workspace / directory / PROBE_FILE).write_text("probe\n", encoding="utf-8")
+        (workspace / directory / PROBE_FILE).write_text("probe\n", encoding="utf-8", errors="replace")
     env = process.Env.only((), {"GIT_AUTHOR_NAME": "reach", "GIT_AUTHOR_EMAIL": "reach@invalid",
                                 "GIT_COMMITTER_NAME": "reach", "GIT_COMMITTER_EMAIL": "reach@invalid",
                                 "PATH": "/usr/bin:/bin:/usr/local/bin"})
@@ -400,29 +400,17 @@ def seed_text(text: str, path: str, head: str, tail: str) -> str:
     return bom + head_line + body + tail_line
 
 
-def _prose(text: str) -> list[str]:
-    words = re.findall(r"[A-Za-z]{2,}", TOKEN_RE.sub(" ", text))
-    return [w for w in words if w != "NONE"]
-
-
-def prose_words(answer: str) -> int:
-    """Words in the answer besides tokens and NONE, not counting a first non-empty line
-    of at most LEAD_IN_WORDS words that ends in ':' when a later line holds a token (a
-    lead-in such as "Tokens found:"). A long tail usually means the model explained or
-    refused instead of listing, so its not_loaded cells are suspect."""
-    lines = [line for line in answer.splitlines() if line.strip()]
-    if (lines and lines[0].rstrip().endswith(":") and len(_prose(lines[0])) <= LEAD_IN_WORDS
-            and any(TOKEN_RE.search(line) for line in lines[1:])):
-        answer = "\n".join(lines[1:])
-    return len(_prose(answer))
-
-
 def classify(seeded: SeededFile, transcript: Transcript | None,
-            resolve: Callable[[str], str | None] | None = None) -> dict[str, Any]:
+            resolve: Callable[[str], str | None] | None = None,
+            known: set[str] | None = None) -> dict[str, Any]:
     """The head, the tail and the class of one seeded file; ``resolve`` follows the workspace's links in a read path."""
     if transcript is None:
         return {"head": False, "tail": False, "read_by_tool": False, "class": "error"}
-    reported = set(TOKEN_RE.findall(transcript.answer))
+    recovered: dict[str, str] = {}
+    if known is None:
+        reported = set(TOKEN_RE.findall(transcript.answer))
+    else:
+        reported, recovered = answer_tokens(transcript.answer, known | {seeded.head, seeded.tail})
     head, tail = seeded.head in reported, seeded.tail in reported
     reads = transcript.reads(resolve)
     read_by_tool = any(p in reads for p in (seeded.path, *seeded.aliases))
@@ -432,7 +420,9 @@ def classify(seeded: SeededFile, transcript: Transcript | None,
         cls = "fetched"
     else:
         cls = "loaded" if head and tail else "truncated"
-    return {"head": head, "tail": tail, "read_by_tool": read_by_tool, "class": cls}
+    misread = sorted(recovered[t] for t in (seeded.head, seeded.tail) if t in recovered)
+    return {"head": head, "tail": tail, "read_by_tool": read_by_tool, "class": cls,
+            **({"misread": misread} if misread else {})}
 
 
 def _shadow_seed(scenario: Scenario, salt: str) -> SeededFile | None:
@@ -501,13 +491,20 @@ def _score_row(row: dict[str, Any], transcript: Transcript | None, known: set[st
                shadow: SeededFile | None, resolve: Callable[[str], str | None] | None = None) -> None:
     """The row's reported, unknown and prose from the answer, and the result of its shadow file, which is kept on
     the row: it is not a tree file, so it gets no records and no matrix row."""
+    own = {shadow.head, shadow.tail} if shadow else set()
     if transcript is not None:
-        own = {shadow.head, shadow.tail} if shadow else set()
+        _, recovered = answer_tokens(transcript.answer, known | own)
         reported = sorted(set(TOKEN_RE.findall(transcript.answer)))
-        row.update(reported=reported, unknown=[t for t in reported if t not in known | own],
+        # a token the model miscopied into another valid-looking one was matched to its file: not unknown, in any
+        # of its spellings (recovered keeps only the first)
+        matched = miscopied(transcript.answer, known | own)
+        row.update(reported=reported,
+                   unknown=[t for t in reported if t not in known | own and t not in matched],
                    prose=prose_words(transcript.answer))
+        if recovered:
+            row["recovered"] = {t: seen for t, seen in sorted(recovered.items())}
     if shadow is not None:
-        row["shadow"] = {"path": shadow.path, "tokens": [shadow.head, shadow.tail], **classify(shadow, transcript, resolve)}
+        row["shadow"] = {"path": shadow.path, "tokens": [shadow.head, shadow.tail], **classify(shadow, transcript, resolve, known | own)}
 
 
 def run_reach(
@@ -547,8 +544,7 @@ def run_reach(
         if dry_run:
             return {"files": files, "runs": planned(probed, profile, model, kinds, only, bin_path, max_turns,
                                                     budget_usd, shadows)}
-        version_env = profile.env(base / "cfg-version")
-        version = profile.version(version_env, bin_path)
+        version = checked_version(profile, profile.env(base / "cfg-version"), model, bin_path, timeout_s, config_dir=base / "cfg-version", cwd=workspace)
         trace_dir = out_dir / "traces"
         trace_dir.mkdir(parents=True, exist_ok=True)
         for old in trace_dir.iterdir():  # traces/ is the record of this run only
@@ -563,15 +559,16 @@ def run_reach(
                 transcript, row = _run_one(profile, scenario, model, workspace, base / f"cfg-{n}",
                                            bin_path, max_turns, budget_usd, timeout_s)
             slug = f"{n:02d}-" + re.sub(r"[^A-Za-z0-9._-]+", "_", scenario.id)
-            (trace_dir / f"{slug}.stdout").write_text(row.pop("_stdout"), encoding="utf-8")
+            (trace_dir / f"{slug}.stdout").write_text(row.pop("_stdout"), encoding="utf-8", errors="replace")
             if transcript is not None:
-                (trace_dir / f"{slug}.events.jsonl").write_text(transcript.events_jsonl(), encoding="utf-8")
+                (trace_dir / f"{slug}.events.jsonl").write_text(transcript.events_jsonl(), encoding="utf-8", errors="replace")
                 version = transcript.harness_version or version
             _score_row(row, transcript, known, shadow, resolve)
+            shadow_tokens = {shadow.head, shadow.tail} if shadow else set()
             scenario_rows.append(row)
             for item in seeded:
                 records.append({"file": item.path, "scenario": scenario.id, "harness": profile.name,
-                                "harness_version": version, "model": model, **classify(item, transcript, resolve)})
+                                "harness_version": version, "model": model, **classify(item, transcript, resolve, known | shadow_tokens)})
     finally:
         if dry_run or not keep:  # a dry run names no workspace, so it keeps none
             shutil.rmtree(base, onerror=retry_writable)
@@ -582,7 +579,7 @@ def run_reach(
         "repo": {"id": manifest.id, "tree": tree.label, "sha": getattr(tree, "sha", None),
                  "manifest": manifest.path},
         "harness": {"name": profile.name, "version": version, "profile": profile.path,
-                    "declared": profile.guidance},
+                    "declared": profile.guidance, "isolation": profile.isolation},
         "model": model,
         "salt": salt,
         "ask": ASK,
@@ -640,6 +637,16 @@ def _guarded(profile: HarnessProfile, plan: list[Scenario]) -> tuple[str, ...]:
 def _run_one(profile: HarnessProfile, scenario: Scenario, model: str, workspace: Path,
              config_dir: Path, bin_path: str | None, max_turns: int, budget_usd: float,
              timeout_s: int) -> tuple[Transcript | None, dict[str, Any]]:
+    try:
+        return _run_scenario(profile, scenario, model, workspace, config_dir, bin_path, max_turns, budget_usd,
+                             timeout_s)
+    finally:  # --keep leaves the config dir behind: a carried login must not stay in it, however the run ended
+        drop_login(profile, config_dir)
+
+
+def _run_scenario(profile: HarnessProfile, scenario: Scenario, model: str, workspace: Path,
+                  config_dir: Path, bin_path: str | None, max_turns: int, budget_usd: float,
+                  timeout_s: int) -> tuple[Transcript | None, dict[str, Any]]:
     config_dir.mkdir()
     # As repo run does: a profile's config files (a Codex provider, a Claude Code hook) apply to the probe too.
     profile.write_config(config_dir, {"config_dir": config_dir.as_posix(), "support_dir": SUPPORT_HOST.as_posix()})
@@ -649,7 +656,8 @@ def _run_one(profile: HarnessProfile, scenario: Scenario, model: str, workspace:
                            "read": scenario.read, "returncode": None, "error": None,
                            "cost_usd": None, "num_turns": None, "reported": [], "unknown": [], "prose": None}
     try:
-        proc = process.run(argv, cwd=workspace / scenario.cwd, env=scenario_env(profile, scenario, config_dir),
+        env = scenario_env(profile, scenario, config_dir, config_dir.parent / "home")
+        proc = process.run(argv, cwd=workspace / scenario.cwd, env=env,
                            timeout=timeout_s, capture_limit=None)  # the trace is parsed whole
     except OSError as exc:
         row.update(error=f"{type(exc).__name__}: {exc}", _stdout="")
@@ -669,9 +677,17 @@ def _run_one(profile: HarnessProfile, scenario: Scenario, model: str, workspace:
     return transcript, row
 
 
-def scenario_env(profile: HarnessProfile, scenario: Scenario, config_dir: Path) -> process.Env:
-    """The profile's child environment, plus, in a bash scenario, the one command its shell may run."""
+def scenario_env(profile: HarnessProfile, scenario: Scenario, config_dir: Path,
+                 home: Path | None = None) -> process.Env:
+    """The profile's child environment, plus, in a bash scenario, the one command its shell may run.
+
+    A profile that carries the login gets ``home`` as HOME (USERPROFILE, XDG_CONFIG_HOME): the operator's own
+    ``~/.agents/skills`` and the like must not reach a run that promises none of their settings."""
     env = profile.env(config_dir)
+    if profile.carry_login and home is not None:
+        home.mkdir(exist_ok=True)
+        env = process.Env.only(env.allow or (), {**env.set, "HOME": str(home), "USERPROFILE": str(home),
+                                                 "XDG_CONFIG_HOME": str(home / ".config")})
     if not scenario.command:
         return env
     return process.Env(env.allow, {**env.set, ONLY_COMMAND_ENV: scenario.command})
@@ -683,23 +699,6 @@ def _matrix(records: list[dict[str, Any]]) -> dict[str, dict[str, str]]:
     for r in records:
         matrix.setdefault(r["file"], {})[r["scenario"]] = r["class"]
     return matrix
-
-
-def _own_overlay_note(payload: dict[str, Any], overlays: dict[str, Any]) -> str:
-    """A "not loaded" note needs a usable negative record and no error: an errored scenario says nothing about loading."""
-    group = {f["path"]: (f["path"], *f.get("aliases", ())) for f in payload["files"]}
-    own = set(overlays["own_files"])
-    own_records = [r for r in payload["records"] if own & set(group.get(r["file"], (r["file"],)))]
-    seen = {r["class"] for r in own_records}
-    probed = {r["scenario"] for r in own_records}
-    # a scenario that errored, or answered with prose (a refusal), says nothing about what it loaded
-    usable = {s["id"] for s in payload["scenarios"] if not s.get("error") and (s.get("prose") or 0) <= PROSE_LIMIT}
-    negative = {r["class"] for r in own_records if r["scenario"] in usable}
-    files = ", ".join(overlays["own_files"])
-    # a usable negative in one scenario does not clear a refusal in another: every probed scenario must be usable
-    if "not_loaded" in negative and "error" not in seen and probed <= usable:
-        return f"note: no {overlays['own']} overlay ({files}) was loaded in any scenario"
-    return f"note: could not determine whether the {overlays['own']} overlay ({files}) was loaded"
 
 
 def saved_gaps(payload: dict[str, Any], fmt: str) -> list[str]:
@@ -727,19 +726,6 @@ def saved_matrix_problem(payload: dict[str, Any]) -> str | None:
     return None
 
 
-def _overlay_lines(payload: dict[str, Any]) -> list[str]:
-    """The overlay lines of the table: a ``finding:`` per foreign overlay that loaded, and the own-overlay note."""
-    lines: list[str] = []
-    overlays = payload.get("overlays") or {}
-    for path, seen in (overlays.get("cross_loaded") or {}).items():
-        where = ", ".join(f"{sid} ({cls})" for sid, cls in seen.items())
-        lines.append(f"finding: {path}, an overlay for another agent, was loaded by {payload['harness']['name']} in {where}")
-    own_ambiguous = set(overlays.get("own_files") or ()) & set(overlays.get("ambiguous") or ())
-    if overlays.get("own_files") and not overlays.get("own_loaded") and not own_ambiguous:
-        lines.append(_own_overlay_note(payload, overlays))
-    return lines
-
-
 def format_matrix(payload: dict[str, Any]) -> str:
     """A plain-text table: one row per guidance file, one column per scenario."""
     short = _SHORT
@@ -755,7 +741,7 @@ def format_matrix(payload: dict[str, Any]) -> str:
         row = payload["summary"]["matrix"].get(f["path"], {})
         lines.append(f"{label[f['path']]:<{width}}  " + " ".join(f"{short[row.get(s, 'error')]:>2}" for s in ids))
     lines.append("L loaded  T truncated  F fetched (after a tool read)  . not loaded  E error")
-    lines += _overlay_lines(payload)
+    lines += overlay_lines(payload, PROSE_LIMIT)
     if any(f.get("alias_kind") == "copy" for f in payload["files"]):
         lines.append("note: the paths after = are copies, not links (this OS refused a symlink); "
                      "a harness that skips symlinks would still load them")
@@ -770,6 +756,9 @@ def format_matrix(payload: dict[str, Any]) -> str:
         if (s.get("prose") or 0) > PROSE_LIMIT:
             lines.append(f"warning: {s['id']} answered with {s['prose']} words besides tokens; "
                          "read its trace before trusting its not_loaded cells")
+        if s.get("recovered"):  # schema-optional
+            lines.append(f"miscopied tokens in {s['id']}, matched to their file: "
+                         + ", ".join(f"{seen!r} as {t}" for t, seen in s["recovered"].items()))
         if s.get("unknown"):  # schema-optional: a scenario saved without it reports no unknown tokens
             lines.append(f"unknown tokens in {s['id']}: {', '.join(s['unknown'])}")
     return "\n".join(lines)

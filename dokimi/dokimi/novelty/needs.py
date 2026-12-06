@@ -74,7 +74,7 @@ Return ONLY JSON:
 """
 
 def _prompt_version(system: str, prompt: str) -> str:
-    return "sha256:" + hashlib.sha256((system + "\0" + prompt).encode("utf-8")).hexdigest()
+    return "sha256:" + hashlib.sha256((system + "\0" + prompt).encode("utf-8", errors="surrogatepass")).hexdigest()
 
 
 def prompt_version() -> str:

@@ -15,6 +15,7 @@ from dokimi.commands import eval_coverage, eval_graph
 from dokimi.llm import ANSWER_PROVIDERS
 from dokimi.cli_types import non_negative_int
 from dokimi.defaults import (
+    ANSWERER_METHOD_VERSION,
     DEFAULT_CONCURRENCY,
     DEFAULT_JUDGE_MODEL,
     DEFAULT_JUDGE_PROVIDER,
@@ -110,12 +111,13 @@ def cmd_eval_panel_score(args: argparse.Namespace) -> None:
     answer_model = run.meta.get("model", "unknown")
     answer_provider = run.meta.get("provider", "unknown")
     if answer_model != "unknown" and answer_provider != "unknown":
-        for cfg in judges:
+        # one warning per judge model: the roles of the default panel share one
+        for judge_provider, judge_model in dict.fromkeys((cfg.provider, cfg.model) for cfg in judges):
             _warn_judge_independence(
                 answer_provider=answer_provider,
                 answer_model=answer_model,
-                judge_provider=cfg.provider,
-                judge_model=cfg.model,
+                judge_provider=judge_provider,
+                judge_model=judge_model,
                 context="eval score panel",
             )
 
@@ -142,8 +144,9 @@ def cmd_eval_panel_score(args: argparse.Namespace) -> None:
 def cmd_eval_score(args: argparse.Namespace) -> None:
     """Evaluate answers using LLM-as-judge."""
     from dokimi.eval import Judge
+    from dokimi.runs.resolve import resolve
 
-    # Load answers
+    args.answers = resolve(args.answers, "answers", flag="--answers")
     run = _load_answers(args.answers)
     answers = list(run.records)
     print(f"Loaded {len(answers)} answers from {args.answers}")
@@ -164,6 +167,10 @@ def cmd_eval_score(args: argparse.Namespace) -> None:
         method_version = answers_method_version(run.meta)
     except ValueError as exc:  # refused before any judge call is paid for
         raise InputError(f"{args.answers}: {exc}") from exc
+    if method_version > ANSWERER_METHOD_VERSION:  # #228 step 4c: answered and judged through ArmRunner
+        print(f"Warning: {args.answers} has method version {method_version} (evaluate, benchmark); this judge is "
+              f"the version {ANSWERER_METHOD_VERSION} one (200-character doc snippets), so its scores are not "
+              "comparable with that run's own eval", file=sys.stderr)
     print(f"Evaluating with judge: {args.judge_provider}/{args.judge_model}")
 
     # Evaluate
@@ -469,7 +476,8 @@ def register(sub, positive_int):
     # eval score pointwise
     score_p = score_sub.add_parser("pointwise", help="Score answers using LLM-as-judge")
     score_p.add_argument("--product", required=True, help="Product name (e.g., oneTBB)")
-    score_p.add_argument("--answers", required=True, help="Path to answers JSON file")
+    score_p.add_argument("--answers", required=True,
+                         help="Answers JSON file, or a run (its directory, run_id or name) whose answers to read")
     cli_flags.add(score_p, "run_name", "--name", default=None, dest="run_id", metavar="NAME",
                   help="Run name (e.g. gpt4o). Sets output to results/{product}_{name}/eval/{product}.json")
     cli_flags.add(score_p, "output", "--out", dest="output", default=None, help="Output file (default: eval/{product}.json)")
