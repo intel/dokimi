@@ -14,8 +14,8 @@ from dokimi import cli_flags
 from dokimi.cli_model_ref import add_model_flag
 from dokimi.cli_types import positive_usd
 from dokimi.llm import CALLER_CHOICES
-from dokimi.commands._output import exit_on_rejected, exit_on_unwritable
 from dokimi.defaults import DEFAULT_GENERATOR_MODEL, DEFAULT_GENERATOR_PROVIDER
+from dokimi.artifacts import ArtifactValidationError
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE
 from dokimi.personas.analyzer import PersonaAnalyzer
 from dokimi.personas.generator import PersonaGenerator, ModelCallFailed, UnusableReply, check_can_generate, estimate_generation
@@ -60,10 +60,11 @@ def _early_generator(args: argparse.Namespace) -> PersonaGenerator | None:
     return None
 
 
-def _pre_call_gate(args: argparse.Namespace, analysis: dict) -> bool:
-    """Whether the one generation call may be made; under ``--dry-run`` or a refused cap it stops here."""
+def _pre_call_gate(args: argparse.Namespace, analysis: dict) -> tuple[bool, dict | None, str | None]:
+    """Whether the one generation call may be made, its estimate and the refusal (or None). Under ``--dry-run``
+    or a refused cap the estimate is printed and no call is made."""
     if not _gated(args):
-        return True
+        return True, None, None
     est = estimate_generation(args.product, analysis, args.model, args.provider)
     refusal = _cap_refusal(args.max_usd, est)
     if args.dry_run:
@@ -72,12 +73,12 @@ def _pre_call_gate(args: argparse.Namespace, analysis: dict) -> bool:
         if args.max_usd is not None:
             print(f"Real run: {refusal or 'within --max-usd, the call would be made'}")
         print("Dry run: no model was called and nothing was written.")
-        return False
+        return False, est, refusal
     if refusal:
         _print_estimate(est)
         print(f"{refusal}; no call was made", file=sys.stderr)
-        raise SystemExit(EXIT_INCONCLUSIVE)
-    return True
+        return False, est, refusal
+    return True, est, None
 
 
 def _fail_generation(what: str, exc: Exception, saved_analysis: Path | None) -> NoReturn:
@@ -89,8 +90,34 @@ def _fail_generation(what: str, exc: Exception, saved_analysis: Path | None) -> 
     raise SystemExit(EXIT_FAILURE) from None
 
 
-def cmd_personas_discover(args: argparse.Namespace) -> None:
-    """Discover personas for a product by analyzing GitHub repo or a description."""
+def _save_analysis(analyzer, analysis: dict, analysis_path: Path) -> None:
+    """The analysis save, before the paid call: nothing was spent yet, so a failure is an input error (exit 2) or
+    a rejected artifact (exit 1)."""
+    try:
+        analyzer.save_analysis(analysis, analysis_path)
+    except OSError as exc:
+        raise InputError(f"cannot write {analysis_path}: {exc}") from exc
+    except ArtifactValidationError as exc:
+        print(f"Error: persona_analysis artifact rejected: {exc}", file=sys.stderr)
+        raise SystemExit(EXIT_FAILURE) from exc
+
+
+def _save_after_call(generator, personas: dict, output_path: Path, est: dict | None) -> dict | None:
+    """Save the personas after the paid call. A failure is an outcome that keeps the call's cost (the command and
+    the document decide the exit), not an exit here. None when the save worked."""
+    failed = {"dry_run": False, "est": est, "refusal": None, "output": None, "count": None}
+    try:
+        generator.save_personas(personas, output_path)
+    except OSError as exc:
+        return {**failed, "stop": f"cannot write {output_path}: {exc}", "write_error": True}
+    except ArtifactValidationError as exc:  # save_artifact keeps the payload at <name>.rejected
+        return {**failed, "stop": f"personas artifact rejected: {exc}", "write_error": False}
+    return None
+
+
+def _discover(args: argparse.Namespace) -> dict:
+    """The discovery: analysis, the price gate, one generation call and the save. Returns what happened (the
+    caller emits it); the human lines are printed here."""
     import os
 
     if not args.repo and not args.description:
@@ -113,16 +140,18 @@ def cmd_personas_discover(args: argparse.Namespace) -> None:
             description=args.description,
         )
 
-    if not _pre_call_gate(args, analysis):
-        return
+    may_call, est, refusal = _pre_call_gate(args, analysis)
+    if not may_call:
+        return {"dry_run": args.dry_run, "est": est, "refusal": refusal}
+    if args.json and est is None:  # a plain run was not priced: the --json cost needs its estimate, before the call
+        est = estimate_generation(args.product, analysis, args.model, args.provider)
     if generator is None:  # a capped run that may call: built before anything is written, as on a plain run
         generator = PersonaGenerator(model=args.model, provider=args.provider)
     saved_analysis: Path | None = None
     if args.repo and args.save_analysis:
         output_path = Path(args.output) if args.output else Path(f"personas/{args.product}.json")
         analysis_path = output_path.parent / f"{args.product}_analysis.json"
-        with exit_on_unwritable(analysis_path), exit_on_rejected("persona_analysis"):
-            analyzer.save_analysis(analysis, analysis_path)
+        _save_analysis(analyzer, analysis, analysis_path)
         saved_analysis = analysis_path
         print(f"✓ Saved analysis to {analysis_path}")
 
@@ -139,10 +168,10 @@ def cmd_personas_discover(args: argparse.Namespace) -> None:
     except ModelCallFailed as exc:
         _fail_generation(f"model call to {args.model}", exc.error, saved_analysis)
 
-    # Save personas
     output_path = Path(args.output) if args.output else Path(f"personas/{args.product}.json")
-    with exit_on_unwritable(output_path), exit_on_rejected("personas"):
-        generator.save_personas(personas, output_path)
+    failed = _save_after_call(generator, personas, output_path, est)
+    if failed is not None:
+        return failed
 
     print(f"\n✓ Generated {len(personas['personas'])} personas for {args.product}")
     print(f"✓ Saved to {output_path}")
@@ -150,6 +179,54 @@ def cmd_personas_discover(args: argparse.Namespace) -> None:
     print(f"  1. Review: cat {output_path}")
     print("  2. Edit if needed")
     print(f"  3. Approve: dokimi eval personas validate --file {output_path}")
+    return {"dry_run": False, "est": est, "refusal": None, "output": output_path,
+            "count": len(personas["personas"])}
+
+
+def _emit_discover(args: argparse.Namespace, outcome: dict) -> None:
+    """The cli_output.v1 document of a --json run: the estimate for a dry run or a refusal, else the count."""
+    from dokimi import cli_output
+
+    kind = "eval personas discover"
+    usd = outcome["est"]["usd"] if outcome["est"] else None
+    if outcome["dry_run"] or outcome["refusal"]:
+        data = {"dry_run": outcome["dry_run"], "estimate": outcome["est"], "refusal": outcome["refusal"]}
+        refusal = None if outcome["dry_run"] else outcome["refusal"]  # a dry run exits 0 whatever the cap says
+        cli_output.emit_estimate(kind, data, cap_usd=args.max_usd, refusal=refusal)
+        return
+    # The generation is not metered yet (#1183): the cost is the list-price estimate of that one call.
+    cost = cli_output.cost_of(spent_usd=usd, calls=1, cap_usd=args.max_usd,
+                              estimate_kind="estimate" if usd is not None else None)
+    if outcome.get("stop"):  # the generation ran and its personas were not saved: the document keeps the cost
+        run_id = cli_output.current_run_id()
+        if outcome.get("write_error"):
+            cli_output.emit(cli_output.error_document(kind, "input", outcome["stop"], run_id=run_id,
+                                                      reason=outcome["stop"], cost=cost))
+        else:
+            cli_output.emit(cli_output.envelope(kind, run_id=run_id, status="failed", reason=outcome["stop"],
+                                                cost=cost))
+        return
+    cli_output.emit_leaf(kind, {"product": args.product, "count": outcome["count"]},
+                         cost=cost, artifacts={"personas": str(outcome["output"])})
+
+
+def cmd_personas_discover(args: argparse.Namespace) -> None:
+    """Discover personas for a product by analyzing GitHub repo or a description."""
+    if not args.json:
+        outcome = _discover(args)
+    else:
+        from dokimi import cli_output
+
+        with cli_output.quiet_stdout():  # the progress lines go to stderr: stdout holds only the document
+            outcome = _discover(args)
+        _emit_discover(args, outcome)
+    if outcome.get("stop"):
+        if outcome.get("write_error"):  # the document (--json) is out already: cli.main prints the message, exits 2
+            raise InputError(outcome["stop"])
+        print(f"Error: {outcome['stop']}", file=sys.stderr)
+        raise SystemExit(EXIT_FAILURE)
+    if outcome["refusal"] and not outcome["dry_run"]:
+        raise SystemExit(EXIT_INCONCLUSIVE)
 
 
 def cmd_personas_approve(args: argparse.Namespace) -> None:
@@ -209,7 +286,10 @@ def register(eval_sub, positive_int) -> None:
                   help="Refuse before any call when the estimated list-price cost exceeds this (USD). Not a "
                        "metered cap yet: metering comes with #1183. Above it, or for a model with no list price, "
                        "no call is made and the command exits 3. The estimate is not the bill (default: no cap)")
-    discover_p.set_defaults(func=cmd_personas_discover)
+    discover_p.add_argument("--json", action="store_true",
+                            help="Print cli_output.v1 on stdout (the persona count under data; the estimate "
+                                 "under a dry run or a refusal)")
+    discover_p.set_defaults(func=cmd_personas_discover, emits_cli_output=True, cli_kind="eval personas discover", input_help_next=True)
 
     # eval personas validate
     approve_p = personas_sub.add_parser("validate", help="Validate and approve persona file")

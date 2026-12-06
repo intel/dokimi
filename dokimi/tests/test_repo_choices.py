@@ -11,6 +11,7 @@ import pytest
 
 from dokimi.repos.choices import load_candidate_file, validate_candidates, with_choices
 from dokimi.repos.events import convert
+from tests import deep_yaml
 
 WS = "/ws"
 SKLEARN = {"sklearn": {"install": ["scikit-learn-intelex"], "import": ["sklearnex"], "use": ["patch_sklearn"]}}
@@ -391,7 +392,7 @@ def test_a_success_only_copilot_completion_preserves_the_status_without_a_choice
 
 def test_a_deeply_nested_candidate_file_is_a_value_error(tmp_path):
     path = tmp_path / "candidates.yaml"
-    path.write_text("[" * 5000 + "]" * 5000, encoding="utf-8")
+    path.write_text(deep_yaml.CLOSED, encoding="utf-8")
     with pytest.raises(ValueError, match="--candidates"):
         load_candidate_file(str(path))
 

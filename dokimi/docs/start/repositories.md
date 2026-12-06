@@ -19,6 +19,27 @@ dokimi repo scan /path/to/your/repository
 
 A manifest is not required for the initial scan. See [the review workflow](../reviewing.md#a-repositorys-agent-setup) for default guidance discovery and an explicit manifest.
 
+### Follow one finding through a fix
+
+Try this in a POSIX shell after installing Dokimi. The example creates a temporary repository tree with a real build guide and one stale reference in its instructions.
+
+```bash
+sample=$(mktemp -d)
+mkdir "$sample/docs"
+printf '%s\n' 'Run the build from the project root.' > "$sample/docs/build.md"
+printf '%s\n' 'Follow `docs/old-build.md`.' > "$sample/AGENTS.md"
+dokimi repo scan "$sample"
+```
+
+Look for `FAIL AGENTS.md:1 [path] docs/old-build.md`. The scanner found the directory and identified the missing file. In your own repository, check where the guide actually lives before changing the instruction. In this example the correct target is `docs/build.md`:
+
+```bash
+printf '%s\n' 'Follow `docs/build.md`.' > "$sample/AGENTS.md"
+dokimi repo scan "$sample"
+```
+
+The claim summary changes from `ok 0, unresolved 0, fail 1` to `ok 1, unresolved 0, fail 0`. The temporary tree contains `AGENTS.md` and `docs/build.md`, so warnings about other default guidance patterns are expected. You now have evidence that the referenced path resolves. To see whether your coding agent actually receives the instruction, continue with the reach probe below.
+
 ## 2. Check that instructions reach the agent
 
 Use the [repository reach probe](../repo-evaluation-contract.md#7-reach-probe-guidance_reachv1) and [review workflow](../reviewing.md#a-repositorys-agent-setup) to select a supported harness, model and budget. Begin with a dry run:
@@ -34,6 +55,8 @@ dokimi repo reach /path/to/your/repository --harness claude-code --model YOUR_MO
 ## 3. Measure the effect on real work
 
 Prepare the repository's task manifest, environment, reference solutions and graders using the [repository evaluation contract](../repo-evaluation-contract.md). Before paid agent runs, check the manifest with `dokimi eval check --schema-only /path/to/your/repository`, then run `dokimi eval check /path/to/your/repository` (it needs Docker and an `image` in the manifest) to confirm that each task fails untouched and passes with its reference solution. Compare guidance conditions on the same tasks; use the [rule ledger](../rule-ledger.md) to retain reasons for instructions.
+
+If validation reports `guidance file not scanned`, inspect the matched link. A link to a directory or a link loop cannot supply the guidance file the manifest expects. If validation at a pinned commit reports a missing patch beneath a submodule, check where the patch is stored: the parent commit records the submodule revision and does not contain its files.
 
 **Result:** task outcomes and comparison evidence. Without tasks, report a static/loading review, not an outcome improvement.
 

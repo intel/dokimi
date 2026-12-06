@@ -17,6 +17,7 @@ from dokimi.repos import WorkTree
 from dokimi.repos.receipt import (build_receipt, check_receipt_provenance, check_saved_guidance, check_saved_reach,
                                   source_digests)
 from dokimi.repos.reach import ReachError, format_matrix, load_reach
+from dokimi.repos.reach_findings import format_findings
 from tests.test_repo_reach import _profile, _repo
 from tests.cli_refusal import refusal
 
@@ -30,6 +31,11 @@ BUDGET = {"entries": [
     {"path": "docs/style.md", "kind": "import", "when": "start", "chars": 10},
 ]}
 
+
+
+def _shown(reach: dict) -> str:
+    """What --from prints for a matrix: the table, then the findings the probe saved."""
+    return "\n".join([format_matrix(reach), *format_findings(reach.get("findings", []))]) + "\n"
 
 def _record(file: str, scenario: str, cls: str, read_by_tool: bool = False) -> dict:
     return {"file": file, "scenario": scenario, "harness": "claude-code", "harness_version": "2.1.0",
@@ -323,7 +329,7 @@ def test_from_prints_the_matrix_of_the_saved_probe_and_runs_nothing(tmp_path, mo
     monkeypatch.setattr("dokimi.repos.reach.run_reach", no_probe)
     args = build_parser().parse_args(_from_argv(live, "--from", _saved(tmp_path)))
     args.func(args)
-    assert capsys.readouterr().out == format_matrix(load_reach(tmp_path / "out" / "reach.json")) + "\n"
+    assert capsys.readouterr().out == _shown(load_reach(tmp_path / "out" / "reach.json"))
 
 
 @pytest.mark.parametrize("fmt", ["matrix", "receipt"])
@@ -439,7 +445,7 @@ def test_from_a_receipt_refuses_an_unpinned_source_where_the_matrix_runs(tmp_pat
     assert not (tmp_path / "out" / "effective_instructions.json").exists()
     args = build_parser().parse_args(_from_argv(live, "--from", _saved(tmp_path)))  # the matrix needs no commit
     args.func(args)
-    assert capsys.readouterr().out == format_matrix(load_reach(tmp_path / "out" / "reach.json")) + "\n"
+    assert capsys.readouterr().out == _shown(load_reach(tmp_path / "out" / "reach.json"))
 
 
 def test_from_a_receipt_refuses_an_unpinned_probe_read_against_a_pinned_source(tmp_path, monkeypatch, capsys):
@@ -466,7 +472,7 @@ def test_from_a_receipt_refuses_a_profile_whose_guidance_changed_since_the_probe
     assert not (tmp_path / "out" / "effective_instructions.json").exists()
     args = build_parser().parse_args(_from_argv(live, "--from", _saved(tmp_path)))  # the matrix reads no guidance
     args.func(args)
-    assert capsys.readouterr().out == format_matrix(load_reach(tmp_path / "out" / "reach.json")) + "\n"
+    assert capsys.readouterr().out == _shown(load_reach(tmp_path / "out" / "reach.json"))
 
 
 def test_a_saved_probe_is_compared_with_the_profiles_guidance_only_when_it_holds_its_own(tmp_path):
@@ -593,7 +599,7 @@ def test_a_matrix_of_a_probe_saved_without_unknown_tokens_renders(tmp_path, monk
     capsys.readouterr()
     args = build_parser().parse_args(_from_argv(live, "--from", str(tmp_path / "out" / "bare.json")))
     args.func(args)
-    assert capsys.readouterr().out == format_matrix(data) + "\n"
+    assert capsys.readouterr().out == _shown(data)
 
 
 def test_a_lazy_guidance_imported_by_a_nested_file_is_expected_only_where_that_file_is(tmp_path):

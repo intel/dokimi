@@ -173,6 +173,15 @@ def _print_structure(section: dict[str, Any] | None) -> None:
               + ("" if m["in_guidance"] else ", not in guidance"))
 
 
+def _inspected(inspect_repo, tree, args: argparse.Namespace) -> dict:
+    from dokimi.repos.source import SourceArgumentError
+
+    try:
+        return inspect_repo(tree, large=args.large_bytes, index=code_index_for(args.index))
+    except SourceArgumentError as exc:  # #1271: a directory that cannot be listed is bad input, exit 2
+        raise InputError(str(exc)) from exc
+
+
 def _budget_step(args: argparse.Namespace) -> dict:
     """The free next step of a complete ``repo scan`` or ``repo inspect`` document: ``repo budget`` on the same
     source, with ``--cache-dir`` when it was given (#941)."""
@@ -190,7 +199,7 @@ def cmd_repo_inspect(args: argparse.Namespace) -> None:
     from dokimi.repos.environment import inspect_repo
 
     _, tree = source_tree(args)
-    payload = inspect_repo(tree, large=args.large_bytes, index=code_index_for(args.index))
+    payload = _inspected(inspect_repo, tree, args)
     if "structure" in payload and not payload["structure"]["index"]["documents_in_tree"]:
         raise InputError(f"no document of the code index {args.index} is a file of this tree")
     if args.out:
@@ -334,10 +343,15 @@ def manifest_for_tree(tree, args: argparse.Namespace, *, guidance_default: bool 
 
 
 def _manifest_file_in_tree(tree, args: argparse.Namespace) -> tuple[str, ...]:
-    """The tree paths ``--manifest-file`` names when it lies inside a work tree, as typed and with links followed; else none."""
+    """The tree paths ``--manifest-file`` names when it lies inside the tree, as typed and with links followed; else none.
+
+    A pinned tree has no file system root: see :func:`_pinned_manifest_file`.
+    """
     root = getattr(tree, "root", None)
-    if not args.manifest_file or root is None:
+    if not args.manifest_file:
         return ()
+    if root is None:
+        return _pinned_manifest_file(tree, args.manifest_file)
     named = Path(args.manifest_file)
     found = []
     for candidate in (named if named.is_absolute() else Path.cwd() / named, named.resolve()):  # no `..` collapsing: after a link it names another file
@@ -346,6 +360,45 @@ def _manifest_file_in_tree(tree, args: argparse.Namespace) -> tuple[str, ...]:
         except ValueError:
             continue
     return tuple(found)
+
+
+def _pinned_manifest_file(tree, manifest_file: str) -> tuple[str, ...]:
+    """The path of a pinned commit that ``--manifest-file`` names, and its link target, when the commit lists it; else none.
+
+    The commit has no file system path, so the file is named through the checkout the commit was named by (``git_dir``), as typed:
+    what the commit holds there is read from its own listing, never from the disk.
+    """
+    from dokimi.repos.source import SourceError
+
+    git_dir = tree.git_dir
+    named = Path(manifest_file)
+    typed = named if named.is_absolute() else Path.cwd() / named
+    listed = set(tree.files())
+    found: list[str] = []
+    bases = [Path(git_dir).absolute(), Path(git_dir).resolve()]
+    bases += [parent for parent in typed.parents if _same_directory(parent, git_dir)]  # a link to the checkout in the typed prefix
+    for base in bases:
+        try:
+            path = typed.relative_to(base).as_posix()
+        except ValueError:
+            continue
+        if path in listed and path not in found:
+            found.append(path)
+        try:
+            real = tree.resolve(path)  # the commit's own walk: a link's target, and a `..` after a link, are the manifest's text
+        except SourceError:
+            continue
+        if real in listed and real not in found:
+            found.append(real)
+    return tuple(found)
+
+
+def _same_directory(path: Path, other) -> bool:
+    """True when both name the same directory on disk (a link followed); false when either cannot be read."""
+    try:
+        return path.samefile(other)
+    except OSError:
+        return False
 
 
 def _is_fd_pipe(path: Path) -> bool:

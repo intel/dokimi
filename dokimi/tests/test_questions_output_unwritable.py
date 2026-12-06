@@ -28,6 +28,9 @@ class _FakeReviewer:
     def __init__(self, **_):
         pass
 
+    def review_prompts(self, questions, library_name, limit=None):
+        return []
+
     def review_questions(self, questions, library_name, output_path=None, limit=None):
         _write(output_path)
         return _FakeReport()

@@ -19,7 +19,6 @@ The oracle copies ``reference/`` over the workspace, as ``dokimi:typecheck``'s d
 from __future__ import annotations
 
 import importlib
-import json
 import os
 import posixpath
 from pathlib import Path
@@ -27,8 +26,9 @@ from typing import Any, Callable
 from xml.etree import ElementTree
 
 if __package__:
-    from . import typecheck
+    from . import run_record, typecheck
 else:  # a script under -I, loaded by main.py, which put this directory on sys.path
+    run_record = importlib.import_module("run_record")
     typecheck = importlib.import_module("typecheck")
 
 # Bump when a result for the same inputs changes (a metric or ``pass``).
@@ -81,18 +81,6 @@ def hidden_source(rel: str, exists: Callable[[str], bool]) -> str | None:
     return None
 
 
-def _record(run_dir: Path) -> dict[str, Any]:
-    path = run_dir / RUN_RECORD
-    if not path.is_file():
-        raise ValueError(f"no {RUN_RECORD}: the test command did not run")
-    doc = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(doc, dict):
-        raise ValueError(f"{RUN_RECORD} is not an object")
-    if doc.get("problem"):  # the framework could not stage the hidden files
-        raise ValueError(str(doc["problem"]))
-    return doc
-
-
 def _cases(run_dir: Path) -> tuple[list[tuple[str, str]], str | None]:
     """``[(test id, outcome)]`` of the JUnit report, outcome ``passed``, ``failed``, ``error`` or ``skipped``;
     and why there are none to read (no report, too large, not XML), or ``None``."""
@@ -128,7 +116,7 @@ def grade(task: dict[str, Any], task_dir: Path, answer: str, run_dir: Path | Non
     if problems:
         raise ValueError("; ".join(problems))
     rd = Path(run_dir or "/eval/run")
-    record = _record(rd)
+    record = run_record.read_run_record(rd, RUN_RECORD, "the test command did not run")
     cases, why = _cases(rd)
     count = {k: sum(o == k for _, o in cases) for k in ("passed", "failed", "error", "skipped")}
     rc, timed_out = record.get("rc"), record.get("timed_out") is True

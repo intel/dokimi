@@ -22,6 +22,7 @@ SYSTEM_ENV = (
     "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "NODE_EXTRA_CA_CERTS",
     "CLAUDE_CODE_GIT_BASH_PATH", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
     "http_proxy", "https_proxy", "all_proxy", "no_proxy",
+    "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH",  # a relocatable (setup-python) interpreter, which the venvs run, needs it
 )
 
 
@@ -59,6 +60,7 @@ def session_env(home: Path, venv: Path) -> dict[str, str]:
 
 def check(task: TaskSpec, workspace: Path, venv: Path, home: Path, trace: Path, *, runner: process.Runner) -> dict[str, Any]:
     names = {"{task_path}": str(task.path), "{workspace}": str(workspace), "{transcript}": str(trace),
+             "{checker}": str(task.path / "check.py"),
              "{python}": str(venv_bin(venv) / ("python.exe" if os.name == "nt" else "python"))}
     placeholder = re.compile("|".join(map(re.escape, names)))
     argv = [placeholder.sub(lambda found: names[found.group(0)], arg) for arg in host_command(task)]

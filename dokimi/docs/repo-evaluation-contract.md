@@ -16,96 +16,15 @@ SPDX-License-Identifier: Apache-2.0
 
 # Repository evaluation contract
 
-> **Status: implemented core with scoped extensions.** Validation, static scanning,
-> reach, task execution, reporting and arm comparison are available. Individual
-> sections describe their limits and proposed extensions. The rationale is recorded
-> in the pull requests that build it out. See the [feature cards](features/repositories.md).
-> Implemented so far (slice S1): the `repo_manifest.v1` schema, validation of
-> the manifest and of every `task.json` against one repository snapshot
-> (with git history, every task base must resolve and the guidance globs are
-> evaluated at each base), the `repo_static.v1` schema (§4.4), the suite
-> manifest for bases in other repositories (§2.1), and the `repo` subject kind:
->
-> ```bash
-> python cli.py eval check --schema-only <dir | dir@rev | url@rev> --manifest <path> [--json] [--fail-on warn|fail]
-> python cli.py repo fetch <url@rev> [--json]     # bare, blob-less clone cached per URL
-> ```
->
-> Slice S3 adds harness profiles (§6) and the reach probe (§7):
->
-> ```bash
-> python cli.py repo reach <source> --manifest <path> --model <id> [--harness claude-code|codex|copilot|copilot-review|<profile.yaml>]
->     [--bin <cli>] [--scenarios root,cwd,read[,shadow]] [--only <scenario>] [--dry-run]
-> ```
->
-> Slice S2 adds the L0 scan (§8):
->
-> ```bash
-> python cli.py repo scan <source> --manifest <path> [--static <repo_static.json>] [--out readiness.json]
->     [--json] [--fail-on fail] [--baseline <earlier readiness.json>]
-> ```
->
-> `repo budget` sizes what the tree puts into an agent's context (no manifest,
-> no LLM call): root CLAUDE.md files and their `@` imports plus the skill listing at
-> start (AGENTS.md files and their imports too, unless a root CLAUDE*, `.claude/CLAUDE.md` or
-> `CLAUDE.local.md` turns them off), nested guidance lazily, skill bodies on demand, and AGENTS.md
-> files a root CLAUDE* turns off, or a CLAUDE.md, `CLAUDE.local.md` or `.claude/CLAUDE.md` in the
-> AGENTS.md file's own directory (not one in a parent below the root). Both rules hold only with a profile that sets
-> `guidance.claude_displaces_agents`, as `claude-code` does: with `copilot`, a root AGENTS.md is `start` beside a root CLAUDE.md. Imports are followed only with a profile that
-declares `guidance.imports` (`claude-code`; it is null for `codex` and `copilot`). For a profile with `guidance.claude_rules` (`claude-code`),
-> `.claude/rules/**/*.md` files are `rule` entries: at start in the root `.claude/rules/` unless
-> their frontmatter's `paths` names a pattern, lazily then and in a subdirectory's `.claude/rules/`; a rule a root CLAUDE.md or AGENTS.md
-> imports is `start` whatever its `paths`;
-> an `@` path in a rule is not followed, unless a CLAUDE.md or AGENTS.md imports the rule: then its `@` imports are followed, transitively and within the hop limit.
-> A root import loads the rule at start; a nested CLAUDE.md import loads it lazily, when that nested file is read. The `start` total is not an upper bound:
-> it is too low by what it does not count (non-`.md` imports, skills behind a linked directory, rules behind a
-> link at or below `.claude/rules` to a directory or a root `.claude` link, or a submodule there, which warns, nested `.claude/skills/` skills, and
-> imports past the profile's `guidance.import_max_depth`, four hops for Claude Code, which warns
-> naming what was skipped), and too high by whatever the harness cuts from the skill listing.
-> Usage:
->
-> ```bash
-> python cli.py repo budget <source> [--harness claude-code] [--out FILE] [--json] [--fail-on warn]
-> ```
->
-> `--out` carries the inventory as a `repo_budget.v1` artifact (`schemas/repo_budget.v1.json`), stamped with its
-> `schema_version`; `--json` prints the same artifact under `data` of a `cli_output.v1` document.
->
-> `repo inspect` (§8.1) needs no manifest: a static look at what the tree offers an agent.
->
-> ```bash
-> python cli.py repo inspect <source> [--index index.scip] [--out environment.json] [--json] [--large-bytes N] [--fail-on warn|fail]
-> ```
->
-> `--manifest-file <local.yaml>` on `validate`, `scan` and `reach` reads the manifest
-> from outside the tree, for a repository that has not added it yet. `scan` and `reach`
-> need only `guidance`; given neither a manifest in the tree nor `--manifest-file`, they
-> check the default globs `**/AGENTS.md`, `**/CLAUDE.md`, `.github/copilot-instructions.md`
-> and `.github/instructions/*.md`, and say so on stderr. There `scan` also checks the
-> Markdown files Claude Code loads with them, which `repo budget` lists as `rule` and
-> `import` for the `claude-code` profile: `.claude/rules/**/*.md` and the files a CLAUDE.md
-> `@` import chain reaches. It also checks a committed `CLAUDE.local.md` that nothing imports (a gitignored one is not
-> in the tree), because Claude Code loads it with the project's guidance. Every rule file is checked, loaded or not:
-> a rule whose `paths` pattern is invalid is counted lazy by `repo budget`, and a stale path in it is still stale.
-> A rule the tree cannot list (a link to the rules directory, a root `.claude` link, a submodule at `.claude` or under
-> `.claude/rules`, a dangling link) makes the scan `incomplete`. They are named by path, so a tree without them gets no warning.
->
-> Slice S5 adds the repository-mode runner: workspace preparation (§3), the
-> containers of §1.1, the `repo_grade.v1` schema (§4.2), the self-check (§4.3)
-> and agent runs with their report:
->
-> ```bash
-> python cli.py eval check <source> --manifest <path> [--task <id>] [--warm] [--allow-unsupported]
-> python cli.py repo run <source> --manifest <path> --arm guidance:raw --model <id> --reps N --name NAME
->     --agent-network host
-> python cli.py repo report <out>/<batch>
-> python cli.py repo compare <out>/<batch> --baseline guidance:none
-> ```
->
-> Not implemented yet: the egress proxy (§2), so a task with `egress` is refused
-> and an agent reaches its model only through an explicit `--agent-network`;
-> running the `static` entry point; the regrade sample of §4.2; and the split
-> by base date against a model's cutoff. See [Running](#9-running) below.
+Choose the evidence you need before writing a manifest.
+
+| Your question | Start here | Result to inspect |
+|---|---|---|
+| Does the build instruction point to a file that exists? | [Scan, correct one stale path and rerun](start/repositories.md#follow-one-finding-through-a-fix). A local checkout is enough. | File, line and claim verdict before and after the edit. |
+| Does my agent receive the corrected instruction? | [Probe guidance loading](start/repositories.md#2-check-that-instructions-reach-the-agent) with your harness and model. | The reach receipt for the tested file and scenario. |
+| Does the instruction change what the agent delivers? | [Define the task and grader](#1-what-the-repository-provides), then [run and compare guidance conditions](#9-running). | Verifier outcomes on the same tasks with and without guidance. |
+
+The sections below specify the manifest, task files, grading and reports. For command forms and implementation limits, see the [command notes](#command-notes).
 
 A repository that wants to be evaluated keeps its evaluation content in its own
 tree: a manifest, tasks, graders and a build image. Dokimi reads that
@@ -372,8 +291,11 @@ The schema is `dokimi/schemas/suite_manifest.v1.json`; an example is
 
 The framework interprets the **core** and **workspace** keys. Every other key
 belongs to the repository's grader and is passed through unread, except `grader`, which the framework reads to tell a `dokimi:` name (§4.5) from a repository's.
-`eval check --schema-only` reports a `task.json` that is not valid JSON, not a JSON object, or cannot be
-read (a link that loops, names a directory or nothing, or leaves the repository, in a tree or at `<dir>@rev`) as an `error:` line, and exits 1.
+`eval check --schema-only` reports a `task.json` that is not valid JSON, not a JSON
+object, or cannot be read (a link that loops, names a directory or nothing, or
+leaves the repository, in a tree or at `<dir>@rev`) as an `error:` line, and exits 1.
+`repo run` also refuses task paths that escape the exported eval tree; an unrelated
+dangling task link does not block a run that selects other tasks.
 
 | Key | Required | Read by | Meaning |
 |---|---|---|---|
@@ -1749,6 +1671,13 @@ Protocol:
 3. Run each scenario once per (harness, version, model), with a cheap model.
    Each run gets a fresh config directory. The harness runs on the host, not
    in the agent container (§2), so the profile's `egress` list is not enforced.
+   `--carry-login` (also on `repo skill-reach` and `repo run`, whose cells drop
+   the copied file once the agent exits) lets that fresh directory use
+   the operator's sign-in and nothing else of theirs: for Codex it copies only
+   `auth.json` (from `$CODEX_HOME`, else `~/.codex`) into the run's CODEX_HOME;
+   for Claude Code it forwards `CLAUDE_CODE_OAUTH_TOKEN`. A missing login is a
+   usage error. `harness.isolation` records `login: isolated` (the default) or
+   `login: carried` with the note "login carried, settings not".
     - `cwd=.`: started at the repository root, tools off.
     - `cwd=<dir>`: started in each guidance directory, tools off.
     - `read=<dir>`: started at the root, read tool on. The agent is told to
@@ -1810,6 +1739,20 @@ run and a run alike with a `✗` line naming the directory and exit 1.
 
 Output: `<out>/reach.json` and `<out>/traces/` (raw stdout and `events.jsonl`
 per scenario).
+
+- `findings` in `reach.json`, printed under the matrix as `Findings`: each
+  probed file set against the profile's declared loading rules (the start-up
+  rules of `repo budget`: displacement, ancestors, lazy loading, imports).
+  `as_declared` is loaded where the rules expect it, or not loaded where they
+  turn it off; `missing` is expected and not loaded; `unexpected` is loaded
+  where the rules turn it off or do not expect it (a nested file loaded outside
+  its subtree). Each names the scenarios and budget's `when`. A known pattern
+  carries a `hint`: an `AGENTS.md` turned off by a `CLAUDE.md` that mentions it
+  without importing it gets "add `@AGENTS.md`", for a profile that declares an
+  import syntax only. Cells with no expected state (a profile without Claude
+  Code's rules, a link, an import), classes other than `loaded` and
+  `not_loaded`, and `not_loaded` cells of a scenario that answered in prose are
+  no finding.
 
 - One record is written per (file, scenario):
 
@@ -2163,7 +2106,8 @@ starts or ends the glob's last segment: `maintenance/*` or `pkg/*_*` would match
 the name of any rule (`_skbuild`), which says nothing about the glob. The probe
 tries a few names, not every name the glob matches. `.git/info/exclude` and
 `core.excludesFile` belong to a clone, not the tree,
-and are not read. `ok_suffix`
+and are not read. `gitignored = "ignore"` in `.dokimi/scan.toml` counts such a claim as ignored (see the
+`scan.toml` entry below); the default keeps it `unresolved`. `ok_suffix`
 and `ok_basename` resolve a path but cannot see it renamed, which then reads as
 `unresolved`; guidance the gate must protect names its paths from the repository
 root. A bare name
@@ -2358,7 +2302,7 @@ the repository cannot fix:
 - A bare identifier (`` `mkl_random` ``, `` `PyArray_Resize` ``) the tracked non-doc files lack is
   `unresolved_identifier`, not `fail`: it may be an external API, a sibling package or a builtin. A
   name that is the stem of a tracked file (`` `bench_fftnd` `` for `bench_fftnd.py`) is `ok_stem`.
-  Paths, links, scripts and labels still fail when the tree lacks them. The identifier check does not read dokimi's own files as code: everything under `.dokimi/`, the manifest (in a working tree; a pinned `<dir>@<rev>` reads its manifest as code only when `--manifest-file` names it, and skips it without that flag), and any `repo_readiness.v1` report in the tree (the `--out` file, the `--json` document, a baseline), so a name only they hold is not found.
+  Paths, links, scripts and labels still fail when the tree lacks them. The identifier check does not read dokimi's own files as code: everything under `.dokimi/`, the manifest (in a working tree or a pinned `<dir>@<rev>`: with `--manifest-file`, the path the tree lists for that file, which a pinned commit finds under `<dir>` and a link there is followed; a `--manifest-file` outside the tree or one the commit does not list leaves nothing out), and any `repo_readiness.v1` report in the tree (the `--out` file, the `--json` document, a baseline), so a name only they hold is not found.
 - `.dokimi/scan.toml` in the tree is the repository's own setting. `identifiers = "fail"` restores
   failing on a missing identifier. Each `[[ignore]]` entry (`pattern`, an fnmatch on the claim text;
   optional `kind`; a required `reason`) turns a matching claim that is not `ok` into
@@ -2371,6 +2315,15 @@ the repository cannot fix:
   `reason`, a non-list `ignore`) is a warning that discards every setting in it and keeps the defaults, and
   makes the scan `incomplete`, so `--fail-on fail` exits 1 until the file is fixed. An ignore applies to the claims of
   `--static` too, after they are merged; the identifier setting applies to the scan's own claims.
+  `gitignored = "unresolved"` (the default) leaves a claim a tracked `.gitignore` ignores `unresolved`;
+  `gitignored = "ignore"` makes each such claim `unresolved_ignored`, so one line settles every
+  gitignored name. Its reason begins with `ignored by .dokimi/scan.toml`, names the rule by file, line and pattern (`.gitignore:1`, `.asv/`) and ends with `was:` and the earlier reason. A claim a `.gitignore` rule made `unresolved` carries the rule as `gitignore` in the report. An `[[ignore]]`
+  entry that also matches a claim is applied first, and a claim counts for that rule only. The `scan_config`
+  block lists `gitignored` and `gitignored_hits`. A `fail` claim and an `unresolved` claim no `.gitignore`
+  rule matches (a build output the tree merely lacks) are not touched. Any other value is an error, as for
+  `identifiers`. Opting in accepts one loss: a rule that is not anchored, such as `.asv/`, matches at every
+  directory the scan tries, so a wrong base directory is accepted too; an anchored rule such as
+  `doc/reference/generated/` does not match a misspelled path, which keeps its own status.
 - `--baseline FILE` reads an earlier report (`--out`, or the `--json` document); `--baseline baseline:NAME` reads the
   `repo_readiness.v1` report of the run a [runs baseline](runs.md#reading-a-baseline-baselinename) points to. A `fail` claim that
   report also fails, matched by file, kind and text and not by line, is `baselined` (once per claim the baseline holds), and the gate
@@ -2401,7 +2354,8 @@ The report keeps observations apart from findings:
   with its `scope` (`root`, `path-specific`, `mode-specific`, `local-private`,
   `legacy`, `capability`, `unknown`), `activation`, the `directory` it applies to
   (for a record whose scope is `unknown`, the one it would apply to) and its size
-  (for a link, the size of the file it names). A link that loops, dangles, escapes the tree or names a directory is left out, with an `instructions.unusable` warning. This is what each
+  (for a link, the size of the file it names). A file the harness cannot load (a link that loops, dangles, escapes the tree or names a directory, a pipe or device, a file that cannot be opened, or an empty file) is left out, with an `instructions.unusable` warning and a `not_observed` line. A source directory that cannot be listed is refused with
+  exit 2. This is what each
   harness documents; which files a given harness version loads is measured by
   the reach probe (§7).
 - `checks`: ways to build, test, lint and type-check, per project root (the
@@ -3124,3 +3078,94 @@ jobs:
 
 dokimi runs the workflow on its own `.agent-eval/` (`repo-eval-self.yml`), with
 the commit under test as `dokimi-ref`, and its own repository for both repository inputs.
+
+## Command notes
+
+### Validate the inputs
+
+Validation checks the manifest and each `task.json` against one repository snapshot
+(with git history, every task base must resolve and the guidance globs are
+evaluated at each base). See §4.4 for the `repo_static.v1` schema and §2.1 for suite manifests that refer to other repositories.
+
+```bash
+python cli.py eval check --schema-only <dir | dir@rev | url@rev> --manifest <path> [--json] [--fail-on warn|fail]
+python cli.py repo fetch <url@rev> [--json]     # bare, blob-less clone cached per URL
+```
+
+### Probe a harness profile
+
+Select a profile (§6) and the loading scenarios to exercise (§7).
+
+```bash
+python cli.py repo reach <source> --manifest <path> --model <id> [--harness claude-code|codex|copilot|copilot-review|<profile.yaml>] \
+    [--bin <cli>] [--scenarios root,cwd,read[,shadow]] [--only <scenario>] [--dry-run]
+```
+
+### Scan guidance and estimate its size
+
+```bash
+python cli.py repo scan <source> --manifest <path> [--static <repo_static.json>] [--out readiness.json] \
+    [--json] [--fail-on fail] [--baseline <earlier readiness.json>]
+```
+
+`repo budget` sizes what the tree puts into an agent's context (no manifest,
+no LLM call): root CLAUDE.md files and their `@` imports plus the skill listing at
+start (AGENTS.md files and their imports too, unless a root CLAUDE*, `.claude/CLAUDE.md` or
+`CLAUDE.local.md` turns them off), nested guidance lazily, skill bodies on demand, and AGENTS.md
+files a root CLAUDE* turns off, or a CLAUDE.md, `CLAUDE.local.md` or `.claude/CLAUDE.md` in the
+AGENTS.md file's own directory (not one in a parent below the root). Both rules hold only with a profile that sets
+`guidance.claude_displaces_agents`, as `claude-code` does: with `copilot`, a root AGENTS.md is `start` beside a root CLAUDE.md. Imports are followed only with a profile that
+declares `guidance.imports` (`claude-code`; it is null for `codex` and `copilot`). For a profile with `guidance.claude_rules` (`claude-code`),
+`.claude/rules/**/*.md` files are `rule` entries: at start in the root `.claude/rules/` unless
+their frontmatter's `paths` names a pattern, lazily then and in a subdirectory's `.claude/rules/`; a rule a root CLAUDE.md or AGENTS.md
+imports is `start` whatever its `paths`;
+an `@` path in a rule is not followed, unless a CLAUDE.md or AGENTS.md imports the rule: then its `@` imports are followed, transitively and within the hop limit.
+A root import loads the rule at start; a nested CLAUDE.md import loads it lazily, when that nested file is read. The `start` total is not an upper bound:
+it is too low by what it does not count (non-`.md` imports, skills behind a linked directory, rules behind a
+link at or below `.claude/rules` to a directory or a root `.claude` link, or a submodule there, which warns, nested `.claude/skills/` skills, and
+imports past the profile's `guidance.import_max_depth`, four hops for Claude Code, which warns
+naming what was skipped), and too high by whatever the harness cuts from the skill listing.
+Usage:
+
+```bash
+python cli.py repo budget <source> [--harness claude-code] [--out FILE] [--json] [--fail-on warn]
+```
+
+`--out` carries the inventory as a `repo_budget.v1` artifact (`schemas/repo_budget.v1.json`), stamped with its
+`schema_version`; `--json` prints the same artifact under `data` of a `cli_output.v1` document.
+
+`repo inspect` (§8.1) needs no manifest: a static look at what the tree offers an agent.
+
+```bash
+python cli.py repo inspect <source> [--index index.scip] [--out environment.json] [--json] [--large-bytes N] [--fail-on warn|fail]
+```
+
+`--manifest-file <local.yaml>` on `validate`, `scan` and `reach` reads the manifest
+from outside the tree, for a repository that has not added it yet. `scan` and `reach`
+need only `guidance`; given neither a manifest in the tree nor `--manifest-file`, they
+check the default globs `**/AGENTS.md`, `**/CLAUDE.md`, `.github/copilot-instructions.md`
+and `.github/instructions/*.md`, and say so on stderr. There `scan` also checks the
+Markdown files Claude Code loads with them, which `repo budget` lists as `rule` and
+`import` for the `claude-code` profile: `.claude/rules/**/*.md` and the files a CLAUDE.md
+`@` import chain reaches. It also checks a committed `CLAUDE.local.md` that nothing imports (a gitignored one is not
+in the tree), because Claude Code loads it with the project's guidance. Every rule file is checked, loaded or not:
+a rule whose `paths` pattern is invalid is counted lazy by `repo budget`, and a stale path in it is still stale.
+A rule the tree cannot list (a link to the rules directory, a root `.claude` link, a submodule at `.claude` or under
+`.claude/rules`, a dangling link) makes the scan `incomplete`. They are named by path, so a tree without them gets no warning.
+
+### Check a task and run a comparison
+
+For the workspace and container requirements, see §3 and §1.1. The grader emits `repo_grade.v1` (§4.2). Run the self-check (§4.3) before starting agent runs.
+
+```bash
+python cli.py eval check <source> --manifest <path> [--task <id>] [--warm] [--allow-unsupported]
+python cli.py repo run <source> --manifest <path> --arm guidance:raw --model <id> --reps N --name NAME \
+    --agent-network host
+python cli.py repo report <out>/<batch>
+python cli.py repo compare <out>/<batch> --baseline guidance:none
+```
+
+Not implemented yet: the egress proxy (§2), so a task with `egress` is refused
+and an agent reaches its model only through an explicit `--agent-network`;
+running the `static` entry point; the regrade sample of §4.2; and the split
+by base date against a model's cutoff. See [Running](#9-running) for current execution limits.
