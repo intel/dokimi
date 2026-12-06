@@ -159,10 +159,13 @@ def _suite_pin(suite) -> dict[str, Any]:
 def _require_grade(content: Path, manifest: RepoManifest, ids: list[str] | None) -> None:
     """Refuse the selected tasks when one needs ``entry_points.grade`` and the manifest has none."""
     from dokimi.repos.manifest import ManifestError, TaskSummary, grade_problems
+    from dokimi.repos.errors import TaskPathEscapeError
     from dokimi.repos.workspace import PrepError, load_tasks
 
     try:
         tasks = load_tasks(content, manifest, ids)
+    except TaskPathEscapeError as exc:
+        raise InputError(str(exc)) from exc
     except (OSError, ValueError, PrepError):
         return  # reported where the run loads its tasks
     graders = [(t.id, str(t.raw.get("grader") or "") if isinstance(t.raw, dict) else "") for t in tasks]
@@ -174,10 +177,13 @@ def _require_grade(content: Path, manifest: RepoManifest, ids: list[str] | None)
 def _uses_builtin_graders(content: Path, manifest: RepoManifest) -> bool:
     """Whether a task of the exported eval dir names a ``dokimi:`` grader; an unreadable task.json counts."""
     from dokimi.repos.graders import builtin_name
+    from dokimi.repos.errors import TaskPathEscapeError
     from dokimi.repos.workspace import PrepError, load_tasks
 
     try:
         tasks = load_tasks(content, manifest, check_keys=False)
+    except TaskPathEscapeError:
+        raise
     except (OSError, ValueError, PrepError):  # PrepError: a task.json that is not JSON or nested too deeply (#975)
         return True
     return any(isinstance(t.raw, dict) and builtin_name(t.raw.get("grader")) is not None for t in tasks)
