@@ -288,6 +288,31 @@ def test_select_docs_lists_the_directory_a_literal_link_in_an_excluded_one_leads
         select_docs(root, {"include": include, "exclude": exclude, "min_docs": 1})
 
 
+def test_select_docs_reads_a_bracket_class_that_starts_with_a_closing_bracket_as_fnmatch_does(tmp_path: Path):
+    root = _docs(tmp_path)
+    (root / "README.md").write_text("readme", encoding="utf-8")
+    include = ["README.md", "docs/[]x]*.md"]
+    (root / "docs/x.md").write_text("x", encoding="utf-8")
+    assert _names(root, include, ["docs/*x]*.md"]) == ["README.md", "x.md"]
+    with unlistable(root / "docs"), pytest.raises(DocSelectionError, match=r"cannot list .*docs"):
+        select_docs(root, {"include": include, "exclude": ["docs/*x]*.md"], "min_docs": 1})
+
+
+def test_select_docs_lists_a_directory_a_link_below_an_excluded_one_leads_to(tmp_path: Path):
+    root = _docs(tmp_path)
+    (root / "README.md").write_text("readme", encoding="utf-8")
+    (root / "shared/locked").mkdir(parents=True)
+    (root / "shared/locked/a.md").write_text("a", encoding="utf-8")
+    _link(root / "docs/sub/alias", root / "shared/locked")
+    include = ["README.md", "docs/*/alias/*.md"]
+    assert _names(root, include, ["docs/*.md"]) == ["README.md", "a.md"]
+    with unlistable(root / "shared/locked"), pytest.raises(DocSelectionError, match=r"cannot list .*docs/sub/alias"):
+        select_docs(root, {"include": include, "exclude": ["docs/*.md"], "min_docs": 1})
+    include = ["README.md", "docs/*/*/*.md"]
+    with unlistable(root / "shared/locked"), pytest.raises(DocSelectionError, match=r"cannot list .*docs/sub/alias"):
+        select_docs(root, {"include": include, "exclude": ["docs/sub/**"], "min_docs": 1})
+
+
 def _link(path: Path, target: Path) -> None:
     try:
         path.symlink_to(target, target_is_directory=True)
