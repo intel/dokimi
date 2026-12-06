@@ -10,6 +10,7 @@ import re
 import pytest
 from markdown_it import MarkdownIt
 
+from dokimi.report.fmt import cell
 from dokimi.report.generator import ReportGenerator
 
 _UNESCAPED_PIPE = re.compile(r"(?<!\\)(?:\\\\)*\|")
@@ -135,3 +136,7 @@ def test_diagnosis_summary_escapes_description(monkeypatch: pytest.MonkeyPatch):
     lines = generator._md_failures({"counts": {EMPTY_RETRIEVAL: 1}, "total": 2})
 
     assert r"| 🔴 Empty retrieval | 1 | 50% | First\|second Next |" in lines
+
+
+def test_cell_keeps_a_stray_backtick_after_a_code_span():
+    assert cell(r"`a\|b` `") == r"`a\\|b` `"
