@@ -378,13 +378,3 @@ def _skipped(reason: str) -> str:
     return (f"the bundled-file check did not count: {reason}; a name the search cannot see may be the one "
             "a script relies on")
 
-
-def unreferenced_message(
-    skill_path: Path,
-    links: Iterable[Optional[str]],
-    *,
-    at_root: bool,
-    doc_links: Callable[[str], Iterable[Optional[str]]],
-) -> Optional[str]:
-    """The ``bundle-file-unreferenced`` message only; see :func:`unreferenced_check`."""
-    return unreferenced_check(skill_path, links, at_root=at_root, doc_links=doc_links)[0]

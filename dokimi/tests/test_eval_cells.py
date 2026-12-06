@@ -12,7 +12,6 @@ import pytest
 from dokimi.eval.cells import (
     Cell,
     CrossCellDeltaError,
-    group_by_cell,
     is_known_harness,
     load_matrix_cells,
     safe_delta,
@@ -81,22 +80,6 @@ def test_safe_delta_refuses_across_plugin_sets():
     baseline = {"model": "m", "harness": "agent", "plugin_set": "none"}
     with pytest.raises(CrossCellDeltaError):
         safe_delta(treated, baseline, 4.2, 3.8)
-
-
-def test_group_by_cell():
-    rows = [
-        {"model": "a", "harness": "single-shot"},
-        {"model": "a", "harness": "single-shot"},
-        {"model": "a", "harness": "agent"},
-        {"model": "b", "harness": "agent"},
-    ]
-    grouped = group_by_cell(rows)
-    assert set(grouped.keys()) == {
-        "a|single-shot|none",
-        "a|agent|none",
-        "b|agent|none",
-    }
-    assert len(grouped["a|single-shot|none"]) == 2
 
 
 def test_load_matrix_cells_accepts_matrix_block(tmp_path):

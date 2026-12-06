@@ -14,7 +14,6 @@ from dokimi.commands.novelty_routing_report import print_attractors
 from dokimi.novelty.all_vs_all import (
     all_vs_all,
     check_acceptable,
-    load_queries_by_skill,
     load_queries_with_acceptable,
 )
 from dokimi.novelty.client import LLMClient
@@ -55,7 +54,7 @@ def test_a_file_mixes_strings_and_objects_and_the_query_lists_read_as_before(tmp
     queries, acceptable = load_queries_with_acceptable(path)
     assert queries == {"linux-perf": ["profile my binary with perf", "my slow program needs advice",
                                       "zzz qqq"], "db-tuner": ["tune a database query"]}
-    assert load_queries_by_skill(path) == queries
+    assert load_queries_with_acceptable(path)[0] == queries
     # the gold named as its own alternative is dropped, a repeat is kept once, a blank query goes
     assert acceptable == {"linux-perf": {"my slow program needs advice": ["hub"]}}
 

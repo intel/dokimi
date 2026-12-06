@@ -50,21 +50,6 @@ Acceptable = dict[str, dict[str, list[str]]]
 _QUERY_KEYS = {"query", "acceptable"}
 
 
-def load_queries_by_skill(path: str) -> dict[str, list[str]]:
-    """Queries per skill, from a JSON object ``{"<skill name>": ["request", ...]}``.
-
-    Each request is one the named skill should be selected for, written independently of
-    it. Blank requests are dropped, and a skill left with none is dropped with them. A
-    request may also be an object with acceptable alternatives (see
-    :func:`load_queries_with_acceptable`); this returns its ``query`` only.
-
-    Raises:
-        RoutingInputError: The file is not JSON, is nested too deeply, is not an object,
-            names a skill twice, or a value is not a list of strings or query objects.
-    """
-    return load_queries_with_acceptable(path)[0]
-
-
 def _query_item(path: str, skill: str, item: object) -> tuple[str, list[str]]:
     """The request and the acceptable names of one list item: a string or a query object."""
     if isinstance(item, str):

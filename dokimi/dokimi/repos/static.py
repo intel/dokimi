@@ -27,10 +27,3 @@ def status_class(status: str) -> str:
     """``ok``, ``unresolved`` or ``fail``: the part of ``status`` before the first ``_``."""
     return status.split("_", 1)[0]
 
-
-def static_counts(doc: dict[str, Any]) -> dict[str, int]:
-    """Claims per status class, for a document that passed :func:`check_static`."""
-    counts = dict.fromkeys(STATUS_CLASSES, 0)
-    for claim in doc["claims"]:
-        counts[status_class(claim["status"])] += 1
-    return counts

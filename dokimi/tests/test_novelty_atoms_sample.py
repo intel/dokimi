@@ -407,17 +407,17 @@ def test_shorten_warns_on_an_older_capped_atoms_file_only(
 
 
 def test_the_sample_key_not_its_value_marks_a_file_this_version_wrote():
-    from dokimi.commands.novelty_atoms_file import holds_only_a_capped_sample
+    from dokimi.commands.novelty_atoms_file import _capped_sample
 
     sampled = {"atoms": 2, "of": 6, "rule": "cap-spread"}
-    assert holds_only_a_capped_sample({"cap": 2, "extraction": {"sampled": sampled}})
-    assert not holds_only_a_capped_sample(
-        {"cap": 2, "extraction": {"sampled": sampled}, "sampled_atom_ids": None})
-    assert not holds_only_a_capped_sample({"cap": None, "extraction": {"sampled": None}})
+    assert _capped_sample({"cap": 2, "extraction": {"sampled": sampled}}) is not None
+    assert _capped_sample(
+        {"cap": 2, "extraction": {"sampled": sampled}, "sampled_atom_ids": None}) is None
+    assert _capped_sample({"cap": None, "extraction": {"sampled": None}}) is None
     # Any `reached` object means a binding document-order cap, even one at the last span.
     reached = {"last_span": "s0002", "spans": 2, "of": 2, "tokens_share": 1.0}
-    assert holds_only_a_capped_sample({"cap": 1, "extraction": {"reached": reached}})
-    assert not holds_only_a_capped_sample({"cap": 1, "extraction": {"reached": None}})
+    assert _capped_sample({"cap": 1, "extraction": {"reached": reached}}) is not None
+    assert _capped_sample({"cap": 1, "extraction": {"reached": None}}) is None
 
 
 @pytest.mark.parametrize("n_atoms, warns", [(3, True), (2, False)],
@@ -425,17 +425,17 @@ def test_the_sample_key_not_its_value_marks_a_file_this_version_wrote():
 def test_a_capped_file_from_before_reached_warns_that_it_may_hold_only_its_sample(
         capsys, n_atoms, warns):
     """Before `extraction.reached` (#299) a document-order cap stopped at exactly `cap` atoms."""
-    from dokimi.commands.novelty_atoms_file import holds_only_a_capped_sample, warn_capped_sample
+    from dokimi.commands.novelty_atoms_file import _capped_sample, warn_capped_sample
 
     saved = {"cap": 3, "atoms": [{"id": f"a{i}"} for i in range(n_atoms)],
              "extraction": {"batches": 2}}
-    assert holds_only_a_capped_sample(saved) is warns
+    assert (_capped_sample(saved) is not None) is warns
     warn_capped_sample(saved, "atoms.json")
     holds = ("it may hold only the atoms its run probed (it records no `extraction.reached`, so "
              "whether its cap bound is unknown)")
     assert (f"WARNING: atoms.json {_old_capped_warning(holds)}" in capsys.readouterr().err) is warns
     # A file after #299 records `reached: null` when its cap did not bind: no warning.
-    assert not holds_only_a_capped_sample(dict(saved, extraction={"reached": None}))
+    assert _capped_sample(dict(saved, extraction={"reached": None})) is None
 
 
 @pytest.mark.parametrize("before_371", [True, False], ids=["older-capped-file", "this-version"])
