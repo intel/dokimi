@@ -43,14 +43,16 @@ def _mention(name: str) -> str:
     ``docs/pdf``) is no mention. A single word (``pdf``) and a spaced phrase (``brand
     guidelines``) are otherwise just words of the task. Whole words only.
     """
-    def core(variants: list[str], sep: str = r"[\s_-]+") -> str:
+    def core(variants: list[str], sep: str = r"[\s_-]+", guard: str = "") -> str:
         alts = "|".join(re.escape(v).replace(r"\ ", sep) for v in variants)
-        return rf"{_QUOTE}(?<![\w-])(?:{alts})(?![\w-]){_QUOTE}"
+        return rf"{_QUOTE}{guard}(?<![\w-])(?:{alts})(?![\w-]){_QUOTE}"
 
     every = core(_variants(name))
     # A sigil starts a token: ``https://x.org/pdf``, ``docs/pdf`` and ``/pdf/a.md`` are paths.
     sigil = rf"{_QUOTE}(?<![\w/.:~\\-])[$/@]{every}(?![/\\]|\.\w)"
-    marked = rf"(?:{sigil}(?:{_SKILL_WORD})?|{every}{_SKILL_WORD})"
+    # ``Open https://x.org/pdf skill docs``: the name ends a path, so ``skill`` after it is no suffix.
+    unpathed = core(_variants(name), guard=r"(?<![/\\.:~])")
+    marked = rf"(?:{sigil}(?:{_SKILL_WORD})?|{unpathed}{_SKILL_WORD})"
     if re.search(r"[_-]", name):  # ``my-skill``, ``my_skill``: a bare mention too, unlike ``my skill``
         joined = core(_variants(name), r"[_-]+")
         bare = rf"{_QUOTE}(?<![\w/.:~\\-])[$/@]{joined}(?![/\\]|\.\w)|{_QUOTE}(?<![/\\.:~$@]){joined}(?![/\\]|\.\w)"

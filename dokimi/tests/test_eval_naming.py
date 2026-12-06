@@ -274,6 +274,9 @@ def test_strip_keeps_a_git_revision_range_inside_the_task():
     ("pdf", "Open /pdf/readme.md and summarize it."),
     ("my-skill", "Open https://example.org/my-skill and summarize it."),
     ("my-skill", "Read src/my-skill/run.py and explain it."),
+    ("pdf", "Open https://example.org/pdf skill documentation."),
+    ("pdf", 'Open "docs/pdf" skill notes and list them.'),
+    ("my-skill", "Open docs/my-skill skill notes and list them."),
 ])
 def test_a_path_or_url_is_not_a_mention_and_is_left_alone(name, prompt):
     assert not names_skill(prompt, name)
