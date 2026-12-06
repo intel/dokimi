@@ -89,6 +89,8 @@ Reads the GitHub repo (README, issues, API patterns), generates 5–8 user
 personas via LLM, and writes `personas/oneTBB.json`. Each persona has `id`,
 `name`, `description`, `skill_level`, `concerns`, and `typical_questions`.
 Add `--dry-run` to price the call first (it reads the repo and calls no model); `--max-usd X` makes the call only if its estimate is within X, else it exits 3.
+Add `--json` for one `cli_output.v1` document on stdout. `data` holds the persona count on success or the
+estimate for a dry run or a pre-call refusal.
 
 Review and approve:
 

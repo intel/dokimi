@@ -11,8 +11,9 @@ import json
 import os
 import sys
 import time
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, NoReturn
+from typing import Callable
 
 from dokimi.cli_model_ref import add_model_flag
 from dokimi import cli_flags
@@ -93,6 +94,34 @@ def _print_skipped(skipped: dict, n_groups: int) -> None:
         print(f"  {factor}: skipped for {len(ids)} of {n_groups} groups ({', '.join(ids)})")
 
 
+@dataclass
+class _PreferenceResult:
+    """The measured data, published artifact paths and command exit."""
+
+    data: dict
+    payload: dict | None = None
+    artifacts: dict[str, str] = field(default_factory=dict)
+    exit_code: int = 0
+    reason: str | None = None
+    write_error: Exception | None = None
+
+    def save(self, path: str, *, key: str = "out") -> None:
+        from dokimi.artifacts import ArtifactValidationError, save_artifact
+
+        try:
+            written = save_artifact("tool_preference", self.data, path)
+        except (OSError, ValueError) as exc:
+            self.write_error = exc
+            if isinstance(exc, ArtifactValidationError):
+                self.exit_code, self.reason = EXIT_FAILURE, f"tool_preference artifact rejected: {exc}"
+            else:
+                self.exit_code, self.reason = EXIT_USAGE, f"cannot write {path}: {exc}"
+            raise  # the run directory records the write error as its failure reason
+        if key == "out":
+            self.payload = written
+        self.artifacts[key] = path
+
+
 def _write_items(path: str, items: list) -> None:
     """Write the probe items to ``path``, or exit 2 naming it when it cannot be written."""
     from dokimi.process_io import checked_json_text
@@ -100,38 +129,7 @@ def _write_items(path: str, items: list) -> None:
     try:
         Path(path).write_text(checked_json_text(json.dumps(items, indent=1)), encoding="utf-8")
     except (OSError, ValueError) as exc:  # a ValueError is two equal keys once read back (#1163)
-        print(f"Error: cannot write --items-out {path}: {exc}", file=sys.stderr)
-        raise SystemExit(EXIT_USAGE) from None
-
-
-def _save_result(data: dict, path: str) -> None:
-    """Save the tool_preference artifact to ``path``. An unwritable path exits 2 naming it; a payload
-    the schema rejects exits 1."""
-    from dokimi.artifacts import ArtifactValidationError
-
-    try:
-        _write_result(data, path)
-    except ArtifactValidationError as exc:
-        _rejected(exc)
-
-
-def _write_result(data: dict, path: str) -> None:
-    """Save the tool_preference artifact to ``path``. An unwritable path exits 2 naming it; a payload the
-    schema rejects raises :class:`~dokimi.artifacts.ArtifactValidationError`."""
-    from dokimi.artifacts import ArtifactValidationError, save_artifact
-
-    try:
-        save_artifact("tool_preference", data, path)
-    except ArtifactValidationError:  # the path was writable; the payload failed the schema
-        raise
-    except (OSError, ValueError) as exc:  # unwritable path, including an empty one (pathlib ValueError)
-        print(f"Error: cannot write {path}: {exc}", file=sys.stderr)
-        raise SystemExit(EXIT_USAGE) from None
-
-
-def _rejected(exc: Exception) -> NoReturn:
-    print(f"Error: tool_preference artifact rejected: {exc}", file=sys.stderr)
-    raise SystemExit(EXIT_FAILURE) from None
+        raise InputError(f"cannot write --items-out {path}: {exc}") from exc
 
 
 def _check_out_json_writable(path: str) -> None:
@@ -155,35 +153,43 @@ def _check_out_json_writable(path: str) -> None:
             pass
         tmp.unlink()
     except (OSError, ValueError) as exc:
-        print(f"Error: cannot write {path}: {exc}", file=sys.stderr)
-        raise SystemExit(EXIT_USAGE) from None
+        raise InputError(f"cannot write {path}: {exc}") from exc
 
 
-def cmd_tools_preference(args: argparse.Namespace) -> None:
-    doc, factors, items = _expand(args)
+def _preference(args: argparse.Namespace) -> _PreferenceResult:
+    doc, factors, items, pairs = _expand(args)
     _refuse_files_in_a_run(args)
     if args.items_out:
         _write_items(args.items_out, items)
         print(f"items -> {args.items_out}")
     if args.dry_run:
-        return
+        return _PreferenceResult({"dry_run": True, "groups": len(doc["groups"]), "items": len(items),
+                                  "pairs": pairs, "controls": len(items) - pairs, "reps": args.reps,
+                                  "calls": len(items) * args.reps, "factors": factors})
     if not args.model:
         raise InputError("--model is required unless --dry-run")
     out = args.out_json if args.out_json is not None or args.out_dir is not None else DEFAULT_OUT
     if out is not None:
         _check_out_json_writable(out)
     if args.out_dir is None:
-        data = _probe(args, doc, items, factors)
-        where = out
+        result = _PreferenceResult(_probe(args, doc, items, factors))
     else:
-        data, where = _probe_in_run(args, doc, items, factors)
-    if out is not None:
-        _save_result(data, out)  # without --out-dir the artifact itself; with it, a copy outside the run
-    _report(args, data, where, also=out if out != where else None)
+        result = _probe_in_run(args, doc, items, factors)
+    if result.write_error is None and out is not None:
+        try:
+            result.save(out, key="copy" if args.out_dir is not None else "out")
+        except (OSError, ValueError):
+            pass  # result.save retained the cause and charged usage
+    if result.write_error is not None:
+        print(f"Error: {result.reason}", file=sys.stderr)
+    else:
+        result.exit_code, result.reason = _report(args, result.data, result.artifacts["out"],
+                                                 also=result.artifacts.get("copy"))
+    return result
 
 
-def _expand(args: argparse.Namespace) -> tuple[dict, list, list]:
-    """The groups document, the factors and the items of --groups and --factors, with their counts printed."""
+def _expand(args: argparse.Namespace) -> tuple[dict, list, list, int]:
+    """Return the groups document, factors, items and number of pair items, with the counts printed."""
     from dokimi import tool_preference as tp
 
     data = read_json_input(args.groups, flag="--groups")  # InputError names the file
@@ -201,7 +207,7 @@ def _expand(args: argparse.Namespace) -> tuple[dict, list, list]:
           f" x {args.reps} reps = {len(items) * args.reps} calls"
           + (f", stopping at ${args.max_usd:g}" if args.max_usd else ""))
     _print_skipped(tp.skipped_factors(doc, factors), len(doc["groups"]))
-    return doc, factors, items
+    return doc, factors, items, n_pair
 
 
 def _probe(args: argparse.Namespace, doc: dict, items: list, factors: list,
@@ -227,17 +233,17 @@ def _probe(args: argparse.Namespace, doc: dict, items: list, factors: list,
     return payload(results)
 
 
-def _probe_in_run(args: argparse.Namespace, doc: dict, items: list, factors: list) -> tuple[dict, str]:
+def _probe_in_run(args: argparse.Namespace, doc: dict, items: list, factors: list) -> _PreferenceResult:
     """The probe in its run directory, ``--out-dir`` (docs/run-directories.md): its plan, a result.v1 status
     per call as it ends, the tool_preference.v1 artifact; a --max-usd stop ends the run ``incomplete`` with
-    its reason. The document and where it was saved."""
+    its reason. Returns the measured data and the saved artifact or write error."""
     from dokimi import tool_preference as tp
-    from dokimi.artifacts import ArtifactValidationError
     from dokimi.runs.rundir import open_run
     from dokimi.runs.scan import runs_root
     from dokimi.spend import SpendCapReached
 
     by_id = {i["id"]: i for i in items}
+    result = None
     try:
         with open_run(runs_root().path, out_dir=args.out_dir) as run:
             run.write_plan(tp.plan(items, model=args.model, reps=args.reps, max_cost_usd=args.max_usd))
@@ -245,15 +251,18 @@ def _probe_in_run(args: argparse.Namespace, doc: dict, items: list, factors: lis
             data = _probe(args, doc, items, factors,
                           on_result=lambda r: tp.record_result(run, by_id[r["item_id"]], r, args.model),
                           on_stop=lambda partial: _keep_stopped(partial, where))
-            _write_result(data, where)  # a rejected payload ends the run failed, not by its cells
+            result = _PreferenceResult(data)
+            result.save(where)
             stop = _budget_stop(args, data)
             if stop is not None:  # rundir records this stop's reason in run.json; _report exits 3
                 raise SpendCapReached(stop[1], reason=stop[0])
     except SpendCapReached:
-        pass
-    except ArtifactValidationError as exc:
-        _rejected(exc)
-    return data, where
+        if result is None:
+            raise
+    except (OSError, ValueError) as exc:
+        if result is None or result.write_error is not exc:
+            raise
+    return result
 
 
 def _keep_stopped(data: dict, path: str) -> None:
@@ -280,8 +289,8 @@ def _budget_stop(args: argparse.Namespace, data: dict) -> tuple[str, str] | None
     return "no_price", "a call came back with no price, so --max-usd cannot be enforced"
 
 
-def _report(args: argparse.Namespace, data: dict, where: str, *, also: str | None) -> None:
-    """Print the summary and the cost; exit 1 when every call failed, 3 when --max-usd left calls unrun."""
+def _report(args: argparse.Namespace, data: dict, where: str, *, also: str | None) -> tuple[int, str | None]:
+    """Print the summary and cost and return the exit code and reason."""
     _print_summary(data["summary"])
     u = data["usage"]
     results = data["results"]
@@ -292,14 +301,48 @@ def _report(args: argparse.Namespace, data: dict, where: str, *, also: str | Non
               f"toward --max-usd", file=sys.stderr)
     if data["summary"]["n_calls"] and data["summary"]["n_errors"] == data["summary"]["n_calls"]:
         first = next(r["error"] for r in results if r["error"])
-        print(f"Error: all {len(results)} call(s) failed ({first}); see results[].error in {where}",
-              file=sys.stderr)
-        raise SystemExit(EXIT_FAILURE)  # a runtime failure: every model call failed (docs/quickstart.md)
+        message = f"all {len(results)} call(s) failed ({first}); see results[].error in {where}"
+        print(f"Error: {message}", file=sys.stderr)
+        return EXIT_FAILURE, message
     stop = _budget_stop(args, data)
     if stop is not None:
         print(f"Error: {stop[1]}; {data['summary']['n_skipped']} of {len(results)} call(s) not run, "
               f"the summary covers the rest. See {where}", file=sys.stderr)
-        raise SystemExit(EXIT_INCONCLUSIVE)  # the documented "run incomplete" exit (docs/quickstart.md), not a usage refusal
+        return EXIT_INCONCLUSIVE, stop[1]
+    return 0, None
+
+
+def _emit_preference(args: argparse.Namespace, result: _PreferenceResult) -> None:
+    """Print the dry-run counts or the outcome, with every artifact that was written."""
+    from dokimi import cli_output
+
+    kind = "tools preference"
+    if args.dry_run:
+        cli_output.emit_estimate(kind, result.data, cap_usd=args.max_usd, written=args.items_out)
+        return
+    usage = result.data["usage"]
+    cost = cli_output.cost_of(spent_usd=usage["cost_usd"], calls=usage["n_calls"], cap_usd=args.max_usd,
+                              priced=usage["cost_known_calls"] == usage["n_calls"] if usage["n_calls"] else None)
+    status = {0: "complete", EXIT_INCONCLUSIVE: "budget_stopped"}.get(result.exit_code, "failed")
+    limits = [{"code": "max_usd", "text": result.reason}] if result.exit_code == EXIT_INCONCLUSIVE else []
+    error = None
+    if result.exit_code == EXIT_USAGE and result.reason is not None:
+        error = cli_output.error_object("input", result.reason)
+    cli_output.emit_leaf(kind, result.payload, status=status, reason=result.reason, error=error,
+                         cost=cost, limits=limits, artifacts=result.artifacts or None)
+
+
+def cmd_tools_preference(args: argparse.Namespace) -> None:
+    if not args.json:
+        result = _preference(args)
+    else:
+        from dokimi import cli_output
+
+        with cli_output.quiet_stdout():
+            result = _preference(args)
+        _emit_preference(args, result)
+    if result.exit_code:
+        raise SystemExit(result.exit_code)
 
 
 def _refuse_files_in_a_run(args: argparse.Namespace) -> None:
@@ -366,4 +409,7 @@ def register(sub: argparse._SubParsersAction, positive_int) -> None:
                         help="Also write the expanded items (messages + tools per item) here")
     pref_p.add_argument("--dry-run", action="store_true", dest="dry_run",
                         help="Build and count the items; call nothing")
-    pref_p.set_defaults(func=cmd_tools_preference)
+    pref_p.add_argument("--json", action="store_true",
+                        help="Print cli_output.v1 on stdout (the tool_preference.v1 payload under data; the item "
+                             "counts under a dry run)")
+    pref_p.set_defaults(func=cmd_tools_preference, emits_cli_output=True, cli_kind="tools preference", input_help_next=True)

@@ -273,6 +273,8 @@ class _LeafParser(argparse.ArgumentParser):
         # For the root, which reports extras before the leaf name; a group parser keeps its leaf's, the innermost.
         if not hasattr(ns, "_help_argv"):
             ns._help_argv = [*self.prog.split(), "--help"]
+        if not hasattr(ns, "_leaf_help_argv"):  # kept on the namespace: an input error's document names it in next
+            ns._leaf_help_argv = [*self.prog.split(), "--help"]
         # argparse reports these on the root parser, which knows no leaf: the document comes from here.
         if extras and self._defaults.get("emits_cli_output") and self._json_argv:
             self._print_usage_document(f"unrecognized arguments: {' '.join(extras)}")
@@ -430,8 +432,11 @@ def _exit_with_document(args: argparse.Namespace, code: str, message: str) -> No
     from dokimi import cli_output
 
     kind = getattr(args, "cli_kind", args.cmd)  # a group leaf names itself, e.g. "runs list"
-    cli_output.emit(cli_output.error_document(kind, code, message, run_id=cli_output.current_run_id(),
-                                              reason=message))
+    doc = cli_output.error_document(kind, code, message, run_id=cli_output.current_run_id(), reason=message)
+    help_argv = getattr(args, "_leaf_help_argv", None)
+    if code == "input" and help_argv and getattr(args, "input_help_next", False):  # opt-in per leaf (#94 F2)
+        doc["next"] = [cli_output.free_step(help_argv, "Show the accepted syntax of this command.")]
+    cli_output.emit(doc)
     sys.exit(cli_output.EXIT_OF_ERROR[code])
 
 
@@ -468,7 +473,7 @@ def main() -> None:
         run_id()  # a malformed DOKIMI_RUN_ID stops here, not at the first save after paid calls
         args.func(args)
     except (InputError, llm_cli.SamplingError) as exc:  # bad input, not a bug: no traceback
-        if _emits_cli_output(args):
+        if _emits_cli_output(args) and not cli_output.printed():  # a leaf that printed its own document keeps it
             _exit_with_document(args, "input", str(exc) or type(exc).__name__)
         print(f"Error: {exc}", file=sys.stderr)
         # 2 is the one code for bad input: 1 is the verdict of `eval judge validate` and of the
