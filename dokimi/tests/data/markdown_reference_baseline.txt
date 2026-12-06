@@ -1,0 +1,414 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+# Known differences between three Markdown readers and markdown-it-py (tests/test_markdown_reference.py, issue #1672).
+#
+# One row per discrepancy: `reader | document | place | kind`. The document is an id of tests/markdown_constructs.py;
+# the place is the 1-based line of the document, or the heading text for not-a-heading-offered. The list only shrinks:
+# a row whose discrepancy is gone fails the test, which names the row to delete. A discrepancy with no row fails it
+# too: fix the reader, or, where dokimi differs from CommonMark by design, add the row with a reviewer's say
+# (it changes BASELINE_ROWS and BASELINE_DIGEST in tests/markdown_reference.py).
+# Rows are ordered by reader, kind, then place (the container, `indent`, `pair`), so a group can be triaged at once.
+
+# novelty.routing.headings_as_queries | h2-h3-missed | top: 2 rows
+novelty.routing.headings_as_queries | top:setext2 | 1 | h2-h3-missed
+novelty.routing.headings_as_queries | top:setext2_two_lines | 1 | h2-h3-missed
+
+# novelty.routing.headings_as_queries | h2-h3-missed | quote: 5 rows
+novelty.routing.headings_as_queries | quote:atx2 | 1 | h2-h3-missed
+novelty.routing.headings_as_queries | quote:atx3 | 1 | h2-h3-missed
+novelty.routing.headings_as_queries | quote:atx_closed | 1 | h2-h3-missed
+novelty.routing.headings_as_queries | quote:setext2 | 1 | h2-h3-missed
+novelty.routing.headings_as_queries | quote:setext2_two_lines | 1 | h2-h3-missed
+
+# novelty.routing.headings_as_queries | h2-h3-missed | bullet: 5 rows
+novelty.routing.headings_as_queries | bullet:atx2 | 1 | h2-h3-missed
+novelty.routing.headings_as_queries | bullet:atx3 | 1 | h2-h3-missed
+novelty.routing.headings_as_queries | bullet:atx_closed | 1 | h2-h3-missed
+novelty.routing.headings_as_queries | bullet:setext2 | 1 | h2-h3-missed
+novelty.routing.headings_as_queries | bullet:setext2_two_lines | 1 | h2-h3-missed
+
+# novelty.routing.headings_as_queries | h2-h3-missed | ordered: 5 rows
+novelty.routing.headings_as_queries | ordered:atx2 | 1 | h2-h3-missed
+novelty.routing.headings_as_queries | ordered:atx3 | 1 | h2-h3-missed
+novelty.routing.headings_as_queries | ordered:atx_closed | 1 | h2-h3-missed
+novelty.routing.headings_as_queries | ordered:setext2 | 1 | h2-h3-missed
+novelty.routing.headings_as_queries | ordered:setext2_two_lines | 1 | h2-h3-missed
+
+# novelty.routing.headings_as_queries | h2-h3-missed | bullet_after_paragraph: 5 rows
+novelty.routing.headings_as_queries | bullet_after_paragraph:atx2 | 3 | h2-h3-missed
+novelty.routing.headings_as_queries | bullet_after_paragraph:atx3 | 3 | h2-h3-missed
+novelty.routing.headings_as_queries | bullet_after_paragraph:atx_closed | 3 | h2-h3-missed
+novelty.routing.headings_as_queries | bullet_after_paragraph:setext2 | 3 | h2-h3-missed
+novelty.routing.headings_as_queries | bullet_after_paragraph:setext2_two_lines | 3 | h2-h3-missed
+
+# novelty.routing.headings_as_queries | h2-h3-missed | quote_in_bullet: 5 rows
+novelty.routing.headings_as_queries | quote_in_bullet:atx2 | 1 | h2-h3-missed
+novelty.routing.headings_as_queries | quote_in_bullet:atx3 | 1 | h2-h3-missed
+novelty.routing.headings_as_queries | quote_in_bullet:atx_closed | 1 | h2-h3-missed
+novelty.routing.headings_as_queries | quote_in_bullet:setext2 | 1 | h2-h3-missed
+novelty.routing.headings_as_queries | quote_in_bullet:setext2_two_lines | 1 | h2-h3-missed
+
+# novelty.routing.headings_as_queries | h2-h3-missed | indent: 15 rows
+novelty.routing.headings_as_queries | indent1:atx2 | 1 | h2-h3-missed
+novelty.routing.headings_as_queries | indent1:atx3 | 1 | h2-h3-missed
+novelty.routing.headings_as_queries | indent1:atx_closed | 1 | h2-h3-missed
+novelty.routing.headings_as_queries | indent1:setext2 | 1 | h2-h3-missed
+novelty.routing.headings_as_queries | indent1:setext2_two_lines | 1 | h2-h3-missed
+novelty.routing.headings_as_queries | indent2:atx2 | 1 | h2-h3-missed
+novelty.routing.headings_as_queries | indent2:atx3 | 1 | h2-h3-missed
+novelty.routing.headings_as_queries | indent2:atx_closed | 1 | h2-h3-missed
+novelty.routing.headings_as_queries | indent2:setext2 | 1 | h2-h3-missed
+novelty.routing.headings_as_queries | indent2:setext2_two_lines | 1 | h2-h3-missed
+novelty.routing.headings_as_queries | indent3:atx2 | 1 | h2-h3-missed
+novelty.routing.headings_as_queries | indent3:atx3 | 1 | h2-h3-missed
+novelty.routing.headings_as_queries | indent3:atx_closed | 1 | h2-h3-missed
+novelty.routing.headings_as_queries | indent3:setext2 | 1 | h2-h3-missed
+novelty.routing.headings_as_queries | indent3:setext2_two_lines | 1 | h2-h3-missed
+
+# novelty.routing.headings_as_queries | h2-h3-missed | pair: 39 rows
+novelty.routing.headings_as_queries | pair:fence3+setext2:adjacent | 5 | h2-h3-missed
+novelty.routing.headings_as_queries | pair:fence3+setext2:blank | 6 | h2-h3-missed
+novelty.routing.headings_as_queries | pair:fence_tilde+setext2:adjacent | 4 | h2-h3-missed
+novelty.routing.headings_as_queries | pair:fence_tilde+setext2:blank | 5 | h2-h3-missed
+novelty.routing.headings_as_queries | pair:html_comment_lines+setext2:adjacent | 4 | h2-h3-missed
+novelty.routing.headings_as_queries | pair:html_comment_lines+setext2:blank | 5 | h2-h3-missed
+novelty.routing.headings_as_queries | pair:html_div+setext2:blank | 5 | h2-h3-missed
+novelty.routing.headings_as_queries | pair:indented+setext2:adjacent | 3 | h2-h3-missed
+novelty.routing.headings_as_queries | pair:indented+setext2:blank | 4 | h2-h3-missed
+novelty.routing.headings_as_queries | pair:link_reference+setext2:adjacent | 2 | h2-h3-missed
+novelty.routing.headings_as_queries | pair:link_reference+setext2:blank | 3 | h2-h3-missed
+novelty.routing.headings_as_queries | pair:para+setext2:adjacent | 1 | h2-h3-missed
+novelty.routing.headings_as_queries | pair:para+setext2:blank | 3 | h2-h3-missed
+novelty.routing.headings_as_queries | pair:setext1+setext2:adjacent | 3 | h2-h3-missed
+novelty.routing.headings_as_queries | pair:setext1+setext2:blank | 4 | h2-h3-missed
+novelty.routing.headings_as_queries | pair:setext2+fence3:adjacent | 1 | h2-h3-missed
+novelty.routing.headings_as_queries | pair:setext2+fence3:blank | 1 | h2-h3-missed
+novelty.routing.headings_as_queries | pair:setext2+fence_tilde:adjacent | 1 | h2-h3-missed
+novelty.routing.headings_as_queries | pair:setext2+fence_tilde:blank | 1 | h2-h3-missed
+novelty.routing.headings_as_queries | pair:setext2+html_comment_lines:adjacent | 1 | h2-h3-missed
+novelty.routing.headings_as_queries | pair:setext2+html_comment_lines:blank | 1 | h2-h3-missed
+novelty.routing.headings_as_queries | pair:setext2+html_div:adjacent | 1 | h2-h3-missed
+novelty.routing.headings_as_queries | pair:setext2+html_div:blank | 1 | h2-h3-missed
+novelty.routing.headings_as_queries | pair:setext2+indented:adjacent | 1 | h2-h3-missed
+novelty.routing.headings_as_queries | pair:setext2+indented:blank | 1 | h2-h3-missed
+novelty.routing.headings_as_queries | pair:setext2+link_reference:adjacent | 1 | h2-h3-missed
+novelty.routing.headings_as_queries | pair:setext2+link_reference:blank | 1 | h2-h3-missed
+novelty.routing.headings_as_queries | pair:setext2+para:adjacent | 1 | h2-h3-missed
+novelty.routing.headings_as_queries | pair:setext2+para:blank | 1 | h2-h3-missed
+novelty.routing.headings_as_queries | pair:setext2+setext1:adjacent | 1 | h2-h3-missed
+novelty.routing.headings_as_queries | pair:setext2+setext1:blank | 1 | h2-h3-missed
+novelty.routing.headings_as_queries | pair:setext2+setext2:adjacent | 1 | h2-h3-missed
+novelty.routing.headings_as_queries | pair:setext2+setext2:adjacent | 3 | h2-h3-missed
+novelty.routing.headings_as_queries | pair:setext2+setext2:blank | 1 | h2-h3-missed
+novelty.routing.headings_as_queries | pair:setext2+setext2:blank | 4 | h2-h3-missed
+novelty.routing.headings_as_queries | pair:setext2+thematic_stars:adjacent | 1 | h2-h3-missed
+novelty.routing.headings_as_queries | pair:setext2+thematic_stars:blank | 1 | h2-h3-missed
+novelty.routing.headings_as_queries | pair:thematic_stars+setext2:adjacent | 2 | h2-h3-missed
+novelty.routing.headings_as_queries | pair:thematic_stars+setext2:blank | 3 | h2-h3-missed
+
+# novelty.routing.headings_as_queries | not-a-heading-offered | pair: 1 rows
+novelty.routing.headings_as_queries | pair:html_div+atx2:adjacent | Alpha beta | not-a-heading-offered
+
+# novelty.spans.segment | code-read-as-heading | bullet: 2 rows
+novelty.spans.segment | bullet:fence_holds_atx2 | 2 | code-read-as-heading
+novelty.spans.segment | bullet:fence_holds_heading | 2 | code-read-as-heading
+
+# novelty.spans.segment | code-read-as-heading | ordered: 2 rows
+novelty.spans.segment | ordered:fence_holds_atx2 | 2 | code-read-as-heading
+novelty.spans.segment | ordered:fence_holds_heading | 2 | code-read-as-heading
+
+# novelty.spans.segment | code-read-as-text | quote: 23 rows
+novelty.spans.segment | quote:fence3 | 2 | code-read-as-text
+novelty.spans.segment | quote:fence3 | 3 | code-read-as-text
+novelty.spans.segment | quote:fence3_info | 2 | code-read-as-text
+novelty.spans.segment | quote:fence4_holds_fence3 | 2 | code-read-as-text
+novelty.spans.segment | quote:fence4_holds_fence3 | 3 | code-read-as-text
+novelty.spans.segment | quote:fence4_holds_fence3 | 4 | code-read-as-text
+novelty.spans.segment | quote:fence5 | 2 | code-read-as-text
+novelty.spans.segment | quote:fence_closed_by_longer | 2 | code-read-as-text
+novelty.spans.segment | quote:fence_holds_atx2 | 2 | code-read-as-text
+novelty.spans.segment | quote:fence_holds_blank | 2 | code-read-as-text
+novelty.spans.segment | quote:fence_holds_blank | 3 | code-read-as-text
+novelty.spans.segment | quote:fence_holds_blank | 4 | code-read-as-text
+novelty.spans.segment | quote:fence_holds_heading | 2 | code-read-as-text
+novelty.spans.segment | quote:fence_tilde | 2 | code-read-as-text
+novelty.spans.segment | quote:fence_tilde_holds_backticks | 2 | code-read-as-text
+novelty.spans.segment | quote:fence_tilde_holds_backticks | 3 | code-read-as-text
+novelty.spans.segment | quote:fence_unclosed | 2 | code-read-as-text
+novelty.spans.segment | quote:fence_unclosed | 3 | code-read-as-text
+novelty.spans.segment | quote:indented | 1 | code-read-as-text
+novelty.spans.segment | quote:indented | 2 | code-read-as-text
+novelty.spans.segment | quote:indented_with_blank | 1 | code-read-as-text
+novelty.spans.segment | quote:indented_with_blank | 2 | code-read-as-text
+novelty.spans.segment | quote:indented_with_blank | 3 | code-read-as-text
+
+# novelty.spans.segment | code-read-as-text | bullet: 15 rows
+novelty.spans.segment | bullet:fence3 | 2 | code-read-as-text
+novelty.spans.segment | bullet:fence3 | 3 | code-read-as-text
+novelty.spans.segment | bullet:fence3_info | 2 | code-read-as-text
+novelty.spans.segment | bullet:fence4_holds_fence3 | 2 | code-read-as-text
+novelty.spans.segment | bullet:fence5 | 2 | code-read-as-text
+novelty.spans.segment | bullet:fence_closed_by_longer | 2 | code-read-as-text
+novelty.spans.segment | bullet:fence_holds_blank | 2 | code-read-as-text
+novelty.spans.segment | bullet:fence_holds_blank | 4 | code-read-as-text
+novelty.spans.segment | bullet:fence_tilde | 2 | code-read-as-text
+novelty.spans.segment | bullet:fence_unclosed | 2 | code-read-as-text
+novelty.spans.segment | bullet:fence_unclosed | 3 | code-read-as-text
+novelty.spans.segment | bullet:indented | 1 | code-read-as-text
+novelty.spans.segment | bullet:indented | 2 | code-read-as-text
+novelty.spans.segment | bullet:indented_with_blank | 1 | code-read-as-text
+novelty.spans.segment | bullet:indented_with_blank | 3 | code-read-as-text
+
+# novelty.spans.segment | code-read-as-text | ordered: 15 rows
+novelty.spans.segment | ordered:fence3 | 2 | code-read-as-text
+novelty.spans.segment | ordered:fence3 | 3 | code-read-as-text
+novelty.spans.segment | ordered:fence3_info | 2 | code-read-as-text
+novelty.spans.segment | ordered:fence4_holds_fence3 | 2 | code-read-as-text
+novelty.spans.segment | ordered:fence5 | 2 | code-read-as-text
+novelty.spans.segment | ordered:fence_closed_by_longer | 2 | code-read-as-text
+novelty.spans.segment | ordered:fence_holds_blank | 2 | code-read-as-text
+novelty.spans.segment | ordered:fence_holds_blank | 4 | code-read-as-text
+novelty.spans.segment | ordered:fence_tilde | 2 | code-read-as-text
+novelty.spans.segment | ordered:fence_unclosed | 2 | code-read-as-text
+novelty.spans.segment | ordered:fence_unclosed | 3 | code-read-as-text
+novelty.spans.segment | ordered:indented | 1 | code-read-as-text
+novelty.spans.segment | ordered:indented | 2 | code-read-as-text
+novelty.spans.segment | ordered:indented_with_blank | 1 | code-read-as-text
+novelty.spans.segment | ordered:indented_with_blank | 3 | code-read-as-text
+
+# novelty.spans.segment | code-read-as-text | bullet_after_paragraph: 4 rows
+novelty.spans.segment | bullet_after_paragraph:indented | 3 | code-read-as-text
+novelty.spans.segment | bullet_after_paragraph:indented | 4 | code-read-as-text
+novelty.spans.segment | bullet_after_paragraph:indented_with_blank | 3 | code-read-as-text
+novelty.spans.segment | bullet_after_paragraph:indented_with_blank | 5 | code-read-as-text
+
+# novelty.spans.segment | code-read-as-text | quote_in_bullet: 24 rows
+novelty.spans.segment | quote_in_bullet:fence3 | 2 | code-read-as-text
+novelty.spans.segment | quote_in_bullet:fence3 | 3 | code-read-as-text
+novelty.spans.segment | quote_in_bullet:fence3_info | 2 | code-read-as-text
+novelty.spans.segment | quote_in_bullet:fence4_holds_fence3 | 2 | code-read-as-text
+novelty.spans.segment | quote_in_bullet:fence4_holds_fence3 | 3 | code-read-as-text
+novelty.spans.segment | quote_in_bullet:fence4_holds_fence3 | 4 | code-read-as-text
+novelty.spans.segment | quote_in_bullet:fence5 | 2 | code-read-as-text
+novelty.spans.segment | quote_in_bullet:fence_closed_by_longer | 2 | code-read-as-text
+novelty.spans.segment | quote_in_bullet:fence_holds_atx2 | 2 | code-read-as-text
+novelty.spans.segment | quote_in_bullet:fence_holds_blank | 2 | code-read-as-text
+novelty.spans.segment | quote_in_bullet:fence_holds_blank | 3 | code-read-as-text
+novelty.spans.segment | quote_in_bullet:fence_holds_blank | 4 | code-read-as-text
+novelty.spans.segment | quote_in_bullet:fence_holds_heading | 2 | code-read-as-text
+novelty.spans.segment | quote_in_bullet:fence_tilde | 2 | code-read-as-text
+novelty.spans.segment | quote_in_bullet:fence_tilde_holds_backticks | 2 | code-read-as-text
+novelty.spans.segment | quote_in_bullet:fence_tilde_holds_backticks | 3 | code-read-as-text
+novelty.spans.segment | quote_in_bullet:fence_unclosed | 2 | code-read-as-text
+novelty.spans.segment | quote_in_bullet:fence_unclosed | 3 | code-read-as-text
+novelty.spans.segment | quote_in_bullet:indented | 1 | code-read-as-text
+novelty.spans.segment | quote_in_bullet:indented | 2 | code-read-as-text
+novelty.spans.segment | quote_in_bullet:indented_tab | 1 | code-read-as-text
+novelty.spans.segment | quote_in_bullet:indented_with_blank | 1 | code-read-as-text
+novelty.spans.segment | quote_in_bullet:indented_with_blank | 2 | code-read-as-text
+novelty.spans.segment | quote_in_bullet:indented_with_blank | 3 | code-read-as-text
+
+# novelty.spans.segment | code-read-as-text | indent: 3 rows
+novelty.spans.segment | indent1:indented_tab | 1 | code-read-as-text
+novelty.spans.segment | indent2:indented_tab | 1 | code-read-as-text
+novelty.spans.segment | indent3:indented_tab | 1 | code-read-as-text
+
+# novelty.spans.segment | code-read-as-text | pair: 6 rows
+novelty.spans.segment | pair:html_comment_lines+indented:adjacent | 4 | code-read-as-text
+novelty.spans.segment | pair:html_comment_lines+indented:adjacent | 5 | code-read-as-text
+novelty.spans.segment | pair:link_reference+indented:adjacent | 2 | code-read-as-text
+novelty.spans.segment | pair:link_reference+indented:adjacent | 3 | code-read-as-text
+novelty.spans.segment | pair:thematic_stars+indented:adjacent | 2 | code-read-as-text
+novelty.spans.segment | pair:thematic_stars+indented:adjacent | 3 | code-read-as-text
+
+# novelty.spans.segment | comment-read-as-text | quote: 5 rows
+novelty.spans.segment | quote:html_comment | 1 | comment-read-as-text
+novelty.spans.segment | quote:html_comment_lines | 1 | comment-read-as-text
+novelty.spans.segment | quote:html_comment_lines | 2 | comment-read-as-text
+novelty.spans.segment | quote:html_comment_lines | 3 | comment-read-as-text
+novelty.spans.segment | quote:html_comment_then_text | 1 | comment-read-as-text
+
+# novelty.spans.segment | comment-read-as-text | bullet: 5 rows
+novelty.spans.segment | bullet:html_comment | 1 | comment-read-as-text
+novelty.spans.segment | bullet:html_comment_lines | 1 | comment-read-as-text
+novelty.spans.segment | bullet:html_comment_lines | 2 | comment-read-as-text
+novelty.spans.segment | bullet:html_comment_lines | 3 | comment-read-as-text
+novelty.spans.segment | bullet:html_comment_then_text | 1 | comment-read-as-text
+
+# novelty.spans.segment | comment-read-as-text | ordered: 5 rows
+novelty.spans.segment | ordered:html_comment | 1 | comment-read-as-text
+novelty.spans.segment | ordered:html_comment_lines | 1 | comment-read-as-text
+novelty.spans.segment | ordered:html_comment_lines | 2 | comment-read-as-text
+novelty.spans.segment | ordered:html_comment_lines | 3 | comment-read-as-text
+novelty.spans.segment | ordered:html_comment_then_text | 1 | comment-read-as-text
+
+# novelty.spans.segment | comment-read-as-text | quote_in_bullet: 5 rows
+novelty.spans.segment | quote_in_bullet:html_comment | 1 | comment-read-as-text
+novelty.spans.segment | quote_in_bullet:html_comment_lines | 1 | comment-read-as-text
+novelty.spans.segment | quote_in_bullet:html_comment_lines | 2 | comment-read-as-text
+novelty.spans.segment | quote_in_bullet:html_comment_lines | 3 | comment-read-as-text
+novelty.spans.segment | quote_in_bullet:html_comment_then_text | 1 | comment-read-as-text
+
+# novelty.spans.segment | heading-read-as-text | quote: 9 rows
+novelty.spans.segment | quote:atx1 | 1 | heading-read-as-text
+novelty.spans.segment | quote:atx2 | 1 | heading-read-as-text
+novelty.spans.segment | quote:atx3 | 1 | heading-read-as-text
+novelty.spans.segment | quote:atx6 | 1 | heading-read-as-text
+novelty.spans.segment | quote:atx_closed | 1 | heading-read-as-text
+novelty.spans.segment | quote:setext1 | 1 | heading-read-as-text
+novelty.spans.segment | quote:setext1_one_char | 1 | heading-read-as-text
+novelty.spans.segment | quote:setext2 | 1 | heading-read-as-text
+novelty.spans.segment | quote:setext2_two_lines | 1 | heading-read-as-text
+
+# novelty.spans.segment | heading-read-as-text | bullet: 9 rows
+novelty.spans.segment | bullet:atx1 | 1 | heading-read-as-text
+novelty.spans.segment | bullet:atx2 | 1 | heading-read-as-text
+novelty.spans.segment | bullet:atx3 | 1 | heading-read-as-text
+novelty.spans.segment | bullet:atx6 | 1 | heading-read-as-text
+novelty.spans.segment | bullet:atx_closed | 1 | heading-read-as-text
+novelty.spans.segment | bullet:setext1 | 1 | heading-read-as-text
+novelty.spans.segment | bullet:setext1_one_char | 1 | heading-read-as-text
+novelty.spans.segment | bullet:setext2 | 1 | heading-read-as-text
+novelty.spans.segment | bullet:setext2_two_lines | 1 | heading-read-as-text
+
+# novelty.spans.segment | heading-read-as-text | ordered: 9 rows
+novelty.spans.segment | ordered:atx1 | 1 | heading-read-as-text
+novelty.spans.segment | ordered:atx2 | 1 | heading-read-as-text
+novelty.spans.segment | ordered:atx3 | 1 | heading-read-as-text
+novelty.spans.segment | ordered:atx6 | 1 | heading-read-as-text
+novelty.spans.segment | ordered:atx_closed | 1 | heading-read-as-text
+novelty.spans.segment | ordered:setext1 | 1 | heading-read-as-text
+novelty.spans.segment | ordered:setext1_one_char | 1 | heading-read-as-text
+novelty.spans.segment | ordered:setext2 | 1 | heading-read-as-text
+novelty.spans.segment | ordered:setext2_two_lines | 1 | heading-read-as-text
+
+# novelty.spans.segment | heading-read-as-text | quote_in_bullet: 9 rows
+novelty.spans.segment | quote_in_bullet:atx1 | 1 | heading-read-as-text
+novelty.spans.segment | quote_in_bullet:atx2 | 1 | heading-read-as-text
+novelty.spans.segment | quote_in_bullet:atx3 | 1 | heading-read-as-text
+novelty.spans.segment | quote_in_bullet:atx6 | 1 | heading-read-as-text
+novelty.spans.segment | quote_in_bullet:atx_closed | 1 | heading-read-as-text
+novelty.spans.segment | quote_in_bullet:setext1 | 1 | heading-read-as-text
+novelty.spans.segment | quote_in_bullet:setext1_one_char | 1 | heading-read-as-text
+novelty.spans.segment | quote_in_bullet:setext2 | 1 | heading-read-as-text
+novelty.spans.segment | quote_in_bullet:setext2_two_lines | 1 | heading-read-as-text
+
+# novelty.spans.segment | not-a-heading-read-as-heading | bullet: 2 rows
+novelty.spans.segment | bullet:fence_holds_atx2 | 2 | not-a-heading-read-as-heading
+novelty.spans.segment | bullet:fence_holds_heading | 2 | not-a-heading-read-as-heading
+
+# novelty.spans.segment | not-a-heading-read-as-heading | ordered: 2 rows
+novelty.spans.segment | ordered:fence_holds_atx2 | 2 | not-a-heading-read-as-heading
+novelty.spans.segment | ordered:fence_holds_heading | 2 | not-a-heading-read-as-heading
+
+# novelty.spans.segment | not-a-heading-read-as-heading | pair: 13 rows
+novelty.spans.segment | pair:html_div+atx2:adjacent | 4 | not-a-heading-read-as-heading
+novelty.spans.segment | pair:html_div+setext1:adjacent | 1 | not-a-heading-read-as-heading
+novelty.spans.segment | pair:html_div+setext1:adjacent | 2 | not-a-heading-read-as-heading
+novelty.spans.segment | pair:html_div+setext1:adjacent | 3 | not-a-heading-read-as-heading
+novelty.spans.segment | pair:html_div+setext1:adjacent | 4 | not-a-heading-read-as-heading
+novelty.spans.segment | pair:html_div+setext1:adjacent | 5 | not-a-heading-read-as-heading
+novelty.spans.segment | pair:html_div+setext2:adjacent | 1 | not-a-heading-read-as-heading
+novelty.spans.segment | pair:html_div+setext2:adjacent | 2 | not-a-heading-read-as-heading
+novelty.spans.segment | pair:html_div+setext2:adjacent | 3 | not-a-heading-read-as-heading
+novelty.spans.segment | pair:html_div+setext2:adjacent | 4 | not-a-heading-read-as-heading
+novelty.spans.segment | pair:html_div+setext2:adjacent | 5 | not-a-heading-read-as-heading
+novelty.spans.segment | pair:link_reference+setext1:adjacent | 1 | not-a-heading-read-as-heading
+novelty.spans.segment | pair:link_reference+setext2:adjacent | 1 | not-a-heading-read-as-heading
+
+# novelty.spans.segment | prose-read-as-code | pair: 7 rows
+novelty.spans.segment | pair:html_div+fence3:adjacent | 4 | prose-read-as-code
+novelty.spans.segment | pair:html_div+fence3:adjacent | 5 | prose-read-as-code
+novelty.spans.segment | pair:html_div+fence3:adjacent | 6 | prose-read-as-code
+novelty.spans.segment | pair:html_div+fence3:adjacent | 7 | prose-read-as-code
+novelty.spans.segment | pair:html_div+fence_tilde:adjacent | 4 | prose-read-as-code
+novelty.spans.segment | pair:html_div+fence_tilde:adjacent | 5 | prose-read-as-code
+novelty.spans.segment | pair:html_div+fence_tilde:adjacent | 6 | prose-read-as-code
+
+# repos.l0.markdown.split | fence-line-missed | quote: 18 rows
+repos.l0.markdown.split | quote:fence3 | 2 | fence-line-missed
+repos.l0.markdown.split | quote:fence3 | 3 | fence-line-missed
+repos.l0.markdown.split | quote:fence3_info | 2 | fence-line-missed
+repos.l0.markdown.split | quote:fence4_holds_fence3 | 2 | fence-line-missed
+repos.l0.markdown.split | quote:fence4_holds_fence3 | 3 | fence-line-missed
+repos.l0.markdown.split | quote:fence4_holds_fence3 | 4 | fence-line-missed
+repos.l0.markdown.split | quote:fence5 | 2 | fence-line-missed
+repos.l0.markdown.split | quote:fence_closed_by_longer | 2 | fence-line-missed
+repos.l0.markdown.split | quote:fence_holds_atx2 | 2 | fence-line-missed
+repos.l0.markdown.split | quote:fence_holds_blank | 2 | fence-line-missed
+repos.l0.markdown.split | quote:fence_holds_blank | 3 | fence-line-missed
+repos.l0.markdown.split | quote:fence_holds_blank | 4 | fence-line-missed
+repos.l0.markdown.split | quote:fence_holds_heading | 2 | fence-line-missed
+repos.l0.markdown.split | quote:fence_tilde | 2 | fence-line-missed
+repos.l0.markdown.split | quote:fence_tilde_holds_backticks | 2 | fence-line-missed
+repos.l0.markdown.split | quote:fence_tilde_holds_backticks | 3 | fence-line-missed
+repos.l0.markdown.split | quote:fence_unclosed | 2 | fence-line-missed
+repos.l0.markdown.split | quote:fence_unclosed | 3 | fence-line-missed
+
+# repos.l0.markdown.split | fence-line-missed | bullet: 16 rows
+repos.l0.markdown.split | bullet:fence3 | 2 | fence-line-missed
+repos.l0.markdown.split | bullet:fence3 | 3 | fence-line-missed
+repos.l0.markdown.split | bullet:fence3_info | 2 | fence-line-missed
+repos.l0.markdown.split | bullet:fence4_holds_fence3 | 2 | fence-line-missed
+repos.l0.markdown.split | bullet:fence4_holds_fence3 | 3 | fence-line-missed
+repos.l0.markdown.split | bullet:fence5 | 2 | fence-line-missed
+repos.l0.markdown.split | bullet:fence_closed_by_longer | 2 | fence-line-missed
+repos.l0.markdown.split | bullet:fence_holds_atx2 | 2 | fence-line-missed
+repos.l0.markdown.split | bullet:fence_holds_blank | 2 | fence-line-missed
+repos.l0.markdown.split | bullet:fence_holds_blank | 3 | fence-line-missed
+repos.l0.markdown.split | bullet:fence_holds_blank | 4 | fence-line-missed
+repos.l0.markdown.split | bullet:fence_holds_heading | 2 | fence-line-missed
+repos.l0.markdown.split | bullet:fence_tilde | 2 | fence-line-missed
+repos.l0.markdown.split | bullet:fence_tilde_holds_backticks | 2 | fence-line-missed
+repos.l0.markdown.split | bullet:fence_unclosed | 2 | fence-line-missed
+repos.l0.markdown.split | bullet:fence_unclosed | 3 | fence-line-missed
+
+# repos.l0.markdown.split | fence-line-missed | ordered: 16 rows
+repos.l0.markdown.split | ordered:fence3 | 2 | fence-line-missed
+repos.l0.markdown.split | ordered:fence3 | 3 | fence-line-missed
+repos.l0.markdown.split | ordered:fence3_info | 2 | fence-line-missed
+repos.l0.markdown.split | ordered:fence4_holds_fence3 | 2 | fence-line-missed
+repos.l0.markdown.split | ordered:fence4_holds_fence3 | 3 | fence-line-missed
+repos.l0.markdown.split | ordered:fence5 | 2 | fence-line-missed
+repos.l0.markdown.split | ordered:fence_closed_by_longer | 2 | fence-line-missed
+repos.l0.markdown.split | ordered:fence_holds_atx2 | 2 | fence-line-missed
+repos.l0.markdown.split | ordered:fence_holds_blank | 2 | fence-line-missed
+repos.l0.markdown.split | ordered:fence_holds_blank | 3 | fence-line-missed
+repos.l0.markdown.split | ordered:fence_holds_blank | 4 | fence-line-missed
+repos.l0.markdown.split | ordered:fence_holds_heading | 2 | fence-line-missed
+repos.l0.markdown.split | ordered:fence_tilde | 2 | fence-line-missed
+repos.l0.markdown.split | ordered:fence_tilde_holds_backticks | 2 | fence-line-missed
+repos.l0.markdown.split | ordered:fence_unclosed | 2 | fence-line-missed
+repos.l0.markdown.split | ordered:fence_unclosed | 3 | fence-line-missed
+
+# repos.l0.markdown.split | fence-line-missed | quote_in_bullet: 18 rows
+repos.l0.markdown.split | quote_in_bullet:fence3 | 2 | fence-line-missed
+repos.l0.markdown.split | quote_in_bullet:fence3 | 3 | fence-line-missed
+repos.l0.markdown.split | quote_in_bullet:fence3_info | 2 | fence-line-missed
+repos.l0.markdown.split | quote_in_bullet:fence4_holds_fence3 | 2 | fence-line-missed
+repos.l0.markdown.split | quote_in_bullet:fence4_holds_fence3 | 3 | fence-line-missed
+repos.l0.markdown.split | quote_in_bullet:fence4_holds_fence3 | 4 | fence-line-missed
+repos.l0.markdown.split | quote_in_bullet:fence5 | 2 | fence-line-missed
+repos.l0.markdown.split | quote_in_bullet:fence_closed_by_longer | 2 | fence-line-missed
+repos.l0.markdown.split | quote_in_bullet:fence_holds_atx2 | 2 | fence-line-missed
+repos.l0.markdown.split | quote_in_bullet:fence_holds_blank | 2 | fence-line-missed
+repos.l0.markdown.split | quote_in_bullet:fence_holds_blank | 3 | fence-line-missed
+repos.l0.markdown.split | quote_in_bullet:fence_holds_blank | 4 | fence-line-missed
+repos.l0.markdown.split | quote_in_bullet:fence_holds_heading | 2 | fence-line-missed
+repos.l0.markdown.split | quote_in_bullet:fence_tilde | 2 | fence-line-missed
+repos.l0.markdown.split | quote_in_bullet:fence_tilde_holds_backticks | 2 | fence-line-missed
+repos.l0.markdown.split | quote_in_bullet:fence_tilde_holds_backticks | 3 | fence-line-missed
+repos.l0.markdown.split | quote_in_bullet:fence_unclosed | 2 | fence-line-missed
+repos.l0.markdown.split | quote_in_bullet:fence_unclosed | 3 | fence-line-missed
+
+# repos.l0.markdown.split | not-fenced-read-as-fenced | bullet: 1 rows
+repos.l0.markdown.split | bullet:fence_tilde_holds_backticks | 4 | not-fenced-read-as-fenced
+
+# repos.l0.markdown.split | not-fenced-read-as-fenced | ordered: 1 rows
+repos.l0.markdown.split | ordered:fence_tilde_holds_backticks | 4 | not-fenced-read-as-fenced
+
+# repos.l0.markdown.split | not-fenced-read-as-fenced | pair: 3 rows
+repos.l0.markdown.split | pair:html_div+fence3:adjacent | 5 | not-fenced-read-as-fenced
+repos.l0.markdown.split | pair:html_div+fence3:adjacent | 6 | not-fenced-read-as-fenced
+repos.l0.markdown.split | pair:html_div+fence_tilde:adjacent | 5 | not-fenced-read-as-fenced

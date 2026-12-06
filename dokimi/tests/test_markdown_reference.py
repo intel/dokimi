@@ -1,0 +1,229 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+"""Three Markdown readers against markdown-it-py (#1672): which lines are code, headings and HTML comment blocks.
+
+The readers are `novelty.spans.segment`, `repos.l0.markdown.split` and `novelty.routing.headings_as_queries`.
+The inputs are the documents of tests/markdown_constructs.py and every Markdown file of the repository, with a
+leading front matter block cut for both sides. The known differences are the rows of
+tests/data/markdown_reference_baseline.txt, which only shrinks. Inline structure and the line numbers a reader
+reports are not compared. The comparison is in tests/markdown_reference.py.
+"""
+
+from __future__ import annotations
+
+import re
+import subprocess
+from functools import cache
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, NamedTuple
+
+import pytest
+
+from tests import markdown_reference as ref
+from tests.markdown_constructs import documents
+
+ROOT = Path(__file__).resolve().parents[2]
+# A fixture whose front matter is cut off: it has no closing `---` line.
+NEVER_CLOSED = ["dokimi/tests/fixtures/task_formats/catalog/skills/dpnp-io/SKILL.md"]
+EMPTY: dict[str, Any] = {"code": set(), "code_any": set(), "fence_content": set(), "headings": {},
+                         "heading_any": set(), "comment": set()}
+READER_NAMES = sorted(ref.READERS)
+
+
+def _compared() -> list[Any]:
+    return [d for d in documents() if d.id not in ref.SKIPPED_DOCUMENTS]
+
+
+def _shown(place: ref.Place, text: str) -> str:
+    return repr(text.split("\n")[place - 1]) if isinstance(place, int) else repr(place)
+
+
+def _run(reader: str, name: str, text: str) -> list[ref.Discrepancy]:
+    try:
+        return ref.discrepancies(reader, text)
+    except Exception as exc:
+        raise AssertionError(f"{reader} raised on {name}: {exc!r}") from exc
+
+
+@pytest.mark.parametrize("reader", READER_NAMES)
+def test_a_generated_document_differs_from_markdown_it_only_by_a_baseline_row(reader: str) -> None:
+    """#1672: a discrepancy with no row fails; so does a row whose discrepancy is gone."""
+    known = set(ref.load_baseline())
+    seen: set[str] = set()
+    problems = []
+    for doc in _compared():
+        for kind, place in _run(reader, doc.id, doc.text):
+            row = ref.row_key(reader, doc.id, place, kind)
+            seen.add(row)
+            if row not in known:
+                problems.append(f"{row}: {_shown(place, doc.text)} in the document {doc.text!r}")
+    if problems:
+        problems.append("fix the reader; where dokimi differs from CommonMark by design, add the row to "
+                        "tests/data/markdown_reference_baseline.txt with a reviewer's say, which changes "
+                        "BASELINE_ROWS and BASELINE_DIGEST in tests/markdown_reference.py")
+    problems += [f"{row}: the reader agrees with the reference here now, delete its row in "
+                 "tests/data/markdown_reference_baseline.txt"
+                 for row in sorted(known - seen) if row.startswith(f"{reader} | ")]
+    assert not problems, "\n".join(problems)
+
+
+class MarkdownFiles(NamedTuple):
+    files: list[tuple[str, str, int]]  # path, text after the front matter, lines cut
+    never_closed: list[str]
+
+
+@cache
+def _repository_markdown() -> MarkdownFiles:
+    # The files git does not hide, as tests/test_noqa_reasons.py lists Python files.
+    listed = subprocess.run(
+        ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", "*.md"],
+        cwd=ROOT, capture_output=True, text=True, check=True).stdout
+    files, never_closed = [], []
+    for rel in sorted(listed.split("\0")):
+        if not rel or not (ROOT / rel).is_file():
+            continue
+        cut = ref.cut_front_matter((ROOT / rel).read_text(encoding="utf-8", errors="replace"))
+        if cut is None:
+            never_closed.append(rel)
+        else:
+            files.append((rel, *cut))
+    return MarkdownFiles(files, never_closed)
+
+
+@pytest.mark.parametrize("reader", READER_NAMES)
+def test_the_repository_markdown_has_no_discrepancy(reader: str) -> None:
+    """#1672: no baseline applies to the repository's own files."""
+    problems = []
+    for rel, text, cut in _repository_markdown().files:
+        problems += [f"{reader}: {rel}:{place + cut if isinstance(place, int) else place} {kind}"
+                     for kind, place in _run(reader, rel, text)]
+    assert not problems, "\n".join(problems)
+
+
+def test_the_files_left_out_for_front_matter_that_never_closes_are_known() -> None:
+    found = _repository_markdown()
+    assert len(found.files) > 100
+    assert found.never_closed == NEVER_CLOSED
+
+
+@pytest.mark.parametrize(("text", "want"), [
+    ("---\na: 1\n---\nbody\n", ("body\n", 3)),
+    ("---\na: 1\n---", ("", 3)),
+    ("---\r\na\r\n---\r\nbody", ("body", 3)),
+    ("--- x\nbody\n", ("--- x\nbody\n", 0)),
+    ("text\n---\n", ("text\n---\n", 0)),
+    ("---\na: 1\n", None),
+])
+def test_cut_front_matter(text: str, want: tuple[str, int] | None) -> None:
+    assert ref.cut_front_matter(text) == want
+
+
+def test_every_baseline_row_names_a_reader_a_generated_document_and_a_kind_it_reports() -> None:
+    rows = ref.load_baseline()
+    ids = {d.id for d in _compared()}
+    stale = []
+    for row in rows:
+        parts = row.split(" | ", 3)
+        if len(parts) != 4 or parts[0] not in ref.READERS or parts[1] not in ids or parts[3] not in ref.READERS[parts[0]][1]:
+            stale.append(row)
+    assert not stale, "stale rows (a reader, a document or a kind that does not exist): " + "; ".join(stale)
+    assert len(set(rows)) == len(rows)
+
+
+def test_the_baseline_only_shrinks() -> None:
+    rows = ref.load_baseline()
+    assert ref.digest(rows) == ref.BASELINE_DIGEST, (
+        f"the rows differ from BASELINE_DIGEST in tests/markdown_reference.py: set it to {ref.digest(rows)!r}, and "
+        f"BASELINE_ROWS to {len(rows)}; a row swapped for another is a new known difference, which needs a reviewer's say")
+    assert len(rows) == ref.BASELINE_ROWS, (
+        f"{len(rows)} rows, BASELINE_ROWS is {ref.BASELINE_ROWS}: lower it when rows are deleted; "
+        "a new row is a new known difference, which needs a reviewer's say")
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    ("```python\nx = 1\n\ny = 2\n```\n",
+     {"code": {1, 3}, "code_any": set(range(5)), "fence_content": {1, 2, 3}}),
+    ("````\na\n```\nb\n````\n", {"code": {1, 2, 3}, "code_any": set(range(5)), "fence_content": {1, 2, 3}}),
+    ("```\na\nb\n", {"code": {1, 2}, "code_any": {0, 1, 2}, "fence_content": {1, 2}}),
+    ("para\n\n    one\n\n    two\n", {"code": {2, 4}, "code_any": {2, 3, 4}}),
+    ("## Alpha beta ##\n", {"headings": {0: (2, "Alpha beta")}, "heading_any": {0}}),
+    ("Alpha beta\n===\n", {"headings": {0: (1, "Alpha beta")}, "heading_any": {0, 1}}),
+    ("<!--\nmid\n-->\n", {"comment": {0, 1, 2}}),
+    ("<div>\ninner\n</div>\n", {}),
+], ids=["fence-info", "longer-fence", "open-fence", "indented-code", "atx", "setext", "comment", "html-no-comment"])
+def test_the_reference_reads_blocks_as_commonmark_does(text: str, expected: dict[str, Any]) -> None:
+    assert ref.reference(text) == {**EMPTY, **expected}
+
+
+class _Span(NamedTuple):
+    kind: str
+    start: int
+    end: int
+
+
+def _fence_closes_on_any_fence_line(text: str) -> list[_Span]:
+    spans, pos, fenced = [], 0, False
+    for line in text.splitlines(keepends=True):
+        is_fence = line.startswith(("```", "~~~"))
+        fenced ^= is_fence
+        spans.append(_Span("code" if fenced or is_fence else "text", pos, pos + len(line)))
+        pos += len(line)
+    return spans
+
+
+def _backtick_fences_only(text: str) -> SimpleNamespace:
+    fences: list[SimpleNamespace] = []
+    body: list[tuple[int, str]] | None = None
+    for n, line in enumerate(text.split("\n"), 1):
+        if not line.startswith("```"):
+            body = body if body is None else [*body, (n, line)]
+        elif body is None:
+            body = []
+        else:
+            fences.append(SimpleNamespace(lines=body))
+            body = None
+    return SimpleNamespace(fences=fences)
+
+
+def _every_hash_line(text: str, limit: int = 0) -> list[str]:
+    return [m.group(1) for line in text.splitlines() if (m := re.match(r"#{2,3} +(.+)", line))]
+
+
+def _text_of(doc_id: str) -> str:
+    return next(d.text for d in documents() if d.id == doc_id)
+
+
+def test_the_check_reports_a_fence_that_closes_on_a_shorter_fence_line(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The rule #1049 fixed: a four-backtick fence holding three backticks."""
+    from dokimi.novelty import spans
+
+    monkeypatch.setattr(spans, "segment", _fence_closes_on_any_fence_line)
+    found = ref.discrepancies("novelty.spans.segment", _text_of("top:fence4_holds_fence3"))
+    assert ("code-read-as-text", 4) in found
+
+
+def test_the_check_reports_a_fence_reader_that_knows_no_tilde_fence(monkeypatch: pytest.MonkeyPatch) -> None:
+    from dokimi.repos.l0 import markdown
+
+    monkeypatch.setattr(markdown, "split", _backtick_fences_only)
+    found = ref.discrepancies("repos.l0.markdown.split", _text_of("top:fence_tilde"))
+    assert found == [("fence-line-missed", 2)]
+
+
+def test_the_check_reports_a_heading_offered_from_inside_a_fence(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The rule #168 fixed: a `##` line in a fence is not a query."""
+    from dokimi.novelty import routing
+
+    monkeypatch.setattr(routing, "headings_as_queries", _every_hash_line)
+    found = ref.discrepancies("novelty.routing.headings_as_queries", _text_of("top:fence_holds_atx2"))
+    assert found == [("not-a-heading-offered", "Alpha beta")]
+
+
+def test_the_generated_set_is_stable() -> None:
+    first = documents()
+    assert len(first) == 36 * 6 + 36 * 3 + 11 * 11 * 2
+    assert len({d.id for d in first}) == len(first)
+    assert first == documents()
+    ids = {d.id for d in first}
+    assert {"top:atx2", "quote:fence3", "indent2:setext1", "pair:para+atx2:blank", "pair:para+atx2:adjacent"} <= ids
