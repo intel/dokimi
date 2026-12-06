@@ -198,7 +198,7 @@ def fingerprint_id(facts: dict[str, Any]) -> str:
     collectors = facts.get("collectors") or {}
     identity = {**{k: facts.get(k) for k in keys},
                 **{name: _identity_value(name, collectors.get(name)) for name in IDENTITY_COLLECTORS}}
-    return hashlib.sha256(json.dumps(identity, sort_keys=True).encode("utf-8")).hexdigest()[:12]
+    return hashlib.sha256(json.dumps(identity, sort_keys=True).encode("utf-8", errors="surrogatepass")).hexdigest()[:12]
 
 
 def _identity_value(name: str, value: Any) -> Any:

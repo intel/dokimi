@@ -142,7 +142,7 @@ def _claim(path: Path) -> bool:
         except FileExistsError:
             if not (path.is_dir() and not any(path.iterdir())):
                 raise InputError(taken) from None
-        with open(path / RUN_FILE, "x", encoding="utf-8"):
+        with open(path / RUN_FILE, "x", encoding="utf-8", errors="replace"):
             pass
     except FileExistsError:
         raise InputError(taken) from None

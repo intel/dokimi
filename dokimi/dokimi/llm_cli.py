@@ -388,7 +388,7 @@ def _copilot_argv(model: str, system_file: str, text: str) -> list:
     auto-update, no temp dir. The system file is not used: Copilot has no system-prompt
     option, so the system text leads the prompt (``system_in_prompt``)."""
     del system_file
-    if len(text.encode("utf-8")) > COPILOT_ARG_LIMIT:
+    if len(text.encode("utf-8", errors="strict")) > COPILOT_ARG_LIMIT:
         raise CliCallError(f"copilot-cli: the prompt is over {COPILOT_ARG_LIMIT} bytes, the most one argument "
                            "carries", retryable=False)
     # --allow-all-tools is what non-interactive mode requires; "__none__" is the measured no-tool allow-list

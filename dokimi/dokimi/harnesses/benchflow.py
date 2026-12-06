@@ -188,7 +188,7 @@ class BenchflowHarness:
             if removed:
                 stderr += f"\nremoved leftover BenchFlow containers: {', '.join(removed)}"
         elapsed = time.time() - start
-        (output_dir / "bench.log").write_text(stdout + stderr, encoding="utf-8")
+        (output_dir / "bench.log").write_text(stdout + stderr, encoding="utf-8", errors="replace")
 
         results = rollout_results(jobs_dir)
         n_attempts = len(rollout_dirs(jobs_dir))

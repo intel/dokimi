@@ -26,6 +26,7 @@ import yaml
 
 from dokimi import process
 from dokimi.artifacts import schema_errors
+from dokimi.process_io import joined_pairs
 from dokimi.repos.login_carry import copy_login, isolation, login_env_names
 
 PROFILE_DIR = Path(__file__).resolve().parent / "profiles"
@@ -176,7 +177,8 @@ class HarnessProfile:
         """Write ``config_files`` into ``config_dir``; ``values`` fills {config_dir} and {support_dir}."""
         config_dir.mkdir(parents=True, exist_ok=True)
         for name, content in self.config_files.items():
-            (config_dir / name).write_text(_substitute(content, values), encoding="utf-8")
+            text = joined_pairs(_substitute(content, values))  # a YAML "😀" escape loads as two code points
+            (config_dir / name).write_text(text, encoding="utf-8", errors="strict")
         copy_login(self, config_dir)  # nothing unless --carry-login: then the login file alone
         return sorted(self.config_files)
 
@@ -245,6 +247,10 @@ def _check_config_placeholders(raw: dict[str, Any], path: str) -> None:
         unknown = set(_PLACEHOLDER_RE.findall(content)) - CONFIG_PLACEHOLDERS
         if unknown:
             raise ProfileError(f"{path}: config_files/{name} uses unknown placeholder(s) {sorted(unknown)}")
+        try:  # docs/repo-evaluation-contract.md, the profile-refusal sentence (#1617)
+            joined_pairs(content).encode("utf-8", errors="strict")  # a "😀" pair is one character
+        except UnicodeEncodeError as exc:  # a "\ud800" escape: the file could not be written as UTF-8
+            raise ProfileError(f"{path}: config_files/{name} is not valid UTF-8 text (a lone surrogate)") from exc
 
 
 def _check_tools_element(raw: dict[str, Any], path: str) -> None:

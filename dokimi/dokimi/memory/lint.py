@@ -73,7 +73,7 @@ def _index_bytes(store: MemoryStore) -> int:
     try:
         return (store.root / INDEX_NAME).stat().st_size
     except OSError:
-        return len(store.index.text.encode("utf-8")) if store.index else 0
+        return len(store.index.text.encode("utf-8", errors="replace")) if store.index else 0
 
 
 def _resolve_target(store: MemoryStore, target: str, root: Path) -> tuple[str, Path | None]:
