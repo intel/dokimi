@@ -366,8 +366,9 @@ def resumable_skill_run(tmp_path, monkeypatch, local_skill):
     return args, checkpoint, local_skill / "reference.md", calls, agent_calls, judged
 
 
-@pytest.mark.parametrize("complete", [True, False])
-def test_resume_uses_complete_answers_in_input_order(resumable_skill_run, tmp_path, complete):
+@pytest.mark.parametrize("defect", [None, "error", "empty"])
+def test_resume_uses_complete_answers_in_input_order(resumable_skill_run, tmp_path, defect):
+    complete = defect is None
     args, checkpoint, _, calls, agent_calls, judged = resumable_skill_run
     payload = json.loads(checkpoint.read_text(encoding="utf-8"))
     # A different worker could have answered q1 first. Save only that row.
@@ -375,8 +376,10 @@ def test_resume_uses_complete_answers_in_input_order(resumable_skill_run, tmp_pa
     payload["answers"] = [saved]
     payload["partial"]["questions_recorded"] = 1
     arm = "skill_agent:local-skill"
-    if not complete:
+    if defect == "error":
         saved["arms"][arm]["error"] = "agent failed"
+    elif defect == "empty":
+        saved["arms"][arm]["answer"] = "  "
     checkpoint.write_text(json.dumps(payload), encoding="utf-8")
     original_bytes = checkpoint.read_bytes()
 
