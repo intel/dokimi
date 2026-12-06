@@ -30,8 +30,10 @@ _ENV_ERROR = re.compile(
     re.I,
 )
 _RETIRED = re.compile(
-    r"\b(?:deprecated|retired|retirement|archived|superseded|no longer maintained|replaced (?:by|with))\b", re.I,
+    r"\b(?:deprecated|retired|retirement|(?:is|has been) archived|superseded|"
+    r"no longer maintained|replaced (?:by|with))\b", re.I,
 )
+_ARCHIVED_TITLE = re.compile(r"archived(?:\s*:|[.!]?$)", re.I)
 _WARNING = re.compile(r"\b(\w*Warning):")
 _IMPORT_WITH_WARNINGS = r"""
 import importlib
@@ -235,7 +237,8 @@ def _pypi_status(item: dict[str, Any], base: Path) -> None:
 def _banner(item: dict[str, Any], location: str, base: Path) -> None:
     title, lead = page_lead(read_source(item[location], base))
     contents = f"{title} {lead}"
-    if not _RETIRED.search(contents) or item["successor"].casefold() not in contents.casefold():
+    retires = _RETIRED.search(contents) or _ARCHIVED_TITLE.match(title)
+    if not retires or item["successor"].casefold() not in contents.casefold():
         raise EvidenceError("FAIL", "opening text needs a retirement banner naming the successor")
 
 

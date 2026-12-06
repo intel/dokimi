@@ -112,6 +112,7 @@ def test_import_information_is_not_considered_a_retirement_warning(tmp_path, spe
 @pytest.mark.parametrize("prose", [
     "Install new-package to replace your hand-written config.",
     "This project is maintained; see new-package for the archive format.",
+    "This project is maintained. Older releases are archived on new-package.",
 ])
 def test_retirement_requires_explicit_retirement_wording(tmp_path, spec, prose):
     spec.pop("quickstart")
@@ -130,6 +131,8 @@ def test_retirement_requires_explicit_retirement_wording(tmp_path, spec, prose):
 @pytest.mark.parametrize("announcement", [
     "This package has been replaced with new-package.",
     "Retirement notice: use new-package.",
+    "This package is archived. Use new-package instead.",
+    "This package has been archived. Use new-package instead.",
 ])
 def test_release_accepts_retirement_announcement(tmp_path, spec, announcement):
     spec.pop("quickstart")
