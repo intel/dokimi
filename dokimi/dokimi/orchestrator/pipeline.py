@@ -7,7 +7,6 @@ import hashlib
 import logging
 import json
 import sys
-from dataclasses import fields
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from pathlib import Path
 
@@ -107,21 +106,12 @@ class EvaluationPipeline:
         described on :class:`EvaluationSettings`. The fields may also be given
         positionally, in field order, as the keyword signature always allowed.
         """
-        if args:
-            names = [f.name for f in fields(EvaluationSettings)]
-            if len(args) > len(names):
-                raise TypeError(f"EvaluationPipeline.__init__() takes from 3 to {len(names) + 1} positional "
-                                f"arguments but {len(args) + 1} were given")
-            for name, value in zip(names, args, strict=False):
-                if name in kwargs:
-                    raise TypeError(f"EvaluationPipeline.__init__() got multiple values for argument '{name}'")
-                kwargs[name] = value
         if settings is None:
             try:
-                settings = EvaluationSettings(**kwargs)
-            except TypeError as exc:  # the refusal the keyword signature gave before, under this class's name
+                settings = EvaluationSettings(*args, **kwargs)
+            except TypeError as exc:  # preserve the original parameter binding error under the pipeline name
                 raise TypeError(str(exc).replace("EvaluationSettings.__init__()", "EvaluationPipeline.__init__()", 1)) from None
-        elif kwargs:
+        elif args or kwargs:
             raise TypeError("EvaluationPipeline() takes settings or keyword arguments, not both")
         if not settings.repo and not settings.description:
             raise ValueError(
