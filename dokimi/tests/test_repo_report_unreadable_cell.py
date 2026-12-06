@@ -461,6 +461,24 @@ def test_a_result_file_with_a_batch_that_is_not_a_string_exits_2(tmp_path, capsy
     assert "Traceback" not in err
 
 
+def test_a_batch_directory_that_cannot_be_listed_exits_2_naming_it_not_reading_as_empty(tmp_path, capsys):
+    """#1507: `repo report` of a batch at mode 111 does not report the started cell as nothing."""
+    from dokimi.repos.report import load_cells, load_unsupported
+    from tests.unlistable_dir import unlistable
+
+    batch = _batch(tmp_path, "b1", {"cell1/meta.json": b"{}", "cell2/unsupported.json": b"{}"})
+    assert load_cells(batch) == ([], ["cell1"])
+    assert [c["cell"] for c in load_unsupported(batch)] == ["cell2"]
+    assert load_cells(tmp_path / "missing") == ([], []) and load_unsupported(tmp_path / "missing") == []
+    with unlistable(batch):
+        for load in (load_cells, load_unsupported):
+            with pytest.raises(CellFileError, match=f"cannot list {batch}: Permission denied"):
+                load(batch)
+        with refusal() as exc:
+            _run("report", str(batch))
+    assert exc.code == 2 and f"cannot list {batch}: Permission denied" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize("batch, starts", [("b7", "b7: the cells of arm a, model m ran with"),
                                            ("", "WHERE: the cells of arm a, model m ran with")])
 def test_the_mixed_execution_refusal_starts_with_the_batch_name_or_else_where(batch, starts):
