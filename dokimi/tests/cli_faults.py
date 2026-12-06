@@ -37,6 +37,9 @@ FILLERS: dict[tuple[str, str], list[str]] = {
     ("agent run", "--agent"): ["claude-code=openai/gpt-4o-mini"],
     ("explore run", "--all"): [],
     ("repo hits judge", "--judge"): ["openai/gpt-4o-mini"],
+    ("scan choice", "--model"): ["openai/fixture"],
+    ("scan choice", "--judge"): ["anthropic/fixture"],
+    ("scan choice", "--mode"): ["web"],
     ("tasks run", "--all"): [],
 }
 
@@ -75,6 +78,7 @@ ROLES: dict[tuple[str, str], str] = {
 
 # What a good file of a reader holds when `{}` is refused first: (command, option) -> text.
 GOOD_CONTENT: dict[tuple[str, str], str] = {
+    ("scan choice", "--answer-key"): (Path(__file__).parent / "fixtures/artifacts/answer_key.v1.json").read_text(encoding="utf-8"),
     ("report eval", "--eval"): '{"evaluations": [{"question_id": "q1"}]}',
     ("report generate", "--eval"): '{"evaluations": [{"question_id": "q1"}]}',
     ("report generate", "--questions"): "[]",
@@ -83,6 +87,8 @@ GOOD_CONTENT: dict[tuple[str, str], str] = {
 
 # Files a good directory of a reader must hold to be accepted: (command, option) -> {file name: text}.
 GOOD_TREE: dict[tuple[str, str], dict[str, str]] = {
+    ("scan replay", "archive"): {"pilot-sklearnex-dokimi-2026-11.md":
+        "## A1 — scikit-learn-intelex\n| **All** | 1 | 1 (100%) | 1 (100%) | 1 (100%) | 1 (100%) |\n"},
     ("explore run", "--tasks-root"): {
         "t.yaml": "id: t\nquery: q\nreferences:\n  - path: a.py\nrepo_root: .\n"},
 }

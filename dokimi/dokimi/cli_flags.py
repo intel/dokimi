@@ -104,6 +104,17 @@ CONCEPTS: tuple[Concept, ...] = (
         ),
     ),
     Concept(
+        name="visibility",
+        help="AI-Ready visibility inputs, web search routes and human sample",
+        canonical=(
+            Flag("--answer-key", "PATH", "path"),
+            Flag("--web-route", "PROVIDER=URL", repeatable=True),
+            Flag("--web-key-env", "ENV_VAR"),
+            Flag("--human-sample", "N", "int"),
+            Flag("--notes", "PATH", "path"),
+        ),
+    ),
+    Concept(
         name="role_models",
         help="the model a role runs on: judge, extractor, escalation, fill, RAGAS",
         canonical=(
