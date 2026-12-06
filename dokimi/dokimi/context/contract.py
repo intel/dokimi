@@ -106,7 +106,10 @@ def _pattern(value: Any, where: str) -> str:
     on its own: joined, `a)|(?:b` would compile as two groups and pass. So a list element cannot refer to a group
     of another element (`["(a)", "\\1"]`), though the joined pattern compiled before. Nor can it carry a
     backreference of its own: joined after another element, group numbers shift, so `(a)\\1` after `(x)` refers
-    to `(x)` (a `(?P=name)` is refused for the same reason). A single string keeps its backreferences."""
+    to `(x)`. A `(?P=name)` is refused too, but a name does not shift when the elements are joined: it goes wrong
+    only when its group sits in another element, or when another element reuses that group name. The check refuses
+    every `(?P=name)` in a list element, including one whose group is in the same element. A single string keeps
+    its backreferences."""
     if isinstance(value, list) and value:
         parts = []
         for p in _names(value, where):
