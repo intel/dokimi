@@ -162,5 +162,5 @@ def save_panel_verdicts(result, out: Path) -> Path | None:
     if not runs:  # a single-judge run into the same output: the panel's file is not this run's
         dest.unlink(missing_ok=True)
         return None
-    dest.write_text(json.dumps(runs, indent=2), encoding="utf-8")
+    dest.write_text(json.dumps(runs, indent=2), encoding="utf-8", errors="replace")
     return dest

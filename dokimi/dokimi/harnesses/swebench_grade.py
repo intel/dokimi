@@ -215,8 +215,8 @@ def main(argv: List[str]) -> int:
     config = json.loads(config_path.read_text(encoding="utf-8"))
     report = grade(log_path.read_text(encoding="utf-8", errors="replace"), config)
     out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / "report.json").write_text(json.dumps(report, indent=1), encoding="utf-8")
-    (out_dir / "reward.txt").write_text("1\n" if report["resolved"] else "0\n", encoding="utf-8")
+    (out_dir / "report.json").write_text(json.dumps(report, indent=1), encoding="utf-8", errors="replace")
+    (out_dir / "reward.txt").write_text("1\n" if report["resolved"] else "0\n", encoding="utf-8", errors="replace")
     print("SWE-bench: " + ("RESOLVED" if report["resolved"] else "NOT RESOLVED"))
     if not report["tests_ran"]:
         print("  no test run in the log (test patch did not apply, or no output markers)")
