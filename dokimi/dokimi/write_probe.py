@@ -108,7 +108,7 @@ def can_write(path: str | os.PathLike[str], *, make_dir: bool = False, child: st
             except OSError:
                 pass
         else:
-            with open(path, "a", encoding="utf-8"):
+            with open(path, "a", encoding="utf-8", errors="replace"):
                 pass
     except OSError:  # PermissionError, or a read-only file system
         return False

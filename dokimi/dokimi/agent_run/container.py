@@ -110,7 +110,7 @@ def _trace(root: Path, output: Path, secrets: list[str]) -> tuple[str | None, bo
             continue
         raw = trace.read_text(encoding="utf-8", errors="replace")
         dest = output / name
-        dest.write_text(redact(raw, secrets), encoding="utf-8")
+        dest.write_text(redact(raw, secrets), encoding="utf-8", errors="replace")
         if name == "trajectory.json":
             message, activity = _harbor_trace(raw)
             return dest.name, claim(message) if message is not None else None, activity

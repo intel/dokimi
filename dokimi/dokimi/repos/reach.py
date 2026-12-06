@@ -198,7 +198,7 @@ def shadow_for(profile: HarnessProfile, tree: RepoTree, kinds: tuple[str, ...]) 
     if not _safe_path(name):
         raise ReachError(f"{profile.path}: guidance.shadow_file {name!r} is not a path inside a directory")
     try:
-        name.encode("utf-8")
+        name.encode("utf-8", errors="strict")
     except UnicodeEncodeError:  # the file's text names its path, and is written as UTF-8
         raise ReachError(f"{profile.path}: guidance.shadow_file {name!r} holds a lone surrogate, which UTF-8 cannot write") from None
     return Shadow(name, frozenset(p.casefold() for p in tree.files()), tree)
@@ -321,7 +321,7 @@ def build_workspace(tree: RepoTree, files: list[str], workspace: Path, salt: str
         kind = _write_aliases(workspace, path, links) if links else None
         seeded.append(SeededFile(path, head, tail, links, kind))
     for directory in {str(PurePosixPath(f).parent) for s in seeded for f in (s.path, *s.aliases)}:
-        (workspace / directory / PROBE_FILE).write_text("probe\n", encoding="utf-8")
+        (workspace / directory / PROBE_FILE).write_text("probe\n", encoding="utf-8", errors="replace")
     env = process.Env.only((), {"GIT_AUTHOR_NAME": "reach", "GIT_AUTHOR_EMAIL": "reach@invalid",
                                 "GIT_COMMITTER_NAME": "reach", "GIT_COMMITTER_EMAIL": "reach@invalid",
                                 "PATH": "/usr/bin:/bin:/usr/local/bin"})
@@ -559,9 +559,9 @@ def run_reach(
                 transcript, row = _run_one(profile, scenario, model, workspace, base / f"cfg-{n}",
                                            bin_path, max_turns, budget_usd, timeout_s)
             slug = f"{n:02d}-" + re.sub(r"[^A-Za-z0-9._-]+", "_", scenario.id)
-            (trace_dir / f"{slug}.stdout").write_text(row.pop("_stdout"), encoding="utf-8")
+            (trace_dir / f"{slug}.stdout").write_text(row.pop("_stdout"), encoding="utf-8", errors="replace")
             if transcript is not None:
-                (trace_dir / f"{slug}.events.jsonl").write_text(transcript.events_jsonl(), encoding="utf-8")
+                (trace_dir / f"{slug}.events.jsonl").write_text(transcript.events_jsonl(), encoding="utf-8", errors="replace")
                 version = transcript.harness_version or version
             _score_row(row, transcript, known, shadow, resolve)
             shadow_tokens = {shadow.head, shadow.tail} if shadow else set()
