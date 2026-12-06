@@ -27,7 +27,7 @@ import sys
 from pathlib import Path
 
 from dokimi.config import detect_registry_drift
-from dokimi.coverage import coverage_issues
+from dokimi.coverage import add_roots_args, coverage_issues
 from dokimi.intents import IntentRegistry
 from dokimi.console import tolerate_console_encoding
 
@@ -37,18 +37,13 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
         prog="python -m dokimi.config_check",
         description="Check the product and intent registries for drift.",
     )
-    parser.add_argument(
-        "--tasks-root",
-        default=None,
-        help="Directory of executable task dirs (each with task.toml or task.md) used to "
-             "resolve the work half of the coverage contract, e.g. "
-             "/path/to/content-repo/evaluation/harbor/tasks",
-    )
-    parser.add_argument(
-        "--questions-root",
-        default=None,
-        help="Directory holding <product_key>_golden.json question sets used to "
-             "resolve the awareness half, e.g. /path/to/content-repo/questions",
+    add_roots_args(
+        parser,
+        tasks_help="Directory of executable task dirs (each with task.toml or task.md) used to "
+                   "resolve the work half of the coverage contract, e.g. "
+                   "/path/to/content-repo/evaluation/harbor/tasks",
+        questions_help="Directory holding <product_key>_golden.json question sets used to "
+                       "resolve the awareness half, e.g. /path/to/content-repo/questions",
     )
     return parser.parse_args(argv)
 

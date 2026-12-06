@@ -28,6 +28,7 @@
 --build-network  # repo run: docker build --network NAME for the image build, a docker network name, not the policy modes of --network
 --cache-root  # repo run: the parent directory of the per-name manifest caches, resolved at run time; not --cache NAME=DIR
 --calls
+--carry-login  # repo reach/skill-reach/run: copies the operator login alone into the run's fresh config dir; no registry concept for harness auth yet
 --candidate
 --candidates  # repo run's candidate file (repos/choices.py): no registry concept yet; a F1b migration names it
 --catalog

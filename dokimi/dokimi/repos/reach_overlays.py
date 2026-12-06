@@ -79,3 +79,33 @@ def overlay_report(records: list[dict[str, Any]], own: str | None,
     if unpinned:
         report["ambiguous"] = sorted(unpinned)
     return report
+
+
+def _own_overlay_note(payload: dict[str, Any], overlays: dict[str, Any], prose_limit: int) -> str:
+    """A "not loaded" note needs a usable negative record and no error: an errored scenario says nothing about loading."""
+    group = {f["path"]: (f["path"], *f.get("aliases", ())) for f in payload["files"]}
+    own = set(overlays["own_files"])
+    own_records = [r for r in payload["records"] if own & set(group.get(r["file"], (r["file"],)))]
+    seen = {r["class"] for r in own_records}
+    probed = {r["scenario"] for r in own_records}
+    # a scenario that errored, or answered with prose (a refusal), says nothing about what it loaded
+    usable = {s["id"] for s in payload["scenarios"] if not s.get("error") and (s.get("prose") or 0) <= prose_limit}
+    negative = {r["class"] for r in own_records if r["scenario"] in usable}
+    files = ", ".join(overlays["own_files"])
+    # a usable negative in one scenario does not clear a refusal in another: every probed scenario must be usable
+    if "not_loaded" in negative and "error" not in seen and probed <= usable:
+        return f"note: no {overlays['own']} overlay ({files}) was loaded in any scenario"
+    return f"note: could not determine whether the {overlays['own']} overlay ({files}) was loaded"
+
+
+def overlay_lines(payload: dict[str, Any], prose_limit: int) -> list[str]:
+    """The overlay lines of the table: a ``finding:`` per foreign overlay that loaded, and the own-overlay note."""
+    lines: list[str] = []
+    overlays = payload.get("overlays") or {}
+    for path, seen in (overlays.get("cross_loaded") or {}).items():
+        where = ", ".join(f"{sid} ({cls})" for sid, cls in seen.items())
+        lines.append(f"finding: {path}, an overlay for another agent, was loaded by {payload['harness']['name']} in {where}")
+    own_ambiguous = set(overlays.get("own_files") or ()) & set(overlays.get("ambiguous") or ())
+    if overlays.get("own_files") and not overlays.get("own_loaded") and not own_ambiguous:
+        lines.append(_own_overlay_note(payload, overlays, prose_limit))
+    return lines

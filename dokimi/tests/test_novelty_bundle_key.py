@@ -10,6 +10,7 @@ import pytest
 from dokimi.novelty.bundle import load_bundle
 from dokimi.novelty.spans import segment
 from tests.test_novelty_bundle import _skill_with_evals
+from tests import deep_yaml
 
 # ── Is a saved answer key still valid for the artifact as it is now? ────────
 
@@ -80,7 +81,7 @@ def test_a_key_with_a_recorded_bundle_whose_skill_is_nested_too_deeply_is_refuse
     root = tmp_path / "deep"
     root.mkdir()
     (root / "SKILL.md").write_text(
-        "---\nname: deep\ndescription: " + "[" * 50000 + "]" * 50000 + "\n---\n\nBody.\n",
+        "---\nname: deep\ndescription: " + deep_yaml.CLOSED + "\n---\n\nBody.\n",
         encoding="utf-8")
     record = {"files": [{"path": "SKILL.md", "role": "entry_point", "words": 3, "end": 5}],
               "resource_roles": []}
