@@ -290,8 +290,10 @@ Versioning, the changelog and releases: [docs/releasing.md](docs/releasing.md).
 Every concept a `dokimi` flag can name is one row of `CONCEPTS` in
 `dokimi/cli_flags.py`: its canonical spellings, its type and the synonyms banned for it.
 `tests/test_cli_flags.py` walks every parser of `dokimi.cli.build_parser()` and fails when
-a flag is neither a canonical spelling nor a row of `tests/data/cli_flags_allowlist.txt`.
-A banned synonym fails too, with the canonical spelling in the message. Until the flags
+a banned synonym is not a `FLAG_MOVES` tombstone for its leaf and has no reason row in
+`tests/data/cli_flags_allowlist.txt`, or a local flag ends in a stem the registry owns
+(`out`, `model`, `judge`, `usd`, `budget`, `token`, `reps`, `json`, `format`, `strict`)
+without one. The canonical spelling is named in the message. Until the flags
 move onto the registry, `cli_flags.py` is data only: no command reads it.
 
 - **New flag.** Use the canonical spelling of its concept. A new concept needs a row in
@@ -306,9 +308,10 @@ move onto the registry, `cli_flags.py` is data only: no command reads it.
   reviewer checks the parser types for other kinds.
 - **Non-canonical spelling.** Only if the flag must keep it, add one row to
   `tests/data/cli_flags_allowlist.txt` with the reason after `#`, for example
-  `--sample-size  # the spelling the external runner already passes`. An allowlist row
-  exempts its spelling on every command, so a new command may use an allowlisted banned
-  spelling without failing.
+  `--runner-out  # the spelling the external runner already passes`. A row needs a reason:
+  a row without one fails, unless it is one of the legacy rows in `LEGACY_NO_REASON`,
+  which only shrink. An allowlist row exempts its spelling on every command. A local flag
+  whose last word is not a registry stem needs no row.
 - **Removing or renaming.** An allowlist row that no parser uses fails the test, and so
   does a row for a spelling that is now canonical. Delete the row when the flag goes.
 - **Why the snapshot test runs on one Python.** The dumper hashes validators with
