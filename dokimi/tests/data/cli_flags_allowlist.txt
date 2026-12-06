@@ -74,11 +74,11 @@
 --intents
 --items-out  # tools preference: a second file beside --out (the expanded items), not the artifact; the output concept has one file per flag
 --jsonl  # catalog check --jsonl (#413 A7): one row per skill to a file; no registry concept yet; a F1b migration names it
---judge-configs
---judge-model
---judge-panel
+--judge-configs  # eval score panel: a per-role list `role:model:provider,...` that overrides --model/--roles; no --judge canonical takes a role list
+--judge-model  # arms run, arms matrix-run, subjects run: --judge is a switch there; catalog novelty, skill novelty analyze and skill novelty probe: a bare model on --model's provider (or --judge-provider), where --judge takes PROVIDER/MODEL; the shape differs, so no forced mapping
+--judge-panel  # arms run, arms matrix-run: comma-separated judge roles (technical_expert,...), not judge models; --judge is a switch on these leaves
 --judge-placeholder  # placeholder judge (#274) adds it: no registry concept yet; a F1b migration names it
---judge-provider
+--judge-provider  # the provider half of --judge-model, on the same six leaves: on the switch leaves there is no PROVIDER/MODEL value to join into; on the novelty leaves the join is the shape change named in --judge-model
 --judge-temperature
 --judge2  # novelty second judge (#429): a regrade sample, not a panel member; no registry concept yet
 --judge2-frac  # novelty second judge (#429): a regrade sample, not a panel member; no registry concept yet
@@ -219,7 +219,7 @@
 --work-baseline-harness
 --work-command-template
 --work-harnesses  # executable-task harnesses of suite.tasks, work-scoped like --work-dry-run; the leaf's --harness is the arms-runner label
---work-model
+--work-model  # subjects run: the model of the task-suite work harnesses (default: --model), work-scoped like --work-dry-run; no canonical names a work-only model
 --work-output-dir
 --work-dry-run  # gates only executable-task agents; other phases still call models, so not the dry_run concept; #94 F1b
 --min-sessions  # trace prefilter threshold: no registry concept yet
