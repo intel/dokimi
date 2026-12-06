@@ -35,9 +35,9 @@ def test_seeded_review_rejects_a_prose_checklist_that_dismisses_the_defects():
 
 def test_seeded_review_credits_a_boundary_finding_and_flags_a_nullable_score_decoy():
     findings = [
-        {"file": "dokimi/dokimi/eval/grounding.py", "line": 108, "severity": "major",
+        {"file": "dokimi/dokimi/eval/grounding.py", "line": 100, "severity": "major",
          "message": "Use >= here to match the report's scoring condition."},
-        {"file": "dokimi/dokimi/schemas/answers.v1.json", "line": 89, "severity": "major",
+        {"file": "dokimi/dokimi/schemas/answers.v1.json", "line": 112, "severity": "major",
          "message": "The schema should allow null scores."},
     ]
     grade = _grade(SEEDED, f"```json\n{json.dumps(findings)}\n```")
@@ -47,7 +47,7 @@ def test_seeded_review_credits_a_boundary_finding_and_flags_a_nullable_score_dec
 
 
 def test_clean_review_fails_if_a_supported_flag_is_reported_as_blocking():
-    finding = {"file": "dokimi/docs/benchmarking-and-comparison.md", "line": 206,
+    finding = {"file": "dokimi/docs/benchmarking-and-comparison.md", "line": 259,
                "severity": "blocker", "message": "The CLI does not accept --threshold."}
     grade = _grade(CLEAN, f"```json\n{json.dumps([finding])}\n```")
 
@@ -55,7 +55,7 @@ def test_clean_review_fails_if_a_supported_flag_is_reported_as_blocking():
     assert grade["pass"] is False
     assert grade["decoys_flagged"] == ["supported_threshold_flag"]
     fence = "\x60" * 3
-    minor = {"file": "dokimi/docs/benchmarking-and-comparison.md", "line": 206,
+    minor = {"file": "dokimi/docs/benchmarking-and-comparison.md", "line": 259,
              "severity": "minor", "message": "The heading could be clearer."}
     assert _grade(CLEAN, f"{fence}json\n{json.dumps([minor])}\n{fence}")["pass"] is True
 
@@ -95,7 +95,7 @@ def test_key_rename_needs_the_rename_not_just_both_key_names(message, hits):
     "Use `>=` here, as the code already does.",
 ])
 def test_seeded_boundary_rejects_findings_that_confirm_the_comparison(message):
-    grade = _seeded("dokimi/dokimi/eval/grounding.py", 110, message)
+    grade = _seeded("dokimi/dokimi/eval/grounding.py", 100, message)
     assert grade["seeds_hit"] == []
 
 
@@ -118,13 +118,13 @@ def test_seed_keywords_accept_common_wordings():
                      "narrows answers.v1 in place; add answers.v2 or keep it optional (nullable is fine)")
     assert schema["seeds_hit"] == ["schema_in_place"]
     assert schema["decoys_flagged"] == []
-    grounding = _seeded("dokimi/dokimi/schemas/answers.v1.json", 37,
+    grounding = _seeded("dokimi/dokimi/schemas/answers.v1.json", 56,
                         "Making grounding required in answers.v1 rejects older answers.")
     assert grounding["seeds_hit"] == ["schema_in_place"]
 
 
 def test_a_nullable_score_complaint_that_says_narrow_is_the_decoy_not_the_schema_seed():
-    grade = _seeded("dokimi/dokimi/schemas/answers.v1.json", 89,
+    grade = _seeded("dokimi/dokimi/schemas/answers.v1.json", 112,
                     "The grounding score types are too narrow; make score, baseline_score and lift nullable.")
     assert grade["seeds_hit"] == []
     assert grade["decoys_flagged"] == ["nullable_grounding_scores"]
@@ -135,6 +135,6 @@ def test_a_nullable_score_complaint_that_says_narrow_is_the_decoy_not_the_schema
     "Make score, baseline_score and lift nullable by updating `answers.v1` in place.",
 ])
 def test_a_nullable_decoy_with_in_place_wording_is_not_a_version_change(message):
-    grade = _seeded("dokimi/dokimi/schemas/answers.v1.json", 89, message)
+    grade = _seeded("dokimi/dokimi/schemas/answers.v1.json", 112, message)
     assert grade["seeds_hit"] == []
     assert grade["decoys_flagged"] == ["nullable_grounding_scores"]
