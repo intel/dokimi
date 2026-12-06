@@ -17,6 +17,7 @@ import pytest
 
 from dokimi.harnesses import TaskSuiteRunner, discover_tasks, load_task
 from dokimi.harnesses import harbor_export, tbench_v1
+from dokimi.harnesses.tasks import not_a_task
 from dokimi.harnesses.network_policy import resolve
 from dokimi.process import reply
 from dokimi.task_formats import inspect_path
@@ -129,6 +130,20 @@ def test_discovery_finds_terminal_bench_v1_tasks(tmp_path):
     _tb1(tmp_path, "b")
     assert [(t.name, t.format) for t in discover_tasks(tmp_path)] == [
         ("a", "terminal-bench-v1"), ("b", "terminal-bench-v1")]
+
+
+def test_not_a_task_names_a_terminal_bench_dir_without_an_instruction(tmp_path):
+    _tb1(tmp_path, "hello-world")
+    _write(tmp_path / "bare" / "task.yaml", "name: foo\n")
+    _write(tmp_path / "bare" / "Dockerfile", "FROM ubuntu:24.04\n")
+    assert not_a_task(tmp_path / "bare") == "task.yaml has no instruction"
+    assert not_a_task(tmp_path / "hello-world") is None
+
+
+def test_a_harbor_dir_with_a_stray_task_yaml_is_not_skipped_as_terminal_bench(tmp_path):
+    _write(tmp_path / "hb" / "task.toml", '[metadata]\ntags = ["x"]\n')
+    _write(tmp_path / "hb" / "task.yaml", "name: foo\n")
+    assert not_a_task(tmp_path / "hb") is None
 
 
 def test_discovery_skips_a_task_yaml_without_an_instruction(tmp_path):

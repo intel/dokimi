@@ -44,4 +44,4 @@ def load_no_alias_yaml(text: str) -> Any:
     except RecursionError as exc:
         raise YamlRefused("nested too deeply to load", too_deep=True) from exc
     finally:
-        loader.dispose()
+        loader.dispose()  # mutation-ok[delete-statement]: frees the parser state, which nothing reads after the load

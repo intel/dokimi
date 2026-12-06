@@ -220,6 +220,7 @@ def test_directory_with_both_files_loads_as_task_md(tmp_path):
         ("---\nmetadata: {}\n", "not closed"),
         ("---\n- a\n- b\n---\nbody\n", "must be a mapping"),
         ("---\nmetadata: [unclosed\n---\nbody\n", "not valid YAML"),
+        ("---\nx: " + deep_yaml.CLOSED + "\n---\nbody\n", "nested too deeply"),
     ],
 )
 def test_malformed_task_md_is_a_value_error(tmp_path, text, match):
