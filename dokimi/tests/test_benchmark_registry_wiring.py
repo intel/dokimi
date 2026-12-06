@@ -12,6 +12,7 @@ import pytest
 from dokimi import orchestrator
 from dokimi.commands import benchmark
 from dokimi.orchestrator.pipeline import EvaluationPipeline
+from dokimi.orchestrator.pipeline_settings import EvaluationSettings
 from tests.test_answering_stack_parity import _subparser
 
 @pytest.fixture(autouse=True)
@@ -49,7 +50,7 @@ class _Spy:
     built: list = []
 
     def __init__(self, settings):
-        kwargs = vars(settings)  # every field is also a keyword: EvaluationPipeline(**kwargs) takes them back
+        kwargs = vars(settings)  # the fields go back into the settings: EvaluationSettings(**kwargs)
         self.kwargs = kwargs
         _Spy.built.append(kwargs)
 
@@ -78,7 +79,7 @@ def test_a_custom_entry_without_an_id_is_not_looked_up_in_the_bundled_registry(s
     _run(tmp_path, library)
 
     (kwargs,) = spy.built
-    real = EvaluationPipeline(**kwargs)
+    real = EvaluationPipeline(settings=EvaluationSettings(**kwargs))
     with pytest.raises(ValueError, match="declares no 'context7_id'"):
         real._library_id(_DeclaredIdClient())
 
@@ -113,7 +114,7 @@ def test_an_mcp_source_id_wins_over_the_entry_id(spy, tmp_path):
     benchmark.cmd_benchmark_run(args)
 
     (kwargs,) = spy.built
-    real = EvaluationPipeline(**kwargs)
+    real = EvaluationPipeline(settings=EvaluationSettings(**kwargs))
     assert real._library_id(_DeclaredIdClient()) == "org/declared"
     assert real._library_id(_SourceIdClient()) == "my/override"
 
