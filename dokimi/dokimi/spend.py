@@ -18,6 +18,7 @@ import threading
 from collections.abc import Iterable
 import math
 from dataclasses import dataclass, field, fields, replace
+from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
 from dokimi.measure import as_float, is_number
@@ -168,7 +169,7 @@ class SpendCap(Spend):
     measure_less: str = "measure less"
     started_calls: int = field(default=0, init=False)
     #: The list-price estimates of the calls in flight: a call's estimate is held until it finishes.
-    reserved_usd: float = field(default=0.0, init=False)
+    _reserved_usd: Decimal = field(default=Decimal(0), init=False, repr=False)
     _lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False, compare=False)
 
     def __init__(self, limit_usd: float | None, spent_usd: float = 0.0, calls: int = 0, *,
@@ -179,7 +180,7 @@ class SpendCap(Spend):
         self.max_calls = max_calls
         self.measure_less = measure_less
         self.started_calls = calls
-        self.reserved_usd = 0.0
+        self._reserved_usd = Decimal(0)
         self._lock = threading.Lock()
 
     def before_call(self, model: str, *, reserve: bool = True, reserve_usd: float = 0.0) -> None:
@@ -206,8 +207,10 @@ class SpendCap(Spend):
                 )
             if not reserve:
                 return
-            if self.limit_usd is not None and reserve_usd > 0 and (
-                    self.spent_usd + self.reserved_usd + reserve_usd > self.limit_usd):
+            # Convert estimates before adding them so decimal-dollar equality stays admissible.
+            estimate = Decimal(str(reserve_usd)) if reserve_usd > 0 and self.limit_usd is not None else Decimal(0)
+            if estimate and self.limit_usd is not None and (
+                    Decimal(str(self.spent_usd)) + self._reserved_usd + estimate > Decimal(str(self.limit_usd))):
                 raise SpendCapReached(
                     f"spend cap would be passed: ${self.spent_usd:.2f} spent and ${self.reserved_usd:.2f} "
                     f"in flight, plus about ${reserve_usd:.2f} for the next call ({model}), is over "
@@ -221,8 +224,7 @@ class SpendCap(Spend):
                     reason="call_cap",
                 )
             self.started_calls += 1
-            if reserve_usd > 0 and self.limit_usd is not None:  # no USD limit, nothing to hold
-                self.reserved_usd += reserve_usd
+            self._reserved_usd += estimate
 
     def record(self, usage: UsageRecord | None, model: str, *, reserved: bool = True,
                reserve_usd: float = 0.0) -> None:
@@ -252,12 +254,17 @@ class SpendCap(Spend):
         """Give back a slot :meth:`before_call` took for a call that was not paid for (or not made)."""
         self.started_calls = max(self.started_calls - 1, 0)
 
+    @property
+    def reserved_usd(self) -> float:
+        return float(self._reserved_usd)
+
     def release_usd(self, reserve_usd: float) -> None:
         """Give back the estimate :meth:`before_call` held for a call that raised before it was paid for."""
         with self._lock:
             self._release_usd_locked(reserve_usd)
 
     def _release_usd_locked(self, reserve_usd: float) -> None:
-        if reserve_usd > 0:
-            self.reserved_usd = max(self.reserved_usd - reserve_usd, 0.0)
+        if reserve_usd > 0 and self._reserved_usd:
+            estimate = Decimal(str(reserve_usd))
+            self._reserved_usd = self._reserved_usd - estimate if estimate < self._reserved_usd else Decimal(0)
 

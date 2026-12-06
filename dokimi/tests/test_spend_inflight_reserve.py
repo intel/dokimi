@@ -12,6 +12,7 @@ import pytest
 
 from dokimi import llm_pricing
 from dokimi.metrics.usage import UsageRecord
+from dokimi.novelty.client import NestedSpendCap
 from dokimi.questions.metered import MeteredCalls
 from dokimi.spend import SpendCap, SpendCapReached
 
@@ -110,3 +111,26 @@ def test_metered_calls_without_a_cap_price_nothing(monkeypatch):
     monkeypatch.setattr(llm_pricing, "list_cost_usd", boom)
     meter = MeteredCalls("m", "openai", None, reply_tokens=400)
     assert meter("p", lambda prompt, model, provider: ("ok", _usage(0.0))) == "ok"
+
+
+@pytest.mark.parametrize(("limit", "estimates"), [(0.3, (0.1, 0.2)), (0.0003, (0.0001,) * 3)])
+def test_reservations_fit_when_their_total_equals_the_cap(limit, estimates):
+    cap = SpendCap(limit)
+    for estimate in estimates:
+        cap.before_call("m", reserve_usd=estimate)
+    assert cap.reserved_usd == limit
+    with pytest.raises(SpendCapReached):
+        cap.before_call("m", reserve_usd=estimates[-1])
+    for estimate in estimates:
+        cap.release_usd(estimate)
+    assert cap.reserved_usd == 0
+
+
+def test_failed_nested_call_releases_both_reservations():
+    parent = SpendCap(1.0)
+    child = NestedSpendCap(1.0, parent=parent)
+    child.before_call("m", reserve_usd=0.6)
+    child.release_usd(0.6)
+    assert parent.reserved_usd == child.reserved_usd == 0
+    child.before_call("m", reserve_usd=0.6)
+    assert parent.reserved_usd == child.reserved_usd == 0.6

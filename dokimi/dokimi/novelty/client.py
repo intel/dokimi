@@ -91,6 +91,11 @@ class NestedSpendCap(SpendCap):
                         self._release_usd_locked(reserve_usd)
                 raise
 
+    def release_usd(self, reserve_usd: float) -> None:
+        if self.parent is not None:
+            self.parent.release_usd(reserve_usd)
+        super().release_usd(reserve_usd)
+
     def record(self, usage: UsageRecord | None, model: str, *, reserved: bool = True,
                reserve_usd: float = 0.0) -> None:
         if self.parent is not None:
