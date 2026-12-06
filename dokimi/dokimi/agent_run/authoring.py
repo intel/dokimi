@@ -26,6 +26,11 @@ def propose(graph: dict[str, Any], evals: list[LabelledEval], out: Path, group: 
         raise ValueError("existing evals have invalid need labels")
     covered = {n for eval_row in evals for n in (eval_row.needs or ())}
     nodes = [n for n in graph["nodes"] if n["id"] not in covered and n["path_class"] != "out_of_scope"]
+    for value in (group, *(n["id"] for n in nodes)):
+        try:
+            value.encode("utf-8", "strict")
+        except UnicodeEncodeError:
+            raise ValueError(f"{value!r} is not valid UTF-8 text; task.toml cannot hold it") from None
     out.mkdir(parents=True, exist_ok=False)
     return [_draft(node, out / f"usage-{index:03d}", group) for index, node in enumerate(nodes, 1)]
 

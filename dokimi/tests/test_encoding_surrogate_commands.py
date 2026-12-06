@@ -172,3 +172,18 @@ def test_a_draft_task_of_a_need_with_a_lone_surrogate_writes_a_question_mark(tmp
     drafts = propose(graph, [], tmp_path / "drafts", "Diagnose")
     assert (tmp_path / "drafts" / "usage-001" / "instruction.md").read_text(encoding="utf-8").endswith("bad ? text\n")
     assert [draft["need"] for draft in drafts] == ["n1"]
+
+
+def test_propose_refuses_a_need_id_or_group_with_a_lone_surrogate_before_writing(tmp_path):
+    """A `?` substituted into task.toml's needs would join the draft to another node (#1654 review)."""
+    from dokimi.agent_run.authoring import propose
+
+    graph = {"artifact_name": "fixture", "nodes": [{"id": "n\ud800", "text": "t", "path_class": "core"},
+                                                   {"id": "n?", "text": "t", "path_class": "core"}]}
+    with pytest.raises(ValueError, match="not valid UTF-8 text"):
+        propose(graph, [], tmp_path / "drafts", "Diagnose")
+    assert not (tmp_path / "drafts").exists()
+    with pytest.raises(ValueError, match="not valid UTF-8 text"):
+        propose({"artifact_name": "fixture", "nodes": [{"id": "n1", "text": "t", "path_class": "core"}]},
+                [], tmp_path / "drafts", "g\ud800")
+    assert not (tmp_path / "drafts").exists()
