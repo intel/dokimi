@@ -15,36 +15,28 @@ from pathlib import Path
 
 import pytest
 
-from tests.exit_site_scan import literal_exit_status_lines
+from tests.exit_site_scan import exit_sites, literal_exit_status_lines
 
 PACKAGE = Path(__file__).resolve().parents[1] / "dokimi"
 TABLE = PACKAGE / "exit_codes.py"
 
 
-def _int_codes(node: ast.AST) -> list[int]:
-    """The integer literals an exit code can be: the node itself, or either arm of a conditional."""
-    if isinstance(node, ast.Constant) and isinstance(node.value, int) and not isinstance(node.value, bool):
-        return [node.value]
-    if isinstance(node, ast.IfExp):
-        return _int_codes(node.body) + _int_codes(node.orelse)
-    return []
-
-
-def literal_exit_sites(path: Path) -> list[int]:
+def literal_exit_sites(path: Path, *, package_root: Path = PACKAGE) -> list[int]:
     """Exit call and entry-point return lines that use literal statuses, including through an assignment.
 
-    A helper that ends the process with its ``code=`` argument (``save_artifact_or_exit``) counts too.
+    Includes the CLI output helpers' ``code=`` argument.
     """
     tree = ast.parse(path.read_text(encoding="utf-8"))
-    lines = set(literal_exit_status_lines(tree))
-    lines.update(node.lineno for node in ast.walk(tree)
-                 if isinstance(node, ast.Call) and any(k.arg == "code" and _int_codes(k.value) for k in node.keywords))
-    return sorted(lines)
+    package = None
+    if path.is_relative_to(package_root):
+        package = ".".join(("dokimi", *path.relative_to(package_root).parent.parts))
+    return sorted(set(literal_exit_status_lines(tree, package=package)))
 
 
 @pytest.mark.parametrize("source", [
     "import builtins\nraise builtins.SystemExit(2)\n",
     "from builtins import SystemExit as Stop\nraise Stop(2)\n",
+    "from builtins import quit as bye\nbye(code=2)\n",
     "from sys import exit as bye\nbye(2)\n",
     "import sys\nbye = sys.exit\nbye(2)\n",
 ])
@@ -65,6 +57,54 @@ def test_literal_exit_sites_allows_success_status(tmp_path):
     path = tmp_path / "script.py"
     path.write_text("import sys\nstatus = 0\nsys.exit(status)\nsys.exit(0)\n", encoding="utf-8")
     assert literal_exit_sites(path) == []
+
+
+@pytest.mark.parametrize("source", [
+    "operation(code=200)\n",
+    "from dokimi.commands._output import save_artifact_or_exit\n"
+    "save_artifact_or_exit('arms', payload, path, code=0)\n",
+    "from dokimi.commands._output import write_text_or_exit\n"
+    "write_text_or_exit(path, text, code=EXIT_USAGE if bad else 0)\n",
+    "from somewhere import save_artifact_or_exit\nsave_artifact_or_exit(x, code=200)\n",
+    "from dokimi.commands._output import save_artifact_or_exit\n"
+    "def run(save_artifact_or_exit):\n"
+    "    save_artifact_or_exit(x, code=200)\n",
+])
+def test_literal_exit_sites_ignores_unrelated_code_keywords_and_success(tmp_path, source):
+    path = tmp_path / "script.py"
+    path.write_text(source, encoding="utf-8")
+    assert literal_exit_sites(path) == []
+
+
+@pytest.mark.parametrize("source", [
+    "from dokimi.commands._output import save_artifact_or_exit\n"
+    "save_artifact_or_exit('arms', payload, path, code=2)\n",
+    "from dokimi.commands import _output as output\n"
+    "output.write_text_or_exit(path, text, code=2 if bad else 0)\n",
+    "import dokimi.commands._output\n"
+    "write = dokimi.commands._output.write_text_or_exit\n"
+    "status = 2\n"
+    "write(path, text, code=status)\n",
+])
+def test_literal_exit_sites_reads_output_helper_statuses(tmp_path, source):
+    path = tmp_path / "script.py"
+    path.write_text(source, encoding="utf-8")
+    assert literal_exit_sites(path) == [len(source.splitlines())]
+    assert exit_sites(ast.parse(source)) == []
+
+
+@pytest.mark.parametrize("package, source, lines", [
+    ("commands", "from ._output import write_text_or_exit as write\nwrite(path, text, code=2)\n", [2]),
+    ("commands", "from . import _output\n_output.write_text_or_exit(path, text, code=2)\n", [2]),
+    ("unrelated", "from ..commands import _output\n_output.write_text_or_exit(path, text, code=2)\n", [2]),
+    ("unrelated", "from ._output import write_text_or_exit as write\nwrite(path, text, code=2)\n", []),
+])
+def test_literal_exit_sites_resolves_relative_helper_imports(tmp_path, package, source, lines):
+    package_root = tmp_path / "dokimi"
+    path = package_root / package / "script.py"
+    path.parent.mkdir(parents=True)
+    path.write_text(source, encoding="utf-8")
+    assert literal_exit_sites(path, package_root=package_root) == lines
 
 
 def test_literal_exit_sites_respects_status_scope_and_rebinding(tmp_path):
