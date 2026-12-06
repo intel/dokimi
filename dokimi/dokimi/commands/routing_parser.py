@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from dokimi.cli_model_ref import add_model_flag
 from dokimi import cli_flags
-from dokimi.commands.novelty_routing import cmd_routing, cmd_skill_routing
+from dokimi.commands.novelty_routing import cmd_catalog_routing, cmd_skill_routing
 from dokimi.commands.skill_sensitivity import cmd_skill_sensitivity
 from dokimi.commands.novelty_run import add_spend_cap, stops_at_cap
 from dokimi.defaults import DEFAULT_ANSWER_PROVIDER
@@ -83,7 +83,11 @@ def add_skill_sensitivity(skill_sub, positive_int) -> None:
     sens_p.add_argument("--out", default=None, help="Path for the sentence sensitivity result JSON")
     add_spend_cap(sens_p)
     # Not offered here (headings would set the skill's own relevance); routing_queries reads the attribute.
-    sens_p.set_defaults(func=stops_at_cap(cmd_skill_sensitivity), queries_from_headings=False)
+    sens_p.add_argument("--json", action="store_true",
+                        help="Print cli_output.v1 on stdout (the sensitivity result under data; the estimate under "
+                             "--dry-run); the summary goes to stderr")
+    sens_p.set_defaults(func=stops_at_cap(cmd_skill_sensitivity), queries_from_headings=False,
+                        emits_cli_output=True, cli_kind="skill sensitivity", input_help_next=True)
 
 
 def add_catalog_routing(catalog_sub, positive_int) -> None:
@@ -97,7 +101,11 @@ def add_catalog_routing(catalog_sub, positive_int) -> None:
                            help="A JSON object of skill name to the list of "
                                 "requests that should select that skill")
     _add_routing_options(routing_p, positive_int, refused=True)
-    routing_p.set_defaults(all_vs_all=True, artifact=None, func=stops_at_cap(cmd_routing))
+    routing_p.add_argument("--json", action="store_true",
+                           help="Print cli_output.v1 on stdout (the all-vs-all measurement under data, report only); "
+                                "the summary goes to stderr; the estimate under --dry-run")
+    routing_p.set_defaults(all_vs_all=True, artifact=None, func=stops_at_cap(cmd_catalog_routing),
+                           emits_cli_output=True, cli_kind="catalog routing", input_help_next=True)
 
 
 def _add_routing_options(routing_p, positive_int, refused: bool = False) -> None:

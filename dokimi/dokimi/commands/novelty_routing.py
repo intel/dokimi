@@ -13,7 +13,7 @@ import argparse
 import json
 import sys
 from pathlib import Path
-from typing import NoReturn
+from typing import Any, NoReturn
 
 from dokimi.commands.novelty import default_dir
 from dokimi.commands.novelty_routing_inputs import checked_out_path, load_all_vs_all_field, load_routing_field
@@ -39,7 +39,7 @@ from dokimi.commands.novelty_routing_report import (
 from dokimi.files import InputError
 
 
-def _cmd_routing_all_vs_all(args: argparse.Namespace) -> None:
+def _cmd_routing_all_vs_all(args: argparse.Namespace) -> tuple[dict, Path, None] | None:
     """Every skill in the field is the gold in turn: confusion matrix and attractors."""
     from dokimi.novelty import cost
     from dokimi.novelty.all_vs_all import all_vs_all, check_acceptable, load_queries_with_acceptable
@@ -61,9 +61,10 @@ def _cmd_routing_all_vs_all(args: argparse.Namespace) -> None:
                                                               unloaded)
     check_acceptable([c.name for c in field], queries_by_skill, acceptable)
     if args.estimate_only:
-        print_all_vs_all_estimate(args, field, queries_by_skill)
-        return
+        args.estimate_doc = print_all_vs_all_estimate(args, field, queries_by_skill)  # --json reads it
+        return None
     selector = cost.client(args.model, args.provider, "selector", args) if args.model else None
+    args.cost_clients = [selector] if selector is not None else None  # --json: the cost of a stop after the calls
     if selector is not None:
         # One call per query with a content word and per repeat, each sending every card.
         calls = sum(bool(tokenize(q)) for qs in queries_by_skill.values() for q in qs)
@@ -98,16 +99,55 @@ def _cmd_routing_all_vs_all(args: argparse.Namespace) -> None:
         payload["cost"] = roll_up_cost([selector])
     out = save_result(payload, out, model_arm)
     summary = (result, len(field), len(queries_by_skill), model_arm, payload.get("cost"))
-    # A failed model call is a runtime failure (exit 1) even when the cap stopped the run too.
-    stop_if_partial(payload, out, lambda: print_all_vs_all_summary(*summary),
-                    f"{failed} of {sent} model call(s) failed" if failed else "")
-    if failed:
-        exit_partial_all_vs_all(model_arm, payload.get("cost"), failed, sent, out)
+    try:
+        # A failed model call is a runtime failure (exit 1) even when the cap stopped the run too.
+        stop_if_partial(payload, out, lambda: print_all_vs_all_summary(*summary),
+                        f"{failed} of {sent} model call(s) failed" if failed else "")
+        if failed:
+            exit_partial_all_vs_all(model_arm, payload.get("cost"), failed, sent, out)
+    except SystemExit as stop:  # the result is saved: --json prints its document, then the exit stands
+        raise RoutingStopped(stop, payload, out, None) from None
     print(f"OK Saved all-vs-all routing: {out}")
     print_all_vs_all_summary(*summary)
+    return payload, out, None
 
 
-def cmd_routing(args: argparse.Namespace) -> tuple[dict, Path, str] | None:
+def cmd_catalog_routing(args: argparse.Namespace) -> None:
+    """`catalog routing ROOT`, and with --json its cli_output.v1 document. Report only: no verdict."""
+    if not getattr(args, "json", False):
+        cmd_routing(args)
+        return
+    from dokimi import cli_output
+
+    stopped = failure = None
+    with cli_output.quiet_stdout():
+        try:
+            done = cmd_routing(args)
+        except RoutingStopped as stop:
+            done, stopped = stop.result, stop
+        except Exception as exc:  # noqa: BLE001 - re-raised below; a write after the calls keeps their cost in the document
+            failure = exc
+    if failure is not None:
+        clients = getattr(args, "cost_clients", None)  # the calls made before the failure, if any were made
+        if clients is not None:
+            from dokimi.novelty.client import roll_up_cost
+
+            rolled = roll_up_cost(clients)
+            cost = cli_output.cost_of(spent_usd=rolled.get("usd"), calls=rolled.get("llm_calls", 0),
+                                      cap_usd=args.max_usd)
+            cli_output.emit(cli_output.write_failure_document(
+                "catalog routing", failure, cost, help_argv=getattr(args, "_leaf_help_argv", None)))
+        raise failure
+    if done is None:  # --dry-run: the estimate, nothing measured
+        cli_output.emit_estimate("catalog routing", {"dry_run": True, "estimate": args.estimate_doc},
+                                 cap_usd=args.max_usd)
+        return
+    _emit_saved("catalog routing", args, done, stopped, subjects=None)
+    if stopped is not None:
+        raise stopped
+
+
+def cmd_routing(args: argparse.Namespace) -> tuple[dict, Path, str | None] | None:
     """Can a skill (or each skill under a root) be selected against its competitors? Lexical floor, model on top."""
     from dokimi.novelty import cost
     if args.repeats > 1 and not args.model:
@@ -119,8 +159,7 @@ def cmd_routing(args: argparse.Namespace) -> tuple[dict, Path, str] | None:
     )
 
     if args.all_vs_all:
-        _cmd_routing_all_vs_all(args)
-        return None
+        return _cmd_routing_all_vs_all(args)
     gold, body, competitors, left_out, conflicts = load_routing_field(args)
     # Checked before the query file is read, so the message is about the real problem.
     if not competitors and conflicts:
@@ -131,7 +170,7 @@ def cmd_routing(args: argparse.Namespace) -> tuple[dict, Path, str] | None:
     candidates = [gold, *competitors]
     if args.estimate_only:
         refuse_estimate_without_queries(args, queries, self_derived)
-        print_routing_estimate(args, candidates, queries)
+        args.estimate_doc = print_routing_estimate(args, candidates, queries)  # --json reads it
         return None
     lexical = dict(lexical_routing(candidates, queries, gold=0),
                    queries_self_derived=self_derived)
@@ -153,6 +192,7 @@ def cmd_routing(args: argparse.Namespace) -> tuple[dict, Path, str] | None:
         from dokimi.novelty.client import roll_up_cost
 
         selector = cost.client(args.model, args.provider, "selector", args)
+        args.cost_clients = [selector]  # --json: the cost of a stop after the calls
         payload["model"] = dict(
             model_routing(candidates, queries, client=selector, gold=0, seed=args.seed,
                           repeats=args.repeats),
@@ -195,7 +235,7 @@ def _mark_failed_calls(payload: dict) -> str:
 class RoutingStopped(SystemExit):
     """A routing run the cap or a model error cut short: it exits as before, and carries the saved result for --json."""
 
-    def __init__(self, stop: SystemExit, payload: dict, out: Path, skill: str) -> None:
+    def __init__(self, stop: SystemExit, payload: dict, out: Path, skill: str | None) -> None:
         super().__init__(*stop.args)  # the message, already printed by stop_if_partial
         self.code = stop.code
         self.result = (payload, out, skill)
@@ -219,29 +259,39 @@ def cmd_skill_routing(args: argparse.Namespace) -> None:
         except RoutingStopped as stop:  # the result is saved: its document is printed, then the exit stands
             done, stopped = stop.result, stop
     if done is None:  # --dry-run: an estimate, nothing measured
-        cli_output.emit_leaf("skill routing", None, reason="estimate only, nothing measured")
+        cli_output.emit_estimate("skill routing", {"dry_run": True, "estimate": args.estimate_doc},
+                                 cap_usd=args.max_usd)
         return
-    payload, out, skill = done
-    lexical, model = payload["lexical"], payload.get("model") or {}
+    _emit_saved("skill routing", args, done, stopped, subjects=[{"subject": done[2], "verdict": None}])
+    if stopped is not None:
+        raise stopped
+
+
+def _emit_saved(kind: str, args: argparse.Namespace, done: tuple, stopped: SystemExit | None,
+                subjects: list | None) -> None:
+    """The document of a routing result that was saved: complete, budget_stopped (exit 3), partial (a failed call)."""
+    from dokimi import cli_output
+
+    payload, out, _skill = done
+    lexical, model = payload.get("lexical") or {}, payload.get("model") or {}
     spent = (payload.get("cost") or {}).get("usd")
     calls = (payload.get("cost") or {}).get("llm_calls", 0)
     cost = {"spent_usd": spent or 0.0, "cap_usd": getattr(args, "max_usd", None), "calls": calls,
             "priced": None if not calls else spent is not None}
     if cost["cap_usd"] is not None and cost["priced"] is not False:  # an unpriced spend leaves no remainder to state
         cost["remaining_usd"] = round(cost["cap_usd"] - cost["spent_usd"], 6)
-    partial = payload.get("partial")
-    status = "complete" if partial is None else ("budget_stopped" if partial["reason"] in ("spend_cap", "call_cap") else "partial")
-    reason = partial and partial["message"]
-    if partial is None and stopped is not None:  # a failed model call, no cap
-        status, reason = "partial", str(stopped)
-    cli_output.emit_leaf(
-        "skill routing", payload, status=status, reason=reason,
-        subjects=[{"subject": skill, "verdict": None}],
-        summary={"queries_self_derived": payload["queries_self_derived"], "n_candidates": payload["n_candidates"],
-                 "lexical_recall_at_1": lexical.get("recall_at_1"), "model_selection_rate": model.get("selection_rate")},
-        artifacts={"out": str(out)}, cost=cost)
-    if stopped is not None:
-        raise stopped
+    summary = {"n_candidates": payload["n_candidates"]}
+    if "lexical" in payload:  # a skill routing measurement: the lexical floor and the model's rate
+        summary.update(queries_self_derived=payload["queries_self_derived"],
+                       lexical_recall_at_1=lexical.get("recall_at_1"),
+                       model_selection_rate=model.get("selection_rate"))
+    fields: dict[str, Any] = {"subjects": subjects, "summary": summary, "artifacts": {"out": str(out)}, "cost": cost}
+    if stopped is None:
+        cli_output.emit_leaf(kind, payload, **fields)
+    else:  # the exit the run took decides the status: 3 budget_stopped, 1 partial (a failed call)
+        message = (payload.get("partial") or {}).get("message")  # the run's own words; the stop text adds the path
+        cli_output.emit(cli_output.stop_document(kind, payload, stopped, limit_code=cli_output.limit_code_of(payload),
+                                                 reason=message or None, **fields))
 
 
 def _refuse_no_queries(args: argparse.Namespace, queries: list[str], self_derived: bool,

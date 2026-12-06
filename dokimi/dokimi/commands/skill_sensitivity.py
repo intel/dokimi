@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from typing import Any
 
 from dokimi.commands.novelty import default_dir
 from dokimi.commands.novelty_routing_inputs import checked_out_path, load_routing_field
@@ -24,6 +25,51 @@ from dokimi.files import InputError
 
 
 def cmd_skill_sensitivity(args: argparse.Namespace) -> None:
+    """`skill sensitivity`, and with --json its cli_output.v1 document (the human output then goes to stderr)."""
+    if not getattr(args, "json", False):
+        _sensitivity(args, {})
+        return
+    from dokimi import cli_output
+
+    state: dict = {}
+    try:
+        with cli_output.quiet_stdout():
+            _sensitivity(args, state)
+    except SystemExit as stop:
+        _emit(args, state, stop)
+        raise
+    _emit(args, state, None)
+
+
+def _emit(args: argparse.Namespace, state: dict, stop: SystemExit | None) -> None:
+    """The document: the estimate under --dry-run, the saved result (complete, or the stop that kept it)."""
+    from dokimi import cli_output
+
+    if "estimate" in state:
+        cli_output.emit_estimate("skill sensitivity", {"dry_run": True, "estimate": state["estimate"]},
+                                 cap_usd=args.max_usd)
+    elif "payload" in state:
+        payload = state["payload"]
+        calls = (payload.get("cost") or {}).get("llm_calls", 0)
+        spent = (payload.get("cost") or {}).get("usd")
+        cost = cli_output.cost_of(spent_usd=spent, calls=calls, cap_usd=args.max_usd,
+                                  priced=None if not calls else spent is not None)
+        fields: dict[str, Any] = {"cost": cost, "artifacts": {"out": str(state["out"])}}
+        if stop is not None and payload.get("status") == "failed" and getattr(stop, "code", None) != 3:
+            # every selector call failed: as the file says (a budget stop keeps its budget_stopped status)
+            cli_output.emit(cli_output.envelope("skill sensitivity", run_id=cli_output.current_run_id(),
+                                                status="failed", reason=str(stop), data=payload,
+                                                subjects=[{"subject": args.artifact, "verdict": None}], **fields))
+        elif stop is None:
+            cli_output.emit_leaf("skill sensitivity", payload, subjects=[{"subject": args.artifact, "verdict": None}],
+                                 **fields)
+        else:
+            cli_output.emit(cli_output.stop_document("skill sensitivity", payload, stop,
+                                                     limit_code=cli_output.limit_code_of(payload),
+                                                     subjects=[{"subject": args.artifact, "verdict": None}], **fields))
+
+
+def _sensitivity(args: argparse.Namespace, state: dict) -> None:
     from dokimi.novelty import cost
     from dokimi.novelty.client import roll_up_cost
     from dokimi.novelty.routing import check_field, tokenize
@@ -41,7 +87,7 @@ def cmd_skill_sensitivity(args: argparse.Namespace) -> None:
                          "Pass --queries with requests a user would write")
     plan = arm_plan(gold, competitors)
     if args.estimate_only:
-        _print_estimate(args, plan, queries)
+        state["estimate"] = _print_estimate(args, plan, queries)
         return
     out = checked_out_path(args.out, "skill sensitivity", default=str(default_dir(args.artifact) / "sensitivity.json"))
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -63,6 +109,7 @@ def cmd_skill_sensitivity(args: argparse.Namespace) -> None:
         "cost": roll_up_cost([selector]),
     }
     out = save_result(payload, out, result)
+    state.update(payload=payload, out=out)
     stop_if_partial(payload, out, lambda: _print_summary(result, payload["cost"]))
     if failed:
         _print_summary(result, payload["cost"])
@@ -72,8 +119,8 @@ def cmd_skill_sensitivity(args: argparse.Namespace) -> None:
     _print_summary(result, payload["cost"])
 
 
-def _print_estimate(args: argparse.Namespace, plan: list, queries: list[str]) -> None:
-    """The calls and list-price USD of the run, as JSON; nothing is sent."""
+def _print_estimate(args: argparse.Namespace, plan: list, queries: list[str]) -> dict:
+    """The calls and list-price USD of the run, as JSON; nothing is sent. Returns the estimate."""
     from dokimi.commands.novelty_routing_report import estimate_routing_usd
     from dokimi.novelty.routing_estimate import selection_prompt_tokens
 
@@ -82,14 +129,16 @@ def _print_estimate(args: argparse.Namespace, plan: list, queries: list[str]) ->
         arm_usd = estimate_routing_usd(args.model, args.provider, selection_prompt_tokens(field, queries),
                                        args.repeats)
         usd = None if arm_usd is None or usd is None else round(usd + arm_usd, 6)
-    print(json.dumps({"estimate_only": True, "artifact": args.artifact, "model": args.model,
-                      "provider": args.provider, "arms": len(plan), "n_queries": len(queries),
-                      "repeats": args.repeats, "n_calls": len(plan) * len(queries) * args.repeats,
-                      "expected_usd": usd}, indent=2))
+    estimate = {"estimate_only": True, "artifact": args.artifact, "model": args.model,
+                "provider": args.provider, "arms": len(plan), "n_queries": len(queries),
+                "repeats": args.repeats, "n_calls": len(plan) * len(queries) * args.repeats,
+                "expected_usd": usd}
+    print(json.dumps(estimate, indent=2))
     print("Estimate only, nothing was measured. One arm per sentence of the description plus the baseline; "
           "each arm sends every query once per repeat.", file=sys.stderr)
     if usd is None:
         print(f"expected_usd is null: {args.model} has no list price in the litellm price map", file=sys.stderr)
+    return estimate
 
 
 def _print_summary(result: dict, cost: dict) -> None:

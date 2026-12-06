@@ -1,0 +1,390 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""``skill novelty analyze --json`` (#94 F2): the dry-run estimate, a stopped run, a finished run and an input
+error's ``next``. The dry run and the unit documents make no model call; the stop is raised by the fake run.
+
+Part of #94.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from dokimi import cli
+from dokimi.commands import novelty as novelty_cmd
+from dokimi.commands.novelty_routing_report import PartialStop
+from dokimi.novelty.client import SpendCapReached
+
+
+def _cli(monkeypatch, capsys, *argv: str) -> tuple[int, dict[str, Any]]:
+    """Run the CLI; return its exit code and the one cli_output.v1 document it printed on stdout."""
+    monkeypatch.setattr("sys.argv", ["dokimi", *argv])
+    code = 0
+    try:
+        cli.main()
+    except SystemExit as exc:
+        code = int(exc.code or 0)
+    return code, json.loads(capsys.readouterr().out)
+
+
+def _skill(tmp_path) -> str:
+    body = "\n\n".join(f"Section {i}. Do not enable the legacy driver number {i} on a production host."
+                       for i in range(20))
+    (tmp_path / "SKILL.md").write_text(f"---\nname: s\ndescription: d\n---\n\n# S\n\n{body}\n", encoding="utf-8")
+    return f"skill:{tmp_path}"
+
+
+def _doc(capsys, state: dict, stop: SystemExit | None, *, max_usd: float | None = 0.05) -> dict[str, Any]:
+    args = argparse.Namespace(artifact="skill:x", max_usd=max_usd, json=True)
+    novelty_cmd._emit_analyze(args, state, stop)
+    return json.loads(capsys.readouterr().out)
+
+
+def test_analyze_dry_run_json_is_a_complete_estimate_and_writes_nothing(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    code, doc = _cli(monkeypatch, capsys, "skill", "novelty", "analyze", "--artifact", _skill(tmp_path),
+                     "--dry-run", "--json")
+
+    assert code == 0 and doc["status"] == "complete" and doc["error"] is None
+    assert doc["kind"] == "skill novelty analyze"
+    assert doc["data"]["dry_run"] is True and "expected_usd" in doc["data"]["estimate"]
+    assert doc["cost"]["calls"] == 0 and doc["cost"]["spent_usd"] == 0.0
+    assert not list(tmp_path.rglob("novelty.json"))
+
+
+def test_analyze_input_error_json_names_its_help_as_the_next_step(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    code, doc = _cli(monkeypatch, capsys, "skill", "novelty", "analyze", "--artifact",
+                     f"skill:{tmp_path / 'missing'}", "--json")
+
+    assert code == 2 and doc["status"] == "failed" and doc["error"]["code"] == "input"
+    assert len(doc["next"]) == 1
+    step = doc["next"][0]
+    assert step["argv"][-1] == "--help" and step["argv"][:-1] == ["dokimi", "skill", "novelty", "analyze"]
+    assert step["spends"] is False and step["est_usd"] == 0
+
+
+def test_a_run_the_cap_stopped_is_budget_stopped_and_keeps_its_cost(tmp_path, capsys):
+    state = {"payload": {"cost": {"usd": 0.02, "llm_calls": 3}, "status": "partial"}, "partial": True,
+             "out": tmp_path / "novelty.json"}
+    doc = _doc(capsys, state, PartialStop("the measurement stopped at the cap", 3))
+
+    assert doc["status"] == "budget_stopped" and doc["reason"] == "the measurement stopped at the cap"
+    assert doc["limits"] == [{"code": "max_usd", "text": "the measurement stopped at the cap"}]
+    assert doc["cost"]["spent_usd"] == 0.02 and doc["cost"]["calls"] == 3 and doc["cost"]["cap_usd"] == 0.05
+    assert doc["artifacts"] is None  # the partial record is a sidecar: no novelty.json path is claimed
+    assert doc["data"] == state["payload"]
+
+
+def test_a_finished_run_with_a_failed_call_is_partial_and_names_the_saved_file(tmp_path, capsys):
+    out = tmp_path / "novelty.json"
+    state = {"payload": {"cost": {"usd": 0.01, "llm_calls": 2}}, "partial": False, "out": out}
+    doc = _doc(capsys, state, PartialStop("1 call failed; the result is saved, so this exits 1", 1))
+
+    assert doc["status"] == "partial" and doc["limits"] == []
+    assert doc["artifacts"] == {"out": str(out)}
+    assert doc["cost"]["spent_usd"] == 0.01
+
+
+def test_a_finished_run_is_complete_and_names_the_saved_file(tmp_path, capsys):
+    out = tmp_path / "novelty.json"
+    state = {"payload": {"cost": {"usd": 0.01, "llm_calls": 2}}, "partial": False, "out": out}
+    doc = _doc(capsys, state, None)
+
+    assert doc["status"] == "complete" and doc["verdict"] is None and doc["error"] is None
+    assert doc["artifacts"] == {"out": str(out)}
+    assert doc["subjects"] == [{"subject": "skill:x", "verdict": None}]
+
+
+def test_a_spend_cap_raised_inside_the_run_exits_as_stops_at_cap_does_and_documents_it(monkeypatch, capsys, tmp_path):
+    def capped(_args, _state):
+        raise SpendCapReached("the spend cap was reached")
+
+    monkeypatch.setattr(novelty_cmd, "_novelty_analyze", capped)
+    args = argparse.Namespace(artifact="skill:x", max_usd=0.01, json=True)
+
+    with pytest.raises(SystemExit) as exc:
+        novelty_cmd.cmd_novelty_analyze(args)
+
+    assert "nothing was written" in str(exc.value.code)
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["status"] == "failed" and "nothing was written" in doc["reason"]  # nothing was saved to keep
+
+
+# --- the other paid leaves of this slice: eval questions analyze, skill sensitivity --------------------------
+
+QUESTIONS = ["What is oneTBB?", "How to use parallel_for?", "Explain task_arena internals"]
+
+
+@pytest.fixture
+def no_client(monkeypatch):
+    """A dry run and a refused cap make no model call and build no client."""
+    from dokimi import llm
+    from dokimi.novelty import client as client_mod
+
+    def refuse(*_a, **_k):
+        raise AssertionError("a model client was built or called")
+
+    monkeypatch.setattr(llm.LLM, "__init__", refuse)
+    monkeypatch.setattr(client_mod.LLMClient, "__init__", refuse)
+    return refuse
+
+
+@pytest.fixture
+def priced(monkeypatch):
+    """List price 0.01 per call, so the estimate is a known figure."""
+    from dokimi import llm_pricing
+
+    monkeypatch.setattr(llm_pricing, "list_cost_usd", lambda *_a: 0.01)
+
+
+def test_questions_analyze_dry_run_json_is_the_estimate_and_writes_nothing(tmp_path, monkeypatch, capsys,
+                                                                          no_client, priced):
+    questions = tmp_path / "questions.json"
+    questions.write_text(json.dumps({"questions": QUESTIONS}), encoding="utf-8")
+    out = tmp_path / "quality.json"
+    code, doc = _cli(monkeypatch, capsys, "eval", "questions", "analyze", "--questions", str(questions),
+                     "--product", "oneTBB", "--out", str(out), "--dry-run", "--json")
+
+    assert code == 0 and doc["status"] == "complete" and doc["kind"] == "eval questions analyze"
+    assert doc["data"]["dry_run"] is True and doc["data"]["estimate"]["calls"] == len(QUESTIONS)
+    assert doc["cost"]["calls"] == 0 and not out.exists()
+
+
+def test_questions_analyze_refused_cap_json_is_budget_stopped_and_exits_3(tmp_path, monkeypatch, capsys,
+                                                                          no_client, priced):
+    questions = tmp_path / "questions.json"
+    questions.write_text(json.dumps({"questions": QUESTIONS}), encoding="utf-8")
+    code, doc = _cli(monkeypatch, capsys, "eval", "questions", "analyze", "--questions", str(questions),
+                     "--product", "oneTBB", "--model", "codex-cli/openai/gpt-4o", "--max-usd", "5", "--json")
+
+    assert code == 3 and doc["status"] == "budget_stopped"
+    assert doc["limits"][0]["code"] == "max_usd" and "CLI login" in doc["limits"][0]["text"]
+    assert doc["cost"]["calls"] == 0 and doc["cost"]["spent_usd"] == 0.0
+
+
+def test_skill_sensitivity_dry_run_json_is_the_estimate_and_sends_nothing(tmp_path, monkeypatch, capsys,
+                                                                        no_client, priced):
+    def skill(name, description):
+        path = tmp_path / name
+        path.mkdir()
+        (path / "SKILL.md").write_text(f"---\nname: {name}\ndescription: {description}\n---\n\n# {name}\n",
+                                       encoding="utf-8")
+        return str(path)
+
+    artifact = skill("gold", "Tunes parallel loops. Pins threads to cores.")
+    rival = skill("rival", "Formats dates for reports.")
+    queries = tmp_path / "queries.json"
+    queries.write_text(json.dumps(["speed up my loop", "format a date"]), encoding="utf-8")
+    code, doc = _cli(monkeypatch, capsys, "skill", "sensitivity", artifact, "--competitors", rival,
+                     "--queries", str(queries), "--model", "selector-m", "--reps", "1", "--dry-run", "--json")
+
+    assert code == 0 and doc["status"] == "complete" and doc["kind"] == "skill sensitivity"
+    assert doc["data"]["dry_run"] is True and doc["data"]["estimate"]["estimate_only"] is True
+    assert doc["cost"]["calls"] == 0
+
+
+# --- stop_document: the reason of an int-coded exit, and a stop that kept no result ----------------------------
+
+
+def test_an_int_coded_stop_has_a_reason_that_says_it_stopped_not_its_bare_code():
+    from dokimi.cli_output import stop_document
+
+    doc = stop_document("eval questions review", {"reviews_saved": True}, SystemExit(3))
+
+    assert doc["status"] == "budget_stopped" and doc["reason"] == "the run stopped (exit 3)"
+    assert doc["limits"] == [{"code": "max_usd", "text": "the run stopped (exit 3)"}]
+
+
+def test_a_call_cap_stop_names_the_call_limit_not_the_usd_cap():
+    from dokimi.cli_output import limit_code_of, stop_document
+
+    data = {"partial": {"reason": "call_cap", "message": "the --max-calls cap was reached"}}
+    doc = stop_document("skill routing", data, PartialStop("the --max-calls cap was reached", 3),
+                        limit_code=limit_code_of(data))
+
+    assert doc["status"] == "budget_stopped" and doc["limits"][0]["code"] == "max_calls"
+    assert limit_code_of({"partial": {"reason": "spend_cap"}}) == "max_usd"
+
+
+def test_a_stop_that_kept_no_result_is_failed_and_takes_the_reason_given():
+    from dokimi.cli_output import stop_document
+
+    doc = stop_document("eval questions review", None, SystemExit(1), reason="no complete review was saved")
+
+    assert doc["status"] == "failed" and doc["data"] is None and doc["reason"] == "no complete review was saved"
+
+
+def test_questions_analyze_cap_reached_mid_run_json_is_a_failed_document_with_its_cost(tmp_path, monkeypatch,
+                                                                                    capsys, no_client):
+    from dokimi import spend_preview
+    from dokimi.questions.quality_analyzer import QuestionQualityAnalyzer
+    from dokimi.spend import SpendCapReached as CapReached
+
+    questions = tmp_path / "questions.json"
+    questions.write_text(json.dumps({"questions": QUESTIONS}), encoding="utf-8")
+    monkeypatch.setattr(spend_preview, "gate", lambda *_a, **_k: None)  # the gate passes: the run starts
+
+    def capped(self, *_a, **_k):
+        self.spend.calls += 2  # the calls made before the cap: their cost is what the document keeps
+        self.spend.spent_usd += 0.02
+        raise CapReached("the spend cap was reached")
+
+    monkeypatch.setattr(QuestionQualityAnalyzer, "analyze", capped)
+    code, doc = _cli(monkeypatch, capsys, "eval", "questions", "analyze", "--questions", str(questions),
+                     "--product", "oneTBB", "--max-usd", "0.05", "--json")
+
+    assert code == 1 and doc["status"] == "failed" and doc["data"] is None
+    assert doc["cost"]["calls"] == 2 and doc["cost"]["spent_usd"] == 0.02
+    assert "the --max-usd cap was reached" in doc["reason"] and "no report was written" in doc["reason"]
+    assert doc["cost"]["cap_usd"] == 0.05 and doc["artifacts"] is None
+
+
+def test_a_stop_before_the_payload_reports_the_calls_its_clients_made(tmp_path, capsys):
+    """A cap reached in a stage that returns no partial result still reports what the run paid: the clients'
+    spend, not zero (the cost of the stop is read from the clients the run built)."""
+    from dokimi.spend import Spend
+
+    class FakeClient:
+        def spend(self):
+            return Spend(calls=2, spent_usd=0.02)
+
+        def cost_summary(self):
+            return {"role": "answerer", "usd": 0.02, "llm_calls": 2}
+
+    state = {"clients": [FakeClient()]}
+    doc = _doc(capsys, state, SystemExit("the spend cap was reached; nothing was written"))
+
+    assert doc["status"] == "failed" and doc["cost"]["calls"] == 2 and doc["cost"]["spent_usd"] == 0.02
+    assert doc["cost"]["remaining_usd"] == 0.03 and doc["artifacts"] is None
+
+
+def test_questions_analyze_exit_2_after_its_calls_is_an_input_document_that_names_its_help(tmp_path, monkeypatch,
+                                                                                          capsys, no_client):
+    from dokimi import spend_preview
+    from dokimi.questions.quality_analyzer import QuestionQualityAnalyzer
+
+    questions = tmp_path / "questions.json"
+    questions.write_text(json.dumps({"questions": QUESTIONS}), encoding="utf-8")
+    monkeypatch.setattr(spend_preview, "gate", lambda *_a, **_k: None)
+
+    def unwritable(self, *_a, **_k):
+        raise SystemExit(2)  # what exit_on_unwritable does after the calls
+
+    monkeypatch.setattr(QuestionQualityAnalyzer, "analyze", unwritable)
+    code, doc = _cli(monkeypatch, capsys, "eval", "questions", "analyze", "--questions", str(questions),
+                     "--product", "oneTBB", "--json")
+
+    assert code == 2 and doc["status"] == "failed" and doc["error"]["code"] == "input"
+    assert len(doc["next"]) == 1 and doc["next"][0]["argv"][-1] == "--help"
+
+
+def test_catalog_routing_status_follows_the_exit_the_stop_took():
+    import contextlib
+    import io
+
+    from dokimi.commands.novelty_routing import _emit_saved
+
+    def doc_of(stop, reason):
+        payload = {"n_candidates": 2, "partial": {"reason": reason, "message": "m"}}
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            _emit_saved("catalog routing", argparse.Namespace(max_usd=None), (payload, Path("r.json"), None),
+                        stop, subjects=None)
+        return json.loads(buf.getvalue())
+
+    # a cap reached with a failed call too: the run exits 1 (failed call), so the document is partial
+    assert doc_of(PartialStop("1 of 4 model call(s) failed", 1), "spend_cap")["status"] == "partial"
+    assert doc_of(SystemExit(3), "no_price")["status"] == "budget_stopped"
+
+
+class _SpentClient:
+    """A client that made two priced calls: the cost a document must keep when a write fails after them."""
+
+    def spend(self):
+        from dokimi.spend import Spend
+
+        return Spend(calls=2, spent_usd=0.02)
+
+    def cost_summary(self):
+        return {"role": "selector", "usd": 0.02, "llm_calls": 2}
+
+
+def test_a_write_failing_after_the_paid_calls_keeps_their_cost_in_the_document(monkeypatch, capsys, tmp_path):
+    (tmp_path / "x.json").write_text("{}")  # an earlier run's novelty.json: this run did not write it
+    def wrote_nothing(_args, state):
+        state.update(payload={"cost": {"usd": 0.02, "llm_calls": 2}}, partial=False, out=tmp_path / "x.json")
+        state["clients"] = [_SpentClient()]
+        raise OSError("read-only file system")
+
+    monkeypatch.setattr(novelty_cmd, "_novelty_analyze", wrote_nothing)
+    args = argparse.Namespace(artifact="skill:x", max_usd=0.05, json=True)
+
+    with pytest.raises(OSError):
+        novelty_cmd.cmd_novelty_analyze(args)
+
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["status"] == "failed" and "then it failed" in doc["reason"]
+    assert doc["cost"]["calls"] == 2 and doc["cost"]["spent_usd"] == 0.02
+    assert doc["artifacts"] is None  # not the earlier run's file
+    assert doc["error"]["code"] == "infra" and doc["error"]["retryable"] is True  # the exit is 5 (infra)
+
+
+def test_a_finished_novelty_run_costs_the_judge2_regrade_too(tmp_path, capsys):
+    # payload["cost"] rolls up the pipeline's roles only; the --judge2 regrade's calls live in the clients
+    state = {"payload": {"cost": {"usd": 0.01, "llm_calls": 1}}, "partial": False, "out": tmp_path / "novelty.json",
+             "clients": [_SpentClient()]}
+    novelty_cmd._emit_analyze(argparse.Namespace(artifact="skill:x", max_usd=0.05, json=True), state, None)
+
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["status"] == "complete" and doc["cost"]["calls"] == 2 and doc["cost"]["spent_usd"] == 0.02
+
+
+def test_skill_sensitivity_whose_saved_result_failed_is_a_failed_document(tmp_path, capsys):
+    from dokimi.commands import skill_sensitivity as sens
+
+    payload = {"status": "failed", "cost": {"usd": 0.0, "llm_calls": 3}}
+    state = {"payload": payload, "out": tmp_path / "sensitivity.json"}
+    sens._emit(argparse.Namespace(artifact="skill:x", max_usd=None, json=True), state,
+               SystemExit("Model call failures left no shared queries for a measurement."))
+
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["status"] == "failed" and doc["cost"]["calls"] == 3
+
+
+def test_catalog_routing_a_write_failing_after_the_calls_keeps_their_cost(monkeypatch, capsys):
+    from dokimi.commands import novelty_routing as nr
+
+    def wrote_nothing(args):
+        args.cost_clients = [_SpentClient()]
+        raise OSError("read-only file system")
+
+    monkeypatch.setattr(nr, "cmd_routing", wrote_nothing)
+    args = argparse.Namespace(max_usd=None, json=True)
+
+    with pytest.raises(OSError):
+        nr.cmd_catalog_routing(args)
+
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["status"] == "failed" and doc["cost"]["calls"] == 2 and doc["cost"]["spent_usd"] == 0.02
+
+
+def test_a_crash_after_the_document_is_printed_leaves_one_document_and_exits_5(tmp_path, monkeypatch, capsys):
+    """Through cli.main: the write failure's document is the only one on stdout (cli.py's crash handler does not
+    print a second), and the exit is the crash's exit 5."""
+
+    def wrote_nothing(_args, state):
+        state.update(payload={"cost": {"usd": 0.02, "llm_calls": 2}}, partial=False, out=tmp_path / "x.json")
+        state["clients"] = [_SpentClient()]
+        raise OSError("read-only file system")
+
+    monkeypatch.setattr(novelty_cmd, "_novelty_analyze", wrote_nothing)
+    code, doc = _cli(monkeypatch, capsys, "skill", "novelty", "analyze", "--artifact", _skill(tmp_path), "--json")
+
+    assert code == 5 and doc["status"] == "failed" and doc["cost"]["calls"] == 2
