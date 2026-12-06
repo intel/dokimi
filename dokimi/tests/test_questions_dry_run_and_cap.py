@@ -70,6 +70,23 @@ def priced(monkeypatch):
     return state
 
 
+@pytest.mark.parametrize("leaf", ["analyze", "review"])
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_cli_login_usd_cap_refuses_before_any_client(tmp_path, monkeypatch, capsys, no_client, priced, leaf, dry_run):
+    out = tmp_path / "report.json"
+    args = ["eval", "questions", leaf, "--questions", str(_questions(tmp_path)), "--product", "oneTBB",
+            "--model", "codex-cli/openai/gpt-4o", "--max-usd", "5", "--out", str(out)]
+    if dry_run:
+        args.append("--dry-run")
+
+    assert _cli(monkeypatch, *args) == (0 if dry_run else 3)
+    captured = capsys.readouterr()
+    message = captured.out if dry_run else captured.err
+    assert "a CLI login reports no charged price per call" in message
+    assert ("refused before the first call" if dry_run else "no call was made") in message
+    assert not out.exists()
+
+
 # -- questions analyze ------------------------------------------------------------------------------
 
 def test_analyze_dry_run_prices_one_call_per_question_and_writes_nothing(tmp_path, monkeypatch, capsys,

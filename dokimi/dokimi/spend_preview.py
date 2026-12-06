@@ -12,6 +12,8 @@ import sys
 from decimal import Decimal
 from typing import Any, Callable, Sequence
 
+from dokimi.llm_cli import backend
+
 #: What ``gate`` returned when the command stops here: a dry run, or a refused real run.
 DRY = "dry"
 REFUSED = "refused"
@@ -42,9 +44,14 @@ def estimate_line(est: dict[str, Any]) -> str:
     return f"Estimate: {calls}, ~{est['prompt_tokens']} prompt + {est['reply_tokens']} reply tokens, {price}"
 
 
-def cap_refusal(max_usd: float | None, est: dict[str, Any]) -> str | None:
+def cap_refusal(max_usd: float | None, est: dict[str, Any], *, provider: str = "") -> str | None:
     """Why the run is refused before its first call under ``--max-usd``, or None when it may proceed."""
-    if max_usd is None or (est["usd"] is not None and est["usd"] <= max_usd):
+    if max_usd is None:
+        return None
+    if backend(provider) is not None:
+        return (f"--max-usd {max_usd:g} cannot be enforced on {provider}: "
+                "a CLI login reports no charged price per call. Use an API provider")
+    if est["usd"] is not None and est["usd"] <= max_usd:
         return None
     if est["usd"] is None:
         return f"--max-usd {max_usd:g} cannot be enforced: the model has no list price"
@@ -54,12 +61,12 @@ def cap_refusal(max_usd: float | None, est: dict[str, Any]) -> str | None:
 def gate(build_prompts: Callable[[], Sequence[str]], *, model: str, provider: str, reply_tokens: int,
          dry_run: bool, max_usd: float | None, mid_run_stop_note: str = "a stop mid-run exits 1") -> str | None:
     """None when the run may make its calls; DRY after a dry run's estimate (exit 0); REFUSED when a real run's
-    estimate is over ``max_usd`` or the model has no list price (the refusal is printed; the caller exits 3).
+    estimate is over ``max_usd``, the model has no list price or the run uses a CLI login.
     A plain run is not priced at all. ``mid_run_stop_note`` describes the caller's exit on a cap stop."""
     if not dry_run and max_usd is None:
         return None
     est = price_calls(build_prompts(), model, provider, reply_tokens)
-    refusal = cap_refusal(max_usd, est)
+    refusal = cap_refusal(max_usd, est, provider=provider)
     if dry_run:
         print(estimate_line(est))
         if max_usd is not None:
