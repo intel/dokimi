@@ -35,6 +35,16 @@ def test_a_positional_argument_repeated_as_a_keyword_is_refused(tmp_path):
     assert str(exc.value) == "EvaluationPipeline.__init__() got multiple values for argument 'product'"
 
 
+@pytest.mark.parametrize(("kwargs", "message"), [
+    ({"product": "other"}, "got multiple values for argument 'product'"),
+    ({"bogus": True}, "got an unexpected keyword argument 'bogus'"),
+])
+def test_constructor_reports_bad_keywords_before_excess_positional_arguments(kwargs, message):
+    with pytest.raises(TypeError) as exc:
+        EvaluationPipeline(*([None] * 26), **kwargs)
+    assert str(exc.value) == f"EvaluationPipeline.__init__() {message}"
+
+
 def test_the_settings_fields_are_the_constructor_keywords():
     names = {f.name for f in fields(EvaluationSettings)}
     assert {"product", "output_dir", "questions_root", "checkpoint", "judge_placeholder"} <= names
