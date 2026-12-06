@@ -47,6 +47,9 @@ its JSON value is not an array, both tasks report `pass: false` and `parse_error
 and the seeded task scores zero recall. The clean task also fails when the
 reviewer reports a blocker or major issue. Read credited findings before treating
 recall as a correctness measure, because the grader also matches by proximity.
+The threshold-boundary and stored-key seeds require wording that identifies
+the defect. Reports that endorse the comparison or only object to raw
+dictionary access get no credit for naming those lines.
 
 ## Running
 
@@ -64,21 +67,22 @@ revision=$(git rev-parse HEAD)
 ../.venv/bin/python cli.py repo compare results/repo-runs/self --baseline guidance:none
 ```
 
-The tasks pin historical code. `guidance:raw` retains the task base's
-`CLAUDE.md`, which predates the root `AGENTS.md`. `guidance:none` removes
-the historical file. `guidance:rev:` replaces the matched files with the
-ones at the selected revision, keeping the task base fixed. To compare two
-versions of the guide, pass both revisions as separate `guidance:rev:` arms
-and choose one as the baseline.
+Each task pins its code. The two review tasks use a base with `AGENTS.md`,
+`REVIEW.md`, and the current `eval score grounding` command. The other
+tasks use the earlier base on which their setup patches and oracles apply.
+`guidance:raw` retains the task base's own guide, which is `CLAUDE.md` on
+that earlier base. `guidance:none` removes the matched guidance files.
+`guidance:rev:` replaces them with the ones at the selected revision,
+keeping the task base fixed. To compare two versions of the guide, pass
+both revisions as separate `guidance:rev:` arms and choose one as the baseline.
 A guidance-only `patch:` arm can isolate changes to an individual file.
 
 The task image supplies Python 3.11 with the locked dependencies and starts
-without a `.venv`. The pinned base's `make dev` defaults to Python 3.13, which
-the offline image cannot download. Run the base's available tests with
-`python -m pytest` from `dokimi/`. Some current guidance helpers are missing on
-that base, including `dokimi/scripts/list_new_error_paths.py` and
-`dokimi/scripts/check_duplicates.py`. The comparison measures current guidance
-on this historical environment, where some of its checks are unavailable.
+without a `.venv`. Run the base's available tests with `python -m pytest`
+from `dokimi/`. `make dev` defaults to Python 3.13, which the offline image
+cannot download. On the earlier non-review base, some current guidance
+helpers are also missing, including `dokimi/scripts/list_new_error_paths.py`
+and `dokimi/scripts/check_duplicates.py`.
 
 ## Adding a task
 
