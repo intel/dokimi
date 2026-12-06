@@ -487,3 +487,62 @@ def test_sensitivity_keeps_the_known_subtotal(tmp_path, monkeypatch, capsys, sav
         assert not out.exists()
     else:
         assert code == 0 and doc["status"] == "complete" and doc["artifacts"] == {"out": str(out)}
+
+
+@pytest.mark.parametrize("checkpoint_intact", [True, False])
+def test_questions_review_write_failure_names_only_the_saved_checkpoint(
+        tmp_path, monkeypatch, capsys, checkpoint_intact):
+    from dokimi.questions import panel_reviewer
+    from dokimi.metrics.usage import UsageRecord
+
+    real_save = panel_reviewer.save_artifact
+    saved = []
+
+    def disk_full_on_second_save(kind, data, path):
+        if saved:
+            if not checkpoint_intact:
+                path.write_text("{", encoding="utf-8")  # the writer can fall back to an in-place write
+            raise OSError("disk full")
+        saved.append(real_save(kind, data, path))
+
+    monkeypatch.setattr(panel_reviewer, "save_artifact", disk_full_on_second_save)
+    monkeypatch.setattr(panel_reviewer, "llm_call_with_usage",
+                        lambda *_a, **_k: ('{"specificity": 75}', UsageRecord(cost_usd=0.02)))
+    questions = tmp_path / "questions.json"
+    questions.write_text(json.dumps({"questions": QUESTIONS}), encoding="utf-8")
+    out = tmp_path / "panel.json"
+    code, doc = _cli(monkeypatch, capsys, "eval", "questions", "review", "--questions", str(questions),
+                     "--product", "oneTBB", "--reviewers", "domain_expert", "--out", str(out), "--json")
+
+    assert code == 2 and doc["error"]["code"] == "input"
+    assert doc["next"][0]["argv"][-1] == "--help"
+    assert doc["cost"]["calls"] == 2 and doc["cost"]["spent_usd"] == 0.04
+    if checkpoint_intact:
+        assert doc["status"] == "partial" and doc["data"]["reviews_saved"] == 1
+        assert doc["artifacts"] == {"out": str(out)}
+        assert json.loads(out.read_text(encoding="utf-8"))["total"] == 1
+    else:
+        assert doc["status"] == "failed"
+        assert doc["artifacts"] is None and doc["data"] is None
+
+
+@pytest.mark.parametrize("leaf", ["analyze", "review"])
+@pytest.mark.parametrize("all_fail", [False, True])
+def test_question_reports_expose_model_failures(tmp_path, monkeypatch, capsys, leaf, all_fail):
+    from dokimi.metrics.usage import UsageRecord
+    from dokimi.questions import panel_reviewer, quality_analyzer
+
+    replies = iter(["bad reply", "bad reply" if all_fail else '{"difficulty": "advanced", "specificity": 75}'])
+    analyzer = quality_analyzer if leaf == "analyze" else panel_reviewer
+    monkeypatch.setattr(analyzer, "llm_call_with_usage", lambda *_a, **_k: (next(replies), UsageRecord(cost_usd=0.02)))
+    questions = tmp_path / "questions.json"
+    questions.write_text(json.dumps({"questions": QUESTIONS[:2]}), encoding="utf-8")
+    out = tmp_path / "report.json"
+    extra = ["--reviewers", "domain_expert"] if leaf == "review" else []
+    code, doc = _cli(monkeypatch, capsys, "eval", "questions", leaf, "--questions", str(questions),
+                     "--product", "oneTBB", "--out", str(out), "--concurrency", "1", "--json", *extra)
+
+    assert code == 0 and doc["status"] == ("failed" if all_fail else "partial")
+    assert doc["data"]["failed_calls"] == (2 if all_fail else 1)
+    assert doc["cost"]["calls"] == 2 and doc["cost"]["spent_usd"] == 0.04
+    assert doc["artifacts"] == {"out": str(out)}

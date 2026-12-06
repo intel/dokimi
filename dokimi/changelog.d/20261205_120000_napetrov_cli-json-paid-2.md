@@ -13,6 +13,10 @@ SPDX-License-Identifier: Apache-2.0
   run keeps no result (`eval questions analyze` writes its report only at the end, so a cap reached mid-run
   leaves none) the stop is a `failed` document that carries the cost. An input error names the leaf's
   `--help` as its `next` step. The other leaves keep their human output. Part of #94.
+  Question reports count failed classifications or votes in `data.failed_calls`, with `partial` if any
+  succeeded and `failed` if every call failed. An output error after panel review saved checkpoints points
+  to the saved report. Paid-run documents keep the known subtotal when a call has no price, and a cap
+  overshoot leaves a zero-dollar remainder.
 
 ### Fixed
 

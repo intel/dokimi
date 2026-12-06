@@ -14,7 +14,7 @@ from typing import Any, Callable, Dict, Optional, Union
 from dokimi import cli_flags, spend_preview
 from dokimi.cli_model_ref import add_model_flag
 from dokimi.cli_types import positive_usd
-from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE
+from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE, EXIT_USAGE
 from dokimi.llm import ANSWER_PROVIDERS, CALLER_CHOICES
 from dokimi.commands._output import exit_on_rejected, exit_on_unwritable
 from dokimi.defaults import DEFAULT_GENERATOR_MODEL, DEFAULT_GENERATOR_PROVIDER
@@ -93,6 +93,28 @@ def _panel_questions(questions_data, source: str):
     return [q for q in questions if q], recorded  # drop empty strings
 
 
+def _question_output_error(kind: str, args: argparse.Namespace, state: dict[str, Any],
+                           cost: dict[str, Any] | None) -> dict[str, Any]:
+    from dokimi import cli_output
+
+    doc = cli_output.error_document(kind, "input", "see stderr", run_id=cli_output.current_run_id(),
+                                    reason="exit 2: see stderr", cost=cost)
+    if "data" in state:
+        doc.update(status="partial", data=state["data"], artifacts=state["artifacts"])
+    help_argv = getattr(args, "_leaf_help_argv", None)
+    if help_argv:
+        doc["next"] = [cli_output.free_step(help_argv, "Show the accepted syntax of this command.")]
+    return doc
+
+
+def _record_question_call_results(state: dict[str, Any], failed: int, total: int) -> None:
+    """Set the envelope status from the result of each paid classification or vote."""
+    state["data"]["failed_calls"] = failed
+    if failed:
+        state["status"] = "failed" if failed == total else "partial"
+        state["reason"] = f"{failed} of {total} model calls failed"
+
+
 def _emit_questions(kind: str, args: argparse.Namespace, state: dict[str, Any], stop: SystemExit | None) -> None:
     """The cli_output.v1 document of a --json run of ``kind``: the estimate (dry run or refusal), the run's data,
     or the stop that kept a partial result. A stop before any data still prints here: an input error (exit 2, with its help step) or a failed document."""
@@ -101,30 +123,20 @@ def _emit_questions(kind: str, args: argparse.Namespace, state: dict[str, Any], 
     gate = state.get("gate") or {}
     verdict = state.get("verdict")
     meter = state.get("meter")  # the client that made the calls: its spend is read only for the document
-    cost = None
-    if meter is not None:
-        spend = meter.spend
-        cost = cli_output.cost_of(spent_usd=spend.spent_usd, calls=spend.calls, cap_usd=args.max_usd,
-                                  priced=not spend.unpriced_calls if spend.calls else None)
+    cost = cli_output.cost_from_spend(meter.spend, cap_usd=args.max_usd) if meter is not None else None
     if verdict == spend_preview.DRY:
         cli_output.emit_estimate(kind, {"dry_run": True, "estimate": gate["estimate"]}, cap_usd=args.max_usd)
     elif verdict == spend_preview.REFUSED:
         cli_output.emit_estimate(kind, {"dry_run": False, "estimate": gate["estimate"], "refusal": gate["refusal"]},
                                  cap_usd=args.max_usd, refusal=gate["refusal"])
-    elif stop is not None and stop.code == 2 and "data" not in state:
-        # An input error, or an output the run could not write (exit 2): the document names the leaf's help step,
-        # as cli.py's document does for an exit 2 with no document of its own.
-        doc = cli_output.error_document(kind, "input", "see stderr", run_id=cli_output.current_run_id(),
-                                        reason="exit 2: see stderr", cost=cost)
-        help_argv = getattr(args, "_leaf_help_argv", None)
-        if help_argv:
-            doc["next"] = [cli_output.free_step(help_argv, "Show the accepted syntax of this command.")]
-        cli_output.emit(doc)
+    elif stop is not None and stop.code == EXIT_USAGE:
+        cli_output.emit(_question_output_error(kind, args, state, cost))
     elif stop is not None:
         cli_output.emit(cli_output.stop_document(kind, state.get("data"), stop, reason=state.get("reason"),
                                                  cost=cost, artifacts=state.get("artifacts")))
     elif "data" in state:
-        cli_output.emit_leaf(kind, state["data"], cost=cost, artifacts=state.get("artifacts"))
+        cli_output.emit_leaf(kind, state["data"], status=state.get("status", "complete"), reason=state.get("reason"),
+                             cost=cost, artifacts=state.get("artifacts"))
 
 
 def cmd_questions_panel_review(args: argparse.Namespace) -> None:
@@ -144,6 +156,26 @@ def cmd_questions_panel_review(args: argparse.Namespace) -> None:
         _emit_questions("eval questions review", args, state, stop)
         raise
     _emit_questions("eval questions review", args, state, None)
+
+
+def _record_review_checkpoint(state: dict[str, Any], product: str, out: Path, reviews_saved: int) -> None:
+    if reviews_saved:
+        state.update(data={"product": product, "output": str(out), "reviews_saved": reviews_saved},
+                     artifacts={"out": str(out)})
+
+
+def _kept_reviews(out: Path, reviews_saved: int) -> int:
+    """An interrupted in-place write can damage the previously saved checkpoint."""
+    from dokimi.artifacts import load_artifact, run_id
+
+    try:
+        if reviews_saved and out.is_file():
+            checkpoint = load_artifact("question_panel", out)
+            if checkpoint.get("run_id") == run_id() and checkpoint["total"] == reviews_saved:
+                return reviews_saved
+    except (InputError, OSError):
+        pass
+    return 0
 
 
 def _panel_review(args: argparse.Namespace, state: dict[str, Any]) -> None:
@@ -192,11 +224,12 @@ def _panel_review(args: argparse.Namespace, state: dict[str, Any]) -> None:
                 else "no complete review was saved before the stop")
         print(f"Error: the --max-usd cap was reached: {exc}; {kept}", file=sys.stderr)
         state.update(reason=f"the --max-usd cap was reached: {exc}; {kept}")
-        if reviewer.reviews_saved:  # data exists only when reviews were saved, and that stop exits 3 (budget_stopped)
-            state.update(data={"product": args.product, "output": str(output_path),
-                               "reviews_saved": reviewer.reviews_saved},
-                         artifacts={"out": str(output_path)})
+        _record_review_checkpoint(state, args.product, output_path, reviewer.reviews_saved)
         sys.exit(EXIT_INCONCLUSIVE if reviewer.reviews_saved else EXIT_FAILURE)
+    except SystemExit:
+        if getattr(args, "json", False):
+            _record_review_checkpoint(state, args.product, output_path, _kept_reviews(output_path, reviewer.reviews_saved))
+        raise
 
     s = report.summary
     print(f"\n{'─'*55}")
@@ -211,6 +244,8 @@ def _panel_review(args: argparse.Namespace, state: dict[str, Any]) -> None:
     print(f"\n✅ Full report: {output_path}")
     state.update(data={"product": args.product, "total": report.total, "summary": s},
                  artifacts={"out": str(output_path)})
+    _record_question_call_results(state, sum(vote["error"] is not None for q in report.questions for vote in q["votes"]),
+                                  report.total * len(reviewers))
 
 
 def cmd_questions_refine(args: argparse.Namespace) -> None:
@@ -376,6 +411,7 @@ def _questions_analyze(args: argparse.Namespace, state: dict[str, Any]) -> None:
                        "trivial_pct": report.trivial_pct, "diversity_score": report.diversity_score,
                        "difficulty_distribution": dist, "recommendations": report.recommendations},
                  artifacts={"out": str(output_path)})
+    _record_question_call_results(state, sum(q["error"] is not None for q in report.questions), report.total)
 
 
 def print_validation_stats(stats: Dict[str, Any]) -> None:
