@@ -106,6 +106,18 @@ def test_select_docs_refuses_a_directory_only_a_non_wildcard_form_of_an_exclude_
         select_docs(root, {"include": ["docs/**/*.md"], "exclude": ["docs/sub?/**"]})
 
 
+def test_select_docs_ignores_an_unlistable_directory_whose_every_selectable_document_an_exclude_drops(tmp_path: Path):
+    root = _docs(tmp_path)
+    (root / "README.md").write_text("readme", encoding="utf-8")
+    include = ["README.md", "docs/**/*.md"]
+    with unlistable(root / "docs/sub"):
+        assert _names(root, include, ["docs/*.md"]) == ["README.md"]
+        assert _names(root, ["docs/sub/*.md"], ["docs/*.md"]) == []
+        for exclude in (["docs/*.txt"], ["docs/a*.md"], ["docs/?.md"], ["docs/sub/?*.md"], ["docs/sub/a.md"], ["docs/sub/*/*.md"]):
+            with pytest.raises(DocSelectionError, match=r"cannot list .*docs/sub"):
+                select_docs(root, {"include": include, "exclude": exclude})
+
+
 def test_select_docs_does_not_list_a_path_the_pattern_only_names(tmp_path: Path):
     root = _docs(tmp_path)
     with unlistable(root / "docs/sub"):

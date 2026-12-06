@@ -15,6 +15,7 @@ import errno
 import fnmatch
 import itertools
 import os
+import re
 from pathlib import Path
 
 import yaml
@@ -135,6 +136,20 @@ def _excludes_subtree(rel_dir: str, patterns: list[str]) -> bool:
     return False  # mutation-ok[return-none]: None is as false as False
 
 
+def _excludes_selection(rel_dir: str, parts: tuple[str, ...], patterns: list[str]) -> bool:
+    """Whether the exclude ``patterns`` drop every file the include ``parts`` can still select below ``rel_dir``.
+
+    A form of an exclude pattern made of literals and ``*`` covers a form of the include when it matches that form with
+    each of the include's wildcards replaced by a character no literal of the exclude has: the ``*`` of the exclude
+    take the place of whatever the wildcards match. ``docs/*.md`` covers ``docs/restricted/**/*.md``. A form with ``?``
+    or ``[`` is never taken to cover, so that the directory is refused as before.
+    """
+    include_forms = {f"{rel_dir}/{form}" for form in _zero_dir_forms("/".join(parts))}
+    samples = {re.sub(r"\[[^\]]*\]|[*?]", "\0", form) for form in include_forms}
+    forms = {form for pattern in patterns for form in _zero_dir_forms(pattern) if not any(c in form for c in "?[")}
+    return any(all(fnmatch.fnmatchcase(sample, form) for sample in samples) for form in forms)
+
+
 def _literal_prefix(root: Path, pattern: str) -> Path:
     """The leading path of ``pattern`` without wildcards, cut at the first part that is a symlink."""
     base = Path()
@@ -205,7 +220,8 @@ def _refuse_unlistable(root: Path, pattern: str, exclude: list[str]) -> None:
     ``Path.glob`` skips such a directory, so the documents under it would be missing from a set that is then
     counted against ``min_docs``. Only a directory a wildcard part lists is an error: one the exclude list drops with
     everything below it (``docs/sub`` or ``docs/sub/**``, not ``docs/[s]ub``, which drops the directory and no file), one
-    outside ``root``, one only named (a literal part, however it is reached) and a path that is not there are not.
+    outside ``root``, one whose every document the include can still select an exclude pattern drops (``docs/*.md``
+    for the ``docs/**/*.md`` below ``docs/sub``), one only named (a literal part, however it is reached) and a path that is not there are not.
     """
     root_resolved = root.resolve()
     seen: set[tuple[Path, tuple[str, ...]]] = set()
@@ -221,7 +237,7 @@ def _refuse_unlistable(root: Path, pattern: str, exclude: list[str]) -> None:
         seen.add((real, parts))  # mutation-ok[delete-statement]: see above
         if real != root_resolved:
             rel = real.relative_to(root_resolved).as_posix()
-            if _excludes_subtree(rel, exclude):
+            if _excludes_subtree(rel, exclude) or _excludes_selection(rel, parts, exclude):
                 return
         for child, remaining in _next_steps(directory, parts):
             walk(child, remaining)
