@@ -118,6 +118,29 @@ def test_scan_cli_reports_training_and_unavailable_web_separately(tmp_path, monk
     assert all("route configured" in row["reason"] for row in data["answers"] if row["mode"] == "web")
 
 
+def test_scan_cli_uses_the_configured_web_route_and_exits_zero(tmp_path, monkeypatch, capsys, answer_key):
+    # The visibility guide defines exit 0 for a completed requested mode.
+    from dokimi.scorecard.web import WebAnswer
+
+    endpoint = "https://example.org/responses"
+
+    def search(prompt, model, url, key_env):
+        assert (model, url, key_env) == ("fixture", endpoint, "WEB_TEST_KEY")
+        return WebAnswer("COMPLETE", answer="Use Example Toolkit. Install the current wheel.")
+
+    monkeypatch.setattr("dokimi.scorecard.choice.responses_search", search)
+    monkeypatch.setattr(LLMClient, "json_object",
+                        lambda *args, **kwargs: {"current": True, "rank": True, "no_retired": True})
+    monkeypatch.setattr("sys.argv", ["dokimi", "scan", "choice", "--answer-key", str(tmp_path / "key.json"),
+                                     "--model", "openai/fixture", "--judge", "anthropic/fixture", "--reps", "1",
+                                     "--mode", "web", "--web-route", f"openai={endpoint}", "--web-key-env",
+                                     "WEB_TEST_KEY", "--json"])
+    cli.main()
+    data = json.loads(capsys.readouterr().out)["data"]
+    assert data["scores"]["web"]["choice"] == 10.0
+    assert data["scores"]["training"]["status"] == "NOT RUN"
+
+
 @pytest.mark.parametrize("profile", ["sklearnex", "toolkit-manager"])
 def test_scan_replay_uses_only_archived_evidence(tmp_path, monkeypatch, capsys, profile):
     if profile == "sklearnex":
