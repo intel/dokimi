@@ -782,6 +782,11 @@ def test_mean_and_sd_of_values_near_the_float_maximum_stay_finite():
     assert sd == pytest.approx((4 / 3) ** 0.5 * 1.5e308, rel=1e-12)
 
 
+def test_mean_of_ordinary_values_uses_sum_over_length():
+    values = [0.1, 0.2, 0.3]
+    assert stats.mean_in_range(values) == sum(values) / len(values)
+
+
 def test_mean_of_huge_values_keeps_a_small_term_that_survives_the_cancellation():
     """Scaling the 1e-100 by 2**1023 would underflow it to zero before the large terms cancel."""
     big = 1.7e308
