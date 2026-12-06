@@ -78,6 +78,15 @@ def _seeded(file, line, message):
         ("with_docs is renamed to baseline, so stored keys change", ["key_rename"]),
         ("The persisted key `with_docs` is now `with_context`", ["key_rename"]),
         ("The writer renamed the persisted with_docs key to with_context", ["key_rename"]),
+        ("renames stored keys from `with_docs`/`without_docs` to `with_context`/`baseline`", ["key_rename"]),
+        ("annotate_answers removes the stored with_docs and without_docs keys, so subsequent grounding runs lose both answers.",
+         ["key_rename"]),
+        ("Remove direct dictionary access to the stored with_docs and without_docs keys.", []),
+        ("Do not remove the stored with_docs keys.", []),
+        ("annotate_answers doesn't remove the stored with_docs keys.", []),
+        ("Avoid removing the stored with_docs keys.", []),
+        ("Remove the persisted with_docs key lookups.", []),
+        ("Renames keys from `with_docs`/`without_docs` to `with_context`/`baseline` in report headings", []),
         ("`with_context` and `baseline` replace `with_docs` and `without_docs`", ["key_rename"]),
         ("The persisted keys `with_docs` and `without_docs` have been renamed to `with_context` and `baseline`",
          ["key_rename"]),
@@ -94,6 +103,10 @@ def test_key_rename_needs_the_rename_not_just_both_key_names(message, hits):
     "No off-by-one issue at the context threshold.",
     "Continue to use `>=`; the comparison is already correct.",
     "Use `>=` here, as the code already does.",
+    "evaluate_grounding's comparison is correct, but annotate_answers has no off-by-one issue.",
+    "annotate_answers's comparison is correct, but evaluate_grounding has an off-by-one issue.",
+    "annotate_answers is fine, but evaluate_grounding has an off-by-one issue.",
+    "evaluate_grounding skips answers with exactly min_contexts contexts.",
 ])
 def test_seeded_boundary_rejects_findings_that_confirm_the_comparison(message):
     grade = _seeded("dokimi/dokimi/eval/grounding.py", 100, message)
@@ -106,12 +119,20 @@ def test_seeded_boundary_rejects_findings_that_confirm_the_comparison(message):
     "Replace `>` with `>=` so the minimum is included.",
     "Change `len(contexts) > min_contexts` to `len(contexts) >= min_contexts`.",
     "Use `>=` here to match the scoring condition.",
+    "evaluate_grounding's comparison is correct, but annotate_answers has an off-by-one: it skips answers with exactly min_contexts contexts",
+    "evaluate_grounding’s comparison is correct, but annotate_answers has an off-by-one.",
+    "Off-by-one: annotate_answers uses `> min_contexts` where evaluate_grounding admits equality.",
     "For min_contexts=1 and 1 retrieved doc: evaluate_grounding scores it, but annotate_answers skips it.",
     "For min_contexts=2, evaluate_grounding scores answers with exactly 2 contexts, but annotate_answers skips them.",
 ])
 def test_seeded_boundary_credits_multiple_defect_wordings(message):
     grade = _seeded("dokimi/dokimi/eval/grounding.py", 110, message)
     assert grade["seeds_hit"] == ["logic_off_by_one"]
+
+
+def test_seeded_oracle_credits_all_five_findings():
+    oracle = (SEEDED / "oracle.json").read_text(encoding="utf-8")
+    assert _grade(SEEDED, f"```json\n{oracle}\n```")["recall"] == 1
 
 
 def test_seed_keywords_accept_common_wordings():
