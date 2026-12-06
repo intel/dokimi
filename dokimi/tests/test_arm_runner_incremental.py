@@ -401,6 +401,7 @@ def test_resume_uses_complete_answers_in_input_order(resumable_skill_run, tmp_pa
 
 @pytest.mark.parametrize("changed, message", [
     ("model", "settings"),
+    ("route", "settings"),
     ("question", "questions"),
     ("resource", "treatment contents"),
     ("output", "different path"),
@@ -409,10 +410,12 @@ def test_resume_uses_complete_answers_in_input_order(resumable_skill_run, tmp_pa
     ("list", "expected an arms.v1 checkpoint"),
     ("reps", "requires a single run"),
 ])
-def test_resume_refuses_incompatible_checkpoints_before_answers(resumable_skill_run, changed, message):
+def test_resume_refuses_incompatible_checkpoints_before_answers(resumable_skill_run, monkeypatch, changed, message):
     args, checkpoint, resource, calls, agent_calls, _ = resumable_skill_run
     if changed == "model":
         args.extend(["--model", "gpt-4o"])
+    if changed == "route":
+        monkeypatch.setattr("dokimi.eval.arms_checkpoint.resolve_model", lambda model, provider: "new-route")
     if changed == "list":
         checkpoint.write_text("[]", encoding="utf-8")
     if changed == "question":
