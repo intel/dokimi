@@ -88,7 +88,7 @@ def _bind(table: ExitTable, scope: ast.AST, name: str, pos: tuple[int, int], kin
     """Record a binding of ``name`` in ``scope`` at ``pos``.
 
     Kinds: ``mod`` (payload: modules), ``del`` (the name is unbound again), ``fn`` (payload: ``(module, attr)`` of an exit callable), ``sysexit``
-    (SystemExit, a name for it, or an instance), ``other`` (any other binding, shadowing outer names), and
+    (SystemExit, a name for it, or an instance), ``other`` (any other binding, with the expression for assignments), and
     ``global`` / ``nonlocal`` (payload: the scope the name is declared in, where it is bound).
     """
     table.setdefault((id(scope), name), []).append((pos, kind, payload))
@@ -255,7 +255,7 @@ def _assigned(assigns: list[tuple[ast.AST, list[ast.expr]]], owner: dict[int, as
                 target = _target_scope(scope, name.id, table)
                 pos = _after(n) if target is scope else _LATER
                 for kind, payload in _value_bindings(expr, owner[id(n)], _at(expr), table, owner):
-                    out.append(((id(target), name.id), (pos, kind, payload)))
+                    out.append(((id(target), name.id), (pos, kind, expr if kind == "other" else payload)))
     return out
 
 
@@ -469,9 +469,33 @@ def _local_exit_returns(status: ast.expr, table: ExitTable, owner: dict[int, ast
                 yield from (node for node in _own_nodes(stmt) if isinstance(node, ast.Return))
 
 
-def exit_status_sites(tree: ast.Module) -> Iterator[tuple[ast.Call, list[ast.expr], set[ast.Return]]]:
-    """For each exit call, yield its status arguments and direct local functions' return statements.
+def _status_values(expr: ast.expr, table: ExitTable, owner: dict[int, ast.AST],
+                   seen: frozenset[ast.expr] = frozenset()) -> Iterator[ast.expr]:
+    """The exit-status expression, following conditional arms and assignments to ordinary variables."""
+    if expr in seen:
+        return
+    if isinstance(expr, ast.IfExp):
+        for branch in (expr.body, expr.orelse):
+            yield from _status_values(branch, table, owner, seen | {expr})
+    elif isinstance(expr, ast.Name) and not expr.id.startswith("EXIT_"):
+        for binding in _candidates(expr.id, owner[id(expr)], _at(expr), table, owner):
+            if binding is not None and isinstance(value := binding[2], ast.expr):
+                yield from _status_values(value, table, owner, seen | {expr})
+    else:
+        yield expr
 
+
+def _literal_status_codes(expr: ast.expr, table: ExitTable, owner: dict[int, ast.AST]) -> Iterator[int]:
+    for value in _status_values(expr, table, owner):
+        if isinstance(value, ast.Constant) and type(value.value) is int:
+            yield value.value
+
+
+def literal_exit_status_lines(tree: ast.Module) -> Iterator[int]:
+    """Lines that pass a literal status to an exit or return a nonzero one from an entry point.
+
+    An ``EXIT_*`` constant counts as a named status. Variable lookup uses source order and scopes
+    as in the exit-site scan. It does not follow arbitrary expressions or branch-dependent assignments.
     Includes argparse's ``parser.exit``, module entry points and ``SystemExit`` constructors.
     """
     if not may_end_process(tree):
@@ -487,8 +511,12 @@ def exit_status_sites(tree: ast.Module) -> Iterator[tuple[ast.Call, list[ast.exp
                 or _calls_exit(node, scope, table, owner, _STATUS_CALLS)
                 or isinstance(node.func, ast.Attribute) and node.func.attr in ("exit", "_exit")):
             statuses = node.args[:1] + [keyword.value for keyword in node.keywords if keyword.arg == "status"]
-            returns = {result for status in statuses for result in _local_exit_returns(status, table, owner)}
-            yield node, statuses, returns
+            if any(next(_literal_status_codes(status, table, owner), None) is not None for status in statuses):
+                yield node.lineno
+            for status in statuses:
+                for result in _local_exit_returns(status, table, owner):
+                    if result.value is not None and any(_literal_status_codes(result.value, table, owner)):
+                        yield result.lineno
 
 
 def _unevaluated(tree: ast.Module, owner: dict[int, ast.AST]) -> set[int]:
