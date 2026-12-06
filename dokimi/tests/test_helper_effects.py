@@ -1,6 +1,8 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
+import json
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -50,7 +52,32 @@ def test_helper_overlay_changes_only_treated_workspace(tmp_path):
     helper.install(treated, config, "codex", ["codex"])
     assert (treated / "AGENTS.md").read_text() == "Use docs/index.md.\n"
     assert not (baseline / "AGENTS.md").exists()
-    assert '[mcp_servers.docs]' in (config / "config.toml").read_text()
+    assert tomllib.loads((config / "config.toml").read_text(encoding="utf-8"))["mcp_servers"] == {
+        "docs": {"url": "https://example.org/mcp"},
+    }
+
+
+@pytest.mark.parametrize("fragment", [
+    '[mcp_servers.docs]\nurl = "https://example.org/mcp"\n',
+    'mcp_servers = { docs = { url = "https://example.org/mcp" } }\n',
+    'mcp_servers.docs.url = "https://example.org/mcp"\n',
+])
+def test_codex_mcp_helper_preserves_the_generated_provider(tmp_path, monkeypatch, fragment):
+    from dokimi.agent_run import adapters
+
+    monkeypatch.setattr(adapters, "_WINDOWS", False)
+    monkeypatch.setenv("LITELLM_KEY", "fake-model-key")
+    config = tmp_path / "config"
+    config.mkdir()
+    route = Route("litellm", None, None)
+    argv, _ = adapters.Codex().launch("prompt", "m", config, route)
+    config_file = config / "config.toml"
+    original = tomllib.loads(config_file.read_text(encoding="utf-8"))
+    (tmp_path / "codex-mcp.toml").write_text(fragment, encoding="utf-8")
+    helper = Helper("docs", tmp_path)
+    helper.validate()
+    helper.install(tmp_path / "workspace", config, "codex", argv)
+    assert tomllib.loads(config_file.read_text(encoding="utf-8")) == original | tomllib.loads(fragment)
 
 
 @pytest.mark.parametrize("text", ['{"mcpServers": {}}', '{"mcpServers": []}', '{invalid'])
@@ -78,8 +105,6 @@ def test_mcp_treatment_does_not_silently_pass_for_unconfigured_agent(tmp_path, l
 
 
 def test_runner_matches_base_and_each_installed_helper(tmp_path, monkeypatch):
-    import json
-
     from dokimi.agent_run import adapters, runner
 
     monkeypatch.setattr(adapters, "_WINDOWS", False)
@@ -118,3 +143,51 @@ def test_runner_matches_base_and_each_installed_helper(tmp_path, monkeypatch):
     assert seen == [set(), {"AGENTS.md"}, {"index.md"}] * 3
     assert data["helpers"]["status"] == "PASS"
     assert [row["effect"] for row in data["helpers"]["comparisons"]] == pytest.approx([1.0, 1.0])
+
+
+@pytest.mark.parametrize(("name", "command", "file", "fragment"), [
+    ("claude-code", "claude", "claude-mcp.json",
+     '{"mcpServers":{"docs":{"url":"https://example.org/mcp",'
+     '"headers":{"Authorization":"Bearer ${DOCS_CREDENTIAL:-unused}"}}}}'),
+    ("codex", "codex", "codex-mcp.toml",
+     '[mcp_servers.docs]\nurl="https://example.org/mcp"\nbearer_token_env_var="DOCS_CREDENTIAL"\n'),
+])
+def test_helper_credentials_reach_only_the_treated_agent(tmp_path, monkeypatch, name, command, file, fragment):
+    from dokimi.agent_run import adapters, runner
+
+    monkeypatch.setattr(adapters, "_WINDOWS", False)
+    monkeypatch.setenv("LITELLM_KEY", "fake-model-key")
+    monkeypatch.setenv("DOCS_CREDENTIAL", "fake-docs-value")
+    monkeypatch.setenv("UNREQUESTED", "fake-unrequested-value")
+    task_dir = tmp_path / "task"
+    task_dir.mkdir()
+    helper_dir = tmp_path / "helper"
+    helper_dir.mkdir()
+    (helper_dir / file).write_text(fragment, encoding="utf-8")
+    task = TaskSpec("fit", task_dir, "Fit data", {"usage_group": "Core", "source": "synthetic"},
+                    {"host_command": ["{python}", "{task_path}/check.py"]})
+    controls = {"tasks": [{"task": task.name, "status": "PASS", "task_digest": task_control_digest(task_dir)}]}
+    monkeypatch.setattr(runner, "check_controls", lambda *args, **kwargs: controls)
+    agent_values = []
+
+    def execute(argv, *, env, **kwargs):
+        child = env.resolve()
+        assert "UNREQUESTED" not in child
+        if argv[0] == command:
+            agent_values.append(child.get("DOCS_CREDENTIAL"))
+            if command == "claude":
+                payload = [{"type": "result", "result": "fake-docs-value\nDONE"}]
+            else:
+                payload = [{"type": "item.completed", "item": {"type": "agent_message", "text": "fake-docs-value\nDONE"}}]
+        else:
+            assert "DOCS_CREDENTIAL" not in child
+            payload = [{"correct": True, "integrity": True, "no_hallucination": True, "process": PROCESS_POINTS}]
+        return process.Completed(tuple(argv), 0, "\n".join(map(json.dumps, payload)).encode(), b"")
+
+    out = tmp_path / "out"
+    run = Run([task], [Agent(name, "m")], Route("litellm", None, None), "host", 1, out,
+              runner=execute, helpers=(Helper("docs", helper_dir),))
+    result = run.execute()
+    assert agent_values == [None, "fake-docs-value"]
+    assert len(result["sessions"]) == 2
+    assert "fake-docs-value" not in (out / result["sessions"][1]["transcript"]).read_text(encoding="utf-8")

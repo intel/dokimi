@@ -157,14 +157,14 @@ class Run:
             shutil.copytree(seed, workspace)
         else:
             workspace.mkdir()
-        if helper is not None:
-            helper.install(workspace, config, agent.name, cmd)
+        helper_env = helper.install(workspace, config, agent.name, cmd) if helper is not None else {}
         venv = workspace / ".dokimi-venv"
         plain_env = session_env(home, venv)
         self._create_venv(workspace, venv, plain_env)
         try:
             proc = self.runner(cmd, cwd=workspace, timeout=task.timeout_sec or 1500,
-                               env=process.Env.only(SYSTEM_ENV, {**plain_env, **route_env}), capture_limit=_HOST_CAPTURE_LIMIT)
+                               env=process.Env.only(SYSTEM_ENV, {**helper_env, **plain_env, **route_env}),
+                               capture_limit=_HOST_CAPTURE_LIMIT)
         except FileNotFoundError:
             raise Unavailable(f"agent executable {Path(cmd[0]).name!r} was not found") from None
         trace_format = adapter.trace_format
@@ -176,7 +176,8 @@ class Run:
             # The kept head and tail still meter the paid session; no claim or verdict is read from them.
             return {**inconclusive("host agent output exceeded the 16 MiB per-stream limit"), **metered,
                     "model_activity": model_activity(trace) or bool(proc.stdout.strip())}
-        secrets = [v for k, v in route_env.items() if _SECRET_NAME.search(k)] + _environment_secrets()
+        secrets = [*helper_env.values(), *(v for k, v in route_env.items() if _SECRET_NAME.search(k)),
+                   *_environment_secrets()]
         trace_path = output / "transcript.jsonl"
         trace_path.write_text(redact(proc.stdout, secrets), encoding="utf-8", errors="replace")
         reason = _unavailable(proc, trace)

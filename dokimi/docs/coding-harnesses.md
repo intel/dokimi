@@ -1611,7 +1611,10 @@ dokimi agent run --tasks ./evals --agent claude-code=sonnet --agent codex=gpt \
 In host mode, a helper can overlay `workspace/` with the skill, `AGENTS.md`,
 or docs index in the location each agent discovers. For MCP, provide
 `claude-mcp.json` with a `mcpServers` object and `codex-mcp.toml` with a
-`mcp_servers` table. Use environment references for credentials.
+`mcp_servers` table. For credentials, export a variable and reference it by
+name, for example with Codex `bearer_token_env_var = "DOCS_TOKEN"` or Claude
+`${DOCS_TOKEN}` in an authorization header. The treated agent receives the
+referenced variables. Baseline agents and checkers keep their own environments.
 
 `data.helpers` reports the Usage difference for each helper, agent and model.
 Each difference uses the same scored repeats on both sides. Evidence below

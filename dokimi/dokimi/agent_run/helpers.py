@@ -6,15 +6,22 @@
 from __future__ import annotations
 
 import json
+import os
+import re
 import shutil
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import tomli_w
+
 from dokimi.files import InputError
 
 from .scoring import usage_summary
+
+_ENV_NAME = r"[a-zA-Z_][a-zA-Z0-9_]*"
+_CLAUDE_ENV = re.compile(r"\$\{(" + _ENV_NAME + r")(?::-[^}]*)?\}")
 
 
 @dataclass(frozen=True)
@@ -42,18 +49,54 @@ class Helper:
         config = {"claude-code": "claude-mcp.json", "codex": "codex-mcp.toml"}.get(agent)
         return (self.root / "workspace").is_dir() or (config is not None and (self.root / config).is_file())
 
-    def install(self, workspace: Path, config: Path, agent: str, argv: list[str]) -> None:
+    def install(self, workspace: Path, config: Path, agent: str, argv: list[str]) -> dict[str, str]:
+        """Install this treatment and return its explicitly requested process environment."""
         overlay = self.root / "workspace"
         if overlay.is_dir():
             shutil.copytree(overlay, workspace, dirs_exist_ok=True)
+        names: set[str] = set()
         if agent == "claude-code" and (server := self.root / "claude-mcp.json").is_file():
             local = config / server.name
             shutil.copyfile(server, local)
+            names = _claude_env_names(json.loads(local.read_text(encoding="utf-8"))["mcpServers"])
             # The launcher may be node.exe plus a script. Add flags before `-- PROMPT`.
             argv[-2:-2] = ["--strict-mcp-config", "--mcp-config", str(local)]
         if agent == "codex" and (server := self.root / "codex-mcp.toml").is_file():
-            with (config / "config.toml").open("a", encoding="utf-8") as file:
-                file.write("\n" + server.read_text(encoding="utf-8"))
+            settings_file = config / "config.toml"
+            settings = tomllib.loads(settings_file.read_text(encoding="utf-8"))
+            treatment = tomllib.loads(server.read_text(encoding="utf-8"))
+            settings_file.write_text(tomli_w.dumps(settings | treatment), encoding="utf-8")
+            names = _codex_env_names(treatment["mcp_servers"])
+        return {name: os.environ[name] for name in names if name in os.environ}
+
+
+def _claude_env_names(servers: dict[str, Any]) -> set[str]:
+    # Claude expands references in command, args, env values, url and header values.
+    def names(value: Any) -> set[str]:
+        if isinstance(value, str):
+            return set(_CLAUDE_ENV.findall(value))
+        if isinstance(value, list):
+            return {name for item in value for name in names(item)}
+        if isinstance(value, dict):
+            return {name for item in value.values() for name in names(item)}
+        return set()
+
+    return {name for server in servers.values() if isinstance(server, dict)
+            for key in ("command", "args", "env", "url", "headers") for name in names(server.get(key))}
+
+
+def _codex_env_names(servers: dict[str, Any]) -> set[str]:
+    names: set[str] = set()
+    for server in servers.values():
+        if not isinstance(server, dict):
+            continue
+        candidates = [server.get("bearer_token_env_var")]
+        if isinstance(env_vars := server.get("env_vars"), list):
+            candidates.extend(env_vars)
+        if isinstance(headers := server.get("env_http_headers"), dict):
+            candidates.extend(headers.values())
+        names.update(name for name in candidates if isinstance(name, str) and re.fullmatch(_ENV_NAME, name))
+    return names
 
 
 def _servers(config: Any, key: str) -> bool:
