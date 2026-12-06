@@ -29,6 +29,7 @@ from typing import Callable, Iterable, Optional
 from dokimi.skills.loader import VENDORED_DIR_NAMES
 
 from .command_checks import _is_skill_dir
+from .skill_markdown import outside_fences
 
 COUNTED_SUFFIXES = frozenset(
     {".py", ".sh", ".bash", ".zsh", ".ps1", ".js", ".mjs", ".cjs", ".ts", ".rb", ".md", ".mdx", ".txt"}
@@ -63,7 +64,7 @@ def _is_localized_skill(name: str) -> bool:
 def _root_paperwork(path: Path) -> bool:
     name = path.name.lower()
     if name == "benchmark.md":
-        return REPORT_HEADING.search(_read_doc(path) or "") is not None
+        return REPORT_HEADING.search("\n".join(outside_fences(_read_doc(path) or ""))) is not None
     return name == "skill-card.md" or _is_localized_skill(path.name)
 
 

@@ -124,6 +124,13 @@ def test_only_root_benchmark_reports_are_excluded(tmp_path):
     [finding] = [f for f in review.findings if f.code == "bundle-file-unreferenced"]
     assert "(BENCHMARK.md, references/BENCHMARK.md, references/skill-card.md)" in finding.message
 
+    # a report heading inside a fenced example does not make a procedure guide a report
+    guide = "# Running the benchmarks\n\n```markdown\n# Benchmark results\n```\n"
+    (skill / "BENCHMARK.md").write_text(guide, encoding="utf-8")
+    [review] = review_skills(read_skill_manifest(tmp_path))
+    [finding] = [f for f in review.findings if f.code == "bundle-file-unreferenced"]
+    assert "(BENCHMARK.md, references/BENCHMARK.md, references/skill-card.md)" in finding.message
+
 
 @pytest.mark.parametrize(
     ("doc", "content", "script"),

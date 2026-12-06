@@ -617,3 +617,13 @@ def test_a_span_escapes_the_skill_only_from_a_leading_parent_to_a_named_file(tmp
     (tmp_path / "notes.md").touch()
     finding = _span_finding(raw, skill_dir, tmp_path, skill_dir.resolve())
     assert (finding is not None and finding.code == "path-escapes-skill") is escapes
+
+
+@pytest.mark.parametrize("underline", ["=====", "--", "==  "], ids=["equals", "two-dashes", "trailing-space"])
+def test_a_definition_after_a_setext_heading_is_checked(tmp_path, underline):
+    """A setext underline ends the heading, so the definition under it is a block of its own (CommonMark §4.7)."""
+    body = f"Guide\n{underline}\n[guide]: references/missing.md\n\nRead [guide].\n"
+    _skill(tmp_path / "skills", "setext", name="setext", description="Use for guides.", body=body)
+    [review] = review_skills(read_skill_manifest(tmp_path))
+    [finding] = review.findings
+    assert finding.code == "link-missing" and "references/missing.md" in finding.message

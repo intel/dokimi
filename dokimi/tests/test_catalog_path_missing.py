@@ -928,3 +928,35 @@ def test_a_local_path_before_a_sibling_reference_on_one_line_is_still_checked(tm
     review = _router_review(tmp_path, "`scripts/run.py` then the `engine` skill's `references/types.md`.\n")
     assert sorted(f.message.split(" ")[0] for f in _path_findings(review)) == ["'references/types.md'", "'scripts/run.py'"]
     assert any("sibling skill 'engine'" in f.message for f in _path_findings(review))
+
+
+@pytest.mark.parametrize("doc", [
+    "Use the `engine` skill's\n`references/types.md`.\n",
+    "Use the `engine`\nskill's `references/types.md`.\n",
+    "> Use the `engine` skill,\n> its `references/types.md`.\n",
+], ids=["path-on-next-line", "skill-on-next-line", "quoted"])
+def test_a_sibling_reference_wrapped_over_lines_is_read_as_one(tmp_path, doc):
+    """A soft line break in a paragraph does not separate the owner from its path."""
+    review = _router_review(tmp_path, doc)
+    [finding] = _path_findings(review)
+    assert "referenced sibling skill 'engine'" in finding.message and finding.line == 6
+
+
+def test_a_wrapped_sibling_reference_to_an_existing_file_is_not_missing(tmp_path):
+    root = tmp_path / "skills"
+    _skill(root, "router", name="router", body="Use the `engine` skill's\n`references/types.md`.\n")
+    other = _skill(root, "engine", name="engine")
+    (other / "references").mkdir()
+    (other / "references/types.md").write_text("## Types\n")
+    entries = read_skill_manifest(tmp_path)
+    review = next(r for e, r in zip(entries, review_skills(entries), strict=True) if e.name == "router")
+    assert _path_findings(review) == []
+
+
+@pytest.mark.parametrize("doc", [
+    "See [the `engine` skill's `references/types.md`](https://example.com/types.md).\n",
+    "See [the `engine` skill's `references/types.md`][types].\n\n[types]: https://example.com/types.md\n",
+], ids=["inline", "reference"])
+def test_a_sibling_path_in_the_label_of_a_url_link_is_not_checked(tmp_path, doc):
+    """external-content.md: the label of a link to a URL describes the link and names no file."""
+    assert _path_findings(_router_review(tmp_path, doc)) == []

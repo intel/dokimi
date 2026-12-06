@@ -112,3 +112,11 @@ def test_path_notation_example_preserves_actual_claims(tmp_path):
 def test_a_code_span_of_only_spaces_is_no_path_claim():
     """repo-evaluation-contract.md: a blank code span names no path."""
     assert [span for _, span, _ in split("Run ` ` then `src/a.py`.\n").spans] == ["src/a.py"]
+
+
+def test_path_notation_example_needs_the_same_case_after_the_prefix():
+    """``Input.py`` written as ``kit/scripts/input.py`` is a different path on a case-sensitive filesystem."""
+    text = "For example, `scripts/Input.py` would be referenced as `kit/scripts/input.py`.\n"
+    assert [span for _, span, _ in split(text).spans] == ["scripts/Input.py", "kit/scripts/input.py"]
+    same = "For example, `scripts/input.py` would be referenced as `kit/scripts/input.py`.\n"
+    assert split(same).spans == []

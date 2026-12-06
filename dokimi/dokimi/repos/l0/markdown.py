@@ -28,7 +28,7 @@ _SPAN_RE = re.compile(r"(?<!`)`([^`\n]+)`(?!`)")
 _PATH_NOTATION = re.compile(
     r"\b(?:for example|for instance|e\.g\.)[:,]?[ \t]+[^`.;\n]{0,100}"
     r"`(?P<path>[^`\s]+/[^`\s]+)`[ \t]+(?:would|could) be (?:referenced|written|expressed) as "
-    r"`[^`\s]+/(?P=path)`", re.I,
+    r"`[^`\s]+/(?-i:(?P=path))`", re.I,
 )
 _FENCE_RE = re.compile(r"^\s*(```+|~~~+)\s*([\w+-]*)")
 

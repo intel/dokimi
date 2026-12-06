@@ -970,3 +970,24 @@ def test_only_a_declared_javascript_name_is_a_binding(name, bound):
     from dokimi.external.content_checks import _js_bindings
     text = "const o1 = 1;\nuse(o3);\nsend(`o1`);\n"
     assert _js_bindings(name, text, list(re.finditer(r"o1|o3", text))) == bound
+
+
+@pytest.mark.parametrize(("text", "count"), [
+    ("const first = 1, o1 = first;\nconsume(o1);\n", 2),
+    ("const {o1} = settings;\nconsume(o1);\n", 2),
+    ("const {a: o1, b = o3} = settings;\nconsume(o1, o3);\n", 2),
+    ("const [x, o1] = pair;\nconsume(o1);\n", 2),
+    ("const o1 = first.opacity;\nclient.create({model: models.o1});\n", 1),
+    ("const o1 = first.opacity;\nclient.create({o1: 1});\n", 1),
+    ("const first = 1;\nconst second = o1;\n", 0),
+    ("const f = () => { const o1 = 1; return o1; };\n", 2),
+], ids=["declarators", "destructured", "renamed-and-default", "array", "property", "key", "initializer-only", "nested"])
+def test_javascript_binding_covers_declarators_and_not_properties(text, count):
+    """Every declarator and destructured name is a variable and so are its uses; a property or key is a mention."""
+    import re
+
+    from dokimi.external.content_checks import _js_bindings
+    found = list(re.finditer(r"\bo[13]\b", text))
+    bound = _js_bindings("a.js", text, found)
+    assert len(bound) == count
+    assert all(text[i : i + 2] in ("o1", "o3") for i in bound)

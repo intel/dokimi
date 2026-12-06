@@ -57,6 +57,8 @@ _SHORT_REFERENCE_RE = re.compile(r"(?<!\])\[([^\[\]]+)\](?:\[\])?")
 _FULL_REFERENCE_RE = re.compile(r"\[([^\[\]]+)\]")
 _LINK_END_RE = re.compile(rf"{_TARGET_TITLE}\s*\)")
 LINK_PAREN_DEPTH_MAX = 32
+# A setext heading underline (``=====``, ``--``): the heading ends there, so a definition may follow it.
+_SETEXT_UNDERLINE_RE = re.compile(r" {0,3}(?:=+|-+)[ \t]*(?:\n|$)")
 # Blocks that end a paragraph: a list item and an ATX heading (see _paragraphs).
 _LIST_ITEM_RE = re.compile(r"^[ \t]*(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)")
 _HEADING_RE = re.compile(r"^ {0,3}#{1,6}(?:[ \t]|$)")
@@ -163,30 +165,38 @@ def _indent(line: str) -> int:
     return _width(line[:len(line) - len(line.lstrip(" \t"))])
 
 
-def _paragraphs(lines: list[str]) -> list[str]:
-    """The paragraphs of ``lines`` (blank lines end one), each joined by newlines.
+def _paragraph_blocks(lines: list[str]) -> list[tuple[int, str]]:
+    """The paragraphs of ``lines`` (blank lines end one), each joined by newlines, with the index in ``lines`` of its first line.
 
     A thematic break ends one and is no part of any. A list item and an ATX heading are blocks of their own:
     a code span cannot run across them (CommonMark).
     """
-    out: list[str] = []
+    out: list[tuple[int, str]] = []
     block: list[str] = []
-    for line in lines + [""]:
+    first = 0
+    for index, line in enumerate(lines + [""]):
         if _THEMATIC_BREAK_RE.match(line):  # a break ends the paragraph: no link or code span runs across it
             if block:
-                out.append("\n".join(block))
+                out.append((first, "\n".join(block)))
                 block = []
             continue
         if not line.strip() or _LIST_ITEM_RE.match(line) or _HEADING_RE.match(line):
             if block:
-                out.append("\n".join(block))
+                out.append((first, "\n".join(block)))
                 block = []
         if line.strip():
+            if not block:
+                first = index
             block.append(line)
             if _HEADING_RE.match(line):
-                out.append("\n".join(block))
+                out.append((first, "\n".join(block)))
                 block = []
     return out
+
+
+def _paragraphs(lines: list[str]) -> list[str]:
+    """The paragraphs of ``lines`` (see :func:`_paragraph_blocks`)."""
+    return [paragraph for _, paragraph in _paragraph_blocks(lines)]
 
 
 # What an escaped bracket is masked to: two characters that are no bracket and no space, so that a label
@@ -333,13 +343,16 @@ def _label_key(paragraph: str, m: re.Match[str]) -> str:
 def _reference_definitions(paragraph: str, masked: str, found: dict[str, str]) -> list[str]:
     """Add to ``found`` the reference definitions of ``paragraph``, masked as ``masked``: label (:func:`_label_key`)
     -> decoded destination. A definition cannot interrupt a paragraph, so only those at its start
-    count, one after the other. A thematic break starts a new block, so a definition may follow one after prose.
+    count, one after the other. A thematic break or a setext underline starts a new block, so a definition may follow
+    one after prose.
     The first definition decides the label. Return all valid destinations for the file checks."""
     targets = []
     pos, block_start = 0, True
     while pos < len(masked):
         if rule := _THEMATIC_BREAK_RE.match(masked, pos):  # a break (or a setext underline) ends the block before it
             pos, block_start = rule.end(), True
+        elif not block_start and (underline := _SETEXT_UNDERLINE_RE.match(masked, pos)):
+            pos, block_start = underline.end(), True  # the heading above ends here, so a definition may follow
         elif (
             block_start
             and (m := _DEFINITION_RE.match(masked, pos))
@@ -450,6 +463,23 @@ def _inside(spans: list[tuple[int, int]], starts: list[int], pos: int) -> bool:
     """Whether ``pos`` is in one of the ``spans`` (:func:`_merged`), whose starts are ``starts``."""
     i = bisect_right(starts, pos) - 1
     return i >= 0 and pos < spans[i][1]
+
+
+def labelled_paragraphs(lines: list[str]) -> list[tuple[int, str, list[tuple[int, int]]]]:
+    """The paragraphs of ``lines`` as ``(index of its first line, text, label spans)``: the spans are the
+    ``(start, end)`` of each link label that describes its destination (:func:`_descriptive_labels`), merged."""
+    blocks = _paragraph_blocks(lines)
+    paragraphs = [paragraph for _, paragraph in blocks]
+    maskeds = [
+        _unlinked_brackets(replace_code_spans(p, lambda m: " " * len(m.group()), not_after="\\")) for p in paragraphs
+    ]
+    definitions: dict[str, str] = {}
+    for paragraph, masked in zip(paragraphs, maskeds, strict=True):
+        _reference_definitions(paragraph, masked, definitions)
+    return [
+        (first, paragraph, _merged(_descriptive_labels(paragraph, masked, definitions)))
+        for (first, paragraph), masked in zip(blocks, maskeds, strict=True)
+    ]
 
 
 def link_pieces(lines: list[str]) -> tuple[list[str], list[str]]:

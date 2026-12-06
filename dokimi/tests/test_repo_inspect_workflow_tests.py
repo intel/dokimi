@@ -146,3 +146,24 @@ def test_a_node_test_module_of_each_script_kind_declares_the_runner(tmp_path, na
     from dokimi.repos.environment import workflow_tests
     scan = _scan(tmp_path, {name: "const t = require('node:test');\n", "aaa/test_x.py": "import t from 'node:test'\n"})
     assert list(workflow_tests.test_runners(scan, [".", "pkg", "zzzzzz"])) == [("node", name, "node:test", "pkg")]
+
+
+def test_each_project_root_gets_its_own_standalone_test_check(tmp_path):
+    """§8.1: the checks are per project root, so a second package is not dropped for the first one's runner."""
+    from dokimi.repos.environment import workflow_tests
+    unittest_main = "import unittest\nif __name__ == '__main__':\n    unittest.main()\n"
+    scan = _scan(tmp_path, {"pkg-a/test_a.py": unittest_main, "pkg-b/test_b.py": unittest_main,
+                            "web-a/a.test.mjs": "import test from 'node:test'\n",
+                            "web-b/b.test.mjs": "import test from 'node:test'\n"})
+    roots = [".", "pkg-a", "pkg-b", "web-a", "web-b"]
+    assert list(workflow_tests.test_runners(scan, roots)) == [
+        ("python", "pkg-a/test_a.py", "unittest", "pkg-a"), ("python", "pkg-b/test_b.py", "unittest", "pkg-b"),
+        ("node", "web-a/a.test.mjs", "node:test", "web-a"), ("node", "web-b/b.test.mjs", "node:test", "web-b")]
+
+
+def test_a_workflow_with_an_impossible_date_is_skipped_not_fatal(tmp_path):
+    """YAML reads ``2026-02-30`` as a timestamp and raises ValueError; the inspection goes on without that workflow."""
+    from dokimi.repos.environment import workflow_tests
+    scan = _scan(tmp_path, {".github/workflows/ci.yml":
+                            "on: push\nenv: {RELEASE_DATE: 2026-02-30}\njobs:\n  t:\n    steps:\n      - run: node --test\n"})
+    assert list(workflow_tests._workflow_runners(scan)) == []

@@ -23,6 +23,7 @@ from typing import Optional
 from dokimi.code_spans import CodeSpan, iter_code_spans, replace_code_spans
 
 from .paths import _exists, _in_checkout, _resolved
+from .skill_markdown import labelled_paragraphs
 
 SKILL_DIR_VAR = "${CLAUDE_SKILL_DIR}/"
 # After a file, a line or a symbol (``run.py:42``, ``run.py:main``): read as the file's name.
@@ -192,7 +193,7 @@ def path_missing(
     return findings
 
 
-_SIBLING_OWNER = re.compile(r"[ \t]+skill(?:[’']s|[ \t]*,[ \t]+its)[ \t]+", re.I)
+_SIBLING_OWNER = re.compile(r"\s+skill(?:[’']s|\s*,\s+its)\s+", re.I)
 _SKILL_NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 
 
@@ -210,27 +211,35 @@ def _sibling_file(skill_dir: Path, root: Path, owner: str, ref: str) -> Optional
 
 
 def sibling_input_paths(view: list[tuple[int, str]], skill_dir: Path, root: Path) -> list[tuple[int, str]]:
-    """Remove explicitly sibling-owned file spans from the local check and return missing sibling files by line."""
+    """Remove explicitly sibling-owned file spans from the local check and return missing sibling files by line.
+
+    The owner and the path may be on two lines of one paragraph. A span in the label of a link to a URL describes
+    that link and names no file, so it is neither removed nor checked."""
     missing: dict[tuple[str, str], tuple[int, str]] = {}
-    for index, (number, line) in enumerate(view):
-        if "skill" not in line.lower():
+    for first, paragraph, labels in labelled_paragraphs([line for _, line in view]):
+        if "skill" not in paragraph.lower():
             # mutation-ok[delete-statement]: a fast path; an owner needs the word "skill" after it
             continue
         pieces: list[str] = []
         end = 0
-        for owner, path in pairwise(iter_code_spans(line, not_after="\\")):
-            if not _SIBLING_OWNER.fullmatch(line[owner.end():path.start()]):
+        for owner, path in pairwise(iter_code_spans(paragraph, not_after="\\")):
+            if not _SIBLING_OWNER.fullmatch(paragraph[owner.end():path.start()]):
+                continue
+            if any(a <= owner.start() < b or a <= path.start() < b for a, b in labels):
                 continue
             name, ref = owner.group(2), path.group(2)
             target = _sibling_file(skill_dir, root, name, ref)
             if target is None:
                 continue
-            pieces.append(line[end:path.start()])
-            # mutation-ok[delete-statement,swap-addsub]: the blank only keeps the line's length; spans are read from text, not columns
+            pieces.append(paragraph[end:path.start()])
+            # mutation-ok[delete-statement,swap-addsub]: the blank only keeps the text's length; spans are read from text, not columns
             pieces.append(" " * (path.end() - path.start()))
             end = path.end()
             if not _exists(target):
+                number = view[first + paragraph.count("\n", 0, path.start())][0]
                 missing.setdefault((name, ref), (number, f"{ref!r} names no file in the referenced sibling skill {name!r}; fix the path"))
         if pieces:
-            view[index] = (number, "".join(pieces) + line[end:])
+            blanked = ("".join(pieces) + paragraph[end:]).split("\n")
+            for offset, line in enumerate(blanked):
+                view[first + offset] = (view[first + offset][0], line)
     return list(missing.values())

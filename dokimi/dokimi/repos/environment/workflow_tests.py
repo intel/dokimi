@@ -102,7 +102,7 @@ def _workflow_runners(scan: Scan) -> Iterator[tuple[str, str, str, str]]:
     for path in paths:
         try:
             workflow = yaml.safe_load(scan.text(path))
-        except (yaml.YAMLError, RecursionError):
+        except (yaml.YAMLError, ValueError, RecursionError):
             continue
         for command, directory in _steps(_mapping(workflow)):
             if directory not in scan.dir_set or not re.fullmatch(r"[\w./-]+", directory):
@@ -147,10 +147,13 @@ def test_runners(scan: Scan, roots: list[str]) -> Iterator[tuple[str, str, str, 
         yield from workflows
         return
     candidates = [f for f in scan.files if is_test_file(f) and not is_generated(f)]
+    groups: dict[str, list[str]] = {}  # the candidates under each deepest project root, so each root has its own check
+    for f in candidates:
+        groups.setdefault(max((r for r in roots if f.startswith(r + "/")), key=len, default="."), []).append(f)
     for ecosystem, runner, suffixes, predicate in (
         ("python", "unittest", (".py",), _unittest_script), ("node", "node:test", (".js", ".mjs", ".cjs"), _node_test_script)
     ):
-        evidence = _first_test(scan, [f for f in candidates if f.endswith(suffixes)], predicate)
-        if evidence:
-            directory = max((r for r in roots if evidence.startswith(r + "/")), key=len, default=".")
-            yield ecosystem, evidence, runner, directory
+        for directory in sorted(groups):
+            evidence = _first_test(scan, [f for f in groups[directory] if f.endswith(suffixes)], predicate)
+            if evidence:
+                yield ecosystem, evidence, runner, directory
