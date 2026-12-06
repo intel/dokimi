@@ -68,6 +68,8 @@ manifest it owns:
   no description token, so a client that lists only its name (the agent
   answers `name -`) is counted `not_listed`; the probe does not count a
   tokenless listing as listed. Reporting the body token counts as listed.
+  `--json` prints one `cli_output.v1` document: the plan under `data` with
+  `--dry-run`, else the payload. A scenario error is status `failed`, exit 1.
 - `dokimi repo inspect` (static, no LLM): which instruction files, checks,
   capability surfaces and risky hooks or scripts the repository offers an
   agent, with findings per stage; with `--index`, a SCIP code index of the

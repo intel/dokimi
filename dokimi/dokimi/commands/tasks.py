@@ -258,7 +258,55 @@ def _print_null_check(output: dict) -> bool:
     return ok
 
 
+TASKS_RUN_KIND = "tasks run"  # the cli_output.v1 kind of this leaf
+
+
 def cmd_tasks_run(args: argparse.Namespace) -> None:
+    from dokimi import cli_output
+
+    result: dict = {}  # what the run produced, kept so a --json document can say what happened when it stops early
+    if not args.json:
+        _run_tasks(args, result)
+        return
+    try:
+        with cli_output.quiet_stdout():  # stdout holds only the one document; the run's own lines go to stderr
+            _run_tasks(args, result)
+    except SystemExit as exc:  # the completion check or the null check exits 1 once the run's output is known
+        if "output" in result:
+            _emit_tasks_document(args, result, complete=False)
+        elif isinstance(exc.code, str):  # a preflight refusal (a missing bench or Compose): no output, one reason
+            cli_output.emit_leaf(TASKS_RUN_KIND, None, status="failed", reason=exc.code)
+        raise
+    _emit_tasks_document(args, result, complete=True)
+
+
+def _emit_tasks_document(args: argparse.Namespace, result: dict, *, complete: bool) -> None:
+    """The --json document: the run's output under data, its files under artifacts, its cost from the harness rows."""
+    from dokimi import cli_output
+
+    output = result["output"]
+    reason = None if complete else "the run is incomplete or a null check failed; see stderr"
+    cost = cli_output.cost_of()
+    if args.dry_run:
+        reason = reason or "dry run: no model was called; the artifact and report were written"
+    else:
+        cost = _tasks_cost(output)
+    cli_output.emit_leaf(TASKS_RUN_KIND, output, status="complete" if complete else "failed", reason=reason,
+                         cost=cost, artifacts={"task_runs": str(result["out_json"]), "report": str(result["out_md"])})
+
+
+def _tasks_cost(output: dict):
+    """The run's spend: the sum of every priced call. ``priced`` is False when any call was unpriced, so the sum
+    is then a lower bound, not the spend (a harness's total is set once one of its calls is priced)."""
+    from dokimi import cli_output
+
+    rows = list(output["summary"]["per_harness"].values())
+    spent = round(sum((row.get("cost", {}).get("total_cost_usd") or 0.0) for row in rows), 6)
+    priced = all(row.get("cost", {}).get("cost_known_n") == row.get("n") for row in rows)
+    return cli_output.cost_of(spent_usd=spent, calls=len(output["results"]), priced=priced)
+
+
+def _run_tasks(args: argparse.Namespace, result: dict) -> None:
     from dokimi.harnesses import PreflightError, TaskSuiteRunner
 
     tasks = _select_tasks(args)
@@ -305,6 +353,7 @@ def cmd_tasks_run(args: argparse.Namespace) -> None:
     except OSError as exc:
         raise InputError(f"cannot write {out_json}: {exc}") from exc
     print(f"Saved task run artifact: {out_json}")
+    result.update(output=output, out_json=out_json)
 
     out_md = Path(args.out_md) if args.out_md else out_json.with_suffix(".md")
     from dokimi.commands._output import write_report_text
@@ -316,6 +365,7 @@ def cmd_tasks_run(args: argparse.Namespace) -> None:
     except OSError as exc:
         raise InputError(f"cannot write {out_md}: {exc} (the artifact is saved at {out_json})") from exc
     print(f"Saved task run report:   {out_md}")
+    result["out_md"] = out_md
 
     _print_summary(output)
     null_ok = _print_null_check(output) if "docker-null" in harnesses and not args.dry_run else True
@@ -414,4 +464,6 @@ def register(sub, positive_int, eval_sub) -> None:
     run_p.add_argument(
         "--dry-run", action="store_true", help="Build artifact without invoking agents"
     )
-    run_p.set_defaults(func=cmd_tasks_run)
+    cli_flags.add(run_p, "output", "--json", action="store_true",
+                  help="Print cli_output.v1 on stdout (the run's output under data)")
+    run_p.set_defaults(func=cmd_tasks_run, emits_cli_output=True, cli_kind=TASKS_RUN_KIND, input_help_next=True)
