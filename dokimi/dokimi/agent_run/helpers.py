@@ -65,7 +65,7 @@ class Helper:
             settings_file = config / "config.toml"
             settings = tomllib.loads(settings_file.read_text(encoding="utf-8"))
             treatment = tomllib.loads(server.read_text(encoding="utf-8"))
-            settings_file.write_text(tomli_w.dumps(settings | treatment), encoding="utf-8")
+            settings_file.write_text(tomli_w.dumps(settings | treatment), encoding="utf-8", errors="replace")
             names = _codex_env_names(treatment["mcp_servers"])
         return {name: os.environ[name] for name in names if name in os.environ}
 
