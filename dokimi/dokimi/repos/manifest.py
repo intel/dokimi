@@ -286,7 +286,7 @@ def parse_manifest(raw: Any, path: str = "<manifest>") -> RepoManifest:
     missing = [k for k in _REQUIRED_RUN_KEYS if k not in raw] if run_keys else []
     if missing:
         raise ManifestError(path, [f"{', '.join(run_keys)} without {', '.join(missing)}: a manifest "
-                                   "that runs tasks needs eval_dir and tasks; entry_points is optional"])
+                                   "that runs tasks needs eval_dir and tasks; entry_points, when present, needs both"])
     needs_eval = [k for k in ("image", "explore_tasks", "process_metrics", "label_host")
                   if isinstance(raw, dict) and k in raw and not run_keys]
     if needs_eval:
