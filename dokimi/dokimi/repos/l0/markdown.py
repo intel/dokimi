@@ -25,6 +25,7 @@ _LINK_RE = re.compile(rf"\]\(\s*(<[^<>\n]*>|(?:[^()\s]|\([^()\s]*\))+){_TITLE}\s
 # A reference definition, `[label]: target "title"`, on a line of its own. Not a footnote (`[^1]: text`).
 _REFDEF_RE = re.compile(rf"^ {{0,3}}\[(?!\^)[^\]]+\]:\s*(<[^<>\n]*>|\S+){_TITLE}\s*$")
 _SPAN_RE = re.compile(r"(?<!`)`([^`\n]+)`(?!`)")
+_ITEM_RE = re.compile(r"^( *)(?:[-*+]|\d{1,9}[.)])[ \t]+\S")
 _FENCE_RE = re.compile(r"^\s*(```+|~~~+)\s*([\w+-]*)")
 
 
@@ -40,6 +41,22 @@ class Pieces:
     links: list[tuple[int, str, str]] = field(default_factory=list)  # (line, target, line text)
     spans: list[tuple[int, str, str]] = field(default_factory=list)  # (line, span, line text)
     fences: list[Fence] = field(default_factory=list)
+    parents: dict[int, list[int]] = field(default_factory=dict)  # list item line -> lines of the items it is nested in, nearest first
+
+
+def _nest(stack: list[tuple[int, int]], line: str, n: int, parents: dict[int, list[int]]) -> None:
+    """Track the list items open at ``line`` (``stack`` holds ``(indent, line number)``) and record the parents of an item."""
+    item = _ITEM_RE.match(line.expandtabs(4))
+    if item is None:
+        if line.strip() and not line[:1].isspace():  # a paragraph or heading ends the list; an indented line continues the item
+            stack.clear()
+        return
+    indent = len(item.group(1))
+    while stack and stack[-1][0] >= indent:
+        stack.pop()
+    if stack:
+        parents[n] = [ln for _, ln in reversed(stack)]
+    stack.append((indent, n))
 
 
 def split(text: str) -> Pieces:
@@ -47,6 +64,7 @@ def split(text: str) -> Pieces:
     out = Pieces()
     fence: Fence | None = None
     marker = ""
+    items: list[tuple[int, int]] = []
     next_line = 1
     for chunk in text.splitlines(keepends=True):
         n = next_line
@@ -66,6 +84,7 @@ def split(text: str) -> Pieces:
             else:
                 fence.lines.append((n, line))
             continue
+        _nest(items, line, n, out.parents)
         prose = _SPAN_RE.sub("", line)  # not in code
         ref = _REFDEF_RE.match(prose)
         out.links.extend((n, t, line) for t in ([ref.group(1)] if ref else _LINK_RE.findall(prose)))

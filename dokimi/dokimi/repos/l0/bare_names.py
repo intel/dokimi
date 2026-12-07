@@ -1,0 +1,86 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""Where a bare file name in guidance is read: in the directory a parent list item names, or in ``.github/workflows/``.
+
+A bare name is otherwise ``ok_basename`` when some file has it, which cannot see a rename or a move, and never ``fail``
+(docs/repo-evaluation-contract.md, section 8).
+"""
+
+from __future__ import annotations
+
+import posixpath
+import re
+from typing import TYPE_CHECKING
+
+from .workflows import WORKFLOWS
+
+if TYPE_CHECKING:
+    from .core import Scan
+    from .markdown import Pieces
+
+_DIR_SPAN = re.compile(r"/?[\w@+.][\w@+./-]*")  # a code span read as the name of a directory: no space, glob or placeholder
+
+
+def under_verdict(scan: Scan, under: str | None, name: str) -> tuple[str, str] | None:
+    """``ok`` or ``fail`` for a bare ``name`` read in the directory ``under`` that a parent list item names, else ``None``."""
+    if not under or "/" in name or name in (".", "..") or any(c in name for c in "*<>{?["):
+        return None
+    path = posixpath.join(under, name)
+    if scan.exists(path):
+        return "ok", path
+    why = f"{under}/ exists but {path} does not; a bare name in a list item under one that names {under}/ is read there"
+    return scan._missing([path], False, why, "fail")
+
+
+def bare(scan: Scan, file: str, name: str, is_dir: bool, cands: list[str], tried: str) -> tuple[str, str]:
+    """The verdict of a bare ``name`` that is at none of ``cands``: see :func:`workflow_verdict`, else ``ok_basename`` when some
+    file or directory has the name, else ``unresolved``."""
+    if flow := workflow_verdict(scan, file, name, is_dir):
+        return flow
+    hits = scan._named(name, is_dir)
+    if hits and not all(scan.submodule_of([h]) for h in hits):
+        return "ok_basename", f"bare name; {len(hits)} match(es), e.g. {hits[0]}"
+    return scan._missing(cands, is_dir, tried, "unresolved")
+
+
+def workflow_verdict(scan: Scan, file: str, name: str, is_dir: bool) -> tuple[str, str] | None:
+    """For a ``.yml`` or ``.yaml`` ``name`` in a guidance file under ``.github/``: ``ok`` when ``.github/workflows/`` has it,
+    ``fail`` when no file anywhere has it and that directory exists, else ``None``."""
+    if is_dir or not file.startswith(".github/") or not name.endswith((".yml", ".yaml")) or not scan._is_dir(WORKFLOWS.rstrip("/")):
+        return None
+    path = WORKFLOWS + name
+    if scan.exists(path):
+        return "ok", path
+    if scan._named(name, False):
+        return None
+    why = f"{WORKFLOWS} exists but {path} does not, and no file is named {name}; a bare .yml name in guidance under .github/ is read in {WORKFLOWS}"
+    return scan._missing([path], False, why, "fail")
+
+
+def list_dirs(scan: Scan, pieces: Pieces, bases: list[str]) -> dict[int, str]:
+    """For each line of a list item nested under one with a code span that names a directory, that directory.
+
+    The nearest item above that has a code span decides: its one directory (a span of a directory of the tree, with or
+    without a trailing ``/``), none when it names no directory or two.
+    """
+    spans: dict[int, list[str]] = {}
+    for n, span, _ in pieces.spans:
+        spans.setdefault(n, []).append(span)
+    found: dict[int, str] = {}
+    for n in spans:
+        for parent in pieces.parents.get(n, []):
+            if parent in spans:
+                dirs = {d for s in spans[parent] if (d := _span_dir(scan, s, bases))}
+                if len(dirs) == 1:
+                    found[n] = dirs.pop()
+                break
+    return found
+
+
+def _span_dir(scan: Scan, span: str, bases: list[str]) -> str | None:
+    """The directory a code span names, tried at the root or at each of ``bases``, else ``None``."""
+    rel = posixpath.normpath(span.strip("/")) if _DIR_SPAN.fullmatch(span) else "."
+    if rel == "." or rel.startswith(".."):
+        return None
+    return next((d for b in ([""] if span.startswith("/") else bases) if scan._is_dir(d := posixpath.normpath(posixpath.join(b, rel)))), None)

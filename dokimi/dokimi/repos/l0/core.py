@@ -21,7 +21,7 @@ from ...text_spans import HEREDOC_WORD, dequote_word
 from ..project_markers import MAKEFILE_NAMES, PYTHON_MANIFESTS
 from ..shell_split import substitution_end
 from ..source import GitTree, RepoTree, SourceError
-from . import branches, braces, own_repo, workflows
+from . import bare_names, branches, braces, own_repo, workflows
 from .config_paths import config_fail
 from .gitignore import IGNORES_IT, GitIgnore, Rule, rule_of
 from .held import held_dirs
@@ -275,10 +275,12 @@ class Scan:
         self.claims.append(Claim(file, line, kind, claim, status, why, ctx.strip(), rule_of(self.cached("gitignored", dict), why)))
 
     # ---------- generic checks ----------
-    def resolve_path(self, file: str, raw: str, *, prose: bool = False, alt: bool = False) -> tuple[str, str] | None:
+    def resolve_path(self, file: str, raw: str, *, prose: bool = False, alt: bool = False,
+                     under: str | None = None) -> tuple[str, str] | None:
         """(status, why) for a path claim made in ``file``, or ``None`` if it is not a path claim.
 
-        Tried at the file's directory and each ancestor. Not found there, a path is ``fail``
+        A bare name in a list item nested under one that names the directory ``under`` is read in it: ``ok`` or ``fail``.
+        Otherwise it is tried at the file's directory and each ancestor. Not found there, a path is ``fail``
         when its parent directory exists at one of those bases (a rename or a deleted file),
         ``ok_suffix`` when it ends some path in the tree (a root file naming paths inside a
         subproject), and ``unresolved`` otherwise (a build output, say). Only a ``prose`` span can be
@@ -288,7 +290,7 @@ class Scan:
         if not p or not alt and (own_repo.is_url_start(p, self._own_slug, prose) or p.startswith(("~", "-", "%")) or dynamic(p) or "=" in p or " " in p):
             return None
         if not alt and (alts := braces.expand(p)):  # `src/a.{h,cpp}`: each alternative is a path, whatever its first character
-            return braces.judge(alts, lambda a: (config_fail if prose else lambda _s, r, _e: r)(a, self.resolve_path(file, a, prose=prose, alt=True), self.exists))
+            return braces.judge(alts, lambda a: (config_fail if prose else lambda _s, r, _e: r)(a, self.resolve_path(file, a, prose=prose, alt=True, under=under), self.exists))
         bases = ancestors(file)
         head, _, rest = p.partition("/")
         if rest and _PLACEHOLDER.match(head):
@@ -305,13 +307,13 @@ class Scan:
             return None
         if any(c.startswith("..") for c in cands) and all(c.startswith("..") for c in cands):
             return "fail", f"resolves to {cands[0]}, outside the repository"
-        held = (own_repo.verdict(self._own_slug, p, cands, self.exists) if prose else None) or self._submodule_or_action(p, cands)
+        held = (own_repo.verdict(self._own_slug, p, cands, self.exists) if prose else None) or self._submodule_or_action(p, cands) or bare_names.under_verdict(self, under, p)
         if held:
             return held
-        verdict = self._glob(bases, rel) if any(c in rel for c in "*<>{") else self._lookup(p, rel, cands)
+        verdict = self._glob(bases, rel) if any(c in rel for c in "*<>{") else self._lookup(file, p, rel, cands)
         return self._as_branch(p, verdict)
 
-    def _lookup(self, p: str, rel: str, cands: list[str]) -> tuple[str, str]:
+    def _lookup(self, file: str, p: str, rel: str, cands: list[str]) -> tuple[str, str]:
         """The verdict of a path that is not a glob, tried at each of ``cands`` (see :meth:`resolve_path`)."""
         is_dir, tried = rel.endswith("/"), "tried " + ", ".join(cands)
         for c in cands:
@@ -319,10 +321,7 @@ class Scan:
                 return ("fail", f"{c} is a file, not a directory") if is_dir and self.is_file(c) else ("ok", c)
         target = posixpath.normpath(rel).strip("/")
         if "/" not in target:
-            hits = self._named(target, is_dir)
-            if hits and not all(self.submodule_of([h]) for h in hits):
-                return "ok_basename", f"bare name; {len(hits)} match(es), e.g. {hits[0]}"
-            return self._missing(cands, is_dir, tried, "unresolved")
+            return bare_names.bare(self, file, target, is_dir, cands, tried)
         parent_relative = target.startswith("../")
         paths = [c for c in cands if c != ".." and not c.startswith("../")]
         for c in paths:
@@ -556,7 +555,7 @@ class Scan:
                 why = f"resolves to {path}" if found else f"{path} does not exist"
                 self.add(file, line, "link", target, "ok" if found else "fail", why + more, ctx)
 
-    def check_span(self, file: str, line: int, span: str, ctx: str) -> None:
+    def check_span(self, file: str, line: int, span: str, ctx: str, under: str | None = None) -> None:
         from . import adapters
         toks = tokens(span)
         if toks and toks[0] in adapters.COMMANDS:
@@ -566,7 +565,7 @@ class Scan:
         if "//" in span and adapters.label_claims(self, file, line, span):
             return
         if braces.pathlike(span) or span in ROOT_FILES:
-            r = self.resolve_path(file, span, prose=True)
+            r = self.resolve_path(file, span, prose=True, under=under)
             if r:
                 r = config_fail(span, r, self.exists) or r
                 self.add(file, line, "path", span, r[0], r[1], ctx)
@@ -661,8 +660,9 @@ class Scan:
         pieces = split(self.text(file))
         for n, target, ctx in pieces.links:
             self.check_link(file, n, target, ctx)
+        under = bare_names.list_dirs(self, pieces, ancestors(file))
         for n, span, ctx in pieces.spans:
-            self.check_span(file, n, span, ctx)
+            self.check_span(file, n, span, ctx, under.get(n))
         for fence in pieces.fences:
             self.check_fence(file, fence)
         versions.check(self, file, pieces)

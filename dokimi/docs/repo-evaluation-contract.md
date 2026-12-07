@@ -2121,8 +2121,16 @@ and are not read. `gitignored = "ignore"` in `.dokimi/scan.toml` counts such a c
 `scan.toml` entry below); the default keeps it `unresolved`. `ok_suffix`
 and `ok_basename` resolve a path but cannot see it renamed, which then reads as
 `unresolved`; guidance the gate must protect names its paths from the repository
-root. A bare name
-that names some file or directory is `ok_basename`. A glob is tried the same
+root, with two exceptions for a bare name. A bare name in a list item nested under
+one whose code span names a directory of the tree (``- **Workflows:** `.github/workflows/` ``
+then ``  - `lint.yml` ``) is read in that directory: `ok` there, else `fail` with
+`.github/workflows/ exists but .github/workflows/lint.yml does not`, and a file of that name
+elsewhere does not help. Only the nearest item above with a code span counts, and none when it
+names no directory or two. In guidance under `.github/`, a bare `.yml` or `.yaml` name is also
+tried as `.github/workflows/<name>` (`ok`); when no file of that name is anywhere and that
+directory exists it is `fail`, and a name another file has (a local action's `action.yml`) stays `ok_basename`. Both
+`why` texts name the rule. A bare name elsewhere that names some file or directory is `ok_basename`,
+which a move out of `.github/workflows/` does not change. A glob is tried the same
 way: `ok` when something matches at the file's directory or an ancestor, `fail`
 when its literal parent directory exists there and nothing in it matches
 (`src/*.zzz`), `ok_suffix` when it ends a longer path in the tree,
