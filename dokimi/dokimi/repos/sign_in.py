@@ -70,13 +70,13 @@ def check_signed_in(profile: HarnessProfile, env: process.Env, model: str, bin_p
         proc = runner(argv, env=env, timeout=timeout, cwd=cwd)
     except OSError:
         return  # a binary that cannot start is the version command's error to report
-    if proc.timed_out:
-        if on_cost is not None:
-            on_cost(None)
+    if proc.timed_out and on_cost is None:
         return
     transcript = convert(profile.trace, proc.stdout or "")
     if on_cost is not None:
         on_cost(transcript.cost_usd)
+    if proc.timed_out:
+        return
     if proc.returncode == 0 and not transcript.is_error and transcript.answer:
         return
     marker = sign_in_failure(f"{proc.stdout or ''}\n{proc.stderr or ''}\n{transcript.answer}")
