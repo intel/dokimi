@@ -215,12 +215,13 @@ per cell, `cells/<cell>.partial.json`.
 To resume an interrupted single-turn or local-tool `arms run`, rerun the command with
 `--resume-from <out stem>.partial.json`. The first attempt must have written a
 checkpoint with a resume fingerprint. Keep the ordered question set, arm inputs,
-model and settings identical. You can change `--concurrency` and the output paths.
+answer model, answer settings, judge context mode, and Dokimi revision identical.
+You can change `--concurrency`, the output paths, the judge, and the statistical correction.
 Supported arms include `skill-agent:`, `skill-catalog:`, `skill:`, `profile:` and
 `baseline`, including combinations and runtime plugins. For a single run, keep
 `--out` and `--out-md` outside all skill directories so saved outputs do not
-change treatment contents. The run checks the contents of bundled skill files
-and the effective model route. Pin the model to a
+change treatment contents. The run checks bundled skill files, ignoring the skill's root
+`.git` metadata, and the effective model route. Pin the model to a
 provider snapshot when you need protection against a provider changing an alias.
 
 The resumed run restores completed questions and their judge material, and answers

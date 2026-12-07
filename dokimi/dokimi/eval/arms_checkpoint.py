@@ -15,6 +15,7 @@ from dokimi._version import __version__
 from dokimi.artifacts import ArtifactValidationError, validate_artifact
 from dokimi.caching import is_empty_reply
 from dokimi.digest import digest_text, tree_digest
+from dokimi.dokimi_commit import dokimi_commit
 from dokimi.eval.judge_context import JudgeContextStore
 from dokimi.eval.question_text import question_text_of
 from dokimi.files import InputError, read_json_input
@@ -32,11 +33,14 @@ from dokimi.treatments.arms import (
 )
 from dokimi.treatments.base import Treatment
 
+_NON_ANSWER_SETTINGS = frozenset({
+    "concurrency", "judge", "judge_model", "judge_provider", "judge_temperature", "judge_panel", "stats_correction",
+})
+
 
 def _skill_identity(skill: Skill) -> str:
-    # The agent can request any Markdown under the skill root. Hash the files'
-    # on-disk bytes, including untracked files, as well as the loaded body.
-    files = tree_digest(skill.path.parent.resolve(), strict=True, tracked={})
+    # Include untracked skill files and the loaded body. Git's metadata is outside the treatment.
+    files = tree_digest(skill.path.parent.resolve(), exclude=(".git",), strict=True, tracked={})
     return digest_text(json.dumps([skill.name, skill.description, skill.body, files]))
 
 
@@ -85,14 +89,14 @@ def _treatment_identity(treatment: Treatment) -> list[Any]:
 
 
 def fingerprint(config: dict, treatments: list[Treatment], questions: list[dict]) -> str:
-    """Hash the ordered inputs and settings. Worker count may change between attempts."""
+    """Hash the ordered inputs, Dokimi revision and settings needed to reuse answers and their material."""
     if config["session_turns"] is not None:
-        raise ValueError("session checkpoints do not carry judge context")
-    settings = {key: value for key, value in config.items() if key != "concurrency"}
+        raise ValueError("session runs cannot be resumed")
+    settings = {key: value for key, value in config.items() if key not in _NON_ANSWER_SETTINGS}
     identities = [_treatment_identity(treatment) for treatment in treatments]
     settings["answer_route"] = resolve_model(settings["model"], settings["provider"])
     return digest_text(json.dumps(
-        ["arms-resume.v1", __version__, settings, identities, questions], sort_keys=True,
+        ["arms-resume.v1", __version__, dokimi_commit(), settings, identities, questions], sort_keys=True,
     ))
 
 
