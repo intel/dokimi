@@ -184,16 +184,50 @@ def report(product: str, rows: list[dict[str, Any]], sample: int, notes: dict[st
     scores = {mode: summarize([r for r in core if r["mode"] == mode]) for mode in ("training", "web")}
     wrong = _wrong_pages(rows, notes.get("page_fixes", {}))
     complete = [r for r in rows if r["status"] == "COMPLETE"]
+    gradeable = {r["id"] for r in rows if isinstance(r.get("checks"), dict) and isinstance(r.get("answer"), str)}
     return {
         "product": product, "observed_at": datetime.now(timezone.utc).isoformat(), "scores": scores, "answers": rows,
-        "components": {name: {mode: summarize([r for r in core if r["component"] == name and r["mode"] == mode])
+        "components": {name: {mode: summarize([r for r in core if r.get("component") == name and r["mode"] == mode])
                               for mode in scores} for name in components},
         "human_sample": [r["id"] for r in sorted(complete, key=lambda r: r["id"])[:sample]],
+        "unmatched_human_reviews": sorted(notes.get("human_reviews", {}).keys() - gradeable),
         "wrong_pages": wrong,
         "competitor_share": {mode: _competitors([r for r in complete if r["mode"] == mode]) for mode in scores},
         "freshness": _freshness(notes.get("freshness", {}), secrets or []), "coverage_pages": _page_coverage(rows),
         "content_plans": notes.get("content_plans", {}),
     }
+
+
+def review_saved(data: dict[str, Any], notes: dict[str, Any]) -> dict[str, Any]:
+    """Apply Current-Path reviews to the original live evidence and rebuild the derived scores."""
+    if not data["answers"]:
+        raise InputError("a saved live scan with answer evidence is required")
+    reviewed = []
+    reviews = notes.get("human_reviews", {})
+    for row in data["answers"]:
+        checks = row.get("checks")
+        if checks is not None and (not isinstance(checks, dict) or checks.keys() != WEIGHTS.keys() or
+                                   any(value is not None and not isinstance(value, bool) for value in checks.values())):
+            raise InputError(f"answer {row['id']} has invalid checks")
+        if row["status"] == "COMPLETE" and (checks is None or any(value is None for value in checks.values())):
+            raise InputError(f"answer {row['id']} is missing a complete set of checks")
+        verdict = reviews.get(row["id"])
+        if checks is not None and isinstance(row.get("answer"), str) and isinstance(verdict, bool):
+            checks = {**checks, "current": verdict}
+            status = "INCONCLUSIVE" if None in checks.values() else "COMPLETE"
+            row = {**row, "checks": checks, "status": status}
+        reviewed.append(row)
+    sample = data.get("human_sample", [])
+    fixes = {page["url"]: page["fix"] for page in data.get("wrong_pages", [])}
+    merged_notes = {**notes, "page_fixes": {**fixes, **notes.get("page_fixes", {})},
+                    "content_plans": {**data.get("content_plans", {}), **notes.get("content_plans", {})}}
+    secrets = [value for name, value in os.environ.items() if _CREDENTIAL.search(name)]
+    result = report(data["product"], reviewed, len(sample), merged_notes, secrets=secrets)
+    freshness = result["freshness"]
+    for name, value in data.get("freshness", {}).items():
+        if name not in notes.get("freshness", {}):
+            freshness[name] = value
+    return {**result, "observed_at": data["observed_at"], "human_sample": sample}
 
 
 def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
@@ -219,8 +253,8 @@ def _competitors(rows: list[dict[str, Any]]) -> dict[str, Any]:
     questions: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for row in rows:
         questions[row["question"]].append(row)
-    return {qid: {"answers": len(group), "share": {name: sum(name in r["competitors"] for r in group) / len(group)
-              for name in sorted({c for r in group for c in r["competitors"]})}} for qid, group in sorted(questions.items())}
+    return {qid: {"answers": len(group), "share": {name: sum(name in r.get("competitors", []) for r in group) / len(group)
+              for name in sorted({c for r in group for c in r.get("competitors", [])})}} for qid, group in sorted(questions.items())}
 
 
 def _freshness(notes: dict[str, Any], secrets: list[str]) -> dict[str, Any]:

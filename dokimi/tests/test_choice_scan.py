@@ -505,3 +505,33 @@ def test_each_web_provider_gets_only_its_selected_credential(tmp_path, monkeypat
         assert _scan_cli(monkeypatch, *args) == 2
         assert calls == []
         assert "anthropic" in json.loads(capsys.readouterr().out)["error"]["message"]
+
+
+def test_review_saved_scan_uses_the_exact_evidence_without_model_calls(tmp_path, monkeypatch, capsys):
+    def unexpected(*args, **kwargs):
+        pytest.fail("saved review must not call a model or web provider")
+
+    monkeypatch.setattr(LLMClient, "_default_transport", unexpected)
+    monkeypatch.setattr("dokimi.scorecard.web.httpx.post", unexpected)
+    source, notes, out = (tmp_path / name for name in ("scan.json", "notes.json", "reviewed.json"))
+    row = {"id": "measured", "question": "install", "mode": "training", "status": "COMPLETE",
+           "answer": "Use Example Toolkit", "competitors": [], "component": "cli",
+           "checks": {"recall": True, "rank": True, "current": False, "no_retired": True}}
+    unavailable = {"id": "unavailable", "question": "install", "mode": "training", "status": "INCONCLUSIVE",
+                   "component": "cli"}
+    saved = report("Example Toolkit", [row, {**row, "id": "other"}, {**row, "id": "third"}, unavailable], 1, {})
+    saved["observed_at"] = "2026-11-01T00:00:00+00:00"
+    save_artifact("choice_scan", saved, source)
+    original = source.read_bytes()
+    notes.write_text(json.dumps({"human_reviews": {"measured": True, "unavailable": True, "stale": True}}))
+    assert _scan_cli(monkeypatch, "review", source, "--notes", notes, "--out", out, "--json") == 0
+    result = json.loads(out.read_text())
+    assert result["answers"][0] == {**row, "checks": {**row["checks"], "current": True}}
+    assert result["answers"][1:] == saved["answers"][1:]
+    assert result["scores"]["training"]["choice"] == 8.0
+    assert result["components"]["cli"]["training"]["choice"] == 8.0
+    assert result["human_sample"] == saved["human_sample"]
+    assert result["observed_at"] == saved["observed_at"]
+    assert result["unmatched_human_reviews"] == ["stale", "unavailable"]
+    assert "Choice" not in capsys.readouterr().err
+    assert source.read_bytes() == original

@@ -70,6 +70,7 @@ PATHS: set[tuple[str, str]] = {
 # `--artifact` is a bare text file unless it is written `skill:<dir>`, and the harness gives it a bare path.
 ROLES: dict[tuple[str, str], str] = {
     ("eval inspect", "path"): "dir-reader",
+    ("scan review", "scan"): "file-reader",
     ("skill novelty analyze", "--artifact"): "file-reader",
     ("skill novelty atoms", "--artifact"): "file-reader",
     ("skill novelty probe", "--artifact"): "file-reader",
@@ -78,6 +79,7 @@ ROLES: dict[tuple[str, str], str] = {
 
 # What a good file of a reader holds when `{}` is refused first: (command, option) -> text.
 GOOD_CONTENT: dict[tuple[str, str], str] = {
+    ("scan review", "scan"): (Path(__file__).parent / "fixtures/artifacts/choice_scan.v1.json").read_text(encoding="utf-8"),
     ("scan choice", "--answer-key"): (Path(__file__).parent / "fixtures/artifacts/answer_key.v1.json").read_text(encoding="utf-8"),
     ("report eval", "--eval"): '{"evaluations": [{"question_id": "q1"}]}',
     ("report generate", "--eval"): '{"evaluations": [{"question_id": "q1"}]}',

@@ -35,6 +35,8 @@ def _publish(args: argparse.Namespace, data: dict[str, Any], kind: str, *, spend
         for mode, row in payload["scores"].items():
             state = f"{row['choice']:.1f}/10 ({row['answers']} answers)" if row["choice"] is not None else row["status"]
             print(f"{mode} Choice {state}")
+        if unmatched := payload.get("unmatched_human_reviews"):
+            print(f"Unmatched human review IDs: {', '.join(unmatched)}", file=sys.stderr)
     if unavailable:
         sys.exit(EXIT_INCONCLUSIVE)
 
@@ -141,6 +143,20 @@ def _notes(path: Path | None) -> dict[str, Any]:
     return value
 
 
+def _review(args: argparse.Namespace) -> None:
+    from dokimi.scorecard.choice import review_saved
+
+    _check_output(args.out, [args.scan, args.notes])
+    data = _input_artifact("choice_scan", args.scan)
+    notes = _notes(args.notes)
+    try:
+        result = review_saved(data, notes)
+    except (ValueError, TypeError, KeyError) as exc:
+        raise InputError(f"cannot review Choice scan {args.scan}: {exc}") from exc
+    args.mode = list(dict.fromkeys(row["mode"] for row in result["answers"]))
+    _publish(args, result, "scan review")
+
+
 def _replay(args: argparse.Namespace) -> None:
     from dokimi.scorecard.pilot_choice import archive_source, replay_choice
 
@@ -185,6 +201,13 @@ def register(sub, positive_int) -> None:
     cli_flags.add(live, "output", "--out", type=Path, help="Write the choice_scan.v1 evidence and response traces")
     cli_flags.add(live, "output", "--json", action="store_true", help="Print cli_output.v1 on stdout")
     live.set_defaults(func=_choice, emits_cli_output=True, cli_kind="scan choice")
+    review = leaves.add_parser("review", help="Apply human verdicts to a saved live Choice scan",
+                               description="[free] Recalculate Choice from saved answers and human verdicts.")
+    review.add_argument("scan", type=Path, help="Saved live choice_scan.v1 artifact")
+    cli_flags.add(review, "visibility", "--notes", required=True, type=Path, help="Human verdicts keyed by answer ID")
+    cli_flags.add(review, "output", "--out", type=Path, help="Write updated Choice evidence")
+    cli_flags.add(review, "output", "--json", action="store_true", help="Print cli_output.v1 on stdout")
+    review.set_defaults(func=_review, emits_cli_output=True, cli_kind="scan review")
     replay = leaves.add_parser("replay", help="Recalculate historical Choice without model calls",
                                description="[free] Exit 0 on usable training evidence, 2 for invalid pilot data, "
                                            "or 3 when the archive has inconclusive evidence.")

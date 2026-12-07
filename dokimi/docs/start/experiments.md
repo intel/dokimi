@@ -73,7 +73,14 @@ with `human_reviews` keyed by ID and a boolean Current-Path verdict. The ID
 binds the verdict to the prompt, answer and grading key. The same notes can
 supply `page_fixes` keyed by URL, `content_plans`
 keyed by question ID, and `freshness` entries for Context7 and DeepWiki with
-`updated` dates and source `record` URLs.
+`updated` dates and source `record` URLs. Apply reviews to the saved answers
+with `dokimi scan review` [free]. The updated report lists unmatched IDs in
+`unmatched_human_reviews` and keeps the original observation timestamp.
+
+```bash
+dokimi scan review results/choice.json --notes reviewed.json --out results/reviewed.json --json
+```
+
 Pass `--context7-index uxlfoundation/scikit-learn-intelex` to fetch the latest
 published Context7 index date for that exact library. The live observation
 takes precedence over the notes for Context7. Missing or inaccessible

@@ -152,6 +152,7 @@ LEAVES: tuple[Leaf, ...] = (
     Leaf(("catalog", "repair-receipt"), FREE),
     Leaf(("repo", "scan"), FREE),
     Leaf(("scan", "choice"), PAID),
+    Leaf(("scan", "review"), FREE),
     Leaf(("scan", "replay"), FREE),
     Leaf(("repo", "inspect"), FREE),
     Leaf(("repo", "fetch"), FREE),
