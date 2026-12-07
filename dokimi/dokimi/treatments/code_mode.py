@@ -95,19 +95,25 @@ def restrict_filesystem_writes():
 '''
 
 _CHILD = _LANDLOCK + r'''
-import io, json, traceback, urllib.request
-url, token, report_path = sys.argv[1:]
+import io, json, threading, traceback, urllib.request
+url, token, report_path, output_path = sys.argv[1:]
 payload = json.loads(sys.stdin.read())
 sys.stdin = io.StringIO("")
 report = open(report_path, "w", encoding="ascii")
+output = open(output_path, "wb", buffering=0)
 
-class Output(io.StringIO):
+class Output(io.TextIOBase):
     chars = 0
+    lock = threading.Lock()
 
     def write(self, text):
-        remaining = max(0, payload["max_output"] - self.chars)
-        super().write(text[:remaining])
-        self.chars += len(text)
+        if not isinstance(text, str):
+            raise TypeError("write() argument must be str")
+        with self.lock:
+            remaining = max(0, payload["max_output"] - self.chars)
+            if remaining and text:
+                output.write(text[:remaining].encode("utf-8", errors="surrogatepass"))
+            self.chars += len(text)
         return len(text)
 
 buf = Output()
@@ -134,9 +140,10 @@ try:
     exec(compile(payload["code"], "<run_code>", "exec"), scope)
 except BaseException:
     error = traceback.format_exc()
-with report:
-    json.dump({"stdout": buf.getvalue(), "stdout_chars": buf.chars,
-               "error": error[-1000:] if error else None}, report)
+with buf.lock:
+    with report:
+        json.dump({"stdout_chars": buf.chars, "error": error[-payload["max_error"]:] if error else None}, report)
+    output.close()
 '''
 
 
@@ -326,7 +333,11 @@ def _parse_child(report: bytes) -> Optional[Dict[str, Any]]:
         parsed = json.loads(report)
     except (ValueError, RecursionError):
         return None
-    return parsed if isinstance(parsed, dict) else None
+    if (isinstance(parsed, dict)
+            and type(parsed.get("stdout_chars")) is int and parsed["stdout_chars"] >= 0
+            and isinstance(parsed.get("error"), (str, type(None)))):
+        return parsed
+    return None
 
 
 def run_snippet(code: str, tools: Sequence[Tool], limits: CodeLimits) -> SnippetRun:
@@ -340,26 +351,32 @@ def run_snippet(code: str, tools: Sequence[Tool], limits: CodeLimits) -> Snippet
     try:
         url = f"http://127.0.0.1:{server.server_address[1]}/call"
         payload = json.dumps({"code": code, "functions": _function_names(tools),
-                              "max_output": limits.max_output_chars})
+                              "max_output": limits.max_output_chars, "max_error": _TAIL_CHARS})
         with tempfile.TemporaryDirectory(prefix="run-code-") as work:
-            with tempfile.NamedTemporaryFile(dir=work) as report:
+            with tempfile.NamedTemporaryFile(dir=work) as report, tempfile.NamedTemporaryFile(dir=work) as output:
                 done = process.run(
-                    [sys.executable, "-I", "-c", _CHILD, url, bridge.token, report.name],
+                    [sys.executable, "-I", "-c", _CHILD, url, bridge.token, report.name, output.name],
                     timeout=limits.timeout_sec, env=process.Env.only(), cwd=work, input=payload,
                     limits=process.Limits(cpu_sec=limits.cpu_sec, memory_bytes=limits.memory_bytes),
                 )
-                parsed = _parse_child(report.read(12 * (limits.max_output_chars + _TAIL_CHARS) + 128))
+                parsed = _parse_child(report.read(12 * _TAIL_CHARS + 128))
+                prefix = output.read(4 * max(limits.max_output_chars, 0))
+                try:
+                    stdout = prefix.decode("utf-8", errors="surrogatepass")
+                except UnicodeDecodeError:
+                    stdout = prefix.decode("utf-8", errors="replace")
+                stdout = stdout[:max(limits.max_output_chars, 0)]
     finally:
         bridge.close()
         server.shutdown()
         server.server_close()
         serving.join()
-    return _outcome(done, parsed, bridge, started)
+    return _outcome(done, parsed, stdout, bridge, started)
 
 
-def _outcome(done: process.Completed, parsed: Optional[Dict[str, Any]], bridge: _Bridge,
+def _outcome(done: process.Completed, parsed: Optional[Dict[str, Any]], stdout: str, bridge: _Bridge,
              started: float) -> SnippetRun:
-    status, stdout, chars, error = "timeout", "", 0, None
+    status, chars, error = "timeout", len(stdout), None
     failure_note = ""
     if not done.timed_out:
         if parsed is None:  # the child died before it reported (memory or CPU limit, crash)
@@ -367,7 +384,7 @@ def _outcome(done: process.Completed, parsed: Optional[Dict[str, Any]], bridge: 
             failure_note = done.stderr[-_TAIL_CHARS:] or f"child exited with code {done.returncode}"
         else:
             status = "error" if parsed.get("error") else "ok"
-            stdout, chars, error = parsed.get("stdout", ""), parsed.get("stdout_chars", 0), parsed.get("error")
+            chars, error = max(chars, parsed["stdout_chars"]), parsed.get("error")
     calls, denied = bridge.snapshot()
     return SnippetRun(status, stdout, chars, error, calls, denied,
                       round(time.monotonic() - started, 4), failure_note)
