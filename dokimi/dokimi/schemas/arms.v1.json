@@ -107,6 +107,8 @@
       "type": "integer"
     },
     "resumed_questions": {
+      "type": "integer",
+      "minimum": 0,
       "description": "Number of completed questions restored from the checkpoint named by --resume-from."
     },
     "partial": {
@@ -117,6 +119,8 @@
         "questions_requested": {"type": "integer", "minimum": 0},
         "questions_recorded": {"type": "integer", "minimum": 0},
         "resume_fingerprint": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])",
           "description": "sha256:<hex> digest of ordered inputs and settings for a resumable arms run."
         }
       }

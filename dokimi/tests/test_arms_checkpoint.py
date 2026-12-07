@@ -7,12 +7,13 @@ import json
 
 import pytest
 
-from dokimi.eval.arms_checkpoint import checkpoint_setup
+from dokimi.artifacts import ArtifactValidationError, validate_artifact
+from dokimi.eval.arms_checkpoint import checkpoint_setup, fingerprint
 from dokimi.files import InputError
 from dokimi.treatments.arms import BaselineTreatment, DocTreatment
 
 
-@pytest.mark.parametrize("session_turns, message", [(2, "judge context"), (None, "cannot be fingerprinted")])
+@pytest.mark.parametrize("session_turns, message", [(2, "session runs cannot be resumed"), (None, "cannot be fingerprinted")])
 def test_unsupported_runs_cannot_seed_a_resume(tmp_path, capsys, session_turns, message):
     config = {"session_turns": session_turns, "model": "gpt-4o", "provider": "openai"}
     arm = BaselineTreatment() if session_turns is not None else DocTreatment(None, reranker=object())
@@ -29,3 +30,25 @@ def test_unsupported_runs_cannot_seed_a_resume(tmp_path, capsys, session_turns, 
     }), encoding="utf-8")
     with pytest.raises(InputError, match=rf"--resume-from .*{message}"):
         checkpoint_setup(config, [arm], questions, checkpoint)
+
+
+def test_answer_identity_ignores_judge_and_report_settings():
+    config = {"session_turns": None, "model": "gpt-4o", "provider": "openai", "judge_context": "arm"}
+    changed = {"judge": True, "judge_model": "different", "judge_provider": "different",
+               "judge_temperature": 0.25, "judge_panel": "accuracy", "stats_correction": "bh"}
+    arms = [BaselineTreatment()]
+    questions = [{"id": "q1", "question": "How do I call this API?"}]
+    assert fingerprint(config, arms, questions) == fingerprint(config | changed, arms, questions)
+    assert fingerprint(config, arms, questions) != fingerprint(config | {"judge_context": "baseline"}, arms, questions)
+
+
+@pytest.mark.parametrize("count, identity", [
+    ("many", "sha256:" + "0" * 64), (-1, "sha256:" + "0" * 64),
+    (1, {"x": 1}), (1, "not-a-digest"),
+])
+def test_arms_schema_rejects_malformed_resume_fields(count, identity):
+    with pytest.raises(ArtifactValidationError):
+        validate_artifact("arms", {
+            "schema_version": "arms.v1", "arms": ["baseline"], "answers": [], "resumed_questions": count,
+            "partial": {"questions_requested": 1, "questions_recorded": 0, "resume_fingerprint": identity},
+        })
