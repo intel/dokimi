@@ -5,10 +5,11 @@
 
 Read: Meson ``custom_target(output: ...)`` and ``configure_file(output: ...)`` (a string or a list of strings), CMake
 ``add_custom_command(OUTPUT ...)`` and ``configure_file(<input> <output>)``, and the ``out`` and ``outs`` names of a Bazel
-BUILD file (``adapters._build_names``; a target ``name`` is no output). A leading ``${CMAKE_CURRENT_SOURCE_DIR}``,
-``${CMAKE_CURRENT_BINARY_DIR}``, ``${CMAKE_SOURCE_DIR}`` or ``${CMAKE_BINARY_DIR}`` of a CMake output is resolved. Any
-other computed name (a variable, ``@BASENAME@``, ``${...}``, any string with ``@`` or ``$``) is skipped, and so is a build
-file that holds none.
+BUILD file (``adapters._build_names``; a target ``name`` is no output, nor is an ``out`` in a ``dict(...)``). A leading
+``${CMAKE_CURRENT_SOURCE_DIR}``, ``${CMAKE_CURRENT_BINARY_DIR}``, ``${CMAKE_SOURCE_DIR}`` or ``${CMAKE_BINARY_DIR}`` of a
+CMake output is resolved; a ``configure_file`` output that ends in ``/`` is a directory, and the file is the input's name
+in it. Any other computed name (a variable, ``@BASENAME@``, ``${...}``, any string with ``@`` or ``$``) is skipped, and so
+is a build file that holds none, and a name with a drive (``C:/x``).
 """
 
 from __future__ import annotations
@@ -23,9 +24,11 @@ from .gitignore import IGNORES_IT
 
 GENERATES_IT = " generates it in the build directory"  # ends the reason of a path a build rule declares as an output
 _MESON_TOKEN = re.compile(r"'''[\s\S]*?'''|'(?:\\.|[^'\\\n])*'|#[^\n]*|[A-Za-z_]\w*|\S")
-_CMAKE_TOKEN = re.compile(r'#\[(=*)\[[\s\S]*?\]\1\]|#[^\n]*|"(?:\\.|[^"\\])*"|[()]|[^\s()"#]+')
+_CMAKE_TOKEN = re.compile(r'#\[(=*)\[[\s\S]*?\]\1\]|#[^\n]*|\[(=*)\[[\s\S]*?\]\2\]|"(?:\\.|[^"\\])*"|[()]|[^\s()"#]+')
+_CMAKE_BRACKET = re.compile(r"\[(=*)\[\n?([\s\S]*?)\]\1\]")  # a bracket argument: its first newline is not part of it
 _CMAKE_DIR = re.compile(r"\$\{CMAKE_(CURRENT_)?(?:SOURCE|BINARY)_DIR\}/")
-_CMAKE_KEYWORDS =frozenset({
+_DRIVE = re.compile(r"[A-Za-z]:")  # `C:/x`: an absolute Windows path, outside the build directory
+_CMAKE_KEYWORDS = frozenset({
     "COMMAND", "ARGS", "DEPENDS", "BYPRODUCTS", "MAIN_DEPENDENCY", "IMPLICIT_DEPENDS", "WORKING_DIRECTORY", "COMMENT",
     "DEPFILE", "JOB_POOL", "JOB_SERVER_AWARE", "VERBATIM", "APPEND", "USES_TERMINAL", "COMMAND_EXPAND_LISTS",
     "DEPENDS_EXPLICIT_ONLY", "CODEGEN", "TARGET", "PRE_BUILD", "PRE_LINK", "POST_BUILD"})
@@ -37,7 +40,7 @@ BuildNames = Callable[..., tuple[set[str], bool]]  # adapters._build_names(text,
 @dataclass(frozen=True)
 class Output:
     name: str  # the last segment of what the build file declares
-    path: str  # relative to the build directory: the build file's directory and the declared name
+    path: str  # relative to the build directory: the build file's directory and the declared name; "" when that is not known
     file: str
     line: int
     kind: str  # the rule: custom_target, configure_file, add_custom_command, or the Bazel outs
@@ -48,13 +51,17 @@ class Output:
         return f"{self.file}:{self.line} (`{self.kind}`" + (f" `{self.target}`)" if self.target else ")")
 
 
-def _output(file: str, name: str, line: int, kind: str, target: str = "") -> Output | None:
-    """The output ``name`` of ``file``'s build rule; ``None`` for a computed name or one outside the build directory."""
+def _output(file: str, name: str, line: int, kind: str, target: str = "", exact: bool = True) -> Output | None:
+    """The output ``name`` of ``file``'s build rule; ``None`` for a computed name or one outside the build directory.
+
+    ``exact`` is false for a name whose directory the build file does not fix (see :func:`_cmake`): only its last segment is kept.
+    """
     path = posixpath.normpath(posixpath.join(posixpath.dirname(file), name))
-    if not name or name != name.strip() or name.startswith("/") or any(c in name for c in "@$\\<>%;") \
+    # mutation-ok[drop-clause]: an empty name is the build file's own directory, which the tree holds, so no missing path equals it
+    if not name or name.startswith("/") or _DRIVE.match(name) or any(c in name for c in "@$\\<>%;") \
             or path.startswith("..") or path == ".":
         return None
-    return Output(posixpath.basename(name), path, file, line, kind, target)
+    return Output(posixpath.basename(name), path if exact else "", file, line, kind, target)
 
 
 def _tokens(rx: re.Pattern[str], text: str) -> list[Token]:
@@ -132,9 +139,9 @@ def _cmake_commands(text: str) -> list[tuple[str, list[Token]]]:
     """``(name, arguments)`` of each command call, the name in lower case; an argument in a nested ``(`` is left out."""
     toks = _tokens(_CMAKE_TOKEN, text)
     calls: list[tuple[str, list[Token]]] = []
-    for i, (tok, _) in enumerate(toks[:-1]):
+    for i, (tok, _) in enumerate(toks[:-1]):  # mutation-ok[bump-int]: a name at the second-to-last token is followed by a `(` that ends the file, a call with no arguments
         if toks[i + 1][0] != "(" or tok in ("(", ")") or tok[:1] == '"':
-            continue
+            continue  # mutation-ok[delete-statement]: a paren or a quoted string read as a command name matches no command; the skip only saves its argument scan
         depth, args = 0, []
         for arg, line in toks[i + 1:]:
             if arg in ("(", ")"):
@@ -142,9 +149,15 @@ def _cmake_commands(text: str) -> list[tuple[str, list[Token]]]:
                 if depth == 0:
                     break
             elif depth == 1:
-                args.append((arg[1:-1] if arg[:1] == '"' else arg, line))
+                args.append((_cmake_arg(arg), line))
         calls.append((tok.lower(), args))
     return calls
+
+
+def _cmake_arg(tok: str) -> str:
+    """The text of a quoted argument or of a bracket argument (``[=[...]=]``); any other token as written."""
+    bracket = _CMAKE_BRACKET.fullmatch(tok)
+    return bracket.group(2) if bracket else tok[1:-1] if tok[:1] == '"' else tok
 
 
 def _cmake_path(file: str, arg: str) -> str:
@@ -160,24 +173,36 @@ def _cmake_path(file: str, arg: str) -> str:
     return rest if m.group(1) else posixpath.relpath(posixpath.normpath(rest), posixpath.dirname(file) or ".") if rest else ""
 
 
+def _cmake_output(file: str, arg: str, line: int, kind: str) -> Output | None:
+    """The output ``arg`` of a CMake command in ``file``.
+
+    The directory of a name in a ``.cmake`` module is the one of the file that includes it, which the module does not
+    say: unless the name starts with ``${CMAKE_SOURCE_DIR}`` or ``${CMAKE_BINARY_DIR}``, it keeps its last segment only.
+    """
+    root = _CMAKE_DIR.match(arg)
+    return _output(file, _cmake_path(file, arg), line, kind, exact=not file.endswith(".cmake") or bool(root and not root.group(1)))
+
+
 def _cmake(file: str, text: str) -> list[Output]:
     found: list[Output | None] = []
     for name, args in _cmake_commands(text):
-        words = [a for a, _ in args]
-        if name == "add_custom_command" and "OUTPUT" in words:
-            rest = args[words.index("OUTPUT") + 1:]
+        if name == "add_custom_command" and args[:1] and args[0][0] == "OUTPUT":
+            rest = args[1:]
             for arg, line in rest[:next((j for j, (a, _) in enumerate(rest) if a in _CMAKE_KEYWORDS), len(rest))]:
-                found.append(_output(file, _cmake_path(file, arg), line, name))
+                found.append(_cmake_output(file, arg, line, name))
         elif name == "configure_file" and len(args) >= 2:
-            found.append(_output(file, _cmake_path(file, args[1][0]), args[1][1], name))
+            dest = args[1][0] + (posixpath.basename(args[0][0]) if args[1][0].endswith("/") else "")  # a directory: the input's name
+            found.append(_cmake_output(file, dest, args[1][1], name))
     return [o for o in found if o]
 
 
 def _bazel(scan: Any, file: str, build_names: BuildNames) -> list[Output]:
-    names, _ = scan.cached(f"bazel_outs:{file}", lambda: build_names(scan.text(file), outputs_only=True))
-    rows = scan.text(file).splitlines()
-    found = [_output(file, n, next((i for i, row in enumerate(rows, 1) if f'"{n}"' in row or f"'{n}'" in row), 1),
-                     "outs") for n in sorted(names)]
+    def read() -> tuple[set[str], dict[str, int]]:
+        lines: dict[str, int] = {}
+        return build_names(scan.text(file), outputs_only=True, lines=lines)[0], lines
+
+    names, lines = scan.cached(f"bazel_outs:{file}", read)
+    found = [_output(file, n, lines[n], "outs") for n in sorted(names)]
     return [o for o in found if o]
 
 
@@ -198,7 +223,7 @@ def outputs(scan: Any, build_names: BuildNames) -> tuple[dict[str, Output], dict
                 else _cmake(f, scan.text(f))
             for o in found:
                 by_name.setdefault(o.name, o)
-                by_path.setdefault(o.path, o)
+                by_path.setdefault(o.path, o)  # an output with no known path is under "", which no claim has
         return by_name, by_path
     return scan.cached("generated_outputs", read)
 
@@ -212,14 +237,14 @@ def rule_for(scan: Any, build_names: BuildNames, paths: list[str], bare: str) ->
 
 
 def settle(scan: Any, build_names: BuildNames, paths: list[str], bare: str, why: str,
-           status: str, ignore_text: str) -> tuple[str, str]:
+           status: str, ignore_text: str, is_dir: bool = False) -> tuple[str, str]:
     """Status and reason of a path the tree lacks: ``unresolved`` with the ``.gitignore`` rule (``ignore_text``) and the build rule.
 
     A ``fail`` is lifted by a ``.gitignore`` rule, or by a build rule that declares the path itself (equal to the output's
     path relative to the build directory); any other path under a directory the tree holds is a rename, whatever the
-    build writes there.
+    build writes there. A directory claim (``is_dir``) is never settled by a build rule: each output it reads is a file.
     """
-    built = rule_for(scan, build_names, paths, bare)
+    built = "" if is_dir else rule_for(scan, build_names, paths, bare)
     if not ignore_text and not built:
         return status, why
     reason = why

@@ -332,7 +332,7 @@ class Scan:
             if parent and (real := self._dir_of(parent)):  # a `.gitignore` may name it below the link's target
                 below = posixpath.normpath(posixpath.join(real, posixpath.basename(c)))
                 why = tried if parent_relative else f"{parent}/ exists but {c} does not" + self._unread_note(p, cands)
-                return self._missing([c, below], is_dir, why, "unresolved" if parent_relative else "fail")
+                return self._missing([c, below], is_dir, why, "unresolved" if parent_relative else "fail", built=[*paths, below])
         hits = [] if parent_relative else [x for x in self._named(posixpath.basename(target), is_dir)
                                           if x.endswith("/" + target)]
         if hits:
@@ -474,16 +474,16 @@ class Scan:
                  for n in (_fill(name, fill), *(self.gitignore().names(fill) if named else ()))]
         return [p for p in dict.fromkeys(paths) if rx.match(p)]
 
-    def _missing(self, paths: list[str], is_dir: bool, why: str, status: str = "fail", bare: str = "") -> tuple[str, str]:
+    def _missing(self, paths: list[str], is_dir: bool, why: str, status: str = "fail", bare: str = "", built: list[str] | None = None) -> tuple[str, str]:
         """``status`` for a path the tree lacks, unless a ``.gitignore`` ignores it or a build file declares it (``bare``: a name alone).
 
-        ``paths`` are the files a glob names, or the path at each base it is tried from; any of them
-        being ignored is enough.
+        ``paths`` are the files a glob names, or the path at each base it is tried from; any being ignored is enough. A build file is asked about ``built`` when given, else ``paths``.
         """
         from .adapters import _build_names  # adapters imports core: a lazy import, as the others here
 
         rule = next(filter(None, (self._ignored_by(p, is_dir) for p in paths)), None)
-        return generated.settle(self, _build_names, paths, bare, why, status, f"{rule.source}:{rule.line} (`{rule.pattern}`)" if rule else "")
+        return generated.settle(self, _build_names, paths if built is None else built, bare, why, status,
+                                f"{rule.source}:{rule.line} (`{rule.pattern}`)" if rule else "", is_dir)
 
     def _ignored_by(self, path: str, is_dir: bool) -> Rule | None:
         """The rule that ignores ``path``, read as a directory too: without a trailing slash it may

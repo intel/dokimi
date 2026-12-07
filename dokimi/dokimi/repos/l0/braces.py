@@ -12,6 +12,8 @@ from typing import Callable
 
 from dokimi.brace_alternatives import MAX_DEPTH, expand as expand, over_cap as over_cap, pairs as _pairs
 
+from .generated import GENERATES_IT
+
 _EXT = (r"h|hh|hpp|hxx|c|cc|cpp|cxx|cu|i|py|pyx|pxd|pyi|bzl|bazel|md|rst|txt|yml|yaml|json|toml|cfg|ini|"
         r"mk|cmake|in|sh|bat|ps1|ver|js|ts|go|rs|java")
 # A comma is a path character only inside a closed brace (`gone.{h,cpp}`; `a,b/c` is prose); the atomic group
@@ -142,10 +144,11 @@ def combine(verdicts: list[tuple[str, str, str]]) -> tuple[str, str]:
     """One verdict for alternatives' ``(alternative, status, why)``.
 
     Every ``ok*`` gives the first one's status and reason. Otherwise the worst: the first ``fail``, else the first
-    that is not ``ok*``, with the alternative that failed named in the reason.
+    that no build rule declares (a reason without ``GENERATES_IT``: the claim is settled only when every alternative
+    is), else the first, with the alternative that failed named in the reason.
     """
     bad = [v for v in verdicts if not v[1].startswith("ok")]
     if not bad:
         return verdicts[0][1], verdicts[0][2]
-    alt, status, why = next((v for v in bad if v[1] == "fail"), bad[0])
+    alt, status, why = next((v for v in bad if v[1] == "fail"), None) or next((v for v in bad if GENERATES_IT not in v[2]), bad[0])
     return status, f"{alt}: {why}"

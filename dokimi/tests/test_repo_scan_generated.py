@@ -9,6 +9,7 @@ claims, which says what the build files declare, and the ``.dokimi/scan.toml`` e
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from pathlib import Path
 from typing import Any
@@ -285,3 +286,160 @@ def test_only_the_scan_s_own_unresolved_claims_are_settled():
 def test_a_claim_without_a_build_rule_has_no_generated_field():
     assert "generated" not in Claim("a.md", 1, "path", "x", "ok", "why").to_dict()
     assert Claim("a.md", 1, "path", "x", "unresolved", "why", generated="r").to_dict()["generated"] == "r"
+
+
+def test_a_brace_is_settled_only_when_every_alternative_is_declared(tmp_path, capsys):
+    # contract: "a brace ... is `unresolved` ... only when each alternative is" (a build rule that declares one of two names settles neither)
+    meson = "custom_target('t', output: 'a.h', command: ['x'])\n"
+    for claim in ("{a,b}.h", "{b,a}.h"):
+        got = _rule({"meson.build": meson}, claim, tmp_path / claim[1], capsys)
+        assert got["status"] == "unresolved" and "generated" not in got
+    both = _rule({"meson.build": meson.replace("'a.h'", "['a.h', 'b.h']")}, "{b,a}.h", tmp_path / "both", capsys)
+    assert both["generated"] == "meson.build:1 (`custom_target` `t`)"
+    data = _scan(capsys, _write(tmp_path / "ignore", {"meson.build": meson, "AGENTS.md": "- `{b,a}.h`\n"}), 'generated = "ignore"\n')
+    assert data["scan_config"]["generated_hits"] == 0
+
+
+def test_a_cmake_bracket_argument_is_text_not_a_command(tmp_path, capsys):
+    # contract: "a comment ... [is] skipped": a command inside a bracket argument is no call of the build file
+    cmake = ("file(WRITE example.txt [=[\nadd_custom_command(OUTPUT include/stale.h COMMAND tool)\n]=])\n"
+             "add_custom_command(OUTPUT [=[\nbracket.h]=] COMMAND true)\n")
+    files = {"CMakeLists.txt": cmake, "include/keep.h": ""}
+    stale = _rule(files, "include/stale.h", tmp_path / "stale", capsys)
+    assert stale["status"] == "fail" and "generated" not in stale
+    assert _rule(files, "bracket.h", tmp_path / "bracket", capsys)["generated"] == "CMakeLists.txt:4 (`add_custom_command`)"
+
+
+@pytest.mark.parametrize("cmake", [
+    "add_custom_command(OUTPUT C:/external/gen.h COMMAND true)\n",
+    "add_custom_command(OUTPUT d:gen.h COMMAND true)\n",
+    "add_custom_command(OUTPUT /abs/gen.h COMMAND true)\n",
+    "add_custom_command(OUTPUT ../up/gen.h COMMAND true)\n",
+    'add_custom_command(OUTPUT "${OTHER}/gen.h" COMMAND true)\n',
+])
+def test_an_output_outside_the_build_directory_is_no_output(tmp_path, capsys, cmake):
+    # contract: "a name outside the build directory ... [is] skipped"
+    claim = _rule({"CMakeLists.txt": cmake}, "gen.h", tmp_path, capsys)
+    assert claim["status"] == "unresolved" and "generated" not in claim
+
+
+def test_a_meson_output_with_an_absolute_path_is_no_output(tmp_path, capsys):
+    # contract: "a name outside the build directory ... [is] skipped"
+    claim = _rule({"meson.build": "custom_target('t', output: '/abs/gen.h', command: ['x'])\n"}, "gen.h", tmp_path, capsys)
+    assert claim["status"] == "unresolved" and "generated" not in claim
+
+
+def test_a_cmake_module_output_is_settled_by_its_name_or_by_a_root_directory_path_only(tmp_path, capsys):
+    # contract: "the directory of an output in a `*.cmake` file is the includer's, so only a `${CMAKE_SOURCE_DIR}` or `${CMAKE_BINARY_DIR}` path is exact"
+    module = ("add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/include/gen.h COMMAND true)\n"
+              "add_custom_command(OUTPUT rel/out.h COMMAND true)\n"
+              "add_custom_command(OUTPUT ${CMAKE_SOURCE_DIR}/include/root.h COMMAND true)\n")
+    files = {"CMakeLists.txt": "include(cmake/Gen.cmake)\n", "cmake/Gen.cmake": module, "include/keep.h": "",
+             "cmake/include/keep.h": "", "rel/keep.h": "", "cmake/rel/keep.h": ""}
+    rule = "cmake/Gen.cmake:{} (`add_custom_command`)"
+    for claim in ("include/gen.h", "cmake/include/gen.h", "rel/out.h", "cmake/rel/out.h"):
+        got = _rule(files, claim, tmp_path / claim.replace("/", "_"), capsys)
+        assert got["status"] == "fail" and "generated" not in got
+    for claim, line in (("gen.h", 1), ("out.h", 2), ("include/root.h", 3)):
+        assert _rule(files, claim, tmp_path / f"ok{line}", capsys)["generated"] == rule.format(line)
+
+
+@pytest.mark.parametrize(("cmake", "claim"), [
+    ("add_custom_command(TARGET app POST_BUILD COMMAND tool OUTPUT src/gone.h)\n", "src/gone.h"),
+    ("set(OUTPUT src/gone.h)\n", "src/gone.h"),
+    ("message(STATUS src/gone.h)\n", "src/gone.h"),
+    ("add_custom_command(OUTPUT src/gen.h COMMAND tool src/gone.h)\n", "src/gone.h"),
+    ("configure_file(a.in OUTPUT src/gone.h)\n", "src/gone.h"),
+    ("configure_file(src/gone.h)\n", "src/gone.h"),
+    ("add_custom_command(TARGET src/gone.h POST_BUILD COMMAND tool)\n", "src/gone.h"),
+    ("configure_file src/in.h\nset(y src/gone.h)\n", "src/gone.h"),
+    ("add_custom_command(OUTPUT src/gen.h (src/gone.h) COMMAND tool)\n", "src/gone.h"),
+])
+def test_only_the_output_of_an_output_signature_is_declared(tmp_path, capsys, cmake, claim):
+    # contract: "CMake `add_custom_command(OUTPUT ...)` and `configure_file(<input> <output>)`": nothing else a command names is an output
+    got = _rule({"CMakeLists.txt": cmake, "src/live.c": ""}, claim, tmp_path, capsys)
+    assert got["status"] == "fail" and "generated" not in got
+
+
+def test_the_outputs_up_to_a_keyword_are_declared_and_a_nested_one_is_not(tmp_path, capsys):
+    # contract: "CMake `add_custom_command(OUTPUT ...)`": every name up to the next keyword
+    files = {"CMakeLists.txt": "add_custom_command(OUTPUT a.h (nested.h) c.h COMMAND tool d.h)\n"}
+    got = {n: _rule(files, n, tmp_path / n, capsys).get("generated") for n in ("a.h", "nested.h", "c.h", "d.h")}
+    assert got == {"a.h": "CMakeLists.txt:1 (`add_custom_command`)", "nested.h": None,
+                   "c.h": "CMakeLists.txt:1 (`add_custom_command`)", "d.h": None}
+
+
+@pytest.mark.parametrize(("meson", "claim"), [
+    ("custom_target('t', command: ['x'])\nother(output: 'zz.h', x: 1)\n", "zz.h"),
+    ("custom_target('t', output: ['a.h', ['nested.h']], command: ['x'])\n", "nested.h"),
+    ("custom_target('t', output: ['a.h', f('call.h')], command: ['x'])\n", "call.h"),
+    ("custom_target('t', command: ['x'], output:)\n", "gone.h"),
+])
+def test_only_the_literal_strings_of_the_output_argument_of_a_call_are_declared(tmp_path, capsys, meson, claim):
+    # contract: "Meson `custom_target(output: ...)` ... (a string or a list of strings)": a list element that is not one string alone is skipped
+    got = _rule({"meson.build": meson}, claim, tmp_path, capsys)
+    assert got["status"] == "unresolved" and "generated" not in got
+
+
+def test_an_output_is_immutable():
+    out = generated.Output("a.h", "a.h", "meson.build", 1, "custom_target")
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        out.name = "b.h"  # type: ignore[misc]
+
+
+def test_the_rule_of_a_bazel_output_is_the_line_of_its_declaration(tmp_path, capsys):
+    # contract: "the reason ... names the build rule" (file and line) that declares the output, not the first line that quotes its name
+    build = ('# makes "gen.h" below\nfilegroup(name = "all", srcs = ["gen.h"])\n'
+             'genrule(\n    name = "g",\n    outs = [\n        "other.h",\n        "gen.h",\n    ],\n)\n')
+    assert _rule({"BUILD": build}, "gen.h", tmp_path, capsys)["generated"] == "BUILD:7 (`outs`)"
+
+
+@pytest.mark.parametrize("build", [
+    'metadata = dict(out = "src/ghost.h")\n',
+    'genrule(name = "g", cmd = "true", meta = dict(a = rule(outs = ["src/ghost.h"])))\n',
+    'x = struct(outs = ["src/ghost.h"])\n',
+    'custom_rule(out, "src/ghost.h")\n',
+])
+def test_an_out_of_a_builtin_data_constructor_or_without_a_value_is_no_output(tmp_path, capsys, build):
+    # contract: "the `out` and `outs` names of a Bazel `BUILD` file": a name in `dict(...)` is data, and `out` is an argument only as `out = ...`
+    got = _rule({"BUILD": build, "src/live.c": ""}, "src/ghost.h", tmp_path, capsys)
+    assert got["status"] == "fail" and "generated" not in got
+
+
+def test_an_out_of_a_rule_call_is_an_output(tmp_path, capsys):
+    # contract: "the `out` and `outs` names of a Bazel `BUILD` file"
+    build = 'x = dict(a = 1)\ngenrule(name = "g", out = "src/one.h", cmd = "true")\nmy_macro(name = "m", outs = ["src/two.h"])\n'
+    files = {"BUILD": build, "src/live.c": ""}
+    got = {n: _rule(files, n, tmp_path / n[-5:], capsys).get("generated") for n in ("src/one.h", "src/two.h")}
+    assert got == {"src/one.h": "BUILD:2 (`outs`)", "src/two.h": "BUILD:3 (`outs`)"}
+
+
+def test_a_directory_claim_is_not_settled_by_a_file_output(tmp_path, capsys):
+    # contract: "A path in the source tree that the build does not write keeps its own status": an output is a file, so `src/gen.h/` is not it
+    files = {"src/meson.build": "custom_target('g', output: 'gen.h', command: ['x'])\n", "src/a.c": ""}
+    claim = _rule(files, "src/gen.h/", tmp_path, capsys)
+    assert claim["status"] == "fail" and "generated" not in claim
+
+
+@pytest.mark.parametrize(("files", "claim", "rule"), [
+    ({"CMakeLists.txt": "configure_file(config.h.in ${CMAKE_CURRENT_SOURCE_DIR}/include/)\n"},
+     "include/config.h.in", "CMakeLists.txt:1 (`configure_file`)"),
+    ({"CMakeLists.txt": "configure_file(tpl/config.h.in include/)\n"}, "include/config.h.in", "CMakeLists.txt:1 (`configure_file`)"),
+    ({"lib/CMakeLists.txt": "configure_file(config.h.in ${CMAKE_BINARY_DIR}/include/)\n"},
+     "include/config.h.in", "lib/CMakeLists.txt:1 (`configure_file`)"),
+])
+def test_a_configure_file_into_a_directory_writes_the_input_s_name_there(tmp_path, capsys, files, claim, rule):
+    # contract: "`configure_file(<input> <output>)`": an output that ends in `/` is a directory, and the file is the input's name in it
+    got = _rule({**files, "config.h.in": "", "include/live.h": ""}, claim, tmp_path, capsys)
+    assert (got["status"], got["generated"]) == ("unresolved", rule)
+
+
+def test_a_file_relative_output_is_found_when_a_root_directory_of_the_same_name_exists(tmp_path, capsys):
+    # contract: "a path equal to the output's path ... is `unresolved` even when its parent directory exists in the tree"
+    files = {"pkg/CMakeLists.txt": "configure_file(config.h.in include/config.h)\n", "pkg/config.h.in": "", "include/keep.h": "",
+             "pkg/AGENTS.md": "- `include/config.h`\n"}
+    data = _scan(capsys, _write(tmp_path, files))
+    claim = _claims(data)[("pkg/AGENTS.md", "include/config.h")]
+    assert (claim["status"], claim["generated"]) == ("unresolved", "pkg/CMakeLists.txt:1 (`configure_file`)")
+    other = _write(tmp_path / "other", {**files, "pkg/AGENTS.md": "- `include/other.h`\n"})
+    assert _claims(_scan(capsys, other))[("pkg/AGENTS.md", "include/other.h")]["status"] == "fail"
