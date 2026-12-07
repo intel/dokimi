@@ -25,8 +25,8 @@ _LINK_RE = re.compile(rf"\]\(\s*(<[^<>\n]*>|(?:[^()\s]|\([^()\s]*\))+){_TITLE}\s
 # A reference definition, `[label]: target "title"`, on a line of its own. Not a footnote (`[^1]: text`).
 _REFDEF_RE = re.compile(rf"^ {{0,3}}\[(?!\^)[^\]]+\]:\s*(<[^<>\n]*>|\S+){_TITLE}\s*$")
 _SPAN_RE = re.compile(r"(?<!`)`([^`\n]+)`(?!`)")
-_ITEM_RE = re.compile(r"^( *)(?:[-*+]|\d{1,9}[.)])[ \t]+\S")
 _FENCE_RE = re.compile(r"^\s*(```+|~~~+)\s*([\w+-]*)")
+_ITEM_RE = re.compile(r"^( *)(?:[-*+]|\d{1,9}[.)])[ \t]+\S")
 
 
 @dataclass

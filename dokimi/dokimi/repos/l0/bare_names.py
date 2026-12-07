@@ -24,7 +24,7 @@ _DIR_SPAN = re.compile(r"/?[\w@+.][\w@+./-]*")  # a code span read as the name o
 
 def under_verdict(scan: Scan, under: str | None, name: str) -> tuple[str, str] | None:
     """``ok`` or ``fail`` for a bare ``name`` read in the directory ``under`` that a parent list item names, else ``None``."""
-    if not under or "/" in name or name in (".", "..") or any(c in name for c in "*<>{?["):
+    if not under or "/" in name or any(c in name for c in "*<>{?["):
         return None
     path = posixpath.join(under, name)
     if scan.exists(path):
@@ -39,7 +39,7 @@ def bare(scan: Scan, file: str, name: str, is_dir: bool, cands: list[str], tried
     if flow := workflow_verdict(scan, file, name, is_dir):
         return flow
     hits = scan._named(name, is_dir)
-    if hits and not all(scan.submodule_of([h]) for h in hits):
+    if any(not scan.submodule_of([h]) for h in hits):
         return "ok_basename", f"bare name; {len(hits)} match(es), e.g. {hits[0]}"
     return scan._missing(cands, is_dir, tried, "unresolved")
 
