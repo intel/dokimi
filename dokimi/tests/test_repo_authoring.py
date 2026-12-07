@@ -387,6 +387,28 @@ def test_an_existing_task_is_kept_unless_forced(toy, tmp_path, capsys):
     assert _task(out, 1)["family"] == "feature" and not (out / "authoring_pr1/reference/stale.txt").exists()
 
 
+def test_an_out_directory_that_cannot_be_listed_exits_1_naming_it_and_authors_nothing_again(toy, tmp_path, capsys):
+    """#1507: the tasks index of `--out` at mode 111 is a refusal, not `{}` (which authors PR 1 a second time)."""
+    from dokimi.repos.errors import PrepError
+    from dokimi.repos.replay.authoring import task_of_pr, tasks_by_pr
+    from tests.unlistable_dir import unlistable
+
+    out = tmp_path / "tasks"
+    _authoring(toy["root"], [_pr1(toy)], out)
+    capsys.readouterr()
+    (out / "notes").mkdir()
+    (out / "notes" / "task.json").write_text(json.dumps({"source_pr": 9}), encoding="utf-8")  # not an authoring_ directory
+    assert tasks_by_pr(out) == {1: "authoring_pr1"} and task_of_pr(out, 1) == "authoring_pr1"
+    assert tasks_by_pr(tmp_path / "missing") == {}
+    with unlistable(out):
+        with pytest.raises(PrepError, match=f"cannot list {out}: Permission denied"):
+            task_of_pr(out, 1)
+        with pytest.raises(SystemExit) as exc:
+            _authoring(toy["root"], [_pr1(toy)], out)
+    err = capsys.readouterr().err
+    assert exc.value.code == 1 and err.startswith("✗ ") and f"cannot list {out}: Permission denied" in err
+
+
 @pytest.mark.parametrize(("raw", "message"), [
     (None, "cannot read the pull request file"),
     ("", "cannot read the pull request file"),

@@ -245,7 +245,12 @@ def _read_sessions(names: list[str], dropped: list | None = None) -> tuple[list,
     from dokimi.context.session_log import SessionError, merge_repeats, read_session_tree, subagent_files
 
     paths = _session_paths(names)
-    folded = {os.path.realpath(sub) for path in paths for sub in subagent_files(Path(path))}
+    folded: set[str] = set()
+    for path in paths:
+        try:
+            folded.update(os.path.realpath(sub) for sub in subagent_files(Path(path)))
+        except SessionError:  # read_session_tree below reports the directory
+            pass
     loaded, failed = [], False
     for path in paths:
         if os.path.realpath(path) in folded:  # read with its session

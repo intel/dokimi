@@ -176,6 +176,7 @@ label_host: false                         # optional: true runs a task the host 
 Rules:
 
 - Every path is relative to the repository root.
+- A glob of `guidance.globs`, `guidance.also_scan` and `useful.edit` is matched by `match_glob`: `*` and `?` stay inside one path segment, `**/` matches zero or more directories, and a `{a,b}` brace lists alternatives (`**/{AGENTS,CLAUDE}.md`, `src/a.{h,cpp}`; a nested brace and an empty alternative `a{,b}` too). A brace with no comma (`{b}`) or no closing `}` is literal. A glob that would spell more than 16 alternatives reads each such brace as `*`.
 - `eval_dir`, `tasks` and `entry_points` come together or not at all. Without them the
   manifest is *guidance-only*: `scan` and `reach` run on it and `validate` checks its
   globs, while `eval check` and `run` refuse it. `image` and `explore_tasks` need
@@ -296,6 +297,11 @@ object, or cannot be read (a link that loops, names a directory or nothing, or
 leaves the repository, in a tree or at `<dir>@rev`) as an `error:` line, and exits 1.
 `repo run` also refuses task paths that escape the exported eval tree; an unrelated
 dangling task link does not block a run that selects other tasks.
+
+`repo run` refuses a task whose `task.json` link leaves the source repository, with exit 2.
+It checks again after exporting the eval directory: relocation can make a relative link escape that was contained in the source tree.
+After export, a task directory or task target that resolves outside the exported eval directory is refused before it is read.
+Unresolved in-tree links are left to the selection-aware loader: a selected broken task fails, while an unrelated unselected broken task does not block the run.
 
 | Key | Required | Read by | Meaning |
 |---|---|---|---|
@@ -1361,7 +1367,8 @@ malformed source, an unpinned remote, a local source that is not a directory, a 
 a repository that is not its root (`<repo>/sub@<sha>`: give the root), or a `--cache-dir` that is not a usable directory. It exits 1 when the pull request file cannot be read or
 holds no pull request, when no pull request gave a task (written, or kept from before), and on
 an error that is not one pull request's own: a malformed pull request (a `number` that is not
-an integer), a source it cannot open, a manifest that is missing or malformed, the prompt file (unreadable or empty), or a task it
+an integer), a source it cannot open, a manifest that is missing or malformed, the prompt file (unreadable or empty), an `--out-dir` that cannot be listed (its tasks cannot be told from none, so a pull request
+would be authored again), or a task it
 cannot write. Each prints `✗` and the reason; a `--manifest` path that leaves the source tree exits 2 instead, pinned or not. Grading a task needs the manifest's
 `entry_points.test` (§2).
 
@@ -2585,7 +2592,12 @@ python cli.py repo compare repo-runs/authoring --baseline guidance:none --metric
 - Each cell holds the §4 inputs plus `agent.stdout` (the raw trace) and
   `result.json`, the framework's verdict. A cell with `result.json` is skipped
   on a rerun unless `--force`; a cell without one is reported as missing, not
-  failed, and the next run of the batch fills it. `meta.json` and
+  failed, and the next run of the batch fills it. A batch directory that cannot be listed is refused
+  (`repo run`'s check of the batch against another execution: it cannot tell whether the cells of another
+  execution are in it; `repo report`, `repo compare`: exit 2), not read as one with no cell, and the message names
+  the cell directory that cannot be searched when that is the one. So is the `tasks` directory of an exported eval dir
+  that cannot be listed (`no task under ...` would blame a missing task), or a task directory the run selects; a sibling
+  it does not select is left out. `meta.json` and
   `result.json` record `execution`: the tool mode, the delegation mode (the one
   whose arguments ran; a skill with `context: fork` can still start a subagent
   under `none`) and an

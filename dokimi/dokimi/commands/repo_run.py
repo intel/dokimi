@@ -25,6 +25,10 @@ from dokimi import docker_cmd
 from dokimi.exit_codes import EXIT_INCONCLUSIVE, EXIT_INFRA
 from dokimi.repos.harness_profile import DELEGATION_MODES
 from dokimi.repos.source import SourceArgumentError, tree_path
+from dokimi.repos.task_source import (
+    check_exported_task_json_links as _check_exported_task_json_links,
+    check_task_json_links as _check_task_json_links,
+)
 from dokimi.digest import tree_digest
 from dokimi.files import InputError
 from dokimi.commands._shared import run_errors
@@ -34,8 +38,8 @@ from dokimi.repos.sign_in import add_flag as add_preflight_flag, apply_flag as a
 
 
 def refuse_typed(source, args: argparse.Namespace) -> None:
-    """Exit 2 for what the user typed: a pinned local path inside a repository, or a ``--manifest`` that leaves
-    the tree as written. A path the tree supplies (a link out of it) fails later, with exit 1."""
+    """Exit 2 for what the user typed, and for a ``--manifest`` or ``--suite`` leaving the tree.
+    Task links are checked in ``_context``; other tree paths fail later, with exit 1."""
     from dokimi.repos.source import check_pinned_root
 
     try:
@@ -85,6 +89,7 @@ def _context(args: argparse.Namespace, out: Path, source, pin: bool = False):
 
     tree = open_source(source, cache_dir_from_args(args))
     manifest = manifest_for_tree(tree, args)
+    _check_task_json_links(tree, manifest)  # refuse task paths that leave the source repository
     require_runnable(manifest)
     if manifest.image is None:
         raise ValueError(f"{manifest.path} declares no `image`; entry points and agents run in it")
@@ -93,6 +98,7 @@ def _context(args: argparse.Namespace, out: Path, source, pin: bool = False):
     content = out / "_eval" / "content"
     # a pinned batch keeps its content until the pin is checked
     staged = export_eval_dir(tree, manifest, content.with_name("content.next") if pin else content)
+    _check_exported_task_json_links(staged, manifest)
     _require_grade(staged, manifest, args.task)  # before the pin and the image build
     suite = _suite_bases(args, tree, staged, manifest, cache_dir_from_args(args))  # its pins go in the batch pin
     runner = DockerRunner(args.docker)
