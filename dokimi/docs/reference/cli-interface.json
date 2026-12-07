@@ -1341,6 +1341,18 @@
           "path": "dokimi eval triggers",
           "subcommand_required": true,
           "subcommands": {
+            "derive": {
+              "allow_abbrev": true,
+              "params": [
+                {"key": "evals", "action": "_StoreAction", "choices": null, "const": null, "default": null, "group_key": null, "group_required": null, "hidden": false, "is_flag": false, "kind": "argument", "nargs": "+", "position": 0, "required": true, "type": null},
+                {"key": "--format", "action": "_StoreAction", "choices": ["'questions'", "'reach'"], "const": null, "default": "reach", "group_key": null, "group_required": null, "hidden": false, "is_flag": false, "kind": "option", "nargs": null, "position": null, "required": false, "type": null},
+                {"key": "--help/-h", "action": "_HelpAction", "choices": null, "const": null, "default": "==SUPPRESS==", "group_key": null, "group_required": null, "hidden": false, "is_flag": true, "kind": "option", "nargs": 0, "position": null, "required": false, "type": null},
+                {"key": "--out", "action": "_StoreAction", "choices": null, "const": null, "default": null, "group_key": null, "group_required": null, "hidden": false, "is_flag": false, "kind": "option", "nargs": null, "position": null, "required": true, "type": null}
+              ],
+              "path": "dokimi eval triggers derive",
+              "subcommand_required": null,
+              "subcommands": {}
+            },
             "generate": {
               "allow_abbrev": true,
               "params": [
