@@ -132,6 +132,12 @@ def test_the_warning_file_comes_from_the_settings_and_the_manifest_the_payload_n
     assert scan_subjects({"warnings": ["x"]})[-1]["subject"] == "repository"
 
 
+def test_a_passed_gate_gives_the_warning_subject_the_verdict_of_the_file_subjects():
+    payload = {"repo": {"id": "r"}, "files": ["AGENTS.md"], "claims": [], "warnings": ["w"]}
+    assert [(s["subject"], s["verdict"]) for s in scan_subjects(payload, verdict="pass")] == [("AGENTS.md", "pass"), ("r", "pass")]
+    assert [s["verdict"] for s in scan_subjects(payload)] == [None, None]
+
+
 def test_a_scan_with_no_warning_has_no_repository_subject():
     subjects = scan_subjects({"repo": {"id": "r"}, "files": ["AGENTS.md"], "claims": [], "warnings": []})
     assert [s["subject"] for s in subjects] == ["AGENTS.md"]
