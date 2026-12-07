@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-import time
+from functools import partial
 
 import pytest
 
@@ -12,6 +12,7 @@ from dokimi.repos.l0 import braces
 from dokimi.repos.l0.identifier_claims import check_suffix_pair
 from dokimi.repos.l0.core import Scan
 from dokimi.repos.source import WorkTree
+from tests.growth_timing import GROWTH_LIMIT, growth
 
 
 def _claims(tmp_path, span: str, files: dict[str, str], dirs: tuple[str, ...] = ()):
@@ -73,10 +74,9 @@ def test_a_span_that_is_no_pair_is_refused_with_false(tmp_path):
 
 
 def test_a_long_digit_run_is_rejected_in_linear_time():
-    span = "NPY_INT" + "3" * 20000 + "/foo"
-    start = time.perf_counter()
-    assert braces.suffix_pair(span) is None
-    assert time.perf_counter() - start < 0.3
+    ratio, pair = growth(lambda k: partial(braces.suffix_pair, "NPY_INT" + "3" * k + "/foo"), 500)
+    assert ratio < GROWTH_LIMIT
+    assert pair is None
 
 
 def test_the_shape_of_a_pair():
