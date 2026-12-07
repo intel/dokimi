@@ -51,7 +51,13 @@ class Scan:
     def run(self) -> dict[str, Any]:
         return self.run_with_spend()[0]
 
-    def run_with_spend(self) -> tuple[dict[str, Any], Spend]:
+    def planned_calls(self) -> dict[str, int]:
+        draws = sum(len(question["phrasings"]) for question in self._validated_questions()) * self.repeats
+        training = draws * len(self.models) if "training" in self.modes else 0
+        web = draws * sum(provider in self.web_routes for provider, _ in self.models) if "web" in self.modes else 0
+        return {"training_answers": training, "web_answers": web, "judge_calls_at_most": training + web}
+
+    def _validated_questions(self) -> list[dict[str, Any]]:
         questions = _questions(self.key)
         if len({q["id"] for q in questions}) != len(questions):
             raise InputError("answer-key question IDs must be unique across the core and migration prompts")
@@ -59,6 +65,10 @@ class Scan:
             _check_page(question)
         if self.web_routes.keys() - self.web_key_envs.keys():
             raise InputError("each web route needs a credential variable")
+        return questions
+
+    def run_with_spend(self) -> tuple[dict[str, Any], Spend]:
+        questions = self._validated_questions()
         secrets = [v for k, v in os.environ.items() if _CREDENTIAL.search(k) or k in self.web_key_envs.values()]
         usage = SpendCap(limit_usd=None)
         judge = LLMClient(provider=self.judge[0], model=self.judge[1], role="choice-judge", cap=usage)

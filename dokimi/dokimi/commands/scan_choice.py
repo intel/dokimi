@@ -63,6 +63,14 @@ def _choice(args: argparse.Namespace) -> None:
     args.mode = list(dict.fromkeys(args.mode or ["training", "web"]))
     scan = Scan(key, models, args.judge, args.mode, args.reps, web,
                 web_keys, args.human_sample, notes)
+    if args.dry_run:
+        planned = scan.planned_calls()
+        if args.json:
+            cli_output.emit_estimate("scan choice", {"planned_calls": planned}, cap_usd=None)
+        else:
+            print(f"Planned calls before retries: {planned['training_answers']} training answers, "
+                  f"{planned['web_answers']} web answers, up to {planned['judge_calls_at_most']} judge calls.")
+        return
     data, spend = scan.run_with_spend()
     if index:
         data["freshness"]["Context7"] = index_observation(index)
@@ -198,6 +206,7 @@ def register(sub, positive_int) -> None:
     cli_flags.add(live, "visibility", "--notes", type=Path, help="Human verdicts, page fixes, content plans and index freshness")
     cli_flags.add(live, "visibility", "--context7-index",
                   help="Look up the exact Context7 index path and record its last update date")
+    cli_flags.add(live, "dry_run", "--dry-run", action="store_true", help="Show model and web call counts before retries")
     cli_flags.add(live, "output", "--out", type=Path, help="Write the choice_scan.v1 evidence and response traces")
     cli_flags.add(live, "output", "--json", action="store_true", help="Print cli_output.v1 on stdout")
     live.set_defaults(func=_choice, emits_cli_output=True, cli_kind="scan choice")

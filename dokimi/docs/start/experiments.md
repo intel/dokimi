@@ -65,8 +65,10 @@ Product and component Choice use the core questions. Give each core or
 migration question a unique ID.
 
 The JSON records answers, citations, original search-source ranks and
-competitor mentions. Associate a query-free canonical `page` with a question
-to check whether it is both among the first 10 sources returned and cited.
+competitor mentions. Competitor share is computed separately for training
+and web answers. Associate a query-free canonical `page` with a question to
+check whether it ranks among the first 10 sources in a search and is cited.
+For multiple searches in one answer, the best original rank is used.
 Search coverage is available when the trace is usable, including if the judge
 fails. The report selects stable answer IDs for human review. Supply `--notes`
 with `human_reviews` keyed by ID and a boolean Current-Path verdict. The ID
@@ -87,6 +89,9 @@ takes precedence over the notes for Context7. Missing or inaccessible
 timestamps leave the freshness check inconclusive. Record the DeepWiki date
 in notes when it can be verified from the service.
 
+Use `dokimi scan choice --dry-run` with the scan arguments to preview
+training, web and maximum judging calls before retries. The preview makes
+no network calls and writes no artifact. Live scans have no spend limit.
 Live JSON counts model and web calls. `cost.priced: false` means some pricing
 is unavailable and `cost.spent_usd` is the known subtotal. Exit 0 means the
 requested modes have usable results, 2 means invalid input, and 3 means a

@@ -535,3 +535,23 @@ def test_review_saved_scan_uses_the_exact_evidence_without_model_calls(tmp_path,
     assert result["unmatched_human_reviews"] == ["stale", "unavailable"]
     assert "Choice" not in capsys.readouterr().err
     assert source.read_bytes() == original
+
+
+def test_scan_dry_run_counts_calls_without_network_or_artifact(tmp_path, monkeypatch, capsys, answer_key):
+    def unexpected(*args, **kwargs):
+        pytest.fail("a dry run must not call a model, web provider or Context7")
+
+    monkeypatch.setattr(LLMClient, "_default_transport", unexpected)
+    monkeypatch.setattr("dokimi.scorecard.web.httpx.post", unexpected)
+    monkeypatch.setattr("dokimi.mcp.context7.index_observation", unexpected)
+    source, out = tmp_path / "key.json", tmp_path / "scan.json"
+    migration = {**answer_key["questions"][0], "id": "migrate"}
+    save_artifact("answer_key", {**answer_key, "migration": {"CUDA": [migration]}}, source)
+    assert _scan_cli(monkeypatch, "choice", "--answer-key", source, "--model", "openai/fixture",
+                     "--model", "anthropic/fixture", "--judge", "openai/judge", "--reps", 2,
+                     "--web-route", "openai=https://example.org/responses", "--context7-index", "owner/library",
+                     "--dry-run", "--out", out, "--json") == 0
+    output = json.loads(capsys.readouterr().out)
+    assert output["status"] == "complete"
+    assert output["data"]["planned_calls"] == {"training_answers": 132, "web_answers": 66, "judge_calls_at_most": 198}
+    assert not out.exists()
