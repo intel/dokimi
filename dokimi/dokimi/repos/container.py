@@ -251,8 +251,9 @@ class DockerRunner:
         if not NAME_PREFIX_RE.fullmatch(name_prefix):
             raise ContainerError(f"container prefix {name_prefix!r} is not a docker name: use letters, digits, "
                                  "'_', '.' or '-', starting with a letter or digit")
-        if cpus is not None and not (math.isfinite(cpus) and cpus > 0):
-            raise ContainerError(f"--cpus must be a positive finite number, got {cpus!r}")
+        # Docker uses a 100,000 µs period and requires a quota of at least 1,000 µs.
+        if cpus is not None and not (math.isfinite(cpus) and cpus >= 0.01):
+            raise ContainerError(f"--cpus must be finite and at least 0.01, got {cpus!r}")
         self.docker = docker
         self.runner = runner
         self.name_prefix = name_prefix  # every container this runner starts is named with it

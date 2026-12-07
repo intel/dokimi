@@ -21,7 +21,7 @@ def test_the_default_prefix_names_a_container_dokimi(tmp_path):
 
 
 def test_a_caller_prefix_replaces_the_dokimi_prefix_of_each_run(tmp_path):
-    # a wrapper's --name must not be overridden by ours: the caller's prefix is the name every container gets
+    # A caller can identify every container by its chosen prefix.
     fake = process.FakeRunner()
     spec = ContainerSpec(image="img", argv=["true"], name="dokimi-cell-grade-1")
     DockerRunner(runner=fake, name_prefix="ab-ci").run(spec, stdout=tmp_path / "o", stderr=tmp_path / "e", timeout_s=5)
@@ -29,10 +29,11 @@ def test_a_caller_prefix_replaces_the_dokimi_prefix_of_each_run(tmp_path):
     assert _name_of(list(call.argv)) == "ab-ci-cell-grade-1"
 
 
-def test_cpus_cap_every_container_the_runner_starts(tmp_path):
+@pytest.mark.parametrize("cpus", [0.01, 2.5])
+def test_cpus_cap_every_container_the_runner_starts(cpus):
     spec = ContainerSpec(image="img", argv=["true"], name="dokimi-cell-agent-1")
-    argv = DockerRunner(cpus=2.5).argv(spec)
-    assert argv[argv.index("--cpus") + 1] == "2.5"
+    argv = DockerRunner(cpus=cpus).argv(spec)
+    assert argv[argv.index("--cpus") + 1] == str(cpus)
     assert "--cpus" not in DockerRunner().argv(spec)
 
 
@@ -51,7 +52,7 @@ def test_run_and_tasks_check_take_both_options(command):
     assert args.container_prefix == "ab-ci" and args.cpus == 2.5
 
 
-@pytest.mark.parametrize("cpus", [0, -1, float("nan"), float("inf")])
-def test_a_cpu_limit_must_be_a_positive_finite_number(cpus):
+@pytest.mark.parametrize("cpus", [0, -1, 0.001, 0.009999, float("nan"), float("inf")])
+def test_a_cpu_limit_must_be_finite_and_meet_dockers_minimum(cpus):
     with pytest.raises(ContainerError, match="--cpus"):
         DockerRunner(cpus=cpus)
