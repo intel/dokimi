@@ -156,8 +156,7 @@ def _emit_result(args: argparse.Namespace, payload: dict | None, path: Path | No
 def _emit_preflight_error(args: argparse.Namespace, message: str, preflight_costs: list[float | None]) -> None:
     from dokimi import cli_output
 
-    help_argv = getattr(args, "_leaf_help_argv", None)
-    next_steps = [cli_output.free_step(help_argv, "Show the accepted syntax of this command.")] if help_argv else []
+    next_steps = cli_output.input_help_steps(cli_output.input_help_argv(args))
     cost = cli_output.cost_of(spent_usd=sum(value or 0.0 for value in preflight_costs),
                               calls=len(preflight_costs), priced=None not in preflight_costs)
     cli_output.emit_leaf(SKILL_REACH_KIND, None, status="failed", reason=message,

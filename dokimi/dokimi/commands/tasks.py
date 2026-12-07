@@ -294,8 +294,7 @@ def _emit_tasks_document(args: argparse.Namespace, result: dict, *, complete: bo
     error, next_steps = None, []
     if input_error is not None:
         error = cli_output.error_object("input", input_error)
-        if help_argv := getattr(args, "_leaf_help_argv", None):
-            next_steps.append(cli_output.free_step(help_argv, "Show the accepted syntax of this command."))
+        next_steps = cli_output.input_help_steps(cli_output.input_help_argv(args))
     elif not complete:
         reason = "the run is incomplete or a null check failed; see stderr"
     elif args.dry_run:

@@ -11,6 +11,7 @@ key has the meaning the proposal gives it. The schema is ``dokimi/schemas/cli_ou
 from __future__ import annotations
 
 import json
+from argparse import Namespace
 from typing import Any
 
 from dokimi._version import __version__
@@ -101,6 +102,16 @@ def emit_estimate(kind: str, data: Any, *, cap_usd: float | None,
 def free_step(argv: list[str], why: str) -> dict[str, Any]:
     """One ``next`` entry for a command that costs nothing to run: ``spends`` false, ``est_usd`` 0 (#941)."""
     return {"argv": argv, "why": why, "spends": False, "est_usd": 0, "kind": "sequence"}
+
+
+def input_help_steps(help_argv: list[str] | None) -> list[dict[str, Any]]:
+    """The free help step for an input error whose leaf opted in."""
+    return [free_step(help_argv, "Show the accepted syntax of this command.")] if help_argv else []
+
+
+def input_help_argv(args: Namespace) -> list[str] | None:
+    """Read the configured leaf help command after argument parsing."""
+    return getattr(args, "_leaf_help_argv", None) if getattr(args, "input_help_next", False) else None
 
 
 def error_object(code: str, message: str, *, field: str | None = None) -> dict[str, Any]:
