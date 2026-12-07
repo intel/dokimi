@@ -130,8 +130,15 @@ class _Bridge:
                 return {"error": f"inner call budget of {self.max_calls} reached"}
             self.attempts += 1
             tool = self.tools.get(tool_name) if isinstance(tool_name, str) else None
-            if tool is None or not isinstance(args, dict):
-                return {"error": f"unknown tool or bad arguments: {tool_name!r}"}
+            t0 = time.monotonic()
+            if tool is None:
+                name = tool_name if isinstance(tool_name, str) else None
+                arguments = args if isinstance(args, dict) else {}
+                result = f"unknown tool or bad arguments: {tool_name!r}"
+                return self._record(name, arguments, result, t0, "unknown_tool")
+            if not isinstance(args, dict):
+                result = "invalid tool arguments: expected a JSON object"
+                return self._record(tool.name, {}, result, t0, "malformed_args")
             return self._run(tool, args)
 
     def _run(self, tool: Tool, args: Dict[str, Any]) -> Dict[str, Any]:
@@ -143,8 +150,12 @@ class _Bridge:
             logger.exception("Code-mode tool %s raised", tool.name)
             error = "tool_error"
             result = f"{type(exc).__name__}: {exc}"
+        return self._record(tool.name, args, result, t0, error)
+
+    def _record(self, name: Optional[str], args: Dict[str, Any], result: str,
+                t0: float, error: Optional[str]) -> Dict[str, Any]:
         record: Dict[str, Any] = {
-            "tool": tool.name, "arguments": args, "via": "code",
+            "tool": name, "arguments": args, "via": "code",
             "result_preview": result[:200], "result_chars": len(result),
             "tool_elapsed_sec": round(time.monotonic() - t0, 4),
         }

@@ -179,6 +179,24 @@ def test_unknown_inner_tool_name_is_an_error_in_the_code():
     assert side["run"]["status"] == "error"
 
 
+
+def test_caught_unknown_tool_is_counted_as_an_error(monkeypatch):
+    code = "try:\n    call_tool('nope')\nexcept RuntimeError:\n    print('caught')"
+    fake, _ = _scripted_completion([
+        _FakeMessage(tool_calls=[_FakeToolCall("c1", "run_code", json.dumps({"code": code}))]),
+        _FakeMessage(content="done"),
+    ])
+    monkeypatch.setattr(ar_mod, "chat_completion", fake)
+
+    result = run_agent_loop("q", [RunCodeTool([_Echo()], LIMITS)], model="m", provider="openai")
+
+    outer, inner = result["transcript"]
+    assert outer["code"]["status"] == "ok"
+    assert (inner["tool"], inner["error"], inner["via"]) == ("nope", "unknown_tool", "code")
+    assert result["tool_usage"]["call_errors"]["unknown_tool"] == 1
+    assert result["tool_call_count"] == 0
+
+
 def test_child_does_not_inherit_the_host_environment(monkeypatch):
     monkeypatch.setenv("DOKIMI_CODE_MODE_TEST_SECRET", "s3cret")
     text, _ = _run("import os\nprint(os.environ.get('DOKIMI_CODE_MODE_TEST_SECRET'))", [])
