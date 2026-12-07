@@ -772,3 +772,15 @@ def test_a_repository_grader_task_still_needs_a_grade_entry_point(tmp_path, caps
     assert code == 1
     assert errors == ["entry_points/grade: required, since these tasks use the repository's own grader "
                       "(not dokimi:*): own"], errors
+
+
+def test_hidden_tests_task_still_needs_its_test_entry_point(tmp_path, capsys):
+    root, _ = make_repo(tmp_path, {"hidden": {
+        "family": "feature", "grader": "dokimi:hidden_tests", "prompt": "Implement the feature.",
+        "hidden_tests": ["tests/test_calc.py"],
+    }})
+    write(root, ".agent-eval/tasks/hidden/hidden/tests/test_calc.py", "def test_calc():\n    assert True\n")
+    _commit_manifest_without_entry_points(root, drop=("fix_add", "review_add"))
+    assert _schema_errors(root, tmp_path, capsys) == (1, [
+        "entry_points/test: required, since these tasks run their hidden tests with it (dokimi:hidden_tests): hidden",
+    ])
