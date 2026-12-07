@@ -69,21 +69,25 @@ def pointwise_prompts(answers: Sequence[Record], library: str, judge_placeholder
 
 
 def _validity_calls(answers: Sequence[Any], *, n_bases: int, seed: int, variants: Sequence[str], library: str,
-                    store: Any = None) -> list[tuple[str, str, str, str]]:
+                    store: Any = None, base_flag: str = "--bases") -> list[tuple[str, str, str, str]]:
     """The judge calls `eval judge validate` (absolute mode) makes on its first pass, as recorded arguments."""
-    from dokimi.eval.judge_validity import build_validity_pairs, evaluate_pairs
+    from dokimi.eval.judge_validity import build_validity_pairs, evaluate_pairs, refuse_unpaired_arms
 
+    by_arm: dict[str, dict[str, int]] = {}
     built = build_validity_pairs(answers, {}, n_bases=n_bases, seed=seed, variants=list(variants),
-                                 library=library, store=store)
+                                 library=library, store=store, by_arm=by_arm)
+    if store is not None:
+        refuse_unpaired_arms(built.pairs, by_arm, base_flag, variants)
     recorder = _RecordingScorer()
     evaluate_pairs(recorder, built.pairs)
     return recorder.calls
 
 
 def validity_prompts(answers: Sequence[Any], *, n_bases: int, seed: int, variants: Sequence[str], library: str,
-                     store: Any = None) -> list[str]:
+                     store: Any = None, base_flag: str = "--bases") -> list[str]:
     """The prompts of `eval judge validate`'s first pass under the shipped judge prompt."""
-    calls = _validity_calls(answers, n_bases=n_bases, seed=seed, variants=variants, library=library, store=store)
+    calls = _validity_calls(answers, n_bases=n_bases, seed=seed, variants=variants, library=library,
+                            store=store, base_flag=base_flag)
     return [judge_prompt(lib, q, a, ctx) for lib, q, a, ctx in calls]
 
 

@@ -412,7 +412,7 @@ def _price_validity(args: argparse.Namespace, answers: list, variants: list[str]
 
     try:
         prompts = validity_prompts(answers, n_bases=n_bases, seed=args.seed, variants=variants, library=library,
-                                   store=_context_store(args))
+                                   store=_context_store(args), base_flag="--max-bases" if args.sequential else "--bases")
     except NoUsablePairs as exc:  # the same refusal the run gives, before any judge
         raise InputError(str(exc)) from exc
     shape = (f"up to {n_bases} base answers x {len(variants)} variants, sequential (the most it can make)"

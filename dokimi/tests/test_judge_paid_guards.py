@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import re
+from pathlib import Path
 
 import pytest
 
@@ -128,6 +129,30 @@ def test_validate_refuses_bad_scorer_arguments_before_loading_a_scorer(
     argv = ["eval", "judge", "validate", "--answers", _arms_file(tmp_path)]
     assert _cli(monkeypatch, *argv, *extra, *dry_run) == 2
     assert message in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("sampling", [["--bases", "10"], ["--sequential", "--max-bases", "10"]])
+def test_validate_dry_run_refuses_an_unpaired_arm_with_stored_material(
+    no_judge, tmp_path, monkeypatch, capsys, sampling,
+):
+    from dokimi.digest import digest_text
+
+    material = "Use parallel_for."
+    empty, skill = digest_text(""), digest_text(material)
+    answers = Path(_arms_file(tmp_path))
+    rows = json.loads(answers.read_text(encoding="utf-8"))
+    for row in rows:
+        baseline = row["arms"]["baseline"]
+        baseline.update(answer=baseline["answer"] + "\n```python\nprint(1)\n```\n", judge_context_sha256=empty)
+        row["arms"]["skill"]["judge_context_sha256"] = skill
+    answers.write_text(json.dumps({"answers": rows, "judge_materials": {empty: "", skill: material}}),
+                       encoding="utf-8")
+    argv = ["eval", "judge", "validate", "--answers", str(answers), "--context", "stored",
+            "--variants", "strip_code", "--dry-run", *sampling]
+    assert _cli(monkeypatch, *argv) == 2
+    err = capsys.readouterr().err
+    assert "Arm(s) ['skill']" in err
+    assert sampling[-2] in err
 
 
 def test_wording_dry_run_counts_every_condition_and_builds_no_judge(provider_calls, no_judge, tmp_path,
