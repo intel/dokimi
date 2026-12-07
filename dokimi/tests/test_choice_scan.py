@@ -66,7 +66,7 @@ def test_migration_prompts_are_reported_without_changing_component_choice():
                  "checks": dict.fromkeys(answer["checks"], False), "competitors": ["Other Toolkit"]}
     data = report("Example Toolkit", [answer, migration], 1, {})
     assert data["components"]["cli"]["training"]["choice"] == data["scores"]["training"]["choice"] == 10.0
-    assert data["competitor_share"]["migrate"]["share"] == {"Other Toolkit": 1.0}
+    assert data["competitor_share"]["training"]["migrate"]["share"] == {"Other Toolkit": 1.0}
 
 
 @pytest.fixture
@@ -446,3 +446,14 @@ def test_page_coverage_uses_the_best_rank_from_each_search():
            "citations": answer.citations}
     coverage = report("Product", [row], 1, {})["coverage_pages"]["q"]
     assert coverage == [{"id": "a", "page": page, "rank": 1, "cited": True, "pass": True}]
+
+
+
+def test_competitor_share_is_computed_for_each_answer_mode():
+    row = {"id": "a", "mode": "training", "question": "q", "status": "COMPLETE", "competitors": [],
+           "checks": {"recall": True, "rank": True, "current": True, "no_retired": True}}
+    rows = [row, {**row, "id": "b", "competitors": ["Other"]}, {**row, "id": "c", "mode": "web"}]
+    assert report("Product", rows, 1, {})["competitor_share"] == {
+        "training": {"q": {"answers": 2, "share": {"Other": 0.5}}},
+        "web": {"q": {"answers": 1, "share": {}}},
+    }

@@ -186,7 +186,8 @@ def report(product: str, rows: list[dict[str, Any]], sample: int, notes: dict[st
         "components": {name: {mode: summarize([r for r in core if r["component"] == name and r["mode"] == mode])
                               for mode in scores} for name in components},
         "human_sample": [r["id"] for r in sorted(complete, key=lambda r: r["id"])[:sample]],
-        "wrong_pages": wrong, "competitor_share": _competitors(complete),
+        "wrong_pages": wrong,
+        "competitor_share": {mode: _competitors([r for r in complete if r["mode"] == mode]) for mode in scores},
         "freshness": _freshness(notes.get("freshness", {}), secrets or []), "coverage_pages": _page_coverage(rows),
         "content_plans": notes.get("content_plans", {}),
     }
