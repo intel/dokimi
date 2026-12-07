@@ -413,13 +413,14 @@ class Scan:
                 return "ok_suffix", f"below a directory the text does not name; e.g. {hit}"
         elif bare := self._bare_glob(pat, is_dir):
             return bare
-        probes = [p for b in bases for p in self._probes(posixpath.normpath(posixpath.join(b, pat)))]
-        return self._missing(probes, is_dir, f"glob {pat} matches nothing in the tree; a build may create it",
-                             "unresolved", self._literal_dir_ok(bases, pat))
-
-    def _literal_dir_ok(self, bases: list[str], pat: str) -> bool:
-        """The literal directory prefix of ``pat`` is the root or a directory of the tree at some base."""
-        return any(self._dir_or_root(posixpath.normpath(posixpath.join(b, literal_dir(pat)))) for b in bases)
+        prefix_ok: dict[str, bool] = {}  # each probe: the literal directory prefix exists at the base it was made for
+        for b in bases:
+            ok = self._dir_or_root(posixpath.normpath(posixpath.join(b, literal_dir(pat))))
+            for p in self._probes(posixpath.normpath(posixpath.join(b, pat))):
+                # mutation-ok[drop-clause]: two bases make the same probe only from one directory prefix, so `ok` agrees
+                prefix_ok[p] = prefix_ok.get(p, False) or ok
+        return self._missing(list(prefix_ok), is_dir, f"glob {pat} matches nothing in the tree; a build may create it",
+                             "unresolved", prefix_ok)
 
     def _in_parent(self, bases: list[str], pat: str, is_dir: bool) -> tuple[str, str] | None:
         """``fail`` for a glob no base matches whose literal parent is a directory at a base, or a link to one.
@@ -477,31 +478,30 @@ class Scan:
         return [p for p in dict.fromkeys(paths) if rx.match(p)]
 
     def _missing(self, paths: list[str], is_dir: bool, why: str, status: str = "fail",
-                 prefix_ok: bool | None = None) -> tuple[str, str]:
+                 prefix_ok: dict[str, bool] | None = None) -> tuple[str, str]:
         """``status`` for a path the tree lacks, unless a ``.gitignore`` ignores it: a build output.
 
         ``paths`` are the files a glob names, or the path at each base it is tried from; any of them
         being ignored is enough. An unanchored rule counts only above a directory the tree has (see :meth:`_explains`).
         """
-        if (rule := next(filter(None, (self._ignored_by(p, is_dir, prefix_ok) for p in paths)), None)) is None:
+        if (rule := next(filter(None, (self._ignored_by(p, is_dir, prefix_ok is not None and prefix_ok[p]) for p in paths)), None)) is None:
             return status, why
         text = f"{rule.source}:{rule.line} (`{rule.pattern}`)"
         self.cached("gitignored", dict)[reason := f"{why}; {text}{IGNORES_IT}"] = text
         return "unresolved", reason
 
-    def _ignored_by(self, path: str, is_dir: bool, prefix_ok: bool | None = None) -> Rule | None:
+    def _ignored_by(self, path: str, is_dir: bool, prefix_ok: bool) -> Rule | None:
         """The rule that ignores ``path`` and explains its miss (:meth:`.GitIgnore.explained_by`, :meth:`_explains`)."""
         return self.gitignore().explained_by(path, is_dir, lambda rule, at: self._explains(rule, at, prefix_ok))
 
-    def _explains(self, rule: Rule, matched: str, prefix_ok: bool | None) -> bool:
+    def _explains(self, rule: Rule, matched: str, prefix_ok: bool) -> bool:
         """An anchored rule names its base directory; any other (``*.cxx``, ``build/``) matches the last segment
-        whatever is above, so it explains a miss only above a directory of the tree (``prefix_ok``: a glob's, see :meth:`_glob`)."""
-        if rule.anchored:
-            return True
-        return prefix_ok if prefix_ok is not None else self._dir_or_root(posixpath.dirname(matched))
+        whatever is above, so it explains a miss only above a directory of the tree: the one above the segment it
+        matched, or (``prefix_ok``) the literal prefix of the glob at the base the probe was made for (see :meth:`_glob`)."""
+        return rule.anchored or prefix_ok or self._dir_or_root(posixpath.dirname(matched))
 
     def _dir_or_root(self, path: str) -> bool:
-        return path in ("", ".") or self._is_dir(path)
+        return path == "" or self._is_dir(path)  # the tree's root is "." in ``dir_set``; "" is what ``dirname`` gives it
 
     def gitignore(self) -> GitIgnore:
         def load() -> GitIgnore:

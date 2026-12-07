@@ -288,6 +288,23 @@ def test_a_glob_is_judged_at_its_literal_directory_prefix(tmp_path, capsys):
         assert claims[gone]["status"] != "unresolved_ignored" and "gitignore" not in claims[gone]
 
 
+def test_a_glob_does_not_borrow_its_directory_from_another_base(tmp_path, capsys):
+    # contract: a glob is judged at its literal directory prefix, at the base whose rule ignores it
+    files = {"guide/.gitignore": "*.cxx\n", "pkg/a.py": "", "guide/AGENTS.md": "Outputs: `pkg/**/*.cxx`.\n"}
+    claims, _ = _claims(capsys, tmp_path, files, 'gitignored = "ignore"\n')
+    assert claims["pkg/**/*.cxx"]["status"] == "unresolved" and "gitignore" not in claims["pkg/**/*.cxx"]
+    kept = {**files, "guide/pkg/b.py": ""}
+    claims, _ = _claims(capsys, tmp_path / "kept", kept, 'gitignored = "ignore"\n')
+    assert claims["pkg/**/*.cxx"]["status"] == "unresolved_ignored"
+
+
+def test_a_glob_below_an_ignored_directory_and_one_at_the_root_keep_the_rule(tmp_path, capsys):
+    # contract: a rule matched at a directory the tree has explains the glob below it; so does a root glob
+    files = {".gitignore": "build/\n*.cxx\n", "src/a.py": "", "AGENTS.md": "Built: `build/lib/*.bin`, `*/gen/*.cxx`.\n"}
+    claims, _ = _claims(capsys, tmp_path, files, 'gitignored = "ignore"\n')
+    assert [claims[c]["status"] for c in ("build/lib/*.bin", "*/gen/*.cxx")] == ["unresolved_ignored"] * 2
+
+
 def test_a_directory_whose_probed_files_are_ignored_counts_as_the_matched_segment(tmp_path, capsys):
     # contract: a directory every probed file of which is ignored is the segment the rule matched
     files = {".gitignore": "*\n!*/\n", "src/a.py": "", "AGENTS.md": "Output goes to `gen/` and `docs/gen/`.\n"}

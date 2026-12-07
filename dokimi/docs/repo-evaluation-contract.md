@@ -2336,7 +2336,7 @@ the repository cannot fix:
   explains a missing path only when the directory above the segment it matched is the root or a directory of the
   tree (`pkg/core/mod.cxx` with `pkg/core/` present, `build/`, `build/lib.linux-x86_64/`); a path under a directory the tree
   lacks (`pkg/legacy/old.cxx`, `docs/build/`) carries no rule and keeps the status and reason it has without one. A glob is
-  judged at its literal directory prefix (`dpctl/**/*.cxx` at `dpctl/`). Opting in accepts one loss: an unanchored rule also
+  judged at its literal directory prefix (`dpctl/**/*.cxx` at `dpctl/`), at the same base the rule is read from: a directory that exists only at another base does not count. Opting in accepts one loss: an unanchored rule also
   matches a wrong base directory that exists (`libsyclinterface/build/` for `build/`). An anchored rule such as
   `doc/reference/generated/` does not match a misspelled path, which keeps its own status, and still matches below a missing parent.
 - `--baseline FILE` reads an earlier report (`--out`, or the `--json` document); `--baseline baseline:NAME` reads the

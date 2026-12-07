@@ -268,7 +268,7 @@ class GitIgnore:
         rule = self._last(posixpath.normpath(path).strip("/"), is_dir)
         return rule if rule is not None and rule.negated else None
 
-    def ignored_at(self, path: str, is_dir: bool = False) -> tuple[Rule, str] | None:
+    def ignored_at(self, path: str, is_dir: bool) -> tuple[Rule, str] | None:
         """The rule that ignores ``path`` or one of its directories, and the shortest prefix of ``path`` it ignores."""
         parts = posixpath.normpath(path).strip("/").split("/")
         for i in range(1, len(parts) + 1):
@@ -295,6 +295,7 @@ class GitIgnore:
             return None
         inside = [self.ignored_by(posixpath.join(path, n)) for n in ("file", *self.names("x", negated=True))]
         first = inside[0]
+        # mutation-ok[drop-clause]: all(inside) is false when first is None, so `first and` only narrows the type for mypy
         if first and all(inside) and explains(first, posixpath.normpath(path).strip("/")):
             return first
         return None
