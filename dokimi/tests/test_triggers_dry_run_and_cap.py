@@ -42,9 +42,9 @@ def _questions(tmp_path, items=QUESTIONS):
     return path
 
 
-def _argv(tmp_path, *extra: str) -> list[str]:
+def _argv(tmp_path, *extra: str, label: str = "none") -> list[str]:
     return ["eval", "triggers", "generate", "--catalog", str(_catalog(tmp_path)),
-            "--questions", f"{_questions(tmp_path)}=none", "--out", str(tmp_path / "set.json"), *extra]
+            "--questions", f"{_questions(tmp_path)}={label}", "--out", str(tmp_path / "set.json"), *extra]
 
 
 @pytest.fixture
@@ -121,6 +121,15 @@ def test_max_usd_refusal_hint_names_no_leaf_flag_this_leaf_lacks(tmp_path, monke
     err = capsys.readouterr().err
     assert "spend cap reached" in err and "measure less" in err
     assert "--tier" not in err and "--max-atoms" not in err
+
+
+@pytest.mark.parametrize("gate", [["--dry-run"], ["--max-usd", "5"]])
+def test_unknown_expected_skill_is_refused_before_any_rewrite_call(tmp_path, monkeypatch, priced, no_client, capsys,
+                                                                   gate):
+    code = _cli(monkeypatch, *_argv(tmp_path, "--rewrite", "--model", "gpt-4o-mini", *gate, label="nosuchskill"))
+    assert code == 1
+    assert not (tmp_path / "set.json").exists()
+    assert json.loads(capsys.readouterr().out)["unknown_expected"] == ["nosuchskill"]
 
 
 def test_max_usd_without_rewrite_is_an_input_error_before_any_call(tmp_path, monkeypatch, no_client, capsys):

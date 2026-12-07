@@ -37,7 +37,9 @@ def build_queries(args: argparse.Namespace, sources, catalog, specs, resolve: Re
 
     check_rewrite_flags(args)
     if args.rewrite and (args.dry_run or args.max_usd is not None):
-        rewrite_gate(args, sources, catalog, specs, resolve)
+        refused = rewrite_gate(args, sources, catalog, specs, resolve)
+        if refused is not None:
+            return refused
     cap = SpendCap(args.max_usd) if args.max_usd is not None else None
     rewrite = trigger_rewriter(args, ts.REWRITE_PROMPT, resolve, cap)
     try:
@@ -81,12 +83,10 @@ def trigger_rewriter(args: argparse.Namespace, prompt: str, resolve: Resolver,
     return rewrite
 
 
-def price_rewrites(args: argparse.Namespace, sources, catalog, specs, resolve: Resolver) -> str | None:
+def price_rewrites(args: argparse.Namespace, queries, resolve: Resolver) -> str | None:
     """Price the --rewrite calls before any is made: one per question. Returns the gate verdict (None: go ahead)."""
     from dokimi.external import trigger_set as ts
 
-    # Client-free: labels and lint only, the rewrite step is left out.
-    queries = ts.build_trigger_set(sources, catalog, rewrite=None, specs=specs)
     model, provider = resolve(args.model, args.provider, named=args.rewrite_provider_named)
     prompts = [ts.REWRITE_PROMPT + q.text for q in queries]
     return spend_preview.gate(lambda: prompts, model=model, provider=provider, reply_tokens=REWRITE_REPLY_TOKENS,
@@ -94,10 +94,20 @@ def price_rewrites(args: argparse.Namespace, sources, catalog, specs, resolve: R
                               mid_run_stop_note=f"a stop mid-run exits {EXIT_FAILURE} and writes no set")
 
 
-def rewrite_gate(args: argparse.Namespace, sources, catalog, specs, resolve: Resolver) -> None:
-    """Under --dry-run or --max-usd: exit 0 after a dry run, exit 3 when the estimate is refused; otherwise return."""
-    verdict = price_rewrites(args, sources, catalog, specs, resolve)
+def rewrite_gate(args: argparse.Namespace, sources, catalog, specs, resolve: Resolver):
+    """Under --dry-run or --max-usd: exit 0 after a dry run, exit 3 when the estimate is refused; otherwise return.
+
+    A set with an unknown expected skill is returned unrewritten: the caller refuses it, so no rewrite is paid for.
+    """
+    from dokimi.external import trigger_set as ts
+
+    # Client-free: labels and lint only, the rewrite step is left out.
+    queries = ts.build_trigger_set(sources, catalog, rewrite=None, specs=specs)
+    if ts.lint_summary(queries)["unknown_expected"]:
+        return queries
+    verdict = price_rewrites(args, queries, resolve)
     if verdict == spend_preview.REFUSED:
         sys.exit(EXIT_INCONCLUSIVE)
     if verdict == spend_preview.DRY:
         sys.exit(0)
+    return None
