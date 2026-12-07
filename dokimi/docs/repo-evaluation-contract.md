@@ -2332,7 +2332,11 @@ the repository cannot fix:
   entry that also matches a claim is applied first, and a claim counts for that rule only. The `scan_config`
   block lists `gitignored` and `gitignored_hits`. A `fail` claim and an `unresolved` claim no `.gitignore`
   rule matches (a build output the tree merely lacks) are not touched. Any other value is an error, as for
-  `identifiers`. Opting in accepts one loss: a rule that is not anchored, such as `.asv/`, matches at every
+  `identifiers`. An `[[ignore]]` entry that matched no claim is an `info` finding `unused_ignore`, and with
+  `gitignored = "ignore"` an entry whose matched claims that setting would all settle anyway is an `info` finding
+  `redundant_ignore`; both are at `scan_config.source` and the line of the entry's `[[ignore]]` header (no line when
+  the file's headers do not map one to one to its entries), on the first guidance file's subject. They change no
+  count, verdict or exit code, and `scan_config.ignore[]` adds `line`, `redundant` and `gitignore` to `hits`. Opting in accepts one loss: a rule that is not anchored, such as `.asv/`, matches at every
   directory the scan tries, so a wrong base directory is accepted too; an anchored rule such as
   `doc/reference/generated/` does not match a misspelled path, which keeps its own status.
 - `--baseline FILE` reads an earlier report (`--out`, or the `--json` document); `--baseline baseline:NAME` reads the
@@ -3033,7 +3037,7 @@ that runs the no-LLM checks on the caller's checkout and needs no secret.
   (report only by default; `scan-fail-on: fail` passes `--fail-on fail`, so a failed claim or an incomplete scan fails the job after the summary and the artifact are written, and an unresolved claim never does. Report: the claim counts, the failing claims and the unresolved claims that are not ignored go to the job summary, the
   `repo_readiness.v1` report to an artifact; a failing claim is a `warn` finding and an unresolved one an `info` finding,
   so `--format annotations` emits it as a `::notice` and `--format sarif` as a `note`, and neither changes a count or an exit code;
-  a claim `unresolved_ignored` by `.dokimi/scan.toml` is no finding); `tasks-check` runs `eval check`
+  a claim `unresolved_ignored` by `.dokimi/scan.toml` is no finding, and an unused or redundant `[[ignore]]` entry is an `info` finding); `tasks-check` runs `eval check`
   for each selected task in a job of its own (docker; the image is built from the
   manifest's Dockerfile), and uploads `check.json` and the grade logs. If the job is
   cancelled by its `timeout-minutes` before the check finishes, the Summary step

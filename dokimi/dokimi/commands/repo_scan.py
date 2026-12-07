@@ -221,8 +221,34 @@ def _claim_finding(claim: dict, severity: str) -> dict:
     return finding(severity, str(claim.get("status")), message, str(claim.get("file")), line)
 
 
+def _ignore_findings(scan_config: object) -> list[dict]:
+    """An `info` finding per `[[ignore]]` entry of the scan settings that matched no claim (`unused_ignore`) or only
+    claims `gitignored = "ignore"` settles anyway (`redundant_ignore`), at the entry's header in the settings file."""
+    from dokimi.cli_output import finding
+
+    if not isinstance(scan_config, dict) or not isinstance(scan_config.get("source"), str):
+        return []
+    out = []
+    for entry in scan_config.get("ignore") or []:
+        if not isinstance(entry, dict):
+            continue
+        line = entry.get("line") if type(entry.get("line")) is int and entry["line"] >= 1 else None
+        what = f"[[ignore]] `{entry.get('pattern')}` (kind {entry.get('kind') or 'any'})"
+        if entry.get("hits") == 0:
+            out.append(finding("info", "unused_ignore", f"{what} matched no claim; remove it or fix its pattern",
+                               scan_config["source"], line))
+        elif entry.get("redundant") is True:
+            out.append(finding("info", "redundant_ignore", f"{what} only matches claims that gitignored = \"ignore\" "
+                                                          f"settles ({entry.get('gitignore')}); remove it",
+                               scan_config["source"], line))
+    return out
+
+
 def scan_subjects(payload: dict) -> list[dict]:
     """One report-only subject per guidance file; a failing claim is a `warn` finding at its file and line.
+
+    An `[[ignore]]` entry that is unused or redundant is an `info` finding at its line of the settings file, on the
+    first subject.
 
     A claim whose status class is `unresolved` (`unresolved`, `unresolved_identifier`, ...) other than `unresolved_ignored`
     is an `info` finding, so the summary and the annotations name it; no verdict follows from either.
@@ -245,4 +271,5 @@ def scan_subjects(payload: dict) -> list[dict]:
     if names:
         by_file.setdefault(names[0], []).extend(
             finding("warn", "scan-warning", str(w)) for w in payload.get("warnings") or [])
+        by_file[names[0]].extend(_ignore_findings(payload.get("scan_config")))
     return [{"subject": f, "verdict": None, "findings": by_file.get(f, [])} for f in names]

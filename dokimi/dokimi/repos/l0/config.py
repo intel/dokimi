@@ -25,10 +25,11 @@ state the repository started from.
 from __future__ import annotations
 
 import fnmatch
+import re
 import tomllib
 from collections import Counter
 from pathlib import PurePosixPath
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from collections.abc import Iterable
 from typing import Any
 
@@ -39,6 +40,7 @@ CONFIG_PATH = ".dokimi/scan.toml"
 IDENTIFIER_POLICIES = ("unresolved", "fail")
 GITIGNORED_POLICIES = ("unresolved", "ignore")
 NOT_FOUND = "not found in tracked non-doc files"
+IGNORE_HEADER = re.compile(r"\s*\[\[ignore\]\]\s*(#.*)?")
 
 
 @dataclass(frozen=True)
@@ -46,6 +48,7 @@ class Ignore:
     pattern: str
     reason: str
     kind: str | None = None
+    line: int | None = None  # the line of its [[ignore]] header, None when the text's headers do not map to entries
 
     def matches(self, claim: dict[str, Any]) -> bool:
         return (self.kind is None or claim.get("kind") == self.kind) and fnmatch.fnmatchcase(
@@ -101,6 +104,9 @@ def parse_config(text: str, source: str = CONFIG_PATH) -> ScanConfig:
         errors.append(f"{source}: gitignored must be one of {', '.join(GITIGNORED_POLICIES)}, not {gitignored!r}")
         gitignored = "unresolved"
     ignores = _parse_ignores(data.get("ignore", []), source, errors)
+    headers = [n for n, text_line in enumerate(text.splitlines(), 1) if IGNORE_HEADER.fullmatch(text_line)]
+    if len(headers) == len(ignores):  # an inline `ignore = [...]` or a miss of the regex leaves no line, not a wrong one
+        ignores = [replace(ignore, line=n) for ignore, n in zip(ignores, headers, strict=True)]
     unknown = sorted(set(data) - {"identifiers", "gitignored", "ignore"})
     if unknown:
         errors.append(f"{source}: unknown key(s) {', '.join(unknown)}")
@@ -127,6 +133,8 @@ def apply_config(claims: list[dict[str, Any]], config: ScanConfig, files: Iterab
     is ``ok_stem``. An ignored claim that is not ``ok`` becomes ``unresolved_ignored``: still listed, never a failure.
     """
     hits = [0] * len(config.ignore)
+    needed = [False] * len(config.ignore)  # the entry matched a claim that gitignored = "ignore" would not settle
+    rules: list[str | None] = [None] * len(config.ignore)  # the first .gitignore rule of a claim the entry matched
     demoted = gitignored_hits = 0
     stems = file_stems(list(files))
     for claim in claims:
@@ -145,22 +153,28 @@ def apply_config(claims: list[dict[str, Any]], config: ScanConfig, files: Iterab
             status = claim["status"]
         if status.startswith("ok"):
             continue
+        by_gitignore = framework and config.gitignored == "ignore" and status == "unresolved" and claim.get("gitignore")
         for i, rule in enumerate(config.ignore):
             if rule.matches(claim):
                 hits[i] += 1
+                if by_gitignore:
+                    rules[i] = rules[i] or str(claim["gitignore"])
+                else:
+                    needed[i] = True
                 claim["status"] = "unresolved_ignored"
                 claim["why"] = f"ignored by {CONFIG_PATH} (`{rule.pattern}`: {rule.reason}); was: {claim.get('why')}"
                 break
         else:  # an [[ignore]] entry that matched has the claim already: it counts for one rule only
-            if framework and config.gitignored == "ignore" and status == "unresolved" and claim.get("gitignore"):
+            if by_gitignore:
                 gitignored_hits += 1
                 claim["status"] = "unresolved_ignored"
                 claim["why"] = (f"ignored by {CONFIG_PATH} (`gitignored = \"ignore\"`): {claim['gitignore']}; "
                                 f"was: {claim.get('why')}")
     return {"source": config.source, "identifiers": config.identifiers, "identifiers_demoted": demoted,
             "gitignored": config.gitignored, "gitignored_hits": gitignored_hits,
-            "ignore": [{"pattern": r.pattern, "kind": r.kind, "reason": r.reason, "hits": n}
-                       for r, n in zip(config.ignore, hits, strict=True)],
+            "ignore": [{"pattern": r.pattern, "kind": r.kind, "reason": r.reason, "hits": n, "line": r.line,
+                        "redundant": n > 0 and not need, "gitignore": rule if n > 0 and not need else None}
+                       for r, n, need, rule in zip(config.ignore, hits, needed, rules, strict=True)],
             "errors": list(config.errors)}
 
 
