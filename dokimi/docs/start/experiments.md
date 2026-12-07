@@ -44,6 +44,9 @@ times per model by default. Training-only and web-search results are reported
 independently. Use an HTTPS route that supports the Responses API's `web_search`
 tool and returns its trace. Dokimi marks this mode `NOT RUN` for routes without it.
 The judge must use a different provider/model pair from each answering model.
+Set `--web-key-env PROVIDER=ENV` for each non-OpenAI web route. The OpenAI
+route uses `OPENAI_API_KEY` by default. One route also accepts the variable
+name on its own.
 
 ```bash
 dokimi scan choice --answer-key answer-key.json --model openai/gpt-example \

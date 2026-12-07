@@ -44,7 +44,7 @@ class Scan:
     modes: list[str]
     repeats: int
     web_routes: dict[str, str]
-    web_key_env: str
+    web_key_envs: dict[str, str]
     human_sample: int
     notes: dict[str, Any]
 
@@ -57,7 +57,9 @@ class Scan:
             raise InputError("answer-key question IDs must be unique across the core and migration prompts")
         for question in questions:
             _check_page(question)
-        secrets = [v for k, v in os.environ.items() if _CREDENTIAL.search(k) or k == self.web_key_env]
+        if self.web_routes.keys() - self.web_key_envs.keys():
+            raise InputError("each web route needs a credential variable")
+        secrets = [v for k, v in os.environ.items() if _CREDENTIAL.search(k) or k in self.web_key_envs.values()]
         usage = SpendCap(limit_usd=None)
         judge = LLMClient(provider=self.judge[0], model=self.judge[1], role="choice-judge", cap=usage)
         rows: list[dict[str, Any]] = []
@@ -94,7 +96,8 @@ class Scan:
 
     def _answer(self, client: LLMClient, prompt: str, mode: str, repeat: int) -> WebAnswer:
         if mode == "web":
-            return responses_search(prompt, client.model, self.web_routes.get(client.provider), self.web_key_env)
+            return responses_search(prompt, client.model, self.web_routes.get(client.provider),
+                                    self.web_key_envs.get(client.provider, ""))
         try:
             answer = client.text(prompt, draw=repeat, accept=lambda text: bool(text.strip()))
         except Exception:  # noqa: BLE001 - backend failures are recorded as unavailable without raw credentials or output

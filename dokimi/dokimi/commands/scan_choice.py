@@ -47,7 +47,11 @@ def _choice(args: argparse.Namespace) -> None:
     key = _input_artifact("answer_key", args.answer_key)
     notes = _notes(args.notes)
     _check_output(args.out, [p for p in (args.answer_key, args.notes) if p is not None])
-    web = dict(args.web_route or [])
+    routes = args.web_route or []
+    web = dict(routes)
+    if len(web) != len(routes):
+        raise InputError("repeat --web-route only for different providers")
+    web_keys = _web_keys(web, args.web_key_env or [])
     for url in web.values():
         check_route(url)
     models = list(dict.fromkeys(args.model))
@@ -56,11 +60,28 @@ def _choice(args: argparse.Namespace) -> None:
     index = index_path(args.context7_index) if args.context7_index else None
     args.mode = list(dict.fromkeys(args.mode or ["training", "web"]))
     scan = Scan(key, models, args.judge, args.mode, args.reps, web,
-                args.web_key_env, args.human_sample, notes)
+                web_keys, args.human_sample, notes)
     data, spend = scan.run_with_spend()
     if index:
         data["freshness"]["Context7"] = index_observation(index)
     _publish(args, data, "scan choice", spend=spend)
+
+
+def _web_keys(routes: dict[str, str], values: list[str]) -> dict[str, str]:
+    if len(routes) == 1 and len(values) == 1 and "=" not in values[0] and values[0]:
+        return {next(iter(routes)): values[0]}
+    keys: dict[str, str] = {}
+    for value in values:
+        provider, sep, name = value.partition("=")
+        if not sep or provider not in routes or not name or "=" in name or provider in keys:
+            raise InputError("--web-key-env needs one PROVIDER=ENV entry per configured route")
+        keys[provider] = name
+    missing = routes.keys() - keys.keys()
+    if missing == {"openai"}:
+        keys["openai"] = "OPENAI_API_KEY"
+    elif missing:
+        raise InputError(f"set --web-key-env PROVIDER=ENV for {', '.join(sorted(missing - {'openai'}))}")
+    return keys
 
 
 def _model_route(pair: tuple[str, str]) -> str:
@@ -154,7 +175,8 @@ def register(sub, positive_int) -> None:
     cli_flags.add(live, "reps", "--reps", type=positive_int, default=3, help="Independent draws per phrasing and model (default: 3)")
     cli_flags.add(live, "visibility", "--web-route", action="append", type=lambda value: _pair(value, "="),
                   metavar="PROVIDER=URL", help="HTTPS Responses endpoint supporting the web_search tool for this provider")
-    cli_flags.add(live, "visibility", "--web-key-env", default="OPENAI_API_KEY", help="Variable holding the web route credential")
+    cli_flags.add(live, "visibility", "--web-key-env", action="append", metavar="PROVIDER=ENV",
+                  help="Variable holding this provider's web route credential (OpenAI defaults to OPENAI_API_KEY)")
     cli_flags.add(live, "visibility", "--human-sample", type=positive_int, default=10,
                   help="Number of judged answer ids selected for human review")
     cli_flags.add(live, "visibility", "--notes", type=Path, help="Human verdicts, page fixes, content plans and index freshness")

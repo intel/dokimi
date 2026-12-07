@@ -40,7 +40,7 @@ def test_choice_scan_scores_current_path_and_preserves_search_evidence(tmp_path,
     key = {"product": "Example Toolkit", "retired": ["Legacy Package"], "competitors": ["Other Toolkit"],
            "questions": [{"id": "q", "phrasings": ["How do I install?"], "answer": "Install the current wheel", "page": guide}]}
     report = Scan(key, [("openai", "m")], ("anthropic", "judge"), ["web"], 1,
-                  {"openai": "https://example.org/responses"}, "WEB_TEST_KEY", 1, {}).run()
+                  {"openai": "https://example.org/responses"}, {"openai": "WEB_TEST_KEY"}, 1, {}).run()
     data = save_artifact("choice_scan", report, tmp_path / "scan.json")
     assert data["scores"]["web"]["choice"] == (10.0 if good else 3.0)
     assert data["coverage_pages"]["q"][0]["pass"] is True
@@ -284,7 +284,7 @@ def test_blank_training_reply_is_not_graded(monkeypatch, content):
 
     monkeypatch.setattr(LLMClient, "_default_transport", transport)
     key = {"product": "Product", "questions": [{"id": "q", "phrasings": ["question"], "answer": "expected"}]}
-    report = Scan(key, [("openai", "m")], ("anthropic", "j"), ["training"], 1, {}, "OPENAI_API_KEY", 1, {}).run()
+    report = Scan(key, [("openai", "m")], ("anthropic", "j"), ["training"], 1, {}, {}, 1, {}).run()
     assert report["answers"][0]["status"] == "INCONCLUSIVE"
     assert "without an answer" in report["answers"][0]["reason"]
     assert report["scores"]["training"]["choice"] is None
@@ -305,7 +305,7 @@ def test_human_verdict_only_applies_to_the_evidence_reviewed(monkeypatch, change
     reviews = {}
 
     def run():
-        return Scan(key, [("openai", "m")], ("anthropic", "j"), ["training"], 1, {}, "OPENAI_API_KEY", 1,
+        return Scan(key, [("openai", "m")], ("anthropic", "j"), ["training"], 1, {}, {}, 1,
                     {"human_reviews": reviews}).run()["answers"][0]
 
     first = run()
@@ -358,7 +358,7 @@ def test_web_coverage_keeps_source_ranks_and_survives_a_failed_judge(monkeypatch
     monkeypatch.setattr(LLMClient, "json_object", reject_judge)
     key = {"product": "Product", "questions": [{"id": "q", "phrasings": ["question"], "answer": "expected", "page": guide}]}
     scan = Scan(key, [("openai", "m")], ("anthropic", "j"), ["web"], 1,
-                {"openai": "https://example.org/responses"}, "WEB_TEST_KEY", 1, {})
+                {"openai": "https://example.org/responses"}, {"openai": "WEB_TEST_KEY"}, 1, {})
     data = scan.run()
     row = data["answers"][0]
     assert row["status"] == "INCONCLUSIVE"
@@ -375,7 +375,7 @@ def test_web_artifacts_discard_urls_with_secrets(monkeypatch, url):
     monkeypatch.setattr(LLMClient, "json_object", lambda *a, **k: {"current": True, "rank": True, "no_retired": True})
     key = {"product": "Product", "questions": [{"id": "q", "phrasings": ["question"], "answer": "expected", "page": url}]}
     scan = Scan(key, [("openai", "m")], ("anthropic", "j"), ["web"], 1,
-                {"openai": "https://example.org/responses"}, "WEB_TEST_KEY", 1, {})
+                {"openai": "https://example.org/responses"}, {"openai": "WEB_TEST_KEY"}, 1, {})
     data = scan.run()
     row = data["answers"][0]
     assert row["page"] is None and row["search_results"] == [] and row["citations"] == []
@@ -425,7 +425,7 @@ def test_invalid_web_result_is_inconclusive(monkeypatch):
 def test_failed_training_attempt_is_counted_with_unknown_price(fake_llm):
     fake_llm.push(ValueError("provider rejected request"))
     key = {"product": "Product", "questions": [{"id": "q", "phrasings": ["question"], "answer": "expected"}]}
-    scan = Scan(key, [("openai", "m")], ("anthropic", "j"), ["training"], 1, {}, "WEB_TEST_KEY", 1, {})
+    scan = Scan(key, [("openai", "m")], ("anthropic", "j"), ["training"], 1, {}, {"openai": "WEB_TEST_KEY"}, 1, {})
     data, spend = scan.run_with_spend()
     assert len(fake_llm.requests) == spend.calls == spend.unpriced_calls == 1
     assert data["scores"]["training"]["status"] == "INCONCLUSIVE"
@@ -476,3 +476,32 @@ def test_bad_choice_notes_name_the_file_and_field(tmp_path, monkeypatch, capsys,
                      "--judge", "anthropic/judge", "--notes", notes) == 2
     message = json.loads(capsys.readouterr().out)["error"]["message"]
     assert str(notes) in message and "freshness.DeepWiki.updated" in message
+
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+def test_each_web_provider_gets_only_its_selected_credential(tmp_path, monkeypatch, capsys, answer_key, explicit):
+    calls = []
+    monkeypatch.setenv("OPENAI_API_KEY", "first-test-token")
+    monkeypatch.setenv("ANTHROPIC_PROXY_KEY", "second-test-token")
+
+    def post(endpoint, *, headers, **kwargs):
+        calls.append((endpoint, headers["Authorization"]))
+        return SimpleNamespace(status_code=200, json=lambda: _web_payload("Use Example Toolkit."))
+
+    monkeypatch.setattr("dokimi.scorecard.web.httpx.post", post)
+    monkeypatch.setattr(LLMClient, "json_object",
+                        lambda *a, **kw: {"current": True, "rank": True, "no_retired": True})
+    first, second = "https://first.example/responses", "https://second.example/responses"
+    args = ["choice", "--answer-key", tmp_path / "key.json", "--model", "openai/model", "--model", "anthropic/model",
+            "--judge", "openai/judge", "--mode", "web", "--reps", "1", "--web-route", f"openai={first}",
+            "--web-route", f"anthropic={second}"]
+    if explicit:
+        args.extend(["--web-key-env", "openai=OPENAI_API_KEY", "--web-key-env", "anthropic=ANTHROPIC_PROXY_KEY"])
+        assert _scan_cli(monkeypatch, *args) == 0
+        assert set(calls) == {(first, "Bearer first-test-token"), (second, "Bearer second-test-token")}
+        assert "test-token" not in capsys.readouterr().out
+    else:
+        assert _scan_cli(monkeypatch, *args) == 2
+        assert calls == []
+        assert "anthropic" in json.loads(capsys.readouterr().out)["error"]["message"]
