@@ -92,7 +92,7 @@ def test_matrix_run_exits_2_naming_an_uncreatable_out_dir(tmp_path, capsys):
         args.func(args)
     assert exc.code == 2
     err = capsys.readouterr().err
-    assert f"Error: cannot write {out_dir / 'cells'}" in err and "Traceback" not in err
+    assert f"Error: cannot make run directory {out_dir}" in err and "Traceback" not in err
 
 
 def test_plugin_delta_exits_2_on_a_deeply_nested_artifact(tmp_path, capsys):
@@ -216,7 +216,7 @@ def test_matrix_run_refuses_an_uncreatable_out_dir_before_any_cell_is_answered(t
         args.func(args)
     assert exc.code == 2
     assert answered == []
-    assert f"Error: cannot write {out_dir / 'cells'}" in capsys.readouterr().err
+    assert f"Error: cannot make run directory {out_dir}" in capsys.readouterr().err
 
 
 def test_matrix_run_refuses_a_dangling_cells_symlink_before_any_cell_is_answered(tmp_path, monkeypatch, capsys):
