@@ -531,9 +531,9 @@ deptry==0.25.1 \
     --hash=sha256:e3fa3321078e11cd1ac3f10ce3ff0547731c53f9253b87c757a8749c76fe8fa9 \
     --hash=sha256:e6f7b8fa72932e51e86799b10dcd29381b2132dc799c790dca3b28ab08dffb28
     # via -r requirements-ci.txt
-diff-cover==11.0.4 \
-    --hash=sha256:41555d73bc237dc35e42927feb70729dc2fb0a6d2ece8c14cfb10d5f4a48b551 \
-    --hash=sha256:595b03ab755c49bce82c0dd9572e3d3466dd25e32bf19856e8d101991a536921
+diff-cover==11.0.5 \
+    --hash=sha256:8249318eac961dffd034c6ec055b0cd975c4f2f4157430790816a696f19c4cd0 \
+    --hash=sha256:96713fb087a714c33c9a94ae8821cab3954b45b630e64fb39cca916c73b6da99
     # via
     #   -c requirements.lock.txt
     #   -r requirements-ci.txt
