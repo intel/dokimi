@@ -163,18 +163,22 @@ class _Bridge:
         self.token = secrets.token_hex(16)
         self.attempts = 0
         self.denied = 0
-        self.closed = False
+        self._closed = threading.Event()
         self.calls: List[Tuple[Dict[str, Any], str]] = []
         self._lock = threading.Lock()
 
     def close(self) -> None:
-        """Refuse later calls and wait for one in flight, so its record is in ``calls`` when the run is read."""
+        """Stop admitting calls immediately, even while the current call holds the lock."""
+        self._closed.set()
+
+    def snapshot(self) -> Tuple[List[Tuple[Dict[str, Any], str]], int]:
+        """Wait for the active call and collect its record with the earlier calls."""
         with self._lock:
-            self.closed = True
+            return self.calls.copy(), self.denied
 
     def handle(self, tool_name: Any, args: Any) -> Dict[str, Any]:
         with self._lock:
-            if self.closed:
+            if self._closed.is_set():
                 return {"error": "the run has finished"}
             if self.attempts >= self.max_calls:
                 self.denied += 1
@@ -283,10 +287,10 @@ def run_snippet(code: str, tools: Sequence[Tool], limits: CodeLimits) -> Snippet
                 limits=process.Limits(cpu_sec=limits.cpu_sec, memory_bytes=limits.memory_bytes),
             )
     finally:
+        bridge.close()
         server.shutdown()
         server.server_close()
         serving.join()
-        bridge.close()
     return _outcome(done, bridge, started)
 
 
@@ -301,7 +305,8 @@ def _outcome(done: process.Completed, bridge: _Bridge, started: float) -> Snippe
         else:
             status = "error" if parsed.get("error") else "ok"
             stdout, chars, error = parsed.get("stdout", ""), parsed.get("stdout_chars", 0), parsed.get("error")
-    return SnippetRun(status, stdout, chars, error, list(bridge.calls), bridge.denied,
+    calls, denied = bridge.snapshot()
+    return SnippetRun(status, stdout, chars, error, calls, denied,
                       round(time.monotonic() - started, 4))
 
 

@@ -8,6 +8,7 @@ from __future__ import annotations
 import http.client
 import json
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
@@ -396,6 +397,41 @@ def test_inner_call_in_flight_at_timeout_is_recorded():
     text, side = _run("slow()", [_Slow()], CodeLimits(timeout_sec=1.0))
     assert side["run"]["status"] == "timeout"
     assert [(r["tool"], r["result_chars"]) for r in side["inner"]] == [("slow", len("slow done"))]
+
+
+
+def test_closed_bridge_rejects_queued_calls_and_keeps_the_running_call():
+    running = threading.Event()
+    release = threading.Event()
+    queued = threading.Event()
+    echo = _Echo()
+
+    class HeldTool(Tool):
+        name = "hold"
+
+        def call(self):
+            running.set()
+            assert release.wait(5), "close waited for the active call before refusing admission"
+            return "finished"
+
+    bridge = _Bridge({"hold": HeldTool(), "echo": echo}, max_calls=5)
+
+    def queued_call():
+        queued.set()
+        return bridge.handle("echo", {"x": "late"})
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        active = pool.submit(bridge.handle, "hold", {})
+        try:
+            assert running.wait(5)
+            waiting = pool.submit(queued_call)
+            assert queued.wait(5)
+            bridge.close()
+        finally:
+            release.set()
+        assert active.result(timeout=5) == {"result": "finished"}
+        assert waiting.result(timeout=5) == {"error": "the run has finished"}
+    assert echo.seen == []
 
 
 def test_short_result_inside_longer_output_does_not_count_as_reached():
