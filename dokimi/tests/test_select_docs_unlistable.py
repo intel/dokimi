@@ -7,6 +7,7 @@ the directory out and the smaller set was counted against ``min_docs``. The dire
 from __future__ import annotations
 
 import os
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -171,12 +172,27 @@ def test_select_docs_walks_a_pattern_from_the_root_an_exclude_of_dot_names_does_
         select_docs(root, {"include": ["docs/**/*.md"], "exclude": [".*"]})
 
 
-def test_select_docs_leaves_out_a_link_whose_target_cannot_be_reached(tmp_path: Path):
+@pytest.mark.parametrize("pattern", ["docs/*/*.md", "docs/*/a.md"])
+def test_select_docs_leaves_out_a_link_whose_target_cannot_be_reached(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pattern: str
+):
+    """Keep every readable match when a wildcard encounters an inaccessible symlink (#1757)."""
     root = _docs(tmp_path)
+    docs = root / "docs"
     (root / "shared/locked/inner").mkdir(parents=True)
-    _link(root / "docs/alias", root / "shared/locked/inner")
+    _link(docs / "alias", root / "shared/locked/inner")
+    _link(docs / "sibling", docs / "sub")
+    scandir = os.scandir
+
+    @contextmanager
+    def ordered_scandir(path):
+        with scandir(path) as entries:
+            # Visit the inaccessible link before either readable path.
+            yield iter(sorted(entries, key=lambda entry: entry.name)) if path in (docs, str(docs)) else entries
+
+    monkeypatch.setattr(os, "scandir", ordered_scandir)
     with unlistable(root / "shared/locked", 0o000):
-        assert _names(root, ["docs/*/*.md"]) == ["a.md"]
+        assert select_docs(root, {"include": [pattern]}) == [docs / "sibling/a.md", docs / "sub/a.md"]
 
 
 def test_select_docs_walks_on_through_a_dotdot_that_comes_back_into_the_root(tmp_path: Path):
