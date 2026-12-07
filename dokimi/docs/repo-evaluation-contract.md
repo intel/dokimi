@@ -2126,7 +2126,12 @@ one whose code span names a directory of the tree (``- **Workflows:** `.github/w
 then ``  - `lint.yml` ``) is read in that directory: `ok` there, else `fail` with
 `.github/workflows/ exists but .github/workflows/lint.yml does not`, and a file of that name
 elsewhere does not help. Only the nearest item above with a code span counts, and none when it
-names no directory or two. In guidance under `.github/`, a bare `.yml` or `.yaml` name is also
+names no directory or two; an item is nested in the one above when its marker starts at or after that
+item's content (two columns after `- `, three after `1. `), a line indented under an item belongs to it, so its
+code spans count as the item's, and an unindented fence ends the list. A name in a submodule or
+that a `.gitignore` of the directory (or of the directory a link leads to) ignores is `unresolved`, as when
+written in full. In guidance under `.github/`, a bare `.yml` or `.yaml` name (one written without a `/`, not
+`./lint.yml`) is also
 tried as `.github/workflows/<name>` (`ok`); when no file of that name is anywhere and that
 directory exists it is `fail`, and a name another file has (a local action's `action.yml`) stays `ok_basename`. Both
 `why` texts name the rule. A bare name elsewhere that names some file or directory is `ok_basename`,

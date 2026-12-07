@@ -321,7 +321,7 @@ class Scan:
                 return ("fail", f"{c} is a file, not a directory") if is_dir and self.is_file(c) else ("ok", c)
         target = posixpath.normpath(rel).strip("/")
         if "/" not in target:
-            return bare_names.bare(self, file, target, is_dir, cands, tried)
+            return bare_names.bare(self, file, target, is_dir, cands, tried, "/" not in p)
         parent_relative = target.startswith("../")
         paths = [c for c in cands if c != ".." and not c.startswith("../")]
         for c in paths:

@@ -27,16 +27,24 @@ def under_verdict(scan: Scan, under: str | None, name: str) -> tuple[str, str] |
     if not under or "/" in name or any(c in name for c in "*<>{?["):
         return None
     path = posixpath.join(under, name)
+    if sub := scan.submodule_of([path]):
+        return "unresolved", f"inside the submodule {sub}, which this snapshot does not hold"
     if scan.exists(path):
         return "ok", path
     why = f"{under}/ exists but {path} does not; a bare name in a list item under one that names {under}/ is read there"
-    return scan._missing([path], False, why, "fail")
+    return scan._missing(_probes(scan, under, name), False, why, "fail")
 
 
-def bare(scan: Scan, file: str, name: str, is_dir: bool, cands: list[str], tried: str) -> tuple[str, str]:
-    """The verdict of a bare ``name`` that is at none of ``cands``: see :func:`workflow_verdict`, else ``ok_basename`` when some
-    file or directory has the name, else ``unresolved``."""
-    if flow := workflow_verdict(scan, file, name, is_dir):
+def _probes(scan: Scan, directory: str, name: str) -> list[str]:
+    """``name`` in ``directory`` as written and in the directory of the tree it links to, where a ``.gitignore`` may name it."""
+    real = scan._dir_of(directory) or directory
+    return [posixpath.join(directory, name), posixpath.normpath(posixpath.join(real, name))]
+
+
+def bare(scan: Scan, file: str, name: str, is_dir: bool, cands: list[str], tried: str, written_bare: bool) -> tuple[str, str]:
+    """The verdict of a bare ``name`` that is at none of ``cands``: see :func:`workflow_verdict` (only when ``written_bare``: the
+    claim had no ``/`` before it was normalised), else ``ok_basename`` when some file or directory has the name, else ``unresolved``."""
+    if written_bare and (flow := workflow_verdict(scan, file, name, is_dir)):
         return flow
     hits = scan._named(name, is_dir)
     if any(not scan.submodule_of([h]) for h in hits):
@@ -50,25 +58,28 @@ def workflow_verdict(scan: Scan, file: str, name: str, is_dir: bool) -> tuple[st
     if is_dir or not file.startswith(".github/") or not name.endswith((".yml", ".yaml")) or not scan._is_dir(WORKFLOWS.rstrip("/")):
         return None
     path = WORKFLOWS + name
+    if sub := scan.submodule_of([path]):
+        return "unresolved", f"inside the submodule {sub}, which this snapshot does not hold"
     if scan.exists(path):
         return "ok", path
     if scan._named(name, False):
         return None
     why = f"{WORKFLOWS} exists but {path} does not, and no file is named {name}; a bare .yml name in guidance under .github/ is read in {WORKFLOWS}"
-    return scan._missing([path], False, why, "fail")
+    return scan._missing(_probes(scan, WORKFLOWS.rstrip("/"), name), False, why, "fail")
 
 
 def list_dirs(scan: Scan, pieces: Pieces, bases: list[str]) -> dict[int, str]:
     """For each line of a list item nested under one with a code span that names a directory, that directory.
 
     The nearest item above that has a code span decides: its one directory (a span of a directory of the tree, with or
-    without a trailing ``/``), none when it names no directory or two.
+    without a trailing ``/``), none when it names no directory or two. The spans of an item are those of its first line and
+    of the lines that continue it.
     """
     spans: dict[int, list[str]] = {}
     for n, span, _ in pieces.spans:
-        spans.setdefault(n, []).append(span)
+        spans.setdefault(pieces.item_of.get(n, n), []).append(span)
     found: dict[int, str] = {}
-    for n in spans:
+    for n, _, _ in pieces.spans:
         for parent in pieces.parents.get(n, []):
             if parent in spans:
                 dirs = {d for s in spans[parent] if (d := _span_dir(scan, s, bases))}
