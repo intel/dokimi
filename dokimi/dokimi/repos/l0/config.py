@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""A repository's own scan settings, ``.dokimi/scan.toml``, and the baseline of a gate (#851).
+"""A repository's own scan settings, ``.github/dokimi/scan.toml`` or ``.dokimi/scan.toml``, and the baseline of a gate (#851).
 
 The repository owns its noise: names it knows are external go in ``[[ignore]]``, with a reason,
 and no dokimi release is needed to quiet them. A bare identifier the tree lacks is ``unresolved``
@@ -30,14 +30,15 @@ import fnmatch
 import tomllib
 from collections import Counter
 from pathlib import PurePosixPath
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from collections.abc import Iterable
 from typing import Any
 
 from ..source import SourceError
 from .core import is_doc
 
-CONFIG_PATH = ".dokimi/scan.toml"
+CONFIG_PATHS = (".github/dokimi/scan.toml", ".dokimi/scan.toml")  # the lookup order of the repository config (#318)
+CONFIG_PATH = CONFIG_PATHS[1]
 IDENTIFIER_POLICIES = ("unresolved", "fail")
 GITIGNORED_POLICIES = ("unresolved", "ignore")
 DEPENDENCIES_POLICIES = ("unresolved", "ignore")
@@ -63,6 +64,7 @@ class ScanConfig:
     errors: tuple[str, ...] = field(default=())
     gitignored: str = "unresolved"
     dependencies: str = "unresolved"
+    warnings: tuple[str, ...] = field(default=())  # said, never a reason for an incomplete scan
 
 
 def _parse_ignores(raw: Any, source: str, errors: list[str]) -> list[Ignore]:
@@ -118,14 +120,25 @@ def parse_config(text: str, source: str = CONFIG_PATH) -> ScanConfig:
 
 
 def load_config(tree: Any) -> ScanConfig:
-    """``.dokimi/scan.toml`` of the tree, or the defaults when it has none."""
-    if CONFIG_PATH not in set(tree.files()):
+    """The first of :data:`CONFIG_PATHS` the tree lists, or the defaults when it has none.
+
+    One file is read, and its errors are the verdict: a broken first file does not fall back to the second. When the
+    tree lists both, the settings of the second are left out and ``warnings`` says so.
+    """
+    listed = set(tree.files())
+    found = [p for p in CONFIG_PATHS if p in listed]
+    if not found:
         return ScanConfig()
+    path = found[0]
     try:
-        return parse_config(tree.read_text(CONFIG_PATH))
+        config = parse_config(tree.read_text(path), path)
     except (OSError, UnicodeDecodeError, SourceError, RuntimeError) as exc:  # SourceError: a dangling or escaping
         # symlink; RuntimeError: a symlink loop, which Path.resolve() raises before Python 3.13
-        return ScanConfig(source=CONFIG_PATH, errors=(f"{CONFIG_PATH}: {exc}",))
+        config = ScanConfig(source=path, errors=(f"{path}: {exc}",))
+    if len(found) > 1:
+        config = replace(config, warnings=(f"{' and '.join(found)} both exist: {path} is read, "
+                                           f"the settings in {found[1]} are not applied",))
+    return config
 
 
 def apply_config(claims: list[dict[str, Any]], config: ScanConfig, files: Iterable[str] = ()) -> dict[str, Any]:
@@ -136,6 +149,7 @@ def apply_config(claims: list[dict[str, Any]], config: ScanConfig, files: Iterab
     either ``identifiers`` setting and before the ignores, so an ``[[ignore]]`` entry for it matches nothing.
     An ignored claim that is not ``ok`` becomes ``unresolved_ignored``: still listed, never a failure.
     """
+    where = config.source or CONFIG_PATH  # no source: the defaults, which only the identifier hint names
     hits = [0] * len(config.ignore)
     demoted = gitignored_hits = dependencies_hits = 0
     stems = file_stems(list(files))
@@ -154,7 +168,7 @@ def apply_config(claims: list[dict[str, Any]], config: ScanConfig, files: Iterab
                 and NOT_FOUND in str(claim.get("why")):
             claim["status"] = "unresolved_identifier"
             claim["why"] = (f"{claim['why']}; a bare name may be external (an API, a sibling package, a builtin), "
-                            f"so it does not fail unless {CONFIG_PATH} sets identifiers = \"fail\"")
+                            f"so it does not fail unless {where} sets identifiers = \"fail\"")
             demoted += 1
             status = claim["status"]
         if status.startswith("ok"):
@@ -163,25 +177,25 @@ def apply_config(claims: list[dict[str, Any]], config: ScanConfig, files: Iterab
             if rule.matches(claim):
                 hits[i] += 1
                 claim["status"] = "unresolved_ignored"
-                claim["why"] = f"ignored by {CONFIG_PATH} (`{rule.pattern}`: {rule.reason}); was: {claim.get('why')}"
+                claim["why"] = f"ignored by {where} (`{rule.pattern}`: {rule.reason}); was: {claim.get('why')}"
                 break
         else:  # an [[ignore]] entry that matched has the claim already: it counts for one rule only
             if framework and config.gitignored == "ignore" and status == "unresolved" and claim.get("gitignore"):
                 gitignored_hits += 1
                 claim["status"] = "unresolved_ignored"
-                claim["why"] = (f"ignored by {CONFIG_PATH} (`gitignored = \"ignore\"`): {claim['gitignore']}; "
+                claim["why"] = (f"ignored by {where} (`gitignored = \"ignore\"`): {claim['gitignore']}; "
                                 f"was: {claim.get('why')}")
             elif _settled_by_dependency(claim, config, framework, status):
                 dependencies_hits += 1
                 claim["status"] = "unresolved_ignored"
-                claim["why"] = (f"ignored by {CONFIG_PATH} (`dependencies = \"ignore\"`): {claim['dependency']['name']} is a "
+                claim["why"] = (f"ignored by {where} (`dependencies = \"ignore\"`): {claim['dependency']['name']} is a "
                                 f"dependency declared in {claim['dependency']['source']}; was: {claim.get('why')}")
     return {"source": config.source, "identifiers": config.identifiers, "identifiers_demoted": demoted,
             "gitignored": config.gitignored, "gitignored_hits": gitignored_hits,
             "dependencies": config.dependencies, "dependencies_hits": dependencies_hits,
             "ignore": [{"pattern": r.pattern, "kind": r.kind, "reason": r.reason, "hits": n}
                        for r, n in zip(config.ignore, hits, strict=True)],
-            "errors": list(config.errors)}
+            "errors": list(config.errors), "warnings": list(config.warnings)}
 
 
 def _settled_by_dependency(claim: dict[str, Any], config: ScanConfig, framework: bool, status: str) -> bool:

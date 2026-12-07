@@ -171,6 +171,14 @@ def test_the_ignore_policy_settles_each_dependency_claim_and_counts_it(tmp_path,
     assert doc["summary"]["claims"]["ignored"] == 2
 
 
+def test_the_ignore_reason_names_the_scan_toml_that_was_read(tmp_path, capsys):
+    # contract: "a reason that begins `ignored by` and the path of the `scan.toml` read"
+    _, doc = scan(capsys, write_tree(tmp_path, {**TREE, ".github/dokimi/scan.toml": 'dependencies = "ignore"\n'}), None)
+    claim = by_claim(doc["data"])["numpy/random/tests"]
+    assert claim["status"] == "unresolved_ignored"
+    assert claim["why"].startswith('ignored by .github/dokimi/scan.toml (`dependencies = "ignore"`): numpy is a dependency')
+
+
 def test_scan_config_lists_the_setting_with_its_hit_count(tmp_path, capsys):
     # contract: "The `scan_config` block lists `dependencies` and `dependencies_hits`"
     block = _claims(capsys, tmp_path, TREE, 'dependencies = "ignore"\n')["scan_config"]
