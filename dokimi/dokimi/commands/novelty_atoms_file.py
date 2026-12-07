@@ -28,7 +28,16 @@ def warn_unread(spans: list, consequence: str) -> None:
 
 def _capped_sample(saved: dict) -> str | None:
     """How an ``atoms.json`` that predates ``sampled_atom_ids`` holds only its probed atoms:
-    ``"holds"``, ``"may hold"`` (the cap may not have cut any), or ``None``."""
+    ``"holds"``, ``"may hold"`` (the cap may not have cut any), or ``None``.
+
+    Such a file holds only the atoms its run probed. A spread cap (#293) recorded
+    ``extraction.sampled``; a document-order cap before it recorded ``cap`` and an
+    ``extraction.reached`` object, which it wrote only when the cap bound. Even a reach at the
+    input's last span (``report.reach_is_end``) may have cut that reply's later atoms, so it
+    counts too, and so does a file from before ``reached`` (#299) with ``cap`` set and at least
+    ``cap`` atoms, whose cap may have bound. A file this version wrote has the key, ``null``
+    when its cap kept every atom.
+    """
     if "sampled_atom_ids" in saved:
         return None
     extraction = saved.get("extraction") or {}  # an object or absent: the loader checked
