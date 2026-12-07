@@ -118,7 +118,7 @@ def test_skill_reach_a_failed_run_json_exits_1_with_the_reason(monkeypatch, caps
     code, doc = _cli(monkeypatch, capsys, *SKILL_REACH, "--json")
 
     assert code == 1 and doc["status"] == "failed" and doc["reason"] == "the work dir vanished"
-    assert doc["data"] is None and doc["cost"]["priced"] is False
+    assert doc["data"] is None and doc["cost"]["priced"] is None
 
 
 @pytest.mark.parametrize("preflight_cost", [0.03, None])

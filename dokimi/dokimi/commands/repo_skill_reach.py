@@ -130,7 +130,8 @@ def _emit_result(args: argparse.Namespace, payload: dict | None, path: Path | No
     from dokimi import artifacts, cli_output
 
     spend = sum(cost or 0.0 for cost in preflight_costs)
-    calls, priced = len(preflight_costs), False
+    calls = len(preflight_costs)
+    priced = None not in preflight_costs
     if payload is not None:
         scenarios = payload["scenarios"]
         errored = sum(1 for s in scenarios if s["error"])
@@ -139,14 +140,14 @@ def _emit_result(args: argparse.Namespace, payload: dict | None, path: Path | No
         total = payload.get("summary", {}).get("cost_usd")
         spend += sum(row.get("cost_usd") or 0.0 for row in scenarios) if total is None else total
         calls += len(scenarios)
-        priced = all(row.get("cost_usd") is not None for row in scenarios) and None not in preflight_costs
+        priced = priced and all(row.get("cost_usd") is not None for row in scenarios)
     if args.json:
         partial = bool(payload and payload.get("partial"))
         data = artifacts.stamp("skill_discovery", payload) if payload is not None and not partial else payload
         status = "partial" if partial else "failed" if reason is not None else "complete"
         cli_output.emit_leaf(
             SKILL_REACH_KIND, data, status=status,
-            reason=reason, cost=cli_output.cost_of(spent_usd=spend, calls=calls, priced=priced),
+            reason=reason, cost=cli_output.cost_of(spent_usd=spend, calls=calls, priced=priced if calls else None),
             artifacts={"out": str(path)} if path is not None else None,
         )
     if reason is not None:

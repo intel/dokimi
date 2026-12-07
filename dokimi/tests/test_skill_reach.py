@@ -906,6 +906,38 @@ def test_cli_json_cost_includes_the_sign_in_preflight(tmp_path, monkeypatch, cap
     assert doc["data"]["summary"]["cost_usd"] == pytest.approx(0.001)
 
 
+@pytest.mark.parametrize(("mode", "cost", "priced"), [("ok", 0.003, True), ("preflight-nocost", 0.0, False)])
+def test_cli_json_keeps_preflight_pricing_when_trace_directory_creation_fails(
+        tmp_path, monkeypatch, capsys, mode, cost, priced):
+    from dokimi import cli
+
+    profile = _profile(tmp_path)
+    out = tmp_path / "out"
+    out.mkdir()
+    real_mkdir = Path.mkdir
+
+    def mkdir(path, *args, **kwargs):
+        if path == out / "skill-traces":
+            raise PermissionError("trace directory creation refused")
+        return real_mkdir(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "mkdir", mkdir)
+    monkeypatch.setenv("FAKE_MODE", mode)
+    monkeypatch.setenv("DOKIMI_NO_PREFLIGHT", "0")
+    monkeypatch.setattr(sys, "argv", [
+        "dokimi", "repo", "skill-reach", "--model", "m", "--harness", str(profile),
+        "--out-dir", str(out), "--work-dir", str(tmp_path), "--only", "project-client", "--json",
+    ])
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+    assert exc.value.code == 1
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["status"] == "failed" and doc["data"] is None
+    assert doc["reason"] == "trace directory creation refused"
+    assert doc["cost"]["calls"] == 1 and doc["cost"]["priced"] is priced
+    assert doc["cost"]["spent_usd"] == pytest.approx(cost)
+
+
 @pytest.mark.parametrize("suffix", ["stdout", "events.jsonl"])
 def test_cli_json_keeps_scenario_and_cost_when_a_trace_cannot_be_written(tmp_path, monkeypatch, capsys, suffix):
     from dokimi import cli
