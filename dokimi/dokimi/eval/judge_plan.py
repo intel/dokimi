@@ -4,10 +4,9 @@
 """The paid calls of the judge leaves, planned with no judge client: ``--dry-run`` and the ``--max-usd`` refusal
 for ``eval score pointwise``, ``eval judge wording`` and ``eval judge validate``.
 
-The plan runs the same pair building and scoring loop the run runs (``build_validity_pairs``, ``evaluate_pairs``,
-``judge_prompt``, ``judged_sides``), with a recording scorer where the judge would be. So the call count is the
-count the run makes on its first pass, and each prompt is the text the judge would be sent. The judge is not built:
-its constructor builds a model client, and a plan must make none.
+Validity and wording run ``build_validity_pairs`` and ``evaluate_pairs`` with a recording scorer. Pointwise
+builds its own list of prompts using the scorer's side selection (``judged_sides``) and the same prompt
+formatters. The judge is not built: its constructor builds a model client, and a plan must make none.
 """
 
 from __future__ import annotations
