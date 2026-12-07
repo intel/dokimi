@@ -223,8 +223,10 @@ def _claim_finding(claim: dict, severity: str) -> dict:
 
 
 def scan_subjects(payload: dict, manifest_source: tuple[str, ...] | None = None,
-                  tree_files: Iterable[str] = ()) -> list[dict]:
-    """One report-only subject per guidance file; a failing claim is a `warn` finding at its file and line.
+                  tree_files: Iterable[str] = (), verdict: str | None = None) -> list[dict]:
+    """One subject per guidance file, report-only (`verdict` null) unless a passed gate gives `verdict` `pass`.
+
+    A failing claim is a `warn` finding at its file and line.
 
     Every scan warning is a `warn` finding `scan-warning` of one more subject, last, named by the manifest `id`: it exists
     only when the scan has a warning, guidance file or not, and each finding is at the file its warning is about.
@@ -253,8 +255,9 @@ def scan_subjects(payload: dict, manifest_source: tuple[str, ...] | None = None,
     named = sorted(set(files) | set(tree_files), key=len, reverse=True)
     warned = [finding("warn", "scan-warning", str(w), _warning_file(payload, str(w), manifest, named))
               for w in payload.get("warnings") or []]
-    return [{"subject": f, "verdict": None, "findings": by_file.get(f, [])} for f in names] + (
-        [{"subject": str((payload.get("repo") or {}).get("id") or "repository"), "verdict": None, "findings": warned}]
+    return [{"subject": f, "verdict": verdict, "findings": by_file.get(f, [])} for f in names] + (
+        [{"subject": str((payload.get("repo") or {}).get("id") or "repository"), "verdict": verdict,
+          "findings": warned}]
         if warned else [])
 
 
