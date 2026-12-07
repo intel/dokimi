@@ -28,7 +28,17 @@ def test_load_ledger_refuses_a_deeply_nested_ledger_naming_it(tmp_path):
     path = _deep(tmp_path, "ledger.json")
     with pytest.raises(LedgerError) as exc:
         load_ledger(path)
-    assert "cannot read the ledger" in str(exc.value) and str(path) in str(exc.value)
+    assert str(exc.value).startswith(f"ledger: {path} is not valid JSON")
+
+
+def test_load_ledger_reports_a_missing_file_once(tmp_path):
+    from dokimi.repos.ledger import LedgerError, load_ledger
+
+    path = tmp_path / "missing.json"
+    with pytest.raises(LedgerError) as exc:
+        load_ledger(path)
+    assert str(exc.value).startswith(f"ledger: cannot read {path}:")
+    assert str(exc.value).count("cannot read") == 1
 
 
 def test_repo_compare_ledger_deeply_nested_exits_2_naming_it(tmp_path, monkeypatch, capsys):
@@ -41,7 +51,7 @@ def test_repo_compare_ledger_deeply_nested_exits_2_naming_it(tmp_path, monkeypat
     with refusal() as outcome:
         args.func(args)
     assert outcome.code == 2
-    assert f"cannot read the ledger: {path} is not valid JSON" in outcome.err and "Traceback" not in outcome.err
+    assert f"ledger: {path} is not valid JSON" in outcome.err and "Traceback" not in outcome.err
 
 
 def test_batch_stamp_reads_a_deeply_nested_stamp_as_no_stamp(tmp_path):
