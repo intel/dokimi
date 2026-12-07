@@ -94,6 +94,16 @@ def test_run_isolates_the_agent_and_grades_each_cell(setup, capsys):
     assert raw["model_resolved"] == ["m-1"] and summary["model_mismatch"] == {}
 
 
+def test_repo_run_forwards_the_container_options_to_its_runner(setup, monkeypatch):
+    def runner_factory(docker, *, name_prefix, cpus):
+        assert docker == "docker" and name_prefix == "ci-probe" and cpus == 2.5
+        return setup["runner"]
+
+    monkeypatch.setattr("dokimi.repos.container.DockerRunner", runner_factory)
+    _run(setup, "--arm", "guidance:raw", "--task", "fix_add", "--container-prefix", "ci-probe", "--cpus", "2.5")
+    assert setup["runner"].specs
+
+
 def test_cpu_cap_is_in_the_batch_pin_and_each_cell(setup):
     setup["runner"].cpus = 2.5
     _run(setup, "--arm", "guidance:raw", "--task", "fix_add", "--cpus", "2.5")

@@ -47,7 +47,7 @@ def test_a_container_prefix_docker_would_refuse_is_refused(prefix):
     ["repo", "run", "/x", "--arm", "guidance:raw", "--model", "m", "--name", "b"],
     ["eval", "check", "/x"],
 ])
-def test_run_and_tasks_check_take_both_options(command):
+def test_run_and_eval_check_take_both_options(command):
     args = build_parser().parse_args([*command, "--container-prefix", "ab-ci", "--cpus", "2.5"])
     assert args.container_prefix == "ab-ci" and args.cpus == 2.5
 
@@ -66,3 +66,17 @@ def test_eval_check_refuses_a_bad_limit_at_parse_time(cpus, tmp_path, capsys):
     assert exc.value.code == 2
     assert "--cpus" in capsys.readouterr().err
     assert not out.exists()
+
+
+@pytest.mark.parametrize("name, prefix", [("dokimi-cell-grade-1", "ab-ci-cell-grade-1"), (None, "ab-ci-session-")])
+def test_session_uses_the_prefix_for_start_and_cleanup(name, prefix, tmp_path):
+    fake = process.FakeRunner()
+    docker = DockerRunner(runner=fake, name_prefix="ab-ci", cpus=0.5)
+    spec = ContainerSpec(image="img", argv=["true"], name=name)
+    with docker.session(spec, stdout=tmp_path / "o", stderr=tmp_path / "e"):
+        pass
+    start, kill = fake.calls
+    actual = _name_of(list(start.argv))
+    assert actual.startswith(prefix)
+    assert start.argv[start.argv.index("--cpus") + 1] == "0.5"
+    assert kill.argv[-1] == actual
