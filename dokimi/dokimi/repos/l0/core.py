@@ -23,6 +23,8 @@ from ..shell_split import substitution_end
 from ..source import GitTree, RepoTree, SourceError
 from . import branches, braces, own_repo, workflows
 from .config_paths import config_fail
+from .claim import Claim
+from .dependencies import PYPROJECT, declared, found_in, note_of
 from .gitignore import IGNORES_IT, GitIgnore, Rule, rule_of
 from .held import held_dirs
 from .identifiers import is_identifier
@@ -101,25 +103,6 @@ def is_doc(path: str) -> bool:
     if name == "CMakeLists.txt" or name.startswith("requirements"):
         return False
     return path.lower().endswith(DOC_SUFFIXES)
-
-
-@dataclass
-class Claim:
-    file: str
-    line: int
-    kind: str
-    claim: str
-    status: str
-    why: str
-    ctx: str = ""
-    gitignore: str = ""  # the rule that made it unresolved, as `.gitignore:1 (`.asv/`)`; empty when none did
-
-    def to_dict(self) -> dict[str, Any]:
-        out = {"file": self.file, "line": self.line, "kind": self.kind, "claim": self.claim,
-               "status": self.status, "why": self.why, "ctx": self.ctx[:200]}
-        if self.gitignore:
-            out["gitignore"] = self.gitignore
-        return out
 
 
 @dataclass
@@ -272,7 +255,9 @@ class Scan:
         return link[0] if link else None
 
     def add(self, file: str, line: int, kind: str, claim: str, status: str, why: str, ctx: str = "") -> None:
-        self.claims.append(Claim(file, line, kind, claim, status, why, ctx.strip(), rule_of(self.cached("gitignored", dict), why)))
+        deps = self.cached("dependencied", dict)  # a brace claim puts its alternative before the reason: `a: why`
+        dep = deps.get(why) or deps.get(why.partition(": ")[2])
+        self.claims.append(Claim(file, line, kind, claim, status, why, ctx.strip(), rule_of(self.cached("gitignored", dict), why), dep))
 
     # ---------- generic checks ----------
     def resolve_path(self, file: str, raw: str, *, prose: bool = False, alt: bool = False) -> tuple[str, str] | None:
@@ -335,7 +320,15 @@ class Scan:
                                           if x.endswith("/" + target)]
         if hits:
             return "ok_suffix", f"below a directory the text does not name; {len(hits)} match(es), e.g. {hits[0]}"
-        return self._missing(paths, is_dir, tried + self._unread_note(p, cands), "unresolved")
+        return self._unplaced(target, paths, is_dir, tried + self._unread_note(p, cands))
+
+    def _unplaced(self, target: str, paths: list[str], is_dir: bool, why: str) -> tuple[str, str]:
+        """``unresolved`` for a path the tree lacks; the reason names the declared dependency its first part is, if no ``.gitignore`` rule does."""
+        status, reason = self._missing(paths, is_dir, why, "unresolved")
+        if reason != why or not (dep := found_in(self.cached("declared", lambda: declared(self.text(PYPROJECT))), target, paths, self.exists)):
+            return status, reason
+        self.cached("dependencied", dict)[note := f"{why}; {note_of(dep)}"] = dep
+        return status, note
 
     def _named(self, name: str, is_dir: bool) -> list[str]:
         """The files and directories called ``name``; only the directories (or links to one) if ``is_dir``."""

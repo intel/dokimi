@@ -1,0 +1,8 @@
+<!--
+Copyright (C) 2026 Intel Corporation
+SPDX-License-Identifier: Apache-2.0
+-->
+
+### Added
+
+- **`repo scan` says that an unresolved path starts with a dependency `pyproject.toml` declares** — `numpy/random/tests` in a repository that lists `numpy` in `[project].dependencies`, `[project.optional-dependencies]` or `[build-system].requires` stays `unresolved`, with a reason that names the dependency and the table, and a `dependency` field in the claim. `dependencies = "ignore"` in `.dokimi/scan.toml` counts such claims as ignored, without an `[[ignore]]` entry per path; the default `"unresolved"` keeps today's counts. An import name that differs from its distribution name (`sklearn` for `scikit-learn`) keeps today's reason.

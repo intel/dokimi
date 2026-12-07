@@ -2118,7 +2118,20 @@ the name of any rule (`_skbuild`), which says nothing about the glob. The probe
 tries a few names, not every name the glob matches. `.git/info/exclude` and
 `core.excludesFile` belong to a clone, not the tree,
 and are not read. `gitignored = "ignore"` in `.dokimi/scan.toml` counts such a claim as ignored (see the
-`scan.toml` entry below); the default keeps it `unresolved`. `ok_suffix`
+`scan.toml` entry below); the default keeps it `unresolved`. A path no `.gitignore` rule ignores whose
+first part names no file or directory of the tree (at any base it is tried from) and is a project that
+`pyproject.toml` at the root of the tree declares stays `unresolved`, and its reason ends with `numpy is a dependency declared in
+pyproject.toml ([project].dependencies), so this is likely a path in that package`; the claim carries
+`dependency` (`name` as the file writes it, `source`, `table`) in the report, only when set. The tables read are
+`[project].dependencies`, each list of `[project.optional-dependencies]` (`[project.optional-dependencies].<extra>`)
+and `[build-system].requires`, in that order, and the first that lists the name is the one named. The name of a
+requirement is read as PEP 508 words it, before extras, a version, a marker or a url, and both names are compared as
+PEP 503 normalizes a project name (lower case, each run of `-`, `_` and `.` as one `-`). A `pyproject.toml` that is
+missing, unreadable, not TOML or of the wrong shape, and a requirement that is no name, are skipped, and the path keeps the
+reason of any other unresolved path. An import name that differs from its distribution name (`sklearn` for `scikit-learn`,
+`yaml` for `PyYAML`) does not match, and its paths keep that reason; nothing maps the names. A path whose first part is a
+directory or file of the tree is judged as any other path. A path a `.gitignore` rule made `unresolved` keeps that
+reason and has no `dependency`. `dependencies = "ignore"` in `.dokimi/scan.toml` counts such a claim as ignored. `ok_suffix`
 and `ok_basename` resolve a path but cannot see it renamed, which then reads as
 `unresolved`; guidance the gate must protect names its paths from the repository
 root. A bare name
@@ -2335,6 +2348,11 @@ the repository cannot fix:
   `identifiers`. Opting in accepts one loss: a rule that is not anchored, such as `.asv/`, matches at every
   directory the scan tries, so a wrong base directory is accepted too; an anchored rule such as
   `doc/reference/generated/` does not match a misspelled path, which keeps its own status.
+  `dependencies = "unresolved"` (the default) leaves a path that starts with a declared dependency `unresolved`, with the note;
+  `dependencies = "ignore"` makes each such claim `unresolved_ignored`, with a reason that begins `ignored by .dokimi/scan.toml`,
+  names the dependency and `pyproject.toml`, and ends with `was:` and the earlier reason. The `scan_config` block lists
+  `dependencies` and `dependencies_hits`. An `[[ignore]]` entry that also matches a claim is applied first, and a claim counts for
+  that rule only. A `fail` claim is not touched, and any other value is an error, as for `identifiers`.
 - `--baseline FILE` reads an earlier report (`--out`, or the `--json` document); `--baseline baseline:NAME` reads the
   `repo_readiness.v1` report of the run a [runs baseline](runs.md#reading-a-baseline-baselinename) points to. A `fail` claim that
   report also fails, matched by file, kind and text and not by line, is `baselined` (once per claim the baseline holds), and the gate
