@@ -10,7 +10,9 @@ import pytest
 from dokimi.artifacts import ArtifactValidationError, validate_artifact
 from dokimi.eval.arms_checkpoint import checkpoint_setup, fingerprint
 from dokimi.files import InputError
-from dokimi.treatments.arms import BaselineTreatment, DocTreatment
+from dokimi.skills import load_skill
+from dokimi.treatments.arms import BaselineTreatment, DocTreatment, SkillAgentTreatment
+from dokimi.treatments.tools import ViewSkillTool
 
 
 @pytest.mark.parametrize("session_turns, message", [(2, "session runs cannot be resumed"), (None, "cannot be fingerprinted")])
@@ -40,6 +42,25 @@ def test_answer_identity_ignores_judge_and_report_settings():
     questions = [{"id": "q1", "question": "How do I call this API?"}]
     assert fingerprint(config, arms, questions) == fingerprint(config | changed, arms, questions)
     assert fingerprint(config, arms, questions) != fingerprint(config | {"judge_context": "baseline"}, arms, questions)
+
+
+def test_skill_identity_and_tool_ignore_git_metadata(tmp_path):
+    config = {"session_turns": None, "model": "gpt-4o", "provider": "openai"}
+    questions = [{"id": "q1", "question": "How do I call this API?"}]
+    (tmp_path / "SKILL.md").write_text("---\nname: skill\ndescription: Demo\n---\nRead references.\n", encoding="utf-8")
+    resource = tmp_path / "reference.md"
+    resource.write_text("reference\n", encoding="utf-8")
+    before = fingerprint(config, [SkillAgentTreatment(load_skill(tmp_path))], questions)
+
+    metadata = tmp_path / ".git"
+    metadata.mkdir()
+    (metadata / "index").write_bytes(b"new index")
+    (metadata / "internal.md").write_text("not skill content", encoding="utf-8")
+    skill = load_skill(tmp_path)
+
+    assert fingerprint(config, [SkillAgentTreatment(skill)], questions) == before
+    assert skill.resources == [resource]
+    assert "outside the skill directory" in ViewSkillTool(skill).call(file=".git/internal.md")
 
 
 @pytest.mark.parametrize("count, identity", [

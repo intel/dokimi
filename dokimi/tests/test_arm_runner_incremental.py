@@ -383,7 +383,7 @@ def test_resume_uses_complete_answers_in_input_order(resumable_skill_run, tmp_pa
     checkpoint.write_text(json.dumps(payload), encoding="utf-8")
     original_bytes = checkpoint.read_bytes()
 
-    _run([*args, "--resume-from", str(checkpoint), "--concurrency", "3"])
+    _run([*args, "--resume-from", str(checkpoint), "--concurrency", "3", "--judge-model", "other-judge"])
 
     result = load_artifact("arms", tmp_path / "arms.json")
     assert result["resumed_questions"] == int(complete)
@@ -415,10 +415,11 @@ def test_resume_refuses_incompatible_checkpoints_before_answers(resumable_skill_
     args, checkpoint, resource, calls, agent_calls, _ = resumable_skill_run
     if changed == "model":
         args.extend(["--model", "gpt-4o"])
-    if changed == "route":
-        monkeypatch.setattr("dokimi.eval.arms_checkpoint.resolve_model", lambda model, provider: "new-route")
-    if changed == "commit":
-        monkeypatch.setattr("dokimi.eval.arms_checkpoint.dokimi_commit", lambda: "0" * 40, raising=False)
+    changed_lookup = {"route": ("resolve_model", lambda model, provider: "new-route"),
+                      "commit": ("dokimi_commit", lambda: "0" * 40)}
+    if changed in changed_lookup:
+        name, lookup = changed_lookup[changed]
+        monkeypatch.setattr(f"dokimi.eval.arms_checkpoint.{name}", lookup)
     if changed == "list":
         checkpoint.write_text("[]", encoding="utf-8")
     if changed == "question":
@@ -442,27 +443,6 @@ def test_resume_refuses_incompatible_checkpoints_before_answers(resumable_skill_
         _run([*args, "--resume-from", str(checkpoint)])
     assert calls == agent_calls == []
     assert checkpoint.read_bytes() == before
-
-
-def test_resume_ignores_skill_git_metadata_and_can_use_another_judge(resumable_skill_run, tmp_path):
-    from dokimi.skills import load_skill
-    from dokimi.treatments.tools import ViewSkillTool
-
-    args, checkpoint, resource, calls, agent_calls, judged = resumable_skill_run
-    metadata = resource.parent / ".git"
-    metadata.mkdir()
-    (metadata / "index").write_bytes(b"new index")
-    (metadata / "internal.md").write_text("not skill content", encoding="utf-8")
-    skill = load_skill(resource.parent)
-    assert skill.resources == [resource]
-    assert "outside the skill directory" in ViewSkillTool(skill).call(file=".git/internal.md")
-
-    _run([*args, "--resume-from", str(checkpoint), "--judge-model", "other-judge", "--correction", "bh"])
-
-    result = load_artifact("arms", tmp_path / "arms.json")
-    assert result["resumed_questions"] == 2
-    assert len(calls) == len(agent_calls) == 2
-    assert len(judged) == 8
 
 
 def test_resume_refuses_an_edited_profile_before_answers(tmp_path, monkeypatch):
