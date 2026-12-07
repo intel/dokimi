@@ -58,7 +58,8 @@ def reference(text: str) -> dict[str, Any]:
 def _add_block(ref: dict[str, Any], lines: list[str], tok: Any, inner: str) -> None:
     lo, hi = tok.map
     if tok.type == "fence":
-        body = range(lo + 1, lo + 1 + tok.content.count("\n"))
+        # the content of a fence that ends with a text with no final newline has no newline after its last line
+        body = range(lo + 1, lo + 1 + tok.content.count("\n") + bool(tok.content) * (not tok.content.endswith("\n")))
         ref["code_any"].update(range(lo, hi))
         ref["fence_content"].update(body)
         ref["code"] |= _code_lines(lines, body)
