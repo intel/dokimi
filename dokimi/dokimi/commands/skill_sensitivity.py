@@ -38,12 +38,13 @@ def cmd_skill_sensitivity(args: argparse.Namespace) -> None:
     except SystemExit as stop:
         _emit(args, state, stop)
         raise
-    except (OSError, InputError) as exc:
+    except Exception as exc:
         if "selector" in state:
             cost = cli_output.cost_from_spend(state["selector"].spend(), cap_usd=args.max_usd)
-            cli_output.emit(cli_output.write_failure_document(
-                "skill sensitivity", exc, cost, help_argv=getattr(args, "_leaf_help_argv", None),
-                subjects=[{"subject": args.artifact, "verdict": None}]))
+            if cost["calls"]:
+                cli_output.emit(cli_output.write_failure_document(
+                    "skill sensitivity", exc, cost, help_argv=getattr(args, "_leaf_help_argv", None),
+                    subjects=[{"subject": args.artifact, "verdict": None}]))
         raise
     _emit(args, state, None)
 

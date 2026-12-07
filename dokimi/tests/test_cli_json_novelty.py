@@ -500,8 +500,8 @@ def test_analyze_keeps_known_subtotal_before_an_unpriced_call(capsys):
     assert doc["cost"]["priced"] is False and doc["cost"]["remaining_usd"] is None
 
 
-@pytest.mark.parametrize("save_fails", [False, True])
-def test_sensitivity_keeps_the_known_subtotal(tmp_path, monkeypatch, capsys, save_fails):
+@pytest.mark.parametrize("save_error", [None, OSError, RuntimeError])
+def test_sensitivity_keeps_the_known_subtotal(tmp_path, monkeypatch, capsys, save_error):
     from dokimi import llm
     from dokimi.commands import skill_sensitivity
     from dokimi.metrics.usage import UsageRecord
@@ -515,9 +515,9 @@ def test_sensitivity_keeps_the_known_subtotal(tmp_path, monkeypatch, capsys, sav
 
     usage = iter([UsageRecord(cost_usd=0.02), None])
     monkeypatch.setattr(llm, "llm_call_with_usage", lambda *_args, **_kwargs: ('{"pick": 1}', next(usage)))
-    if save_fails:
+    if save_error:
         def disk_full(*_args):
-            raise OSError("disk full")
+            raise save_error("writer stopped")
         monkeypatch.setattr(skill_sensitivity, "save_result", disk_full)
     queries = tmp_path / "queries.json"
     queries.write_text(json.dumps(["speed up my loop"]), encoding="utf-8")
@@ -528,8 +528,9 @@ def test_sensitivity_keeps_the_known_subtotal(tmp_path, monkeypatch, capsys, sav
 
     assert doc["cost"]["calls"] == 2 and doc["cost"]["spent_usd"] == 0.02
     assert doc["cost"]["priced"] is False and doc["cost"]["remaining_usd"] is None
-    if save_fails:
+    if save_error:
         assert code == 5 and doc["error"]["code"] == "infra" and doc["artifacts"] is None
+        assert doc["error"]["message"].endswith("writer stopped")
         assert not out.exists()
     else:
         assert code == 0 and doc["status"] == "complete" and doc["artifacts"] == {"out": str(out)}
