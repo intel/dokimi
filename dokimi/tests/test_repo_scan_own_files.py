@@ -55,6 +55,15 @@ def test_an_ignore_with_a_literal_name_matches_its_claim(tmp_path, capsys):
     assert data["scan_config"]["ignore"][0]["hits"] == 1
 
 
+def test_the_github_scan_toml_is_not_read_as_code_but_another_file_beside_it_is(tmp_path, capsys):
+    # contract: the identifier check leaves out `.github/dokimi/scan.toml`, "that file alone"
+    ignore = '[[ignore]]\npattern = "sibling_pkg"\nkind = "identifier"\nreason = "a sibling package"\n'
+    root = _write(tmp_path / "repo", {**TREE, ".github/dokimi/scan.toml": ignore, ".github/dokimi/notes.yaml": "old_helper: 1\n"})
+    data = _scan(capsys, root)
+    assert _status(data, "sibling_pkg") == "unresolved_ignored"
+    assert _status(data, "old_helper") == "ok"
+
+
 def test_a_baseline_elsewhere_in_the_tree_does_not_resolve_its_claims(tmp_path, capsys):
     root = _tree(tmp_path, FAIL)
     _scan(capsys, root, "--out", str(root / "reports/base.json"))
