@@ -174,9 +174,9 @@ def _prepare(ctx: EvalContext, task: Task, rd: Path) -> None:
     meta = prepare_workspace(ctx.git_dir, ctx.manifest, task, "guidance:raw", rd, base_git_dir=ctx.git_dir_for(task.id))
     meta.update(harness="none", harness_version=None, model="none", rep=0)
     for name, data in (("meta.json", meta), ("task.json", task.raw)):
-        (rd / name).write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
-    (rd / "answer.txt").write_text("", encoding="utf-8")
-    (rd / "events.jsonl").write_text("", encoding="utf-8")
+        (rd / name).write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8", errors="replace")
+    (rd / "answer.txt").write_text("", encoding="utf-8", errors="replace")
+    (rd / "events.jsonl").write_text("", encoding="utf-8", errors="replace")
 
 
 def _missing_listed(rd: Path) -> list[str]:
@@ -248,5 +248,5 @@ def run_check(ctx: EvalContext, tasks: list[Task], work_dir: Path, warm: bool = 
     with ThreadPoolExecutor(max(1, jobs)) as pool:
         results = list(pool.map(one, tasks))
     (work_dir / "check.json").write_text(json.dumps({"warm": warm, "host": host, "tasks": results}, indent=1)
-                                         + "\n", encoding="utf-8")
+                                         + "\n", encoding="utf-8", errors="replace")
     return results

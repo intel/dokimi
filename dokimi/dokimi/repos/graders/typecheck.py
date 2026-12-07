@@ -17,6 +17,7 @@ time; mypy is imported by :func:`grade` and must be importable by the image's ``
 from __future__ import annotations
 
 import ast
+import gc
 import importlib.metadata
 import importlib.util
 import io
@@ -317,6 +318,9 @@ def grade(task: dict[str, Any], task_dir: Path, answer: str, run_dir: Path | Non
         cache = tempfile.mkdtemp(prefix="dokimi-mypy-")
         neutral = tempfile.mkdtemp(prefix="dokimi-mypy-cfg-")
         limit = sys.getrecursionlimit()  # mypy's main raises it for the whole process
+        # mypy also sets gc.set_threshold(200000, ...) and, on its first build, disables gc until the graph loads (a
+        # blocking error leaves it off): both are restored, and mypy's garbage is collected
+        thresholds, collecting = gc.get_threshold(), gc.isenabled()
         # mypy reads MYPYPATH ahead of mypy_path, so an externally supplied stub directory could stand in for a
         # module the image lacks: it is out of the run, and restored afterwards.
         mypypath = os.environ.pop("MYPYPATH", None)
@@ -328,7 +332,7 @@ def grade(task: dict[str, Any], task_dir: Path, answer: str, run_dir: Path | Non
             if bad:  # mypy splits mypy_path on , and :, so such a root would be read as two
                 raise ValueError(f"a source root has , or : in its name, which mypy_path cannot hold: {bad[0]}")
             config = Path(neutral, "mypy.ini")
-            config.write_text(f"[mypy]\nmypy_path = {':'.join(str(r) for r in roots)}\n", encoding="utf-8")
+            config.write_text(f"[mypy]\nmypy_path = {':'.join(str(r) for r in roots)}\n", encoding="utf-8", errors="strict")
             # plain lines: the image's MYPY_FORCE_COLOR would put escapes around the file name and the marker
             stdout, stderr, status = api.run(["--no-incremental", "--no-color-output", f"--cache-dir={cache}",
                                               f"--config-file={config}", "--explicit-package-bases",
@@ -338,6 +342,9 @@ def grade(task: dict[str, Any], task_dir: Path, answer: str, run_dir: Path | Non
                                               *[str(workspace / p) for p in present]])
         finally:
             sys.setrecursionlimit(limit)
+            gc.set_threshold(*thresholds)
+            (gc.enable if collecting else gc.disable)()
+            gc.collect()
             if mypypath is not None:
                 os.environ["MYPYPATH"] = mypypath
             shutil.rmtree(cache, ignore_errors=True)

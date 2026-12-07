@@ -11,8 +11,10 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from dokimi.artifacts import save_artifact
-from dokimi.llm import llm_call
+from dokimi.llm import llm_call_with_usage
 from dokimi.defaults import DEFAULT_GENERATOR_MODEL, DEFAULT_GENERATOR_PROVIDER
+from dokimi.questions.metered import MeteredCalls
+from dokimi.spend import SpendCap
 
 logger = logging.getLogger(__name__)
 
@@ -74,22 +76,37 @@ def _classification(question: str, data: Dict[str, Any]) -> QuestionClassificati
 
 
 class QuestionQualityAnalyzer:
-    """Classify questions by difficulty and triviality using an LLM judge."""
+    """Classify questions by difficulty and triviality using an LLM judge.
+
+    ``cap`` is the run's ``--max-usd`` limit, checked before each call; ``spend`` sums the calls' usage.
+    """
 
     def __init__(
         self,
         model: str = DEFAULT_GENERATOR_MODEL,
         provider: str = DEFAULT_GENERATOR_PROVIDER,
         concurrency: int = 5,
+        cap: Optional[SpendCap] = None,
     ):
         self.model = model
         self.provider = provider
         self.concurrency = concurrency
+        self.cap = cap
+        self._meter = MeteredCalls(model, provider, cap)
+        self.spend = self._meter.spend
+
+    def _call(self, prompt: str) -> str:
+        """One metered model call: the cap is checked before it and the call's usage recorded after it."""
+        return self._meter(prompt, llm_call_with_usage)
+
+    def classify_prompts(self, questions: List[str], library_name: str) -> List[str]:
+        """The classification prompt for each question, built without a client (what a dry run prices)."""
+        return [CLASSIFY_PROMPT.format(library_name=library_name, question=q) for q in questions]
 
     def classify_question(self, question: str, library_name: str) -> QuestionClassification:
         prompt = CLASSIFY_PROMPT.format(library_name=library_name, question=question)
         try:
-            raw = llm_call(prompt, model=self.model, provider=self.provider)
+            raw = self._call(prompt)
             from dokimi.llm import extract_json_object
             return _classification(question, extract_json_object(raw))
         except Exception as exc:  # noqa: BLE001 - logged; a default classification

@@ -92,6 +92,7 @@ GOLDEN_META_KEYS = [
     "harness",
     "harness_version",
     "host",
+    "isolation",
     "model",
     "model_resolved",
     "patches",

@@ -960,3 +960,20 @@ def test_the_guide_puts_the_sweep_shares_on_the_line_the_summary_prints_them():
     bullet = re.search(r"- \*\*Summary\.\*\*(.*?)\n- \*\*", text, re.S).group(1)
     assert "first line" in bullet and "second line" in bullet
     assert bullet.index("first line") < bullet.index("count") < bullet.index("second line") < bullet.index("k0.lenient")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a directory name that is not UTF-8 needs a POSIX file system")
+def test_a_skill_directory_whose_name_is_not_utf8_gets_an_output_directory(tmp_path):
+    from dokimi.commands.catalog_novelty import _dirname
+
+    assert _dirname("accel-tuning") == "accel-tuning-101d2518"  # the value main gives: no valid name moves
+    assert _dirname("a\udcff") == "a-d76edf05"
+    root = tmp_path / "catalog"
+    bad = Path(os.fsdecode(os.fsencode(root) + b"/a\xff"))
+    bad.mkdir(parents=True)
+    (bad / "SKILL.md").write_text(SKILL.replace("accel-tuning", "s"), encoding="utf-8")
+    out = tmp_path / "out"
+    _sweep(root, out, "--max-usd", "5")
+    assert [r["status"] for r in _rows(out / "sweep.jsonl")] == ["ok"]
+    assert (out / _dirname("a\udcff") / "novelty.json").is_file()
+    assert "a?" in (out / _dirname("a\udcff") / "novelty.md").read_text(encoding="utf-8")

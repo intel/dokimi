@@ -12,8 +12,9 @@ import pytest
 
 from dokimi.files import InputError
 from dokimi.cli import build_parser
+from tests import deep_yaml
 
-_DEEP_FRONTMATTER = b"---\nname: " + b"[" * 100000 + b"\n---\nbody\n"
+_DEEP_FRONTMATTER = b"---\nname: " + deep_yaml.OPEN.encode() + b"\n---\nbody\n"
 
 
 def _write_skill(root: Path, name: str) -> None:
@@ -330,7 +331,7 @@ def test_catalog_scan_reads_a_null_or_missing_suites_manifest_list_as_empty(tmp_
 
 
 def test_catalog_scan_reports_clean_error_on_deeply_nested_skills_manifest(tmp_path):
-    (tmp_path / "skills.yaml").write_text("[" * 200000, encoding="utf-8")
+    (tmp_path / "skills.yaml").write_text(deep_yaml.OPEN, encoding="utf-8")
 
     args = build_parser().parse_args(["catalog", "check", "--root", str(tmp_path), "--kind", "skills"])
     with pytest.raises(InputError) as exc_info:

@@ -176,6 +176,7 @@ label_host: false                         # optional: true runs a task the host 
 Rules:
 
 - Every path is relative to the repository root.
+- A glob of `guidance.globs`, `guidance.also_scan` and `useful.edit` is matched by `match_glob`: `*` and `?` stay inside one path segment, `**/` matches zero or more directories, and a `{a,b}` brace lists alternatives (`**/{AGENTS,CLAUDE}.md`, `src/a.{h,cpp}`; a nested brace and an empty alternative `a{,b}` too). A brace with no comma (`{b}`) or no closing `}` is literal. A glob that would spell more than 16 alternatives reads each such brace as `*`.
 - `eval_dir`, `tasks` and `entry_points` come together or not at all. Without them the
   manifest is *guidance-only*: `scan` and `reach` run on it and `validate` checks its
   globs, while `eval check` and `run` refuse it. `image` and `explore_tasks` need
@@ -291,8 +292,11 @@ The schema is `dokimi/schemas/suite_manifest.v1.json`; an example is
 
 The framework interprets the **core** and **workspace** keys. Every other key
 belongs to the repository's grader and is passed through unread, except `grader`, which the framework reads to tell a `dokimi:` name (§4.5) from a repository's.
-`eval check --schema-only` reports a `task.json` that is not valid JSON, not a JSON object, or cannot be
-read (a link that loops, names a directory or nothing, or leaves the repository, in a tree or at `<dir>@rev`) as an `error:` line, and exits 1.
+`eval check --schema-only` reports a `task.json` that is not valid JSON, not a JSON
+object, or cannot be read (a link that loops, names a directory or nothing, or
+leaves the repository, in a tree or at `<dir>@rev`) as an `error:` line, and exits 1.
+`repo run` also refuses task paths that escape the exported eval tree; an unrelated
+dangling task link does not block a run that selects other tasks.
 
 | Key | Required | Read by | Meaning |
 |---|---|---|---|
@@ -1358,7 +1362,8 @@ malformed source, an unpinned remote, a local source that is not a directory, a 
 a repository that is not its root (`<repo>/sub@<sha>`: give the root), or a `--cache-dir` that is not a usable directory. It exits 1 when the pull request file cannot be read or
 holds no pull request, when no pull request gave a task (written, or kept from before), and on
 an error that is not one pull request's own: a malformed pull request (a `number` that is not
-an integer), a source it cannot open, a manifest that is missing or malformed, the prompt file (unreadable or empty), or a task it
+an integer), a source it cannot open, a manifest that is missing or malformed, the prompt file (unreadable or empty), an `--out-dir` that cannot be listed (its tasks cannot be told from none, so a pull request
+would be authored again), or a task it
 cannot write. Each prints `✗` and the reason; a `--manifest` path that leaves the source tree exits 2 instead, pinned or not. Grading a task needs the manifest's
 `entry_points.test` (§2).
 
@@ -1540,6 +1545,10 @@ args_if_present:                     # argv added after the "{tools}" element wh
   directory, with `{config_dir}` and `{support_dir}` (the framework's helper
   scripts) as the agent's container sees them. The built-in `claude-code`
   profile uses them for a hook that refuses backgrounded shell commands.
+  The profile is refused when it loads (exit 2 in `repo reach` and `repo budget`;
+  `repo run` ends it with `✗` and exit 1)
+  if a `config_files` name is `.` or `..`, a value uses another placeholder, or
+  a value holds a lone surrogate (a `"\ud800"` escape), which no file can hold.
 - Optional `delegation.none` maps a tool mode to the arguments `repo run
   --delegation none` uses instead, so the agent cannot start a subagent. It
   is an allow-list: list every tool mode the run may use (for `none` and
@@ -1668,6 +1677,13 @@ Protocol:
 3. Run each scenario once per (harness, version, model), with a cheap model.
    Each run gets a fresh config directory. The harness runs on the host, not
    in the agent container (§2), so the profile's `egress` list is not enforced.
+   `--carry-login` (also on `repo skill-reach` and `repo run`, whose cells drop
+   the copied file once the agent exits) lets that fresh directory use
+   the operator's sign-in and nothing else of theirs: for Codex it copies only
+   `auth.json` (from `$CODEX_HOME`, else `~/.codex`) into the run's CODEX_HOME;
+   for Claude Code it forwards `CLAUDE_CODE_OAUTH_TOKEN`. A missing login is a
+   usage error. `harness.isolation` records `login: isolated` (the default) or
+   `login: carried` with the note "login carried, settings not".
     - `cwd=.`: started at the repository root, tools off.
     - `cwd=<dir>`: started in each guidance directory, tools off.
     - `read=<dir>`: started at the root, read tool on. The agent is told to
@@ -2096,7 +2112,8 @@ starts or ends the glob's last segment: `maintenance/*` or `pkg/*_*` would match
 the name of any rule (`_skbuild`), which says nothing about the glob. The probe
 tries a few names, not every name the glob matches. `.git/info/exclude` and
 `core.excludesFile` belong to a clone, not the tree,
-and are not read. `ok_suffix`
+and are not read. `gitignored = "ignore"` in `.dokimi/scan.toml` counts such a claim as ignored (see the
+`scan.toml` entry below); the default keeps it `unresolved`. `ok_suffix`
 and `ok_basename` resolve a path but cannot see it renamed, which then reads as
 `unresolved`; guidance the gate must protect names its paths from the repository
 root. A bare name
@@ -2291,7 +2308,7 @@ the repository cannot fix:
 - A bare identifier (`` `mkl_random` ``, `` `PyArray_Resize` ``) the tracked non-doc files lack is
   `unresolved_identifier`, not `fail`: it may be an external API, a sibling package or a builtin. A
   name that is the stem of a tracked file (`` `bench_fftnd` `` for `bench_fftnd.py`) is `ok_stem`.
-  Paths, links, scripts and labels still fail when the tree lacks them. The identifier check does not read dokimi's own files as code: everything under `.dokimi/`, the manifest (in a working tree; a pinned `<dir>@<rev>` reads its manifest as code only when `--manifest-file` names it, and skips it without that flag), and any `repo_readiness.v1` report in the tree (the `--out` file, the `--json` document, a baseline), so a name only they hold is not found.
+  Paths, links, scripts and labels still fail when the tree lacks them. The identifier check does not read dokimi's own files as code: everything under `.dokimi/`, the manifest (in a working tree or a pinned `<dir>@<rev>`: with `--manifest-file`, the path the tree lists for that file, which a pinned commit finds under `<dir>` and a link there is followed; a `--manifest-file` outside the tree or one the commit does not list leaves nothing out), and any `repo_readiness.v1` report in the tree (the `--out` file, the `--json` document, a baseline), so a name only they hold is not found.
 - `.dokimi/scan.toml` in the tree is the repository's own setting. `identifiers = "fail"` restores
   failing on a missing identifier. Each `[[ignore]]` entry (`pattern`, an fnmatch on the claim text;
   optional `kind`; a required `reason`) turns a matching claim that is not `ok` into
@@ -2304,6 +2321,15 @@ the repository cannot fix:
   `reason`, a non-list `ignore`) is a warning that discards every setting in it and keeps the defaults, and
   makes the scan `incomplete`, so `--fail-on fail` exits 1 until the file is fixed. An ignore applies to the claims of
   `--static` too, after they are merged; the identifier setting applies to the scan's own claims.
+  `gitignored = "unresolved"` (the default) leaves a claim a tracked `.gitignore` ignores `unresolved`;
+  `gitignored = "ignore"` makes each such claim `unresolved_ignored`, so one line settles every
+  gitignored name. Its reason begins with `ignored by .dokimi/scan.toml`, names the rule by file, line and pattern (`.gitignore:1`, `.asv/`) and ends with `was:` and the earlier reason. A claim a `.gitignore` rule made `unresolved` carries the rule as `gitignore` in the report. An `[[ignore]]`
+  entry that also matches a claim is applied first, and a claim counts for that rule only. The `scan_config`
+  block lists `gitignored` and `gitignored_hits`. A `fail` claim and an `unresolved` claim no `.gitignore`
+  rule matches (a build output the tree merely lacks) are not touched. Any other value is an error, as for
+  `identifiers`. Opting in accepts one loss: a rule that is not anchored, such as `.asv/`, matches at every
+  directory the scan tries, so a wrong base directory is accepted too; an anchored rule such as
+  `doc/reference/generated/` does not match a misspelled path, which keeps its own status.
 - `--baseline FILE` reads an earlier report (`--out`, or the `--json` document); `--baseline baseline:NAME` reads the
   `repo_readiness.v1` report of the run a [runs baseline](runs.md#reading-a-baseline-baselinename) points to. A `fail` claim that
   report also fails, matched by file, kind and text and not by line, is `baselined` (once per claim the baseline holds), and the gate
@@ -2561,7 +2587,12 @@ python cli.py repo compare repo-runs/authoring --baseline guidance:none --metric
 - Each cell holds the §4 inputs plus `agent.stdout` (the raw trace) and
   `result.json`, the framework's verdict. A cell with `result.json` is skipped
   on a rerun unless `--force`; a cell without one is reported as missing, not
-  failed, and the next run of the batch fills it. `meta.json` and
+  failed, and the next run of the batch fills it. A batch directory that cannot be listed is refused
+  (`repo run`'s check of the batch against another execution: it cannot tell whether the cells of another
+  execution are in it; `repo report`, `repo compare`: exit 2), not read as one with no cell, and the message names
+  the cell directory that cannot be searched when that is the one. So is the `tasks` directory of an exported eval dir
+  that cannot be listed (`no task under ...` would blame a missing task), or a task directory the run selects; a sibling
+  it does not select is left out. `meta.json` and
   `result.json` record `execution`: the tool mode, the delegation mode (the one
   whose arguments ran; a skill with `context: fork` can still start a subagent
   under `none`) and an
