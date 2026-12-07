@@ -40,6 +40,7 @@ PROJECT = Path(__file__).resolve().parents[1]
 DOCS = [
     *sorted((PROJECT / "docs").glob("*.md")),
     *sorted((PROJECT / "docs" / "user-journeys").glob("*.md")),
+    *sorted((PROJECT / "docs" / "start").glob("*.md")),
     # Bundled skills tell an agent which commands to run: a renamed one breaks the skill.
     *sorted((PROJECT / "data" / "skills").rglob("*.md")),
     PROJECT / "README.md",
@@ -203,6 +204,15 @@ def test_the_checker_sees_commands_flags_and_paths():
     assert _check_command("tasks run --tasks <id> | tee log") == []
     assert _code("x `dokimi/cli.py` y\n```bash\npython cli.py tasks \\\n  run\n```\n") == [
         "python cli.py tasks run", "dokimi/cli.py"]
+
+
+def test_the_start_pages_are_checked_and_a_misspelled_flag_in_one_fails(tmp_path):
+    start = sorted((PROJECT / "docs" / "start").glob("*.md"))
+    assert start and set(start) <= set(DOCS)
+    page = tmp_path / "start" / "x.md"
+    page.parent.mkdir()
+    page.write_text("```bash\ndokimi repo scan . --fail-onn fail\n```\n")
+    assert _problems(page) == ["unknown flag: repo scan --fail-onn"]
 
 
 def test_the_checker_resolves_modules():
