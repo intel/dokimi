@@ -80,6 +80,18 @@ def test_a_name_that_is_not_listed(tmp_path, capsys, files, listed):
     assert [x["file"] for x in data["referenced_unscanned"]] == listed
 
 
+def test_a_link_to_a_directory_is_not_a_doc(tmp_path, capsys):
+    root = _repo(tmp_path, {"AGENTS.md": "- see `guide.md`\n", "docs/README.md": ""})
+    (root / "guide.md").symlink_to("docs", target_is_directory=True)
+    assert _data(root, capsys)["referenced_unscanned"] == []
+
+
+def test_a_doc_named_through_a_link_to_a_directory_is_listed_as_its_real_path(tmp_path, capsys):
+    root = _repo(tmp_path, {"AGENTS.md": "- see `alias/README.md`\n", "docs/README.md": ""})
+    (root / "alias").symlink_to("docs", target_is_directory=True)
+    assert _data(root, capsys)["referenced_unscanned"] == [{"file": "docs/README.md", "named_by": ["AGENTS.md:1"]}]
+
+
 def test_the_text_output_has_one_line_for_one_file(tmp_path, capsys):
     out = _scan(_repo(tmp_path, _tree({})), capsys)
     lines = out.splitlines()
