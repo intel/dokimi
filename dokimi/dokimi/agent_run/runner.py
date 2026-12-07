@@ -64,39 +64,52 @@ class Run:
     helpers: tuple[Helper, ...] | None = None
 
     def execute(self) -> dict[str, Any]:
-        adapters = self.validate()
+        if not self.helpers:
+            return self._execute(())
+        with tempfile.TemporaryDirectory(prefix="dokimi-helpers-", ignore_cleanup_errors=True) as snapshot:
+            return self._execute(self._prepare_helpers(Path(snapshot)))
+
+    def _execute(self, helpers: tuple[Helper, ...]) -> dict[str, Any]:
+        adapters = self._validate()
         try:
             self.output.mkdir(parents=True, exist_ok=False)
         except FileExistsError as exc:
             raise InputError(f"output directory already exists: {self.output}") from exc
         controls = check_controls(self.tasks, "host" if self.mode == "host" else "docker", runner=self.runner)
         control_rows = {row["task"]: row for row in controls["tasks"]}
-        arms = [None, *(self.helpers or ())]
+        arms = [None, *helpers]
         cells = itertools.product(self.tasks, self.agents, range(1, self.repeats + 1), arms)
         rows = [self.session(task, agent, rep, adapters.get(agent.name), index, control_rows[task.name], helper)
                 for index, (task, agent, rep, helper) in enumerate(cells, 1)]
         result = {"mode": self.mode, "repeats": self.repeats, "sessions": rows,
                   "usage": usage_summary(rows, self.repeats), "controls": controls}
         if self.helpers is not None:
-            result["helpers"] = helper_effects(rows, self.helpers, self.repeats)
+            result["helpers"] = helper_effects(rows, helpers, self.repeats)
         return result
 
     def validate(self) -> dict[str, Adapter]:
+        self._prepare_helpers()
+        return self._validate()
+
+    def _validate(self) -> dict[str, Adapter]:
         if len({task.name for task in self.tasks}) != len(self.tasks):
             raise InputError("task names must be unique")
         if self.mode == "docker" and any(agent.name != "claude-code" for agent in self.agents):
             raise InputError("--mode docker supports only claude-code; use --mode harbor for other container agents")
-        if self.helpers and self.mode != "host":
-            raise InputError("--helper needs --mode host")
-        names = {helper.name for helper in self.helpers or ()}
-        if "base" in names or len(names) != len(self.helpers or ()):
-            raise InputError("helper names must be unique and cannot use the reserved name base")
-        for helper in self.helpers or ():
-            helper.validate()
         adapters = {a.name: adapter_for(a.name) for a in self.agents} if self.mode == "host" else {}
         for task in self.tasks:
             self._validate_task(task)
         return adapters
+
+    def _prepare_helpers(self, snapshot: Path | None = None) -> tuple[Helper, ...]:
+        if self.helpers and self.mode != "host":
+            raise InputError("--helper needs --mode host")
+        helpers = self.helpers or ()
+        names = {helper.name for helper in helpers}
+        if "base" in names or len(names) != len(helpers):
+            raise InputError("helper names must be unique and cannot use the reserved name base")
+        return tuple(helper.validate(snapshot / str(i) if snapshot is not None else None)
+                     for i, helper in enumerate(helpers))
 
     def _validate_task(self, task: TaskSpec) -> None:
         group = task.metadata.get("usage_group")

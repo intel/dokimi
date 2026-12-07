@@ -47,8 +47,7 @@ def test_helper_overlay_changes_only_treated_workspace(tmp_path):
     treated, baseline = tmp_path / "treated", tmp_path / "baseline"
     treated.mkdir()
     baseline.mkdir()
-    helper = Helper("docs", overlay)
-    helper.validate()
+    helper = Helper("docs", overlay).validate()
     helper.install(treated, config, "codex", ["codex"])
     assert (treated / "AGENTS.md").read_text() == "Use docs/index.md.\n"
     assert not (baseline / "AGENTS.md").exists()
@@ -74,8 +73,7 @@ def test_codex_mcp_helper_preserves_the_generated_provider(tmp_path, monkeypatch
     config_file = config / "config.toml"
     original = tomllib.loads(config_file.read_text(encoding="utf-8"))
     (tmp_path / "codex-mcp.toml").write_text(fragment, encoding="utf-8")
-    helper = Helper("docs", tmp_path)
-    helper.validate()
+    helper = Helper("docs", tmp_path).validate()
     helper.install(tmp_path / "workspace", config, "codex", argv)
     assert tomllib.loads(config_file.read_text(encoding="utf-8")) == original | tomllib.loads(fragment)
 
@@ -91,17 +89,43 @@ def test_helper_rejects_empty_or_malformed_mcp(tmp_path, text):
 def test_mcp_treatment_does_not_silently_pass_for_unconfigured_agent(tmp_path, launcher):
     mcp = tmp_path / "claude-mcp.json"
     mcp.write_text('{"mcpServers":{"docs":{"url":"https://example.org/mcp"}}}', encoding="utf-8")
+    (tmp_path / "workspace").mkdir()
+    (tmp_path / "workspace/AGENTS.md").write_text("Use the docs MCP server.\n", encoding="utf-8")
     config = tmp_path / "config"
     config.mkdir()
-    helper = Helper("mcp", tmp_path)
-    helper.validate()
+    helper = Helper("mcp", tmp_path).validate()
     assert helper.applies_to("claude-code")
     assert not helper.applies_to("codex")
     argv = [*launcher, "-p", "--", "Which package is current?"]
-    helper.install(tmp_path / "workspace", config, "claude-code", argv)
+    helper.install(tmp_path / "treated", config, "claude-code", argv)
     assert argv == [*launcher, "-p", "--strict-mcp-config", "--mcp-config", str(config / mcp.name),
                     "--", "Which package is current?"]
     assert (config / mcp.name).read_bytes() == mcp.read_bytes()
+
+
+@pytest.mark.parametrize(("file", "fragment", "required"), [
+    ("claude-mcp.json",
+     '{"mcpServers":{"docs":{"url":"https://example.org/mcp","headers":{"Authorization":"${DOCS_TOKEN}"}}}}', True),
+    ("claude-mcp.json",
+     '{"mcpServers":{"docs":{"url":"https://example.org/mcp","headers":{"Authorization":"${DOCS_TOKEN:-none}"}}}}', False),
+    ("codex-mcp.toml",
+     '[mcp_servers.docs]\nurl="https://example.org/mcp"\nbearer_token_env_var="DOCS_TOKEN"\n', True),
+])
+def test_validate_requires_referenced_credentials_without_defaults(tmp_path, monkeypatch, file, fragment, required):
+    monkeypatch.delenv("DOCS_TOKEN", raising=False)
+    (tmp_path / file).write_text(fragment, encoding="utf-8")
+    helper = Helper("docs", tmp_path)
+    if required:
+        with pytest.raises(InputError, match=rf"{file}.*DOCS_TOKEN"):
+            helper.validate()
+    else:
+        helper.validate()
+
+
+def test_helper_validation_names_the_invalid_config_and_expected_key(tmp_path):
+    (tmp_path / "codex-mcp.toml").write_text('[mcp_servers.docs]\nurl="example"\n[extra]\n', encoding="utf-8")
+    with pytest.raises(InputError, match="codex-mcp.toml needs exactly the mcp_servers table"):
+        Helper("docs", tmp_path).validate()
 
 
 def test_runner_matches_base_and_each_installed_helper(tmp_path, monkeypatch):
@@ -123,6 +147,11 @@ def test_runner_matches_base_and_each_installed_helper(tmp_path, monkeypatch):
         elif argv[0] == "claude":
             files = {name for name in ("AGENTS.md", "index.md") if (cwd / name).is_file()}
             seen.append(files)
+            if files:
+                file, = files
+                assert (cwd / file).read_text() == "Fit documentation.\n"
+            if len(seen) == 2:
+                (tmp_path / "agents/workspace/AGENTS.md").write_text("Changed mid-run.\n", encoding="utf-8")
             (cwd / "used-help").write_text(str(bool(files)), encoding="utf-8")
             payload = {"type": "result", "result": "DONE"}
         else:
@@ -175,6 +204,8 @@ def test_helper_credentials_reach_only_the_treated_agent(tmp_path, monkeypatch, 
         assert "UNREQUESTED" not in child
         if argv[0] == command:
             agent_values.append(child.get("DOCS_CREDENTIAL"))
+            if len(agent_values) == 1:
+                (helper_dir / file).write_text("temporarily malformed", encoding="utf-8")
             if command == "claude":
                 payload = [{"type": "result", "result": "fake-docs-value\nDONE"}]
             else:

@@ -10,7 +10,7 @@ import os
 import re
 import shutil
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -18,71 +18,106 @@ import tomli_w
 
 from dokimi.files import InputError
 
+from .adapters import Unavailable
 from .scoring import usage_summary
 
 _ENV_NAME = r"[a-zA-Z_][a-zA-Z0-9_]*"
-_CLAUDE_ENV = re.compile(r"\$\{(" + _ENV_NAME + r")(?::-[^}]*)?\}")
+_CLAUDE_ENV = re.compile(r"\$\{(" + _ENV_NAME + r")(?:(:-)[^}]*)?\}")
+_MCP_FILES = {"claude-code": ("claude-mcp.json", "mcpServers"), "codex": ("codex-mcp.toml", "mcp_servers")}
+
+
+@dataclass(frozen=True)
+class McpConfig:
+    name: str
+    text: str
+    data: dict[str, Any]
+    env_names: set[str]
+    required_env: set[str]
+
+    def missing(self) -> list[str]:
+        return sorted(name for name in self.required_env if not os.environ.get(name))
 
 
 @dataclass(frozen=True)
 class Helper:
     name: str
     root: Path
+    overlay: Path | None = field(default=None, repr=False, compare=False)
+    configs: dict[str, McpConfig] = field(default_factory=dict, repr=False, compare=False)
 
-    def validate(self) -> None:
-        workspace = self.root / "workspace"
-        codex = self.root / "codex-mcp.toml"
-        claude = self.root / "claude-mcp.json"
-        if not (workspace.is_dir() or claude.is_file() or codex.is_file()):
+    def validate(self, snapshot: Path | None = None) -> Helper:
+        overlay = self.root / "workspace"
+        configs = {agent: self._load_mcp(filename, key) for agent, (filename, key) in _MCP_FILES.items()
+                   if (self.root / filename).is_file()}
+        if not (overlay.is_dir() or configs):
             raise InputError(f"{self.name}: expected workspace/, claude-mcp.json or codex-mcp.toml")
-        if workspace.is_dir() and not any(workspace.iterdir()):
-            raise InputError(f"{self.name}: workspace/ is empty")
+        if not overlay.is_dir():
+            return Helper(self.name, self.root, configs=configs)
         try:
-            if claude.is_file() and not _servers(json.loads(claude.read_text(encoding="utf-8")), "mcpServers"):
-                raise ValueError("claude-mcp.json needs mcpServers")
-            if codex.is_file() and not _servers(tomllib.loads(codex.read_text(encoding="utf-8")), "mcp_servers"):
-                raise ValueError("codex-mcp.toml needs exactly the mcp_servers table")
-        except (ValueError, OSError):
-            raise InputError(f"{self.name}: invalid MCP configuration") from None
+            if not any(overlay.iterdir()):
+                raise InputError(f"{self.name}: workspace/ is empty")
+            if snapshot is not None:
+                overlay = shutil.copytree(overlay, snapshot)
+        except OSError as exc:
+            raise InputError(f"{self.name}: cannot copy workspace/ overlay: {exc}") from exc
+        return Helper(self.name, self.root, overlay, configs)
+
+    def _load_mcp(self, filename: str, key: str) -> McpConfig:
+        path = self.root / filename
+        try:
+            text = path.read_text(encoding="utf-8")
+            data = json.loads(text) if key == "mcpServers" else tomllib.loads(text)
+        except (ValueError, OSError) as exc:
+            raise InputError(f"{self.name}: invalid MCP configuration in {filename}: {exc}") from None
+        if not _servers(data, key):
+            raise InputError(f"{self.name}: invalid MCP configuration: {filename} needs exactly the {key} table")
+        if key == "mcpServers":
+            names, required = _claude_env_names(data[key])
+        else:
+            names = required = _codex_env_names(data[key])
+        config = McpConfig(filename, text, data, names, required)
+        if missing := config.missing():
+            raise InputError(f"{self.name}: {filename} references unset or empty variables: {', '.join(missing)}")
+        return config
 
     def applies_to(self, agent: str) -> bool:
-        config = {"claude-code": "claude-mcp.json", "codex": "codex-mcp.toml"}.get(agent)
-        return (self.root / "workspace").is_dir() or (config is not None and (self.root / config).is_file())
+        return agent in self.configs if self.configs else self.overlay is not None
 
     def install(self, workspace: Path, config: Path, agent: str, argv: list[str]) -> dict[str, str]:
         """Install this treatment and return its explicitly requested process environment."""
-        overlay = self.root / "workspace"
-        if overlay.is_dir():
-            shutil.copytree(overlay, workspace, dirs_exist_ok=True)
-        names: set[str] = set()
-        if agent == "claude-code" and (server := self.root / "claude-mcp.json").is_file():
+        if self.overlay is not None:
+            shutil.copytree(self.overlay, workspace, dirs_exist_ok=True)
+        server = self.configs.get(agent)
+        if server is None:
+            return {}
+        if missing := server.missing():
+            raise Unavailable(f"{self.name}: {server.name} references unset or empty variables: {', '.join(missing)}")
+        if agent == "claude-code":
             local = config / server.name
-            shutil.copyfile(server, local)
-            names = _claude_env_names(json.loads(local.read_text(encoding="utf-8"))["mcpServers"])
+            local.write_text(server.text, encoding="utf-8")
             # The launcher may be node.exe plus a script. Add flags before `-- PROMPT`.
             argv[-2:-2] = ["--strict-mcp-config", "--mcp-config", str(local)]
-        if agent == "codex" and (server := self.root / "codex-mcp.toml").is_file():
+        else:
             settings_file = config / "config.toml"
             settings = tomllib.loads(settings_file.read_text(encoding="utf-8"))
-            treatment = tomllib.loads(server.read_text(encoding="utf-8"))
-            settings_file.write_text(tomli_w.dumps(settings | treatment), encoding="utf-8", errors="replace")
-            names = _codex_env_names(treatment["mcp_servers"])
-        return {name: os.environ[name] for name in names if name in os.environ}
+            settings_file.write_text(tomli_w.dumps(settings | server.data), encoding="utf-8", errors="replace")
+        return {name: os.environ[name] for name in server.env_names if name in os.environ}
 
 
-def _claude_env_names(servers: dict[str, Any]) -> set[str]:
+def _claude_env_names(servers: dict[str, Any]) -> tuple[set[str], set[str]]:
     # Claude expands references in command, args, env values, url and header values.
-    def names(value: Any) -> set[str]:
+    def refs(value: Any) -> set[tuple[str, str]]:
         if isinstance(value, str):
             return set(_CLAUDE_ENV.findall(value))
         if isinstance(value, list):
-            return {name for item in value for name in names(item)}
+            return {ref for item in value for ref in refs(item)}
         if isinstance(value, dict):
-            return {name for item in value.values() for name in names(item)}
+            return {ref for item in value.values() for ref in refs(item)}
         return set()
 
-    return {name for server in servers.values() if isinstance(server, dict)
-            for key in ("command", "args", "env", "url", "headers") for name in names(server.get(key))}
+    references = {ref for server in servers.values() if isinstance(server, dict)
+                  for key in ("command", "args", "env", "url", "headers") for ref in refs(server.get(key))}
+    return {name for name, _ in references}, {name for name, default in references if not default}
 
 
 def _codex_env_names(servers: dict[str, Any]) -> set[str]:
