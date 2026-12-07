@@ -744,11 +744,6 @@ def test_half_a_runnable_manifest_is_refused(extra):
         parse_manifest({**json.loads(json.dumps(GUIDANCE_ONLY)), **extra})
 
 
-def test_entry_points_alone_is_refused_for_the_missing_keys():
-    with pytest.raises(ManifestError, match="entry_points without eval_dir, tasks: .*entry_points, when present, needs both"):
-        parse_manifest(json.loads(json.dumps(GUIDANCE_ONLY)) | {"entry_points": {"grade": "true"}})
-
-
 def test_running_tasks_refuses_a_guidance_only_manifest():
     from dokimi.repos.manifest import require_runnable
 

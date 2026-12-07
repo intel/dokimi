@@ -759,6 +759,14 @@ def test_a_runnable_manifest_may_omit_entry_points_when_every_task_is_built_in()
     require_runnable(manifest)
 
 
+def test_entry_points_without_eval_dir_and_tasks_is_refused_for_them():
+    from dokimi.repos.manifest import ManifestError
+
+    raw = {k: v for k, v in MANIFEST.items() if k not in ("eval_dir", "tasks")}
+    with pytest.raises(ManifestError, match="entry_points without eval_dir, tasks: .*entry_points, when present, needs both"):
+        parse_manifest(raw)
+
+
 def test_builtin_only_tasks_validate_without_entry_points(tmp_path, capsys):
     root = _repo(tmp_path)
     _commit_manifest_without_entry_points(root, drop=("fix_add", "review_add"))
