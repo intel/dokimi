@@ -11,6 +11,7 @@ by default (a name may be an external API, a sibling package or a builtin); ``id
 ```toml
 identifiers = "unresolved"   # or "fail"
 gitignored = "unresolved"    # or "ignore": a claim a tracked .gitignore ignores counts as ignored
+generated = "unresolved"     # or "ignore": a claim a build file declares as an output counts as ignored
 [[ignore]]
 pattern = "mkl_*"            # fnmatch on the claim text
 kind = "identifier"          # optional: only claims of this kind
@@ -38,6 +39,7 @@ from .core import is_doc
 CONFIG_PATH = ".dokimi/scan.toml"
 IDENTIFIER_POLICIES = ("unresolved", "fail")
 GITIGNORED_POLICIES = ("unresolved", "ignore")
+GENERATED_POLICIES = ("unresolved", "ignore")
 NOT_FOUND = "not found in tracked non-doc files"
 
 
@@ -59,6 +61,7 @@ class ScanConfig:
     source: str | None = None  # the file it was read from, None when the tree has none
     errors: tuple[str, ...] = field(default=())
     gitignored: str = "unresolved"
+    generated: str = "unresolved"
 
 
 def _parse_ignores(raw: Any, source: str, errors: list[str]) -> list[Ignore]:
@@ -100,13 +103,17 @@ def parse_config(text: str, source: str = CONFIG_PATH) -> ScanConfig:
     if gitignored not in GITIGNORED_POLICIES:
         errors.append(f"{source}: gitignored must be one of {', '.join(GITIGNORED_POLICIES)}, not {gitignored!r}")
         gitignored = "unresolved"
+    generated = data.get("generated", "unresolved")
+    if generated not in GENERATED_POLICIES:
+        errors.append(f"{source}: generated must be one of {', '.join(GENERATED_POLICIES)}, not {generated!r}")
+        generated = "unresolved"
     ignores = _parse_ignores(data.get("ignore", []), source, errors)
-    unknown = sorted(set(data) - {"identifiers", "gitignored", "ignore"})
+    unknown = sorted(set(data) - {"identifiers", "gitignored", "generated", "ignore"})
     if unknown:
         errors.append(f"{source}: unknown key(s) {', '.join(unknown)}")
     if errors:  # one mistake discards every setting, so a half-read file never changes a verdict
         return ScanConfig(source=source, errors=tuple(errors))
-    return ScanConfig(identifiers, tuple(ignores), source, gitignored=gitignored)
+    return ScanConfig(identifiers, tuple(ignores), source, gitignored=gitignored, generated=generated)
 
 
 def load_config(tree: Any) -> ScanConfig:
@@ -127,7 +134,7 @@ def apply_config(claims: list[dict[str, Any]], config: ScanConfig, files: Iterab
     is ``ok_stem``. An ignored claim that is not ``ok`` becomes ``unresolved_ignored``: still listed, never a failure.
     """
     hits = [0] * len(config.ignore)
-    demoted = gitignored_hits = 0
+    demoted = gitignored_hits = generated_hits = 0
     stems = file_stems(list(files))
     for claim in claims:
         status = str(claim.get("status", ""))
@@ -157,8 +164,14 @@ def apply_config(claims: list[dict[str, Any]], config: ScanConfig, files: Iterab
                 claim["status"] = "unresolved_ignored"
                 claim["why"] = (f"ignored by {CONFIG_PATH} (`gitignored = \"ignore\"`): {claim['gitignore']}; "
                                 f"was: {claim.get('why')}")
+            elif framework and config.generated == "ignore" and status == "unresolved" and claim.get("generated"):
+                generated_hits += 1
+                claim["status"] = "unresolved_ignored"
+                claim["why"] = (f"ignored by {CONFIG_PATH} (`generated = \"ignore\"`): {claim['generated']}; "
+                                f"was: {claim.get('why')}")
     return {"source": config.source, "identifiers": config.identifiers, "identifiers_demoted": demoted,
             "gitignored": config.gitignored, "gitignored_hits": gitignored_hits,
+            "generated": config.generated, "generated_hits": generated_hits,
             "ignore": [{"pattern": r.pattern, "kind": r.kind, "reason": r.reason, "hits": n}
                        for r, n in zip(config.ignore, hits, strict=True)],
             "errors": list(config.errors)}

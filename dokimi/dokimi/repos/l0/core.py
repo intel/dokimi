@@ -21,8 +21,9 @@ from ...text_spans import HEREDOC_WORD, dequote_word
 from ..project_markers import MAKEFILE_NAMES, PYTHON_MANIFESTS
 from ..shell_split import substitution_end
 from ..source import GitTree, RepoTree, SourceError
-from . import branches, braces, own_repo, workflows
+from . import branches, braces, generated, own_repo, workflows
 from .config_paths import config_fail
+from .generated import GENERATES_IT
 from .gitignore import IGNORES_IT, GitIgnore, Rule, rule_of
 from .held import held_dirs
 from .identifiers import is_identifier
@@ -113,12 +114,12 @@ class Claim:
     why: str
     ctx: str = ""
     gitignore: str = ""  # the rule that made it unresolved, as `.gitignore:1 (`.asv/`)`; empty when none did
+    generated: str = ""  # the build rule that declares it as an output, as `meson.build:3 (`custom_target` `gen`)`
 
     def to_dict(self) -> dict[str, Any]:
         out = {"file": self.file, "line": self.line, "kind": self.kind, "claim": self.claim,
                "status": self.status, "why": self.why, "ctx": self.ctx[:200]}
-        if self.gitignore:
-            out["gitignore"] = self.gitignore
+        out.update({k: v for k, v in (("gitignore", self.gitignore), ("generated", self.generated)) if v})
         return out
 
 
@@ -272,7 +273,8 @@ class Scan:
         return link[0] if link else None
 
     def add(self, file: str, line: int, kind: str, claim: str, status: str, why: str, ctx: str = "") -> None:
-        self.claims.append(Claim(file, line, kind, claim, status, why, ctx.strip(), rule_of(self.cached("gitignored", dict), why)))
+        ignored, built = (rule_of(self.cached(k, dict), why, m) for k, m in (("gitignored", IGNORES_IT), ("generated", GENERATES_IT)))
+        self.claims.append(Claim(file, line, kind, claim, status, why, ctx.strip(), ignored, built))
 
     # ---------- generic checks ----------
     def resolve_path(self, file: str, raw: str, *, prose: bool = False, alt: bool = False) -> tuple[str, str] | None:
@@ -322,7 +324,7 @@ class Scan:
             hits = self._named(target, is_dir)
             if hits and not all(self.submodule_of([h]) for h in hits):
                 return "ok_basename", f"bare name; {len(hits)} match(es), e.g. {hits[0]}"
-            return self._missing(cands, is_dir, tried, "unresolved")
+            return self._missing(cands, is_dir, tried, "unresolved", target)
         parent_relative = target.startswith("../")
         paths = [c for c in cands if c != ".." and not c.startswith("../")]
         for c in paths:
@@ -472,17 +474,16 @@ class Scan:
                  for n in (_fill(name, fill), *(self.gitignore().names(fill) if named else ()))]
         return [p for p in dict.fromkeys(paths) if rx.match(p)]
 
-    def _missing(self, paths: list[str], is_dir: bool, why: str, status: str = "fail") -> tuple[str, str]:
-        """``status`` for a path the tree lacks, unless a ``.gitignore`` ignores it: a build output.
+    def _missing(self, paths: list[str], is_dir: bool, why: str, status: str = "fail", bare: str = "") -> tuple[str, str]:
+        """``status`` for a path the tree lacks, unless a ``.gitignore`` ignores it or a build file declares it (``bare``: a name alone).
 
         ``paths`` are the files a glob names, or the path at each base it is tried from; any of them
         being ignored is enough.
         """
-        if (rule := next(filter(None, (self._ignored_by(p, is_dir) for p in paths)), None)) is None:
-            return status, why
-        text = f"{rule.source}:{rule.line} (`{rule.pattern}`)"
-        self.cached("gitignored", dict)[reason := f"{why}; {text}{IGNORES_IT}"] = text
-        return "unresolved", reason
+        from .adapters import _build_names  # adapters imports core: a lazy import, as the others here
+
+        rule = next(filter(None, (self._ignored_by(p, is_dir) for p in paths)), None)
+        return generated.settle(self, _build_names, paths, bare, why, status, f"{rule.source}:{rule.line} (`{rule.pattern}`)" if rule else "")
 
     def _ignored_by(self, path: str, is_dir: bool) -> Rule | None:
         """The rule that ignores ``path``, read as a directory too: without a trailing slash it may
