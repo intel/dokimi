@@ -415,6 +415,11 @@ Reports the 2×2, `K0`, the five-category content breakdown, the span statistics
 carry no knowledge at all, how many spans are the sole carrier of something, how many are
 protected), and the control arms.
 
+`skill novelty analyze --json` prints one `cli_output.v1` document. `data` holds the estimate on a dry
+run or the measured result, and `artifacts.out` names the saved result or partial sidecar. Exit 0 is
+`complete`, exit 1 reports `partial` when a result was kept or `failed` otherwise, and an exit-3 budget
+stop reports `budget_stopped`.
+
 Read it in this order:
 
 1. **`routing` first.** If the artifact is not selected, content work is unrecoverable
@@ -808,6 +813,10 @@ confirmed for three of them. Above
 the absence of detectable corruption — not proof that the wordings are faithful.
 
 ## Can the artifact be selected at all
+
+`catalog routing --json` prints one `cli_output.v1` document with the estimate or routing result
+under `data` and the saved file under `artifacts.out`. Exit 0 is `complete`, exit 1 is `partial`
+when a result was saved or `failed` otherwise, and an exit-3 budget stop is `budget_stopped`.
 
 ```bash
 python cli.py skill routing skill:path/to/skill \
