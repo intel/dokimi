@@ -225,6 +225,18 @@ def test_bridge_refuses_a_request_without_the_run_token():
     assert echo.seen == []
 
 
+
+def test_wrapper_advertises_complete_inner_argument_schemas(demo_skill):
+    (demo_skill / "topic-a.md").write_text("# Topic A", encoding="utf-8")
+    (demo_skill / "topic-b.md").write_text("# Topic B", encoding="utf-8")
+    skill = ViewSkillTool(load_skill(demo_skill))
+    echo = _Echo()
+    description = RunCodeTool([skill, echo]).schema()["function"]["description"]
+    assert "topic-a.md" in description and "topic-b.md" in description
+    for tool in (skill, echo):
+        assert json.dumps(tool.parameters, sort_keys=True) in description
+
+
 def test_code_arm_runs_the_inner_tool_through_one_model_tool(monkeypatch):
     steps = [
         _FakeMessage(tool_calls=[_FakeToolCall("c1", "run_code", json.dumps({"code": "print(echo(x='hi'))"}))]),

@@ -272,6 +272,7 @@ def _describe(tools: Sequence[Tool], limits: CodeLimits) -> str:
     for tool in tools:
         params = sorted((tool.parameters or {}).get("properties", {}))
         lines.append(f"- {tool.name}({', '.join(p + '=...' for p in params)}): {tool.description}")
+        lines.append(f"  Argument schema: {json.dumps(tool.parameters, sort_keys=True)}")
     lines.append("call_tool(name, **kwargs) calls any of them by name.")
     lines.append(f"Limits: {limits.timeout_sec:g} s, {limits.max_inner_calls} tool calls, "
                  f"{limits.max_output_chars} characters of output.")
