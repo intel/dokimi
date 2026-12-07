@@ -9,9 +9,9 @@ an inner tool is a loopback HTTP request (random token) that the host answers by
 calling the inner :class:`Tool` in-process; the call is kept in the transcript
 with ``via: "code"``. Only what the code prints goes back to the model.
 
-Not enforced: the child's network access (no network namespace) and its reads
-outside the temporary directory. The result is a prototype for read-only tools,
-not an isolation boundary for untrusted tools.
+Linux Landlock restricts ordinary filesystem writes and filesystem entry changes
+to the temporary working directory. The child retains filesystem reads and
+networking, so Code Mode is intended for externally isolated environments.
 """
 
 from __future__ import annotations
@@ -45,7 +45,7 @@ REACHED_PROBE_CHARS = 60
 _TAIL_CHARS = 1000
 
 _CHILD = r'''
-import io, json, sys, traceback, urllib.request
+import ctypes, io, json, os, sys, traceback, urllib.request
 url, token = sys.argv[1], sys.argv[2]
 payload = json.loads(sys.stdin.read())
 sys.stdin = io.StringIO("")
@@ -73,11 +73,53 @@ def call_tool(name, **kwargs):
         raise RuntimeError(reply["error"])
     return reply["result"]
 
+def restrict_filesystem_writes():
+    if sys.platform != "linux" or os.uname().machine not in ("x86_64", "aarch64"):
+        raise RuntimeError("run_code requires Linux x86-64 or ARM64 with Landlock ABI 3 or newer")
+
+    # Linux landlock.h and the x86-64/ARM64 unistd syscall tables.
+    create_ruleset, add_rule, restrict_self = 444, 445, 446
+    create_ruleset_version, rule_path_beneath, set_no_new_privs = 1, 1, 38
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.syscall.argtypes = [ctypes.c_long]
+    libc.syscall.restype = ctypes.c_long
+
+    def checked(result):
+        if result < 0:
+            errno = ctypes.get_errno()
+            raise OSError(errno, os.strerror(errno))
+        return result
+
+    if libc.syscall(create_ruleset, None, ctypes.c_size_t(0), create_ruleset_version) < 3:
+        raise RuntimeError("run_code requires an enabled Landlock ABI 3 or newer")
+
+    # WRITE_FILE plus REMOVE_*, MAKE_*, REFER and TRUNCATE, through ABI 3.
+    handled = ctypes.c_uint64((1 << 1) | (((1 << 15) - 1) ^ ((1 << 4) - 1)))
+
+    class PathBeneath(ctypes.Structure):
+        _pack_ = 1
+        _fields_ = [("allowed_access", ctypes.c_uint64), ("parent_fd", ctypes.c_int32)]
+
+    fd = checked(libc.syscall(create_ruleset, ctypes.byref(handled), ctypes.sizeof(handled), 0))
+    try:
+        directory = os.open(".", os.O_PATH | os.O_CLOEXEC)
+        try:
+            rule = PathBeneath(handled.value, directory)
+            checked(libc.syscall(add_rule, fd, rule_path_beneath, ctypes.byref(rule), 0))
+        finally:
+            os.close(directory)
+        checked(libc.prctl(set_no_new_privs, 1, 0, 0, 0))
+        checked(libc.syscall(restrict_self, fd, 0))
+    finally:
+        os.close(fd)
+
+
 scope = {"__name__": "__run_code__", "call_tool": call_tool}
 for _name in payload["functions"]:
     scope[_name] = (lambda n: lambda **kwargs: call_tool(n, **kwargs))(_name)
 error = None
 try:
+    restrict_filesystem_writes()
     exec(compile(payload["code"], "<run_code>", "exec"), scope)
 except BaseException:
     error = traceback.format_exc()

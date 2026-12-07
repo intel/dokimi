@@ -232,6 +232,24 @@ def test_child_does_not_inherit_the_host_environment(monkeypatch):
     assert text == "None"
 
 
+
+def test_snippet_can_write_in_its_working_directory_only(tmp_path):
+    outside = tmp_path / "outside.txt"
+    outside.write_text("original", encoding="utf-8")
+    code = (
+        "from pathlib import Path\n"
+        "local = Path('local.txt')\n"
+        "local.write_text('inside', encoding='utf-8')\n"
+        "print(local.read_text(encoding='utf-8'))\n"
+        f"try:\n    Path({str(outside)!r}).write_text('changed', encoding='utf-8')\n"
+        "except PermissionError:\n    print('blocked')"
+    )
+    text, side = _run(code, [])
+    assert outside.read_text(encoding="utf-8") == "original"
+    assert text == "inside\nblocked"
+    assert side["run"]["status"] == "ok"
+
+
 def test_bridge_refuses_a_request_without_the_run_token():
     echo = _Echo()
     bridge = _Bridge({"echo": echo}, max_calls=5)

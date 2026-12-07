@@ -413,9 +413,11 @@ artifact per cell, a `matrix_rollup.v1` JSON/Markdown report, and paired
   `reached_model` says whether the result text was in what the model saw. Counts are over
   the inner calls: `run_code` itself is not a tool call, and a skill read in code counts as
   loaded only when its text was printed (its first 60 characters are matched). An inner call already running at the time limit
-  finishes before the run returns, so a snippet can run past 20 s. Not enforced:
-  network access from the child and reads outside its temporary directory, so use it for
-  read-only tools; it is not a boundary for untrusted tools. POSIX only.
+  finishes before the run returns, so a snippet can run past 20 s. Linux Landlock
+  restricts ordinary filesystem writes and entry changes to the temporary directory.
+  Code Mode requires Linux x86-64 or ARM64 with Landlock ABI 3 or later. The child
+  retains host filesystem read and network access, so run Code Mode in an externally
+  isolated environment and use read-only tools.
   `code-mode:` must lead the spec and wraps the whole rest of it, so it cannot be
   combined with `+`.
 - **`<spec1>+<spec2>`** — combined treatment. Merges multiple treatments into a
