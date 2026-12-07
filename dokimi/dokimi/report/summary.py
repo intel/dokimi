@@ -145,9 +145,10 @@ def _by_name(doc: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
     for c in data["claims"]:
         if isinstance(c, dict) and c.get("status") in ("ok_basename", "ok_suffix"):
             why = str(c.get("why") or "")
-            matched = why.rpartition("e.g. ")[2] if "e.g. " in why else why
+            matched = why.partition("e.g. ")[2] if "e.g. " in why else why
             line = c.get("line")
-            out.append({"file": str(c.get("file")), "line": line if isinstance(line, int) else None,
+            out.append({"file": str(c.get("file")),
+                        "line": line if isinstance(line, int) and not isinstance(line, bool) else None,
                         "claim": str(c.get("claim")), "status": c["status"], "matched": matched})
     return {"by_name": out} if out else {}
 
@@ -257,7 +258,7 @@ def render_markdown(summary: dict[str, Any]) -> str:
 
 def _by_name_block(check: dict[str, Any]) -> list[str]:
     """The collapsed list of a check's claims that resolve by name (#1715); nothing when it has none."""
-    names = check.get("by_name") or []
+    names = check.get("by_name")
     if not names:
         return []
     lines = ["", "<details>",
