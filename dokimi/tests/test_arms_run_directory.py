@@ -361,8 +361,8 @@ def test_a_refused_directory_or_copy_is_refused_before_any_call(calls, tmp_path,
                                                                 command):
     """docs/run-directories.md: "Before any paid call, the command refuses (exit 2) a directory that is not new
     or empty, a bad --name, --name with --out-dir, a --out and --out-md that name one file or are inside each
-    other, and a copy that is in a run directory, would hold this run's directory, is a directory or has a parent it cannot write" (for a symlink, the
-    file it points to)."""
+    other, and a copy that is in a run directory, would hold this run's directory, is a directory or has a parent
+    it cannot write (at a symlink: the file it points to)"."""
     (tmp_path / "taken").mkdir()
     (tmp_path / "taken" / "f").write_text("x", encoding="utf-8")
     (tmp_path / "earlier").mkdir()
