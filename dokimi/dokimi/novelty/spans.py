@@ -22,6 +22,8 @@ import re
 from dataclasses import dataclass, field
 from functools import partial
 
+from dokimi.quote_marks import strip_quote_marks
+
 # Ordered: the first matching rule names the tag, but a span can carry several.
 _PROTECTION_RULES: list[tuple[str, re.Pattern[str]]] = [
     ("negation", re.compile(
@@ -318,6 +320,36 @@ def _fence_block(lines: list[str], i: int, fence: str) -> tuple[int, bool]:
     return len(lines), False
 
 
+def _quoted_opener(line: str) -> tuple[int, str] | None:
+    """``(depth, marker)`` when ``line`` is in a block quote and its text after the quote markers opens a fence."""
+    rest, depth = strip_quote_marks(line)
+    opener = _FENCE.match(rest) if depth else None  # mutation-ok[take-branch]: a top-level opener is read by the caller first
+    return (depth, opener.group(1)) if opener else None
+
+
+def _fenced(lines: list[str], i: int) -> tuple[int, str | None] | None:
+    """``(end, dangling)`` for the fenced block that opens on line ``i``, or ``None``.
+
+    A fence in a block quote ends with its quote, at the first line with fewer markers than its opener
+    (that line is not part of it), so it never dangles; the span keeps the lines as written, markers included.
+    """
+    opener = _FENCE.match(lines[i])
+    if opener:
+        end, closed = _fence_block(lines, i, opener.group(1))
+        return end, None if closed else opener.group(1)
+    quoted = _quoted_opener(lines[i])
+    if not quoted:
+        return None
+    depth, fence = quoted
+    for n in range(i + 1, len(lines)):
+        inner, got = strip_quote_marks(lines[n], depth)
+        if got < depth:
+            return n, None
+        if _closes(inner, fence):
+            return n + 1, None
+    return len(lines), None
+
+
 def _scaffold(lines: list[str], i: int, spans: list[Span], in_list: bool, fresh: int = -1) -> tuple[str, int, int] | None:
     """The Markdown block that starts at line ``i`` and is not prose, as ``(kind, end line, heading level)``, or ``None``.
 
@@ -346,7 +378,8 @@ def segment(text: str) -> list[Span]:
 
     Fenced code blocks stay whole (splitting them would produce spans that are not
     independently meaningful), as do indented code blocks (four spaces or a tab after a
-    blank line, outside a list) and HTML comments (``comment``, closed by ``-->``).
+    blank line, outside a list) and HTML comments (``comment``, closed by ``-->``). A fence in a
+    block quote is one ``code`` span too, markers included, and ends with its quote.
     Table rows and list items are one span each, a Setext heading (a line underlined by
     ``===`` or ``---``) is a ``heading``, and prose paragraphs are split into sentences.
     """
@@ -393,12 +426,10 @@ def _scan(text: str) -> tuple[list[Span], str | None]:
         prose_only = i == after_comment and not _COMMENT_OPEN.match(line)
 
         # Indented code is read before a fence: ``    ```\n`` after a blank line is code, not an opener.
-        opener = None if prose_only or _opens_code(lines, i, in_list, fresh) else _FENCE.match(line)
-        if opener:
+        fenced = None if prose_only or _opens_code(lines, i, in_list, fresh) else _fenced(lines, i)
+        if fenced:
             in_list = in_list and line.startswith((" ", "\t"))
-            fence = opener.group(1)
-            end, closed = _fence_block(lines, i, fence)
-            dangling = None if closed else fence
+            end, dangling = fenced
             block = lines[i:end]
             offset += sum(len(x) for x in block)
             i = fresh = end
@@ -447,7 +478,7 @@ def _scan(text: str) -> tuple[list[Span], str | None]:
         offset += len(line)
         i += 1
         while i < len(lines) and lines[i].strip() and not _HEADING.match(lines[i]) \
-                and not _FENCE.match(lines[i]) and not _LIST_ITEM.match(lines[i]) \
+                and not _FENCE.match(lines[i]) and not _quoted_opener(lines[i]) and not _LIST_ITEM.match(lines[i]) \
                 and not _TABLE_ROW.match(lines[i]) and not _COMMENT_OPEN.match(lines[i]) \
                 and not _BREAK.match(lines[i]):
             block.append(lines[i])

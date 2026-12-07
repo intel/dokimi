@@ -313,10 +313,21 @@ def test_a_reader_that_raises_fails_both_checks_and_names_the_document_and_the_f
     "text\n\n```sh\nx\ny",
     "text\n\n~~~\nx",
     "text\r\n\r\n```sh\r\nx",
-], ids=["one-line", "two-lines", "tilde", "crlf"])
+    "> ```sh\n> x",
+], ids=["one-line", "two-lines", "tilde", "crlf", "in-a-quote"])
 def test_a_document_that_ends_inside_a_fence_with_no_final_newline_has_no_discrepancy(reader: str, text: str) -> None:
     """#1706: the last line of an unclosed fence is a content line of the reference, so no reader is reported for it."""
     assert ref.discrepancies(reader, text) == []
+
+
+def test_every_kept_line_of_the_baseline_sits_under_a_group_header_and_gives_a_reason() -> None:
+    """#1672, step 3: a `# kept:` line follows a group header at once and has a reason, so a deletion cannot strand it."""
+    lines = ref.DATA.read_text(encoding="utf-8").splitlines()
+    kept = [k for k, line in enumerate(lines) if line.startswith("# kept:")]
+    assert kept
+    for k in kept:
+        assert re.fullmatch(r"# \S+ \| \S+ \| \S+: \d+ rows", lines[k - 1]), f"line {k + 1}: no group header above it"
+        assert lines[k][len("# kept:"):].strip(), f"line {k + 1}: no reason after the colon"
 
 
 def test_the_generated_set_is_stable() -> None:
