@@ -33,6 +33,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -234,23 +235,37 @@ class AgentWorkspace:
             return True, exc
 
     def cleanup(self) -> None:
-        """Remove the root, never raising (it runs in ``finally`` paths): a directory the agent made unlistable or
-        read-only is made searchable and writable first; a tree that is still there is logged with the reason."""
-        if _can_unlock():
-            try:
-                root = _open_searchable(str(self.root), None)
-                try:
-                    _unlock_below(root)
-                finally:
-                    os.close(root)
-            except (OSError, RecursionError):  # gone, or not ours to change: rmtree below reports what stays
-                pass
+        """Remove the root, never raising (it runs in ``finally`` paths): see :func:`remove_tree`."""
+        remove_tree(self.root)
+
+
+def remove_tree(path: Path) -> None:
+    """Remove the tree at *path*, never raising (it runs in cleanup paths): a directory the agent made unlistable or
+    read-only is made searchable and writable first; a tree that is still there is logged with the reason."""
+    if _can_unlock():
         try:
-            shutil.rmtree(self.root)
-        except FileNotFoundError:
+            root = _open_searchable(str(path), None)
+            try:
+                _unlock_below(root)
+            finally:
+                os.close(root)
+        except (OSError, RecursionError):  # gone, or not ours to change: rmtree below reports what stays
             pass
-        except OSError as exc:
-            _LOG.warning("work tree %s was not removed: %s", self.root, exc)
+    failed: list[BaseException] = []
+
+    def note(_func: object, _name: object, exc: BaseException) -> None:
+        failed.append(exc)  # rmtree goes on with the rest; 3.11 and 3.12 report a child gone meanwhile here too
+
+    try:
+        if sys.version_info >= (3, 12):
+            shutil.rmtree(path, onexc=note)
+        else:
+            shutil.rmtree(path, onerror=lambda func, name, info: note(func, name, info[1]))
+    except OSError as exc:
+        failed.append(exc)
+    if os.path.lexists(path):  # what stays is logged, a dangling link too; a child gone meanwhile is not the reason
+        reason = next((e for e in failed if not isinstance(e, FileNotFoundError)), failed[0] if failed else None)
+        _LOG.warning("tree %s was not removed: %s", path, reason)
 
 
 def _can_unlock() -> bool:

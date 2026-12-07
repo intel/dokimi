@@ -16,6 +16,7 @@ import math
 from collections import Counter
 from pathlib import Path
 
+from .boundaries import boundaries
 from .client import LLMClient
 from .query_overlap import shared_query_counts
 from .routing import (
@@ -159,7 +160,11 @@ def all_vs_all(candidates: list[Candidate], queries_by_skill: dict[str, list[str
         model arm also records ``model``, ``seed``, ``repeats``, ``noise`` (always an object: as
         :func:`dokimi.novelty.routing.repeat_noise` reports it, pooled over every skill's queries,
         with ``n_repeats`` 1 and null agreement for one repeat), ``n_failed``, ``n_abstained`` and
-        ``first_error``. With repeats the model arm's counts are calls, one per query per repeat.
+        ``first_error``. Each arm also holds ``boundaries``
+        (:func:`dokimi.novelty.boundaries.boundaries`): pairs of skills that take a large share of
+        each other's queries, with the words both descriptions use; a pick that is an acceptable
+        name is no crossing. With repeats the model arm's counts are calls, one per query per
+        repeat, and a boundary needs two distinct crossed queries, not two calls.
         When ``acceptable`` names at least one alternative for a query, each arm also holds
         ``acceptable_rate`` per gold skill (a pick that is the gold or one of the query's
         alternatives, over the same scored queries as ``own_rate``), and the rows of such a query
@@ -192,6 +197,14 @@ def all_vs_all(candidates: list[Candidate], queries_by_skill: dict[str, list[str
     if client is not None:
         result["model"] = _model_arm(candidates, queries_by_skill, names, client, seed, repeats,
                                      alternatives)
+    descriptions = {c.name: c.description for c in candidates}
+    lexical_calls = [(r["gold"], r["query"], r["picked"]) for r in rows if "picked" in r]
+    result["lexical"]["boundaries"] = boundaries(
+        result["lexical"]["confusion"], descriptions, result["tied_groups"], lexical_calls, alternatives)
+    if "model" in result:
+        model_calls = result["model"].pop("_calls")
+        result["model"]["boundaries"] = boundaries(
+            result["model"]["confusion"], descriptions, result["tied_groups"], model_calls, alternatives)
     return result
 
 
@@ -370,6 +383,7 @@ def _model_arm(candidates: list[Candidate], queries_by_skill: dict[str, list[str
     groups: list[list[dict]] = []  # one per query, its repeats in order, for the noise block
     golds: list[str] = []  # the gold of each group, so a noise row says which skill it is for
     hits: dict[str, int] = {}  # calls that picked an acceptable name, per gold
+    calls: list[tuple[str, str, str]] = []  # (gold, query, picked) of each scored call
     n_failed = n_abstained = 0
     first_error = None
     planned = done = 0
@@ -403,6 +417,7 @@ def _model_arm(candidates: list[Candidate], queries_by_skill: dict[str, list[str
         first_error = first_error or next((r["error"] for r in rows if r.get("error")), None)
         # A failed call measured nothing: it is not a pick, so it is left out of the counts.
         model[name] = Counter(row.get("picked") or NO_PICK for row in rows if not row.get("error"))
+        calls += [(name, row["query"], row.get("picked") or NO_PICK) for row in rows if not row.get("error")]
         hits[name] = sum(1 for row in rows if not row.get("error")
                          and row.get("picked") in alternatives.get(name, {}).get(row["query"], ()))
         capped = routed.get("cap_stop")
@@ -419,7 +434,7 @@ def _model_arm(candidates: list[Candidate], queries_by_skill: dict[str, list[str
     arm = dict(_attractor_table(model, unscored, names, _tied_groups(candidates),
                                 hits if alternatives else None),
                model=client.model, seed=seed, repeats=repeats, noise=noise,
-               n_failed=n_failed, n_abstained=n_abstained, first_error=first_error)
+               n_failed=n_failed, n_abstained=n_abstained, first_error=first_error, _calls=calls)
     if capped is not None and done < planned:  # a stop on the last planned call leaves none unmade
         arm["partial"] = partial_record(capped, done, planned, stop_reason)
     return arm

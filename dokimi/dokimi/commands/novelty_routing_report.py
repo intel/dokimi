@@ -463,6 +463,7 @@ def print_attractors(result: dict) -> None:
     attractor.
     """
     from dokimi.novelty.all_vs_all import TIE
+    from dokimi.novelty.boundaries import boundary_line
 
     for group in result["tied_groups"]:
         print(f"tied: {', '.join(group)} have the same description; one group, not attractors "
@@ -481,6 +482,8 @@ def print_attractors(result: dict) -> None:
         for row in rows:
             print(f"{arm}: {row['skill']} picked for {row['wrongly_picked']} of "
                   f"{row['sibling_queries']} sibling {unit} (from {', '.join(row['from'])})")
+        for boundary in section.get("boundaries", [])[:5]:
+            print(boundary_line(arm, boundary, unit=unit))
         tied = sum(picks.get(TIE, 0) for picks in section["confusion"].values())
         unscored = sum(section["n_unscored"].values())
         if tied or unscored:

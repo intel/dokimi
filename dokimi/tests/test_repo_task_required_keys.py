@@ -118,3 +118,17 @@ def test_load_tasks_refuses_bad_task_unless_keys_unchecked(tmp_path, body):
     with pytest.raises(PrepError, match="task.json"):
         load_tasks(content, manifest)
     assert [t.id for t in load_tasks(content, manifest, check_keys=False)] == ["t"]
+
+
+def test_load_tasks_names_a_tasks_directory_it_cannot_list_and_keeps_no_task_for_a_missing_one(tmp_path):
+    """#1507: a tasks directory at mode 111 is a PrepError naming it, not `no task under ...`; a missing one has none."""
+    from dokimi.repos.workspace import PrepError, load_tasks
+    from tests.unlistable_dir import unlistable
+
+    content, manifest = _tasks_dir(tmp_path, "{}")
+    assert [t.id for t in load_tasks(content, manifest, check_keys=False)] == ["t"]
+    with unlistable(tmp_path / "tasks"), pytest.raises(PrepError) as err:
+        load_tasks(content, manifest, check_keys=False)
+    assert f"cannot list {tmp_path / 'tasks'}: Permission denied" in str(err.value) and "no task under" not in str(err.value)
+    with pytest.raises(PrepError, match=r"no task under ev/tasks \(no \*/task.json\)"):
+        load_tasks(tmp_path / "elsewhere", manifest)
