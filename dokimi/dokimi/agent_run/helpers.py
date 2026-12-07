@@ -94,7 +94,7 @@ class Helper:
             raise Unavailable(f"{self.name}: {server.name} references unset or empty variables: {', '.join(missing)}")
         if agent == "claude-code":
             local = config / server.name
-            local.write_text(server.text, encoding="utf-8")
+            local.write_text(server.text, encoding="utf-8", errors="replace")
             # The launcher may be node.exe plus a script. Add flags before `-- PROMPT`.
             argv[-2:-2] = ["--strict-mcp-config", "--mcp-config", str(local)]
         else:

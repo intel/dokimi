@@ -2,12 +2,13 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import json
+import sys
 import tomllib
 from pathlib import Path
 
 import pytest
 
-from dokimi import process
+from dokimi import cli, process
 from dokimi.agent_run.adapters import Route
 from dokimi.agent_run.helpers import Helper, helper_effects
 from dokimi.agent_run.runner import Agent, Run, task_control_digest
@@ -222,3 +223,73 @@ def test_helper_credentials_reach_only_the_treated_agent(tmp_path, monkeypatch, 
     assert agent_values == [None, "fake-docs-value"]
     assert len(result["sessions"]) == 2
     assert "fake-docs-value" not in (out / result["sessions"][1]["transcript"]).read_text(encoding="utf-8")
+
+
+def _cli_task(path):
+    path.mkdir()
+    (path / "instruction.md").write_text("Run a fit", encoding="utf-8")
+    (path / "task.toml").write_text(
+        '[metadata]\nusage_group = "Core"\n[verifier]\nhost_command = ["{python}", "{task_path}/checker.py"]\n',
+        encoding="utf-8",
+    )
+    (path / "checker.py").write_text("", encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize("names, arms, mode, valid, expected", [
+    (["docs"], "base", "host", True, "--helper needs --arms base,assets"),
+    (["docs"], "base,assets", "docker", True, "--helper needs --mode host"),
+    (["base"], "base,assets", "host", True, "reserved name base"),
+    (["docs", "docs"], "base,assets", "host", True, "helper names must be unique"),
+    (["docs"], "base,assets", "host", False, "expected workspace/"),
+])
+def test_cli_rejects_invalid_helper_inputs_before_controls(tmp_path, monkeypatch, capsys, names, arms, mode, valid, expected):
+    from dokimi.agent_run import runner
+
+    helper = tmp_path / "helper"
+    helper.mkdir()
+    if valid:
+        (helper / "claude-mcp.json").write_text('{"mcpServers":{"docs":{"url":"https://example.org/mcp"}}}',
+                                               encoding="utf-8")
+    task = _cli_task(tmp_path / "task")
+    output = tmp_path / "runs"
+    monkeypatch.setattr(runner, "check_controls", lambda *args, **kwargs: pytest.fail("controls ran"))
+    helper_args = [arg for name in names for arg in ("--helper", f"{name}={helper}")]
+    monkeypatch.setattr(sys, "argv", ["dokimi", "agent", "run", "--tasks", str(task), "--agent", "claude-code=m",
+                                     "--arms", arms, "--mode", mode, "--out-dir", str(output), "--json", *helper_args])
+
+    with pytest.raises(SystemExit, match="2"):
+        cli.main()
+
+    assert not output.exists()
+    assert expected in json.loads(capsys.readouterr().out)["error"]["message"]
+
+
+def test_cli_failed_helper_gate_exits_one_with_the_report(tmp_path, monkeypatch, capsys):
+    from dokimi.agent_run import runner
+
+    monkeypatch.setattr(runner, "check_controls", lambda tasks, *args, **kwargs: {
+        "tasks": [{"task": tasks[0].name, "status": "PASS"}],
+    })
+
+    def session(self, task, agent, rep, adapter, session_id, control, helper=None):
+        return {"task": task.name, "agent": agent.name, "model": agent.model, "group": "Core", "repeat": rep,
+                "arm": helper.name if helper else "base", "points": 89 if helper else 90, "verdict": "PASS",
+                "claimed": True, "false_success": False, "transcript": None}
+
+    task = _cli_task(tmp_path / "task")
+    helper = tmp_path / "helper"
+    (helper / "workspace").mkdir(parents=True)
+    (helper / "workspace/AGENTS.md").write_text("Use the docs.\n", encoding="utf-8")
+    out = tmp_path / "runs"
+    monkeypatch.setattr(runner.Run, "session", session)
+    monkeypatch.setattr(sys, "argv", ["dokimi", "agent", "run", "--tasks", str(task), "--agent", "claude-code=m",
+                                     "--arms", "base,assets", "--helper", f"docs={helper}", "--out-dir", str(out), "--json"])
+
+    with pytest.raises(SystemExit, match="1"):
+        cli.main()
+
+    result = json.loads((out / "agent-run.json").read_text(encoding="utf-8"))
+    assert result["helpers"]["status"] == "FAIL"
+    assert result["helpers"]["comparisons"][0]["effect"] == pytest.approx(-0.1)
+    assert json.loads(capsys.readouterr().out)["verdict"] == "fail"
