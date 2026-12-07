@@ -2425,6 +2425,7 @@ tree and is listed under `not_observed`. A stage is `blocked` by an error,
 pass, CI secrets and the agent's network. `risk` is the worst of the launch
 observations. There is no overall score. `--fail-on fail` exits 1 when any
 finding is an error, and `--fail-on warn` when any is an error or a warning.
+Under `--json`, a run that passes either gate carries `verdict: "pass"` (`dokimi report summary` reads `pass`); without `--fail-on` the verdict is null (report only), and a failed gate has `status: "failed"` and a null verdict.
 
 With `--index FILE`, a SCIP index of the tree (§1.2), the report adds a
 `structure` section. The index's root prefix is found by matching its document
@@ -3115,6 +3116,8 @@ python cli.py eval check --schema-only <dir | dir@rev | url@rev> --manifest <pat
 python cli.py repo fetch <url@rev> [--json]     # bare, blob-less clone cached per URL
 ```
 
+Under `--json`, `eval check --schema-only` has an error gate that no flag turns off, so a run that did not fail is a passed gate: its document and its one subject carry `verdict: "pass"` (`status: "complete"`), and `dokimi report summary` reads `pass`. A run that fails (an error, or a warning under `--fail-on warn`) has `status: "failed"` and a null verdict.
+
 ### Probe a harness profile
 
 Select a profile (§6) and the loading scenarios to exercise (§7).
@@ -3155,7 +3158,8 @@ python cli.py repo budget <source> [--harness claude-code] [--out FILE] [--json]
 ```
 
 `--out` carries the inventory as a `repo_budget.v1` artifact (`schemas/repo_budget.v1.json`), stamped with its
-`schema_version`; `--json` prints the same artifact under `data` of a `cli_output.v1` document.
+`schema_version`; `--json` prints the same artifact under `data` of a `cli_output.v1` document. With `--fail-on warn`, a run that
+passed carries `verdict: "pass"`, so `dokimi report summary` reads `pass`; without `--fail-on` the verdict is null (report only), and a failed gate has `status: "failed"` and a null verdict.
 
 `repo inspect` (§8.1) needs no manifest: a static look at what the tree offers an agent.
 

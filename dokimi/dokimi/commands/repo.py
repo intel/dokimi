@@ -82,8 +82,10 @@ def cmd_repo_validate(args: argparse.Namespace) -> None:
                                           else f"{len(report.warnings)} warning(s) under --fail-on warn")
         findings = [cli_output.finding("error", "validate-error", str(e), manifest.path) for e in report.errors]
         findings += [cli_output.finding("warn", "validate-warning", str(w), manifest.path) for w in report.warnings]
+        verdict = None if failed else "pass"  # the error gate has no flag to turn it off: a run that did not fail passed
         cli_output.emit_leaf("eval check", report.to_dict(), status="failed" if failed else "complete",
-                             reason=reason, subjects=[{"subject": manifest.id, "verdict": None, "findings": findings}])
+                             verdict=verdict, reason=reason,
+                             subjects=[{"subject": manifest.id, "verdict": verdict, "findings": findings}])
     else:
         mark = "✓" if report.ok else "✗"
         families = ", ".join(f"{k} {v}" for k, v in report.to_dict()["tasks"]["by_family"].items())
@@ -215,6 +217,7 @@ def cmd_repo_inspect(args: argparse.Namespace) -> None:
     if args.json:
         cli_output.emit_leaf("repo inspect", stamp("repo_environment", dict(payload)),
                              status="failed" if failed else "complete",
+                             verdict="pass" if args.fail_on and not failed else None,
                              reason=f"{c['error']} error(s)" + (f", {c['warning']} warning(s)" if args.fail_on == "warn"
                                                                  else "") + f" under --fail-on {args.fail_on}"
                              if failed else None,
@@ -283,6 +286,7 @@ def cmd_repo_budget(args: argparse.Namespace) -> None:
     if args.json:
         cli_output.emit_leaf("repo budget", stamp("repo_budget", dict(payload)),
                              status="failed" if failed else "complete",
+                             verdict="pass" if args.fail_on and not failed else None,
                              reason=f"{len(payload['warnings'])} warning(s) under --fail-on warn" if failed else None)
     else:
         t = payload["totals"]
