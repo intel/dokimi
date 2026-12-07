@@ -5,4 +5,4 @@ SPDX-License-Identifier: Apache-2.0
 
 ### Added
 
-- **`repo skill-reach`, `tasks run`: `--json`.** Each prints one `cli_output.v1` document. `data` holds the dry-run plan or the saved payload (`repo skill-reach`) and the run's output (`tasks run`). A failed run exits 1 with status `failed`. Pre-call input errors name the cause and include the leaf's `--help`. The cost block keeps the known spend and says when it is unpriced.
+- **`repo skill-reach`, `tasks run`: `--json`.** Each prints one `cli_output.v1` document. `data` holds the plan or run output, including completed output when a write fails. Input errors exit 2, name the cause, and include the leaf's `--help`. The cost block keeps the known spend and says when part of it is unpriced. For `repo skill-reach` it includes the sign-in preflight when run.

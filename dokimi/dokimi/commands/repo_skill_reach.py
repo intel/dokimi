@@ -33,13 +33,14 @@ def cmd_repo_skill_reach(args: argparse.Namespace) -> None:
         return
     spend = f"at most ${budget:g} each" if capped else "no spend cap (the timeout bounds each run)"
     print(f"{len(selected)} cases, {len(_scenario_ids(selected))} scenarios, {spend}", file=sys.stderr)
+    preflight_costs: list[float | None] = []
     # --json: stdout holds only the one document, so the run's own lines go to stderr
     with cli_output.quiet_stdout() if args.json else contextlib.nullcontext():
-        payload, path, reason = _run(args, profile, selected, digest, budget, Path(args.out))
+        payload, path, reason = _run(args, profile, selected, digest, budget, Path(args.out), preflight_costs)
         if payload is not None and path is not None:
             print(format_table(payload))
             print(f"wrote {path}")
-    _emit_result(args, payload, path, reason)
+    _emit_result(args, payload, path, reason, preflight_costs)
 
 
 def _scenario_ids(selected: list) -> list:
@@ -91,7 +92,7 @@ def _emit_plan(args: argparse.Namespace, profile, budget: float, selected: list)
 
 
 def _run(args: argparse.Namespace, profile, selected: list, digest: str, budget: float,
-         out_dir: Path) -> tuple[dict | None, Path | None, str | None]:
+         out_dir: Path, preflight_costs: list[float | None]) -> tuple[dict | None, Path | None, str | None]:
     """Return the completed payload, saved path and failure reason as each becomes known."""
     from dokimi.repos.harness_profile import ProfileError
     from dokimi.repos.reach import ReachError
@@ -105,6 +106,7 @@ def _run(args: argparse.Namespace, profile, selected: list, digest: str, budget:
             catalogue=Path(args.catalogue) if args.catalogue else None, catalogue_sha256=digest,
             bin_path=args.bin, work_dir=Path(args.work_dir) if args.work_dir else None, salt=args.salt,
             max_turns=args.max_turns, budget_usd=budget, timeout_s=args.timeout, keep=args.keep,
+            on_preflight_cost=preflight_costs.append if args.json else None,
         )
         return payload, save_skill_reach(payload, out_dir), None
     except NotSignedIn as exc:  # the sign-in preflight: a missing credential, exit 2, no scenario run
@@ -114,23 +116,26 @@ def _run(args: argparse.Namespace, profile, selected: list, digest: str, budget:
         return payload, None, str(exc)
 
 
-def _emit_result(args: argparse.Namespace, payload: dict | None, path: Path | None, reason: str | None) -> None:
+def _emit_result(args: argparse.Namespace, payload: dict | None, path: Path | None, reason: str | None,
+                 preflight_costs: list[float | None]) -> None:
     from dokimi import cli_output
 
-    if payload is None:
-        cost = cli_output.cost_of(spent_usd=None, priced=False)
-    else:
+    spend = sum(cost or 0.0 for cost in preflight_costs)
+    calls, priced = len(preflight_costs), False
+    if payload is not None:
         scenarios = payload["scenarios"]
         errored = sum(1 for s in scenarios if s["error"])
         if errored and reason is None:
             reason = f"{errored} scenario(s) errored"
         total = payload["summary"]["cost_usd"]
-        spend = sum(row.get("cost_usd") or 0.0 for row in scenarios) if total is None else total
-        cost = cli_output.cost_of(spent_usd=spend, calls=len(scenarios), priced=total is not None)
+        spend += sum(row.get("cost_usd") or 0.0 for row in scenarios) if total is None else total
+        calls += len(scenarios)
+        priced = total is not None and None not in preflight_costs
     if args.json:
         cli_output.emit_leaf(
             SKILL_REACH_KIND, payload, status="failed" if reason is not None else "complete",
-            reason=reason, cost=cost, artifacts={"out": str(path)} if path is not None else None,
+            reason=reason, cost=cli_output.cost_of(spent_usd=spend, calls=calls, priced=priced),
+            artifacts={"out": str(path)} if path is not None else None,
         )
     if reason is not None:
         sys.exit(1)

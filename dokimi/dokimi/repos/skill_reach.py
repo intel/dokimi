@@ -63,6 +63,7 @@ import os
 import re
 import shutil
 import tempfile
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
@@ -435,6 +436,7 @@ def run_skill_reach(
     budget_usd: float = 0.10,
     timeout_s: int = 300,
     keep: bool = False,
+    on_preflight_cost: Callable[[float | None], None] | None = None,
 ) -> dict[str, Any]:
     """Build the fixture, run every scenario once and return the skill_discovery.v1 payload (unsaved)."""
     check_profile(profile)
@@ -454,7 +456,8 @@ def run_skill_reach(
             (roots["project"] / scenario_cwd).mkdir(parents=True, exist_ok=True)
         _git_init(roots["project"])
         version = checked_version(profile, child_env(profile, base / "cfg-version", roots["home"]), model, bin_path,
-                                  timeout_s, config_dir=base / "cfg-version", cwd=roots["project"])
+                                  timeout_s, config_dir=base / "cfg-version", cwd=roots["project"],
+                                  on_preflight_cost=on_preflight_cost)
         trace_dir = _trace_dir(out_dir)
         known = {p.token for p in fixture.placed} | {p.body_token for p in fixture.placed}
         rows, records = [], []

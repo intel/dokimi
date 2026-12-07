@@ -96,7 +96,10 @@ if mode == "edit":  # edit a file before answering: an edit is a tool call too, 
                                                                     "new_string": "b"}}]}})
 result = {"type": "result", "subtype": "success", "is_error": False, "result": answer,
           "total_cost_usd": 0.001, "num_turns": 1, "usage": {}, "permission_denials": []}
-if mode == "nocost":  # no total_cost_usd, as Codex reports it: the spend is unknown, not 0
+preflight = args[args.index("--tools") + 1] == ""
+if preflight:
+    result["total_cost_usd"] = 0.003
+if mode == "nocost" or (mode == "preflight-nocost" and preflight):
     del result["total_cost_usd"]
 if mode == "errresult":  # an error result that still carries an answer with tokens: not a measurement
     result.update(is_error=True, subtype="error_max_turns")
@@ -874,6 +877,29 @@ def test_a_skill_reach_trace_is_versioned_and_validates(tmp_path, monkeypatch):
     for event in lines:
         assert event["v"] == 2
         assert schema_errors("repo_event.v2", event) == [], event
+
+
+@pytest.mark.parametrize(("mode", "opts", "calls", "spend", "priced"), [
+    ("ok", [], 2, 0.004, True),
+    ("preflight-nocost", [], 2, 0.001, False),
+    ("ok", ["--no-preflight"], 1, 0.001, True),
+])
+def test_cli_json_cost_includes_the_sign_in_preflight(tmp_path, monkeypatch, capsys, mode, opts, calls, spend, priced):
+    from dokimi import cli
+
+    profile = _profile(tmp_path)
+    monkeypatch.setenv("FAKE_MODE", mode)
+    monkeypatch.setenv("DOKIMI_NO_PREFLIGHT", "0")
+    monkeypatch.setattr(sys, "argv", [
+        "dokimi", "repo", "skill-reach", "--model", "m", "--harness", str(profile),
+        "--out-dir", str(tmp_path / "out"), "--work-dir", str(tmp_path), "--only", "project-client", "--json", *opts,
+    ])
+    cli.main()
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["cost"]["calls"] == calls
+    assert doc["cost"]["spent_usd"] == pytest.approx(spend)
+    assert doc["cost"]["priced"] is priced
+    assert doc["data"]["summary"]["cost_usd"] == pytest.approx(0.001)
 
 
 def test_a_new_run_clears_the_traces_of_an_earlier_one(tmp_path):
