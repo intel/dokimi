@@ -800,9 +800,9 @@ def test_questions_refine_fill_gaps_refuses_an_invalid_set_before_any_model_call
 
 
 def test_checklist_points_load_from_a_record_without_question_text(tmp_path):
-    from dokimi.eval.checklist import load_points
+    from dokimi.eval.checklist import load_points_and_asks
 
     path = tmp_path / "q.json"
     path.write_text(json.dumps({"questions": [{"id": "q1", "expected_topics": ["a point"]}]}),
                     encoding="utf-8")
-    assert load_points(str(path)) == {"q1": ["a point"]}
+    assert load_points_and_asks(str(path))[0] == {"q1": ["a point"]}
