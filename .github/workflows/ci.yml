@@ -644,3 +644,4 @@ jobs:
         run: |
           pytest -q tests/test_cli_help.py tests/test_console_encoding.py tests/test_runs_scan.py tests/test_runs_show.py
           pytest -q tests/test_agent_run.py
+          pytest -q tests/test_release_check.py -k 'cmd_quickstart_returns_from_activation or windows_quickstart_stops_at_nonzero_exit'
