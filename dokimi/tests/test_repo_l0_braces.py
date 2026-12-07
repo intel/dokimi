@@ -289,6 +289,36 @@ def test_a_brace_of_missing_configuration_paths_is_a_fail_like_each_path_alone(t
                    ("path", "{config,settings}/app.yaml"): "fail"}
 
 
+def test_a_wildcard_alternative_that_matches_nothing_beside_one_that_matches_is_unresolved(tmp_path):
+    agents = "- CI: `.github/workflows/*.{yml,yaml}`\n- Sources: `src/*.{c,h}`\n- Entry points: `src/{a,gone}.c`\n"
+    files = {".github/workflows/ci.yml": "", ".github/workflows/lint.yml": "", "src/a.c": "", "src/b.c": ""}
+    got = _by_file(_scan(tmp_path, agents, files))
+    status, why = got[("AGENTS.md", ".github/workflows/*.{yml,yaml}")]
+    assert status == "unresolved"
+    assert ".github/workflows/*.yaml: .github/workflows/ exists but nothing in it matches *.yaml" in why
+    assert ".github/workflows/*.yml: glob .github/workflows/*.yml -> e.g. .github/workflows/" in why
+    assert got[("AGENTS.md", "src/*.{c,h}")][0] == "unresolved"
+    assert got[("AGENTS.md", "src/{a,gone}.c")] == ("fail", "src/gone.c: src/ exists but src/gone.c does not")
+
+
+def test_a_brace_of_wildcards_that_all_match_nothing_or_with_a_missing_literal_stays_a_fail(tmp_path):
+    agents = "`src/*.{zzz,yyy}` `src/{*.c,gone.c}`\n"
+    got = _verdicts(_scan(tmp_path, agents, {"src/a.c": ""}))
+    assert got[("path", "src/*.{zzz,yyy}")] == "fail"
+    assert got[("path", "src/{*.c,gone.c}")] == "fail"  # the literal alternative is a missing file
+
+
+def test_combine_reads_an_empty_wildcard_beside_an_ok_alternative_as_unresolved_and_nothing_else_so():
+    empty = ("src/*.h", "fail", "src/ exists but nothing in it matches *.h")
+    found = ("src/*.c", "ok", "glob src/*.c -> e.g. src/a.c")
+    assert braces.combine([found, empty]) == ("unresolved", "src/*.c: glob src/*.c -> e.g. src/a.c; src/*.h: src/ exists but nothing in it matches *.h")
+    assert braces.combine([empty, ("src/*.i", "ok_suffix", "below x")])[0] == "unresolved"
+    assert braces.combine([empty, empty])[0] == "fail"
+    assert braces.combine([found, empty, ("src/gone.c", "fail", "src/ exists but src/gone.c does not")])[0] == "fail"
+    assert braces.combine([found, ("src/m*/x.h", "fail", "src/ exists but src/m*/x.h does not")])[0] == "fail"
+    assert braces.combine([found, ("src/gone.h", "fail", "src/ exists but nothing in it matches gone.h")])[0] == "fail"  # no wildcard
+
+
 def test_a_brace_without_a_comma_stays_a_template_and_a_comma_outside_a_brace_is_no_path(tmp_path):
     got = _verdicts(_scan(tmp_path, "`{run}/x.json` `a,b/c` `{a,b/c` `x,y.h` `x.{h,foo}`\n", {"out/x.json": ""}))
     assert got == {("path", "{run}/x.json"): "ok"}

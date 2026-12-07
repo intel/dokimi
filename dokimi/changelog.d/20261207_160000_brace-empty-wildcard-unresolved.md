@@ -1,0 +1,3 @@
+### Changed
+
+- **`repo scan` reads a brace of wildcard alternatives where one matches nothing as `unresolved`, not `fail`.** `.github/workflows/*.{yml,yaml}` in a tree whose workflows are all `.yml` is `unresolved`, with the reason naming `*.yaml` as matching nothing and `*.yml` as matching a file; `src/*.{c,h}` likewise. It is `unresolved` only when every alternative that fails is a wildcard that matches nothing in a directory that exists and another alternative is `ok*`. A literal alternative that is missing (`src/{a,gone}.c`), a brace whose wildcards all match nothing (`src/*.{zzz,yyy}`) and a wildcard in a missing directory stay `fail`, and the pytest node rule is unchanged (#1732).

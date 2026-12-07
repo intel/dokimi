@@ -138,14 +138,24 @@ def defined_in(files: list[str], read: Callable[[str], str], node: str) -> tuple
     return "ok", f"defined in {', '.join(files)}"
 
 
+def _empty_glob(verdict: tuple[str, str, str]) -> bool:
+    """Whether the alternative holds a wildcard and failed because nothing in its existing directory matches it."""
+    alt, status, why = verdict
+    return status == "fail" and any(c in alt for c in "*?[") and "/ exists but nothing in it matches " in why
+
+
 def combine(verdicts: list[tuple[str, str, str]]) -> tuple[str, str]:
     """One verdict for alternatives' ``(alternative, status, why)``.
 
     Every ``ok*`` gives the first one's status and reason. Otherwise the worst: the first ``fail``, else the first
-    that is not ``ok*``, with the alternative that failed named in the reason.
+    that is not ``ok*``, with the alternative that failed named in the reason. Except that wildcard alternatives
+    that match nothing in a directory that exists (``*.{yml,yaml}`` in a tree of ``.yml``) make ``unresolved``,
+    not ``fail``, when no other alternative fails and another is ``ok*``: every alternative is then named.
     """
     bad = [v for v in verdicts if not v[1].startswith("ok")]
     if not bad:
         return verdicts[0][1], verdicts[0][2]
+    if len(bad) < len(verdicts) and all(_empty_glob(v) for v in bad):
+        return "unresolved", "; ".join(f"{alt}: {why}" for alt, _, why in verdicts)
     alt, status, why = next((v for v in bad if v[1] == "fail"), bad[0])
     return status, f"{alt}: {why}"
