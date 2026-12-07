@@ -16,7 +16,7 @@ from dokimi.repos.host import match_report, probe_host, unmet
 from dokimi.repos.manifest import parse_manifest
 from repo_eval_fixture import MANIFEST
 from test_repo_host import HostRunner, _probe_out, _task
-from test_repo_run import _run, setup  # noqa: F401  # the run fixture, with its helper
+from test_repo_run import _run, setup as setup
 
 
 def _name_of(argv: list[str]) -> str:
