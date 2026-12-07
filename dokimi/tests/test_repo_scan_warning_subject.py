@@ -73,6 +73,65 @@ def test_the_warning_file_comes_from_the_text_and_a_longer_guidance_name_wins():
     assert (subject["subject"], [f["file"] for f in subject["findings"]]) == ("r", ["a.md: b/c.md", None, None])
 
 
+def _scan_with_manifest_file(capsys, root: Path, manifest: Path, files: dict[str, str | bytes]) -> dict[str, Any]:
+    for rel, content in {"README.md": "# repro\n", **files}.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_bytes(content if isinstance(content, bytes) else content.encode())
+    manifest.parent.mkdir(parents=True, exist_ok=True)
+    manifest.write_text(MANIFEST_TEXT, encoding="utf-8")
+    args = build_parser().parse_args(["repo", "scan", str(root), "--manifest-file", str(manifest), "--json"])
+    args.func(args)
+    return json.loads(capsys.readouterr().out)
+
+
+def _located(doc: dict[str, Any], prefix: str) -> list[str | None]:
+    (subject,) = [s for s in doc["subjects"] if s["subject"] == "scan-warnings-repro"]
+    return [f["file"] for f in subject["findings"] if f["message"].startswith(prefix)]
+
+
+def test_a_manifest_file_in_the_tree_is_where_an_unmatched_glob_is_reported(tmp_path, capsys):
+    root = tmp_path / "tree"
+    doc = _scan_with_manifest_file(capsys, root, root / "config" / "check.yaml", {})
+    assert doc["data"]["repo"]["manifest"] == ".agent-eval/repo-eval.yaml"
+    assert _located(doc, "guidance glob matches no file: ") == ["config/check.yaml"]
+
+
+def test_a_manifest_file_outside_the_tree_leaves_its_warnings_unlocated(tmp_path, capsys):
+    doc = _scan_with_manifest_file(capsys, tmp_path / "tree", tmp_path / "outside" / "check.yaml", {})
+    assert _located(doc, "guidance glob matches no file: ") == [None]
+    assert _located(doc, "no guidance file") == [None]
+
+
+def test_an_also_scan_miss_is_at_the_manifest(tmp_path, capsys):
+    text = MANIFEST_TEXT + "  also_scan: [CONTRIBUTING.md]\n"
+    doc = _scan(capsys, tmp_path / "tree", {MANIFEST: text, "AGENTS.md": "# Notes\n"})
+    assert _located(doc, "guidance/also_scan matches no file: ") == [MANIFEST]
+
+
+def test_an_unreadable_build_file_has_its_warning_at_that_file(tmp_path, capsys):
+    doc = _scan(capsys, tmp_path / "tree", {
+        "AGENTS.md": '# Notes\n\n```starlark\nload("//:defs.bzl", "m")\n```\n',
+        "BUILD": "", "MODULE.bazel": 'module(name = "case")\n', "defs.bzl": b"def m(name):\n    pass\n\0"})
+    assert "build file not scanned: defs.bzl: binary (a NUL byte)" in doc["data"]["warnings"]
+    assert _located(doc, "build file not scanned: ") == ["defs.bzl"]
+
+
+def test_the_warning_file_comes_from_the_settings_and_the_manifest_the_payload_names():
+    def files(payload, **kw):
+        return [f["file"] for f in scan_subjects(payload, **kw)[-1]["findings"]]
+
+    settings = {"source": ".dokimi/scan.toml", "errors": ["bad key"]}
+    warnings = ["bad key", "guidance glob matches no file: x"]
+    assert files({"repo": {"id": "r", "manifest": "m.yaml"}, "warnings": warnings, "scan_config": settings}) == [".dokimi/scan.toml", "m.yaml"]
+    assert files({"warnings": warnings, "scan_config": {"source": ".dokimi/scan.toml", "errors": []}}) == [None, None]
+    assert files({"warnings": warnings, "scan_config": {"errors": ["bad key"]}}) == [None, None]
+    assert files({"warnings": warnings, "scan_config": {"source": ".dokimi/scan.toml"}}) == [None, None]
+    assert files({"repo": {"id": "r", "manifest": "<default>"}, "warnings": warnings[1:]}) == [None]
+    assert files({"repo": {"manifest": "m.yaml"}, "warnings": warnings[1:]}, manifest_source=()) == [None]
+    assert files({"warnings": ["build file not scanned: nowhere.bzl: why"]}, tree_files=["other.bzl"]) == [None]
+    assert scan_subjects({"warnings": ["x"]})[-1]["subject"] == "repository"
+
+
 def test_a_scan_with_no_warning_has_no_repository_subject():
     subjects = scan_subjects({"repo": {"id": "r"}, "files": ["AGENTS.md"], "claims": [], "warnings": []})
     assert [s["subject"] for s in subjects] == ["AGENTS.md"]

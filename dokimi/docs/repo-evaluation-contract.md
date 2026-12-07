@@ -2300,7 +2300,8 @@ output prints them after the warnings, on one `incomplete: ...` line, and when
 `✗ scan incomplete: ...`.
 With `--json`, every warning is also a `warn` finding `scan-warning` of the subject named by the manifest `id`
 (after the guidance files; there is none when the scan has no warning), located at the file it is about: the
-`.dokimi/scan.toml` of a settings error, the manifest of a glob with no match, the guidance file that was not scanned.
+`.dokimi/scan.toml` of a settings error, the manifest of a glob or `also_scan` entry with no match, the guidance or
+build file that was not scanned. A manifest outside the tree, or the built-in default, is no file: those findings have none.
 
 Statuses are those of §4.4. Only `fail` counts against the guidance;
 `unresolved` needs a human look.
