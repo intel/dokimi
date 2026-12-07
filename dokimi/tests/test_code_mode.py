@@ -288,11 +288,23 @@ def test_code_mode_spec_reports_the_content_it_reads():
 @pytest.mark.parametrize("spec, message", [
     ("code-mode:", "requires a spec"),
     ("code-mode:code-mode:skill:x", "cannot wrap"),
+    ("code-mode:docs+code-mode:skill:x", "cannot wrap"),
     ("docs+code-mode:skill:x", "must lead"),
 ])
 def test_malformed_code_mode_spec_is_rejected(spec, message):
     with pytest.raises(ArmSpecError, match=message):
         parse_arm_spec(spec)
+
+
+
+@pytest.mark.parametrize(("spec", "arg"), [
+    ("agent:local:/tmp/code-mode:guide", "local:/tmp/code-mode:guide"),
+    ("mcp:http=https://example.test/?q=x+code-mode:y", "http=https://example.test/?q=x+code-mode:y"),
+    ("code-mode:agent:local:/tmp/code-mode:guide", "agent:local:/tmp/code-mode:guide"),
+])
+def test_code_mode_substring_in_an_arm_argument_is_opaque(spec, arg):
+    part, = parse_arm_spec(spec)
+    assert part.arg == arg
 
 
 def test_code_mode_is_not_combined_with_other_parts():

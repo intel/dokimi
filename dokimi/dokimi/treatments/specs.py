@@ -181,7 +181,7 @@ def split_combined(spec: str) -> List[str]:
     """Split a treatment spec into its parts; see the module docstring."""
     if spec.strip().startswith(("mcp:", CODE_MODE_PREFIX)):
         return [spec.strip()]
-    return split_parts(spec, lambda piece: _kind_of(piece) is not None)
+    return split_parts(spec, lambda piece: _kind_of(piece) is not None or piece.startswith(CODE_MODE_PREFIX))
 
 
 def parse_part(part: str) -> ArmPart:
@@ -207,12 +207,13 @@ def parse_arm_spec(spec: str) -> List[ArmPart]:
         if not inner:
             raise ArmSpecError("'code-mode:' arm requires a spec to wrap, e.g. "
                                f"'{CODE_MODE_KIND.example}'")
-        if CODE_MODE_PREFIX in inner:
+        if any(p.startswith(CODE_MODE_PREFIX) for p in split_combined(inner)):
             raise ArmSpecError("'code-mode:' cannot wrap another 'code-mode:' arm")
         return [ArmPart(kind=CODE_MODE_KIND, arg=inner, raw=stripped)]
-    if CODE_MODE_PREFIX in stripped:
+    parts = split_combined(spec)
+    if any(p.startswith(CODE_MODE_PREFIX) for p in parts):
         raise ArmSpecError(f"'code-mode:' must lead the arm spec, got '{spec}'")
-    return [parse_part(p) for p in split_combined(spec)]
+    return [parse_part(p) for p in parts]
 
 
 def content_refs(spec: str) -> List[Tuple[str, str]]:
