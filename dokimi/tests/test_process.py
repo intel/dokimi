@@ -62,13 +62,16 @@ def _wait_for(path: Path, within: float = 60.0) -> str:
                       interval=0.05)
 
 
-def _fire_timeout_once_written(monkeypatch, marker: Path) -> list[float]:
+def _fire_timeout_once_written(monkeypatch, marker: Path, argv_has: str | None = None) -> list[float]:
     """Make the timeout of `process.run` fire only once the child has written ``marker``, not at a
     wall-clock time a starved host can pass before the child has started. Returns a list that holds
-    `time.monotonic()` of the firing once it happened, for a test to measure the grace from."""
+    `time.monotonic()` of the firing once it happened, for a test to measure the grace from. With
+    ``argv_has``, only a call whose argv holds that word is gated; the others run as they would."""
     real_collect, fired = process._collect, []
 
     def collect_once_written(proc, pipes, deadline, job, term_grace=0.0):
+        if argv_has is not None and argv_has not in map(str, proc.args):
+            return real_collect(proc, pipes, deadline, job, term_grace)
         _wait_for(marker, 120)
         fired.append(time.monotonic())
         return real_collect(proc, pipes, fired[0], job, term_grace)

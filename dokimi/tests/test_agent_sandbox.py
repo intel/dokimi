@@ -38,6 +38,7 @@ from dokimi.harnesses.docker_solver import _host_plugin_dir
 from dokimi.harnesses.registry import create_harness
 from dokimi.process import reply
 from docker_cli_fake import DockerCLI
+from tests.test_process import _fire_timeout_once_written
 from tests.waiting import poll_until
 
 _CLOSED_URL = "http://127.0.0.1:9/"
@@ -698,6 +699,7 @@ def test_a_probe_timeout_kills_the_hung_child_not_only_the_shell(tmp_path, monke
     pid_file = tmp_path / "child.pid"
     # Plain sh and sleep: the probe env has no LD_LIBRARY_PATH, so a toolcache python may not start.
     monkeypatch.setattr(sandbox, "_PROBE_SH", 'sh -c \'echo $$ > "$DOKIMI_PID"; exec sleep 60\' & wait')
+    _fire_timeout_once_written(monkeypatch, pid_file)  # the timeout fires once the child has written its pid
     ws = AgentWorkspace.create()
     with pytest.raises(subprocess.TimeoutExpired):
         run_probe(ws, {"PATH": "/usr/bin:/bin"}, extra_env={"DOKIMI_PID": pid_file.as_posix()}, timeout=1)
