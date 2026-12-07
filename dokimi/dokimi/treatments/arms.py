@@ -490,6 +490,7 @@ class CodeModeTreatment(Treatment):
     the arm differs from its inner arm only in how the model reaches the tools.
     """
 
+    arm_kind = "code_mode"
     offers_tools = True
 
     def __init__(self, inner: Treatment, name: Optional[str] = None,
@@ -514,7 +515,7 @@ class CodeModeTreatment(Treatment):
             tools=[RunCodeTool(cfg.tools, self.limits)],
             metadata={
                 **cfg.metadata,
-                "arm_kind": "code_mode",
+                "arm_kind": self.arm_kind,
                 "inner_arm_kind": cfg.metadata.get("arm_kind"),
                 "inner_tools": [t.name for t in cfg.tools],
             },

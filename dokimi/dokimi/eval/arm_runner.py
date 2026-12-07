@@ -80,12 +80,15 @@ MAX_CONTEXT_CHARS = 15_000
 
 def _static_arm_kind(treatment: Treatment) -> Dict[str, Any]:
     """The ``arm_kind`` metadata of a treatment whose ``prepare()`` never returned."""
-    t = getattr(treatment, "inner", treatment)  # a plugin wrapper
-    subs = getattr(t, "treatments", None)  # a combined arm
+    from dokimi.plugins import PluginWrappedTreatment
+
+    if isinstance(treatment, PluginWrappedTreatment):
+        return _static_arm_kind(treatment.inner)
+    subs = getattr(treatment, "treatments", None)  # a combined arm
     if isinstance(subs, list):
         return {"arm_kind": "combined",
                 "treatments": [{"name": s.name, **_static_arm_kind(s)} for s in subs]}
-    return {"arm_kind": getattr(t, "arm_kind", None)}
+    return {"arm_kind": getattr(treatment, "arm_kind", None)}
 
 
 def _refuse_session_records(recs: Sequence[Record]) -> None:
