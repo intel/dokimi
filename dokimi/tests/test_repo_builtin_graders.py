@@ -738,11 +738,12 @@ def _commit_manifest_without_entry_points(root, drop=()):
 def _schema_errors(root, tmp_path, capsys):
     args = build_parser().parse_args(["eval", "check", "--schema-only", f"{root}@HEAD", "--manifest", ".agent-eval/repo-eval.yaml",
                                       "--cache-dir", str(tmp_path / "caches"), "--json"])
+    exit_code = 0
     try:
         args.func(args)
-    except SystemExit:
-        pass
-    return json.loads(capsys.readouterr().out)["data"]["errors"]
+    except SystemExit as exc:
+        exit_code = exc.code
+    return exit_code, json.loads(capsys.readouterr().out)["data"]["errors"]
 
 
 def test_a_runnable_manifest_may_omit_entry_points_when_every_task_is_built_in():
@@ -757,12 +758,13 @@ def test_a_runnable_manifest_may_omit_entry_points_when_every_task_is_built_in()
 def test_builtin_only_tasks_validate_without_entry_points(tmp_path, capsys):
     root = _repo(tmp_path)
     _commit_manifest_without_entry_points(root, drop=("fix_add", "review_add"))
-    assert _schema_errors(root, tmp_path, capsys) == []
+    assert _schema_errors(root, tmp_path, capsys) == (0, [])
 
 
 def test_a_repository_grader_task_still_needs_a_grade_entry_point(tmp_path, capsys):
     root = _repo(tmp_path, {"own": {**REVIEW, "grader": "repo_check"}})
     _commit_manifest_without_entry_points(root, drop=("fix_add", "review_add"))
-    errors = _schema_errors(root, tmp_path, capsys)
+    code, errors = _schema_errors(root, tmp_path, capsys)
+    assert code == 1
     assert errors == ["entry_points/grade: required, since these tasks use the repository's own grader "
                       "(not dokimi:*): own"], errors
