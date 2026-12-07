@@ -286,6 +286,7 @@ def test_an_input_error_of_a_wrapped_leaf_names_its_help_step(capsys, path):
     doc = json.loads(capsys.readouterr().out)
     assert schema_errors("cli_output.v1", doc) == []
     assert [s["argv"] for s in doc["next"]] == [["dokimi", *path, "--help"]]
+    assert "syntax" not in doc["next"][0]["why"]  # a missing file or an empty set is no syntax error
 
 
 def test_an_empty_help_argv_adds_no_next_step(capsys):
