@@ -186,7 +186,7 @@ def eval_naming_findings(skill_dir: Path, name: str) -> list[Finding]:
 def derive_queries(evals: EvalSet) -> list[dict[str, Any]]:
     """One implicit query per prompt: ``id``, ``text`` (name stripped), ``source_text``, ``stripped``.
 
-    ``stripped`` is False for a prompt that did not name the skill (kept as written); a prompt
+    ``stripped`` is False for a prompt that did not name the skill or that the stripper left as written; a prompt
     that still names it after stripping (a spelling the stripper does not know) has ``still_named``.
     A prompt that is nothing but the invocation keeps its row with an empty ``text``, so the
     caller can report it rather than lose it.
@@ -195,6 +195,7 @@ def derive_queries(evals: EvalSet) -> list[dict[str, Any]]:
     for eid, prompt in evals.prompts:
         named = names_skill(prompt, evals.skill)
         text = strip_skill_name(prompt, evals.skill) if named else prompt
-        rows.append({"id": f"{evals.skill}-{eid}", "text": text, "source_text": prompt, "stripped": named,
+        rewritten = named and text.strip() != prompt.strip()
+        rows.append({"id": f"{evals.skill}-{eid}", "text": text, "source_text": prompt, "stripped": rewritten,
                      "still_named": names_skill(text, evals.skill)})
     return rows

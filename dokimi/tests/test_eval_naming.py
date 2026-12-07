@@ -243,7 +243,9 @@ def test_an_invocation_that_cannot_be_stripped_cleanly_is_left_named(prompt, tmp
     assert strip_skill_name(prompt, "sycl-build-debug") == prompt
     queries, out = _derive(tmp_path, capsys, _skill(tmp_path, [prompt]))
     assert queries[0]["text"] == prompt
-    assert json.loads(out.split("\nwarning")[0])["still_named"] == 1
+    summary = json.loads(out.split("\nwarning")[0])
+    assert (summary["stripped"], summary["still_named"]) == (0, 1)
+    assert "source_text" not in queries[0]
 
 
 @pytest.mark.parametrize("prompt, expected", [
