@@ -5,9 +5,12 @@
 
 from __future__ import annotations
 
+import ctypes
 import http.client
 import json
+import os
 import socket
+import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from http.server import ThreadingHTTPServer
@@ -29,6 +32,25 @@ from tests.test_agent_runner import _FakeMessage, _FakeToolCall, _scripted_compl
 
 FASTCONTEXT = str(Path(__file__).resolve().parent.parent / "data" / "skills" / "fastcontext")
 LIMITS = CodeLimits(timeout_sec=20.0, max_inner_calls=50, max_output_chars=4000)
+
+
+def _supports_code_mode() -> bool:
+    if sys.platform != "linux" or os.uname().machine not in ("x86_64", "aarch64"):
+        return False
+    # Query LANDLOCK_CREATE_RULESET_VERSION without changing this process's policy.
+    libc = ctypes.CDLL(None)
+    libc.syscall.argtypes = [ctypes.c_long]
+    libc.syscall.restype = ctypes.c_long
+    return libc.syscall(444, None, ctypes.c_size_t(0), 1) >= 3
+
+
+@pytest.fixture(scope="module")
+def require_code_mode():
+    if not _supports_code_mode():
+        pytest.skip("Code Mode requires Linux x86-64 or ARM64 with Landlock ABI 3 or newer")
+
+
+needs_code_mode = pytest.mark.usefixtures("require_code_mode")
 
 
 class _Echo(Tool):
@@ -114,6 +136,20 @@ def _run(code, tools, limits=LIMITS):
     return text, tool.drain()
 
 
+def test_child_refuses_execution_when_platform_is_unsupported():
+    if _supports_code_mode():
+        pytest.skip("this host supports Code Mode")
+    if sys.platform in ("win32", "darwin"):
+        with pytest.raises(ValueError, match="unsupported on"):
+            _run("print('ran')", [])
+        return
+    text, side = _run("print('ran')", [])
+    assert side["run"]["status"] == "error"
+    assert "Landlock ABI 3 or newer" in text
+    assert "ran" not in text
+
+
+@needs_code_mode
 def test_printed_inner_result_reaches_the_model_and_is_recorded():
     text, side = _run("print(echo(x='a'))", [_Echo()])
     assert text == "E:a"
@@ -124,6 +160,7 @@ def test_printed_inner_result_reaches_the_model_and_is_recorded():
     assert inner["reached_model"] is True
 
 
+@needs_code_mode
 def test_result_kept_in_code_does_not_reach_the_model():
     text, side = _run("print(len(big()))", [_Big()])
     assert text == "2000"
@@ -132,6 +169,7 @@ def test_result_kept_in_code_does_not_reach_the_model():
     assert side["run"]["result_chars_to_model"] == len("2000")
 
 
+@needs_code_mode
 def test_tool_error_is_raised_in_the_code_and_reported():
     text, side = _run("boom()", [_Boom()])
     assert "[error]" in text and "ValueError: nope" in text
@@ -139,6 +177,7 @@ def test_tool_error_is_raised_in_the_code_and_reported():
     assert side["inner"][0]["error"] == "tool_error"
 
 
+@needs_code_mode
 def test_code_can_catch_a_tool_error_and_go_on():
     text, side = _run("try:\n    boom()\nexcept RuntimeError as exc:\n    print('caught', exc)",
                       [_Boom()])
@@ -146,6 +185,7 @@ def test_code_can_catch_a_tool_error_and_go_on():
     assert side["run"]["status"] == "ok"
 
 
+@needs_code_mode
 def test_inner_call_budget_refuses_the_calls_past_it():
     code = ("for i in range(3):\n"
             "    try:\n"
@@ -158,12 +198,14 @@ def test_inner_call_budget_refuses_the_calls_past_it():
     assert side["run"]["inner_calls"] == 2
 
 
+@needs_code_mode
 def test_timeout_stops_the_snippet():
     text, side = _run("while True:\n    pass", [], CodeLimits(timeout_sec=1.0))
     assert "[timed out after 1s]" in text
     assert side["run"]["status"] == "timeout"
 
 
+@needs_code_mode
 def test_printed_output_is_capped_and_says_so():
     text, _ = _run("print('x' * 1000)", [], CodeLimits(max_output_chars=50))
     assert text.startswith("x" * 50)
@@ -171,6 +213,7 @@ def test_printed_output_is_capped_and_says_so():
 
 
 
+@needs_code_mode
 def test_sustained_printing_keeps_the_prefix_within_memory_budget():
     limits = CodeLimits(memory_bytes=96 << 20, max_output_chars=50)
     code = "row = 'x' * (1 << 20)\nfor _ in range(128):\n    print(row)"
@@ -180,12 +223,14 @@ def test_sustained_printing_keeps_the_prefix_within_memory_budget():
     assert text.startswith("x" * 50 + "\n[output truncated:")
 
 
+@needs_code_mode
 def test_child_that_exits_without_reporting_is_an_error():
     text, side = _run("import os\nos._exit(3)", [])
     assert side["run"]["status"] == "error"
     assert "[error]\nchild exited with code 3" in text
 
 
+@needs_code_mode
 def test_unknown_inner_tool_name_is_an_error_in_the_code():
     text, side = _run("print(call_tool('nope'))", [_Echo()])
     assert "unknown tool or bad arguments: 'nope'" in text
@@ -193,6 +238,7 @@ def test_unknown_inner_tool_name_is_an_error_in_the_code():
 
 
 
+@needs_code_mode
 def test_caught_unknown_tool_is_counted_as_an_error(monkeypatch):
     code = "try:\n    call_tool('nope')\nexcept RuntimeError:\n    print('caught')"
     fake, _ = _scripted_completion([
@@ -221,6 +267,7 @@ class _ConstrainedEcho(_Echo):
 
 
 @pytest.mark.parametrize("arguments", ["", "x=123", "x='wrong'"])
+@needs_code_mode
 def test_code_mode_rejects_inner_arguments_against_the_tool_schema(arguments):
     echo = _ConstrainedEcho()
     text, side = _run(f"echo({arguments})", [echo])
@@ -229,6 +276,7 @@ def test_code_mode_rejects_inner_arguments_against_the_tool_schema(arguments):
     assert side["inner"][0]["error"] == "malformed_args"
 
 
+@needs_code_mode
 def test_child_does_not_inherit_the_host_environment(monkeypatch):
     monkeypatch.setenv("DOKIMI_CODE_MODE_TEST_SECRET", "s3cret")
     text, _ = _run("import os\nprint(os.environ.get('DOKIMI_CODE_MODE_TEST_SECRET'))", [])
@@ -236,6 +284,7 @@ def test_child_does_not_inherit_the_host_environment(monkeypatch):
 
 
 
+@needs_code_mode
 def test_snippet_can_write_in_its_working_directory_only(tmp_path):
     outside = tmp_path / "outside.txt"
     outside.write_text("original", encoding="utf-8")
@@ -348,6 +397,7 @@ def test_wrapper_advertises_complete_inner_argument_schemas(demo_skill):
         assert json.dumps(tool.parameters, sort_keys=True) in description
 
 
+@needs_code_mode
 def test_code_arm_runs_the_inner_tool_through_one_model_tool(monkeypatch):
     steps = [
         _FakeMessage(tool_calls=[_FakeToolCall("c1", "run_code", json.dumps({"code": "print(echo(x='hi'))"}))]),
@@ -367,6 +417,7 @@ def test_code_arm_runs_the_inner_tool_through_one_model_tool(monkeypatch):
     assert result["tool_call_count"] == 1
 
 
+@needs_code_mode
 def test_skill_loaded_inside_code_is_counted_as_loaded(monkeypatch, demo_skill):
     view = ViewSkillTool(load_skill(demo_skill))
     steps = [
@@ -474,6 +525,7 @@ class _One(Tool):
         return "1"
 
 
+@needs_code_mode
 def test_inner_call_in_flight_at_timeout_is_recorded():
     text, side = _run("slow()", [_Slow()], CodeLimits(timeout_sec=1.0))
     assert side["run"]["status"] == "timeout"
@@ -515,12 +567,14 @@ def test_closed_bridge_rejects_queued_calls_and_keeps_the_running_call():
     assert echo.seen == []
 
 
+@needs_code_mode
 def test_short_result_inside_longer_output_does_not_count_as_reached():
     text, side = _run("one()\nprint('found 10 rows')", [_One()])
     assert text == "found 10 rows"
     assert side["inner"][0]["reached_model"] is False
 
 
+@needs_code_mode
 def test_code_arm_with_no_inner_call_uses_no_tool(monkeypatch):
     steps = [
         _FakeMessage(tool_calls=[_FakeToolCall("c1", "run_code", json.dumps({"code": "print(1 + 1)"}))]),
@@ -536,6 +590,7 @@ def test_code_arm_with_no_inner_call_uses_no_tool(monkeypatch):
     assert result["tool_call_count"] == 0
 
 
+@needs_code_mode
 def test_skill_read_inside_code_but_not_printed_is_not_loaded(monkeypatch, demo_skill):
     view = ViewSkillTool(load_skill(demo_skill))
     steps = [
@@ -554,46 +609,54 @@ def test_skill_read_inside_code_but_not_printed_is_not_loaded(monkeypatch, demo_
     assert result["tool_usage"]["skill"]["call_count"] == 0
 
 
+@needs_code_mode
 def test_result_longer_than_the_probe_is_reached_when_printed_whole():
     text, side = _run("print(long())", [_Long()])
     assert text == ("word " * 30).strip()
     assert side["inner"][0]["reached_model"] is True
 
 
+@needs_code_mode
 def test_padded_short_result_is_reached_when_printed():
     text, side = _run("print(padded())", [_Padded()])
     assert text == "ok"
     assert side["inner"][0]["reached_model"] is True
 
 
+@needs_code_mode
 def test_padded_result_printed_inside_a_longer_line_is_reached():
     text, side = _run("print('got', padded())", [_Padded()])
     assert text == "got   ok"
     assert side["inner"][0]["reached_model"] is True
 
 
+@needs_code_mode
 def test_leading_newline_inside_a_container_is_reached_through_its_repr():
     text, side = _run("print({'k': lead()})", [_LeadingNewline()])
     assert side["inner"][0]["reached_model"] is True
 
 
+@needs_code_mode
 def test_repr_match_uses_the_raw_length_when_the_stripped_result_fits_the_probe():
     text, side = _run("print({'k': wide()})", [_WideLead()])
     assert side["inner"][0]["reached_model"] is True
 
 
+@needs_code_mode
 def test_unprinted_result_with_a_blank_head_is_not_reached_by_a_run_of_spaces():
     text, side = _run("blank()\nprint('a' + ' ' * 80 + 'b')", [_BlankHead()])
     assert text == "a" + " " * 80 + "b"
     assert side["inner"][0]["reached_model"] is False
 
 
+@needs_code_mode
 def test_result_printed_inside_a_container_is_reached_through_its_repr():
     text, side = _run("print({'k': rows()})", [_Rows()])
     assert "row\\nrow" in text
     assert side["inner"][0]["reached_model"] is True
 
 
+@needs_code_mode
 def test_skill_printed_in_full_through_the_loop_counts_as_loaded(monkeypatch):
     view = ViewSkillTool(load_skill(FASTCONTEXT))
     steps = [
@@ -617,6 +680,7 @@ class _MixedQuotes(Tool):
         return "can't\n" * 12 + '"quoted"'
 
 
+@needs_code_mode
 def test_printed_repr_uses_quote_style_of_the_entire_result():
     text, side = _run("print({'rows': quoted_rows()})", [_MixedQuotes()])
     assert text == repr({"rows": _MixedQuotes().call()})
