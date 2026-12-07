@@ -2293,6 +2293,10 @@ read or listed (a directory above it cannot be searched), a Bazel build input (`
 cannot be read, or no guidance file matched
 (`incomplete`). A glob that matches nothing
 does not fail the gate, so a file the gate must see belongs in `also_scan`.
+With `--json`, a scan that passes `--fail-on fail` carries `verdict: pass` on the
+document and on every guidance-file subject, so `report summary` reads `pass`; a scan
+without the flag has `verdict: null` and reads `report_only`, and a failed gate keeps
+`status: failed` with `verdict: null`.
 `incomplete_reasons` lists the warnings that make the scan `incomplete`, as
 they appear in `warnings` and in its order (`[]` for a complete scan). The text
 output prints them after the warnings, on one `incomplete: ...` line, and when
@@ -2324,7 +2328,10 @@ the repository cannot fix:
 
 - A bare identifier (`` `mkl_random` ``, `` `PyArray_Resize` ``) the tracked non-doc files lack is
   `unresolved_identifier`, not `fail`: it may be an external API, a sibling package or a builtin. A
-  name that is the stem of a tracked file (`` `bench_fftnd` `` for `bench_fftnd.py`) is `ok_stem`.
+  name that is the stem of a tracked file (`` `bench_fftnd` `` for `bench_fftnd.py`) is `ok_stem`. A
+  name that is a builtin of the running Python (`dir(builtins)`: `` `ImportError` ``, `` `TypeError` ``) is
+  `ok_builtin`, with either `identifiers` setting, so an `[[ignore]]` entry for it matches nothing
+  (`hits: 0`); a misspelt one, or a builtin newer than the running Python, keeps its verdict.
   Paths, links, scripts and labels still fail when the tree lacks them. The identifier check does not read dokimi's own files as code: everything under `.dokimi/`, the manifest (in a working tree or a pinned `<dir>@<rev>`: with `--manifest-file`, the path the tree lists for that file, which a pinned commit finds under `<dir>` and a link there is followed; a `--manifest-file` outside the tree or one the commit does not list leaves nothing out), and any `repo_readiness.v1` report in the tree (the `--out` file, the `--json` document, a baseline), so a name only they hold is not found.
 - `.dokimi/scan.toml` in the tree is the repository's own setting. `identifiers = "fail"` restores
   failing on a missing identifier. Each `[[ignore]]` entry (`pattern`, an fnmatch on the claim text;
@@ -2430,6 +2437,7 @@ tree and is listed under `not_observed`. A stage is `blocked` by an error,
 pass, CI secrets and the agent's network. `risk` is the worst of the launch
 observations. There is no overall score. `--fail-on fail` exits 1 when any
 finding is an error, and `--fail-on warn` when any is an error or a warning.
+Under `--json`, a run that passes either gate carries `verdict: "pass"` (`dokimi report summary` reads `pass`); without `--fail-on` the verdict is null (report only), and a failed gate has `status: "failed"` and a null verdict.
 
 With `--index FILE`, a SCIP index of the tree (§1.2), the report adds a
 `structure` section. The index's root prefix is found by matching its document
@@ -3042,7 +3050,7 @@ CI for a repository: `.github/workflows/repo-eval.yml` is a reusable workflow
 that runs the no-LLM checks on the caller's checkout and needs no secret.
 
 - `validate` runs `eval check --schema-only` and gates the other two jobs; `scan` runs `repo scan`
-  (report only by default; `scan-fail-on: fail` passes `--fail-on fail`, so a failed claim or an incomplete scan fails the job after the summary and the artifact are written, and an unresolved claim never does. Report: the claim counts, the failing claims and the unresolved claims that are not ignored go to the job summary, the
+  (report only by default; `scan-fail-on: fail` passes `--fail-on fail`, so a failed claim or an incomplete scan fails the job after the summary and the artifact are written, and an unresolved claim never does. A gate that passes carries `verdict: pass`, so the summary reads `pass` instead of `report_only`. Report: the claim counts, the failing claims and the unresolved claims that are not ignored go to the job summary, the
   `repo_readiness.v1` report to an artifact; a failing claim is a `warn` finding and an unresolved one an `info` finding,
   so `--format annotations` emits it as a `::notice` and `--format sarif` as a `note`, and neither changes a count or an exit code;
   a claim `unresolved_ignored` by `.dokimi/scan.toml` is no finding); `tasks-check` runs `eval check`
@@ -3120,6 +3128,8 @@ python cli.py eval check --schema-only <dir | dir@rev | url@rev> --manifest <pat
 python cli.py repo fetch <url@rev> [--json]     # bare, blob-less clone cached per URL
 ```
 
+Under `--json`, `eval check --schema-only` has an error gate that no flag turns off, so a run that did not fail is a passed gate: its document and its one subject carry `verdict: "pass"` (`status: "complete"`), and `dokimi report summary` reads `pass`. A run that fails (an error, or a warning under `--fail-on warn`) has `status: "failed"` and a null verdict.
+
 ### Probe a harness profile
 
 Select a profile (§6) and the loading scenarios to exercise (§7).
@@ -3160,7 +3170,8 @@ python cli.py repo budget <source> [--harness claude-code] [--out FILE] [--json]
 ```
 
 `--out` carries the inventory as a `repo_budget.v1` artifact (`schemas/repo_budget.v1.json`), stamped with its
-`schema_version`; `--json` prints the same artifact under `data` of a `cli_output.v1` document.
+`schema_version`; `--json` prints the same artifact under `data` of a `cli_output.v1` document. With `--fail-on warn`, a run that
+passed carries `verdict: "pass"`, so `dokimi report summary` reads `pass`; without `--fail-on` the verdict is null (report only), and a failed gate has `status: "failed"` and a null verdict.
 
 `repo inspect` (§8.1) needs no manifest: a static look at what the tree offers an agent.
 
