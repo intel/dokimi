@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -57,8 +58,16 @@ def _squash(root: Path, main: str, branch: str) -> str:
 
 
 @pytest.fixture
-def hist(tmp_path):
-    """main and three merged PRs.
+def hist(_hist_template, tmp_path):
+    """A copy of the toy history (:func:`_hist_template`) under ``tmp_path``, as ``root``: tests commit on it."""
+    root = tmp_path / "toy"
+    shutil.copytree(_hist_template["root"], root, symlinks=True)
+    return {**_hist_template, "root": root}
+
+
+@pytest.fixture(scope="module")
+def _hist_template(tmp_path_factory):
+    """main and three merged PRs, built once per module: ~70 git calls, 0.2 s that each of its tests paid (#1596).
 
     PR 7 is reviewed at ``rev``, merges main in (3 lines on top of long.py, line 21 changed),
     renames moved.py, then its author changes line 10 (now 13), deletes gone.py and rewrites lines
@@ -67,7 +76,7 @@ def hist(tmp_path):
     (``o12`` → ``h12``). PR 14 is merged with a merge commit, not squashed. PR 15 changes a file
     with CRLF line ends.
     """
-    root, _ = make_repo(tmp_path)
+    root, _ = make_repo(tmp_path_factory.mktemp("hist"))
     git(root, "config", "core.autocrlf", "false")  # the CRLF file stays as written
     _put(root, "src/long.py", LONG)
     (root / "src/blob.bin").write_bytes(b"\x00\x01bin")
