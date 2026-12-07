@@ -51,7 +51,10 @@ id: <repo>
 source: {url: https://github.com/<owner>/<repo>}
 guidance:
   globs: ["**/AGENTS.md"]
+  also_scan: ["CONTRIBUTING.md"]   # docs the guidance points to for its steps
 ```
+
+List under `also_scan` the docs your guidance sends an agent to for setup, build, test or CI steps (`CONTRIBUTING.md`, `ci/README.md`). The scan checks their claims too, without counting them as guidance files, and a missing one makes the scan incomplete.
 
 The caller:
 
