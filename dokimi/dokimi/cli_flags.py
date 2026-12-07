@@ -109,7 +109,7 @@ CONCEPTS: tuple[Concept, ...] = (
         canonical=(
             Flag("--answer-key", "PATH", "path"),
             Flag("--web-route", "PROVIDER=URL", repeatable=True),
-            Flag("--web-key-env", "ENV_VAR"),
+            Flag("--web-key-env", "PROVIDER=ENV", repeatable=True),
             Flag("--human-sample", "N", "int"),
             Flag("--notes", "PATH", "path"),
             Flag("--context7-index", "ORG/REPO"),
