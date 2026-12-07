@@ -177,9 +177,11 @@ Rules:
 
 - Every path is relative to the repository root.
 - A glob of `guidance.globs`, `guidance.also_scan` and `useful.edit` is matched by `match_glob`: `*` and `?` stay inside one path segment, `**/` matches zero or more directories, and a `{a,b}` brace lists alternatives (`**/{AGENTS,CLAUDE}.md`, `src/a.{h,cpp}`; a nested brace and an empty alternative `a{,b}` too). A brace with no comma (`{b}`) or no closing `}` is literal. A glob that would spell more than 16 alternatives reads each such brace as `*`.
-- `eval_dir`, `tasks` and `entry_points` come together or not at all. Without them the
-  manifest is *guidance-only*: `scan` and `reach` run on it and `validate` checks its
-  globs, while `eval check` and `run` refuse it. `image` and `explore_tasks` need
+- `eval_dir` and `tasks` come together or not at all, and `entry_points` needs both. Without
+  them the manifest is *guidance-only*: `scan` and `reach` run on it and `validate` checks its
+  globs, while `eval check` and `run` refuse it. `entry_points` may be left out when every
+  task uses a built-in `dokimi:` grader other than `dokimi:hidden_tests`, which requires
+  `entry_points.test`. `image` and `explore_tasks` need
   `eval_dir`, and so does `process_metrics` and `label_host`.
 - `entry_points.grade` is required only when some task's `grader` does not
   start with `dokimi:` (a grader built into the framework); `eval check --schema-only`
@@ -845,7 +847,8 @@ on its metrics is not applied (`success` is null), and without `score` the run
 is a grader failure. A clean-diff control (no seeds) has `recall: null`, so it
 takes no `score`; its gate is the default `["pass"]`. The manifest's
 `entry_points.grade` is optional when every task's `grader` starts with
-`dokimi:`.
+`dokimi:`. The manifest can omit `entry_points` entirely if it also contains
+no `dokimi:hidden_tests` task, which requires `entry_points.test`.
 
 Both review graders read the answer the same way. Its last parseable
 ` ```json ` fence (one nesting arrays or objects more than 100 deep counts
@@ -1234,7 +1237,8 @@ second defining file (a `.pyi` next to its `.py`); a person may add more;
 `distinct`: the other functions (for function answers) or classes (for class
 answers) of a gold file whose last name is a gold item's, so a bare name that
 fits one of them names no gold item). The
-manifest needs `entry_points: {}` when every task uses a built-in grader. A
+manifest needs no `entry_points` when every task uses a built-in grader other
+than `dokimi:hidden_tests`, which requires `entry_points.test`. A
 task directory that has a `task.json` is kept and printed as `kept <id>`;
 `--force` rewrites it.
 
