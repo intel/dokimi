@@ -82,8 +82,10 @@ def cmd_repo_validate(args: argparse.Namespace) -> None:
                                           else f"{len(report.warnings)} warning(s) under --fail-on warn")
         findings = [cli_output.finding("error", "validate-error", str(e), manifest.path) for e in report.errors]
         findings += [cli_output.finding("warn", "validate-warning", str(w), manifest.path) for w in report.warnings]
+        verdict = None if failed else "pass"  # the error gate has no flag to turn it off: a run that did not fail passed
         cli_output.emit_leaf("eval check", report.to_dict(), status="failed" if failed else "complete",
-                             reason=reason, subjects=[{"subject": manifest.id, "verdict": None, "findings": findings}])
+                             verdict=verdict, reason=reason,
+                             subjects=[{"subject": manifest.id, "verdict": verdict, "findings": findings}])
     else:
         mark = "✓" if report.ok else "✗"
         families = ", ".join(f"{k} {v}" for k, v in report.to_dict()["tasks"]["by_family"].items())
@@ -144,11 +146,13 @@ def cmd_repo_scan(args: argparse.Namespace) -> None:
     gate = args.fail_on == "fail"
     if args.json:
         failed = bool(gate and (new_failures(payload) or payload["incomplete"]) or static_errors)
+        passed = "pass" if gate and not failed else None  # a scan without the gate stays report only
         cli_output.emit_leaf("repo scan", stamp("repo_readiness", dict(payload)),
                              status="failed" if failed else "complete",
                              reason=scan_reason(payload, static_errors, gate) if failed else None,
                              next_steps=[] if failed else [_budget_step(args)],
-                             subjects=scan_subjects(payload),
+                             verdict=passed,
+                             subjects=scan_subjects(payload, verdict=passed),
                              summary={"claims": dict(payload["counts"]), "files": len(payload["files"]),
                                       "adapters": ", ".join(payload.get("adapters") or []) or "none"})
     else:
@@ -213,6 +217,7 @@ def cmd_repo_inspect(args: argparse.Namespace) -> None:
     if args.json:
         cli_output.emit_leaf("repo inspect", stamp("repo_environment", dict(payload)),
                              status="failed" if failed else "complete",
+                             verdict="pass" if args.fail_on and not failed else None,
                              reason=f"{c['error']} error(s)" + (f", {c['warning']} warning(s)" if args.fail_on == "warn"
                                                                  else "") + f" under --fail-on {args.fail_on}"
                              if failed else None,
@@ -281,6 +286,7 @@ def cmd_repo_budget(args: argparse.Namespace) -> None:
     if args.json:
         cli_output.emit_leaf("repo budget", stamp("repo_budget", dict(payload)),
                              status="failed" if failed else "complete",
+                             verdict="pass" if args.fail_on and not failed else None,
                              reason=f"{len(payload['warnings'])} warning(s) under --fail-on warn" if failed else None)
     else:
         t = payload["totals"]
