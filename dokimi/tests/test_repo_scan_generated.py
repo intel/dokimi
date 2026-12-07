@@ -106,7 +106,7 @@ def test_a_cmake_custom_command_and_configure_file_outputs_are_declared(tmp_path
     # contract: "CMake `add_custom_command(OUTPUT ...)` and `configure_file(<input> <output>)`"
     cmake = ("add_custom_command(\n  OUTPUT tables.c extra/tables.h\n  COMMAND python gen.py\n  DEPENDS script.py)\n"
              "configure_file(version.h.in version.h @ONLY)\n# add_custom_command(OUTPUT hidden.c)\n"
-             'add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/computed.c" COMMAND true)\n')
+             'add_custom_command(OUTPUT "${OTHER_DIR}/computed.c" COMMAND true)\n')
     files = {"CMakeLists.txt": cmake, "gen.py": "", "version.h.in": ""}
     names = ("tables.c", "version.h", "hidden.c", "computed.c", "script.py")
     seen = {n: _rule(files, n, tmp_path / n.replace("/", "_"), capsys) for n in names}
@@ -119,6 +119,23 @@ def test_a_cmake_output_in_a_subdirectory_is_declared_below_that_directory(tmp_p
     # contract: "its path relative to the build directory (the build file's subdirectory and the name)"
     files = {"lib/CMakeLists.txt": "add_custom_command(OUTPUT gen.h COMMAND true)\n", "lib/a.c": ""}
     assert _rule(files, "gen.h", tmp_path, capsys)["generated"] == "lib/CMakeLists.txt:1 (`add_custom_command`)"
+
+
+def test_a_cmake_directory_variable_in_an_output_is_resolved_and_another_variable_skipped(tmp_path, capsys):
+    # contract: "a leading `${CMAKE_CURRENT_SOURCE_DIR}`, ... `${CMAKE_BINARY_DIR}` is resolved; any other `${...}` is skipped"
+    dpctl = ("configure_file(${CMAKE_CURRENT_SOURCE_DIR}/include/sycl/Config/dpctl_config.h.in\n"
+             "               ${CMAKE_CURRENT_SOURCE_DIR}/include/sycl/Config/dpctl_config.h)\n"
+             "add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/bin.c ${CMAKE_BINARY_DIR}/top.c\n"
+             "                   ${CMAKE_SOURCE_DIR}/../out.c ${OTHER}/skip.c COMMAND true)\n")
+    files = {"lib/CMakeLists.txt": dpctl, "lib/include/sycl/Config/dpctl_config.h.in": ""}
+    claim = _rule(files, "lib/include/sycl/Config/dpctl_config.h", tmp_path / "cfg", capsys)
+    assert (claim["status"], claim["generated"]) == ("unresolved", "lib/CMakeLists.txt:2 (`configure_file`)")
+    assert _rule(files, "bin.c", tmp_path / "bin", capsys)["generated"] == "lib/CMakeLists.txt:3 (`add_custom_command`)"
+    assert _rule(files, "top.c", tmp_path / "top", capsys)["generated"] == "lib/CMakeLists.txt:3 (`add_custom_command`)"
+    assert _rule(files, "lib/bin.c", tmp_path / "libbin", capsys)["generated"].endswith("(`add_custom_command`)")
+    for name in ("skip.c", "out.c", "lib/top.c"):
+        claim = _rule(files, name, tmp_path / name.replace("/", "_"), capsys)
+        assert claim["status"] != "ok" and "generated" not in claim
 
 
 def test_a_cmake_include_file_is_read_like_a_cmakelists(tmp_path, capsys):
@@ -183,11 +200,26 @@ def test_a_path_in_the_source_tree_the_build_does_not_write_keeps_its_status(tmp
     assert got == {"pkg/src/gen_tables.c": ("fail", False), "pkg/gen_doc.h": ("fail", False), "lib/gen_doc.h": ("fail", False)}
 
 
-def test_a_build_relative_path_under_a_source_directory_stays_fail(tmp_path, capsys):
-    # contract: "a path whose parent directory exists in the tree stays `fail`: only the bare name is settled"
+def test_a_path_under_a_source_directory_is_settled_only_when_it_is_the_declared_path(tmp_path, capsys):
+    # contract: "a path equal to the output's path ... is `unresolved` even when its parent directory exists in the tree; any other path under one stays `fail`"
     files = {"src/meson.build": "custom_target('g', output: 'gen.h', command: ['x'])\n", "src/a.c": ""}
-    assert _rule(files, "src/gen.h", tmp_path / "path", capsys)["status"] == "fail"
+    exact = _rule(files, "src/gen.h", tmp_path / "path", capsys)
+    assert (exact["status"], exact["generated"]) == ("unresolved", "src/meson.build:1 (`custom_target` `g`)")
+    assert "gitignore" not in exact
+    other = _rule(files, "src/other.h", tmp_path / "other", capsys)
+    assert other["status"] == "fail" and "generated" not in other
     assert _rule(files, "gen.h", tmp_path / "bare", capsys)["generated"] == "src/meson.build:1 (`custom_target` `g`)"
+
+
+def test_a_configure_file_output_the_guidance_names_by_its_path_passes_the_fail_gate(tmp_path, capsys):
+    # contract: "a path equal to the output's path ... is `unresolved` even when its parent directory exists in the tree"
+    cmake = "configure_file(include/cfg/config.h.in include/cfg/config.h)\n"
+    files = {"CMakeLists.txt": cmake, "include/cfg/config.h.in": "", ".gitignore": "build/\n",
+             "AGENTS.md": "- `include/cfg/config.h` is generated.\n- Code includes `cfg/config.h`.\n"}
+    claims = _claims(_scan(capsys, _write(tmp_path, files)))
+    exact, partial = claims[("AGENTS.md", "include/cfg/config.h")], claims[("AGENTS.md", "cfg/config.h")]
+    assert (exact["status"], exact["generated"]) == ("unresolved", "CMakeLists.txt:1 (`configure_file`)")
+    assert (partial["status"], "generated" in partial) == ("unresolved", False)  # a bare name that is not the output's name
 
 
 def test_a_path_equal_to_the_output_path_is_declared_and_another_is_not(tmp_path):

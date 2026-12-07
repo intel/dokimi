@@ -5,8 +5,10 @@
 
 Read: Meson ``custom_target(output: ...)`` and ``configure_file(output: ...)`` (a string or a list of strings), CMake
 ``add_custom_command(OUTPUT ...)`` and ``configure_file(<input> <output>)``, and the ``out`` and ``outs`` names of a Bazel
-BUILD file (``adapters._build_names``; a target ``name`` is no output). A computed name (a variable, ``@BASENAME@``, ``${...}``, any string with ``@`` or ``$``) is
-skipped, and so is a build file that holds none.
+BUILD file (``adapters._build_names``; a target ``name`` is no output). A leading ``${CMAKE_CURRENT_SOURCE_DIR}``,
+``${CMAKE_CURRENT_BINARY_DIR}``, ``${CMAKE_SOURCE_DIR}`` or ``${CMAKE_BINARY_DIR}`` of a CMake output is resolved. Any
+other computed name (a variable, ``@BASENAME@``, ``${...}``, any string with ``@`` or ``$``) is skipped, and so is a build
+file that holds none.
 """
 
 from __future__ import annotations
@@ -22,7 +24,8 @@ from .gitignore import IGNORES_IT
 GENERATES_IT = " generates it in the build directory"  # ends the reason of a path a build rule declares as an output
 _MESON_TOKEN = re.compile(r"'''[\s\S]*?'''|'(?:\\.|[^'\\\n])*'|#[^\n]*|[A-Za-z_]\w*|\S")
 _CMAKE_TOKEN = re.compile(r'#\[(=*)\[[\s\S]*?\]\1\]|#[^\n]*|"(?:\\.|[^"\\])*"|[()]|[^\s()"#]+')
-_CMAKE_KEYWORDS = frozenset({
+_CMAKE_DIR = re.compile(r"\$\{CMAKE_(CURRENT_)?(?:SOURCE|BINARY)_DIR\}/")
+_CMAKE_KEYWORDS =frozenset({
     "COMMAND", "ARGS", "DEPENDS", "BYPRODUCTS", "MAIN_DEPENDENCY", "IMPLICIT_DEPENDS", "WORKING_DIRECTORY", "COMMENT",
     "DEPFILE", "JOB_POOL", "JOB_SERVER_AWARE", "VERBATIM", "APPEND", "USES_TERMINAL", "COMMAND_EXPAND_LISTS",
     "DEPENDS_EXPLICIT_ONLY", "CODEGEN", "TARGET", "PRE_BUILD", "PRE_LINK", "POST_BUILD"})
@@ -144,6 +147,19 @@ def _cmake_commands(text: str) -> list[tuple[str, list[Token]]]:
     return calls
 
 
+def _cmake_path(file: str, arg: str) -> str:
+    """``arg`` with a leading ``${CMAKE_*_DIR}`` made relative to the directory of ``file``; any other ``${...}`` stays.
+
+    ``CMAKE_CURRENT_SOURCE_DIR`` and ``CMAKE_CURRENT_BINARY_DIR`` are the directory of ``file``, ``CMAKE_SOURCE_DIR`` and
+    ``CMAKE_BINARY_DIR`` the repository root.
+    """
+    m = _CMAKE_DIR.match(arg)
+    if not m:
+        return arg
+    rest = arg[m.end():]
+    return rest if m.group(1) else posixpath.relpath(posixpath.normpath(rest), posixpath.dirname(file) or ".") if rest else ""
+
+
 def _cmake(file: str, text: str) -> list[Output]:
     found: list[Output | None] = []
     for name, args in _cmake_commands(text):
@@ -151,9 +167,9 @@ def _cmake(file: str, text: str) -> list[Output]:
         if name == "add_custom_command" and "OUTPUT" in words:
             rest = args[words.index("OUTPUT") + 1:]
             for arg, line in rest[:next((j for j, (a, _) in enumerate(rest) if a in _CMAKE_KEYWORDS), len(rest))]:
-                found.append(_output(file, arg, line, name))
+                found.append(_output(file, _cmake_path(file, arg), line, name))
         elif name == "configure_file" and len(args) >= 2:
-            found.append(_output(file, args[1][0], args[1][1], name))
+            found.append(_output(file, _cmake_path(file, args[1][0]), args[1][1], name))
     return [o for o in found if o]
 
 
@@ -199,10 +215,11 @@ def settle(scan: Any, build_names: BuildNames, paths: list[str], bare: str, why:
            status: str, ignore_text: str) -> tuple[str, str]:
     """Status and reason of a path the tree lacks: ``unresolved`` with the ``.gitignore`` rule (``ignore_text``) and the build rule.
 
-    A ``fail`` is lifted only by a ``.gitignore`` rule: a path under a directory the tree holds is a rename, whatever
-    the build writes there.
+    A ``fail`` is lifted by a ``.gitignore`` rule, or by a build rule that declares the path itself (equal to the output's
+    path relative to the build directory); any other path under a directory the tree holds is a rename, whatever the
+    build writes there.
     """
-    built = rule_for(scan, build_names, paths, bare) if status != "fail" else ""
+    built = rule_for(scan, build_names, paths, bare)
     if not ignore_text and not built:
         return status, why
     reason = why
