@@ -3061,8 +3061,11 @@ that runs the no-LLM checks on the caller's checkout and needs no secret.
   markdown-it-py and their dependencies, nine packages on Python 3.13, the only ones `eval check --schema-only`,
   `repo scan` and `report summary` import. `tasks-check` installs `requirements.lock.txt`
   (the `deps` default, `full`). Moving the pin is a change to the calling
-  workflow, so it runs the smoke set. The ref must contain `actions/setup` and `requirements-core.lock.txt`: a
-  ref from before either fails at "Set up dokimi". actionlint 1.7.12 reports
+  workflow, so it runs the smoke set. The ref must contain `actions/setup`: a
+  ref from before that action fails at "Set up dokimi". The action is checked out at that ref, so a ref
+  from before the `deps` input has an action that ignores it and installs the full lock. The core
+  install fails only when the ref's action knows `deps` and the package repository's copy of the ref
+  (`dokimi-repository`) has no `requirements-core.lock.txt`. actionlint 1.7.12 reports
   `job.workflow_sha` and `job.workflow_repository` as not defined, which matters only to a
   repository that lints a copy of this workflow.
 - Other inputs: `manifest`, `scan-fail-on` (empty: report only; `fail`; any other value is refused), `max-parallel` (4), `warm` (`--warm`, for a cache that
