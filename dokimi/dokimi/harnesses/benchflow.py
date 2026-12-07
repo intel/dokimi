@@ -46,6 +46,7 @@ from dokimi import docker_cmd, process
 from .command import clear_run_dir
 from .harbor_export import harbor_view
 from .models import HarnessResult, OperationRecord, PreflightError
+from .rollouts import look_for_rollouts, rollout_dirs, rollout_results  # noqa: F401 - rollout_results: re-exported
 from .tasks import TaskSpec
 
 SKILL_MODE_NO_SKILL = "no-skill"
@@ -190,8 +191,7 @@ class BenchflowHarness:
         elapsed = time.time() - start
         (output_dir / "bench.log").write_text(stdout + stderr, encoding="utf-8", errors="replace")
 
-        results = rollout_results(jobs_dir)
-        n_attempts = len(rollout_dirs(jobs_dir))
+        results, n_attempts, list_error = look_for_rollouts(jobs_dir)
         result_path = results[-1] if results else None
         result = _load_json(result_path) if result_path else None
         reward, metrics = parse_result(result)
@@ -222,7 +222,7 @@ class BenchflowHarness:
             # means bench wedged: no verdict, whatever an attempt left behind.
             reward = None
             metrics["timed_out"] = True
-            metrics["error"] = f"benchflow: bench killed after {timeout:.0f}s (outer budget)"
+            metrics["error"] = "; ".join(filter(None, (f"benchflow: bench killed after {timeout:.0f}s (outer budget)", list_error)))
         elif n_attempts > 1:
             # --retry-attempts 0 makes one cell one attempt; more means the
             # flag stopped working, and the row would mix attempts.
@@ -236,8 +236,8 @@ class BenchflowHarness:
             else:
                 # bench failed before writing a rollout (a rubric it rejects, a
                 # bad task, its own hard deadline): its stderr says why.
-                metrics["error"] = (f"no BenchFlow result.json (exit {returncode})"
-                                    + (f": {reason}" if reason else ""))
+                metrics["error"] = list_error or (f"no BenchFlow result.json (exit {returncode})"
+                                                  + (f": {reason}" if reason else ""))
         if result:
             operations.append(
                 OperationRecord(
@@ -633,9 +633,11 @@ def remove_rollout_containers(jobs_dir: Path, runner: process.Runner = process.r
     run of the same task.
     """
     removed: list[str] = []
-    if not jobs_dir.is_dir():
-        return removed
-    for rollout in rollout_dirs(jobs_dir):
+    try:
+        rollouts = rollout_dirs(jobs_dir)
+    except OSError:  # a job dir that cannot be listed: glob skips it; look_for_rollouts names it in the cell's error
+        rollouts = sorted(p for p in jobs_dir.glob("*/*__*") if p.is_dir())
+    for rollout in rollouts:
         project = _compose_project_name(rollout.name)
         # Bounded like BenchFlow's own _force_kill_project: a wedged daemon
         # must not hang the sweep after we already gave up on bench.
@@ -754,21 +756,6 @@ def skill_loads(rollout_dir: Path, reported: Optional[int], *,
     if treatment:
         out["n_skill_invocations"] = sum(1 for n in names if n in treatment)
     return out
-
-
-def rollout_dirs(jobs_dir: Path) -> list[Path]:
-    """Every rollout dir (``<job>/<task>__<id>``) under a jobs dir, whether or not
-    it got as far as a ``result.json`` (a kill or a hard deadline leaves none)."""
-    if not jobs_dir.is_dir():
-        return []
-    return sorted(p for p in jobs_dir.glob("*/*__*") if p.is_dir())
-
-
-def rollout_results(jobs_dir: Path) -> list[Path]:
-    """Every rollout ``result.json`` under a BenchFlow jobs dir, oldest first."""
-    if not jobs_dir.is_dir():
-        return []
-    return sorted(jobs_dir.glob("*/*/result.json"), key=lambda p: p.stat().st_mtime)
 
 
 def _subprocess_env(extra: dict[str, str], agent: Optional[str] = None,
