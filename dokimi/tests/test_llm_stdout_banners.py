@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ast
 import socket
+import unicodedata
 from pathlib import Path
 
 import litellm
@@ -66,7 +67,10 @@ def _litellm_loads() -> set[str]:
     root = Path(llm.__file__).parent
     loads = set()
     for path in root.rglob("*.py"):
-        tree = ast.parse(path.read_text(encoding="utf-8"))
+        text = path.read_text(encoding="utf-8")
+        if "litellm" not in unicodedata.normalize("NFKC", text):  # the parser reads names NFKC
+            continue  # an import of litellm spells it, so a file without the text has none
+        tree = ast.parse(text)
         scope = {child: fn.name for fn in ast.walk(tree) if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef))
                  for child in ast.walk(fn)}  # breadth-first: an inner function's name comes last and wins
         for node in ast.walk(tree):
