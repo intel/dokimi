@@ -198,6 +198,23 @@ def _refuse_unlistable(root: Path, pattern: str) -> None:
     listed, which may lead to a document the list leaves in, cannot be seen. A literal part is followed also outside
     ``root``, since ``..`` or a link can lead back in.
     """
+    _walk_pattern(root, pattern, None)
+
+
+def _named_last_parts(root: Path, pattern: str) -> list[Path]:
+    """The paths whose last part is a plain name that exists, found by a lookup and not by listing its directory.
+
+    ``Path.glob`` lists that directory up to 3.12 and looks the name up from 3.13, so on an older Python a document in a
+    directory that cannot be listed (mode 111) is missing from its result; ``select_docs`` adds these.
+    """
+    found: list[Path] = []
+    if not pattern.endswith(("/", os.sep)):  # a trailing separator names directories only, as in Path.glob
+        _walk_pattern(root, pattern, found)
+    return found
+
+
+def _walk_pattern(root: Path, pattern: str, named: list[Path] | None) -> None:
+    """Walk ``pattern`` from ``root`` as ``Path.glob`` does; ``named`` collects the last plain names that exist."""
     root_resolved = root.resolve()
     seen: set[tuple[Path, tuple[str, ...]]] = set()
 
@@ -211,6 +228,8 @@ def _refuse_unlistable(root: Path, pattern: str) -> None:
         if (lists and not real.is_relative_to(root_resolved)) or (real, parts) in seen:  # outside: never selected
             return
         seen.add((real, parts))  # mutation-ok[delete-statement]: see above
+        if named is not None and len(parts) == 1 and not lists and (directory / parts[0]).exists():
+            named.append(directory / parts[0])
         for child, remaining in _next_steps(directory, parts):
             walk(child, remaining)
 
@@ -274,7 +293,7 @@ def select_docs(root: Path, manifest: dict) -> list[Path]:
         except (ValueError, NotImplementedError) as exc:  # an empty or absolute pattern
             raise DocSelectionError(f"golden_manifest include pattern {pattern!r}: {exc}") from exc
         _refuse_unlistable(root, pattern)
-        for p in matches:
+        for p in dict.fromkeys([*matches, *_named_last_parts(root, pattern)]):
             # Reject matches that escape root (e.g. via ".." in a pattern).
             if not p.is_file():
                 continue
