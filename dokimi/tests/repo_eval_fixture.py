@@ -345,9 +345,9 @@ class FakeRunner:
         key = (*argv, *sorted(f"{k}={v}" for k, v in spec.env.items()))
         if key not in _PROBE_ANSWERS:
             result = self._host_process(spec, argv, stdout, stderr, timeout_s)
-            if not result.ok:
-                return result  # a failure is not kept: the next probe runs again
-            _PROBE_ANSWERS[key] = (stdout.read_text(encoding="utf-8"), stderr.read_text(encoding="utf-8"))
+            if result.ok:  # a failure is not kept: the next probe runs again
+                _PROBE_ANSWERS[key] = (stdout.read_text(encoding="utf-8"), stderr.read_text(encoding="utf-8"))
+            return result
         out, err = _PROBE_ANSWERS[key]
         stdout.write_text(out, encoding="utf-8")
         stderr.write_text(err, encoding="utf-8")
