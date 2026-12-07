@@ -110,3 +110,20 @@ def test_a_recording_error_is_raised_when_the_matrix_finishes(tmp_path, monkeypa
         _run_one_product(
             tmp_path, monkeypatch, [], matrix_error=None, record_error=RuntimeError("record boom")
         )
+
+
+@pytest.mark.parametrize("write_error", [OSError("stderr is unwritable"), ValueError("stderr is closed")])
+def test_a_stop_survives_an_unwritable_recording_diagnostic(tmp_path, monkeypatch, write_error):
+    class ClosedStream:
+        def write(self, text: str) -> int:
+            raise write_error
+
+    stopped = KeyboardInterrupt()
+    with monkeypatch.context() as patch:
+        patch.setattr(subjects.sys, "stderr", ClosedStream())
+        with pytest.raises(KeyboardInterrupt) as info:
+            _run_one_product(
+                tmp_path, patch, [], matrix_error=stopped, record_error=RuntimeError("record boom"),
+            )
+    assert info.value is stopped
+    assert any("record boom" in note for note in info.value.__notes__)

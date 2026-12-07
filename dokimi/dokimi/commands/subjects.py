@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import suppress
 import json
 import os
 import sys
@@ -210,7 +211,8 @@ def _run_subject(run, descriptor, args: argparse.Namespace, *, baseline_arm: str
             except Exception as record_exc:  # noqa: BLE001 - reported below, and the error below is raised
                 msg = f"recording {product} also failed: {type(record_exc).__name__}: {record_exc}"
                 exc.add_note(msg)  # shown in a traceback
-                print(f"Error: {msg}", file=sys.stderr)  # shown for an InputError, which prints no traceback
+                with suppress(OSError, ValueError):  # stderr may be unwritable or closed
+                    print(f"Error: {msg}", file=sys.stderr)  # InputError prints no traceback
             raise
         _record_product(run, product, cells, arms, run_dir)
         rollup = load_artifact("matrix_rollup", rollup_json)
