@@ -138,7 +138,9 @@ def _host_fingerprint_once(monkeypatch):
 
     Kept per what the collectors read from the environment (PATH for ``which``, the proxy variables). A call with
     a :class:`Probe` (a fake host) runs the real function, and a test that patches ``collect`` itself replaces this;
-    :mod:`dokimi.repos.host_fingerprint` is not patched, so its own tests see the real collectors.
+    :mod:`dokimi.repos.host_fingerprint` is not patched, so its own tests see the real collectors. A test of the
+    collectors through ``probe_host`` (one that patches ``COLLECTORS``, say) must pass a Probe or patch
+    ``dokimi.repos.host.collect`` itself: without a Probe it gets the snapshot.
     """
     import copy
 

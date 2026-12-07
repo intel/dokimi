@@ -335,14 +335,20 @@ class FakeRunner:
             stdout.write_text("")
             stderr.write_text("")
             return ContainerResult(returncode=0, timed_out=False, wall_s=0.0)
-        if argv[:3] == ["python3", "-c", PROBE]:
+        if argv[:3] == ["python3", "-c", PROBE] and type(self)._host_process is FakeRunner._host_process:
             return self._host_probe(spec, argv, stdout, stderr, timeout_s)
         return self._host_process(spec, argv, stdout, stderr, timeout_s)
 
     def _host_probe(self, spec: ContainerSpec, argv: list[str], stdout: Path, stderr: Path,
                     timeout_s: float) -> ContainerResult:
-        """The host probe, run on the host once per process: a run that succeeded is answered again from its output."""
-        key = (*argv, *sorted(f"{k}={v}" for k, v in spec.env.items()))
+        """The host probe, run on the host once per process: a run that succeeded is answered again from its output.
+
+        Keyed on what :meth:`_host_process` gives the probe: its argv, its environment and the host variables it
+        forwards. A subclass that runs processes its own way (its own ``_host_process``) gets no cached answer.
+        """
+        passed = {k: os.environ.get(k) for k in spec.pass_env}
+        loader = {k: os.environ.get(k) for k in ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH")}
+        key = (*argv, *(repr(sorted(d.items())) for d in (spec.env, passed, loader)))
         if key not in _PROBE_ANSWERS:
             result = self._host_process(spec, argv, stdout, stderr, timeout_s)
             if result.ok:  # a failure is not kept: the next probe runs again
