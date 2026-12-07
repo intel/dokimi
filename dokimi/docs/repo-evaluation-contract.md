@@ -3068,7 +3068,10 @@ that runs the no-LLM checks on the caller's checkout and needs no secret.
   workflow, so it runs the smoke set. The ref must contain `actions/setup`: a
   ref from before that action fails at "Set up dokimi". actionlint 1.7.12 reports
   `job.workflow_sha` and `job.workflow_repository` as not defined, which matters only to a
-  repository that lints a copy of this workflow.
+  repository that lints a copy of this workflow. A caller that needs a feature no release has yet
+  (`scan-fail-on`, `gitignored`) pins a `main` commit and bumps it by hand; it adds
+  `ignore: [{dependency-name: "intel/dokimi/*"}]` to its Dependabot config, since
+  `intel/dokimi` alone does not match.
 - Other inputs: `manifest`, `scan-fail-on` (empty: report only; `fail`; any other value is refused), `max-parallel` (4), `warm` (`--warm`, for a cache that
   starts empty on every runner), `runs-on` (`ubuntu-latest`), `timeout-minutes`
   (180, per task), `dokimi-repository` (the package installed) and
@@ -3099,6 +3102,8 @@ jobs:
       max-parallel: 4
       warm: true
 ```
+
+A caller that only checks the claims of its guidance files (a guidance-only manifest, `scan-fail-on: fail`, `.dokimi/scan.toml`) is shown in [Check the guidance in CI](start/repositories.md#check-the-guidance-in-ci).
 
 dokimi runs the workflow on its own `.agent-eval/` (`repo-eval-self.yml`), with
 the commit under test as `dokimi-ref`, and its own repository for both repository inputs.
