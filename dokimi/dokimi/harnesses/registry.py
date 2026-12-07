@@ -74,9 +74,14 @@ _DOCKER_SOLVE_MODES = {"docker-oracle": "oracle", "docker-null": "null"}
 _DOCKER_PROBE_LOCATIONS = {"docker-probe-host": "host", "docker-probe": "container"}
 
 
-def is_docker_control(harness: str) -> bool:
-    """Whether the built-in Docker harness runs without an LLM."""
-    return harness in _DOCKER_SOLVE_MODES or harness.partition(":")[0] in _DOCKER_PROBE_LOCATIONS
+def is_model_free(harness: str) -> bool:
+    """Whether the built-in harness runs without an LLM."""
+    family, _, agent = harness.partition(":")
+    if harness in _DOCKER_SOLVE_MODES or family in _DOCKER_PROBE_LOCATIONS:
+        return True
+    if family == "terminal-bench":
+        return agent == "oracle"
+    return family in ("benchflow", "benchflow-skill") and agent.partition(":")[0] == "oracle"
 
 
 def _create(harness: str, command_template: str | None):

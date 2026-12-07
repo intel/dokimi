@@ -308,10 +308,10 @@ def _emit_tasks_document(args: argparse.Namespace, result: dict, *, complete: bo
 def _tasks_cost(output: dict, *, command_template: str | None):
     """Sum the known spend and count model-backed cells, including custom command overrides."""
     from dokimi import cli_output
-    from dokimi.harnesses.registry import is_docker_control
+    from dokimi.harnesses.registry import is_model_free
 
     per_harness = output["summary"]["per_harness"]
-    model_harnesses = {name for name in per_harness if command_template or not is_docker_control(name)}
+    model_harnesses = {name for name in per_harness if command_template or not is_model_free(name)}
     calls = sum(row["harness"] in model_harnesses for row in output["results"])
     if not calls:
         return cli_output.cost_of()

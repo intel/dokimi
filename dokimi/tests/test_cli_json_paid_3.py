@@ -280,11 +280,12 @@ def test_tasks_run_a_partly_priced_run_json_sums_the_known_spend_and_says_unpric
 @pytest.mark.parametrize(("model_harness", "override", "calls", "spend", "priced"), [
     (False, False, 0, 0.0, None),
     (True, False, 1, 0.5, True),
-    (False, True, 4, 0.5, False),
+    (False, True, 7, 0.5, False),
 ])
-def test_tasks_run_cost_excludes_built_in_docker_controls(
+def test_tasks_run_cost_excludes_built_in_controls(
         monkeypatch, capsys, tmp_path, tasks_run, model_harness, override, calls, spend, priced):
-    harnesses = ["docker-oracle", "docker-null", "docker-probe", "docker-probe-host:/fixture"]
+    harnesses = ["docker-oracle", "docker-null", "docker-probe", "docker-probe-host:/fixture",
+                 "terminal-bench:oracle", "benchflow:oracle", "benchflow-skill:oracle:/fixture"]
     if model_harness:
         harnesses.append("docker-claude")
     results = [
