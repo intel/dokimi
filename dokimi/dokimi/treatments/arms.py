@@ -11,7 +11,7 @@ from dokimi.skills import Skill
 from dokimi.digest import digest_text
 
 from .base import AgentConfig, Treatment
-from .code_mode import CodeLimits, RunCodeTool
+from .code_mode import CodeLimits, RunCodeTool, require_code_mode
 from .specs import combined_name
 
 logger = logging.getLogger(__name__)
@@ -490,6 +490,7 @@ class CodeModeTreatment(Treatment):
         self.inner = inner
         self.name = name or f"code_mode:{inner.name}"
         self.limits = limits or CodeLimits()
+        require_code_mode(self.limits)
 
     def prepare(self, question_text, library_name, library_id=None) -> AgentConfig:
         cfg = self.inner.prepare(question_text, library_name, library_id)

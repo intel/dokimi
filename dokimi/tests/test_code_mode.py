@@ -475,6 +475,7 @@ def test_code_mode_is_not_combined_with_other_parts():
         combine_specs(["code-mode:skill:x", "docs"])
 
 
+@needs_code_mode
 def test_factory_builds_a_code_arm_over_the_inner_arm():
     treatment = create_treatment(f"code-mode:skill-agent:{FASTCONTEXT}")
     assert isinstance(treatment, CodeModeTreatment)
@@ -486,13 +487,16 @@ def test_factory_builds_a_code_arm_over_the_inner_arm():
 
 
 @pytest.mark.parametrize("wrapper", ["direct", "plugin", "combined"])
-def test_cli_provider_refuses_code_mode_in_wrappers(wrapper, demo_skill):
+def test_cli_provider_refuses_code_mode_in_wrappers(wrapper, demo_skill, monkeypatch):
     from dokimi.eval.arms_refusals import refuse_cli_arms
     from dokimi.eval.arms_run import ArmsRunConfig
     from dokimi.files import InputError
     from dokimi.plugins import PluginWrappedTreatment
     from dokimi.treatments.arms import BaselineTreatment, CombinedTreatment
 
+    from dokimi.treatments import arms
+
+    monkeypatch.setattr(arms, "require_code_mode", lambda limits: None)
     treatment = create_treatment(f"code-mode:skill-agent:{demo_skill}")
     if wrapper == "plugin":
         treatment = PluginWrappedTreatment(treatment, [])
@@ -504,9 +508,33 @@ def test_cli_provider_refuses_code_mode_in_wrappers(wrapper, demo_skill):
 
 
 @pytest.mark.parametrize("spec", [f"code-mode:skill:{FASTCONTEXT}", "code-mode:baseline"])
+@needs_code_mode
 def test_code_arm_over_an_arm_without_tools_is_refused(spec):
     with pytest.raises(ValueError, match="offers no tools"):
         create_treatment(spec).prepare("q", "lib")
+
+
+def test_code_arm_refuses_unavailable_landlock_before_answering(monkeypatch):
+    from dokimi.eval.arms_run import ArmsRunConfig, run_arms
+    from dokimi.eval import arm_runner
+
+    def unavailable(*args, **kwargs):
+        return code_mode.process.Completed((), 1, stderr_bytes=b"Landlock unavailable")
+
+    asked = False
+
+    def unexpected(*args, **kwargs):
+        nonlocal asked
+        asked = True
+        raise AssertionError("an unsupported code arm must stop the run before asking a model")
+
+    monkeypatch.setattr(code_mode.process, "run", unavailable)
+    monkeypatch.setattr(ar_mod, "chat_completion", unexpected)
+    monkeypatch.setattr(arm_runner, "llm_call_with_usage", unexpected)
+    with pytest.raises(ValueError, match="Landlock"):
+        run_arms(ArmsRunConfig(product="p", provider="openai"),
+                 ["baseline", f"code-mode:skill-agent:{FASTCONTEXT}"], [{"question": "q"}])
+    assert not asked
 
 
 class _One(Tool):

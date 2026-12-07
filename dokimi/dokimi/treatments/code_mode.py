@@ -33,6 +33,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from dokimi import process
+from dokimi.files import InputError
 
 from .base import Tool, argument_problem
 
@@ -48,34 +49,8 @@ _MAX_REQUEST_BYTES = 1 << 20
 _MAX_HANDLERS = 8
 _REQUEST_READ_TIMEOUT_SEC = 5.0
 
-_CHILD = r'''
-import ctypes, io, json, os, sys, traceback, urllib.request
-url, token = sys.argv[1], sys.argv[2]
-payload = json.loads(sys.stdin.read())
-sys.stdin = io.StringIO("")
-
-class Output(io.StringIO):
-    chars = 0
-
-    def write(self, text):
-        remaining = max(0, payload["max_output"] - self.chars)
-        super().write(text[:remaining])
-        self.chars += len(text)
-        return len(text)
-
-buf = Output()
-sys.stdout = buf
-sys.stderr = buf
-
-def call_tool(name, **kwargs):
-    body = json.dumps({"tool": name, "args": kwargs}).encode()
-    req = urllib.request.Request(url, data=body, headers={
-        "Content-Type": "application/json", "X-Run-Token": token})
-    with urllib.request.urlopen(req, timeout=60) as resp:
-        reply = json.loads(resp.read())
-    if "error" in reply:
-        raise RuntimeError(reply["error"])
-    return reply["result"]
+_LANDLOCK = r'''
+import ctypes, os, sys
 
 def restrict_filesystem_writes():
     if sys.platform != "linux" or os.uname().machine not in ("x86_64", "aarch64"):
@@ -117,6 +92,36 @@ def restrict_filesystem_writes():
         checked(libc.syscall(restrict_self, fd, 0))
     finally:
         os.close(fd)
+'''
+
+_CHILD = _LANDLOCK + r'''
+import io, json, traceback, urllib.request
+url, token = sys.argv[1], sys.argv[2]
+payload = json.loads(sys.stdin.read())
+sys.stdin = io.StringIO("")
+
+class Output(io.StringIO):
+    chars = 0
+
+    def write(self, text):
+        remaining = max(0, payload["max_output"] - self.chars)
+        super().write(text[:remaining])
+        self.chars += len(text)
+        return len(text)
+
+buf = Output()
+sys.stdout = buf
+sys.stderr = buf
+
+def call_tool(name, **kwargs):
+    body = json.dumps({"tool": name, "args": kwargs}).encode()
+    req = urllib.request.Request(url, data=body, headers={
+        "Content-Type": "application/json", "X-Run-Token": token})
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        reply = json.loads(resp.read())
+    if "error" in reply:
+        raise RuntimeError(reply["error"])
+    return reply["result"]
 
 
 scope = {"__name__": "__run_code__", "call_tool": call_tool}
@@ -143,6 +148,23 @@ class CodeLimits:
     max_output_chars: int = 4000
     cpu_sec: int = 30
     memory_bytes: int = 1 << 30
+
+
+def require_code_mode(limits: CodeLimits) -> None:
+    """Check the same Landlock setup and process limits before constructing an arm."""
+    with tempfile.TemporaryDirectory(prefix="run-code-check-") as work:
+        try:
+            probe = process.run(
+                [sys.executable, "-I", "-c", _LANDLOCK + "\nrestrict_filesystem_writes()"],
+                timeout=10, env=process.Env.only(), cwd=work,
+                limits=process.Limits(cpu_sec=limits.cpu_sec, memory_bytes=limits.memory_bytes),
+            )
+        except (ValueError, OSError) as exc:
+            raise InputError(f"Code Mode is unavailable: {exc}") from exc
+    if not probe.ok:
+        reason = probe.stderr.strip().splitlines()
+        detail = reason[-1] if reason else "the Landlock preflight did not complete"
+        raise InputError(f"Code Mode is unavailable: {detail}")
 
 
 @dataclass

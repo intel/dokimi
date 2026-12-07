@@ -416,7 +416,8 @@ artifact per cell, a `matrix_rollup.v1` JSON/Markdown report, and paired
   finishes before the run returns, so a snippet can run past 20 s. The local tool bridge
   admits eight simultaneous requests with a 1 MiB body limit per request. Linux Landlock
   restricts ordinary filesystem writes and entry changes to the temporary directory.
-  Code Mode requires Linux x86-64 or ARM64 with Landlock ABI 3 or later. The child
+  Code Mode requires Linux x86-64 or ARM64 with Landlock ABI 3 or later. The arm
+  probes this requirement and its process limits before asking any questions. The child
   retains host filesystem read and network access, so run Code Mode in an externally
   isolated environment and use read-only tools.
   `code-mode:` must lead the spec and wraps the whole rest of it, so it cannot be
