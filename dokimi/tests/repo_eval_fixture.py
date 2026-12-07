@@ -18,8 +18,10 @@ script printing Claude stream-json; ``FAKE_ACTION`` picks what it does.
 
 from __future__ import annotations
 
+import argparse
 import contextlib
 import dataclasses
+import functools
 import json
 import os
 import re
@@ -209,6 +211,17 @@ SETUP_PATCH = """--- a/src/calc.py
 -    return a + b
 +    return a - b
 """
+
+
+@functools.cache
+def cli_parser() -> argparse.ArgumentParser:
+    """The ``dokimi`` parser tree, built once per process: a build is ~40 ms, a ``repo run`` test makes several (#1596).
+
+    A parse leaves the tree as it was: it sets only ``_LeafParser._json_argv``, which the same parse reads after.
+    """
+    from dokimi.cli import build_parser
+
+    return build_parser()
 
 
 # The host probe's answer per (script, environment): this process's CPU view, the same on every run (#1596).

@@ -18,14 +18,13 @@ from types import SimpleNamespace
 import pytest
 
 import dokimi.repos.replay.threads as threads_module
-from dokimi.cli import build_parser
 from dokimi.repos import RepoSource, load_manifest, open_source
 from dokimi.repos.replay import History, ReplayError, load_pull_requests
 from dokimi.repos.replay.history import _entries, map_line, near
 from dokimi.repos.replay.merged import Skip, need_utf8_paths
 from dokimi.repos.replay.threads import gold_problem
 from dokimi.repos.workspace import export_eval_dir, load_tasks, prepare_workspace, source_git_dir
-from repo_eval_fixture import FakeRunner, git, make_repo, write
+from repo_eval_fixture import FakeRunner, cli_parser, git, make_repo, write
 
 LONG = [f"v{i}" for i in range(1, 41)]
 NOT_IN_SOURCE = "ab" * 20
@@ -203,7 +202,7 @@ def _pages(*prs):
 def _replay(root: Path, doc, out: Path, *extra: str, source: str | None = None) -> None:
     path = root.parent / "threads.json"
     path.write_text(json.dumps(doc), encoding="utf-8")
-    args = build_parser().parse_args(["eval", "tasks", "generate", source or str(root), "--from", "replay",
+    args = cli_parser().parse_args(["eval", "tasks", "generate", source or str(root), "--from", "replay",
                                       "--threads", str(path),
                                       "--out", str(out), *extra])
     args.func(args)
@@ -320,7 +319,7 @@ def test_the_tasks_pass_the_self_check_and_apply_under_guidance_none(hist, tmp_p
     _commit(root, "replay tasks")
     monkeypatch.setattr("dokimi.repos.container.DockerRunner", lambda *a, **k: FakeRunner())
     out = tmp_path / "chk"
-    args = build_parser().parse_args(["eval", "check", f"{root}@HEAD", "--out-dir", str(out),
+    args = cli_parser().parse_args(["eval", "check", f"{root}@HEAD", "--out-dir", str(out),
                                       "--cache-root", str(out / "caches"), "--task", "review_replay_pr7"])
     args.func(args)
     res = json.loads((out / "check/check.json").read_text())["tasks"][0]
@@ -594,7 +593,7 @@ def test_an_unusable_threads_file_exits_1_with_the_reason(hist, tmp_path, capsys
     path = tmp_path / "threads.json"
     if content is not None:
         path.write_text(content, encoding="utf-8")
-    args = build_parser().parse_args(["eval", "tasks", "generate", str(hist["root"]), "--from", "replay",
+    args = cli_parser().parse_args(["eval", "tasks", "generate", str(hist["root"]), "--from", "replay",
                                       "--threads", str(path),
                                       "--out", str(tmp_path / "tasks")])
     with pytest.raises(SystemExit) as exc:
@@ -612,7 +611,7 @@ def test_a_threads_file_nested_past_the_parsers_limit_exits_1(hist, tmp_path, ca
     monkeypatch.setattr(threads_module, "json", SimpleNamespace(loads=too_deep))
     path = tmp_path / "threads.json"
     path.write_text("[[]]", encoding="utf-8")
-    args = build_parser().parse_args(["eval", "tasks", "generate", str(hist["root"]), "--from", "replay",
+    args = cli_parser().parse_args(["eval", "tasks", "generate", str(hist["root"]), "--from", "replay",
                                       "--threads", str(path),
                                       "--out", str(tmp_path / "tasks")])
     with pytest.raises(SystemExit) as exc:

@@ -19,7 +19,6 @@ from types import SimpleNamespace
 
 import pytest
 
-from dokimi.cli import build_parser
 from dokimi import process
 from dokimi.repos.container import ContainerResult, ContainerSpec, DockerRunner
 from dokimi.repos.grading import EvalContext
@@ -37,7 +36,7 @@ from dokimi.repos.manifest import parse_manifest
 from dokimi.repos.report import format_report, load_cells, load_unsupported, summarize
 from dokimi.repos.runner import UNSUPPORTED_FILE, _mark_unsupported, run_batch
 from dokimi.repos.workspace import PrepError, Task, prepare_workspace
-from repo_eval_fixture import MANIFEST, FakeRunner, fake_harness, git, make_repo, write
+from repo_eval_fixture import MANIFEST, FakeRunner, cli_parser, fake_harness, git, make_repo, write
 
 INTEL_CPUINFO = ("processor\t: 0\nvendor_id\t: GenuineIntel\nmodel name\t: Intel(R) Xeon(R) Platinum 8480+\n"
                  "flags\t\t: fpu sse2 avx2 avx512f\n")
@@ -178,7 +177,7 @@ def _repo(tmp_path, host=None):
 
 def _cli(argv, monkeypatch, runner):
     monkeypatch.setattr("dokimi.repos.container.DockerRunner", lambda *a, **k: runner)
-    args = build_parser().parse_args(argv)
+    args = cli_parser().parse_args(argv)
     args.func(args)
 
 
