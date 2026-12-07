@@ -1611,15 +1611,22 @@ dokimi agent run --tasks ./evals --agent claude-code=sonnet --agent codex=gpt \
 In host mode, a helper can overlay `workspace/` with the skill, `AGENTS.md`,
 or docs index in the location each agent discovers. For MCP, provide
 `claude-mcp.json` with a `mcpServers` object and `codex-mcp.toml` with a
-`mcp_servers` table. For credentials, export a variable and reference it by
+`mcp_servers` table. If the helper provides an MCP file, its sessions are
+inconclusive for any agent without its own MCP file, even when there is a workspace
+overlay. The run snapshots the overlay and MCP configuration before the sessions.
+For credentials, export a variable and reference it by
 name, for example with Codex `bearer_token_env_var = "DOCS_TOKEN"` or Claude
-`${DOCS_TOKEN}` in an authorization header. The treated agent receives the
-referenced variables. Baseline agents and checkers keep their own environments.
+`${DOCS_TOKEN}` in an authorization header. Missing or empty required variables
+are input errors before any session starts. A Claude reference with a default
+such as `${DOCS_TOKEN:-anonymous}` can use that default. The treated agent receives
+the referenced variables. Baseline agents and checkers keep their own environments.
 
 `data.helpers` reports the Usage difference for each helper, agent and model.
 Each difference uses the same scored repeats on both sides. Evidence below
 70% matched rubric coverage is inconclusive. Every shipping helper needs
-a nonnegative difference on every measured agent. The helper gate fails
-when no helper is declared or any measured difference is negative.
+a nonnegative difference on every measured agent. The helper gate uses the
+observed mean with zero tolerance. It exits 1 when no helper is declared or
+any measured difference is negative, even when the difference is small.
+The Wilson intervals describe session pass rates.
 `pytest tests/test_helper_effects.py` exercises overlay isolation and the
 helper gate.
