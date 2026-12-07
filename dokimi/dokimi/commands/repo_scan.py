@@ -224,6 +224,9 @@ def _claim_finding(claim: dict, severity: str) -> dict:
 def scan_subjects(payload: dict) -> list[dict]:
     """One report-only subject per guidance file; a failing claim is a `warn` finding at its file and line.
 
+    Every scan warning is a `warn` finding `scan-warning` of one more subject, last, named by the manifest `id`: it exists
+    only when the scan has a warning, guidance file or not, and each finding is at the file its warning is about.
+
     A claim whose status class is `unresolved` (`unresolved`, `unresolved_identifier`, ...) other than `unresolved_ignored`
     is an `info` finding, so the summary and the annotations name it; no verdict follows from either.
     """
@@ -242,7 +245,25 @@ def scan_subjects(payload: dict) -> list[dict]:
         by_file.setdefault(str(claim.get("file")), []).append(_claim_finding(claim, severity))
     files = [str(f.get("path", f)) if isinstance(f, dict) else str(f) for f in payload.get("files") or []]
     names = sorted(set(files) | set(by_file))
-    if names:
-        by_file.setdefault(names[0], []).extend(
-            finding("warn", "scan-warning", str(w)) for w in payload.get("warnings") or [])
-    return [{"subject": f, "verdict": None, "findings": by_file.get(f, [])} for f in names]
+    warned = [finding("warn", "scan-warning", str(w), _warning_file(payload, str(w), files))
+              for w in payload.get("warnings") or []]
+    return [{"subject": f, "verdict": None, "findings": by_file.get(f, [])} for f in names] + (
+        [{"subject": str((payload.get("repo") or {}).get("id") or "repository"), "verdict": None, "findings": warned}]
+        if warned else [])
+
+
+def _warning_file(payload: dict, warning: str, files: list[str]) -> str | None:
+    """The file a scan warning is about, from the text the scan writes: None when it names none the scan can place.
+
+    A settings error is at `scan_config["source"]`, a guidance glob with no match at the manifest (a written one), and
+    `guidance file not scanned: <file>: <why>` at that guidance file."""
+    config = payload.get("scan_config") or {}
+    if config.get("source") and warning in (config.get("errors") or []):
+        return str(config["source"])
+    manifest = str((payload.get("repo") or {}).get("manifest") or "")
+    if warning.startswith("guidance glob matches no file: ") and manifest and not manifest.startswith("<"):
+        return manifest
+    rest = warning.removeprefix("guidance file not scanned: ")
+    if rest != warning:
+        return next((f for f in sorted(files, key=len, reverse=True) if rest.startswith(f + ": ")), None)
+    return None

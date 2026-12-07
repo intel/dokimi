@@ -2298,6 +2298,9 @@ they appear in `warnings` and in its order (`[]` for a complete scan). The text
 output prints them after the warnings, on one `incomplete: ...` line, and when
 `--fail-on fail` exits 1 on an incomplete scan it prints them on stderr as
 `✗ scan incomplete: ...`.
+With `--json`, every warning is also a `warn` finding `scan-warning` of the subject named by the manifest `id`
+(after the guidance files; there is none when the scan has no warning), located at the file it is about: the
+`.dokimi/scan.toml` of a settings error, the manifest of a glob with no match, the guidance file that was not scanned.
 
 Statuses are those of §4.4. Only `fail` counts against the guidance;
 `unresolved` needs a human look.
