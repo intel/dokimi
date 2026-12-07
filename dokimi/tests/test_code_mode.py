@@ -322,7 +322,8 @@ def test_bridge_rejects_connections_when_all_request_handlers_are_busy(monkeypat
         try:
             first.request("POST", "/call", body='{"tool":"hold"}', headers={"X-Run-Token": bridge.token})
             assert active.wait(5)
-            with pytest.raises((http.client.RemoteDisconnected, ConnectionResetError)):
+            # Refusal can close the socket while the client is still sending the body.
+            with pytest.raises((http.client.RemoteDisconnected, ConnectionResetError, BrokenPipeError)):
                 excess.request("POST", "/call", body='{"tool":"hold"}', headers={"X-Run-Token": bridge.token})
                 excess.getresponse()
             release.set()
