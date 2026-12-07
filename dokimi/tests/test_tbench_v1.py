@@ -21,6 +21,7 @@ from dokimi.harnesses.tasks import not_a_task
 from dokimi.harnesses.network_policy import resolve
 from dokimi.process import reply
 from dokimi.task_formats import inspect_path
+from tests import deep_yaml
 
 
 def _write(path: Path, text: str) -> Path:
@@ -117,6 +118,7 @@ def test_load_reads_timeouts_and_a_subdir_build_context(tmp_path):
     ("instruction: [unclosed\n", "not valid YAML"),
     ("- a list\n", "must be a mapping"),
     ("author_name: a\n", "no instruction"),
+    ("x: " + deep_yaml.CLOSED + "\n", "task.yaml is not valid YAML: .*nested too deeply to load"),
 ])
 def test_invalid_task_yaml_is_refused(tmp_path, text, match):
     path = _tb1(tmp_path)
