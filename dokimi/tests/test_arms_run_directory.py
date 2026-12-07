@@ -181,6 +181,22 @@ def test_a_failure_while_answering_ends_the_run_failed_and_exits_1(calls, tmp_pa
     assert ("arms", "arms.v1.partial.json") in _listed(tmp_path / "out")
 
 
+@pytest.mark.parametrize("reps", [[], ["--reps", "2"]])
+def test_a_cell_whose_arms_file_cannot_be_saved_is_not_measured(calls, tmp_path, monkeypatch, reps):
+    """docs/run-directories.md: "A cell is recorded once its arms.v1 file is saved (the run, a repetition, a
+    matrix cell)"."""
+    def refuse(output, path):
+        raise PermissionError(13, "denied", str(path))
+
+    monkeypatch.setattr(arm_runner_mod.ArmRunner, "save", staticmethod(refuse))
+    with refusal() as out:
+        _run(monkeypatch, *_arms("--out-dir", "out", *reps, *(_fake_judge(monkeypatch) if reps else [])))
+
+    assert out.code == 2
+    assert load_artifact("run", tmp_path / "out" / "run.json")["status"] == "failed"
+    assert {status for _, _, status in _cells(tmp_path / "out")} == {"not_run"}
+
+
 def test_a_run_wide_failure_is_an_infra_error_and_the_run_ends_incomplete(calls, tmp_path, monkeypatch):
     """docs/run-directories.md: a cell "whose run stopped on a run-wide failure (a usage limit, no login), is
     infra_error"; "A run-wide failure exits 1 and the run ends incomplete by its cells, with no stop"."""

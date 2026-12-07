@@ -165,8 +165,8 @@ def _answer(run: RunDir, prepared: PreparedArms, config: ArmsRunConfig, question
         raise
     except (ValueError, OSError, RecursionError) as exc:
         raise ValueError(f"{exc}{partial.note()}") from exc
-    record_arms(run, output, str(arms_json), cells(1))
     io._save_arms_output(output, arms_json, arms_json.with_suffix(".md"), partial)
+    record_arms(run, output, str(arms_json), cells(1))  # once its arms.v1 file is saved
     return output
 
 

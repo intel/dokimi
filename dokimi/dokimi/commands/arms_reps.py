@@ -56,7 +56,7 @@ def run_reps(reps: int, prepared: PreparedArms, config: ArmsRunConfig, questions
              on_rep: Callable[[int, dict], None]) -> None:
     """Run *prepared* *reps* times, save each rep and the pooled comparison, and print the verdicts.
 
-    Each rep is saved as the ``.rep<k>`` sibling of *rep_json* (its report beside it) and handed with its
+    Each rep is saved as the ``.rep<k>`` sibling of *rep_json* (its report beside it), then handed with its
     number to *on_rep*; the pool goes to *out_json* and its report to *out_md*. A rep that fails raises
     ``ValueError`` naming it and the reps saved before it. *io* is :mod:`dokimi.commands.arms`, whose
     checkpoint and save helpers each rep uses (passed in, not imported, so the two modules do not import
@@ -89,8 +89,8 @@ def run_reps(reps: int, prepared: PreparedArms, config: ArmsRunConfig, questions
         except (ValueError, OSError, RecursionError) as exc:
             kept = f"; repetitions saved: {', '.join(map(str, saved))}" if saved else ""
             raise ValueError(f"repetition {k}: {exc}{partial.note()}{kept}") from exc
-        on_rep(k, output)
         io._save_arms_output(output, this_json, this_json.with_suffix(".md"), partial)
+        on_rep(k, output)
         saved.append(this_json)
         if output.get("terminated"):
             print(f"Repetition {k} stopped: the {len(saved)} saved repetition(s) are not pooled.", file=sys.stderr)
