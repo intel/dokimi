@@ -307,8 +307,8 @@ def add_reach_parser(repo_sub, positive_int, source_help: str, cache_help: str, 
     reach_p.add_argument("--manifest", default=None,
                          help="Manifest path relative to the repository root (default: "
                          ".agent-eval/repo-eval.yaml). With this flag, --manifest-file and the default path "
-                         "all absent, the default guidance globs (AGENTS.md, CLAUDE.md, Copilot instructions) "
-                         "are checked")
+                         "all absent, every instruction file `repo inspect` lists (AGENTS.md, CLAUDE.md, GEMINI.md, "
+                         "Copilot, Cursor, ...) is checked")
     reach_p.add_argument("--manifest-file", default=None, dest="manifest_file",
                          help="Read the manifest from this local file instead of from the tree, as if it were "
                          "at --manifest (for a repository that has not added it yet)")
