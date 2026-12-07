@@ -94,6 +94,35 @@ def test_run_isolates_the_agent_and_grades_each_cell(setup, capsys):
     assert raw["model_resolved"] == ["m-1"] and summary["model_mismatch"] == {}
 
 
+def test_cpu_cap_is_in_the_batch_pin_and_each_cell(setup):
+    setup["runner"].cpus = 2.5
+    _run(setup, "--arm", "guidance:raw", "--task", "fix_add", "--cpus", "2.5")
+    batch = setup["out"] / "b1"
+    cell = batch / "fix_add__guidance-raw__m-1__r1"
+    assert json.loads((batch / "_eval" / "batch.json").read_text())["cpus"] == 2.5
+    assert json.loads((cell / "meta.json").read_text())["container_cpus"] == 2.5
+    assert json.loads((cell / "result.json").read_text())["agent"]["cpus"] == 2.5
+
+
+@pytest.mark.parametrize("first, second", [(None, "2.5"), ("2.5", None), ("2.5", "3")])
+def test_a_batch_cannot_resume_under_a_different_cpu_cap(setup, capsys, first, second):
+    base = ("--arm", "guidance:raw", "--task", "fix_add")
+    _run(setup, *base, *(["--cpus", first] if first else []))
+    pin = setup["out"] / "b1/_eval/batch.json"
+    if first is None:  # a pin from a version predating the CPU option
+        record = json.loads(pin.read_text())
+        record.pop("cpus", None)
+        pin.write_text(json.dumps(record))
+        _run(setup, *base)
+    before = pin.read_bytes()
+    capsys.readouterr()
+    with pytest.raises(SystemExit) as exc:
+        _run(setup, *base, *(["--cpus", second] if second else []))
+    assert exc.value.code == 1
+    assert f"cpus {first}, not cpus {second}" in capsys.readouterr().err
+    assert pin.read_bytes() == before
+
+
 def test_process_metrics_reach_result_json(setup, monkeypatch):
     # guidance_read and counters come from the manifest (guidance globs, process_metrics) and the trace.
     monkeypatch.setenv("FAKE_PROCESS", "1")

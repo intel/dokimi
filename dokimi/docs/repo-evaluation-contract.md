@@ -2526,6 +2526,8 @@ each generated container name (`PREFIX-<cell>-<kind>-<hex>`), so callers can ide
 containers. `--cpus N` passes `docker --cpus N` to each container a run starts. Before building
 the image, Dokimi checks the prefix syntax and requires any CPU limit to be finite and at least
 `0.01`. Docker checks the maximum against the daemon's available CPUs when a container starts.
+Cells record the requested cap in `meta.json` (`container_cpus`) and `result.json` (`agent.cpus`).
+A batch pins the cap and refuses a resume with a different limit. An older pin without a cap is uncapped.
 Cache directories default to
 `~/.cache/dokimi/caches/<id>/<name>`; `--cache-root` moves them all and
 `--cache NAME=DIR` points one elsewhere. A `--cache-root` or `--cache NAME=DIR` that is a regular file or

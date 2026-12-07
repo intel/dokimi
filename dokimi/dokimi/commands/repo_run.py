@@ -115,7 +115,7 @@ def _context(args: argparse.Namespace, out: Path, source, pin: bool = False):
     elif not runner.image_exists(image):
         raise ValueError(f"--image {image} does not exist")
     if pin:
-        stamp: dict[str, Any] = {"tree": tree.label, "eval_dir": tree_digest(staged), "image": image}
+        stamp: dict[str, Any] = {"tree": tree.label, "eval_dir": tree_digest(staged), "image": image, "cpus": args.cpus}
         stamp.update(_suite_pin(suite))
         if _uses_builtin_graders(staged, manifest):  # else no score depends on them: an upgrade keeps the batch
             stamp["graders"] = graders_digest()
@@ -199,7 +199,7 @@ def _uses_builtin_graders(content: Path, manifest: RepoManifest) -> bool:
 _SUITE_KEYS = ("suite", "suite_plan")
 
 
-def _pin_batch(batch_dir: Path, pin: dict[str, str]) -> None:
+def _pin_batch(batch_dir: Path, pin: dict[str, Any]) -> None:
     path = batch_dir / "_eval" / "batch.json"
     if path.exists():
         try:
