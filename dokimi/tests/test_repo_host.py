@@ -29,6 +29,7 @@ from dokimi.repos.host import (
     HostSpecError,
     cgroup_cpus,
     host_facts,
+    match_report,
     probe_host,
     requirements,
     unmet,
@@ -111,6 +112,20 @@ def test_the_probe_runs_in_the_image_like_the_grading_container(tmp_path):
     affinity = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count()
     assert facts["affinity_cpus"] == affinity and 1 <= facts["cpus"] <= affinity
     assert "error" not in facts
+
+
+@pytest.mark.parametrize("cap, minimum", [(3.5, 4), (0.5, 1)])
+def test_the_host_probe_keeps_explicit_fractional_caps(cap, minimum, tmp_path):
+    runner = HostRunner(_probe_out(cpu_max=f"{int(cap * 100_000)} 100000"))
+    runner.cpus = cap
+    ctx = EvalContext(manifest=parse_manifest(MANIFEST), git_dir=tmp_path, content_dir=tmp_path, image="img:1",
+                      runner=runner)
+    task = _task({"min_cpus": minimum, "cpu_flags": ["avx2"]})
+    facts = probe_host(ctx, tmp_path / "w")
+    assert facts["cpus"] == cap
+    assert match_report(task, facts)["met"] is False
+    reason, kind = unmet(task, facts)
+    assert kind == "host" and f"{cap} CPU(s) < min_cpus {minimum}" in reason
 
 
 def test_a_probe_that_cannot_run_is_recorded_and_leaves_requirements_undecided(tmp_path):

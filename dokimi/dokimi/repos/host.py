@@ -189,6 +189,9 @@ def probe_host(ctx: EvalContext, work_dir: Path, probe: Probe | None = None) -> 
     facts = _container_facts(ctx, work_dir)
     if "error" in facts:  # one retry, as for the collectors: a transient failure must not split the host's id
         facts = _container_facts(ctx, work_dir)
+    cpu_cap = getattr(ctx.runner, "cpus", None)
+    if cpu_cap is not None and facts.get("cpus") is not None:
+        facts["cpus"] = min(facts["cpus"], cpu_cap)
     return {**facts, **collect(probe)}
 
 
@@ -244,7 +247,7 @@ def _match_fields(need: HostRequirements, facts: dict[str, Any]) -> list[dict[st
     have = {f.lower() for f in facts.get("cpu_flags") or []}  # docs write AVX512F, cpuinfo avx512f
     decided = cpus is not None and bool(vendor or have)  # no cpuinfo vendor or flags: a miss would be a guess
     fields: list[dict[str, Any]] = []
-    if need.min_cpus > 1:
+    if need.min_cpus > 1 or (cpus is not None and cpus < need.min_cpus):
         fields.append({"field": "min_cpus", "required": need.min_cpus, "actual": cpus,
                        "met": cpus >= need.min_cpus if cpus is not None else None})
     if need.cpu_vendors:
