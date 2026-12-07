@@ -8,7 +8,10 @@ from pathlib import Path
 
 import pytest
 
+from dokimi import process
 from dokimi.repos.graders import review
+from dokimi.repos.manifest import RepoManifest
+from dokimi.repos.workspace import Task, prepare_workspace
 
 TASKS = Path(__file__).resolve().parents[2] / ".agent-eval" / "tasks"
 SEEDED = TASKS / "review-pr-conventions"
@@ -19,6 +22,31 @@ def _grade(task_dir, findings):
     task = json.loads((task_dir / "task.json").read_text(encoding="utf-8"))
     assert task["grader"] == "dokimi:review_seeds"
     return review.grade_seeds(task, task_dir, findings)
+
+
+@pytest.mark.parametrize("task_dir", [SEEDED, CLEAN])
+def test_review_workspace_has_no_answer_key(task_dir, tmp_path):
+    raw = json.loads((task_dir / "task.json").read_text(encoding="utf-8"))
+    manifest = RepoManifest(".agent-eval/repo-eval.yaml", "dokimi", (),
+                            eval_dir=".agent-eval", tasks=".agent-eval/tasks")
+    root = TASKS.parents[1]
+    git_dir = process.git("-C", str(root), "rev-parse", "--absolute-git-dir",
+                          timeout=10, env=process.git_env_unpinned())
+    if not git_dir.ok:
+        pytest.skip("review workspace test requires a git checkout")
+    base_available = process.git("--git-dir", git_dir.stdout.strip(), "cat-file", "-e", f"{raw['base']}^{{commit}}",
+                                 timeout=10, env=process.git_env_unpinned())
+    if not base_available.ok:
+        pytest.skip("review workspace test requires the pinned base commit")
+    prepare_workspace(Path(git_dir.stdout.strip()), manifest, Task(raw["id"], raw, task_dir),
+                      "guidance:raw", tmp_path)
+    workspace = tmp_path / "workspace"
+    assert not (workspace / ".agent-eval").exists()
+    assert not (workspace / "dokimi/tests/test_self_repo_evals.py").exists()
+    change = process.git("-C", str(workspace), "diff", "--name-only", "HEAD^", "HEAD",
+                         timeout=10, env=process.git_env_unpinned())
+    assert change.ok and change.stdout.strip()
+    assert "test_self_repo_evals.py" not in change.stdout
 
 
 def test_seeded_review_rejects_a_prose_checklist_that_dismisses_the_defects():
