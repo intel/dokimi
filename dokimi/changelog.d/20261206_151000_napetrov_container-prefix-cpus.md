@@ -1,3 +1,3 @@
 ### Added
 
-- **`--container-prefix PREFIX` and `--cpus N` for `repo run` and `eval check`.** The prefix replaces `dokimi` as the first part of every container name, so a wrapper's `--name` is no longer overridden by dokimi's; `--cpus` passes `docker --cpus` to each container the command starts, so a shared host can cap them. Both are refused before any container starts when docker would refuse them.
+- **`--container-prefix PREFIX` and `--cpus N` for `repo run` and `eval check`.** The prefix replaces `dokimi` at the start of each generated container name so callers can identify their containers. `--cpus` sets the CPU limit on each container. Before building the image, Dokimi checks the prefix syntax and requires any CPU limit to be finite and at least `0.01`. Docker checks the maximum against the daemon's available CPUs when a container starts.
