@@ -68,6 +68,7 @@ def split(text: str) -> Pieces:
         if fence is None:
             body, depth = strip_quote_marks(line)
         m = _FENCE_RE.match(body)
+        # mutation-ok[bump-int]: a fence run is one repeated character, and the info word after it holds no backtick
         if m and m.group(1)[0] == "`" and "`" in body[m.end(1):]:
             m = None  # CommonMark: a backtick fence's info string has no backticks, so this is inline code
         if fence is None and m:
@@ -75,6 +76,7 @@ def split(text: str) -> Pieces:
             fence = Fence(n, m.group(2).lower())
             continue
         if fence is not None:
+            # mutation-ok[bump-int]: a fence run is one repeated character, so its first and second are the same
             if body.strip().startswith(marker[0] * len(marker)) and not body.strip().strip(marker[0]):
                 out.fences.append(fence)
                 fence = None
