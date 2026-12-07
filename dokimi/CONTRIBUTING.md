@@ -102,6 +102,18 @@ CI additionally holds a PR to:
   text hashes as before), `errors="replace"` where the text is written or sent (the
   surrogate becomes `?`), and `errors="strict"` where the raise is the guard. It has no
   baseline and no waiver (#1619).
+- **Three Markdown readers agree with markdown-it-py on code, headings and comments.**
+  `tests/test_markdown_reference.py` compares `novelty.spans.segment`,
+  `repos.l0.markdown.split` and `novelty.routing.headings_as_queries` with the block tokens
+  of `markdown-it-py`: which lines are code, headings and HTML comment blocks. Its inputs
+  are the generated documents of `tests/markdown_constructs.py` and every Markdown file of
+  the repository (a leading front matter block is cut). The known differences are rows of
+  `tests/data/markdown_reference_baseline.txt`, which only shrinks. For a new discrepancy,
+  fix the reader, or, where dokimi differs from CommonMark by design, add the row with a
+  reviewer's say (it changes `BASELINE_ROWS` and `BASELINE_DIGEST`); for a row that passes
+  now, delete it and lower `BASELINE_ROWS`. A reader is added as one function and one
+  entry in `READERS` in `tests/markdown_reference.py`, its discrepancies as rows. Inline
+  structure and the line numbers a reader reports are not compared (#1672).
 - **Tests that fail loudly.** `pytest` fails a test that runs over 60 s
   (`@pytest.mark.timeout(N)` allows more), turns a warning into an error, and
   shuffles the test order (pytest-randomly). The header prints
