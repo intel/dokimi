@@ -922,7 +922,7 @@ def test_cli_json_keeps_scenario_and_cost_when_a_trace_cannot_be_written(tmp_pat
         cli.main()
     assert exc.value.code == 1
     doc = json.loads(capsys.readouterr().out)
-    assert doc["status"] == "failed" and doc["artifacts"] is None
+    assert doc["status"] == "partial" and doc["artifacts"] is None
     assert doc["data"]["partial"] is True
     assert "_stdout" not in doc["data"]["scenarios"][0]
     assert doc["data"]["scenarios"][0]["cost_usd"] == pytest.approx(0.001)

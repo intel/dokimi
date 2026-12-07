@@ -141,9 +141,11 @@ def _emit_result(args: argparse.Namespace, payload: dict | None, path: Path | No
         calls += len(scenarios)
         priced = all(row.get("cost_usd") is not None for row in scenarios) and None not in preflight_costs
     if args.json:
-        data = artifacts.stamp("skill_discovery", payload) if payload is not None and not payload.get("partial") else payload
+        partial = bool(payload and payload.get("partial"))
+        data = artifacts.stamp("skill_discovery", payload) if payload is not None and not partial else payload
+        status = "partial" if partial else "failed" if reason is not None else "complete"
         cli_output.emit_leaf(
-            SKILL_REACH_KIND, data, status="failed" if reason is not None else "complete",
+            SKILL_REACH_KIND, data, status=status,
             reason=reason, cost=cli_output.cost_of(spent_usd=spend, calls=calls, priced=priced),
             artifacts={"out": str(path)} if path is not None else None,
         )
