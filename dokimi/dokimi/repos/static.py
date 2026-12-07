@@ -26,4 +26,3 @@ def check_static(doc: Any) -> list[str]:
 def status_class(status: str) -> str:
     """``ok``, ``unresolved`` or ``fail``: the part of ``status`` before the first ``_``."""
     return status.split("_", 1)[0]
-

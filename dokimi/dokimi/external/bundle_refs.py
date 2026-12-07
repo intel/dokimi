@@ -377,4 +377,3 @@ def unreferenced_check(
 def _skipped(reason: str) -> str:
     return (f"the bundled-file check did not count: {reason}; a name the search cannot see may be the one "
             "a script relies on")
-
