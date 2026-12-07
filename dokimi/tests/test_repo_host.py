@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -293,6 +294,26 @@ def _run(root, out, runner, monkeypatch, *extra):
          monkeypatch, runner)
 
 
+@pytest.fixture(scope="module")
+def _finished_template(tmp_path_factory):
+    """The toy repository with fix_race and batch b1 of fix_add and fix_race run to the end on a capable host, once
+    per module: four tests start from it (~0.5 s each, #1596). The repository is only read; the batch is copied."""
+    tmp = tmp_path_factory.mktemp("finished")
+    root = _repo(tmp)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("DOKIMI_NO_PREFLIGHT", "1")
+        _run(root, tmp / "runs", HostRunner(_probe_out(affinity=8)), patch, "--task", "fix_add", "--task", "fix_race")
+    return root, tmp / "runs"
+
+
+@pytest.fixture
+def finished(_finished_template, tmp_path):
+    """``(root, out)``: a copy of the finished batch under ``tmp_path``, next to the template's repository."""
+    root, runs = _finished_template
+    shutil.copytree(runs, tmp_path / "runs", symlinks=True)
+    return root, tmp_path / "runs"
+
+
 @pytest.mark.outcome("cjm-repo-host-unsupported")
 def test_run_skips_unsupported_cells_and_the_report_shows_them(tmp_path, monkeypatch, capsys):
     root = _repo(tmp_path)
@@ -341,11 +362,8 @@ def test_run_skips_unsupported_cells_and_the_report_shows_them(tmp_path, monkeyp
 
 
 def test_force_refuses_to_keep_cells_of_another_execution_for_a_task_the_host_cannot_run(
-        tmp_path, monkeypatch, capsys):
-    root = _repo(tmp_path)
-    out = tmp_path / "runs"
-    _run(root, out, HostRunner(_probe_out(affinity=8)), monkeypatch, "--task", "fix_add", "--task", "fix_race")
-    capsys.readouterr()
+        finished, monkeypatch, capsys):
+    root, out = finished
     small = HostRunner(_probe_out(affinity=2, cpuinfo=AMD_CPUINFO))
     plan = (out / "b1" / "_eval" / "plan.json").read_text()
     with pytest.raises(SystemExit):  # fix_race's cells would stay as they ran, next to a new fix_add
@@ -369,11 +387,8 @@ def _restamp(batch, task_id, execution_id="old"):
 
 @pytest.mark.parametrize("stale,refused", [("fix_race", True), ("fix_add", False)])
 def test_force_checks_the_kept_cells_of_the_unsupported_task_and_not_the_replaced_ones(
-        tmp_path, monkeypatch, capsys, stale, refused):
-    root = _repo(tmp_path)
-    out = tmp_path / "runs"
-    _run(root, out, HostRunner(_probe_out(affinity=8)), monkeypatch, "--task", "fix_add", "--task", "fix_race")
-    capsys.readouterr()
+        finished, monkeypatch, capsys, stale, refused):
+    root, out = finished
     _restamp(out / "b1", stale)  # fix_race is kept as it ran on this host; fix_add is replaced
     small = HostRunner(_probe_out(affinity=2, cpuinfo=AMD_CPUINFO))
     args = (root, out, small, monkeypatch, "--task", "fix_add", "--task", "fix_race", "--force")
@@ -718,25 +733,19 @@ def test_run_exits_1_when_the_probe_failed_and_still_runs_unconstrained_tasks(tm
     assert len(summarize(out / "b1")["missing"]) == 2
 
 
-def test_a_complete_batch_rerun_on_a_failed_probe_exits_0(tmp_path, monkeypatch, capsys):
+def test_a_complete_batch_rerun_on_a_failed_probe_exits_0(finished, monkeypatch, capsys):
     """Regression: cells that already have a result are not left unrun, so a re-run of a finished
     batch with a failing probe is not a failure (the same as a hardware miss)."""
-    root = _repo(tmp_path)
-    out = tmp_path / "runs"
-    _run(root, out, HostRunner(_probe_out(affinity=8)), monkeypatch, "--task", "fix_add", "--task", "fix_race")
-    capsys.readouterr()
+    root, out = finished
     _run(root, out, HostRunner(None), monkeypatch, "--task", "fix_add", "--task", "fix_race")  # no SystemExit
     logged = capsys.readouterr()
     assert "0 ran, 4 already done, 0 crashed" in logged.out and "host probe failed" not in logged.err
     assert summarize(out / "b1")["unsupported"] == [] and summarize(out / "b1")["missing"] == []
 
 
-def test_a_partly_finished_batch_rerun_on_a_failed_probe_exits_1(tmp_path, monkeypatch, capsys):
+def test_a_partly_finished_batch_rerun_on_a_failed_probe_exits_1(finished, monkeypatch, capsys):
     """The unfinished cell of a task still makes the re-run fail, even though its other cell is done."""
-    root = _repo(tmp_path)
-    out = tmp_path / "runs"
-    _run(root, out, HostRunner(_probe_out(affinity=8)), monkeypatch, "--task", "fix_add", "--task", "fix_race")
-    capsys.readouterr()
+    root, out = finished
     race_cells = sorted((out / "b1").glob("fix_race__*/result.json"))
     assert len(race_cells) == 2
     race_cells[0].unlink()  # one fix_race cell is left unfinished
@@ -747,12 +756,9 @@ def test_a_partly_finished_batch_rerun_on_a_failed_probe_exits_1(tmp_path, monke
     assert race_cells[1].is_file()  # the finished cell keeps its result
 
 
-def test_an_unfinished_cell_of_another_task_does_not_fail_a_task_that_is_done(tmp_path, monkeypatch, capsys):
+def test_an_unfinished_cell_of_another_task_does_not_fail_a_task_that_is_done(finished, monkeypatch, capsys):
     """fix_race is complete; only a fix_add cell is left, so the failed probe costs nothing."""
-    root = _repo(tmp_path)
-    out = tmp_path / "runs"
-    _run(root, out, HostRunner(_probe_out(affinity=8)), monkeypatch, "--task", "fix_add", "--task", "fix_race")
-    capsys.readouterr()
+    root, out = finished
     add_cells = sorted((out / "b1").glob("fix_add__*/result.json"))
     add_cells[0].unlink()
     _run(root, out, HostRunner(None), monkeypatch, "--task", "fix_add", "--task", "fix_race")  # exits 0
