@@ -16,7 +16,7 @@
         "unresolved": {"type": "integer", "minimum": 0},
         "fail": {"type": "integer", "minimum": 0},
         "total": {"type": "integer", "minimum": 0},
-        "ignored": {"type": "integer", "minimum": 0, "description": "How many of the `unresolved` claims are `unresolved_ignored` (a `.dokimi/scan.toml` [[ignore]] entry matched). The writer omits it when none is; `unresolved` still counts them."}
+        "ignored": {"type": "integer", "minimum": 0, "description": "How many of the `unresolved` claims are `unresolved_ignored` (a `scan.toml` (`.github/dokimi/` or `.dokimi/`) [[ignore]] entry matched). The writer omits it when none is; `unresolved` still counts them."}
       }
     }
   },
@@ -73,7 +73,6 @@
     "warnings": {"type": "array", "items": {"type": "string"}, "description": "Guidance the manifest names but the tree lacks: a glob with no match, a missing also_scan file, no guidance at all."},
     "incomplete": {"type": "boolean", "description": "True when an also_scan file is missing, a guidance file or Bazel build input cannot be read, or no guidance file was scanned; `repo scan --fail-on fail` then exits 1."},
     "incomplete_reasons": {"type": "array", "items": {"type": "string"}, "description": "The warnings that make the scan incomplete, as they appear in `warnings` and in its order; empty when the scan is complete. Absent from reports written before it was added."},
-    "scan_config": {"type": ["object", "null"], "description": "The repository's .dokimi/scan.toml as applied (#851): identifier policy, each ignore with its hit count, and errors."},
     "referenced_unscanned": {
       "type": "array",
       "description": "Tracked Markdown files that a resolved path claim of a scanned file names exactly and the scan does not read, one hop: each with the claims that name it. Changes no count, status or exit code. Absent from reports written before it was added.",
@@ -86,6 +85,7 @@
         }
       }
     },
+    "scan_config": {"type": ["object", "null"], "description": "The repository's scan.toml (.github/dokimi/scan.toml, else .dokimi/scan.toml) as applied (#851): the file read as `source`, identifier policy, each ignore with its hit count, `errors`, and `warnings` (both files exist; absent from older reports)."},
     "baseline": {"type": ["object", "null"], "description": "With --baseline: fail claims the baseline report also fails (known), the rest (new), and baseline failures gone (fixed)."},
     "claims": {
       "type": "array",

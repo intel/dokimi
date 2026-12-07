@@ -130,6 +130,7 @@ def scan_repo(tree: RepoTree, manifest: RepoManifest, static: dict[str, Any] | N
              if "bazel" in scan.adapters and _is_build_input(path) and w not in not_counted]
     warnings += not_counted + tuple(bazel)
     warnings += scan_config["errors"]
+    warnings += scan_config["warnings"]  # said, but not a reason: the scan read one file and is complete
     reasons += not_counted + tuple(bazel)
     reasons += scan_config["errors"]  # a broken scan.toml drops the repository's settings: the scan is incomplete
     # any other path the tree could not look at stays a warning, so the report does not hide it (#959 review of #1028)
