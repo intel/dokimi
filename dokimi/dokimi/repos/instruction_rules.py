@@ -85,12 +85,11 @@ def _cursor_dir(p: str) -> str:
     return p.rsplit("/.cursor/rules/", 1)[0]
 
 
-def _roo_mode(p: str) -> str | None:
+def _roo_mode(p: str) -> str:
+    """The mode of a ``.roo/rules-<mode>/...`` or ``.roorules-<mode>`` file; only the rules that match one use it."""
     if p.startswith(".roo/rules-"):
         return p.split("/")[1].removeprefix("rules-")
-    if p.startswith(".roorules-"):
-        return re.sub(r"\.(md|txt)$", "", p.removeprefix(".roorules-"))
-    return None
+    return re.sub(r"\.(md|txt)$", "", p.removeprefix(".roorules-"))
 
 
 RULES: tuple[Rule, ...] = (
