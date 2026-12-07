@@ -227,8 +227,11 @@ def _freshness(notes: dict[str, Any], secrets: list[str]) -> dict[str, Any]:
         rec = notes.get(name)
         if rec:
             observed = date.fromisoformat(rec["updated"])
-            result[name] = {"status": "COMPLETE", "updated": rec["updated"], "age_days": (today - observed).days,
-                            "record": public_url(rec.get("record"), secrets=secrets)}
+            if observed > today:
+                result[name] = {"status": "INCONCLUSIVE", "reason": "update date is in the future"}
+            else:
+                result[name] = {"status": "COMPLETE", "updated": rec["updated"], "age_days": (today - observed).days,
+                                "record": public_url(rec.get("record"), secrets=secrets)}
         else:
             result[name] = {"status": "NOT RUN", "reason": "no update observation supplied"}
     return result

@@ -457,3 +457,11 @@ def test_competitor_share_is_computed_for_each_answer_mode():
         "training": {"q": {"answers": 2, "share": {"Other": 0.5}}},
         "web": {"q": {"answers": 1, "share": {}}},
     }
+
+
+
+def test_future_manual_freshness_is_inconclusive():
+    notes = {"freshness": {"DeepWiki": {"updated": "9999-01-01"}}}
+    row = report("Product", [], 1, notes)["freshness"]["DeepWiki"]
+    assert row["status"] == "INCONCLUSIVE" and "future" in row["reason"]
+    assert "age_days" not in row
