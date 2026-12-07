@@ -446,11 +446,11 @@ def cmd_eval_judge_validity(args: argparse.Namespace) -> None:
     library = args.product or run.meta.get("library_name") or "the library"
     variants = _judge_variants(args)
     spec = _validate_scorer(args, answers, variants, library)
+    warn_recorded_self_judge(run.meta, _validity_judges(args), "eval judge validate")
     if _price_validity(args, answers, variants, library):
         return
     scorer, typed, label = _build_scorer(args, spec)
     store = _context_store(args)
-    warn_recorded_self_judge(run.meta, _validity_judges(args), "eval judge validate")
     pair_scorer = None
     if args.mode == "pairwise":
         from dokimi.commands.judge_reliability import pairwise_judge

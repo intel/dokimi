@@ -186,6 +186,16 @@ def test_judge_plan_rejects_unsupported_sampling(provider_calls, no_judge, tmp_p
     assert provider_calls.calls == []
 
 
+def test_validate_dry_run_warns_about_self_judging(provider_calls, no_judge, tmp_path, monkeypatch, capsys):
+    path = Path(_arms_file(tmp_path))
+    rows = json.loads(path.read_text(encoding="utf-8"))
+    path.write_text(json.dumps({"model": "gpt-x", "provider": "openai", "answers": rows}), encoding="utf-8")
+    assert _cli(monkeypatch, "eval", "judge", "validate", "--answers", str(path), "--product", "lib",
+                "--judge", "openai/gpt-x", "--dry-run") == 0
+    assert "answer model equals judge model" in capsys.readouterr().err
+    assert provider_calls.calls == []
+
+
 def test_price_plan_plain_run_is_not_priced_and_goes_on(capsys):
     assert price_plan(["x" * 10], label="l", model="gpt-x", provider="openai", dry_run=False, max_usd=None) is None
     assert capsys.readouterr().out == ""
