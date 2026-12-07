@@ -199,7 +199,7 @@ def run_matrix(args: argparse.Namespace, config: ArmsRunConfig, io: Any) -> None
         def open_run() -> None:  # the inputs are checked by now: loading them again cannot fail
             cells = load_matrix_cells(args.matrix_cells)
             specs = io._parse_arm_specs(args.arms)
-            arms = arm_names(specs, config)
+            arms = arm_names(specs, top_k=config.top_k, rerank_threshold=config.rerank_threshold)
             run = stack.enter_context(_open(args))
             opened.append((run, cells, arms))
             run.write_plan(_matrix_plan(config, cells, specs, arms, args.questions))
@@ -216,11 +216,12 @@ def run_matrix(args: argparse.Namespace, config: ArmsRunConfig, io: Any) -> None
     print(f"OK Run directory:         {home}")
 
 
-def arm_names(specs: list[str], config: ArmsRunConfig) -> list[str]:
-    """The runtime names of the arms of *specs*, as the arms runner names them (a plugin keeps the name)."""
+def arm_names(specs: list[str], *, top_k: int, rerank_threshold: float) -> list[str]:
+    """The runtime names of the arms of *specs*, as the arms runner names them (a plugin keeps the name):
+    the names a matrix cell's plan cells and statuses are keyed by, here and in ``subjects run``."""
     from dokimi.treatments import create_treatments
 
-    return [t.name for t in create_treatments(specs, top_k=config.top_k, rerank_threshold=config.rerank_threshold)]
+    return [t.name for t in create_treatments(specs, top_k=top_k, rerank_threshold=rerank_threshold)]
 
 
 def _matrix_plan(config: ArmsRunConfig, cells: list[MatrixCellDescriptor], specs: list[str], arms: list[str],

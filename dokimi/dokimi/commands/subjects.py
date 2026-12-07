@@ -631,9 +631,9 @@ def _baseline_arm_name(baseline_spec: str, args: argparse.Namespace) -> str:
 
 def _awareness_arm_names(arm_specs: list[str], args: argparse.Namespace) -> list[str]:
     """The runtime names of the awareness arms, as the arms runner names them."""
-    from dokimi.treatments import create_treatments
+    from dokimi.commands.arms_rundir import arm_names
 
-    return [t.name for t in create_treatments(arm_specs, top_k=args.top_k, rerank_threshold=args.rerank_threshold)]
+    return arm_names(arm_specs, top_k=args.top_k, rerank_threshold=args.rerank_threshold)
 
 
 def _named_work_harnesses(args: argparse.Namespace) -> list[str]:
