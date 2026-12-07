@@ -23,7 +23,7 @@ from urllib.parse import unquote
 import yaml
 
 from dokimi.code_spans import LINE_BREAK, CodeSpan, CodeSpanScanner
-from dokimi.digest_entries import listed_entries
+from dokimi.digest_entries import children_matching, listed_entries
 from dokimi.memory.blocks import (
     FENCE as _FENCE,
     close_ahead,
@@ -745,7 +745,11 @@ def read_claude_memory(root: str | Path) -> MemoryStore:
             raise MemoryStoreError(f"{root}: has {marker} and no {INDEX_NAME}, so it looks like a repository, "
                                    "not a memory directory; pass the directory that holds the memory files")
     index = _entry(root, index_path, False) if index_path.is_file() else None
-    entries = [_entry(root, p, False) for p in sorted(root.glob("*.md")) if p.name != INDEX_NAME and p.is_file()]
+    try:
+        topics = children_matching(root, "*.md")
+    except OSError as exc:  # the store would lint as one with no topic files
+        raise MemoryStoreError(f"{root}: cannot list the memory directory: {exc}") from exc
+    entries = [_entry(root, p, False) for p in topics if p.name != INDEX_NAME and p.is_file()]
     archive = root / ARCHIVE_DIR
     if archive.is_dir():
         try:

@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
+from typing import NoReturn
 
 from dokimi import cli_flags
 from dokimi.cli_model_ref import add_model_flag
@@ -17,7 +18,7 @@ from dokimi.defaults import DEFAULT_GENERATOR_MODEL, DEFAULT_GENERATOR_PROVIDER
 from dokimi.artifacts import ArtifactValidationError
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE
 from dokimi.personas.analyzer import PersonaAnalyzer
-from dokimi.personas.generator import PersonaGenerator, check_can_generate, estimate_generation
+from dokimi.personas.generator import PersonaGenerator, ModelCallFailed, UnusableReply, check_can_generate, estimate_generation
 from dokimi.files import InputError, read_json_input
 
 
@@ -80,6 +81,25 @@ def _pre_call_gate(args: argparse.Namespace, analysis: dict) -> tuple[bool, dict
     return True, est, None
 
 
+def _fail_generation(what: str, exc: Exception, saved_analysis: Path | None) -> NoReturn:
+    """One stderr line (the error's line breaks folded to spaces) and exit 1; the saved analysis, if any, is named."""
+    written = f"no personas file was written; the analysis saved to {saved_analysis} is kept" \
+        if saved_analysis else "nothing was written"
+    detail = " ".join(f"{type(exc).__name__}: {exc}".split())
+    print(f"Error: persona generation failed ({what}): {detail}; {written}", file=sys.stderr)
+    raise SystemExit(EXIT_FAILURE) from None
+
+
+def _generate(generator, args: argparse.Namespace, analysis: dict, saved_analysis: Path | None) -> dict:
+    """The one generation call; a failed call or an unusable reply ends the command with exit 1."""
+    try:
+        return generator.generate_personas(library_name=args.product, analysis=analysis, target_count=args.count)
+    except UnusableReply as exc:  # the reply came back but is not a persona document
+        _fail_generation(f"the reply of the model call to {args.model} was unusable", exc, saved_analysis)
+    except ModelCallFailed as exc:
+        _fail_generation(f"model call to {args.model}", exc.error, saved_analysis)
+
+
 def _save_analysis(analyzer, analysis: dict, analysis_path: Path) -> None:
     """The analysis save, before the paid call: nothing was spent yet, so a failure is an input error (exit 2) or
     a rejected artifact (exit 1)."""
@@ -137,19 +157,17 @@ def _discover(args: argparse.Namespace) -> dict:
         est = estimate_generation(args.product, analysis, args.model, args.provider)
     if generator is None:  # a capped run that may call: built before anything is written, as on a plain run
         generator = PersonaGenerator(model=args.model, provider=args.provider)
+    saved_analysis: Path | None = None
     if args.repo and args.save_analysis:
         output_path = Path(args.output) if args.output else Path(f"personas/{args.product}.json")
         analysis_path = output_path.parent / f"{args.product}_analysis.json"
         _save_analysis(analyzer, analysis, analysis_path)
+        saved_analysis = analysis_path
         print(f"✓ Saved analysis to {analysis_path}")
 
     # Generate personas
     print(f"Generating personas using {args.model}...")
-    personas = generator.generate_personas(
-        library_name=args.product,
-        analysis=analysis,
-        target_count=args.count
-    )
+    personas = _generate(generator, args, analysis, saved_analysis)
 
     output_path = Path(args.output) if args.output else Path(f"personas/{args.product}.json")
     failed = _save_after_call(generator, personas, output_path, est)
