@@ -151,8 +151,28 @@ def scan_repo(tree: RepoTree, manifest: RepoManifest, static: dict[str, Any] | N
         "incomplete": bool(reasons),
         "incomplete_reasons": reasons,
         "scan_config": scan_config,
+        "referenced_unscanned": _referenced_unscanned(claims, files, scan.file_set),
         "claims": claims,
     }
+
+
+def _referenced_unscanned(claims: list[dict[str, Any]], files: list[str], tracked: set[str]) -> list[dict[str, Any]]:
+    """The tracked Markdown files a scanned file's resolved path claim names exactly and the scan does not read.
+
+    One hop: the scan's claims are those of ``files``, so a listed file's own references are never read. An ``ok`` path claim's ``why`` is the path it resolved to; the
+    bare-name and suffix matches (``ok_basename``, ``ok_suffix``) are guesses and name nothing.
+    """
+    scanned = set(files)
+    named: dict[str, list[tuple[str, int]]] = {}
+    for c in claims:
+        # mutation-ok[drop-clause]: no other claim's `why` is a tracked path; the clauses state the rule
+        if c["source"] != "framework" or c.get("kind") != "path" or c["status"] != "ok":
+            continue
+        target = c["why"]
+        # mutation-ok[drop-clause]: an `ok` path claim's `why` is a tracked file or directory, never a tracked `.md` dir
+        if target in tracked and target not in scanned and target.lower().endswith(".md"):
+            named.setdefault(target, []).append((c["file"], c["line"]))
+    return [{"file": f, "named_by": [f"{p}:{n}" for p, n in sorted(set(refs))]} for f, refs in sorted(named.items())]
 
 
 def _aliases(tree: RepoTree, files: list[str], guidance_globs: tuple[str, ...] = ()) -> set[str]:

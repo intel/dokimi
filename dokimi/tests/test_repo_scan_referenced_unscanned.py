@@ -1,0 +1,132 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""#1731: `repo scan` lists the tracked Markdown docs the guidance names and the scan does not read.
+
+``referenced_unscanned`` comes from ``dokimi.repos.l0``, the console line from ``dokimi.commands._shared`` and
+the ``report summary`` note from ``dokimi.commands.repo_scan``. It changes no count, status or exit code
+(contract §8).
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from dokimi.artifacts import schema_errors
+from dokimi.cli import build_parser
+from dokimi.report.summary import render, summarize
+
+MANIFEST = """schema: repo_manifest.v1
+id: unscanned-doc-repro
+source: {url: https://github.com/example/unscanned-doc-repro}
+guidance:
+  globs: ["**/AGENTS.md"]
+"""
+AGENTS = "### Notes\n\n- How CI builds and tests the package: see `ci/README.md`.\n"
+CI_README = "### CI\n\n- `ci/build.sh` builds the package, and `ci/test_all.sh` runs the tests.\n"
+IGNORE = '[[ignore]]\npattern = "docs/gone.md"\nkind = "path"\nreason = "generated"\n'
+
+
+def _repo(root: Path, files: dict[str, str], manifest: str = MANIFEST) -> Path:
+    for rel, text in {".github/dokimi/repo.yaml": manifest, **files}.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text, encoding="utf-8")
+    return root
+
+
+def _scan(root: Path, capsys, *flags: str) -> str:
+    args = build_parser().parse_args(["repo", "scan", str(root), "--manifest", str(root / ".github/dokimi/repo.yaml"),
+                                      *flags])
+    args.func(args)
+    return capsys.readouterr().out
+
+
+def _data(root: Path, capsys) -> dict:
+    return json.loads(_scan(root, capsys, "--json"))["data"]
+
+
+def _tree(extra: dict[str, str]) -> dict[str, str]:
+    return {"AGENTS.md": AGENTS, "ci/README.md": CI_README, "ci/build.sh": "echo build\n", **extra}
+
+
+def test_a_doc_the_guidance_names_is_listed_until_the_manifest_scans_it(tmp_path, capsys):
+    root = _repo(tmp_path, _tree({}))
+    data = _data(root, capsys)
+    assert data["referenced_unscanned"] == [{"file": "ci/README.md", "named_by": ["AGENTS.md:3"]}]
+    assert data["counts"]["total"] == 1 and data["counts"]["ok"] == 1 and data["counts"]["fail"] == 0
+    assert data["incomplete"] is False and data["warnings"] == []
+
+    _repo(tmp_path, {}, MANIFEST + '  also_scan: ["ci/README.md"]\n')
+    after = _data(root, capsys)
+    assert after["referenced_unscanned"] == []
+    assert after["counts"]["total"] == 3 and after["counts"]["fail"] == 1
+    assert after["files"] == ["AGENTS.md", "ci/README.md"]
+
+
+@pytest.mark.parametrize("files, listed", [
+    ({"AGENTS.md": "- see `ci/build.sh`\n", "ci/build.sh": "echo build\n"}, []),  # not Markdown
+    ({"AGENTS.md": "- see `sub/AGENTS.md`\n", "sub/AGENTS.md": "- `none`\n"}, []),  # matched by guidance.globs
+    ({"AGENTS.md": "- see `ci/gone.md`\n", "ci/other.md": ""}, []),  # a fail claim
+    ({"AGENTS.md": "- see `docs/gone.md`\n", "docs/other.md": "", ".dokimi/scan.toml": IGNORE}, []),  # ignored
+    ({"AGENTS.md": "- see `guide.md`\n", "docs/guide.md": ""}, []),  # ok_basename: a guess
+    ({"AGENTS.md": "- see `ci/README.md`\n", "ci/README.md": "- see `ci/deep.md`\n", "ci/deep.md": ""},
+     ["ci/README.md"]),  # one hop: ci/deep.md is named only by an unscanned doc
+])
+def test_a_name_that_is_not_listed(tmp_path, capsys, files, listed):
+    data = _data(_repo(tmp_path, files), capsys)
+    assert [x["file"] for x in data["referenced_unscanned"]] == listed
+
+
+def test_the_text_output_has_one_line_for_one_file(tmp_path, capsys):
+    out = _scan(_repo(tmp_path, _tree({})), capsys)
+    lines = out.splitlines()
+    assert lines[1].startswith("  claims: 1 (ok 1,")
+    assert lines[2] == ("  named by the guidance, not scanned: ci/README.md (AGENTS.md:3); "
+                        "list it under guidance.also_scan to check it")
+
+
+def test_the_text_output_names_two_files_and_caps_the_claims_per_file(tmp_path, capsys):
+    agents = "- `ci/README.md`\n- `CONTRIBUTING.md`\n- `ci/README.md`\n- `ci/README.md`\n- `ci/README.md`\n"
+    out = _scan(_repo(tmp_path, {"AGENTS.md": agents, "ci/README.md": "", "CONTRIBUTING.md": ""}), capsys)
+    assert ("  named by the guidance, not scanned: CONTRIBUTING.md (AGENTS.md:2), "
+            "ci/README.md (AGENTS.md:1, AGENTS.md:3, AGENTS.md:4, ...); "
+            "list them under guidance.also_scan to check them") in out.splitlines()
+
+
+def test_three_claims_of_a_file_are_all_printed(tmp_path, capsys):
+    files = {"AGENTS.md": "- `ci/README.md`\n- `ci/README.md`\n- `ci/README.md`\n", "ci/README.md": ""}
+    assert ("  named by the guidance, not scanned: ci/README.md (AGENTS.md:1, AGENTS.md:2, AGENTS.md:3); "
+            "list it under guidance.also_scan to check it") in _scan(_repo(tmp_path, files), capsys).splitlines()
+
+
+def test_a_line_that_names_a_doc_twice_is_one_claim_line(tmp_path, capsys):
+    files = {"AGENTS.md": "- `ci/README.md` and `ci/README.md`\n", "ci/README.md": ""}
+    assert _data(_repo(tmp_path, files), capsys)["referenced_unscanned"] == [
+        {"file": "ci/README.md", "named_by": ["AGENTS.md:1"]}]
+
+
+def test_the_list_does_not_change_the_gate(tmp_path, capsys):
+    root = _repo(tmp_path, _tree({}))
+    doc = json.loads(_scan(root, capsys, "--json", "--fail-on", "fail"))
+    assert doc["data"]["referenced_unscanned"] and doc["data"]["counts"]["fail"] == 0
+    assert doc["data"]["incomplete"] is False
+
+
+def test_a_report_with_the_list_validates_and_a_malformed_list_does_not(tmp_path, capsys):
+    data = _data(_repo(tmp_path, _tree({})), capsys)
+    assert schema_errors("repo_readiness.v1", data) == []
+    del data["referenced_unscanned"]
+    assert schema_errors("repo_readiness.v1", data) == []
+    data["referenced_unscanned"] = [{"file": "ci/README.md"}]
+    assert schema_errors("repo_readiness.v1", data) != []
+
+
+def test_report_summary_shows_the_list_as_an_info_note(tmp_path, capsys):
+    scan = tmp_path / "scan.json"
+    scan.write_text(_scan(_repo(tmp_path / "repo", _tree({})), capsys, "--json"), encoding="utf-8")
+    note = render(summarize([str(scan)]), "annotations")
+    assert "::notice" in note and "named by the guidance, not scanned: ci/README.md (AGENTS.md:3)" in note
+    assert "::warning" not in note and "::error" not in note

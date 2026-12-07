@@ -140,7 +140,7 @@ eval_dir: dev/agent_evals
 
 guidance:                       # what the guidance:* arms add, remove or replace
   globs: ["**/AGENTS.md", ".github/instructions/*.md", ".github/copilot-instructions.md"]
-  also_scan: ["CONTRIBUTING.md"]          # checked by L0, never changed by arms
+  also_scan: ["CONTRIBUTING.md"]          # checked by L0, never changed by arms; a doc the guidance names and this omits is listed by `repo scan` (§8)
 
 image:
   dockerfile: dev/agent_evals/Dockerfile
@@ -2298,6 +2298,18 @@ they appear in `warnings` and in its order (`[]` for a complete scan). The text
 output prints them after the warnings, on one `incomplete: ...` line, and when
 `--fail-on fail` exits 1 on an incomplete scan it prints them on stderr as
 `✗ scan incomplete: ...`.
+
+A doc the guidance sends the reader to is checked only when the manifest scans it. The report's
+`referenced_unscanned` lists each tracked Markdown (`.md`) file that a resolved path claim of a scanned file
+(`kind` `path`, status `ok`) names exactly and that neither `guidance.globs` nor `also_scan` matches, with the
+claims that name it: `[{"file": "ci/README.md", "named_by": ["AGENTS.md:3"]}]`, sorted by file, then by file and
+line. It is one hop (a listed file's own references are not followed), and a claim that is ignored, unresolved or
+failed, or a bare-name or suffix match (`ok_basename`, `ok_suffix`), names nothing to list. The list is `[]` when
+there is none, and it changes no count, status, warning, `incomplete` or exit code: `--fail-on fail` does not read
+it. The text output prints one line after `claims:`, `named by the guidance, not scanned: ci/README.md
+(AGENTS.md:3); list it under guidance.also_scan to check it` (at most three claims per file, then `, ...`), and
+`report summary` shows the same text as an `info` finding of the first guidance file. To act on it, list the file
+under `guidance.also_scan`; leave out one whose paths are old on purpose (a changelog).
 
 Statuses are those of §4.4. Only `fail` counts against the guidance;
 `unresolved` needs a human look.

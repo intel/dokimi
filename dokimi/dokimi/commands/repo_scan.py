@@ -228,6 +228,7 @@ def scan_subjects(payload: dict) -> list[dict]:
     is an `info` finding, so the summary and the annotations name it; no verdict follows from either.
     """
     from dokimi.cli_output import finding
+    from dokimi.commands._shared import unscanned_note
 
     by_file: dict[str, list[dict]] = {}
     for claim in payload.get("claims") or []:
@@ -245,4 +246,6 @@ def scan_subjects(payload: dict) -> list[dict]:
     if names:
         by_file.setdefault(names[0], []).extend(
             finding("warn", "scan-warning", str(w)) for w in payload.get("warnings") or [])
+        if note := unscanned_note(payload):
+            by_file[names[0]].append(finding("info", "referenced-unscanned", note))
     return [{"subject": f, "verdict": None, "findings": by_file.get(f, [])} for f in names]
