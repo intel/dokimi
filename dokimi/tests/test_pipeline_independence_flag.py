@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-import types
+import json
 
 import pytest
 
@@ -21,24 +21,24 @@ from dokimi.orchestrator.pipeline import EvaluationPipeline
 ])
 def test_the_stored_flag_follows_the_same_model_rule(tmp_path, monkeypatch, provider, model, judge_provider,
                                                      judge_model, expected):
-    seen = {}
+    from tests.pipeline_fakes import QUESTIONS, EmptyDocClient
 
     class FakeJudge:
         def __init__(self, **kwargs):
-            seen.update(kwargs["run_metadata"])
+            self.model, self.provider = kwargs["model"], kwargs["provider"]
 
-        def evaluate_answers(self, *args, **kwargs):
-            return []
+        def score_answer(self, **kwargs):
+            return {"aggregate": 50.0}
 
-        def save_evaluations(self, *args, **kwargs):
-            pass
-
+    usage = {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}
+    monkeypatch.setattr("dokimi.eval.arm_runner.llm_call_with_usage", lambda **kw: ("an answer", usage))
+    monkeypatch.setattr("dokimi.orchestrator.pipeline.create_doc_source_client", lambda source: EmptyDocClient())
     monkeypatch.setattr("dokimi.eval.Judge", FakeJudge)
-    monkeypatch.setattr("dokimi.records.read", lambda *a, **k: types.SimpleNamespace(records=[{"id": "q1"}]))
     pipeline = EvaluationPipeline(product="oneTBB", output_dir=tmp_path, description="d", model=model,
                                   provider=provider,
                                   judge_model=judge_model, judge_provider=judge_provider)
 
-    pipeline._evaluate_answers([{"id": "q1"}])
+    pipeline._evaluate_answers(pipeline._generate_answers(QUESTIONS, concurrency=1))
 
-    assert seen["evaluator_independence_warning"] is expected
+    evaluation = json.loads(pipeline.eval_path.read_text(encoding="utf-8"))
+    assert evaluation["run_metadata"]["evaluator_independence_warning"] is expected

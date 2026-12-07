@@ -38,7 +38,7 @@ import yaml
 from dokimi.skills import Skill
 from dokimi.skills.loader import VENDORED_DIR_NAMES
 
-from .lookalikes import readings
+from .lookalikes import fold, readings
 from .unlisted import recorder
 
 DATA_FILE = Path(__file__).with_name("legacy_models.toml")
@@ -96,24 +96,72 @@ def _legacy_message(where: str, line: int, model_id: str, entry: dict, sources: 
     return f"{where} line {line}: model ID {model_id!r} is {state}; {advice}"
 
 
+# What a Markdown source puts inside an ID without changing what it reads as: a line break after a hyphen (with the
+# quote markers and indentation of the next line) or before one, and backticks closed and reopened between two ID characters (#1298).
+_ID_JOINS = re.compile(r"(?<=-)`*[ \t]*\r?\n[ \t>]*`*(?=[^\s>`])|(?<=[A-Za-z0-9_.])`*[ \t]*\r?\n[ \t>]*`*(?=-[A-Za-z0-9])|(?<=[A-Za-z0-9_.\-])`+(?=[A-Za-z0-9_.\-])")
+
+
+def _joined(text: str) -> tuple[str, list[int]]:
+    """``text`` with those joins removed, and for each of its characters the index in ``text`` it came from."""
+    parts: list[str] = []
+    origin: list[int] = []
+    pos = 0
+    for m in _ID_JOINS.finditer(text):
+        parts.append(text[pos : m.start()])
+        origin.extend(range(pos, m.start()))
+        pos = m.end()
+    parts.append(text[pos:])
+    origin.extend(range(pos, len(text)))
+    return "".join(parts), origin
+
+
 def _legacy_hits(where: str, text: str) -> list[Hit]:
     """One finding per listed ID per file, on its first line."""
     pattern, by_id, sources = _legacy_index()
     hits: list[Hit] = []
     seen: set[str] = set()
-    # Every reading has the length of the text, so the line is the line of the original.
-    found = [m for reading in readings(text) for m in pattern.finditer(reading)]
+    # Every reading but the joined one has the length of the text, so the line is the line of the original.
+    found = [(m.start(), m.end(), m.group()) for reading in readings(text) for m in pattern.finditer(reading)]
+    # Each reading again with the joins removed, its matches mapped back to the text; one counts only where the
+    # letters-folded text (superscripts kept) ends the ID too: ``gpt-\n4.１`` is gpt-4.1, not gpt-4 (#1298).
+    folded = fold(text, nfkc="letters")
+    letters, letters_origin = _joined(folded)
+    valid = {(letters_origin[m.start()], letters_origin[m.end() - 1] + 1) for m in pattern.finditer(letters)}
+    # Where a join was removed, the ID goes on: an earlier match that ends there and is not valid is a piece
+    # (``gpt-4``.1`` reads gpt-4.1, not gpt-4).
+    join_at = {a + 1 for a, b in zip(letters_origin, letters_origin[1:], strict=False) if b != a + 1}
+    # The pattern also looks one character past the ID (``.`` then a letter), so a join just after that dot counts.
+    # Likewise where a join was removed just before it: ``prefix``gpt-4`` is one token, not gpt-4.
+    join_to = {b for a, b in zip(letters_origin, letters_origin[1:], strict=False) if b != a + 1}
+    # A line break that continues with a dash (``gpt-4\n-v`` reads gpt-4-v) cuts the ID short only where a different listed
+    # ID overlaps it (``gpt-4\n-turbo``); any other join cuts it, as ``gpt-4``.1`` reads gpt-4.1.
+    dash_at = {a + 1 for a, b in zip(letters_origin, letters_origin[1:], strict=False) if b != a + 1 and folded[b] == "-" and "\n" in text[a + 1 : b]}
+
+    def _cut(span: tuple[int, int, str]) -> bool:
+        if span[0] in join_to:
+            return True
+        if span[1] not in join_at and span[1] + 1 not in join_at:
+            return False
+        if span[1] in dash_at:
+            return any(v != span[:2] and v[0] < span[1] and span[0] < v[1] for v in valid)
+        return True
+
+    found = [span for span in found if not _cut(span) or span[:2] in valid]
+    for reading in readings(text):
+        joined, origin = _joined(reading)
+        if len(joined) != len(text):
+            spans = [(origin[m.start()], origin[m.end() - 1] + 1, m.group()) for m in pattern.finditer(joined)]
+            found += [span for span in spans if span[:2] in valid]
     end = 0
     # First occurrence first, whichever reading found it; of matches at one place the longest, and none inside it.
-    for match in sorted(found, key=lambda m: (m.start(), -m.end())):
-        if match.start() < end:
+    for start, stop, model_id in sorted(found, key=lambda m: (m[0], -m[1])):
+        if start < end:
             continue
-        end = match.end()
-        model_id = match.group()
+        end = stop
         if model_id in seen:
             continue
         seen.add(model_id)
-        line = text.count("\n", 0, match.start()) + 1
+        line = text.count("\n", 0, start) + 1
         message = _legacy_message(where, line, model_id, by_id[model_id], sources)
         hits.append(("legacy-model-id", message))
     return hits

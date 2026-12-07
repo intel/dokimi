@@ -13,6 +13,7 @@ import pytest
 
 from dokimi.memory import MemoryStoreError, read_claude_memory
 from dokimi.memory.lint import lint
+from tests import deep_yaml
 
 
 def _entry(name: str, kind: str = "project", body: str = "fact") -> str:
@@ -62,7 +63,7 @@ def test_frontmatter_rules(mem):
 
 
 @pytest.mark.parametrize("value", ["modified: 2026-02-30", "x: !!float abc", "x: !!timestamp abc",
-                                   "x: " + "[" * 3000 + "]" * 3000])
+                                   "x: " + deep_yaml.CLOSED])
 def test_bad_frontmatter_value_is_a_finding_and_the_run_goes_on(mem, value):
     (mem / "b.md").write_text(f"---\nname: b\ndescription: d\ntype: project\n{value}\n---\n")
     (mem / "c.md").write_text(_entry("c"))
@@ -181,6 +182,15 @@ def test_index_size_counts_crlf_bytes_on_disk(mem):
     on_disk = (mem / "MEMORY.md").stat().st_size
     assert lint(store, max_bytes=on_disk - 1)[0].rule == "index-over-limit"  # LF text is 2 bytes shorter
     assert lint(store, max_bytes=on_disk - 1)[0].message.startswith(f"2 lines / {on_disk} bytes")
+
+
+def test_index_size_without_the_file_counts_a_lone_surrogate_as_one_byte(mem):
+    store = read_claude_memory(mem)
+    store.index.text = "x\ud800\n"  # a "\ud800" escape of the text; the index file is gone from disk
+    (mem / "MEMORY.md").unlink()
+    found = lint(store, max_bytes=2)
+    assert [(f.rule, f.message.split(";")[0]) for f in found if f.rule == "index-over-limit"] == [
+        ("index-over-limit", "1 lines / 3 bytes")]  # `x`, `?`, newline
 
 
 def test_bom_alias_archive_and_date_false_positives(mem):

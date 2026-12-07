@@ -38,7 +38,6 @@ holds, and step 8 drops the ones the arm replaced.
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 import posixpath
 import re
@@ -49,6 +48,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from dokimi import process
+from dokimi.digest_entries import children_holding, unlistable_message
 from dokimi.process_io import exact_path_text
 
 from .arms import ArmError, Skill, resolve_skills, tree_sha256
@@ -65,6 +65,7 @@ from .overlays import overlay_names, overlay_of
 from .skill_dirs import only_empty_dirs
 from .source import (GitTree, RepoSource, RepoTree, SourceError, cache_path, clone_once, default_cache_dir,
                      isolated_git_env, resolve_rev)
+from .task_files import read_task_json, resolve_task_paths
 from .uptake import MCP_CONFIG, base_servers, mcp_servers
 from .useful_spec import Useful, parse_useful
 from dokimi.treatments.specs import COMBINE, split_parts
@@ -264,27 +265,27 @@ def load_tasks(content_dir: Path, manifest: RepoManifest, ids: list[str] | None 
     No task at all is refused: a check or run over none would report 0/0 as a pass."""
     eval_dir, tasks = manifest.run_paths()
     tasks_dir = content_dir / PurePosixPath(tasks).relative_to(eval_dir)
-    found = {p.parent.name: p for p in sorted(tasks_dir.glob("*/task.json"))}
-    if not found:
+    try:  # a sibling of the selected tasks that cannot be searched is not this run's, as for the glob
+        paths = children_holding(tasks_dir, "*", "task.json", checked=set(ids).__contains__ if ids else None)
+    except OSError as exc:  # a directory that cannot be listed is not one with no task
+        raise PrepError(unlistable_message(tasks_dir, exc)) from exc
+    found_paths = {path.parent.name: path for path in paths}
+    if not found_paths:
         raise PrepError(f"no task under {manifest.tasks} (no */task.json): nothing to check or run")
-    wanted = ids or sorted(found)
-    missing = [t for t in wanted if t not in found]
+    wanted = ids or sorted(found_paths)
+    missing = [task_id for task_id in wanted if task_id not in found_paths]
     if missing:
         raise PrepError(f"no such task(s) under {manifest.tasks}: {', '.join(missing)}")
-    raws = {t: _read_task_json(found[t], f"{manifest.tasks}/{t}/task.json") for t in wanted}
-    for t, raw in (raws.items() if check_keys else ()):  # the checks of `eval check --schema-only`, before a cell depends on them (#1301)
-        problems = task_key_problems(raw, t) if isinstance(raw, dict) else ["must be a JSON object"]
+
+    found = resolve_task_paths(found_paths, set(wanted), content_dir.resolve(), tasks)
+
+    raws = {task_id: read_task_json(found[task_id][1], f"{manifest.tasks}/{task_id}/task.json")
+            for task_id in wanted}
+    for task_id, raw in (raws.items() if check_keys else ()):  # the checks of `eval check --schema-only`, before a cell depends on them (#1301)
+        problems = task_key_problems(raw, task_id) if isinstance(raw, dict) else ["must be a JSON object"]
         if problems:
-            raise PrepError(f"{manifest.tasks}/{t}/task.json: {'; '.join(problems)}")
-    return [Task(t, raws[t], found[t].parent) for t in wanted]
-
-
-def _read_task_json(path: Path, shown: str) -> Any:
-    """The parsed ``task.json``; one that is not JSON, not UTF-8 or nested too deeply is a ``PrepError`` naming it as ``shown``, its path in the repo (#975)."""
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (ValueError, RecursionError) as exc:
-        raise PrepError(f"{shown}: cannot read task.json: {type(exc).__name__}: {str(exc)[:200]}") from exc
+            raise PrepError(f"{manifest.tasks}/{task_id}/task.json: {'; '.join(problems)}")
+    return [Task(task_id, raws[task_id], found[task_id][0].parent) for task_id in wanted]
 
 
 def source_git_dir(source: RepoSource, tree: RepoTree, cache_dir: Path | None = None) -> Path:
@@ -580,7 +581,7 @@ def _apply_bridge(ws: Path, matched: list[str], bridge: dict[str, str]) -> tuple
         if (ws / target).exists():
             skipped.append(target.as_posix())  # the repository's own file wins; recorded in meta.json
             continue
-        (ws / target).write_text(bridge["content"] + "\n", encoding="utf-8")
+        (ws / target).write_text(bridge["content"] + "\n", encoding="utf-8", errors="strict")
         written.append(target.as_posix())
     return written, ({"bridge_skipped": skipped} if skipped else {})
 

@@ -34,10 +34,12 @@ from pathlib import Path
 from typing import Any
 
 from dokimi.atomic_write import write_text_atomic
+from dokimi.digest_entries import children_holding, unlistable_message
 from .arms import resolve_skills, slug, tree_sha256
 from .bases import NOT_UTF8
 from .errors import PrepError
 from .harness_profile import HarnessProfile
+from .login_carry import login_env_names, login_files
 from .source import RepoSource
 from .workspace import Arm, parse_arm, pin_arm
 
@@ -106,11 +108,13 @@ def execution_id(profile: HarnessProfile, tools: str, delegation: str = "native"
                                  else {n: companion_sha256.get(n) for n in profile.bin_companions})
     if overlay is not None:
         key["overlay"] = overlay
+    if profile.carry_login:  # a carried login is another run; the default adds no key, so its ids stay as they were
+        key["login"] = {"files": login_files(profile), "env": list(login_env_names(profile))}
     given = {n: v for n, v in sorted((inputs or {}).items()) if v is not None}  # unset adds no key, as overlay does
     if given:  # the run's own files (--candidates, --probes): a resume with other ones is another execution
-        key["inputs"] = {n: hashlib.sha256(json.dumps(v, sort_keys=True, default=list).encode("utf-8")).hexdigest()
+        key["inputs"] = {n: hashlib.sha256(json.dumps(v, sort_keys=True, default=list).encode("utf-8", errors="surrogatepass")).hexdigest()
                          for n, v in given.items()}
-    return hashlib.sha256(json.dumps(key, sort_keys=True).encode("utf-8")).hexdigest()[:12]
+    return hashlib.sha256(json.dumps(key, sort_keys=True).encode("utf-8", errors="surrogatepass")).hexdigest()[:12]
 
 
 def execution_record(profile: HarnessProfile, tools: str, delegation: str, harness_sha256: str,
@@ -173,7 +177,13 @@ def check_batch_executions(batch_dir: Path, wanted: set[str], replacing: set[str
     which would stay in the report next to the new ones. A cell whose result cannot be read has no execution
     to compare; a cell of this run's plan reports it when it runs, so it is not an error here."""
     found: set[str] = set()
-    for path in sorted(batch_dir.glob("*/result.json")):
+    try:
+        results = children_holding(batch_dir, "*", "result.json",
+                                   checked=lambda cell: replacing is None or cell not in replacing)
+    except OSError as exc:  # its cells cannot be told from none: the batch could be resumed with another execution's
+        raise ExecutionMismatch(f"{unlistable_message(batch_dir, exc)}; its cells cannot be checked "
+                                "against this run's execution") from exc
+    for path in results:
         if replacing is not None and path.parent.name in replacing:
             continue
         try:

@@ -80,6 +80,22 @@ def _exit_if_terminated(output: dict) -> None:
         sys.exit(EXIT_FAILURE)
 
 
+def _print_summary(output: dict, baseline_arm: str) -> None:
+    """The console summary of one run: each arm's average and its delta against *baseline_arm*."""
+    if output.get("summary", {}).get("per_arm"):
+        print("\nSummary (avg aggregate):")
+        for arm, stats in output["summary"]["per_arm"].items():
+            avg = shown_mean(arm, stats, baseline_arm)[0]
+            delta = stats.get("delta_vs_baseline")
+            avg_s = "n/a" if avg is None else f"{avg:.1f}"
+            delta_s = "" if (delta is None or arm == baseline_arm) else f" (delta {delta:+.1f})"
+            if stats.get("delta_error") and arm != baseline_arm:
+                delta_s = f" (delta not computed: {stats['delta_error']})"
+            err_s = f" ({stats['errors']} errors)" if stats.get("errors") else ""
+            print(f"  {arm:<24} {avg_s}{delta_s}{err_s}")
+        print_pairs_note(output["summary"]["per_arm"], baseline_arm)
+
+
 def _print_ask_block(output: dict) -> None:
     """The ask questions' own count and means, printed apart from the summary above."""
     if output.get("summary", {}).get("ask"):
@@ -92,7 +108,19 @@ def cmd_arms_run(args: argparse.Namespace) -> None:
     from dokimi.eval.arms_run import LibraryIdError, ProbeError, prepare_arms, run_prepared
     from dokimi.llm_cli import NotSignedInError
 
+    from dokimi.commands.arms_reps import (
+        refuse_colliding_outputs, refuse_replayed_reps, refuse_stale_reps, refuse_unjudged_reps, run_reps,
+    )
+
     config = _flags_config(args)
+    reps = getattr(args, "reps", 1)  # a caller that builds its own Namespace runs once
+    refuse_replayed_reps(reps)
+    refuse_unjudged_reps(reps, config)
+    out_json = Path(args.out_json) if args.out_json else Path(f"results/arms/{args.product}.json")
+    out_md = Path(args.out_md) if args.out_md else Path(f"results/arms/{args.product}.md")
+    if reps > 1:  # a destination known to be invalid is refused before any provider call
+        refuse_colliding_outputs(reps, out_json, out_md)
+        refuse_stale_reps(out_json, out_md)
     # Setup (inputs, arms, plugins, sampling, judge) exits 2; a failed sampling probe is a run failure (1).
     try:
         specs = _parse_arm_specs(args.arms)
@@ -108,8 +136,9 @@ def cmd_arms_run(args: argparse.Namespace) -> None:
         raise InputError(str(exc)) from exc
     except (ValueError, OSError, RecursionError) as exc:
         raise InputError(f"cannot build arms/plugins: {exc}") from exc
-    out_json = Path(args.out_json) if args.out_json else Path(f"results/arms/{args.product}.json")
-    out_md = Path(args.out_md) if args.out_md else Path(f"results/arms/{args.product}.md")
+    if reps > 1:
+        run_reps(reps, prepared, config, questions, out_json, out_md, sys.modules[__name__])
+        return
     partial = _Partial(out_json)
     partial.name()  # an --out whose partial file cannot be named is refused before any answer is paid for
     try:
@@ -122,18 +151,7 @@ def cmd_arms_run(args: argparse.Namespace) -> None:
 
     _save_arms_output(output, out_json, out_md, partial)
 
-    if output.get("summary", {}).get("per_arm"):
-        print("\nSummary (avg aggregate):")
-        for arm, stats in output["summary"]["per_arm"].items():
-            avg = shown_mean(arm, stats, args.baseline_arm)[0]
-            delta = stats.get("delta_vs_baseline")
-            avg_s = "n/a" if avg is None else f"{avg:.1f}"
-            delta_s = "" if (delta is None or arm == args.baseline_arm) else f" (delta {delta:+.1f})"
-            if stats.get("delta_error") and arm != args.baseline_arm:
-                delta_s = f" (delta not computed: {stats['delta_error']})"
-            err_s = f" ({stats['errors']} errors)" if stats.get("errors") else ""
-            print(f"  {arm:<24} {avg_s}{delta_s}{err_s}")
-        print_pairs_note(output["summary"]["per_arm"], args.baseline_arm)
+    _print_summary(output, args.baseline_arm)
     _print_ask_block(output)
     _exit_if_terminated(output)
 
@@ -411,6 +429,10 @@ def register(sub, positive_int) -> None:
                                  "text appended to every user turn in a <system-reminder> block")
     arms_run_p.add_argument("--concurrency", type=positive_int, default=5,
                             help="Answers in flight at once")
+    cli_flags.add(arms_run_p, "reps", "--reps", type=positive_int, default=1, metavar="N",
+                  help="Answer and judge the question set N times (N times the calls). Each rep is saved as "
+                       "<out stem>.rep<k>.json; --out then holds the arms_reps.v1 pooled comparison: per-question "
+                       "paired deltas, the noise floor across reps and a verdict. One run gives no verdict (default 1)")
     cli_flags.add(arms_run_p, "output", "--out", default=None, dest="out_json",
                   help="Output JSON path (default: results/arms/{product}.json)")
     arms_run_p.add_argument("--out-md", default=None, dest="out_md",
@@ -626,6 +648,21 @@ def _save_artifact_or_exit(kind: str, payload: dict, path: Path) -> None:
         sys.exit(EXIT_USAGE)
 
 
+def _save_artifact_or_raise(kind: str, payload: dict, path: Path) -> None:
+    """``save_artifact``, or an ``OSError`` naming ``path`` when it cannot be written."""
+    from dokimi.artifacts import save_artifact
+
+    try:
+        save_artifact(kind, payload, path)
+    except OSError as exc:
+        raise OSError(f"cannot write {path}: {exc}") from exc
+
+
+def pipeline_checkpoint(answers_path: Path) -> _Partial:
+    """The checkpoint of ``evaluate``/``benchmark``'s answers file: a failed save fails that run, not the process."""
+    return _Partial(answers_path, exit_on_error=False)
+
+
 class _Partial:
     """The file a run keeps its answered questions in until it saves *out_json* whole (#228 step 4).
 
@@ -634,8 +671,10 @@ class _Partial:
     passes over the files the cells before it finished, and a run running at the same time takes another name.
     """
 
-    def __init__(self, out_json: Path) -> None:
+    def __init__(self, out_json: Path, *, exit_on_error: bool = True) -> None:
         self.out_json = out_json
+        # False for a caller that goes on after a failed run (benchmark batch): a failed save raises OSError.
+        self.exit_on_error = exit_on_error
         self._path: Path | None = None
         self._created = False
         self.recorded = 0
@@ -677,7 +716,11 @@ class _Partial:
         if self.failed:  # the run is stopping on the first failure: the questions still in flight add no message
             return
         try:
-            _save_artifact_or_exit("arms", output, self._reserve())
+            path = self._reserve()
+            if self.exit_on_error:
+                _save_artifact_or_exit("arms", output, path)
+            else:
+                _save_artifact_or_raise("arms", output, path)
         except BaseException:
             self.failed = True
             if self._created and not self.recorded:  # the empty file the reservation made holds nothing

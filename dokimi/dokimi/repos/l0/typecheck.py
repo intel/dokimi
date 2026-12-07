@@ -327,13 +327,13 @@ def _run(check: Check, codes: list[str],
         for i, code in enumerate(codes):
             # A hyphen makes the name unimportable: no ``import`` in one fence can resolve to another fence's file,
             # so every fence is checked against the repository's environment alone.
-            Path(tmp, f"fence-{i}.py").write_text(code + "\n", encoding="utf-8")
+            Path(tmp, f"fence-{i}.py").write_text(code + "\n", encoding="utf-8", errors="replace")
             names.append(f"fence-{i}.py")
         if check.tool == "mypy":
             # The config is explicit and empty: no subject or host mypy settings apply. -I: nothing in the
             # run directory or PYTHON* variables can stand in for mypy or for the standard library.
             config = os.path.join(tmp, "mypy.ini")
-            Path(config).write_text("[mypy]\n", encoding="utf-8")
+            Path(config).write_text("[mypy]\n", encoding="utf-8", errors="replace")
             version = [] if target is None else ["--python-version", f"{target[0]}.{target[1]}"]
             argv = [sys.executable, "-I", "-m", "mypy", "--python-executable", str(check.python), *version,
                     "--config-file", config, "--check-untyped-defs",
@@ -344,7 +344,7 @@ def _run(check: Check, codes: list[str],
             # the target version is set here: --pythonpath gives the import paths, not the version checked against
             settings = {} if target is None else {"pythonVersion": f"{target[0]}.{target[1]}"}
             project = os.path.join(tmp, "pyrightconfig.json")
-            Path(project).write_text(json.dumps(settings) + "\n", encoding="utf-8")
+            Path(project).write_text(json.dumps(settings) + "\n", encoding="utf-8", errors="replace")
             argv = [check.tool, "--project", project, "--pythonpath", str(check.python), "--outputjson", *names]
         done = _run_tool(argv, tmp)
     # 1: the tool found errors. mypy's 2: it stopped on a blocking one ("errors prevented further checking"),
@@ -366,7 +366,8 @@ def _run(check: Check, codes: list[str],
 
 # What a tool run may inherit from the host. Not the whole environment: MYPYPATH, for one, adds modules to
 # mypy's search path, so a fence could pass on a module the pinned environment does not have.
-_TOOL_ENV = ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TEMP", "TMP", "SYSTEMROOT")
+_TOOL_ENV = ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TEMP", "TMP", "SYSTEMROOT",
+             "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH")  # a relocatable (setup-python) interpreter finds libpython by it
 
 
 def _run_tool(argv: list[str], cwd: str, stdin: str | None = None):

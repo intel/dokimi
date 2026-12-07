@@ -28,11 +28,13 @@
 --build-network  # repo run: docker build --network NAME for the image build, a docker network name, not the policy modes of --network
 --cache-root  # repo run: the parent directory of the per-name manifest caches, resolved at run time; not --cache NAME=DIR
 --calls
+--carry-login  # repo reach/skill-reach/run: copies the operator login alone into the run's fresh config dir; no registry concept for harness auth yet
 --candidate
 --candidates  # repo run's candidate file (repos/choices.py): no registry concept yet; a F1b migration names it
 --catalog
 --checklist
 --claude  # catalog trigger-probe (#217) adds it: backend choice has no registry concept yet
+--cli-preset  # skill novelty analyze|probe, catalog novelty: one named set of role models for signed-in CLIs; no registry concept yet
 --command-template
 --commits  # eval tasks generate --from history (#41) adds it: how many first-parent commits to read; no registry concept yet
 --competitors
@@ -161,7 +163,7 @@
 --require-validated
 --retest  # novelty retest: the second run of the same items, named by role; no registry concept yet
 --resource-roles
---results-dir  # dashboard generate: the directory the eval files are read from (an input, not --out-dir); the inputs concept decides it
+--results-dir  # dashboard generate: the directory the eval files are read from (an input, not --out-dir); no inputs canonical names a directory of results (`--from` names one run), so no move
 --resume  # catalog check --resume (#413 A7): keep the rows already in --jsonl; no registry concept yet; a F1b migration names it
 --reviewers
 --rewrite

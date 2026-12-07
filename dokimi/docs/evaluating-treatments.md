@@ -164,11 +164,29 @@ digests. Missing question text in both runs for a pair also gives a warning.
 
 ## Quick start
 
+To decide whether to ship a documentation change, start with two conditions. Choose a registered product, configure its [documentation source](adding-doc-source.md) and model access, and bring a fixed question set from your content checkout. From the project directory, this example runs oneTBB questions with and without the configured docs. Answering and judging both make model calls.
+
+Set `content_checkout` to the path of your content repository.
+
+```bash
+content_checkout=/path/to/your/content-repository
+python cli.py arms run --product oneTBB \
+  --questions "$content_checkout/questions/onetbb_golden.json" \
+  --arm baseline,docs --judge \
+  --out results/arms/docs-pair.json --out-md results/arms/docs-pair.md
+```
+
+1. Open the Markdown report and read the docs-versus-baseline difference and its uncertainty. Check the number of questions behind it.
+2. Open the JSON and follow one question through both conditions. For example, if the docs arm earned a higher score on a build question, read both answers. Did the docs supply a missing build flag? Also inspect a question where the score fell.
+3. Check recorded usage and cost where available. Keep the tested question set, model and source revision with the decision so you can [repeat the comparison after the next edit](benchmarking-and-comparison.md#reading-the-significance-tables).
+
+To compare additional sources of context in the same run, add a profile and a skill:
+
 ```bash
 python cli.py arms run \
   --product oneTBB \
-  --questions <content-checkout>/questions/onetbb_golden.json \
-  --arm "baseline,docs,profile:data/agent_profiles/concise_expert.md,skill:<content-checkout>/skills/onetbb-quickstart" \
+  --questions "$content_checkout/questions/onetbb_golden.json" \
+  --arm "baseline,docs,profile:data/agent_profiles/concise_expert.md,skill:$content_checkout/skills/onetbb-quickstart" \
   --judge \
   --out results/arms/oneTBB.json \
   --out-md results/arms/oneTBB.md
@@ -196,6 +214,46 @@ For single-turn model calls without tools, set `DOKIMI_RESPONSE_CACHE` before
 the first attempt and keep that directory for the rerun. The rerun can reuse
 cached answers for identical requests and marks them as replays. The original
 checkpoint stays available for inspection.
+
+### Repetitions: `--reps N`
+
+One run cannot tell an arm's effect from run-to-run noise. On one 10-question set a
+docs arm came out 5.6 points down at p 0.025 in one run, and 0.5 and 2.0 down in the
+next two. So the report of a single run never says `yes` or `no` under **Sig.**: it says
+`1 run` instead. To get a verdict, repeat the run:
+
+```bash
+python cli.py arms run --product oneTBB --questions "$QUESTIONS" \
+  --arm baseline,docs --judge --reps 3 --out results/arms/oneTBB.json
+```
+
+`--reps N` answers and judges the question set N times (N times the calls). Each
+repetition is a whole `arms.v1` run saved as `<out stem>.rep<k>.json` (with its
+`.rep<k>.md` report): the per-repetition files `eval headroom` reads. `--out` then holds
+an `arms_reps.v1` file pooling them, and `--out-md` its report. For each treatment arm
+against `--baseline-arm` it gives:
+
+- the mean delta of every repetition, and the **noise floor**: their spread (max - min);
+- whether every repetition moved the same way, and the share of questions whose deltas all
+  have one sign;
+- the paired sign-flip test over the **per-question means** (each question's score is
+  averaged over the repetitions first; the question is the unit, never question x rep),
+  corrected across the treatment arms with `--correction`;
+- a verdict: `differs` (significant, the same sign in every repetition and in the pooled
+  delta, and larger than the noise floor), `within_noise` (a repetition disagrees in sign
+  with the others or with the pooled delta, or the delta is no larger than the floor),
+  `not_significant`, or `inconclusive` (fewer than two repetitions measured the comparison).
+
+Questions with `expected_outcome: ask` are graded on their own rubric and are not pooled;
+their results stay in the per-repetition files. Each repetition file's `judge_metrics` holds
+that repetition's own judge calls, tokens and cost.
+
+A pinned `--seed` is advanced by one per repetition (recorded in each run's `run_config`),
+so the repetitions are not the same sample. `--reps` above 1 is refused without `--judge`
+(nothing would be scored), while `DOKIMI_RESPONSE_CACHE` is set (every repetition would
+replay the first), and when `<out stem>.rep<k>.json` or `<md stem>.rep<k>.md` files from an
+earlier run exist (remove them or pick another `--out`). A repetition that
+stops is saved and the command exits 1 without pooling.
 
 Example Caveman plugin cell:
 
@@ -920,6 +978,10 @@ python cli.py eval skill-coverage skills/demo/SKILL.md evals/evals.json \
 - With `--max-usd`, an estimate over the cap or a missing list price exits 3 before any model call and prints
   the estimate. A run that starts still checks the cap before each call. A stop during the run exits 1 with
   nothing written. The call that crosses the cap is already paid, so spend can exceed the cap by that call.
+- `--json` prints one `cli_output.v1` document on stdout. `data` holds the coverage report on success or the
+  estimate for a dry run or a pre-call refusal. `cost` reports known spend.
+- If the report fails schema validation, the command exits 1, retains the report at `<out>.rejected`, and
+  includes known spend in the `--json` document.
 - The map is LLM-estimated. On a prototype's labelled calibration set of 88 items (not shipped),
   item precision was about .92 and recall 1.0, and link precision about .70, with the model and the
   check text of that time. Neither figure was re-measured on the current check text, and the report

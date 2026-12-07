@@ -24,7 +24,9 @@ from pathlib import Path
 from typing import Any
 
 from dokimi.atomic_write import write_json_atomic
+from dokimi.digest_entries import children_holding, unlistable_message
 from ...provenance import generated_by
+from ..errors import PrepError
 from ..graders.hidden_tests import HIDDEN_DIR
 from ..graders.typecheck import REFERENCE_DIR
 from ..manifest import RepoManifest
@@ -103,7 +105,11 @@ def kept(opts: Options, number: int | None, task_id: str) -> Outcome | None:
 def tasks_by_pr(out: Path) -> dict[int, str]:
     """Index existing authoring tasks once per batch, by their source pull request."""
     found: dict[int, str] = {}
-    for path in sorted(out.glob("authoring_*/task.json")):
+    try:
+        paths = children_holding(out, "authoring_*", "task.json")
+    except OSError as exc:  # its tasks cannot be told from none: a pull request would be authored again
+        raise PrepError(unlistable_message(out, exc)) from exc
+    for path in paths:
         suffix = path.parent.name.removeprefix("authoring_pr")
         if suffix.isascii() and suffix.isdecimal():
             found[int(suffix)] = path.parent.name  # the direct PR task takes precedence

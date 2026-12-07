@@ -175,6 +175,36 @@ def test_out_json_does_not_move_on_directory_only_leaves(leaf):
     assert cli_routes.moved_flags_argv([*leaf, "--out-json", "report.json"]) is None
 
 
+# F1b output spellings kept with a reason in the allowlist: a second file beside --out, an input
+# directory, or an opt-out (--no-json). Pinned: a move added later meets this list first.
+_OUT_MD_LEAVES = (
+    ("docs", "check"), ("docs", "compare"), ("arms", "run"), ("arms", "matrix-run"), ("arms", "plugin-delta"),
+    ("subjects", "run"), ("tasks", "run"), ("explore", "run"),
+)
+
+
+@pytest.mark.parametrize("leaf", _OUT_MD_LEAVES)
+def test_a_kept_out_md_is_not_moved(leaf):
+    assert cli_routes.moved_flags_argv([*leaf, "--out", "a.json", "--out-md", "a.md"]) is None
+
+
+def test_the_out_md_pin_lists_every_leaf_that_takes_it():
+    assert set(_leaves_with("--out-md")) == set(_OUT_MD_LEAVES)
+    assert set(_OUT_MD_LEAVES) <= set(_leaves_with("--out"))  # each takes the artifact file beside it
+    assert ("tools", "preference") in _leaves_with("--items-out")
+    assert ("dashboard", "generate") in _leaves_with("--no-json")
+    assert ("dashboard", "generate") in _leaves_with("--results-dir")
+
+
+@pytest.mark.parametrize("argv", [
+    ["tools", "preference", "--out", "o.json", "--items-out", "i.json"],
+    ["dashboard", "generate", "--no-json"],
+    ["dashboard", "generate", "--results-dir", "runs"],
+])
+def test_a_kept_output_spelling_is_not_moved(argv):
+    assert cli_routes.moved_flags_argv(argv) is None
+
+
 def _leaf_parsers() -> dict[tuple[str, ...], argparse.ArgumentParser]:
     """Each leaf of the CLI tree (its argv path) with its parser."""
     found: dict[tuple[str, ...], argparse.ArgumentParser] = {}

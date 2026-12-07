@@ -17,7 +17,7 @@ from dokimi.records import question_id
 from dokimi.artifacts import save_artifact
 from dokimi.eval.ask_outcome import outcome_fields
 from dokimi.defaults import (
-    ANSWERING_METHOD_VERSION,
+    ANSWERER_METHOD_VERSION,
     DEFAULT_ANSWER_MODEL,
     DEFAULT_ANSWER_PROVIDER,
     DEFAULT_RETRIEVAL_TOP_K,
@@ -434,7 +434,7 @@ class Answerer:
 
         return {
             "generated_at": self._get_timestamp(),
-            "method_version": ANSWERING_METHOD_VERSION,
+            "method_version": ANSWERER_METHOD_VERSION,
             **({"run_intent": self.run_intent} if self.run_intent else {}),
             "model": self.model,
             "provider": self.provider,

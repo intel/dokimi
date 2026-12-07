@@ -13,30 +13,25 @@ Find out whether your agent's skills, documentation and repository instructions 
 
 ![The same eval set runs on agent A as it is and on agent B with one change; the same grader scores both, and the difference with its p-value decides](dokimi/docs/assets/readme/ab-test.png)
 
-Read the measured delta, uncertainty and task-level evidence together; one passing example does not establish a general benefit.
+## What did the skill teach this model?
 
-![Assess with static checks, diagnose with novelty, reach and routing, change the skill or guidance, re-measure on the same tasks; keep a better result, reject none or worse with numbers, explain an unclear one, and reassess for a new model or harness](dokimi/docs/assets/readme/improvement-loop.png)
+Dokimi asks the same question with and without the skill. Compare the answers to see which claims helped, which the model already knew, and which deserve a closer look.
 
-## What can you find out?
+[![Four possible outcomes for a claim: the skill improves the answer, the model already knows it, the model still misses it, or the answer gets worse.](dokimi/docs/assets/readme/novelty-outcomes.png)](dokimi/docs/skill-novelty.md)
 
-| Your question | What to inspect |
+## Explore what Dokimi can measure
+
+| [Is our repository ready for coding agents?](dokimi/docs/start/repositories.md) | [Can we make our skill shorter without losing what matters?](dokimi/docs/features/skills.md#10-shorten-without-losing-value) |
 |---|---|
-| Does this context help? | [Controlled arms, models, harnesses and cost](dokimi/docs/features/experiments.md) |
-| Which parts of a skill matter? | [Knowledge probes, annotated passages, bundles and shortening](dokimi/docs/features/skills.md) |
-| Will the agent use it? | [Discovery, routing, tool preference and instruction loading](dokimi/docs/features/discovery.md) |
-| Does repository guidance work? | [Static claims, scopes, executable tasks and rule evidence](dokimi/docs/features/repositories.md) |
-| Do the tests cover the work? | [Task creation, coverage and grader controls](dokimi/docs/features/eval-design.md) |
-| Can the grades be trusted? | [Scoring methods, judge checks and grounding](dokimi/docs/features/judging.md) |
-| What did the agent do? | [Context use, execution paths and process contracts](dokimi/docs/features/traces.md) |
-| Will it keep working? | [Reports, baselines, CI and development directions](dokimi/docs/features/continuous-evaluation.md) |
+| [![Is our repository ready for coding agents?](dokimi/docs/assets/features/19-check-repository-claims.webp)](dokimi/docs/start/repositories.md) | [![Can we make our skill shorter without losing what matters?](dokimi/docs/assets/features/10-shorten-without-losing-value.webp)](dokimi/docs/features/skills.md#10-shorten-without-losing-value) |
+| Scan your repository for stale instructions and missing paths. Fix a finding, then check what guidance an agent actually loads. | Generate shorter versions automatically. Compare token savings and retained knowledge, then try the best candidate on your own tasks. |
 
-**[Full feature tree: 39 individual cards](dokimi/docs/features/README.md)** · **[Documentation](https://intel.github.io/dokimi/)**
+| [Does our MCP docs server help agents answer users?](dokimi/docs/evaluating-treatments.md) | [Does our CLI help an agent finish the job?](dokimi/docs/features/experiments.md#05-run-real-coding-tasks) |
+|---|---|
+| [![Does our MCP docs server help agents answer users?](dokimi/docs/assets/features/02-bring-your-agent-context.webp)](dokimi/docs/evaluating-treatments.md) | [![Does our CLI help an agent finish the job?](dokimi/docs/assets/features/05-run-real-coding-tasks.webp)](dokimi/docs/features/experiments.md#05-run-real-coding-tasks) |
+| Run the same questions with and without documentation from your MCP server. Read the paired answers to see where retrieval helped. | Choose a task your CLI is meant to simplify. Run it in matched environments with and without the CLI, then use the same verifier to check the work. |
 
-Each card states what works today and where it stops. Open PRs, partial workflows and research directions are included, with links, so they are discoverable without being advertised as released functionality.
-
-**Which parts of a skill help: novelty.** Dokimi asks the model about each claim in a skill twice, without the skill and with it, and a different model grades both answers. Every claim lands in one of four outcomes, per model ([more](dokimi/docs/skill-novelty.md)):
-
-![A 2x2 grid. Wrong without, right with: added, keep it. Right without and with: redundant, cut it for this model. Wrong both times: still missing, rewrite it. Right without, wrong with: degraded, fix it first](dokimi/docs/assets/readme/novelty-outcomes.png)
+**[Explore the full feature catalog →](dokimi/docs/features/README.md)** Follow an agent’s trace, compare models and harnesses, find untested rules or catch regressions in CI.
 
 ## Choose your starting point
 
@@ -61,7 +56,7 @@ dokimi catalog check --root /path/to/your/catalog --kind skills
 
 Then follow [reviewing a skill or repository](dokimi/docs/reviewing.md) for the next step and its cost. Agent experiments need the selected provider or logged-in harness; executable coding tasks also need their supported container environment. Check [harness support](dokimi/docs/coding-harnesses.md) before choosing a runner.
 
-For scored coding-agent sessions and offline pilot replay, use `dokimi agent run` and `dokimi agent replay`. See [AI-Ready coding-agent tests](dokimi/docs/coding-harnesses.md#ai-ready-coding-agent-test).
+For scored coding-agent sessions and offline pilot replay, use `dokimi agent run` and `dokimi agent replay`. Use `dokimi eval check --controls` to verify the correct and look-alike wrong solutions. See [AI-Ready coding-agent tests](dokimi/docs/coding-harnesses.md#ai-ready-coding-agent-test).
 
 ## Read the evidence
 

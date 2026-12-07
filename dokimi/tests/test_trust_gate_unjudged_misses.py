@@ -1,11 +1,13 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""The zero-score check counts unjudged retrieval misses as unusable.
+"""The zero-score check counts retrieval misses as unusable, judged or not.
 
-A question whose retrieval missed gets no with-docs judgement, so it has no
-context score. The zero-score check must still count it. Otherwise a run where
-most questions miss passes a fail-severity check it fails on intel/main.
+A question whose retrieval missed gets no with-docs judgement from the judge's
+default, so it has no context score. The zero-score check must still count it.
+Otherwise a run where most questions miss passes a fail-severity check it fails
+on intel/main. Since #228 step 4c ``evaluate`` and ``benchmark`` judge a miss's
+plain-prompt answer; it counts as well.
 """
 
 from unittest.mock import MagicMock
@@ -144,6 +146,32 @@ def test_a_scored_miss_counts_once_in_the_zero_check():
     check = _zero_check(evaluate_trust(rows))
 
     assert (check.value, check.message.split(" ")[0]) == (round(1 / 11, 3), "1/11")
+
+
+def test_a_judged_miss_counts_as_unusable_whatever_its_score():
+    """#228 step 4c: evaluate answers a miss with the plain prompt and judges it, so it scores like the
+    baseline. It is still a question with no document in the context arm."""
+    rows = [_row(f"q{i}", 70, 60, True) for i in range(8)] + [_row(f"m{i}", 60, 60, False) for i in range(3)]
+
+    check = _zero_check(evaluate_trust(rows))
+
+    assert (check.value, check.passed) == (round(3 / 11, 3), False)
+    assert check.message.split(" ")[0] == "3/11"
+
+
+@pytest.mark.parametrize("error", [{"error": "baseline: judge call failed"}, {}],
+                         ids=["baseline-judge-failed", "baseline-answer-failed"])
+def test_a_judged_miss_without_a_baseline_score_counts_as_unusable(error):
+    """#228 step 4c: ArmRunner judges the arms apart, so a miss can keep its context score while its
+    baseline has none: its judge call failed, or its answer did (the answers file has that error, the
+    eval row none). It is outside the both-arms rows, and it is still a question with no document."""
+    rows = [_row(f"q{i}", 70, 60, True) for i in range(10)]
+    rows += [{**_row(f"m{i}", 60, None, False), **error} for i in range(3)]
+
+    check = _zero_check(evaluate_trust(rows))
+
+    assert (check.value, check.passed) == (round(3 / 13, 3), False)
+    assert check.message.split(" ")[0] == "3/13"
 
 
 def _judged_with_failures(n_hit, n_miss, failing):

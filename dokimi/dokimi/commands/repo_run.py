@@ -32,6 +32,7 @@ from dokimi.repos.task_source import (
 from dokimi.digest import tree_digest
 from dokimi.files import InputError
 from dokimi.commands._shared import run_errors
+from dokimi.commands.repo_run_reports import cmd_repo_compare, cmd_repo_report
 from dokimi.repos.sign_in import NotSignedIn, check_container_signed_in
 from dokimi.repos.sign_in import add_flag as add_preflight_flag, apply_flag as apply_preflight_flag
 
@@ -164,10 +165,13 @@ def _suite_pin(suite) -> dict[str, Any]:
 def _require_grade(content: Path, manifest: RepoManifest, ids: list[str] | None) -> None:
     """Refuse the selected tasks when one needs ``entry_points.grade`` and the manifest has none."""
     from dokimi.repos.manifest import ManifestError, TaskSummary, grade_problems
+    from dokimi.repos.errors import TaskPathEscapeError
     from dokimi.repos.workspace import PrepError, load_tasks
 
     try:
         tasks = load_tasks(content, manifest, ids)
+    except TaskPathEscapeError as exc:
+        raise InputError(str(exc)) from exc
     except (OSError, ValueError, PrepError):
         return  # reported where the run loads its tasks
     graders = [(t.id, str(t.raw.get("grader") or "") if isinstance(t.raw, dict) else "") for t in tasks]
@@ -179,10 +183,13 @@ def _require_grade(content: Path, manifest: RepoManifest, ids: list[str] | None)
 def _uses_builtin_graders(content: Path, manifest: RepoManifest) -> bool:
     """Whether a task of the exported eval dir names a ``dokimi:`` grader; an unreadable task.json counts."""
     from dokimi.repos.graders import builtin_name
+    from dokimi.repos.errors import TaskPathEscapeError
     from dokimi.repos.workspace import PrepError, load_tasks
 
     try:
         tasks = load_tasks(content, manifest, check_keys=False)
+    except TaskPathEscapeError:
+        raise
     except (OSError, ValueError, PrepError):  # PrepError: a task.json that is not JSON or nested too deeply (#975)
         return True
     return any(isinstance(t.raw, dict) and builtin_name(t.raw.get("grader")) is not None for t in tasks)
@@ -271,6 +278,12 @@ def cmd_eval_check(args: argparse.Namespace) -> None:
     """`eval check`: the self-check, or with --schema-only the manifest and task checks (`repo validate`, #94 M1)."""
     from .repo import cmd_repo_validate
 
+    if args.controls:
+        from .usage_tasks import control_check
+
+        return control_check(args)
+    if args.mode is not None:
+        raise InputError("--mode needs --controls")
     if args.schema_only:
         for opt, dest, default in args.schema_refused:  # the self-check's options, which --schema-only would ignore
             if getattr(args, dest, default) != default:
@@ -423,6 +436,7 @@ def _run_locked(args: argparse.Namespace, arms: list[str], batch_dir: Path, lock
     from dokimi.repos.bases import ConfigRefused, check_mcp_configs
     from dokimi.repos.container import DockerError
     from dokimi.repos.harness_profile import load_profile
+    from dokimi.repos.login_carry import LoginError, with_login
     from dokimi.repos.choices import load_candidate_file
     from dokimi.repos.probes import load_probe_file
     from dokimi.repos.runner import AgentOptions, batch_lock, harness_version, run_batch, validate_tasks
@@ -436,7 +450,7 @@ def _run_locked(args: argparse.Namespace, arms: list[str], batch_dir: Path, lock
     _check_cache_flags(args)  # before `pin_arms` opens the source
     try:
         parsed = [parse_arm(a) for a in arms]  # before the image build: a typo or an unreadable patch fails now
-        profile = load_profile(args.harness)
+        profile = with_login(load_profile(args.harness)) if args.carry_login else load_profile(args.harness)
         probes = load_probe_file(args.probes) if args.probes else None  # a bad file fails before the containers start
         candidates = load_candidate_file(args.candidates) if args.candidates else None
         profile.tool_args(args.tools, args.delegation)  # a profile that cannot turn subagents off: refuse now
@@ -475,10 +489,8 @@ def _run_locked(args: argparse.Namespace, arms: list[str], batch_dir: Path, lock
     except DockerError as exc:  # the docker CLI or daemon failed: infrastructure, not a verdict (§2.6)
         print(f"✗ {exc}", file=sys.stderr)
         sys.exit(EXIT_INFRA)
-    except ConfigRefused as exc:  # a config the agent's CLI rejects: refused before any cell, not rerun (exit 2)
-        raise InputError(str(exc)) from exc  # cli.main prints it and exits 2
-    except NotSignedIn as exc:  # the sign-in preflight: a missing credential, exit 2, no cell run
-        raise InputError(str(exc)) from exc
+    except (LoginError, ConfigRefused, NotSignedIn) as exc:  # no login to carry, a config the agent's CLI rejects, or
+        raise InputError(str(exc)) from exc  # no credential: refused before any cell, not rerun (cli.main exits 2)
     except run_errors() as exc:
         print(f"✗ {exc}", file=sys.stderr)
         sys.exit(1)
@@ -529,66 +541,6 @@ def _harness_bin(name: str) -> Path:
     return Path(found).resolve()
 
 
-def cmd_repo_report(args: argparse.Namespace) -> None:
-    """Per (task, arm, model): gated success, grader failures, missing cells, cost, turns; or the replay hits."""
-    from dokimi.repos.report import CellFileError, format_hits, format_report, load_hits, summarize
-
-    batch_dir = Path(args.batch_dir)
-    if not batch_dir.is_dir():
-        raise InputError(f"not a directory: {batch_dir}")
-    try:
-        if args.hits:
-            found = load_hits(batch_dir)
-            _print_leaf(args, "repo report", found, format_hits)
-            return
-        summary = summarize(batch_dir)
-    except CellFileError as exc:  # a cell file that is not the JSON repo run wrote: an input refusal
-        raise InputError(str(exc)) from exc
-    _print_leaf(args, "repo report", summary, format_report)
-
-
-def _print_leaf(args: argparse.Namespace, kind: str, data, text_of) -> None:
-    """The leaf's ``--json`` document (its payload under ``data``) or, without ``--json``, ``text_of(data)``
-    (built only when printed, as before the envelope)."""
-    if args.json:
-        from dokimi import cli_output
-
-        cli_output.emit_leaf(kind, data)
-    else:
-        print(text_of(data))
-
-
-def cmd_repo_compare(args: argparse.Namespace) -> None:
-    """Per (treatment, model, measure): per-task deltas against the baseline, 95% CI, sign-flip p; ``--ledger``
-    adds one verdict per guidance rule."""
-    from dokimi.repos.compare import CompareError, compare, format_compare
-    from dokimi.repos.ledger import LedgerError, evaluate, format_ledger, load_ledger
-    from dokimi.repos.report import CellFileError
-
-    dirs = [Path(d) for d in args.batch_dirs]
-    for d in dirs:
-        if not d.is_dir():
-            raise InputError(f"not a directory: {d}")
-    arms = [a for spec in args.arm for a in spec.split(",") if a] if args.arm else None
-    try:
-        summary = compare(dirs, args.baseline, arms, args.model, tuple(args.metric or ()),
-                          pass_k=args.pass_k, path_stability=args.path_stability, tasks=args.task)
-        if args.ledger is not None:
-            summary["ledger"] = evaluate(load_ledger(Path(args.ledger)), dirs, args.baseline, args.model,
-                                         ledger_name=args.ledger)
-    except (CompareError, CellFileError, LedgerError) as exc:  # an unusable baseline, arm, metric, cell or ledger
-        raise InputError(str(exc)) from exc
-    if args.json:
-        from dokimi import cli_output
-
-        cli_output.emit_leaf("repo compare", summary)
-        return
-    text = format_compare(summary)
-    if "ledger" in summary:
-        text += "\n\n" + format_ledger(summary["ledger"])
-    print(text)
-
-
 # The phase of a `--timeout [PHASE=]SEC` value and the argparse dest it sets (#94 F1b; the network's phases).
 _TIMEOUT_DEST = {"solve": "timeout", "build": "build_timeout", "verify": "grade_timeout"}
 
@@ -629,9 +581,9 @@ def _timeout_flag(p: argparse.ArgumentParser, phases: tuple[str, ...], positive_
 
 
 def _common(p: argparse.ArgumentParser, source_help: str, cache_help: str, positive_int,
-            timeout_phases: tuple[str, ...]) -> None:
+            timeout_phases: tuple[str, ...], store_action: str | type[argparse.Action] = "store") -> None:
     p.add_argument("source", help=source_help)
-    p.add_argument("--manifest", default=".agent-eval/repo-eval.yaml",
+    p.add_argument("--manifest", default=".agent-eval/repo-eval.yaml", action=store_action,
                    help="Manifest path relative to the repository root")
     p.add_argument("--suite", default=None,
                    help="Suite manifest (suite_manifest.v1) path relative to the repository root: tasks whose "
@@ -655,9 +607,9 @@ def _common(p: argparse.ArgumentParser, source_help: str, cache_help: str, posit
                    "(default: ~/.cache/dokimi/caches/<repo id>)")
     p.add_argument("--source-dir", default=None, dest="source_dir",
                    help="Full-history clone mounted as {source_dir} (default: the source's own git dir)")
-    cli_flags.add(p, "concurrency", "--concurrency", "-j", type=positive_int, default=1, dest="jobs", metavar="N",
+    cli_flags.add(p, "concurrency", "--concurrency", "-j", type=positive_int, default=1, dest="jobs", metavar="N", action=store_action,
                   help="Parallel tasks or cells (default 1)")
-    p.add_argument("--docker", default="docker", help="docker CLI (default: docker)")
+    p.add_argument("--docker", default="docker", action=store_action, help="docker CLI (default: docker)")
     p.add_argument("--cache-dir", default=None, dest="cache_dir", help=cache_help)
 
 
@@ -671,6 +623,8 @@ RUN_EXIT = _SOURCE_EXIT + "for a cell that crashed or an incomplete batch; exit 
 
 
 def register(repo_sub, eval_sub, positive_int, source_help: str, cache_help: str) -> None:
+    from .usage_tasks import StoreExplicitOption, configure_check_options
+
     # eval check (#94 M1): the self-check that `repo tasks check` ran, now `eval check`; with --schema-only,
     # the manifest and task checks that `repo validate` ran.
     check_p = eval_sub.add_parser(
@@ -678,7 +632,8 @@ def register(repo_sub, eval_sub, positive_int, source_help: str, cache_help: str
         "pass it (score-only: reach score.max), and the agent's container must not see tasks or source; "
         "--schema-only: the manifest and task.json checks of `repo validate`",
         description=CHECK_EXIT)
-    _common(check_p, source_help, cache_help, positive_int, timeout_phases=("build", "verify"))
+    _common(check_p, source_help, cache_help, positive_int, timeout_phases=("build", "verify"),
+            store_action=StoreExplicitOption)
     check_p.add_argument("--schema-only", action="store_true", dest="schema_only",
                          help="Check the manifest and every task.json against one snapshot, with no self-check run "
                          "(what `repo validate` did); --json and --fail-on apply to it")
@@ -686,6 +641,8 @@ def register(repo_sub, eval_sub, positive_int, source_help: str, cache_help: str
                   help="Print cli_output.v1 on stdout (--schema-only: the full report under data)")
     cli_flags.add(check_p, "fail_on", "--fail-on", choices=("warn", "fail"),
                          help="--schema-only: warn exits 1 on a warning or error, fail on an error")
+    cli_flags.add(check_p, "usage_evidence", "--controls", action="store_true", help="[free] Check both executable controls. Exit 0 on pass, 1 on failure, 2 for invalid input, 3 if inconclusive")
+    check_p.add_argument("--mode", choices=("host", "docker"), help="Execution mode for --controls (default: host)")
     check_p.add_argument("--warm", action="store_true",
                          help="Run null and oracle with network to fill the caches before offline runs")
     check_p.add_argument("--arm", action="append", default=None,
@@ -698,15 +655,8 @@ def register(repo_sub, eval_sub, positive_int, source_help: str, cache_help: str
                          "and tasks whose host probe failed still exit 1, and so does a check in "
                          "which no task is ok")
     cli_flags.add(check_p, "output", "--out-dir", dest="out", default="repo-check", help="Work directory (default: repo-check)")
-    # Every option of the self-check that --schema-only does not read: passing one with --schema-only is a refusal.
-    schema_kept = {"schema_only", "json", "fail_on", "help", "manifest", "manifest_file", "cache_dir"}
-    schema_refused = tuple((a.option_strings[0], a.dest, a.default) for a in check_p._actions
-                           if a.option_strings and a.dest not in schema_kept
-                           and not isinstance(a, argparse._HelpAction))
-    # Refuse explicit `--timeout` values even when they equal the phase defaults.
-    schema_refused += (("--timeout", "timeout_set", False),)
-    check_p.set_defaults(func=cmd_eval_check, emits_cli_output=True, cli_kind="eval check",
-                         schema_refused=schema_refused)
+    configure_check_options(check_p)
+    check_p.set_defaults(func=cmd_eval_check, emits_cli_output=True, cli_kind="eval check")
 
     run_p = repo_sub.add_parser(
         "run", help="Run an agent per (task, arm, model, rep) in the image and grade each run; one "
@@ -730,6 +680,7 @@ def register(repo_sub, eval_sub, positive_int, source_help: str, cache_help: str
                   help="Batch name: cells go to <out-dir>/<name>/ (a batch's directory is its name)")
     cli_flags.add(run_p, "output", "--out-dir", dest="out", default="repo-runs", help="Parent of batch directories (default: repo-runs)")
     run_p.add_argument("--harness", default="claude-code", help="Built-in profile name or profile YAML path")
+    run_p.add_argument("--carry-login", action="store_true", dest="carry_login", help=cli_flags.CARRY_LOGIN_HELP)
     run_p.add_argument("--bin", default=None,
                        help="Harness executable on this host, mounted read-only into the agent's container "
                        "(default: the profile's `bin` on PATH)")

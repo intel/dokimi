@@ -13,6 +13,7 @@ import pytest
 from dokimi.repos.l0.core import Scan
 from dokimi.repos.l0.versions import _RUN, judge, matrix_versions, parse, setup_versions
 from dokimi.repos.source import SourceError, WorkTree
+from tests import deep_yaml
 
 
 def _runs(text: str) -> list[tuple[str, object]]:
@@ -178,7 +179,7 @@ def test_a_computed_matrix_is_unknown():
 
 
 @pytest.mark.parametrize("bad", ["env: {DATE: 2026-02-30}\njobs: {}\n",  # ValueError: no such day
-                                 "jobs: " + "[" * 5000 + "\n",  # RecursionError
+                                 "jobs: " + deep_yaml.OPEN + "\n",  # RecursionError
                                  "env: {X: !!bool maybe}\njobs: {}\n",  # KeyError
                                  "env: {X: !!timestamp foo}\njobs: {}\n"],  # AttributeError
                          ids=["bad-date", "deep", "bad-bool", "bad-timestamp"])

@@ -117,7 +117,7 @@ def _skill_digest(skill_md: Path) -> str:
 
     entry = hashlib.sha256(skill_md.read_bytes()).hexdigest()
     tree = tree_digest(skill_md.parent.resolve(), tracked={})  # resolved: tree_digest hashes a symlinked ROOT by its link text
-    return hashlib.sha256(f"{tree}:{entry}".encode("utf-8")).hexdigest()
+    return hashlib.sha256(f"{tree}:{entry}".encode("utf-8", errors="surrogatepass")).hexdigest()
 
 
 def _candidate(skill_md: Path, root: Path, unlisted: dict[Path, OSError]) -> Optional[_Item]:
@@ -184,7 +184,7 @@ DIRNAME_CHARS = 80
 def _dirname(key: str) -> str:
     """A directory name for one skill's outputs: readable, and unique even when two keys read alike."""
     readable = re.sub(r"[^A-Za-z0-9._-]+", "_", key).strip("_")[-DIRNAME_CHARS:].strip("_") or "root"
-    return f"{readable}-{hashlib.sha256(key.encode('utf-8')).hexdigest()[:8]}"
+    return f"{readable}-{hashlib.sha256(key.encode('utf-8', errors='surrogatepass')).hexdigest()[:8]}"
 
 
 def _fingerprint(args: argparse.Namespace, placebo_text: Optional[str]) -> dict[str, Any]:
@@ -208,7 +208,7 @@ def _fingerprint(args: argparse.Namespace, placebo_text: Optional[str]) -> dict[
         "allow_self_judge": args.allow_self_judge,
         "max_file_words": args.max_file_words,
         "max_resource_words": args.max_resource_words,
-        "placebo_text": hashlib.sha256(placebo_text.encode("utf-8")).hexdigest() if placebo_text else None,
+        "placebo_text": hashlib.sha256(placebo_text.encode("utf-8", errors="surrogatepass")).hexdigest() if placebo_text else None,
     }
     return json.loads(json.dumps(fingerprint, default=str))
 
@@ -251,7 +251,7 @@ class _Sink:
         try:
             if resume:
                 tmp = path.with_name(path.name + ".part")
-                with tmp.open("w", encoding="utf-8") as fh:
+                with tmp.open("w", encoding="utf-8", errors="replace") as fh:
                     for row in kept:
                         fh.write(json.dumps(row) + "\n")
                 tmp.replace(path)
@@ -368,7 +368,8 @@ def _save_novelty(artifact: dict, novelty_json: Path) -> Optional[str]:
 
     try:
         save_artifact("novelty", artifact, novelty_json)
-        novelty_json.with_suffix(".md").write_text(render_novelty_markdown(artifact), encoding="utf-8")
+        novelty_json.with_suffix(".md").write_text(render_novelty_markdown(artifact), encoding="utf-8",
+                                                               errors="replace")
     except (OSError, ValueError) as exc:
         return f"could not save its novelty file: {exc}"
     return None
@@ -434,6 +435,10 @@ def cmd_catalog_novelty(args: argparse.Namespace) -> None:
     from dokimi.novelty.client import SpendCap
     from dokimi.novelty.sweep import load_strata
 
+    if args.cli_preset:  # CLI replies carry no price, so the required --max-usd cap stops at the first reply
+        raise InputError("--cli-preset is not available on catalog novelty: claude-cli replies have no price, so "
+                         "the --max-usd cap it requires stops the sweep at the first reply; "
+                         "use skill novelty analyze")
     root = Path(args.root)
     strata = load_strata(Path(args.strata), args.stratum_column) if args.strata else None
     out_dir = Path(args.out_dir)

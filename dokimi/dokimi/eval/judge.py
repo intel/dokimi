@@ -30,7 +30,7 @@ from dokimi.eval.ask_outcome import (
 )
 from dokimi.records import (BASELINE, CONTEXT, NO_RETRIEVAL_SOURCES, Record, RecordLike, is_knowledge_run,
                             knowledge_only, records)
-from dokimi.defaults import ANSWERING_METHOD_VERSION, DEFAULT_JUDGE_MODEL, DEFAULT_JUDGE_PROVIDER
+from dokimi.defaults import ANSWERER_METHOD_VERSION, DEFAULT_JUDGE_MODEL, DEFAULT_JUDGE_PROVIDER
 from dokimi.metrics.usage import UsageRecord
 from dokimi.spend import Spend
 # One calibration scale for both the single judge and the panel, so their
@@ -165,7 +165,7 @@ __CONTEXT__
 
 #: Identity of the judge prompts, stamped on judged artifacts: a prompt edit is a different judge.
 JUDGE_PROMPT_SHA256 = "sha256:" + hashlib.sha256(
-    (JUDGE_PROMPT + "\0" + JUDGE_PROMPT_GROUNDED).encode("utf-8")
+    (JUDGE_PROMPT + "\0" + JUDGE_PROMPT_GROUNDED).encode("utf-8", errors="surrogatepass")
 ).hexdigest()
 
 MAX_GROUND_TRUTH_CHARS = 4000
@@ -210,7 +210,7 @@ class Judge:
     #: Class default, so a Judge built without __init__ (tests build one with __new__) keeps the default.
     judge_placeholder: bool = False
     #: Same for the stamp: the eval artifact carries the method version of the answers it judged.
-    answers_method_version: int = ANSWERING_METHOD_VERSION
+    answers_method_version: int = ANSWERER_METHOD_VERSION
 
     def __init__(
         self,
@@ -222,7 +222,7 @@ class Judge:
         seed: Optional[int] = None,
         prompt_template: Optional[str] = None,
         judge_placeholder: bool = False,
-        answers_method_version: int = ANSWERING_METHOD_VERSION,
+        answers_method_version: int = ANSWERER_METHOD_VERSION,
     ):
         """
         Args:

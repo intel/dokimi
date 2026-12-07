@@ -39,6 +39,18 @@ def test_a_global_uninstall_leaves_the_local_typescript():
         assert not _tsc_found(f"{install}\n{removal}\nnpx tsc\n"), removal
 
 
+def test_a_split_location_global_uninstall_leaves_the_local_typescript():
+    """``npm uninstall --location global typescript`` is as global as ``--location=global``."""
+    assert not _tsc_found("npm install typescript@5.9.3\nnpm uninstall --location global typescript\nnpx tsc\n")
+    assert _tsc_found("npm install typescript@5.9.3\nnpm uninstall --location project typescript\nnpx tsc\n")
+
+
+def test_a_lockfile_only_uninstall_leaves_the_local_typescript():
+    """``--package-lock-only`` and ``--lockfile-only`` write only the lockfile, so ``npx tsc`` stays covered."""
+    for flag in ("--package-lock-only", "--lockfile-only"):
+        assert not _tsc_found(f"npm install typescript@5.9.3\nnpm uninstall {flag} typescript\nnpx tsc\n"), flag
+
+
 def test_many_installs_removals_and_npx_calls_stay_linear(monkeypatch):
     """Each ``npx`` reads the packages present per directory, not every install against every removal."""
     from dokimi.external import command_dirs

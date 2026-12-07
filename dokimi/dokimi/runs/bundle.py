@@ -222,7 +222,7 @@ def manifest(bundle: Bundle) -> dict[str, Any]:
 
 
 def _manifest_bytes(bundle: Bundle) -> bytes:
-    return (json.dumps(manifest(bundle), indent=2) + "\n").encode("utf-8")
+    return (json.dumps(manifest(bundle), indent=2) + "\n").encode("utf-8", errors="replace")
 
 
 def _add(tar: tarfile.TarFile, name: str, data: bytes) -> None:
@@ -246,12 +246,13 @@ def write(bundle: Bundle, out: IO[bytes]) -> None:
 class Collected:
     """A run read for export: its bundle, its directory (relative to the root), the artifacts that
     carry its run_id but are not in it, and the other files of its directory it leaves out (run.json
-    lists neither)."""
+    lists neither), and the directories of it that could not be listed, so a file in one is not counted."""
 
     bundle: Bundle
     directory: Path
     left_out: list[Path]
     unlisted: list[Path]
+    unreadable: list[Path]
 
 
 def resolve(root: Path, target: str) -> str:
@@ -327,13 +328,21 @@ def collect(root: Path, run_id: str) -> Collected:
                          "an import reads")
     held = {record.parent / path for path in bundle.files}
     left_out = [p for p in carried if p not in held]
-    return Collected(bundle, record.parent, left_out, _unlisted(directory, record.parent, held | set(left_out)))
+    unlisted, unreadable = _unlisted(directory, record.parent, held | set(left_out))
+    return Collected(bundle, record.parent, left_out, unlisted, unreadable)
 
 
-def _unlisted(directory: Path, prefix: Path, known: set[Path]) -> list[Path]:
-    """The files in ``directory`` (``prefix`` under the root) not in ``known``, by path."""
-    found = (prefix / Path(top, name).relative_to(directory) for top, _, names in os.walk(directory) for name in names)
-    return sorted(path for path in found if path not in known)
+def _unlisted(directory: Path, prefix: Path, known: set[Path]) -> tuple[list[Path], list[Path]]:
+    """The files in ``directory`` (``prefix`` under the root) not in ``known``, and the directories
+    of it that cannot be listed, each by path."""
+    skipped: list[Path] = []
+
+    def note(exc: OSError) -> None:
+        skipped.append(prefix / Path(str(exc.filename)).relative_to(directory))
+
+    found = (prefix / Path(top, name).relative_to(directory)
+             for top, _, names in os.walk(directory, onerror=note) for name in names)
+    return sorted(path for path in found if path not in known), sorted(skipped)
 
 
 class _Capped(io.RawIOBase):

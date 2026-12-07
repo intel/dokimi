@@ -136,7 +136,9 @@ Lives under `dokimi/{personas,questions,mcp,eval,report,gate,dashboard,orchestra
 6. `dashboard/` aggregates per-library results into a cross-library view
    (`DASHBOARD.md`, `dashboard.json`).
 7. `orchestrator/` wires steps 1–5 together for the `evaluate` one-command
-   pipeline.
+   pipeline; it answers and judges through `eval/arm_runner.py`
+   (`orchestrator/arm_answering.py`) and writes `answers.v1`/`eval.v1`
+   through `eval/arms_adapter.py`.
 
 Entry points: `python cli.py {personas,questions,answers,eval,report,
 dashboard,evaluate}`.
@@ -160,7 +162,7 @@ per-arm deltas vs a baseline. `eval/arms_run.py` runs it from an `ArmsRunConfig`
 the one typed run configuration `arms run`, `arms matrix-run` (one per cell) and
 `subjects run` build from their flags. `eval/arms_adapter.py` reads a single-turn run of a
 baseline arm and at most one docs arm (`docs`/`mcp:`) as the `answers.v1`/`eval.v1` files of
-the pipeline, so their readers take it unchanged (#228 step 4); it refuses other arms (a run
+the pipeline, so their readers take it unchanged (#228 step 4; the pipeline writes its files through it); it refuses other arms (a run
 stopped before its other arm answered cannot tell) and session runs. `dokimi/plugins.py` adds runtime plugins that
 modify every arm inside one run (`plugin:caveman`): a plugin changes the system
 prompt before the model runs or reshapes the answer after it. Entry point:
@@ -490,6 +492,9 @@ deterministic checks on it; `dokimi memory lint`. Guide: [memory.md](memory.md).
   consistency --arm`, the session paths of `trace prefilter`, `skill novelty ground --header` and
   `--shared-lib`). It matches as `glob.glob(pattern, recursive=True)` does, sorted, but a directory the pattern
   has to list and cannot raises its `OSError` where `glob` skips it; the commands turn that into an `InputError`.
+  `match_posix_glob(pattern, path)` is the match of a manifest glob, a `{a,b}` brace listing alternatives.
+- `dokimi/brace_alternatives.py` — `expand(path)`, the alternatives a comma brace spells (at most 16), shared by
+  that match and by the repository scan's path claims (`dokimi/repos/l0/braces.py`).
 - `dokimi/llm.py` — the entry point for LLM calls. `LLM` (one model at one provider:
   `complete`/`ask`/`chat`, retry, the response cache, usage) sits on one
   adapter seam: `LiteLLMAdapter` in production, `FakeAdapter` in tests (the
