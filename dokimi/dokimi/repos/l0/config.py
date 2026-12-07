@@ -41,6 +41,7 @@ IDENTIFIER_POLICIES = ("unresolved", "fail")
 GITIGNORED_POLICIES = ("unresolved", "ignore")
 NOT_FOUND = "not found in tracked non-doc files"
 IGNORE_HEADER = re.compile(r"\s*\[\[ignore\]\]\s*(#.*)?")
+ONE_LINE_STRING = re.compile(r"\"(?:[^\"\\]|\\.)*\"|'[^']*'")
 
 
 @dataclass(frozen=True)
@@ -88,6 +89,34 @@ def _parse_ignores(raw: Any, source: str, errors: list[str]) -> list[Ignore]:
     return ignores
 
 
+def _ignore_header_lines(text: str) -> list[int]:
+    """The 1-based lines of ``text`` that are an ``[[ignore]]`` header: a line that starts outside a multi-line string."""
+    found: list[int] = []
+    delimiter = ""  # the open multi-line string's delimiter, "" outside one
+    for n, line in enumerate(text.splitlines(), 1):
+        if not delimiter and IGNORE_HEADER.fullmatch(line):
+            found.append(n)
+        i = 0
+        while i < len(line):
+            if delimiter:
+                j = line.find(delimiter, i)
+                if j < 0:
+                    break
+                if delimiter == '"""' and (len(line[:j]) - len(line[:j].rstrip("\\"))) % 2:
+                    i = j + 1  # an escaped quote does not close it
+                    continue
+                delimiter, i = "", j + 3
+            elif line[i] == "#":
+                break
+            elif line.startswith(('"""', "'''"), i):
+                delimiter, i = line[i:i + 3], i + 3
+            elif string := ONE_LINE_STRING.match(line, i):
+                i = string.end()
+            else:
+                i += 1
+    return found
+
+
 def parse_config(text: str, source: str = CONFIG_PATH) -> ScanConfig:
     """The settings in ``text``; a file with any error keeps the defaults and says why in ``errors``."""
     try:
@@ -104,8 +133,9 @@ def parse_config(text: str, source: str = CONFIG_PATH) -> ScanConfig:
         errors.append(f"{source}: gitignored must be one of {', '.join(GITIGNORED_POLICIES)}, not {gitignored!r}")
         gitignored = "unresolved"
     ignores = _parse_ignores(data.get("ignore", []), source, errors)
-    headers = [n for n, text_line in enumerate(text.splitlines(), 1) if IGNORE_HEADER.fullmatch(text_line)]
-    if len(headers) == len(ignores):  # an inline `ignore = [...]` or a miss of the regex leaves no line, not a wrong one
+    headers = _ignore_header_lines(text)
+    if len(headers) == len(ignores):  # an inline `ignore = [...]` or a miss of the scan leaves no line, not a wrong one
+        # mutation-ok[flip-bool]: the length guard above makes strict=True never differ from strict=False
         ignores = [replace(ignore, line=n) for ignore, n in zip(ignores, headers, strict=True)]
     unknown = sorted(set(data) - {"identifiers", "gitignored", "ignore"})
     if unknown:
@@ -173,7 +203,8 @@ def apply_config(claims: list[dict[str, Any]], config: ScanConfig, files: Iterab
     return {"source": config.source, "identifiers": config.identifiers, "identifiers_demoted": demoted,
             "gitignored": config.gitignored, "gitignored_hits": gitignored_hits,
             "ignore": [{"pattern": r.pattern, "kind": r.kind, "reason": r.reason, "hits": n, "line": r.line,
-                        "redundant": n > 0 and not need, "gitignore": rule if n > 0 and not need else None}
+                        "redundant": n > 0 and not need, "gitignore": None if need else rule}
+                       # mutation-ok[flip-bool]: the four lists are built with one length, so strict=True never differs
                        for r, n, need, rule in zip(config.ignore, hits, needed, rules, strict=True)],
             "errors": list(config.errors)}
 
