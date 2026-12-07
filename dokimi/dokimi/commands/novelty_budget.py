@@ -71,7 +71,7 @@ def exit_partial(summary: str, path: Path, note: str = "", *, reason: str, faile
     message = f"{summary}; the partial result is in {path}{note}"
     if failed:
         message, reason = f"{message}; {failed}, so this exits 1", "failed_calls"
-    stop_partial(message, reason)
+    stop_partial(message, reason, path=path)
 
 
 # mutation-ok[bump-int]: n_spans only words the extraction part, which every caller that passes one also gives it

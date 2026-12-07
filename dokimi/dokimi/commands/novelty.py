@@ -69,6 +69,7 @@ def _emit_analyze(args: argparse.Namespace, state: dict, stop: SystemExit | None
     """The document: the estimate under --dry-run, the saved run (complete, or the stop that kept it). An input
     error has no state: it propagates to cli.py, which writes its document."""
     from dokimi import cli_output
+    from dokimi.commands.novelty_routing_report import PartialStop
 
     kind = "skill novelty analyze"
     if "estimate" in state:
@@ -86,8 +87,11 @@ def _emit_analyze(args: argparse.Namespace, state: dict, stop: SystemExit | None
     # the clients' calls, judge2 regrade included (payload["cost"] leaves judge2 out)
     cost = _spent_so_far(args, state) if "clients" in state else cli_output.cost_of(
         spent_usd=spent.get("usd"), calls=spent.get("llm_calls", 0), cap_usd=args.max_usd)
-    saved = not state["partial"]  # a partial run is kept in a sidecar file, not at the novelty.json path
-    fields: dict[str, Any] = {"cost": cost, "artifacts": {"out": str(state["out"])} if saved else None, "subjects": subjects}
+    path = stop.path if isinstance(stop, PartialStop) and state["partial"] else None
+    if not state["partial"]:
+        path = state["out"]
+    fields: dict[str, Any] = {"cost": cost, "artifacts": {"out": str(path)} if path is not None else None,
+                              "subjects": subjects}
     if stop is None:
         cli_output.emit_leaf(kind, payload, **fields)
     else:

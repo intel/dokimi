@@ -423,17 +423,33 @@ def test_novelty_crash_before_the_payload_keeps_paid_calls(tmp_path, monkeypatch
 
 
 def test_analyze_command_keeps_capped_cost(tmp_path, monkeypatch, capsys):
-    def capped_run(_args, state):
-        state.update(payload={"cost": {"usd": 0.02, "llm_calls": 3}, "status": "partial"}, partial=True,
-                     out=tmp_path / "novelty.json")
-        raise PartialStop("the measurement stopped at the cap", 3)
+    import importlib
+    from types import SimpleNamespace
 
-    monkeypatch.setattr(novelty_cmd, "_novelty_analyze", capped_run)
+    out = tmp_path / "novelty.json"
+    out.write_text("previous run", encoding="utf-8")
+    result = SimpleNamespace(
+        artifact={"cost": {"usd": 0.02, "llm_calls": 3}}, measure_result=None,
+        partial={"reason": "spend_cap", "message": "the measurement stopped at the cap"},
+    )
+    from dokimi.novelty import cost
+    from dokimi.novelty.client import LLMClient
+
+    def clients(_args):
+        return _SpentClient(), LLMClient(model="a", provider="openai", role="answerer"), LLMClient(
+            model="j", provider="openai", role="judge")
+
+    monkeypatch.setattr(cost, "clients", clients)
+    monkeypatch.setattr(importlib.import_module("dokimi.novelty.analyze"), "analyze", lambda *a, **k: result)
     code, doc = _cli(monkeypatch, capsys, "skill", "novelty", "analyze", "--artifact", _skill(tmp_path),
-                     "--max-usd", "0.05", "--json")
+                     "--max-usd", "0.05", "--out", str(out), "--json")
 
     assert code == 3 and doc["status"] == "budget_stopped"
-    assert doc["cost"]["spent_usd"] == 0.02 and doc["cost"]["calls"] == 3
+    assert doc["cost"]["spent_usd"] == 0.02 and doc["cost"]["calls"] == 2
+    sidecar = tmp_path / "novelty.partial.json"
+    assert doc["artifacts"] == {"out": str(sidecar)}
+    assert json.loads(sidecar.read_text(encoding="utf-8")) == doc["data"]
+    assert out.read_text(encoding="utf-8") == "previous run"
 
 
 def test_analyze_command_counts_judge2_on_stop(tmp_path, monkeypatch, capsys):
