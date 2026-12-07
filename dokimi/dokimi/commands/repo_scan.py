@@ -221,8 +221,10 @@ def _claim_finding(claim: dict, severity: str) -> dict:
     return finding(severity, str(claim.get("status")), message, str(claim.get("file")), line)
 
 
-def scan_subjects(payload: dict) -> list[dict]:
-    """One report-only subject per guidance file; a failing claim is a `warn` finding at its file and line.
+def scan_subjects(payload: dict, verdict: str | None = None) -> list[dict]:
+    """One subject per guidance file, report-only (`verdict` null) unless a passed gate gives `verdict` `pass`.
+
+    A failing claim is a `warn` finding at its file and line.
 
     A claim whose status class is `unresolved` (`unresolved`, `unresolved_identifier`, ...) other than `unresolved_ignored`
     is an `info` finding, so the summary and the annotations name it; no verdict follows from either.
@@ -245,4 +247,4 @@ def scan_subjects(payload: dict) -> list[dict]:
     if names:
         by_file.setdefault(names[0], []).extend(
             finding("warn", "scan-warning", str(w)) for w in payload.get("warnings") or [])
-    return [{"subject": f, "verdict": None, "findings": by_file.get(f, [])} for f in names]
+    return [{"subject": f, "verdict": verdict, "findings": by_file.get(f, [])} for f in names]

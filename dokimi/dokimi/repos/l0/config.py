@@ -25,6 +25,7 @@ state the repository started from.
 
 from __future__ import annotations
 
+import builtins
 import fnmatch
 import tomllib
 from collections import Counter
@@ -131,7 +132,9 @@ def apply_config(claims: list[dict[str, Any]], config: ScanConfig, files: Iterab
     """Apply the identifier policy and the ignores to ``claims`` in place; the ``scan_config`` block of the report.
 
     A bare identifier the tree's code lacks but that names a tracked file (``bench_fftnd`` for ``bench_fftnd.py``)
-    is ``ok_stem``. An ignored claim that is not ``ok`` becomes ``unresolved_ignored``: still listed, never a failure.
+    is ``ok_stem``; one that is a name of the running Python's ``builtins`` (``ImportError``) is ``ok_builtin``, with
+    either ``identifiers`` setting and before the ignores, so an ``[[ignore]]`` entry for it matches nothing.
+    An ignored claim that is not ``ok`` becomes ``unresolved_ignored``: still listed, never a failure.
     """
     hits = [0] * len(config.ignore)
     demoted = gitignored_hits = dependencies_hits = 0
@@ -142,6 +145,10 @@ def apply_config(claims: list[dict[str, Any]], config: ScanConfig, files: Iterab
         if framework and claim.get("kind") == "identifier" and not status.startswith("ok") \
                 and (stem := stems.get(str(claim.get("claim")))):
             claim["status"], claim["why"] = "ok_stem", f"`{claim['claim']}` names {stem} (no extension)"
+            continue
+        if framework and claim.get("kind") == "identifier" and not status.startswith("ok") \
+                and _is_builtin(claim.get("claim")):
+            claim["status"], claim["why"] = "ok_builtin", f"`{claim['claim']}` is a Python builtin"
             continue
         if framework and config.identifiers == "unresolved" and claim.get("kind") == "identifier" and status == "fail" \
                 and NOT_FOUND in str(claim.get("why")):
@@ -180,6 +187,11 @@ def apply_config(claims: list[dict[str, Any]], config: ScanConfig, files: Iterab
 def _settled_by_dependency(claim: dict[str, Any], config: ScanConfig, framework: bool, status: str) -> bool:
     """``dependencies = "ignore"`` settles an ``unresolved`` claim of the scan that names a declared dependency."""
     return framework and config.dependencies == "ignore" and status == "unresolved" and bool(claim.get("dependency"))
+
+
+def _is_builtin(name: Any) -> bool:
+    """Whether ``name`` is, whole, a name in the ``builtins`` module of the running Python."""
+    return isinstance(name, str) and name in dir(builtins)  # mutation-ok[drop-clause]: dir() holds only strings, so a non-string name is never in it
 
 
 def file_stems(files: list[str]) -> dict[str, str]:
