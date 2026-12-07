@@ -191,8 +191,14 @@ def test_select_docs_leaves_out_a_link_whose_target_cannot_be_reached(
             yield iter(sorted(entries, key=lambda entry: entry.name)) if path in (docs, str(docs)) else entries
 
     monkeypatch.setattr(os, "scandir", ordered_scandir)
+    manifest = {"include": [pattern]}
+    expected = [docs / "sibling/a.md", docs / "sub/a.md"]
     with unlistable(root / "shared/locked", 0o000):
-        assert select_docs(root, {"include": [pattern]}) == [docs / "sibling/a.md", docs / "sub/a.md"]
+        assert select_docs(root, manifest) == expected
+        # Reproduce the truncated glob on Python versions that skip the inaccessible link.
+        with monkeypatch.context() as legacy:
+            legacy.setattr(Path, "glob", lambda self, pattern: iter(()))
+            assert select_docs(root, manifest) == expected
 
 
 def test_select_docs_walks_on_through_a_dotdot_that_comes_back_into_the_root(tmp_path: Path):

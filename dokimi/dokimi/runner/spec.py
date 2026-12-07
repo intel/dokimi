@@ -227,7 +227,9 @@ def _next_steps(directory: Path, parts: tuple[str, ...]) -> list[tuple[Path, tup
     entries = _scan(directory)
     if head == "**":
         deeper = [(Path(entry.path), parts) for entry in entries if _is_dir(entry, follow_symlinks=False)]
-        return [*deeper, (directory, rest)] if rest else deeper
+        if rest:
+            deeper.append((directory, rest))
+        return deeper
     return [
         (Path(entry.path), rest)
         for entry in entries
