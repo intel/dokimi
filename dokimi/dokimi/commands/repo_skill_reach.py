@@ -121,7 +121,7 @@ def _run(args: argparse.Namespace, profile, selected: list, digest: str, budget:
     except (ProfileError, SkillReachError, ReachError, OSError) as exc:
         print(f"✗ {exc}", file=sys.stderr)
         if payload is None and completed_scenarios:
-            payload = {"scenarios": completed_scenarios}
+            payload = {"partial": True, "scenarios": completed_scenarios}
         return payload, None, str(exc)
 
 
