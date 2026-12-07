@@ -14,14 +14,19 @@ from dokimi.agent_run.scoring import PROCESS_POINTS
 from dokimi.harnesses.tasks import TaskSpec
 
 
-@pytest.mark.parametrize(("failed_edit", "namespace_error", "correct", "expected", "probed"), [
-    (True, True, False, "INCONCLUSIVE", True),
-    (True, False, False, "FAIL", True),
-    (False, True, False, "FAIL", False),
-    (True, True, True, "PASS", False),
+_NS_DENIAL = b"bwrap: Creating new namespace failed: Permission denied\n"
+
+
+@pytest.mark.parametrize(("failed_edit", "probe_rc", "probe_stderr", "correct", "expected", "probed"), [
+    (True, 1, _NS_DENIAL, False, "INCONCLUSIVE", True),
+    (True, 0, b"", False, "FAIL", True),
+    (True, 2, b"unrecognized subcommand 'sandbox'\n", False, "FAIL", True),
+    (True, 0, _NS_DENIAL, False, "FAIL", True),
+    (False, 1, _NS_DENIAL, False, "FAIL", False),
+    (True, 1, _NS_DENIAL, True, "PASS", False),
 ])
 def test_codex_needs_an_independent_sandbox_failure_before_omitting_a_score(
-    tmp_path, monkeypatch, failed_edit, namespace_error, correct, expected, probed,
+    tmp_path, monkeypatch, failed_edit, probe_rc, probe_stderr, correct, expected, probed,
 ):
     monkeypatch.setattr(adapters, "_WINDOWS", False)
     monkeypatch.setattr(runner.sys, "platform", "linux")
@@ -52,8 +57,7 @@ def test_codex_needs_an_independent_sandbox_failure_before_omitting_a_score(
             assert Path(cwd, "workspace").is_dir()
             assert "DOKIMI_AGENT_ROUTE_KEY" not in env.resolve()
             probes.append(argv)
-            stderr = b"bwrap: Creating new namespace failed: Permission denied\n" if namespace_error else b""
-            return process.Completed(tuple(argv), int(namespace_error), stderr_bytes=stderr)
+            return process.Completed(tuple(argv), probe_rc, stderr_bytes=probe_stderr)
         check = {"correct": correct, "integrity": True, "no_hallucination": True, "process": PROCESS_POINTS}
         return process.Completed(tuple(argv), 0, json.dumps(check).encode())
 
