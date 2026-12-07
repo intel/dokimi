@@ -53,8 +53,6 @@ from .skill_folder import holds_skill_md
 from .skill_markdown import code_spans
 from .unlisted import recorder
 
-_is_skill_dir = holds_skill_md  # bundle_refs.py imports this name; switch it and drop this alias
-
 BUNDLED_MAX_BYTES = 256 * 1024
 BUNDLED_MAX_FILES = 200
 EXAMPLES_SHOWN = 3

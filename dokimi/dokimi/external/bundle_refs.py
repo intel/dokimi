@@ -28,7 +28,7 @@ from typing import Callable, Iterable, Optional
 
 from dokimi.skills.loader import VENDORED_DIR_NAMES
 
-from .command_checks import _is_skill_dir
+from .skill_folder import holds_skill_md
 
 COUNTED_SUFFIXES = frozenset(
     {".py", ".sh", ".bash", ".zsh", ".ps1", ".js", ".mjs", ".cjs", ".ts", ".rb", ".md", ".mdx", ".txt"}
@@ -99,7 +99,7 @@ def _walk(skill_dir: Path, *, counted: bool, failed: list[OSError]) -> list[str]
         here = Path(dirpath)
         dirnames[:] = sorted(
             d for d in dirnames
-            if d not in VENDORED_DIR_NAMES and not _is_skill_dir(here / d)
+            if d not in VENDORED_DIR_NAMES and not holds_skill_md(here / d)
             and (not counted or (not d.startswith(".") and d.lower() not in SKIPPED_DIRS))
         )
         for name in sorted(filenames):
