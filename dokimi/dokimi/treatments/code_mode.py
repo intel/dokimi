@@ -295,7 +295,6 @@ def _handler_for(bridge: _Bridge):
     return Handler
 
 
-
 class _BridgeServer(ThreadingHTTPServer):
     """Bound the number of sockets that can hold request bodies in memory."""
 

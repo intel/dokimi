@@ -124,7 +124,7 @@ def _telemetry_tools(tools: List[Tool]) -> List[Tool]:
 
 def _absorb_side_records(tool: Optional[Tool], iteration: int, transcript: List[Dict[str, Any]]) -> None:
     """Add what a call left for the loop (code-mode inner calls) after its own record."""
-    side = getattr(tool, "drain", lambda: None)() if tool is not None else None
+    side = tool.drain() if tool is not None else None
     if not side:
         return
     transcript[-1]["code"] = side["run"]

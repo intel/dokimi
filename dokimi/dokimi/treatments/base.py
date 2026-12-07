@@ -7,8 +7,8 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional
 
-
 import jsonschema
+
 
 class Tool(ABC):
     """A callable the agent may invoke during an agentic arm.
