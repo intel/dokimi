@@ -11,6 +11,7 @@ local entry points that supply their statuses.
 from __future__ import annotations
 
 import ast
+import re
 from pathlib import Path
 
 import pytest
@@ -19,6 +20,7 @@ from tests.exit_site_scan import exit_sites, literal_exit_status_lines
 
 PACKAGE = Path(__file__).resolve().parents[1] / "dokimi"
 TABLE = PACKAGE / "exit_codes.py"
+QUICKSTART = PACKAGE.parent / "docs" / "quickstart.md"
 
 
 def literal_exit_sites(path: Path, *, package_root: Path = PACKAGE) -> list[int]:
@@ -214,3 +216,12 @@ def test_the_error_code_table_names_its_exit_codes():
     assert isinstance(table, ast.Dict)
     not_names = [line for line, v in enumerate(table.values, 1) if not isinstance(v, ast.Name)]
     assert not_names == [], "EXIT_OF_ERROR values must be exit_codes names, not expressions or numbers"
+
+
+def test_the_quickstart_table_lists_the_named_exit_codes():
+    import dokimi.exit_codes as exit_codes
+
+    section = QUICKSTART.read_text(encoding="utf-8").split("\n## Exit codes\n", 1)[1].split("\n## ", 1)[0]
+    documented = {int(code) for code in re.findall(r"^\| (\d+) \|", section, flags=re.MULTILINE)}
+    named = {value for name, value in vars(exit_codes).items() if name.startswith("EXIT_")}
+    assert documented == named | {0}
