@@ -683,14 +683,18 @@ def test_a_replay_window_is_checked_only_for_replay_and_defaults_to_five(tmp_pat
     assert not any(t in e for e in errors for t in ("replay_nowin", "replay_win3", "seeds_strwin")), errors
 
 
-def test_a_cell_graded_by_a_builtin_grader_needs_no_grade_entry_point(tmp_path, monkeypatch):
+@pytest.mark.parametrize("omit_entry_points", [False, True])
+def test_a_cell_graded_by_a_builtin_grader_needs_no_grade_entry_point(tmp_path, monkeypatch, omit_entry_points):
     # `repo validate` accepts a manifest without entry_points.grade when every grader is `dokimi:`;
     # `repo run` must then grade with the built-in one instead of failing every cell.
     root = _repo(tmp_path)
-    manifest = {**MANIFEST, "entry_points": {}}
-    write(root, ".agent-eval/repo-eval.yaml", yaml.safe_dump(manifest))
-    git(root, "add", "-A")
-    git(root, "commit", "-qm", "no grade entry point")
+    if omit_entry_points:
+        _commit_manifest_without_entry_points(root, drop=("fix_add", "review_add"))
+    else:
+        manifest = {**MANIFEST, "entry_points": {}}
+        write(root, ".agent-eval/repo-eval.yaml", yaml.safe_dump(manifest))
+        git(root, "add", "-A")
+        git(root, "commit", "-qm", "no grade entry point")
     exe, profile = fake_harness(tmp_path)
     runner = FakeRunner()
     monkeypatch.setattr("dokimi.repos.container.DockerRunner", lambda *a, **k: runner)
