@@ -55,7 +55,7 @@ def hash_files(paths) -> dict:
     for p in sorted(str(x) for x in paths):
         sha = file_sha256(Path(p))
         if sha is not None:
-            digest.update(sha.encode())
+            digest.update(sha.encode(errors="surrogatepass"))
             count += 1
     return {"count": count, "sha256": digest.hexdigest() if count else None}
 

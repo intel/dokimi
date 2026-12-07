@@ -388,7 +388,7 @@ def _write_trigger_set(args: argparse.Namespace, queries, catalog_root: Path) ->
             # External tools' formats: no schema of ours to hold them to.
             payload = (ts.to_reach(queries, catalog_id=str(catalog_root)) if args.format == "reach"
                        else ts.to_skill_creator(queries, args.target))
-            Path(args.out).write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+            Path(args.out).write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8", errors="replace")
     except ArtifactValidationError as exc:  # the path was writable; the payload failed the schema
         raise InputError(f"questions set rejected: {exc}") from exc
     except (OSError, ValueError) as exc:  # unwritable --out: a directory, a file as parent, no permission, empty path (pathlib ValueError)
@@ -787,6 +787,8 @@ def register(sub, positive_int, eval_sub) -> None:
                   help="warn: exit 1 if any query names a skill, keeps exam framing, or has an unresolved @field label")
     ts_p.add_argument("--out", required=True, help="Output JSON path")
     ts_p.set_defaults(func=cmd_catalog_trigger_set)
+    from dokimi.commands import eval_triggers_derive
+    eval_triggers_derive.register(triggers_sub)
 
     from dokimi.commands import catalog_probe, catalog_provenance
 

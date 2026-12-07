@@ -462,6 +462,7 @@ def print_attractors(result: dict) -> None:
     attractor.
     """
     from dokimi.novelty.all_vs_all import TIE
+    from dokimi.novelty.boundaries import boundary_line
 
     for group in result["tied_groups"]:
         print(f"tied: {', '.join(group)} have the same description; one group, not attractors "
@@ -480,6 +481,8 @@ def print_attractors(result: dict) -> None:
         for row in rows:
             print(f"{arm}: {row['skill']} picked for {row['wrongly_picked']} of "
                   f"{row['sibling_queries']} sibling {unit} (from {', '.join(row['from'])})")
+        for boundary in section.get("boundaries", [])[:5]:
+            print(boundary_line(arm, boundary, unit=unit))
         tied = sum(picks.get(TIE, 0) for picks in section["confusion"].values())
         unscored = sum(section["n_unscored"].values())
         if tied or unscored:
@@ -627,7 +630,7 @@ def _wrote(path: Path, text: str) -> bool:
     the test, since ``os.access`` on Windows reads the read-only attribute and not the file's ACL.
     A refused new file is raised: the directory refuses it, and would refuse every later name."""
     try:
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text, encoding="utf-8", errors="replace")
     except PermissionError:
         if not path.exists():
             raise
@@ -653,7 +656,7 @@ def save_result(payload: dict, out: Path, model_arm: dict) -> Path:
         raise InputError(f"cannot write the routing result to {out}: {exc}") from exc
     if "partial" in payload and out.exists() and not _is_partial_file(out):
         return next(side for side in partial_destinations(out) if _wrote(side, text))
-    out.write_text(text, encoding="utf-8")
+    out.write_text(text, encoding="utf-8", errors="replace")
     return out
 
 

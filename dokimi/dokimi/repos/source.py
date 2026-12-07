@@ -455,7 +455,7 @@ class GitTree:
         if not by_oid:
             return {}
         _prefetch(self.git_dir, self.sha, set(by_oid))
-        sizes = _git_bytes(self.git_dir, ["cat-file", "--batch-check"], "".join(f"{o}\n" for o in by_oid).encode())
+        sizes = _git_bytes(self.git_dir, ["cat-file", "--batch-check"], "".join(f"{o}\n" for o in by_oid).encode(errors="replace"))
         blobs = {}
         for line in sizes.decode().splitlines():
             oid, _, rest = line.partition(" ")
@@ -467,7 +467,7 @@ class GitTree:
                 skipped.update(dict.fromkeys(by_oid[oid], reason))
         if not blobs:
             return {}
-        data = _git_bytes(self.git_dir, ["cat-file", "--batch"], "".join(f"{o}\n" for o in blobs).encode())
+        data = _git_bytes(self.git_dir, ["cat-file", "--batch"], "".join(f"{o}\n" for o in blobs).encode(errors="replace"))
         out, pos = {}, 0
         while pos < len(data):
             end = data.index(b"\n", pos)
@@ -513,7 +513,7 @@ def _prefetch(git_dir: Path, sha: str, oids: set[str]) -> None:
     if absent:
         _git_bytes(git_dir, ["-c", "fetch.negotiationAlgorithm=noop", "fetch", "origin", "--no-tags",
                              "--no-write-fetch-head", "--recurse-submodules=no", "--filter=blob:none",
-                             "--stdin"], "".join(f"{o}\n" for o in absent).encode())
+                             "--stdin"], "".join(f"{o}\n" for o in absent).encode(errors="replace"))
 
 
 def default_cache_dir() -> Path:

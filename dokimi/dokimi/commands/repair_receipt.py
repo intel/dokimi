@@ -47,7 +47,7 @@ def cmd_repair_receipt(args: argparse.Namespace) -> None:
         out = Path(args.out)
         try:
             out.parent.mkdir(parents=True, exist_ok=True)
-            out.write_text(text, encoding="utf-8")
+            out.write_text(text, encoding="utf-8", errors="replace")
         except OSError as exc:
             raise InputError(f"cannot write --out {out} (#960): {exc}") from exc
     print(text)

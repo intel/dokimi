@@ -896,6 +896,22 @@ def test_an_overlay_cell_is_identified_by_the_overlay_it_keeps(tmp_path):
     check_batch_executions(batch, [options(claude)])  # a plain cell beside an overlay cell of one profile
 
 
+def test_a_batch_directory_that_cannot_be_listed_is_refused_not_read_as_holding_no_cell(tmp_path):
+    """#1507: the cells of another execution are not hidden by a batch directory at mode 111."""
+    from dokimi.repos.batch_ledger import ExecutionMismatch, check_batch_executions
+    from tests.unlistable_dir import unlistable
+
+    batch = tmp_path / "batch"
+    (batch / "cell1").mkdir(parents=True)
+    (batch / "cell1" / "result.json").write_text(json.dumps({"execution": {"id": "other"}}), encoding="utf-8")
+    with pytest.raises(ExecutionMismatch, match="holds cells of another execution"):
+        check_batch_executions(batch, {"mine"})
+    with unlistable(batch), pytest.raises(ExecutionMismatch) as err:
+        check_batch_executions(batch, {"mine"})
+    assert f"cannot list {batch}: Permission denied" in str(err.value) and "holds cells" not in str(err.value)
+    check_batch_executions(tmp_path / "missing", {"mine"})  # no directory, no cell
+
+
 def test_overlay_report_leaves_a_load_of_a_foreign_target_with_an_own_alias_unattributed():
     records = [{"file": "AGENTS.codex.md", "scenario": "cwd=.", "class": "loaded"}]
     report = overlay_report(records, "claude", {"AGENTS.codex.md": ("AGENTS.claude.md",)})

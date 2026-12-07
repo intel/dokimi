@@ -32,7 +32,7 @@ def _looks_like_json(path: str, text: str) -> bool:
 
 def _check_json_unicode(path: str, data: object) -> None:
     try:
-        json.dumps(data, ensure_ascii=False).encode("utf-8")
+        json.dumps(data, ensure_ascii=False).encode("utf-8", errors="strict")
     except UnicodeEncodeError as exc:
         raise InputError(f"{path}: JSON contains an unpaired Unicode surrogate") from exc
 
