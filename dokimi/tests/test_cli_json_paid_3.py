@@ -147,6 +147,17 @@ def test_skill_reach_an_unpriced_run_json_leaves_the_spend_unknown(monkeypatch, 
     assert code == 0 and doc["cost"]["priced"] is False and doc["cost"]["calls"] == 2
 
 
+def test_skill_reach_json_keeps_the_priced_subtotal_on_timeout(monkeypatch, capsys, skill_run):
+    payload = _skill_payload(cost=None)
+    payload["scenarios"][0]["cost_usd"] = 0.02
+    payload["scenarios"][1]["error"] = "timed out"
+    skill_run["payload"] = payload
+    code, doc = _cli(monkeypatch, capsys, *SKILL_REACH, "--json")
+
+    assert code == 1 and doc["cost"]["calls"] == 2
+    assert doc["cost"]["spent_usd"] == pytest.approx(0.02) and doc["cost"]["priced"] is False
+
+
 # tasks run
 
 def _task_output(*, results: list[dict[str, Any]], cost: float | None) -> dict[str, Any]:

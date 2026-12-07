@@ -120,10 +120,13 @@ def _emit_result(args: argparse.Namespace, payload: dict | None, path: Path | No
     if payload is None:
         cost = cli_output.cost_of(spent_usd=None, priced=False)
     else:
-        errored = sum(1 for s in payload["scenarios"] if s["error"])
+        scenarios = payload["scenarios"]
+        errored = sum(1 for s in scenarios if s["error"])
         if errored and reason is None:
             reason = f"{errored} scenario(s) errored"
-        cost = cli_output.cost_of(spent_usd=payload["summary"]["cost_usd"], calls=len(payload["scenarios"]))
+        total = payload["summary"]["cost_usd"]
+        spend = sum(row.get("cost_usd") or 0.0 for row in scenarios) if total is None else total
+        cost = cli_output.cost_of(spent_usd=spend, calls=len(scenarios), priced=total is not None)
     if args.json:
         cli_output.emit_leaf(
             SKILL_REACH_KIND, payload, status="failed" if reason is not None else "complete",
