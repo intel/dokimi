@@ -107,7 +107,7 @@ def _tree_read_exit_code(exc: Exception) -> int:
     from dokimi.repos.source import SourceArgumentError
 
     git_failure = isinstance(exc, SourceError) and not isinstance(exc, SourceArgumentError)
-    return 1 if git_failure else EXIT_USAGE
+    return EXIT_FAILURE if git_failure else EXIT_USAGE
 
 
 def _refuse_tree_read(exc: Exception) -> NoReturn:
