@@ -11,6 +11,8 @@ import tempfile
 from collections.abc import Iterator
 from pathlib import Path, PurePosixPath
 
+from .container import ContainerError
+
 
 @contextlib.contextmanager
 def restored(workspace: Path, rels: list[str]) -> Iterator[list[str]]:
@@ -22,20 +24,40 @@ def restored(workspace: Path, rels: list[str]) -> Iterator[list[str]]:
     saved: dict[str, Path] = {}  # rel -> where the agent's own copy waits while the grade runs
     made: list[Path] = []  # the directories on the way that the staging creates
     staged: list[str] = []
-    tmp = Path(tempfile.mkdtemp(prefix="dokimi-hidden-"))
     try:
-        _set_aside(workspace, rels, tmp, saved, made)
-        yield staged
-    finally:
+        # A sibling of the run stays outside its grading mount and on the same file system.
+        tmp = Path(tempfile.mkdtemp(prefix="dokimi-hidden-", dir=workspace.parent.parent.resolve()))
+    except OSError as exc:
+        raise ContainerError(f"cannot create a hidden-file backup for {workspace}: {exc}") from exc
+    primary: BaseException | None = None
+    try:
         try:
-            errors = _put_back(workspace, staged, saved, made)
-        finally:
-            retained = any(os.path.lexists(p) for p in saved.values())
-            if not retained:
-                shutil.rmtree(tmp)
-        if errors:
-            backup = f" (saved originals under {tmp})" if retained else ""
-            raise OSError(f"cannot restore hidden files{backup}:\n" + "\n".join(errors))
+            _set_aside(workspace, rels, tmp, saved, made)
+        except OSError as exc:
+            raise ContainerError(f"cannot set aside hidden files from {workspace}: {exc}") from exc
+        yield staged
+    except BaseException as exc:
+        primary = exc
+        raise
+    finally:
+        _finish_restore(workspace, tmp, staged, saved, made, primary)
+
+
+def _finish_restore(workspace: Path, tmp: Path, staged: list[str], saved: dict[str, Path],
+                    made: list[Path], primary: BaseException | None) -> None:
+    errors = _put_back(workspace, staged, saved, made)
+    retained = any(os.path.lexists(p) for p in saved.values())
+    try:
+        if not retained:
+            shutil.rmtree(tmp)
+    except OSError as exc:
+        errors.append(f"cannot remove backup directory {tmp}: {exc}")
+    if errors:
+        backup = f" (saved originals under {tmp})" if retained else ""
+        message = f"cannot restore hidden files{backup}:\n" + "\n".join(errors)
+        if primary is None:
+            raise ContainerError(message)
+        primary.add_note(message)
 
 
 def _set_aside(workspace: Path, rels: list[str], tmp: Path, saved: dict[str, Path], made: list[Path]) -> None:
@@ -47,8 +69,8 @@ def _set_aside(workspace: Path, rels: list[str], tmp: Path, saved: dict[str, Pat
                 dest.is_symlink() or dest.is_file()):
             kept = tmp / rel
             kept.parent.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(dest), str(kept))  # a copy that fails leaves the agent's file where it was
-            saved[rel] = kept  # recorded only once the move is done, so a partial copy is never put back
+            dest.rename(kept)
+            saved[rel] = kept
 
 
 def _put_back(workspace: Path, staged: list[str], saved: dict[str, Path], made: list[Path]) -> list[str]:
@@ -64,7 +86,7 @@ def _put_back(workspace: Path, staged: list[str], saved: dict[str, Path], made: 
             else:
                 dest.unlink(missing_ok=True)
             if kept is not None:
-                shutil.move(str(kept), str(dest))
+                kept.rename(dest)
         except OSError as exc:
             errors.append(f"{rel}: {exc}")
     for d in reversed(made):

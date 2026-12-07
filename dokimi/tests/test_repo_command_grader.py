@@ -21,6 +21,7 @@ from dokimi.repos.graders import command, hidden_tests, main
 from dokimi.repos.grading import EvalContext, _apply_reference, _run_hidden_tests, _stashed, _Steps, run_entry
 from dokimi.repos.grading import _run_commands as _staged_commands
 from dokimi.repos.manifest import parse_manifest
+from dokimi.repos.selfcheck import run_check
 from dokimi.repos.workspace import Task
 from repo_eval_fixture import FakeRunner, write
 
@@ -594,6 +595,78 @@ def test_the_workspace_is_as_the_agent_left_it_once_the_hidden_files_are_graded(
     assert not (rd / "workspace/deep").exists()  # and so are the directories the staging made
 
 
+@pytest.mark.parametrize("agent", [{}, {"tests/test_a.py": "agent's own\n"}])
+def test_a_staged_link_is_cleared_and_its_backup_removed(tmp_path, monkeypatch, agent):
+    elsewhere = tmp_path / "system-temp"
+    elsewhere.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(elsewhere))
+    outside = tmp_path / "outside"
+    write(outside, "keep.txt", "keep\n")
+    rd = _agent_run(tmp_path, agent)
+    staged = rd / "workspace/tests/test_a.py"
+    task = _hidden_task(tmp_path, hidden_files=["tests/test_a.py"])
+    runner = FakeRunner()
+
+    def replace_link(*args, **kwargs):
+        staged.unlink()
+        staged.symlink_to(outside, target_is_directory=True)
+        return ContainerResult(returncode=0, timed_out=False, wall_s=0)
+
+    monkeypatch.setattr(runner, "_host_process", replace_link)
+    with _staged_commands(_ctx(tmp_path, runner), task, rd, "none", [Mount(rd, RUN_DIR)], None):
+        backup, = rd.parent.glob("dokimi-hidden-*")
+        assert not list(elsewhere.iterdir())
+        if agent:
+            assert (backup / "tests/test_a.py").read_text() == agent["tests/test_a.py"]
+
+    assert _tree(rd / "workspace") == agent
+    assert not staged.is_symlink()
+    assert _tree(outside) == {"keep.txt": "keep\n"}
+    assert not backup.exists()
+
+
+@pytest.mark.parametrize("primary_error", [False, True])
+def test_check_records_a_restore_failure_and_the_grading_error(tmp_path, monkeypatch, primary_error):
+    from dokimi.repos import selfcheck
+
+    task = _hidden_task(tmp_path, hidden_files=["tests/test_a.py"])
+    runner = FakeRunner()
+    original_run = runner.run
+    work = tmp_path / "check"
+
+    def prepare(ctx, task, rd):
+        write(rd, "workspace/tests/test_a.py", "agent's own\n")
+        (rd / "task.json").write_text(json.dumps(task.raw))
+
+    def grade(spec, **kwargs):
+        result = original_run(spec, **kwargs)
+        if spec.survives_halt and "-I" in spec.argv and "grade" in spec.argv:
+            tests = work / "t__null/workspace/tests"
+            if tests.is_dir():
+                shutil.rmtree(tests)
+                tests.write_text("no longer a directory")
+                if primary_error:
+                    raise ContainerError("grade container died")
+        return result
+
+    monkeypatch.setattr(selfcheck, "_prepare", prepare)
+    monkeypatch.setattr(selfcheck, "_oracle_applies", lambda task: False)
+    monkeypatch.setattr(selfcheck, "probe_host", lambda *args: {})
+    monkeypatch.setattr(runner, "run", grade)
+
+    result, = run_check(_ctx(tmp_path, runner), [task], work, jobs=2)
+
+    assert result["verdict"] == "broken"
+    problem, = result["problems"]
+    if primary_error:
+        assert problem.startswith("null: grade container died\n")
+    assert "cannot restore hidden files" in problem
+    backup, = work.glob("dokimi-hidden-*")
+    assert str(backup) in problem
+    assert (backup / "tests/test_a.py").read_text() == "agent's own\n"
+    assert json.loads((work / "check.json").read_text())["tasks"] == [result]
+
+
 def test_a_regrade_of_the_same_run_gives_the_same_verdict_and_leaves_the_same_tree(tmp_path):
     task = _hidden_task(tmp_path, hidden_files=["tests/test_a.py"], regression=[
         {"name": "reg", "argv": [PY, "-c", "import sys; sys.exit(0)"]}])
@@ -676,7 +749,7 @@ def test_a_link_inserted_during_grading_preserves_outside_files_and_the_backup(t
     write(task.dir, "hidden/other/test_b.py", "staged\n")
     write(task.dir, "hidden/tests/created/test_c.py", "staged\n")
 
-    with pytest.raises(OSError, match="symbolic link") as error:
+    with pytest.raises(ContainerError, match="symbolic link") as error:
         _run_commands(_ctx(tmp_path, FakeRunner()), task, rd, "none", [Mount(rd.resolve(), RUN_DIR)], None)
 
     assert (outside / (prefix + "test_a.py")).read_text() == "outside\n"

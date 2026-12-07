@@ -916,7 +916,8 @@ the grader, which reads that record and the JUnit report at `{out}`
 (`hidden-tests.xml`). The agent's copy of each hidden path returns after grading, and paths that were
 absent are removed, so a regrade of the run reads the same hidden paths. Restoration recreates
 missing parent directories for saved files. If a parent link or another error prevents restoration,
-the grade reports a backup directory with the unrestored originals at their workspace-relative paths.
+the grade fails and reports a backup directory beside the run with the unrestored originals at their
+workspace-relative paths. If grading already failed, its error comes before the restoration error.
 Files the grader's commands write elsewhere in the workspace (a build cache, for one) stay in place.
 A test case with a `failure` element failed, one with `error` errored,
 one with `skipped` was skipped, and any other passed. No report, an unreadable one, one over 64 MB,
