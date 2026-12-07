@@ -95,10 +95,10 @@ def test_generate_exits_2_when_the_output_cannot_be_written(tmp_path, monkeypatc
     topics = tmp_path / "topics.json"
     topics.write_text("[]", encoding="utf-8")
     out = _unwritable_outputs(tmp_path)[which]
-    monkeypatch.setattr("dokimi.commands.answers._load_runtime_config", dict)
+    monkeypatch.setattr("dokimi.commands._shared.load_runtime_config", dict)
     monkeypatch.setattr("dokimi.questions.QuestionGenerator", _FakeGenerator)
     assert _generate(monkeypatch, "--personas", str(personas), "--topics", str(topics),
-                     "--output", str(out)) == 2
+                     "--out", str(out)) == 2
     err = capsys.readouterr().err
     assert err.startswith("Error: cannot write ") and str(out) in err
 
@@ -116,7 +116,7 @@ def test_generate_completes_when_a_config_section_is_empty(tmp_path, monkeypatch
     monkeypatch.setattr("dokimi.questions.QuestionGenerator", _FakeGenerator)
     monkeypatch.setattr("sys.argv", ["dokimi", "eval", "questions", "generate", "--product", "p",
                                      "--personas", str(personas), "--topics", str(topics),
-                                     "--output", str(out)])
+                                     "--out", str(out)])
     cli.main()
     assert out.exists()
     assert "Saved 1 questions" in capsys.readouterr().out
@@ -141,10 +141,10 @@ def test_generate_exits_1_when_the_generated_set_fails_validation(tmp_path, monk
     topics = tmp_path / "topics.json"
     topics.write_text("[]", encoding="utf-8")
     out = tmp_path / "o.json"
-    monkeypatch.setattr("dokimi.commands.answers._load_runtime_config", dict)
+    monkeypatch.setattr("dokimi.commands._shared.load_runtime_config", dict)
     monkeypatch.setattr("dokimi.questions.QuestionGenerator", _BogusGenerator)
     assert _generate(monkeypatch, "--personas", str(personas), "--topics", str(topics),
-                     "--output", str(out)) == 1
+                     "--out", str(out)) == 1
     err = capsys.readouterr().err
     assert err.startswith("Error: ") and "Traceback" not in err
     assert not out.exists()
@@ -158,13 +158,13 @@ def test_generate_records_the_product_so_runs_list_finds_the_set(tmp_path, monke
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("DOKIMI_RUNS_DIR", raising=False)
-    monkeypatch.setattr("dokimi.commands.answers._load_runtime_config", dict)
+    monkeypatch.setattr("dokimi.commands._shared.load_runtime_config", dict)
     (tmp_path / "personas.json").write_text(json.dumps(GOOD_PERSONAS), encoding="utf-8")
     (tmp_path / "topics.json").write_text('["parallel_for"]', encoding="utf-8")
     llm = Mock(invoke=Mock(return_value=Mock(content='["How does parallel_for split a range?"]')))
     monkeypatch.setattr("sys.argv", [
         "dokimi", "eval", "questions", "generate", "--product", "oneTBB", "--personas", "personas.json",
-        "--topics", "topics.json", "--model", "gen-m", "--output", "results/r1/questions/oneTBB.json"])
+        "--topics", "topics.json", "--model", "gen-m", "--out", "results/r1/questions/oneTBB.json"])
     with patch("dokimi.questions.llm_gen.Invoker", Mock(return_value=llm)):
         cli.main()
     capsys.readouterr()
@@ -180,11 +180,11 @@ def test_generate_records_the_product_so_runs_list_finds_the_set(tmp_path, monke
 def test_generate_exits_2_when_a_local_doc_source_path_is_missing(tmp_path, monkeypatch, capsys, scheme):
     """#1086: `--doc-source local:<missing>` and `okf:<missing>` are input errors naming the path, before any generation."""
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr("dokimi.commands.answers._load_runtime_config", dict)
+    monkeypatch.setattr("dokimi.commands._shared.load_runtime_config", dict)
     (tmp_path / "personas.json").write_text('{"personas": []}', encoding="utf-8")
     missing = tmp_path / "missing"
     assert _generate(monkeypatch, "--personas", "personas.json", "--doc-source", f"{scheme}:{missing}",
-                     "--output", "out.json") == 2
+                     "--out", "out.json") == 2
     err = capsys.readouterr().err
     assert err.startswith("Error: ") and str(missing) in err
     assert not (tmp_path / "out.json").exists()
@@ -196,11 +196,11 @@ def test_generate_accepts_an_existing_local_doc_source(tmp_path, monkeypatch, ca
     docs.mkdir()
     (docs / "index.md").write_text("# parallel_for\nUse tbb::parallel_for.", encoding="utf-8")
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr("dokimi.commands.answers._load_runtime_config", dict)
+    monkeypatch.setattr("dokimi.commands._shared.load_runtime_config", dict)
     (tmp_path / "personas.json").write_text('{"personas": []}', encoding="utf-8")
     monkeypatch.setattr("sys.argv", ["dokimi", "eval", "questions", "generate", "--product", "oneTBB",
                                      "--personas", "personas.json", "--doc-source", f"local:{docs}",
-                                     "--output", "out.json"])
+                                     "--out", "out.json"])
     cli.main()
     assert "Error" not in capsys.readouterr().err
 
@@ -208,10 +208,10 @@ def test_generate_accepts_an_existing_local_doc_source(tmp_path, monkeypatch, ca
 def test_generate_exits_2_when_a_local_doc_source_name_is_too_long(tmp_path, monkeypatch, capsys):
     """#1086: a filename past NAME_MAX is a missing path, an input error and not a traceback."""
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr("dokimi.commands.answers._load_runtime_config", dict)
+    monkeypatch.setattr("dokimi.commands._shared.load_runtime_config", dict)
     (tmp_path / "personas.json").write_text('{"personas": []}', encoding="utf-8")
     assert _generate(monkeypatch, "--personas", "personas.json", "--doc-source", f"local:{'0' * 256}",
-                     "--output", "out.json") == 2
+                     "--out", "out.json") == 2
     assert capsys.readouterr().err.startswith("Error: ")
 
 
@@ -220,7 +220,7 @@ def test_require_local_doc_source_reports_a_permission_error_as_unreadable(monke
     from pathlib import Path
 
     from dokimi.mcp.factory import require_local_doc_source
-    from dokimi.utils import InputError
+    from dokimi.files import InputError
 
     def denied(self):
         raise PermissionError(13, "Permission denied", str(self))
@@ -237,7 +237,7 @@ def test_require_local_doc_source_reports_a_denied_directory_when_exists_answers
     from pathlib import Path
 
     from dokimi.mcp.factory import require_local_doc_source
-    from dokimi.utils import InputError
+    from dokimi.files import InputError
 
     restricted = tmp_path / "restricted"
     (restricted / "docs").mkdir(parents=True)
@@ -293,7 +293,7 @@ def test_require_local_doc_source_reports_an_existing_unreadable_file_as_unreada
     import os
 
     from dokimi.mcp.factory import require_local_doc_source
-    from dokimi.utils import InputError
+    from dokimi.files import InputError
 
     doc = tmp_path / "docs.md"
     doc.write_text("# docs\n")
@@ -312,7 +312,7 @@ def test_require_local_doc_source_reports_a_directory_without_search_permission_
     import os
 
     from dokimi.mcp.factory import require_local_doc_source
-    from dokimi.utils import InputError
+    from dokimi.files import InputError
 
     docs = tmp_path / "docs"
     docs.mkdir()

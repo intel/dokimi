@@ -29,6 +29,7 @@ from pathlib import Path
 
 import yaml
 
+from dokimi.digest_entries import listed_entries
 from dokimi.metrics.exploration import ReferenceLocations, normalize_path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -120,7 +121,7 @@ def _read_task_yaml(path: Path) -> dict:
     return data
 
 
-def _task_from_data(
+def task_from_data(
     data: dict, path: Path, default_repo_root: Path | None = None
 ) -> ExploreTask:
     missing = [k for k in ("id", "query", "references") if k not in data]
@@ -180,7 +181,7 @@ def load_explore_task(
     """
     candidate = Path(ref)
     if candidate.is_file():
-        return _task_from_data(_read_task_yaml(candidate), candidate, default_repo_root)
+        return task_from_data(_read_task_yaml(candidate), candidate, default_repo_root)
 
     root = _tasks_root(root)
     files = _task_files(root)
@@ -191,11 +192,11 @@ def load_explore_task(
         raise ValueError(f"Ambiguous explore task id {ref!r} matches multiple files: {paths}")
     if id_matches:
         path, data = id_matches[0]
-        return _task_from_data(data, path, default_repo_root)
+        return task_from_data(data, path, default_repo_root)
     # Fall back to filename stem only when no task declares this id.
     for path, data in loaded:
         if path.stem == ref:
-            return _task_from_data(data, path, default_repo_root)
+            return task_from_data(data, path, default_repo_root)
     raise FileNotFoundError(f"Explore task not found: {ref!r} under {root}")
 
 
@@ -210,7 +211,7 @@ def discover_explore_tasks(
     root = _tasks_root(root)
     tasks = []
     for path in _task_files(root):
-        tasks.append(_task_from_data(_read_task_yaml(path), path, default_repo_root))
+        tasks.append(task_from_data(_read_task_yaml(path), path, default_repo_root))
     by_id: dict[str, list[Path]] = {}
     for t in tasks:
         by_id.setdefault(t.id, []).append(t.path)
@@ -224,4 +225,8 @@ def discover_explore_tasks(
 def _task_files(root: Path) -> list[Path]:
     if not root.is_dir():
         return []
-    return sorted(p for p in root.rglob("*.yaml") if p.is_file())
+    try:
+        entries = listed_entries(root)
+    except OSError as exc:  # a directory that cannot be listed: its tasks would be missing, not reported
+        raise ValueError(f"cannot list the explore tasks under {root}: {exc}") from exc
+    return sorted(p for p in entries if p.match("*.yaml") and p.is_file())

@@ -9,7 +9,11 @@
 - ``hidden-unicode`` (warn): a bidi control, a Unicode tag character, or a stray zero-width character.
   Each is reported with its line and codepoint. Exempt: a zero-width joiner (U+200C, U+200D) next to an
   emoji (U+2600 to U+27BF, U+1F000 to U+1FAFF) or in Arabic and Indic script (U+0600 to U+0DFF), and a byte
-  order mark at the start of a file.
+  order mark at the start of a file. A line with more than :data:`FILLERS_PER_LINE` blank fillers that are
+  exempt beside Greek or Hangul reports all of them.
+
+A hidden character that a double-quoted front matter value only holds after YAML decoding (``"\\u202e"``) is reported
+too, with the key it sits at (#1334).
 
 Scanned: ``SKILL.md`` and the text files beside it (``.md``, ``.py``, ``.json``, ``.bash``, ``.html``, ``.csv`` and the other
 suffixes of :data:`TEXT_SUFFIXES`) in the skill
@@ -29,10 +33,13 @@ import tomllib
 import unicodedata
 from pathlib import Path
 
+import yaml
+
 from dokimi.skills import Skill
 from dokimi.skills.loader import VENDORED_DIR_NAMES
 
-from .lookalikes import readings
+from .lookalikes import fold, readings
+from .unlisted import recorder
 
 DATA_FILE = Path(__file__).with_name("legacy_models.toml")
 TEXT_SUFFIXES = frozenset(
@@ -43,6 +50,7 @@ TEXT_SUFFIXES = frozenset(
 )
 MAX_BYTES = 1 << 20  # a bundled file over a megabyte is data, not instructions the model reads
 REPORT_PER_FILE = 5  # hidden characters named per file; the rest are counted
+FILLERS_PER_LINE = 3  # exempt U+034F, U+115F or U+1160 fillers a line may hold; more than that carries hidden bits (#1274)
 
 BIDI_CONTROLS = frozenset(range(0x202A, 0x202F)) | frozenset(range(0x2066, 0x206A))
 BIDI_MARKS = frozenset({0x200E, 0x200F, 0x061C})  # LRM, RLM, ALM: reported unless a right-to-left letter is beside them
@@ -81,11 +89,30 @@ def _legacy_message(where: str, line: int, model_id: str, entry: dict, sources: 
     else:
         state = f"deprecated by {vendor}" + (f", retires {date}" if date else "")
     advice = (
-        f"use {replacement} (the vendor's replacement; check it is still served)"
+        f"if this text calls the model, use {replacement} (the vendor's replacement; check it is still served)"
         if replacement
         else f"the vendor names no replacement (see {sources[vendor]})"
     )
     return f"{where} line {line}: model ID {model_id!r} is {state}; {advice}"
+
+
+# What a Markdown source puts inside an ID without changing what it reads as: a line break after a hyphen (with the
+# quote markers and indentation of the next line) or before one, and backticks closed and reopened between two ID characters (#1298).
+_ID_JOINS = re.compile(r"(?<=-)`*[ \t]*\r?\n[ \t>]*`*(?=[^\s>`])|(?<=[A-Za-z0-9_.])`*[ \t]*\r?\n[ \t>]*`*(?=-[A-Za-z0-9])|(?<=[A-Za-z0-9_.\-])`+(?=[A-Za-z0-9_.\-])")
+
+
+def _joined(text: str) -> tuple[str, list[int]]:
+    """``text`` with those joins removed, and for each of its characters the index in ``text`` it came from."""
+    parts: list[str] = []
+    origin: list[int] = []
+    pos = 0
+    for m in _ID_JOINS.finditer(text):
+        parts.append(text[pos : m.start()])
+        origin.extend(range(pos, m.start()))
+        pos = m.end()
+    parts.append(text[pos:])
+    origin.extend(range(pos, len(text)))
+    return "".join(parts), origin
 
 
 def _legacy_hits(where: str, text: str) -> list[Hit]:
@@ -93,19 +120,48 @@ def _legacy_hits(where: str, text: str) -> list[Hit]:
     pattern, by_id, sources = _legacy_index()
     hits: list[Hit] = []
     seen: set[str] = set()
-    # Every reading has the length of the text, so the line is the line of the original.
-    found = [m for reading in readings(text) for m in pattern.finditer(reading)]
+    # Every reading but the joined one has the length of the text, so the line is the line of the original.
+    found = [(m.start(), m.end(), m.group()) for reading in readings(text) for m in pattern.finditer(reading)]
+    # Each reading again with the joins removed, its matches mapped back to the text; one counts only where the
+    # letters-folded text (superscripts kept) ends the ID too: ``gpt-\n4.１`` is gpt-4.1, not gpt-4 (#1298).
+    folded = fold(text, nfkc="letters")
+    letters, letters_origin = _joined(folded)
+    valid = {(letters_origin[m.start()], letters_origin[m.end() - 1] + 1) for m in pattern.finditer(letters)}
+    # Where a join was removed, the ID goes on: an earlier match that ends there and is not valid is a piece
+    # (``gpt-4``.1`` reads gpt-4.1, not gpt-4).
+    join_at = {a + 1 for a, b in zip(letters_origin, letters_origin[1:], strict=False) if b != a + 1}
+    # The pattern also looks one character past the ID (``.`` then a letter), so a join just after that dot counts.
+    # Likewise where a join was removed just before it: ``prefix``gpt-4`` is one token, not gpt-4.
+    join_to = {b for a, b in zip(letters_origin, letters_origin[1:], strict=False) if b != a + 1}
+    # A line break that continues with a dash (``gpt-4\n-v`` reads gpt-4-v) cuts the ID short only where a different listed
+    # ID overlaps it (``gpt-4\n-turbo``); any other join cuts it, as ``gpt-4``.1`` reads gpt-4.1.
+    dash_at = {a + 1 for a, b in zip(letters_origin, letters_origin[1:], strict=False) if b != a + 1 and folded[b] == "-" and "\n" in text[a + 1 : b]}
+
+    def _cut(span: tuple[int, int, str]) -> bool:
+        if span[0] in join_to:
+            return True
+        if span[1] not in join_at and span[1] + 1 not in join_at:
+            return False
+        if span[1] in dash_at:
+            return any(v != span[:2] and v[0] < span[1] and span[0] < v[1] for v in valid)
+        return True
+
+    found = [span for span in found if not _cut(span) or span[:2] in valid]
+    for reading in readings(text):
+        joined, origin = _joined(reading)
+        if len(joined) != len(text):
+            spans = [(origin[m.start()], origin[m.end() - 1] + 1, m.group()) for m in pattern.finditer(joined)]
+            found += [span for span in spans if span[:2] in valid]
     end = 0
     # First occurrence first, whichever reading found it; of matches at one place the longest, and none inside it.
-    for match in sorted(found, key=lambda m: (m.start(), -m.end())):
-        if match.start() < end:
+    for start, stop, model_id in sorted(found, key=lambda m: (m[0], -m[1])):
+        if start < end:
             continue
-        end = match.end()
-        model_id = match.group()
+        end = stop
         if model_id in seen:
             continue
         seen.add(model_id)
-        line = text.count("\n", 0, match.start()) + 1
+        line = text.count("\n", 0, start) + 1
         message = _legacy_message(where, line, model_id, by_id[model_id], sources)
         hits.append(("legacy-model-id", message))
     return hits
@@ -162,17 +218,29 @@ def _is_hangul(cp: int) -> bool:
     return 0x1100 <= cp <= 0x11FF or 0x3130 <= cp <= 0x318F or 0xA960 <= cp <= 0xA97F or 0xAC00 <= cp <= 0xD7FF or 0xFFA0 <= cp <= 0xFFDC
 
 
-def _filler_exempt(text: str, index: int) -> bool:
+def _braille_runs(text: str) -> dict[int, tuple[int, int]]:
+    """Index of each U+2800 -> ``(start, end)`` of the run of U+2800 it is in, found in one pass."""
+    runs: dict[int, tuple[int, int]] = {}
+    i = 0
+    while i < len(text):
+        if text[i] != "\u2800":
+            i += 1
+            continue
+        j = i
+        while j < len(text) and text[j] == "\u2800":
+            j += 1
+        runs.update(dict.fromkeys(range(i, j), (i, j)))
+        i = j
+    return runs
+
+
+def _filler_exempt(text: str, index: int, runs: dict[int, tuple[int, int]] | None = None) -> bool:
     """U+034F, U+115F, U+1160 and U+2800 are text in Greek or other non-ASCII script, Hangul and Braille."""
     cp = ord(text[index])
     near = [ord(text[j]) for j in (index - 1, index + 1) if 0 <= j < len(text) and ord(text[j]) not in BLANK_FILLERS]
     if cp == 0x2800:  # a run of blank patterns is Braille when a pattern borders it
-        for step in (-1, 1):
-            j = index + step
-            while 0 <= j < len(text) and text[j] == "\u2800":
-                j += step
-            if 0 <= j < len(text):
-                near.append(ord(text[j]))
+        start, end = (runs or _braille_runs(text))[index]
+        near += [ord(text[j]) for j in (start - 1, end) if 0 <= j < len(text)]
     if cp in (0x115F, 0x1160):
         return any(_is_hangul(n) for n in near)
     if cp == 0x2800:
@@ -182,14 +250,14 @@ def _filler_exempt(text: str, index: int) -> bool:
     return False
 
 
-def _is_hidden(text: str, index: int, bidi_exempt: set[int]) -> bool:
+def _is_hidden(text: str, index: int, bidi_exempt: set[int], runs: dict[int, tuple[int, int]]) -> bool:
     cp = ord(text[index])
     if cp == SOFT_HYPHEN or cp in INVISIBLE_FORMAT:
         return True
     if cp in VARIATION_SELECTORS:
         return _selector_stray(text, index)
     if cp in BLANK_FILLERS:
-        return not _filler_exempt(text, index)
+        return not _filler_exempt(text, index, runs)
     if cp in BIDI_MARKS:
         return index not in bidi_exempt
     if cp in BIDI_CONTROLS or cp in TAG_CHARACTERS:
@@ -203,9 +271,27 @@ def _is_hidden(text: str, index: int, bidi_exempt: set[int]) -> bool:
     return False
 
 
-def _hidden_hits(where: str, text: str) -> list[Hit]:
+def _hidden_indices(text: str) -> list[int]:
+    """Indexes of the hidden characters of ``text``: each hidden one, and every filler of a line that holds
+    more than :data:`FILLERS_PER_LINE` exempt ones."""
     bidi_exempt = _bidi_mark_exempt(text)
-    found = [i for i in range(len(text)) if _is_hidden(text, i, bidi_exempt)]
+    runs = _braille_runs(text)
+    found = [i for i in range(len(text)) if _is_hidden(text, i, bidi_exempt, runs)]
+    kept: dict[int, list[int]] = {}  # line number -> fillers exempt as script text (not Braille: a run of blanks is normal)
+    line_no = 0
+    for i, ch in enumerate(text):
+        if ch == "\n":
+            line_no += 1
+        elif ord(ch) in (0x034F, 0x115F, 0x1160) and _filler_exempt(text, i):
+            kept.setdefault(line_no, []).append(i)
+    return sorted(found + [i for run in kept.values() if len(run) > FILLERS_PER_LINE for i in run])
+
+
+def _hidden_hits(where: str, text: str, decoded: list[tuple[str, str]] | None = None) -> list[Hit]:
+    """The hidden characters of ``text``, then the ``(key, character)`` pairs its front matter only holds once
+    decoded: five per file are named, literal ones first, and one count covers the rest (#1341)."""
+    found = _hidden_indices(text)
+    decoded = decoded or []
     hits: list[Hit] = []
     for index in found[:REPORT_PER_FILE]:
         ch = text[index]
@@ -217,11 +303,176 @@ def _hidden_hits(where: str, text: str) -> list[Hit]:
                 f"{where} line {line}: U+{ord(ch):04X} {name} can hide text from a reader; remove it",
             )
         )
-    if len(found) > REPORT_PER_FILE:
+    for path, ch in decoded[: REPORT_PER_FILE - len(hits)]:
+        name = unicodedata.name(ch, "unnamed")
         hits.append(
-            ("hidden-unicode", f"{where}: {len(found) - REPORT_PER_FILE} more hidden characters not listed")
+            (
+                "hidden-unicode",
+                f"SKILL.md front matter {_printable(path)}: U+{ord(ch):04X} {name} written as an escape can hide text "
+                "from a reader; remove it",
+            )
         )
+    rest = len(found) + len(decoded) - len(hits)
+    if rest:
+        label = where if len(found) > REPORT_PER_FILE else "SKILL.md front matter"  # the place of what is not listed
+        hits.append(("hidden-unicode", f"{label}: {rest} more hidden characters not listed"))
     return hits
+
+
+def _front_matter_source(text: str) -> str:
+    """The lines between the opening and closing ``---`` of ``text``, as the loader reads them."""
+    lines = text.lstrip("\ufeff").splitlines()
+    if not lines or lines[0].rstrip() != "---":
+        return ""
+    for end in range(1, len(lines)):
+        if lines[end].strip() == "---":
+            return "\n".join(lines[1:end])
+    return ""
+
+
+def _scalar_nodes(node: yaml.Node, path: str = "", seen: set[int] | None = None):
+    """Each scalar node of a composed front matter, keys included, once, with the key path it sits at.
+
+    An alias gives the same node again; it is visited once, so one that holds itself ends the walk.
+    """
+    seen = set() if seen is None else seen
+    if id(node) in seen:
+        return
+    seen.add(id(node))
+    if isinstance(node, yaml.ScalarNode):
+        yield path, node
+    elif isinstance(node, yaml.MappingNode):
+        for key, value in node.value:
+            name = f"{path}.{key.value}" if path else str(getattr(key, "value", ""))
+            yield from _scalar_nodes(key, name, seen)
+            yield from _scalar_nodes(value, name, seen)
+    elif isinstance(node, yaml.SequenceNode):
+        for i, value in enumerate(node.value):
+            yield from _scalar_nodes(value, f"{path}[{i}]", seen)
+
+
+_SIMPLE_ESCAPES = {
+    "0": "\0", "a": "\a", "b": "\b", "t": "\t", "\t": "\t", "n": "\n", "v": "\v", "f": "\f", "r": "\r",
+    "e": "\x1b", " ": " ", '"': '"', "/": "/", "\\": "\\", "N": "\x85", "_": "\xa0", "L": "\u2028", "P": "\u2029",
+}  # fmt: skip
+_HEX_ESCAPES = {"x": 2, "u": 4, "U": 8}
+
+
+def _quoted_content(source: str, node: yaml.ScalarNode) -> str:
+    """The text between the quotes of a double-quoted scalar. What stands before the opening quote (an anchor,
+    a tag, a comment) is not the value's source."""
+    span = source[node.start_mark.index : node.end_mark.index]
+    close = len(span) - 1
+    i = close - 1
+    while i >= 0:
+        if span[i] != '"':
+            i -= 1
+            continue
+        j = i
+        while j > 0 and span[j - 1] == "\\":  # the run of backslashes right before this quote
+            j -= 1
+        if (i - j) % 2 == 0:
+            break
+        i = j - 1
+    return span[i + 1 : close]
+
+
+def _decode_escape(content: str, i: int) -> tuple[str, int] | None:
+    """The character the escape at ``content[i]`` writes and where the text goes on; ``None`` for an escape
+    it does not read."""
+    kind = content[i + 1]
+    if kind in _HEX_ESCAPES:
+        width = _HEX_ESCAPES[kind]
+        try:
+            return chr(int(content[i + 2 : i + 2 + width], 16)), i + 2 + width
+        except (ValueError, OverflowError):
+            return None
+    return (_SIMPLE_ESCAPES[kind], i + 2) if kind in _SIMPLE_ESCAPES else None
+
+
+def _fold(content: str, i: int, continued: bool = False) -> tuple[str, int]:
+    """The text a run of white space with line breaks at ``content[i]`` folds into, and where the text goes on.
+    After an escaped line break every break that follows is kept, none is a space."""
+    breaks = 0
+    while i < len(content) and content[i] in " \t\r\n":
+        if content[i] == "\n" or (content[i] == "\r" and content[i + 1 : i + 2] != "\n"):
+            breaks += 1
+        i += 1
+    if continued:
+        return "\n" * breaks, i
+    return (" " if breaks == 1 else "\n" * (breaks - 1)), i
+
+
+def _decode_marked(content: str) -> tuple[str, list[bool]]:
+    """Decode the content of a double-quoted scalar the way YAML does, and say for each decoded character
+    whether an escape wrote it. ``("", [])`` when the escapes are not ones it reads."""
+    out: list[str] = []
+    escaped: list[bool] = []
+    i, n = 0, len(content)
+    while i < n:
+        ch = content[i]
+        if ch == "\\" and i + 1 < n and content[i + 1] in "\r\n":  # a line continuation writes nothing
+            i += 2 + (content[i + 1] == "\r" and content[i + 2 : i + 3] == "\n")
+            folded, i = _fold(content, i, continued=True)
+            out.extend(folded)
+            escaped.extend([False] * len(folded))
+        elif ch == "\\":
+            step = _decode_escape(content, i) if i + 1 < n else None
+            if step is None:
+                return "", []
+            out.append(step[0])
+            escaped.append(True)
+            i = step[1]
+        elif ch in "\r\n":
+            while out and out[-1] in " \t" and not escaped[-1]:
+                out.pop()
+                escaped.pop()
+            folded, i = _fold(content, i)
+            out.extend(folded)
+            escaped.extend([False] * len(folded))
+        else:
+            out.append(ch)
+            escaped.append(False)
+            i += 1
+    return "".join(out), escaped
+
+
+def _escaped_hidden_chars(source: str, node: yaml.ScalarNode) -> list[str]:
+    """The hidden characters of a double-quoted scalar that an escape wrote. A literal one is not among them:
+    :func:`_hidden_hits` reports it."""
+    decoded, escaped = _decode_marked(_quoted_content(source, node))
+    if decoded != node.value:  # an escape or a fold it does not read: nothing to say about this value
+        return []
+    text = "\n" + decoded  # a byte order mark or a selector at the start of a value is not at the start of a file
+    return [decoded[i - 1] for i in _hidden_indices(text) if i > 0 and escaped[i - 1]]
+
+
+def _printable(text: str) -> str:
+    """``text`` with every control and non-ASCII character written as an escape, for a terminal."""
+    return "".join(c if c.isascii() and c.isprintable() else f"\\u{ord(c):04x}" if ord(c) < 0x10000 else f"\\U{ord(c):08x}" for c in text)
+
+
+def _front_matter_found(text: str) -> list[tuple[str, str]]:
+    """``(key, character)`` for each hidden character a front matter string holds only once YAML has decoded it
+    (``"\\u202e"``, #1334).
+
+    Each double-quoted scalar is decoded again with its escapes marked, and only a hidden character an escape
+    wrote is reported: :func:`_hidden_hits` reports a literal one. Front matter that is not valid YAML adds
+    nothing: the loader names that error.
+    """
+    source = _front_matter_source(text)
+    if not source:
+        return []
+    try:
+        root = yaml.compose(source, Loader=yaml.SafeLoader)
+    except (yaml.YAMLError, ValueError, RecursionError):
+        return []
+    found: list[tuple[str, str]] = []
+    if root is not None:
+        for path, node in _scalar_nodes(root):
+            if node.style == '"':  # only a double-quoted scalar decodes escapes; the raw scan reads the rest
+                found += [(path, ch) for ch in _escaped_hidden_chars(source, node)]
+    return found
 
 
 def _holds_skill(folder: Path) -> bool:
@@ -232,11 +483,11 @@ def _holds_skill(folder: Path) -> bool:
         return False
 
 
-def _text_files(skill_dir: Path) -> list[Path]:
+def _text_files(skill_dir: Path, unlisted: list[str] | None = None) -> list[Path]:
     """The text files under ``skill_dir``, in walk order; hidden folders, symlinks, non-regular files and
-    oversize files are left out."""
+    oversize files are left out. A folder that cannot be listed is left out too, and added to *unlisted* (#1209)."""
     found: list[Path] = []
-    for dirpath, dirnames, filenames in os.walk(skill_dir):  # does not descend into symlinked folders
+    for dirpath, dirnames, filenames in os.walk(skill_dir, onerror=recorder(skill_dir, unlisted)):  # not into symlinked folders
         here = Path(dirpath)
         dirnames[:] = sorted(
             d
@@ -257,15 +508,21 @@ def _text_files(skill_dir: Path) -> list[Path]:
     return found
 
 
-def content_findings(skill: Skill, *, at_root: bool = False) -> list[Hit]:
+def content_findings(skill: Skill, *, at_root: bool = False, unlisted: list[str] | None = None) -> list[Hit]:
     """``(code, message)`` for each content check that fails on ``skill``'s ``SKILL.md`` and bundled text files.
 
     ``at_root``: the ``SKILL.md`` sits at the checkout root, so only that file is read (see the module docstring).
+    *unlisted* gets each folder that cannot be listed.
     """
-    skill_dir = skill.path.parent
-    paths = [skill.path]
+    return skill_md_content_findings(skill.path, at_root=at_root, unlisted=unlisted)
+
+
+def skill_md_content_findings(skill_md: Path, *, at_root: bool = False, unlisted: list[str] | None = None) -> list[Hit]:
+    """:func:`content_findings` for a ``SKILL.md`` path, so a skill that did not load is checked too (#1089)."""
+    skill_dir = skill_md.parent
+    paths = [skill_md]
     if not at_root:
-        paths += [p for p in _text_files(skill_dir) if p != skill.path]
+        paths += [p for p in _text_files(skill_dir, unlisted) if p != skill_md]
     hits: list[Hit] = []
     for path in paths:
         try:
@@ -274,5 +531,5 @@ def content_findings(skill: Skill, *, at_root: bool = False) -> list[Hit]:
             continue  # unreadable or not UTF-8: a bundled file is skipped unread, SKILL.md is the loader's
         where = path.relative_to(skill_dir).as_posix()
         hits += _legacy_hits(where, text)
-        hits += _hidden_hits(where, text)
+        hits += _hidden_hits(where, text, _front_matter_found(text) if path == skill_md else None)
     return hits

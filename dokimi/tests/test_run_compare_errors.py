@@ -7,6 +7,7 @@ import json
 import pytest
 
 from dokimi import cli
+from tests import deep_yaml
 
 SNAPSHOT = {"summary": {"docs": 1, "score": 0.5, "coverage": 0.5, "freshness_lite": 0.5, "readability": 0.5}}
 
@@ -61,7 +62,7 @@ def test_compare_exits_2_on_a_bad_snapshot(tmp_path, monkeypatch, capsys, which,
 
 @pytest.mark.parametrize(
     "content",
-    [None, "a: [", "- a\n", "[" * 100000, "thresholds:\n", "thresholds: []\n", "thresholds: {regressions: 3}\n",
+    [None, "a: [", "- a\n", deep_yaml.OPEN, "thresholds:\n", "thresholds: []\n", "thresholds: {regressions: 3}\n",
      "thresholds: {regressions: }\n", "thresholds: {regressions: {score_drop_warn: null}}\n",
      "thresholds: {regressions: {score_drop_warn: [1]}}\n",
      "thresholds: {regressions: {score_drop_warn: .nan}}\n",
@@ -267,3 +268,29 @@ def test_strict_run_exits_2_when_a_band_metric_is_none(tmp_path, monkeypatch, ca
     assert code == 2
     err = capsys.readouterr().err
     assert err.startswith("Error: ") and "coverage" in err and "Traceback" not in err
+
+
+def test_run_refuses_a_nan_soft_floor_before_scoring(tmp_path, monkeypatch, capsys):
+    spec = tmp_path / "spec.yaml"
+    spec.write_text(_STRICT_BANDS.format(condition="coverage_below") +
+                    "future: {soft_gate: {enabled: true, min_score: .nan}}\n", encoding="utf-8")
+
+    def fail_if_run_started(*args, **kwargs):
+        pytest.fail("a bad soft floor should stop the run before discovering documents")
+
+    monkeypatch.setattr("dokimi.runner.run.discover_markdown", fail_if_run_started)
+    code = _main(monkeypatch, "docs", "check", "--root", str(tmp_path), "--spec", str(spec),
+                 "--out", str(tmp_path / "o.json"), "--out-md", str(tmp_path / "o.md"))
+    assert code == 2
+    assert capsys.readouterr().err == f"Error: {spec.resolve()}: future.soft_gate.min_score must be a finite number, got nan\n"
+    assert not (tmp_path / "o.json").exists()
+
+
+def test_strict_run_names_the_file_with_a_bad_hard_floor(tmp_path, monkeypatch, capsys):
+    spec = tmp_path / "spec.yaml"
+    spec.write_text(_STRICT_BANDS.format(condition="coverage_below") +
+                    "future: {hard_gate: {enabled: true, min_score: high}}\n", encoding="utf-8")
+    code = _main(monkeypatch, "docs", "check", "--strict", "--root", str(tmp_path), "--spec", str(spec),
+                 "--out", str(tmp_path / "o.json"), "--out-md", str(tmp_path / "o.md"))
+    assert code == 2
+    assert capsys.readouterr().err == f"Error: {spec.resolve()}: future.hard_gate.min_score must be a number, got 'high'\n"

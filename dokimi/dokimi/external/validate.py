@@ -16,9 +16,10 @@ follow the Agent Skills spec:
 - ``description`` is at most 1024 characters (``error``). A missing or empty
   description is a load error, raised by the loader.
 - The frontmatter is valid YAML (``frontmatter-parse``, ``error``).
-- A frontmatter key that neither the spec nor Claude Code names is a ``warn``
-  (``frontmatter-unknown-key``, see :data:`FRONTMATTER_KEYS`), and so is an ``allowed-tools``
-  name that is no Claude Code tool (``allowed-tools-unknown``). An ``allowed-tools`` that grants
+- A frontmatter key that neither the spec nor Claude Code names is a ``note``
+  (``frontmatter-unknown-key``, see :data:`FRONTMATTER_KEYS`). The spellings ``allowed_tools``
+  and ``allowed-tools`` differ: the former gets a targeted ``warn`` under the same code. An ``allowed-tools``
+  name that is no Claude Code tool is a ``warn`` (``allowed-tools-unknown``). An ``allowed-tools`` that grants
   ``Bash`` for every command (``Bash`` with no pattern, or ``Bash(*)``) is a ``warn``
   (``allowed-tools-unrestricted-bash``); its message names a ``pipe-to-shell`` or
   ``permission-bypass-flag`` hit in the same skill. A body over 500 lines or about
@@ -89,25 +90,26 @@ from typing import Optional, Sequence
 import yaml
 
 from dokimi.skills import Skill
-from dokimi.utils import describe_yaml_error, parse_frontmatter_strict
+from dokimi.frontmatter import describe_yaml_error, parse_frontmatter_strict
 
 from .description_overlap import (NEAR_DUPLICATE_JACCARD, NEAR_DUPLICATE_MIN_SHARED, SIMILAR_JACCARD,
                                   _candidate_pairs, _jaccard, _tokens)
-from .bundle_paths import path_missing
-from .link_files import _file_ref, _link_files
+from .link_files import _link_files
 from .catalog import SkillCatalogEntry, _within
 from .bundle_refs import unreferenced_check
 from .command_checks import command_findings
 from .allowed_tools import RISKY_COMMAND_CODES, tool_names, grants_unrestricted_bash, unrestricted_bash_message
-from .content_checks import content_findings
+from .content_checks import content_findings, skill_md_content_findings
 from .frontmatter_shape import keeps_load_error, opens_frontmatter
+from .bundle_findings import bundle_findings
+from .finding_lines import key_line
 from .findings import Finding, SkillReview, state_of  # noqa: F401 (state_of: re-exported, it lived here)
 from .listing import entry_chars, in_field
 from .no_frontmatter import NO_FRONTMATTER, no_frontmatter_message
 from .skill_format import FORMAT_AGENT_SKILL, FORMAT_OPENCODE, FORMAT_UNSUPPORTED, format_findings, opencode_hidden, skill_format
 from .script_checks import script_findings
-from .paths import _exists, _in_checkout, _inside, _resolved
-from .skill_markdown import QUOTE_MARK_RE, link_pieces, outside_fences
+from .unlisted import note_unchecked
+from .skill_markdown import QUOTE_MARK_RE
 from .upstream_codes import UPSTREAM_FINDING_CODES
 from .when_cues import when_clause_found
 
@@ -115,7 +117,7 @@ NAME_PATTERN = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 NAME_MAX = 64
 DESCRIPTION_MAX = 1024
 # The frontmatter keys the Agent Skills spec defines, then the ones Claude Code reads on top of it.
-# Any other key is a typo or a field no harness reads (``frontmatter-unknown-key``).
+# Other keys may be typos or fields used by another harness (``frontmatter-unknown-key``, a note).
 FRONTMATTER_KEYS = frozenset(
     {
         "name", "description", "license", "allowed-tools", "metadata", "compatibility",
@@ -257,6 +259,55 @@ def _tool_findings(allowed: object) -> list[Finding]:
     return findings
 
 
+def _valid_name(name: str) -> bool:
+    """Whether ``name`` passes ``name-format``, so a fix may offer it."""
+    return bool(NAME_PATTERN.fullmatch(name)) and len(name) <= NAME_MAX
+
+
+def _name_missing_fix(dir_name: str, at_root: bool) -> str:
+    """The edit that clears ``name-missing``: the directory name only when it is a valid name."""
+    if at_root:
+        return "add a 'name:' line"
+    if _valid_name(dir_name):
+        return f"add 'name: {dir_name}'"
+    return "rename the directory to a lowercase kebab-case name and add it as 'name:'"
+
+
+def _name_mismatch_fix(declared: str, dir_name: str) -> str:
+    """The edits that clear ``name-mismatch``: each side is offered only when it is a valid name."""
+    options = [f"rename the directory to {declared!r}"] if _valid_name(declared) else []
+    options += [f"set name to {dir_name!r}"] if _valid_name(dir_name) else []
+    return " or ".join(options) or "rename the directory and set name to the same lowercase kebab-case name"
+
+
+def _unknown_key_findings(meta: dict, text: str = "") -> list[Finding]:
+    findings: list[Finding] = []
+    unknown_keys = {str(key) for key in meta} - FRONTMATTER_KEYS
+    if "allowed_tools" in unknown_keys:
+        unknown_keys.remove("allowed_tools")
+        findings.append(
+            Finding(
+                "warn",
+                "frontmatter-unknown-key",
+                "Frontmatter key 'allowed_tools' is not the Claude Code grant key. To grant tools in Claude Code, "
+                "use 'allowed-tools'.",
+                line=key_line(text, "allowed_tools"),
+            )
+        )
+    if unknown_keys:
+        findings.append(
+            Finding(
+                "note",
+                "frontmatter-unknown-key",
+                f"frontmatter keys {', '.join(map(repr, sorted(unknown_keys)))} are outside the Agent Skills "
+                "spec and Claude Code conventions. These keys may be read by another harness or may be typos; "
+                "remove or rename any that are typos.",
+                line=key_line(text, next(iter(unknown_keys))) if len(unknown_keys) == 1 else None,  # one line per finding
+            )
+        )
+    return findings
+
+
 def _frontmatter_findings(
     skill: Skill, *, at_root: bool = False, fmt: str = FORMAT_AGENT_SKILL
 ) -> tuple[list[Finding], bool]:
@@ -267,13 +318,15 @@ def _frontmatter_findings(
     ``fmt`` ``opencode``: OpenCode's rules (``skill_format``): ``name`` is optional and a display
     label, so no name/directory or missing-name finding, no description cap, and a bad name is a warning.
     """
-    meta, parse_error = _strict_meta(skill.path.read_text(encoding="utf-8"))
+    text = skill.path.read_text(encoding="utf-8")
+    meta, parse_error = _strict_meta(text)
     if parse_error is not None:
         return [parse_error], False
     opencode = fmt == FORMAT_OPENCODE
     dir_name = _dir_name_of(skill.path.parent)
     findings: list[Finding] = []
-    declared = str(meta.get("name") or "").strip()
+    written = str(meta.get("name") or "")  # name-format reads the name as written, padding included (#1303)
+    declared = written.strip()
     if not declared:
         if not opencode:  # OpenCode falls back to the path-derived ID without a warning
             findings.append(
@@ -281,7 +334,9 @@ def _frontmatter_findings(
                     "warn",
                     "name-missing",
                     "no name in the frontmatter"
-                    + ("" if at_root else f"; the directory name {dir_name!r} is used"),
+                    + ("" if at_root else f"; the directory name {dir_name!r} is used")
+                    + f"; {_name_missing_fix(dir_name, at_root)}",
+                    line=key_line(text, "name"),  # an empty `name:` key has a line; an absent one has none
                 )
             )
     else:
@@ -290,39 +345,36 @@ def _frontmatter_findings(
                 Finding(
                     "error",
                     "name-mismatch",
-                    f"name {declared!r} is not the directory name {dir_name!r}",
+                    f"name {declared!r} is not the directory name {dir_name!r}; "
+                    + _name_mismatch_fix(declared, dir_name),
+                    line=key_line(text, "name"),
                 )
             )
         # ``name-format`` also covers the length: a name over 64 characters is not a separate code.
         problems = []
-        if not NAME_PATTERN.fullmatch(declared):
+        if not NAME_PATTERN.fullmatch(written):
             problems.append("is not kebab-case (lowercase letters, digits, single hyphens)")
-        if len(declared) > NAME_MAX:
-            problems.append(f"is {len(declared)} characters; the limit is {NAME_MAX}")
+        if len(written) > NAME_MAX:
+            problems.append(f"is {len(written)} characters; the limit is {NAME_MAX}")
         if problems:
             # OpenCode states the kebab-case rule only for the path-derived ID, and does not enforce it: a warning.
             findings.append(
                 Finding("warn" if opencode else "error", "name-format",
-                        f"name {declared!r} {' and '.join(problems)}")
+                        f"name {written!r} {' and '.join(problems)}; use lowercase letters, digits and single "
+                        f"hyphens, at most {NAME_MAX} characters",
+                        line=key_line(text, "name"))
             )
     if len(skill.description) > DESCRIPTION_MAX and not opencode:  # OpenCode documents no description cap
         findings.append(
             Finding(
                 "error",
                 "description-too-long",
-                f"description is {len(skill.description)} characters; the limit is {DESCRIPTION_MAX}",
+                f"description is {len(skill.description)} characters; the limit is {DESCRIPTION_MAX}; "
+                f"shorten it to {DESCRIPTION_MAX} characters or fewer",
+                line=key_line(text, "description"),
             )
         )
-    unknown_keys = sorted({str(key) for key in meta} - FRONTMATTER_KEYS)
-    if unknown_keys:
-        findings.append(
-            Finding(
-                "warn",
-                "frontmatter-unknown-key",
-                f"frontmatter has {', '.join(map(repr, unknown_keys))}, which no spec or Claude Code "
-                "field is named; a typo, or a field no harness reads",
-            )
-        )
+    findings += _unknown_key_findings(meta, text)
     findings += _tool_findings(meta.get("allowed-tools"))
     # Read as the skill arm reads it (dokimi.harnesses.skill_treatment.check_skill).
     hidden = str(meta.get("disable-model-invocation", "")).strip().lower() in (
@@ -340,12 +392,55 @@ def _skill_digest(skill: Skill) -> str:
 
 
 def _unloaded_safety(candidate: Path, meta: dict, root: Path, standalone: bool) -> list[Finding]:
-    """The command checks and the unrestricted-Bash grant of an unloaded ``SKILL.md`` a format rule exempts,
+    """The command and content checks (hidden characters, legacy model IDs in the bundled files) and the
+    unrestricted-Bash grant of an unloaded ``SKILL.md``,
     so ``--strict`` fails it as it fails a loaded skill."""
     at_root = candidate.parent.resolve() == root.resolve() and not standalone
-    found = [Finding("warn", code, message) for code, message in command_findings(candidate, at_root=at_root)]
+    command_unlisted: list[str] = []
+    content_unlisted: list[str] = []
+    found = [Finding("warn", code, message)
+             for code, message in command_findings(candidate, at_root=at_root, unlisted=command_unlisted)]
+    found += [Finding("warn", code, message)
+              for code, message in skill_md_content_findings(candidate, at_root=at_root, unlisted=content_unlisted)]
     found += [f for f in _tool_findings(meta.get("allowed-tools")) if f.code == "allowed-tools-unrestricted-bash"]
-    return name_risky_commands(found)
+    found = name_risky_commands(found)
+    note_unchecked(found, command=command_unlisted, content=content_unlisted)
+    return found
+
+
+def _unloaded_content(candidate: Path, root: Path, standalone: bool) -> list[Finding]:
+    """The content findings of an unloaded ``SKILL.md`` and its bundled files (#1089)."""
+    at_root = candidate.parent.resolve() == root.resolve() and not standalone
+    unlisted: list[str] = []
+    found = [Finding("warn", code, message)
+             for code, message in skill_md_content_findings(candidate, at_root=at_root, unlisted=unlisted)]
+    note_unchecked(found, content=unlisted)
+    return found
+
+
+def _kept_load_error_review(entry: SkillCatalogEntry, candidate: Path, standalone: bool) -> Optional[SkillReview]:
+    """The content findings of a broken skill's bundled files, led by the loader's error when reviewed alone
+    (the CLI row carries its own ``load-error``); None when there are none."""
+    content = _unloaded_content(candidate, entry.source_root, standalone)
+    if not content:
+        return None
+    own = [Finding("error", "not-loaded", entry.error or "the skill did not load")] if standalone else []
+    return SkillReview(findings=own + content)
+
+
+def _unloaded_text(entry: SkillCatalogEntry) -> Optional[tuple[Path, str]]:
+    """An unloaded entry's ``SKILL.md`` inside the scanned root and its text, "" when not UTF-8; None when unreadable."""
+    if entry.path is None:
+        return None
+    try:
+        candidate = entry.path / "SKILL.md" if entry.path.is_dir() else entry.path
+        if candidate.name != "SKILL.md" or not candidate.is_file() or not _within(candidate, entry.source_root):
+            return None
+        return candidate, candidate.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        return candidate, ""
+    except OSError:
+        return None
 
 
 def _unloaded_review(entry: SkillCatalogEntry, standalone: bool = False) -> Optional[SkillReview]:
@@ -355,37 +450,38 @@ def _unloaded_review(entry: SkillCatalogEntry, standalone: bool = False) -> Opti
     A ``SKILL.md`` that resolves outside the scanned root is not read: the YAML message quotes
     the offending line, and the catalog must not get a file outside it into the report.
     """
-    if entry.path is None:
-        return None
-    try:
-        candidate = entry.path / "SKILL.md" if entry.path.is_dir() else entry.path
-        if candidate.name != "SKILL.md" or not candidate.is_file():
-            return None
-        if not _within(candidate, entry.source_root):
-            return None
-        text = candidate.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
+    read = _unloaded_text(entry)
+    if read is None:
         return None  # the loader already reported why the skill did not load
+    candidate, text = read
     if not text.lstrip("\ufeff").strip():
-        return None  # an empty file is not prose: the loader's error stands
+        return _kept_load_error_review(entry, candidate, standalone)  # empty or not UTF-8: not prose, the loader's error stands
     lines = text.lstrip("\ufeff").splitlines()
     first = next((line.rstrip() for line in lines if line.strip()), "")
     unquoted = ["> quoted" if QUOTE_MARK_RE.match(line) else line for line in lines]  # a quoted example is prose too: text, not a key
     fmt = skill_format(candidate, entry.source_root)
     if keeps_load_error(fmt, lines, first, unquoted):
-        return None  # a broken skill, not prose or a missing description; the loader's error stands
+        # a broken skill, not prose or a missing description; the loader's error stands, and its bundled files are still read (#1089)
+        return _kept_load_error_review(entry, candidate, standalone)
     if first.strip() != "---" or not opens_frontmatter(unquoted):  # a rule or prose, not a broken block
         loaded = format_findings(fmt, loaded=False)  # OpenCode loads a file with no frontmatter; a host with no spec gets a note
         if loaded:
             return SkillReview(findings=loaded + _unloaded_safety(candidate, {}, entry.source_root, standalone))
         at_root = candidate.parent.resolve() == entry.source_root.resolve()  # as _frontmatter_findings reads it
         hint = no_frontmatter_message(lines, _dir_name_of(candidate.parent), at_root=at_root)
-        return SkillReview(findings=[Finding("error", NO_FRONTMATTER, hint)])
+        return SkillReview(findings=[Finding("error", NO_FRONTMATTER, hint)] + _unloaded_content(candidate, entry.source_root, standalone))
     meta, parse_error = _strict_meta(text)
     if parse_error is not None:
-        return SkillReview(findings=[parse_error])
+        return SkillReview(findings=[parse_error] + _unloaded_content(candidate, entry.source_root, standalone))
+    return _gap_review(entry, candidate, fmt, meta, standalone)
+
+
+def _gap_review(entry: SkillCatalogEntry, candidate: Path, fmt, meta: dict, standalone: bool) -> Optional[SkillReview]:
+    """The review of a skill whose block parsed: the format's gaps with the safety checks, else the kept load error."""
     gap = format_findings(fmt, meta, loaded=False)
-    return SkillReview(findings=gap + _unloaded_safety(candidate, meta, entry.source_root, standalone)) if gap else None
+    if not gap:  # nothing the format adds: the loader's error stands, and the bundled files are still read (#1089)
+        return _kept_load_error_review(entry, candidate, standalone)
+    return SkillReview(findings=gap + _unloaded_safety(candidate, meta, entry.source_root, standalone))
 
 
 def _relative_to_root(path: Path, root: Path) -> str:
@@ -405,69 +501,6 @@ def _counterpart(other: tuple[SkillCatalogEntry, Skill, SkillReview], entry: Ski
     if o_entry.source_root.resolve() == entry.source_root.resolve():
         return where
     return f"{where} in {o_entry.source_root.as_posix()}"
-
-
-def _link_finding(raw: str, skill_dir: Path, source_root: Path, real_dir: Path) -> Optional[Finding]:
-    """The finding for one link destination (inline or reference), or None when it is fine."""
-    text = _file_ref(raw, link=True)
-    if text is None:
-        return None
-    named = skill_dir / text
-    if not _inside(named, skill_dir):
-        return _escapes_link(raw)
-    target = _resolved(named)
-    if target is not None and not target.is_relative_to(real_dir):
-        return _escapes_link(raw)
-    if target is not None and _exists(target):
-        return None
-    from_root = ""
-    rooted = _in_checkout(source_root / text, source_root)
-    if rooted is not None and _exists(rooted):
-        from_root = " (it exists from the catalog root: the base is wrong)"
-    return Finding("warn", "link-missing", f"link {raw!r} names no file relative to the skill directory{from_root}")
-
-
-def _span_finding(raw: str, skill_dir: Path, source_root: Path, real_dir: Path) -> Optional[Finding]:
-    """The finding for a code span that names an existing file outside the skill (``../``), or None."""
-    text = _file_ref(raw)
-    if text is None or not raw.startswith("../"):
-        return None
-    target = _in_checkout(skill_dir / text, source_root)
-    if target is None or not _exists(target) or target.is_relative_to(real_dir):
-        return None  # outside the checkout, as written or resolved: not read
-    return Finding(
-        "warn",
-        "path-escapes-skill",
-        f"{raw!r} points outside the skill directory; it breaks when the skill "
-        "is installed alone",
-    )
-
-
-def _bundle_findings(skill: Skill, source_root: Path) -> list[Finding]:
-    """Link and path checks on the body of ``skill``: missing targets, or targets outside it.
-
-    A target is classed by its written name, then by where it resolves, before any file is read:
-    one outside the skill directory is ``link-escapes-skill`` whether or not it exists, and one
-    outside the catalog checkout (through a symlink too) is never stat-ed.
-    """
-    skill_dir = skill.path.parent
-    real_dir = skill_dir.resolve()
-    targets, spans = link_pieces(outside_fences(skill.body))
-    found = [_link_finding(raw, skill_dir, source_root, real_dir) for raw in targets]
-    found += [_span_finding(raw, skill_dir, source_root, real_dir) for raw in spans]
-    linked = frozenset(text.removeprefix("./") for text in (_file_ref(raw, link=True) for raw in targets) if text)
-    return [finding for finding in found if finding is not None] + [
-        Finding("warn", "path-missing", message)
-        for message in path_missing(spans, skill_dir, source_root, real_dir, linked)
-    ]
-
-
-def _escapes_link(raw: str) -> Finding:
-    return Finding(
-        "warn",
-        "link-escapes-skill",
-        f"link {raw!r} points outside the skill directory; it breaks when the skill is installed alone",
-    )
 
 
 def _description_findings(skill: Skill) -> list[Finding]:
@@ -640,7 +673,8 @@ def review_skills(
 
     None for an entry that did not load, unless its ``SKILL.md`` is plain Markdown (then its review
     carries the ``not-a-skill-no-frontmatter`` error) or its frontmatter is broken YAML (then the
-    ``frontmatter-parse`` error). A loaded skill whose ``SKILL.md`` cannot
+    ``frontmatter-parse`` error). A broken skill whose load error stands gets a review only when its bundled
+    files hold a content finding. A loaded skill whose ``SKILL.md`` cannot
     be read during review gets a review with one ``unreadable`` error and no digest. Of each
     identical ``SKILL.md``, the copy nearest the root is the original; every other copy names
     it in ``duplicate_of``.
@@ -669,20 +703,24 @@ def review_skills(
                     f for f in findings if f.code == "allowed-tools-unrestricted-bash"
                 ]
             review = SkillReview(findings=findings, disable_model_invocation=hidden)
-            review.findings += _bundle_findings(skill, entry.source_root)
+            review.findings += bundle_findings(skill, entry.source_root)
             review.findings += _body_findings(skill)
+            unlisted: dict[str, list[str]] = {"command": [], "content": [], "script": []}
             review.findings += [
                 Finding("warn", code, message)
-                for code, message in command_findings(skill.path, at_root=at_root and not standalone)
+                for code, message in command_findings(skill.path, at_root=at_root and not standalone,
+                                                      unlisted=unlisted["command"])
             ]
             review.findings = name_risky_commands(review.findings)
             review.findings += [
                 Finding("warn", code, message)
-                for code, message in content_findings(skill, at_root=at_root and not standalone)
+                for code, message in content_findings(skill, at_root=at_root and not standalone,
+                                                      unlisted=unlisted["content"])
             ]
             review.findings += _unreferenced_findings(skill, at_root=at_root and not standalone)
-            review.findings += [Finding(*item) for item in script_findings(
-                skill.path.parent, checkout=None if standalone else entry.source_root)]
+            review.findings += [Finding(*item, path=item[3]) for item in script_findings(
+                skill.path.parent, checkout=None if standalone else entry.source_root, unlisted=unlisted["script"])]
+            note_unchecked(review.findings, **unlisted)
             if not hidden and fmt != FORMAT_UNSUPPORTED:
                 review.findings += _description_findings(skill)
             review.content_sha256 = _skill_digest(skill)

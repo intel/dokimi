@@ -32,9 +32,11 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+from dokimi.digest_entries import listed_entries
 from dokimi.eval_coverage import _evals_files, _is_task
 from dokimi.novelty.client import LLMClient
 
@@ -100,7 +102,7 @@ def read_skill(path: Path) -> SkillDoc:
         raise ValueError(f"{target}: {len(text)} characters, over the {MAX_SKILL_CHARS} one mapping call takes")
     name = target.resolve().parent.name if target.name == "SKILL.md" else target.stem
     return SkillDoc(path=str(target), name=name, text=text,
-                    sha256=hashlib.sha256(text.encode("utf-8")).hexdigest())
+                    sha256=hashlib.sha256(text.encode("utf-8", errors="surrogatepass")).hexdigest())
 
 
 def _evals_checks(root: Path) -> list[tuple[str, str, str]]:
@@ -122,11 +124,19 @@ def _evals_checks(root: Path) -> list[tuple[str, str, str]]:
     return out
 
 
+def _python_files(tests: Path) -> list[Path]:
+    """Every ``*.py`` under a task's ``tests/``, in no set order. A directory that cannot be listed raises its
+    ``OSError`` (``rglob`` would skip it and the files behind it), so the checks and the ``--out`` guard agree."""
+    if not tests.is_dir():
+        return []
+    return [p for p in listed_entries(tests) if p.match("*.py")]
+
+
 def check_files(root: Path) -> list[Path]:
     """The task test files :func:`load_checks` reads under a tasks root, resolved (an ``--out`` must not name one)."""
     if not root.is_dir():
         return []
-    return [p.resolve() for task in root.iterdir() if _is_task(task) for p in (task / "tests").rglob("*.py")]
+    return [p.resolve() for task in root.iterdir() if _is_task(task) for p in _python_files(task / "tests")]
 
 
 def _lines(text: str) -> list[str]:
@@ -168,7 +178,7 @@ def _module_code(tests: Path) -> list[str]:
     ``test_*`` function, a ``Test*`` class). It is the context of every check of the folder, read or not: a constant,
     helper, fixture or list that one statement fills can decide an assertion in another file."""
     out: list[str] = []
-    for path in sorted(tests.rglob("*.py")):
+    for path in sorted(_python_files(tests)):
         text, tree = _parse(path)
         out += [_source(text, node) for node in tree.body if not _is_test(node) and not _is_test_class(node)]
     return out
@@ -183,7 +193,7 @@ def _task_checks(root: Path) -> list[tuple[str, str, str]]:
     for task_dir in sorted(p for p in root.iterdir() if _is_task(p)):
         tests = task_dir / "tests"
         module = _module_code(tests)
-        for path in sorted(tests.rglob("*.py")):
+        for path in sorted(_python_files(tests)):
             if not _is_test_file(path):
                 continue
             text, tree = _parse(path)
@@ -346,6 +356,31 @@ def check_budget(checks: list[Check]) -> None:
     if size > MAX_CATALOGUE_CHARS:
         raise ValueError(f"the eval set's checks are {size} characters, over the {MAX_CATALOGUE_CHARS} "
                          "one mapping call takes; map a smaller set")
+
+
+#: Reply tokens assumed per call. JSON for 80 short requirements is roughly 3,500 tokens.
+# 4,000 allows some room for each reply.
+ESTIMATE_REPLY_TOKENS = 4000
+
+
+def estimate_coverage(skill: SkillDoc, checks: list[Check], provider: str, model: str) -> dict[str, Any]:
+    """The two calls' token counts and list-price cost, priced before any call is made.
+
+    The first prompt is exact. Until extraction returns, estimate the requirement listing from the skill text
+    capped at 200 characters per requirement. The estimate uses four characters per token and 4,000 reply tokens
+    per call. ``usd`` is ``None`` when the model has no list price.
+    """
+    from dokimi.llm_pricing import list_cost_usd
+
+    extract = _EXTRACT_SYSTEM + _EXTRACT_PROMPT.format(skill=skill.text)
+    listing = skill.text[:MAX_REQUIREMENTS * 200]
+    mapping = _MAP_SYSTEM + _MAP_PROMPT.format(requirements=listing, checks=catalogue_text(checks))
+    prompt_tokens = [len(extract) // 4 + 1, len(mapping) // 4 + 1]
+    prices = [list_cost_usd(model, provider, tokens, ESTIMATE_REPLY_TOKENS) for tokens in prompt_tokens]
+    priced = [p for p in prices if p is not None]
+    usd = float(sum(Decimal(str(price)) for price in priced)) if len(priced) == len(prices) else None
+    return {"calls": len(prompt_tokens), "prompt_tokens": sum(prompt_tokens),
+            "reply_tokens": ESTIMATE_REPLY_TOKENS * len(prompt_tokens), "usd": usd}
 
 
 def map_requirements(requirements: list[Requirement], checks: list[Check], client: LLMClient) -> Links:

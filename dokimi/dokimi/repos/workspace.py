@@ -38,7 +38,6 @@ holds, and step 8 drops the ones the arm replaced.
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 import posixpath
 import re
@@ -49,6 +48,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from dokimi import process
+from dokimi.digest_entries import children_holding, unlistable_message
 from dokimi.process_io import exact_path_text
 
 from .arms import ArmError, Skill, resolve_skills, tree_sha256
@@ -59,11 +59,13 @@ from .guidance_arms import GUIDANCE_SKILL_DESCRIPTION, _apply_as_skill, _apply_f
 from .guidance_format import FORMATS
 from .guidance_history import arm_rev_history, record_imports
 from .harness_profile import HarnessProfile
-from .manifest import RepoManifest, _is_within, match_glob
-from .overlay_paths import _link_target, _overlay_targets, _path_hits, _supplies_a_file  # noqa: F401
+from .manifest import RepoManifest, is_within, match_glob, task_key_problems
+from .overlay_paths import check_removable, overlay_targets, path_hits, supplies_a_file
 from .overlays import overlay_names, overlay_of
+from .skill_dirs import only_empty_dirs
 from .source import (GitTree, RepoSource, RepoTree, SourceError, cache_path, clone_once, default_cache_dir,
                      isolated_git_env, resolve_rev)
+from .task_files import read_task_json, resolve_task_paths
 from .uptake import MCP_CONFIG, base_servers, mcp_servers
 from .useful_spec import Useful, parse_useful
 from dokimi.treatments.specs import COMBINE, split_parts
@@ -201,7 +203,7 @@ def pin_arm(arm: Arm, git_dir: Path, fetch: bool = False, worktree_dir: Path | N
     # For refs like HEAD that differ per worktree, use the worktree dir if available
     work_dir = worktree_dir or git_dir
     proc = process.git("-C", str(work_dir), "rev-parse", "--verify", "--quiet", f"{arm.rev}^{{commit}}",
-                       timeout=_GIT_TIMEOUT_S)
+                       timeout=_GIT_TIMEOUT_S, env=process.git_env_unpinned())
     if proc.timed_out:
         raise PrepError(f"git rev-parse: timed out after {_GIT_TIMEOUT_S} seconds")
     sha = proc.stdout.strip() if proc.ok else ""
@@ -256,28 +258,34 @@ class Task:
         return parse_useful(self.raw.get("useful"))
 
 
-def load_tasks(content_dir: Path, manifest: RepoManifest, ids: list[str] | None = None) -> list[Task]:
+def load_tasks(content_dir: Path, manifest: RepoManifest, ids: list[str] | None = None, *, check_keys: bool = True) -> list[Task]:
     """Tasks of the exported eval dir; ``ids`` selects (and must name existing tasks).
 
+    A task.json failing the required-key rule of ``eval check`` is a ``PrepError`` (#1301) unless ``check_keys=False``.
     No task at all is refused: a check or run over none would report 0/0 as a pass."""
     eval_dir, tasks = manifest.run_paths()
     tasks_dir = content_dir / PurePosixPath(tasks).relative_to(eval_dir)
-    found = {p.parent.name: p for p in sorted(tasks_dir.glob("*/task.json"))}
-    if not found:
+    try:  # a sibling of the selected tasks that cannot be searched is not this run's, as for the glob
+        paths = children_holding(tasks_dir, "*", "task.json", checked=set(ids).__contains__ if ids else None)
+    except OSError as exc:  # a directory that cannot be listed is not one with no task
+        raise PrepError(unlistable_message(tasks_dir, exc)) from exc
+    found_paths = {path.parent.name: path for path in paths}
+    if not found_paths:
         raise PrepError(f"no task under {manifest.tasks} (no */task.json): nothing to check or run")
-    wanted = ids or sorted(found)
-    missing = [t for t in wanted if t not in found]
+    wanted = ids or sorted(found_paths)
+    missing = [task_id for task_id in wanted if task_id not in found_paths]
     if missing:
         raise PrepError(f"no such task(s) under {manifest.tasks}: {', '.join(missing)}")
-    return [Task(t, _read_task_json(found[t], f"{manifest.tasks}/{t}/task.json"), found[t].parent) for t in wanted]
 
+    found = resolve_task_paths(found_paths, set(wanted), content_dir.resolve(), tasks)
 
-def _read_task_json(path: Path, shown: str) -> Any:
-    """The parsed ``task.json``; one that is not JSON, not UTF-8 or nested too deeply is a ``PrepError`` naming it as ``shown``, its path in the repo (#975)."""
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (ValueError, RecursionError) as exc:
-        raise PrepError(f"{shown}: cannot read task.json: {type(exc).__name__}: {str(exc)[:200]}") from exc
+    raws = {task_id: read_task_json(found[task_id][1], f"{manifest.tasks}/{task_id}/task.json")
+            for task_id in wanted}
+    for task_id, raw in (raws.items() if check_keys else ()):  # the checks of `eval check --schema-only`, before a cell depends on them (#1301)
+        problems = task_key_problems(raw, task_id) if isinstance(raw, dict) else ["must be a JSON object"]
+        if problems:
+            raise PrepError(f"{manifest.tasks}/{task_id}/task.json: {'; '.join(problems)}")
+    return [Task(task_id, raws[task_id], found[task_id][0].parent) for task_id in wanted]
 
 
 def source_git_dir(source: RepoSource, tree: RepoTree, cache_dir: Path | None = None) -> Path:
@@ -320,13 +328,13 @@ def _export(tree: RepoTree, dest: Path, only: str | None, exclude: str | None) -
     if isinstance(tree, GitTree):
         if only and not _has_object(tree.git_dir, f"{tree.sha}:{only}"):
             raise PrepError(f"{only} is not in {tree.label}")
-        _checkout_tree(tree.git_dir, f"{tree.sha}:{only}" if only else tree.sha, tmp, prefix=only)
+        checkout_tree(tree.git_dir, f"{tree.sha}:{only}" if only else tree.sha, tmp, prefix=only)
     else:
         root = Path(tree.label)
         files = tree.files()  # fills ``tree.skipped``
         refuse_skipped(tree, only, exclude, tmp)  # a workspace that silently lacks files would run an agent on a partial repo
         for rel in files:
-            if only and not _is_within(rel, only):
+            if only and not is_within(rel, only):
                 continue
             target = tmp / rel
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -411,7 +419,7 @@ def prepare_workspace(git_dir: Path, manifest: RepoManifest, task: Task, arm: st
     if ws.exists():
         shutil.rmtree(ws)
     ws.mkdir(parents=True)
-    _checkout_tree(base_dir, base_sha, ws)                                                   # 1
+    checkout_tree(base_dir, base_sha, ws)                                                   # 1
     shutil.rmtree(ws / manifest.run_paths()[0], ignore_errors=True)                          # 2
     env = _git_env(SNAPSHOT_AUTHOR)
     _git(ws, env, "init", "-q")                                                               # 3
@@ -444,13 +452,6 @@ def _content_dir(manifest: RepoManifest, task: Task) -> Path:
     return task.dir.parents[len(PurePosixPath(tasks).relative_to(eval_dir).parts)]
 
 
-def _only_empty_dirs(path: Path) -> bool:
-    """``path`` is a real directory with nothing but real directories under it."""
-    if path.is_symlink() or not path.is_dir():
-        return False
-    return all(not f and not any(Path(d, n).is_symlink() for n in dn) for d, dn, f in os.walk(path))
-
-
 def _install_skills(ws: Path, task: Task, skills: list[Skill]) -> list[dict[str, str]]:
     """Copy each skill to ``.claude/skills/<name>/``; a skill the repository already has there is refused,
     as replacing it would change what the guidance arm measures."""
@@ -461,7 +462,7 @@ def _install_skills(ws: Path, task: Task, skills: list[Skill]) -> list[dict[str,
             if part.is_symlink():
                 raise PrepError(f"task {task.id}: {part.relative_to(ws)} is a symlink in the repository; "
                                 f"refusing to install {skill.name} through it")
-        if _only_empty_dirs(dest):
+        if only_empty_dirs(dest):
             shutil.rmtree(dest)  # what dropping the guidance of a skill the base ships left: its emptied directory
         if dest.exists() or dest.is_symlink():
             raise PrepError(f"task {task.id}: the workspace already has {skill.target}")
@@ -505,8 +506,8 @@ def _apply_arm(ws: Path, env: dict[str, str], git_dir: Path, manifest: RepoManif
 
 def _dropped_overlays(ws: Path, env: dict[str, str], matched: list[str], arm: str) -> dict[Path, str]:
     """The overlays the globs miss (a setup patch's too), by canonical path; refused before any unlink."""
-    return _overlay_targets(ws, [p for p in _workspace_files(ws, env)
-                                 if overlay_of(p) is not None and p not in matched], arm)
+    return overlay_targets(ws, [p for p in _workspace_files(ws, env)
+                               if overlay_of(p) is not None and p not in matched], arm)
 
 
 def _apply_removal(ws: Path, env: dict[str, str], git_dir: Path, manifest: RepoManifest, arm: Arm,
@@ -534,7 +535,7 @@ def _apply_rev(ws: Path, git_dir: Path, manifest: RepoManifest, arm: Arm,
     written, links, chains = _guidance_at(git_dir, manifest, arm.rev_sha)
     files = [p for p in written if p not in links]
     if files:  # checked out as files, as in step 1: no object of the source is copied
-        _checkout_tree(git_dir, arm.rev_sha, ws, paths=files)
+        checkout_tree(git_dir, arm.rev_sha, ws, paths=files)
     for rel, target in links.items():  # the target's blob as bytes at the link's path; the base's own copy of it stays
         dest_path = ws / rel
         # Reject symlinked destination components to prevent escaping the workspace
@@ -580,7 +581,7 @@ def _apply_bridge(ws: Path, matched: list[str], bridge: dict[str, str]) -> tuple
         if (ws / target).exists():
             skipped.append(target.as_posix())  # the repository's own file wins; recorded in meta.json
             continue
-        (ws / target).write_text(bridge["content"] + "\n", encoding="utf-8")
+        (ws / target).write_text(bridge["content"] + "\n", encoding="utf-8", errors="strict")
         written.append(target.as_posix())
     return written, ({"bridge_skipped": skipped} if skipped else {})
 
@@ -601,7 +602,7 @@ def _kept_overlays(ws: Path, tracked: list[str], own: str) -> list[str]:
     if not kept:
         raise PrepError(f"guidance:overlay: the base has no AGENTS.{own}.md to keep")
     for rel in kept:  # the arm keeps it, so it must supply a file: a dangling, cyclic or directory link does not
-        if not _supplies_a_file(ws, rel):
+        if not supplies_a_file(ws, rel):
             raise PrepError(f"guidance:overlay: {rel} does not resolve to a usable file in the workspace")
     return kept
 
@@ -609,18 +610,9 @@ def _kept_overlays(ws: Path, tracked: list[str], own: str) -> list[str]:
 def _refuse_dangling(ws: Path, tracked: list[str], listed: set[str], gone: set[Path]) -> None:
     """Refuse a path of the base that runs through an overlay the arm removes: the base would dangle."""
     for rel in tracked:
-        if rel not in listed and _path_hits(ws, rel, gone):
+        if rel not in listed and path_hits(ws, rel, gone):
             raise PrepError(f"guidance:overlay: {rel} resolves through an overlay the arm removes; "
                             "the base would dangle")
-
-
-def _check_removable(ws: Path, targets: dict[Path, str]) -> None:
-    """Refuse a removal that leaves the base without a file, or that would remove a directory."""
-    if not _supplies_a_file(ws, "AGENTS.md"):  # the base is kept too, so it must supply a file as well
-        raise PrepError("guidance:overlay: AGENTS.md does not resolve to a usable file in the workspace")
-    for canon, rel in targets.items():  # all checks before the first unlink: a refusal leaves the workspace as it was
-        if canon.is_dir() and not canon.is_symlink():
-            raise PrepError(f"guidance:overlay: {rel} is a directory, not an overlay file")
 
 
 def _apply_overlay(ws: Path, tracked: list[str], own: str) -> tuple[list[str], dict[str, Any]]:
@@ -628,10 +620,10 @@ def _apply_overlay(ws: Path, tracked: list[str], own: str) -> tuple[list[str], d
     either (the arm's cell would be the base alone, or an overlay with no base to sit beside)."""
     kept = _kept_overlays(ws, tracked, own)
     listed = [p for p in tracked if overlay_of(p) not in (None, own)]
-    targets = _overlay_targets(ws, listed)
+    targets = overlay_targets(ws, listed)
     if targets:  # the walk is only needed when some overlay is removed
         _refuse_dangling(ws, tracked, set(listed), set(targets))
-    _check_removable(ws, targets)
+    check_removable(ws, targets)
     # Each canonical path has real directories only as its parents, so removing one leaves the others valid, whatever
     # order the aliases sort in (a name under a link is unlinked by its canonical path, not through the link)
     for canon in targets:
@@ -653,7 +645,7 @@ def _guidance_at(git_dir: Path, manifest: RepoManifest,
         # a name Windows cannot decode would take the key of the real file its replacement characters spell
         if kind == "blob" and (path := exact_path_text(raw_path)) is not None:
             entries[path] = (mode, oid)
-    found = sorted(p for p in entries if not _is_within(p, eval_dir)
+    found = sorted(p for p in entries if not is_within(p, eval_dir)
                    and any(match_glob(g, p) for g in manifest.guidance_globs))
     links, chains = {}, {}
     for path in found:
@@ -678,7 +670,7 @@ def _link_chain(git_dir: Path, entries: dict[str, tuple[str, str]], path: str, s
         target = posixpath.normpath(posixpath.join(posixpath.dirname(target), dest))
         if dest.startswith("/") or target == ".." or target.startswith("../"):
             raise PrepError(f"guidance {path} at {sha[:12]} links out of the tree ({dest})")
-        if _is_within(target, eval_dir):
+        if is_within(target, eval_dir):
             raise PrepError(f"guidance {path} at {sha[:12]} links into eval_dir {eval_dir}")
         chain.append(target)
     # the final entry is a file: still a link after the loop is a cycle, no entry a dangling link
@@ -705,7 +697,7 @@ def _apply_patch(ws: Path, env: dict[str, str], manifest: RepoManifest, arm: Arm
     changed = sorted(p for p in status[1::2] if p)
     eval_dir = manifest.run_paths()[0]
     # the patch's own paths too: a file .gitignore hides is written but never staged
-    inside = sorted(p for p in set(changed) | touched if _is_within(p, eval_dir))
+    inside = sorted(p for p in set(changed) | touched if is_within(p, eval_dir))
     if inside:  # the agent must not see an eval_dir, not even a patched-in one
         raise PrepError(f"arm {arm}: patch {arm.patch_path} writes into eval_dir {eval_dir}: {', '.join(inside)}")
     # a written file .gitignore hides is in the workspace, not in start_sha: still a file the arm wrote
@@ -740,7 +732,8 @@ def _has_commit(git_dir: Path, sha: str) -> bool:
 
 
 def _has_object(git_dir: Path, rev: str) -> bool:
-    proc = process.git("-C", str(git_dir), "cat-file", "-e", rev, timeout=_GIT_TIMEOUT_S)
+    proc = process.git("-C", str(git_dir), "cat-file", "-e", rev, timeout=_GIT_TIMEOUT_S,
+                       env=process.git_env_unpinned())
     if proc.timed_out:  # a hang is not an answer: "absent" would trigger a fetch or a wrong "not in tree"
         raise PrepError(f"git cat-file: timed out after {_GIT_TIMEOUT_S} seconds")
     return proc.ok
@@ -769,9 +762,11 @@ def _run(argv: list[str], env: dict[str, str] | None = None, check: bool = True)
 
 
 def _run_proc(argv: list[str], env: dict[str, str] | None = None, check: bool = True) -> process.Completed:
-    """``argv`` (a git command) with exactly ``env``, or the caller's env when it is ``None``
-    (a clone or fetch needs its credential helpers); git never prompts either way. :func:`_run` gives its stdout."""
-    policy = process.GIT_ENV if env is None else process.Env.only((), {**env, "GIT_TERMINAL_PROMPT": "0"})
+    """``argv`` (a git command) with exactly ``env``, or the caller's env without the repository overrides
+    when it is ``None`` (a clone or fetch needs its credential helpers); git never prompts either way.
+    :func:`_run` gives its stdout."""
+    policy = (process.git_env_unpinned() if env is None
+              else process.Env.only((), {**env, "GIT_TERMINAL_PROMPT": "0"}))
     try:
         proc = process.run(argv, env=policy, timeout=_GIT_TIMEOUT_S, capture_limit=None)  # e.g. ls-files
     except OSError as exc:
@@ -787,7 +782,7 @@ def _run_proc(argv: list[str], env: dict[str, str] | None = None, check: bool = 
     return proc
 
 
-def _checkout_tree(git_dir: Path, treeish: str, dest: Path, prefix: str | None = None,
+def checkout_tree(git_dir: Path, treeish: str, dest: Path, prefix: str | None = None,
                    paths: list[str] | None = None) -> None:
     """``treeish`` (only ``paths`` of it, if given) written into ``dest`` (under ``prefix``) through a
     throwaway index, with no user or system git configuration and no line-ending conversion: the
@@ -795,6 +790,7 @@ def _checkout_tree(git_dir: Path, treeish: str, dest: Path, prefix: str | None =
     ``export-subst`` rewrites none."""
     with tempfile.TemporaryDirectory() as tmp:
         env = {**_git_env(SNAPSHOT_AUTHOR), "GIT_INDEX_FILE": str(Path(tmp) / "index")}
-        git = ["git", "-C", str(git_dir), f"--work-tree={dest.resolve()}", "-c", "core.autocrlf=false", "-c", "core.eol=lf"]
+        git = ["git", "-C", str(git_dir), f"--work-tree={dest.resolve()}", "--no-replace-objects",
+               "-c", "core.autocrlf=false", "-c", "core.eol=lf"]
         _run([*git, "read-tree", *([f"--prefix={prefix}/"] if prefix else []), treeish], env=env)
         _run([*git, "checkout-index", "-f", *(["--", *paths] if paths is not None else ["-a"])], env=env)

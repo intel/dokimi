@@ -16,7 +16,8 @@ from typing import Any
 from dokimi._version import __version__
 from dokimi import artifacts
 from dokimi.artifacts import SCHEMA_DIR
-from dokimi.utils import InputError
+from dokimi.dokimi_commit import dokimi_commit
+from dokimi.files import InputError
 
 SCHEMA_VERSION = "cli_output.v1"
 STATUSES = ("complete", "partial", "budget_stopped", "cancelled", "failed")
@@ -56,7 +57,8 @@ def envelope(kind: str, *, run_id: str | None = None, status: str = "complete", 
         "verdict": verdict,
         "reason": reason,
         "error": error,
-        "summary": {"dokimi_version": __version__, **(summary or {})},
+        "summary": {"dokimi_version": __version__, "dokimi_commit": dokimi_commit(),
+                    **{k: v for k, v in (summary or {}).items() if k not in ("dokimi_version", "dokimi_commit")}},
         "subjects": list(subjects or []),
         "artifacts": artifacts,
         "cost": {**_zero_cost(), **(cost or {})},
@@ -64,6 +66,41 @@ def envelope(kind: str, *, run_id: str | None = None, status: str = "complete", 
         "next": list(next_steps or []),
         "data": data,
     }
+
+
+def cost_of(*, spent_usd: float | None = 0.0, calls: int = 0, cap_usd: float | None = None,
+            estimate_kind: str | None = None, priced: bool | None = None) -> dict[str, Any]:
+    """The ``cost`` of a leaf that spent ``spent_usd`` over ``calls`` calls against ``cap_usd``.
+
+    ``spent_usd=None`` means a call had no price: no remainder is stated then, and ``priced`` is False.
+    ``priced`` overrides that when the leaf knows how many of its calls were priced. ``estimate_kind`` names what
+    ``spent_usd`` is when the leaf did not meter its calls (``estimate``).
+    """
+    if priced is None:
+        priced = None if not calls else spent_usd is not None
+    spent = round(spent_usd or 0.0, 6)
+    remaining = None if cap_usd is None or priced is False else round(max(cap_usd - spent, 0.0), 6)
+    return {"spent_usd": spent, "cap_usd": cap_usd, "remaining_usd": remaining,
+            "estimate_kind": estimate_kind, "calls": calls, "priced": priced}
+
+
+def emit_estimate(kind: str, data: Any, *, cap_usd: float | None,
+                  refusal: str | None = None, written: str | None = None, limit_code: str = "max_usd") -> None:
+    """The document of a paid leaf's price preview: ``--dry-run`` (status ``complete``) or a budget refusal
+    before the first call (status ``budget_stopped``, the refusal under ``limits``). Any estimate is in ``data``.
+    ``written`` names the one file a dry run still writes (``--items-out``). The caller exits 3 on a refusal."""
+    cost = cost_of(cap_usd=cap_usd)
+    if refusal is None:
+        what = "nothing was written" if written is None else f"only {written} was written"
+        emit_leaf(kind, data, reason=f"dry run: no model was called, {what}", cost=cost)
+        return
+    emit_leaf(kind, data, status="budget_stopped", reason=refusal, cost=cost,
+              limits=[{"code": limit_code, "text": refusal}])
+
+
+def free_step(argv: list[str], why: str) -> dict[str, Any]:
+    """One ``next`` entry for a command that costs nothing to run: ``spends`` false, ``est_usd`` 0 (#941)."""
+    return {"argv": argv, "why": why, "spends": False, "est_usd": 0, "kind": "sequence"}
 
 
 def error_object(code: str, message: str, *, field: str | None = None) -> dict[str, Any]:
@@ -108,15 +145,22 @@ def emit_leaf(kind: str, data: Any, **fields: Any) -> None:
 
 
 def finding(level: str, code: str, message: str, file: str | None = None, line: int | None = None,
-            script: str | None = None) -> dict[str, Any]:
+            script: str | None = None, path: str | None = None, sparse: bool = False) -> dict[str, Any]:
     """One entry of a subject's ``findings``. ``warning`` is spelled ``warn``.
 
     ``script`` (#961) is only present for a finding about a bundled script: its path relative to the skill directory.
+    ``path`` (#942) is only present for a finding about a file other than the SKILL.md in ``file``: its path relative
+    to the skill directory; ``line`` then counts lines in ``path``, else in ``file``. ``sparse`` leaves a null
+    ``line`` out of the entry.
     """
     entry: dict[str, Any] = {"level": "warn" if level == "warning" else level, "code": code, "message": message,
                              "file": file, "line": line}
+    if sparse and line is None:  # #942: a catalog check finding has `line` only when the check knows it
+        del entry["line"]
     if script is not None:
         entry["script"] = script
+    if path is not None:
+        entry["path"] = path
     return entry
 
 

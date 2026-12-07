@@ -18,7 +18,7 @@ import pytest
 from dokimi.commands.novelty_view_inputs import load_atom_verdicts
 from dokimi.novelty import client as client_mod
 from dokimi.novelty.atoms import load_atoms_record
-from dokimi.utils import InputError
+from dokimi.files import InputError
 from tests.test_novelty_analyze import _scripted
 from tests.test_novelty_journey import _run
 from tests.test_novelty_journey import skill as _journey_skill
@@ -72,7 +72,7 @@ def _analyze(tmp_path, skill, name="run", *extra):
     out_dir = tmp_path / name
     _run("skill", "novelty", "analyze", "--artifact", f"skill:{skill}", "--tier", "study",
          "--model", "model-a", "--judge-model", "judge-m", "--out-dir", str(out_dir),
-         "--view-format", "md", *extra)
+         "--format", "md", *extra)
     return out_dir
 
 

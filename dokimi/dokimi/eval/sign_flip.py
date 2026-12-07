@@ -378,7 +378,7 @@ def _rounded(end: float | None) -> float | None:
 
 def sign_flip_row(deltas: list[float], seed: int = 0, *, exact: bool,
                   magnitudes: Sequence[float] | None = None) -> dict:
-    """The test of one row, as both row builders print it: :func:`eval.stats._describe_deltas` (arms) and
+    """The test of one row, as both row builders print it: :func:`eval.stats.describe_deltas` (arms) and
     :func:`repos.compare.sign_flip_summary` (repo compare). They shape their own keys around this.
 
     ``p`` is :func:`sign_flip_p` (rounded to 6 places unless ``exact``, as ``repo compare`` prints it). ``lo``/``hi``

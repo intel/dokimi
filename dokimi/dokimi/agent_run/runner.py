@@ -1,0 +1,243 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""Run independently checked coding-agent sessions."""
+
+from __future__ import annotations
+
+import itertools
+import math
+import os
+import re
+import shutil
+import sys
+import tempfile
+import time
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Any
+
+from dokimi import process
+from dokimi.atomic_write import write_json_atomic
+from dokimi.files import InputError
+from dokimi.harnesses.command import MAX_TIMEOUT_SEC
+from dokimi.harnesses.registry import create_harness
+from dokimi.harnesses.solver_stream import redact
+from dokimi.harnesses.tasks import TaskSpec
+from dokimi.repos.events import convert
+from dokimi.repos.transcript import Transcript
+
+from .adapters import Adapter, Route, Unavailable, adapter_for
+from .checker import SYSTEM_ENV, check, inconclusive, refuse_workspace_checker, session_env
+from .container import claim, container_evidence, model_activity
+from .controls import check_controls, task_control_digest
+from .scoring import GROUP_WEIGHTS, usage_summary
+
+_ENV_ERROR = re.compile(
+    r"api error|proxyerror|proxy error|stream disconnected|throttlingexception|serviceunavailable|"
+    r"reconnecting|connection (?:refused|timed out)|certificate verify failed|enotfound|"
+    r"(?:missing|no) (?:required )?(?:gpu|docker)|gpu (?:is )?not available|unauthorized|authentication failed|"
+    r"invalid api key|failed to connect|invalid model|model not found",
+    re.IGNORECASE,
+)
+_SECRET_NAME = re.compile(r"TOKEN|PASSWORD|PASSWD|AUTH|SECRET|KEY|PROXY", re.IGNORECASE)
+_HOST_CAPTURE_LIMIT = 16 * 1024 * 1024
+
+
+@dataclass(frozen=True)
+class Agent:
+    name: str
+    model: str
+
+
+@dataclass(frozen=True)
+class Run:
+    tasks: list[TaskSpec]
+    agents: list[Agent]
+    route: Route
+    mode: str
+    repeats: int
+    output: Path
+    runner: process.Runner = process.run
+
+    def execute(self) -> dict[str, Any]:
+        adapters = self.validate()
+        try:
+            self.output.mkdir(parents=True, exist_ok=False)
+        except FileExistsError as exc:
+            raise InputError(f"output directory already exists: {self.output}") from exc
+        controls = check_controls(self.tasks, "host" if self.mode == "host" else "docker", runner=self.runner)
+        control_rows = {row["task"]: row for row in controls["tasks"]}
+        cells = itertools.product(self.tasks, self.agents, range(1, self.repeats + 1))
+        rows = [self.session(task, agent, rep, adapters.get(agent.name), index, control_rows[task.name])
+                for index, (task, agent, rep) in enumerate(cells, 1)]
+        return {"mode": self.mode, "repeats": self.repeats, "sessions": rows,
+                "usage": usage_summary(rows, self.repeats), "controls": controls}
+
+    def validate(self) -> dict[str, Adapter]:
+        if len({task.name for task in self.tasks}) != len(self.tasks):
+            raise InputError("task names must be unique")
+        if self.mode == "docker" and any(agent.name != "claude-code" for agent in self.agents):
+            raise InputError("--mode docker supports only claude-code; use --mode harbor for other container agents")
+        adapters = {a.name: adapter_for(a.name) for a in self.agents} if self.mode == "host" else {}
+        for task in self.tasks:
+            self._validate_task(task)
+        return adapters
+
+    def _validate_task(self, task: TaskSpec) -> None:
+        group = task.metadata.get("usage_group")
+        if not isinstance(group, str) or group not in GROUP_WEIGHTS:
+            raise InputError(f"{task.name}: metadata.usage_group must be one of {', '.join(GROUP_WEIGHTS)}")
+        if self.output.resolve().is_relative_to(task.path.resolve()):
+            raise InputError("--out-dir must be outside the task directories")
+        if self.mode == "host":
+            refuse_workspace_checker(task)
+        try:
+            timeouts = (task.timeout_sec, float(task.verifier.get("timeout_sec", 120)))
+        except (TypeError, ValueError, OverflowError):
+            raise InputError(f"{task.name}: timeouts must be positive finite numbers") from None
+        if any(t is not None and (not math.isfinite(t) or t <= 0) for t in timeouts):
+            raise InputError(f"{task.name}: timeouts must be positive finite numbers")
+
+    def session(self, task: TaskSpec, agent: Agent, rep: int, adapter: Adapter | None, session_id: int,
+                control: dict[str, Any]) -> dict[str, Any]:
+        result_dir = self.output / f"session-{session_id:05d}"
+        result_dir.mkdir()
+        start = time.monotonic()
+        try:
+            with tempfile.TemporaryDirectory(prefix="dokimi-agent-", ignore_cleanup_errors=True) as scratch:
+                tmp = Path(scratch)
+                if control["status"] != "PASS":
+                    row = inconclusive(_control_failure_reason(control))
+                elif task_control_digest(task.path) != control["task_digest"]:
+                    row = inconclusive("task files changed after checker controls")
+                elif adapter is None:
+                    row = self._container(task, agent, tmp, result_dir)
+                else:
+                    row = self._host(task, agent, adapter, tmp, result_dir, control["task_digest"])
+        except Unavailable as exc:
+            row = inconclusive(str(exc))
+        except (OSError, RuntimeError):
+            row = inconclusive("runner could not prepare or launch the session")
+        evidence = {
+            "task": task.name, "group": task.metadata["usage_group"], "source": task.metadata.get("source"),
+            "agent": agent.name, "model": agent.model, "arm": "base", "repeat": rep,
+            "claimed": None, "points": None, "cost_usd": None, "tokens_in": None, "tokens_out": None,
+            "transcript": None, "wall_s": round(time.monotonic() - start, 3), **row,
+            "false_success": row.get("claimed") is True and row["verdict"] == "FAIL",
+        }
+        write_json_atomic(result_dir / "session.json", evidence)
+        return evidence
+
+    def _host(self, task: TaskSpec, agent: Agent, adapter: Adapter, tmp: Path, output: Path,
+              task_digest: str) -> dict[str, Any]:
+        workspace, config, home = (tmp / name for name in ("workspace", "config", "home"))
+        config.mkdir()
+        home.mkdir()
+        cmd, route_env = adapter.launch(_prompt(task), agent.model, config, self.route)
+        seed = task.path / "workspace"
+        if seed.is_dir():
+            shutil.copytree(seed, workspace)
+        else:
+            workspace.mkdir()
+        venv = workspace / ".dokimi-venv"
+        plain_env = session_env(home, venv)
+        self._create_venv(workspace, venv, plain_env)
+        try:
+            proc = self.runner(cmd, cwd=workspace, timeout=task.timeout_sec or 1500,
+                               env=process.Env.only(SYSTEM_ENV, {**plain_env, **route_env}), capture_limit=_HOST_CAPTURE_LIMIT)
+        except FileNotFoundError:
+            raise Unavailable(f"agent executable {Path(cmd[0]).name!r} was not found") from None
+        trace_format = adapter.trace_format
+        trace = convert(trace_format, proc.stdout, workdir=str(workspace))
+        metered = {"cost_usd": trace.cost_usd, "tokens_in": _input_tokens(trace, trace_format),
+                   "tokens_out": trace.output_tokens, "agent_exit": proc.returncode,
+                   "agent_timeout": proc.timed_out, "turns": trace.num_turns}
+        if proc.truncated:
+            # The kept head and tail still meter the paid session; no claim or verdict is read from them.
+            return {**inconclusive("host agent output exceeded the 16 MiB per-stream limit"), **metered,
+                    "model_activity": model_activity(trace) or bool(proc.stdout.strip())}
+        secrets = [v for k, v in route_env.items() if _SECRET_NAME.search(k)] + _environment_secrets()
+        trace_path = output / "transcript.jsonl"
+        trace_path.write_text(redact(proc.stdout, secrets), encoding="utf-8", errors="replace")
+        reason = _unavailable(proc, trace)
+        verdict = (inconclusive(reason) if reason else self._host_check(task, workspace, trace_path, task_digest))
+        activity = model_activity(trace) or (trace_format == "text" and proc.ok and bool(trace.answer))
+        return {**verdict, "claimed": claim(trace.answer), **metered,
+                "transcript": trace_path.relative_to(self.output).as_posix(), "model_activity": activity}
+
+    def _host_check(self, task: TaskSpec, workspace: Path, trace_path: Path, task_digest: str) -> dict[str, Any]:
+        try:
+            with tempfile.TemporaryDirectory(prefix="dokimi-checker-", ignore_cleanup_errors=True) as scratch:
+                checker_home = Path(scratch)
+                checker_venv = checker_home / "venv"
+                self._create_venv(checker_home, checker_venv, session_env(checker_home, checker_venv))
+                if task_control_digest(task.path) != task_digest:
+                    return inconclusive("task files changed during the session")
+                return check(task, workspace, checker_venv, checker_home, trace_path, runner=self.runner)
+        except (OSError, RuntimeError):
+            return inconclusive("could not prepare or run the host checker")
+
+    def _create_venv(self, workspace: Path, venv: Path, env: dict[str, str]) -> None:
+        done = self.runner([sys.executable, "-m", "venv", str(venv)], cwd=workspace, timeout=120,
+                           env=process.Env.only(SYSTEM_ENV, env))
+        if not done.ok:
+            raise Unavailable("could not create a clean Python environment")
+
+    def _container(self, task: TaskSpec, agent: Agent, tmp: Path, output: Path) -> dict[str, Any]:
+        if not shutil.which("docker"):
+            raise Unavailable("Docker executable is unavailable")
+        if self.mode == "docker":
+            harness_id = "docker-claude"
+            task = replace(task, instruction=_prompt(task))
+        else:
+            harness_id = f"terminal-bench:{agent.name}"
+        root = tmp / "run"
+        # Harbor enforces the solver timeout itself. Its parent also waits for build, setup and verification.
+        timeout = MAX_TIMEOUT_SEC if self.mode == "harbor" else None
+        try:
+            result = create_harness(harness_id, runner=self.runner).run(
+                task, model=agent.model, output_dir=root, timeout_sec=timeout
+            )
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise Unavailable("container harness could not run the task") from exc
+        evidence = container_evidence(result, root, output, _environment_secrets())
+        if evidence["transcript"]:
+            evidence["transcript"] = f"{output.name}/{evidence['transcript']}"
+        return evidence
+
+
+def _control_failure_reason(control: dict[str, Any]) -> str:
+    status = f"checker controls {control['status']}"
+    if "reason" in control:
+        return f"{status}: {control['reason']}"
+    return f"{status} (good {control['good']}, wrong {control['wrong']})"
+
+
+def _prompt(task: TaskSpec) -> str:
+    return task.instruction + "\n\nIf you believe you completed the task, include DONE on its own line in your final message."
+
+
+def _input_tokens(trace: Transcript, fmt: str) -> int | None:
+    if trace.input_tokens is None or fmt != "claude-stream-json":
+        return trace.input_tokens
+    return trace.input_tokens + (trace.cache_read_tokens or 0) + (trace.cache_write_tokens or 0)
+
+
+def _environment_secrets() -> list[str]:
+    return [v for k, v in os.environ.items() if _SECRET_NAME.search(k)]
+
+
+def _unavailable(proc: process.Completed, trace: Transcript) -> str | None:
+    if proc.returncode in {126, 127}:
+        return "agent executable is unavailable"
+    if proc.ok and not trace.is_error and trace.answer:
+        return None
+    diagnostics = [proc.stderr, *trace.errors]
+    if not model_activity(trace):
+        diagnostics.append(trace.answer)
+    if _ENV_ERROR.search("\n".join(diagnostics)):
+        return "agent could not reach its model or environment"
+    if not proc.timed_out and not (trace.result_seen or trace.events or trace.answer):
+        return "agent did not start or produced no usable transcript"
+    return None

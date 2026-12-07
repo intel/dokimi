@@ -47,7 +47,7 @@ from typing import Any
 
 from dokimi.repos.rule_frontmatter import _FRONTMATTER, _has_paths, _without_frontmatter
 from dokimi.repos.skill_overlap import candidate_pairs
-from dokimi.repos.source import RepoTree
+from dokimi.repos.source import LinkLoopError, LinkToDirectoryError, NotRegularFileError, RepoTree
 from dokimi.skills.listing import listing_description, listing_text_chars
 from dokimi.repos.unlisted_rules import RULES_ENTRY as _RULES_ENTRY, unlisted_rules
 
@@ -426,7 +426,13 @@ def _is_resolvable(tree: RepoTree, path: str) -> bool:
 def _unreadable_reason(err: Exception) -> str:
     if isinstance(err, UnicodeDecodeError):
         return "non-UTF-8 or binary"
-    return "not found, broken link, or outside tree"  # dangling symlink, loop, escape, source error
+    if isinstance(err, NotRegularFileError):  # a FIFO, socket or device (#1272)
+        return "not a regular file"
+    if isinstance(err, LinkToDirectoryError):  # #1331
+        return "links to a directory"
+    if isinstance(err, LinkLoopError):  # #1331
+        return "symbolic link loop"
+    return "not found, broken link, or outside tree"  # dangling symlink, escape, source error
 
 
 def _chars(tree: RepoTree, path: str) -> tuple[int, str | None]:
@@ -646,7 +652,7 @@ def _normalize(path: str) -> str:
 
 
 def _skills(tree: RepoTree, paths: list[str]) -> list[dict[str, Any]]:
-    from dokimi.utils import parse_frontmatter
+    from dokimi.frontmatter import parse_frontmatter
 
     out = []
     for path in paths:

@@ -1,0 +1,60 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+# Known failures of the bad-path contract (tests/test_cli_fault_contract.py, issue #1294).
+#
+# One row per case: `command | parameter | fault | what fails`. The list only shrinks: a row
+# whose case now passes, is not reached, or names no case fails the test, which names the row to
+# delete. A reason starting `python <3.14:` or `python >=3.14:` applies on those interpreters only
+# (`Path.exists()` and its kin raise PermissionError under an unreadable directory before 3.14 and
+# return False from 3.14). `command | * | unreached | why` says what refuses first, for a command
+# none of whose path parameters the harness reaches (tests/cli_faults.py has no filler for it yet).
+# Each failure is its own fix, not part of the issue that added this file.
+
+answers generate | --questions | json-list | exit 2 but leaves a .cache directory behind in the working directory
+catalog check | --root | unreadable | exit 5 with a traceback (PermissionError)
+catalog eval | catalog_root | missing | exit 2 but leaves the --out-dir directory behind
+catalog eval | catalog_root | not-a-directory | exit 2 but leaves the --out-dir directory behind
+catalog eval | catalog_root | unreadable | exit 2 but leaves the --out-dir directory behind
+catalog eval | catalog_root | dangling-link | exit 2 but leaves the --out-dir directory behind
+catalog intents | --intents | empty | exit 0
+catalog list | --registry | empty | exit 0
+eval inspect | path | not-a-directory | exit 0, nothing on stderr
+eval inspect | path | unreadable | exit 0, nothing on stderr
+eval judge wording | --answers | json-list | exit 5 with a traceback (NoUsablePairs)
+eval native-import | log | missing | exit 5 with a traceback (FileNotFoundError)
+eval native-import | log | directory | exit 5 with a traceback (IsADirectoryError)
+eval native-import | log | unreadable | exit 5 with a traceback (PermissionError)
+eval native-import | log | dangling-link | exit 5 with a traceback (FileNotFoundError)
+eval tasks list | --tasks-root | unreadable | exit 5 with a traceback (PermissionError)
+explore run | --out-md | directory | exit 2 but leaves a results directory behind in the working directory
+explore run | --out-md | unwritable-parent | exit 2 but leaves a results directory behind in the working directory
+repo hits judge | --labels | missing | exit 2 but leaves the batch's _eval directory behind
+repo hits judge | --labels | directory | exit 2 but leaves the batch's _eval directory behind
+repo hits judge | --labels | unreadable | exit 2 but leaves the batch's _eval directory behind
+repo hits judge | --labels | dangling-link | exit 2 but leaves the batch's _eval directory behind
+repo hits judge | --labels | link-out-of-root | exit 2 but leaves the batch's _eval directory behind
+repo hits judge | --labels | dotdot | exit 2 but leaves the batch's _eval directory behind
+repo hits judge | --labels | absolute | exit 2 but leaves the batch's _eval directory behind
+repo skill-reach | --work-dir | unreadable | exit 5 with a traceback (PermissionError)
+report opportunities | inputs | empty | exit 0, nothing on stderr
+report summary | inputs | unreadable | exit 0, nothing on stderr
+report summary | inputs | empty | exit 0, nothing on stderr
+report summary | inputs | invalid-utf8 | exit 0, nothing on stderr
+report summary | inputs | truncated-json | exit 0, nothing on stderr
+skill check | --root | unreadable | python <3.14: exit 5 with a traceback (PermissionError)
+skill novelty probe | --out | directory | exit 5 with a traceback (IsADirectoryError)
+skill novelty probe | --out | unwritable-parent | exit 5 with a traceback (PermissionError)
+
+# Commands none of whose path parameters the harness reaches yet.
+catalog repair-receipt | * | unreached | needs a `catalog check --format json` report as its input
+catalog routing | * | unreached | needs --queries-by-skill and --out together, and a queries file of the right shape
+catalog routing-compare | * | unreached | both operands must be saved routing results
+data import docling | * | unreached | needs the ocr extra
+delivery scan | * | unreached | needs --manifest and --tasks together, and files of the right shape
+eval personas discover | * | unreached | needs --repo or --description
+eval score ragas | * | unreached | needs the ragas extra
+evaluate | * | unreached | needs --repo or --description
+runs rm | * | unreached | needs a runs root holding the run named
+runs show | * | unreached | needs a runs root holding the run named
+skill novelty ground | * | unreached | --header and --shared-lib need --prefix, and a real tool, header or library

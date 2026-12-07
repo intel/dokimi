@@ -12,7 +12,6 @@ same LLM-as-judge used elsewhere.
 import logging
 import threading
 import time
-from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from functools import partial
@@ -20,24 +19,24 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from dokimi.caching import is_empty_reply
-from dokimi.utils import question_id  # re-exported: callers import it from here
+from dokimi.records import question_id  # re-exported: callers import it from here
 from dokimi.artifacts import save_artifact
 from dokimi.llm import llm_call_with_usage
 from dokimi.defaults import DEFAULT_ANSWER_MODEL, DEFAULT_ANSWER_PROVIDER
 from dokimi.eval import stats as arm_stats
 from dokimi.eval.interactions import interaction_significance
 from dokimi.eval.arm_summary import (
-    cell_values, cost_summary, empty_reply_cell, mean_in_range, question_deltas, refusal_kept,
-    summarize_agentic_usage, summarize_skill_selection, unjudged_cell,
+    ask_stamp, ask_summary, cell_values, cost_summary, empty_reply_cell, paired_mean_fields, per_arm_block,
+    question_deltas, refusal_kept, split_outcomes, summarize_agentic_usage, summarize_skill_selection, unjudged_cell,
 )
 from dokimi.eval.cells import Cell
+from dokimi.eval.ask_outcome import ASK
 from dokimi.eval.question_text import question_text_of, require_question_texts
 from dokimi.eval.arm_record import question_record
 from dokimi.eval.arm_stop import Halted, RunStopped, halt_if_stopped, mark_not_asked, stop_question
 from dokimi.records import Record, RecordLike, arm_names, records as as_records
-from dokimi.eval.judge_context import PROTOCOL as JUDGE_CONTEXT_PROTOCOL
-from dokimi.eval.judge_context import SOURCE_STORED
-from dokimi.eval.judge_context import stamp_for as judge_context_stamp
+from dokimi.eval.judge_context import JUDGE_CONTEXT_ARM, JUDGE_CONTEXT_BASELINE, PROTOCOL_WITHHELD
+from dokimi.eval.judge_context import SOURCE_STORED, shown_to_judge, stamp_judged_run
 from dokimi.eval.judge_context import JudgeContextStore
 from dokimi.eval.judge_context import build as build_judge_context
 from dokimi.eval.judge_context import cite as cite_judge_materials
@@ -125,6 +124,8 @@ class ArmRunner:
         seed: Optional[int] = None,
         session_turns: Optional[int] = None,
         turn_reminder: Optional[str] = None,
+        unsupported_seed: Optional[int] = None,
+        judge_context_mode: str = JUDGE_CONTEXT_ARM,
     ):
         if not treatments:
             raise ValueError("ArmRunner requires at least one treatment arm")
@@ -150,7 +151,7 @@ class ArmRunner:
         self.max_iterations = max_iterations
         self.max_tokens = max_tokens
         self.temperature = temperature
-        self.seed = seed
+        self.seed, self.unsupported_seed = seed, unsupported_seed
         self.session_turns = session_turns
         self.turn_reminder = turn_reminder
         self.grounded_from_topics = grounded_from_topics
@@ -159,7 +160,7 @@ class ArmRunner:
         # Treatment material per (question, arm), handed from answering to
         # judging without going through the persisted record. See
         # :mod:`dokimi.eval.judge_context`.
-        self.judge_context = JudgeContextStore()
+        self.judge_context = JudgeContextStore(judge_context_mode)
         self.stop_error: Optional[Exception] = None  # a run-wide failure that ended the run
         self.questions_requested = 0
         self.plugin_set = plugin_set or {
@@ -167,6 +168,10 @@ class ArmRunner:
             "plugin_set_id": "sha256:e3b0c44298fc1c149afbf4c8996fb924",
             "plugins": [],
         }
+
+    @property
+    def judge_context_mode(self) -> str:
+        return self.judge_context.mode
 
     @property
     def arm_names(self) -> List[str]:
@@ -195,6 +200,8 @@ class ArmRunner:
             "temperature": self.temperature,
             "seed": self.seed,
         }
+        if self.unsupported_seed is not None:  # not sent: the run is unseeded, and says so
+            config.update(seed_requested=self.unsupported_seed, seed_status="unsupported")
         # A session run and a single-turn run answer different questions of the model (the
         # history grows), so the pairing checks must be able to tell them apart.
         if self.session_turns is not None:
@@ -346,9 +353,10 @@ class ArmRunner:
             self.judge_context.put(
                 question_id,
                 treatment.name,
-                build_judge_context([] if cfg.is_agentic else cfg.injected_context,
-                                    cfg.judge_reference,
-                                    injected_chars=MAX_CONTEXT_CHARS),
+                shown_to_judge(self.judge_context_mode, lambda: build_judge_context(
+                    [] if cfg.is_agentic else cfg.injected_context,
+                    cfg.judge_reference,
+                    injected_chars=MAX_CONTEXT_CHARS)),
             )
 
         from dokimi.plugins import take_output_shapers
@@ -358,10 +366,12 @@ class ArmRunner:
             out = self._answer_agentic_arm(cfg, question_text, t0, shapers, cfg_metadata)
             if deferred:
                 loaded = ((out.get("tool_usage") or {}).get("skill") or {}).get("loaded") or []
-                assert cfg.judge_reference_for_loaded is not None
+                reference_for_loaded = cfg.judge_reference_for_loaded
+                assert reference_for_loaded is not None
                 self.judge_context.put(
                     question_id, treatment.name,
-                    build_judge_context([], cfg.judge_reference_for_loaded(loaded)),
+                    shown_to_judge(self.judge_context_mode, lambda: build_judge_context(
+                        [], reference_for_loaded(loaded))),
                 )
             return out
 
@@ -611,17 +621,13 @@ class ArmRunner:
         }
 
     # ── Judging ─────────────────────────────────────────────────────────
-    def judge(
-        self,
-        judge,
-        library_name: str,
-        records: Sequence[RecordLike],
-        baseline_arm: str = "baseline",
-        concurrency: int = 5,
-    ) -> List[Dict[str, Any]]:
+    def judge(self, judge, library_name: str, records: Sequence[RecordLike], baseline_arm: str = "baseline",
+              concurrency: int = 5, on_score: Optional[Callable[[str | int, str, Dict[str, Any]], None]] = None,
+              ) -> List[Dict[str, Any]]:
         """Score each arm's answer with the given Judge; add per-arm deltas.
 
-        Deltas are computed against *baseline_arm* when that arm is present.
+        Deltas are computed against *baseline_arm* when that arm is present. *on_score* gets
+        ``(question id, arm, score)`` after each judge call, from the worker thread that made it.
         """
         def _score(rec: Record) -> Dict[str, Any]:
             scores: Dict[str, Any] = {}
@@ -641,6 +647,7 @@ class ArmRunner:
                         answer=answer.text,
                         context=context,
                         ground_truth=gt,
+                        **({"expected_outcome": ASK} if rec.expected_outcome == ASK else {}),
                     )
                 except Exception as exc:
                     logger.exception("Judging arm %s failed", arm_name)
@@ -653,6 +660,8 @@ class ArmRunner:
                         # Which of `judge_materials` this score saw.
                         score["judge_context_sha256"] = digest
                 scores[arm_name] = score
+                if on_score is not None:
+                    on_score(rec.question_id, arm_name, score)
 
             deltas, delta_errors = question_deltas(scores, baseline_arm)
             row: Dict[str, Any] = {
@@ -662,6 +671,7 @@ class ArmRunner:
                 "difficulty": rec.difficulty,
                 "scores": scores,
                 "deltas_vs_baseline": deltas,
+                "expected_outcome": rec.expected_outcome,
             }
             if delta_errors:
                 row["delta_errors"] = delta_errors
@@ -725,29 +735,20 @@ class ArmRunner:
         if evaluations is not None:
             out["evaluations"] = evaluations
             out["summary"] = self._summarize(evaluations, baseline_arm)
+            out.update(ask_stamp(out["summary"]))
             sources = [
                 s.raw.get("judge_context_source")
                 for ev in as_records(evaluations, source="evaluations", kind="evaluations")
                 for s in ev.scores.values()
             ]
-            out["judge_context_sources"] = dict(sorted(Counter(
-                s for s in sources if s is not None).items()))
-            stamp = judge_context_stamp(sources)
-            if stamp is not None:
-                out["judge_context"] = stamp
-            if stamp != JUDGE_CONTEXT_PROTOCOL:
-                logger.warning(
-                    "Judge context for this run: %s — %s. Answer and judge in one "
-                    "process, with unique question ids, for treatment-material scores.",
-                    out["judge_context_sources"],
-                    "unstamped, so it pools only with pre-treatment-material runs"
-                    if stamp is None else f"stamped {stamp!r}, which pools with nothing",
-                )
+            stamp_judged_run(out, sources, self.judge_context_mode)
             if judge is not None:
                 out["judge_model"] = getattr(judge, "model", None)
                 out["judge_provider"] = getattr(judge, "provider", None)
                 out["judge_temperature"] = getattr(judge, "temperature", None)
                 out["judge_prompt_sha256"] = getattr(judge, "prompt_sha256", None)
+        elif self.judge_context_mode == JUDGE_CONTEXT_BASELINE:
+            out["judge_context"] = PROTOCOL_WITHHELD  # keep the judge mode when a partial artifact is reloaded
         # Judge-side token/cost telemetry, when a judge ran (mirrors the answer
         # cost_summary so a full run's spend is auditable from one artifact).
         if judge is not None and hasattr(judge, "usage_metrics"):
@@ -759,18 +760,16 @@ class ArmRunner:
     def _summarize(
         self, evaluations: List[Dict[str, Any]], baseline_arm: str
     ) -> Dict[str, Any]:
-        per_arm, errors = cell_values(evaluations, self.arm_names)
-
-        summary: Dict[str, Any] = {"per_arm": {}}
-        for arm_name, vals in per_arm.items():
-            avg = round(mean_in_range(vals), 1) if vals else None
-            summary["per_arm"][arm_name] = {"avg_aggregate": avg, "n": len(vals), "errors": errors.get(arm_name, 0)}
+        answers, asks = split_outcomes(evaluations)
+        per_arm, errors = cell_values(answers, self.arm_names)
+        summary: Dict[str, Any] = {"per_arm": per_arm_block(per_arm, errors)}
         # Paired over the questions both arms scored. Null for the baseline, an arm with no such
         # question, and an arm whose score range is refused, which says why in its own delta_error (#750).
         for arm_name, stats in summary["per_arm"].items():
             stats["delta_vs_baseline"] = None if arm_name == baseline_arm else refusal_kept(
-                stats, "delta_error", partial(arm_stats.paired_delta, evaluations, baseline_arm, arm_name)
+                stats, "delta_error", partial(arm_stats.paired_delta, answers, baseline_arm, arm_name)
             )
+            stats.update(paired_mean_fields(stats, arm_stats.paired_vectors(answers, arm_name, baseline_arm)[0]))
 
         # Paired statistics. Every arm is tested against the *same* baseline
         # sample question-by-question, so the arms are mutually comparable and
@@ -778,16 +777,18 @@ class ArmRunner:
         # kept as-is for artifact compatibility.
         arm_names = list(summary["per_arm"].keys())
         significance = refusal_kept(summary, "significance_error", lambda: arm_stats.arm_significance(
-            evaluations, baseline_arm, arm_names, correction=self.stats_correction))
+            answers, baseline_arm, arm_names, correction=self.stats_correction))
         for arm_name, sig in (significance or {}).items():
             summary["per_arm"].setdefault(arm_name, {})["significance"] = sig
 
         # Interaction contrasts are their own hypothesis family, corrected
         # among themselves rather than pooled with the arm comparisons above.
         interactions = refusal_kept(summary, "interactions_error", lambda: interaction_significance(
-            evaluations, arm_names, baseline_arm, correction=self.stats_correction))
+            answers, arm_names, baseline_arm, correction=self.stats_correction))
         if interactions:
             summary["interactions"] = interactions
+        if asks:
+            summary["ask"] = ask_summary(asks, self.arm_names)
 
         return summary
 

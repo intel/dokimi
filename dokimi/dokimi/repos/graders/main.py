@@ -28,7 +28,7 @@ import traceback
 from pathlib import Path
 
 if __package__:
-    from . import graph, hidden_tests, review, typecheck
+    from . import command, graph, hidden_tests, mutation, review, typecheck
 else:  # a script under -I: its own directory is not on sys.path
     # By name, not `import review`: dependency hygiene (deptry) reads a bare import as a third-party package.
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -36,8 +36,10 @@ else:  # a script under -I: its own directory is not on sys.path
     typecheck = importlib.import_module("typecheck")
     graph = importlib.import_module("graph")
     hidden_tests = importlib.import_module("hidden_tests")
+    command = importlib.import_module("command")
+    mutation = importlib.import_module("mutation")
 
-_MODULES = (review, typecheck, graph, hidden_tests)
+_MODULES = (review, typecheck, graph, hidden_tests, command, mutation)
 GRADERS = {name: fn for m in _MODULES for name, fn in m.GRADERS.items()}
 ORACLES = {name: fn for m in _MODULES for name, fn in m.ORACLES.items()}
 VERSIONS = {name: m.VERSION for m in _MODULES for name in m.GRADERS}
@@ -89,7 +91,7 @@ def grade(name, task_dir, run_dir):
         out.update(metrics={}, details={}, errors=[f"{type(e).__name__}: {e}", traceback.format_exc(limit=5)])
         out["pass"] = None
     out["details"]["grader_version"] = VERSIONS[name]
-    with open(str(run_dir / "grade.json"), "w", encoding="utf-8") as fh:
+    with open(str(run_dir / "grade.json"), "w", encoding="utf-8", errors="replace") as fh:
         json.dump(out, fh, indent=1)
     return out
 
@@ -98,7 +100,7 @@ def oracle(name, task_dir, run_dir):
     """Write the reference answer to ``run_dir/answer.txt``; returns it."""
     text = ORACLES[name](_read_task(run_dir), task_dir, run_dir)
     if text:
-        (run_dir / "answer.txt").write_text(text, encoding="utf-8")
+        (run_dir / "answer.txt").write_text(text, encoding="utf-8", errors="strict")
     return text
 
 

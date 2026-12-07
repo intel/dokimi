@@ -20,7 +20,8 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, NoReturn
 
-from dokimi.utils import InputError
+from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE
+from dokimi.files import InputError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -523,10 +524,10 @@ def exit_partial_all_vs_all(model_arm: dict, cost: dict | None, failed: int, sen
     noise and cost lines print before the exit; the partial result is already saved in ``out``.
     """
     print_all_vs_all_model(model_arm, cost)
-    raise SystemExit(f"{failed} of {sent} model call(s) failed "
-                     f"({model_arm['first_error']}); the partial result leaves the failed calls "
-                     "out of model-arm scoring, and a query with a failed repeat out of the "
-                     f"repeat-noise rates, is in {out}")
+    stop_partial(f"{failed} of {sent} model call(s) failed "
+                 f"({model_arm['first_error']}); the partial result leaves the failed calls "
+                 "out of model-arm scoring, and a query with a failed repeat out of the "
+                 f"repeat-noise rates, is in {out}", "failed_calls")
 
 
 def partial_block(model_arm: dict) -> dict:
@@ -552,7 +553,7 @@ def _takes_partial(candidate: Path) -> bool:
     one (:func:`_wrote` tries the write). A FIFO or device is never opened: its read blocks (#516).
     A symlink, dangling or a loop, is not followed and is skipped: a write would land at its target.
     Any other error is raised, since every later name can fail the same way and the search would
-    not end. A name too long does not reach here: :func:`_partial_destinations` shortens the stem."""
+    not end. A name too long does not reach here: :func:`partial_destinations` shortens the stem."""
     try:
         mode = os.lstat(candidate).st_mode
     except FileNotFoundError:
@@ -608,7 +609,7 @@ def _sidecar_stem(out: Path, tail: str = _LONGEST_TAIL) -> str:
     return stem + tag
 
 
-def _partial_destinations(out: Path) -> Iterator[Path]:
+def partial_destinations(out: Path) -> Iterator[Path]:
     """Each of ``<out stem>.partial.json``, ``<out stem>.partial2.json``, ... in turn that is free
     or holds a partial result (:func:`_takes_partial`), so a partial result never replaces a
     finished one. A stem too long for a name to fit is shortened for it (:func:`_sidecar_stem`)."""
@@ -626,7 +627,7 @@ def _wrote(path: Path, text: str) -> bool:
     the test, since ``os.access`` on Windows reads the read-only attribute and not the file's ACL.
     A refused new file is raised: the directory refuses it, and would refuse every later name."""
     try:
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text, encoding="utf-8", errors="replace")
     except PermissionError:
         if not path.exists():
             raise
@@ -640,7 +641,7 @@ def save_result(payload: dict, out: Path, model_arm: dict) -> Path:
     ``model_arm`` is the arm the cap may have stopped: its ``partial`` block, if any, marks the
     result (:func:`partial_block`). A partial result goes to ``out`` unless ``out`` already holds
     something that is not itself a partial result (a finished measurement, or a file this cannot
-    read): then it goes to the first sidecar beside it (:func:`_partial_destinations`) that is free
+    read): then it goes to the first sidecar beside it (:func:`partial_destinations`) that is free
     or a writable partial result, so a cap does not replace a complete run with a prefix.
     """
     payload.update(partial_block(model_arm))
@@ -651,23 +652,49 @@ def save_result(payload: dict, out: Path, model_arm: dict) -> Path:
     except ValueError as exc:  # two skill names that are one once read back: nothing is written (#1163)
         raise InputError(f"cannot write the routing result to {out}: {exc}") from exc
     if "partial" in payload and out.exists() and not _is_partial_file(out):
-        return next(side for side in _partial_destinations(out) if _wrote(side, text))
-    out.write_text(text, encoding="utf-8")
+        return next(side for side in partial_destinations(out) if _wrote(side, text))
+    out.write_text(text, encoding="utf-8", errors="replace")
     return out
 
 
-def stop_if_partial(payload: dict, out: Path, show: Callable[[], None]) -> None:
-    """Exit non-zero when ``--max-usd`` stopped the run; the result is already saved in ``out``.
+def stop_if_partial(payload: dict, out: Path, show: Callable[[], None], failed: str = "") -> None:
+    """Exit when ``--max-usd`` (or a model error) stopped the run, with :func:`partial_exit_code`; the result
+    is already saved in ``out``.
 
     ``show`` prints the summary and cost lines first, so the calls paid for are on the console.
-    The partial block says how many of the planned model calls were made.
+    The partial block says how many of the planned model calls were made. ``failed`` (``N of M model
+    call(s) failed``) ends the message and makes the exit 1, the code of failed model calls.
     """
     partial = payload.get("partial")
     if partial is None:
         return
     show()
-    raise SystemExit(f"{partial['message']}. The partial result, {partial['calls_done']} of "
-                     f"{partial['calls_planned']} model calls, is in {out}")
+    message = (f"{partial['message']}. The partial result, {partial['calls_done']} of "
+               f"{partial['calls_planned']} model calls, is in {out}")
+    if failed:
+        stop_partial(f"{message}; {failed}, so this exits 1", "failed_calls")
+    stop_partial(message, partial["reason"])
+
+
+class PartialStop(SystemExit):
+    """A stop that kept its partial result: ``code`` is the exit code (:func:`partial_exit_code`), ``str()`` the
+    message, which :func:`stop_partial` has already printed (an int ``code`` is not printed by the interpreter)."""
+
+    def __init__(self, message: str, code: int) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+def partial_exit_code(reason: str) -> int:
+    """The exit code of a stop that kept its partial result (docs/quickstart.md, exit codes): 3 for a budget
+    stop (``spend_cap``, ``call_cap``, ``no_price``), 1 for a runtime failure (``permanent_error``) or any other reason."""
+    return EXIT_INCONCLUSIVE if reason in ("spend_cap", "call_cap", "no_price") else EXIT_FAILURE
+
+
+def stop_partial(message: str, reason: str) -> NoReturn:
+    """Print ``message`` on stderr and exit with the code of ``reason``."""
+    print(message, file=sys.stderr)
+    raise PartialStop(message, partial_exit_code(reason))
 
 
 def warn_blind_skills(result: dict, queries_by_skill: dict[str, list[str]]) -> None:

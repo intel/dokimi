@@ -5,18 +5,9 @@ SPDX-License-Identifier: Apache-2.0
 
 # Dokimi
 
-> **This is the whole project.** It evaluates whether a given skill / MCP doc
-> source / agent profile actually improves agent answers, and produces the
-> evidence (a scorecard) that decides whether the artifact is worth shipping.
-> See the [repository overview](https://github.com/intel/dokimi/blob/main/README.md) for the short version.
->
-> **Documentation: <https://intel.github.io/dokimi/>** (the [`docs/`](https://github.com/intel/dokimi/blob/main/dokimi/docs/README.md)
-> pages plus a generated CLI and API reference).
+Will the agent pick your skill when a user needs it? Does a new build instruction help it turn in a passing patch? Dokimi lets you run the same questions or tasks with and without the change, inspect individual outcomes and compare the cost. Use the results to decide which guidance to ship, shorten or investigate.
 
-`dokimi` measures whether a skill, MCP doc source, documentation set or
-agent profile actually improves a model's or coding agent's answers and task
-outcomes. It runs the same question or task set with and without one controlled
-context layer and reports the delta together with its significance.
+[Choose a workflow](https://intel.github.io/dokimi/) · [Install Dokimi](https://intel.github.io/dokimi/start/#install) · [See measurements from oneDAL](https://intel.github.io/dokimi/preparing-a-repository-evidence/#e1)
 
 Context layers it can measure: local Markdown/URL documentation, Context7 and
 real MCP servers, skills (`SKILL.md` and bundles), agent profiles (system
@@ -24,7 +15,7 @@ prompts), plugins, and whole code repositories with their own tasks and graders
 (validation, pinned sources, task runs, reports and comparisons are implemented;
 individual extensions remain proposed).
 
-Explore the [feature tree and 39 illustrated cards](https://github.com/intel/dokimi/blob/main/dokimi/docs/features/README.md)
+Explore the [illustrated feature catalog](https://github.com/intel/dokimi/blob/main/dokimi/docs/features/README.md)
 for the full capability map, including partial workflows and development directions.
 
 Evidence tracks:
@@ -226,7 +217,7 @@ For fair multi-model comparisons, generate one question set and reuse it:
 ```bash
 python cli.py benchmark run --target onedal --out-dir results/onedal_seed
 python cli.py benchmark run --target onedal --questions-from results/onedal_seed --model gpt-6-astra
-python cli.py benchmark run --target onedal --questions-from results/onedal_seed --model claude-opus-5-5 --provider anthropic
+python cli.py benchmark run --target onedal --questions-from results/onedal_seed --model anthropic/claude-opus-5-5
 ```
 
 Generated artifacts — answer runs, judge scores and benchmark snapshots — go under `results/`, `reports/`, `answers/`, `eval/` or `baselines/`; those paths are git-ignored and no captured run is committed. Curated, version-controlled *inputs* live under `data/` (`data/skills/fastcontext/`, `data/agent_profiles/`, `data/explore_tasks/`) — see [`data/README.md`](https://github.com/intel/dokimi/blob/main/dokimi/data/README.md). Product skills, question sets and personas are evaluation content: they come from a separate content repository and are passed in by path (`skill:<path>`, `--questions <path>`, `--questions-root <dir>`).

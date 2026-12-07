@@ -2,6 +2,7 @@
 depends_on:
   - dokimi/dokimi/repos/**
   - dokimi/dokimi/commands/repo.py
+  - dokimi/dokimi/commands/_shared.py
   - dokimi/dokimi/commands/repo_reach.py
   - dokimi/dokimi/commands/repo_run.py
   - dokimi/dokimi/schemas/repo_*.json
@@ -15,96 +16,15 @@ SPDX-License-Identifier: Apache-2.0
 
 # Repository evaluation contract
 
-> **Status: implemented core with scoped extensions.** Validation, static scanning,
-> reach, task execution, reporting and arm comparison are available. Individual
-> sections describe their limits and proposed extensions. The rationale is recorded
-> in the pull requests that build it out. See the [feature cards](features/repositories.md).
-> Implemented so far (slice S1): the `repo_manifest.v1` schema, validation of
-> the manifest and of every `task.json` against one repository snapshot
-> (with git history, every task base must resolve and the guidance globs are
-> evaluated at each base), the `repo_static.v1` schema (§4.4), the suite
-> manifest for bases in other repositories (§2.1), and the `repo` subject kind:
->
-> ```bash
-> python cli.py eval check --schema-only <dir | dir@rev | url@rev> --manifest <path> [--json] [--fail-on warn|fail]
-> python cli.py repo fetch <url@rev> [--json]     # bare, blob-less clone cached per URL
-> ```
->
-> Slice S3 adds harness profiles (§6) and the reach probe (§7):
->
-> ```bash
-> python cli.py repo reach <source> --manifest <path> --model <id> [--harness claude-code|codex|copilot|copilot-review|<profile.yaml>]
->     [--bin <cli>] [--scenarios root,cwd,read[,shadow]] [--only <scenario>] [--dry-run]
-> ```
->
-> Slice S2 adds the L0 scan (§8):
->
-> ```bash
-> python cli.py repo scan <source> --manifest <path> [--static <repo_static.json>] [--out readiness.json]
->     [--json] [--fail-on fail] [--baseline <earlier readiness.json>]
-> ```
->
-> `repo budget` sizes what the tree puts into an agent's context (no manifest,
-> no LLM call): root CLAUDE.md files and their `@` imports plus the skill listing at
-> start (AGENTS.md files and their imports too, unless a root CLAUDE*, `.claude/CLAUDE.md` or
-> `CLAUDE.local.md` turns them off), nested guidance lazily, skill bodies on demand, and AGENTS.md
-> files a root CLAUDE* turns off, or a CLAUDE.md, `CLAUDE.local.md` or `.claude/CLAUDE.md` in the
-> AGENTS.md file's own directory (not one in a parent below the root). Both rules hold only with a profile that sets
-> `guidance.claude_displaces_agents`, as `claude-code` does: with `copilot`, a root AGENTS.md is `start` beside a root CLAUDE.md. Imports are followed only with a profile that
-declares `guidance.imports` (`claude-code`; it is null for `codex` and `copilot`). For a profile with `guidance.claude_rules` (`claude-code`),
-> `.claude/rules/**/*.md` files are `rule` entries: at start in the root `.claude/rules/` unless
-> their frontmatter's `paths` names a pattern, lazily then and in a subdirectory's `.claude/rules/`; a rule a root CLAUDE.md or AGENTS.md
-> imports is `start` whatever its `paths`;
-> an `@` path in a rule is not followed, unless a CLAUDE.md or AGENTS.md imports the rule: then its `@` imports are followed, transitively and within the hop limit.
-> A root import loads the rule at start; a nested CLAUDE.md import loads it lazily, when that nested file is read. The `start` total is not an upper bound:
-> it is too low by what it does not count (non-`.md` imports, skills behind a linked directory, rules behind a
-> link at or below `.claude/rules` to a directory or a root `.claude` link, or a submodule there, which warns, nested `.claude/skills/` skills, and
-> imports past the profile's `guidance.import_max_depth`, four hops for Claude Code, which warns
-> naming what was skipped), and too high by whatever the harness cuts from the skill listing.
-> Usage:
->
-> ```bash
-> python cli.py repo budget <source> [--harness claude-code] [--out FILE] [--json] [--fail-on warn]
-> ```
->
-> `--out` carries the inventory as a `repo_budget.v1` artifact (`schemas/repo_budget.v1.json`), stamped with its
-> `schema_version`; `--json` prints the same artifact under `data` of a `cli_output.v1` document.
->
-> `repo inspect` (§8.1) needs no manifest: a static look at what the tree offers an agent.
->
-> ```bash
-> python cli.py repo inspect <source> [--index index.scip] [--out environment.json] [--json] [--large-bytes N] [--fail-on warn|fail]
-> ```
->
-> `--manifest-file <local.yaml>` on `validate`, `scan` and `reach` reads the manifest
-> from outside the tree, for a repository that has not added it yet. `scan` and `reach`
-> need only `guidance`; given neither a manifest in the tree nor `--manifest-file`, they
-> check the default globs `**/AGENTS.md`, `**/CLAUDE.md`, `.github/copilot-instructions.md`
-> and `.github/instructions/*.md`, and say so on stderr. There `scan` also checks the
-> Markdown files Claude Code loads with them, which `repo budget` lists as `rule` and
-> `import` for the `claude-code` profile: `.claude/rules/**/*.md` and the files a CLAUDE.md
-> `@` import chain reaches. It also checks a committed `CLAUDE.local.md` that nothing imports (a gitignored one is not
-> in the tree), because Claude Code loads it with the project's guidance. Every rule file is checked, loaded or not:
-> a rule whose `paths` pattern is invalid is counted lazy by `repo budget`, and a stale path in it is still stale.
-> A rule the tree cannot list (a link to the rules directory, a root `.claude` link, a submodule at `.claude` or under
-> `.claude/rules`, a dangling link) makes the scan `incomplete`. They are named by path, so a tree without them gets no warning.
->
-> Slice S5 adds the repository-mode runner: workspace preparation (§3), the
-> containers of §1.1, the `repo_grade.v1` schema (§4.2), the self-check (§4.3)
-> and agent runs with their report:
->
-> ```bash
-> python cli.py eval check <source> --manifest <path> [--task <id>] [--warm] [--allow-unsupported]
-> python cli.py repo run <source> --manifest <path> --arm guidance:raw --model <id> --reps N --name NAME
->     --agent-network host
-> python cli.py repo report <out>/<batch>
-> python cli.py repo compare <out>/<batch> --baseline guidance:none
-> ```
->
-> Not implemented yet: the egress proxy (§2), so a task with `egress` is refused
-> and an agent reaches its model only through an explicit `--agent-network`;
-> running the `static` entry point; the regrade sample of §4.2; and the split
-> by base date against a model's cutoff. See [Running](#9-running) below.
+Choose the evidence you need before writing a manifest.
+
+| Your question | Start here | Result to inspect |
+|---|---|---|
+| Does the build instruction point to a file that exists? | [Scan, correct one stale path and rerun](start/repositories.md#follow-one-finding-through-a-fix). A local checkout is enough. | File, line and claim verdict before and after the edit. |
+| Does my agent receive the corrected instruction? | [Probe guidance loading](start/repositories.md#2-check-that-instructions-reach-the-agent) with your harness and model. | The reach receipt for the tested file and scenario. |
+| Does the instruction change what the agent delivers? | [Define the task and grader](#1-what-the-repository-provides), then [run and compare guidance conditions](#9-running). | Verifier outcomes on the same tasks with and without guidance. |
+
+The sections below specify the manifest, task files, grading and reports. For command forms and implementation limits, see the [command notes](#command-notes).
 
 A repository that wants to be evaluated keeps its evaluation content in its own
 tree: a manifest, tasks, graders and a build image. Dokimi reads that
@@ -175,7 +95,7 @@ outside every workspace and passes its absolute path to entry points as
   anywhere in that context, for example a build wrapper under `<eval-dir>`,
   and must work for every task base: a version pinned in the task tree (such
   as `.bazelversion`) is read at run time, not baked in. A build that runs
-  past `--build-timeout` seconds (3 hours by default) fails as a container
+  past `--timeout build=SEC` seconds (3 hours by default) fails as a container
   error rather than hanging the batch.
 - `eval check` (§4.3) fails a task whose agent container can read any file
   under `tasks` or `{source_dir}`.
@@ -249,15 +169,18 @@ process_metrics:                          # optional repository counters, result
 
 probes:                                   # optional: target -> patterns of `probe` events (§4.1)
   cpu: [nproc, "py:os.cpu_count"]         # a listed target replaces its defaults; [] turns it off
+
+label_host: false                         # optional: true runs a task the host misses and records the miss (§4.3)
 ```
 
 Rules:
 
 - Every path is relative to the repository root.
+- A glob of `guidance.globs`, `guidance.also_scan` and `useful.edit` is matched by `match_glob`: `*` and `?` stay inside one path segment, `**/` matches zero or more directories, and a `{a,b}` brace lists alternatives (`**/{AGENTS,CLAUDE}.md`, `src/a.{h,cpp}`; a nested brace and an empty alternative `a{,b}` too). A brace with no comma (`{b}`) or no closing `}` is literal. A glob that would spell more than 16 alternatives reads each such brace as `*`.
 - `eval_dir`, `tasks` and `entry_points` come together or not at all. Without them the
   manifest is *guidance-only*: `scan` and `reach` run on it and `validate` checks its
   globs, while `eval check` and `run` refuse it. `image` and `explore_tasks` need
-  `eval_dir`, and so does `process_metrics`.
+  `eval_dir`, and so does `process_metrics` and `label_host`.
 - `entry_points.grade` is required only when some task's `grader` does not
   start with `dokimi:` (a grader built into the framework); `eval check --schema-only`
   names the tasks that need it.
@@ -369,8 +292,11 @@ The schema is `dokimi/schemas/suite_manifest.v1.json`; an example is
 
 The framework interprets the **core** and **workspace** keys. Every other key
 belongs to the repository's grader and is passed through unread, except `grader`, which the framework reads to tell a `dokimi:` name (§4.5) from a repository's.
-`eval check --schema-only` reports a `task.json` that is not valid JSON, not a JSON object, or cannot be
-read (a link that loops, names a directory or nothing, or leaves the repository, in a tree or at `<dir>@rev`) as an `error:` line, and exits 1.
+`eval check --schema-only` reports a `task.json` that is not valid JSON, not a JSON
+object, or cannot be read (a link that loops, names a directory or nothing, or
+leaves the repository, in a tree or at `<dir>@rev`) as an `error:` line, and exits 1.
+`repo run` also refuses task paths that escape the exported eval tree; an unrelated
+dangling task link does not block a run that selects other tasks.
 
 | Key | Required | Read by | Meaning |
 |---|---|---|---|
@@ -384,11 +310,11 @@ read (a link that loops, names a directory or nothing, or leaves the repository,
 | `gate` | no | framework | what counts as success; default `["pass"]`. Each entry is a boolean metric name, which must be `true`, or `{"metric": <name>, "min": <number>}` for a numeric metric |
 | `score` | for score-only tasks | framework | `{"metric": <name>, "max": <number>}`: the metric that is the result when `pass` is `null`, and the value the oracle must reach (§4.3) |
 | `timeout_s`, `max_turns`, `budget_usd` | no | framework | per-task caps, overriding run defaults; each a finite number > 0 |
-| `host` | no | framework | `{"min_cpus": <int>, "cpu_vendors": [<str>], "cpu_flags": [<str>]}`, every key optional: what the hidden test needs to show the bug (a thread race that needs 3+ CPUs, an ISA path). Vendor and flag names are `/proc/cpuinfo`'s (`GenuineIntel`, `avx512f`); both match in any case, and a vendor other than `GenuineIntel`, `AuthenticAMD`, `HygonGenuine`, `CentaurHauls`, `Shanghai` is refused (`eval check --schema-only` too). A probe that read neither vendor nor flags from `/proc/cpuinfo` is a probe failure, not a miss They are checked against a probe container started like the grading one: CPUs are its affinity mask capped by its cgroup CPU quota (`docker --cpus`). On a host that misses them the task is unsupported (§4.3), unless `repo run --label-host` runs it and records the miss, and the probed facts go to `meta.json` `host` of a cell that runs, or to its `unsupported.json` `host` when it does not |
+| `host` | no | framework | `{"min_cpus": <int>, "cpu_vendors": [<str>], "cpu_flags": [<str>]}`, every key optional: what the hidden test needs to show the bug (a thread race that needs 3+ CPUs, an ISA path). Vendor and flag names are `/proc/cpuinfo`'s (`GenuineIntel`, `avx512f`); both match in any case, and a vendor other than `GenuineIntel`, `AuthenticAMD`, `HygonGenuine`, `CentaurHauls`, `Shanghai` is refused (`eval check --schema-only` too). A probe that read neither vendor nor flags from `/proc/cpuinfo` is a probe failure, not a miss They are checked against a probe container started like the grading one: CPUs are its affinity mask capped by its cgroup CPU quota (`docker --cpus`). On a host that misses them the task is unsupported (§4.3), unless the manifest's `label_host` or `repo run --label-host` runs it and records the miss, and the probed facts go to `meta.json` `host` of a cell that runs, or to its `unsupported.json` `host` when it does not |
 | `egress` | no | framework | extra hosts (DNS names, optional `:port`; `*` stands for one whole label and the last two labels are literal, so `*.pythonhosted.org` passes and `*` or `*.org` does not) this task's agent and entry points reach through the proxy (§2), for example `["pypi.org", "files.pythonhosted.org"]` |
 | `expected_skill` | no | framework | the name (directory name) of the skill the agent should use; a `skill-catalog:` arm must install it, or the arm is refused before anything runs. On a `guidance:as-skill` catalog arm the generated `<repo>-guidance` skill is refused too (its usage is `guidance_skill_loaded`). `result.json` `skills` records whether the agent used it and whether it used it first |
 | `useful` | no | framework | the definition of the run's first useful result, reported as `first_useful` in `result.json` (§4.1): `{"command": "<regex>"}` for a task whose grade runs the target tests, or `{"edit": "<glob>"}` (or a list of globs) for one that grades an edit to a target file. Omit it when no event is the useful result. A malformed value is refused by `eval check --schema-only`, `tasks check` and `repo run` |
-| `version` | no | framework (reporting) | the task's revision, a non-empty string or an integer; absent is unknown. The grader does not read it, except `dokimi:typecheck`, which reads `version` as the image's mypy version (its row in the grader table) and so must not carry a revision there |
+| `version` | no | framework (reporting) | the task's revision, a non-empty string or an integer; absent is unknown. `dokimi:typecheck` reads `mypy_version` for the mypy pin and uses `version` as a deprecated fallback when `mypy_version` is absent (§4.5) |
 | `provenance` | no | framework (reporting) | `source` (`hand-written`, `generated:<tool>@<version>` or `imported:<format>`; `eval tasks generate` writes `generated:dokimi-tasks-generate@<dokimi version>`), `reviewed_by` (a non-empty string) and `status` (`candidate`, `validated` or `frozen`); every key optional. `repo report` shows each task's `status` in a column, `unknown` when absent. A malformed block fails `eval check --schema-only` (`dokimi/provenance.py`) |
 | anything else | — | repository | for example `hidden_files`, `targets`, `regression_targets`, `manifest` |
 
@@ -486,7 +412,7 @@ The `name` in a skill's `SKILL.md` has to equal its directory name. A skill is r
 any cell runs if it holds a link that copying cannot take (out of the skill,
 dangling, looping, to a directory) or a file that is not regular. Preparation
 also refuses to write through a `.claude` or `.claude/skills` the repository
-ships as a link. A batch records the content of each skill arm it ran
+ships as a link. A directory at the skill's target that holds only empty directories is replaced; one with a directory under it that cannot be listed is refused as a preparation error, not read as empty. A batch records the content of each skill arm it ran
 (`_eval/skills.json`), so resuming it with another path of the same
 directory name, or with edited skill content, is refused.
 
@@ -635,6 +561,7 @@ The line format, its version and the promise that comes with it: [events-format.
 
 `result.json` reports the agent's tokens (`input_tokens`, `output_tokens`,
 `cache_read_tokens`, `cache_write_tokens`) over the same scope as `cost_usd`.
+The per-call `turn` events of `events.jsonl` and the `usage_remainder` line that closes them against these totals are in [events-format.md](events-format.md).
 `usage_scope` is `tree` when they include subagents and helper models (Claude
 Code's `modelUsage`), `main` when the harness reported the parent's only, and
 `null` when it reported none. Codex counts `cached_input_tokens` inside its
@@ -647,7 +574,8 @@ calls; `null` when the harness wrote no result record.
 message id, as `trace inspect` reads it): everything start-up loaded plus the
 task, so two arms that differ only in guidance differ there by what start-up
 loaded of it. It is `null` when the trace has no main-thread call with
-`usage`, when the first call's usage reports none of the three counts (only
+`usage`, when the first main-thread call has no `usage` (a later call's prompt is never
+substituted), when the first call's usage reports none of the three counts (only
 `output_tokens`), and for a trace format that carries none (`text`).
 
 `result.json` `process` holds what the framework counts in the events, the
@@ -824,7 +752,7 @@ interface name or absolute path; an error text is cut to 300 characters with its
 between runs does not split a batch. `tools` count by presence only (a version change or a timed-out
 `--version` does not split a host), and a collector that still fails after one retry is left out.
 
-`repo run --label-host` runs a task that the host misses, instead of marking it unsupported. Each
+`label_host: true` in the manifest, or `repo run --label-host`, runs a task that the host misses, instead of marking it unsupported; `repo run --no-label-host` turns the manifest's setting off for one run. Each
 cell's `result.json` and `meta.json` hold `host_match`: the `fingerprint`, the report's `met`, and one
 field per declared requirement with `met` true, false, or null where the probe could not tell. The
 report's `met` is false if any field is, else null if any is undecided, else true. The requirements
@@ -835,7 +763,7 @@ A missing cell counts on its host’s row when one exists. Otherwise it counts o
 its task, arm and model, or only in the batch total when there are zero or multiple such rows.
 
 Both commands exit 2, before any build, on a source that does not parse (a local path that is not a
-directory, an unpinned remote), on a pinned local path inside a repository that is not its root, on a `--cache-dir` (or, without the flag, a `$DOKIMI_REPO_CACHE`) that is not a usable directory and on a `--cache-root` or `--cache NAME=PATH` that is not one; a
+directory, an unpinned remote), on a pinned local path inside a repository that is not its root, on a `--cache-dir` (or, without the flag, a `$DOKIMI_REPO_CACHE`) that is not a usable directory and on a `--cache-root` or `--cache NAME=DIR` that is not one; a
 source that parses but cannot be opened (clone, fetch, revision) exits 1 with a `✗` line. A manifest that
 is missing or malformed exits 1 too; a `--manifest` path that leaves the source tree is refused as a
 source and exits 2, for an unpinned local directory and for a pinned source (`<repo>@<sha>`) alike; a link in the tree that leads out of it, the default
@@ -879,9 +807,12 @@ prefix is the framework's: an unknown `dokimi:` name fails `eval check` and
 the run's grade, and is never handed to the repository.
 
 A built-in grader runs where `grade` and `oracle` run: in the grading
-container, with the same mounts, network and environment (§4.2). The
-framework's grader code is mounted read-only at `/eval/graders` (never into
-the agent's container) and runs as
+container, with the same mounts, network and environment (§4.2). Dokimi
+stages the grader code alongside the exported `{eval_dir}`. The Docker daemon
+must be able to see that directory's parent and the staged grader directory
+inside it. The grading container mounts the staged code read-only at
+`/eval/graders` and runs
+
 `python3 -I -B /eval/graders/main.py grade|oracle <name> <task dir> /eval/run`,
 where `<task dir>` is the task's directory under `{eval_dir}`. It uses the
 standard library only and the image's `python3` (3.8 or newer), except
@@ -932,8 +863,10 @@ failed the task, and on a task with `score` that is a failed run with score
 | `dokimi:review_seeds` | `manifest.json` (`manifest`); oracle answer `oracle.json` (`oracle_answer`), a list of findings | `null`; for a manifest with no seeds (a clean-diff control), `true` when no finding is `blocker` or `major` | `n_findings`, `n_severe`, `n_decoys`, `unmatched`, `recall` (`null` with no seeds) | `seeds_hit`, `decoys_flagged`, `recall_by_class` (`"hit/total"`) |
 | `dokimi:review_replay` | `gold.json` (`gold`); `task.json` `window`, default 5 | `null` (score-only) | `n_findings`, `n_severe`, `n_threads`, `recall` (= `recall_all`), `recall_addressed`, `precision_proxy` | `threads_hit`, `matches`, `recall_by_kind`, `decoys_flagged` (always `[]`) |
 | `dokimi:hidden_tests` | `hidden/` (the hidden files at their repository paths) and an optional `reference/`; the task's own fields `hidden_tests` (the files `entry_points.test` runs), `hidden_files` (the files copied in, default `hidden_tests`) and `reference_deleted` | `true` when the test command exited 0, did not time out, and its report holds a test case and every one passed (a skipped one fails it), else `false` | `n_tests`, `n_passed`, `n_failed`, `n_errors`, `n_skipped`, `pass_share` (passed over all the cases, skipped ones included; `0` when there is none, so a run that broke the test command counts, §4.2), `tests_rc`, `tests_timed_out` | `not_passed` (the first 50 failed, errored or skipped cases, `classname::name`), `report` (why no case was read) |
+| `dokimi:command` | none: the task's own fields `commands`, `regression`, `cleanup` (argv lists, §4.5 below), `hidden_files`, `artifact` (a workspace glob), `root_cause`, `forbid_commands` (words), `answer_must_contain` (strings), `oracle_answer`, `oracle_patch` or `setup_patch(es)` | `true` when every `commands` argv exited 0 without a timeout, `artifact` (when given) matches a regular file in the run, no `forbid_commands` word ran in the agent's trace and every `answer_must_contain` string is in the final answer; else `false` | `commands_pass`, `regress_pass` (`null` without `regression`), `strict_pass`, `artifact_ok`, `forbidden_run`, `answer_ok`, `root_cause_fixed`, `n_commands`, `n_timed_out` | `run` (per group: `name`, `argv`, `rc`, `timed_out`), `artifact` (the path found) |
+| `dokimi:mutation` | the task's own fields `package` (a package or a list), `oracle_targets` (Bazel labels), `min_kill` (default 0.6), `mutants` (task-relative patch files, default `mutants/*.patch`), and `oracle/` (the reference tests; a `*.oracle` file is stored without the suffix) | `true` when the agent's targets pass on the pristine library, no step was left unfinished and `kill_rate` is at least `min_kill` | `baseline_pass`, `kill_rate`, `n_mutants`, `n_killed`, `n_build_error`, `n_apply_error`, `incomplete`, `targets`, `authored_files`, `src_modified`, `n_tests`, `diff_lines` | `mutants` (per mutant: `rc`, `killed`, `build_error`, `apply_error`), `survived`, `why` |
 | `dokimi:graph_enum` | `gold.json` (`gold`): `answer_key` (`files`, `functions` or `classes`), `gold`, `exclude`, `accepted` (§4.7) | `null` (score-only); `false` with `parse_error: true` and every metric 0 when the answer has no list under the key | `f1`, `recall`, `precision`, `n_gold`, `n_answer`, `n_false_positive` | `missed`, `false_positive`, `accepted_extra` (first 50 each) |
-| `dokimi:typecheck` | none: the task's own fields `tool` (`mypy`), `version` (the image's mypy, exactly), `paths` (workspace-relative files) | `true` when no error is reported on a listed file, every listed file exists, and nothing silences mypy, else `false` | `n_errors`, `n_missing`, `n_suppressions`, `n_files` | `errors` (first 50, `file:line: message [code]`, and each silenced spot), `missing`, `tool`, `tool_version` |
+| `dokimi:typecheck` | none: the task's own fields `tool` (`mypy`), `mypy_version` (the image's mypy, exactly; `version` only as a deprecated fallback), `paths` (workspace-relative files) | `true` when no error is reported on a listed file, every listed file exists, and nothing silences mypy, else `false` | `n_errors`, `n_missing`, `n_suppressions`, `n_files` | `errors` (first 50, `file:line: message [code]`, and each silenced spot), `missing`, `tool`, `tool_version` |
 
 `dokimi:typecheck` checks the listed files only. Its pass is "no error on a
 listed file" (an error in a module a listed file imports belongs to that module,
@@ -952,12 +885,16 @@ own code has both, and the grader cannot read the base to tell them from the age
 report only the `assert False` kind, along with the repository's own unreachable branches. A task that needs these
 guarded checks them in its own `grade` entry point.
 `reference/` is optional. The task's `oracle` copies its `reference/` directory, when it has one, over the
-workspace, so a reference repair is what gets graded; its answer is empty. Without `reference/` the grade
+workspace, so a reference repair is what gets graded; its answer is empty. A directory of `reference/` that
+cannot be listed makes the `oracle` fail with a `ValueError` naming it, and a directory of the workspace that
+cannot be listed leaves the run not graded (the error is in `grade.json`), not read as a smaller tree. Without `reference/` the grade
 reads the listed files as they are, and the self-check (§4.3) runs the null step only: the untouched
 listed files must fail, since there is no reference repair for the oracle step to pass.
 It runs mypy in-process in the grading container, so the image's `python3`
-must import the pinned mypy: a `version` other than the installed one is a
-grader failure, not a fail. It is not "no new errors against the base": the
+must import the pinned mypy: a `mypy_version` other than the installed one is a
+grader failure, not a fail. `version` is the task's revision, so the pin lives in `mypy_version`; a task
+written before that key pins through `version` still, with a deprecation note on the grade's stderr, and
+`mypy_version` takes precedence when both are set. It is not "no new errors against the base": the
 grader is stdlib-only and cannot run `git` to read the base, and it does not
 start basedpyright (the L0 check, §8.2, runs mypy or basedpyright on the host, as `--typecheck-tool` selects). A repository that
 needs that comparison writes it in its own `grade` entry point.
@@ -1037,6 +974,42 @@ review thread of a merged PR, anchored on a line of the reviewed revision.
   non-defects, so neither is a verdict.
 - The oracle answer is one finding per thread, at its anchor.
 - `eval tasks generate --from replay` writes these tasks from recorded review threads (§4.6).
+
+`dokimi:command` grades by running the task's own argv lists, with no repository entry point. The task
+names `commands` (a non-empty list of `{"argv": [...], "name"?}`), and may name `regression` (run after
+the commands, reported as `regress_pass`) and `cleanup` (run last, not graded). Before any of them, the
+framework copies `hidden_files` from `hidden/` into the workspace, as `dokimi:hidden_tests` does; a hidden
+BUILD file is stored as `hidden/<path>.oracle` so that the eval tree holds no Bazel package. All the argv lists
+run in one idle container (one per grade, so a server an argv starts, such as Bazel's, serves the next). Each argv
+is one `docker exec` into it, under `timeout -k 10 <entry timeout>`, with stdin at `/dev/null`, its output in
+`commands/<group>-<n>.out` and `.err`. The exit status is the one the host gets from that `docker exec`, not
+anything the agent's code writes: the run directory's framework files (`events.jsonl` among them) are moved out of
+the run directory while the steps run, so the agent's code cannot forge a record. A step the host gives up on is a
+timed-out result. Every group runs whatever an earlier argv exited with; the host writes `commands.json`
+(`{"problem", "groups"}`) from those results. An argv is a list of words, not a
+shell line: nothing is expanded or substituted in it. `forbid_commands` names command words (such as `bazel`) that
+the agent's own trace (`events.jsonl`) must not show in executable position. The host compares literal
+executable basenames, including inside literal `sh -c` and `bash -lc` scripts, accounts for shell quoting
+and common wrappers, and skips denied events. `answer_must_contain` lists
+strings that the agent's final answer must contain; `oracle_answer` is the answer the oracle writes. `artifact` is
+a workspace-relative glob that must match a regular file that resolves inside the run directory. Before the oracle
+runs, the host applies `oracle_patch` with `git apply`, or reverses the `setup_patch` files when there is none; a
+patch that does not apply fails the oracle.
+
+`dokimi:mutation` grades a test-writing task: the agent's tests must pass on the pristine library and fail on
+each seeded bug (`mutants`). The agent's final answer ends with a fenced block `{"targets": [...]}`. The host
+copies the workspace's recorded `start_sha` to a disposable tree, then overlays changed test and build files.
+Test files include paths under `test/` or `tests/` and names ending in `_test.cpp` or `_test.cc`. Build files
+include `BUILD`, `BUILD.bazel`, and `.bzl` files. The baseline and each mutant start from separate writable
+copies in separate container sessions. Image caches explicitly configured by the manifest are shared.
+The sessions have the disposable workspaces without `.git` or access to
+the task's mutant files. The host streams each patch to `git apply` in the mutant session. A test that
+compares the library's bytes can still distinguish a mutated tree from the baseline. A patch that does not
+apply is an error in the task. Applicability is checked once the targets pass on the pristine library.
+`eval check` requires at least one mutant patch and reference files under `oracle/`. A mutant that
+does not build is a `build_error`, and one whose test run exits 3 is killed. An unsuccessful apply or
+revert ends the sequence and leaves the grade incomplete. Zero applicable mutants never
+pass. The oracle copies `oracle/` into the workspace and answers with `oracle_targets`.
 
 ### 4.6 Replay tasks from review threads
 
@@ -1389,7 +1362,8 @@ malformed source, an unpinned remote, a local source that is not a directory, a 
 a repository that is not its root (`<repo>/sub@<sha>`: give the root), or a `--cache-dir` that is not a usable directory. It exits 1 when the pull request file cannot be read or
 holds no pull request, when no pull request gave a task (written, or kept from before), and on
 an error that is not one pull request's own: a malformed pull request (a `number` that is not
-an integer), a source it cannot open, a manifest that is missing or malformed, the prompt file (unreadable or empty), or a task it
+an integer), a source it cannot open, a manifest that is missing or malformed, the prompt file (unreadable or empty), an `--out-dir` that cannot be listed (its tasks cannot be told from none, so a pull request
+would be authored again), or a task it
 cannot write. Each prints `✗` and the reason; a `--manifest` path that leaves the source tree exits 2 instead, pinned or not. Grading a task needs the manifest's
 `entry_points.test` (§2).
 
@@ -1571,6 +1545,10 @@ args_if_present:                     # argv added after the "{tools}" element wh
   directory, with `{config_dir}` and `{support_dir}` (the framework's helper
   scripts) as the agent's container sees them. The built-in `claude-code`
   profile uses them for a hook that refuses backgrounded shell commands.
+  The profile is refused when it loads (exit 2 in `repo reach` and `repo budget`;
+  `repo run` ends it with `✗` and exit 1)
+  if a `config_files` name is `.` or `..`, a value uses another placeholder, or
+  a value holds a lone surrogate (a `"\ud800"` escape), which no file can hold.
 - Optional `delegation.none` maps a tool mode to the arguments `repo run
   --delegation none` uses instead, so the agent cannot start a subagent. It
   is an allow-list: list every tool mode the run may use (for `none` and
@@ -1699,6 +1677,13 @@ Protocol:
 3. Run each scenario once per (harness, version, model), with a cheap model.
    Each run gets a fresh config directory. The harness runs on the host, not
    in the agent container (§2), so the profile's `egress` list is not enforced.
+   `--carry-login` (also on `repo skill-reach` and `repo run`, whose cells drop
+   the copied file once the agent exits) lets that fresh directory use
+   the operator's sign-in and nothing else of theirs: for Codex it copies only
+   `auth.json` (from `$CODEX_HOME`, else `~/.codex`) into the run's CODEX_HOME;
+   for Claude Code it forwards `CLAUDE_CODE_OAUTH_TOKEN`. A missing login is a
+   usage error. `harness.isolation` records `login: isolated` (the default) or
+   `login: carried` with the note "login carried, settings not".
     - `cwd=.`: started at the repository root, tools off.
     - `cwd=<dir>`: started in each guidance directory, tools off.
     - `read=<dir>`: started at the root, read tool on. The agent is told to
@@ -1761,6 +1746,20 @@ run and a run alike with a `✗` line naming the directory and exit 1.
 Output: `<out>/reach.json` and `<out>/traces/` (raw stdout and `events.jsonl`
 per scenario).
 
+- `findings` in `reach.json`, printed under the matrix as `Findings`: each
+  probed file set against the profile's declared loading rules (the start-up
+  rules of `repo budget`: displacement, ancestors, lazy loading, imports).
+  `as_declared` is loaded where the rules expect it, or not loaded where they
+  turn it off; `missing` is expected and not loaded; `unexpected` is loaded
+  where the rules turn it off or do not expect it (a nested file loaded outside
+  its subtree). Each names the scenarios and budget's `when`. A known pattern
+  carries a `hint`: an `AGENTS.md` turned off by a `CLAUDE.md` that mentions it
+  without importing it gets "add `@AGENTS.md`", for a profile that declares an
+  import syntax only. Cells with no expected state (a profile without Claude
+  Code's rules, a link, an import), classes other than `loaded` and
+  `not_loaded`, and `not_loaded` cells of a scenario that answered in prose are
+  no finding.
+
 - One record is written per (file, scenario):
 
     ```json
@@ -1817,8 +1816,17 @@ per scenario).
     - `not_loaded`;
     - `error`: the scenario produced no usable answer: no answer, a non-zero
       exit, or an error result.
+
+- A model can miscopy a token (`RC FD1CA3`, `RC3E71A` for `RCB3E71A`, leading
+  characters dropped). A miscopy that is one edit from exactly one unreported
+  token of the run (a space, a dropped, a wrong or two swapped characters), or
+  is its last four or more characters, counts as that token; one that fits two
+  tokens, or none, does not. The record gets `misread` (what the answer said)
+  and the scenario `recovered`. Measured on Haiku 5.5: every `truncated` cell on
+  seven repositories (21) was a miscopy.
 - Each scenario also records:
-    - `unknown`: tokens the model reported that were never seeded;
+    - `unknown`: tokens the model reported that were never seeded, not counting
+      one that was recovered as a miscopy of a seeded token;
     - `prose`: words besides tokens. A lead-in line of at most 12 words ending
       in `:` before the tokens (the first non-empty line, when a later line holds
       a token) is not counted. A high count usually means an explanation or a
@@ -2085,7 +2093,7 @@ A path in a code span is tried at the file's directory and each of its
 ancestors. If none has it, the path is `fail` when its parent directory exists
 at one of those bases (a rename or a deleted file), `ok_suffix` when it ends a
 longer path in the tree (a root file naming paths inside a subproject), and
-`unresolved` otherwise (a build output, a path inside a submodule). A missing
+`unresolved` otherwise (a build output, a path inside a submodule). A code span equal to the `owner/name` of a GitHub `source.url` (letter case ignored) is `ok`, as this repository, unless the tree holds a path of that name; an operand of a command is always a path. A missing
 path that a tracked `.gitignore` ignores is `unresolved` rather than `fail`,
 with the `.gitignore` line in the reason (also for a path that was `unresolved`
 already): guidance that warns about generated files names paths no snapshot
@@ -2104,7 +2112,8 @@ starts or ends the glob's last segment: `maintenance/*` or `pkg/*_*` would match
 the name of any rule (`_skbuild`), which says nothing about the glob. The probe
 tries a few names, not every name the glob matches. `.git/info/exclude` and
 `core.excludesFile` belong to a clone, not the tree,
-and are not read. `ok_suffix`
+and are not read. `gitignored = "ignore"` in `.dokimi/scan.toml` counts such a claim as ignored (see the
+`scan.toml` entry below); the default keeps it `unresolved`. `ok_suffix`
 and `ok_basename` resolve a path but cannot see it renamed, which then reads as
 `unresolved`; guidance the gate must protect names its paths from the repository
 root. A bare name
@@ -2116,7 +2125,13 @@ when its literal parent directory exists there and nothing in it matches
 directory (`type_dispatch*.hpp`), and `unresolved` otherwise (`build/*.o`, `out/<run>/grade.json`). A `<placeholder>`
 or a wildcard in the directory part is never `fail`. A `*` may span
 directories and `**/` matches zero or more. A trailing slash on a file
-(`src/mod.py/`) is `fail`, and a glob ending in `/` (`src/m*/`) matches only a directory. A GitHub Action reference (`actions/checkout@v6`) is not a
+(`src/mod.py/`) is `fail`, and a glob ending in `/` (`src/m*/`) matches only a directory. A brace with a comma, in the name
+or in any segment (`src/a.{h,cpp}`, `{lib,include}/a.h`), is read as its alternatives, each judged on its own: all `ok*` gives
+the first one's verdict, else the first `fail` (or, with none, the first alternative that is not `ok*`) gives its
+verdict, naming that alternative in the reason. A brace in a brace is expanded by its own alternatives, and an alternative that
+starts with `-` is a path like the others. A pytest node (`tests/{a,b}.py::test_x`) must be defined in every file found, a wildcard alternative (`tests/{test_a*,test_b}.py`) counting every file it matches, as does a placeholder alternative (`{name}`) or a span past the cap (each brace read as `*`), and so does a bare file name (`{test_a,tests/test_b}.py` counts every `test_a.py` of the tree, not the one a path resolves to). The node is read from the file's syntax tree (a leading byte order mark is ignored): a file the running Python cannot parse, such as one with a newer syntax, gives `unresolved` for its node, where a file that parses and lacks the name gives `fail`.
+More than 16 alternatives in all read each brace as `*`, and a brace without a comma
+(`{run_dir}`) is a placeholder. A GitHub Action reference (`actions/checkout@v6`) is not a
 path claim. An Action named without its ref (`actions/checkout`, `owner/repo/path`)
 that the tree does not hold at the file's directory or an ancestor is `ok` when a
 job or step uses it as `uses: <name>@<ref>` (or, for a local reference, `uses: ./<name>`
@@ -2136,7 +2151,11 @@ link `tools` to a directory, or `tools/sub/gone` where `tools/sub` is a director
 through such a link) is judged as a path even when a step uses it, so a
 stale path still fails, below such a link as below a real directory (`tools/ exists but tools/gone does not`); a directory found only
 beside the guidance file does not count. A name only in a `run:` script
-does not count, and an Action no step uses is judged as any other path. When
+does not count, and an Action no step uses is judged as any other path, except a
+two-part `actions/<name>` (GitHub's own Action) no candidate holds, outside a root
+`actions/`: it is `unresolved` (`may name GitHub's own Action actions/<name>, which
+no workflow here uses`, plus the notes below), `ok` when it is a configured branch
+(below), and never a `fail` under a `.github/actions/` beside it. When
 one of those workflows or local actions was not read (too big, binary, a dangling
 link), an `owner/name` the tree does not hold, outside a root directory (or a link to one), that no
 read file uses keeps its `unresolved` (`tried ...`) or `fail` (`<dir>/ exists but
@@ -2277,6 +2296,11 @@ output prints them after the warnings, on one `incomplete: ...` line, and when
 
 Statuses are those of §4.4. Only `fail` counts against the guidance;
 `unresolved` needs a human look.
+Dead links name the missing target. A literal YAML, TOML, CFG or INI configuration
+path with a directory component also fails when the snapshot lacks its parent,
+unless it has two or more directories and the first is absent too (a sibling
+repository's file or a placeholder stays `unresolved`).
+For one release, `--fail-on-fail` accepts the same gate and warns on stderr.
 
 **A gate any repository can adopt (#851).** Three things keep `--fail-on fail` from failing on noise
 the repository cannot fix:
@@ -2284,16 +2308,30 @@ the repository cannot fix:
 - A bare identifier (`` `mkl_random` ``, `` `PyArray_Resize` ``) the tracked non-doc files lack is
   `unresolved_identifier`, not `fail`: it may be an external API, a sibling package or a builtin. A
   name that is the stem of a tracked file (`` `bench_fftnd` `` for `bench_fftnd.py`) is `ok_stem`.
-  Paths, links, scripts and labels still fail when the tree lacks them.
+  Paths, links, scripts and labels still fail when the tree lacks them. The identifier check does not read dokimi's own files as code: everything under `.dokimi/`, the manifest (in a working tree or a pinned `<dir>@<rev>`: with `--manifest-file`, the path the tree lists for that file, which a pinned commit finds under `<dir>` and a link there is followed; a `--manifest-file` outside the tree or one the commit does not list leaves nothing out), and any `repo_readiness.v1` report in the tree (the `--out` file, the `--json` document, a baseline), so a name only they hold is not found.
 - `.dokimi/scan.toml` in the tree is the repository's own setting. `identifiers = "fail"` restores
   failing on a missing identifier. Each `[[ignore]]` entry (`pattern`, an fnmatch on the claim text;
   optional `kind`; a required `reason`) turns a matching claim that is not `ok` into
-  `unresolved_ignored`. The report's `scan_config` block lists each entry with its hit count, and a
+  `unresolved_ignored`. That claim stays in the `unresolved` class; `counts`, `by_file`, `by_kind`,
+  `by_source` and `summary.claims` of the `--json` document add `ignored`, how many of the `unresolved`
+  claims are `unresolved_ignored` (absent when none is), the console line reads
+  `unresolved 2 (1 ignored)` and `report summary` shows `claims.ignored 1`, so `unresolved` minus
+  `ignored` is what is still open. The report's `scan_config` block lists each entry with its hit count, and a
   file with any error (bad TOML, an unknown key, also inside an `[[ignore]]`, an `[[ignore]]` without a
   `reason`, a non-list `ignore`) is a warning that discards every setting in it and keeps the defaults, and
   makes the scan `incomplete`, so `--fail-on fail` exits 1 until the file is fixed. An ignore applies to the claims of
   `--static` too, after they are merged; the identifier setting applies to the scan's own claims.
-- `--baseline FILE` reads an earlier report (`--out`, or the `--json` document). A `fail` claim that
+  `gitignored = "unresolved"` (the default) leaves a claim a tracked `.gitignore` ignores `unresolved`;
+  `gitignored = "ignore"` makes each such claim `unresolved_ignored`, so one line settles every
+  gitignored name. Its reason begins with `ignored by .dokimi/scan.toml`, names the rule by file, line and pattern (`.gitignore:1`, `.asv/`) and ends with `was:` and the earlier reason. A claim a `.gitignore` rule made `unresolved` carries the rule as `gitignore` in the report. An `[[ignore]]`
+  entry that also matches a claim is applied first, and a claim counts for that rule only. The `scan_config`
+  block lists `gitignored` and `gitignored_hits`. A `fail` claim and an `unresolved` claim no `.gitignore`
+  rule matches (a build output the tree merely lacks) are not touched. Any other value is an error, as for
+  `identifiers`. Opting in accepts one loss: a rule that is not anchored, such as `.asv/`, matches at every
+  directory the scan tries, so a wrong base directory is accepted too; an anchored rule such as
+  `doc/reference/generated/` does not match a misspelled path, which keeps its own status.
+- `--baseline FILE` reads an earlier report (`--out`, or the `--json` document); `--baseline baseline:NAME` reads the
+  `repo_readiness.v1` report of the run a [runs baseline](runs.md#reading-a-baseline-baselinename) points to. A `fail` claim that
   report also fails, matched by file, kind and text and not by line, is `baselined` (once per claim the baseline holds), and the gate
   counts only the rest. A key the baseline fails n times covers n claims; a repeat beyond that is new. The `baseline` block gives `known`, `new` and `fixed`. A repository commits
   one report as its baseline, so adoption needs no cleanup first and a PR fails only on drift it
@@ -2322,7 +2360,8 @@ The report keeps observations apart from findings:
   with its `scope` (`root`, `path-specific`, `mode-specific`, `local-private`,
   `legacy`, `capability`, `unknown`), `activation`, the `directory` it applies to
   (for a record whose scope is `unknown`, the one it would apply to) and its size
-  (for a link, the size of the file it names). This is what each
+  (for a link, the size of the file it names). A file the harness cannot load (a link that loops, dangles, escapes the tree or names a directory, a pipe or device, a file that cannot be opened, or an empty file) is left out, with an `instructions.unusable` warning and a `not_observed` line. A source directory that cannot be listed is refused with
+  exit 2. This is what each
   harness documents; which files a given harness version loads is measured by
   the reach probe (§7).
 - `checks`: ways to build, test, lint and type-check, per project root (the
@@ -2479,7 +2518,7 @@ eval tree to `<out>/_eval/content`, and build the image from the eval tree
 without its tasks directory (tag `dokimi/<id>:<sha>`) unless
 `--image` names one. Cache directories default to
 `~/.cache/dokimi/caches/<id>/<name>`; `--cache-root` moves them all and
-`--cache NAME=PATH` points one elsewhere. A `--cache-root` or `--cache NAME=PATH` that is a regular file or
+`--cache NAME=DIR` points one elsewhere. A `--cache-root` or `--cache NAME=DIR` that is a regular file or
 below one (checked before a remote source is cloned), or a `--cache-root` that holds a regular file named after a
 cache, is refused before the image build with exit 2, naming the flag and the path; so is one that cannot be resolved (a symbolic link loop), and a
 `--cache-root` that is a regular file is refused also when every cache has its own `--cache` and when the
@@ -2548,7 +2587,12 @@ python cli.py repo compare repo-runs/authoring --baseline guidance:none --metric
 - Each cell holds the §4 inputs plus `agent.stdout` (the raw trace) and
   `result.json`, the framework's verdict. A cell with `result.json` is skipped
   on a rerun unless `--force`; a cell without one is reported as missing, not
-  failed, and the next run of the batch fills it. `meta.json` and
+  failed, and the next run of the batch fills it. A batch directory that cannot be listed is refused
+  (`repo run`'s check of the batch against another execution: it cannot tell whether the cells of another
+  execution are in it; `repo report`, `repo compare`: exit 2), not read as one with no cell, and the message names
+  the cell directory that cannot be searched when that is the one. So is the `tasks` directory of an exported eval dir
+  that cannot be listed (`no task under ...` would blame a missing task), or a task directory the run selects; a sibling
+  it does not select is left out. `meta.json` and
   `result.json` record `execution`: the tool mode, the delegation mode (the one
   whose arguments ran; a skill with `context: fork` can still start a subagent
   under `none`) and an
@@ -2602,7 +2646,10 @@ python cli.py repo compare repo-runs/authoring --baseline guidance:none --metric
   then the CLI's process group is killed, the container is killed by name,
   and the cell is still graded. `--max-usd` starts no new cell
   once the batch has spent that much, earlier invocations included (kept in
-  `_eval/spend.json`), counting the budget of each cell in flight.
+  `_eval/spend.json`), counting the budget of each cell in flight. When the
+  batch budget is the only reason a cell was not started, the finished cells
+  keep their `result.json` and the command exits 3 (inconclusive); with a cell
+  error or a failed probe too it exits 1 (5 for a cell that crashed of the machinery).
 - Every container runs with `--security-opt no-new-privileges`, `--cap-drop
   ALL` and a `--pids-limit`, as the caller's uid and gid.
 - `--agent-network` is required while the egress proxy is missing: it gives the
@@ -2697,14 +2744,14 @@ python cli.py repo compare repo-runs/authoring --baseline guidance:none --metric
   call. `--dry-run` writes nothing and takes no lock.
   `--max-usd X` starts no new call once X is spent: a cell not fully judged
   gets no `hits_judged.json` (one an earlier run wrote is removed), and the
-  command exits 1. After a live judge reply with no known price, such a run
+  command exits 3 (inconclusive; the cells judged keep their files). After a live judge reply with no known price, such a run
   starts no further live call, as `novelty`'s spend cap does: the cap cannot
   be enforced on spend it cannot see. That reply still labels its pair when
   it parses (a redraw would be a further call), and pairs replayed from the
   response cache still finish; when
   pairs are left, the cells they are in get no file, the line naming those
   cells says why (`--json`, under `data`: `budget_stop`; drop `--max-usd` to run
-  unmetered), and the command exits 1. When none is left, the run ends as
+  unmetered), and the command exits 3. When none is left, the run ends as
   one with no cap does (exit 0, `budget_stop` null). Without
   `--max-usd` an unpriced call counts as 0, and the spend line says how many
   calls had no price and that the spend is not known (`--json`, under `data`:
@@ -2779,11 +2826,13 @@ python cli.py repo compare repo-runs/authoring --baseline guidance:none --metric
   counts, the tied ones included (their delta becomes -theta), and the smallest p over n tasks is `2 / 2^n`, so
   both ends are bounded from 6 tasks on, whatever the ties, and open (`null` under `data` in `--json`, `-inf` / `+inf` in the
   text) at 5 or fewer, one task included. The test stays exact, with no mid-p: p(theta) is a step function and the
-  ends are its step points, so an end can be a delta itself, or 0. The text prints an end at 3 decimals, and a
-  non-zero end that would print as `0.000` at 2 significant digits (`+0.0002`), so it keeps its side of 0.
+  ends are its step points, so an end can be a delta itself, or 0. The text prints an end, the delta mean (`repo compare` and the rule
+  ledger) and an arm mean at 3 decimals, and a non-zero one that would print as `0.000` at 2 significant digits
+  (`+0.0002`, `1e-12`), so it keeps its side of 0.
   The ends and `delta.mean` are printed at 4 places, or at 2 significant digits where 4 places would give 0, so a
   non-zero one is never `0.0`: six deltas of `4e-5` give `4e-05` for the mean and both ends. `delta.mean` stays
-  inside those ends. `mde` is at 6 places, or at 2 significant digits where 6 places would give 0.
+  inside those ends. `mde`, the per-task `baseline`, `treatment` and `delta` and the arm means `baseline_mean` and
+  `treatment_mean` are at 6 places, or at 2 significant digits where 6 places would give 0.
   A `process` count, `first_prompt_tokens` or `first_useful_*` only one arm reports for the shared tasks of a
   (treatment, model) is not compared; a warning names it. When neither arm
   reports it (a batch run before `repo run` recorded it), the row is absent.
@@ -2799,7 +2848,8 @@ python cli.py repo compare repo-runs/authoring --baseline guidance:none --metric
   `(t(0.975, n-1) + t(0.80, n-1)) * sd / sqrt(n)` over the per-task deltas, of
   the mean delta a one-sample t test at the uncorrected two-sided 5% level
   detects with 80% power at that spread, the t quantiles at `n-1` degrees of
-  freedom (every row has `mde` under `data` in `--json`; `null` for one task, for deltas with
+  freedom (the note prints it at 3 decimals, and in scientific notation at 2 significant digits below 0.0005, as `2.6e-12`, and from 1e6;
+  every row has `mde` under `data` in `--json`; `null` for one task, for deltas with
   no spread (then no note), or for a figure that leaves the float range (the note then names the changed-task or Holm floor where one keeps p above 0.05, and says nothing otherwise). It is not the power of the sign-flip test nor
   of the Holm-corrected decision; a Holm-calibrated figure would depend on the
   other rows' observed p, which a figure for planning the next run's task count
@@ -2975,8 +3025,10 @@ CI for a repository: `.github/workflows/repo-eval.yml` is a reusable workflow
 that runs the no-LLM checks on the caller's checkout and needs no secret.
 
 - `validate` runs `eval check --schema-only` and gates the other two jobs; `scan` runs `repo scan`
-  (report only: the claim counts and failing claims go to the job summary, the
-  `repo_readiness.v1` report to an artifact); `tasks-check` runs `eval check`
+  (report only by default; `scan-fail-on: fail` passes `--fail-on fail`, so a failed claim or an incomplete scan fails the job after the summary and the artifact are written, and an unresolved claim never does. Report: the claim counts, the failing claims and the unresolved claims that are not ignored go to the job summary, the
+  `repo_readiness.v1` report to an artifact; a failing claim is a `warn` finding and an unresolved one an `info` finding,
+  so `--format annotations` emits it as a `::notice` and `--format sarif` as a `note`, and neither changes a count or an exit code;
+  a claim `unresolved_ignored` by `.dokimi/scan.toml` is no finding); `tasks-check` runs `eval check`
   for each selected task in a job of its own (docker; the image is built from the
   manifest's Dockerfile), and uploads `check.json` and the grade logs. If the job is
   cancelled by its `timeout-minutes` before the check finishes, the Summary step
@@ -2991,18 +3043,27 @@ that runs the no-LLM checks on the caller's checkout and needs no secret.
   a deleted task) does too. On a push it diffs against the previous tip, on any other event
   it checks every task. `all` or a list of
   task ids selects directly; `exclude-tasks` always drops tasks.
-- Pin dokimi by a commit SHA or a release tag, the same one in `uses:` and in
-  `dokimi-ref` (a branch is refused). It installs
+- Pin dokimi once, in `uses:`, by a commit SHA or a release tag. `dokimi-ref` is empty by
+  default, which means the commit of the called workflow (`job.workflow_sha`), so a bot that
+  bumps the `uses:` line, such as Dependabot (which names a reusable workflow by its path,
+  `intel/dokimi/.github/workflows/repo-eval.yml`), bumps dokimi whole. An explicit
+  `dokimi-ref` (a SHA or a tag; a branch is refused) is still taken; it is required on
+  GitHub Enterprise Server, which has no called-workflow commit. The workflow installs
   `dokimi @ git+https://github.com/intel/dokimi@<sha>#subdirectory=dokimi` with
   that commit's `requirements.lock.txt` as constraints, so a rerun checks with the
   same framework and dependencies. Moving the pin is a change to the calling
   workflow, so it runs the smoke set. The ref must contain `actions/setup`: a
-  ref from before that action fails at "Set up dokimi".
-- Other inputs: `manifest`, `max-parallel` (4), `warm` (`--warm`, for a cache that
+  ref from before that action fails at "Set up dokimi". actionlint 1.7.12 reports
+  `job.workflow_sha` and `job.workflow_repository` as not defined, which matters only to a
+  repository that lints a copy of this workflow.
+- Other inputs: `manifest`, `scan-fail-on` (empty: report only; `fail`; any other value is refused), `max-parallel` (4), `warm` (`--warm`, for a cache that
   starts empty on every runner), `runs-on` (`ubuntu-latest`), `timeout-minutes`
-  (180, per task), `dokimi-repository` (`intel/dokimi`, the package installed) and
-  `dokimi-action-repository` (`intel/dokimi`, where the setup action is checked out, at
-  `dokimi-ref`). Testing a fork's commit sets both to the fork.
+  (180, per task), `dokimi-repository` (the package installed) and
+  `dokimi-action-repository` (where the setup action is checked out, at
+  `dokimi-ref`). Both default to the called workflow's repository
+  (`job.workflow_repository`), so a caller of a fork's workflow gets the fork's action and
+  package without setting either; an explicit value wins. Where the context has no workflow
+  repository (GitHub Enterprise Server), both default to `intel/dokimi`, as before.
 
 ```yaml
 # .github/workflows/agent-evals.yml in the repository
@@ -3020,7 +3081,6 @@ jobs:
       contents: read
     uses: intel/dokimi/.github/workflows/repo-eval.yml@<sha>  # vX.Y.Z
     with:
-      dokimi-ref: <sha>
       manifest: dev/agent_evals/repo-eval.yaml
       smoke-tasks: build_kmeans_host fix_finiteness_mut review_seeded_fc
       max-parallel: 4
@@ -3028,4 +3088,95 @@ jobs:
 ```
 
 dokimi runs the workflow on its own `.agent-eval/` (`repo-eval-self.yml`), with
-the commit under test as `dokimi-ref`.
+the commit under test as `dokimi-ref`, and its own repository for both repository inputs.
+
+## Command notes
+
+### Validate the inputs
+
+Validation checks the manifest and each `task.json` against one repository snapshot
+(with git history, every task base must resolve and the guidance globs are
+evaluated at each base). See §4.4 for the `repo_static.v1` schema and §2.1 for suite manifests that refer to other repositories.
+
+```bash
+python cli.py eval check --schema-only <dir | dir@rev | url@rev> --manifest <path> [--json] [--fail-on warn|fail]
+python cli.py repo fetch <url@rev> [--json]     # bare, blob-less clone cached per URL
+```
+
+### Probe a harness profile
+
+Select a profile (§6) and the loading scenarios to exercise (§7).
+
+```bash
+python cli.py repo reach <source> --manifest <path> --model <id> [--harness claude-code|codex|copilot|copilot-review|<profile.yaml>] \
+    [--bin <cli>] [--scenarios root,cwd,read[,shadow]] [--only <scenario>] [--dry-run]
+```
+
+### Scan guidance and estimate its size
+
+```bash
+python cli.py repo scan <source> --manifest <path> [--static <repo_static.json>] [--out readiness.json] \
+    [--json] [--fail-on fail] [--baseline <earlier readiness.json>]
+```
+
+`repo budget` sizes what the tree puts into an agent's context (no manifest,
+no LLM call): root CLAUDE.md files and their `@` imports plus the skill listing at
+start (AGENTS.md files and their imports too, unless a root CLAUDE*, `.claude/CLAUDE.md` or
+`CLAUDE.local.md` turns them off), nested guidance lazily, skill bodies on demand, and AGENTS.md
+files a root CLAUDE* turns off, or a CLAUDE.md, `CLAUDE.local.md` or `.claude/CLAUDE.md` in the
+AGENTS.md file's own directory (not one in a parent below the root). Both rules hold only with a profile that sets
+`guidance.claude_displaces_agents`, as `claude-code` does: with `copilot`, a root AGENTS.md is `start` beside a root CLAUDE.md. Imports are followed only with a profile that
+declares `guidance.imports` (`claude-code`; it is null for `codex` and `copilot`). For a profile with `guidance.claude_rules` (`claude-code`),
+`.claude/rules/**/*.md` files are `rule` entries: at start in the root `.claude/rules/` unless
+their frontmatter's `paths` names a pattern, lazily then and in a subdirectory's `.claude/rules/`; a rule a root CLAUDE.md or AGENTS.md
+imports is `start` whatever its `paths`;
+an `@` path in a rule is not followed, unless a CLAUDE.md or AGENTS.md imports the rule: then its `@` imports are followed, transitively and within the hop limit.
+A root import loads the rule at start; a nested CLAUDE.md import loads it lazily, when that nested file is read. The `start` total is not an upper bound:
+it is too low by what it does not count (non-`.md` imports, skills behind a linked directory, rules behind a
+link at or below `.claude/rules` to a directory or a root `.claude` link, or a submodule there, which warns, nested `.claude/skills/` skills, and
+imports past the profile's `guidance.import_max_depth`, four hops for Claude Code, which warns
+naming what was skipped), and too high by whatever the harness cuts from the skill listing.
+Usage:
+
+```bash
+python cli.py repo budget <source> [--harness claude-code] [--out FILE] [--json] [--fail-on warn]
+```
+
+`--out` carries the inventory as a `repo_budget.v1` artifact (`schemas/repo_budget.v1.json`), stamped with its
+`schema_version`; `--json` prints the same artifact under `data` of a `cli_output.v1` document.
+
+`repo inspect` (§8.1) needs no manifest: a static look at what the tree offers an agent.
+
+```bash
+python cli.py repo inspect <source> [--index index.scip] [--out environment.json] [--json] [--large-bytes N] [--fail-on warn|fail]
+```
+
+`--manifest-file <local.yaml>` on `validate`, `scan` and `reach` reads the manifest
+from outside the tree, for a repository that has not added it yet. `scan` and `reach`
+need only `guidance`; given neither a manifest in the tree nor `--manifest-file`, they
+check the default globs `**/AGENTS.md`, `**/CLAUDE.md`, `.github/copilot-instructions.md`
+and `.github/instructions/*.md`, and say so on stderr. There `scan` also checks the
+Markdown files Claude Code loads with them, which `repo budget` lists as `rule` and
+`import` for the `claude-code` profile: `.claude/rules/**/*.md` and the files a CLAUDE.md
+`@` import chain reaches. It also checks a committed `CLAUDE.local.md` that nothing imports (a gitignored one is not
+in the tree), because Claude Code loads it with the project's guidance. Every rule file is checked, loaded or not:
+a rule whose `paths` pattern is invalid is counted lazy by `repo budget`, and a stale path in it is still stale.
+A rule the tree cannot list (a link to the rules directory, a root `.claude` link, a submodule at `.claude` or under
+`.claude/rules`, a dangling link) makes the scan `incomplete`. They are named by path, so a tree without them gets no warning.
+
+### Check a task and run a comparison
+
+For the workspace and container requirements, see §3 and §1.1. The grader emits `repo_grade.v1` (§4.2). Run the self-check (§4.3) before starting agent runs.
+
+```bash
+python cli.py eval check <source> --manifest <path> [--task <id>] [--warm] [--allow-unsupported]
+python cli.py repo run <source> --manifest <path> --arm guidance:raw --model <id> --reps N --name NAME \
+    --agent-network host
+python cli.py repo report <out>/<batch>
+python cli.py repo compare <out>/<batch> --baseline guidance:none
+```
+
+Not implemented yet: the egress proxy (§2), so a task with `egress` is refused
+and an agent reaches its model only through an explicit `--agent-network`;
+running the `static` entry point; the regrade sample of §4.2; and the split
+by base date against a model's cutoff. See [Running](#9-running) for current execution limits.

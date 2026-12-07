@@ -11,15 +11,16 @@ this module inside their functions, since importing it loads the novelty package
 from __future__ import annotations
 
 import argparse
+from collections.abc import Iterable
 import sys
 
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 
 def judge_refs(args: argparse.Namespace) -> list[tuple[str, str]]:
     """The ``--judge PROVIDER/MODEL`` list as (model, provider) pairs; empty without the flag."""
     from dokimi.llm import ANSWER_PROVIDERS as PROVIDERS
-    from dokimi.utils import same_model
+    from dokimi.model_names import same_model
 
     refs = getattr(args, "judges", None) or []
     if refs and (getattr(args, "judge_model", None) or getattr(args, "judge_provider", None)):
@@ -136,23 +137,20 @@ def role_usd(args: argparse.Namespace, n_tokens: int, by_role: dict[str, int], t
     return {role: round(split.get(role, 0.0), 6) for role in ROLES}
 
 
-def least_sure_role(usd_by_role: dict[str, float], tier: str | None) -> dict[str, str]:
-    """The role the dollar figure is least sure of, and why (#631).
+def least_sure_role(usd_by_role: dict[str, float]) -> dict[str, str]:
+    """The role the dollar figure is least sure of, and why (#631, #1217).
 
-    A tier with no extractor profile of its own (``study``, an untiered run) borrows the
-    standard one, so the extractor is the least sure. Otherwise it is the role with the largest
-    dollars, where an error in the token profile moves the figure most; a tie goes to the first
-    of extractor, answerer, judge. There is no per-role error data behind this rule.
+    The role with the largest dollars at every tier; a tie goes to the first of extractor,
+    answerer, judge. In 15 of the 17 paid runs of 2026-11-28, each priced at its own ``--dry-run``
+    call counts with the refit profile, the role with the largest estimated dollars had the
+    largest dollar error. The other two are triage runs where every role's error was under $0.01. At
+    standard, study and untiered the role furthest off was the extractor, mostly through its call
+    count.
     """
-    from dokimi.novelty.tiers import EXTRACTOR_TOKENS
-
-    if tier not in EXTRACTOR_TOKENS:
-        return {"role": "extractor",
-                "reason": "the extractor's token profile is the standard tier's, borrowed, "
-                          "since no run of this tier was measured"}
     role = max(ROLES, key=lambda name: usd_by_role[name])
     return {"role": role,
-            "reason": f"an error in the {role}'s token profile moves the dollar figure most"}
+            "reason": f"the {role} has the most dollars, so an error in its call count or its "
+                      "token profile moves the figure most"}
 
 
 def add_role_usd(args: argparse.Namespace, estimate: dict, n_tokens: int, tier: str | None,
@@ -162,7 +160,7 @@ def add_role_usd(args: argparse.Namespace, estimate: dict, n_tokens: int, tier: 
     if estimate["expected_usd"] is not None:
         split = role_usd(args, n_tokens, estimate["estimate"]["by_role"], tier, context_share)
     estimate["usd_by_role"] = split
-    estimate["least_sure_role"] = None if split is None else least_sure_role(split, tier)
+    estimate["least_sure_role"] = None if split is None else least_sure_role(split)
 
 
 def least_sure_line(estimate: dict) -> str | None:
@@ -204,15 +202,42 @@ def clients(args: argparse.Namespace):
     )
 
 
-def spend_cap(args: argparse.Namespace):
-    """The invocation's one ``--max-usd`` cap, shared by every role client."""
+def usd_cap_refusal(max_usd: float | None, providers: Iterable[str]) -> str | None:
+    """Why ``--max-usd`` cannot be enforced on these providers, before any call; ``None`` when it can.
+
+    A CLI login (``claude-cli``, ``codex-cli``, ...) reports no charged price for a call, so a USD cap
+    would stop the run after its first call. The refusal says so and names ``--max-calls``.
+    """
+    if max_usd is None:
+        return None
+    from dokimi.llm_cli import backend as cli_backend
+
+    cli = sorted({p for p in providers if cli_backend(p) is not None})
+    if not cli:
+        return None
+    return (f"--max-usd {max_usd:g} cannot be enforced on {', '.join(cli)}: a CLI login reports no charged "
+            "price per call. Cap the run with --max-calls N instead, or use an API provider")
+
+
+def spend_cap(args: argparse.Namespace, provider: str | None = None):
+    """The invocation's one cap (``--max-usd``, ``--max-calls`` or both), shared by every role client.
+
+    ``provider`` is the client's: a ``--max-usd`` that cannot be enforced on it (a CLI login reports
+    no charged price) is refused here, before any call, with exit 2 and a pointer to ``--max-calls``.
+    A cap a caller set itself (``args._spend_cap``, a catalog sweep) is used as it is, after the same check.
+    """
     from dokimi.novelty.client import SpendCap
 
     limit = getattr(args, "max_usd", None)
-    if limit is None:
+    max_calls = getattr(args, "max_calls", None)
+    refusal = usd_cap_refusal(limit, [provider] if provider else [])  # every role's provider, not only the first's
+    if refusal:
+        raise InputError(refusal)
+    if getattr(args, "_spend_cap", None) is not None:
+        return args._spend_cap
+    if limit is None and max_calls is None:
         return None
-    if getattr(args, "_spend_cap", None) is None:
-        args._spend_cap = SpendCap(limit_usd=limit)
+    args._spend_cap = SpendCap(limit_usd=limit, max_calls=max_calls)
     return args._spend_cap
 
 
@@ -223,5 +248,5 @@ def client(model: str, provider: str, role: str, args: argparse.Namespace):
     return LLMClient(
         model=model, provider=provider, role=role,
         max_tokens=getattr(args, "max_tokens", None),
-        cap=spend_cap(args),
+        cap=spend_cap(args, provider),
     )

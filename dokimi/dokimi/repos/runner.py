@@ -31,7 +31,6 @@ recorded in ``meta.json`` and flagged by the report.
 from __future__ import annotations
 
 import contextlib
-import json
 import math
 import os
 import re
@@ -50,6 +49,7 @@ from typing import Any
 
 from dokimi.provenance import UNKNOWN, status_of
 
+from .agent_env import add_harness_env
 from .container import (
     HARNESS_DIR,
     RUN_DIR,
@@ -79,6 +79,7 @@ from .batch_ledger import (  # re-exported: the names callers and tests take fro
     write_json as _write_json,
 )
 from .bases import MCP_CONFIG, NOT_UTF8, mcp_config_error
+from .batch_spend import SPEND_FILE, _read_batch_spend, _reserve, _write_batch_spend
 from .events import convert
 from .choices import with_choices
 from .transcript import Transcript
@@ -88,6 +89,7 @@ from .uptake import arm_uptake
 from .useful import first_useful
 from .grading import EvalContext, failed_outcome, outcome, run_entry
 from .harness_profile import HarnessProfile
+from .login_carry import drop_login
 from .held_guidance import HeldGuidance, held_guidance
 from .host import fingerprint_id, log_labelled, match_report, probe_host, unmet, validate_tasks
 from .manifest import match_glob, scratch_name
@@ -96,8 +98,6 @@ from .workspace import OVERLAY_ARM, PrepError, Task, parse_arm, prepare_workspac
 
 SUPPORT_HOST = Path(__file__).resolve().parent / "support"
 CONFIG_DIR = f"{RUN_DIR}/config"
-# Host values that mean nothing inside the image: the image's PATH and the per-run HOME win.
-_HOST_ONLY_ENV = frozenset({"PATH", "HOME", "SYSTEMROOT"})
 _MOUNTED_ENTRIES = frozenset({"workspace", "home", "config"})  # mounted whatever image.env says
 
 
@@ -236,7 +236,7 @@ def _write_trace_events(rd: Path, transcript: Transcript, ctx: EvalContext, opts
     except Exception as exc:  # noqa: BLE001  # optional choice evidence must not cost a cell its grade
         shown = probed
         errors.append(f"choice matching failed ({type(exc).__name__}): {str(exc)[:200]}")
-    (rd / "events.jsonl").write_text(transcript.events_jsonl(shown), encoding="utf-8")
+    (rd / "events.jsonl").write_text(transcript.events_jsonl(shown), encoding="utf-8", errors="replace")
 
 
 def run_cell(ctx: EvalContext, task: Task, arm: str, rep: int, batch_dir: Path, opts: AgentOptions,
@@ -261,30 +261,34 @@ def run_cell(ctx: EvalContext, task: Task, arm: str, rep: int, batch_dir: Path, 
                              base_git_dir=ctx.git_dir_for(task.id))
     held = held_guidance(rd, ctx.manifest)  # before the agent runs: a file it creates is not guidance it read
     meta.update(harness=opts.profile.name, harness_version=opts.harness_version, model=opts.model, rep=rep,
-                batch=batch_dir.name, agent_network=network, egress_proxy=False, execution=execution, host=host)
+                batch=batch_dir.name, agent_network=network, egress_proxy=False, execution=execution, host=host,
+                isolation=opts.profile.isolation)
     _add_origin(meta, ctx, task, match)
     present = _workspace_args(task, opts, rd, meta)
     _write_json(rd / "meta.json", meta)
     skills: dict[str, Any] | None = None
+    login_note = ""
 
     mounts, env = agent_layout(ctx, rd, task)
     bin_in = f"{HARNESS_DIR}/{opts.harness_bin.name}"
     mounts += [*harness_mounts(opts), Mount(SUPPORT_HOST, SUPPORT_DIR, read_only=True)]
-    harness_env = opts.profile.env(Path(CONFIG_DIR)).resolve()
-    # Allow-listed host values (credentials among them) go by name only; the rest are the framework's.
-    passed = tuple(k for k in opts.profile.env_allow
-                   if k in harness_env and k not in _HOST_ONLY_ENV and harness_env[k] == os.environ.get(k))
-    env.update({k: v for k, v in harness_env.items() if k not in _HOST_ONLY_ENV and k not in passed})
+    passed = add_harness_env(opts.profile, env, CONFIG_DIR)  # credentials by name only
     env["DOKIMI_HOOK_LOG"] = f"{CONFIG_DIR}/hook.log"
-    opts.profile.write_config(rd / "config", {"config_dir": CONFIG_DIR, "support_dir": SUPPORT_DIR})
-    config_sha = run_context.config_digests(rd, opts.profile, present)  # before the agent can change them
-    argv = opts.profile.argv(prompt=opts.profile.prompt(str(task.raw["prompt"])), model=opts.model,
-                             tools=opts.tools, delegation=opts.delegation, max_turns=int(caps["max_turns"]),
-                             budget_usd=caps["budget_usd"], bin_path=bin_in, present=present)
-    spec = ContainerSpec(image=ctx.image, argv=argv, workdir=WORKSPACE, mounts=mounts, env=env, pass_env=passed,
-                         network=network, name=container_name(rd.name, "agent"))
-    result = ctx.runner.run(spec, stdout=rd / "agent.stdout", stderr=rd / "agent.stderr",
-                            timeout_s=caps["timeout_s"])
+    try:  # the cell's dir is kept: a carried login must not stay in it, whatever fails once it is copied
+        opts.profile.write_config(rd / "config", {"config_dir": CONFIG_DIR, "support_dir": SUPPORT_DIR})
+        config_sha = run_context.config_digests(rd, opts.profile, present)  # before the agent can change them
+        argv = opts.profile.argv(prompt=opts.profile.prompt(str(task.raw["prompt"])), model=opts.model,
+                                 tools=opts.tools, delegation=opts.delegation, max_turns=int(caps["max_turns"]),
+                                 budget_usd=caps["budget_usd"], bin_path=bin_in, present=present)
+        spec = ContainerSpec(image=ctx.image, argv=argv, workdir=WORKSPACE, mounts=mounts, env=env, pass_env=passed,
+                             network=network, name=container_name(rd.name, "agent"))
+        result = ctx.runner.run(spec, stdout=rd / "agent.stdout", stderr=rd / "agent.stderr",
+                                timeout_s=caps["timeout_s"])
+    finally:  # a failed write-back is noted below: it must not cost the finished call its grade and charge
+        try:
+            drop_login(opts.profile, rd / "config")
+        except OSError as exc:
+            login_note = f"the carried login could not be written back or removed: {exc}"
 
     # The agent has run and may have spent its cap: from here on the cell is graded, never dropped,
     # except a crash before its first trace line (CellCrash below).
@@ -294,7 +298,8 @@ def run_cell(ctx: EvalContext, task: Task, arm: str, rep: int, batch_dir: Path, 
         "charged_usd": caps["budget_usd"], "num_turns": None, "is_error": None, "result_subtype": None,
         "input_tokens": None, "output_tokens": None, "cache_read_tokens": None,
         "cache_write_tokens": None, "usage_scope": None, "first_prompt_tokens": None, "subagent_calls": None,
-        "plugins": [], "over_budget": False, "caps": caps, "network": network, "trace_errors": []}
+        "plugins": [], "over_budget": False, "caps": caps, "network": network,
+        "trace_errors": [login_note] if login_note else []}
     process: dict[str, Any] | None = None  # null when the trace could not be read
     added = meta.get("arm_patch") or {}
     uptake_of = (added.get("added") or [], added.get("mcp_servers") or [])
@@ -309,7 +314,7 @@ def run_cell(ctx: EvalContext, task: Task, arm: str, rep: int, batch_dir: Path, 
         failed = transcript.is_error or not result.ok  # a crashed review is missing, not clean
         answer = convert_answer(opts.profile.answer_format, transcript.answer, WORKSPACE, failed=failed,
                                 messages=transcript.agent_messages)
-        (rd / "answer.txt").write_text(answer, encoding="utf-8")
+        (rd / "answer.txt").write_text(answer, encoding="utf-8", errors="strict")
         _write_json(rd / "task.json", task.raw)
         meta["harness_version"] = transcript.harness_version or opts.harness_version
         meta["model_resolved"] = transcript.model_resolved()  # an alias can map `model` to another one
@@ -329,7 +334,7 @@ def run_cell(ctx: EvalContext, task: Task, arm: str, rep: int, batch_dir: Path, 
             first_prompt_tokens=transcript.first_prompt_tokens,
             subagent_calls=transcript.subagent_calls, plugins=transcript.plugins,
             over_budget=cost is not None and cost > caps["budget_usd"],
-            trace_errors=(transcript.errors + probe_errors[:1])[:5])  # one probe note: five would fill the list
+            trace_errors=([login_note] if login_note else []) + (transcript.errors + probe_errors[:1])[:5])  # one probe note: five would fill the list
         run_context.save(rd, run_context.build(opts.profile, model=opts.model, harness_version=opts.harness_version,
                                                argv=argv, transcript=transcript, config_sha256=config_sha),
                          agent["trace_errors"])
@@ -483,7 +488,8 @@ def _run_unsupported(batch_dir: Path, name: str, cell: tuple[Task, str, AgentOpt
 
 def run_batch(ctx: EvalContext, tasks: list[Task], arms: list[str], options: list[AgentOptions], reps: int,
               batch_dir: Path, jobs: int = 1, force: bool = False, max_batch_usd: float | None = None,
-              log=print, label_host: bool = False) -> dict[str, Any]:
+              log=print, label_host: bool = False, preflight: Callable[[Task, AgentOptions], float] | None = None,
+              ) -> dict[str, Any]:
     """Every (task, arm, model, rep) cell; returns counts. Cells that crash are reported, not raised.
 
     The host is probed once, before any cell (``_eval/host.json``); a cell of a task whose ``host``
@@ -492,7 +498,8 @@ def run_batch(ctx: EvalContext, tasks: list[Task], arms: list[str], options: lis
     that cell's error.
 
     ``label_host`` runs every cell whatever the host: a cell of a task whose requirements it misses runs and
-    records its :func:`.host.match_report` (``host_match`` in ``meta.json`` and ``result.json``) instead."""
+    records its :func:`.host.match_report` (``host_match`` in ``meta.json`` and ``result.json``) instead.
+    ``preflight`` (the sign-in check) runs once, in the first cell left to run, and its charge counts."""
     validate_tasks(tasks)
     cells = [(t, a, o, r) for t in tasks for a in arms for o in options for r in range(1, reps + 1)]
     _refuse_shared_cells(cells)
@@ -517,6 +524,8 @@ def run_batch(ctx: EvalContext, tasks: list[Task], arms: list[str], options: lis
     state: dict[str, Any] = {"spent": _read_batch_spend(batch_dir, max_batch_usd is not None), "reserved": 0.0,
                              "ran": 0, "skipped": 0, "errors": [], "budget_stopped": 0, "unsupported": 0,
                              "this_run": 0.0}
+    spent_out = max_batch_usd is not None and state["spent"] >= max_batch_usd
+    _settle(state, lock, batch_dir, 0.0, batch_ledger.preflight_charge(preflight, cells, unsupported, batch_dir, force, spent_out), None)
 
     def one(cell: tuple[Task, str, AgentOptions, int]) -> None:
         task, arm, opts, rep = cell
@@ -616,24 +625,6 @@ def _stop_on_interrupt(pool: ThreadPoolExecutor) -> None:
         clear_halt()
 
 
-SPEND_FILE = "spend.json"
-
-
-def _reserve(state: dict[str, Any], lock: threading.Lock, max_batch_usd: float | None, cell_dir: Path,
-             ceiling: float, force: bool) -> float | None:
-    """Reserve a cell's harness budget against the batch cap, and return what it reserved. A finished cell that
-    is kept reserves nothing; None (counted as budget_stopped) once the cap is spent for a cell that may run,
-    which includes a finished cell that --force reruns."""
-    done = batch_ledger.is_done(cell_dir)
-    with lock:
-        if max_batch_usd is not None and state["spent"] + state["reserved"] >= max_batch_usd and (force or not done):
-            state["budget_stopped"] += 1
-            return None
-        reserved = ceiling if force or not done else 0.0
-        state["reserved"] += reserved
-        return reserved
-
-
 def _settle(state: dict[str, Any], lock: threading.Lock, batch_dir: Path, reserved: float, charged: float,
             rec: dict[str, Any] | None) -> None:
     """Release the cell's reservation and count what it charged, and whether it ran or was skipped. A spend file
@@ -652,33 +643,6 @@ def _settle(state: dict[str, Any], lock: threading.Lock, batch_dir: Path, reserv
                 _write_batch_spend(batch_dir, state["spent"])
             except OSError as exc:
                 state["errors"].append({"cell": SPEND_FILE, "error": str(exc), "infra": True})
-
-
-def _read_batch_spend(batch_dir: Path, capped: bool = True) -> float:
-    """What the batch's earlier invocations charged (``_eval/spend.json``); a file that cannot be read stops the
-    run, since the cap cannot be enforced without it. Without a cap (``capped`` False) nothing is enforced, so
-    a file that is unusable counts as 0 and the run's first charge replaces it."""
-    path = batch_dir / "_eval" / SPEND_FILE
-    if not os.path.lexists(path):
-        return 0.0
-    try:
-        total = json.loads(path.read_text(encoding="utf-8"))["spent_usd"]
-        if isinstance(total, bool) or not isinstance(total, (int, float)):
-            raise ValueError(f"spent_usd is {total!r}, not a number")
-        spent = float(total)
-    except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError) as exc:
-        if not capped:
-            return 0.0
-        raise ValueError(f"cannot read the batch spend {path}: {exc}; remove it to start the cap again") from exc
-    if not math.isfinite(spent) or spent < 0:  # NaN would never trip the cap
-        if not capped:
-            return 0.0
-        raise ValueError(f"the batch spend {path} is {spent}, not a usable total; remove it to start the cap again")
-    return spent
-
-
-def _write_batch_spend(batch_dir: Path, spent: float) -> None:
-    batch_ledger.write_json(batch_dir / "_eval" / SPEND_FILE, {"spent_usd": spent})
 
 
 def _refuse_shared_cells(cells: list[tuple[Task, str, AgentOptions, int]]) -> None:
@@ -734,7 +698,7 @@ def batch_lock(batch_dir: Path) -> Iterator[None]:
     cells' run directories while their agents run, and grade them."""
     path = batch_dir / "_eval" / "lock"
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "a+", encoding="utf-8") as f:
+    with open(path, "a+", encoding="utf-8", errors="replace") as f:
         try:
             _lock_file(f)
         except OSError as exc:

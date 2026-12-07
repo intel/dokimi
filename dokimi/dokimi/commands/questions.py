@@ -7,23 +7,31 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import json
 import sys
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Callable, Dict, Optional, Union
 
+from dokimi import cli_flags, spend_preview
+from dokimi.cli_model_ref import add_model_flag
+from dokimi.cli_types import positive_usd
+from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE
 from dokimi.llm import ANSWER_PROVIDERS, CALLER_CHOICES
 from dokimi.commands._output import exit_on_rejected, exit_on_unwritable
 from dokimi.defaults import DEFAULT_GENERATOR_MODEL, DEFAULT_GENERATOR_PROVIDER
-from dokimi.utils import InputError, key_bytes, refuse_device, warn_recorded_self_judge
+from dokimi.files import InputError, read_json_input
+from dokimi.digest import key_bytes
+from dokimi.model_names import warn_recorded_self_judge
+from dokimi.spend import SpendCap, SpendCapReached
+
+# Reply tokens assumed per call for the --dry-run estimate and the --max-usd check before the first call.
+# A classification is a short JSON object; a panel vote is one score per dimension, a reason and flags.
+CLASSIFY_REPLY_TOKENS = 400
+REVIEW_REPLY_TOKENS = 800
 
 
 def _load_questions_json(path: str):
-    """Parse the questions file, or exit 2 naming it when it is missing, unreadable or not JSON."""
-    try:
-        return json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError, RecursionError) as exc:
-        raise InputError(f"cannot read questions from {path}: {exc}") from exc
+    """Parse the questions file, or exit 2 naming it when it is missing, unreadable, a device or not JSON."""
+    return read_json_input(path, flag="--questions")
 
 
 def _extract_questions(questions_data, source: str) -> list:
@@ -39,18 +47,9 @@ def _extract_questions(questions_data, source: str) -> list:
     return raw
 
 
-def _read_json_input(path: str, flag: str):
-    """The parsed JSON at ``path``, or exit 2 with a message naming the file (and ``flag``, for a device)."""
-    refuse_device(path, flag)  # InputError: cli.main prints it and exits 2
-    try:
-        return json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:  # ValueError covers JSONDecodeError and bad UTF-8
-        raise InputError(f"cannot read {path}: {exc}") from exc
-
-
 def _load_personas(path: str) -> list:
     """The ``personas`` list of a personas file, or exit 2 with a message naming the file."""
-    data = _read_json_input(path, "--personas")
+    data = read_json_input(path, flag="--personas")
     personas = data.get("personas") if isinstance(data, dict) else None
     if not isinstance(personas, list):
         raise InputError(f"{path} must be a JSON object with a 'personas' list")
@@ -61,30 +60,22 @@ def _load_personas(path: str) -> list:
     return personas
 
 
-def cmd_questions_panel_review(args: argparse.Namespace) -> None:
-    """Panel review of question quality with 3 role-differentiated LLM reviewers."""
-    from dokimi.questions.panel_reviewer import QuestionPanelReviewer, DEFAULT_REVIEWERS
+def _panel_questions(questions_data, source: str):
+    """The question strings of a panel-review input, and the JSON they were read from for the self-judge warning.
 
-    reviewers = [r.strip() for r in args.reviewers.split(",") if r.strip()] if args.reviewers else DEFAULT_REVIEWERS
-    unknown = [r for r in reviewers if r not in DEFAULT_REVIEWERS]
-    if unknown:
-        raise InputError(f"unknown reviewers: {unknown}. Valid: {DEFAULT_REVIEWERS}")
-
-    questions_data = _load_questions_json(args.questions)
-    # The model an answers file records answered the questions; it did not write them.
+    Accepts an object with ``questions``, an answers file (``answers``: the question is each record's
+    ``question_text``), a plain object of values, or a list. The answers file's model answered the questions;
+    it did not write them, so the recorded value is empty for it."""
     recorded = questions_data
-
-    # Extract question strings from various JSON shapes. Prefer explicit keys by
-    # presence (not truthiness) so an existing-but-empty list isn't overridden.
+    # Prefer explicit keys by presence (not truthiness) so an existing-but-empty list isn't overridden.
     if isinstance(questions_data, dict):
         if "questions" in questions_data:
             raw = questions_data["questions"]
         elif "answers" in questions_data:
-            # An answers file: its records carry the question as `question_text`.
             from dokimi.records import RecordError, read
 
             try:
-                answers = read(questions_data, source=args.questions, section="answers")
+                answers = read(questions_data, source=source, section="answers")
             except RecordError as exc:
                 raise InputError(str(exc)) from exc
             raw = [{"question": r.question_text} for r in answers]
@@ -99,22 +90,53 @@ def cmd_questions_panel_review(args: argparse.Namespace) -> None:
         (q.get("question") or q.get("text") or "").strip() if isinstance(q, dict) else str(q)
         for q in raw if q
     ]
-    questions = [q for q in questions if q]  # drop empty strings
+    return [q for q in questions if q], recorded  # drop empty strings
+
+
+def cmd_questions_panel_review(args: argparse.Namespace) -> None:
+    """Panel review of question quality with 3 role-differentiated LLM reviewers."""
+    from dokimi.questions.panel_reviewer import QuestionPanelReviewer, DEFAULT_REVIEWERS
+
+    reviewers = [r.strip() for r in args.reviewers.split(",") if r.strip()] if args.reviewers else DEFAULT_REVIEWERS
+    unknown = [r for r in reviewers if r not in DEFAULT_REVIEWERS]
+    if unknown:
+        raise InputError(f"unknown reviewers: {unknown}. Valid: {DEFAULT_REVIEWERS}")
+
+    questions, recorded = _panel_questions(_load_questions_json(args.questions), args.questions)
 
     output_path = Path(args.output) if args.output else Path(f"reports/{args.product}_question_panel.json")
+    cap = SpendCap(args.max_usd) if args.max_usd is not None else None
+    reviewer = QuestionPanelReviewer(
+        reviewers=reviewers, model=args.model,
+        provider=args.provider, concurrency=args.concurrency, cap=cap,
+    )
+    # Priced and refused before any client is built: a dry run or an over-cap estimate stops here.
+    warn_recorded_self_judge(recorded, [(args.model, args.provider)], "eval questions review",
+                             roles=("generator", "reviewer"))
+    verdict = spend_preview.gate(lambda: reviewer.review_prompts(questions, args.product, args.limit),
+                                 model=args.model,
+                                 provider=args.provider, reply_tokens=REVIEW_REPLY_TOKENS,
+                                 dry_run=args.dry_run, max_usd=args.max_usd,
+                                 mid_run_stop_note=f"a stop mid-run exits {EXIT_INCONCLUSIVE} with saved reviews "
+                                                   f"or exits {EXIT_FAILURE} before any review is saved")
+    if verdict == spend_preview.DRY:
+        return
+    if verdict == spend_preview.REFUSED:
+        sys.exit(EXIT_INCONCLUSIVE)
+
     n_eff = min(len(questions), args.limit) if args.limit else len(questions)
     print(f"Panel review: {n_eff} questions × {len(reviewers)} reviewers → {n_eff * len(reviewers)} LLM calls")
     print(f"Reviewers: {', '.join(reviewers)} | Model: {args.provider}/{args.model}\n")
-    warn_recorded_self_judge(recorded, [(args.model, args.provider)], "eval questions review",
-                             roles=("generator", "reviewer"))
 
-    reviewer = QuestionPanelReviewer(
-        reviewers=reviewers, model=args.model,
-        provider=args.provider, concurrency=args.concurrency,
-    )
-    with exit_on_unwritable(output_path), exit_on_rejected("question_panel"):
-        report = reviewer.review_questions(questions, library_name=args.product,
-                                            output_path=output_path, limit=args.limit)
+    try:
+        with exit_on_unwritable(output_path), exit_on_rejected("question_panel"):
+            report = reviewer.review_questions(questions, library_name=args.product,
+                                                output_path=output_path, limit=args.limit)
+    except SpendCapReached as exc:  # the reviews so far are in the report file, written after each question
+        kept = (f"reviews made before the stop are in {output_path}" if reviewer.reviews_saved
+                else "no complete review was saved before the stop")
+        print(f"Error: the --max-usd cap was reached: {exc}; {kept}", file=sys.stderr)
+        sys.exit(EXIT_INCONCLUSIVE if reviewer.reviews_saved else EXIT_FAILURE)
 
     s = report.summary
     print(f"\n{'─'*55}")
@@ -217,17 +239,32 @@ def cmd_questions_analyze(args: argparse.Namespace) -> None:
     else:
         questions = [str(q) for q in raw]
 
-    print(f"Analyzing {len(questions)} questions for '{args.product}'...")
-    print(f"Model: {args.provider}/{args.model} | concurrency: {args.concurrency}\n")
-    warn_recorded_self_judge(questions_data, [(args.model, args.provider)], "eval questions analyze",
-                             roles=("generator", "reviewer"))
-
+    cap = SpendCap(args.max_usd) if args.max_usd is not None else None
     analyzer = QuestionQualityAnalyzer(
         model=args.model,
         provider=args.provider,
         concurrency=args.concurrency,
+        cap=cap,
     )
-    report = analyzer.analyze(questions, library_name=args.product)
+    # Priced and refused before any client is built: a dry run or an over-cap estimate stops here.
+    warn_recorded_self_judge(questions_data, [(args.model, args.provider)], "eval questions analyze",
+                             roles=("generator", "reviewer"))
+    verdict = spend_preview.gate(lambda: analyzer.classify_prompts(questions, args.product), model=args.model,
+                                 provider=args.provider, reply_tokens=CLASSIFY_REPLY_TOKENS,
+                                 dry_run=args.dry_run, max_usd=args.max_usd)
+    if verdict == spend_preview.DRY:
+        return
+    if verdict == spend_preview.REFUSED:
+        sys.exit(EXIT_INCONCLUSIVE)
+
+    print(f"Analyzing {len(questions)} questions for '{args.product}'...")
+    print(f"Model: {args.provider}/{args.model} | concurrency: {args.concurrency}\n")
+
+    try:
+        report = analyzer.analyze(questions, library_name=args.product)
+    except SpendCapReached as exc:  # nothing is written before the report, so a stop here leaves no file
+        print(f"Error: the --max-usd cap was reached: {exc}", file=sys.stderr)
+        sys.exit(EXIT_FAILURE)
 
     # Print summary
     dist = report.difficulty_distribution
@@ -281,17 +318,67 @@ def print_validation_stats(stats: Dict[str, Any]) -> None:
         print(f"  ⚠ Deduplication did NOT run{reason} — duplicates were kept")
 
 
+LABEL_SHARE = 0.25
+_DOC_TEXT_CAP = 20_000_000  # mutation-ok[bump-int]: a cap one character larger stops the read at the same file
+
+
+def _local_doc_text(doc_source: Optional[str]) -> Optional[str]:
+    """The text of a ``local:<path>`` doc source (lower-cased), or None for any other source and whenever the text
+    is not the whole of what the generator could read: the files are the ones ``LocalMarkdownClient`` reads (regular
+    files, its suffixes and size limit), and none found, one unreadable or a total past the cap is None."""
+    if not doc_source or not doc_source.startswith("local:"):
+        return None
+    from dokimi.mcp import MCPConnectionError
+    from dokimi.mcp.local_markdown import LocalMarkdownClient
+
+    root = Path(doc_source[len("local:"):]).expanduser()
+    try:
+        # a single file is read whatever its suffix, as the label may sit in any file the user pointed at
+        paths = [root] if root.is_file() else LocalMarkdownClient(root)._collect_files()
+        paths = sorted(paths)
+        if not paths or sum(p.stat().st_size for p in paths) > _DOC_TEXT_CAP:
+            return None
+        return "\n".join(p.read_text(encoding="utf-8", errors="replace").lower() for p in paths)
+    except (OSError, MCPConnectionError):
+        return None
+
+
+def label_overuse_warning(label: str, questions: list, *, subject: str,
+                          doc_text: Union[None, str, Callable[[], Optional[str]]]) -> Optional[str]:
+    """A warning when the product label reads as a thing to ask about: it is in more than a quarter of the questions
+    and the docs never name it. ``doc_text`` None (docs not read locally, or not read in full) warns about
+    nothing; a callable is called only once the label share is over the limit. Returns None when nothing is wrong."""
+    texts = [str((q.get("text") or q.get("question") or "") if isinstance(q, dict) else q) for q in questions]
+    if not texts:
+        return None
+    needle = label.strip().lower()
+    hits = sum(needle in t.lower() for t in texts)
+    if hits / len(texts) <= LABEL_SHARE:
+        return None
+    if callable(doc_text):
+        doc_text = doc_text()
+    if doc_text is None or needle in doc_text:
+        return None
+    hint = ("" if subject != label else
+            "; pass --product-description with what the docs cover (e.g. \"NumPy and scikit-learn on Intel Xeon\")")
+    return (f"{hits} of {len(texts)} questions name {label!r}, which the docs never mention: the generator took the "
+            f"label for a real package{hint}")
+
+
 def cmd_questions_generate(args: argparse.Namespace) -> None:
     """Generate questions from personas and seed topics."""
-    from dokimi.commands.answers import _load_runtime_config
+    from dokimi.commands._shared import load_runtime_config
     from dokimi.questions import RagasSeedExtractor, QuestionGenerator, QuestionValidator
 
-    config = _load_runtime_config()
+    config = load_runtime_config()
 
     _product_config = (config.get("products") or {}).get(args.product, {})
     _retrieval_cfg = config.get("retrieval") or {}
     if args.top_k is None:
         args.top_k = _retrieval_cfg.get("top_k", 3)
+
+    # The prompts name the subject: the description when given, else the product label (#G-014)
+    subject = getattr(args, "product_description", None) or args.product
 
     # Load personas
     personas = _load_personas(args.personas)
@@ -299,7 +386,7 @@ def cmd_questions_generate(args: argparse.Namespace) -> None:
 
     # Get or extract topics
     if args.topics:
-        topics = _read_json_input(args.topics, "--topics")
+        topics = read_json_input(args.topics, flag="--topics")
         if not isinstance(topics, list):
             raise InputError(f"{args.topics} must be a JSON list of topics")
     else:
@@ -326,11 +413,14 @@ def cmd_questions_generate(args: argparse.Namespace) -> None:
             raise InputError(str(exc)) from exc
 
         # Keyed on the source as in the pipeline: a registered product has one library id for every source.
-        source_key = hashlib.sha256(key_bytes(doc_source)).hexdigest()[:16]
+        # A description is part of the key: a rerun with another one must not get the topics of the label back.
+        described = getattr(args, "product_description", None)
+        source_key = hashlib.sha256(
+            key_bytes(doc_source) + (b"\0" + key_bytes(described) if described else b"")).hexdigest()[:16]
         extractor = RagasSeedExtractor(mcp_client=mcp_client, cache_dir=Path(".cache/topics") / source_key)
         topics = extractor.extract_topics(
             library_id=library_id,
-            library_name=args.product,
+            library_name=subject,
             max_topics=20
         )
         print(f"✓ Extracted {len(topics)} seed topics")
@@ -340,7 +430,7 @@ def cmd_questions_generate(args: argparse.Namespace) -> None:
     generator = QuestionGenerator(model=args.model, provider=args.provider)
 
     questions = generator.generate_questions(
-        library_name=args.product,
+        library_name=subject,
         personas=personas,
         topics=topics,
         questions_per_topic=args.count
@@ -358,7 +448,7 @@ def cmd_questions_generate(args: argparse.Namespace) -> None:
             embedding_provider=args.embeddings,
         )
 
-        questions, stats = validator.validate_and_dedupe(args.product, questions)
+        questions, stats = validator.validate_and_dedupe(subject, questions)
 
         print_validation_stats(stats)
 
@@ -372,6 +462,12 @@ def cmd_questions_generate(args: argparse.Namespace) -> None:
         sys.exit(1)
 
     print(f"\n✅ Saved {len(questions)} questions to {output_path}")
+    warning = label_overuse_warning(args.product, questions, subject=subject,
+                                    doc_text=lambda: _local_doc_text(getattr(args, "doc_source", None)))
+    if warning:
+        print(f"warning: {warning}", file=sys.stderr)
+    print("note: these questions have no grading block, so `eval leak` cannot check them; bring expected "
+          "answers in with `eval import` first")
 
 
 def register(eval_sub, positive_int) -> None:
@@ -382,8 +478,11 @@ def register(eval_sub, positive_int) -> None:
     # questions generate
     gen_q_p = questions_sub.add_parser("generate", help="Generate questions from personas and topics")
     gen_q_p.add_argument("--product", required=True, help="Product name (e.g., oneTBB)")
+    gen_q_p.add_argument("--product-description", default=None, dest="product_description",
+                         help="What the docs cover, named in the generation prompts in place of --product "
+                              "(use when --product is a label, not a package name)")
     gen_q_p.add_argument("--personas", required=True, help="Path to personas JSON file")
-    gen_q_p.add_argument("--output", default=None, help="Output file (default: questions/{product}.json)")
+    cli_flags.add(gen_q_p, "output", "--out", dest="output", default=None, help="Output file (default: questions/{product}.json)")
     gen_q_p.add_argument("--topics", default=None, help="Optional: path to topics JSON (auto-extracted if not provided)")
     gen_q_p.add_argument("--top-k", type=int, default=None, dest="top_k", help="Docs to retrieve per topic (default from config)")
     gen_q_p.add_argument("--count", type=int, default=2, help="Questions per topic per persona")
@@ -392,8 +491,11 @@ def register(eval_sub, positive_int) -> None:
                          help="Embedding backend for deduplication: openai, local "
                               "(sentence-transformers, no API key), or auto "
                               "(openai when a key is set, else local)")
-    gen_q_p.add_argument("--model", default=DEFAULT_GENERATOR_MODEL, help="LLM model for generation")
-    gen_q_p.add_argument("--provider", default=DEFAULT_GENERATOR_PROVIDER, choices=CALLER_CHOICES)
+    add_model_flag(
+        gen_q_p, "--model", dest="model", provider_dest="provider",
+        providers=CALLER_CHOICES, default_model=DEFAULT_GENERATOR_MODEL, default_provider=DEFAULT_GENERATOR_PROVIDER,
+        help="LLM model for generation",
+    )
     gen_q_p.add_argument("--doc-source", default="context7",
                          help="Documentation source for topic extraction: 'context7', 'local:<path>', 'url:<url>'")
     gen_q_p.add_argument("--context7-id", default=None, dest="context7_id",
@@ -404,29 +506,42 @@ def register(eval_sub, positive_int) -> None:
     analyze_q_p = questions_sub.add_parser("analyze", help="Analyze question quality (difficulty + triviality)")
     analyze_q_p.add_argument("--questions", required=True, help="Path to questions JSON file")
     analyze_q_p.add_argument("--product", required=True, help="Product name (e.g., oneTBB)")
-    analyze_q_p.add_argument("--output", default=None, help="Output report JSON (default: reports/{product}_question_quality.json)")
-    analyze_q_p.add_argument("--model", default=DEFAULT_GENERATOR_MODEL, help="LLM model for classification")
-    analyze_q_p.add_argument("--provider", default=DEFAULT_GENERATOR_PROVIDER, choices=ANSWER_PROVIDERS)
+    cli_flags.add(analyze_q_p, "output", "--out", dest="output", default=None, help="Output report JSON (default: reports/{product}_question_quality.json)")
+    add_model_flag(
+        analyze_q_p, "--model", dest="model", provider_dest="provider",
+        providers=ANSWER_PROVIDERS, default_model=DEFAULT_GENERATOR_MODEL, default_provider=DEFAULT_GENERATOR_PROVIDER,
+        help="LLM model for classification",
+    )
     analyze_q_p.add_argument("--concurrency", type=int, default=5, help="Parallel classification requests")
+    analyze_q_p.add_argument("--max-usd", type=positive_usd, default=None, dest="max_usd", metavar="X",
+                             help=("Refuse before the first call if the cost estimate exceeds the cap or has no list price "
+                               "(USD, exit 3). A mid-run stop exits 1 and discards the classifications."))
+    cli_flags.add(analyze_q_p, "dry_run", "--dry-run", action="store_true", dest="dry_run",
+                  help="Price the classification calls at list prices and print the estimate; call no model, "
+                       "build no client, write nothing")
     analyze_q_p.set_defaults(func=cmd_questions_analyze)
 
     # questions refine
     refine_q_p = questions_sub.add_parser("refine", help="Refine question set: normalise, deduplicate, filter trivial, report gaps")
     refine_q_p.add_argument("--questions", required=True, help="Path to questions JSON file")
     refine_q_p.add_argument("--product", required=True, help="Product name (e.g., oneTBB)")
-    refine_q_p.add_argument("--output", default=None, help="Output refined JSON (default: questions/{product}_refined.json)")
-    refine_q_p.add_argument("--target-beginner", type=int, default=10, dest="target_beginner")
-    refine_q_p.add_argument("--target-intermediate", type=int, default=10, dest="target_intermediate")
-    refine_q_p.add_argument("--target-advanced", type=int, default=10, dest="target_advanced")
+    cli_flags.add(refine_q_p, "output", "--out", dest="output", default=None, help="Output refined JSON (default: questions/{product}_refined.json)")
+    refine_q_p.add_argument("--target-beginner", type=int, default=10, dest="target_beginner",
+                            help="Beginner questions wanted. Fewer are reported as a gap (default: 10)")
+    refine_q_p.add_argument("--target-intermediate", type=int, default=10, dest="target_intermediate",
+                            help="Intermediate questions wanted. Fewer are reported as a gap (default: 10)")
+    refine_q_p.add_argument("--target-advanced", type=int, default=10, dest="target_advanced",
+                            help="Advanced questions wanted. Fewer are reported as a gap (default: 10)")
     refine_q_p.add_argument("--sim-threshold", type=float, default=0.82, dest="sim_threshold",
                              help="Edit-distance similarity threshold for deduplication (default: 0.82, range 0-1)")
     refine_q_p.add_argument("--dry-run", action="store_true", dest="dry_run",
                              help="Print report only, do not write output file")
     refine_q_p.add_argument("--fill-gaps", action="store_true", dest="fill_gaps",
                              help="Use LLM to generate questions for under-represented difficulty levels")
-    refine_q_p.add_argument("--fill-model", default=DEFAULT_GENERATOR_MODEL, dest="fill_model")
+    refine_q_p.add_argument("--fill-model", default=DEFAULT_GENERATOR_MODEL, dest="fill_model",
+                             help="Model that writes the questions for --fill-gaps")
     refine_q_p.add_argument("--fill-provider", default=DEFAULT_GENERATOR_PROVIDER, dest="fill_provider",
-                             choices=["openai", "anthropic", "google"])
+                             choices=["openai", "anthropic", "google"], help="Provider for --fill-model")
     refine_q_p.set_defaults(func=cmd_questions_refine)
 
     # questions review (was panel-review)
@@ -434,15 +549,25 @@ def register(eval_sub, positive_int) -> None:
                                           help="Multi-agent panel review of question quality")
     panel_q_p.add_argument("--questions", required=True, help="Path to questions JSON file")
     panel_q_p.add_argument("--product", required=True, help="Product name (e.g., oneDAL)")
-    panel_q_p.add_argument("--output", default=None,
+    cli_flags.add(panel_q_p, "output", "--out", dest="output", default=None,
                             help="Output report JSON (default: reports/{product}_question_panel.json)")
-    panel_q_p.add_argument("--model", default=DEFAULT_GENERATOR_MODEL)
-    panel_q_p.add_argument("--provider", default=DEFAULT_GENERATOR_PROVIDER, choices=ANSWER_PROVIDERS)
+    add_model_flag(
+        panel_q_p, "--model", dest="model", provider_dest="provider",
+        providers=ANSWER_PROVIDERS, default_model=DEFAULT_GENERATOR_MODEL, default_provider=DEFAULT_GENERATOR_PROVIDER,
+        help="Model the panel reviewers run on",
+    )
     panel_q_p.add_argument("--reviewers", default=None,
                             help="Comma-separated reviewers (default: domain_expert,user_advocate,qa_engineer)")
-    panel_q_p.add_argument("--concurrency", type=positive_int, default=6)
+    panel_q_p.add_argument("--concurrency", type=positive_int, default=6,
+                           help="Review calls in flight at once")
     panel_q_p.add_argument("--limit", type=positive_int, default=None,
                             help="Review only first N questions")
+    panel_q_p.add_argument("--max-usd", type=positive_usd, default=None, dest="max_usd", metavar="X",
+                           help=("Refuse before the first call if the cost estimate exceeds the cap or has no list price "
+                                 "(USD, exit 3). A mid-run stop exits 3 with saved reviews, or 1 if none were saved."))
+    cli_flags.add(panel_q_p, "dry_run", "--dry-run", action="store_true", dest="dry_run",
+                  help="Price the review calls at list prices and print the estimate; call no model, "
+                       "build no client, write nothing")
     panel_q_p.set_defaults(func=cmd_questions_panel_review)
 
     from dokimi.commands import answer_formats

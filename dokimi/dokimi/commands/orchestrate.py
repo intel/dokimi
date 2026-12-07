@@ -9,12 +9,13 @@ import argparse
 import sys
 from pathlib import Path
 
+from dokimi.cli_model_ref import add_model_flag
 from dokimi import cli_flags
 from dokimi.eval.judge_sampling import check_judge_sampling
 from dokimi.llm import CALLER_CHOICES
 from dokimi.llm_cli import SamplingError
-from dokimi.utils import check_bedrock_model
-from dokimi.utils import warn_judge_independence as _warn_judge_independence
+from dokimi.model_names import check_bedrock_model
+from dokimi.model_names import warn_judge_independence as _warn_judge_independence
 from dokimi.eval.judge import JUDGE_PROVIDERS
 from dokimi.defaults import (
     DEFAULT_ANSWER_MODEL,
@@ -23,11 +24,13 @@ from dokimi.defaults import (
     JUDGE_MODEL_FOR_PROVIDER,
     JUDGE_MODEL_HELP,
 )
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 
 def cmd_evaluate(args: argparse.Namespace) -> None:
     """Run full evaluation pipeline (orchestrator)."""
+    from dokimi.commands.arms import pipeline_checkpoint
+    from dokimi.mcp.factory import require_local_doc_source
     from dokimi.orchestrator import EvaluationPipeline
 
     if not getattr(args, "repo", None) and not getattr(args, "description", None):
@@ -58,7 +61,9 @@ def cmd_evaluate(args: argparse.Namespace) -> None:
         context="evaluate",
     )
 
-    # Create pipeline; it checks --custom-questions and creates the output directories
+    # #1368: before the pipeline creates the output directories, one of which may be the source path
+    require_local_doc_source(getattr(args, "doc_source", "context7"))
+    # Create pipeline; it checks --questions and creates the output directories
     try:
         pipeline = EvaluationPipeline(
             product=args.product,
@@ -81,8 +86,9 @@ def cmd_evaluate(args: argparse.Namespace) -> None:
             debug_retrieval=args.debug_retrieval,
             doc_source=getattr(args, "doc_source", "context7"),
             context7_id=getattr(args, "context7_id", None),
+            checkpoint=pipeline_checkpoint,  # the answered questions, until the answers file is saved (#1004)
         )
-    except OSError as exc:  # a missing --custom-questions file, an unusable --out-dir
+    except OSError as exc:  # a missing --questions file, an unusable --out-dir
         raise InputError(str(exc)) from exc
 
     # Run pipeline
@@ -110,6 +116,8 @@ def cmd_evaluate(args: argparse.Namespace) -> None:
 
         print(f"\n📊 View full report: cat {results['steps']['report']['path']}")
 
+    except InputError:  # a refused input (a missing --doc-source path, #1368) exits 2 through the CLI
+        raise
     except Exception as e:  # noqa: BLE001 - top-level: prints the traceback and exits 1
         print(f"\n❌ Pipeline failed: {e}", file=sys.stderr)
         import traceback
@@ -124,19 +132,28 @@ def register(sub, positive_int) -> None:
     eval_p.add_argument("--repo", default=None, help="GitHub repo (e.g., oneapi-src/oneDNN). Optional if --description is given.")
     eval_p.add_argument("--description", default=None, help="Plain-text product description (used when --repo is not available).")
     cli_flags.add(eval_p, "output", "--out-dir", dest="output_dir", default=".", help="Base output directory")
-    eval_p.add_argument("--custom-questions", default=None, help="Optional: path to manual questions JSON")
+    cli_flags.add(eval_p, "inputs", "--questions", dest="custom_questions", default=None,
+                  metavar="FILE", help="Optional: path to manual questions JSON")
     eval_p.add_argument("--questions-root", default=None, dest="questions_root",
                         help="Directory where the golden question set <product>_golden.json "
                              "is looked up, for example a checkout of the evaluation-content "
                              "repository: --questions-root /path/to/content-repo/questions")
-    eval_p.add_argument("--model", default=DEFAULT_ANSWER_MODEL, help="LLM model for generation/answering")
-    eval_p.add_argument("--provider", default=DEFAULT_ANSWER_PROVIDER, choices=CALLER_CHOICES)
-    eval_p.add_argument("--judge-model", default=JUDGE_MODEL_FOR_PROVIDER, help=JUDGE_MODEL_HELP)
-    eval_p.add_argument("--judge-provider", default=DEFAULT_JUDGE_PROVIDER, choices=JUDGE_PROVIDERS)
+    add_model_flag(
+        eval_p, "--model", dest="model", provider_dest="provider",
+        providers=CALLER_CHOICES, default_model=DEFAULT_ANSWER_MODEL, default_provider=DEFAULT_ANSWER_PROVIDER,
+        help="LLM model for generation/answering",
+    )
+    add_model_flag(
+        eval_p, "--judge", dest="judge_model", provider_dest="judge_provider",
+        providers=JUDGE_PROVIDERS, default_model=JUDGE_MODEL_FOR_PROVIDER, default_provider=DEFAULT_JUDGE_PROVIDER,
+        help=JUDGE_MODEL_HELP,
+        named_dest="judge_provider_named",
+    )
     eval_p.add_argument("--judge-temperature", type=float, default=None, dest="judge_temperature",
                         help="Judge sampling temperature, recorded as judge_temperature in the eval output")
     eval_p.add_argument("--judge-placeholder", action="store_true", dest="judge_placeholder",
-                        help="Judge the no-retrieval placeholder answers too (default: they are not scored)")
+                        help="No effect, warned: a question with no document found is answered with the plain "
+                             "prompt and judged (eval score keeps the flag for older answers files)")
     eval_p.add_argument("--personas-count", type=positive_int, default=5, help="Target number of personas")
     eval_p.add_argument("--questions-per-topic", type=positive_int, default=2, help="Questions per topic per persona")
     eval_p.add_argument("--top-k", type=positive_int, default=None, help="Docs to retrieve before reranking (default from config/products.yaml retrieval.top_k)")

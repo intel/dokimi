@@ -117,11 +117,13 @@ def test_valid_repo_passes_and_reports_tasks_and_guidance(tmp_path):
         (lambda m: m.update(surprise=1), "surprise"),
         (lambda m: m.pop("entry_points"), "entry_points"),
         (lambda m: m.update(process_metrics={"bazel": "bazel("}), "process_metrics/bazel: not a valid regex"),
+        (lambda m: m.update(process_metrics={"bazel": "a{999999999999}"}), "process_metrics/bazel: not a valid regex"),
         (lambda m: m.update(process_metrics={"icpx": {"regex": "icpx", "match": "stderr"}}), "match"),
         (lambda m: m.update(process_metrics={"bad name": "x"}), "process_metrics"),
         (lambda m: m.update(process_metrics={"icpx": {"regex": "icpx", "mach": "output"}}), "mach"),
         (lambda m: m.update(id="Bad Id"), "id"),
         (lambda m: m.update(build_systems=["scons"]), "build_systems"),
+        (lambda m: m.update(label_host="yes"), "label_host"),
         (lambda m: m["image"].update(network="host"), "network"),
         (lambda m: m["image"]["caches"].append({"name": "c", "path": "relative"}), "caches"),
         (lambda m: m.update(eval_dir="../elsewhere"), "'..'"),
@@ -220,6 +222,30 @@ def test_task_json_that_is_an_unreadable_link_is_reported_not_raised(tmp_path, t
     assert any("tasks/bad/task.json: cannot read task.json:" in e for e in report.errors), report.errors
     assert not any(str(tmp_path) in e or "Errno" in e for e in report.errors), report.errors  # repo-relative in both trees
     assert "bad" not in [t.id for t in report.tasks]
+
+
+@pytest.mark.parametrize("rev", [False, True], ids=["tree", "at-head"])
+@pytest.mark.parametrize("what", ["dockerfile", "data-file"])
+def test_a_link_loop_as_dockerfile_or_data_file_is_reported_not_raised(tmp_path, what, rev):
+    # #1300: is_file follows the last link, so a loop there raised SourceArgumentError out of check_repo (and RuntimeError before Python 3.13)
+    root = _repo(tmp_path)
+    if what == "dockerfile":
+        (root / "dev/evals/Dockerfile").unlink()
+        link = root / "dev/evals/Dockerfile"
+    else:
+        _task(root, "bad", grader="dokimi:graph_enum")
+        link = root / "dev/evals/tasks/bad/gold.json"
+    try:
+        link.symlink_to(link.name)
+    except OSError:
+        pytest.skip("this file system cannot hold a symlink")
+    if rev:
+        _git_commit(root)
+    tree = GitTree(root, "HEAD") if rev else WorkTree(root)
+    report = check_repo(tree, load_manifest(tree, "dev/evals/repo-eval.yaml"))
+    assert not report.ok
+    needle = "image/dockerfile does not exist" if what == "dockerfile" else "gold file does not exist"
+    assert any(needle in e for e in report.errors), report.errors
 
 
 def test_task_json_failed_git_show_is_raised_not_reported(tmp_path, monkeypatch):
@@ -511,16 +537,24 @@ def _run_cli(argv: list[str]) -> None:
     args.func(args)
 
 
+@pytest.mark.outcome("cjm-repo-manifest-schema-check")
 def test_repo_validate_cli(tmp_path, capsys):
     root = _repo(tmp_path)
     _run_cli(["eval", "check", "--schema-only", str(root), "--manifest", "dev/evals/repo-eval.yaml", "--json"])
     out = json.loads(capsys.readouterr().out)["data"]
     assert out["ok"] is True and out["tasks"]["count"] == 2
 
-    _task(root, "bad", id="other")
+    _write(root, "dev/evals/repo-eval.yaml", yaml.safe_dump({**MANIFEST, "eval_dir": 42}))
     with refusal() as exc:
         _run_cli(["eval", "check", "--schema-only", str(root), "--manifest", "dev/evals/repo-eval.yaml"])
-    assert exc.code == 1
+    assert exc.code == 2
+    assert "eval_dir: 42 is not of type 'string'" in capsys.readouterr().err
+
+    _write(root, "dev/evals/repo-eval.yaml", yaml.safe_dump(MANIFEST))
+    _task(root, "bad", id="other")
+    with refusal() as bad_task:
+        _run_cli(["eval", "check", "--schema-only", str(root), "--manifest", "dev/evals/repo-eval.yaml"])
+    assert bad_task.code == 1
     assert "does not equal the directory name" in capsys.readouterr().err
 
 
@@ -558,7 +592,11 @@ def test_repo_validate_json_is_the_report(tmp_path, capsys):
 def test_schema_only_refuses_the_self_check_options(tmp_path, capsys):
     root = _repo(tmp_path)
     argv = ["eval", "check", "--schema-only", str(root), "--manifest", "dev/evals/repo-eval.yaml"]
-    for extra in (["--task", "t1"], ["--suite", "s.yaml"], ["--concurrency", "2"], ["--image", "img"]):
+    for extra in (
+        ["--task", "t1"], ["--suite", "s.yaml"], ["--concurrency", "2"], ["--image", "img"],
+        ["--timeout", "build=5"], ["--timeout", "verify=60"],
+        ["--timeout", "build=10800"], ["--timeout", "verify=3600"],
+    ):
         with refusal() as exc:
             _run_cli([*argv, *extra])
         assert exc.code == 2, extra
@@ -626,7 +664,6 @@ def test_manifest_key_and_repo_members_are_refused(tmp_path):
         load_subject(path)
 
 
-
 @pytest.mark.parametrize("value", [
     "{run_dir}//tmp",             # the first path part is "/": run_dir / "/" is the host root
     "{run_dir}/agent-git/x",      # the directory _set_git_config_aside moves the real config into
@@ -673,6 +710,17 @@ def test_reserved_run_entries_cover_what_the_runner_writes():
 
 GUIDANCE_ONLY = {"schema": "repo_manifest.v1", "id": "toy",
                  "guidance": {"globs": ["**/AGENTS.md"], "also_scan": ["CONTRIBUTING.md"]}}
+
+
+def test_label_host_is_read_from_the_manifest_and_needs_a_runnable_one():
+    assert parse_manifest(json.loads(json.dumps(MANIFEST))).label_host is False
+    raw = json.loads(json.dumps(MANIFEST))
+    raw["label_host"] = True
+    assert parse_manifest(raw).label_host is True
+    assert "label_host" not in parse_manifest(json.loads(json.dumps(MANIFEST))).to_dict()  # absent: the key stays out
+    assert parse_manifest(raw).to_dict()["label_host"] is True
+    with pytest.raises(ManifestError, match="label_host without eval_dir"):
+        parse_manifest(json.loads(json.dumps(GUIDANCE_ONLY)) | {"label_host": True})
 
 
 def test_a_guidance_only_manifest_checks_the_guidance_and_says_what_it_cannot_do(tmp_path):
@@ -835,3 +883,118 @@ def test_an_existing_directory_with_an_at_sign_is_read_whole(tmp_path, sub):
     assert (src.location, src.rev) == (f"{tmp_path}/{sub}", None)
     pinned = RepoSource.parse(f"{tmp_path}/{sub}@origin/main")
     assert (pinned.location, pinned.rev) == (f"{tmp_path}/{sub}", "origin/main")
+
+
+def _patch_link_repo(tmp_path, target, key="setup_patch"):
+    root = _repo(tmp_path)
+    _task(root, "linked", **{key: "p.patch"})
+    _write(root, "dev/evals/real.patch", "--- a\n+++ b\n")
+    _write(root, "dev/evals/inside/p.patch", "--- a\n+++ b\n")
+    try:
+        (root / "dev/evals/tasks/linked/p.patch").symlink_to(target)
+    except OSError as exc:  # no symlink right on this OS
+        pytest.skip(f"cannot create a symlink: {exc}")
+    return root
+
+
+@pytest.mark.parametrize("key", ["setup_patch", "review_patch"])
+@pytest.mark.parametrize("rev", [False, True])
+@pytest.mark.parametrize("target", ["../../../../../toy/dev/evals/real.patch", "../../real.patch", "../../nothing.patch"])
+def test_patch_link_a_run_would_refuse_is_reported_not_raised(tmp_path, key, rev, target):
+    # #1275: a patch link that leaves and re-enters the repo, or points outside the task directory, is a
+    # validation error naming the patch, as for ``_task_file`` in ``workspace.py``; not a traceback or a pass
+    root = _patch_link_repo(tmp_path, target, key)
+    if rev:
+        _git_commit(root)
+    tree = GitTree(root, "HEAD") if rev else WorkTree(root)
+    report = check_repo(tree, load_manifest(tree, "dev/evals/repo-eval.yaml"))
+    assert not report.ok
+    assert any("tasks/linked/task.json:" in e and "p.patch" in e for e in report.errors), report.errors
+    assert "linked" not in [t.id for t in report.tasks]
+    assert report.refused is (target != "../../nothing.patch")  # a dangling link is an ordinary error
+
+
+@pytest.mark.parametrize("rev", [False, True])
+@pytest.mark.parametrize("target", ["../../../../../toy/dev/evals/real.patch", "../../real.patch"])
+def test_patch_link_a_run_would_refuse_exits_2_from_eval_check(tmp_path, rev, target):
+    # #1275: the same refusal (exit 2, the patch named, no traceback) for a directory and for ``<repo>@HEAD``
+    root = _patch_link_repo(tmp_path, target)
+    _git_commit(root)
+    source = f"{root}@HEAD" if rev else str(root)
+    with refusal() as exc:
+        _run_cli(["eval", "check", "--schema-only", source, "--manifest", "dev/evals/repo-eval.yaml"])
+    assert exc.code == 2, exc.err
+    assert "p.patch" in exc.err, exc.err
+
+
+@pytest.mark.parametrize("target", ["../../../../../toy/dev/evals/real.patch", "../../real.patch"])
+def test_patch_link_a_run_would_refuse_gives_an_input_error_document_with_json(tmp_path, capsys, target):
+    # #1275: exit 2 reads `error.code` ``input`` in the document, as other exit 2 refusals do
+    root = _patch_link_repo(tmp_path, target)
+    with refusal() as exc:
+        _run_cli(["eval", "check", "--schema-only", "--json", str(root), "--manifest", "dev/evals/repo-eval.yaml"])
+    doc = json.loads(capsys.readouterr().out)
+    assert exc.code == 2
+    assert doc["status"] == "failed"
+    assert doc["error"]["code"] == "input"
+    assert "p.patch" in doc["error"]["message"]
+
+
+def test_patch_link_inside_the_task_directory_is_accepted(tmp_path):
+    root = _patch_link_repo(tmp_path, "real.patch")
+    _write(root, "dev/evals/tasks/linked/real.patch", "--- a\n+++ b\n")
+    for tree in (WorkTree(root),):
+        report = check_repo(tree, load_manifest(tree, "dev/evals/repo-eval.yaml"))
+        assert report.ok, report.errors
+
+
+def test_patch_in_a_task_directory_reached_through_a_link_is_accepted(tmp_path):
+    # #1275: ``_task_file`` resolves the task directory too, so a task directory that is itself a link is fine
+    root = _repo(tmp_path)
+    _task(root, "one", setup_patch="p.patch")
+    _write(root, "dev/evals/tasks/one/p.patch", "--- a\n+++ b\n")
+    _git_commit(root)  # the index keeps ``tasks/one/...``; the directory is then replaced by a link
+    (root / "dev/evals/tasks/one").rename(root / "dev/evals/actual-one")
+    try:
+        (root / "dev/evals/tasks/one").symlink_to("../actual-one")
+    except OSError as exc:  # no symlink right on this OS
+        pytest.skip(f"cannot create a symlink: {exc}")
+    tree = WorkTree(root)
+    report = check_repo(tree, load_manifest(tree, "dev/evals/repo-eval.yaml"))
+    assert report.ok, report.errors
+    assert not report.refused
+
+
+def test_dangling_patch_link_in_its_task_directory_is_the_same_in_both_views(tmp_path):
+    # #1275: a link that stays in the task directory is an ordinary error (exit 1) in a directory and at a commit
+    root = _patch_link_repo(tmp_path, "missing.patch")
+    _git_commit(root)
+    for tree in (WorkTree(root), GitTree(root, "HEAD")):
+        report = check_repo(tree, load_manifest(tree, "dev/evals/repo-eval.yaml"))
+        assert any("p.patch" in e for e in report.errors), (tree.label, report.errors)
+        assert not report.refused, tree.label
+
+
+def test_dangling_link_whose_target_is_named_like_an_escape_is_not_a_refusal(tmp_path):
+    # #1275: the exit code follows the kind of error, not words in a file name
+    root = _patch_link_repo(tmp_path, "escapes the repository.patch")
+    _git_commit(root)
+    for tree in (WorkTree(root), GitTree(root, "HEAD")):
+        report = check_repo(tree, load_manifest(tree, "dev/evals/repo-eval.yaml"))
+        assert any("p.patch" in e for e in report.errors), (tree.label, report.errors)
+        assert not report.refused, tree.label
+
+
+def test_plain_eval_check_does_not_reach_repo_validate(monkeypatch):
+    # #1275: only ``--schema-only`` goes through ``repo validate`` (exit 2 for a refused patch link), which
+    # is why the release note is scoped to it; the default self-check is ``cmd_repo_tasks_check``
+    from dokimi.commands import repo, repo_run
+
+    calls = []
+    monkeypatch.setattr(repo, "cmd_repo_validate", lambda args: calls.append("validate"))
+    monkeypatch.setattr(repo_run, "cmd_repo_tasks_check", lambda args: calls.append("tasks"))
+    for argv, expected in ((["eval", "check", "x"], "tasks"), (["eval", "check", "--schema-only", "x"], "validate")):
+        calls.clear()
+        args = build_parser().parse_args(argv)
+        args.func(args)
+        assert calls == [expected], argv

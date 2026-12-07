@@ -83,11 +83,33 @@ CONCEPTS: tuple[Concept, ...] = (
         banned=("--provider", "--work-model"),
     ),
     Concept(
+        name="coding_agent",
+        help="the coding agent, its model route, and the archived run to replay",
+        canonical=(
+            Flag("--agent", "AGENT=MODEL", repeatable=True),
+            Flag("--route", "litellm|bedrock", "choice"),
+            Flag("--endpoint", "URL"),
+            Flag("--key-env", "ENV_VAR"),
+            Flag("--profile", "PROFILE", "choice", meaning="the archived pilot product"),
+        ),
+    ),
+    Concept(
+        name="usage_evidence",
+        help="AI-Ready controls, task catalogs and task groups",
+        canonical=(
+            Flag("--controls", kind="flag"),
+            Flag("--controls-report", "PATH", "path"),
+            Flag("--evals", "PATH", "path", meaning="the eval catalog whose need labels are already covered"),
+            Flag("--group", "GROUP", "choice", meaning="the checklist Usage group of proposed tasks"),
+        ),
+    ),
+    Concept(
         name="role_models",
         help="the model a role runs on: judge, extractor, escalation, fill, RAGAS",
         canonical=(
             Flag("--judge", "PROVIDER/MODEL", _MODEL_REF, repeatable=True,
-                 meaning="the judge; repeated, it is a panel"),
+                 meaning="the judge; repeated, it is a panel on the commands that take several (novelty, catalog, "
+                         "eval judge agreement); elsewhere a repeat replaces the earlier one"),
             Flag("--judge-aggregate", "{median,majority,unanimous}", "choice",
                  meaning="how a judge panel's verdicts become one"),
             Flag("--extract-model", "PROVIDER/MODEL", _MODEL_REF),
@@ -123,6 +145,12 @@ CONCEPTS: tuple[Concept, ...] = (
                         meaning="neutral says the text may be irrelevant (the placebo-abstention control)"),),
     ),
     Concept(
+        name="judge-context",
+        help="what the judge is shown about an arm's treatment material",
+        canonical=(Flag("--judge-context", "{arm,baseline}", "choice",
+                        meaning="baseline shows the judge no material on any arm, the context a baseline arm's judge sees"),),
+    ),
+    Concept(
         name="cell",
         help="one cell of a matrix",
         canonical=(Flag("--cell", "k=v,...", "text", repeatable=True),),
@@ -134,6 +162,9 @@ CONCEPTS: tuple[Concept, ...] = (
         canonical=(
             Flag("--baseline", "RUN|baseline:NAME|FILE", "text"),
             Flag("--baseline-arm", "NAME", "text"),
+            Flag("--expect-previous", "RUN_ID", "text",
+                 meaning="save a baseline only while it points to this run (compare-and-swap)"),
+            Flag("--as", "NAME", "text", meaning="the baseline to point at the run runs import writes"),
         ),
         banned=("--baseline-json", "--plugin-json", "--base"),
     ),
@@ -169,11 +200,12 @@ CONCEPTS: tuple[Concept, ...] = (
     ),
     Concept(
         name="spend",
-        help="caps on paid calls, in USD",
+        help="caps on paid calls, in USD or in calls",
         canonical=(
             Flag("--max-usd", "X", "usd", meaning="the cap on the whole command"),
             Flag("--max-usd-per-cell", "X", "usd"),
             Flag("--max-cells", "N", "int"),
+            Flag("--max-calls", "N", "int", meaning="the cap on model calls, for a provider with no price"),
             Flag("--budget-ledger", "FILE", "path", meaning="one ledger shared across commands"),
         ),
         banned=("--max-cost-usd", "--max-batch-usd", "--budget"),
@@ -196,6 +228,8 @@ CONCEPTS: tuple[Concept, ...] = (
             Flag("--retrieval-tokens", "N", "int", meaning="the tokens of docs retrieved per question"),
             Flag("--token-budgets", "F [F ...]", "float",
                  meaning="target token fractions for shortening candidates"),
+            Flag("--token-budget", "N", "int",
+                 meaning="the estimated-token ceiling of a static size check (docs llms-txt)"),
         ),
         banned=("--max-tokens", "--budgets"),
         note="--max-tokens meant retrieval in four leaves and output in eleven; FLAG_MOVES moves each leaf "
@@ -206,6 +240,7 @@ CONCEPTS: tuple[Concept, ...] = (
         help="where results go, and the machine-readable form",
         canonical=(
             Flag("--out", "FILE", "path", meaning="the primary artifact, always a file"),
+            Flag("-o", "FILE", "path", meaning="short form of --out"),
             Flag("--out-dir", "DIR", "path", meaning="the run directory"),
             Flag("--candidate-dir", "DIR", "path", meaning="a written skill or patch"),
             Flag("--json", kind="flag", meaning="cli_output.v1 on stdout"),
@@ -258,7 +293,8 @@ CONCEPTS: tuple[Concept, ...] = (
     Concept(
         name="timeout",
         help="time limits, per phase",
-        # F1b adds the phase prefix (#94 §2.4). Current repo leaves parse whole seconds.
+        # F1b adds the phase prefix (#94 §2.4): the phases are the network's (build, solve, verify).
+        # A bare SEC is the agent run (solve). The value is seconds with an optional phase prefix.
         canonical=(Flag("--timeout", "[PHASE=]SEC", "int"),),
         banned=("--grade-timeout", "--build-timeout"),
     ),
@@ -284,6 +320,8 @@ CONCEPTS: tuple[Concept, ...] = (
         help="what a run reads; the subject itself is a positional",
         canonical=(
             Flag("--tasks", "DIR|FILE", "path"),
+            Flag("--corpus", "FILE", "path", meaning="a saved external source corpus"),
+            Flag("--fixture", kind="flag", meaning="replay recorded agent answers"),
             Flag("--task", "ID", "text", repeatable=True, meaning="a filter on --tasks"),
             Flag("--questions", "FILE", "path"),
             Flag("--answers", "FILE", "path"),
@@ -294,9 +332,14 @@ CONCEPTS: tuple[Concept, ...] = (
         ),
         banned=("--product", "--library", "--libraries", "--target", "--root", "--repo-root",
                 "--tasks-root", "--subjects-root", "--questions-root", "--questions-from",
-                "--custom-questions", "--atoms", "--novelty-artifact", "--from-eval"),
+                "--atoms", "--novelty-artifact", "--from-eval", "--custom-questions"),
         note="The subject is a positional. --product, --library and --target name it, so new "
              "commands do not use them.",
+    ),
+    Concept(
+        name="repository_identity",
+        help="the logical repository that identifies findings across stored artifacts",
+        canonical=(Flag("--repository", "OWNER/REPO", "text"),),
     ),
     Concept(
         name="upstream",
@@ -422,23 +465,118 @@ class FlagMove:
     """An old spelling that moved: argv that uses it is tombstoned (exit 2, prints the new argv).
 
     ``leaves`` limits the move to those leaves (their argv paths), for a spelling that keeps
-    another meaning on other leaves. The empty tuple means every leaf.
+    another meaning on other leaves. The empty tuple means every leaf. ``prefix`` is put in front
+    of the old value: ``--build-timeout 5`` is ``--timeout build=5``.
     """
 
     old: str
     new: str
     leaves: tuple[tuple[str, ...], ...] = ()
+    prefix: str = ""
+    split: str = ""  # a value that held several items (``--judges a,b``) becomes one ``new`` per item
+
+
+@dataclass(frozen=True)
+class FlagJoin:
+    """Two old flags that became one value: ``provider`` and ``model`` are now ``new PROVIDER/MODEL``.
+
+    A provider with no model gets the placeholder ``<MODEL>`` in the printed argv. ``leaves`` limits
+    the join as in ``FlagMove``; the empty tuple means every leaf.
+    """
+
+    provider: str
+    model: str
+    new: str
+    leaves: tuple[tuple[str, ...], ...] = ()
+
+
+# Leaves whose --provider moved into --model. Harness model strings keep their prior interface.
+MODEL_MOVED_LEAVES: tuple[tuple[str, ...], ...] = (
+    ("answers", "generate"), ("arms", "run"), ("arms", "matrix-run"),
+    ("benchmark", "batch"), ("benchmark", "preflight"), ("benchmark", "run"),
+    ("catalog", "novelty"), ("catalog", "routing"), ("delivery", "scan"),
+    ("eval", "personas", "discover"), ("eval", "questions", "analyze"),
+    ("eval", "questions", "generate"), ("eval", "questions", "review"),
+    ("eval", "score", "panel"), ("eval", "triggers", "generate"), ("evaluate",),
+    ("skill", "novelty", "analyze"), ("skill", "novelty", "atoms"), ("skill", "novelty", "probe"),
+    ("skill", "routing"), ("skill", "shorten"), ("skill", "sensitivity"),
+    ("subjects", "run"), ("tools", "preference"),
+)
+
+
+# Leaves whose judge was ``--judge-model``/``--judge-provider``; now ``--judge PROVIDER/MODEL`` (issue #94 F1b).
+# arms run, arms matrix-run, subjects run and novelty keep both spellings: there ``--judge`` is a switch or a panel.
+JUDGE_MOVED_LEAVES: tuple[tuple[str, ...], ...] = (
+    ("benchmark", "run"), ("benchmark", "preflight"), ("benchmark", "batch"),
+    ("eval", "judge", "validate"), ("eval", "judge", "wording"),
+    ("eval", "score", "checklist"), ("eval", "score", "pairwise"),
+    ("eval", "score", "pointwise"), ("eval", "score", "reference"),
+    ("evaluate",),
+)
+
+
+FLAG_JOINS: tuple[FlagJoin, ...] = (
+    # Model concept (F1b): the provider moved into the model value, `--model PROVIDER/MODEL`.
+    FlagJoin("--provider", "--model", "--model", leaves=MODEL_MOVED_LEAVES),
+    FlagJoin("--judge-provider", "--judge-model", "--judge", leaves=JUDGE_MOVED_LEAVES),
+    FlagJoin("--extract-provider", "--extract-model", "--extract-model", leaves=(
+        ("catalog", "novelty"), ("skill", "novelty", "analyze"), ("skill", "novelty", "probe"),
+    )),
+)
+
+
+# Leaves that take `--out-dir`; `--output-dir` moves to it on each.
+OUT_DIR_LEAVES: tuple[tuple[str, ...], ...] = (
+    ("agent", "run"), ("arms", "matrix-run"), ("benchmark", "batch"), ("benchmark", "preflight"),
+    ("benchmark", "run"), ("catalog", "eval"), ("catalog", "novelty"), ("dashboard", "generate"),
+    ("data", "export"), ("data", "import", "docling"), ("eval", "check"), ("eval", "tasks", "generate"),
+    ("evaluate",), ("explore", "run"), ("repo", "reach"), ("repo", "run"), ("repo", "skill-reach"),
+    ("skill", "novelty", "analyze"), ("skill", "novelty", "retest"), ("subjects", "run"), ("tasks", "run"),
+)
+
+# Leaves where `--out` names a directory (it moves to `--out-dir` below); `--out` is a file on every other leaf.
+OUT_AS_DIR_LEAVES: tuple[tuple[str, ...], ...] = (
+    ("repo", "run"), ("repo", "reach"), ("repo", "skill-reach"), ("eval", "check"), ("eval", "tasks", "generate"),
+)
+
+# Leaves that take `--out` as a file, the JSON artifact's file: `--out-json` moves to it on each of these.
+OUT_FILE_LEAVES: tuple[tuple[str, ...], ...] = (
+    ("agent", "replay"), ("answers", "generate"), ("arms", "matrix-run"), ("arms", "plugin-delta"), ("arms", "run"),
+    ("catalog", "repair-receipt"), ("catalog", "routing"), ("catalog", "routing-compare"),
+    ("catalog", "trigger-probe"), ("delivery", "release"), ("delivery", "scan"), ("docs", "check"),
+    ("docs", "compare"), ("eval", "coverage"), ("eval", "graph"), ("eval", "headroom"), ("eval", "import"),
+    ("eval", "inspect"), ("eval", "judge", "agreement"), ("eval", "judge", "validate"), ("eval", "judge", "wording"),
+    ("eval", "leak"), ("eval", "personas", "discover"), ("eval", "questions", "analyze"),
+    ("eval", "questions", "generate"), ("eval", "questions", "refine"), ("eval", "questions", "review"),
+    ("eval", "redteam"), ("eval", "score", "checklist"), ("eval", "score", "grounding"),
+    ("eval", "score", "pairwise"), ("eval", "score", "panel"), ("eval", "score", "pointwise"),
+    ("eval", "score", "reference"), ("eval", "skill-coverage"), ("eval", "triggers", "generate"), ("explore", "run"),
+    ("repo", "budget"), ("repo", "hits", "sheet"), ("repo", "inspect"), ("repo", "scan"), ("repo", "security"),
+    ("report", "eval"), ("report", "generate"), ("report", "model-compare"), ("report", "opportunities"),
+    ("report", "summary"), ("skill", "novelty", "analyze"), ("skill", "novelty", "atoms"),
+    ("skill", "novelty", "ground"), ("skill", "novelty", "items"), ("skill", "novelty", "probe"),
+    ("skill", "novelty", "view"), ("skill", "routing"), ("skill", "sensitivity"), ("skill", "shorten"),
+    ("subjects", "evidence"), ("subjects", "run"), ("tasks", "run"), ("tools", "preference"),
+)
 
 
 FLAG_MOVES: tuple[FlagMove, ...] = (
-    # Output concept (F1b): every directory is `--out-dir`, every JSON artifact is `--out`.
-    FlagMove("--output-dir", "--out-dir"),
-    FlagMove("--out-json", "--out"),
-    # `--out` names a file everywhere else, so the directory leaves move on their own.
-    FlagMove("--out", "--out-dir", leaves=(
-        ("repo", "run"), ("repo", "reach"), ("repo", "skill-reach"),
-        ("eval", "check"), ("eval", "tasks", "generate"),
+    # Output concept (F1b): directories use `--out-dir` and JSON artifacts use `--out`.
+    FlagMove("--output-dir", "--out-dir", leaves=OUT_DIR_LEAVES),
+    FlagMove("--out-json", "--out", leaves=OUT_FILE_LEAVES),
+    # the file every `--output` leaf writes, as `--out` (`-o` stays); other leaves keep their argparse error
+    FlagMove("--output", "--out", leaves=(
+        ("answers", "generate"), ("eval", "import"), ("eval", "judge", "agreement"), ("eval", "judge", "validate"),
+        ("eval", "judge", "wording"), ("eval", "personas", "discover"), ("eval", "questions", "analyze"),
+        ("eval", "questions", "generate"), ("eval", "questions", "refine"), ("eval", "questions", "review"),
+        ("eval", "score", "checklist"), ("eval", "score", "grounding"), ("eval", "score", "pairwise"),
+        ("eval", "score", "panel"), ("eval", "score", "pointwise"), ("eval", "score", "reference"),
+        ("report", "generate"),
     )),
+    # The view file of `skill novelty analyze` is a render format, as `skill novelty view --format` is.
+    FlagMove("--view-format", "--format", leaves=(("skill", "novelty", "analyze"),)),
+    # `--out` names a file everywhere else, so the directory leaves move on their own.
+    FlagMove("--out", "--out-dir", leaves=OUT_AS_DIR_LEAVES),
     # Tokens concept (F1b): `--max-tokens` was retrieval on four leaves and the output ceiling on eleven.
     FlagMove("--max-tokens", "--retrieval-tokens", leaves=(
         ("answers", "generate"), ("benchmark", "run"), ("benchmark", "preflight"), ("benchmark", "batch"),
@@ -447,7 +585,7 @@ FLAG_MOVES: tuple[FlagMove, ...] = (
         ("arms", "run"), ("arms", "matrix-run"), ("subjects", "run"), ("tools", "preference"),
         ("skill", "novelty", "analyze"), ("skill", "novelty", "atoms"),
         ("skill", "novelty", "probe"), ("skill", "shorten"),
-        ("skill", "routing"), ("catalog", "routing"), ("catalog", "novelty"),
+        ("skill", "routing"), ("skill", "sensitivity"), ("catalog", "routing"), ("catalog", "novelty"),
     )),
     FlagMove("--budgets", "--token-budgets", leaves=(
         ("skill", "novelty", "analyze"), ("skill", "novelty", "atoms"),
@@ -462,10 +600,12 @@ FLAG_MOVES: tuple[FlagMove, ...] = (
     # Concurrency concept (F1b): how much runs at once; `-j` stays as its short form. The old
     # `--jobs` was on these three leaves only.
     FlagMove("--jobs", "--concurrency", leaves=(("catalog", "check"), ("eval", "check"), ("repo", "run"))),
+    # Inputs concept (F1b): a questions JSON file is `--questions FILE`. `evaluate` only: the other
+    # spellings of a questions file are not this one (`--questions-from` also takes a run directory).
+    FlagMove("--custom-questions", "--questions", leaves=(("evaluate",),)),
     # Fail-on concept (F1b): a gate on warnings or failures is `--fail-on {warn,fail}`. The moved
     # leaves gate on the level their old flag gated on; `--strict` keeps its other meanings.
     FlagMove("--fail-on-warning", "--fail-on=warn", leaves=(("eval", "check"), ("repo", "budget"))),
-    FlagMove("--fail-on-fail", "--fail-on=fail", leaves=(("repo", "scan"),)),
     FlagMove("--fail-on-error", "--fail-on=fail", leaves=(("repo", "inspect"),)),
     FlagMove("--strict", "--fail-on=warn", leaves=(("eval", "triggers", "generate"),)),
     # Run-name concept (F1b): the identity of a run directory. `--batch` is the batch directory's name on repo run.
@@ -483,11 +623,17 @@ FLAG_MOVES: tuple[FlagMove, ...] = (
     FlagMove("--budget", "--max-usd-per-cell", leaves=(
         ("repo", "run"), ("repo", "reach"), ("repo", "skill-reach"),
     )),
+    # Model concept (F1b): a bare judge model moves to `--judge` (the provider is in the value).
+    FlagMove("--judge-model", "--judge", leaves=JUDGE_MOVED_LEAVES),
+    FlagMove("--judges", "--judge", leaves=(("eval", "judge", "agreement"),), split=","),
     # Dry-run concept (F1b): estimate, make no paid call. `subjects run --work-dry-run` is not moved:
     # it gates only executable-task agents, so it has no matching canonical meaning (see the allowlist).
     FlagMove("--estimate-only", "--dry-run", leaves=(
         ("catalog", "routing"), ("skill", "routing"), ("skill", "novelty", "analyze"),
     )),
+    # Timeout concept (F1b): the phase is a prefix of the value. A bare SEC on `repo run` stays the agent run.
+    FlagMove("--build-timeout", "--timeout", leaves=(("repo", "run"), ("eval", "check")), prefix="build="),
+    FlagMove("--grade-timeout", "--timeout", leaves=(("repo", "run"), ("eval", "check")), prefix="verify="),
     # Arm concept (F1b): a subject arm list is repeatable --arm; the old comma list is the same value.
     FlagMove("--arms", "--arm", leaves=(("arms", "run"), ("arms", "matrix-run"), ("explore", "run"))),
     # Harness concept (F1b): the list of harnesses a tasks run uses, repeatable or comma-separated.
@@ -497,3 +643,9 @@ FLAG_MOVES: tuple[FlagMove, ...] = (
     FlagMove("--base", "--baseline", leaves=(("docs", "compare"),)),
 )
 
+
+
+# `repo reach`, `repo skill-reach` and `repo run` --carry-login (dokimi/repos/login_carry.py)
+CARRY_LOGIN_HELP = ("Let the harness use your own sign-in and nothing else of yours: copy only the Codex login file "
+                    "(auth.json) into the run's fresh CODEX_HOME, or forward CLAUDE_CODE_OAUTH_TOKEN to Claude Code. "
+                    "Settings, skills and memory stay out; the output's harness.isolation records it. Default: isolated")

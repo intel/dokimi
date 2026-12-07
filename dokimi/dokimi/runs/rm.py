@@ -11,6 +11,7 @@ what a run removes. Nothing here prints or exits.
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import re
@@ -22,6 +23,7 @@ from typing import Mapping
 
 from dokimi.artifacts import is_run_id
 from dokimi.runs.scan import (
+    BASELINE_POINTERS,
     Artifact,
     Unreadable,
     by_run,
@@ -33,7 +35,7 @@ from dokimi.runs.scan import (
     timestamp,
 )
 from dokimi.runs.show import contained, find_run
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 _AGE = re.compile(r"(\d{1,5})d")
 
@@ -76,8 +78,20 @@ def _one_file(root: Path, address: str) -> Removal:
     _, entry, found = contained(root, address, follow_last=False)
     if stat.S_ISDIR(found.st_mode):
         raise InputError(f"{plain(address)} is a directory; runs rm takes a run_id or one file")
-    return Removal(root=root, file=Path(os.path.relpath(entry, os.path.realpath(root))),
-                   file_bytes=found.st_size, file_identity=identity(found))
+    file = Path(os.path.relpath(entry, os.path.realpath(root)))
+    if file.parts[0] == BASELINE_POINTERS or _in_store(root, entry):  # it would bypass the lock
+        raise InputError(f"{plain(address)} is in the baselines' store {BASELINE_POINTERS}/; "
+                         "runs baseline rm NAME removes a baseline")
+    return Removal(root=root, file=file, file_bytes=found.st_size, file_identity=identity(found))
+
+
+def _in_store(root: Path, entry: str) -> bool:
+    """Whether ``entry`` lies in the baselines' store by identity: a symlinked ``.baselines``, or one
+    spelled in another case on a case-insensitive file system, resolves under another name."""
+    try:
+        return os.path.samestat(os.stat(os.path.dirname(entry)), os.stat(root / BASELINE_POINTERS))
+    except OSError:  # no store, or no directory to compare: nothing to bypass
+        return False
 
 
 def plan_rm(root: Path, address: str) -> Removal:
@@ -94,16 +108,22 @@ def plan_rm(root: Path, address: str) -> Removal:
 
 def baseline_runs(entries: list[dict]) -> dict[str, str]:
     """The ``run_id`` each saved baseline copy carries -> the baseline's name; a copy saved before
-    the envelope carries none. Raises ``InputError`` when a copy cannot be read, since the run it
-    holds is then not known."""
+    the envelope carries none. Raises ``InputError`` when a copy cannot be read or is not a JSON
+    object, since the run it holds is then not known."""
     held: dict[str, str] = {}
     for entry in entries:
         try:
+            found = lookup(entry["path"])
+            if found is not None and not stat.S_ISREG(found.st_mode):  # a FIFO would block gc
+                raise OSError(errno.EINVAL, "not a regular file")
             data = json.loads(Path(entry["path"]).read_text(encoding="utf-8"))
         except (OSError, ValueError, RecursionError) as exc:
             raise InputError(f"baseline {plain(entry['name'])}: {plain(entry['path'])}: "
                              f"{read_error_reason(exc)}, so the run it holds is not known") from exc
-        run_id = data.get("run_id") if isinstance(data, dict) else None
+        if not isinstance(data, dict):  # #1332: an array or scalar names no run
+            raise InputError(f"baseline {plain(entry['name'])}: {plain(entry['path'])}: not a JSON "
+                             "object, so the run it holds is not known")
+        run_id = data.get("run_id")
         if isinstance(run_id, str) and is_run_id(run_id):
             held.setdefault(run_id, entry["name"])
     return held

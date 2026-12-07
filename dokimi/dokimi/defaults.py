@@ -67,7 +67,7 @@ class _JudgeModelForProvider(str):
 #: (``novelty`` picks its own). Code that builds its arguments without
 #: ``dokimi.cli.parse_args`` reads it as ``DEFAULT_JUDGE_MODEL``.
 JUDGE_MODEL_FOR_PROVIDER = _JudgeModelForProvider(DEFAULT_JUDGE_MODEL)
-JUDGE_MODEL_HELP = (f"Judge model (default: the default judge for --judge-provider that is not the "
+JUDGE_MODEL_HELP = (f"Judge model (default: the default judge for the judge provider that is not the "
                     f"answerer's family: {DEFAULT_JUDGE_MODEL} on {DEFAULT_JUDGE_PROVIDER} and amazon-bedrock, "
                     f"opus on claude-cli (sonnet when the answerer is opus), "
                     f"{DEFAULT_GENERATOR_MODEL} on {DEFAULT_GENERATOR_PROVIDER}; "
@@ -77,8 +77,10 @@ JUDGE_MODEL_HELP = (f"Judge model (default: the default judge for --judge-provid
 DEFAULT_RETRIEVAL_TOP_K = 3
 
 # Answering/judging method version, stamped into answers and eval artifacts; bump it when a change moves scores.
-# Unstamped is v1 (before #228 step 2); v3 retrieves through DocTreatment (step 3). Compare is to refuse a mix.
-ANSWERING_METHOD_VERSION = 3
+# v1 unstamped (before #228 step 2), v3 DocTreatment retrieval (step 3), v4 ArmRunner (4c); compare is to refuse a mix.
+ANSWERING_METHOD_VERSION = 4
+#: The method of ``answers generate`` and the ``Judge.evaluate_answers`` loop, still on the Answerer (step 6 moves it).
+ANSWERER_METHOD_VERSION = 3
 #: The version of an artifact that carries no stamp (written before ANSWERING_METHOD_VERSION existed).
 LEGACY_ANSWERING_METHOD_VERSION = 1
 

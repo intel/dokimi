@@ -7,12 +7,11 @@ from __future__ import annotations
 
 import argparse
 import sys
-import json
 from pathlib import Path
 from dokimi import cli_flags
 from dokimi.commands._output import exit_on_rejected
 from dokimi.exit_codes import EXIT_USAGE
-from dokimi.utils import InputError
+from dokimi.files import InputError, read_json_input
 
 
 def _write_combined_report(args, regular_runs, golden_runs, run_ids, warnings) -> None:
@@ -85,18 +84,22 @@ def cmd_report_model_compare(args: argparse.Namespace) -> None:
     _write_combined_report(args, regular_runs, golden_runs, run_ids, all_warnings)
 
 
-def _generate_eval_report(eval_path: str, out_path: str) -> None:
+def _generate_eval_report(eval_path: str, out_path: str, answers_path: str | None = None) -> None:
     """``generate_report``, or the one-condition page of a knowledge run; exit 1 when the schema refuses the Q&A
-    sidecar (the markdown is written by then)."""
+    sidecar (the markdown is written by then). ``answers_path``: the run's answers for the sidecar."""
     from dokimi.report.single_condition_report import write_eval_report
 
     with exit_on_rejected("report_qa"):
-        write_eval_report(eval_path=eval_path, out_path=out_path)
+        write_eval_report(eval_path=eval_path, out_path=out_path, answers_path=answers_path)
 
 
 def cmd_report_eval(args: argparse.Namespace) -> None:
     """Generate quality report from eval JSON (dynamic vs static breakdown)."""
     from dokimi.records import RecordError
+    from dokimi.runs.resolve import resolve_with
+
+    # A run keeps its answers beside its eval, not in the answers/ the sidecar looks in for a file.
+    args.eval, answers = resolve_with(args.eval, "eval", flag="--eval", beside="answers")
 
     if args.out:
         out = args.out
@@ -105,7 +108,7 @@ def cmd_report_eval(args: argparse.Namespace) -> None:
     else:
         out = f"results/{args.product}/reports/{args.product}_full.md"
     try:
-        _generate_eval_report(args.eval, out)
+        _generate_eval_report(args.eval, out, answers)
     except RecordError as exc:
         raise InputError(str(exc)) from exc
     except OSError as exc:
@@ -119,12 +122,7 @@ def cmd_report_generate(args: argparse.Namespace) -> None:
     from dokimi.report import ReportGenerator
 
     # Load eval and questions
-    try:
-        eval_data = json.loads(Path(args.eval).read_text(encoding="utf-8"))
-    except OSError as exc:
-        raise InputError(f"cannot read {args.eval}: {exc}") from exc
-    except ValueError as exc:  # not UTF-8 or not JSON
-        raise InputError(f"{args.eval} is not valid JSON: {exc}") from exc
+    eval_data = read_json_input(args.eval, flag="--eval")
     # Every --format: a report of no evaluations has nothing to show, and an empty
     # eval means the run that wrote it judged nothing: a failed run, exit 1.
     evaluations = eval_data.get("evaluations", []) if isinstance(eval_data, dict) else eval_data
@@ -174,10 +172,38 @@ def cmd_report_generate(args: argparse.Namespace) -> None:
         print(report.split("---")[0])  # Print just the summary section
 
 
+def _refuse_absent_inputs(paths: list[str]) -> None:
+    """Exit 2 before anything is summarised: a path the user named that does not exist, or inputs holding no
+    document at all. An existing directory with no ``*.json`` beside other inputs stays a ``not_run`` row."""
+    from dokimi.report.summary import expand_inputs
+
+    if "" in paths:
+        raise InputError("input path is empty")
+    missing = []
+    for raw in paths:
+        try:
+            Path(raw).stat()
+        except (FileNotFoundError, NotADirectoryError):
+            missing.append(raw)
+        except (OSError, ValueError) as exc:
+            reason = (exc.strerror or str(exc)) if isinstance(exc, OSError) else str(exc)
+            raise InputError(f"cannot access {raw!r}: {reason}") from exc
+    if missing:
+        raise InputError(f"no such file or directory: {', '.join(missing)}")
+    try:
+        expanded = expand_inputs(paths)
+    except OSError as exc:  # a directory that cannot be listed would read as one with no *.json file
+        raise InputError(f"cannot list {exc.filename or 'an input directory'}: {exc.strerror or exc}") from exc
+    if all(p.is_dir() for p in expanded):  # a file, a pipe or a FIFO is read, whatever it holds
+        raise InputError(f"no *.json file to summarize in {', '.join(paths)}")
+
+
 def cmd_report_summary(args: argparse.Namespace) -> None:
-    """Merge cli_output.v1 documents into one summary. Exit 0 once written: the gate stays each leaf's own exit code."""
+    """Merge cli_output.v1 documents into one summary. Exit 2 on an absent input (a gate must not pass on a typo);
+    exit 0 once written, the gate staying each leaf's own exit code."""
     from dokimi.report.summary import render, summarize
 
+    _refuse_absent_inputs(args.inputs)
     text = render(summarize(args.inputs), args.format)
     if args.out:
         from dokimi.commands._output import write_text_or_exit
@@ -195,7 +221,8 @@ def register(sub, positive_int) -> None:
     # report eval — lightweight, no questions needed
     eval_r_p = report_sub.add_parser("eval", help="Generate quality report from eval JSON (dynamic vs static breakdown)")
     eval_r_p.add_argument("--product", required=True, help="Product name (e.g., oneDAL)")
-    eval_r_p.add_argument("--eval", required=True, help="Path to eval JSON file")
+    eval_r_p.add_argument("--eval", required=True,
+                          help="Eval JSON file, or a run (its directory, run_id or name) whose eval to read")
     cli_flags.add(eval_r_p, "run_name", "--name", default=None, dest="run_id", metavar="NAME",
                   help="Run name (e.g. gpt4o). Auto-sets output path.")
     eval_r_p.add_argument("--out", default=None, help="Output .md file (default: results/{product}/reports/{product}_full.md)")
@@ -206,7 +233,7 @@ def register(sub, positive_int) -> None:
     gen_r_p.add_argument("--product", required=True, help="Product name (e.g., oneTBB)")
     gen_r_p.add_argument("--eval", required=True, help="Path to eval JSON file")
     gen_r_p.add_argument("--questions", required=True, help="Path to questions JSON file")
-    gen_r_p.add_argument("--output", default=None, help="Output file (default: reports/{product}.md)")
+    cli_flags.add(gen_r_p, "output", "--out", dest="output", default=None, help="Output file (default: reports/{product}.md)")
     gen_r_p.add_argument("--format", default="markdown", choices=["markdown", "json"], help="Output format")
     gen_r_p.set_defaults(func=cmd_report_generate)
 

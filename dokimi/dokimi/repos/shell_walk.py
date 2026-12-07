@@ -20,33 +20,28 @@ import shlex
 from collections.abc import Sequence
 from typing import NamedTuple
 
-from dokimi.text_spans import HeredocPattern
+from dokimi.text_spans import HEREDOC_WORD, HeredocPattern
 
 from .event_format import plain_path
-from .shell_functions import Functions, define, may_change_posix
+from .shell_functions import GROUP_CLOSE, GROUP_OPEN, FunctionDefinition, Functions, define, may_change_posix, track_bodies
 from .shell_redirects import (
     bare, closed_fds, copied_fds, masked, may_fail_redirect, reopened_fds, without_redirects, without_stderr,
 )
 from .shell_search import Searched, cuts_lines, passes_through, prints_nothing, search_program, searched_files
 from .shell_sed import sed_files
 from .shell_split import split_script
-from .shell_words import (_ASSIGN, _DIRS, _KEYWORDS, _case_closes, _case_opens, _cd, _command_words, _loses, _past_time_options, _run_name,
+from .shell_words import (ASSIGN, _DIRS, _KEYWORDS, _case_closes, _case_opens, _cd, _command_words, _loses, _past_time_options, _run_name,
                           _runs_dir, _time_keyword, _unquoted, _stdout_after_stderr)
 
 _BASH_WRAP = re.compile(r"^(?:/\S*/)?(?:ba|z)?sh -lc (.+)$", re.S)
 _PRINTERS = {"cat", "head", "tail", "nl", "sed"}
 _CONTINUATION = re.compile(r"\\\n")
-_HEREDOC_DELIMITER = r"<<-?[ \t]*(['\"]?)(\w+)\1"
-_HEREDOC = HeredocPattern(re.compile(_HEREDOC_DELIMITER + r"([^\n]*)\n.*?^[ \t]*\2[ \t]*$", re.S | re.M), re.compile(_HEREDOC_DELIMITER),
-                          re.compile(r"^[ \t]*(\w+)[ \t]*$", re.M), word=2, quote=1)
+_HEREDOC_DELIMITER = r"(?<!<)<<-?[ \t]*" + HEREDOC_WORD  # not ``<<<``, a here-string
+_HEREDOC = HeredocPattern(re.compile(_HEREDOC_DELIMITER + r"([^\n]*)\n.*?^[ \t]*\2[ \t\r]*$", re.S | re.M), re.compile(_HEREDOC_DELIMITER),
+                          re.compile(r"^(.*)$", re.M), re.compile(_HEREDOC_DELIMITER + r"([^\n]*)\n.*", re.S), word=2,
+                          before=" \t", after=" \t\r", quote=1, empty=re.compile(_HEREDOC_DELIMITER + r"([^\n]*)\n(?:[^\n]*\n)*?^[\t\r]*$", re.M))
 _GLOB = re.compile(r"[*?\[]|\{[^\s{}]*(?:,|\.\.)[^\s{}]*\}")  # a pathname or brace expansion, unquoted
 _PIPE = re.compile(r"(?<!\|)\|(?!\|)")  # a pipe, not ||
-_GROUP_OPEN = re.compile(r"(?:^|[\s;&|(])\{(?=\s|$)")  # a brace group opens: ``{`` as a word
-_GROUP_CLOSE = re.compile(r"(?:^|\s)\}(?=\s|$|[;&|])")
-_FUNCTION_HEAD = re.compile(r"\s*(?:function\s+[^\s(){}]+(?:\s*\(\s*\))?|[^\s(){}=$`]+\s*\(\s*\))\s*")  # ``f()``, ``function f``
-_FUNCTION_DEF = re.compile(_FUNCTION_HEAD.pattern + r"\{(?=\s|$)")  # a definition opening its body: ``f() {``, ``function f {``
-# ``f() (`` or ``function f (`` (no ``()``: bash takes the ``(`` as the body's), a definition whose body is a subshell
-_SUBSHELL_DEF = re.compile(r"\s*(?:function\s+)?[^\s(){}=$`]+\s*\(\s*\)\s*\(|\s*function\s+[^\s(){}]+\s*\((?!\s*\))")
 _STDOUT_FILE = re.compile(r"&>>?|(?<![\w&>])1?>>?(?!&)|(?<![\w&>])1?>&(?!\d)")  # a group's stdout to a file: not the agent's
 # the values of long options that take a separate word (``head --lines 5``), by command
 _LONG_VALUE = {
@@ -204,8 +199,7 @@ class _Walk:
         self.groups: list[tuple[_Spot, bool, tuple[int, int, bool], tuple[_Spot, bool]]] = []
         self.list_start: _Spot = (here, False, False, _POSIX_OFF)  # the spot where the && / || list began
         self.listed = False  # that list has more than one command
-        self.function = 0  # the brace depth inside a function definition
-        self.head = False  # the last part was a function's name alone (``f()``): its body's ``{`` comes next
+        self.definition = FunctionDefinition()
         self.def_ran: bool | None = True  # whether the function definition being walked runs, as :attr:`ran` at its start
         self.case = 0  # the depth inside ``case ... esac``
         self.operands: int | None = None  # how many files the last printing command named
@@ -238,15 +232,7 @@ class _Walk:
     def track_bodies(self, part: str) -> None:
         """The ``if`` / ``while`` / ``until`` / ``for`` / ``select`` that ``part`` opens and the ``fi`` / ``done`` that closes one;
         after its ``then`` or ``do`` a construct's body is every command up to its end, each of which may not run (:attr:`bodies`)."""
-        for word in part.split():
-            if word in ("if", "while", "until", "for", "select"):
-                self.bodies.append(False)
-            elif word in ("then", "do") and self.bodies:
-                self.bodies[-1] = True
-            elif word in ("fi", "done") and self.bodies:
-                self.bodies.pop()
-            elif word not in ("else", "elif", "!", "{", "time"):
-                break
+        track_bodies(self.bodies, part)
 
     def track_state(self, part: str, words: list[str], after: str) -> None:
         """The state a command of ``part`` sets (:meth:`track_posix`), also when a redirect leaves it no ``words``
@@ -312,19 +298,12 @@ class _Walk:
         comments are no parts, so the part after a name alone opens the body. A body in parentheses (``cd() ( ... )``,
         ``function cd ( ... )``) is a subshell's, so its parts record nothing; the head is skipped, so a name ``cd`` there
         moves nothing, and a ``{`` word in it (``f() ( echo { ); cd sub``) opens no body that would hide the ``cd``."""
-        head, self.head = self.head, False
-        if not self.function and not head:
+        if not self.definition.depth and not self.definition.head:
             self.def_ran = self.ran
-        if not self.function and _SUBSHELL_DEF.match(bare):
+        defining = self.definition.contains(bare)
+        if defining and not self.definition.depth and not self.definition.head:
             self.defined()
-            return True
-        if not self.function and not _FUNCTION_DEF.match(bare) and not (head and _GROUP_OPEN.match(bare)):
-            self.head = bool(_FUNCTION_HEAD.fullmatch(bare))
-            return self.head
-        self.function = max(self.function + len(_GROUP_OPEN.findall(bare)) - len(_GROUP_CLOSE.findall(bare)), 0)
-        if not self.function:
-            self.defined()
-        return True
+        return defining
 
     def defined(self) -> None:
         """A function definition that ran exits 0 (``f() { :; } || export P=1`` skips the export); a skipped one keeps
@@ -359,9 +338,9 @@ class _Walk:
         whose output feeds a pipe after it, or a file, are dropped from ``out``, and so are those it counted in
         ``unknown`` and the ``passthru`` it set: its output is not the agent's. Each brace of ``bare`` counts, in order (``{ { cd x``,
         ``} | { cat a``)."""
-        braces = [(m.end() - 1, m) for m in _GROUP_OPEN.finditer(bare)] + [(m.end(), m) for m in _GROUP_CLOSE.finditer(bare)]
+        braces = [(m.end() - 1, m) for m in GROUP_OPEN.finditer(bare)] + [(m.end(), m) for m in GROUP_CLOSE.finditer(bare)]
         for _, m in sorted(braces, key=lambda b: b[0]):
-            if m.re is _GROUP_OPEN:
+            if m.re is GROUP_OPEN:
                 self.open_group(bare[:m.end() - 1], len(out))
             elif self.groups:
                 self.close_group(bare[m.start():], bare[m.end():], after, out)
@@ -413,7 +392,7 @@ class _Walk:
         """Move the directory for a ``cd``; the files a printing command reads. ``chained``: the command follows
         ``&&`` or ``||``, so a ``cd`` in it runs only if the command before it succeeded; ``timed``: it starts with
         bash's ``time`` keyword (:func:`~dokimi.repos.shell_words._time_keyword`)."""
-        conditional = negated = False
+        conditional, negated = any(self.bodies), False  # in an open ``then`` / ``do`` body no command is sure to run
         while words and words[0] in _KEYWORDS:  # ``then cd x``: the cd may not run
             words, conditional, negated = words[1:], True, negated or words[0] == "!"
         before = words
@@ -501,10 +480,10 @@ def _posix_after(words: list[str], functions: Functions, state: _PosixState, tim
     environment, whatever exports it, until it is unset. A word that expands (``export POSIXLY_CORRECT="$X"``) is read as written."""
     name, is_set, exported, allexport, readonly, array = "POSIXLY_CORRECT", *state
     words = _untimed(words, timed)
-    if all(_ASSIGN.match(w) for w in words):
+    if all(ASSIGN.match(w) for w in words):
         valued = any(w.startswith(_POSIX_ASSIGN) for w in words) and not readonly  # a readonly variable refuses a value
         return frozenset({(is_set or valued, exported or (allexport and valued), allexport, readonly, array)})
-    prefix = list(itertools.takewhile(_ASSIGN.match, words))
+    prefix = list(itertools.takewhile(ASSIGN.match, words))
     called = words[len(prefix):][:1]
     words = _builtin_run(words, functions)
     if not words:
@@ -576,7 +555,7 @@ def _builtin_run(words: list[str], functions: Functions) -> list[str]:
     """``words`` from the ``export`` or ``unset`` the command runs in this shell, past ``NAME=value`` words and
     ``builtin`` / ``command`` (which run the builtin here, also past a function of their own name once an outer
     one has bypassed the functions); empty when it runs no such builtin."""
-    while _ASSIGN.match(words[0]):  # ``X=1 command export``: ``command`` runs the builtin here, so not _command_words
+    while ASSIGN.match(words[0]):  # ``X=1 command export``: ``command`` runs the builtin here, so not _command_words
         words = words[1:]
     bypassed = False
     while words and words[0] in ("builtin", "command") and (bypassed or words[0] not in functions):
@@ -720,4 +699,4 @@ def _search_stage(part: str, functions: Functions) -> str | None:
 
 def _ungrouped(text: str) -> str:
     """A part's ``text`` past the ``{`` that open brace groups in it; ``""`` for the ``}`` that closes one."""
-    return "" if _GROUP_CLOSE.match(text) else re.sub(r"^(?:\{\s+)+", "", text)
+    return "" if GROUP_CLOSE.match(text) else re.sub(r"^(?:\{\s+)+", "", text)

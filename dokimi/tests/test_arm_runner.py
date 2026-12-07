@@ -512,13 +512,13 @@ def test_matrix_run_checks_every_cell_before_running_the_first(monkeypatch, tmp_
     questions.write_text(json.dumps([{"id": "q1", "question": "Q?"}]), encoding="utf-8")
 
     monkeypatch.setattr("dokimi.llm.sampling_refusals",
-                        lambda model, provider, **kw: {"seed": "parameter unsupported"} if model == "m-bad" else {})
+                        lambda model, provider, **kw: {"temperature": "parameter unsupported"} if model == "m-bad" else {})
     monkeypatch.setattr(arms_run, "probe_sampling", lambda *a: None)
     ran = []
     monkeypatch.setattr(arms_run, "run_prepared", lambda *a, **kw: ran.append(1))
     args = build_parser().parse_args(
         ["arms", "matrix-run", "--product", "oneTBB", "--questions", str(questions),
-         "--arm", "baseline", "--matrix-cells", str(cells), "--seed", "1",
+         "--arm", "baseline", "--matrix-cells", str(cells), "--temperature", "0.5",
          "--out-dir", str(tmp_path / "out")])
     with refusal() as exc: args.func(args)
     assert exc.code == 2 and ran == []
@@ -1125,7 +1125,7 @@ def test_material_that_does_not_match_its_digest_is_not_used(monkeypatch, skill_
 
 def test_an_artifact_without_materials_falls_back_as_before():
     from dokimi.eval.judge_context import JudgeContextStore
-    from dokimi.utils import digest_text
+    from dokimi.digest import digest_text
 
     # No judge_materials key at all; record has digest but material is missing
     store = JudgeContextStore.from_artifact({
@@ -1138,7 +1138,7 @@ def test_an_artifact_without_materials_falls_back_as_before():
 def test_judge_materials_guard_requires_material_for_stored_scores(caplog):
     """The guard against missing material does not skip records with no digest."""
     from dokimi.eval.judge_context import JudgeContextStore
-    from dokimi.utils import digest_text
+    from dokimi.digest import digest_text
 
     # Record with no digest — should be skipped without error.
     store = JudgeContextStore.from_artifact({

@@ -30,7 +30,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from dokimi.atomic_write import write_text_atomic
-from dokimi.utils import InputError, read_json_input
+from dokimi.files import InputError, read_json_input
 
 from .atoms_refusal import partial_atoms_refusal
 from .batching import or_stop, retry_wording
@@ -222,6 +222,12 @@ class ExtractionReport:
             return self.call_error or self.parse_error or self.unusable_error
         return _EMPTY_REPLY if self.empty_span_ids else ""
 
+    @property
+    def failed_spans(self) -> int:
+        """How many spans a call that failed left unread (a cap's own are not among them)."""
+        unread = self.pre_cap[0] if self.pre_cap else len(self.unread_span_ids)
+        return unread - len(self.unparseable_span_ids) - len(self.empty_span_ids) - len(self.unusable_span_ids)
+
     def warnings(self, n_spans: int) -> list[str]:
         """Artifact warnings: spans left unread, and the calls re-asking cost. Spans a cap stopped
         are left out: the exit names them."""
@@ -231,7 +237,7 @@ class ExtractionReport:
             unparseable = len(self.unparseable_span_ids)
             empty = len(self.empty_span_ids)
             unusable = len(self.unusable_span_ids)
-            failed = unread - unparseable - empty - unusable
+            failed = self.failed_spans
             causes = []
             if unparseable:
                 causes.append(
@@ -635,7 +641,7 @@ def load_atoms(path) -> tuple[list[Atom], list[Span]]:
     An ``atoms.json`` written before the ``extraction`` record existed marks nothing; it
     cannot say whether a span went unread. A ``sampled_atom_ids`` that names an atom the file
     does not hold, or names one twice, is not a valid atoms file (:func:`recorded_sample` reads
-    it). Raises :class:`~dokimi.utils.InputError`, see :func:`load_atoms_record`.
+    it). Raises :class:`~dokimi.files.InputError`, see :func:`load_atoms_record`.
     """
     atoms, spans, _record = load_atoms_record(path)
     return atoms, spans
@@ -771,7 +777,7 @@ def _check_bundle_shape(bundle) -> None:
 def load_atoms_record(path) -> tuple[list[Atom], list[Span], dict]:
     """The atoms, the spans and the parsed record of an atoms file: the one entry point to read it.
 
-    Raises :class:`~dokimi.utils.InputError` naming the file when it cannot be read, is not JSON,
+    Raises :class:`~dokimi.files.InputError` naming the file when it cannot be read, is not JSON,
     UTF-8 or an atom set (a ``bundle`` with mistyped fields included), or is marked partial.
     """
     data = read_json_input(path)

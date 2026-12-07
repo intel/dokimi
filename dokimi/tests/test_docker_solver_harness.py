@@ -302,8 +302,8 @@ def test_registry_builds_docker_harnesses(tmp_path):
 @pytest.mark.outcome("cjm-skill-discover")
 @pytest.mark.parametrize("prefix", ["docker-claude", "docker-claude-host"])
 def test_registry_builds_the_discover_arm_beside_the_skill_arm(tmp_path, prefix):
-    skill_md = tmp_path / "SKILL.md"
-    skill_md.write_text("x", encoding="utf-8")
+    skill_md = tmp_path / "SKILL.md"  # a dry run now loads the skill, so it needs a name and description
+    skill_md.write_text("---\nname: x\ndescription: Use when x.\n---\nx\n", encoding="utf-8")
     skill = create_harness(f"{prefix}-skill:{skill_md}")
     discover = create_harness(f"{prefix}-skill-discover:{skill_md}")
     assert skill.skill_notice is True and discover.skill_notice is False
@@ -412,6 +412,22 @@ def test_dry_run_skips_docker(tmp_path):
     result = create_harness("docker-claude").run(task, output_dir=tmp_path / "out", dry_run=True)
     assert result.metrics["dry_run"] is True
     assert result.passed is False
+
+
+def test_dry_run_refuses_a_skill_with_a_model_key(tmp_path):
+    """#1306: the skill arm refuses ``model:`` before the image build, so a dry run must too."""
+    task = load_task(_fixture_task(tmp_path))
+    skill = tmp_path / "counting"
+    skill.mkdir()
+    (skill / "SKILL.md").write_text(
+        "---\nname: counting\ndescription: Use when asked to count values.\nmodel: sonnet\n---\nCount.\n",
+        encoding="utf-8")
+    harness = create_harness(f"docker-claude-skill:{skill}/SKILL.md")
+    with pytest.raises(ValueError, match="model: sonnet"):
+        harness.run(task, output_dir=tmp_path / "out", dry_run=True)
+    (skill / "SKILL.md").write_text(
+        "---\nname: counting\ndescription: Use when asked to count values.\n---\nCount.\n", encoding="utf-8")
+    assert harness.run(task, output_dir=tmp_path / "ok", dry_run=True).metrics["dry_run"] is True
 
 
 # ── summary rollup: cost, per-task, repeats ───────────────────────────────────
@@ -660,6 +676,46 @@ def test_solve_or_verify_timeout_is_a_failed_cell(tmp_path, script):
     assert "error" not in result.metrics
     log = (tmp_path / "out" / "run.log").read_text(encoding="utf-8")
     assert "partial" in log and "TIMEOUT: after" in log  # what the step printed before the kill is kept
+
+
+def test_agent_run_treats_docker_verifier_timeout_as_inconclusive(tmp_path):
+    from dokimi.agent_run.container import container_evidence
+
+    task = load_task(_fixture_task(tmp_path))
+    cli = _pipeline(reward=1.0, usage_json=_CLAUDE_JSON, answer=lambda call: reply(timed_out=True) if (
+        call.argv[1] == "exec" and "test.sh" in call.argv[-1]) else None)
+    out = tmp_path / "out"
+    result = create_harness("docker-claude", runner=cli).run(task, model="haiku", output_dir=out)
+    assert result.returncode == 124 and result.reward == 0 and not result.passed
+    evidence = container_evidence(result, out, tmp_path, [])
+    assert evidence["verdict"] == "INCONCLUSIVE" and evidence["points"] is None
+    assert evidence["claimed"] is True and evidence["cost_usd"] == 0.0731
+
+
+@pytest.mark.parametrize("activity", ["none", "usage", "tool"])
+def test_agent_run_scores_docker_solver_timeout_and_keeps_activity(tmp_path, activity):
+    from dokimi.agent_run.container import container_evidence
+    from dokimi.commands.agent_run import _live_cost
+
+    task = load_task(_fixture_task(tmp_path))
+    records = [{"type": "system", "subtype": "init", "model": "claude"}]
+    if activity == "usage":
+        records.append({"type": "assistant", "message": {
+            "id": "msg_1", "model": "claude", "content": [{"type": "text", "text": "Working"}],
+            "usage": {"input_tokens": 4, "output_tokens": 2},
+        }})
+    elif activity == "tool":
+        records.append({"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "id": "tool_1", "name": "Read", "input": {"file_path": "result.txt"}},
+        ]}})
+    stream = "\n".join(json.dumps(record) for record in records)
+    cli = _pipeline(reward=1.0, answer=lambda call: reply(stream, timed_out=True) if cli.is_solver(call.argv) else None)
+    out = tmp_path / "out"
+    result = create_harness("docker-claude", runner=cli).run(task, model="haiku", output_dir=out)
+    evidence = container_evidence(result, out, tmp_path, [])
+    assert evidence["verdict"] == "FAIL" and evidence["points"] == 0
+    replied = activity != "none"
+    assert _live_cost([evidence]) == {"spent_usd": 0.0, "calls": int(replied), "priced": False if replied else None}
 
 
 def test_a_docker_step_without_a_budget_that_hangs_errors_the_cell(tmp_path):

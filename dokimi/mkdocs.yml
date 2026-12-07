@@ -117,6 +117,7 @@ nav:
       - "What did the agent do?": features/traces.md
       - "Will it keep working?": features/continuous-evaluation.md
   - Practical guides:
+      - Check llms.txt: llms-txt.md
       - what-it-measures.md
       - reviewing.md
       - external-content.md
@@ -124,6 +125,7 @@ nav:
       - catalog-jsonl.md
       - Q&A pipeline tutorial: quickstart.md
       - runs.md
+      - run-directories.md
       - opportunities.md
       - user-flow.md
       - benchmarking-and-comparison.md
@@ -132,6 +134,7 @@ nav:
       - tool-preference.md
       - run-consistency.md
       - coding-harnesses.md
+      - delivery.md
       - subscription-backends.md
       - answer-formats.md
       - knowledge-runs.md
@@ -142,10 +145,12 @@ nav:
       - skill-novelty.md
       - skill-novelty-walkthrough.md
       - skill-novelty-evidence.md
+      - skill-sensitivity.md
       - judge-panel-study.md
       - grading-tiers.md
   - Repository evaluation:
       - repo-evaluation-contract.md
+      - pr-command.md
       - events-format.md
       - behavioural-security.md
       - repo-evaluation-mergeability.md

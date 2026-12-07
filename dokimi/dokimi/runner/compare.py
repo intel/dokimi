@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from dokimi.gate.regression import detect_regressions
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 
 _REQUIRED_SUMMARY_KEYS = {"docs", "score", "coverage", "freshness_lite", "readability"}
@@ -39,7 +39,7 @@ def _check_summary(path: Path, payload: object, role: str) -> None:
     for key in sorted(_REQUIRED_SUMMARY_KEYS | {"example_pass_rate"}):
         value = summary.get(key)
         if key in summary and not _valid_number(key, value):
-            kind = "an integer" if key == "docs" else "a finite number"
+            kind = "a non-negative integer" if key == "docs" else "a finite number"
             raise CompareInputError(f"Invalid {role} snapshot {path}: summary `{key}` must be {kind}, got {value!r}")
 
 
@@ -47,7 +47,7 @@ def _valid_number(key: str, value: object) -> bool:
     if isinstance(value, bool):
         return False
     if key == "docs":
-        return isinstance(value, int)
+        return isinstance(value, int) and value >= 0
     return isinstance(value, (int, float)) and _is_finite(value)
 
 
@@ -80,6 +80,15 @@ def compare_snapshots(base_path: Path, cand_path: Path, spec: dict | None = None
         diff["example_pass_rate"] = round(
             cand["summary"]["example_pass_rate"] - base["summary"]["example_pass_rate"], 4
         )
+
+    # A metric registered after these (docs/contributing-metric.md): a base without it counts as 0, so the diff shows it added.
+    base_summary = base["summary"]
+    for key, value in cand["summary"].items():
+        if key == "example_pass_rate" or key in diff or not _valid_number(key, value):
+            continue  # example_pass_rate is only diffed when both sides measured examples (above)
+        before = base_summary.get(key, 0)
+        if _valid_number(key, before):
+            diff[key] = round(value - before, 4)
 
     result = {"base": base["summary"], "candidate": cand["summary"], "diff": diff}
 

@@ -57,6 +57,9 @@ python cli.py docs compare \
   --out-md reports/compare.md
 ```
 
+`--baseline baseline:NAME` reads the `docs_run.v1` snapshot of the run a
+[runs baseline](runs.md#reading-a-baseline-baselinename) points to.
+
 The compare command computes candidate-minus-baseline deltas and, when `--spec`
 is passed, applies configured regression thresholds. Both snapshots must come
 from the same docs corpus definition, otherwise the deltas are meaningless.
@@ -92,25 +95,26 @@ warning stays quiet on default flags; answering with `claude-sonnet-5-5` moves t
 novelty judge to `openai/gpt-6.1-sol`, and a judging run that answers with it on the
 default judge's provider is refused (see below). Escalation
 judges (`--escalate-model`) have no default; `claude-opus-5-5` ($4 / $20) is the
-natural tie-break above the Sonnet judge. On `--provider amazon-bedrock` the bare
+natural tie-break above the Sonnet judge. On `--model amazon-bedrock/...` or `--judge amazon-bedrock/...` the bare
 names `claude-sonnet-5-5`, `claude-opus-5-5` and `claude-haiku-5-5` resolve to the
 `us.anthropic.*` inference profiles of the same name; outside the US, set
 `ANTHROPIC_DEFAULT_SONNET_MODEL` (or `_OPUS_`/`_HAIKU_`) to the regional profile of
 the same model (`eu.anthropic.claude-sonnet-5-5`), or pass the full profile id or ARN.
 A variable naming another model is ignored for these names. The `novelty` judge no
-longer follows `--provider`: with no judge flags it runs on `anthropic`, so a
+longer follows `--model`: with no judge flags it runs on `anthropic`, so a
 Bedrock-only run passes `--judge-provider amazon-bedrock` (and `atoms`/`shorten`
-`--provider amazon-bedrock`). `--judge-provider` alone takes the default judge that
-runs on that provider, the same on every surface: `claude-sonnet-5-5` on `anthropic`
-and `amazon-bedrock`, `opus` on `claude-cli` (`sonnet` when the answerer is `opus`),
-`gpt-6.1-sol` on `openai`. When that judge is the model under measurement (`gpt-6.1-sol`
-on `openai`, the default answer model) a judging run exits before its first answer
-and asks for `--judge-model`; so does `--model claude-sonnet-5-5` with the default
-`--judge-provider anthropic`. `eval score` and `eval judge` have no answerer and judge
-with `gpt-6.1-sol` on `openai`. On any other provider (`google`, `google-vertex`,
-`openrouter`) the run exits before the first call and asks for `--judge-model`. A
-matrix (`arms matrix-run --matrix-cells`) has one judge for all its cells; a cell
-whose model is that judge is warned about, not refused.
+`--model amazon-bedrock/<model>`). On `arms run`, `arms matrix-run` and `subjects run`,
+`--judge-provider` alone takes the default judge that runs on that provider, the same
+on every surface: `claude-sonnet-5-5` on `anthropic` and `amazon-bedrock`, `opus` on
+`claude-cli` (`sonnet` when the answerer is `opus`), `gpt-6.1-sol` on `openai`. The
+other commands name the judge as `--judge PROVIDER/MODEL`, model included. When that
+judge is the model under measurement (`gpt-6.1-sol` on `openai`, the default answer
+model) a judging run exits before its first answer and asks for a judge model; so does
+`--model anthropic/claude-sonnet-5-5` with `--judge-provider anthropic`. `eval score`
+and `eval judge` have no answerer and judge with `gpt-6.1-sol` on `openai`. On any
+other provider (`google`, `google-vertex`, `openrouter`) the run exits before the first
+call and asks for a judge model. A matrix (`arms matrix-run --matrix-cells`) has one
+judge for all its cells; a cell whose model is that judge is warned about, not refused.
 
 **Defaults changed on 2026-10-13: results are not comparable with older baselines;
 re-baseline.** Before, `benchmark`/`answers`/`eval` answered with `gpt-5.5` and
@@ -119,18 +123,21 @@ judged with `claude-sonnet-4-5-20250929`, while `arms`, `subjects`, `evaluate`,
 obsolete small OpenAI model. A score, delta or cost produced with default flags before that date
 is not comparable with one produced after: re-run the baseline (the same question
 set via `--questions-from`, the same arms) under the new defaults, or pin the old
-models with `--model`/`--judge-model` to extend an old series. On the surfaces
-that used the small model, a default-flag run now costs roughly 13-17x more per token.
+models to extend the series. Use `--model PROVIDER/MODEL` for the answerer and
+`--judge PROVIDER/MODEL` on commands with a qualified judge flag. For `arms run`,
+`arms matrix-run`, and `subjects run`, enable judging with `--judge` and pin it
+with `--judge-provider PROVIDER --judge-model MODEL`. Novelty supports the same
+separate model and provider flags or a qualified `--judge PROVIDER/MODEL` panel entry.
+On the surfaces that used the small model, a default-flag run now costs roughly
+13-17x more per token.
 
 For registered libraries, prefer the one-command wrapper:
 
 ```bash
 python cli.py benchmark run \
   --library onetbb \
-  --model gpt-6.1-sol \
-  --provider openai \
-  --judge-model claude-sonnet-5-5 \
-  --judge-provider anthropic \
+  --model openai/gpt-6.1-sol \
+  --judge anthropic/claude-sonnet-5-5 \
   --out-dir results/onetbb_sol
 ```
 
@@ -158,8 +165,7 @@ For stability-sensitive claims, run the same configuration several times:
 python cli.py benchmark run \
   --library onetbb \
   --model gpt-6.1-sol \
-  --judge-model claude-sonnet-5-5 \
-  --judge-provider anthropic \
+  --judge anthropic/claude-sonnet-5-5 \
   --reps 3 \
   --out-dir results/onetbb_sol
 ```
@@ -176,8 +182,7 @@ create or choose a seed run:
 python cli.py benchmark run \
   --library onedal \
   --model gpt-6.1-sol \
-  --judge-model claude-sonnet-5-5 \
-  --judge-provider anthropic \
+  --judge anthropic/claude-sonnet-5-5 \
   --out-dir results/onedal_seed
 ```
 
@@ -187,19 +192,15 @@ Then reuse that question set for each model:
 python cli.py benchmark run \
   --library onedal \
   --questions-from results/onedal_seed \
-  --model gpt-6-astra \
-  --provider openai \
-  --judge-model claude-sonnet-5-5 \
-  --judge-provider anthropic \
+  --model openai/gpt-6-astra \
+  --judge anthropic/claude-sonnet-5-5 \
   --out-dir results/onedal_astra
 
 python cli.py benchmark run \
   --library onedal \
   --questions-from results/onedal_seed \
-  --model claude-opus-5-5 \
-  --provider anthropic \
-  --judge-model claude-sonnet-5-5 \
-  --judge-provider anthropic \
+  --model anthropic/claude-opus-5-5 \
+  --judge anthropic/claude-sonnet-5-5 \
   --out-dir results/onedal_opus55
 ```
 
@@ -220,7 +221,9 @@ python cli.py dashboard generate \
 ```
 
 The dashboard reads evaluation artifacts and writes `reports/DASHBOARD.md` and
-`reports/dashboard.json`.
+`reports/dashboard.json`. A directory under `--results-dir` that cannot be listed
+is an input error (exit 2): the command names it and writes nothing, rather than
+leaving out the result files below it.
 
 ## Standalone pipeline commands
 
@@ -230,17 +233,15 @@ Use the lower-level commands when you need explicit control over each artifact:
 python cli.py answers generate \
   --product oneTBB \
   --questions <content-checkout>/questions/onetbb_golden.json \
-  --output results/onetbb_golden/answers/onetbb.json \
-  --model gpt-6.1-sol \
-  --provider openai \
+  --out results/onetbb_golden/answers/onetbb.json \
+  --model openai/gpt-6.1-sol \
   --debug-retrieval
 
 python cli.py eval score pointwise \
   --product oneTBB \
   --answers results/onetbb_golden/answers/onetbb.json \
-  --output results/onetbb_golden/eval/onetbb.json \
-  --judge-model claude-sonnet-5-5 \
-  --judge-provider anthropic
+  --out results/onetbb_golden/eval/onetbb.json \
+  --judge anthropic/claude-sonnet-5-5
 
 python cli.py report eval \
   --product oneTBB \
@@ -256,7 +257,7 @@ python cli.py report generate \
   --product oneTBB \
   --eval results/onetbb_golden/eval/onetbb.json \
   --questions <content-checkout>/questions/onetbb_golden.json \
-  --output results/onetbb_golden/reports/oneTBB.md \
+  --out results/onetbb_golden/reports/oneTBB.md \
   --format markdown
 ```
 
@@ -453,6 +454,8 @@ difference leaves the range. A significance row computes the mean, the sd and th
 sign-flip p of such differences too, and is refused only when its sd leaves the range; an interaction row is also refused when the sum of its two arm deltas (its additive expectation) does. The console summary of `arms run` prints
 `(delta not computed: <the refusal>)` for such an arm.
 
+The artifact keeps `avg_aggregate` and `n` over every question an arm scored. A treatment arm with a delta also carries `paired_avg_aggregate` and `paired_n`, its mean and count over the questions it and the baseline both scored, and the `arms run` console and its Markdown report print those beside the delta (older artifacts lack them, and the report then prints `avg_aggregate` and `n`).
+
 Everything above assumes the judge's continuous 0–100 score. The
 execution-verified task track (`cli.py tasks run`) has a binary outcome per task
 and uses McNemar's exact test instead — see
@@ -490,7 +493,7 @@ pinned, only measured: run the same configuration several times
   score panel` (every panel judge) and `evaluate` take the same flag and record
   it as `judge_temperature` in their output. So do `eval score pairwise` (and its
   escalation judge), `eval score checklist`, `eval judge wording`, `eval judge agreement`
-  (every `--judges` entry) and `eval judge validate --mode pairwise`; each
+  (every `--judge` entry) and `eval judge validate --mode pairwise`; each
   probes every judge model with the setting first, before any judgement: a judge
   the provider table refuses exits 2 with no call made, and a probe call that the
   judge rejects exits 1, as `arms run` does.
@@ -499,10 +502,12 @@ pinned, only measured: run the same configuration several times
   rejected when the command line is parsed.
 
 Before generating answers, `arms run` checks each model’s requested sampling options against
-litellm’s capability table and route-specific value rules. A known refusal, such as `seed` on
-Bedrock or `temperature=0` on a model that accepts only 1, stops the run without a model call.
-Settings that pass the static checks are tried in one short probe call per answer and judge model
-when sampling is requested. The probe catches refusals that litellm’s local rules do not describe.
+litellm’s capability table and route-specific value rules. A refused temperature, such as
+`temperature=0` on a model that accepts only 1, stops the run without a model call.
+When an API route such as Bedrock refuses a seed, Dokimi warns once per route, omits the seed
+from requests, and records the requested value as unsupported. CLI providers still reject a seed.
+After the static checks, each answer and judge model with sampling options gets one short probe
+call. The probe catches refusals that litellm’s local rules do not describe.
 
 The judge re-draws a reply it cannot parse, up to three attempts. At a pinned
 judge temperature the same prompt tends to return the same malformed reply, so
@@ -580,8 +585,8 @@ pair, which counts as a miss, so lower it when the summary shows errors.
 
 ```bash
 python cli.py eval judge validate --answers run.json --sequential \
-  --judge-provider amazon-bedrock --judge-model openai.gpt-oss-120b-1:0 \
-  --mode pairwise --output validity_pairwise.json
+  --judge amazon-bedrock/openai.gpt-oss-120b-1:0 \
+  --mode pairwise --out validity_pairwise.json
 ```
 
 The report gives, per
@@ -616,7 +621,7 @@ measures, and labels each arm `CONSISTENT ±`, `LEANING ±`, `JUDGE-DEPENDENT` o
 `NO DETECTABLE EFFECT`, on Holm-adjusted p over the measures that vote, or
 `NOT MEASURED` when no voting measure compared a single question (every call
 errored, or every judge was gated out); `--strict` exits 3 on that, and 4 on a `JUDGE-DEPENDENT` arm. A
-`--judges` judge that leaves answers unscored prints how many and its first
+A `--judge` that leaves answers unscored prints how many and its first
 error, which the report keeps under `unscored`; one that scored none of its
 answers exits 1 once the report is written, with or without `--strict`, as
 `eval score pairwise` does when every comparison fails (a run failure, not bad input). With
@@ -629,9 +634,9 @@ the same context: a `--context stored` report for measures scored with material,
 a `--context none` report (or one without `context`) for the rest. A stored file
 whose scores all fell back to snippets counts as `none`; one that mixes stored and
 snippet scores counts as `mixed`, which no PASS validates (a FAIL still reaches it). Re-scoring resolves each arm's
-context the way the arms run does, from the file's `judge_materials`, so a `--judges`
+context the way the arms run does, from the file's `judge_materials`, so a `--judge`
 judge sees what the stored judge saw. A file written before `judge_materials` has
-only the report snippets; with stored scores on such material, `--judges` refuses
+only the report snippets; with stored scores on such material, `--judge` refuses
 (exit 2), and `--pairwise` or `--checklist` always do, since those judges see only
 the answers. `--no-stored` compares those judges with each other. The gate itself
 passes no context by default (`eval score pairwise` and `eval score checklist` never pass
@@ -648,7 +653,7 @@ measured on another model's answers.
 
 ```bash
 python cli.py eval judge agreement --answers run.json --questions golden.json --grounded --both \
-  --judges amazon-bedrock/us.anthropic.claude-haiku-5-5,amazon-bedrock/openai.gpt-oss-120b-1:0 \
+  --judge amazon-bedrock/us.anthropic.claude-haiku-5-5 --judge amazon-bedrock/openai.gpt-oss-120b-1:0 \
   --pairwise run_pairwise.json --validity validity_haiku.json --validity validity_pairwise.json
 ```
 
@@ -745,7 +750,8 @@ Consistency is validated before the report is written:
 - Diverging `question_set_hash` values (when present) produce a warning on
   stderr.
 - Runs that share one configuration (model, provider, judge, judge prompt and
-  temperature, `run_config` except the seed value, harness, plugin set, cell and
+  temperature, `run_config` except the seed value (`seed`, or `seed_requested`
+  when the route dropped it), harness, plugin set, cell and
   arm list) are replicates: an error,
   unless `--pool-replicates` averages them per question into one row. A
   question is kept only if every replicate scored both arms; the report says
@@ -893,6 +899,12 @@ python cli.py baseline compare \
   --eval results/onetbb_candidate/eval/onetbb.json
 ```
 
+`--baseline baseline:NAME` compares against the `eval.v1` artifact of the run a
+[runs baseline](runs.md#reading-a-baseline-baselinename) points to instead of an entry of
+the manifest, unless the manifest holds an entry saved under that very name: that entry is
+read, as before; to read the runs baseline, save its pointer under another name
+(`runs baseline save NAME2 RUN`).
+
 When the answer or judge model recorded in the baseline differs from the
 current eval's, `compare` prints a warning naming both before the table: the score changes then
 mix the model change with the content change. With `--strict` it exits 4
@@ -981,8 +993,22 @@ An artifact of a registered run kind carries the run's envelope right after its
 `schema_version` ([#277](https://github.com/intel/dokimi/issues/277)):
 
 ```json
-{"schema_version": "arms.v1", "run_id": "20261104T153012Z-1a2b3c4d", "dokimi_version": "0.1.0", ...}
+{"schema_version": "arms.v1", "run_id": "20261104T153012Z-1a2b3c4d", "dokimi_version": "0.1.0",
+ "dokimi_commit": "00a761c118c40cb92af62a419c9be6f528cd50d7", ...}
 ```
+
+- `dokimi_commit` is the 40-digit commit of the dokimi that wrote the file, so two reports of one
+  version (a `main` install is `0.2.0` before and after a release) say which dokimi wrote each
+  ([#1531](https://github.com/intel/dokimi/issues/1531)). It is the commit in the PEP 610
+  `direct_url.json` of an install from a VCS URL (`pip install "dokimi @ git+...@<sha>"`) when that
+  install is the package that runs (a checkout run in an environment with another dokimi installed
+  does not take the installed one's commit), else the HEAD of the git checkout a source tree runs
+  from when it is 40 digits (the `git_commit` of a `novelty` provenance block records any HEAD, so a
+  `--object-format=sha256` checkout has one there and `null` here), else `null`: an install from an
+  index (PyPI) names none. The key is never required, so a
+  file written before it is valid. `plan_digest`, `headroom` and `novelty view` leave it out as they
+  leave out `run_id`. `--json` documents carry it as `summary.dokimi_commit`, and `report summary`
+  shows its first 12 digits above the table.
 
 - `run_id` is made once per process, when it is first needed (a CLI command makes it at start),
   from the UTC time and 8 random hex digits. So every artifact one process writes that carries the
@@ -1014,8 +1040,9 @@ An artifact of a registered run kind carries the run's envelope right after its
   no envelope.
 - A file saved before the envelope has neither key and stays valid; so do the superseded
   versions (`questions.v1`, `subject_scorecard.v1`), which declare no envelope.
-- The `--json` output of `repo scan`, `repo inspect`, `repo budget` and `eval inspect` is the
+- The `--json` output of `repo scan`, `repo inspect`, `repo budget`, `eval inspect` and `eval graph` is the
   `cli_output.v1` envelope with the document their `--out` writes under `data`.
-- `repo hits judge` and `skill routing` fill the envelope's `cost`; the other commands report a cost of zero. `cost` is a
+- `repo hits judge`, `skill routing` and `eval graph` fill the envelope's `cost`. The other commands
+  use a default cost of zero. `cost` is a
   field of the `cli_output.v1` document a leaf prints with `--json`: read it from stdout, since the
   saved artifacts (`catalog.json`, `plan.json`, `result.json`) have no top-level `cost`.

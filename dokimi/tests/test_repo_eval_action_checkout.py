@@ -6,8 +6,8 @@
 Every job that uses the setup action checks it out first, into `.dokimi-action`. The checkout
 takes its repository from `dokimi-action-repository` (default intel/dokimi), not from the
 `dokimi-repository` that selects the package, and its ref from `dokimi-ref`, the commit the
-caller pins in `uses:`. `job.workflow_sha` is not a context property, so it evaluated to
-an empty ref. The self-check in repo-eval-self.yml passes its own repository, so a fork
+caller pins in `uses:`. All three inputs default to empty, which means the called workflow's own commit and repository
+(`job.workflow_sha`, `job.workflow_repository`), resolved once in `validate`. The self-check in repo-eval-self.yml passes its own repository, so a fork
 still checks out the commit it runs.
 """
 
@@ -15,9 +15,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
+CI = ROOT / ".github/workflows/ci.yml"
 REPO_EVAL = ROOT / ".github/workflows/repo-eval.yml"
 REPO_EVAL_SELF = ROOT / ".github/workflows/repo-eval-self.yml"
 CHECKOUT_PATH = ".dokimi-action"
@@ -43,14 +45,16 @@ def _action_checkouts(workflow: dict) -> list[tuple[str, dict]]:
 def test_the_workflow_declares_the_action_repository_input_with_its_default() -> None:
     inputs = _load(REPO_EVAL)[True]["workflow_call"]["inputs"]
     assert "dokimi-action-repository" in inputs
-    assert inputs["dokimi-action-repository"]["default"] == "intel/dokimi"
+    assert inputs["dokimi-action-repository"]["default"] == ""
 
 
-def test_every_action_checkout_takes_its_repository_from_dokimi_action_repository() -> None:
+def test_every_action_checkout_takes_its_repository_from_the_resolved_output() -> None:
     checkouts = _action_checkouts(_load(REPO_EVAL))
     assert len(checkouts) == 3, checkouts
-    for job_id, with_ in checkouts:
-        assert with_["repository"] == "${{ inputs.dokimi-action-repository }}", job_id
+    expected = {"validate": "${{ steps.action-ref.outputs.action-repository }}",
+                "scan": "${{ needs.validate.outputs.action-repository }}",
+                "tasks-check": "${{ needs.validate.outputs.action-repository }}"}
+    assert {job_id: with_["repository"] for job_id, with_ in checkouts} == expected
 
 
 def test_validate_checks_the_action_out_at_dokimi_ref_and_records_its_commit() -> None:
@@ -69,8 +73,27 @@ def test_downstream_jobs_check_the_action_out_at_the_commit_validate_recorded() 
         assert checkouts[job_id]["ref"] == "${{ needs.validate.outputs.action-sha }}", job_id
 
 
-def test_job_workflow_sha_is_not_used() -> None:
-    assert "job.workflow_sha" not in REPO_EVAL.read_text(encoding="utf-8")
+def test_the_called_workflows_own_commit_and_repository_are_the_fallback() -> None:
+    """The issue's Proposal: `dokimi-ref`, `dokimi-repository` and `dokimi-action-repository` are optional
+    with an empty default, and the step's env resolves them once: `inputs.dokimi-ref || job.workflow_sha`
+    and `job.workflow_repository` for an empty repository input (a `workflow_call` default cannot read `job`).
+    This checks the workflow text, not the values GitHub gives the context."""
+    workflow = _load(REPO_EVAL)
+    inputs = workflow[True]["workflow_call"]["inputs"]
+    for name in ("dokimi-ref", "dokimi-repository", "dokimi-action-repository"):
+        assert inputs[name]["default"] == "", name
+        assert inputs[name]["required"] is False, name
+    resolve = next(s for s in _validate_steps() if s.get("id") == "action-ref")
+    assert resolve["env"] == {
+        "REF": "${{ inputs.dokimi-ref || job.workflow_sha }}",
+        "ACTION_REPO": "${{ inputs.dokimi-action-repository || job.workflow_repository || 'intel/dokimi' }}",
+        "PACKAGE_REPO": "${{ inputs.dokimi-repository || job.workflow_repository || 'intel/dokimi' }}"}
+    outputs = workflow["jobs"]["validate"]["outputs"]
+    assert outputs["action-repository"] == "${{ steps.action-ref.outputs.action-repository }}"
+    assert outputs["package-repository"] == "${{ steps.action-ref.outputs.package-repository }}"
+    text = REPO_EVAL.read_text(encoding="utf-8")
+    assert "inputs.dokimi-repository" not in text.replace(resolve["env"]["PACKAGE_REPO"], "")
+    assert "inputs.dokimi-action-repository" not in text.replace(resolve["env"]["ACTION_REPO"], "")
 
 
 def test_the_self_check_passes_its_own_repository_as_the_action_repository() -> None:
@@ -108,19 +131,49 @@ def test_the_setup_action_commit_resolver_takes_a_tag_as_its_peeled_commit(tmp_p
     script = tmp_path / "step.sh"
     script.write_text(resolve["run"], encoding="utf-8")
 
-    def resolve_ref(ref: str) -> str:
+    def run_step(ref: str, action_repo: str = "intel/dokimi", package_repo: str = "intel/dokimi"):
         out = tmp_path / "output"
         out.write_text("", encoding="utf-8")
         env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "GITHUB_OUTPUT": str(out),
-               "REF": ref, "ACTION_REPO": "intel/dokimi"}
+               "REF": ref, "ACTION_REPO": action_repo, "PACKAGE_REPO": package_repo}
         result = subprocess.run(["bash", "-e", "-o", "pipefail", str(script)], env=env,
                                 capture_output=True, text=True)
-        assert result.returncode == 0, result.stderr
-        return out.read_text(encoding="utf-8")
+        return result, out.read_text(encoding="utf-8")
 
-    assert resolve_ref("release") == "sha=2222222222222222222222222222222222222222\n"
-    assert resolve_ref("3" * 40) == f"sha={'3' * 40}\n"
-    assert resolve_ref("B" * 40) == f"sha={'b' * 40}\n"
+    def resolve_ref(ref: str) -> str:
+        result, written = run_step(ref)
+        assert result.returncode == 0, result.stderr
+        return written
+
+    def outputs(ref: str, **repos: str) -> dict[str, str]:
+        result, written = run_step(ref, **repos)
+        assert result.returncode == 0, result.stderr
+        return dict(line.split("=", 1) for line in written.splitlines())
+
+    assert resolve_ref("release").splitlines()[0] == "sha=2222222222222222222222222222222222222222"
+    assert resolve_ref("3" * 40).splitlines()[0] == f"sha={'3' * 40}"
+    assert resolve_ref("B" * 40).splitlines()[0] == f"sha={'b' * 40}"
+    assert outputs("B" * 40, action_repo="fork/dokimi", package_repo="other/pkg") == {
+        "sha": "b" * 40, "ref": "B" * 40, "action-repository": "fork/dokimi", "package-repository": "other/pkg"}
+
+    result, written = run_step("")
+    assert result.returncode == 1 and written == ""
+    assert "title=dokimi-ref::" in result.stdout and "GitHub Enterprise Server" in result.stdout
+    assert "set dokimi-ref" in result.stdout
+    # All three empty (Enterprise Server, no inputs): the ref diagnostic comes first, naming the overrides.
+    result, written = run_step("", action_repo="", package_repo="")
+    assert result.returncode == 1 and written == ""
+    assert "title=dokimi-ref::" in result.stdout and "dokimi-action-repository" in result.stdout
+    assert "not owner/name" not in result.stdout
+    result, written = run_step("3" * 40, package_repo="")
+    assert result.returncode == 1 and written == ""
+    assert "title=dokimi-repository::dokimi-repository is not owner/name" in result.stdout
+    result, written = run_step("3" * 40, action_repo="not a repo")
+    assert result.returncode == 1 and written == ""
+    assert "title=dokimi-action-repository::" in result.stdout
+    result, _ = run_step("-bad ref")
+    assert result.returncode == 1
+    assert "neither a 40-digit commit SHA nor a tag" in result.stdout
 
 
 def test_validate_installs_the_commit_it_resolved_when_the_repositories_match() -> None:
@@ -129,8 +182,9 @@ def test_validate_installs_the_commit_it_resolved_when_the_repositories_match() 
     setup = next(s for s in _validate_steps() if s.get("id") == "dokimi")
     assert setup["uses"] == f"./{CHECKOUT_PATH}/actions/setup"
     assert setup["with"]["dokimi-ref"] == (
-        "${{ inputs.dokimi-repository == inputs.dokimi-action-repository"
-        " && steps.action-ref.outputs.sha || inputs.dokimi-ref }}")
+        "${{ steps.action-ref.outputs.package-repository == steps.action-ref.outputs.action-repository"
+        " && steps.action-ref.outputs.sha || steps.action-ref.outputs.ref }}")
+    assert setup["with"]["dokimi-repository"] == "${{ steps.action-ref.outputs.package-repository }}"
 
 
 def test_scan_and_tasks_check_install_the_package_commit_validate_gated() -> None:
@@ -141,9 +195,23 @@ def test_scan_and_tasks_check_install_the_package_commit_validate_gated() -> Non
         assert len(setup) == 1, job_id
         assert "validate" in _as_list(workflow["jobs"][job_id]["needs"]), job_id
         assert setup[0]["with"]["dokimi-ref"] == "${{ needs.validate.outputs.dokimi-sha }}", job_id
-        assert setup[0]["with"]["dokimi-repository"] == "${{ inputs.dokimi-repository }}", job_id
+        assert setup[0]["with"]["dokimi-repository"] == "${{ needs.validate.outputs.package-repository }}", job_id
     # The output they read is what validate resolved and gated, not the raw input (a tag would move).
     assert workflow["jobs"]["validate"]["outputs"]["dokimi-sha"] == "${{ steps.dokimi.outputs.sha }}"
+
+
+@pytest.mark.parametrize(
+    ("workflow", "skippable_job"),
+    [(REPO_EVAL, "tasks-check"), (CI, "test-seeds")],
+    ids=["repo-eval", "ci"],
+)
+def test_a_matrix_job_name_holds_no_matrix_expression(workflow: Path, skippable_job: str) -> None:
+    # A job skipped by its `if:` never expands its matrix, and GitHub then lists the raw expression in its name.
+    jobs = _load(workflow)["jobs"]
+    skippable = {job_id: job for job_id, job in jobs.items() if "matrix" in job.get("strategy", {}) and "if" in job}
+    assert skippable_job in skippable
+    for job_id, job in skippable.items():
+        assert "matrix." not in str(job.get("name", "")), job_id
 
 
 def test_every_checkout_in_repo_eval_keeps_no_credentials() -> None:

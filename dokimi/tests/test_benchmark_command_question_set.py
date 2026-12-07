@@ -7,11 +7,16 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
+import os
+import re
+from pathlib import Path
 
 import pytest
 
 from dokimi.cli import build_parser
 from dokimi.commands import benchmark
+from dokimi.orchestrator.pipeline import EvaluationPipeline
 from dokimi.registry import ProductEntry
 from tests.cli_refusal import refusal
 
@@ -53,7 +58,7 @@ def test_multi_run_reuses_first_run_questions(monkeypatch, tmp_path, capsys):
             },
         }
 
-    monkeypatch.setattr(benchmark, "_load_registry", lambda args: _Registry())
+    monkeypatch.setattr(benchmark, "load_registry", lambda args: _Registry())
     monkeypatch.setattr(benchmark, "_run_single_library", fake_run_single_library)
 
     output_dir = tmp_path / "onetbb_eval"
@@ -101,7 +106,7 @@ def test_batch_uses_per_target_subdirs_for_custom_output(monkeypatch, tmp_path):
         def get(self, key: str) -> ProductEntry:
             return ProductEntry(key=key, name=key, description=key, doc_sources=[])
 
-    monkeypatch.setattr(benchmark, "_load_registry", lambda args: Registry())
+    monkeypatch.setattr(benchmark, "load_registry", lambda args: Registry())
     monkeypatch.setattr(benchmark, "_run_single_library", fake_run_single_library)
 
     output_dir = tmp_path / "benchmarks"
@@ -135,7 +140,7 @@ def test_questions_root_is_forwarded_to_every_run(monkeypatch, tmp_path):
         calls.append(kwargs)
         return {"library": entry.key, "name": entry.name, "status": "ok", "result": {}}
 
-    monkeypatch.setattr(benchmark, "_load_registry", lambda args: _Registry())
+    monkeypatch.setattr(benchmark, "load_registry", lambda args: _Registry())
     monkeypatch.setattr(benchmark, "_run_single_library", fake_run_single_library)
 
     questions_root = tmp_path / "content-repo" / "questions"
@@ -182,7 +187,7 @@ def test_questions_root_reaches_the_pipeline(monkeypatch, tmp_path):
 
 def test_preflight_reports_the_questions_root(monkeypatch, tmp_path, capsys):
     monkeypatch.setenv("OPENAI_API_KEY", "test")
-    monkeypatch.setattr(benchmark, "_load_registry", lambda args: _Registry())
+    monkeypatch.setattr(benchmark, "load_registry", lambda args: _Registry())
     monkeypatch.setattr(
         "dokimi.mcp.factory.create_doc_source_client",
         lambda doc_source: object(),
@@ -198,7 +203,7 @@ def test_preflight_reports_the_questions_root(monkeypatch, tmp_path, capsys):
         "--doc-source", "local:docs",
         "--out-dir", str(tmp_path / "out"),
         "--questions-root", str(questions_root),
-        "--provider", "openai", "--judge-provider", "openai",
+        "--model", "openai/gpt-6.1-sol", "--judge", "openai/gpt-5.5",
     ])
     args.func(args)
 
@@ -216,7 +221,7 @@ def test_preflight_validates_questions_from(monkeypatch, tmp_path, capsys):
     )
 
     monkeypatch.setenv("OPENAI_API_KEY", "test")
-    monkeypatch.setattr(benchmark, "_load_registry", lambda args: _Registry())
+    monkeypatch.setattr(benchmark, "load_registry", lambda args: _Registry())
     monkeypatch.setattr(
         "dokimi.mcp.factory.create_doc_source_client",
         lambda doc_source: object(),
@@ -246,7 +251,7 @@ def _preflight(monkeypatch, tmp_path, *extra, env=("OPENAI_API_KEY",)):
         monkeypatch.delenv(key, raising=False)
     for key in env:
         monkeypatch.setenv(key, "test")
-    monkeypatch.setattr(benchmark, "_load_registry", lambda args: _Registry())
+    monkeypatch.setattr(benchmark, "load_registry", lambda args: _Registry())
     monkeypatch.setattr(
         "dokimi.mcp.factory.create_doc_source_client",
         lambda doc_source: object(),
@@ -254,7 +259,7 @@ def _preflight(monkeypatch, tmp_path, *extra, env=("OPENAI_API_KEY",)):
     args = build_parser().parse_args([
         "benchmark", "preflight", "--library", "onetbb",
         "--doc-source", "local:docs",
-        "--provider", "openai", "--judge-provider", "openai",
+        "--model", "openai/gpt-6.1-sol", "--judge", "openai/gpt-5.5",
         *extra,
     ])
     if "--out-dir" not in extra:
@@ -341,7 +346,7 @@ def _preflight_with_doc_source(monkeypatch, tmp_path, *extra, error=None, creden
         monkeypatch.delenv(key, raising=False)
     if credential:
         monkeypatch.setenv("OPENAI_API_KEY", "test")
-    monkeypatch.setattr(benchmark, "_load_registry", lambda args: _Registry())
+    monkeypatch.setattr(benchmark, "load_registry", lambda args: _Registry())
     # By default a failure of the check itself (the source cannot be reached), not a bad --doc-source value.
     failure = error or RuntimeError("doc source unreachable")
 
@@ -352,7 +357,7 @@ def _preflight_with_doc_source(monkeypatch, tmp_path, *extra, error=None, creden
     args = build_parser().parse_args([
         "benchmark", "preflight", "--library", "onetbb",
         "--doc-source", "local:docs",
-        "--provider", "openai", "--judge-provider", "openai",
+        "--model", "openai/gpt-6.1-sol", "--judge", "openai/gpt-5.5",
         "--out-dir", str(tmp_path / "out"), *extra,
     ])
     args.func(args)
@@ -413,7 +418,7 @@ def test_preflight_questions_from_skips_root_check(monkeypatch, tmp_path, capsys
     empty_root.mkdir()
 
     monkeypatch.setenv("OPENAI_API_KEY", "test")
-    monkeypatch.setattr(benchmark, "_load_registry", lambda args: _Registry())
+    monkeypatch.setattr(benchmark, "load_registry", lambda args: _Registry())
     monkeypatch.setattr(
         "dokimi.mcp.factory.create_doc_source_client",
         lambda doc_source: object(),
@@ -425,7 +430,7 @@ def test_preflight_questions_from_skips_root_check(monkeypatch, tmp_path, capsys
         "--out-dir", str(tmp_path / "out"),
         "--questions-from", str(questions_dir / "onetbb.json"),
         "--questions-root", str(empty_root),
-        "--provider", "openai", "--judge-provider", "openai",
+        "--model", "openai/gpt-6.1-sol", "--judge", "openai/gpt-5.5",
     ])
     args.func(args)
 
@@ -460,7 +465,7 @@ def test_run_rejects_an_unusable_questions_from_before_any_call(
     calls: list[object] = []
     (tmp_path / "bad.json").write_text(json.dumps({"a": 1}), encoding="utf-8")
     (tmp_path / "adir" / "questions" / "onetbb.json").mkdir(parents=True)
-    monkeypatch.setattr(benchmark, "_load_registry", lambda args: _Registry())
+    monkeypatch.setattr(benchmark, "load_registry", lambda args: _Registry())
     monkeypatch.setattr(benchmark, "_run_single_library", lambda *a, **k: calls.append(k))
 
     args = build_parser().parse_args([
@@ -502,7 +507,7 @@ def test_multi_run_forwards_questions_root_to_every_run(monkeypatch, tmp_path):
         json.dumps({"questions": [{"id": "g1", "question": "How?"}]}), encoding="utf-8"
     )
 
-    monkeypatch.setattr(benchmark, "_load_registry", lambda args: _Registry())
+    monkeypatch.setattr(benchmark, "load_registry", lambda args: _Registry())
     monkeypatch.setattr(benchmark, "_run_single_library", fake_run_single_library)
 
     output_dir = tmp_path / "onetbb_eval"
@@ -540,3 +545,87 @@ def test_an_empty_questions_from_file_is_refused_as_an_input(tmp_path):
     assert records == []
     assert problem is not None
     assert "empty" in problem
+
+
+def test_preflight_rejects_an_existing_output_dir_that_takes_no_files(monkeypatch, tmp_path, capsys):
+    """#1309: an existing read-only output dir passes mkdir but is still unwritable."""
+    out = tmp_path / "out"
+    out.mkdir()
+    out.chmod(0o555)
+    try:
+        if os.access(out, os.W_OK):
+            pytest.skip("the directory stays writable for this user")
+        with refusal() as exc:
+            _preflight(monkeypatch, tmp_path, "--out-dir", str(out))
+        assert exc.code == 2
+        assert "output dir not writable" in capsys.readouterr().err
+    finally:
+        out.chmod(0o755)
+
+
+def test_preflight_writes_to_the_output_dir_and_leaves_no_scratch_file(monkeypatch, tmp_path, capsys):
+    """#1309: the write check creates a file in the output directory and removes it."""
+    import tempfile
+
+    out = tmp_path / "out"
+    out.mkdir()
+    made: list[str] = []
+    real = tempfile.TemporaryFile
+
+    def spy(*args, **kwargs):
+        made.append(str(kwargs.get("dir")))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(tempfile, "TemporaryFile", spy)
+    _preflight(monkeypatch, tmp_path, "--out-dir", str(out))
+    assert made == [str(out)]
+    assert list(out.iterdir()) == []
+
+
+_USER_FLOW = Path(__file__).resolve().parent.parent / "docs" / "user-flow.md"
+
+
+def _flow_section(n: int) -> str:
+    match = re.search(rf"^## {n}\. .*?(?=^## \d+\. |\Z)", _USER_FLOW.read_text(encoding="utf-8"), re.S | re.M)
+    assert match
+    return match.group(0)
+
+
+def test_user_flow_quotes_the_questions_root_placeholder():
+    """#1309: an unquoted `--questions-root <path>` splits a path with a space."""
+    assert not re.search(r"--questions-root\s+<", _USER_FLOW.read_text(encoding="utf-8"))
+
+
+def test_user_flow_comparison_runs_have_distinct_out_dirs():
+    """#1309: both comparison runs wrote to results/onetbb_final."""
+    lines = [x for x in _flow_section(4).splitlines() if "--questions-from" in x and "benchmark run" in x]
+    assert len(lines) == 2
+    dirs = [re.search(r"--out-dir\s+(\S+)", x) for x in lines]
+    assert all(dirs) and dirs[0].group(1) != dirs[1].group(1)
+
+
+def test_user_flow_says_preflight_may_create_the_output_dir():
+    """#1309: the writability check creates a missing output directory, even when preflight refuses."""
+    assert "creates the directory" in _flow_section(2)
+
+
+def test_user_flow_says_when_a_bare_run_reuses_questions():
+    """#1309: a bare run reuses `questions/<target>.json` from the output directory."""
+    assert "**reuses**" in _flow_section(3)
+
+
+@pytest.mark.parametrize("force_regen, reused", [(False, True), (True, False)])
+def test_bare_run_with_cached_questions_says_it_reuses_them(tmp_path, caplog, force_regen, reused):
+    """#1309: a bare run loads `questions/<key>.json`, so it must not say it will generate them (`--force` does)."""
+    out = tmp_path / "out"
+    (out / "questions").mkdir(parents=True)
+    (out / "questions" / "demo.json").write_text(json.dumps({"questions": [{"id": "old", "question": "Q?"}]}), encoding="utf-8")
+
+    with caplog.at_level(logging.INFO):
+        EvaluationPipeline(
+            product="DemoProduct", product_key="demo", output_dir=out,
+            description="A demo product", force_regen=force_regen,
+        )
+
+    assert ("questions will be generated" not in caplog.text) is reused
+    assert ("reusing the questions cached" in caplog.text) is reused

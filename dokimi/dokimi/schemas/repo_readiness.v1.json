@@ -15,7 +15,8 @@
         "ok": {"type": "integer", "minimum": 0},
         "unresolved": {"type": "integer", "minimum": 0},
         "fail": {"type": "integer", "minimum": 0},
-        "total": {"type": "integer", "minimum": 0}
+        "total": {"type": "integer", "minimum": 0},
+        "ignored": {"type": "integer", "minimum": 0, "description": "How many of the `unresolved` claims are `unresolved_ignored` (a `.dokimi/scan.toml` [[ignore]] entry matched). The writer omits it when none is; `unresolved` still counts them."}
       }
     }
   },
@@ -23,6 +24,7 @@
     "schema_version": {"const": "repo_readiness.v1"},
     "run_id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}(?![\\s\\S])", "description": "The envelope: the id of the run that saved this file (dokimi.artifacts.run_id). Absent from files saved before the envelope."},
     "dokimi_version": {"type": "string", "minLength": 1, "description": "The envelope: the dokimi version that saved this file. Absent from files saved before the envelope."},
+    "dokimi_commit": {"type": ["string", "null"], "pattern": "^[0-9a-f]{40}(?![\\s\\S])", "description": "The envelope: the commit of the dokimi that saved this file (the PEP 610 record of a VCS install, else the HEAD of a source checkout); null when none is known, as for an install from an index. Absent from files saved before the envelope."},
     "generated_at": {"type": "string"},
     "repo": {
       "type": "object",

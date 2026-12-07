@@ -8,13 +8,27 @@ import os
 from pathlib import Path
 from typing import Optional
 
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 from . import MCPClient
 
 
+def _require_listable(doc_source: str, path: Path) -> None:
+    """#1207: a directory of the tree that cannot be listed is an input error, not a smaller doc set."""
+    from dokimi.digest_entries import listed_entries
+
+    try:
+        listed_entries(path)
+    except OSError as exc:
+        raise InputError(f"doc source {doc_source}: cannot list {exc.filename or path}: {exc.strerror or exc}") from exc
+
+
 def require_local_doc_source(doc_source: str) -> None:
-    """#1086: a `local:<path>` or `okf:<path>` source whose path is missing is an input error, not default seed topics."""
+    """#1086: a `local:<path>` or `okf:<path>` source whose path is missing is an input error, not default seed topics.
+
+    #1207: so is a directory of its tree that cannot be listed (the root included once it passes the checks above),
+    which the message names. A directory with no doc files, or a file that cannot be read, is not refused here.
+    """
     prefix = next((p for p in ("local:", "okf:") if doc_source.startswith(p)), None)
     if prefix is None:
         return
@@ -33,8 +47,40 @@ def require_local_doc_source(doc_source: str) -> None:
         unreadable = os.access(path, os.F_OK) and not os.access(path, mode)
     except ValueError:  # a name the OS cannot encode (lone surrogate): exists() already accepted it
         unreadable = False
+    if not unreadable and path.is_dir():
+        _require_listable(doc_source, path)
     if unreadable:
         raise InputError(f"doc source {doc_source}: cannot read {local_path}: permission denied")
+
+
+def _context7_settings() -> dict:
+    """#1291: ``timeout`` of the ``context7:`` block of the runtime config, when it sets it.
+
+    The block's ``endpoint`` is the MCP URL, not the REST base URL of ``Context7Client``, so it is not passed.
+    ``max_retries`` is not passed either: ``Context7Client`` makes one request and never reads it."""
+    import yaml
+
+    from dokimi.config import load_products_config, runtime_config_path
+
+    path = runtime_config_path()
+    try:
+        # the loader reads a falsy root (`[]`, `false`, `0`) as an empty mapping, so the root is checked here first
+        root = yaml.safe_load(path.read_text(encoding="utf-8"))
+        if root is not None and not isinstance(root, dict):
+            raise ValueError(f"products config root must be a mapping: {path}")
+        block = load_products_config(path).context7
+        block = {} if block is None else block
+    except (yaml.YAMLError, ValueError, OSError) as exc:
+        raise InputError(f"{path}: cannot read the runtime config: {exc} (#1291)") from exc
+    if not isinstance(block, dict):
+        raise InputError(f"{path}: 'context7' must be a mapping (#1291)")
+    settings = {}
+    if "timeout" in block:
+        value = block["timeout"]
+        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+            raise InputError(f"{path}: context7.timeout must be a whole number of at least 1, got {value!r} (#1291)")
+        settings["timeout"] = value
+    return settings
 
 
 def create_doc_source_client(
@@ -93,6 +139,9 @@ def create_doc_source_client(
     ------
     ValueError
         If *doc_source* is not recognised.
+    InputError
+        If ``context7`` is chosen and the runtime config cannot be read or its
+        ``context7.timeout`` is not a whole number of at least 1.
 
     Examples
     --------
@@ -104,7 +153,7 @@ def create_doc_source_client(
     if doc_source == "context7":
         from .context7 import Context7Client
         _cache = cache_dir or Path(".cache/context7")
-        return Context7Client(cache_dir=_cache)
+        return Context7Client(cache_dir=_cache, **_context7_settings())
 
     if doc_source.startswith("local:"):
         from .local_markdown import LocalMarkdownClient

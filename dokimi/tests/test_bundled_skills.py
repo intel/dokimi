@@ -20,7 +20,7 @@ from dokimi.cli import build_parser
 from dokimi.harnesses.registry import known_harnesses
 from dokimi.harnesses.skill_treatment import check_skill
 from dokimi.repos.budget import LISTING_TEXT_CAP
-from dokimi.utils import parse_frontmatter
+from dokimi.frontmatter import parse_frontmatter
 
 SKILLS = Path(__file__).resolve().parents[1] / "data" / "skills"
 BUNDLED = sorted(d for d in SKILLS.iterdir() if (d / "SKILL.md").is_file())
@@ -42,7 +42,7 @@ def _broken_links(skill_dir: Path, root: Path = SKILLS) -> list[str]:
 
 
 def test_the_bundle_is_not_empty():
-    assert {d.name for d in BUNDLED} >= {"fastcontext", "dokimi-design-evals"}
+    assert {d.name for d in BUNDLED} >= {"fastcontext", "dokimi-design-evals", "dokimi-fix-opportunities"}
 
 
 @pytest.mark.parametrize("skill_dir", BUNDLED, ids=lambda d: d.name)

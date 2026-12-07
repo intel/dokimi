@@ -26,6 +26,8 @@ import yaml
 
 from dokimi import process
 from dokimi.artifacts import schema_errors
+from dokimi.process_io import joined_pairs
+from dokimi.repos.login_carry import copy_login, isolation, login_env_names
 
 PROFILE_DIR = Path(__file__).resolve().parent / "profiles"
 PLACEHOLDERS = frozenset({"bin", "prompt", "model", "max_turns", "budget"})
@@ -64,6 +66,7 @@ class HarnessProfile:
     delegation: dict[str, dict[str, tuple[str, ...]]] = field(default_factory=dict)
     args_if_present: dict[str, tuple[str, ...]] = field(default_factory=dict)
     path: str = "<profile>"
+    carry_login: bool = False  # set by --carry-login (repos/login_carry.py), never by the YAML
 
     @property
     def guidance_names(self) -> tuple[str, ...]:
@@ -161,6 +164,11 @@ class HarnessProfile:
             return "native"
         return delegation
 
+    @property
+    def isolation(self) -> dict[str, Any]:
+        """What of the operator's own the run carries: nothing, or their login and none of their settings."""
+        return isolation(self)
+
     def prompt(self, task_prompt: str) -> str:
         """The task prompt as the agent gets it: with ``prompt_suffix`` after a blank line."""
         return f"{task_prompt}\n\n{self.prompt_suffix}" if self.prompt_suffix else task_prompt
@@ -169,7 +177,9 @@ class HarnessProfile:
         """Write ``config_files`` into ``config_dir``; ``values`` fills {config_dir} and {support_dir}."""
         config_dir.mkdir(parents=True, exist_ok=True)
         for name, content in self.config_files.items():
-            (config_dir / name).write_text(_substitute(content, values), encoding="utf-8")
+            text = joined_pairs(_substitute(content, values))  # a YAML "😀" escape loads as two code points
+            (config_dir / name).write_text(text, encoding="utf-8", errors="strict")
+        copy_login(self, config_dir)  # nothing unless --carry-login: then the login file alone
         return sorted(self.config_files)
 
     def version_argv(self, bin_path: str | None = None) -> list[str]:
@@ -181,7 +191,12 @@ class HarnessProfile:
         values = dict(self.env_set)
         if self.config_dir_env:
             values[self.config_dir_env] = str(config_dir)
-        return process.Env.only(self.env_allow, values)
+        return process.Env.only(self.forwarded, values)
+
+    @property
+    def forwarded(self) -> tuple[str, ...]:
+        """The names taken from the parent: ``env_allow``, and with --carry-login the login variables."""
+        return tuple(dict.fromkeys(self.env_allow + login_env_names(self)))
 
     def version(self, env: process.Env, bin_path: str | None = None, timeout: int = 60,
                 runner: process.Runner = process.run) -> str:
@@ -232,6 +247,10 @@ def _check_config_placeholders(raw: dict[str, Any], path: str) -> None:
         unknown = set(_PLACEHOLDER_RE.findall(content)) - CONFIG_PLACEHOLDERS
         if unknown:
             raise ProfileError(f"{path}: config_files/{name} uses unknown placeholder(s) {sorted(unknown)}")
+        try:  # docs/repo-evaluation-contract.md, the profile-refusal sentence (#1617)
+            joined_pairs(content).encode("utf-8", errors="strict")  # a "😀" pair is one character
+        except UnicodeEncodeError as exc:  # a "\ud800" escape: the file could not be written as UTF-8
+            raise ProfileError(f"{path}: config_files/{name} is not valid UTF-8 text (a lone surrogate)") from exc
 
 
 def _check_tools_element(raw: dict[str, Any], path: str) -> None:

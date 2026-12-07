@@ -68,7 +68,7 @@ def _stub_judge_commands(monkeypatch):
     import dokimi.eval.pairwise as pairwise
 
     monkeypatch.setattr(judge_reliability, "_load_answers", lambda path: (None, []))
-    monkeypatch.setattr(judge_reliability, "_load_points", lambda path: {})
+    monkeypatch.setattr(judge_reliability, "_load_points", lambda path: ({}, frozenset()))
     monkeypatch.setattr(judge_reliability, "_require_arms", lambda *a, **k: None)
     monkeypatch.setattr(judge_reliability, "_check_judge_temperature", lambda *a, **k: None)
     monkeypatch.setattr(judge_reliability, "pairwise_judge", lambda args: (None, "label"))
@@ -77,7 +77,7 @@ def _stub_judge_commands(monkeypatch):
     monkeypatch.setattr(checklist, "checklist_jobs", lambda *a, **k: None)
     monkeypatch.setattr(checklist, "run_checklist", lambda *a, **k: _Report())
     monkeypatch.setattr(judge, "Judge", lambda **kw: types.SimpleNamespace(llm=None))
-    monkeypatch.setattr(judge_validity, "_build", lambda *a, **k: types.SimpleNamespace(pairs=[]))
+    monkeypatch.setattr(judge_validity, "build_validity_pairs", lambda *a, **k: types.SimpleNamespace(pairs=[]))
     monkeypatch.setattr(judge_wording, "run_wording", lambda *a, **k: _Report())
     monkeypatch.setattr(cross_judge, "CrossJudgeReport", _Report)
     monkeypatch.setattr(cross_judge, "scored_answers", lambda *a, **k: None)
@@ -88,14 +88,14 @@ _JUDGE_COMMANDS = {
     "pairwise": ["eval", "score", "pairwise"],
     "checklist": ["eval", "score", "checklist", "--questions", "q.json"],
     "judge-wording": ["eval", "judge", "wording"],
-    "cross-judge": ["eval", "judge", "agreement", "--judges", "openai/m", "--no-stored"],
+    "cross-judge": ["eval", "judge", "agreement", "--judge", "openai/m", "--no-stored"],
 }
 _WRITES_MD = ["pairwise", "checklist", "cross-judge"]
 
 
 def _run(command, out):
     args = build_parser().parse_args(
-        [*_JUDGE_COMMANDS[command], "--answers", "a.json", "--output", str(out)]
+        [*_JUDGE_COMMANDS[command], "--answers", "a.json", "--out", str(out)]
     )
     with refusal() as exc:
         args.func(args)
@@ -128,7 +128,7 @@ def test_ragas_results_that_cannot_be_written_exit_2_naming_the_path(tmp_path, m
     import types
 
     import dokimi.eval.ragas_eval as ragas_eval
-    from dokimi.commands.evaluate import _run_ragas_eval
+    from dokimi.commands._shared import run_ragas_eval
 
     class Evaluator:
         def __init__(self, **kw):
@@ -140,7 +140,7 @@ def test_ragas_results_that_cannot_be_written_exit_2_naming_the_path(tmp_path, m
     monkeypatch.setattr(ragas_eval, "RagasEvaluator", Evaluator)
     blocked = _blocked(tmp_path)
     with refusal() as exc:
-        _run_ragas_eval([], blocked, types.SimpleNamespace())
+        run_ragas_eval([], blocked, types.SimpleNamespace())
     assert exc.code == 2
     assert f"Error: cannot write {blocked.with_name('out_ragas.json')}" in exc.err
 
@@ -167,7 +167,7 @@ def test_panel_score_output_that_cannot_be_written_exits_2_naming_the_path(
         evaluate, "_load_answers", lambda path: types.SimpleNamespace(records=[], meta={})
     )
     args = build_parser().parse_args(
-        ["eval", "score", "panel", "--product", "P", "--answers", "a.json", "--output", str(target)]
+        ["eval", "score", "panel", "--product", "P", "--answers", "a.json", "--out", str(target)]
     )
     with refusal() as exc:
         args.func(args)
@@ -190,7 +190,7 @@ def test_score_output_that_cannot_be_written_exits_2_naming_the_path(tmp_path, m
     monkeypatch.setattr(eval_mod, "Judge", lambda **kw: Judge())
     target = tmp_path / "e.json"
     args = build_parser().parse_args(
-        ["eval", "score", "pointwise", "--product", "P", "--answers", str(answers), "--output", str(target)]
+        ["eval", "score", "pointwise", "--product", "P", "--answers", str(answers), "--out", str(target)]
     )
     with refusal() as exc:
         args.func(args)

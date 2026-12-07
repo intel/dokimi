@@ -20,14 +20,17 @@ from typing import Any
 from dokimi.repos.code_index import CodeIndex
 from dokimi.repos.l0.core import Scan
 from dokimi.repos.project_markers import MAKEFILE_NAMES
-from dokimi.repos.source import RepoTree, SourceError
+from dokimi.repos.source import RepoTree, SourceError, WorkTree
 
-from .checks import KINDS, detect_checks, package_json_unreadable
+from .checks import KINDS, Check, detect_checks, package_json_unreadable
 from .files import LARGE_BYTES, inventory, sizes
 from .instructions import LARGE_INSTRUCTION_BYTES, Instruction, detect_instructions
 from .instructions import RULES as INSTRUCTION_RULES
 from . import structure as S
 from .risks import (
+    Capability,
+    HookRisk,
+    ScriptSignal,
     detect_capabilities,
     detect_hook_risks,
     detect_script_signals,
@@ -56,6 +59,8 @@ RULES: dict[str, RuleInfo] = {
     "instructions.activation-unknown": RuleInfo("info", ("orient",),
                                                 "when the harness loads the file depends on its frontmatter"),
     "instructions.large": RuleInfo("warning", ("orient",), "instruction file large enough to crowd the context"),
+    "instructions.unusable": RuleInfo("warning", ("orient",),
+                                      "an instruction file that is a link the harness cannot follow: not counted"),
     "checks.test.missing": RuleInfo("error", ("verify",), "no test files and no way to run tests found"),
     "checks.test.runner-file": RuleInfo("warning", ("verify",),
                                         "no test runner this pass reads, but a runner file is in the tree"),
@@ -108,21 +113,56 @@ def _runner_file_unread(scan: Scan) -> bool:
     return any(mk in scan.file_set and re.search(r"^-?include\s", scan.text(mk), re.M) for mk in MAKEFILE_NAMES)
 
 
-def _read_sizes(tree: RepoTree, files: list[str], size_of: dict[str, int] | None) -> dict[str, int] | None:
-    """``size_of`` with a linked instruction file sized by the file it names: the harness reads that."""
-    if size_of is None:
-        return None
-    out = dict(size_of)
+def _unusable_findings(unusable: dict[str, str]) -> list[dict[str, Any]]:
+    return [_finding("instructions.unusable", f"not counted as an instruction file: {why}", path)
+            for path, why in unusable.items()]
+
+
+def _read_sizes(tree: RepoTree, files: list[str],
+                size_of: dict[str, int] | None) -> tuple[dict[str, int] | None, dict[str, str]]:
+    """``size_of`` with a linked instruction file sized by the file it names (the harness reads that), and the
+    instruction-named paths a harness cannot load, each with the reason: a link that cannot be followed to a file
+    (a loop, a dangling or escaping link, a directory, a pipe or device), a directory above it that cannot be
+    searched, a file that cannot be opened, or no content (#1329, #1271)."""
+    unusable: dict[str, str] = {}
+    out = None if size_of is None else dict(size_of)
     for path in files:
         if not any(rule.match(path) for rule in INSTRUCTION_RULES):
             continue
         try:
             target = tree.resolve(path)
-        except SourceError:
+        except SourceError as exc:
+            unusable[path] = str(exc)
             continue
-        if target != path and target in size_of:
-            out[path] = size_of[target]
-    return out
+        if out is not None and size_of is not None and target != path:
+            if target in size_of:
+                out[path] = size_of[target]
+            elif isinstance(tree, WorkTree):  # a target git leaves out of the listing is still read
+                try:
+                    out[path] = (tree.root / target).stat().st_size
+                except OSError:
+                    pass
+        if why := _content_problem(tree, target, None if out is None else out.get(path)):
+            unusable[path] = why
+    return out, unusable
+
+
+def _content_problem(tree: RepoTree, target: str, size: int | None) -> str | None:
+    """Why the file ``target`` gives a harness nothing (#1271): it cannot be opened, or it is empty.
+    A partial clone lists no sizes, so the few instruction files are read instead."""
+    try:
+        if isinstance(tree, WorkTree):
+            with open(tree.root / target, "rb") as handle:
+                return None if handle.read(1) else "is empty"
+        if size is None:
+            return None if tree.read_bytes(target) else "is empty"
+    except PermissionError:
+        return "cannot be read: Permission denied"
+    except OSError as exc:
+        return f"cannot be read: {type(exc).__name__}"
+    except SourceError as exc:  # a blob a partial clone cannot fetch
+        return f"cannot be read: {exc}"
+    return "is empty" if size == 0 else None
 
 
 def _structure_findings(section: dict[str, Any] | None) -> list[dict[str, Any]]:
@@ -145,14 +185,18 @@ def _guided(instructions: list[Instruction]) -> frozenset[str]:
     return frozenset(nested | ({"."} if any(i.scope == "root" for i in instructions) else set()))
 
 
-def _not_observed(scan: Scan, size_of: dict[str, int] | None, section: dict[str, Any] | None) -> list[str]:
+def _not_observed(scan: Scan, size_of: dict[str, int] | None, section: dict[str, Any] | None,
+                  unusable: dict[str, str]) -> list[str]:
     out = list(NOT_OBSERVED)
+    out.extend(f"{path} instructions (not loaded: {why})" for path, why in sorted(unusable.items()))
     if size_of is None:
         out.append("file sizes (a partial clone: listing them would fetch every blob)")
     for manifest in unreadable_plugin_manifests(scan):
         out.append(f"{manifest} hooks and MCP servers (the file is unreadable or not a JSON object)")
     for settings in unreadable_claude_settings(scan):
         out.append(f"{settings} automatic hooks (the file is unreadable or not a JSON object)")
+    for warning in getattr(scan.tree, "skipped", ()):  # a listed path the tree could not look at (#1273)
+        out.append(warning)
     if package_json_unreadable(scan):
         out.append("package.json scripts (the file is unreadable or not a JSON object)")
     if section is not None:
@@ -166,6 +210,105 @@ def _not_observed(scan: Scan, size_of: dict[str, int] | None, section: dict[str,
     return out
 
 
+def _once(seen: set[tuple[str, str]], rule: str, path: str) -> bool:
+    """Whether ``(rule, path)`` is new: a file that matches two rules has two records, one per rule."""
+    if (rule, path) in seen:
+        return False
+    seen.add((rule, path))
+    return True
+
+
+def _findings_instructions(instructions: list[Instruction], unusable: dict[str, str],
+                           seen: set[tuple[str, str]]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    if not any(i.scope == "root" for i in instructions):
+        out.append(_finding("instructions.missing", "no AGENTS.md, CLAUDE.md, GEMINI.md, "
+                            ".github/copilot-instructions.md or other root instruction file"))
+    out.extend(_unusable_findings(unusable))
+    for i in instructions:
+        if i.local_private and _once(seen, "instructions.local-private", i.path):
+            out.append(_finding("instructions.local-private", f"{i.path} is in the tree", i.path))
+        if i.activation == "unknown" and _once(seen, "instructions.activation-unknown", i.path):
+            out.append(_finding("instructions.activation-unknown", "; ".join(i.notes) or
+                                f"{', '.join(i.harnesses)} decide when to load it", i.path, "medium"))
+        if (i.size_bytes is not None and i.size_bytes > LARGE_INSTRUCTION_BYTES
+                and _once(seen, "instructions.large", i.path)):
+            out.append(_finding("instructions.large", f"{i.size_bytes} bytes", i.path))
+    return out
+
+
+def _findings_checks(checks: list[Check], files: dict[str, Any], scan: Scan) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    by_kind = {k: [c for c in checks if c.kind == k] for k in KINDS}
+    if not by_kind["test"]:
+        if files["test_files"] > 0:
+            out.append(_finding("checks.test.runner-unknown", f"{files['test_files']} test files found but no runner is known",
+                                confidence="low"))
+        elif _runner_file_unread(scan):
+            out.append(_finding("checks.test.runner-file", "a justfile, Taskfile, meson.build or Makefile "
+                                "include may define the tests; this pass does not read them", confidence="low"))
+        else:
+            out.append(_finding("checks.test.missing", "no test files and no way to run tests found",
+                                confidence="medium"))
+    elif all(c.basis == "toolchain" for c in by_kind["test"]) and not files["test_files"]:
+        tools = ", ".join(sorted({c.ecosystem for c in by_kind["test"]}))
+        out.append(_finding("checks.test.toolchain-only", f"{tools} can run tests, but no test file was found",
+                            confidence="low"))
+    if not by_kind["lint"]:
+        out.append(_finding("checks.lint.missing", "no lint script, target, config or pre-commit hook found",
+                            confidence="medium"))
+    typed = {"node", "python"} & {c.ecosystem for c in checks}  # where type checking is a separate step
+    if typed and not by_kind["typecheck"]:
+        out.append(_finding("checks.typecheck.missing", f"{', '.join(sorted(typed))} code, no type-check script or config found",
+                            confidence="low"))
+    return out
+
+
+def _findings_scripts(scripts: list[ScriptSignal]) -> list[dict[str, Any]]:
+    return [_finding(f"safety.{s.category}", s.command, "package.json", key=f"{s.source}") for s in scripts]
+
+
+def _findings_hooks(hooks: list[HookRisk]) -> list[dict[str, Any]]:
+    return [_finding("safety.agent-hook.executes-repository-code",
+                     f"{h.event} hook runs `{h.command}`", h.path, key=f"{h.path}:{h.event}:{h.command}")
+            for h in hooks]
+
+
+def _findings_capabilities(capabilities: list[Capability]) -> list[dict[str, Any]]:
+    return [_finding("safety.capability.high-risk",
+                     f"{c.kind} for {c.harness}" + (f": {c.note}" if c.note else ""),
+                     c.path, "medium", key=f"{c.path}:{c.note}" if c.note else None)
+            for c in capabilities if c.risk == "high"]
+
+
+def _findings_inventory(files: dict[str, Any]) -> list[dict[str, Any]]:
+    return ([_finding("files.large", f"{f['bytes']} bytes", f["path"]) for f in files["large"]]
+            + [_finding("files.minified", "minified bundle", path) for path in files["minified"]])
+
+
+def _structure_section(index: CodeIndex | None, scan: Scan, instructions: list[Instruction]) -> dict[str, Any] | None:
+    """The ``structure`` section read from a code index of the tree; None without an index."""
+    if index is None:
+        return None
+    return S.analyze(index, scan.files, "\n".join(scan.text(p) for p in sorted({i.path for i in instructions})),
+                     guided=_guided(instructions))
+
+
+def _stage_summary(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    stages = []
+    for stage in STAGES:
+        hit = [f for f in findings if stage in f["stages"] and f["severity"] != "info"]
+        status = ("blocked" if any(f["severity"] == "error" for f in hit) else
+                  "attention" if hit else "no_known_blocker")
+        stages.append({"stage": stage, "status": status, "findings": [f["id"] for f in hit]})
+    return stages
+
+
+def _overall_risk(scripts: list[ScriptSignal], hooks: list[HookRisk], capabilities: list[Capability]) -> str:
+    return ("high" if hooks or any(c.risk == "high" for c in capabilities) else
+            "medium" if scripts or any(c.risk == "medium" for c in capabilities) else "low")
+
+
 def inspect_repo(tree: RepoTree, large: int = LARGE_BYTES, index: CodeIndex | None = None) -> dict[str, Any]:
     """The ``repo_environment.v1`` payload (without ``schema_version``) for ``tree``.
 
@@ -173,88 +316,24 @@ def inspect_repo(tree: RepoTree, large: int = LARGE_BYTES, index: CodeIndex | No
     section and findings drawn from it."""
     scan = Scan(tree, frozenset())
     size_of = sizes(tree)
-    instructions = detect_instructions(scan.files, _read_sizes(tree, scan.files, size_of))
+    read_size, unusable = _read_sizes(tree, scan.files, size_of)
+    instructions = detect_instructions([f for f in scan.files if f not in unusable], read_size)
     checks = detect_checks(scan)
     capabilities = detect_capabilities(scan)
     scripts = detect_script_signals(scan)
     hooks = detect_hook_risks(scan)
     files = inventory(scan.files, size_of, large)
 
-    findings: list[dict[str, Any]] = []
-    if not any(i.scope == "root" for i in instructions):
-        findings.append(_finding("instructions.missing", "no AGENTS.md, CLAUDE.md, GEMINI.md, "
-                                 ".github/copilot-instructions.md or other root instruction file"))
-    seen: set[tuple[str, str]] = set()  # a file that matches two rules has two records
-
-    def once(rule: str, path: str) -> bool:
-        if (rule, path) in seen:
-            return False
-        seen.add((rule, path))
-        return True
-
-    for i in instructions:
-        if i.local_private and once("instructions.local-private", i.path):
-            findings.append(_finding("instructions.local-private", f"{i.path} is in the tree", i.path))
-        if i.activation == "unknown" and once("instructions.activation-unknown", i.path):
-            findings.append(_finding("instructions.activation-unknown", "; ".join(i.notes) or
-                                     f"{', '.join(i.harnesses)} decide when to load it", i.path, "medium"))
-        if (i.size_bytes is not None and i.size_bytes > LARGE_INSTRUCTION_BYTES
-                and once("instructions.large", i.path)):
-            findings.append(_finding("instructions.large", f"{i.size_bytes} bytes", i.path))
-
-    by_kind = {k: [c for c in checks if c.kind == k] for k in KINDS}
-    if not by_kind["test"]:
-        if files["test_files"] > 0:
-            findings.append(_finding("checks.test.runner-unknown", f"{files['test_files']} test files found but no runner is known",
-                                     confidence="low"))
-        elif _runner_file_unread(scan):
-            findings.append(_finding("checks.test.runner-file", "a justfile, Taskfile, meson.build or Makefile "
-                                     "include may define the tests; this pass does not read them", confidence="low"))
-        else:
-            findings.append(_finding("checks.test.missing", "no test files and no way to run tests found",
-                                     confidence="medium"))
-    elif all(c.basis == "toolchain" for c in by_kind["test"]) and not files["test_files"]:
-        tools = ", ".join(sorted({c.ecosystem for c in by_kind["test"]}))
-        findings.append(_finding("checks.test.toolchain-only", f"{tools} can run tests, but no test file was found",
-                                 confidence="low"))
-    if not by_kind["lint"]:
-        findings.append(_finding("checks.lint.missing", "no lint script, target, config or pre-commit hook found",
-                                 confidence="medium"))
-    typed = {"node", "python"} & {c.ecosystem for c in checks}  # where type checking is a separate step
-    if typed and not by_kind["typecheck"]:
-        findings.append(_finding("checks.typecheck.missing", f"{', '.join(sorted(typed))} code, no type-check script or config found",
-                                 confidence="low"))
-
-    for s in scripts:
-        findings.append(_finding(f"safety.{s.category}", s.command, "package.json", key=f"{s.source}"))
-    for h in hooks:
-        findings.append(_finding("safety.agent-hook.executes-repository-code",
-                                 f"{h.event} hook runs `{h.command}`", h.path, key=f"{h.path}:{h.event}:{h.command}"))
-    for c in capabilities:
-        if c.risk == "high":
-            findings.append(_finding("safety.capability.high-risk",
-                                     f"{c.kind} for {c.harness}" + (f": {c.note}" if c.note else ""),
-                                     c.path, "medium", key=f"{c.path}:{c.note}" if c.note else None))
-    for f in files["large"]:
-        findings.append(_finding("files.large", f"{f['bytes']} bytes", f["path"]))
-    for path in files["minified"]:
-        findings.append(_finding("files.minified", "minified bundle", path))
-    section = None if index is None else S.analyze(
-        index, scan.files, "\n".join(scan.text(p) for p in sorted({i.path for i in instructions})),
-        guided=_guided(instructions))
+    findings = _findings_instructions(instructions, unusable, set())  # a file that matches two rules: two records
+    findings += _findings_checks(checks, files, scan)
+    findings += _findings_scripts(scripts)
+    findings += _findings_hooks(hooks)
+    findings += _findings_capabilities(capabilities)
+    findings += _findings_inventory(files)
+    section = _structure_section(index, scan, instructions)
     findings.extend(_structure_findings(section))
     findings.sort(key=lambda f: (-SEVERITY_RANK[f["severity"]], f["rule"], f["path"] or "", f["id"]))
 
-    stages = []
-    for stage in STAGES:
-        hit = [f for f in findings if stage in f["stages"] and f["severity"] != "info"]
-        status = ("blocked" if any(f["severity"] == "error" for f in hit) else
-                  "attention" if hit else "no_known_blocker")
-        stages.append({"stage": stage, "status": status, "findings": [f["id"] for f in hit]})
-
-    risk = ("high" if hooks or any(c.risk == "high" for c in capabilities) else
-            "medium" if scripts or any(c.risk == "medium" for c in capabilities) else "low")
-    not_observed = _not_observed(scan, size_of, section)
     payload = {
         "repo": {"tree": tree.label, "sha": getattr(tree, "sha", None)},
         "instructions": [i.to_dict() for i in instructions],
@@ -265,11 +344,10 @@ def inspect_repo(tree: RepoTree, large: int = LARGE_BYTES, index: CodeIndex | No
         "files": files,
         "findings": findings,
         "counts": {s: sum(f["severity"] == s for f in findings) for s in ("error", "warning", "info")},
-        "stages": stages,
-        "risk": risk,
-        "not_observed": not_observed,
+        "stages": _stage_summary(findings),
+        "risk": _overall_risk(scripts, hooks, capabilities),
+        "not_observed": _not_observed(scan, size_of, section, unusable),
     }
     if section is not None:
         payload["structure"] = section
     return payload
-

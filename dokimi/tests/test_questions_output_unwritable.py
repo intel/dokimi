@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""questions refine and review: an unwritable --output is a clean exit, not a traceback."""
+"""questions refine and review: an unwritable --out is a clean exit, not a traceback."""
 
 from __future__ import annotations
 
@@ -27,6 +27,9 @@ class _FakeReport:
 class _FakeReviewer:
     def __init__(self, **_):
         pass
+
+    def review_prompts(self, questions, library_name, limit=None):
+        return []
 
     def review_questions(self, questions, library_name, output_path=None, limit=None):
         _write(output_path)
@@ -63,7 +66,7 @@ def test_refine_exits_2_when_the_output_cannot_be_written(monkeypatch, capsys, q
     monkeypatch.setattr("dokimi.questions.artifact.save_questions_artifact",
                         lambda data, path: _write(path))
     assert _run(monkeypatch, "refine", "--product", "p", "--questions", str(questions_file),
-                "--output", str(out)) == 2
+                "--out", str(out)) == 2
     err = capsys.readouterr().err
     assert err.startswith("Error: cannot write ") and str(out) in err
 
@@ -72,6 +75,6 @@ def test_refine_exits_2_when_the_output_cannot_be_written(monkeypatch, capsys, q
 def test_panel_review_exits_2_when_the_output_cannot_be_written(monkeypatch, capsys, questions_file, out):
     monkeypatch.setattr("dokimi.questions.panel_reviewer.QuestionPanelReviewer", _FakeReviewer)
     assert _run(monkeypatch, "review", "--product", "p", "--questions", str(questions_file),
-                "--output", str(out)) == 2
+                "--out", str(out)) == 2
     err = capsys.readouterr().err
     assert err.startswith("Error: cannot write ") and str(out) in err

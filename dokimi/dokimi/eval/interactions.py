@@ -31,10 +31,10 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from dokimi.records import RecordLike, records
 from dokimi.eval.stats import (
-    _apply_correction,
-    _deltas,
-    _describe_deltas,
-    _finalize,
+    apply_correction,
+    describe_deltas,
+    finalize_result,
+    paired_differences,
 )
 from dokimi.eval.sign_flip import pair_magnitudes
 from dokimi.treatments.specs import split_combined_name
@@ -76,7 +76,7 @@ def _interaction_contrast(
 ) -> Optional[Dict[str, Any]]:
     """Unrounded interaction result, or ``None`` when too few complete rows.
 
-    The fields of :func:`dokimi.eval.stats._describe_deltas` on the per-question
+    The fields of :func:`dokimi.eval.stats.describe_deltas` on the per-question
     contrasts (sign-flip ``p``, its inverted interval, ``n_changed``,
     ``significant``), plus the per-arm deltas. Left unrounded so
     :func:`interaction_significance` can correct ``p`` across the family before
@@ -96,9 +96,9 @@ def _interaction_contrast(
     col_a = [a for _, a, _, _ in rows]
     col_b = [b for _, _, b, _ in rows]
     bases = [base for _, _, _, base in rows]
-    diffs_a = _deltas(col_a, bases)
-    diffs_b = _deltas(col_b, bases)
-    diffs_ab = _deltas(col_ab, bases)
+    diffs_a = paired_differences(col_a, bases)
+    diffs_b = paired_differences(col_b, bases)
+    diffs_ab = paired_differences(col_ab, bases)
     contrasts: List[float] = []
     magnitudes = [max(abs(x) for x in row) for row in rows]  # float noise of the contrast follows the largest score
     for row in rows:
@@ -112,7 +112,7 @@ def _interaction_contrast(
         if not math.isfinite(contrast) and finite_row:
             raise OverflowError("deltas too large: a contrast of the four scores leaves the float range")
         contrasts.append(contrast)
-    res = _describe_deltas(contrasts, confidence=confidence, seed=seed, magnitudes=magnitudes)
+    res = describe_deltas(contrasts, confidence=confidence, seed=seed, magnitudes=magnitudes)
     delta_a = _arm_delta(diffs_a, confidence, seed, pair_magnitudes(col_a, bases))
     delta_b = _arm_delta(diffs_b, confidence, seed, pair_magnitudes(col_b, bases))
     if math.isfinite(delta_a) and math.isfinite(delta_b) and not math.isfinite(delta_a + delta_b):  # the row's additive expectation would print as inf next to a computed p
@@ -136,7 +136,7 @@ def _interaction_contrast(
 
 def _arm_delta(deltas: List[float], confidence: float, seed: int, magnitudes: List[float]) -> float:
     """The ``delta_mean`` the arms table prints for these deltas: rounded and held inside their own interval."""
-    return _describe_deltas(deltas, confidence=confidence, seed=seed, magnitudes=magnitudes)["delta_mean"]
+    return describe_deltas(deltas, confidence=confidence, seed=seed, magnitudes=magnitudes)["delta_mean"]
 
 
 def interaction_test(
@@ -163,7 +163,7 @@ def interaction_test(
     interval inverts it, so it excludes 0 exactly when ``p < 0.05``. It assumes
     the contrast symmetric about 0 under no interaction, and its level is 5%
     only then (module docstring). ``significant`` is ``None`` with no p or under
-    the floor rule (:func:`dokimi.eval.stats._describe_deltas`). The tie width of
+    the floor rule (:func:`dokimi.eval.stats.describe_deltas`). The tie width of
     a contrast is ``EPS`` times the largest of its four scores when that is
     below 1, and each arm delta ties by the larger score of its pair.
 
@@ -186,7 +186,7 @@ def interaction_test(
         return None
     res.pop("p_adjusted", None)
     res.pop("significant_adjusted", None)
-    return _finalize(res)
+    return finalize_result(res)
 
 
 def interaction_significance(
@@ -208,7 +208,7 @@ def interaction_significance(
     contrasts answer a different question than the main effects.
 
     Each contrast's sign-flip ``p`` is corrected (``p_adjusted``,
-    ``significant_adjusted``, :func:`dokimi.eval.stats._apply_correction`); a
+    ``significant_adjusted``, :func:`dokimi.eval.stats.apply_correction`); a
     contrast under the floor rule counts in ``family_size`` but stays out of the
     multiplier, with ``p_adjusted`` and ``significant_adjusted`` ``None``. The
     interval is uncorrected.
@@ -228,7 +228,7 @@ def interaction_significance(
         if res is not None:
             results.append(res)
 
-    _apply_correction(results, correction=correction, label="interactions")
+    apply_correction(results, correction=correction, label="interactions")
     for res in results:
-        _finalize(res)
+        finalize_result(res)
     return results

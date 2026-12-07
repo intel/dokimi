@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import argparse
+import shlex
 import sys
 import threading
 import traceback
@@ -14,9 +15,11 @@ from collections.abc import Sequence
 from typing import NoReturn
 
 from dokimi.commands import (
+    agent_run,
     answers,
     arms,
     backends,
+    delivery,
     baseline,
     benchmark,
     catalog,
@@ -39,10 +42,11 @@ from dokimi.commands import (
     tools,
 )
 from dokimi import __version__, cli_routes, llm_cli, process
+from dokimi.cli_types import positive_int
 from dokimi.console import tolerate_console_encoding
 from dokimi.defaults import JUDGE_MODEL_FOR_PROVIDER
 from dokimi.exit_codes import EXIT_INFRA
-from dokimi.judge_rule import apply_default_judge, follow_answerer_cli, refuse_judge_model
+from dokimi.judge_rule import JudgeIsAnswerer, apply_default_judge, follow_answerer_cli, refuse_judge_model
 
 
 def _subparsers(parser: argparse.ArgumentParser) -> argparse._SubParsersAction | None:
@@ -127,8 +131,7 @@ def _usage_document(kind: str, message: str, *, help_argv: list[str] | None = No
         return
     doc = cli_output.error_document(kind, "input", message, run_id=cli_output.current_run_id(), reason=message)
     if help_argv:
-        doc["next"] = [{"argv": help_argv, "why": "Show the accepted syntax of this command.",
-                        "spends": False, "est_usd": 0, "kind": "sequence"}]
+        doc["next"] = [cli_output.free_step(help_argv, "Show the accepted syntax of this command.")]
     cli_output.emit(doc)
 
 
@@ -158,6 +161,78 @@ def _moved_exit(parser: argparse.ArgumentParser, argv: list[str], text: str) -> 
         cli_output.emit(cli_output.error_document(_leaf_kind(leaf), "moved", text, reason=text,
                                                   run_id=cli_output.current_run_id()))
     parser.exit(2, text + "\n")
+
+
+def _move_option(leaf: argparse.ArgumentParser, name: str) -> argparse.Action | None:
+    actions = leaf._option_string_actions
+    if name in actions:
+        return actions[name]
+    if name.startswith("--") and leaf.allow_abbrev:
+        matches = [action for flag, action in actions.items() if flag.startswith(name)]
+        return matches[0] if len(matches) == 1 else None
+    return None
+
+
+def _move_arguments(
+    leaf: argparse.ArgumentParser, tokens: list[str],
+) -> tuple[list[tuple[str | None, list[str]]], list[str]]:
+    """Group option values using the replacement leaf's parser, keeping the source separate."""
+    options: list[tuple[str | None, list[str]]] = []
+    positional: list[str] = []
+    rest = iter(tokens)
+    for token in rest:
+        if token == "--":
+            positional.extend(rest)
+            break
+        if token == "-" or not token.startswith("-"):
+            positional.append(token)
+            continue
+        name, equals, _ = token.partition("=")
+        action = _move_option(leaf, name)
+        value = next(rest, None) if action is not None and action.nargs is None and not equals else None
+        options.append((action.dest if action is not None else None, [token] if value is None else [token, value]))
+    return options, positional
+
+
+def _catalog_move(leaf: argparse.ArgumentParser, argv: list[str]) -> list[str]:
+    options, positional = _move_arguments(leaf, argv[2:])
+    named = {dest for dest, _ in options}
+    if "help" in named:
+        return ["catalog", "check", "--help"]
+    translated = argv[:2]
+    if "root" not in named:
+        root = positional.pop(0) if positional else "."
+        translated.extend([f"--root={root}"] if root.startswith("-") else ["--root", root])
+    translated.extend(token for _, words in options for token in words)
+    if "kind" not in named:
+        translated.extend(["--kind", "skills"])
+    if not named.intersection({"format", "json", "jsonl"}):
+        translated.extend(["--format", "json"])
+    return [*translated, *(["--", *positional] if positional else [])]
+
+
+def _schema_move_hint(leaf: argparse.ArgumentParser, argv: list[str]) -> str:
+    options, sources = _move_arguments(leaf, argv[2:])
+    if any(dest == "schema_only" for dest, _ in options):
+        return ""
+    refused = {dest for _, dest, _ in leaf.get_default("schema_refused")}
+    kept = [token for dest, words in options if dest is not None and dest not in refused for token in words]
+    source = sources[0] if sources else "."
+    if sources and source.startswith("-"):
+        kept.append("--")
+    return "\nFor schema validation without Docker: " + shlex.join(
+        ["dokimi", "eval", "check", "--schema-only", *kept, source],
+    )
+
+
+def _retired_exit(parser: argparse.ArgumentParser, old: list[str], moved: list[str]) -> NoReturn:
+    leaf = _leaf_at(parser, moved)
+    if leaf is not None and old[:2] == ["catalog", "scan"]:
+        moved = _catalog_move(leaf, moved)
+    text = cli_routes.moved_text(moved)
+    if leaf is not None and old[:3] == ["repo", "tasks", "check"]:
+        text += _schema_move_hint(leaf, moved)
+    _moved_exit(parser, moved, text)
 
 
 def _json_requested(parser: argparse.ArgumentParser, tokens: Sequence[str]) -> bool:
@@ -198,6 +273,8 @@ class _LeafParser(argparse.ArgumentParser):
         # For the root, which reports extras before the leaf name; a group parser keeps its leaf's, the innermost.
         if not hasattr(ns, "_help_argv"):
             ns._help_argv = [*self.prog.split(), "--help"]
+        if not hasattr(ns, "_leaf_help_argv"):  # kept on the namespace: an input error's document names it in next
+            ns._leaf_help_argv = [*self.prog.split(), "--help"]
         # argparse reports these on the root parser, which knows no leaf: the document comes from here.
         if extras and self._defaults.get("emits_cli_output") and self._json_argv:
             self._print_usage_document(f"unrecognized arguments: {' '.join(extras)}")
@@ -206,16 +283,6 @@ class _LeafParser(argparse.ArgumentParser):
 
 def build_parser() -> argparse.ArgumentParser:
     """Build CLI argument parser."""
-
-    def positive_int(value: str) -> int:
-        """Argparse type that rejects non-positive integers."""
-        try:
-            ivalue = int(value)
-        except ValueError:
-            raise argparse.ArgumentTypeError(f"expected an integer, got '{value}'") from None
-        if ivalue < 1:
-            raise argparse.ArgumentTypeError(f"must be >= 1, got {value}")
-        return ivalue
 
     p = _RoutedParser(prog="dokimi")
     p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
@@ -234,6 +301,7 @@ def build_parser() -> argparse.ArgumentParser:
     dashboard.register(sub, positive_int)       # dashboard
     arms.register(sub, positive_int)            # arms
     subjects.register(sub, positive_int)        # subjects (scorecards)
+    agent_run.register(sub, positive_int)
     tasks.register(sub, positive_int, eval_sub)  # tasks; eval tasks list, eval inspect
     catalog.register(sub, positive_int, eval_sub)  # catalog; eval triggers generate; catalog intents
     explore.register(sub, positive_int)         # explore (ExploreBench)
@@ -243,6 +311,7 @@ def build_parser() -> argparse.ArgumentParser:
     memory.register(sub, positive_int)          # memory: lint (#728)
     context.register(sub, positive_int)         # trace: inspect, consistency, prefilter (#94 M2)
     runs.register(sub, positive_int)            # runs (the artifacts under the runs root)
+    delivery.register(sub)
     backends.register(sub, positive_int)        # backends (CLI providers)
     data.register(sub, positive_int)            # data: schema, export, import docling (#94 M2)
 
@@ -262,6 +331,30 @@ def _names_judge_provider(token: str) -> bool:
     return flag.startswith("--judge-p") and "--judge-provider".startswith(flag)
 
 
+def _fill_default_judge(parser: argparse.ArgumentParser, args: argparse.Namespace, *, separate_flags: bool) -> None:
+    if (getattr(args, "judge_model", None) is not JUDGE_MODEL_FOR_PROVIDER
+            or getattr(args, "defer_judge_default", False)):
+        return
+    matrix = getattr(args, "matrix_cells", None) or getattr(args, "matrix_cell", None)
+    try:
+        apply_default_judge(args, matrix=bool(matrix), named=args.judge_provider_named)
+    except ValueError as e:
+        if isinstance(e, JudgeIsAnswerer) and not separate_flags:
+            parser.error(f"the default judge is the model under measurement ({args.model}); "
+                         "pass --judge PROVIDER/MODEL to choose another model")
+        parser.error(str(e))
+
+
+def _repo_scan_compat(argv: list[str]) -> list[str]:
+    """Accept the old gate spelling for one release, keeping stdout available for JSON."""
+    if argv[:2] == ["repo", "scan"]:
+        end = argv.index("--") if "--" in argv else len(argv)
+        if "--fail-on-fail" in argv[2:end]:
+            print("Warning: --fail-on-fail is deprecated. Use --fail-on=fail.", file=sys.stderr)
+            return [("--fail-on=fail" if arg == "--fail-on-fail" else arg) for arg in argv[:end]] + argv[end:]
+    return argv
+
+
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     """Parse ``argv`` (default ``sys.argv[1:]``), then fill in defaults that hang on another flag.
 
@@ -276,22 +369,19 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         parser.error(str(exc))
     if moved is not None:  # a tombstone: say where the command went, do not run anything
         moved = cli_routes.moved_flags_argv(moved) or moved  # the moved flag too, in one step
-        _moved_exit(parser, moved, cli_routes.moved_text(moved))
+        _retired_exit(parser, raw, moved)
     moved_flags = cli_routes.moved_flags_argv(raw)
     if moved_flags is not None:  # a moved flag spelling: print the argv with the new one
         _moved_exit(parser, moved_flags, cli_routes.moved_text(moved_flags))
-    args = parser.parse_args(raw)
+    args = parser.parse_args(_repo_scan_compat(raw))
     # argparse fills --judge-provider with its default (anthropic), so the rule needs to know whether one was named.
-    args.judge_provider_named = any(_names_judge_provider(t) for t in raw)
+    # ``--judge PROVIDER/MODEL`` sets it too (ProviderModelAction), so keep what the parser stored.
+    args.judge_provider_named = bool(getattr(args, "judge_provider_named", False)) or any(
+        _names_judge_provider(t) for t in raw)
     args.model_named = any(_names_model(t) for t in raw)
+    separate_judge_flags = args.cmd in {"arms", "subjects", "skill", "catalog"}
     # A command that reads its answerer from a descriptor (subjects run) resolves the judge itself, once it is loaded.
-    if getattr(args, "judge_model", None) is JUDGE_MODEL_FOR_PROVIDER and not getattr(args, "defer_judge_default", False):
-        # With --matrix-cells / --matrix-cell every cell sets its own model, so the top-level one is no answerer.
-        matrix = getattr(args, "matrix_cells", None) or getattr(args, "matrix_cell", None)
-        try:
-            apply_default_judge(args, matrix=bool(matrix), named=args.judge_provider_named)
-        except ValueError as e:
-            parser.error(str(e))
+    _fill_default_judge(parser, args, separate_flags=separate_judge_flags)
     # An explicit --judge-model on a CLI answerer judges on its CLI too, unless --judge-provider names one.
     # A command that defers its judge (subjects run) follows its answerer once the descriptor is loaded.
     if not getattr(args, "defer_judge_default", False):
@@ -302,21 +392,34 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             and not llm_cli.accepts_model(cur_judge_provider, cur_judge_model):
         # Checked here, before any persona or answer is generated for the run.
         parser.error(refuse_judge_model(cur_judge_provider, cur_judge_model, named=args.judge_provider_named,
-                                        answerer_provider=getattr(args, "provider", None)))
+                                        answerer_provider=getattr(args, "provider", None),
+                                        separate_flags=separate_judge_flags))
     provider, model = getattr(args, "provider", None), getattr(args, "model", None)
     # With --matrix-cells every cell sets its own provider and model (checked when applied), so the
     # top-level model is not the one that runs.
     if provider in llm_cli.BACKENDS and model is not None and not llm_cli.accepts_model(provider, model) \
             and not getattr(args, "matrix_cells", None):
         # The default answer model is not a Claude model: left out, every call would fail.
-        parser.error(f"--provider {provider} takes a Claude model (sonnet, haiku, opus or a claude-* id), "
-                     f"not {model!r}: pass --model")
+        parser.error(f"--model {provider}/ takes a Claude model (sonnet, haiku, opus or a claude-* id), "
+                     f"not {model!r}: pass --model {provider}/<Claude model>")
     # A CLI that takes any model name would be sent the default (an API model name) when --model is left out.
     if provider in llm_cli.BACKENDS and llm_cli.BACKENDS[provider].any_model and model is not None \
             and not getattr(args, "model_named", True) and not getattr(args, "matrix_cells", None):
-        parser.error(f"--provider {provider} needs --model: it takes any model name, and the default {model!r} "
-                     "is an API model")
+        parser.error(f"pass --model {provider}/<MODEL>: the default {model!r} is an API model")
+    _warn_extractor_provider(args)
     return args
+
+
+def _warn_extractor_provider(args: argparse.Namespace) -> None:
+    provider = getattr(args, "extract_provider", None)
+    judges = getattr(args, "judges", None)
+    judge_provider = judges[0].partition("/")[0] if judges else getattr(args, "judge_provider", None)
+    if (judges or args.judge_provider_named) and judge_provider == "openrouter" and provider in ("anthropic", "openai"):
+        ref = args.extract_model
+        if not ref.startswith(f"{provider}/"):
+            ref = f"{provider}/{ref}"
+        print(f"WARNING: --extract-model {ref} selects {provider}. To keep the extractor on OpenRouter, "
+              f"pass --extract-model openrouter/{ref}", file=sys.stderr)
 
 
 def _emits_cli_output(args: argparse.Namespace) -> bool:
@@ -329,8 +432,11 @@ def _exit_with_document(args: argparse.Namespace, code: str, message: str) -> No
     from dokimi import cli_output
 
     kind = getattr(args, "cli_kind", args.cmd)  # a group leaf names itself, e.g. "runs list"
-    cli_output.emit(cli_output.error_document(kind, code, message, run_id=cli_output.current_run_id(),
-                                              reason=message))
+    doc = cli_output.error_document(kind, code, message, run_id=cli_output.current_run_id(), reason=message)
+    help_argv = getattr(args, "_leaf_help_argv", None)
+    if code == "input" and help_argv and getattr(args, "input_help_next", False):  # opt-in per leaf (#94 F2)
+        doc["next"] = [cli_output.free_step(help_argv, "Show the accepted syntax of this command.")]
+    cli_output.emit(doc)
     sys.exit(cli_output.EXIT_OF_ERROR[code])
 
 
@@ -358,7 +464,7 @@ def main() -> None:
     tolerate_console_encoding()
     from dokimi import cli_output
     from dokimi.artifacts import run_id
-    from dokimi.utils import InputError
+    from dokimi.files import InputError
 
     cli_output.reset()  # before the parse: a usage error prints its document from there
     args = parse_args()
@@ -367,7 +473,7 @@ def main() -> None:
         run_id()  # a malformed DOKIMI_RUN_ID stops here, not at the first save after paid calls
         args.func(args)
     except (InputError, llm_cli.SamplingError) as exc:  # bad input, not a bug: no traceback
-        if _emits_cli_output(args):
+        if _emits_cli_output(args) and not cli_output.printed():  # a leaf that printed its own document keeps it
             _exit_with_document(args, "input", str(exc) or type(exc).__name__)
         print(f"Error: {exc}", file=sys.stderr)
         # 2 is the one code for bad input: 1 is the verdict of `eval judge validate` and of the

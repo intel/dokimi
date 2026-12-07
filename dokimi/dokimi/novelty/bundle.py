@@ -61,7 +61,7 @@ from dokimi.metrics.bundle_coverage import (  # noqa: F401
     named_exclusions,
 )
 from dokimi.digest_entries import listed_entries
-from dokimi.utils import key_bytes
+from dokimi.digest import key_bytes
 
 from .answer_key import ABSENT, AnswerKeyRecord, parse_answer_key, shown
 from .artifact import load_artifact_text
@@ -529,7 +529,7 @@ _CHECKABLE = re.compile(
 
 def _digest_text(text: str) -> str:
     """Digest of a file's text, as read."""
-    return "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest()
+    return "sha256:" + hashlib.sha256(text.encode("utf-8", errors="surrogatepass")).hexdigest()
 
 
 def _role_of(relative: Path) -> str:
@@ -613,8 +613,10 @@ def _stitch(files: list[BundleFile]) -> str:
     offset = 0
     for index, item in enumerate(files):
         header = "" if index == 0 else f"\n\n{BUNDLE_HEADER_PREFIX}{item.role}: {item.path}\n\n"
-        body = item.text.strip()
-        marker = dangling_fence(body)
+        # Leading blank lines go, the first line's indentation stays: it can make the line code.
+        body = re.sub(r"\A(?:[ \t]*\r?\n)+", "", item.text).rstrip()
+        # Read in the context it is stitched in: a file after the first has a heading above it.
+        marker = dangling_fence(header + body)
         if marker:
             body += f"\n{marker}"
         chunk = header + body + "\n"

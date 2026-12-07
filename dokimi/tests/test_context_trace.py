@@ -11,7 +11,7 @@ import pytest
 
 from dokimi.cli import build_parser
 from dokimi.context import TraceError, read_trace
-from dokimi.utils import InputError
+from dokimi.files import InputError
 from dokimi.context.trace import parse_trace
 
 
@@ -352,6 +352,17 @@ def test_camel_case_and_bare_compactions():
     ]
 
 
+def test_camel_case_post_tokens_is_read():
+    """#1292: `compactMetadata.postTokens` fills `post_tokens`, as `preTokens` fills `pre_tokens`."""
+    got = parse_trace(_jsonl(
+        _assistant("m1", _usage(20000, 0, 0)),
+        {"type": "system", "subtype": "compact_boundary",
+         "compactMetadata": {"trigger": "auto", "preTokens": 20000, "postTokens": 8123}},
+        {"type": "system", "subtype": "compact_boundary", "compactMetadata": {"postTokens": 0}},
+    ))
+    assert [(c["pre_tokens"], c["post_tokens"]) for c in got.compactions] == [(20000, 8123), (None, 0)]
+
+
 # partial traces and the table's edges
 
 def test_an_init_only_trace_reads_with_empty_numbers(tmp_path, capsys):
@@ -532,3 +543,116 @@ def test_a_compaction_before_a_promoted_call_stays_after_its_first_block():
     assert [c["prompt_tokens"] for c in trace.calls] == [0, 300]
     assert trace.compactions[0]["after_call"] == 0
     assert "line" not in trace.compactions[0]
+
+
+def _drop_usage(run, mid):
+    records = [json.loads(line) for line in run.splitlines()]
+    for rec in records:
+        if rec.get("message", {}).get("id") == mid:
+            rec["message"].pop("usage", None)
+    return _jsonl(*records)
+
+
+@pytest.mark.outcome("cjm-context-trace")
+def test_call_without_usage_is_counted_with_an_unknown_prompt(tmp_path, capsys):
+    """#1278: docs/context-window.md counts model calls on the main thread; a missing usage is an unknown prompt."""
+    p = tmp_path / "gap.jsonl"
+    p.write_text(_drop_usage(RUN, "m5"), encoding="utf-8")
+    out = _run_cli(["trace", "inspect", str(p), "--window", "200000", "--calls"], capsys).out
+    assert f"| {p} | 5 |" in out
+    assert f"{p}: prompt tokens per call: 20010 20415 20815 12005 \u2013" in out
+    assert parse_trace(_drop_usage(RUN, "m5")).summary()["peak_prompt_tokens"] == 20815
+
+
+def test_usage_missing_on_one_block_of_a_call_does_not_add_a_call():
+    """#1278: blocks of one message id are one call, whether or not each carries usage."""
+    first = _drop_usage(RUN, "m1")  # both m1 blocks lack usage: one unknown call, in first place
+    calls = parse_trace(first).main_calls()
+    assert len(calls) == 5 and calls[0]["prompt_tokens"] is None
+    records = [json.loads(line) for line in RUN.splitlines()]
+    del records[1]["message"]["usage"]  # only the first block of m1 lacks it
+    got = parse_trace(_jsonl(*records)).main_calls()
+    assert [c["prompt_tokens"] for c in got][:2] == [20010, 20415]
+
+
+def test_usage_missing_without_a_message_id_is_one_call_and_an_empty_message_is_none():
+    """#1278: a message with no id cannot merge; an assistant record with no message is no call."""
+    raw = _jsonl({"type": "assistant", "message": {"content": []}},
+                 {"type": "assistant", "message": {}}, {"type": "assistant"})
+    (call,) = parse_trace(raw).calls
+    assert call["prompt_tokens"] is None and call["output_tokens"] == 0
+
+
+def test_a_call_whose_other_block_reports_only_zero_counts_is_still_counted():
+    """#1278: a block with no usage keeps its call when the other block of the id reports only zeros."""
+    raw = _jsonl(
+        {"type": "assistant", "message": {"id": "m5", "content": [], "usage": {"output_tokens": 0}}},
+        {"type": "assistant", "message": {"id": "m5", "content": [{"type": "text", "text": "ok"}]}},
+    )
+    (call,) = parse_trace(raw).calls
+    assert call["prompt_tokens"] is None and "bare" not in call
+    zeros_only = _jsonl({"type": "assistant", "message": {"id": "m5", "content": [], "usage": {"output_tokens": 0}}})
+    assert parse_trace(zeros_only).calls == []  # every block reported usage: still no call yet
+
+
+def test_bare_calls_are_placed_in_one_pass_and_keep_line_order(monkeypatch):
+    """#1278: each bare call is not compared with every earlier call; order stays the trace's."""
+    import dokimi.context.trace as trace_mod
+
+    reads = [0]
+
+    class Counted(dict):
+        def __getitem__(self, key):
+            reads[0] += key == "line"
+            return super().__getitem__(key)
+
+    real = trace_mod._call
+    monkeypatch.setattr(trace_mod, "_call", lambda *a: Counted(real(*a)))
+    n = 200
+    records = []
+    for i in range(n):
+        records.append({"type": "assistant", "message": {"id": f"b{i}", "content": [{"type": "text", "text": "x"}]}})
+        if i % 50 == 0:
+            records.append({"type": "assistant", "message": {"id": f"u{i}", "content": [],
+                                                               "usage": {"input_tokens": 10 + i}}})
+    got = parse_trace(_jsonl(*records)).calls
+    assert len(got) == n + 4
+    assert [c["prompt_tokens"] for c in got if c["prompt_tokens"] is not None] == [10, 60, 110, 160]
+    assert got[0]["prompt_tokens"] is None and got[1]["prompt_tokens"] == 10 and got[2]["prompt_tokens"] is None
+    assert reads[0] < 10 * n
+
+
+def test_calls_that_gain_usage_on_a_later_block_are_placed_in_one_pass(monkeypatch):
+    """#1278: a bare block followed by a measured block of one id is not compared with every earlier call."""
+    import dokimi.context.trace as trace_mod
+
+    reads = [0]
+
+    class Counted(dict):
+        def __getitem__(self, key):
+            reads[0] += key == "line"
+            return super().__getitem__(key)
+
+    real = trace_mod._call
+    monkeypatch.setattr(trace_mod, "_call", lambda *a: Counted(real(*a)))
+    n = 100
+    records = []
+    for i in range(n):
+        records.append({"type": "assistant", "message": {"id": f"c{i}", "content": [{"type": "text", "text": "x"}]}})
+        records.append({"type": "assistant", "message": {"id": f"c{i}", "content": [],
+                                                           "usage": {"input_tokens": 10 + i}}})
+    got = parse_trace(_jsonl(*records)).calls
+    assert [c["prompt_tokens"] for c in got] == [10 + i for i in range(n)]
+    assert reads[0] < 10 * n
+
+
+def test_a_synthetic_reply_without_usage_is_not_a_model_call():
+    """#1278: a reply Claude Code wrote itself (model "<synthetic>") is no model call, so it is not counted."""
+    raw = _jsonl(
+        {"type": "assistant", "message": {"id": "m1", "model": "claude-sonnet", "content": [],
+                                          "usage": {"input_tokens": 10, "output_tokens": 1}}},
+        {"type": "assistant", "message": {"id": "e1", "model": "<synthetic>",
+                                          "content": [{"type": "text", "text": "API Error: request failed"}]}},
+        {"type": "assistant", "message": {"model": "<synthetic>", "content": []}},
+    )
+    assert [c["prompt_tokens"] for c in parse_trace(raw).calls] == [10]

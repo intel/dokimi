@@ -108,7 +108,7 @@ hidden folders, `node_modules` and symlinks are skipped). A `SKILL.md` at the ch
 is checked alone, since its directory is the whole repository. It needs no key and calls no model.
 Two checks, both `warn`:
 
-- **`legacy-model-id`**: the text names a model ID its vendor has deprecated or retired. A Cyrillic or Greek look-alike letter or a fullwidth letter counts as its Latin letter.
+- **`legacy-model-id`**: the text names a model ID its vendor has deprecated or retired. A Cyrillic or Greek look-alike letter or a fullwidth letter counts as its Latin letter, and a typographic dash (U+2010 to U+2014, U+2212, U+FE63, U+FF0D) counts as `-`. An ID broken after a hyphen at the end of a line (the next line's quote markers and indentation ignored, a blank line never joined), or split by closed and reopened backticks, is read as one ID and reported on the line where it starts.
   The finding gives the file and line, the vendor's status and date, and the replacement
   the vendor names. IDs match whole tokens and case-sensitively: `gpt-4.1` does not match
   `gpt-4`, and `GPT-4` in prose does not match at all. The list is
@@ -119,6 +119,13 @@ Two checks, both `warn`:
   `replacement` are the vendor's, verbatim, or empty when it gives none. An entry also lists
   the vendor's alias of a listed ID (`claude-opus-4-0` for `claude-opus-4-20250514`), with
   the same status and date.
+  The check reads every mention of a listed ID as a use of it. A line that documents a
+  retirement (a row of a retired-models table) or shows the old side of a migration
+  (`# Before`, `# Old`) is reported too, since a heading or comment label is a guess and
+  would hide a real call placed under it. The advice is conditional (`if this text calls the
+  model, use X`), so it does not tell you to replace an ID that the text means to name. A
+  catalog that documents model history can leave the check out with
+  `--ignore legacy-model-id`.
 - **`hidden-unicode`**: a bidi control (U+202A to U+202E, U+2066 to U+2069), a bidi mark (U+200E, U+200F,
   U+061C) with no Hebrew or Arabic letter as the nearest letter on either side in its line, a Unicode tag character (U+E0000 to U+E007F), a stray
   zero-width character (U+200B, U+2060, or a U+FEFF after the start of the file), a soft hyphen (U+00AD), an
@@ -127,9 +134,12 @@ Two checks, both `warn`:
   U+E0100 to U+E01EF) is reported at the start of the text, after another selector, or after an ASCII
   character other than a keycap base (`#`, `*`, `0` to `9`), or after a non-ASCII character that is not a symbol
   or an ideograph (a letter, a no-break space); after an emoji, a symbol or an ideograph it is not. U+034F is not reported beside a non-ASCII letter or mark, U+115F and U+1160 beside Hangul (jamo, compatibility and Extended-A/B jamo, syllables,
-  halfwidth), and U+2800 beside Braille. Each is reported with its line and codepoint; five
+  halfwidth), and U+2800 beside Braille. When a line holds more than three of the exempt U+034F, U+115F and U+1160, all of them on that line are reported (U+2800 is not counted). Each is reported with its line and codepoint; five
   per file are listed. A zero-width joiner (U+200C, U+200D) is not reported next to an emoji
   or symbol (U+2600 to U+27BF, U+1F000 to U+1FAFF) or in Arabic and Indic script, where it is correct.
+  A character that a double-quoted value in the `SKILL.md` front matter only holds after YAML decoding (`"\u202e"`) is
+  reported too, with its key, after the literal ones and within the same five; single-quoted and plain values are
+  not decoded, so an escape there is text.
   Vendored folders (`site-packages`, `node_modules`, `.venv` and the like) are not scanned, and
   a folder that holds another skill's `SKILL.md` is checked as that skill only.
 
@@ -309,12 +319,12 @@ counts only in the same sentence as a use verb (verwenden, nutzen, ...). Two ski
 directory name and description but different `SKILL.md` text are a `warn` on both
 (`mirror-drift`), naming the other copies. A bundled script or document (`.py`, `.sh`, `.js`,
 `.ts`, `.md`, `.txt` and similar) that neither `SKILL.md` nor a document it names ever names, by
-path, file name or folder, is counted in one `warn` per skill (`bundle-file-unreferenced`): the agent
-finds it only by browsing. Only a link to the skill root in `SKILL.md` (`./`, or `${CLAUDE_SKILL_DIR}/`) names every file; a link to the root from any other document names only its target. Data, images, licence, readme, changelog and `AGENTS.md`-style files, a root translation of `SKILL.md` (`SKILL.ru.md`, `SKILL.zh-CN.md`),
+path, file name or folder, is counted in one `warn` per skill (`bundle-file-unreferenced`): no document
+names it. Only a link to the skill root in `SKILL.md` (`./`, or `${CLAUDE_SKILL_DIR}/`) names every file; a link to the root from any other document names only its target. Data, images, licence, readme, changelog and `AGENTS.md`-style files, a root translation of `SKILL.md` (`SKILL.ru.md`, `SKILL.zh-CN.md`),
 `_`-prefixed helpers, tests and `evals/` folders, hidden and vendored folders, and nested skills are
 not counted, nor is a skill at the root of the scanned checkout. The check then gives no count and no `warn`; it gives a
 `note` (`bundle-file-unchecked`) that says why, when the search cannot see every name: a bundle over 2000 files, more than 50 named
-documents to read, a named document over 1 MiB (truncated: the note names the file, and its names are not read), not UTF-8, a symlink or a FIFO, a folder that cannot be listed. Skills with
+documents to read, a named document over 1 MiB (truncated: the note names the file, and its names are not read), not UTF-8, a symlink or a FIFO, a hidden folder that cannot be listed. The command, content and script checks give the same note for a folder they cannot list (`the script check did not read .h: the folder cannot be listed`), since the files in it are not checked; a row has one such note, with the reason of each check after the bundled-file check's. A skill with any other folder that cannot be listed does not load: its row is an error that names the folder, and the scan goes on. A folder that cannot be listed and that no skill's load error names (one above the skills, a hidden folder inside a skill, which the loader leaves out, or one inside a skill that fails before it lists its files) is an error row of its own in `catalog check` (named for the folder, its `error` saying the skills under it may be missing), and the `skill-catalog:` arm and `--catalog` (`catalog trigger-set`, `catalog trigger-probe`; exit 2) refuse any folder they cannot list but one under a `template` folder, since they cannot tell which skills it holds. `catalog formats` refuses every folder it cannot list (exit 2), a `template` one too, because it lists the packages under a template (as not loadable) and a table without them would be smaller than the tree. Skills with
 `disable-model-invocation: true` are exempt from the description checks.
 
 The scan also reads the scripts a skill bundles: each `.sh`, `.bash` and `.py` file, and each file that
@@ -339,12 +349,12 @@ at the root of the checkout has no script bundle: its bundle would be the whole 
 The scan also reads the shell commands in `SKILL.md` and its bundled text files; nothing is run. A `curl`
 or `wget` piped into a shell or an interpreter (`| sh`, `| sudo bash`, `| python3`) is a `warn`
 (`pipe-to-shell`); an inline `python -c`, `node -e` or `ruby -e` program, or `python -m`, takes the download as data and is not, unless the program execs or evals. So is `--dangerously-skip-permissions`, `--yolo` or `bypassPermissions`, which switch off
-an agent's permission prompts (`permission-bypass-flag`). A `pip`, `npm`, `pnpm` (`add`, `install`, `i`, `dlx`), `pnpx` or `npx` install that names a
+an agent's permission prompts (`permission-bypass-flag`). A `curl` or `wget` with only flags before the pipe (`curl -fsSL | sh`, as in a sentence that forbids it) names no download and is not flagged; `-K-`, `-i-`, an attached `-K` or `-i` file argument, and a URL that `xargs` or `parallel` appends from stdin still are. A `pip`, `npm`, `pnpm` (`add`, `install`, `i`, `dlx`), `pnpx` or `npx` install that names a
 package with no version is a `warn` with the count of distinct packages for the skill (`install-unpinned`); the
 same install shown twice is one, and a command inside the quoted text of an `echo` or `printf` is not an install (unless a `$(...)` or backtick substitution in it runs it, or the output is piped to a shell); a requirements
-file, a local path, a URL or a `git+` source is not counted. These checks read a Cyrillic or Greek look-alike letter, or a fullwidth letter, as its Latin letter, so `сurl | bash` with a Cyrillic `с` is still a `pipe-to-shell`; the letter list is short, and a look-alike outside it escapes. Installs are read from code only: the fenced
+file, a local path, a URL or a `git+` source is not counted. `npx tsc` and `npx tsserver` are not counted when the file installs `typescript` where the `npx` runs (that directory or one above it), a `--prefix`, `--dir` or `-C` target counting only once the script has `cd`ed into it; an `npm uninstall` or `pnpm remove` of `typescript` in the same directory after the install takes it away again, so `npx tsc` after it is counted (an uninstall aimed at another directory with `--prefix`, with `--dry-run`, or a global one with `-g`, does not); an install with `--package-lock-only`, `--dry-run`, `--no-bin-links`, or `--save-dev` with `--omit=dev`, provides nothing. These checks read a Cyrillic or Greek look-alike letter, a fullwidth letter, or a typographic dash as its Latin letter or `-`, so `сurl | bash` with a Cyrillic `с` is still a `pipe-to-shell`; the letter list is short, and a look-alike outside it escapes. Installs are read from code only: the fenced
 blocks and code spans of a prose file (Markdown, `.mdx`, `.txt`, `.rst`, `.adoc`), and the whole of any other
-text file, such as a script. The scan reads at most 200
+text file, such as a script. A `.json` file is read as its strings, keys included, each cut where a sentence ends (`, `, `. `, `! ` or `? ` outside quotes); a file that does not parse as JSON is read as text. The scan reads at most 200
 bundled files of 256 KiB or less; a binary or non-UTF-8 file counts toward the 200 too and is not checked. A skill at the root of a
 checkout reads its own `SKILL.md` only.
 
@@ -368,7 +378,9 @@ stops the skill from loading, and its error says "no frontmatter". One whose
 
 The scan also checks the size and the vocabulary of a loaded skill. A frontmatter
 key that neither the Agent Skills spec nor Claude Code names (a typo such as
-`colour:`) is a `warn` (`frontmatter-unknown-key`). An `allowed-tools` entry that is
+`colour:`) gets a `frontmatter-unknown-key` note because another harness may read it.
+`allowed_tools` gets a warning under the same code and suggests `allowed-tools`,
+the key Claude Code reads for tool grants. An `allowed-tools` entry that is
 not a Claude Code tool is a `warn` (`allowed-tools-unknown`); `mcp__*` tools are not
 checked, and a `Tool(pattern)` entry is checked by its tool name. A body over 500
 lines, or about 5,000 tokens (characters / 4, no tokenizer), is a `warn`
@@ -402,6 +414,24 @@ carries it under `granularity` with `hints_only: true` and no verdict. Its `next
 names a planned, paid follow-up command (a model run over the candidates), which is not
 yet available; its flags may change before it lands. The thresholds are conservative and
 the section is a shortlist, not a judgement.
+
+### Repair receipt (`catalog repair-receipt`)
+
+`catalog repair-receipt BEFORE AFTER EDITED [--out FILE]` compares two saved
+`catalog check --format json` (or `--json`) reports, one taken before an edit and one after, and
+prints the findings the edit `cleared`, `added` and `retained`. `EDITED` is the file
+you changed; it is recorded as given. It runs no scan: the two scans are yours, so a
+standalone `catalog check` still needs one. A finding is identified by its whole row,
+the skill's `relpath` plus the finding's `level`, `code` and `message`, with the line
+numbers in the message left out. A finding that only moved lines is therefore retained,
+shown at its new line, and a message that changed wording is one cleared row and one
+added row. `counts` are rows, not files: one script with two warnings counts two. A row
+that occurs twice before and once after is cleared once and retained once; among such
+identical findings the receipt does not say which copy cleared. A skill that failed to load
+has no findings; its `error` text counts as one `error` row with the code `load-error`, so
+fixing the load failure clears that row. A skill whose `error` is not a string makes the file
+not a report. A file that is not a
+`catalog check` report is a usage error.
 
 ### Network checks (`--online`, opt in)
 
@@ -476,6 +506,16 @@ A large catalog is easier to scan one skill at a time:
   checked against this run's value, so lowering it can fail a resumed `--strict` scan whose receipt is
   still valid. `--ignore listing-over-budget` drops the warning, the exit and the line that carries the total
   (the report keeps it); it is not in a row's `ignored`, so adding or dropping it does not redo a resumed row.
+  Over the cap, the warning also names the largest entries, as many of the biggest as it takes to cover the
+  excess and at most five (equal sizes by name): `largest entries: name (N chars), ...`; the same entries are
+  `listing.largest` (`name`, `chars`) in the JSON report, followed by how many of the excess characters they account
+  for (`covered` of `excess`). When five entries do not cover the excess, the rest is still over the cap: `covered` says
+  by how much. `top3_covered` and `top5_covered` are what the three and the five largest entries cover (at most `excess`), and `top3_share` and `top5_share` the same as a share of `excess`; the warning prints both.
+  For example, a catalog of one skill `accents` with the description `Use when checking café prices.` lists
+  `accents: Use when checking café prices.`, 39 characters: `--listing-budget 40` and `39` are silent, and
+  `--listing-budget 38` prints `warn listing-over-budget: the skill listing is 39 characters, over the
+  --listing-budget of 38; largest entries: accents (39 chars) (together 1 of the 1 characters over the cap; the three largest cover 1 (100.0%), the five 1 (100.0%))` and still exits 0
+  (1 with `--strict`), with or without `--per-skill`.
 - A `SKILL.md` inside another skill's directory is marked with `nested_in`
   (the enclosing skill's path) in JSON and with a `note` in text. It is counted
   by default; `--skip-nested` leaves it out of the scan.
@@ -704,7 +744,8 @@ Exploration tasks are YAML files that ask where something is, and are scored
 against a source tree. The two roots are separate because the question and the
 code being searched normally live in different checkouts — `--tasks-root` is
 the YAML directory, `--repo-root` the tree a task is scored against when its
-own YAML omits `repo_root:`.
+own YAML omits `repo_root:`. The YAML files are found under `--tasks-root` at any depth; a directory
+there that cannot be listed is an input error (exit 2), not a smaller task set.
 
 ```console
 $ python cli.py eval tasks list --format localization --tasks-root C:/Users/Public/content-repo/explore_tasks

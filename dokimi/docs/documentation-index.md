@@ -25,7 +25,7 @@ code.
 
 ## Feature catalog
 
-The [feature tree](features/README.md) links to all 39 cards, grouped by the question they answer. Availability and limitations live in the owning cards.
+The [feature tree](features/README.md) links to the illustrated feature cards, grouped by the question they answer. Availability and limitations live in the owning cards.
 
 - [Will the agent use it?](features/discovery.md)
 - [Which parts of a skill matter?](features/skills.md)
@@ -68,7 +68,12 @@ The [feature tree](features/README.md) links to all 39 cards, grouped by the que
   every artifact under `results/` (or `DOKIMI_RUNS_DIR`), one run's together,
   and counts what it skipped, `cli.py runs show` checks one against its schema
   or lists one run, `cli.py runs rm` and `cli.py runs gc --older-than` remove
-  runs. No LLM call.
+  runs, `cli.py runs baseline save|list|rm` names a run (`--expect-previous`
+  for a compare-and-swap). No LLM call.
+- [run-directories.md](run-directories.md) — a run's own directory: `run.json`,
+  its plan, its result and its artifacts together, and what a stopped run
+  (signal, Ctrl-C, spend cap) still leaves: `run.json` says `incomplete`, and a
+  run with a plan has its result. No command writes one yet.
 - [opportunities.md](opportunities.md) — `cli.py report opportunities` ranks stored
   novelty, static repository, catalog evaluation, judge-validity and llms.txt findings
   into one queue of fixes with execution prompts. No LLM call.
@@ -89,6 +94,7 @@ The [feature tree](features/README.md) links to all 39 cards, grouped by the que
 - [coding-harnesses.md](coding-harnesses.md) — run executable coding tasks
   through Codex, Claude Code, or terminal-bench/Harbor harnesses and compare
   verifier pass rate against a baseline.
+- [Delivery contracts and AX replay](delivery.md) — validate a binary-only RC and compare saved source snapshots.
 - [product-experiment-replay.md](product-experiment-replay.md) — replay a frozen product experiment and its verifier evidence
 - [knowledge-runs.md](knowledge-runs.md) — ask one question set of one agent
   or model with no docs injected and grade it (`arms run --arm baseline`,
@@ -96,7 +102,7 @@ The [feature tree](features/README.md) links to all 39 cards, grouped by the que
 - [answer-formats.md](answer-formats.md) — run Inspect AI, OpenAI evals,
   skill-creator and promptfoo answer-only sets on the answers track
 - [subscription-backends.md](subscription-backends.md) — run the Q&A track through a
-  logged-in coding-agent CLI (`--provider claude-cli`) instead of an API key
+  logged-in coding-agent CLI (`--model claude-cli/<model>`) instead of an API key
 - [context-window.md](context-window.md) — read a run's context window from
   its Claude Code trace with `cli.py trace inspect`: start-up load, growth,
   compactions, tool-result weight. No LLM call.
@@ -128,6 +134,9 @@ The [feature tree](features/README.md) links to all 39 cards, grouped by the que
   order, one artifact and one model: can it be selected, what will measuring cost, triage,
   extract once and probe per model, read the span view, shorten, re-measure. Says at each
   step what the number refuses to claim.
+- [skill-sensitivity.md](skill-sensitivity.md) — which sentence of a description moves
+  selection: a one-sentence ablation proxy with a paired interval, and the harness check
+  that settles it.
 - [skill-novelty-evidence.md](skill-novelty-evidence.md) — the 33-skill study
   the novelty numbers come from: method, K0 per model, the 2×2, need-graph
   statistics, content categories, shortening with measured behaviour, and the
@@ -148,6 +157,9 @@ The [feature tree](features/README.md) links to all 39 cards, grouped by the que
   harness profiles, and the guidance reach probe; and how to run its task
   self-check, agent runs, report and arm comparison (`eval check`,
   `repo run`, `repo report`, `repo compare`). Tasks and graders stay in the scanned repository.
+- [llms-txt.md](llms-txt.md) — prototype: `docs llms-txt`, the static check of a docs
+  site's `llms.txt` index, its checks, output and exit code.
+- [pr-command.md](pr-command.md) — implemented: a `/dokimi run` pull request comment from a writer runs the checks and keeps one `dokimi report opportunities` comment (`actions/pr-command`, `actions/opportunities-comment`).
 - [reach-matrix.md](reach-matrix.md) — the reach conformance suite: fixture
   repositories, what each harness's vendor documentation says they load, the
   `scripts/reach_conformance.py` run and merge that produce the agent × version

@@ -5,11 +5,13 @@
 
 from __future__ import annotations
 
+import gc
 import json
 import os
 import sys
 from pathlib import Path
 
+import mypy.build
 import mypy.version
 import pytest
 
@@ -19,7 +21,7 @@ PINNED = mypy.version.__version__
 
 
 def _task(**over) -> dict:
-    task = {"id": "typed", "grader": "dokimi:typecheck", "version": PINNED, "paths": ["pkg/api.py"]}
+    task = {"id": "typed", "grader": "dokimi:typecheck", "mypy_version": PINNED, "paths": ["pkg/api.py"]}
     task.update(over)
     return task
 
@@ -39,20 +41,36 @@ CLEAN = "def add(a: int, b: int) -> int:\n    return a + b\n"
 WRONG = "def add(a: int, b: int) -> int:\n    return f'{a}{b}'\n"
 
 
+def _grade_each(tmp_path: Path, stem: str, sources: list[str]) -> dict:
+    """One grade over ``pkg/<stem><i>.py`` per source, all listed: mypy's verdicts and markers are per file."""
+    files = {f"pkg/{stem}{i}.py": source for i, source in enumerate(sources)}
+    task = _task(paths=list(files))
+    return typecheck.grade(task, tmp_path, "", _run(tmp_path, {"pkg/__init__.py": "", **files}, task))
+
+
 def test_listed_file_that_type_checks_passes(tmp_path):
     run = _run(tmp_path, {"pkg/__init__.py": "", "pkg/api.py": CLEAN}, _task())
-    result = typecheck.grade(_task(), tmp_path, "", run)
+    # mypy's main raises the process-wide recursion limit and sets gc.set_threshold(200000, ...); in-process,
+    # both leaked into later code, and a long-lived grader piled up mypy's cycles for one long pause
+    limit, thresholds = sys.getrecursionlimit(), gc.get_threshold()
+    # values of our own: a state an earlier grade in this process left behind cannot hide a missing restore
+    sys.setrecursionlimit(3456)
+    gc.set_threshold(1234, 5, 6)
+    gc.disable()
+    gc.collect()
+    try:
+        result = typecheck.grade(_task(), tmp_path, "", run)
+        left = (sys.getrecursionlimit(), gc.get_threshold(), gc.isenabled(), gc.collect())
+    finally:
+        sys.setrecursionlimit(limit)
+        gc.set_threshold(*thresholds)
+        gc.enable()
     assert result["pass"] is True
     assert result["n_errors"] == 0
+    assert result["n_suppressions"] == 0
     assert result["tool_version"] == PINNED
-
-
-def test_grading_leaves_the_recursion_limit_as_it_was(tmp_path):
-    # mypy's main raises the process-wide recursion limit; in-process, that leaked into later code.
-    before = sys.getrecursionlimit()
-    run = _run(tmp_path, {"pkg/__init__.py": "", "pkg/api.py": CLEAN}, _task())
-    typecheck.grade(_task(), tmp_path, "", run)
-    assert sys.getrecursionlimit() == before
+    assert left[:3] == (3456, (1234, 5, 6), False)
+    assert left[3] < 1000  # a grade leaves 26k-188k objects in cycles unless it collects them itself
 
 
 def test_listed_file_with_a_type_error_fails_and_names_the_error(tmp_path):
@@ -82,13 +100,13 @@ def test_a_listed_file_that_is_missing_fails_without_running_the_tool(tmp_path):
 
 
 def test_a_pinned_version_other_than_the_image_is_a_grader_error(tmp_path):
-    run = _run(tmp_path, {"pkg/api.py": CLEAN}, _task(version="0.0.1"))
+    run = _run(tmp_path, {"pkg/api.py": CLEAN}, _task(mypy_version="0.0.1"))
     with pytest.raises(ValueError, match="pins 0.0.1"):
-        typecheck.grade(_task(version="0.0.1"), tmp_path, "", run)
+        typecheck.grade(_task(mypy_version="0.0.1"), tmp_path, "", run)
 
 
 def test_the_entry_point_turns_a_grader_error_into_pass_none_with_errors(tmp_path):
-    run = _run(tmp_path, {"pkg/api.py": CLEAN}, _task(version="0.0.1"))
+    run = _run(tmp_path, {"pkg/api.py": CLEAN}, _task(mypy_version="0.0.1"))
     out = main.grade("typecheck", tmp_path, run)
     assert out["pass"] is None
     assert out["errors"] and "pins 0.0.1" in out["errors"][0]
@@ -106,8 +124,11 @@ def test_the_entry_point_writes_the_metrics_that_the_gate_reads(tmp_path):
 
 @pytest.mark.parametrize("over", [
     {"tool": "basedpyright"},
-    {"version": ""},
-    {"version": None},
+    {"mypy_version": ""},
+    {"mypy_version": None},
+    {"mypy_version": "", "version": PINNED},
+    {"mypy_version": 2},
+    {"mypy_version": " \t"},
     {"paths": []},
     {"paths": ["/etc/passwd"]},
     {"paths": ["../outside.py"]},
@@ -125,10 +146,31 @@ def test_task_problems_accept_a_well_formed_task():
     assert typecheck.task_problems(_task()) == []
 
 
+def test_a_legacy_task_pins_through_version_and_warns(tmp_path, capsys):
+    # tasks written before mypy_version: version is the pin, and the grade notes the deprecation on stderr
+    legacy = {"id": "typed", "grader": "dokimi:typecheck", "version": PINNED, "paths": ["pkg/api.py"]}
+    assert typecheck.task_problems(legacy) == []
+    run = _run(tmp_path, {"pkg/api.py": CLEAN}, legacy)
+    assert typecheck.grade(legacy, tmp_path, "", run)["pass"] is True
+    assert "deprecated" in capsys.readouterr().err
+    run = _run(tmp_path, {"pkg/api.py": CLEAN}, _task())
+    typecheck.grade(_task(), tmp_path, "", run)
+    assert "deprecated" not in capsys.readouterr().err
+
+
+def test_a_revision_in_version_does_not_stand_in_for_the_pin():
+    # a task that revises its checks keeps the pin in mypy_version: its integer version is no pin at all
+    assert typecheck.task_problems(_task(version=3)) == []
+    assert typecheck.pinned_mypy(_task(version=3)) == PINNED
+    without_pin = {"id": "typed", "grader": "dokimi:typecheck", "version": 3, "paths": ["pkg/api.py"]}
+    (problem,) = typecheck.task_problems(without_pin)
+    assert "mypy_version must be the pinned mypy version" in problem
+
+
 def test_the_manifest_checks_the_task_fields_at_parse_time():
     from dokimi.repos.manifest import _builtin_problems
 
-    raw = _task(version="")
+    raw = _task(mypy_version="")
     assert _builtin_problems(None, "tasks/typed", raw, "typecheck")
     assert _builtin_problems(None, "tasks/typed", _task(), "typecheck") == []
 
@@ -478,17 +520,14 @@ def test_a_typecheck_task_without_reference_runs_no_oracle_step(tmp_path):
     assert selfcheck._oracle_applies(Task("t", {}, bare)) is True
 
 
-@pytest.mark.parametrize("source", [
-    "def add(a: int, b: int) -> int:\n    return f'{a}{b}'  # type: ignore\n",
-    "# mypy: ignore-errors\n" + WRONG,
-    "# mypy: disable-error-code=return-value\n" + WRONG,
-])
-def test_a_suppression_in_a_listed_file_fails_the_grade(tmp_path, source):
+def test_a_suppression_in_a_listed_file_fails_the_grade(tmp_path):
     # the agent must fix the code, not hide the error: a listed file with a suppression never passes
-    run = _run(tmp_path, {"pkg/__init__.py": "", "pkg/api.py": source}, _task())
-    result = typecheck.grade(_task(), tmp_path, "", run)
+    result = _grade_each(tmp_path, "s", ["def add(a: int, b: int) -> int:\n    return f'{a}{b}'  # type: ignore\n",
+                                         "# mypy: ignore-errors\n" + WRONG,
+                                         "# mypy: disable-error-code=return-value\n" + WRONG])
     assert result["pass"] is False
-    assert result["n_suppressions"] == 1
+    assert result["errors"] == [f"pkg/s{i}.py:{line}: mypy is silenced here (fix the code instead)"
+                                for i, line in enumerate([2, 1, 1])]  # one suppression a file
 
 
 def test_a_stub_in_the_workspace_that_hides_a_module_fails_the_grade(tmp_path):
@@ -510,36 +549,49 @@ def test_an_error_in_an_unannotated_function_still_fails_the_grade(tmp_path):
     assert result["n_errors"] == 1
 
 
-@pytest.mark.parametrize("source", [
-    "from typing import no_type_check\n\n@no_type_check\n" + WRONG,
-    "import typing\n\n@typing.no_type_check\n" + WRONG,
-    "from typing import no_type_check as ok\n\n@ok\n" + WRONG,
-    "from typing import no_type_check\n\n@no_type_check\ndef add(:\n    return 1\n",  # not tokenizable: by line
-])
-def test_no_type_check_in_a_listed_file_is_a_suppression(tmp_path, source):
+def test_no_type_check_in_a_listed_file_is_a_suppression(tmp_path):
     # mypy skips a function under @no_type_check: the error is hidden, not fixed
+    result = _grade_each(tmp_path, "n", ["from typing import no_type_check\n\n@no_type_check\n" + WRONG,
+                                         "import typing\n\n@typing.no_type_check\n" + WRONG,
+                                         "from typing import no_type_check as ok\n\n@ok\n" + WRONG])
+    assert result["pass"] is False
+    # each line that names no_type_check as code: the import and the decorator, or only the one that does
+    assert result["errors"] == [f"pkg/{where}: mypy is silenced here (fix the code instead)"
+                                for where in ("n0.py:1", "n0.py:3", "n1.py:3", "n2.py:1")]
+
+
+def test_no_type_check_in_a_listed_file_that_does_not_tokenize_is_a_suppression(tmp_path, monkeypatch):
+    # not tokenizable: found by line; its own grade, since the syntax error stops mypy for every file
+    source = "from typing import no_type_check\n\n@no_type_check\ndef add(:\n    return 1\n"
     run = _run(tmp_path, {"pkg/__init__.py": "", "pkg/api.py": source}, _task())
+    # as the first build of a process: mypy disables gc there, and a blocking error left it off
+    monkeypatch.setattr(mypy.build, "initial_gc_freeze_done", False)
     result = typecheck.grade(_task(), tmp_path, "", run)
     assert result["pass"] is False
     assert result["n_suppressions"] >= 1
+    assert gc.isenabled() is True
 
 
-@pytest.mark.parametrize("head", [
-    "from typing import TYPE_CHECKING\n\nif not TYPE_CHECKING:\n",
-    "import typing\n\nif not typing.TYPE_CHECKING:\n",
-    "MYPY = False\nif not MYPY:\n",
-    "from typing import TYPE_CHECKING\n\nif TYPE_CHECKING:\n    pass\nelse:\n",
-    "from typing import TYPE_CHECKING\n\nif len('a'):\n    pass\nelif not TYPE_CHECKING:\n",
-    "from typing import TYPE_CHECKING\n\nif TYPE_CHECKING or len('a'):\n    pass\nelse:\n",
-    "from typing import TYPE_CHECKING\n\nif len('a') or TYPE_CHECKING:\n    pass\nelse:\n",
-    "from typing import TYPE_CHECKING\n\nif not TYPE_CHECKING and len('a'):\n",
-    "from typing import TYPE_CHECKING\n\nif not not TYPE_CHECKING:\n    pass\nelse:\n",
-])
-def test_a_branch_mypy_never_checks_is_a_suppression(tmp_path, head):
-    # mypy takes TYPE_CHECKING as true: the bad line under it grades clean unless the guard is counted
-    run = _run(tmp_path, {"pkg/__init__.py": "", "pkg/api.py": head + "    x: int = 'a'\n"}, _task())
-    result = typecheck.grade(_task(), tmp_path, "", run)
-    assert (result["pass"], result["n_errors"], result["n_suppressions"]) == (False, 0, 1)
+UNCHECKED_HEADS = [  # a guard mypy never takes, and the line of the guard that is named
+    ("from typing import TYPE_CHECKING\n\nif not TYPE_CHECKING:\n", 3),
+    ("import typing\n\nif not typing.TYPE_CHECKING:\n", 3),
+    ("MYPY = False\nif not MYPY:\n", 2),
+    ("from typing import TYPE_CHECKING\n\nif TYPE_CHECKING:\n    pass\nelse:\n", 3),
+    ("from typing import TYPE_CHECKING\n\nif len('a'):\n    pass\nelif not TYPE_CHECKING:\n", 5),
+    ("from typing import TYPE_CHECKING\n\nif TYPE_CHECKING or len('a'):\n    pass\nelse:\n", 3),
+    ("from typing import TYPE_CHECKING\n\nif len('a') or TYPE_CHECKING:\n    pass\nelse:\n", 3),
+    ("from typing import TYPE_CHECKING\n\nif not TYPE_CHECKING and len('a'):\n", 3),
+    ("from typing import TYPE_CHECKING\n\nif not not TYPE_CHECKING:\n    pass\nelse:\n", 3),
+]
+
+
+def test_a_branch_mypy_never_checks_is_a_suppression(tmp_path):
+    # mypy takes TYPE_CHECKING as true: the bad line under it grades clean unless the guard is counted.
+    # No error from mypy over all files is none in each: it skips every branch, and each guard is named.
+    result = _grade_each(tmp_path, "h", [head + "    x: int = 'a'\n" for head, _ in UNCHECKED_HEADS])
+    assert (result["pass"], result["n_errors"], result["n_suppressions"]) == (False, 0, len(UNCHECKED_HEADS))
+    assert result["errors"] == [f"pkg/h{i}.py:{line}: mypy is silenced here (fix the code instead)"
+                                for i, (_, line) in enumerate(UNCHECKED_HEADS)]
 
 
 @pytest.mark.parametrize("text", [
@@ -554,14 +606,8 @@ def test_unchecked_finds_no_branch_in_a_plain_type_checking_import(text):
     assert typecheck._unchecked(text) == []
 
 
-def test_no_type_check_in_a_string_is_not_a_suppression(tmp_path):
-    run = _run(tmp_path, {"pkg/__init__.py": "", "pkg/api.py": 'NOTE = "no_type_check"\n' + CLEAN}, _task())
-    assert typecheck.grade(_task(), tmp_path, "", run)["pass"] is True
-
-
 @pytest.mark.parametrize("shadow", [
     {"json.py": "from typing import Any\n\ndef __getattr__(name: str) -> Any: ...\n"},
-    {"json.py": "def nosuch() -> None: ...\n"},
     {"json/__init__.py": "def nosuch() -> None: ...\n"},
 ])
 def test_a_workspace_module_named_as_a_standard_library_one_fails_the_grade(tmp_path, shadow):
@@ -573,12 +619,10 @@ def test_a_workspace_module_named_as_a_standard_library_one_fails_the_grade(tmp_
     assert result["n_suppressions"] == 1
 
 
-@pytest.mark.parametrize("shadow", [
-    {"mypy.py": "def __getattr__(name: str) -> int: ...\n"},
-    {"mypy/__init__.py": "def __getattr__(name: str) -> int: ...\n"},
-])
-def test_a_workspace_module_named_as_an_installed_package_fails_the_grade(tmp_path, shadow):
-    # mypy is in the image's site-packages: a workspace mypy.py would stand in for it, as json.py does for json
+def test_a_workspace_module_named_as_an_installed_package_fails_the_grade(tmp_path):
+    # mypy is in the image's site-packages: a workspace mypy/ would stand in for it, as json.py does for json
+    # (a top-level mypy.py is the path the yaml.py test below takes)
+    shadow = {"mypy/__init__.py": "def __getattr__(name: str) -> int: ...\n"}
     run = _run(tmp_path, {"pkg/__init__.py": "", "pkg/api.py": "import mypy\n\nprint(mypy.nosuch)\n", **shadow},
                _task())
     result = typecheck.grade(_task(), tmp_path, "", run)
@@ -673,22 +717,14 @@ def test_a_standard_library_name_on_a_source_root_fails_the_grade(tmp_path):
     assert "src/json.py: mypy is silenced here (fix the code instead)" in result["errors"]
 
 
-def test_a_clean_listed_file_has_no_suppressions(tmp_path):
-    run = _run(tmp_path, {"pkg/__init__.py": "", "pkg/api.py": CLEAN}, _task())
-    result = typecheck.grade(_task(), tmp_path, "", run)
-    assert result["pass"] is True
-    assert result["n_suppressions"] == 0
-
-
-@pytest.mark.parametrize("source", [
-    'MESSAGE = "# type: ignore"\n' + CLEAN,
-    '"""Show the marker:\n\n    # mypy: ignore-errors\n    x = 1  # type: ignore\n"""\n' + CLEAN,
-])
-def test_a_marker_inside_a_string_is_not_a_suppression(tmp_path, source):
+def test_a_marker_inside_a_string_is_not_a_suppression(tmp_path):
     # mypy reads comments only: the text of a string or a docstring that shows a marker silences nothing
-    run = _run(tmp_path, {"pkg/__init__.py": "", "pkg/api.py": source}, _task())
-    result = typecheck.grade(_task(), tmp_path, "", run)
-    assert result["pass"] is True
+    result = _grade_each(tmp_path, "m", ['MESSAGE = "# type: ignore"\n' + CLEAN,
+                                         '"""Show the marker:\n\n    # mypy: ignore-errors\n    x = 1  # type: ignore\n"""\n'
+                                         + CLEAN,
+                                         'NOTE = "no_type_check"\n' + CLEAN])
+    assert result["pass"] is True  # in each file
+    assert result["n_errors"] == 0
     assert result["n_suppressions"] == 0
 
 
@@ -802,3 +838,58 @@ def test_a_dot_directory_with_a_listed_file_is_still_read(tmp_path):
     os.symlink(tmp_path, run / "workspace" / ".tools" / "out")
     with pytest.raises(ValueError, match="outside the workspace"):
         typecheck.grade(task, tmp_path, "", run)
+
+
+_NOT_ROOT = pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="root lists a mode 111 directory")
+
+
+@_NOT_ROOT
+def test_a_workspace_directory_that_cannot_be_listed_is_a_grading_error_not_a_smaller_workspace(tmp_path):
+    """#1362: _reachable raises for an unlistable workspace directory; main.grade reports a run not graded."""
+    run = _run(tmp_path, {"pkg/__init__.py": "", "pkg/api.py": CLEAN, "sub/json.pyi": ""}, _task())
+    assert typecheck.grade(_task(), tmp_path, "", run)["n_suppressions"] == 1
+    (run / "workspace" / "sub").chmod(0o111)
+    try:
+        with pytest.raises(PermissionError, match="sub"):
+            typecheck.grade(_task(), tmp_path, "", run)
+        graded = main.grade("typecheck", tmp_path, run)
+    finally:
+        (run / "workspace" / "sub").chmod(0o700)
+    assert graded["pass"] is None and graded["errors"][0].startswith("PermissionError: ")
+
+
+@_NOT_ROOT
+def test_a_dot_directory_that_cannot_be_listed_is_not_walked_so_it_does_not_fail_the_grade(tmp_path):
+    """#1362: the pruned dot directories stay out of the walk, so an unlistable .venv raises nothing."""
+    run = _run(tmp_path, {"pkg/__init__.py": "", "pkg/api.py": CLEAN, ".venv/lib/x.pyi": ""}, _task())
+    (run / "workspace" / ".venv").chmod(0o111)
+    try:
+        result = typecheck.grade(_task(), tmp_path, "", run)
+    finally:
+        (run / "workspace" / ".venv").chmod(0o700)
+    assert result["pass"] is True and result["n_suppressions"] == 0
+
+
+@_NOT_ROOT
+@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link needs privileges on Windows")
+def test_the_oracle_refuses_a_reference_directory_that_cannot_be_listed_as_a_value_error(tmp_path):
+    """#1362: the oracle's ValueError of the reference/ paragraph of docs/repo-evaluation-contract.md, for a link and for a directory it cannot list."""
+    task_dir = tmp_path / "task"
+    (task_dir / "reference" / "sub").mkdir(parents=True)
+    (task_dir / "reference" / "sub" / "f.py").write_text(CLEAN, encoding="utf-8")
+    os.symlink("f.py", task_dir / "reference" / "sub" / "link")
+    run = _run(tmp_path, {"pkg/api.py": WRONG}, _task())
+    with pytest.raises(ValueError, match="reference/sub/link is a symbolic link"):
+        typecheck.oracle(_task(), task_dir, run)
+    (task_dir / "reference" / "sub").chmod(0o111)
+    try:
+        with pytest.raises(ValueError, match="reference/sub cannot be listed: Permission denied"):
+            main.oracle("typecheck", task_dir, run)
+    finally:
+        (task_dir / "reference" / "sub").chmod(0o700)
+    (task_dir / "reference").chmod(0o111)
+    try:
+        with pytest.raises(ValueError, match=r"^reference cannot be listed: Permission denied"):
+            typecheck.oracle(_task(), task_dir, run)
+    finally:
+        (task_dir / "reference").chmod(0o700)

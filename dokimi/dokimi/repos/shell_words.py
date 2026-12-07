@@ -1,21 +1,27 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""A shell command's words, for :func:`~dokimi.repos.shell_walk.shell_reads`: the command word past what comes before
-it (``NAME=value``, a redirection, ``builtin``, ``command``, ``time``, ``env``), whether it runs a directory builtin, and
-the ``case ... esac`` a part opens or closes."""
+"""Shell command words and literal shell invocation arguments. For :func:`~dokimi.repos.shell_walk.shell_reads`:
+the command word past ``NAME=value``, a redirection and wrappers, whether it runs a directory builtin, and
+the ``case ... esac`` a part opens or closes. It is also the one home of the shell name rules the probes, the choices and the
+search read (``PYTHON``, ``PIP``, ``ASSIGN``, ``DOTTED``, and the two program names)."""
 
 from __future__ import annotations
 
 import posixpath
 import re
 import shlex
-from collections.abc import Collection
+from collections.abc import Collection, Iterator, Sequence
 
+from .shell_option_names import BASH_SET_OPTIONS, BASH_SHOPT_OPTIONS, SH_SET_OPTIONS, ZSH_OPTIONS
 from .shell_split import substitution_end
 
 _SYSTEM_BIN = {"/bin", "/usr/bin", "/usr/local/bin"}
-_ASSIGN = re.compile(r"[A-Za-z_]\w*\+?=")  # a NAME=value or NAME+=value word: a variable set for the command that follows
+# The shell names the probes, the choices, the search and the walk read; each rule has one home, here.
+PYTHON = re.compile(r"python\d*(?:\.\d+)?|py|pypy\d*")  # an interpreter: ``python3.12``, the Windows launcher ``py``, ``pypy3``
+PIP = re.compile(r"pip\d*(?:\.\d+)?")
+ASSIGN = re.compile(r"[A-Za-z_]\w*\+?=")  # a NAME=value or NAME+=value word: a variable set for the command that follows
+DOTTED = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*")  # a dotted name: ``os.path``, ``scipy.linalg``
 # a redirection word (``>``, ``2>err``, ``</dev/null``, ``&>>log``, ``{fd}>x``): group 1 is its attached target, if any
 _REDIRECT = re.compile(r"(?:\d+|&|\{\w+\})?(?:>[>|&]?|<(?:<<?|[&>])?)(.*)", re.S)
 _KEYWORDS = {"if", "then", "else", "elif", "do", "while", "until", "!"}
@@ -121,7 +127,7 @@ def _walk(lead: str, base: list[str], lock: int, target: str, physical: bool) ->
 def _runs_dir(outer: str, dirs: Collection[str] = _DIRS, functions: Collection[str] = ()) -> bool:
     """Whether a part's text, or its outer text (:class:`~dokimi.repos.shell_split.Part`), runs a directory builtin, as
     ``cd $(...)`` and ``X="a b" cd "$D"`` do, or may (:func:`_may_run_dir`), but for a virtualenv's activate
-    (``source .venv/bin/activate > /dev/null``: :func:`_activates`); a subshell ``(cd x; ...)`` has no such
+    (``source .venv/bin/activate > /dev/null``: :func:`activates_virtualenv`); a subshell ``(cd x; ...)`` has no such
     text, so it changes nothing outside itself. Text shlex cannot split is read word by word (:func:`_unquoted`): its
     command word counts, and when a quote up to it does not close (``X="a b c" cd``), any builtin's name in it counts.
     ``dirs`` are those names: ``_DIRS``, and the script's functions that name one (``f > log`` of ``f() { cd x; }``);
@@ -142,7 +148,7 @@ def _runs_dir(outer: str, dirs: Collection[str] = _DIRS, functions: Collection[s
         return False
     if told is not None and not all(told[:len(words) - len(rest) + at + 1]):
         return any(w in dirs for w in words)
-    return not via_env and rest[at] in dirs and not _activates(rest[at], rest[at + 1:], literal=True)
+    return not via_env and rest[at] in dirs and not activates_virtualenv(rest[at], rest[at + 1:], literal=True)
 
 
 def _may_run_dir(words: list[str], timed: bool) -> bool:
@@ -194,7 +200,7 @@ def _past_redirections(words: list[str], at: int, assignments: bool = True) -> i
     """The index of the first word of ``words`` from ``at`` on that is neither a redirection (``> log``, ``2>err``,
     which is no command word) nor, when ``assignments``, ``NAME=value``."""
     while at < len(words):
-        if assignments and _ASSIGN.match(words[at]):
+        if assignments and ASSIGN.match(words[at]):
             at += 1
         elif m := _REDIRECT.fullmatch(words[at]):
             at += 1 if m.group(1) else 2  # its target is attached, or the next word
@@ -213,10 +219,16 @@ def _prefix_runs_dir(words: list[str], timed: bool) -> bool:
     return at < len(words) and words[at] in _DIRS
 
 
-def _program(word: str) -> str:
+def system_program(word: str) -> str:
     """The program a word names when it is a bare name or a system path (``env``, ``/usr/bin/env``); ``""`` for a
     path elsewhere (``./env``), which is some program of the repository, not the one the system has."""
     return posixpath.basename(word) if posixpath.dirname(word) in ("", *_SYSTEM_BIN) else ""
+
+
+def program_name(word: str) -> str:
+    """A program's name as the shell or PowerShell finds it: no directory, no ``.exe``, no case."""
+    name = posixpath.basename(word.replace("\\", "/")).casefold()
+    return name[:-4] if name.endswith(".exe") else name
 
 
 def _unquoted(words: list[str]) -> list[str]:
@@ -258,7 +270,7 @@ def _command_words(words: list[str], timed: bool, functions: Collection[str] = (
     :func:`_unquoted`'s for a part shlex does not split."""
     via_env = chdir = bypassed = child = False
     while words:
-        if _ASSIGN.match(words[0]) or _REDIRECT.fullmatch(words[0]):
+        if ASSIGN.match(words[0]) or _REDIRECT.fullmatch(words[0]):
             words = words[_past_redirections(words, 0):]
         elif words[0] in functions and not bypassed and not (timed and words[0] == "time"):
             break  # the function runs, whatever its name wraps
@@ -266,11 +278,11 @@ def _command_words(words: list[str], timed: bool, functions: Collection[str] = (
             words, bypassed = words[1:], words[0] != "time"
         elif timed and words[0] == "time" and (at := _past_time(words)):
             words = words[at:]
-        elif not timed and _program(words[0]) == "time":
+        elif not timed and system_program(words[0]) == "time":
             return words[1:], True, chdir, True  # a child runs the next word as a program (``X=1`` too): no builtin moves here
         elif not child and _runs_program(words):
             words, via_env, bypassed = words[1:], True, True
-        elif _program(words[0]) == "env":
+        elif system_program(words[0]) == "env":
             words, moves = _past_env(words[1:])
             via_env, bypassed, chdir, child = True, True, chdir or moves, True
         else:
@@ -283,7 +295,7 @@ def _command_words(words: list[str], timed: bool, functions: Collection[str] = (
 def _past_env(words: list[str]) -> tuple[list[str], bool]:
     """The words after ``env`` past its options and assignments, and whether an option changes directory (``-C``)."""
     chdir = False
-    while words and (words[0].startswith("-") or _ASSIGN.match(words[0])):
+    while words and (words[0].startswith("-") or ASSIGN.match(words[0])):
         opt = words[0]
         chdir |= opt.startswith(("-C", "--chdir"))
         words = words[2:] if opt in ("-C", "-u", "--chdir", "--unset") else words[1:]  # these take the next word as a value
@@ -295,7 +307,7 @@ def _runs_program(words: list[str]) -> bool:
     program, never as the shell function of that name; not before an option (``command -v``), ``NAME=value``, a
     redirection or another prefix, which stay as they are (a directory builtin after it: :func:`_prefix_runs_dir`)."""
     return words[0] == "command" and len(words) > 1 and not (
-        words[1].startswith("-") or _ASSIGN.match(words[1]) or _REDIRECT.fullmatch(words[1]) or words[1] in _PREFIXES)
+        words[1].startswith("-") or ASSIGN.match(words[1]) or _REDIRECT.fullmatch(words[1]) or words[1] in _PREFIXES)
 
 
 def _past_time(words: list[str]) -> int:
@@ -308,7 +320,7 @@ def _past_time(words: list[str]) -> int:
     return 0 if any(i is not None and i < len(words) and words[i] in _DIRS for i in (at, loose)) else at
 
 
-def _activates(name: str, args: list[str], literal: bool = False) -> bool:
+def activates_virtualenv(name: str, args: list[str], literal: bool = False) -> bool:
     """Whether ``name`` and its unquoted ``args`` are ``source`` or ``.`` of a virtualenv's activate script and nothing
     more but redirections (``> /dev/null``): one operand whose last two components are ``bin/activate``
     (``.venv/bin/activate``, ``"/opt/v/bin/activate"``); ``literal``: one with no expansion (not ``$V/bin/activate``), for
@@ -336,10 +348,10 @@ def _is_cd(part: str) -> bool:
 
 
 def _is_activate(part: str) -> bool:
-    """Whether ``part`` sources a virtualenv's activate script (:func:`_activates`), past what the walker skips; a
+    """Whether ``part`` sources a virtualenv's activate script (:func:`activates_virtualenv`), past what the walker skips; a
     quoted operand is one word (``source 'my env/bin/activate'``), as the walker reads it."""
     words, via_env, _, _ = _command_words(_split(part), _time_keyword(part))
-    return not via_env and bool(words) and _activates(words[0], words[1:])
+    return not via_env and bool(words) and activates_virtualenv(words[0], words[1:])
 
 
 def _split(part: str) -> list[str]:
@@ -353,11 +365,11 @@ def _split(part: str) -> list[str]:
 
 def _loses(name: str, words: list[str], conditional: bool, timed: bool, via_env: bool = False) -> bool:
     """Whether the followed command ``words``, run as ``name``, leaves the directory not known: a ``pushd``, ``popd``,
-    ``eval``, ``source`` or ``.`` (not of an activate script, :func:`_activates`), a ``cd`` that may not run
+    ``eval``, ``source`` or ``.`` (not of an activate script, :func:`activates_virtualenv`), a ``cd`` that may not run
     (``conditional``), or a part not fully followed (:func:`_may_run_dir`), but for one a child runs (``via_env``:
     ``env command -p cd sub`` runs a program, so it moves no shell)."""
     if name in _DIR_LOST:
-        return not _activates(name, words[1:])
+        return not activates_virtualenv(name, words[1:])
     return (conditional and name == "cd") or (not via_env and _may_run_dir(words, timed))
 
 
@@ -395,3 +407,92 @@ def _case_closes(text: str) -> bool:
     while tokens[:1] and tokens[0] in _LEAD:
         tokens = tokens[1:]
     return tokens[:1] == ["esac"]
+
+
+_SHELL_SHORT_FLAGS = re.compile(r"[-+][abcefhiklmnoprstuvxBCDEHOPT]+")
+_ZSH_SHORT_FLAGS = re.compile(r"[-+]([abcefhiklmnprstuvxBCDEHOPTX]*)(?:o(.*))?")
+_SHELL_LONG_FLAGS = {"--login", "--noprofile", "--norc", "--posix", "--restricted", "--verbose"}
+_SHELL_STARTUP_OPTIONS = {"bash": BASH_SET_OPTIONS, "sh": SH_SET_OPTIONS}
+
+
+def _shell_flags(arg: str, options: Iterator[str], noexec: bool, set_options: frozenset[str]) -> bool | None:
+    """The no-execute setting after one short option group, or None if the group stops parsing."""
+    enabled = arg[0] == "-"
+    for flag in arg[1:]:
+        if flag == "n":
+            noexec = enabled
+        elif flag == "D":  # dump strings
+            return None
+        elif flag in ("o", "O"):
+            value = next(options, "")
+            if value not in (set_options if flag == "o" else BASH_SHOPT_OPTIONS):
+                return None
+            if flag == "o" and value == "noexec":
+                noexec = enabled
+    return noexec
+
+
+def _zsh_option_name(name: str) -> str | None:
+    normalized = name.lower().replace("_", "")
+    if normalized in ZSH_OPTIONS or normalized.removeprefix("no") in ZSH_OPTIONS:
+        return normalized
+    return None
+
+
+def _zsh_flags(arg: str, options: Iterator[str]) -> tuple[str, str] | None:
+    """The short flags and optional named option, or None for an invalid option."""
+    if arg.startswith("--"):
+        flags, name = "", arg[2:]
+    else:
+        match = _ZSH_SHORT_FLAGS.fullmatch(arg)
+        if match is None:
+            return None
+        flags, name = match.groups()
+        if name is None:
+            return flags, ""
+        if not name:
+            name = next(options, "")
+    normalized = _zsh_option_name(name)
+    return (flags, normalized) if normalized is not None else None
+
+
+def _zsh_script(args: Sequence[str]) -> str | None:
+    use_command = noexec = False
+    options = iter(args)
+    for arg in options:
+        if arg in ("-", "--"):
+            return next(options, None) if use_command and not noexec else None
+        if not arg.startswith(("-", "+")):
+            return arg if use_command and not noexec else None
+        if (group := _zsh_flags(arg, options)) is None:
+            return None
+        flags, name = group
+        enabled = arg[0] == "-"
+        use_command |= "c" in flags
+        if name in {"exec", "noexec"} or "n" in flags:
+            noexec = enabled != (name == "exec")
+    return None
+
+
+def literal_shell_script(name: str, args: Sequence[str]) -> str | None:
+    """The command string of a literal shell invocation with ``-c``, past options and before positional arguments."""
+    if name == "zsh":
+        return _zsh_script(args)
+    set_options = _SHELL_STARTUP_OPTIONS.get(name)
+    if set_options is None:
+        return None
+    use_command = noexec = False
+    options = iter(args)
+    for arg in options:
+        if arg in ("-", "--"):
+            return next(options, None) if use_command and not noexec else None
+        if arg in _SHELL_LONG_FLAGS:
+            continue
+        if not _SHELL_SHORT_FLAGS.fullmatch(arg):
+            return arg if use_command and not noexec and not arg.startswith(("-", "+")) else None
+        use_command |= "c" in arg
+        setting = _shell_flags(arg, options, noexec, set_options)
+        if setting is None:
+            return None
+        noexec = setting
+    return None

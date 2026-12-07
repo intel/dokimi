@@ -6,8 +6,9 @@
 It reads envelope keys only (``kind``, ``status``, ``verdict``, ``reason``, ``error``,
 ``subjects``, ``cost``), so a new leaf needs no change here. It computes no verdict: each row
 shows the verdict its document carries, and ``verdict: null`` is report-only. A document that is
-missing, unreadable or of another schema stays a row (``not_run`` or ``invalid``); it is never
-dropped and never shown as a pass. Stdlib only, and no ``GITHUB_*`` variable is read.
+unreadable or of another schema stays a row (``invalid``); it is never dropped and never shown as a
+pass. A missing path stays a ``not_run`` row here, but ``dokimi report summary`` refuses it (exit 2).
+Stdlib only, and no ``GITHUB_*`` variable is read.
 """
 
 from __future__ import annotations
@@ -16,6 +17,8 @@ import json
 import re
 from pathlib import Path
 from typing import Any
+
+from dokimi.dokimi_commit import is_commit
 
 SCHEMA_VERSION = "cli_output.v1"
 SUMMARY_SCHEMA = "report_summary.v1"
@@ -41,11 +44,13 @@ def _row(source: str, state: str, *, kind: str | None = None, status: str | None
 
 def expand_inputs(paths: list[str]) -> list[Path]:
     """Each file as given; a directory becomes its ``*.json`` files, sorted. A missing path, and a directory with no
-    ``*.json`` file, stay as given, to become a ``not_run`` row."""
+    ``*.json`` file, stay as given, to become a ``not_run`` row. Raises OSError for a directory that cannot be listed."""
+    from dokimi.digest_entries import children_matching
+
     out: list[Path] = []
     for raw in paths:
         p = Path(raw)
-        out.extend((sorted(p.glob("*.json")) or [p]) if p.is_dir() else [p])
+        out.extend((children_matching(p, "*.json") or [p]) if p.is_dir() else [p])
     return out
 
 
@@ -122,15 +127,18 @@ def load(path: Path) -> tuple[dict[str, Any], dict[str, Any] | None]:
     row = _row(source, state, kind=doc["kind"], status=doc.get("status"), verdict=verdict, reason=reason,
                cost=cost, subjects=len(doc.get("subjects") or []))
     row["summary"] = _flat(doc.get("summary"))
+    commit = doc["summary"].get("dokimi_commit") if isinstance(doc.get("summary"), dict) else None
+    if is_commit(commit):
+        row["dokimi_commit"] = commit
     return row, doc
 
 
 def _flat(summary: Any, prefix: str = "") -> dict[str, Any]:
-    """The scalar values of a document's ``summary``, nested keys joined by ``.``; ``dokimi_version`` left out."""
+    """The scalar values of a document's ``summary``, nested keys joined by ``.``; ``dokimi_version`` and ``dokimi_commit`` left out."""
     out: dict[str, Any] = {}
     for key, value in (summary.items() if isinstance(summary, dict) else ()):
         name = f"{prefix}{key}"
-        if name == "dokimi_version":
+        if name in ("dokimi_version", "dokimi_commit"):
             continue
         if isinstance(value, dict):
             out.update(_flat(value, name + "."))
@@ -193,8 +201,11 @@ def _cell(value: Any) -> str:
 
 
 def render_markdown(summary: dict[str, Any]) -> str:
-    lines = [f"## dokimi summary: {summary['overall']}", "",
-             "| Check | Source | State | Verdict | Subjects | Spent / cap USD | Summary | Reason |",
+    commits = sorted({c["dokimi_commit"][:12] for c in summary["checks"] if c.get("dokimi_commit")})
+    lines = [f"## dokimi summary: {summary['overall']}", ""]
+    if commits:
+        lines += ["written by dokimi commit " + ", ".join(f"`{c}`" for c in commits), ""]
+    lines += ["| Check | Source | State | Verdict | Subjects | Spent / cap USD | Summary | Reason |",
              "|---|---|---|---|---|---|---|---|"]
     for c in summary["checks"]:
         money = "—" if c["spent_usd"] is None else (
@@ -211,6 +222,7 @@ def render_markdown(summary: dict[str, Any]) -> str:
                 (_cell(s["verdicts"].get(k)) + (f" ({counts[k]} finding{'s' * (counts[k] != 1)})" if counts[k] else ""))
                 if k in s["verdicts"] else "not in run" for k in kinds) + " |")
         listed = [(s["subject"], f) for s in summary["subjects"] for f in s["findings"]]
+        listed.sort(key=lambda sf: {"error": 0, "warn": 1}.get(sf[1].get("level"), 2))
         if listed:
             lines += ["", "| Subject | Check | Level | Location | Code | Message |", "|---|---|---|---|---|---|"]
             for subject, f in listed[:MAX_LISTED]:

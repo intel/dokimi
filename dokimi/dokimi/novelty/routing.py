@@ -23,9 +23,8 @@ Two measurements, reported side by side and never merged into one score:
   which has been observed. Only a run inside the harness can settle that.
 
 The query set must come from outside the artifact. Deriving queries from the artifact's own
-headings lets the artifact define both the problem scope and its own relevance; that mode
-exists for triage, stamps ``queries_self_derived`` into the result, and must not be quoted
-as a routing rate.
+headings lets the artifact define both the problem scope and its own relevance; that mode exists
+for triage, stamps ``queries_self_derived`` into the result, and must not be quoted as a routing rate.
 """
 
 from __future__ import annotations
@@ -43,7 +42,8 @@ from typing import TYPE_CHECKING
 
 from dokimi.external.listing import only_description_too_long
 from dokimi.skills import Skill
-from dokimi.utils import InputError, parse_frontmatter
+from dokimi.frontmatter import parse_frontmatter
+from dokimi.files import InputError, refuse_device
 
 from .catalog_keep import check_keep_copies_under, keep_past_broken_copies, resolve_kept_copies
 from .client import LLMClient, OutputTruncated, SpendCapReached, parse_json_object
@@ -775,11 +775,14 @@ def load_queries(path: str) -> list[str]:
     Blank queries are dropped, so the result can be empty.
 
     Raises:
-        RoutingInputError: The file cannot be read (missing, unreadable or not UTF-8), or
+        RoutingInputError: The file cannot be read (missing, unreadable, a device or not UTF-8), or
             holds something other than a list of strings.
     """
     try:
+        refuse_device(path)  # /dev/zero would be read until memory runs out
         raw = Path(path).read_text(encoding="utf-8-sig")
+    except InputError as exc:
+        raise RoutingInputError(f"cannot read --queries {exc}") from None
     except (OSError, UnicodeDecodeError) as exc:
         raise RoutingInputError(f"cannot read --queries {path}: {exc}") from None
     try:

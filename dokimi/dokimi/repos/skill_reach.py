@@ -72,12 +72,15 @@ import yaml
 
 from dokimi import process
 from dokimi.process_io import joined_pairs
-from dokimi.utils import key_bytes, retry_writable
+from dokimi.digest import key_bytes
+from dokimi.files import retry_writable
 
 from .events import convert
 from .harness_profile import HarnessProfile
+from .login_carry import drop_login
 from .reach import ANCESTOR_GUARD, ReachError, check_ancestors, prose_words
 from .runner import SUPPORT_HOST
+from .sign_in import checked_version
 from .transcript import Transcript
 
 CATALOGUE = Path(__file__).with_name("skill_fixtures.yaml")
@@ -437,7 +440,7 @@ def run_skill_reach(
     check_profile(profile)
     cases, catalogue_sha256 = _cases_and_digest(cases, catalogue, catalogue_sha256)
     cases = _select(cases, only)
-    salt = salt or hashlib.sha256(datetime.now(timezone.utc).isoformat().encode()).hexdigest()[:12]
+    salt = salt or hashlib.sha256(datetime.now(timezone.utc).isoformat().encode(errors="surrogatepass")).hexdigest()[:12]
     base = Path(tempfile.mkdtemp(prefix="skill-reach-", dir=str(work_dir) if work_dir else None)).resolve()
     roots = {"project": base / "ws", "home": base / "home", "config": base / "cfg"}
     try:
@@ -450,17 +453,18 @@ def run_skill_reach(
         for scenario_cwd in {c.cwd for c in cases if c.cwd}:
             (roots["project"] / scenario_cwd).mkdir(parents=True, exist_ok=True)
         _git_init(roots["project"])
-        version = profile.version(child_env(profile, base / "cfg-version", roots["home"]), bin_path)
+        version = checked_version(profile, child_env(profile, base / "cfg-version", roots["home"]), model, bin_path,
+                                  timeout_s, config_dir=base / "cfg-version", cwd=roots["project"])
         trace_dir = _trace_dir(out_dir)
         known = {p.token for p in fixture.placed} | {p.body_token for p in fixture.placed}
         rows, records = [], []
         for n, (sid, cwd) in enumerate(scenario_ids(cases)):
             transcript, row = _run_one(profile, sid, cwd, model, roots, bin_path, max_turns, budget_usd, timeout_s)
             slug = f"{n:02d}-" + re.sub(r"[^A-Za-z0-9._-]+", "_", sid)
-            (trace_dir / f"{slug}.stdout").write_text(row.pop("_stdout"), encoding="utf-8")
+            (trace_dir / f"{slug}.stdout").write_text(row.pop("_stdout"), encoding="utf-8", errors="replace")
             looked = False
             if transcript is not None:
-                (trace_dir / f"{slug}.events.jsonl").write_text(transcript.events_jsonl(), encoding="utf-8")
+                (trace_dir / f"{slug}.events.jsonl").write_text(transcript.events_jsonl(), encoding="utf-8", errors="replace")
                 reported = sorted(set(TOKEN_RE.findall(transcript.answer)))
                 looked = _looked_for_itself(transcript.events)
                 row.update(reported=reported, unknown=[t for t in reported if t not in known],
@@ -476,7 +480,7 @@ def run_skill_reach(
     return {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "harness": {"name": profile.name, "version": version, "profile": profile.path,
-                    "declared": profile.skills},
+                    "declared": profile.skills, "isolation": profile.isolation},
         "model": model,
         "salt": salt,
         "ask": ASK,
@@ -523,6 +527,15 @@ def _git_init(workspace: Path) -> None:
 def _run_one(profile: HarnessProfile, sid: str, cwd: str, model: str, roots: dict[str, Path],
              bin_path: str | None, max_turns: int, budget_usd: float,
              timeout_s: int) -> tuple[Transcript | None, dict[str, Any]]:
+    try:
+        return _run_scenario(profile, sid, cwd, model, roots, bin_path, max_turns, budget_usd, timeout_s)
+    finally:  # --keep leaves the config dir behind: a carried login must not stay in it, however the run ended
+        drop_login(profile, roots["config"])
+
+
+def _run_scenario(profile: HarnessProfile, sid: str, cwd: str, model: str, roots: dict[str, Path],
+                  bin_path: str | None, max_turns: int, budget_usd: float,
+                  timeout_s: int) -> tuple[Transcript | None, dict[str, Any]]:
     config_dir = roots["config"]
     # The config dir holds the config-scope skills, so it is shared by the scenarios; the profile's files are rewritten.
     profile.write_config(config_dir, {"config_dir": config_dir.as_posix(), "support_dir": SUPPORT_HOST.as_posix()})

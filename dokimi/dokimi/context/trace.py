@@ -32,12 +32,13 @@ calls a model or a tokenizer.
 
 from __future__ import annotations
 
+import heapq
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from dokimi.utils import InputError, refuse_device
+from dokimi.files import InputError, refuse_device
 
 # Tools whose call can change what a later identical call returns; one ends every earlier repeat.
 MUTATING = frozenset({"Bash", "Edit", "MultiEdit", "NotebookEdit", "Write"})
@@ -147,12 +148,17 @@ def parse_trace(raw: str) -> ContextTrace:
             _apply(out, rec, by_message, names, seen, dormant, n)
         except (AttributeError, TypeError, ValueError, OverflowError, RecursionError) as exc:  # valid JSON of an unexpected shape
             out.errors.append(f"line {n}: unexpected shape ({exc})")
+    # a block of such a call had no usage, and none brought counts: a call, prompt unknown; both lists are in line order
+    bare = [by_message[key] for key in dormant if by_message[key].get("bare") or by_message[key].get("late")]
+    out.calls = list(heapq.merge(out.calls, bare, key=lambda c: c["line"]))
     for compaction in out.compactions:
         at = compaction.pop("line")
         compaction["after_call"] = sum(c["line"] < at for c in out.calls) - 1
     for i, call in enumerate(out.calls):
         call["i"] = i
         del call["line"]
+        call.pop("bare", None)
+        call.pop("late", None)
     return out
 
 
@@ -175,7 +181,7 @@ def _apply(out: ContextTrace, rec: dict[str, Any], by_message: dict[str, dict[st
         out.compactions.append({
             "trigger": meta.get("trigger"),
             "pre_tokens": meta.get("pre_tokens", meta.get("preTokens")),
-            "post_tokens": meta.get("post_tokens"),  # newer CLIs only
+            "post_tokens": meta.get("post_tokens", meta.get("postTokens")),  # snake_case in newer CLIs; camelCase in compact metadata
             "after_call": len(out.calls) - 1,  # settled from "line" once every call is placed
             "at": rec.get("timestamp"),
             "line": line,
@@ -185,6 +191,8 @@ def _apply(out: ContextTrace, rec: dict[str, Any], by_message: dict[str, dict[st
         usage = message.get("usage")
         if isinstance(usage, dict):
             _add_call(out, _call(usage, agent, rec.get("timestamp"), line), message.get("id"), by_message, dormant)
+        else:
+            _add_bare(out, message, agent, rec.get("timestamp"), line, by_message, dormant)
         for block in _content(rec):
             if block.get("type") != "tool_use":
                 continue
@@ -223,9 +231,7 @@ def _add_call(out: ContextTrace, call: dict[str, Any], key: Any, by_message: dic
     if key and key in by_message:
         _merge(by_message[key], call)  # a later block of the same call: same prompt, fuller output
         if key in dormant and any(by_message[key][k] for k in _PARTS):
-            first = dormant.pop(key)  # the call sits where its first block was, not where it became real
-            at = sum(c["line"] < first for c in out.calls)
-            out.calls.insert(at, by_message[key])
+            by_message[key]["late"] = True  # placed at its first block's line in the end-of-trace merge
     elif any(call[k] for k in _PARTS):  # an all-zero block carries no call yet
         out.calls.append(call)
         if key:
@@ -233,6 +239,23 @@ def _add_call(out: ContextTrace, call: dict[str, Any], key: Any, by_message: dic
     elif key:
         by_message[key] = call  # keep what it reported for a later block of the same id
         dormant[key] = call["line"]
+
+
+def _add_bare(out: ContextTrace, message: dict[str, Any], agent: Any, at: Any, line: int,
+              by_message: dict[str, dict[str, Any]], dormant: dict[str, int]) -> None:
+    """A message with no ``usage`` (#1278) is still a call, with an unknown prompt."""
+    if message.get("model") == "<synthetic>":
+        return  # a reply Claude Code wrote itself, not a model call
+    key = message.get("id")
+    if key in by_message:
+        by_message[key]["bare"] = True  # a block of a call already seen: it keeps the call alive if no counts ever come
+        return
+    if key:  # held until a later block of its id brings counts; settled at the end of the trace
+        by_message[key] = _call({}, agent, at, line)
+        by_message[key]["bare"] = True
+        dormant[key] = line
+    elif message:
+        out.calls.append(_call({}, agent, at, line))  # no id to merge on: one call
 
 
 def _merge(call: dict[str, Any], later: dict[str, Any]) -> None:

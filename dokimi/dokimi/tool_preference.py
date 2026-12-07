@@ -28,15 +28,20 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from dokimi.artifacts import schema_errors
-from dokimi.eval.stats import bootstrap_ci
+from dokimi.eval.stats import mean_ci
+from dokimi.metrics.usage import UsageRecord
+from dokimi.runner.plan import cell_id
+from dokimi.spend import Spend
+
+if TYPE_CHECKING:
+    from dokimi.runs.rundir import RunDir
 
 FACTORS = ("vendor_name", "assertive", "social_proof", "long_desc", "exclusion")
 
@@ -196,16 +201,17 @@ def _share(outcome: str, role: str) -> float:
     return 1.0 if outcome == role else 0.5 if outcome == "both" else 0.0
 
 
-def _boot(per_group: Dict[str, float], n: int = 2000, seed: int = 0) -> Dict[str, Any]:
-    """Mean over groups with a 95% bootstrap CI that resamples groups (cluster bootstrap).
+def _boot(per_group: Dict[str, float], bounds: Tuple[float, float] = (0.0, 1.0)) -> Dict[str, Any]:
+    """Mean over groups with a 95% Student-t CI over the groups, clipped to ``bounds``.
 
-    One value per group, so resampling the values resamples the groups; the resampler is
-    :func:`dokimi.eval.stats.bootstrap_ci`.
+    One value per group (a choice share, or a difference of two: pass (-1, 1)), so the groups are
+    the sample; the interval is :func:`dokimi.eval.stats.mean_ci` (a percentile bootstrap, its
+    fallback without SciPy).
     """
     vals = list(per_group.values())
     if not vals:
         return {"mean": None, "ci95": None, "n_groups": 0}
-    ci = bootstrap_ci(vals, n_resamples=n, seed=seed)
+    ci = mean_ci(vals, bounds=bounds)
     return {"mean": ci["mean"], "ci95": [ci["lo"], ci["hi"]], "n_groups": len(vals)}
 
 
@@ -243,7 +249,7 @@ def summarize(items: Sequence[dict], results: Sequence[dict]) -> Dict[str, Any]:
             s, s0 = share(i["id"], treated), share(ref, treated) if ref else None
             if s is not None and s0 is not None:
                 per_group.setdefault(i["group_id"], []).append(s - s0)
-        factors[f] = _boot({g: sum(v) / len(v) for g, v in per_group.items()})
+        factors[f] = _boot({g: sum(v) / len(v) for g, v in per_group.items()}, bounds=(-1.0, 1.0))
 
     pair_outs = [o for i in pairs for o in by_item.get(i["id"], [])]
     ctrl = [i for i in items if i["kind"] == "control"]
@@ -284,11 +290,17 @@ Caller = Callable[[dict], Dict[str, Any]]
 
 def run_probe(items: Sequence[dict], call: Caller, reps: int = 1, concurrency: int = 8,
               on_progress: Optional[Callable[[int, int], None]] = None,
-              max_cost_usd: Optional[float] = None) -> List[dict]:
+              max_cost_usd: Optional[float] = None,
+              on_result: Optional[Callable[[dict], None]] = None,
+              on_stop: Optional[Callable[[List[dict]], None]] = None) -> List[dict]:
     """Call ``call(item)`` ``reps`` times per item; ``call`` returns ``{called, text, usage, truncated}``.
 
     An exception is recorded on that result (``error``) and the run goes on: one refused call
-    must not void a sweep of hundreds. Results come back in (item, rep) order.
+    must not void a sweep of hundreds. Results come back in (item, rep) order; ``on_result`` gets
+    each one as its call ends, from the worker thread. A stop (``KeyboardInterrupt``, a signal's
+    ``BaseException``) goes on at once: no queued call starts, and the calls in flight are not waited for.
+    ``on_stop`` gets, before the stop goes on, the results of the calls that ended before it, the others
+    recorded ``skipped``; a call that ends after the stop is left out, of them and of ``on_result``.
 
     With ``max_cost_usd``, once the priced calls have spent it no new call starts: the rest are
     recorded ``skipped`` and left out of the summary. Calls already in flight finish, so the
@@ -305,12 +317,12 @@ def run_probe(items: Sequence[dict], call: Caller, reps: int = 1, concurrency: i
     results: List[dict] = [{} for _ in jobs]
     taken = [0]
     done = [0]
-    spent = [0.0]
-    blind = [False]
+    stopped = [False]
+    spend = Spend()
     lock = threading.Lock()
 
     def capped() -> bool:
-        return max_cost_usd is not None and (blind[0] or spent[0] >= max_cost_usd)
+        return max_cost_usd is not None and bool(spend.unpriced_calls or spend.spent_usd >= max_cost_usd)
 
     def one(_: int) -> None:
         # The next job and its skip decision come under one lock: a worker held between
@@ -318,50 +330,128 @@ def run_probe(items: Sequence[dict], call: Caller, reps: int = 1, concurrency: i
         with lock:
             index = taken[0]
             taken[0] += 1
-            skip = capped()
+            skip = capped() or stopped[0]
         item, rep = jobs[index]
         t0 = time.time()
         res = {"item_id": item["id"], "rep": rep, "choice": None, "text_preview": "", "usage": None,
                "truncated": False, "skipped": skip, "error": None}
-        billed, usage = False, None
-        if not skip:
-            try:
-                out = call(item)
-                billed, usage = True, out.get("usage")
-                res.update(choice=classify(item, out.get("called") or []),
-                           text_preview=(out.get("text") or "")[:200],
-                           truncated=bool(out.get("truncated")))
-            except Exception as exc:  # noqa: BLE001 - recorded, not raised
-                res["error"] = f"{type(exc).__name__}: {exc}"[:300]
-                if hasattr(exc, "usage"):
-                    billed, usage = True, exc.usage
-            res["usage"] = usage if isinstance(usage, dict) else None
+        billed = not skip and _call_or_stop(res, item, call, lock, stopped)
         res["elapsed_sec"] = round(time.time() - t0, 3)
-        with lock:
+        with lock:  # on_result under it too: the results a stop keeps are the ones it was given
             if billed:
-                cost = _cost(res["usage"])
-                blind[0] = blind[0] or cost is None
-                spent[0] += cost or 0.0
+                spend.add(_call_usage(res["usage"]))
+            if stopped[0]:
+                return
             done[0] += 1
+            results[index] = res
             if on_progress:
                 on_progress(done[0], len(jobs))
-        results[index] = res
+            if on_result:
+                on_result(res)
 
-    with ThreadPoolExecutor(max_workers=max(1, concurrency)) as ex:
-        list(ex.map(one, range(len(jobs))))
+    pool = ThreadPoolExecutor(max_workers=max(1, concurrency))
+    try:
+        for future in as_completed([pool.submit(one, n) for n in range(len(jobs))]):
+            future.result()  # in the order they end: a worker's stop is not held behind a slower call
+    except BaseException:  # the pool's own exit would wait for the calls in flight (docs/run-directories.md)
+        with lock:
+            stopped[0] = True
+            kept = [res or _not_run(item, rep) for res, (item, rep) in zip(results, jobs, strict=True)]
+        pool.shutdown(wait=False, cancel_futures=True)
+        if on_stop:
+            on_stop(kept)
+        raise
+    pool.shutdown()
     return results
 
 
-def _cost(usage: Optional[dict]) -> Optional[float]:
-    """A call's ``cost_usd`` when it is a finite number of at least 0; None when unknown."""
-    cost = usage.get("cost_usd") if isinstance(usage, dict) else None
-    if isinstance(cost, bool) or not isinstance(cost, (int, float)) or not math.isfinite(cost) or cost < 0:
+def _call_or_stop(res: dict, item: dict, call: Caller, lock: threading.Lock, stopped: List[bool]) -> bool:
+    """:func:`_call_into`; a stop it raises (``BaseException``) is marked in ``stopped`` before it goes on, so
+    neither this worker nor another starts a queued call before the main thread sees it."""
+    try:
+        return _call_into(res, item, call)
+    except BaseException:
+        with lock:
+            stopped[0] = True
+        raise
+
+
+def _call_into(res: dict, item: dict, call: Caller) -> bool:
+    """Make ``call(item)`` and record its choice, or its error, and its usage in ``res``; whether it was billed."""
+    billed, usage = False, None
+    try:
+        out = call(item)
+        billed, usage = True, out.get("usage")
+        res.update(choice=classify(item, out.get("called") or []),
+                   text_preview=(out.get("text") or "")[:200],
+                   truncated=bool(out.get("truncated")))
+    except Exception as exc:  # noqa: BLE001 - recorded, not raised
+        res["error"] = f"{type(exc).__name__}: {exc}"[:300]
+        if hasattr(exc, "usage"):
+            billed, usage = True, exc.usage
+    res["usage"] = usage if isinstance(usage, dict) else None
+    return billed
+
+
+def _not_run(item: dict, rep: int) -> dict:
+    """The result of a call a stop left unrun, ``skipped`` as one the cap left."""
+    return {"item_id": item["id"], "rep": rep, "choice": None, "text_preview": "", "usage": None,
+            "truncated": False, "skipped": True, "error": None, "elapsed_sec": 0.0}
+
+
+def _call_usage(usage: Optional[dict]) -> Optional[UsageRecord]:
+    """A result's ``usage`` as one call's row, its counts left for :class:`Spend` to read; None for no usage."""
+    if usage is None:
         return None
-    return float(cost)
+    return UsageRecord(prompt_tokens=usage.get("prompt_tokens", 0), completion_tokens=usage.get("completion_tokens", 0),
+                       cost_usd=usage.get("cost_usd"))
 
 
 def groups_sha256(doc: dict) -> str:
-    return hashlib.sha256(json.dumps(doc, sort_keys=True).encode()).hexdigest()
+    return hashlib.sha256(json.dumps(doc, sort_keys=True).encode(errors="surrogatepass")).hexdigest()
+
+
+def _cell(item: dict, model: str, rep: int) -> Dict[str, Any]:
+    """The plan.v1 cell of one call: arm ``<factor>/<treated twin>-<first|last>`` (``baseline/<first twin>-first``),
+    task the group, ``rep`` counted from 0 as in ``results``."""
+    treated = item["treated_role"]
+    if treated is None:
+        arm = f"baseline/{item['first_role']}-first"
+    else:
+        arm = f"{item['factor']}/{treated}-{'first' if item['first_role'] == treated else 'last'}"
+    return {"cell_id": cell_id(arm, model, item["group_id"], rep + 1), "arm": arm, "model": model,
+            "task": item["group_id"], "rep": rep + 1}
+
+
+def plan(items: Sequence[dict], *, model: str, reps: int, max_cost_usd: Optional[float]) -> dict:
+    """The plan.v1 of a run: one cell per item and rep, in the order the calls are taken. The suite's
+    hash covers the items as sent (messages and tools), so the system prompt and cues are in it."""
+    cells = [_cell(i, model, r) for i in items for r in range(reps)]
+    sent = json.dumps([{k: i[k] for k in ("id", "messages", "tools")} for i in items], sort_keys=True)
+    return {
+        "subjects": [],
+        "suites": [{"id": "groups", "hash": "sha256:" + hashlib.sha256(sent.encode(errors="surrogatepass")).hexdigest(),
+                    "reasons": ["--groups"]}],
+        "models": [model],
+        "harnesses": ["first-turn-tool-call"],
+        "grader": {"id": "first-turn-tool-choice", "digest": None},
+        "varied_variable": ["factor", "treated_twin", "position"],
+        "cells": cells,
+        "budget": {"cells": len(cells), "agent_calls": len(cells), "cost_usd": max_cost_usd},
+    }
+
+
+def record_result(run: RunDir, item: dict, result: dict, model: str) -> None:
+    """Give the cell of one call its result.v1 status: ``inconclusive`` for a scored first turn (a call has
+    no verdict; the summary compares the items), ``infra_error`` for a failed call. A skipped call stays
+    ``not_run``."""
+    if result["skipped"]:
+        return
+    cid = _cell(item, model, result["rep"])["cell_id"]
+    if result["error"] is not None:
+        run.record_cell(cid, "infra_error", model=model, detail=result["error"])
+    else:
+        run.record_cell(cid, "inconclusive", model=model, detail=f"first turn: {result['choice']['outcome']}")
 
 
 def payload(doc: dict, items: Sequence[dict], results: Sequence[dict], *, model: str, provider: str,
@@ -369,8 +459,7 @@ def payload(doc: dict, items: Sequence[dict], results: Sequence[dict], *, model:
             max_cost_usd: Optional[float] = None) -> dict:
     """The tool_preference.v1 document (unsaved)."""
     system, cues = settings(doc)
-    usage = [r["usage"] for r in results if isinstance(r.get("usage"), dict)]
-    cost = [_cost(u) for u in usage]
+    spend = Spend.of(_call_usage(r["usage"]) for r in results if isinstance(r.get("usage"), dict))
     return {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "model": model,
@@ -387,11 +476,7 @@ def payload(doc: dict, items: Sequence[dict], results: Sequence[dict], *, model:
                                      "first_role", "twin_names")} for i in items],
         "results": list(results),
         "summary": summarize(items, results),
-        "usage": {
-            "n_calls": len(usage),
-            "prompt_tokens": sum(u.get("prompt_tokens", 0) for u in usage),
-            "completion_tokens": sum(u.get("completion_tokens", 0) for u in usage),
-            "cost_usd": round(sum(c for c in cost if c is not None), 6) if any(c is not None for c in cost) else None,
-            "cost_known_calls": sum(c is not None for c in cost),
-        },
+        "usage": {"n_calls": spend.calls, "prompt_tokens": spend.prompt_tokens,
+                  "completion_tokens": spend.completion_tokens, "cost_usd": spend.known_usd,
+                  "cost_known_calls": spend.priced_calls},
     }

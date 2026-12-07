@@ -161,6 +161,14 @@ HAS_WHEN = [
     pytest.param("いつこのスキルを用いるか。", id="ja-itsu-mochii"),
     pytest.param("适用于编写 PRD、记录产品需求、准备功能规格，或评审现有 PRD。", id="zh-shiyongyu-activity-list"),
     pytest.param("適用於撰寫 PRD、記錄產品需求，或審閱既有 PRD。", id="zh-hant-shiyongyu-activity-list"),
+    pytest.param("适用于以下任务：\n- 编写 PRD\n- 记录产品需求", id="zh-shiyongyu-yixia-colon"),
+    pytest.param("适用于如下情形：生成发布说明、审查代码。", id="zh-shiyongyu-ruxia-colon"),
+    pytest.param("适用于下列任务：代码审查、安全扫描。", id="zh-shiyongyu-xialie-colon"),
+    pytest.param("適用於以下任務：產生發布說明、審查程式碼。", id="zh-hant-shiyongyu-yixia-colon"),
+    pytest.param("適用於下列任務：程式碼審查、安全掃描。", id="zh-hant-shiyongyu-xialie-colon"),
+    pytest.param("適用於如下情形：產生發布說明。", id="zh-hant-shiyongyu-ruxia-colon"),
+    pytest.param("适用于以下条件：用户已登录。", id="zh-shiyongyu-yixia-tiaojian-colon"),
+    pytest.param("适用于以下任务:编写 PRD、记录产品需求。", id="zh-shiyongyu-yixia-ascii-colon"),
     pytest.param("当 Agent 执行特定操作（文件修改、代码生成）前后自动触发检查。", id="zh-dang-qianhou-zidong-chufa"),
     pytest.param("当请求到达前后自动调用本技能。", id="zh-dang-qianhou-zidong-diaoyong"),
     pytest.param("當 Agent 執行特定操作前後自動觸發檢查。", id="zh-hant-dang-qianhou-zidong-chufa"),
@@ -203,6 +211,15 @@ NO_WHEN = [
     pytest.param("支持多种使用场景的格式工具。", id="zh-shiyong-changjing-noun-not-when"),
     pytest.param("当前后端分离的项目使用同一套配置。", id="zh-dangqianhou-duanfenli-not-when"),
     pytest.param("适用于配置管理的工具。", id="zh-shiyongyu-noun-peizhi-not-when"),
+    pytest.param("适用于以下平台的工具。", id="zh-shiyongyu-yixia-no-colon-not-when"),
+    pytest.param("適用於以下平台的工具。", id="zh-hant-shiyongyu-yixia-no-colon-not-when"),
+    pytest.param("适用于以下平台的工具：Linux、macOS。", id="zh-shiyongyu-yixia-scope-colon-not-when"),
+    pytest.param("適用於以下平台的工具：Linux、macOS。", id="zh-hant-shiyongyu-yixia-scope-colon-not-when"),
+    pytest.param("适用于以下平台的开发工作：Linux、macOS。", id="zh-shiyongyu-yixia-scope-de-gongzuo-not-when"),
+    pytest.param("适用于以下 Linux 发行版的安装步骤：Ubuntu、Fedora。", id="zh-shiyongyu-yixia-scope-de-buzhou-not-when"),
+    pytest.param("適用於以下資料庫的操作：MySQL、PostgreSQL。", id="zh-hant-shiyongyu-yixia-scope-de-caozuo-not-when"),
+    pytest.param("适用于以下平台。本工具支持：JSON 与 YAML。", id="zh-shiyongyu-yixia-colon-next-sentence-not-when"),
+    pytest.param("适用于以下平台的工具，支持：JSON 与 YAML。", id="zh-shiyongyu-yixia-comma-feature-colon-not-when"),
     pytest.param("适用于部署平台的工具。", id="zh-shiyongyu-noun-bushu-not-when"),
     pytest.param("適用於調試器的工具。", id="zh-hant-shiyongyu-noun-tiaoshi-not-when"),
     pytest.param("适用于配置管理的工具，支持 JSON、YAML 格式。", id="zh-activity-list-separate-clause"),
@@ -621,3 +638,37 @@ def test_969_an_empty_description_is_flagged():
 def test_969_a_filler_does_not_change_the_script_coverage_count():
     """#969: letters of ``Use when needed.`` still count as Latin, so a mostly Latin description is flagged, not skipped."""
     assert when_clause_found("Αναφορές. Use when needed.") is False
+
+
+@pytest.mark.parametrize("description", [
+    'Installs Quark. Applies to "install Quark", "set up Quark", "pip install amd-quark".',
+    "Quantizes LLMs. Applies to Llama, Qwen, and similar requests involving FP8.",
+    "Quantizes LLMs. APPLIES TO Llama requests.",
+])
+def test_applies_to_is_a_when_cue(description):
+    """#1330: ``Applies to`` followed by the requests that route to the skill is a "when" clause."""
+    assert when_clause_found(description) is True
+
+
+def test_applies_to_inside_a_word_is_not_a_cue():
+    """#1330: the cue is the phrase, not a substring of ``reapplies to``."""
+    assert when_clause_found("Formats code. It reapplies to every file.") is False
+
+
+@pytest.mark.parametrize("description", [
+    "Formats code. The MIT license applies to this skill.",
+    "Formats code. It applies to every file.",
+])
+def test_applies_to_in_the_middle_of_a_sentence_is_not_a_cue(description):
+    """#1330: only a sentence that starts with ``Applies to`` lists the requests that route to the skill."""
+    assert when_clause_found(description) is False
+
+
+@pytest.mark.parametrize("description", [
+    "Formats code. **Applies to** Python formatting requests.",
+    "**Applies to** Python formatting requests.",
+    "Formats code. ~~Applies to~~ Python formatting requests.",
+])
+def test_applies_to_in_emphasis_at_a_sentence_start_is_a_cue(description):
+    """#1330: ``**Applies to**`` starts the sentence as ``Applies to`` does."""
+    assert when_clause_found(description) is True

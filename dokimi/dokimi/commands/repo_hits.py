@@ -16,21 +16,11 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Callable, NoReturn
 
-from dokimi.exit_codes import EXIT_FAILURE, EXIT_USAGE
-from dokimi.utils import InputError
+from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE, EXIT_USAGE
+from dokimi.files import InputError
 
 from ._output import exit_on_unwritable
-
-
-def _judge_ref(text: str) -> tuple[str, str]:
-    """``PROVIDER/MODEL`` as ``(provider, model)``; the model may hold more slashes (``openrouter/a/b``)."""
-    from dokimi.llm import ANSWER_PROVIDERS, PROVIDER_ALIASES
-
-    provider, sep, model = text.partition("/")
-    known = (*ANSWER_PROVIDERS, *PROVIDER_ALIASES)
-    if not sep or not model.strip() or provider not in known:
-        raise argparse.ArgumentTypeError(f"takes PROVIDER/MODEL, PROVIDER one of {', '.join(known)}; got {text!r}")
-    return provider, model
+from dokimi.commands._shared import judge_ref
 
 
 def _batch(args: argparse.Namespace) -> Path:
@@ -160,8 +150,8 @@ def _judge(batch_dir: Path, args: argparse.Namespace) -> None:
                              cost=_cost(done.meter, args.max_usd))
     else:
         print(format_summary(result))
-    if done.stopped:  # as repo run: a cap that left work undone is not a finished run
-        sys.exit(EXIT_FAILURE)
+    if done.stopped:  # a cap that left work undone: inconclusive, the judged cells keep their files
+        sys.exit(EXIT_INCONCLUSIVE)
 
 
 def cmd_repo_hits_sheet(args: argparse.Namespace) -> None:
@@ -183,7 +173,7 @@ def cmd_repo_hits_sheet(args: argparse.Namespace) -> None:
                          "move it aside or pass another --out")
     with exit_on_unwritable(out):
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(json.dumps(entries, indent=2) + "\n", encoding="utf-8")
+        out.write_text(json.dumps(entries, indent=2) + "\n", encoding="utf-8", errors="replace")
     left = [p for p in pairs if p.problem is not None]
     if left:
         print(f"{len(left)} pair(s) left out, full text not found (see `repo hits judge`)", file=sys.stderr)
@@ -203,13 +193,13 @@ def register(repo_sub, positive_int, usd: Callable[[str], float]) -> None:
         "judge", help="Label each credited (thread, finding) pair same point, related or unrelated with a judge "
         "model, reading the full texts; write <cell>/hits_judged.json with recall_judged (<= recall)")
     judge_p.add_argument("batch_dir", help="<out>/<batch> of `repo run`")
-    judge_p.add_argument("--judge", required=True, type=_judge_ref, metavar="PROVIDER/MODEL",
+    judge_p.add_argument("--judge", required=True, type=judge_ref, metavar="PROVIDER/MODEL",
                          help="The judge; refused when it runs the model of any answer of the batch")
     judge_p.add_argument("--labels", default=None, metavar="FILE",
                          help="A `repo hits sheet` file with `label` filled in: report agreement and Cohen's kappa "
                          "per arm and answer model between the person and the judge")
     judge_p.add_argument("--max-usd", type=usd, default=None, dest="max_usd", metavar="X",
-                         help="Start no new judge call once this much has been spent (exit 1 if a cell was left); "
+                         help="Start no new judge call once this much has been spent (exit 3 if a cell was left); "
                          "after a judge reply with no known price no further call starts, since the cap cannot "
                          "be enforced (drop --max-usd to run unmetered)")
     judge_p.add_argument("--dry-run", action="store_true", dest="dry_run",

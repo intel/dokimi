@@ -17,15 +17,29 @@ from dokimi.novelty.controls import reversal_by_arm, reversal_paired
 from dokimi.novelty.judge2 import agreement, cohen_kappa, regrade
 from dokimi.novelty.measure import ERRORED, MeasureResult, ProbeRun
 from dokimi.novelty.probes import Probe
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 RIGHT, WRONG, REVERSED = "correct_complete", "wrong_other", "wrong_reversed"
 
 
 @pytest.mark.parametrize("model, vendor", [
     ("us.anthropic.claude-opus-5-5", "anthropic"), ("opus", "anthropic"),
-    ("gpt-6-luna", "openai"), ("grok-5", "xai"), ("gemini-3-pro", "google"),
-    ("nvidia/nemotron-ultra", "nvidia"), ("llama-4-maverick", "meta"), ("mistral-large", "unknown"),
+    ("gpt-6-luna", "openai"), ("gpt4o", "openai"), ("chatgpt-4o-latest", "openai"),
+    ("openai/o3-mini", "openai"), ("grok-5", "xai"),
+    ("gemini-3-pro", "google"), ("huggingface/google/gemma-2-9b", "google"),
+    ("nvidia/nemotron-ultra", "nvidia"), ("llama-4-maverick", "meta"),
+    ("ollama/llama3.1:8b", "meta"), ("us.meta.llama3-70b", "meta"),
+    ("mistral-large", "mistral"), ("codestral-latest", "mistral"), ("ministral-8b", "mistral"),
+    ("ollama/mistral:7b", "mistral"),
+    ("codellama-34b", "meta"), ("ft:gpt-4o-mini:org::x", "openai"),
+    ("open-mistral-nemo", "mistral"), ("open-mixtral-8x22b", "mistral"),
+    ("devstral-medium", "mistral"), ("pixtral-large-latest", "mistral"),
+    ("magistral-medium", "mistral"),
+    ("openrouter/mistralai/mixtral-8x7b", "mistral"),
+    ("huggingface/meta-llama/Llama-3.1-8B", "meta"),
+    ("huggingface/anthropic/magnum-opus-7b", "unknown"),
+    ("magnum-opus-7b", "unknown"), ("metaverse-lab", "unknown"),
+    ("custom-anthropic.opus", "unknown"),
 ])
 def test_vendor_is_read_off_the_model_id(model, vendor):
     assert prov.vendor_of(model) == vendor
@@ -35,7 +49,9 @@ def test_same_vendor_warns_and_unknown_vendors_never_match():
     same = prov.vendor_record("claude-haiku-5", "us.anthropic.claude-opus-5-5")
     assert same == {"answerer_vendor": "anthropic", "judge_vendor": "anthropic", "same_vendor": True}
     assert "anthropic" in prov.same_vendor_warning(same)
-    assert prov.vendor_record("mistral-a", "mistral-b")["same_vendor"] is False
+    assert prov.vendor_record("mistral-large", "mistral-small")["same_vendor"] is True
+    assert prov.vendor_record("magnum-opus-7b", "claude-sonnet-5-5")["same_vendor"] is False
+    assert prov.vendor_record("unknown-a", "unknown-b")["same_vendor"] is False
     assert prov.same_vendor_warning(prov.vendor_record("gpt-6", "claude-opus-5")) is None
 
 
@@ -291,10 +307,37 @@ def test_git_commit_ignores_an_inherited_git_dir(monkeypatch, tmp_path):
     foreign.mkdir()
     _git(foreign, "init", "-q")
     _git(foreign, "commit", "-q", "--allow-empty", "-m", "foreign")
+    project = tmp_path / "project"
+    module = project / "dokimi" / "novelty" / "provenance.py"
+    module.parent.mkdir(parents=True)
+    (project / "pyproject.toml").write_text('[project]\nname = "dokimi"\n', encoding="utf-8")
+    _git(project, "init", "-q")
+    _git(project, "add", "pyproject.toml")
+    _git(project, "commit", "-q", "-m", "dokimi")
+    expected = _git(project, "rev-parse", "HEAD")
+    monkeypatch.setattr(prov, "__file__", str(module))
     monkeypatch.setenv("GIT_DIR", str(foreign / ".git"))
     prov.git_commit.cache_clear()
     try:
-        assert prov.git_commit() != _git(foreign, "rev-parse", "HEAD")
+        assert prov.git_commit() == expected
+    finally:
+        prov.git_commit.cache_clear()
+
+
+def test_git_commit_is_the_head_of_the_checkout_the_source_runs_from(monkeypatch, tmp_path):
+    """#1531: ``git_commit`` shares its checkout lookup with the run envelope and still gives the HEAD."""
+    project = tmp_path / "project"
+    module = project / "dokimi" / "novelty" / "provenance.py"
+    module.parent.mkdir(parents=True)
+    (project / "pyproject.toml").write_text('[project]\nname = "dokimi"\n', encoding="utf-8")
+    _git(project, "init", "-q")
+    _git(project, "add", "pyproject.toml")
+    _git(project, "commit", "-q", "-m", "dokimi")
+    monkeypatch.setattr(prov, "__file__", str(module))
+    prov.git_commit.cache_clear()
+    try:
+        assert prov._source_root() == project.resolve()
+        assert prov.git_commit() == _git(project, "rev-parse", "HEAD")
     finally:
         prov.git_commit.cache_clear()
 

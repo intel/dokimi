@@ -26,7 +26,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Dict, Iterable, List, Optional
 
 from dokimi.treatments.base import AgentConfig, Treatment
-from dokimi.utils import digest_text
+from dokimi.digest import digest_text
 
 
 EMPTY_PLUGIN_SET_ID = "sha256:e3b0c44298fc1c149afbf4c8996fb924"
@@ -330,5 +330,5 @@ def _plugin_label(p: Dict[str, Any]) -> str:
 
 
 def _hash_obj(obj: Any) -> str:
-    payload = json.dumps(obj, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    payload = json.dumps(obj, sort_keys=True, separators=(",", ":")).encode("utf-8", errors="surrogatepass")
     return "sha256:" + hashlib.sha256(payload).hexdigest()[:32]

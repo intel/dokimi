@@ -9,7 +9,7 @@ import argparse
 from pathlib import Path
 from dokimi import cli_flags
 from dokimi.commands._output import exit_on_rejected
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 
 def cmd_dashboard_generate(args: argparse.Namespace) -> None:
@@ -22,7 +22,10 @@ def cmd_dashboard_generate(args: argparse.Namespace) -> None:
 
     print(f"Scanning results in: {results_dir}")
     aggregator = ResultsAggregator(results_dir)
-    data = aggregator.aggregate()
+    try:
+        data = aggregator.aggregate()
+    except OSError as exc:  # a directory under the results that cannot be listed
+        raise InputError(f"cannot list the results in {results_dir}: {exc}") from exc
 
     if not data.products:
         raise InputError("No evaluation results found. Run benchmark first.")

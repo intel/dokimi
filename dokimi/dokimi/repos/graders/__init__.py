@@ -15,16 +15,18 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from . import graph, hidden_tests, typecheck
+from . import command, graph, hidden_tests, mutation, typecheck
 from .review import GRADERS as REVIEW_GRADERS
 
 PREFIX = "dokimi:"
-NAMES = (*REVIEW_GRADERS, *typecheck.GRADERS, *graph.GRADERS, *hidden_tests.GRADERS)
+NAMES = (*REVIEW_GRADERS, *typecheck.GRADERS, *graph.GRADERS, *hidden_tests.GRADERS, *command.GRADERS,
+         *mutation.GRADERS)
 # the data file each built-in grader reads next to task.json: the task key that renames it, and its default
 DATA_FILES = {"review_seeds": ("manifest", "manifest.json"), "review_replay": ("gold", "gold.json"),
               "graph_enum": ("gold", "gold.json")}
 # graders whose options are the task's own fields, checked by ``eval check`` instead of a data file
-TASK_PROBLEMS = {"typecheck": typecheck.task_problems, "hidden_tests": hidden_tests.task_problems}
+TASK_PROBLEMS = {"typecheck": typecheck.task_problems, "hidden_tests": hidden_tests.task_problems,
+                 "command": command.task_problems, "mutation": mutation.task_problems}
 HOST_DIR = Path(__file__).resolve().parent
 ENTRY = "main.py"
 
@@ -45,6 +47,6 @@ def graders_digest() -> str:
 
     h = hashlib.sha256()
     for path in sorted(HOST_DIR.glob("*.py")):
-        h.update(f"{path.name}\0".encode())
+        h.update(f"{path.name}\0".encode(errors="surrogatepass"))
         h.update(hashlib.sha256(path.read_bytes()).digest())
     return h.hexdigest()

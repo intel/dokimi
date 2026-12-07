@@ -6,20 +6,21 @@
 No model call and no CLI here: :mod:`dokimi.commands.catalog_novelty` runs the paid
 ``analyze`` per skill and writes the rows this module builds. The per-skill measure is the
 share the model did not already know, ``1 - k0.lenient`` (the lenient K0 of the novelty
-artifact, the ``new`` column of the S2/S3 summaries); a skill's CI is the bootstrap of that
-share over the skills of a stratum (:func:`dokimi.eval.stats.bootstrap_ci`, the one resampler).
+artifact, the ``new`` column of the S2/S3 summaries); a stratum's CI is a Student-t interval of that
+share over its skills (:func:`dokimi.eval.stats.mean_ci`).
 """
 
 from __future__ import annotations
 
 import csv
 import json
+import math
 import statistics
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any, Optional
 
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 #: The statuses a row can have. Only ``ok`` rows are measured and kept by a resumed run.
 STATUSES = ("ok", "partial", "error")
@@ -57,7 +58,7 @@ def has_measure(measured: Mapping[str, Any]) -> bool:
 
 def make_row(*, key: str, name: str, path: str, skill_sha256: Optional[str], status: str,
              settings: dict, version: str, bundle_instance: int = 0, usd: float = 0.0, calls: int = 0,
-             reason: Optional[str] = None, message: Optional[str] = None,
+             unpriced_calls: int = 0, reason: Optional[str] = None, message: Optional[str] = None,
              measured: Optional[dict] = None, novelty_json: Optional[str] = None) -> dict:
     """One skill's row: its identity and digest, what the run paid, and its measure when it has one."""
     if status not in STATUSES:
@@ -71,6 +72,8 @@ def make_row(*, key: str, name: str, path: str, skill_sha256: Optional[str], sta
     }
     if bundle_instance:
         row["bundle_instance"] = bundle_instance
+    if unpriced_calls:
+        row["unpriced_calls"] = unpriced_calls  # paid calls that reported no price: `usd` is only the priced part
     if measured is not None:
         row.update(measured)
     return row
@@ -114,7 +117,12 @@ def stratum_of(row: Mapping[str, Any], strata: Optional[Mapping[str, str]]) -> s
 
 
 def _is_number(value: Any) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:  # an integer too large for a float
+        return False
 
 
 def _row_problem(row: Any) -> Optional[str]:
@@ -133,9 +141,17 @@ def _row_problem(row: Any) -> Optional[str]:
     if row["status"] == "ok" and not ("new_lenient" in row and (row["new_lenient"] is None
                                                                 or _is_number(row["new_lenient"]))):
         return "`new_lenient` must be a number or null"
-    for field in ("new_strict", "tokens"):
-        if row.get(field) is not None and not _is_number(row[field]):
-            return f"`{field}` must be a number or null"
+    if row.get("new_strict") is not None and not _is_number(row["new_strict"]):
+        return "`new_strict` must be a number or null"
+    return _tokens_problem(row.get("tokens"))
+
+
+def _tokens_problem(tokens: Any) -> Optional[str]:
+    """Why a row's `tokens` is refused (a whole number of at least 0, or null), or None."""
+    if tokens is not None and not (type(tokens) is int and _is_number(tokens)):
+        return "`tokens` must be a whole number or null"
+    if tokens is not None and tokens < 0:
+        return "`tokens` must not be negative"
     return None
 
 
@@ -180,12 +196,16 @@ def resumable(prior: Iterable[dict], selected: Mapping[str, Optional[str]], sett
 
 
 def group_stats(rows: list[dict], *, resamples: int = RESAMPLES) -> dict[str, Any]:
-    """The n, the new-share and already-known-share intervals (bootstrap), the spend and the median size of *rows*."""
-    from dokimi.eval.stats import bootstrap_ci
+    """The n, the new-share and already-known-share intervals, the spend and the median size of *rows*.
 
-    new = bootstrap_ci([r["new_lenient"] for r in rows], n_resamples=resamples)
+    An interval is :func:`dokimi.eval.stats.mean_ci` clipped to [0, 1]: Student-t, or with *resamples*
+    draws a percentile bootstrap where SciPy is absent.
+    """
+    from dokimi.eval.stats import mean_ci
+
+    new = mean_ci([r["new_lenient"] for r in rows], bounds=(0.0, 1.0), n_resamples=resamples)
     strict_values = [r["new_strict"] for r in rows if r.get("new_strict") is not None]
-    strict = bootstrap_ci(strict_values, n_resamples=resamples) if strict_values else None
+    strict = mean_ci(strict_values, bounds=(0.0, 1.0), n_resamples=resamples) if strict_values else None
     known = {"mean": round(1 - new["mean"], 4), "lo": round(1 - new["hi"], 4),
              "hi": round(1 - new["lo"], 4)}
     tokens = [r["tokens"] for r in rows if r.get("tokens")]
@@ -197,6 +217,33 @@ def group_stats(rows: list[dict], *, resamples: int = RESAMPLES) -> dict[str, An
         "usd": round(sum(r["usd"] for r in rows), 6),
         "median_tokens": statistics.median(tokens) if tokens else None,
     }
+
+
+#: How many skills the text summary lists in the ranking; the JSON summary has them all.
+RANK_LINES = 10
+
+
+def ranking(rows: Iterable[dict], kept: Iterable[dict]) -> list[dict]:
+    """Measured skills ranked by descending new share, one entry per key.
+
+    A skill measured by more than one sweep into the same JSONL is ranked from its latest ``ok`` row
+    (the last in file order). A key whose latest row is not in *kept* (a later rename took its
+    bundle) is left out. A row needs a measured new share and a positive token count to qualify.
+    The sort uses the stored ``new_lenient`` value (rounded to six decimal places when measured).
+    Equal shares sort by smaller token count, then by key.
+    """
+    latest: dict[str, dict] = {}
+    for r in rows:
+        if r["status"] == "ok":
+            latest[r["key"]] = r
+    survivors = {id(r) for r in kept}
+    scored = [
+        {"key": r["key"], "name": r["name"], "new_lenient": r["new_lenient"], "tokens": r["tokens"]}
+        for r in latest.values()
+        if r["new_lenient"] is not None and r.get("tokens") and id(r) in survivors
+    ]
+    scored.sort(key=lambda s: (-s["new_lenient"], s["tokens"], s["key"]))
+    return scored
 
 
 def bundle_instances(current: Mapping[str, Optional[str]], prior: list[dict]) -> dict[str, int]:
@@ -241,7 +288,7 @@ def _instance_slots(keys: list[str], known: dict[str, int]) -> dict[str, int]:
 
 def summarize(rows: list[dict], strata: Optional[Mapping[str, str]] = None, *,
               resamples: int = RESAMPLES) -> dict[str, Any]:
-    """Counts by status, the spend, and the measure with bootstrap CIs overall and per stratum.
+    """Counts by status, the spend, and the measure with 95% CIs overall and per stratum.
 
     Only ``ok`` rows with a measure are summarised, one per digest and coexisting bundle instance (the last): an identical
     bundle moved to another directory or renamed is measured once. ``partial`` and ``error`` rows are
@@ -266,7 +313,10 @@ def summarize(rows: list[dict], strata: Optional[Mapping[str, str]] = None, *,
         "usd": round(sum(r["usd"] for r in rows), 6),
         "overall": group_stats(measured, resamples=resamples) if measured else None,
         "strata": None,
+        "ranking": ranking(rows, kept=latest.values()),
     }
+    if unpriced := sum(r.get("unpriced_calls", 0) for r in rows):
+        summary["unpriced_calls"] = unpriced  # `usd` then covers the priced calls only
     if strata is not None:
         groups: dict[str, list[dict]] = {}
         for row in measured:
@@ -285,19 +335,27 @@ def _interval(block: Optional[dict]) -> str:
 def summary_lines(summary: dict[str, Any]) -> list[str]:
     """The summary as text: the already-known share first, then one line per stratum."""
     counts = summary["counts"]
-    head = (f"# novelty sweep: {counts['ok']} measured, {counts['partial']} partial, "
-            f"{counts['error']} error; ${summary['usd']:.2f} spent")
+    spent = f"${summary['usd']:.2f} spent"
+    if summary.get("unpriced_calls"):
+        spent = (f"${summary['usd']:.2f} on priced calls, and {summary['unpriced_calls']} call(s) with no known "
+                 "price: the spend is not known")
+    head = f"# novelty sweep: {counts['ok']} measured, {counts['partial']} partial, {counts['error']} error; {spent}"
     lines = [head]
     overall = summary["overall"]
     if overall is None:
         lines.append("no skill was measured: no share to report")
         return lines
     lines.append(f"already known by the model: {_interval(overall['known_lenient'])} "
-                 f"(new to it: {_interval(overall['new_lenient'])}; 95% bootstrap CI, n={overall['n']})")
+                 f"(new to it: {_interval(overall['new_lenient'])}; 95% CI, n={overall['n']})")
     if summary["strata"] is not None:
         lines.append(f"{'stratum':<16} {'n':>4}  {'new (lenient)':<22} {'already known':<22} {'strict new':<22} {'$':>7}")
         for name, block in summary["strata"].items():
             lines.append(f"{name[:16]:<16} {block['n']:>4}  {_interval(block['new_lenient']):<22} "
                          f"{_interval(block['known_lenient']):<22} {_interval(block['new_strict']):<22} "
                          f"{block['usd']:>7.2f}")
+    ranked = summary.get("ranking") or []
+    if ranked:
+        lines.append(f"ranking by new share (top {min(RANK_LINES, len(ranked))} of {len(ranked)}):")
+        for pos, item in enumerate(ranked[:RANK_LINES], 1):
+            lines.append(f"  {pos:>2}. {item['key']}: {item['new_lenient']:.2%} new ({item['tokens']} tokens)")
     return lines

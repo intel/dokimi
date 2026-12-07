@@ -19,7 +19,7 @@ from dokimi.report.model_compare import (
     prompt_digests,
     scored_arms,
 )
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 
 # ---------------------------------------------------------------------------
@@ -972,13 +972,13 @@ def test_pooled_resource_row_sums_cost_and_tokens_over_replicates():
     assert "total cost, calls and tokens of its k runs" in text
 
 
-def test_pooled_resource_row_keeps_a_field_missing_when_a_replicate_lacks_it():
+def test_pooled_resource_row_counts_the_calls_of_a_replicate_without_a_cost_as_unpriced():
     lacking = _costed_run(2.0)
     del lacking["cost_summary"]["baseline"]["total_cost_usd"]
     runs = [("rep1", _costed_run(1.0)), ("rep2", lacking), ("rep3", _costed_run(3.0))]
     text = "\n".join(generate_section_report(runs, ["rep1", "rep2", "rep3"], "Golden",
                                              pool_replicates=True))
-    assert _resource_row(text, "rep[n=3]").startswith(f"| **rep[n=3]** | {MISSING} | 300 | 150 | 450 |")
+    assert _resource_row(text, "rep[n=3]").startswith("| **rep[n=3]** | $4.0000 (8/12) | 300 | 150 | 450 |")
 
 
 def test_single_run_resource_row_is_unchanged_and_has_no_pooling_footnote():

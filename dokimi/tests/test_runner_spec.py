@@ -10,12 +10,14 @@ from pathlib import Path
 import pytest
 
 from dokimi.runner.spec import (
+    DocSelectionError,
     SpecValidationError,
     is_full_spec,
     load_spec,
     select_docs,
     validate_spec,
 )
+from tests import deep_yaml
 
 REAL_SPEC = Path(__file__).resolve().parents[1] / "benchmarks" / "spec.v1.yaml"
 
@@ -57,7 +59,7 @@ def test_load_spec_skips_minimal_spec(tmp_path):
     assert not is_full_spec(spec)
 
 
-@pytest.mark.parametrize("text", ["version: 2026-99-99\n", "[" * 100000], ids=["bad-date", "deep"])
+@pytest.mark.parametrize("text", ["version: 2026-99-99\n", deep_yaml.OPEN], ids=["bad-date", "deep"])
 def test_schema_check_names_a_spec_whose_yaml_does_not_load(tmp_path, capsys, text):
     from dokimi import schema_check
 
@@ -95,11 +97,160 @@ def test_select_docs_min_docs_violation(tmp_path):
         select_docs(tmp_path, manifest)
 
 
+def _min_docs_manifest(n=10):
+    return {"include": ["docs/**/*.md"], "exclude": [], "min_docs": n}
+
+
+def test_select_docs_min_docs_names_a_skipped_symlinked_file(tmp_path):
+    """#1307: a link to a file outside the root is skipped; the refusal says so instead of leaving a mystery."""
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "d1.md").write_text("d")
+    outside = tmp_path.parent / (tmp_path.name + "_outside.md")
+    outside.write_text("o")
+    (tmp_path / "docs" / "ten.md").symlink_to(outside)
+    with pytest.raises(ValueError, match=r"1 symlinked file\(s\) skipped, e\.g\. docs/ten\.md"):
+        select_docs(tmp_path, _min_docs_manifest(3))
+
+
+def test_select_docs_min_docs_does_not_blame_an_excluded_symlinked_file(tmp_path):
+    (tmp_path / "docs").mkdir()
+    outside = tmp_path.parent / (tmp_path.name + "_outside.md")
+    outside.write_text("o")
+    (tmp_path / "docs" / "ignored.md").symlink_to(outside)
+    manifest = {"include": ["docs/**/*.md"], "exclude": ["docs/ignored.md"], "min_docs": 1}
+    with pytest.raises(ValueError, match="min_docs=1") as exc:
+        select_docs(tmp_path, manifest)
+    assert "symlink" not in str(exc.value)
+
+
+def test_select_docs_min_docs_names_a_symlinked_docs_directory(tmp_path):
+    root, real = tmp_path / "root", tmp_path / "real"
+    root.mkdir()
+    real.mkdir()
+    (real / "a.md").write_text("a")
+    (root / "docs").symlink_to(real, target_is_directory=True)
+    with pytest.raises(ValueError, match="docs is a symlink"):
+        select_docs(root, _min_docs_manifest(1))
+
+
+@pytest.mark.parametrize("link, include", [("docs", "**/*.md"), ("docs/imported", "docs/**/*.md")])
+def test_select_docs_min_docs_names_a_symlinked_directory_under_a_wildcard(tmp_path, link, include):
+    """#1307: a directory link found while expanding ``**`` is skipped; the refusal names it."""
+    root, real = tmp_path / "root", tmp_path / "real"
+    root.mkdir()
+    real.mkdir()
+    (real / "a.md").write_text("a")
+    (root / link).parent.mkdir(parents=True, exist_ok=True)
+    (root / link).symlink_to(real, target_is_directory=True)
+    with pytest.raises(ValueError, match=rf"{link} is a symlink") as exc:
+        select_docs(root, {"include": [include], "exclude": [], "min_docs": 10})
+    assert "matched 0" in str(exc.value)
+
+
+def _link_layout(tmp_path):
+    root, outside = tmp_path / "root", tmp_path / "outside"
+    root.mkdir()
+    outside.mkdir()
+    (outside / "a.md").write_text("a")
+    return root, outside
+
+
+def test_select_docs_min_docs_names_an_outside_link_below_an_inside_alias(tmp_path):
+    """A link inside ``docs -> real`` that leaves the root is still named."""
+    root, outside = _link_layout(tmp_path)
+    (root / "real").mkdir()
+    (root / "real" / "imported").symlink_to(outside, target_is_directory=True)
+    (root / "docs").symlink_to(root / "real", target_is_directory=True)
+    with pytest.raises(ValueError, match="docs/imported is a symlink"):
+        select_docs(root, _min_docs_manifest())
+
+
+@pytest.mark.parametrize("include, exclude", [
+    (["docs/release-*/**/*.md"], []),
+    (["docs/**/*.md"], ["docs/unrelated/**"]),
+])
+def test_select_docs_min_docs_ignores_links_on_branches_that_cannot_match(tmp_path, include, exclude):
+    root, outside = _link_layout(tmp_path)
+    (root / "docs" / "release-1").mkdir(parents=True)
+    (root / "docs" / "unrelated").mkdir()
+    (root / "docs" / "unrelated" / "x").symlink_to(outside, target_is_directory=True)
+    (root / "docs" / "release-1" / "y").symlink_to(outside, target_is_directory=True)
+    with pytest.raises(ValueError, match="min_docs") as exc:
+        select_docs(root, {"include": include, "exclude": exclude, "min_docs": 10})
+    msg = str(exc.value)
+    assert "docs/release-1/y is a symlink" in msg
+    assert "docs/unrelated/x is a symlink" not in msg
+
+
+def test_select_docs_min_docs_does_not_blame_an_excluded_symlinked_include_directory(tmp_path):
+    root, outside = _link_layout(tmp_path)
+    (root / "docs").symlink_to(outside, target_is_directory=True)
+    with pytest.raises(ValueError, match="min_docs=1") as exc:
+        select_docs(root, {"include": ["docs/**/*.md"], "exclude": ["docs/**"], "min_docs": 1})
+    assert "symlink" not in str(exc.value)
+
+
+def test_select_docs_min_docs_does_not_blame_a_symlink_that_stays_inside_the_root(tmp_path):
+    """#1307: a link whose target is under the root is followed, so the refusal must not say its files were skipped."""
+    (tmp_path / "real").mkdir()
+    (tmp_path / "real" / "a.md").write_text("a")
+    (tmp_path / "docs").symlink_to(tmp_path / "real", target_is_directory=True)
+    with pytest.raises(ValueError, match="matched 1 document") as exc:
+        select_docs(tmp_path, {"include": ["docs/**/*.md"], "exclude": [], "min_docs": 2})
+    assert "symlink" not in str(exc.value)
+
+
+def test_select_docs_min_docs_without_symlinks_has_no_note(tmp_path):
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "a.md").write_text("a")
+    with pytest.raises(ValueError, match="min_docs=10") as exc:
+        select_docs(tmp_path, _min_docs_manifest())
+    assert "symlink" not in str(exc.value)
+
+
+def test_select_docs_keeps_a_symlink_that_stays_inside_the_root(tmp_path):
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "a.md").write_text("a")
+    (tmp_path / "docs" / "b.md").symlink_to(tmp_path / "docs" / "a.md")
+    assert len(select_docs(tmp_path, _min_docs_manifest(2))) == 2
+
+
 def test_select_docs_max_docs_violation(tmp_path):
     _make_docs(tmp_path)
     manifest = {"include": ["docs/**/*.md"], "exclude": [], "min_docs": 1, "max_docs": 2}
     with pytest.raises(ValueError, match="max_docs"):
         select_docs(tmp_path, manifest)
+
+
+@pytest.mark.parametrize("rel, pattern, excluded", [
+    ("docs/draft.md", "docs/**/draft.md", True),  # ** matches zero directories
+    ("docs/a/draft.md", "docs/**/draft.md", True),
+    ("docs/a/b/draft.md", "docs/**/draft.md", True),
+    ("draft.md", "**/draft.md", True),
+    ("a/draft.md", "**/draft.md", True),
+    ("docs/keep.md", "docs/**/draft.md", False),
+    ("docs/draft.md.keep", "docs/**/draft.md", False),  # the name must match a whole segment
+    ("docs/archive", "docs/archive/**", True),
+    ("docs/archive/x.md", "docs/archive/**", True),
+    ("docs/archived/x.md", "docs/archive/**", False),
+    ("docs/archive", "docs/**/archive/**", True),  # the directory itself, under a leading and a trailing **
+    ("archive", "**/archive/**", True),
+    ("a/archive", "**/archive/**", True),
+    ("docs/archived", "docs/**/archive/**", False),
+])
+def test_exclude_double_star_matches_zero_or_more_directories(rel, pattern, excluded):
+    from dokimi.runner.spec import _is_excluded
+
+    assert _is_excluded(rel, [pattern]) is excluded
+
+
+def test_select_docs_exclude_double_star_drops_a_file_directly_under_the_prefix(tmp_path):
+    _make_docs(tmp_path)
+    (tmp_path / "docs" / "draft.md").write_text("d")
+    (tmp_path / "docs" / "keep.md").write_text("k")
+    manifest = {"include": ["docs/**/*.md"], "exclude": ["docs/**/draft.md"], "min_docs": 1}
+    assert sorted(p.relative_to(tmp_path).as_posix() for p in select_docs(tmp_path, manifest)) == [
+        "docs/a.md", "docs/archive/old.md", "docs/b.md", "docs/keep.md"]
 
 
 def test_run_benchmark_uses_manifest(tmp_path):
@@ -145,3 +296,19 @@ def test_null_example_memory_cap_validates_and_preserves_host_opt_in(monkeypatch
     metric["execution"]["mem_mb"] = "unlimited"
     with pytest.raises(SpecValidationError, match="mem_mb"):
         validate_spec(spec)
+
+
+def test_min_docs_error_on_a_looping_docs_link_is_a_selection_error(tmp_path, monkeypatch):
+    """A ``docs`` link to itself is the ``min_docs`` error, not a crash: ``Path.resolve`` raises RuntimeError on a
+    loop before Python 3.13, which is simulated here so every version runs the case."""
+    (tmp_path / "docs").symlink_to("docs")
+    real = Path.resolve
+
+    def resolve(self, strict=False):
+        if self.name == "docs":
+            raise RuntimeError(f"Symlink loop from {self!r}")
+        return real(self, strict)
+
+    monkeypatch.setattr(Path, "resolve", resolve)
+    with pytest.raises(DocSelectionError, match="fewer than min_docs=1"):
+        select_docs(tmp_path, {"include": ["docs/**/*.md"], "min_docs": 1})

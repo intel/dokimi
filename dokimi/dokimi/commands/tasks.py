@@ -12,7 +12,7 @@ from pathlib import Path
 
 from dokimi import cli_flags
 from dokimi.commands.explore import list_localization_tasks
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 _TASKS_ROOT_HELP = (
     "Directory holding one sub-directory per task (each with task.toml or task.md). "
@@ -349,6 +349,9 @@ def register(sub, positive_int, eval_sub) -> None:
     from .tasks_generate import add_parser as add_generate_parser
 
     add_generate_parser(eval_tasks_sub, positive_int)
+    from dokimi.commands.usage_tasks import register as register_usage_tasks
+
+    register_usage_tasks(eval_tasks_sub)
 
     # eval inspect (#94 M1)
     inspect_p = eval_sub.add_parser(
@@ -372,7 +375,8 @@ def register(sub, positive_int, eval_sub) -> None:
                   help=("Harness ids, repeatable or comma-separated: codex, claude-code, terminal-bench:<agent>, "
                         "docker-oracle, docker-null (docker-null needs docker-oracle; exit 1 unless every task "
                         "passes both)"))
-    run_p.add_argument("--baseline-harness", default=None, dest="baseline_harness")
+    run_p.add_argument("--baseline-harness", default=None, dest="baseline_harness",
+                       help="Harness the others are compared against (added first if absent from --harness)")
     run_p.add_argument("--model", default=None, help="Model ref passed to the harness")
     run_p.add_argument("--tasks-root", default=None, help=_TASKS_ROOT_HELP)
     run_p.add_argument(
@@ -380,8 +384,10 @@ def register(sub, positive_int, eval_sub) -> None:
         help=("A SWE-bench dataset (.jsonl or .json rows); --tasks names instance ids. "
               "Each row runs in its prebuilt swebench/sweb.eval.* image (docker-* harnesses)."),
     )
-    cli_flags.add(run_p, "output", "--out-dir", default="results/task-runs", dest="output_dir")
-    cli_flags.add(run_p, "output", "--out", default=None, dest="out_json")
+    cli_flags.add(run_p, "output", "--out-dir", default="results/task-runs", dest="output_dir",
+                  help="Directory for the per-task run output (default: results/task-runs)")
+    cli_flags.add(run_p, "output", "--out", default=None, dest="out_json",
+                  help="task_runs JSON path (default: task_runs.json in --out-dir)")
     run_p.add_argument("--out-md", default=None, dest="out_md",
                        help="Markdown report path (default: alongside --out)")
     cli_flags.add(
@@ -397,10 +403,11 @@ def register(sub, positive_int, eval_sub) -> None:
         ),
     )
     run_p.add_argument(
-        "--network", action="append", default=[], metavar="PHASE=MODE",
+        "--network", action="append", default=[], metavar="[PHASE=]MODE[:hosts]",
         help=(
-            "Network for a docker-* phase (build, solve, verify, or all): none, public, or "
-            "allowlist:host[:port],... Repeatable; overrides the task's own network_mode. "
+            "Network for a docker-* phase (build, solve, verify, or all). Bare none or public applies to "
+            "every phase. For an allowlist, specify solve or verify, e.g. solve,verify=allowlist:pypi.org. "
+            "Repeatable; overrides the task's own network_mode. "
             "Default build=public solve=none verify=none"
         ),
     )

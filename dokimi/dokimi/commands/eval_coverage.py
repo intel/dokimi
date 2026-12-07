@@ -9,9 +9,9 @@ import argparse
 import sys
 from pathlib import Path
 
+from dokimi import cli_flags
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_USAGE
-from dokimi.utils import InputError
-
+from dokimi.files import InputError
 
 METRICS = ("weighted", "core_rare_critical", "rare_critical")
 
@@ -53,6 +53,8 @@ def _refuse_out_over_input(args: argparse.Namespace, root: Path) -> None:
         out = Path(args.out)
         outputs = (out, out.with_name(out.name + ".rejected"))
         inputs = {Path(args.graph).resolve(), *input_files(root)}
+        if args.controls_report:
+            inputs.add(Path(args.controls_report).resolve())
         clobbers = any(p.resolve() in inputs for p in outputs)
     except (OSError, RuntimeError, ValueError) as exc:  # a symlink loop: Python 3.11/3.12 raise RuntimeError
         print(f"Error: cannot resolve {args.out}: {exc}", file=sys.stderr)
@@ -61,10 +63,36 @@ def _refuse_out_over_input(args: argparse.Namespace, root: Path) -> None:
         raise InputError(f"--out would overwrite an input file: {args.out}")
 
 
-def cmd_eval_coverage(args: argparse.Namespace) -> None:
-    """Print the report; exit 2 on an unreadable input or a bad ``needs`` label, 1 under a floor."""
-    from dokimi.artifacts import ArtifactValidationError, save_artifact
-    from dokimi.eval_coverage import coverage_report, load_graph, read_labels, render_markdown
+def _controlled(evals, root: Path, path: str):
+    from dokimi.agent_run.controls import source_summary, task_control_digest
+    from dokimi.artifacts import load_artifact
+
+    try:
+        data = load_artifact("eval_controls", Path(path))
+        passed: dict[str, dict[str, dict]] = {}
+        for row in data["tasks"]:
+            if row["status"] == "PASS" and "task_digest" in row:
+                passed.setdefault(row["task"], {})[row["task_digest"]] = row
+        approved = []
+        matched = {}
+        for entry in evals:
+            if entry.source != "task":
+                continue
+            task = (root / entry.id).resolve(strict=True)
+            evidence = passed.get(task.name)
+            if evidence is None:
+                continue
+            row = evidence.get(task_control_digest(task))
+            if row is not None:
+                approved.append(entry)
+                matched[task] = row
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise InputError(f"cannot validate controls report: {exc}") from exc
+    return approved, {"record": path, "excluded": len(evals) - len(approved), **source_summary(list(matched.values()))}
+
+
+def _measure(args: argparse.Namespace) -> dict:
+    from dokimi.eval_coverage import coverage_report, load_graph, read_labels
 
     root = Path(args.evals)
     try:
@@ -76,23 +104,52 @@ def cmd_eval_coverage(args: argparse.Namespace) -> None:
     try:
         graph = load_graph(Path(args.graph))
         evals = read_labels(root)
-    except (OSError, ValueError, ArtifactValidationError) as exc:
+    except (OSError, ValueError) as exc:
         raise InputError(str(exc)) from exc
     if not evals:
         raise InputError(f"no evals.json rows or tasks under {root}")
     if args.out:
         _refuse_out_over_input(args, root)
-    report = coverage_report(graph, evals, str(root))
+        if args.controls_report:
+            from dokimi.agent_run.controls import refuse_control_output
+
+            refuse_control_output(Path(args.out), [root / e.id for e in evals if e.source == "task"], "--out")
+    label_catalog = evals
+    controls = None
+    if args.controls_report:
+        evals, controls = _controlled(evals, root, args.controls_report)
+    report = coverage_report(graph, evals, str(root), label_catalog=label_catalog)
+    if controls is not None:
+        report["controls"] = controls
+    return report
+
+
+def _write(report: dict, out: str) -> dict:
+    from dokimi.artifacts import save_artifact
+
+    try:
+        return save_artifact("eval_coverage", report, Path(out))
+    except OSError as exc:
+        print(f"Error: cannot write {out}: {exc.strerror or exc}", file=sys.stderr)
+        sys.exit(EXIT_USAGE)
+
+
+def cmd_eval_coverage(args: argparse.Namespace) -> None:
+    """Print the report; exit 2 on an unreadable input or a bad ``needs`` label, 1 under a floor."""
+    from dokimi.cli_output import emit_leaf
+    from dokimi.eval_coverage import render_markdown
+
+    report = _measure(args)
     if args.out:
-        try:
-            report = save_artifact("eval_coverage", report, Path(args.out))
-        except OSError as exc:
-            print(f"Error: cannot write {args.out}: {exc.strerror or exc}", file=sys.stderr)
-            sys.exit(EXIT_USAGE)
-    print(render_markdown(report))
+        report = _write(report, args.out)
+    if not args.json:
+        print(render_markdown(report))
     if report["problems"]:
         raise InputError(f"{len(report['problems'])} problem(s) with the evals' needs labels")
-    failed = _below(report, args.min or [])
+    floors = args.min or ([("weighted", 0.7)] if args.controls_report else [])
+    failed = _below(report, floors)
+    if args.json:
+        emit_leaf("eval coverage", report, verdict="fail" if failed else "pass")
     if failed:
         print("FAIL: " + "; ".join(failed), file=sys.stderr)
         sys.exit(EXIT_FAILURE)
@@ -112,4 +169,6 @@ def register(eval_sub) -> None:
                    help="Exit 1 when a coverage figure is below X (0-1) or n/a (the graph has no "
                         "node of that class); METRIC is weighted (default), core_rare_critical or "
                         "rare_critical. Repeatable")
-    p.set_defaults(func=cmd_eval_coverage)
+    cli_flags.add(p, "usage_evidence", "--controls-report", help="Count only tasks whose matching checker passed both controls (weighted floor: 0.7 by default)")
+    p.add_argument("--json", action="store_true", help="Print cli_output.v1 on stdout")
+    p.set_defaults(func=cmd_eval_coverage, emits_cli_output=True, cli_kind="eval coverage")

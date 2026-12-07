@@ -47,7 +47,7 @@ from typing import Any, Iterator, Optional
 
 from dokimi.skills import load_skill
 from dokimi.skills.listing import listing_description, listing_text_chars
-from dokimi.utils import parse_frontmatter
+from dokimi.frontmatter import parse_frontmatter
 
 TREATMENT_NOTICE = (
     "A skill named `{skill_id}` is installed. Load it with the Skill tool before you "
@@ -120,7 +120,7 @@ def check_skill(skill_dir: Path) -> str:
     _check_links(skill_dir)
     try:
         skill = load_skill(skill_dir)
-    except (FileNotFoundError, ValueError) as exc:
+    except (OSError, ValueError) as exc:
         raise ValueError(f"cannot load skill at {skill_dir}: {exc}") from exc
     meta, _ = parse_frontmatter(skill.path.read_text(encoding="utf-8"))
     refused = []
@@ -203,7 +203,7 @@ def build_plugin(skill_dir: Path, dest: Path) -> Treatment:
     treatment = Treatment(name=name, plugin=plugin_slug(name))
     (dest / ".claude-plugin").mkdir(parents=True, exist_ok=True)
     (dest / ".claude-plugin" / "plugin.json").write_text(
-        json.dumps({"name": treatment.plugin, "version": "0.0.0"}), encoding="utf-8")
+        json.dumps({"name": treatment.plugin, "version": "0.0.0"}), encoding="utf-8", errors="replace")
     # Follow links (all inside the skill, see _check_links): a relative one would
     # dangle in the copy. The skill's own evals/ (its prompts and expected
     # outputs) is an answer key, not part of the skill.

@@ -87,12 +87,13 @@ def test_help_lists_each_root_under_its_section():
                 "arms",
                 "subjects",
                 "tasks",
+                "agent",
                 "explore",
             ),
             loop,
         ),
         **dict.fromkeys(
-            ("docs", "catalog", "memory", "repo", "skill"), subjects
+            ("delivery", "docs", "catalog", "memory", "repo", "skill"), subjects
         ),
         **dict.fromkeys(("eval",), evals),
         **dict.fromkeys(("tools", "trace", "runs", "backends", "data"), data),
@@ -102,6 +103,7 @@ def test_help_lists_each_root_under_its_section():
 # The commands that can make a model call. Written out here, not read from cli_routes, so a
 # label that says `free` on a command that spends money (or the reverse) fails a test.
 PAID_PATHS = {
+    ("delivery", "scan"),
     ("evaluate",),
     ("answers", "generate"),
     ("benchmark", "run"),
@@ -110,6 +112,7 @@ PAID_PATHS = {
     ("arms", "matrix-run"),
     ("subjects", "run"),
     ("tasks", "run"),
+    ("agent", "run"),
     ("explore", "run"),
     ("catalog", "trigger-probe"),
     ("catalog", "routing"),
@@ -119,6 +122,7 @@ PAID_PATHS = {
     ("skill", "novelty", "probe"),
     ("skill", "shorten"),
     ("skill", "routing"),
+    ("skill", "sensitivity"),
     ("repo", "reach"),
     ("repo", "skill-reach"),
     ("repo", "run"),

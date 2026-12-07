@@ -14,7 +14,8 @@ import yaml
 from dokimi.cli import build_parser
 from dokimi.external import read_skill_manifest, review_skills
 from dokimi.skills import discover_skills
-from dokimi.utils import parse_frontmatter, parse_frontmatter_strict
+from dokimi.frontmatter import parse_frontmatter, parse_frontmatter_strict
+from tests import deep_yaml
 
 
 def _skill(root: Path, rel: str, name: str | None = None, description: str = "Use for things.",
@@ -287,7 +288,7 @@ def test_strict_parse_raises_and_the_lenient_parse_still_returns_no_metadata():
 
 
 # PyYAML: ValueError, worded by CPython's datetime and not the same on 3.13 and 3.14; RecursionError.
-_UNLOADABLE = [("date: 2026-02-30", ""), ("x: " + "[" * 100000, "maximum recursion depth exceeded")]
+_UNLOADABLE = [("date: 2026-02-30", ""), ("x: " + deep_yaml.OPEN, "maximum recursion depth exceeded")]
 
 
 def test_strict_parse_raises_a_yaml_error_for_frontmatter_nested_too_deep():
@@ -802,3 +803,31 @@ def test_the_scan_sees_a_mirror_that_discover_skills_leaves_out(tmp_path):
 
     reviews = review_skills(read_skill_manifest(tmp_path))
     assert [r.duplicate_of for r in reviews] == [None, "plugins/x"]
+
+
+@pytest.mark.parametrize("pad", ["\\n", "\\u00a0", "\\u3000", "\\t", " "])
+@pytest.mark.parametrize("side", ["trailing", "leading"])
+def test_name_padded_with_whitespace_is_a_name_format_error(tmp_path, pad, side):
+    """#1303: name-format tests the name as written; the padded name still matches its directory."""
+    written = f'"{pad}pad-name"' if side == "leading" else f'"pad-name{pad}"'
+    _skill(tmp_path / "skills", "pad-name", name=written)
+
+    [review] = review_skills(read_skill_manifest(tmp_path))
+    assert [f.code for f in review.findings] == ["name-format"]
+
+
+def test_name_over_the_limit_by_padding_is_a_name_format_error(tmp_path):
+    """#1303: the 64-character limit counts the padding."""
+    name = "a" * 64
+    _skill(tmp_path / "skills", name, name=f'"{name} "')
+
+    [review] = review_skills(read_skill_manifest(tmp_path))
+    assert [f.code for f in review.findings] == ["name-format"]
+
+
+def test_plain_name_gets_no_name_format_finding(tmp_path):
+    """#1303: the control for the padded names."""
+    _skill(tmp_path / "skills", "pad-name", name="pad-name")
+
+    [review] = review_skills(read_skill_manifest(tmp_path))
+    assert review.findings == []

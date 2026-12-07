@@ -40,6 +40,8 @@ from __future__ import annotations
 
 import json
 import math
+import os
+import posixpath
 import re
 from dataclasses import dataclass, field
 from itertools import combinations
@@ -47,14 +49,20 @@ from pathlib import Path
 from typing import Any
 
 from dokimi.context import shell
+from dokimi.context.contract import Matcher as Matcher
+from dokimi.context.contract import check_contract as check_contract
+from dokimi.context.contract import contract_report
+from dokimi.context.contract import load_contract as load_contract
+from dokimi.context.contract import parse_contract as parse_contract
+from dokimi.context.shell_directory import write_directories
 from dokimi.context.trace import TraceError
 from dokimi.eval.stats import _mean as stats_mean
 from dokimi.eval.stats import _pow2_scale as pow2_scale
 from dokimi.eval.stats import _sample_sd as sample_sd
-from dokimi.utils import InputError, refuse_device
+from dokimi.files import InputError, refuse_device
 
-_WRITE_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
-RULES = ("requires", "forbids", "before", "after_last", "last_ok")
+#: How a write tool writes its file: "replace" the whole file, or "modify" what it holds.
+_TOOL_WRITES = {"Write": "replace", "Edit": "modify", "MultiEdit": "modify", "NotebookEdit": "modify"}
 _TARGET_KEYS = ("file_path", "notebook_path", "path", "pattern", "url", "query", "subagent_type")
 
 
@@ -67,6 +75,16 @@ class Event:
     failed: bool = False
     masked: bool = False  # the call's status is another's: a pipe without pipefail, a later `;` / `||`, `&`, a loop
     call: int = -1  # the tool call this step came from; a chained command is one call and several steps
+    write: str = ""  # "replace" or "modify" for a step that writes its file (see `write_mode`); "" for none
+    change: str = ""  # "add" or "modify" for a write to a file the trace can place (see `label_changes`); "" for none
+    dynamic_path: bool = False  # shell expansion may change the displayed file name
+    directory: str | None = None  # shell directory for file identity; None when it cannot be placed
+
+    def resolved_path(self, raw: str) -> str | None:
+        """Resolve a captured path against the trace directory when its spelling is known."""
+        if self.dynamic_path or (self.directory is None and not posixpath.isabs(raw)):
+            return None
+        return posixpath.normpath(posixpath.join(self.directory or "", raw))
 
 
 @dataclass
@@ -81,7 +99,7 @@ class Run:
     def calls(self) -> int:
         """Tool calls made: a chained command (``a && b``) is several steps but one call.
 
-        A blocked Stop hook is a step, not a call, so it is not counted.
+        A Stop hook step (blocked or failed without blocking) is not a call, so it is not counted.
         """
         return len({e.call if e.call >= 0 else id(e) for e in self.events if e.tool != "Hook"})
 
@@ -126,8 +144,10 @@ def parse_run(raw: str, name: str = "", grain: str = "split") -> Run:
     ``grain="split"`` turns one ``Bash`` call into one step per command it chains (``a && b; c``),
     and a command that writes a file (``sed -i``, ``>``, ``tee``) carries that file as
     ``file_path``, so an edit made through the shell is an edit. ``grain="call"`` keeps one step
-    per tool call. A Stop hook that blocked the stop is a failed ``Hook:Stop`` step; a hook that
-    passed leaves nothing in the trace.
+    per tool call. A Stop hook that blocked the stop is a failed ``Hook:Stop`` step. A hook that
+    failed without blocking (it could not start, exited non-zero other than 2, timed out) gives no
+    feedback, only a ``stop-hook-error`` notification with no feedback in the same stop: a failed
+    ``Hook:Stop-error`` step. A hook that passed leaves nothing in the trace.
 
     A run that made tool calls but wrote no ``result`` event (it crashed, timed out, was cut off)
     did not finish: it counts as failed, so it cannot drop out of the pass rate.
@@ -135,12 +155,11 @@ def parse_run(raw: str, name: str = "", grain: str = "split") -> Run:
     run = Run(name)
     by_id: dict[str, list[Event]] = {}
     seen_messages: dict[str, int] = {}
+    directory: str | None = None
+    stop_blocked = False  # a Stop hook blocked since the last assistant message: its notification is its own
     for line in raw.split(chr(10)):
-        try:
-            rec = json.loads(line) if line.strip() else None
-        except (ValueError, RecursionError):
-            continue
-        if not isinstance(rec, dict):
+        rec = _record(line)
+        if rec is None:
             continue
         raw_message = rec.get("message")
         message: dict[str, Any] = {}
@@ -150,21 +169,56 @@ def parse_run(raw: str, name: str = "", grain: str = "split") -> Run:
         content: list[Any] = raw_content if isinstance(raw_content, list) else []
         main = rec.get("parent_tool_use_id") is None
         kind = rec.get("type")
+        directory = _trace_directory(rec, directory)
         if kind == "assistant":
-            _assistant(run, rec, message, content, main, by_id, seen_messages, grain)
+            stop_blocked = stop_blocked and not main  # a subagent's message does not end the stop
+            directory = _assistant(run, rec, message, content, main, by_id, seen_messages, grain, directory)
         elif kind == "user":
-            _user(run, content, main, by_id)
+            if _user(run, content, main, by_id):
+                stop_blocked = True
+        elif kind == "system" and main and rec.get("key") == "stop-hook-error":
+            # Shown for a blocked stop too (right after its feedback); alone, the hook did not run.
+            if not stop_blocked:
+                run.events.append(Event("Hook", "Hook:Stop-error", "Hook:Stop-error", {}, failed=True))
+            stop_blocked = False
         elif kind == "result":
-            run.num_turns = rec.get("num_turns") if isinstance(rec.get("num_turns"), int) else None
-            run.passed = rec.get("subtype") == "success" and not rec.get("is_error")
-    run.output_tokens = sum(seen_messages.values()) if seen_messages else None
-    if run.passed is None and run.events:
-        run.passed = False
+            _result(run, rec)
+    _finish(run, seen_messages)
     return run
 
 
+def _finish(run: Run, seen_messages: dict[str, int]) -> None:
+    run.output_tokens = sum(seen_messages.values()) if seen_messages else None
+    if run.passed is None and run.events:
+        run.passed = False
+    label_changes(run.events)
+
+
+def _record(line: str) -> dict[str, Any] | None:
+    """The JSON object a stream-json line holds; None for a blank, unparsable or non-object line."""
+    try:
+        rec = json.loads(line) if line.strip() else None
+    except (ValueError, RecursionError):
+        return None
+    return rec if isinstance(rec, dict) else None
+
+
+def _result(run: Run, rec: dict[str, Any]) -> None:
+    run.num_turns = rec.get("num_turns") if isinstance(rec.get("num_turns"), int) else None
+    run.passed = rec.get("subtype") == "success" and not rec.get("is_error")
+
+
+def _trace_directory(record: dict[str, Any], current: str | None) -> str | None:
+    cwd = record.get("cwd")
+    if (record.get("type") == "system" and record.get("subtype") == "init"
+            and isinstance(cwd, str)):
+        return cwd if posixpath.isabs(cwd) else None
+    return current
+
+
 def _assistant(run: Run, rec: dict[str, Any], message: dict[str, Any], content: list[Any], main: bool,
-               by_id: dict[str, list[Event]], seen_messages: dict[str, int], grain: str) -> None:
+               by_id: dict[str, list[Event]], seen_messages: dict[str, int], grain: str,
+               directory: str | None) -> str | None:
     raw_usage = message.get("usage")
     usage: dict[str, Any] = raw_usage if isinstance(raw_usage, dict) else {}
     count = usage.get("output_tokens")
@@ -172,19 +226,36 @@ def _assistant(run: Run, rec: dict[str, Any], message: dict[str, Any], content: 
         mid = str(message.get("id") or id(rec))  # one call, many blocks
         seen_messages[mid] = max(seen_messages.get(mid, 0), int(count))
     if not main:
-        return
+        return _subagent_directory(content, directory)
     for block in content:
         if isinstance(block, dict) and block.get("type") == "tool_use":
-            evs = _events(str(block.get("name") or ""), block.get("input"), grain)
+            evs, directory = _call_events(str(block.get("name") or ""), block.get("input"), grain, directory)
             for e in evs:
                 e.call = run.calls_made
             run.calls_made += 1
             run.events.extend(evs)
             by_id[str(block.get("id") or "")] = evs
+    return directory
 
 
-def _user(run: Run, content: list[Any], main: bool, by_id: dict[str, list[Event]]) -> None:
-    if main and any(_text(b).startswith("Stop hook feedback") for b in content):
+def _subagent_directory(content: list[Any], current: str | None) -> str | None:
+    # Subagents may share the parent's shell, as in the normalized repo trace.
+    if current is None:
+        return None
+    for block in content:
+        if not isinstance(block, dict) or block.get("type") != "tool_use" or block.get("name") != "Bash":
+            continue
+        args = block.get("input")
+        command = args.get("command") if isinstance(args, dict) else None
+        if isinstance(command, str) and write_directories(shell.split_commands(command), current)[1] is None:
+            return None
+    return current
+
+
+def _user(run: Run, content: list[Any], main: bool, by_id: dict[str, list[Event]]) -> bool:
+    """Returns True when the record is a blocked Stop hook's feedback."""
+    blocked = main and any(_text(b).startswith("Stop hook feedback") for b in content)
+    if blocked:
         run.events.append(Event("Hook", "Hook:Stop", "Hook:Stop", {}, failed=True))
     for block in content:
         if isinstance(block, dict) and block.get("type") == "tool_result" and block.get("is_error"):
@@ -192,13 +263,15 @@ def _user(run: Run, content: list[Any], main: bool, by_id: dict[str, list[Event]
             # a failed `make check && git diff` must not read as a passing `git diff`.
             for hit in by_id.get(str(block.get("tool_use_id") or ""), []):
                 hit.failed = True
+    return blocked
 
 
 def run_from_events(events: list[dict[str, Any]], name: str = "") -> Run:
     """A run from the normalized ``events.jsonl`` of ``repo run`` (any harness), main thread only.
 
     A command is split as a ``Bash`` call is; a read is ``Read``, an edit ``Edit``, another tool its
-    name. A command with a non-zero ``rc`` fails every command it chains, as a failed call does.
+    name. This format combines whole-file writes and edits; it supplies path steps, not change labels.
+    A command with a non-zero ``rc`` fails every command it chains, as a failed call does.
     """
     run = Run(name)
     for ev in events:
@@ -209,17 +282,49 @@ def run_from_events(events: list[dict[str, Any]], name: str = "") -> Run:
             evs = _events("Bash", {"command": str(ev.get("text") or "")})
             for e in evs:
                 e.failed = isinstance(ev.get("rc"), int) and ev["rc"] != 0
+                e.write = ""
                 e.call = len(run.events)
             run.events.extend(evs)
         elif kind in ("read", "edit"):
             tool = "Read" if kind == "read" else "Edit"
             path = str(ev.get("path") or "")
+            rc = ev.get("rc")
+            failed = bool(ev.get("denied")) or (isinstance(rc, int) and rc != 0)
             run.events.append(Event(tool, tool, f"{tool}({Path(path).name})" if path else tool,
-                                    {"file_path": path} if path else {}))
+                                    {"file_path": path} if path else {}, failed=failed))
         elif kind == "tool" and ev.get("name"):
             tool = str(ev["name"])
             run.events.append(Event(tool, tool, tool, {}, failed=bool(ev.get("denied"))))
     return run
+
+
+def label_changes(events: list[Event]) -> None:
+    """Mark each write ``add`` or ``modify``, from the calls before it in the same trace.
+
+    A whole-file write (``Write``, ``>``, ``tee``) to a file no earlier call read or wrote is an
+    ``add``: it is new if the harness refuses a ``Write`` over a file the session did not read (the
+    label is only as good as that rule; docs/run-consistency.md). Every other write is a ``modify``.
+    A refused tool write (``Write``, ``Edit``, ``MultiEdit``, ``NotebookEdit``) wrote nothing: it gets
+    no label and the file stays unseen. A failed shell call still opened its redirect target, so its
+    file counts as seen; a failed read leaves the file unseen. A file is one path after ``./`` and
+    ``..`` are resolved (not after symlinks or ``~``).
+    """
+    seen: set[str] = set()
+    for ev in events:
+        raw = str(ev.input.get("file_path") or ev.input.get("notebook_path") or "")
+        if not raw:
+            continue
+        if ev.failed and ev.tool in _TOOL_WRITES:
+            continue
+        path = ev.resolved_path(raw)
+        if path is None:
+            ev.change = "modify" if ev.write == "modify" else ""
+            continue
+        if ev.write:
+            ev.change = "add" if ev.write == "replace" and path not in seen else "modify"
+            seen.add(path)
+        elif not ev.failed:
+            seen.add(path)
 
 
 def order_distance(runs: list[Run]) -> float | None:
@@ -232,16 +337,31 @@ def _text(block: Any) -> str:
 
 
 def _events(tool: str, args: Any, grain: str = "split") -> list[Event]:
+    events, _ = _call_events(tool, args, grain, None)
+    return events
+
+
+def _call_events(tool: str, args: Any, grain: str,
+                 directory: str | None) -> tuple[list[Event], str | None]:
     args = args if isinstance(args, dict) else {}
     if tool == "Bash":
-        return _bash_events(tool, args, grain)
+        return _bash_events(tool, args, grain, directory)
     kind, target = tool, ""
     for key in _TARGET_KEYS:
         if args.get(key):
             value = str(args[key])
             target = Path(value).name if key.endswith("path") else value
             break
-    return [Event(tool, kind, f"{kind}({target})" if target else kind, args)]
+    return [Event(tool, kind, f"{kind}({target})" if target else kind, args,
+                  write=_tool_write(tool, args), directory=directory)], directory
+
+
+def _tool_write(tool: str, args: dict[str, Any]) -> str:
+    """How ``tool`` writes its file; an empty first ``old_string`` creates a missing file."""
+    edits = args.get("edits") if tool == "MultiEdit" else [args] if tool == "Edit" else None
+    if isinstance(edits, list) and edits and isinstance(edits[0], dict):
+        return "replace" if edits[0].get("old_string") == "" else "modify"
+    return _TOOL_WRITES.get(tool, "")
 
 
 def _hides_status(sep: str, errexit: bool) -> bool:
@@ -287,34 +407,6 @@ def _set_options(seg: str, errexit: bool, pipefail: bool) -> tuple[bool, bool]:
     return errexit, pipefail
 
 
-_GROUP_OPENS = ("if", "while", "until", "for", "select", "{")
-_GROUP_CLOSES = ("fi", "done", "}")
-_GROUP_BEFORE = ("then", "do", "else", "elif", "!", "{", "(")
-
-
-def _group_balance(seg: str) -> int:
-    """Groups a segment closes (+1 each) less those it opens (-1 each): `fi`, `done`, `}` and an
-    unopened `)` close; `if`, `while`, `until`, `for`, `select`, `{` and `(` open. A keyword counts
-    where a command could start, so `echo fi` is no group."""
-    words = shell.tokens(seg)
-    keywords = sum((w in _GROUP_CLOSES) - (w in _GROUP_OPENS)
-                   for i, w in enumerate(words) if i == 0 or words[i - 1] in _GROUP_BEFORE)
-    opens, closes = shell.parens(seg)
-    return keywords + closes - opens
-
-
-def _background_start(parts: list[tuple[str, str]], k: int) -> int:
-    """The first command a trailing `&` after part ``k`` backgrounds: the group it closes (`{ ... }`,
-    `( ... )`, `if ... fi`, `for ... done`) back to where it opens, and the `&&` / `||` list before
-    it."""
-    depth = 0
-    for j in range(k, -1, -1):
-        depth += _group_balance(parts[j][0])
-        if depth <= 0 and (j == 0 or parts[j - 1][1] not in ("&&", "||")):
-            return j
-    return k
-
-
 def _masks(parts: list[tuple[str, str]]) -> list[bool]:
     """Per command of a line, whether the status the call reports may be another's: a pipe without
     `pipefail`; a later command after `||`, or after `;` or a newline (not under `set -e`); a
@@ -324,8 +416,10 @@ def _masks(parts: list[tuple[str, str]]) -> list[bool]:
     errexit = pipefail = False
     out, loops = [], 0
     outer: list[tuple[bool, bool]] = []  # the options each open subshell started from
-    backgrounded = {j for k, (_, sep) in enumerate(parts) if sep == "&"
-                    for j in range(_background_start(parts, k), k + 1)}
+    background_ends: dict[int, int] = {}
+    for end, start in shell.background_starts(parts).items():
+        background_ends[start] = end
+    last_background = -1
     for i, (seg, sep) in enumerate(parts):
         opens, closes = shell.parens(seg)
         outer += [(errexit, pipefail)] * opens
@@ -337,33 +431,39 @@ def _masks(parts: list[tuple[str, str]]) -> list[bool]:
         loops -= bool(loops and re.match(r"^done\b", seg))
         # `done`, `fi` after the last command close it: its status is the call's
         sep = sep if sep == "&" or any(shell.clean(later) for later, _ in parts[i + 1:]) else ""
+        last_background = max(last_background, background_ends.get(i, -1))
         out.append(piped or _hides_status(sep, errexit)
-                   or _list_hides(parts, i) or i in backgrounded or (loops > 0 and not errexit))
+                   or _list_hides(parts, i) or i <= last_background or (loops > 0 and not errexit))
     return out
 
 
-def _bash_events(tool: str, args: dict[str, Any], grain: str) -> list[Event]:
+def _bash_events(tool: str, args: dict[str, Any], grain: str,
+                 directory: str | None) -> tuple[list[Event], str | None]:
     command = str(args.get("command") or "")
     parts = shell.split_commands(command)
     masks = _masks(parts)
+    directories, after = write_directories(parts, directory)
     if grain == "split":
         out = []
-        for (seg, _), masked in zip(parts, masks, strict=True):
+        for (seg, _), masked, cwd in zip(parts, masks, directories, strict=True):
             prog = shell.program(seg)
             if not prog:
                 continue
             text = shell.step_text(seg)
             # one step per file a command writes (`sed -i s/a/b/ a.py b.py` edits two files)
-            for written in shell.written_files(seg) or [""]:
+            writes = shell.write_targets(seg)
+            mode = shell.write_mode(seg) if writes else ""
+            for written, dynamic in writes or [("", False)]:
                 ev_input = {**args, "command": text, **({"file_path": written} if written else {})}
                 target = Path(written).name if written else text
-                out.append(Event(tool, f"Bash:{prog}", f"Bash:{prog}({target})", ev_input, masked=masked))
+                out.append(Event(tool, f"Bash:{prog}", f"Bash:{prog}({target})", ev_input, masked=masked,
+                                 write=mode, directory=cwd, dynamic_path=dynamic))
         if out:
-            return out
+            return out, after
     prog = shell.program(command)
     kind = f"Bash:{prog}" if prog else "Bash"
     masked = any(m for (seg, _), m in zip(parts, masks, strict=True) if shell.program(seg))
-    return [Event(tool, kind, f"{kind}({command.strip()})" if command.strip() else kind, args, masked=masked)]
+    return [Event(tool, kind, f"{kind}({command.strip()})" if command.strip() else kind, args, masked=masked)], after
 
 
 def load_outcomes(path: Path) -> dict[str, bool]:
@@ -380,21 +480,45 @@ def load_outcomes(path: Path) -> dict[str, bool]:
     return data
 
 
+def _refuse_shared_spellings(run: Run, spellings: list[str], names: list[str], stems: list[str]) -> None:
+    """A bare name or stem several runs share is no path, whatever the cwd resolves it to."""
+    for k in spellings:
+        for same in (names, stems):
+            if k != run.name and k in same and same.count(k) > 1:
+                raise ValueError(f"outcome key {k!r} matches {same.count(k)} runs; "
+                                 "use the full path of the trace")
+
+
 def apply_outcomes(runs: list[Run], outcomes: dict[str, bool]) -> list[str]:
     """Set each run's result from the verifier; returns the runs it had no verdict for.
 
-    A key is a run's full path, or its file name or stem. A name or stem several runs share
-    (``base/1.jsonl``, ``skill/1.jsonl``) is ambiguous and refused: give the full path.
+    A key is a run's path as given, any other spelling of that path (an absolute path for a
+    relatively named trace, a path through a symlink or `..`: any path that resolves to the same file), or its file name or stem. A name or stem several runs share
+    (``base/1.jsonl``, ``skill/1.jsonl``) is ambiguous and refused: give the full path. Two keys
+    that spell one trace's path with different verdicts are refused too.
     """
     names = [Path(r.name).name for r in runs]
     stems = [Path(r.name).stem for r in runs]
+    by_path: dict[str, list[str]] = {}  # resolved path -> the keys that spell it
+    for k in outcomes:
+        by_path.setdefault(os.path.realpath(k), []).append(k)
+    owner = {k: r.name for r in runs for k in by_path.get(os.path.realpath(r.name), [])}  # key -> run it names by path
     missing = []
     for run, name, stem in zip(runs, names, stems, strict=True):
-        if run.name in outcomes:
-            run.passed = outcomes[run.name]
+        here = os.path.realpath(run.name)  # one file, however the path is spelled (symlinks, `..`)
+        spellings = sorted(by_path.get(here, []))
+        _refuse_shared_spellings(run, spellings, names, stems)
+        if spellings:
+            if len({outcomes[k] for k in spellings}) > 1:
+                raise ValueError(f"outcome keys {spellings!r} name the same trace {here!r} "
+                                 "with different verdicts (docs/run-consistency.md, #936)")
+            run.passed = outcomes[spellings[0]]
             continue
         for key, same in ((name, names), (stem, stems)):
             if key in outcomes:
+                if key in owner:
+                    raise ValueError(f"outcome key {key!r} names {owner[key]!r} by path, so it cannot also "
+                                     f"match {run.name!r} by file name; use the full path of each trace")
                 if same.count(key) > 1:
                     raise ValueError(f"outcome key {key!r} matches {same.count(key)} runs; "
                                      "use the full path of the trace")
@@ -404,111 +528,6 @@ def apply_outcomes(runs: list[Run], outcomes: dict[str, bool]) -> list[str]:
             run.passed = None
             missing.append(run.name)
     return missing
-
-
-# --- contract ----------------------------------------------------------------------------------
-
-@dataclass
-class Matcher:
-    tools: tuple[str, ...] = ()
-    patterns: dict[str, re.Pattern[str]] = field(default_factory=dict)  # input key -> regex
-
-    def __call__(self, ev: Event) -> bool:
-        if self.tools and ev.tool not in self.tools and ev.kind not in self.tools:
-            # a shell write (`sed -i`, `echo > f`, `| tee`) is an edit for a matcher of edit tools; a
-            # program whose output is saved (`pytest > log`, `ls > f`) did not edit anything
-            if not (ev.tool == "Bash" and ev.input.get("file_path") and set(self.tools) & _WRITE_TOOLS
-                    and shell.writes_file(ev.kind.removeprefix("Bash:"))):
-                return False
-        return all(p.search(str(ev.input.get(k, ""))) for k, p in self.patterns.items())
-
-
-def load_contract(path: Path) -> dict[str, Any]:
-    import yaml
-
-    refuse_device(path, "--contract")
-    text = path.read_text(encoding="utf-8")  # outside the try: bad UTF-8 is a ValueError, not a YAML error
-    try:
-        data = yaml.safe_load(text) or {}
-    except (yaml.YAMLError, ValueError, RecursionError) as exc:  # ValueError: a bad date; RecursionError: deep nesting
-        raise ValueError(f"{path}: not valid YAML ({exc})") from exc
-    return parse_contract(data, str(path))
-
-
-def _names(value: Any, where: str) -> tuple[str, ...]:
-    """A string or a list of strings; anything else (a number, a nested list, a mapping) is refused."""
-    if value is None:
-        return ()
-    if isinstance(value, str):
-        return (value,)
-    if isinstance(value, list) and all(isinstance(v, str) for v in value):
-        return tuple(value)
-    raise ValueError(f"{where} wants a name or a list of names, got {value!r}")
-
-
-def _pattern(value: Any, where: str) -> str:
-    """A regex, or a list of them as one alternation; anything else (a number, a mapping) is refused,
-    so that `[pytest, tox]` is not read as the character class `['pytest', 'tox']`."""
-    if isinstance(value, list) and value:
-        return "|".join(f"(?:{p})" for p in _names(value, where))
-    if isinstance(value, str):
-        return value
-    raise ValueError(f"{where} wants a regex or a list of regexes, got {value!r}")
-
-
-def parse_contract(data: Any, where: str = "contract") -> dict[str, Any]:
-    if not isinstance(data, dict) or not isinstance(data.get("actions"), dict):
-        raise ValueError(f"{where}: want `actions:` (name -> matcher) and `rules:`")
-    actions: dict[str, Matcher] = {}
-    for name, spec in data["actions"].items():
-        if not isinstance(spec, dict):
-            raise ValueError(f"{where}: action {name!r} is not a mapping")
-        tools = _names(spec.get("tool"), f"{where}: action {name!r}: `tool`")
-        try:
-            patterns = {str(k): re.compile(_pattern(v, f"{where}: action {name!r}: `{k}`"))
-                        for k, v in spec.items() if k != "tool"}
-        except re.error as exc:
-            raise ValueError(f"{where}: action {name!r}: bad regex ({exc})") from exc
-        actions[str(name)] = Matcher(tools, patterns)
-    rules = []
-    raw_rules = data.get("rules") or []
-    if not isinstance(raw_rules, list):
-        raise ValueError(f"{where}: `rules:` wants a list")
-    for i, rule in enumerate(raw_rules):
-        if not isinstance(rule, dict) or len(rule) != 1 or next(iter(rule)) not in RULES:
-            raise ValueError(f"{where}: rule {i} must be one of {', '.join(RULES)}")
-        (kind, arg), = rule.items()
-        names = list(_names(arg, f"{where}: rule {i} `{kind}`"))
-        want = 2 if kind in ("before", "after_last") else 1
-        if len(names) != want or any(n not in actions for n in names):
-            raise ValueError(f"{where}: rule {i} `{kind}` wants {want} defined action name(s), got {arg!r}")
-        rules.append((kind, names))
-    return {"actions": actions, "rules": rules}
-
-
-def check_contract(run: Run, contract: dict[str, Any]) -> list[str]:
-    """The rules this run broke, each as ``kind: args``."""
-    hits = {name: [i for i, ev in enumerate(run.events) if m(ev)] for name, m in contract["actions"].items()}
-    broken = []
-    for kind, names in contract["rules"]:
-        a = hits[names[0]]
-        b = hits[names[1]] if len(names) > 1 else []
-        last = None
-        if kind == "requires":
-            ok = bool(a)
-        elif kind == "forbids":
-            ok = not a
-        elif kind == "before":  # every b has an a earlier; vacuous with no b
-            ok = not b or (bool(a) and a[0] < b[0])
-        elif kind == "after_last":  # some b after the last a; vacuous with no a
-            ok = not a or any(j > a[-1] for j in b)
-        else:  # last_ok: the last a did not fail, and its status was not hidden (a pipe, `;`, `&`, a loop)
-            last = run.events[a[-1]] if a else None
-            ok = last is None or not (last.failed or last.masked)
-        if not ok:
-            masked = kind == "last_ok" and last is not None and not last.failed
-            broken.append(f"{kind}: {' -> '.join(names)}" + (" (status hidden)" if masked else ""))
-    return broken
 
 
 # --- metrics -----------------------------------------------------------------------------------
@@ -644,20 +663,7 @@ def profile(runs: list[Run], contract: dict[str, Any] | None = None, threshold: 
     out: dict[str, Any] = {"result": result, "path": path, "strategies": groups,
                            "verdict": _summary_verdict(groups)}
     if contract is not None:
-        per_run = {r.name: check_contract(r, contract) for r in runs}
-        tally: dict[str, int] = {}
-        for broken in per_run.values():
-            for rule in broken:
-                tally[rule] = tally.get(rule, 0) + 1
-        conforming = sum(1 for b in per_run.values() if not b)
-        out["contract"] = {
-            "rules": len(contract["rules"]), "conforming_runs": conforming,
-            "conformance_rate": conforming / n if n else None,
-            "violations": dict(sorted(tally.items(), key=lambda kv: -kv[1])),
-            "per_run": per_run,
-            # a pass that broke a rule: the result alone would have hidden it
-            "passed_but_nonconforming": sum(1 for r in runs if r.passed and per_run[r.name]),
-        }
+        out["contract"] = contract_report(runs, contract)
     return out
 
 

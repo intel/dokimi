@@ -7,7 +7,10 @@ from __future__ import annotations
 
 import json
 import math
+import os
+import re
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -16,8 +19,9 @@ from dokimi.context.consistency import (_cv, apply_outcomes, check_contract, jsd
                                         load_contract, load_outcomes, parse_contract, parse_run,
                                         pass_at, pass_hat, profile, run_from_events, seq_distance)
 from dokimi.context.shell import program as _program
-from dokimi.utils import InputError
+from dokimi.files import InputError
 from dokimi.context.shell import written as _written
+from tests import deep_yaml
 
 
 def _trace(*steps, ok=True, turns=None):
@@ -125,6 +129,13 @@ def test_a_list_pattern_is_an_alternation_not_a_character_class():
 @pytest.mark.parametrize("value", [3, {"a": 1}, [1, 2], []])
 def test_a_pattern_that_is_not_a_regex_is_refused(value):
     with pytest.raises(ValueError, match="wants a"):
+        parse_contract({"actions": {"test": {"tool": "Bash", "command": value}}, "rules": []})
+
+
+@pytest.mark.parametrize("value", ["a{999999999999}", "(" * 2000 + ")" * 2000])
+def test_a_regex_that_overflows_or_nests_too_deep_is_refused(value):
+    """re.compile raises OverflowError or RecursionError for these; the contract refuses them as bad input."""
+    with pytest.raises(ValueError, match="bad regex"):
         parse_contract({"actions": {"test": {"tool": "Bash", "command": value}}, "rules": []})
 
 
@@ -259,6 +270,66 @@ def test_blocked_stop_hook_is_not_a_tool_call():
     assert (only.calls(), only.failed_calls()) == (0, 0) and only.kinds() == ["Hook:Stop"]
 
 
+def _stop_feedback():
+    return json.dumps({"type": "user", "parent_tool_use_id": None, "message": {
+        "content": [{"type": "text", "text": "Stop hook feedback:\n[sh hook]: Not done"}]}})
+
+
+STOP_ERROR = json.dumps({"type": "system", "subtype": "notification", "key": "stop-hook-error",
+                         "text": "stop hook problem \u00b7 ctrl+o to see"})
+
+
+def test_stop_hook_that_could_not_run_is_a_failed_error_step():
+    """The Stop hook command did not start (a path that does not resolve from the shell's cwd):
+    no feedback reaches the agent, only the stop-hook-error notification. Counted as a failed step,
+    not as a hook that passed."""
+    run = parse_run(_trace(EDIT) + "\n" + STOP_ERROR)
+    assert run.kinds() == ["Edit", "Hook:Stop-error"] and run.events[-1].failed
+    assert (run.calls(), run.failed_calls()) == (1, 0)
+
+
+def test_blocked_stop_notification_is_not_an_error():
+    """A blocking hook prints its feedback and then the same notification: one Hook:Stop step only."""
+    run = parse_run(_trace(EDIT) + "\n" + _stop_feedback() + "\n" + STOP_ERROR)
+    assert run.kinds() == ["Edit", "Hook:Stop"]
+
+
+def test_error_in_a_later_stop_is_its_own_step():
+    """A stop that was blocked, then a later stop where the hook could not run."""
+    raw = "\n".join([_trace(EDIT), _stop_feedback(), STOP_ERROR,
+                     json.dumps({"type": "assistant", "parent_tool_use_id": None, "message": {
+                         "content": [{"type": "text", "text": "ok"}]}}), STOP_ERROR])
+    assert parse_run(raw).kinds() == ["Edit", "Hook:Stop", "Hook:Stop-error"]
+
+
+def test_subagent_message_does_not_end_a_blocked_stop():
+    """A background Task still writing between the feedback and its notification: one step only."""
+    sub = json.dumps({"type": "assistant", "parent_tool_use_id": "toolu_task", "message": {
+        "content": [{"type": "text", "text": "still working"}]}})
+    raw = "\n".join([_trace(EDIT), _stop_feedback(), sub, STOP_ERROR])
+    assert parse_run(raw).kinds() == ["Edit", "Hook:Stop"]
+
+
+def test_subagent_stop_hook_error_is_not_a_main_step():
+    sub_error = json.dumps({**json.loads(STOP_ERROR), "parent_tool_use_id": "toolu_task"})
+    assert parse_run(_trace(EDIT) + "\n" + sub_error).kinds() == ["Edit"]
+
+
+def test_main_message_ends_a_blocked_stop_without_its_notification():
+    """A blocked stop with no notification, then the agent answers: the next stop's error is a step."""
+    main_msg = json.dumps({"type": "assistant", "parent_tool_use_id": None, "message": {
+        "content": [{"type": "text", "text": "ok"}]}})
+    raw = "\n".join([_trace(EDIT), _stop_feedback(), main_msg, STOP_ERROR])
+    assert parse_run(raw).kinds() == ["Edit", "Hook:Stop", "Hook:Stop-error"]
+
+
+def test_subagent_message_does_not_hide_a_lone_stop_error():
+    sub = json.dumps({"type": "assistant", "parent_tool_use_id": "toolu_task", "message": {
+        "content": [{"type": "text", "text": "still working"}]}})
+    raw = "\n".join([_trace(EDIT), sub, STOP_ERROR])
+    assert parse_run(raw).kinds() == ["Edit", "Hook:Stop-error"]
+
+
 def test_quoted_newlines_stay_one_command():
     cmd = 'cd /w && python3 -c "\nfrom a import b\n# note\nprint(b(1); 2)\n" && make check \\\n  -j2\n# done'
     assert _run("r", ("Bash", {"command": cmd})).kinds() == ["Bash:python3", "Bash:make"]
@@ -377,7 +448,7 @@ def test_cli_refuses_malformed_files_cleanly(tmp_path, flag, content):
     assert str(f) in str(exc.value)
 
 
-@pytest.mark.parametrize("content", ["a: 2026-99-99\n", "[" * 100000], ids=["bad-date", "deep"])
+@pytest.mark.parametrize("content", ["a: 2026-99-99\n", deep_yaml.OPEN], ids=["bad-date", "deep"])
 def test_cli_names_a_contract_whose_yaml_does_not_load(tmp_path, content):
     (tmp_path / "t.jsonl").write_text(_trace(READ))
     f = tmp_path / "c.yaml"
@@ -568,3 +639,123 @@ def test_cv_of_finite_values_whose_squares_underflow_is_the_value_to_rounding():
 def test_cv_keeps_none_for_one_value_and_zero_for_a_zero_mean():
     assert _cv([5.0]) is None
     assert _cv([1e300, -1e300]) == 0.0
+
+
+def test_an_absolute_path_key_matches_a_relatively_named_trace(tmp_path, monkeypatch):
+    """#936: docs/run-consistency.md keys same-named traces by full path, whatever the command line spells."""
+    monkeypatch.chdir(tmp_path)
+    runs = [_run(f"{arm}/1.jsonl", EDIT) for arm in ("base", "skill")]
+    keys = {os.path.abspath(r.name): i == 0 for i, r in enumerate(runs)}
+    assert apply_outcomes(runs, keys) == []
+    assert [r.passed for r in runs] == [True, False]
+
+
+def test_two_spellings_of_one_trace_with_different_verdicts_are_refused(tmp_path, monkeypatch):
+    """#936: one trace must not take either of two conflicting verdicts."""
+    monkeypatch.chdir(tmp_path)
+    r = _run("base/1.jsonl", EDIT)
+    with pytest.raises(ValueError, match="different verdicts"):
+        apply_outcomes([r], {"base/1.jsonl": True, os.path.abspath("base/1.jsonl"): False})
+    r = _run("base/1.jsonl", EDIT)  # the same verdict twice is no conflict
+    assert apply_outcomes([r], {"base/1.jsonl": False, os.path.abspath("base/1.jsonl"): False}) == []
+    assert r.passed is False
+
+
+def test_a_key_for_another_file_is_not_a_match(tmp_path, monkeypatch):
+    """#936: only a key that resolves to the trace's own file judges it (docs/run-consistency.md)."""
+    monkeypatch.chdir(tmp_path)
+    r = _run("base/1.jsonl", EDIT)
+    assert apply_outcomes([r], {os.path.abspath("skill/1.jsonl"): True}) == [r.name]
+    assert apply_outcomes([r], {}) == [r.name]
+
+
+_DOC = (Path(__file__).resolve().parent.parent / "docs" / "run-consistency.md").read_text()
+
+
+def test_the_doc_example_contract_does_not_count_a_lookup_as_a_test():
+    """#936: docs/run-consistency.md says `command -v pytest` is not a test run."""
+    import yaml
+    contract = parse_contract(yaml.safe_load(re.search(r"```yaml\n(actions:.*?)```", _DOC, re.S).group(1)))
+    lead = (READ, EDIT)
+    lookup = check_contract(_run("lookup.jsonl", *lead, ("Bash", {"command": "command -v pytest"})), contract)
+    ran = check_contract(_run("ran.jsonl", *lead, ("Bash", {"command": "pytest -q"})), contract)
+    assert lookup and not ran
+
+
+def _table_cells(after, before):
+    """The backticked first-column entries of the markdown table between two doc markers."""
+    part = _DOC[_DOC.index(after):_DOC.index(before)]
+    rows = [r for r in part.splitlines() if r.startswith("| `")]
+    return {c.strip("` ") for r in rows for c in r.split("|")[1].split(" / ")}
+
+
+def test_the_doc_verdict_table_lists_the_strings_the_command_prints():
+    """#936: the verdict tables list exactly what `_verdict` and `_summary_verdict` return."""
+    from dokimi.context.consistency import _summary_verdict, _verdict
+    printed = {_verdict(p, j) for j in range(4) for p in range(j + 1)}
+    assert _table_cells("A group's `verdict`", "The arm's `verdict`") == printed
+    arm = _table_cells("The arm's `verdict`", "A strategy of one run")
+    assert arm == {"one strategy, <group verdict>", "N strategies, all stable success (valid diversity)",
+                   "N strategies: <group verdict> ×runs, ...", "no runs"}
+    g = lambda v, n=1: {"verdict": v, "runs": ["r"] * n}  # noqa: E731
+    assert _summary_verdict([]) == "no runs"
+    assert _summary_verdict([g("unstable")]) == "one strategy, unstable"
+    assert _summary_verdict([g("stable success"), g("stable success")]).endswith(
+        "strategies, all stable success (valid diversity)")
+    assert _summary_verdict([g("stable success", 2), g("stable failure", 2)]) == (
+        "2 strategies: stable success ×2, stable failure ×2")
+
+
+def test_a_key_through_a_symlink_to_another_directory_does_not_judge_the_trace(tmp_path):
+    """#936: a key must resolve to the trace's own file, not to a lookalike beside a symlink."""
+    (tmp_path / "example").mkdir()
+    (tmp_path / "other/sub").mkdir(parents=True)
+    try:
+        (tmp_path / "example/link").symlink_to(tmp_path / "other/sub")
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks are not available here")
+    (tmp_path / "other/trace.jsonl").write_text("")
+    r = _run(str(tmp_path / "example/trace.jsonl"), EDIT)
+    assert apply_outcomes([r], {str(tmp_path / "example/link/../trace.jsonl"): True}) == [r.name]
+    assert r.passed is None
+    # the same file reached through a symlinked directory is the trace's own file
+    (tmp_path / "real").mkdir()
+    (tmp_path / "alias").symlink_to(tmp_path / "real")
+    t = _run(str(tmp_path / "alias/trace.jsonl"), EDIT)
+    assert apply_outcomes([t], {str(tmp_path / "real/trace.jsonl"): False}) == []
+    assert t.passed is False
+
+
+def test_a_bare_name_shared_by_two_runs_is_refused_even_when_it_resolves_in_the_cwd(tmp_path, monkeypatch):
+    """#936: `1.jsonl` resolves to one run from the cwd, but two runs share that name."""
+    (tmp_path / "base").mkdir()
+    monkeypatch.chdir(tmp_path)
+    runs = [_run(str(tmp_path / "1.jsonl"), EDIT), _run(str(tmp_path / "base/1.jsonl"), EDIT)]
+    with pytest.raises(ValueError, match="matches 2 runs"):
+        apply_outcomes(runs, {"1.jsonl": True, str(tmp_path / "base/1.jsonl"): False})
+    with pytest.raises(ValueError, match="matches 2 runs"):
+        apply_outcomes(runs, {"1": True, str(tmp_path / "base/1.jsonl"): False})
+
+
+def test_a_key_naming_one_run_by_path_does_not_also_judge_another_by_name(tmp_path, monkeypatch):
+    """#936: `1.jsonl` is a symlink to `other/2.jsonl` and also the file name of `base/1.jsonl`."""
+    (tmp_path / "base").mkdir()
+    (tmp_path / "other").mkdir()
+    (tmp_path / "other/2.jsonl").write_text("")
+    try:
+        (tmp_path / "1.jsonl").symlink_to(tmp_path / "other/2.jsonl")
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks are not available here")
+    monkeypatch.chdir(tmp_path)
+    runs = [_run(str(tmp_path / "base/1.jsonl"), EDIT), _run(str(tmp_path / "other/2.jsonl"), EDIT)]
+    with pytest.raises(ValueError, match="by path"):
+        apply_outcomes(runs, {"1.jsonl": True})
+
+
+def test_keys_equal_to_each_runs_relative_path_judge_each_run(tmp_path, monkeypatch):
+    """A key that is a run's own path as given is no shared name: each verdict goes to its run."""
+    (tmp_path / "base").mkdir()
+    monkeypatch.chdir(tmp_path)
+    runs = [_run("1.jsonl", EDIT), _run("base/1.jsonl", EDIT)]
+    assert apply_outcomes(runs, {"1.jsonl": True, "base/1.jsonl": False}) == []
+    assert [r.passed for r in runs] == [True, False]

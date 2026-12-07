@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 from typing import NoReturn
 
-from dokimi.commands.novelty import _default_dir
+from dokimi.commands.novelty import default_dir
 from dokimi.commands.novelty_routing_inputs import checked_out_path, load_all_vs_all_field, load_routing_field
 from dokimi.commands.novelty_routing_report import (
     check_all_vs_all_args,
@@ -33,9 +33,10 @@ from dokimi.commands.novelty_routing_report import (
     routing_queries,
     save_result,
     stop_if_partial,
+    stop_partial,
     warn_blind_skills,
 )
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 
 def _cmd_routing_all_vs_all(args: argparse.Namespace) -> None:
@@ -97,7 +98,9 @@ def _cmd_routing_all_vs_all(args: argparse.Namespace) -> None:
         payload["cost"] = roll_up_cost([selector])
     out = save_result(payload, out, model_arm)
     summary = (result, len(field), len(queries_by_skill), model_arm, payload.get("cost"))
-    stop_if_partial(payload, out, lambda: print_all_vs_all_summary(*summary))
+    # A failed model call is a runtime failure (exit 1) even when the cap stopped the run too.
+    stop_if_partial(payload, out, lambda: print_all_vs_all_summary(*summary),
+                    f"{failed} of {sent} model call(s) failed" if failed else "")
     if failed:
         exit_partial_all_vs_all(model_arm, payload.get("cost"), failed, sent, out)
     print(f"OK Saved all-vs-all routing: {out}")
@@ -132,7 +135,7 @@ def cmd_routing(args: argparse.Namespace) -> tuple[dict, Path, str] | None:
         return None
     lexical = dict(lexical_routing(candidates, queries, gold=0),
                    queries_self_derived=self_derived)
-    out = checked_out_path(args.out, "routing", default=str(_default_dir(args.artifact) / "routing.json"))
+    out = checked_out_path(args.out, "routing", default=str(default_dir(args.artifact) / "routing.json"))
     out.parent.mkdir(parents=True, exist_ok=True)
     if not lexical["n_queries_scored"]:
         _refuse_no_queries(args, queries, self_derived, out, len(candidates), queries_source)
@@ -157,23 +160,44 @@ def cmd_routing(args: argparse.Namespace) -> tuple[dict, Path, str] | None:
         )
         payload["cost"] = roll_up_cost([selector])
 
+    failed = _mark_failed_calls(payload)
     out = save_result(payload, out, payload.get("model", {}))
     try:
+        # A failed model call is a runtime failure (exit 1) even when the cap stopped the run too.
         stop_if_partial(payload, out,
-                        lambda: print_routing_summary(payload, len(competitors), self_derived))
+                        lambda: print_routing_summary(payload, len(competitors), self_derived), failed)
     except SystemExit as stop:
-        raise RoutingStopped(stop.code, payload, out, gold.name) from None
+        raise RoutingStopped(stop, payload, out, gold.name) from None
     print(f"OK Saved routing measurement: {out}")
 
     print_routing_summary(payload, len(competitors), self_derived)
+    if failed:
+        try:
+            stop_partial(f"{failed}; the result, with status partial, leaves the failed calls out of the "
+                         f"rates and is in {out}", "failed_calls")
+        except SystemExit as stop:
+            raise RoutingStopped(stop, payload, out, gold.name) from None
     return payload, out, gold.name
+
+
+def _mark_failed_calls(payload: dict) -> str:
+    """``N of M model call(s) failed (first error: ...)`` when a call of the model arm failed and the run
+    went on, else ``""``. The result then has status ``partial``, as one the cap stopped has."""
+    model = payload.get("model") or {}
+    if not model.get("n_failed"):
+        # mutation-ok[return-none]: the caller reads the empty string and None alike, as false
+        return ""
+    payload["status"] = "partial"
+    error = next(row["error"] for row in model["per_query"] if row.get("error"))
+    return f"{model['n_failed']} of {model['n_calls']} model call(s) failed (first error: {error})"
 
 
 class RoutingStopped(SystemExit):
     """A routing run the cap or a model error cut short: it exits as before, and carries the saved result for --json."""
 
-    def __init__(self, message: object, payload: dict, out: Path, skill: str) -> None:
-        super().__init__(message)
+    def __init__(self, stop: SystemExit, payload: dict, out: Path, skill: str) -> None:
+        super().__init__(*stop.args)  # the message, already printed by stop_if_partial
+        self.code = stop.code
         self.result = (payload, out, skill)
 
 
@@ -206,9 +230,12 @@ def cmd_skill_routing(args: argparse.Namespace) -> None:
     if cost["cap_usd"] is not None and cost["priced"] is not False:  # an unpriced spend leaves no remainder to state
         cost["remaining_usd"] = round(cost["cap_usd"] - cost["spent_usd"], 6)
     partial = payload.get("partial")
-    status = "complete" if partial is None else ("budget_stopped" if partial["reason"] == "spend_cap" else "partial")
+    status = "complete" if partial is None else ("budget_stopped" if partial["reason"] in ("spend_cap", "call_cap") else "partial")
+    reason = partial and partial["message"]
+    if partial is None and stopped is not None:  # a failed model call, no cap
+        status, reason = "partial", str(stopped)
     cli_output.emit_leaf(
-        "skill routing", payload, status=status, reason=partial and partial["message"],
+        "skill routing", payload, status=status, reason=reason,
         subjects=[{"subject": skill, "verdict": None}],
         summary={"queries_self_derived": payload["queries_self_derived"], "n_candidates": payload["n_candidates"],
                  "lexical_recall_at_1": lexical.get("recall_at_1"), "model_selection_rate": model.get("selection_rate")},
@@ -227,6 +254,6 @@ def _refuse_no_queries(args: argparse.Namespace, queries: list[str], self_derive
                                "reason": reason, "queries_self_derived": self_derived,
                                "queries_source": queries_source or ("none" if self_derived else None),
                                "n_candidates": n_candidates}, indent=2),
-                   encoding="utf-8")
+                   encoding="utf-8", errors="replace")
     raise InputError(f"no usable queries: {reason}. Pass --queries <file> with requests written independently "
                f"of the artifact, one per line or a JSON list. Wrote {out} with status no_queries")

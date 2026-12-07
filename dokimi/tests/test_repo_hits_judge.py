@@ -396,7 +396,7 @@ def test_max_usd_starts_no_call_once_spent_and_a_cell_left_gets_no_file(tmp_path
     stale = _judged(batch, "guidance:raw", 1)
     stale.write_text("{}")  # an earlier run's file is not left to read as this run's
     code, out, _ = _run(capsys, "judge", str(batch), "--judge", JUDGE, "--max-usd", "1")
-    assert code == 1
+    assert code == 3
     assert len(judge_llm.requests) == 3  # $0.40 each: the third starts at $0.80, the fourth would at $1.20
     assert _judged(batch, "guidance:none", 1).is_file() and not stale.exists()
     assert (f"1 cell(s) not fully judged (--max-usd spent), no {HITS_JUDGED}: "
@@ -429,7 +429,7 @@ def test_an_unpriced_judge_under_max_usd_stops_the_run_and_says_why(tmp_path, ca
     batch = _batch(tmp_path)
     with llm.use_adapter(llm.FakeAdapter(respond=_reply)) as fake:  # no cost_usd: the judge has no known price
         code, out, _ = _run(capsys, "judge", str(batch), "--judge", JUDGE, "--max-usd", "0.5")
-        assert (code, len(fake.requests)) == (1, 1)
+        assert (code, len(fake.requests)) == (3, 1)
         lines = out.splitlines()
         assert (f"2 cell(s) not fully judged ({UNPRICED_STOP}), no {HITS_JUDGED}: {TASK}__guidance-none__{MODEL}__r1, "
                 f"{TASK}__guidance-raw__{MODEL}__r1") in lines
@@ -453,7 +453,7 @@ def test_pairs_in_the_response_cache_still_finish_after_an_unpriced_stop(tmp_pat
     with llm.use_adapter(llm.FakeAdapter(respond=_reply)) as fake:  # no cost_usd: the judge has no known price
         code, out, _ = _run(capsys, "judge", str(batch), "--judge", JUDGE, "--max-usd", "5", "--json")
     result = json.loads(out)["data"]
-    assert (code, len(fake.requests), result["calls"]) == (1, 1, 1)  # none's first pair live, then the stop
+    assert (code, len(fake.requests), result["calls"]) == (3, 1, 1)  # none's first pair live, then the stop
     assert result["budget_stopped"] == [f"{TASK}__guidance-none__{MODEL}__r1"] and result["budget_stop"] == UNPRICED_STOP
     document = json.loads(out)
     assert (document["status"], document["cost"]["calls"], document["cost"]["cap_usd"]) == ("budget_stopped", 1, 5.0)

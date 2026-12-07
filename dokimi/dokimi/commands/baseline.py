@@ -13,11 +13,11 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from dokimi.artifacts import _write_target, save_artifact
 from dokimi.atomic_write import write_bytes_atomic
-from dokimi.utils import model_identity, same_model
+from dokimi.model_names import model_identity, same_model
 from dokimi.commands import baseline_regression
 from dokimi.commands._output import exit_on_rejected
 from dokimi.exit_codes import EXIT_INVALID
-from dokimi.utils import InputError, read_json_input, read_json_input_bytes
+from dokimi.files import InputError, read_json_input, read_json_input_bytes
 
 BASELINES_DIR = Path("baselines/eval")
 
@@ -49,7 +49,7 @@ def _read_eval(path: str) -> Tuple[bytes, Dict[str, Any]]:
     return raw, _json_object(path, data)
 
 
-def _baseline_manifest() -> Dict[str, Any]:
+def baseline_index() -> Dict[str, Any]:
     """Load or create the baseline manifest; a corrupt one is an :class:`InputError`."""
     manifest_path = BASELINES_DIR / "manifest.json"
     if not manifest_path.exists():
@@ -74,11 +74,11 @@ def _save_manifest(manifest: Dict[str, Any]) -> None:
 
 def _compute_summary(eval_data: Dict[str, Any]) -> Dict[str, Any]:
     """Extract key stats from an eval file."""
-    from dokimi.records import BASELINE, CONTEXT, records
+    from dokimi.records import ASK, BASELINE, CONTEXT, records
 
     evals = records(eval_data.get("evaluations", []), source="evaluations", kind="evaluations")
-    # Unscored arms stay out of the means, as in the trust gate.
-    valid = [e for e in evals if e.delta is not None
+    # Unscored arms stay out of the means, as in the trust gate; ask questions are graded by their own rubric.
+    valid = [e for e in evals if e.expected_outcome != ASK and e.delta is not None
              and e.score(CONTEXT) is not None and e.score(BASELINE) is not None]
     if not valid:
         return {}
@@ -208,7 +208,7 @@ def cmd_baseline_save(args: argparse.Namespace) -> None:
     from datetime import datetime, timezone
 
     eval_path = Path(args.from_eval)
-    manifest = _baseline_manifest()  # first: a corrupt manifest fails fast and leaves no orphan file
+    manifest = baseline_index()  # first: a corrupt manifest fails fast and leaves no orphan file
     raw, eval_data = _read_eval(args.from_eval)
     product = args.product or eval_data.get("product", "unknown")
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%f")
@@ -258,7 +258,7 @@ def _remove_copy(copy: Path) -> None:
 
 def cmd_baseline_list(args: argparse.Namespace) -> None:
     """List all saved baselines."""
-    manifest = _baseline_manifest()
+    manifest = baseline_index()
     baselines = manifest.get("baselines", [])
     product_filter = getattr(args, "product", None)
 
@@ -294,6 +294,40 @@ def _pick_entry(args: argparse.Namespace, baselines: list, eval_data: dict) -> d
             candidates = baselines
         entry = candidates[-1]   # most recent
     return entry
+
+
+def _manifest_entry(args: argparse.Namespace, eval_data: dict) -> Tuple[dict, dict]:
+    """The manifest entry ``--baseline`` names (the latest for the product when it names none), and the eval it holds."""
+    manifest = baseline_index()
+    baselines = manifest.get("baselines", [])
+
+    if not baselines:
+        raise InputError("No baselines found. Save one first:\n"
+                         "  dokimi baseline save --from-eval eval/oneTBB.json --product oneTBB")
+
+    entry = _pick_entry(args, baselines, eval_data)
+    return entry, _read_json_object(Path(entry["path"]))
+
+
+def _has_entry(name: str) -> bool:
+    """Whether the manifest holds an entry saved under ``name``: one saved as ``baseline:NAME`` before that prefix
+    named a runs baseline is still read by its name."""
+    return any(b["name"] == name for b in baseline_index()["baselines"])
+
+
+def _pointed_entry(ref: str) -> Tuple[dict, dict]:
+    """``baseline:NAME``: the eval artifact of the run a runs baseline points to (docs/runs.md), as an entry like
+    the manifest's, saved when the pointer was, and the eval it holds. The manifest is not read."""
+    from dokimi.records import RecordError
+    from dokimi.runs.baseline import resolve_pointer
+
+    pointer, path = resolve_pointer(ref, "eval")
+    data = _read_json_object(path)
+    try:
+        summary = _compute_summary(data)
+    except RecordError as exc:
+        raise InputError(f"{path}: {exc}") from exc
+    return {"name": ref, "saved_at": pointer.saved_at_iso, "path": str(path), "summary": summary}, data
 
 
 def _report_model_checks(args: argparse.Namespace, entry: dict, baseline_data: dict, eval_data: dict) -> None:
@@ -342,22 +376,22 @@ def cmd_baseline_compare(args: argparse.Namespace) -> None:
     baseline_regression.require_gate_for_min_matched(args)
     eval_path = Path(args.eval)
     eval_data = _read_json_object(eval_path)
-    manifest = _baseline_manifest()
-    baselines = manifest.get("baselines", [])
+    from dokimi.runs.baseline import is_ref
 
-    if not baselines:
-        raise InputError("No baselines found. Save one first:\n"
-                         "  dokimi baseline save --from-eval eval/oneTBB.json --product oneTBB")
+    if args.baseline and is_ref(args.baseline) and not _has_entry(args.baseline):
+        entry, baseline_data = _pointed_entry(args.baseline)
+    else:
+        entry, baseline_data = _manifest_entry(args, eval_data)
 
-    entry = _pick_entry(args, baselines, eval_data)
-    baseline_data = _read_json_object(Path(entry["path"]))
-
-    from dokimi.records import records
+    from dokimi.records import ASK, records
 
     # Read both record lists before the model checks: a malformed file is an InputError (exit 2), not the --strict verdict.
-    baseline_records = records(baseline_data.get("evaluations", []), source=entry["path"], kind="evaluations")
+    # Ask questions are graded by their own rubric: the compare and the regression gate see the answer rows only.
+    baseline_records = [e for e in records(baseline_data.get("evaluations", []), source=entry["path"], kind="evaluations")
+                        if e.expected_outcome != ASK]
     baseline_evals = {e.key: e for e in baseline_records}
-    current_evals = records(eval_data.get("evaluations", []), source=str(eval_path), kind="evaluations")
+    current_evals = [e for e in records(eval_data.get("evaluations", []), source=str(eval_path), kind="evaluations")
+                     if e.expected_outcome != ASK]
 
     _report_model_checks(args, entry, baseline_data, eval_data)
 
@@ -420,7 +454,9 @@ def register(sub, positive_int) -> None:
     bl_cmp = bl_sub.add_parser("compare", help="Compare eval result vs saved baseline")
     bl_cmp.add_argument("--eval", required=True, help="Path to current eval JSON file")
     bl_cmp.add_argument("--product", default=None, help="Product name for baseline lookup")
-    bl_cmp.add_argument("--baseline", default=None, help="Baseline name (latest if omitted)")
+    bl_cmp.add_argument("--baseline", default=None,
+                        help="Baseline name in baselines/eval/ (latest if omitted), or baseline:NAME for the eval "
+                             "artifact of the run a runs baseline points to")
     bl_cmp.add_argument("--strict", action="store_true",
                         help="Exit 4 instead of warning when the baseline's answer or judge model "
                              "differs from the current eval's")

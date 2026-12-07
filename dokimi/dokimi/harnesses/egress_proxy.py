@@ -178,7 +178,7 @@ def _upstream_auth(env: dict[str, str]) -> str:
     parts = urlsplit(proxy if "://" in proxy else "http://" + proxy)
     if not parts.username:
         return ""
-    raw = f"{unquote(parts.username)}:{unquote(parts.password or '')}".encode()
+    raw = f"{unquote(parts.username)}:{unquote(parts.password or '')}".encode(errors="strict")
     return f"Proxy-Authorization: Basic {base64.b64encode(raw).decode()}\r\n"
 
 
@@ -298,7 +298,7 @@ class EgressProxy:
             return socket.create_connection((host, port), timeout=30)
         remote = socket.create_connection(up, timeout=30)
         remote.sendall(f"CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}:{port}\r\n"
-                       f"{_upstream_auth(self.upstream_env)}\r\n".encode())
+                       f"{_upstream_auth(self.upstream_env)}\r\n".encode(errors="strict"))
         status = _read_head(remote).split(b"\r\n", 1)[0]
         if b" 200" not in status:
             remote.close()

@@ -524,16 +524,16 @@ class TestRunValidity:
 def test_judge_validity_accepts_every_judge_provider(provider):
     from dokimi.cli import build_parser
 
-    args = build_parser().parse_args(["eval", "judge", "validate", "--answers", "a.json", "--judge-provider", provider])
+    args = build_parser().parse_args(["eval", "judge", "validate", "--answers", "a.json", "--judge", provider + "/judge-m"])
     assert args.judge_provider == provider
 
 
-@pytest.mark.parametrize("provider", ["azure", "bedrock"])
+@pytest.mark.parametrize("provider", ["openai-codex"])
 def test_judge_validity_rejects_providers_judge_rejects(provider):
     from dokimi.cli import build_parser
 
     with pytest.raises(SystemExit):
-        build_parser().parse_args(["eval", "judge", "validate", "--answers", "a.json", "--judge-provider", provider])
+        build_parser().parse_args(["eval", "judge", "validate", "--answers", "a.json", "--judge", provider + "/judge-m"])
 
 
 def test_noop_degradation_is_dropped_and_counted():
@@ -1047,7 +1047,7 @@ def test_report_is_written_before_a_console_that_cannot_print_it(tmp_path, monke
     monkeypatch.setattr(jv, "judge_scorer", lambda judge: lambda lib, q, a: float(len(a)))
     monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(io.BytesIO(), encoding="cp1252"))
     args = build_parser().parse_args(["eval", "judge", "validate", "--answers", str(answers),
-                                      "--variants", "truncate_20", "--output", str(out)])
+                                      "--variants", "truncate_20", "--out", str(out)])
     with pytest.raises(UnicodeEncodeError):
         args.func(args)
     assert json.loads(out.read_text())["summary"]["n_pairs"] > 0
@@ -1185,7 +1185,7 @@ def test_judge_temperature_reaches_the_judge_and_the_report(tmp_path, monkeypatc
     monkeypatch.setattr(jv, "judge_scorer", lambda judge: lambda lib, q, a: float(len(a)))
     args = build_parser().parse_args(["eval", "judge", "validate", "--answers", str(answers),
                                       "--variants", "truncate_20", "--judge-temperature", "0",
-                                      "--output", str(out)])
+                                      "--out", str(out)])
     try:
         args.func(args)
     except SystemExit:
@@ -1428,7 +1428,7 @@ def test_wrong_numbers_survives_a_digit_run_too_long_for_a_float(tail):
 
 def _with_materials(skill_text="FULL SKILL BODY"):
     """`_answers()` as an arms artifact that keeps its judge materials."""
-    from dokimi.utils import digest_text
+    from dokimi.digest import digest_text
 
     data = {"answers": _answers(), "judge_materials": {}}
     for rec in data["answers"]:
@@ -1484,22 +1484,22 @@ def test_build_returns_pairs_and_dropped_count_without_an_out_param():
     import copy
 
     from dokimi.eval.judge_context import JudgeContextStore
-    from dokimi.eval.judge_validity import Built, _build
+    from dokimi.eval.judge_validity import Built, build_validity_pairs
 
     data = _with_materials()
     third = copy.deepcopy(data["answers"][0])
     third["question_id"] = "Q003"
     data["answers"].append(third)
     del data["answers"][0]["arms"]["skill"]["judge_context_sha256"]
-    built = _build(data["answers"], {}, n_bases=9, seed=0, variants=["truncate_20"], library="lib",
-                   store=JudgeContextStore.from_artifact(data), by_arm={})
+    built = build_validity_pairs(data["answers"], {}, n_bases=9, seed=0, variants=["truncate_20"], library="lib",
+                                 store=JudgeContextStore.from_artifact(data), by_arm={})
     assert isinstance(built, Built)
     assert built.n_dropped == 1
     assert built.pairs and all("context" in p for p in built.pairs)
     with pytest.raises(dataclasses.FrozenInstanceError):
         built.n_dropped = 5
 
-    no_store = _build(_answers(), {}, n_bases=3, seed=0, variants=["truncate_20"], library="lib")
+    no_store = build_validity_pairs(_answers(), {}, n_bases=3, seed=0, variants=["truncate_20"], library="lib")
     assert no_store.n_dropped == 0 and no_store.pairs
 
 
@@ -1618,7 +1618,7 @@ def test_cli_judges_each_answer_with_its_arms_stored_material(tmp_path, monkeypa
     out = tmp_path / "v.json"
     args = build_parser().parse_args(["eval", "judge", "validate", "--answers", str(answers),
                                       "--context", "stored", "--bases", "3",
-                                      "--variants", "truncate_20", "--output", str(out)])
+                                      "--variants", "truncate_20", "--out", str(out)])
     code = None
     try:
         args.func(args)
@@ -1678,8 +1678,7 @@ def _stored_cli(tmp_path, monkeypatch, *argv, data=None, score=lambda a: float(l
     answers.write_text(json.dumps(data if data is not None else _with_materials()))
     out = tmp_path / "v.json"
     args = build_parser().parse_args(["eval", "judge", "validate", "--answers", str(answers),
-                                      "--judge-provider", "amazon-bedrock", "--judge-model", "m",
-                                      "--variants", "truncate_20", "--output", str(out), *argv])
+                                      "--judge", "amazon-bedrock/m", "--variants", "truncate_20", "--out", str(out), *argv])
     code = None
     try:
         args.func(args)
@@ -1707,7 +1706,7 @@ def test_cli_judge_validity_exits_2_when_no_answer_is_long_enough(tmp_path, monk
     answers.write_text(json.dumps({"answers": [{"question_id": "Q1", "question_text": "q",
                                                 "arms": {"baseline": {"answer": "short"}}}]}))
     args = build_parser().parse_args(["eval", "judge", "validate", "--answers", str(answers),
-                                      "--judge-provider", "amazon-bedrock"])
+                                      "--judge", "amazon-bedrock/claude-sonnet-5-5"])
     with refusal() as exc:
         args.func(args)
     assert exc.code == 2 and "Error:" in exc.err
@@ -1739,7 +1738,7 @@ def test_a_stored_validity_report_gates_the_rescored_judge_in_cross_judge(tmp_pa
     import json
 
     from dokimi.cli import build_parser
-    from dokimi.utils import digest_text
+    from dokimi.digest import digest_text
 
     # A judge that ranks the longer answer lower fails the gate (intact must win).
     failing = _stored_cli(tmp_path, monkeypatch, "--context", "stored", "--bases", "3",
@@ -1769,8 +1768,8 @@ def test_a_stored_validity_report_gates_the_rescored_judge_in_cross_judge(tmp_pa
         run_path.write_text(json.dumps(run))
         out = tmp_path / "cj.json"
         args = build_parser().parse_args(["eval", "judge", "agreement", "--answers", str(run_path), "--no-stored",
-                                          "--judges", "amazon-bedrock/m", "--validity", str(report_path),
-                                          "--output", str(out)])
+                                          "--judge", "amazon-bedrock/m", "--validity", str(report_path),
+                                          "--out", str(out)])
         args.func(args)
         rows = json.loads(out.read_text())["summary"]["arms"]["skill"]["rows"]
         return {r["measure"]: r["gate"] for r in rows}
@@ -1797,7 +1796,7 @@ def test_sequential_stored_context_reports_pool_and_dropped_answers():
     """Only answers with verified material count toward the pool, so an exhausted pool is 'pool'."""
     from dokimi.eval.judge_context import JudgeContextStore
     from dokimi.eval.judge_sequential import run_sequential
-    from dokimi.utils import digest_text
+    from dokimi.digest import digest_text
 
     digest = digest_text("FULL SKILL BODY")
     answers = [{"question_id": f"Q{i:03d}", "question_text": f"q{i}?",
@@ -1818,7 +1817,7 @@ def test_sequential_stored_context_reports_pool_and_dropped_answers():
 
 def _starvable(n=30, with_material=3):
     """n baseline answers and n skill answers, of which only ``with_material`` hold material."""
-    from dokimi.utils import digest_text
+    from dokimi.digest import digest_text
 
     empty, body = digest_text(""), digest_text("FULL SKILL BODY")
     answers = [{"question_id": f"Q{i:03d}", "question_text": f"q{i}?", "arms": {
@@ -1856,7 +1855,7 @@ def test_an_arm_with_material_but_no_sampled_base_is_refused():
 def test_a_scorer_without_a_context_argument_is_refused_before_pairs_are_built():
     from dokimi.eval.judge_context import JudgeContextStore
     from dokimi.eval.judge_validity import NoUsablePairs
-    from dokimi.utils import digest_text
+    from dokimi.digest import digest_text
 
     digest = digest_text("FULL SKILL BODY")
     data = {"answers": [{"question_id": "Q0", "question_text": "q?", "arms": {
@@ -1872,7 +1871,7 @@ def test_a_noop_variant_leaving_an_arm_unpaired_is_refused_before_scoring():
     verified material, gets no pair. The refusal names it and no judge call is made."""
     from dokimi.eval.judge_context import JudgeContextStore
     from dokimi.eval.judge_validity import NoUsablePairs
-    from dokimi.utils import digest_text
+    from dokimi.digest import digest_text
 
     digest = digest_text("FULL SKILL BODY")
     empty = digest_text("")
@@ -1899,7 +1898,7 @@ def test_fixed_mode_arm_with_material_and_only_noop_bases_is_refused():
     """A fixed-mode run where one arm gets no scored base refuses despite material."""
     from dokimi.eval.judge_context import JudgeContextStore
     from dokimi.eval.judge_validity import NoUsablePairs
-    from dokimi.utils import digest_text
+    from dokimi.digest import digest_text
 
     digest = digest_text("FULL SKILL BODY")
     empty = digest_text("")
@@ -1933,7 +1932,7 @@ def test_sequential_stopped_by_counts_kept_answers_not_sampled_ones():
     """kept > max_bases: a higher --max-bases would add bases, so an undecided variant is 'cap'."""
     from dokimi.eval.judge_context import JudgeContextStore
     from dokimi.eval.judge_sequential import run_sequential
-    from dokimi.utils import digest_text
+    from dokimi.digest import digest_text
 
     digest = digest_text("FULL SKILL BODY")
     plain = "Plain prose answer without any code block, long enough to count. " * 30
@@ -1972,7 +1971,7 @@ def test_sequential_reports_the_bases_scored_not_the_pool_built():
     """An early SPRT stop scores fewer bases than --max-bases built; the summary says which."""
     from dokimi.eval.judge_context import JudgeContextStore
     from dokimi.eval.judge_sequential import run_sequential
-    from dokimi.utils import digest_text
+    from dokimi.digest import digest_text
 
     digest = digest_text("FULL SKILL BODY")
     answers = [{"question_id": f"Q{i:03d}", "question_text": f"q{i}?",
@@ -1995,7 +1994,7 @@ def test_sequential_per_arm_scored_counts_differ():
     """Sequential mode tracks bases scored per arm, pinning the per-arm filter."""
     from dokimi.eval.judge_context import JudgeContextStore
     from dokimi.eval.judge_sequential import run_sequential
-    from dokimi.utils import digest_text
+    from dokimi.digest import digest_text
 
     # Just verify that the "scored" field is populated per-arm in sequential mode.
     # The mutation is that the per-arm filter is removed, so all arms print the same total.
@@ -2055,7 +2054,7 @@ def test_refusal_still_says_raise_the_sample_when_a_kept_base_was_not_drawn():
 
 def _baseline_heavy_arms():
     """100 baseline + 3 skill answers, each citing its verified material."""
-    from dokimi.utils import digest_text
+    from dokimi.digest import digest_text
 
     data = {"answers": [], "judge_materials": {}}
     for i in range(103):
@@ -2121,7 +2120,7 @@ def test_sequential_reports_a_fail_even_when_an_arm_was_never_scored(seed):
 
 def _fenced_baseline_arms(n_skill):
     """100 baseline answers with a code fence, ``n_skill`` skill answers without one."""
-    from dokimi.utils import digest_text
+    from dokimi.digest import digest_text
 
     data = {"answers": [], "judge_materials": {}}
     for i in range(100 + n_skill):
@@ -2157,7 +2156,7 @@ def test_sequential_padding_alone_does_not_cover_an_arm(n_skill):
 def test_sequential_unscored_arm_refusal_names_every_arm_sorted():
     from dokimi.eval.judge_context import JudgeContextStore
     from dokimi.eval.judge_sequential import run_sequential
-    from dokimi.utils import digest_text
+    from dokimi.digest import digest_text
 
     data = {"answers": [], "judge_materials": {}}
     for i in range(106):

@@ -54,9 +54,8 @@ def _exit_code(argv):
 @pytest.mark.parametrize("flag, expected", [(["--judge-temperature", "0"], 0.0), ([], None)])
 def test_eval_score_forwards_and_records_judge_temperature(tmp_path, requests, flag, expected):
     out = tmp_path / "eval.json"
-    _run(["eval", "score", "pointwise", "--product", "L", "--answers", _answers(tmp_path), "--output", str(out),
-          "--judge-provider", "amazon-bedrock", "--judge-model", "us.anthropic.x",
-          "--concurrency", "1", *flag])
+    _run(["eval", "score", "pointwise", "--product", "L", "--answers", _answers(tmp_path), "--out", str(out),
+          "--judge", "amazon-bedrock/us.anthropic.x", "--concurrency", "1", *flag])
     assert len(requests) == 2
     assert [r.get("temperature") for r in requests] == [expected, expected]
     assert ("temperature" in requests[0]) is (expected is not None)
@@ -66,8 +65,7 @@ def test_eval_score_forwards_and_records_judge_temperature(tmp_path, requests, f
 def test_eval_panel_score_forwards_judge_temperature_to_every_judge(tmp_path, requests):
     out = tmp_path / "panel.json"
     _run(["eval", "score", "panel", "--product", "L", "--answers", _answers(tmp_path),
-          "--output", str(out), "--provider", "amazon-bedrock", "--model", "us.anthropic.x",
-          "--roles", "technical_expert,doc_reviewer", "--concurrency", "1",
+          "--out", str(out), "--model", "amazon-bedrock/us.anthropic.x", "--roles", "technical_expert,doc_reviewer", "--concurrency", "1",
           "--judge-temperature", "0"])
     assert len(requests) == 4
     assert all(r["temperature"] == 0.0 for r in requests)
@@ -77,25 +75,24 @@ def test_eval_panel_score_forwards_judge_temperature_to_every_judge(tmp_path, re
 def test_eval_panel_score_judge_configs_also_take_judge_temperature(tmp_path, requests):
     out = tmp_path / "panel.json"
     _run(["eval", "score", "panel", "--product", "L", "--answers", _answers(tmp_path),
-          "--output", str(out), "--judge-configs",
+          "--out", str(out), "--judge-configs",
           "technical_expert:us.anthropic.x:amazon-bedrock", "--concurrency", "1",
           "--judge-temperature", "0"])
     assert requests and all(r["temperature"] == 0.0 for r in requests)
 
 
 def test_evaluate_pipeline_forwards_and_records_judge_temperature(tmp_path, requests, monkeypatch):
-    from dokimi.orchestrator import EvaluationPipeline
+    from tests.pipeline_fakes import answer_then_judge
 
-    def run(self, **kw):
-        self._evaluate_answers(ANSWERS)
-        raise RuntimeError("stop after the judge step")
-
-    monkeypatch.setattr(EvaluationPipeline, "run", run)
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key-not-used")  # the default answer provider
+    answer_then_judge(monkeypatch)
     with pytest.raises(SystemExit):
         _run(["evaluate", "--product", "L", "--description", "d", "--out-dir", str(tmp_path),
-              "--judge-provider", "amazon-bedrock", "--judge-model", "us.anthropic.x",
-              "--judge-temperature", "0"])
-    assert len(requests) == 2 and all(r["temperature"] == 0.0 for r in requests)
+              "--judge", "amazon-bedrock/us.anthropic.x", "--judge-temperature", "0"])
+    judged = [r for r in requests if "us.anthropic.x" in r["model"]]
+    answered = [r for r in requests if "us.anthropic.x" not in r["model"]]
+    assert len(judged) == 2 and all(r["temperature"] == 0.0 for r in judged)
+    assert len(answered) == 2 and all("temperature" not in r for r in answered)  # the answers are not the judge's
     assert json.loads((tmp_path / "eval" / "L.json").read_text())["judge_temperature"] == 0.0
 
 
@@ -141,30 +138,30 @@ def _reliability_argv(command, tmp_path, out):
 
     arms = tmp_path / "run.json"
     arms.write_text(json.dumps(ARMS), encoding="utf-8")
-    judge = ["--judge-provider", "amazon-bedrock", "--judge-model", "us.anthropic.x"]
+    judge = ["--judge", "amazon-bedrock/us.anthropic.x"]
     if command == "pairwise":
         return ["eval", "score", "pairwise", "--answers", str(arms), *judge, "--concurrency", "1",
-                "--output", str(out)]
+                "--out", str(out)]
     if command == "checklist":
         questions = tmp_path / "q.json"
         questions.write_text(json.dumps({"questions": [{"id": f"Q{i}", "expected_topics": ["p"]}
                                                        for i in range(3)]}), encoding="utf-8")
         return ["eval", "score", "checklist", "--answers", str(arms), "--questions", str(questions), *judge,
-                "--concurrency", "1", "--output", str(out)]
+                "--concurrency", "1", "--out", str(out)]
     if command == "judge-wording":
         answers = tmp_path / "answers.json"
         answers.write_text(json.dumps(validity_answers()), encoding="utf-8")
         return ["eval", "judge", "wording", "--answers", str(answers), "--bases", "2",
                 "--variants", "truncate_20", "--wordings", next(iter(WORDINGS)), "--redraws", "0",
-                *judge, "--concurrency", "1", "--output", str(out)]
+                *judge, "--concurrency", "1", "--out", str(out)]
     if command == "judge-validity-pairwise":
         answers = tmp_path / "answers.json"
         answers.write_text(json.dumps(validity_answers()), encoding="utf-8")
         return ["eval", "judge", "validate", "--answers", str(answers), "--bases", "2",
                 "--variants", "truncate_20", "--mode", "pairwise", *judge, "--concurrency", "1",
-                "--output", str(out)]
+                "--out", str(out)]
     return ["eval", "judge", "agreement", "--answers", str(arms), "--no-stored",
-            "--judges", "amazon-bedrock/us.anthropic.x", "--concurrency", "1", "--output", str(out)]
+            "--judge", "amazon-bedrock/us.anthropic.x", "--concurrency", "1", "--out", str(out)]
 
 
 RELIABILITY_COMMANDS = ["pairwise", "checklist", "judge-wording", "cross-judge", "judge-validity-pairwise"]
@@ -191,14 +188,14 @@ def test_judge_reliability_commands_send_no_sampling_without_the_flag(tmp_path, 
 
 @pytest.mark.parametrize("extra", [
     ["--escalate-model", "us.anthropic.only-t1"],
-    ["--judges", "amazon-bedrock/us.anthropic.x,amazon-bedrock/us.anthropic.only-t1"],
+    ["--judge", "amazon-bedrock/us.anthropic.x", "--judge", "amazon-bedrock/us.anthropic.only-t1"],
 ], ids=["pairwise-escalation", "cross-judge"])
 def test_a_judge_whose_sampling_probe_fails_exits_1_before_any_judgement(tmp_path, routed, capsys, extra):
     # The probe is one real call; its failure is a run failure (1), the same code arms run gives.
     command = "pairwise" if extra[0] == "--escalate-model" else "cross-judge"
     argv = _reliability_argv(command, tmp_path, tmp_path / "out.json")
     if command == "cross-judge":
-        argv = argv[:argv.index("--judges")] + argv[argv.index("--judges") + 2:]
+        argv = argv[:argv.index("--judge")] + argv[argv.index("--judge") + 2:]
     with refusal() as exc:
         _run([*argv, *extra, "--judge-temperature", "0"])
     assert exc.code == 1
@@ -259,7 +256,7 @@ def client_refused(monkeypatch):
 def test_a_judge_temperature_litellm_refuses_before_any_call_exits_2(tmp_path, client_refused, capsys):
     # litellm's own parameter table refuses the value without sending a request: an input refusal.
     argv = _reliability_argv("pairwise", tmp_path, tmp_path / "out.json")
-    argv = argv[:argv.index("--judge-model") + 1] + ["us.anthropic.temp1-only"] + argv[argv.index("--judge-model") + 2:]
+    argv = argv[:argv.index("--judge") + 1] + ["amazon-bedrock/us.anthropic.temp1-only"] + argv[argv.index("--judge") + 2:]
     assert _exit_code([*argv, "--judge-temperature", "0"]) == 2
     assert client_refused == []
     assert not (tmp_path / "out.json").exists()  # refused before judging, not after every judgement failed
@@ -268,7 +265,7 @@ def test_a_judge_temperature_litellm_refuses_before_any_call_exits_2(tmp_path, c
 
 @pytest.mark.parametrize("flags", [
     ["--judge", "--judge-provider", "anthropic", "--judge-model", "temp1-only", "--judge-temperature", "0"],
-    ["--provider", "anthropic", "--model", "temp1-only", "--temperature", "0"],
+    ["--model", "anthropic/temp1-only", "--temperature", "0"],
 ], ids=["judge", "answer"])
 def test_arms_run_sampling_litellm_refuses_before_any_call_exits_2(tmp_path, client_refused, capsys, flags):
     from tests.test_exit_codes_boundaries import _questions
@@ -305,7 +302,7 @@ def haiku_requests(requests, monkeypatch):
 
 def test_benchmark_refuses_a_judge_temperature_the_route_refuses_before_any_call(haiku_requests):
     from dokimi.commands.benchmark import _refuse_judge_sampling
-    from dokimi.utils import InputError
+    from dokimi.files import InputError
 
     with pytest.raises(InputError, match="temperature"):
         _refuse_judge_sampling(SimpleNamespace(**_HAIKU_JUDGE))
@@ -314,7 +311,7 @@ def test_benchmark_refuses_a_judge_temperature_the_route_refuses_before_any_call
 
 def test_evaluate_refuses_a_judge_temperature_the_route_refuses_before_any_call(haiku_requests):
     from dokimi.commands.orchestrate import cmd_evaluate
-    from dokimi.utils import InputError
+    from dokimi.files import InputError
 
     with pytest.raises(InputError, match="temperature"):
         cmd_evaluate(SimpleNamespace(repo="owner/repo", description=None, product="p",
@@ -326,16 +323,14 @@ def test_evaluate_refuses_a_judge_temperature_the_route_refuses_before_any_call(
     ["evaluate", "--product", "onedal", "--description", "x"],
     ["benchmark", "run", "--library", "onedal"],
 ])
-def test_an_empty_bedrock_judge_model_is_reported_before_sampling(monkeypatch, argv):
+def test_an_empty_bedrock_judge_model_is_reported_before_sampling(monkeypatch, argv, capsys):
     import litellm
 
-    from dokimi.utils import InputError
-
-    monkeypatch.setattr(litellm, "get_supported_openai_params", lambda **_: ["max_tokens"])
-    args = build_parser().parse_args([*argv, "--judge-provider", "amazon-bedrock", "--judge-model", "",
-                                      "--judge-temperature", "1"])
-    with pytest.raises(InputError, match="Bedrock has no model ''"):
-        args.func(args)
+    monkeypatch.setattr(litellm, "get_supported_openai_params", lambda **_: pytest.fail("checked sampling"))
+    with refusal() as exc:
+        _run([*argv, "--judge", "amazon-bedrock/", "--judge-temperature", "1"])
+    assert exc.code == 2
+    assert "--judge amazon-bedrock/ has no model" in capsys.readouterr().err
 
 
 def test_a_judge_constructed_with_a_refused_temperature_fails_before_any_call(haiku_requests):

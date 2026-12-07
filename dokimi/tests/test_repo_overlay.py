@@ -19,6 +19,7 @@ import yaml
 from dokimi.repos import RepoSource, load_manifest, open_source
 from dokimi.repos.guidance_format import to_format
 from dokimi.repos.harness_profile import PROFILE_DIR, ProfileError, load_profile, parse_profile
+from dokimi.repos.overlay_paths import path_hits
 from dokimi.repos.overlays import native_names, overlay_of
 from dokimi.repos.reach import format_matrix, native_in_probe, overlay_report, probe_files
 from dokimi.repos.workspace import (
@@ -29,8 +30,6 @@ from dokimi.repos.workspace import (
     _apply_arm,
     _apply_overlay,
     _git_env,
-    _link_target,
-    _path_hits,
     export_eval_dir,
     load_tasks,
     parse_arm,
@@ -259,35 +258,26 @@ def test_overlay_arm_keeps_a_base_link_whose_target_a_removed_link_also_names(tm
     assert (tmp_path / "AGENTS.md").read_text(encoding="utf-8") == "shared\n"
 
 
-def test_a_link_target_with_the_windows_long_path_prefix_is_read_without_it(tmp_path, monkeypatch):
-    (tmp_path / "docs").mkdir()
-    target = Path(os.path.realpath(tmp_path / "docs" / "shared.md"))
-    target.write_text("shared\n", encoding="utf-8")
-    (tmp_path / "AGENTS.claude.md").symlink_to(Path("docs", "shared.md"))
-    real_readlink = os.readlink
-    # os.readlink on Windows gives the absolute target with the \\?\ long-path prefix
-    monkeypatch.setattr(os, "readlink", lambda p: "\\\\?\\" + str(target) if Path(p).name == "AGENTS.claude.md"
-                        else real_readlink(p))
-    assert _path_hits(tmp_path, "AGENTS.claude.md", {target}) is True
+@pytest.mark.skipif(os.name == "nt", reason="on Windows the prefix is stripped; this pins the POSIX file name")
+def test_a_posix_link_text_that_starts_with_the_long_path_prefix_names_that_file(tmp_path):
+    """On POSIX ``\\\\?\\x`` is a file name, not the Windows long-path prefix: the link reaches the file of that name,
+    and an overlay that removed ``x`` does not hit it (the prefix was stripped on every OS, so it did)."""
+    (tmp_path / "x").write_text("x\n", encoding="utf-8")
+    (tmp_path / "AGENTS.claude.md").symlink_to("\\\\?\\x")
+    gone = {Path(os.path.realpath(tmp_path)) / "x"}
+    assert path_hits(tmp_path, "AGENTS.claude.md", gone) is False
 
 
 def test_the_path_walk_runs_only_when_an_overlay_is_removed(tmp_path, monkeypatch):
     for name in ("AGENTS.md", "AGENTS.claude.md"):
         (tmp_path / name).write_text("x\n", encoding="utf-8")
     walked = []
-    monkeypatch.setattr("dokimi.repos.workspace._path_hits", lambda *args: walked.append(args) or False)
+    monkeypatch.setattr("dokimi.repos.workspace.path_hits", lambda *args: walked.append(args) or False)
     _apply_overlay(tmp_path, ["AGENTS.md", "AGENTS.claude.md"], "claude")
     assert walked == []  # no other agent's overlay to remove: nothing can dangle
     (tmp_path / "AGENTS.codex.md").write_text("x\n", encoding="utf-8")
     _apply_overlay(tmp_path, ["AGENTS.md", "AGENTS.claude.md", "AGENTS.codex.md"], "claude")
     assert walked and not (tmp_path / "AGENTS.codex.md").exists()
-
-
-def test_a_link_target_on_a_windows_unc_share_keeps_the_server_name(tmp_path, monkeypatch):
-    """\\\\?\\UNC\\server\\share\\x is the share \\\\server\\share\\x; without the UNC rule it is the relative UNC\\server."""
-    link = tmp_path / "AGENTS.codex.md"
-    monkeypatch.setattr(os, "readlink", lambda p: "\\\\?\\UNC\\server\\share\\ws\\AGENTS.codex.md")
-    assert str(_link_target(link)) == "\\\\server\\share\\ws\\AGENTS.codex.md"
 
 
 @pytest.mark.skipif(os.name != "nt", reason="a backslash in a link target separates names on Windows only")
@@ -904,6 +894,22 @@ def test_an_overlay_cell_is_identified_by_the_overlay_it_keeps(tmp_path):
         json.dumps({"execution": {"id": cell_id(claude, "guidance:none"), "tools": "all", "delegation": "native"}}),
         encoding="utf-8")
     check_batch_executions(batch, [options(claude)])  # a plain cell beside an overlay cell of one profile
+
+
+def test_a_batch_directory_that_cannot_be_listed_is_refused_not_read_as_holding_no_cell(tmp_path):
+    """#1507: the cells of another execution are not hidden by a batch directory at mode 111."""
+    from dokimi.repos.batch_ledger import ExecutionMismatch, check_batch_executions
+    from tests.unlistable_dir import unlistable
+
+    batch = tmp_path / "batch"
+    (batch / "cell1").mkdir(parents=True)
+    (batch / "cell1" / "result.json").write_text(json.dumps({"execution": {"id": "other"}}), encoding="utf-8")
+    with pytest.raises(ExecutionMismatch, match="holds cells of another execution"):
+        check_batch_executions(batch, {"mine"})
+    with unlistable(batch), pytest.raises(ExecutionMismatch) as err:
+        check_batch_executions(batch, {"mine"})
+    assert f"cannot list {batch}: Permission denied" in str(err.value) and "holds cells" not in str(err.value)
+    check_batch_executions(tmp_path / "missing", {"mine"})  # no directory, no cell
 
 
 def test_overlay_report_leaves_a_load_of_a_foreign_target_with_an_own_alias_unattributed():

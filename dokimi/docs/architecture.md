@@ -70,13 +70,17 @@ points up:
 | Layer | Modules |
 | --- | --- |
 | front end | `cli`, `commands`, `__main__` (the argparse front end; no layer below imports it) |
-| tracks | `runner`, `runs`, `report`, `subjects`, `novelty`, `harnesses`, `context`, `repos`, `explore`, `tool_preference`, `external`, `dashboard`, `orchestrator`, `datasets_export`, `coverage`, `task_formats`, and the checkers `config_check`, `schema_check`, `schema_compat` |
+| tracks | `runner`, `runs`, `report`, `subjects`, `novelty`, `harnesses`, `agent_run`, `context`, `repos`, `explore`, `tool_preference`, `external`, `dashboard`, `orchestrator`, `datasets_export`, `coverage`, `task_formats`, and the checkers `config_check`, `schema_check`, `schema_compat` |
 | evaluation | `eval`, `personas`, `questions`, `treatments`, `plugins` |
 | components | `ingest`, `metrics`, `gate`, `mcp`, `skills`, `agent_profiles` |
-| foundation | `__init__` (the `dokimi` package itself), `_version`, `artifacts`, `records`, `llm`, `process`, `container_policy`, `docker_cmd`, `caching`, `config`, `registry`, `intents`, `defaults`, `console`, `utils`, `metrics/usage.py` |
+| foundation | `__init__` (the `dokimi` package itself), `_version`, `artifacts`, `records`, `llm`, `llm_providers`, `process`, `container_policy`, `docker_cmd`, `caching`, `config`, `registry`, `intents`, `defaults`, `console`, `digest`, `files`, `frontmatter`, `model_names`, `utils` (compatibility imports), `metrics/usage.py` |
 
 So `report` (a track) can call `gate` (a component), and `gate` cannot import
 `report`. The sections below follow the tracks, not the layers.
+
+`dokimi.utils` keeps public import aliases. Import private helpers and patch
+moved helpers in their defining modules, for example `dokimi.digest` for
+`tree_digest`.
 
 ## Static documentation track
 
@@ -132,7 +136,9 @@ Lives under `dokimi/{personas,questions,mcp,eval,report,gate,dashboard,orchestra
 6. `dashboard/` aggregates per-library results into a cross-library view
    (`DASHBOARD.md`, `dashboard.json`).
 7. `orchestrator/` wires steps 1–5 together for the `evaluate` one-command
-   pipeline.
+   pipeline; it answers and judges through `eval/arm_runner.py`
+   (`orchestrator/arm_answering.py`) and writes `answers.v1`/`eval.v1`
+   through `eval/arms_adapter.py`.
 
 Entry points: `python cli.py {personas,questions,answers,eval,report,
 dashboard,evaluate}`.
@@ -156,7 +162,7 @@ per-arm deltas vs a baseline. `eval/arms_run.py` runs it from an `ArmsRunConfig`
 the one typed run configuration `arms run`, `arms matrix-run` (one per cell) and
 `subjects run` build from their flags. `eval/arms_adapter.py` reads a single-turn run of a
 baseline arm and at most one docs arm (`docs`/`mcp:`) as the `answers.v1`/`eval.v1` files of
-the pipeline, so their readers take it unchanged (#228 step 4); it refuses other arms (a run
+the pipeline, so their readers take it unchanged (#228 step 4; the pipeline writes its files through it); it refuses other arms (a run
 stopped before its other arm answered cannot tell) and session runs. `dokimi/plugins.py` adds runtime plugins that
 modify every arm inside one run (`plugin:caveman`): a plugin changes the system
 prompt before the model runs or reshapes the answer after it. Entry point:
@@ -475,12 +481,20 @@ deterministic checks on it; `dokimi memory lint`. Guide: [memory.md](memory.md).
   rejects raises `subprocess.SubprocessError` before the command runs, and a hard limit the
   process inherited that is lower than the request stays in force. `dokimi/process_io.py`
   decides who owns each pipe, so an interrupted launch closes its streams exactly once
-  and Windows reader threads close theirs at EOF. `FakeRunner` is its test adapter: code that spawns
-  takes a `runner` argument.
-- Bad input: a library loader raises `dokimi.utils.InputError`, naming the file, and
+  and Windows reader threads close theirs at EOF. `dokimi/process_hooks.py` holds what the signal
+  handler runs before the kill (notices) and after it (hooks): a run directory records its stop there. `FakeRunner` is its test
+  adapter: code that spawns takes a `runner` argument.
+- Bad input: a library loader raises `dokimi.files.InputError`, naming the file, and
   never ends the process. `cli.main` prints `Error: <message>` and exits 2; exit 1 stays
   the verdict of a gate. `tests/test_import_architecture.py` allows an exit only in the
   frontend.
+- `dokimi/pattern_glob.py` — `expand(pattern)`, the one expansion of a path pattern the user gives (`trace
+  consistency --arm`, the session paths of `trace prefilter`, `skill novelty ground --header` and
+  `--shared-lib`). It matches as `glob.glob(pattern, recursive=True)` does, sorted, but a directory the pattern
+  has to list and cannot raises its `OSError` where `glob` skips it; the commands turn that into an `InputError`.
+  `match_posix_glob(pattern, path)` is the match of a manifest glob, a `{a,b}` brace listing alternatives.
+- `dokimi/brace_alternatives.py` — `expand(path)`, the alternatives a comma brace spells (at most 16), shared by
+  that match and by the repository scan's path claims (`dokimi/repos/l0/braces.py`).
 - `dokimi/llm.py` — the entry point for LLM calls. `LLM` (one model at one provider:
   `complete`/`ask`/`chat`, retry, the response cache, usage) sits on one
   adapter seam: `LiteLLMAdapter` in production, `FakeAdapter` in tests (the
@@ -524,10 +538,10 @@ label (it exits 1 for a narrowing, which the label overrides only when the run p
 whatever the label). `conda-forge.yml` runs only when a PR or a push to `main` changes
 `pyproject.toml`, one of the two scripts it runs or the workflow file (also weekly, and by
 hand, `workflow_dispatch`): it solves the runtime dependencies from conda-forge
-alone (`scripts/conda_forge_specs.py` turns them into match specs) on Python
-3.11 and 3.14, installs the wheel into that environment with `--no-deps`, and
-runs `pip check` and the installed-package smoke test,
-`scripts/smoke_installed.py`.
+alone (`scripts/conda_forge_specs.py` turns them into match specs), installs the
+wheel into that environment with `--no-deps`, and runs `pip check` and
+`scripts/smoke_installed.py`. PRs use the newest supported Python. Pushes to
+`main`, the weekly run and manual dispatch also exercise the supported floor.
 
 **`ci.yml`** — fast code checks:
 
@@ -537,14 +551,15 @@ runs `pip check` and the installed-package smoke test,
    `benchmarks/spec.v1.yaml`; `config_check` checks `products.yaml`/`intents.yaml`/
    `dokimi/config/products.yaml` drift. The `guidance self-scan (L0)` step runs
    `repo scan` as a gate (`--fail-on fail`).
-2. **mypy** — type check of the whole package (modules listed in the
-   `pyproject.toml` override are exempt until fixed).
+2. **mypy** — type check of the whole package.
 3. **test** — pytest from `requirements.lock.txt`, offline, in parallel
-   (pytest-xdist), on Python 3.11–3.14; coverage is measured on the 3.14 leg,
-   and on a PR 80% of the changed lines must be covered.
+   (pytest-xdist). PRs run the 3.14 coverage leg, which checks outcomes,
+   journey evidence and changed-line coverage (80% when at least 20 changed
+   lines are measurable). Pushes to `main`, scheduled and manually dispatched
+   runs cover the full supported Python matrix.
 4. **package-smoke** — builds/installs the package with a fresh resolve of its
-   dependency ranges (Python 3.11 and 3.13) and exercises the console and
-   module entry points.
+   dependency ranges and exercises the console and module entry points. PRs
+   exercise the supported floor. Other runs also exercise Python 3.13.
 
    **windows-smoke** (a PR check on `windows-latest`) builds the wheel, installs
    it, runs the installed-package smoke test and a few fast tests.

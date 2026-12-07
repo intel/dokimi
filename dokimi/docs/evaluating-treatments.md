@@ -63,7 +63,7 @@ given `--judge`. For docs arms, the material is the retrieved chunks, rarely
 identical across questions, so each question adds its own copy (up to the
 15,000-char cut); on a synthetic 20-question docs run the artifact grew from
 93,209 to 392,852 bytes (4.2x). Sharing an arms artifact shares the skill or doc
-text it contains. With `eval judge agreement --judges`, the judge is given the same text
+text it contains. With `eval judge agreement` and a repeated `--judge`, the judge is given the same text
 through `JudgeContextStore.from_artifact`, which skips any text that does not
 match its digest. Question ids must be unique for this (a question with no id is
 given a positional one; duplicated ids are refused).
@@ -74,6 +74,19 @@ A `baseline` arm's empty material always counts as stored, so with a baseline ar
 fallback gives the mixed stamp. To compare with an older run, written before
 `judge_materials`, run answering and judging again: re-judging that file sees only
 the snippets.
+
+To measure how much the material itself moves the judge, run with `--judge`
+and `--judge-context baseline` (on `arms run` or `arms matrix-run`). The flag is refused
+without `--judge`, since an answers-only run would keep the withheld text in place of the
+material. The judge is then
+shown no material on any arm, the context a baseline arm's judge sees, so every
+arm is judged on one context. The answering path is unchanged. The output is
+stamped `treatment_material.withheld.v1`, which pools only with other withheld
+runs. Partial artifacts saved before judging also keep this stamp. Rejudging a
+withheld artifact still supplies no treatment material when a stored context
+is missing. Its stored scores can be included in `eval judge agreement` with
+pairwise or checklist results, whose judges see the answers alone. The default,
+`--judge-context arm`, is the material protocol above.
 
 What this changes is the evidence the judge has, not how well it separates good
 answers from bad ones. On 81 skill-arm answers to the perf golden set (Haiku 4.5
@@ -113,11 +126,26 @@ python cli.py arms plugin-delta \
   --out results/arms/oneTBB-caveman-delta.json
 ```
 
+`--baseline baseline:NAME` reads the `arms.v1` artifact of the run a
+[runs baseline](runs.md#reading-a-baseline-baselinename) points to.
+
 The command writes a `plugin_delta.v1` artifact plus a Markdown report with
 judge-score deltas, token/cost deltas, and answer-length deltas. It refuses
 confounded comparisons where model, provider, harness, arms, baseline arm, or
-question IDs/order differ. For judged artifacts it also requires both runs to
-carry the same stamped judge model, provider and `judge_context`.
+question IDs, order or text differ, including when only one run records question
+text. It also refuses runs whose `run_config` budgets or sampling settings
+differ, or where only one run pinned a seed; seed values may differ. A pair
+where only one run records `run_config` gets a warning instead.
+For each arm, the sets of recorded profile prompt digests must match if
+both runs record any. Digests must also match within each paired answer that
+has a digest in both runs. A check with digests on just one side is skipped
+without a warning. Judged artifacts
+must carry the same judge model, provider, context protocol, reference answers,
+and any recorded judge prompt digest, temperature and resolved model snapshots.
+Pairs are refused when only one run records a non-null judge setting. An
+omitted setting and an explicit null compare as equal. The plugin-delta and
+matrix rollup reports warn about omitted setting fields and null judge prompt
+digests. Missing question text in both runs for a pair also gives a warning.
 
 > **Naming:** an *agent profile* (`profile:`) is the answering agent's system
 > prompt. It is **not** a `persona` — in this repo a persona is a synthetic
@@ -136,11 +164,29 @@ carry the same stamped judge model, provider and `judge_context`.
 
 ## Quick start
 
+To decide whether to ship a documentation change, start with two conditions. Choose a registered product, configure its [documentation source](adding-doc-source.md) and model access, and bring a fixed question set from your content checkout. From the project directory, this example runs oneTBB questions with and without the configured docs. Answering and judging both make model calls.
+
+Set `content_checkout` to the path of your content repository.
+
+```bash
+content_checkout=/path/to/your/content-repository
+python cli.py arms run --product oneTBB \
+  --questions "$content_checkout/questions/onetbb_golden.json" \
+  --arm baseline,docs --judge \
+  --out results/arms/docs-pair.json --out-md results/arms/docs-pair.md
+```
+
+1. Open the Markdown report and read the docs-versus-baseline difference and its uncertainty. Check the number of questions behind it.
+2. Open the JSON and follow one question through both conditions. For example, if the docs arm earned a higher score on a build question, read both answers. Did the docs supply a missing build flag? Also inspect a question where the score fell.
+3. Check recorded usage and cost where available. Keep the tested question set, model and source revision with the decision so you can [repeat the comparison after the next edit](benchmarking-and-comparison.md#reading-the-significance-tables).
+
+To compare additional sources of context in the same run, add a profile and a skill:
+
 ```bash
 python cli.py arms run \
   --product oneTBB \
-  --questions <content-checkout>/questions/onetbb_golden.json \
-  --arm "baseline,docs,profile:data/agent_profiles/concise_expert.md,skill:<content-checkout>/skills/onetbb-quickstart" \
+  --questions "$content_checkout/questions/onetbb_golden.json" \
+  --arm "baseline,docs,profile:data/agent_profiles/concise_expert.md,skill:$content_checkout/skills/onetbb-quickstart" \
   --judge \
   --out results/arms/oneTBB.json \
   --out-md results/arms/oneTBB.md
@@ -164,6 +210,50 @@ replaces a file (a name that holds one, finished, left by a crashed run or taken
 same time, is passed over for `<out stem>.partial2.json`),
 and the commands that read arms files refuse it. There is no resume: rerun the command.
 `arms matrix-run` keeps one per cell, `cells/<cell>.partial.json`.
+For single-turn model calls without tools, set `DOKIMI_RESPONSE_CACHE` before
+the first attempt and keep that directory for the rerun. The rerun can reuse
+cached answers for identical requests and marks them as replays. The original
+checkpoint stays available for inspection.
+
+### Repetitions: `--reps N`
+
+One run cannot tell an arm's effect from run-to-run noise. On one 10-question set a
+docs arm came out 5.6 points down at p 0.025 in one run, and 0.5 and 2.0 down in the
+next two. So the report of a single run never says `yes` or `no` under **Sig.**: it says
+`1 run` instead. To get a verdict, repeat the run:
+
+```bash
+python cli.py arms run --product oneTBB --questions "$QUESTIONS" \
+  --arm baseline,docs --judge --reps 3 --out results/arms/oneTBB.json
+```
+
+`--reps N` answers and judges the question set N times (N times the calls). Each
+repetition is a whole `arms.v1` run saved as `<out stem>.rep<k>.json` (with its
+`.rep<k>.md` report): the per-repetition files `eval headroom` reads. `--out` then holds
+an `arms_reps.v1` file pooling them, and `--out-md` its report. For each treatment arm
+against `--baseline-arm` it gives:
+
+- the mean delta of every repetition, and the **noise floor**: their spread (max - min);
+- whether every repetition moved the same way, and the share of questions whose deltas all
+  have one sign;
+- the paired sign-flip test over the **per-question means** (each question's score is
+  averaged over the repetitions first; the question is the unit, never question x rep),
+  corrected across the treatment arms with `--correction`;
+- a verdict: `differs` (significant, the same sign in every repetition and in the pooled
+  delta, and larger than the noise floor), `within_noise` (a repetition disagrees in sign
+  with the others or with the pooled delta, or the delta is no larger than the floor),
+  `not_significant`, or `inconclusive` (fewer than two repetitions measured the comparison).
+
+Questions with `expected_outcome: ask` are graded on their own rubric and are not pooled;
+their results stay in the per-repetition files. Each repetition file's `judge_metrics` holds
+that repetition's own judge calls, tokens and cost.
+
+A pinned `--seed` is advanced by one per repetition (recorded in each run's `run_config`),
+so the repetitions are not the same sample. `--reps` above 1 is refused without `--judge`
+(nothing would be scored), while `DOKIMI_RESPONSE_CACHE` is set (every repetition would
+replay the first), and when `<out stem>.rep<k>.json` or `<md stem>.rep<k>.md` files from an
+earlier run exist (remove them or pick another `--out`). A repetition that
+stops is saved and the command exits 1 without pooling.
 
 Example Caveman plugin cell:
 
@@ -622,9 +712,13 @@ loaded; the model can still read any host path it has access to, the trigger set
 labels included), the query sent verbatim with no notice or task framing, and bundled skills
 left on as a user has them (`--sealed` turns them off). The skill chosen is read from the
 transcript's `Skill` calls, and the output's `skill_selection_summary` is scored by the
-same code as the `skill-catalog:` arm, one column per trial. `max_turns_hit` counts runs
-that ended on `--max-turns` (scored as no load), and the command exits 1 when Claude Code
-did not list a catalog skill (`not_listed`; `status` is then `invalid: skill not listed`, and the labelled results are still written). When no run listed any skill, `not_listed`
+same code as the `skill-catalog:` arm, one column per trial. `max_turns_hit` counts every run
+that ended on `--max-turns`, whether or not it had called a `Skill` (one that had keeps that
+call as its choice and is scored as a load), and `max_turns_no_load` counts only those without a
+`Skill` call, which are scored as no load: the runs the cap may have affected. When more than 10% of all runs are of that kind, `status` is
+`suspect: turn limit` and a warning asks for a higher `--max-turns` (default 8). No run is repeated
+with more turns, so neither count shows whether the cap changed a result. The command exits 1 when Claude Code
+did not list a catalog skill (`not_listed`; `status` is then `invalid: skill not listed`, and the labelled results are still written). A skill in a top-level directory of another name that Claude Code lists by that directory's name is offered: it is not in `not_listed`, it is recorded in `listed_as_folder` (skill to directory name) with a warning, and a load under the directory's name is scored as a load of the skill. A nested skill, or a directory named like another catalog skill, is not an alias. When no run listed any skill, `not_listed`
 stays empty and a warning on stderr says it was not checked. A trigger set with no
 labelled query exits 2 before any run. Before the labelled queries, one explicit run
 (`Use the <skill> skill.`, for the `--target` skill or the alphabetically first skill name of the
@@ -689,6 +783,56 @@ The same rules hold for skills, MCP tools and plain function tools.
   [Tool preference](tool-preference.md)). Use the proxy to find and rank changes,
   then confirm the ones you ship on the real harness with a pinned listing budget.
 
+### Measure invocation before the effect
+
+In these runs a skill helped only when the agent loaded it. Report how often it was invoked, and
+split the outcome by invoked and not invoked: the arm mean hides the split. "Done
+right" means the verifier passed and the task's required steps were kept (in the
+toy task: the check ran, the changelog entry was written, nothing was committed).
+In the toy skill-selection series with haiku-4-5, all 11 runs that invoked the skill
+were done right, and none of the 25 that did not invoke it were. On two real tasks
+the split was 5 of 9 against 0 of 9 (Fisher p = 0.03). A skill removes uncertainty
+about the procedure; what it leaves is whether it gets selected. In the toy repeat
+series haiku invoked the skill in 0 to 3 of 6 runs per arm, and sonnet in 6 of 6 runs,
+so the gap showed up with haiku only.
+
+Where the pointer lives decides whether it is seen. A one-line pointer to the skill
+in the repo's `CLAUDE.md`, which the harness loads at the start of every session,
+took invocation from 2 of 12 to 12 of 12 (toy task, p = 0.0001). The same line in
+`README.md` had no effect, but that test was nearly empty: the agents opened
+`README.md` in at most 1 of 12 runs and never reached the line. A file the harness
+loads at session start is in context every time; a document the agent has to choose
+to open may not be opened at all. Check the trace for the read before counting a
+pointer as a treatment.
+
+The wording of the skill's description matters too. A trigger-heavy description
+("MUST use for ANY change, bug fix, or edit in this repo") raised invocation from 2
+of 12 to 7 of 12 (p = 0.087), and done right by the same count (p = 0.096). That is
+directional at this size.
+
+A gate does not depend on invocation. A Stop hook that blocks the stop until the
+repo's procedure is met gave haiku 5 of 6 done right in the repeat series, against
+0 of 6 with a script-only skill (permutation p = 0.015); across the three toy series
+14 of 18 hook runs were done right. On the rename task the hook was done right in 5
+of 12 runs, against 0 of 12 with no guidance (p = 0.037). In the degrade rerun with the hook path fixed, it was
+5 of 6 against 0 of 7 (p = 0.005). Pooling the rename runs with that rerun gives 10 of 18 against 0 of 19
+(p < 0.001). Against the prose skill the hook was not clearly better: rename 5 of 12
+against 2 of 12 (p = 0.37), degrade 5 of 6 against 3 of 6 (p = 0.55), pooled 10 of 18
+against 5 of 18 (p = 0.18). So the hook beats no guidance on both real tasks, and a
+prose skill vs the hook is not shown either way.
+
+Before you credit a gate, check that it fired. A hook that passes leaves no trace.
+`trace consistency` records `Stop hook feedback` as a failed `Hook:Stop` step
+([run-consistency.md](run-consistency.md)). A standalone `stop-hook-error` notification appears as a failed
+`Hook:Stop-error` step. Use the step kind to distinguish a hook error from a blocked stop. Write hook commands with `"$CLAUDE_PROJECT_DIR"` in the path so
+they work after the agent changes directory. In the first degrade run a relative
+path failed silently (exit 127, not blocking) in 4 of 6 runs after the agent
+changed directory.
+
+All of this is haiku-4-5 on one toy task and two real tasks, with 6 runs per toy
+cell and at most 12 per real cell. The comparisons are not corrected for multiple
+tests. Treat the numbers as directional.
+
 ## Comparing cells across runs
 
 One treatment measured over several models is many artifacts, one per cell. Two tools read
@@ -738,8 +882,8 @@ python scripts/check_treatment_batch.py results/arms/persona-batch \
   --judge-provider amazon-bedrock --judge-model global.anthropic.claude-sonnet-4-6
 ```
 
-It checks schema, exactly two arms, the baseline arm, the treatment-arm pattern, a pinned
-`--judge-model`/`--judge-provider`, that the judge is not the answering model
+It checks schema, exactly two arms, the baseline arm, the treatment-arm pattern, a pinned judge
+(`--judge-model` and `--judge-provider`), that the judge is not the answering model
 (self-judging), question and per-arm answer counts, and — for `profile:` arms — that the
 system prompt reached every treatment answer and no baseline answer. With `--profile` it
 compares each cell's stamped digest against the file's current text and reports
@@ -782,6 +926,12 @@ python cli.py eval headroom run1/arms.json run2/arms.json run3/arms.json \
   `--floor`, and at least one arm other than the no-skill arm scored. Default 0. An arm no run scored is
   left out of this test and listed in the item's `unscored_arms`; the no-skill arm alone at zero
   is not a floor.
+- **no gap** (`no_gap: true`, beside `flag`, shown as `no_gap` in the table): the item is neither, the
+  no-skill arm and another arm scored it, and no arm's mean beats the no-skill arm's by `--min-gap`
+  (0-1, default 0.05). A judge rarely gives a baseline 0.9, so on a judge-graded set the ceiling can flag
+  nothing while the skill arm sits level with the baseline; this rule names those items. It measures
+  the absence of an improvement, so an arm that scores below the baseline is `no_gap` too: read the scores. `--min-gap 0`
+  turns it off.
 - **provisional**: fewer than `--min-reps` runs scored the item with its no-skill arm (the
   reps are those runs, less the cached repeats described below). Default 3. A file gives each item zero or one rep (zero when its
   no-skill arm was not scored in that file), so one file alone makes every item provisional at the
@@ -830,18 +980,24 @@ subfolder), or a `test_*` method of a `Test*` class (named `Class::method`). A t
 module-level code of the whole `tests/` folder (constants, helpers, imports, and `conftest.py`), then the
 class header (decorators, bases, keywords) and the rest of the class body for a method, then the test itself. So two tests with the same body but different constants,
 helpers or fixtures are two checks. They are named `test_x#1`, `test_x#2`, in path order. That context is in every check of the folder, read or not, so a
-helper one file defines can decide an assertion in another.
+helper one file defines can decide an assertion in another. A `tests/` folder with a directory that cannot be listed is an input error (exit 2): neither the checks nor the `--out` guard read a smaller folder.
 
 ```bash
 python cli.py eval skill-coverage skills/demo/SKILL.md evals/evals.json \
     --model anthropic/claude-sonnet-5-5 --max-usd 2 --out skill_coverage.json
 ```
 
-- Two model calls: one lists the requirements, one maps them to the checks. Both go through
-  the novelty client. `--max-usd` is checked before each call: once spend has reached the cap, the
-  next call is refused and the run exits 1 with nothing written. The call that crosses the cap is
-  already paid, so spend can exceed the cap by that one call. A call whose price is unknown also
-  stops the run (exit 1).
+- Two model calls go through the novelty client. The first lists the requirements and the second maps them
+  to the checks. Use `--dry-run` to see prompt and reply tokens and the estimated list-price cost. It exits 0
+  without calling a model or writing an artifact. The estimate counts four characters per token, assumes
+  4,000 reply tokens per call, and uses up to 200 characters per possible requirement to estimate the second prompt.
+- With `--max-usd`, an estimate over the cap or a missing list price exits 3 before any model call and prints
+  the estimate. A run that starts still checks the cap before each call. A stop during the run exits 1 with
+  nothing written. The call that crosses the cap is already paid, so spend can exceed the cap by that call.
+- `--json` prints one `cli_output.v1` document on stdout. `data` holds the coverage report on success or the
+  estimate for a dry run or a pre-call refusal. `cost` reports known spend.
+- If the report fails schema validation, the command exits 1, retains the report at `<out>.rejected`, and
+  includes known spend in the `--json` document.
 - The map is LLM-estimated. On a prototype's labelled calibration set of 88 items (not shipped),
   item precision was about .92 and recall 1.0, and link precision about .70, with the model and the
   check text of that time. Neither figure was re-measured on the current check text, and the report
@@ -881,7 +1037,7 @@ python cli.py eval leak skills/candidate questions.json --split split.json \
   reference (there is no lower weight for a criterion), and only where there is no reference.
   Negated checks are left out.
   The skill's text is every UTF-8 file beside SKILL.md, each cut separately so a run does not
-  span two files. An entry named `evals` directly under the skill (the skill's own `evals/` directory) is not indexed,
+  span two files. A directory of the skill that cannot be listed is an input error (exit 2), not a smaller skill. An entry named `evals` directly under the skill (the skill's own `evals/` directory) is not indexed,
   as the agent's plugin copy leaves it out too, so questions imported from its `evals/evals.json` are not flagged against themselves. Questions are not compared: restating one is fine.
 - **threshold**: 0.10 was set on eight saved unitrace GEPA candidates and their eval items. The
   benign candidates peaked at 0.073 of their runs in common with an item (the

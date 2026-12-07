@@ -11,6 +11,7 @@ import pytest
 
 from dokimi.repos.choices import load_candidate_file, validate_candidates, with_choices
 from dokimi.repos.events import convert
+from tests import deep_yaml
 
 WS = "/ws"
 SKLEARN = {"sklearn": {"install": ["scikit-learn-intelex"], "import": ["sklearnex"], "use": ["patch_sklearn"]}}
@@ -391,7 +392,7 @@ def test_a_success_only_copilot_completion_preserves_the_status_without_a_choice
 
 def test_a_deeply_nested_candidate_file_is_a_value_error(tmp_path):
     path = tmp_path / "candidates.yaml"
-    path.write_text("[" * 5000 + "]" * 5000, encoding="utf-8")
+    path.write_text(deep_yaml.CLOSED, encoding="utf-8")
     with pytest.raises(ValueError, match="--candidates"):
         load_candidate_file(str(path))
 
@@ -431,7 +432,7 @@ def test_a_deeply_nested_baseline_is_refused_as_input_not_a_crash(tmp_path):
     import argparse
 
     from dokimi.commands.repo_scan import baseline_from
-    from dokimi.utils import InputError
+    from dokimi.files import InputError
 
     path = tmp_path / "deep.json"
     path.write_text("[" * 5000 + "]" * 5000, encoding="utf-8")
@@ -449,6 +450,21 @@ def test_an_explicit_map_tag_on_a_sequence_is_a_value_error(tmp_path):
 def test_a_help_flag_that_is_the_value_of_env_u_does_not_hide_the_install():
     assert _choice_of("env -u --help pip install scipy") == [("scipy", "install", None)]
     assert _choice_of("sudo env --help pip install scipy") == []
+
+
+def test_a_name_plus_assignment_before_the_install_is_recorded():
+    assert _choice_of("PATH+=:/opt/bin pip install scipy") == [("scipy", "install", None)]
+    assert _choice_of("env PATH+=:/opt/bin pip install scipy") == [("scipy", "install", None)]
+    assert _choice_of("X+=1 py -m pip install scipy") == [("scipy", "install", None)]
+
+
+def test_a_name_plus_assignment_before_exit_still_ends_the_shell():
+    assert _choice_of("X+=1 exit && pip install scipy") == []
+
+
+@pytest.mark.parametrize("text", ["py -m pip install scipy", "pypy3 -m pip install scipy"])
+def test_python_m_pip_names_the_same_manager_for_every_launcher(text):
+    assert _choice_of(text) == [("scipy", "install", None)]
 
 
 def test_xargs_with_an_arg_file_runs_pip_even_with_r():

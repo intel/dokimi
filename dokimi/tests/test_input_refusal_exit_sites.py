@@ -33,7 +33,6 @@ EXIT2_BASELINE: dict[str, tuple[int, str]] = {
     "dokimi.commands.repo_hits": (1, "--out lock or write on a read-only batch: a user-path write"),
     "dokimi.commands.report": (3, "--out and output writes that cannot be made: user-path writes"),
     "dokimi.commands.run": (1, "_write_outputs: an output path that cannot be written: a user-path write"),
-    "dokimi.commands.tools": (3, "output writes that cannot be made (--items-out, tool preference): user-path writes"),
 }
 
 
@@ -121,7 +120,7 @@ def literal_exit_2_problems(modules: dict[str, Path], baseline: dict[str, tuple[
         lines = literal_exit_2_lines(path.read_text(encoding="utf-8"))
         allowed = baseline.get(mod, (0, ""))[0]
         if len(lines) > allowed:
-            problems.append(f"{mod} exits 2 at lines {lines}; raise InputError (dokimi.utils) with the message "
+            problems.append(f"{mod} exits 2 at lines {lines}; raise InputError (dokimi.files) with the message "
                             "and let cli.main print it and exit 2")
         elif len(lines) < allowed:
             problems.append(f"{mod} has {len(lines)} literal exit(s) 2, baseline {allowed}: lower EXIT2_BASELINE")

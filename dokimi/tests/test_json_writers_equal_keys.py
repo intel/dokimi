@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+from pathlib import Path
 
 import pytest
 
@@ -17,7 +18,7 @@ from dokimi.commands.novelty_routing_report import save_result
 from dokimi.commands.tools import _write_items
 from dokimi.novelty.atoms import save_atoms
 from dokimi.report.json_report import write_json
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 PAIR = chr(0xD83D) + chr(0xDE00)
 CHAR = "\U0001F600"
@@ -142,12 +143,19 @@ def test_save_result_refuses_equal_keys_before_it_picks_a_partial_sidecar(tmp_pa
 
 
 @pytest.mark.parametrize("keys", _COLLISIONS, ids=_IDS)
-def test_write_items_exits_2_on_equal_keys_and_keeps_the_file(tmp_path, capsys, keys):
+def test_write_items_exits_2_on_equal_keys_and_keeps_the_file(tmp_path, capsys, monkeypatch, keys):
+    from dokimi import tool_preference
+    from dokimi.cli import main
+
     out = tmp_path / "items.json"
     out.write_text("old")
+    groups = Path(__file__).resolve().parent / "fixtures" / "tool_preference" / "groups.json"
+    monkeypatch.setattr(tool_preference, "build_items", lambda *_: [{"kind": "pair", "parameters": keys}])
+    monkeypatch.setattr("sys.argv", ["dokimi", "tools", "preference", "--groups", str(groups),
+                                     "--dry-run", "--items-out", str(out)])
 
     with pytest.raises(SystemExit) as stop:
-        _write_items(str(out), [{"parameters": keys}])
+        main()
 
     assert stop.value.code == 2
     assert "cannot write --items-out" in capsys.readouterr().err

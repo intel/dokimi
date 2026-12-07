@@ -16,7 +16,7 @@ import yaml
 from dokimi.cli import build_parser
 from dokimi.repos.container import CONTENT_DIR, HARNESS_DIR, RUN_DIR, SOURCE_DIR, WORKSPACE
 from dokimi.repos.report import format_report, summarize, wilson
-from dokimi.utils import same_model
+from dokimi.model_names import same_model
 from repo_eval_fixture import FakeRunner, fake_harness, git, make_repo
 
 
@@ -56,7 +56,7 @@ def test_run_isolates_the_agent_and_grades_each_cell(setup, capsys):
     assert meta["model"] == "m-1" and meta["model_resolved"] == "m-1" and meta["rep"] == 1
     assert meta["agent_network"] == "host"
     assert meta["egress_proxy"] is False and len(meta["start_sha"]) == 40
-    events = [json.loads(line) for line in (rd / "events.jsonl").read_text().splitlines()]
+    events = [e for e in map(json.loads, (rd / "events.jsonl").read_text().splitlines()) if e["kind"] != "usage_remainder"]
     assert events == [{"kind": "edit", "path": "src/calc.py", "rc": 0, "t": None, "v": 2}]  # relative to /eval/run/workspace
     assert (rd / "answer.txt").read_text() == "done: src/calc.py"
     assert (rd / "config/settings.json").read_text() == '{"hook": "python3 /eval/support/no_background.py"}'
@@ -503,7 +503,7 @@ def test_timed_out_cell_counts_toward_batch_budget(setup, monkeypatch, capsys):
     with pytest.raises(SystemExit) as exc:
         _run(setup, "--arm", "guidance:raw", "--task", "fix_add", "--reps", "2", "--timeout", "2",
              "--max-usd-per-cell", "0.5", "--max-usd", "0.01")
-    assert exc.value.code == 1
+    assert exc.value.code == 3
     assert "1 ran" in (out := capsys.readouterr().out) and "1 not started (batch budget), 0 unsupported; $0.5000" in out
     rec = json.loads((setup["out"] / "b1/fix_add__guidance-raw__m-1__r1/result.json").read_text())
     assert rec["agent"]["cost_usd"] is None and rec["agent"]["charged_usd"] == 0.5
@@ -572,7 +572,7 @@ def test_worktree_image_tag_follows_the_build_context(setup, capsys):
 
 
 def test_the_image_build_gets_the_build_timeout(setup):
-    """--build-timeout bounds the image build; without it the build gets BUILD_TIMEOUT_S."""
+    """--timeout build=SEC bounds the image build; without it the build gets BUILD_TIMEOUT_S."""
     from dokimi.repos.container import BUILD_TIMEOUT_S
 
     root, runner = setup["root"], setup["runner"]
@@ -585,7 +585,7 @@ def test_the_image_build_gets_the_build_timeout(setup):
         args.func(args)
 
     check()
-    check("--build-timeout", "36000")
+    check("--timeout", "build=36000")
     assert runner.build_timeouts == [BUILD_TIMEOUT_S, 36000]
     for parser_argv in (["repo", "run", str(root), "--arm", "guidance:none", "--model", "m", "--name", "b"],
                         ["eval", "check", str(root)]):

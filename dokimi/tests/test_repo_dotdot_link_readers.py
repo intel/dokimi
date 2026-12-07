@@ -172,9 +172,9 @@ def test_run_reach_classifies_with_the_links_of_the_probe_workspace(tmp_path, mo
     seen: list[Any] = []
     real = reach_module.classify
 
-    def spy(seeded, transcript, resolve=None):
+    def spy(seeded, transcript, resolve=None, known=None):
         seen.append(resolve)
-        return real(seeded, transcript, resolve)
+        return real(seeded, transcript, resolve, known)
 
     monkeypatch.setattr(reach_module, "classify", spy)
     monkeypatch.setenv("FAKE_MODE", "ok")

@@ -9,14 +9,14 @@ Only names with a prefix from ``--prefix`` are read, so an ordinary word is neve
 
 from __future__ import annotations
 
-import glob
 import hashlib
 import re
 from pathlib import Path
 from typing import Sequence
 
+from dokimi.pattern_glob import expand
 from dokimi.process import Env, run
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 #: A C identifier prefix: a C identifier that ends in an underscore (``cblas_``, ``LAPACKE_``).
 _PREFIX = re.compile(r"[A-Za-z_]\w*_")
@@ -169,7 +169,7 @@ def _files(patterns: Sequence[str], flag: str) -> list[Path]:
     """The files the ``--header`` or ``--library`` patterns name: globs expanded, sorted.
 
     Raises:
-        InputError: A pattern names no file.
+        InputError: A pattern names no file, or has to list a directory that cannot be listed.
     """
     found: set[Path] = set()
     for pattern in patterns:
@@ -177,7 +177,11 @@ def _files(patterns: Sequence[str], flag: str) -> list[Path]:
         if Path(pattern).is_file():
             matches = [Path(pattern)]
         else:
-            matches = [Path(m) for m in glob.glob(pattern, recursive=True)]
+            try:
+                matches = [Path(m) for m in expand(pattern)]
+            except OSError as exc:
+                raise InputError(f"--{flag} {pattern!r}: cannot list the directory {exc.filename}: "
+                                 f"{exc.strerror or exc}") from None
         files = [m for m in matches if m.is_file()]
         if not files:
             raise InputError(f"--{flag} {pattern!r} matches no file")

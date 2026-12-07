@@ -8,13 +8,14 @@ from __future__ import annotations
 import os
 import stat
 from pathlib import Path
+from typing import Callable
 
-from dokimi.repos.source_errors import SourceArgumentError, _NoSuchPath
+from dokimi.repos.source_errors import LinkLoopError, SourceArgumentError, _NoSuchPath
 
 _JUNCTION_TAG = 0xA0000003  # IO_REPARSE_TAG_MOUNT_POINT; the stat module has it only on Windows
 
 
-class _LinkLoop(SourceArgumentError):
+class LinkLoop(LinkLoopError):
     """More than 40 links followed on one path: no file, as in a checkout (ELOOP)."""
 
 
@@ -33,8 +34,9 @@ def _is_link(path: Path) -> bool:
     return stat.S_ISLNK(st.st_mode) or getattr(st, "st_reparse_tag", 0) == _JUNCTION_TAG
 
 
-def _link_target(path: Path) -> str:
-    """The link's text; on Windows without the ``\\\\?\\`` prefix, and ``\\\\?\\UNC\\server`` as the share ``\\\\server``."""
+def link_text(path: Path) -> str:
+    """The text of a symbolic link, as the walk reads it. On Windows the ``\\\\?\\`` long-path prefix is dropped, and
+    ``\\\\?\\UNC\\server`` is the share ``\\\\server``. On POSIX the text is as written: there ``\\\\?\\x`` is a file name, not a prefix."""
     text = os.readlink(path)
     if os.name == "nt" and text.startswith("\\\\?\\UNC\\"):
         return "\\\\" + text[8:]
@@ -47,6 +49,13 @@ def _rooted(text: str) -> bool:
     return os.path.isabs(text) or (os.name == "nt" and (bool(os.path.splitdrive(text)[0]) or text.startswith(("\\", "/"))))
 
 
+def _dir_text(text: str, native: bool = False) -> bool:
+    """Whether the raw text of a path ends in ``/`` or ``/.``, which ``Path`` drops: it names a directory (#1272).
+    ``native`` (a working tree) counts ``\\`` too where :func:`_parts` splits on it; in a git tree it is a name."""
+    seps = "/\\" if native and os.sep == "\\" else "/"
+    return any(text.endswith((sep, sep + ".")) for sep in seps)
+
+
 def _start(text: str, here: Path) -> tuple[Path, list[str]]:
     """Where the text of a path or a link starts outside the root: its anchor, or ``here`` when it is relative."""
     path = Path(text)
@@ -56,15 +65,16 @@ def _start(text: str, here: Path) -> tuple[Path, list[str]]:
 def _inside(root: Path, text: str) -> str:
     """The rooted ``text`` as a path relative to ``root``, kept as text so that a link farther along the chain is
     still walked: by its own words when it lies under ``root``, else walked outside one link at a time (a checkout
-    alias) up to the first name under ``root``, with the rest of the text left to :func:`_walk_links`."""
+    alias) up to the first name under ``root``, with the rest of the text left to :func:`walk_links`."""
     lexical = Path(text)  # not normalised: a ``..`` after a link goes up from the link's target
+    slash = "/" if _dir_text(text, True) else ""  # ``Path`` drops it; it still means a directory (#1272)
     if lexical.is_relative_to(root):
-        return lexical.relative_to(root).as_posix()
+        return lexical.relative_to(root).as_posix() + slash
     here, pending = _start(text, root)
     hops = 0
     while True:
         if here.is_relative_to(root):  # also right after a restart at a link target with nothing left (the share root)
-            return "/".join([here.relative_to(root).as_posix(), *pending])
+            return "/".join([here.relative_to(root).as_posix(), *pending]) + slash
         if not pending:
             break
         part = pending.pop(0)
@@ -73,13 +83,27 @@ def _inside(root: Path, text: str) -> str:
             continue
         hops += 1
         if hops > 40:
-            raise _LinkLoop(f"too many levels of symbolic links: {text}")
-        here, more = _start(_link_target(here), here.parent)
+            raise LinkLoop(f"too many levels of symbolic links: {text}")
+        link = link_text(here)
+        slash = "/" if slash or (not pending and _dir_text(link, True)) else ""
+        here, more = _start(link, here.parent)
         pending = more + pending
     raise SourceArgumentError(f"path escapes the repository: {text}")
 
 
-def _walk_links(root: Path, path: str) -> Path:
+def names_dir(seen: bool, text: str, rest: list[str], native: bool = False) -> bool:
+    """Whether a path ends in a link whose text ends in ``/`` or ``/.``: it names a directory, as in a checkout (#1272)."""
+    return seen or (_dir_text(text, native) and all(piece in ("", ".") for piece in rest))
+
+
+def require_dir(need_dir: bool, is_dir: Callable[[], bool], path: str, walked: list[str]) -> None:
+    """:class:`_NoSuchPath` when the path ended in a ``/`` link text and what it reached is not a directory (ENOTDIR)."""
+    if need_dir and walked and not is_dir():
+        # #1272: ``cat nul.md`` fails with "Not a directory" for ``nul.md -> real.md/``
+        raise _NoSuchPath(f"{path} links to a file, not a directory: {'/'.join(walked)}")
+
+
+def walk_links(root: Path, path: str) -> Path:
     """``path`` walked one component at a time, as a checkout does: a ``..`` after a link goes up from the link's
     target. :class:`SourceArgumentError` if a ``..`` has nothing left to go up from, an absolute text lands outside
     ``root``, or more than 40 links are followed."""
@@ -88,6 +112,7 @@ def _walk_links(root: Path, path: str) -> Path:
     pending = _parts(path)
     walked: list[str] = []
     hops = 0
+    need_dir = False  # a link text ending in "/" names a directory: a file there is ENOTDIR in a checkout (#1272)
     while pending:
         part = pending.pop(0)
         if part in ("", "."):
@@ -105,12 +130,14 @@ def _walk_links(root: Path, path: str) -> Path:
             continue
         hops += 1
         if hops > 40:
-            raise _LinkLoop(f"too many levels of symbolic links: {path}")
-        text = _link_target(here)
+            raise LinkLoop(f"too many levels of symbolic links: {path}")
+        text = link_text(here)
         if _rooted(text):
             text = _inside(root, text)
             walked = []
         else:
             walked.pop()
+        need_dir = names_dir(need_dir, text, pending, True)
         pending = _parts(text) + pending
+    require_dir(need_dir, lambda: root.joinpath(*walked).is_dir(), path, walked)
     return root.joinpath(*walked)

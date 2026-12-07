@@ -21,7 +21,7 @@ import math
 import re
 import statistics
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
@@ -30,8 +30,11 @@ from dokimi.judged import judged_reply
 from dokimi.eval.judge_sampling import check_judge_sampling
 from dokimi.llm import llm_call
 from dokimi.defaults import DEFAULT_JUDGE_MODEL, DEFAULT_JUDGE_PROVIDER
-from dokimi.eval.judge import MAX_GROUND_TRUTH_CHARS, _clip_ground_truth
+from dokimi.eval.judge import MAX_GROUND_TRUTH_CHARS, clip_ground_truth
 from dokimi.eval.question_text import require_question_texts
+from dokimi.eval.ask_outcome import (
+    ANSWER, ASK, ASK_DIMS, ASK_JUDGE_PROMPT_SHA256, ask_weighted_aggregate, render_ask_prompt,
+)
 # The panel had no numeric-claims criterion (see `eval/rubric.py`) until it was
 # measured against the gate's own `wrong_numbers` degradation (Haiku 4.5, 3
 # roles, 60 bases): 0.604 -> 0.792 on Sonnet's answers and 0.590 -> 0.795 on
@@ -150,6 +153,15 @@ _PLACEHOLDER = re.compile(r"__(LIBRARY|QUESTION|ANSWER|CONTEXT|GROUND_TRUTH)__")
 
 DEFAULT_PANEL = ["technical_expert", "developer_advocate", "doc_reviewer"]
 
+
+def _finite_after_float(value: Any) -> bool:
+    """``float(value)`` is finite. An integer past the float range raises OverflowError in ``float()``, and that
+    is no finite score either: NaN and Infinity read the same way, as a formatting failure."""
+    try:
+        return math.isfinite(float(value))
+    except OverflowError:  # an int too large for a float
+        return False
+
 #: Panel std above this flags disagreement.
 DISAGREEMENT_STD = 15.0
 
@@ -183,6 +195,7 @@ class JudgeVote:
     #: The figures the judge wrote out, as replied. Kept so a cap, or an
     #: `unread_claims` index, can be traced to the figure behind it.
     numeric_claims: Optional[List[Any]] = None
+    unsupported_seed: Optional[int] = None
 
 
 @dataclass
@@ -195,6 +208,8 @@ class PanelVerdict:
     #: Valid votes needed for a verdict (a majority of the panelists); 0 = no rule.
     quorum: int = 0
     grounded: bool = False
+    #: ``ask`` when the votes were cast with the ask rubric (its dimensions, its hash).
+    expected_outcome: str = ANSWER
 
     @property
     def valid_votes(self) -> List[JudgeVote]:
@@ -216,6 +231,14 @@ class JudgeConfig:
     provider: str
     temperature: Optional[float] = None
     seed: Optional[int] = None
+    unsupported_seed: Optional[int] = field(default=None, init=False)
+
+
+def _checked_config(config: JudgeConfig) -> JudgeConfig:
+    sent_seed = check_judge_sampling(config.provider, config.model, config.temperature, config.seed)
+    checked = replace(config, seed=sent_seed)
+    checked.unsupported_seed = config.seed if sent_seed is None and config.seed is not None else config.unsupported_seed
+    return checked
 
 
 # ── Panel ─────────────────────────────────────────────────────────────────────
@@ -232,13 +255,12 @@ class JudgePanel:
         temperature: Optional[float] = None,
         seed: Optional[int] = None,
     ):
-        self.judges = judges or [
+        roster = judges or [
             JudgeConfig(role=role, model=default_model, provider=default_provider,
                        temperature=temperature, seed=seed)
             for role in DEFAULT_PANEL
         ]
-        for j in self.judges:
-            check_judge_sampling(j.provider, j.model, j.temperature, j.seed)
+        self.judges = [_checked_config(config) for config in roster]
         self.concurrency = concurrency
 
     @property
@@ -273,7 +295,7 @@ class JudgePanel:
             "aggregation": _aggregation_policy(),
         }
         text = json.dumps(config, sort_keys=True)
-        return "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest()
+        return "sha256:" + hashlib.sha256(text.encode("utf-8", errors="surrogatepass")).hexdigest()
 
     @property
     def temperature(self) -> Optional[float]:
@@ -288,13 +310,15 @@ class JudgePanel:
 
     def _build_prompt(self, role: str, question: str, answer: str,
                       library_name: str, context: str,
-                      ground_truth: Optional[str] = None) -> str:
+                      ground_truth: Optional[str] = None, expected_outcome: str = ANSWER) -> str:
+        if expected_outcome == ASK:  # every role asks the same question of the reply: the ask rubric
+            return render_ask_prompt(question, answer, context or "(No documentation provided)", library_name)
         template = JUDGE_ROLES.get(role, JUDGE_ROLES["technical_expert"])
         template = template.replace("__GROUND_BLOCK__", _GROUND_BLOCK if ground_truth else "")
         values = {
             "LIBRARY": library_name, "QUESTION": question, "ANSWER": answer,
             "CONTEXT": context or "(No documentation provided)",
-            "GROUND_TRUTH": _clip_ground_truth(ground_truth),
+            "GROUND_TRUTH": clip_ground_truth(ground_truth),
         }
         # One pass: text put in for one placeholder is never scanned for another,
         # so a question or answer that names a placeholder stays what it is.
@@ -315,21 +339,23 @@ class JudgePanel:
 
     def _call_judge(self, config: JudgeConfig, question: str, answer: str,
                     library_name: str, context: str,
-                    ground_truth: Optional[str] = None) -> JudgeVote:
+                    ground_truth: Optional[str] = None, expected_outcome: str = ANSWER) -> JudgeVote:
         prompt = self._build_prompt(config.role, question, answer, library_name, context,
-                                    ground_truth)
+                                    ground_truth, expected_outcome)
+        asking = expected_outcome == ASK
+        dims = ASK_DIMS if asking else SCORE_FIELDS
 
         def parse(raw: str) -> "tuple[Dict[str, Any], Dict[str, float]]":
             data = self._extract_json(raw)
             if not isinstance(data, dict):
                 raise ValueError("judge reply is not a JSON object")
-            missing = [k for k in SCORE_FIELDS if k not in data]
+            missing = [k for k in dims if k not in data]
             if missing:
                 raise ValueError(f"Missing keys in judge response: {missing}")
             # A non-numeric ("N/A"), boolean or non-finite dimension is a
             # formatting failure too; the clamp alone would turn NaN into 100.
-            raw_scores = {k: data[k] for k in SCORE_FIELDS}
-            if any(isinstance(v, bool) or not math.isfinite(float(v))
+            raw_scores = {k: data[k] for k in dims}
+            if any(isinstance(v, bool) or not _finite_after_float(v)
                    for v in raw_scores.values()):
                 raise ValueError("judge reply has a non-numeric or non-finite score")
             scores = {k: max(0.0, min(100.0, float(v))) for k, v in raw_scores.items()}
@@ -346,6 +372,13 @@ class JudgePanel:
             (data, scores), _ = judged_reply(
                 send, prompt, parse, pinned=config.temperature is not None or config.seed is not None,
                 label=f"Judge '{config.role}' reply", reminder=FORMAT_REMINDER)
+            if asking:  # no figures to check in a clarifying question; the ask aggregate is Python's
+                return JudgeVote(
+                    role=config.role, model=config.model, provider=config.provider,
+                    scores=scores, reasoning=str(data.get("reasoning", "")),
+                    aggregate=ask_weighted_aggregate(scores),
+                    unsupported_seed=config.unsupported_seed,
+                )
             # Hold the prompt's wrong-figure cap in Python, with the single
             # judge's own rule, so the two cannot disagree about what it means.
             capped: Dict[str, Any] = {"correctness": scores["correctness"],
@@ -359,12 +392,13 @@ class JudgePanel:
                 scores=scores, reasoning=str(data.get("reasoning", "")), aggregate=agg,
                 caps=capped.get("caps"), unread_claims=capped.get("unread_claims"),
                 numeric_claims=claims if isinstance(claims := data.get("numeric_claims"), list) else None,
+                unsupported_seed=config.unsupported_seed,
             )
         except Exception as exc:  # noqa: BLE001 - logged; the vote carries the error and drops out
             logger.warning(f"Judge '{config.role}' ({config.model}) failed: {exc}")
             return JudgeVote(
                 role=config.role, model=config.model, provider=config.provider,
-                scores={}, reasoning="", error=str(exc),
+                scores={}, reasoning="", error=str(exc), unsupported_seed=config.unsupported_seed,
             )
 
     def score_answer(
@@ -374,6 +408,7 @@ class JudgePanel:
         answer: str,
         context: str = "(No documentation retrieved)",
         ground_truth: Optional[str] = None,
+        expected_outcome: str = ANSWER,
     ) -> Dict[str, Any]:
         """Score one answer, shaped like :meth:`Judge.score_answer`.
 
@@ -391,6 +426,7 @@ class JudgePanel:
         verdict = self.evaluate(
             question=question, answer=answer,
             library_name=library_name, context=context, ground_truth=ground_truth,
+            expected_outcome=expected_outcome,
         )
         out: Dict[str, Any] = dict(verdict.mean_dimensions)
         out["aggregate"] = verdict.mean_aggregate
@@ -405,53 +441,63 @@ class JudgePanel:
             "disagreement_flag": verdict.disagreement_flag,
             "votes": [
                 {"role": v.role, "model": v.model, "provider": v.provider,
-                 "aggregate": v.aggregate, "error": v.error, **_numeric_fields(v)}
+                 "aggregate": v.aggregate, "error": v.error, **_vote_fields(v)}
                 for v in verdict.votes
             ],
         }
+        if verdict.expected_outcome == ASK:
+            out["expected_outcome"] = ASK
+            out["judge_prompt_sha256"] = ASK_JUDGE_PROMPT_SHA256
         error = _verdict_error(verdict)
         if error:
             out["error"] = error
         return out
 
     def evaluate(self, question: str, answer: str, library_name: str,
-                 context: str = "", ground_truth: Optional[str] = None) -> PanelVerdict:
+                 context: str = "", ground_truth: Optional[str] = None,
+                 expected_outcome: str = ANSWER) -> PanelVerdict:
         votes: List[JudgeVote] = []
         with ThreadPoolExecutor(max_workers=self.concurrency) as pool:
             futures = {
                 pool.submit(self._call_judge, cfg, question, answer, library_name, context,
-                            ground_truth): cfg
+                            ground_truth, expected_outcome): cfg
                 for cfg in self.judges
             }
             for future in as_completed(futures):
                 votes.append(future.result())
-        return self._aggregate(votes, grounded=bool(ground_truth))
+        # The ask prompt carries no ground truth, so an ask verdict is never grounded.
+        grounded = bool(ground_truth) and expected_outcome != ASK
+        return self._aggregate(votes, grounded=grounded, expected_outcome=expected_outcome)
 
-    def _aggregate(self, votes: List[JudgeVote], grounded: bool = False) -> PanelVerdict:
+    def _aggregate(self, votes: List[JudgeVote], grounded: bool = False,
+                   expected_outcome: str = ANSWER) -> PanelVerdict:
         # One vote per panelist, errors included; a verdict needs a majority of
         # valid votes, else insufficient evidence.
         quorum = len(votes) // 2 + 1
         valid = [v for v in votes if v.aggregate is not None]
         if len(valid) < quorum:
             return PanelVerdict(votes=votes, mean_aggregate=None, std_aggregate=None,
-                                agreement_score=None, quorum=quorum, grounded=grounded)
+                                agreement_score=None, quorum=quorum, grounded=grounded,
+                                expected_outcome=expected_outcome)
         aggs = [v.aggregate for v in valid if v.aggregate is not None]
         mean_agg = round(statistics.mean(aggs), 1)
         # One vote has no spread to measure: report none, not a perfect agreement.
         std_agg = round(statistics.stdev(aggs), 1) if len(aggs) > 1 else None
         agreement = round(max(0.0, 1.0 - std_agg / 50.0), 3) if std_agg is not None else None
         mean_dims: Dict[str, float] = {}
-        for dim in SCORE_FIELDS:
+        for dim in (ASK_DIMS if expected_outcome == ASK else SCORE_FIELDS):
             vals = [v.scores[dim] for v in valid if dim in v.scores]
             if vals:
                 mean_dims[dim] = round(statistics.mean(vals), 1)
         return PanelVerdict(votes=votes, mean_aggregate=mean_agg,
                             std_aggregate=std_agg, agreement_score=agreement,
-                            mean_dimensions=mean_dims, quorum=quorum, grounded=grounded)
+                            mean_dimensions=mean_dims, quorum=quorum, grounded=grounded,
+                            expected_outcome=expected_outcome)
 
     def _score_answer_entry(self, answer: Optional[Answer], question: str,
                             library_name: str,
-                            ground_truth: Optional[str] = None) -> Optional[PanelVerdict]:
+                            ground_truth: Optional[str] = None,
+                            expected_outcome: str = ANSWER) -> Optional[PanelVerdict]:
         if answer is None or not answer.text:
             return None
         # answers.v1 keeps only each doc's 200-char ``snippet``; the full text the
@@ -459,7 +505,7 @@ class JudgePanel:
         # shows (``Judge._format_context``), so both judges see the same material.
         ctx = "\n".join(answer.context)
         return self.evaluate(question, answer.text, library_name, ctx,
-                             ground_truth=ground_truth)
+                             ground_truth=ground_truth, expected_outcome=expected_outcome)
 
     def evaluate_answers(self, answers: List[RecordLike], library_name: str,
                          output_path: Optional[Path] = None,
@@ -476,9 +522,9 @@ class JudgePanel:
             question = rec.question_text
             print(f"[{i}/{n}] Panel: {q_id}…", flush=True)
             with_v = self._score_answer_entry(rec.answer(CONTEXT), question, library_name,
-                                              rec.ground_truth)
+                                              rec.ground_truth, rec.expected_outcome)
             without_v = self._score_answer_entry(rec.answer(BASELINE), question, library_name,
-                                                 rec.ground_truth)
+                                                 rec.ground_truth, rec.expected_outcome)
             delta = None
             if (with_v and with_v.mean_aggregate is not None
                     and without_v and without_v.mean_aggregate is not None):
@@ -491,6 +537,7 @@ class JudgePanel:
                 "without_docs": _verdict_to_dict(without_v),
                 "delta": delta,
                 "retrieval_hit": rec.retrieval_hit,
+                "expected_outcome": rec.expected_outcome,
             })
             if output_path:
                 _save_incremental(results, output_path, library_name, self, run_metadata)
@@ -499,8 +546,8 @@ class JudgePanel:
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
-def _numeric_fields(vote: JudgeVote) -> Dict[str, Any]:
-    """The vote's figure check, when it made one: what it listed and what that capped.
+def _vote_fields(vote: JudgeVote) -> Dict[str, Any]:
+    """Optional evidence about the vote's figure check and sampling.
 
     An empty `numeric_claims` is kept, as the single judge keeps it: a check
     that found no figures is not the same as no check.
@@ -512,6 +559,8 @@ def _numeric_fields(vote: JudgeVote) -> Dict[str, Any]:
         fields["caps"] = vote.caps
     if vote.unread_claims:
         fields["unread_claims"] = vote.unread_claims
+    if vote.unsupported_seed is not None:
+        fields.update(seed=None, seed_requested=vote.unsupported_seed, seed_status="unsupported")
     return fields
 
 
@@ -540,10 +589,13 @@ def _verdict_to_dict(v: Optional[PanelVerdict]) -> Optional[Dict[str, Any]]:
         "votes": [
             {"role": vt.role, "model": vt.model, "aggregate": vt.aggregate,
              "scores": vt.scores, "reasoning": vt.reasoning, "error": vt.error,
-             **_numeric_fields(vt)}
+             **_vote_fields(vt)}
             for vt in v.votes
         ],
     }
+    if v.expected_outcome == ASK:
+        out["expected_outcome"] = ASK
+        out["judge_prompt_sha256"] = ASK_JUDGE_PROMPT_SHA256
     # A cell with no score carries its reason, as score_answer's does, so readers that count Score.error see it.
     error = _verdict_error(v)
     if error:

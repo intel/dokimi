@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 
 [Feature tree](README.md) · [Detailed guide](../repo-evaluation-contract.md)
 
-Each card describes one capability. Images use fictional tasks and simplified document excerpts; they are explanations, not captured product screens, runnable configurations or benchmark evidence. Each image shows its own card; Open PR and Research images carry a badge saying so.
+Start with an instruction your agent keeps missing. Check its claims against the code, then test the guidance on work your repository can grade.
 
 <a id="19-check-repository-claims"></a>
 

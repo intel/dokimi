@@ -40,6 +40,11 @@ def test_correct_family_just_above_alpha_is_not_significant():
     assert out == [(0.05, False)] * 3
 
 
+def test_correct_family_at_exactly_alpha_is_not_significant():
+    # Significant means adjusted p < 0.05, so 0.05 itself is not.
+    assert stats.correct_family([0.05]) == [(0.05, False)]
+
+
 def test_correct_family_untested_entries_are_none_and_not_in_the_family():
     out = stats.correct_family([None, BOUNDARY_IN, None], method="holm")
     # The family is one test, so its Holm p is the raw p itself.
@@ -54,13 +59,13 @@ def test_correct_family_display_matches_adjust_pvalues():
 
 
 # ---------------------------------------------------------------------------
-# _apply_correction: the arms and interactions families
+# apply_correction: the arms and interactions families
 # ---------------------------------------------------------------------------
 
 
 def test_apply_correction_boundary_is_significant_for_the_arms_family():
     results = [{"p": BOUNDARY_IN, "significant": True, "n_changed": 8} for _ in range(3)]
-    stats._apply_correction(results, correction="holm", label="arms")
+    stats.apply_correction(results, correction="holm", label="arms")
     for res in results:
         assert res["p_adjusted"] == 0.05  # display stays rounded
         assert res["significant_adjusted"] is True
@@ -68,7 +73,7 @@ def test_apply_correction_boundary_is_significant_for_the_arms_family():
 
 def test_apply_correction_boundary_just_above_alpha_is_not_significant():
     results = [{"p": BOUNDARY_OUT, "significant": True, "n_changed": 8} for _ in range(3)]
-    stats._apply_correction(results, correction="holm", label="arms")
+    stats.apply_correction(results, correction="holm", label="arms")
     assert [r["significant_adjusted"] for r in results] == [False, False, False]
 
 
@@ -76,7 +81,7 @@ def test_apply_correction_leaves_no_verdict_under_the_floor_rule():
     # significant is None under the floor (2 / 2**5 at five changed pairs): the corrected verdict follows it
     results = [{"p": BOUNDARY_IN, "significant": None, "n_changed": 5},
                {"p": BOUNDARY_IN, "significant": True, "n_changed": 8}]
-    stats._apply_correction(results, correction="holm", label="arms")
+    stats.apply_correction(results, correction="holm", label="arms")
     assert [r["significant_adjusted"] for r in results] == [None, True]
 
 
@@ -87,7 +92,7 @@ def test_apply_correction_records_family_fields_and_none_entries():
         {"p": 0.04, "significant": True, "n_changed": 8},
         {"p": 0.0625, "significant": None, "n_changed": 4},  # under the floor: no verdict, out of the multiplier
     ]
-    stats._apply_correction(results, correction="holm", label="interactions")
+    stats.apply_correction(results, correction="holm", label="interactions")
     # Holm over the two p-values that can reach 0.05: 2*0.01 = 0.02, then max(0.02, 1*0.04).
     assert [r["p_adjusted"] for r in results] == [0.02, None, 0.04, None]
     assert [r["significant_adjusted"] for r in results] == [True, None, True, None]
@@ -104,14 +109,14 @@ def test_apply_correction_records_family_fields_and_none_entries():
 @pytest.mark.parametrize("correction, adjusted", [("bh", [0.03, 0.03, 0.03]), ("holm", [0.03, 0.04, 0.04])])
 def test_apply_correction_uses_the_requested_method(correction, adjusted):
     results = [{"p": p, "significant": True, "n_changed": 8} for p in (0.01, 0.02, 0.03)]
-    stats._apply_correction(results, correction=correction, label="arms")
+    stats.apply_correction(results, correction=correction, label="arms")
     assert [r["p_adjusted"] for r in results] == adjusted
     assert all(r["correction"] == correction for r in results)
 
 
 def test_apply_correction_on_an_empty_family_adds_nothing():
     results: list[dict] = []
-    stats._apply_correction(results, correction="holm", label="arms")
+    stats.apply_correction(results, correction="holm", label="arms")
     assert results == []
 
 

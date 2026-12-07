@@ -71,23 +71,29 @@ class NestedSpendCap(SpendCap):
     # Set to stop this unit at once: the call in flight ends on its own, and no later call starts.
     hard_stop: threading.Event | None = field(default=None, repr=False, compare=False)
 
-    def __init__(self, limit_usd: float, spent_usd: float = 0.0, calls: int = 0, *,
+    def __init__(self, limit_usd: float | None, spent_usd: float = 0.0, calls: int = 0, *,
                  parent: SpendCap | None = None, hard_stop: threading.Event | None = None,
                  **counts: int) -> None:
         super().__init__(limit_usd, spent_usd, calls, **counts)
         self.parent, self.hard_stop = parent, hard_stop
 
-    def before_call(self, model: str) -> None:
+    def before_call(self, model: str, *, reserve: bool = True) -> None:
         if self.hard_stop is not None and self.hard_stop.is_set():
             raise SpendCapReached(f"stopped by a second signal; not calling {model}", reason="stopped")
-        super().before_call(model)
+        super().before_call(model, reserve=reserve)
         if self.parent is not None:
-            self.parent.before_call(model)
+            try:
+                self.parent.before_call(model, reserve=reserve)
+            except SpendCapReached:
+                if reserve:
+                    with self._lock:
+                        self.release_call()  # the call is not made: its slot here is free again
+                raise
 
-    def record(self, usage: UsageRecord | None, model: str) -> None:
+    def record(self, usage: UsageRecord | None, model: str, *, reserved: bool = True) -> None:
         if self.parent is not None:
-            self.parent.record(usage, model)
-        super().record(usage, model)
+            self.parent.record(usage, model, reserved=reserved)
+        super().record(usage, model, reserved=reserved)
 
 
 @dataclass
@@ -133,8 +139,10 @@ class LLMClient:
         repeated ask is only a new sample when it passes a new one. Draw 0 is the default
         and keeps every existing cache entry. An injected transport is not given it.
         """
+        # The default transport reserves a slot for each provider request it sends (a retry included),
+        # after its cache lookup; an injected transport is one opaque call, reserved here.
         if self.cap is not None:
-            self.cap.before_call(self.model)
+            self.cap.before_call(self.model, **({} if self.transport is not None else {"reserve": False}))
         if self.transport is not None:
             reply, usage = self.transport(prompt, system)
         else:
@@ -145,7 +153,7 @@ class LLMClient:
             self.usage.append(replace(usage, role=self.role))
         if self.cap is not None:
             try:
-                self.cap.record(usage, self.model)
+                self.cap.record(usage, self.model, **({} if self.transport is not None else {"reserved": False}))
             except SpendCapReached as exc:
                 exc.reply = reply or ""  # the call is paid for: the caller keeps its reply
                 exc.truncated = usage is not None and usage.truncated
@@ -165,6 +173,7 @@ class LLMClient:
     def json_object(
         self, prompt: str, *, system: str | None = None,
         usable: Callable[[dict[str, Any]], bool] | None = None,
+        strict: bool = True,
     ) -> dict[str, Any]:
         """Return the model's reply parsed as a JSON object; raise ``ValueError`` otherwise.
 
@@ -175,12 +184,12 @@ class LLMClient:
         """
 
         def shaped(reply: str) -> dict[str, Any]:
-            value = parse_json_object(reply)
+            value = parse_json_object(reply, strict=strict)
             if usable is not None and not usable(value):
                 raise ValueError("unusable reply")
             return value
 
-        return parse_json_object(self.text(prompt, system=system, accept=accepting(shaped)))
+        return parse_json_object(self.text(prompt, system=system, accept=accepting(shaped)), strict=strict)
 
     def json_array(self, prompt: str, *, system: str | None = None) -> list[Any]:
         """Return the model's reply parsed as a JSON array; raise ``ValueError`` otherwise."""
@@ -209,6 +218,14 @@ class LLMClient:
             spend.add_call(usage)
         return spend
 
+    def _reserving_adapter(self, request):
+        """The provider adapter, after the call slot: a retry passes here again, a cache replay never does."""
+        from dokimi import llm
+
+        if self.cap is not None:
+            self.cap.before_call(self.model)
+        return llm._default_adapter(request)
+
     def _default_transport(
         self, prompt: str, system: str | None, *, accept: Accept | None = None,
         draw: int = 0,
@@ -223,10 +240,11 @@ class LLMClient:
             max_tokens=self.max_tokens or DEFAULT_MAX_TOKENS,
             cache_if=accept,
             draw=draw,
+            adapter=None if self.cap is None else self._reserving_adapter,
         )
 
 
-def parse_json_object(reply: str) -> dict[str, Any]:
+def parse_json_object(reply: str, *, strict: bool = True) -> dict[str, Any]:
     """The reply as a JSON object. A list, ``null`` or scalar raises ``ValueError``.
 
     :func:`dokimi.llm.extract_json_object` returns whatever ``json.loads`` gives, so a
@@ -235,7 +253,7 @@ def parse_json_object(reply: str) -> dict[str, Any]:
     """
     from dokimi.llm import extract_json_object
 
-    value = extract_json_object(reply)
+    value = extract_json_object(reply, strict=strict)
     if not isinstance(value, dict):
         raise ValueError(f"expected a JSON object, got {type(value).__name__}: {reply[:120]!r}")
     return value
@@ -279,25 +297,20 @@ def _cost_block(spend: Spend) -> dict[str, Any]:
 
 def same_client(a: LLMClient, b: LLMClient) -> bool:
     """Whether two clients run one model: the same name, or a CLI alias and a full id of its family."""
-    from dokimi.utils import same_model
+    from dokimi.model_names import same_model
 
     return a.model == b.model or same_model(a.model, b.model)
 
 
-# Substring of a lowercased model id -> vendor, first match wins. Minimal on purpose:
-# PR #429 (novelty/provenance.py vendor_of) reads the same thing; reconcile on merge.
-_VENDOR_MARKERS = (
-    ("claude", "anthropic"), ("anthropic", "anthropic"), ("sonnet", "anthropic"),
-    ("opus", "anthropic"), ("haiku", "anthropic"),
-    ("gpt", "openai"), ("openai", "openai"), ("gemini", "google"), ("mistral", "mistral"),
-    ("grok", "xai"), ("xai", "xai"),
-)
-
-
 def vendor_of(model: str | None) -> str | None:
-    """The vendor family a model id names (``us.anthropic.claude-...`` is ``anthropic``), else ``None``."""
-    lowered = (model or "").lower()
-    return next((vendor for marker, vendor in _VENDOR_MARKERS if marker in lowered), None)
+    """The vendor family a model id names (``us.anthropic.claude-...`` is ``anthropic``), else ``None``.
+
+    The one rule is ``dokimi.model_names.vendor_of``; this spells its ``unknown`` as ``None``.
+    """
+    from dokimi.model_names import UNKNOWN_VENDOR, vendor_of as named_vendor
+
+    vendor = named_vendor(model)
+    return None if vendor == UNKNOWN_VENDOR else vendor
 
 
 def extractor_judge_relation(extractor_model: str, judge: LLMClient,
@@ -306,9 +319,9 @@ def extractor_judge_relation(extractor_model: str, judge: LLMClient,
 
     Takes a name, not a client: a saved atoms file records only the extractor's model id.
     """
-    from dokimi.utils import same_model
+    from dokimi.model_names import same_model
 
-    # the same id behind a routing prefix or a Bedrock spelling is one model (utils.same_model, the one rule)
+    # the same id behind a routing prefix or a Bedrock spelling is one model (dokimi.model_names.same_model, the one rule)
     identical = extractor_model == judge.model or same_model(extractor_model, judge.model)
     vendor = vendor_of(extractor_model)
     return {
@@ -321,10 +334,10 @@ def extractor_judge_relation(extractor_model: str, judge: LLMClient,
 
 # analyze writes its own answer key in the run, so re-running it with another extractor helps.
 _REMEDY_ANALYZE = ("Use a judge from another family, or write the answer key again with another extractor "
-                   "(analyze --extract-model, with --extract-provider when it is not the judge's)")
+                   "(analyze --extract-model PROVIDER/MODEL)")
 # probe reads a saved atoms file: only atoms can write that key again; probe's flags do not change it.
 _REMEDY_PROBE = ("Use a judge from another family, or write the atoms file again with another extractor "
-                 "(atoms --extract-model with --provider; probe's --extract-model does not change a saved key)")
+                 "(atoms --extract-model PROVIDER/MODEL; probe's --extract-model does not change a saved key)")
 
 
 def warn_extractor_judge(extractor_model: str, judge: LLMClient,

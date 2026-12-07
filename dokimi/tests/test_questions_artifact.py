@@ -24,7 +24,7 @@ from dokimi.cli import build_parser
 from dokimi.datasets_export import export_artifact
 from dokimi.questions.artifact import load_questions, save_questions_artifact, upgrade_questions
 from dokimi.questions.normalizer import canonical_question, normalize_question
-from dokimi.utils import InputError
+from dokimi.files import InputError
 from tests.artifact_fixtures import artifact_fixture
 from tests.cli_refusal import refusal
 
@@ -201,7 +201,7 @@ def test_questions_refine_writes_only_declared_keys(tmp_path):
     ]}), encoding="utf-8")
     out = tmp_path / "refined.json"
     args = build_parser().parse_args(["eval", "questions", "refine", "--questions", str(src),
-                                      "--product", "oneTBB", "--output", str(out)])
+                                      "--product", "oneTBB", "--out", str(out)])
     args.func(args)
     data = json.loads(out.read_text(encoding="utf-8"))
     assert [q["question"] for q in data["questions"]][0].startswith("How do I tune")
@@ -388,8 +388,8 @@ def test_dataset_export_without_validation_of_an_unstamped_invalid_set(tmp_path)
 
 
 # ── tolerant reader, strict writer, inputs untouched ──────────────────────────
-#
-# A reused set (pipeline cache, --questions-from, --custom-questions) is read by load_questions
+
+# A reused set (pipeline cache, --questions-from, --questions) is read by load_questions
 # in whatever shape main wrote or accepted, and the run writes its own v2 copy.
 
 V2_FIXTURE = Path(__file__).resolve().parent / "fixtures" / "artifacts" / "questions.v2.json"
@@ -593,7 +593,7 @@ def test_report_generate_reads_a_legacy_set(tmp_path, monkeypatch):
     before = src.read_bytes()
     out = tmp_path / "report.md"
     args = build_parser().parse_args(["report", "generate", "--product", "oneTBB", "--eval", str(ev),
-                                      "--questions", str(src), "--output", str(out)])
+                                      "--questions", str(src), "--out", str(out)])
     args.func(args)
     assert seen["questions"] == [{"id": "q0000", "question": "How do I use parallel_for?"}]
     assert out.read_text(encoding="utf-8") == "report" and src.read_bytes() == before
@@ -626,7 +626,7 @@ def test_report_generate_refuses_malformed_questions_with_error_exit(tmp_path, m
     src.write_text(json.dumps({"questions": {"a": 1}}), encoding="utf-8")
     out = tmp_path / "report.md"
     args = build_parser().parse_args(["report", "generate", "--product", "oneTBB", "--eval", str(ev),
-                                      "--questions", str(src), "--output", str(out)])
+                                      "--questions", str(src), "--out", str(out)])
     with refusal() as exc_info:
         args.func(args)
     assert exc_info.code == 2
@@ -641,7 +641,7 @@ def test_questions_refine_refuses_malformed_questions_with_error_exit(tmp_path, 
     src.write_text(json.dumps({}), encoding="utf-8")
     out = tmp_path / "refined.json"
     args = build_parser().parse_args(["eval", "questions", "refine", "--product", "oneTBB",
-                                      "--questions", str(src), "--output", str(out)])
+                                      "--questions", str(src), "--out", str(out)])
     with refusal() as exc_info:
         args.func(args)
     assert exc_info.code == 2
@@ -655,7 +655,7 @@ def test_questions_refine_names_an_unreadable_questions_file(tmp_path, capsys, k
     if kind == "directory":
         src.mkdir()
     args = build_parser().parse_args(["eval", "questions", "refine", "--product", "oneTBB",
-                                      "--questions", str(src), "--output", str(tmp_path / "out.json")])
+                                      "--questions", str(src), "--out", str(tmp_path / "out.json")])
     with refusal() as exc_info:
         args.func(args)
     assert exc_info.code == 2
@@ -701,7 +701,7 @@ def test_report_generate_prints_an_error_for_an_empty_question(tmp_path, capsys)
     src = tmp_path / "q.json"
     src.write_text(json.dumps({"questions": [{"id": "q1", "question": ""}]}), encoding="utf-8")
     args = build_parser().parse_args(["report", "generate", "--product", "oneTBB", "--eval", str(ev),
-                                      "--questions", str(src), "--output", str(tmp_path / "r.md")])
+                                      "--questions", str(src), "--out", str(tmp_path / "r.md")])
     with refusal() as exc:
         args.func(args)
     assert exc.code == 2
@@ -751,7 +751,7 @@ def test_questions_refine_repairs_a_set_that_strict_reading_refuses(tmp_path, mo
         load_questions(src)
     out = tmp_path / "refined.json"
     args = build_parser().parse_args(["eval", "questions", "refine", "--product", "oneTBB",
-                                      "--questions", str(src), "--output", str(out)])
+                                      "--questions", str(src), "--out", str(out)])
     args.func(args)
     data = json.loads(out.read_text(encoding="utf-8"))
     assert [q["id"] for q in data["questions"]] == ["q1"]
@@ -766,7 +766,7 @@ def test_questions_refine_prints_an_error_when_the_refined_set_is_invalid(tmp_pa
     ]}), encoding="utf-8")
     out = tmp_path / "refined.json"
     args = build_parser().parse_args(["eval", "questions", "refine", "--product", "oneTBB",
-                                      "--questions", str(src), "--output", str(out)])
+                                      "--questions", str(src), "--out", str(out)])
     with refusal() as exc:
         args.func(args)
     assert exc.code == 1
@@ -790,7 +790,7 @@ def test_questions_refine_fill_gaps_refuses_an_invalid_set_before_any_model_call
     ]}), encoding="utf-8")
     out = tmp_path / "refined.json"
     args = build_parser().parse_args(["eval", "questions", "refine", "--product", "oneTBB",
-                                      "--questions", str(src), "--output", str(out),
+                                      "--questions", str(src), "--out", str(out),
                                       "--fill-gaps"])
     with refusal() as exc:
         args.func(args)

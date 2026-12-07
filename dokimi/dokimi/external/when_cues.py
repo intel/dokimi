@@ -28,6 +28,9 @@ _DE_USE_PARTICLE_RES = (
     (re.compile(r"\bsetz(?:e|en|t)?\b", re.I), re.compile(r"\bein\b", re.I)),
 )
 
+# The start of a sentence, or of one after ``**`` (``_`` is a word character, so the cue's ``\b`` fails after it);
+# a lookbehind is fixed-width, so each width is its own branch.
+_SENTENCE_START = r"(?:^|(?<=^[*~])|(?<=^[*~]{2})|(?<=[.!?:;] )|(?<=[.!?:;] [*~])|(?<=[.!?:;] [*~]{2}))"
 # A "when" clause or use phrase per language: the model chooses a skill from its description alone.
 # Latin cues take word boundaries, CJK cues are substrings; bare 使用 (use) or 用于 (for) are too broad.
 WHEN_CUES = {
@@ -36,7 +39,7 @@ WHEN_CUES = {
           # "Use after sglang-xpu-run." names a skill, not a situation: 2+ hyphens, no of/the/and/or/to/in/on/for part.
           # A dot ends the name only before a space or the end, so "pre-commit-hooks.sh" stays a cue (#969).
           r"use (?:it |this |these )?(?:before|after)\b(?!\s*(?:[.;!?)]|$)|\s+`?\w+(?:-(?!(?:of|the|and|or|to|in|on|for)\b)\w+){2,}`?\s*(?:[;!?)]|\.(?!\w)|$))|"
-          r"whenever\b)",
+          r"whenever\b|" + _SENTENCE_START + r"applies to\b)",
     "es": r"(?<!vez en )\bcuando\b|\bcuándo\b|\bsiempre que\b|\bcada vez que\b|\ben caso de\b|\bal (?:usar|utilizar|invocar|ejecutar)\b",
     "fr": r"\bquand\b(?!\s+même)|\blorsqu\w*|\bdès que\b|\bchaque fois que\b|\ben cas de\b|\blors (?:de|d')",
     "de": r"\bwenn\b|\bsobald\b|\bimmer dann\b",
@@ -49,6 +52,9 @@ WHEN_CUES = {
           # (适用于配置管理的工具) has no such list, and 适用于 + a verb that is also a noun does not count alone.
           r"适用于\s*(?=(?:编写|撰写|记录|准备|评审|审查|审阅|审核|创建|生成|执行|运行|调试|修复|修改|迁移|部署|发布|提交|更新|检查|安装|配置|调用|使用)[^。，；：！？,;:!?、]{0,60}?、)|"
           r"適用於\s*(?=(?:編寫|撰寫|記錄|準備|評審|審查|審閱|審核|創建|生成|執行|運行|調試|修復|修改|遷移|部署|發布|提交|更新|檢查|安裝|配置|調用|使用)[^。，；：！？,;:!?、]{0,60}?、)|"
+          # 适用于以下 / 如下 / 下列 + a situation noun (场景, 情形, 任务, …) + ： opens a list of situations. A scope list
+          # (以下平台的工具 / 以下平台的开发工作：Linux) lists what precedes 的, so a 的 before the noun is not a cue.
+          r"(?:适用于|適用於)\s*(?:以下|如下|下列)[^的。，,、；！？;!?\n：:]{0,20}?(?:场景|場景|场合|場合|情形|情况|情況|条件|條件|状况|狀況|任务|任務|工作|需求|时机|時機|时候|時候|请求|請求|问题|問題|操作|步骤|步驟)(?:之一)?\s*[:：]|"
           # 当 … 前后 (before or after) … 自动触发 (auto-triggers): a 当 clause that names when the skill runs.
           # The guard keeps 相当 ("equivalent to") out, as the 当 cue above does.
           r"(?<![相适適恰应應妥得充担擔])[当當](?!事人|[前然即作做成地天日晚年初今中])[^。；！？;!?]{1,80}?(?:前后|前後)(?:自动|自動)?(?:触发|觸發|调用|調用|执行|執行|运行|運行|启动|啟動)|"

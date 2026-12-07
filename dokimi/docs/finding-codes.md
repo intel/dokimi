@@ -42,7 +42,7 @@ The CLI never emits `not-loaded` (only `review_skill_dir` does), so `--ignore no
 | `allowed-tools-unknown` | warn | `allowed-tools` names a tool dokimi does not know | yes |
 | `allowed-tools-unrestricted-bash` | warn | `allowed-tools` grants unrestricted Bash; with a risky-command code it also fails `--strict` | yes |
 | `body-too-large` | warn | the SKILL.md body is over the size limit | yes |
-| `bundle-file-unchecked` | note | the search for unreferenced bundled files could not see every name (over 2000 files, over 50 named documents, or a named document that is over 1 MiB, not UTF-8, a symlink or a FIFO), so no count is given | yes |
+| `bundle-file-unchecked` | note | the search for unreferenced bundled files could not see every name (over 2000 files, over 50 named documents, or a named document that is over 1 MiB, not UTF-8, a symlink or a FIFO), so no count is given; or the command, content or script check could not list a folder, so its files are not checked | yes |
 | `bundle-file-unreferenced` | warn | bundled scripts and documents that neither `SKILL.md` nor a document it names mentions; the message gives the count and three example paths | yes |
 | `description-near-duplicate` | warn | the description overlaps another skill's (Jaccard similarity at least 0.5 and at least 3 shared words) | yes |
 | `description-no-when` | warn | the description has no "when" clause (the cues are in `when_cues.py`) | yes |
@@ -50,7 +50,7 @@ The CLI never emits `not-loaded` (only `review_skill_dir` does), so `--ignore no
 | `description-when-not-checked` | note | the description is in a script no when-cue covers, so it is not checked | yes |
 | `duplicate` | warn | the SKILL.md is identical to another copy; the copy is counted twice | yes |
 | `frontmatter-parse` | error | the frontmatter is not valid YAML | no |
-| `frontmatter-unknown-key` | warn | the frontmatter has a key the spec does not define | yes |
+| `frontmatter-unknown-key` | note or warn | a key outside the Agent Skills spec and Claude Code conventions gets a note. `allowed_tools` gets a warning that points to the `allowed-tools` grant key | yes |
 | `hidden-unicode` | warn | a bidi control or mark, Unicode tag, soft hyphen, invisible format character, variation selector, blank filler or stray zero-width character in SKILL.md or a bundled text file | yes |
 | `install-unpinned` | warn | a bundled script installs a package without a pinned version | yes |
 | `legacy-model-id` | warn | a model ID its vendor has retired or deprecated | yes |

@@ -18,8 +18,9 @@ from dokimi.cli import build_parser
 from dokimi.metrics.usage import UsageRecord
 from dokimi.novelty.client import SpendCapReached
 from dokimi.novelty import cost as novelty_cost
-from dokimi.utils import InputError
+from dokimi.files import InputError
 from tests.test_novelty_analyze import SKILL, _scripted
+from tests.waiting import wait_for_event, wait_until
 
 COST = 0.01  # every fake call is priced at this, so a budget is a number of calls
 
@@ -422,7 +423,6 @@ def test_an_interrupt_cancels_the_queued_skills_keeps_the_rows_done_and_exits_no
 def test_a_second_signal_kills_the_calls_in_flight_and_stops_at_once(tmp_path, monkeypatch):
     """The first Ctrl-C lets the call in flight finish; a second one kills the calls in flight
     (process.kill_children) and stops the sweep at once, with the same exit code as the first."""
-    import time
     from types import SimpleNamespace
 
     import dokimi.artifacts as artifacts
@@ -437,14 +437,17 @@ def test_a_second_signal_kills_the_calls_in_flight_and_stops_at_once(tmp_path, m
     started = []
     next_call: list[str] = []
     next_done = threading.Event()
+    command_exited = threading.Event()
+    stop = catalog_novelty._Stop()
+    monkeypatch.setattr(catalog_novelty, "_Stop", lambda: stop)
 
     def analyze(args, *a, **k):
         started.append(args.artifact.rsplit("/", 1)[-1])
         if len(started) == 1:  # two Ctrl-Cs while the first skill is in flight
             os.kill(os.getpid(), signal.SIGINT)
-            time.sleep(0.1)  # timing-ok: the second signal lands after the first handler ran; the handler sets no event to wait on
+            wait_until(lambda: stop.requested, 5, what="first stop request")
             os.kill(os.getpid(), signal.SIGINT)
-            time.sleep(0.5)  # timing-ok: the sweep stops inside this window; no event marks the stop
+            wait_for_event(command_exited, 5, what="sweep exit with a call still in flight")
             try:
                 args._spend_cap.before_call("m")  # the skill's next call, after the sweep stopped
                 next_call.append("started")
@@ -459,12 +462,16 @@ def test_a_second_signal_kills_the_calls_in_flight_and_stops_at_once(tmp_path, m
     monkeypatch.setattr(report, "render_novelty_markdown", lambda artifact: "")
     root = _root(tmp_path, names=("accel-tuning", "beta", "gamma", "other-skill"))
     out = tmp_path / "out"
-    with pytest.raises(SystemExit) as exc:
-        _sweep(root, out, "--max-usd", "5", "--jobs", "1")
+    try:
+        with pytest.raises(SystemExit) as exc:
+            _sweep(root, out, "--max-usd", "5", "--jobs", "1")
+    finally:
+        command_exited.set()
     assert exc.value.code == 130
     assert kills == [True]
     assert started == ["accel-tuning"]
-    assert next_done.wait(5) and next_call == ["refused"]
+    wait_for_event(next_done, 5, what="blocked follow-up call")
+    assert next_call == ["refused"]
 
 
 def test_a_row_is_written_once_even_when_its_write_is_interrupted():
@@ -615,6 +622,18 @@ def test_identical_skill_copies_are_one_skill_and_the_help_says_so(tmp_path, cap
     assert "Ctrl-C or SIGTERM" in help_text
 
 
+def test_a_tree_digest_failure_leaves_no_digest_so_resume_runs_the_skill_again(tmp_path, monkeypatch):
+    import dokimi.digest as digest
+    from dokimi.commands.catalog_novelty import _items
+
+    def broken(*args, **kwargs):
+        raise OSError("unreadable")
+
+    monkeypatch.setattr(digest, "tree_digest", broken)
+    items = _items(_root(tmp_path), None)
+    assert [i.sha256 for i in items] == [None, None]
+
+
 def test_resume_runs_again_the_rows_measured_under_another_placebo_text(tmp_path, capsys):
     root, out = _root(tmp_path), tmp_path / "out"
     placebo = tmp_path / "placebo.txt"
@@ -762,6 +781,64 @@ def test_a_summary_out_whose_directory_cannot_be_made_is_refused_before_a_paid_c
     assert not (out / "sweep.jsonl").exists()
 
 
+_NOT_ROOT = pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="root lists a mode 311 directory")
+
+
+@pytest.fixture
+def unlistable_out(tmp_path):
+    """An --out-dir (mode 0o311: writable, searchable, not listable) whose skill directory is a symlink to a directory holding novelty.json."""
+    out, elsewhere = tmp_path / "out", tmp_path / "elsewhere" / "skillA"
+    elsewhere.mkdir(parents=True)
+    out.mkdir()
+    (elsewhere / "novelty.json").write_text("{}", encoding="utf-8")
+    (out / "skillA").symlink_to(elsewhere, target_is_directory=True)
+    out.chmod(0o311)
+    try:
+        yield out, elsewhere
+    finally:
+        out.chmod(0o755)
+
+
+@_NOT_ROOT
+def test_an_out_dir_that_cannot_be_listed_is_an_input_error_naming_it(unlistable_out):
+    from dokimi.commands.catalog_novelty import _is_a_novelty_file
+
+    out, elsewhere = unlistable_out
+    with pytest.raises(InputError, match="cannot be listed") as err:
+        _is_a_novelty_file(elsewhere / "novelty.json", out)
+    assert str(out) in str(err.value)
+
+
+@_NOT_ROOT
+def test_an_unlistable_out_dir_still_answers_what_needs_no_listing(unlistable_out, tmp_path):
+    from dokimi.commands.catalog_novelty import _is_a_novelty_file
+
+    out, elsewhere = unlistable_out
+    assert _is_a_novelty_file(tmp_path / "other.json", out) is False
+    assert _is_a_novelty_file(out / "skillA-hash" / "novelty.md", out) is True
+
+
+def test_a_missing_out_dir_is_no_novelty_file_not_an_error(tmp_path):
+    from dokimi.commands.catalog_novelty import _is_a_novelty_file
+
+    assert _is_a_novelty_file(tmp_path / "x" / "skillA" / "novelty.json", tmp_path / "missing") is False
+
+
+@_NOT_ROOT
+@pytest.mark.parametrize("flag", ["--summary-out", "--jsonl"])
+def test_an_unlistable_out_dir_refuses_the_flag_with_exit_2_before_any_work(unlistable_out, tmp_path, monkeypatch, capsys, flag):
+    from dokimi import cli
+
+    out, elsewhere = unlistable_out
+    root = _root(tmp_path, names=("a",))
+    monkeypatch.setattr("sys.argv", ["dokimi", "catalog", "novelty", str(root), "--out-dir", str(out), "--max-usd", "5",
+                                     "--model", "answerer-m", "--judge-model", "judge-m", flag, str(elsewhere / "novelty.json")])
+    with pytest.raises(SystemExit) as exit_info:
+        cli.main()
+    assert exit_info.value.code == 2
+    assert f"--out-dir {out} cannot be listed" in capsys.readouterr().err
+
+
 def test_a_second_signal_inside_the_poll_wait_waits_for_no_skill_and_writes_no_row():
     import threading
     import time
@@ -864,3 +941,39 @@ def test_a_version_change_requires_opt_in_before_replacing_paid_rows(tmp_path, m
     assert rows.read_bytes() == before
     _sweep(root, out, "--max-usd", "5", "--resume", "--rerun-changed")
     assert {row["dokimi_version"] for row in _rows(rows)} == {"changed-version"}
+
+
+def test_the_guide_puts_the_sweep_shares_on_the_line_the_summary_prints_them():
+    """#1305: docs/skill-novelty.md says which summary line holds the known and new shares."""
+    import re
+
+    from dokimi.novelty.sweep import summarize, summary_lines
+
+    rows = [
+        {"key": "a", "name": "a", "status": "ok", "usd": 0.25, "new_lenient": 0.25, "new_strict": 0.5,
+         "tokens": 100, "n_paired": 4},
+        {"key": "b", "name": "b", "status": "partial", "usd": 0.125},
+    ]
+    lines = summary_lines(summarize(rows, None, resamples=50))
+    assert lines[0].startswith("# novelty sweep:") and lines[1].startswith("already known by the model:")
+    text = (Path(__file__).resolve().parent.parent / "docs" / "skill-novelty.md").read_text()
+    bullet = re.search(r"- \*\*Summary\.\*\*(.*?)\n- \*\*", text, re.S).group(1)
+    assert "first line" in bullet and "second line" in bullet
+    assert bullet.index("first line") < bullet.index("count") < bullet.index("second line") < bullet.index("k0.lenient")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a directory name that is not UTF-8 needs a POSIX file system")
+def test_a_skill_directory_whose_name_is_not_utf8_gets_an_output_directory(tmp_path):
+    from dokimi.commands.catalog_novelty import _dirname
+
+    assert _dirname("accel-tuning") == "accel-tuning-101d2518"  # the value main gives: no valid name moves
+    assert _dirname("a\udcff") == "a-d76edf05"
+    root = tmp_path / "catalog"
+    bad = Path(os.fsdecode(os.fsencode(root) + b"/a\xff"))
+    bad.mkdir(parents=True)
+    (bad / "SKILL.md").write_text(SKILL.replace("accel-tuning", "s"), encoding="utf-8")
+    out = tmp_path / "out"
+    _sweep(root, out, "--max-usd", "5")
+    assert [r["status"] for r in _rows(out / "sweep.jsonl")] == ["ok"]
+    assert (out / _dirname("a\udcff") / "novelty.json").is_file()
+    assert "a?" in (out / _dirname("a\udcff") / "novelty.md").read_text(encoding="utf-8")

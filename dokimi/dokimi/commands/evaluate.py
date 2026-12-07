@@ -6,15 +6,16 @@
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import json
 import sys
 from pathlib import Path
 
+from dokimi.cli_model_ref import add_model_flag
 from dokimi.commands import eval_coverage, eval_graph
 from dokimi.llm import ANSWER_PROVIDERS
 from dokimi.cli_types import non_negative_int
 from dokimi.defaults import (
+    ANSWERER_METHOD_VERSION,
     DEFAULT_CONCURRENCY,
     DEFAULT_JUDGE_MODEL,
     DEFAULT_JUDGE_PROVIDER,
@@ -27,7 +28,9 @@ from dokimi.eval.judge_validity import DEFAULT_MIN_ACCURACY, NoUsablePairs
 from dokimi import cli_flags
 from dokimi.commands._output import save_artifact_or_exit
 from dokimi.exit_codes import EXIT_INCONCLUSIVE
-from dokimi.utils import InputError, warn_judge_independence, warn_recorded_self_judge
+from dokimi.files import InputError
+from dokimi.model_names import warn_judge_independence, warn_recorded_self_judge
+from dokimi.commands._shared import require_ragas, run_ragas_eval
 
 
 _warn_judge_independence = warn_judge_independence
@@ -38,44 +41,6 @@ def _load_answers(path: str):
     from dokimi.records import load
 
     return load(path, section="answers")
-
-
-def _require_ragas() -> None:
-    """Exit before any model call when the ragas extra is not installed."""
-    if importlib.util.find_spec("ragas") is None:
-        sys.exit("RAGAS meta-evaluation needs the ragas extra: pip install 'dokimi[ragas]'")
-
-
-def _run_ragas_eval(answers, output_path, args) -> None:
-    """Run RAGAS meta-evaluation and save results alongside answers."""
-    from dokimi.eval.question_text import EmptyQuestionError
-    from dokimi.eval.ragas_eval import RagasEvaluator
-
-    ragas_model = getattr(args, "ragas_model", DEFAULT_JUDGE_MODEL)
-    ragas_provider = getattr(args, "ragas_provider", DEFAULT_JUDGE_PROVIDER)
-
-    print(f"\n🔍 Running RAGAS meta-evaluation ({ragas_provider}/{ragas_model})...")
-    try:
-        evaluator = RagasEvaluator(
-            llm_model=ragas_model,
-            provider=ragas_provider,
-        )
-        result = evaluator.evaluate(answers, include_without_docs=True)
-
-        # Save ragas results alongside answers
-        ragas_path = output_path.with_name(output_path.stem + "_ragas.json")
-        payload = {**result.to_dict(), "ragas_model": f"{ragas_provider}/{ragas_model}"}
-        save_artifact_or_exit("ragas", payload, ragas_path, code=2)
-
-        print(result.format_summary())
-        print(f"✅ Saved RAGAS results to {ragas_path}")
-
-    except EmptyQuestionError:
-        raise  # a bad input record is a refusal, not a RAGAS failure: cli.main reports it (exit 2)
-    except ImportError as exc:
-        sys.exit(f"RAGAS meta-evaluation was requested but cannot run: {exc}")
-    except Exception as exc:  # noqa: BLE001 - RAGAS is an optional extra pass; its failure is printed
-        print(f"\n⚠️  RAGAS evaluation failed: {exc}")
 
 
 def _print_left_out(rows: list, valid: list) -> None:
@@ -90,11 +55,33 @@ def _stop_of(answers_meta) -> dict:
     return {"terminated": answers_meta["terminated"]} if answers_meta.get("terminated") else {}
 
 
+def _print_panel_summary(results: list) -> None:
+    """The context arm's own quality, not a comparison. Ask questions have their own rubric: counted, not averaged."""
+    from dokimi.records import ASK, CONTEXT, records
+
+    all_rows = list(records(results, kind="evaluations"))
+    rows = [r for r in all_rows if r.expected_outcome != ASK]
+    if len(rows) != len(all_rows):
+        print(f"Ask questions left out (graded by the ask rubric): {len(all_rows) - len(rows)}")
+    valid = [r.scores[CONTEXT] for r in rows if r.score(CONTEXT) is not None]
+    if valid:
+        mean_score = sum(s.aggregate or 0 for s in valid) / len(valid)
+        # A question judged by one panelist has no spread, so no agreement score.
+        agreed = [s.agreement for s in valid if s.agreement is not None]
+        flagged = sum(1 for s in valid if s.raw.get("disagreement_flag", False))
+        print(f"\n{'─'*50}")
+        print(f"Panel score (context arm): {mean_score:.1f}/100")
+        print("Mean agreement score:     " + (f"{sum(agreed) / len(agreed):.3f}  (1.0 = perfect)"
+                                               if agreed else "n/a"))
+        print(f"Disagreement flags:       {flagged}/{len(valid)} questions")
+    _print_left_out(rows, valid)
+
+
 def cmd_eval_panel_score(args: argparse.Namespace) -> None:
     """Score answers using a multi-judge panel (parallel, role-diverse judges)."""
     from dokimi.eval.panel import JudgePanel, JudgeConfig, DEFAULT_PANEL, JUDGE_ROLES
 
-    # --judge-configs takes priority over --model/--provider/--roles
+    # --judge-configs takes priority over --model/--roles
     # Format: "technical_expert:claude-sonnet-5-5:anthropic,developer_advocate:claude-opus-5-5:anthropic,doc_reviewer:gemini-2.0-flash:google"
     if getattr(args, "judge_configs", None):
         judges = []
@@ -124,12 +111,13 @@ def cmd_eval_panel_score(args: argparse.Namespace) -> None:
     answer_model = run.meta.get("model", "unknown")
     answer_provider = run.meta.get("provider", "unknown")
     if answer_model != "unknown" and answer_provider != "unknown":
-        for cfg in judges:
+        # one warning per judge model: the roles of the default panel share one
+        for judge_provider, judge_model in dict.fromkeys((cfg.provider, cfg.model) for cfg in judges):
             _warn_judge_independence(
                 answer_provider=answer_provider,
                 answer_model=answer_model,
-                judge_provider=cfg.provider,
-                judge_model=cfg.model,
+                judge_provider=judge_provider,
+                judge_model=judge_model,
                 context="eval score panel",
             )
 
@@ -148,22 +136,7 @@ def cmd_eval_panel_score(args: argparse.Namespace) -> None:
     except OSError as exc:
         raise InputError(f"cannot write {output_path}: {exc.strerror or exc}") from exc
 
-    # Summary: the context arm's own quality, not a comparison.
-    from dokimi.records import CONTEXT, records
-
-    rows = list(records(results, kind="evaluations"))
-    valid = [r.scores[CONTEXT] for r in rows if r.score(CONTEXT) is not None]
-    if valid:
-        mean_score = sum(s.aggregate or 0 for s in valid) / len(valid)
-        # A question judged by one panelist has no spread, so no agreement score.
-        agreed = [s.agreement for s in valid if s.agreement is not None]
-        flagged = sum(1 for s in valid if s.raw.get("disagreement_flag", False))
-        print(f"\n{'─'*50}")
-        print(f"Panel score (context arm): {mean_score:.1f}/100")
-        print("Mean agreement score:     " + (f"{sum(agreed) / len(agreed):.3f}  (1.0 = perfect)"
-                                               if agreed else "n/a"))
-        print(f"Disagreement flags:       {flagged}/{len(valid)} questions")
-    _print_left_out(rows, valid)
+    _print_panel_summary(results)
 
     print(f"\n✅ Saved to {output_path}")
 
@@ -171,8 +144,9 @@ def cmd_eval_panel_score(args: argparse.Namespace) -> None:
 def cmd_eval_score(args: argparse.Namespace) -> None:
     """Evaluate answers using LLM-as-judge."""
     from dokimi.eval import Judge
+    from dokimi.runs.resolve import resolve
 
-    # Load answers
+    args.answers = resolve(args.answers, "answers", flag="--answers")
     run = _load_answers(args.answers)
     answers = list(run.records)
     print(f"Loaded {len(answers)} answers from {args.answers}")
@@ -193,6 +167,10 @@ def cmd_eval_score(args: argparse.Namespace) -> None:
         method_version = answers_method_version(run.meta)
     except ValueError as exc:  # refused before any judge call is paid for
         raise InputError(f"{args.answers}: {exc}") from exc
+    if method_version > ANSWERER_METHOD_VERSION:  # #228 step 4c: answered and judged through ArmRunner
+        print(f"Warning: {args.answers} has method version {method_version} (evaluate, benchmark); this judge is "
+              f"the version {ANSWERER_METHOD_VERSION} one (200-character doc snippets), so its scores are not "
+              "comparable with that run's own eval", file=sys.stderr)
     print(f"Evaluating with judge: {args.judge_provider}/{args.judge_model}")
 
     # Evaluate
@@ -238,7 +216,7 @@ def cmd_eval_score(args: argparse.Namespace) -> None:
 
 def cmd_eval_ragas(args: argparse.Namespace) -> None:
     """Run standalone RAGAS meta-evaluation on an answers JSON."""
-    _require_ragas()
+    require_ragas()
     run = _load_answers(args.answers)
     answers = list(run.records)
     print(f"Loaded {len(answers)} answers from {args.answers}")
@@ -249,7 +227,7 @@ def cmd_eval_ragas(args: argparse.Namespace) -> None:
         ragas_provider = args.ragas_provider
 
     output_path = Path(args.answers)
-    _run_ragas_eval(answers, output_path, _Args())
+    run_ragas_eval(answers, output_path, _Args())
 
 
 def cmd_eval_grounding(args: argparse.Namespace) -> None:
@@ -276,13 +254,13 @@ def _validity_judges(args: argparse.Namespace) -> list[tuple[str, str]]:
     """``(model, provider)`` of the judge, then of the escalation judge; none for a typed scorer."""
     if args.scorer != "judge":  # a typed scorer reads the answer and calls no judge
         return []
-    from dokimi.commands.judge_reliability import _pairwise_judges
+    from dokimi.commands._shared import pairwise_judges
 
-    return _pairwise_judges(args)  # the judges pairwise_judge(args) builds; one copy of the escalation default
+    return pairwise_judges(args)  # the judges pairwise_judge(args) builds; one copy of the escalation default
 
 
-def cmd_eval_judge_validity(args: argparse.Namespace) -> None:
-    """Measure whether the judge can order pairs whose ordering is known."""
+def _judge_arg_problems(args: argparse.Namespace) -> None:
+    """Refuse a flag combination that would report the wrong thing, before any file is read."""
     if args.mode != "pairwise" and (args.escalate_model or args.escalate_ties):
         # Silently ignoring it would report an absolute run as if escalation had been asked for.
         raise InputError("--escalate-model / --escalate-ties need --mode pairwise")
@@ -293,85 +271,127 @@ def cmd_eval_judge_validity(args: argparse.Namespace) -> None:
             sprt_bounds(args.min_accuracy)
         except ValueError as exc:
             raise InputError(str(exc)) from exc
-    from dokimi.eval.degrade import DEGRADATIONS
-    from dokimi.eval.judge import Judge
-    from dokimi.eval.judge_validity import judge_scorer, run_validity
+    # The judge modules load here, after the refusals and before the answers file is read,
+    # as the command always did: a broken install is reported before any input is.
+    from dokimi.eval.degrade import DEGRADATIONS  # noqa: F401
+    from dokimi.eval.judge import Judge  # noqa: F401
+    from dokimi.eval.judge_validity import judge_scorer, run_validity  # noqa: F401
 
-    run = _load_answers(args.answers)
-    answers = list(run.records)
-    library = args.product or run.meta.get("library_name") or "the library"
+
+def _judge_variants(args: argparse.Namespace) -> list[str]:
+    """The degradations to check: ``--variants``, or every shipped one."""
+    from dokimi.eval.degrade import DEGRADATIONS
 
     variants = [v.strip() for v in args.variants.split(",")] if args.variants else list(DEGRADATIONS)
     unknown = sorted(set(variants) - set(DEGRADATIONS))
     if unknown:
         raise InputError(f"unknown degradation(s): {unknown}; known: {sorted(DEGRADATIONS)}")
+    return variants
 
-    # The default arm is the shipped judge. A typed arm is a local baseline that
-    # reads the answer but generates nothing — a second reference line next to
-    # the length-only one, not a judge replacement.
-    # Built once and passed to both modes, so a new scorer kind is a change to
-    # this block, not to each run path.
+
+def _build_scorer(args: argparse.Namespace, answers: list, variants: list[str], library: str):
+    """``(scorer, typed, label)``: the scorer the run measures, the typed scorer (None for the judge), its label.
+
+    The default arm is the shipped judge. A typed arm is a local baseline that
+    reads the answer but generates nothing — a second reference line next to
+    the length-only one, not a judge replacement.
+    Built once and passed to both modes, so a new scorer kind is a change to
+    this block, not to each run path.
+    """
     if args.scorer not in ("judge", "typed") and not args.scorer.startswith("typed:"):
         raise InputError(f"unknown --scorer {args.scorer!r}; use 'judge' or 'typed:<backend>'")
     if args.context == "stored" and (args.scorer != "judge" or args.mode == "pairwise"):
         # Refused before any model is loaded: neither scorer has a context slot.
         what = "the typed scorer" if args.scorer != "judge" else "--mode pairwise"
         raise InputError(f"--context stored needs a judge that takes context; {what} does not")
-    typed = None
     if args.scorer == "judge":
+        from dokimi.eval.judge import Judge
+        from dokimi.eval.judge_validity import judge_scorer
+
         judge = Judge(model=args.judge_model, provider=args.judge_provider, temperature=args.judge_temperature)
-        scorer = judge_scorer(judge)
-        label = f"{args.judge_provider}/{args.judge_model}"
-    elif args.mode == "pairwise":
+        return judge_scorer(judge), None, f"{args.judge_provider}/{args.judge_model}"
+    if args.mode == "pairwise":
         # _score_pairs gives pair_scorer precedence, so the pairwise judge would grade
         # the pairs and the report would carry the typed arm's label.
         raise InputError("a typed scorer reads one answer at a time; it has no --mode pairwise")
-    else:
-        from dokimi.eval.degrade import build_pairs
-        from dokimi.eval.typed_scorer import parse_spec, typed_scorer
+    from dokimi.eval.degrade import build_pairs
+    from dokimi.eval.typed_scorer import parse_spec, typed_scorer
 
-        spec = args.scorer.partition(":")[2] or "laya"
-        try:
-            parse_spec(spec)
-        except ValueError as exc:
-            raise InputError(str(exc)) from exc
-        # Loading the model takes longer than building every pair, so find out
-        # first whether there is anything to score.
-        noop: dict = {}
-        if not build_pairs(answers, n_bases=args.max_bases if args.sequential else args.bases,
-                           seed=args.seed,
-                           variants=variants, library=library, noop=noop):
-            why = (f"every degradation left the answer unchanged (no-op pairs: {noop})"
-                   if noop else "too few answers, or all too short")
-            raise InputError(f"the answers file yields no usable degradation pairs ({why})")
-        try:
-            typed = typed_scorer(
-                spec,
-                max_len=args.typed_max_len,
-                threads=args.typed_threads,
-            )
-        except ImportError as exc:  # a missing optional backend: a dependency, not an input
-            print(f"Error: {exc}", file=sys.stderr)
-            sys.exit(2)
-        except (ValueError, OSError) as exc:  # a typed spec that cannot be used: an input refusal
-            raise InputError(str(exc)) from exc
-        scorer = typed
-        # The budget is part of what was measured: one checkpoint at 512 and at
-        # 2048 tokens is two arms.
-        label = typed.name + (f" max_len={typed.effective_max_len}" if typed.effective_max_len else "")
-    store = None
-    if args.context == "stored":
-        # The gate in the setting arms runs score in: each answer with its arm's
-        # treatment material, from the artifact's judge_materials.
-        from dokimi.eval.judge_context import JudgeContextStore
+    spec = args.scorer.partition(":")[2] or "laya"
+    try:
+        parse_spec(spec)
+    except ValueError as exc:
+        raise InputError(str(exc)) from exc
+    # Loading the model takes longer than building every pair, so find out
+    # first whether there is anything to score.
+    noop: dict = {}
+    if not build_pairs(answers, n_bases=args.max_bases if args.sequential else args.bases,
+                       seed=args.seed,
+                       variants=variants, library=library, noop=noop):
+        why = (f"every degradation left the answer unchanged (no-op pairs: {noop})"
+               if noop else "too few answers, or all too short")
+        raise InputError(f"the answers file yields no usable degradation pairs ({why})")
+    try:
+        typed = typed_scorer(
+            spec,
+            max_len=args.typed_max_len,
+            threads=args.typed_threads,
+        )
+    except ImportError as exc:  # a missing optional backend: a dependency, not an input
+        print(f"Error: {exc}", file=sys.stderr)
+        sys.exit(2)
+    except (ValueError, OSError) as exc:  # a typed spec that cannot be used: an input refusal
+        raise InputError(str(exc)) from exc
+    # The budget is part of what was measured: one checkpoint at 512 and at
+    # 2048 tokens is two arms.
+    label = typed.name + (f" max_len={typed.effective_max_len}" if typed.effective_max_len else "")
+    return typed, typed, label
 
-        # from_artifact reads the file's judge_materials, which the Run records do not keep.
-        data = json.loads(Path(args.answers).read_text(encoding="utf-8"))
-        store = JudgeContextStore.from_artifact(data) if isinstance(data, dict) else None
-        if store is None or not any(store.materials().values()):
-            raise InputError("--context stored needs an arms artifact with non-empty stored judge "
-                  "material; this file has none (judge_materials missing, or no record cites a "
-                  "digest that matches)")
+
+def _context_store(args: argparse.Namespace):
+    """The stored judge materials for ``--context stored`` (None otherwise); an InputError when the file has none."""
+    if args.context != "stored":
+        return None
+    # The gate in the setting arms runs score in: each answer with its arm's
+    # treatment material, from the artifact's judge_materials.
+    from dokimi.eval.judge_context import JudgeContextStore
+
+    # from_artifact reads the file's judge_materials, which the Run records do not keep.
+    data = json.loads(Path(args.answers).read_text(encoding="utf-8"))
+    store = JudgeContextStore.from_artifact(data) if isinstance(data, dict) else None
+    if store is None or not any(store.materials().values()):
+        raise InputError("--context stored needs an arms artifact with non-empty stored judge "
+              "material; this file has none (judge_materials missing, or no record cites a "
+              "digest that matches)")
+    return store
+
+
+def _warn_inconclusive(summary: dict, sequential: bool) -> None:
+    if summary["inconclusive_variants"]:
+        # --sequential ignores --bases, so pointing at it would send the user nowhere.
+        more = "Raise --max-bases or add answers (see above)." if sequential else "Re-run with more --bases."
+        print(
+            "\n⚠️  INCONCLUSIVE at this sample size: "
+            f"{', '.join(summary['inconclusive_variants'])}. {more}",
+            file=sys.stderr,
+        )
+    if summary["unmeasured_variants"]:
+        print(
+            f"\n⚠️  INCONCLUSIVE: no pair was built for {', '.join(summary['unmeasured_variants'])} "
+            "(the degradation left every answer unchanged).",
+            file=sys.stderr,
+        )
+
+
+def cmd_eval_judge_validity(args: argparse.Namespace) -> None:
+    """Measure whether the judge can order pairs whose ordering is known."""
+    _judge_arg_problems(args)
+    run = _load_answers(args.answers)
+    answers = list(run.records)
+    library = args.product or run.meta.get("library_name") or "the library"
+    variants = _judge_variants(args)
+    scorer, typed, label = _build_scorer(args, answers, variants, library)
+    store = _context_store(args)
     warn_recorded_self_judge(run.meta, _validity_judges(args), "eval judge validate")
     pair_scorer = None
     if args.mode == "pairwise":
@@ -398,6 +418,8 @@ def cmd_eval_judge_validity(args: argparse.Namespace) -> None:
         pair_scorer=pair_scorer,
         store=store,
     )
+    from dokimi.eval.judge_validity import run_validity  # already loaded by _judge_arg_problems
+
     try:
         if args.sequential:
             from dokimi.eval.judge_sequential import run_sequential
@@ -432,20 +454,7 @@ def cmd_eval_judge_validity(args: argparse.Namespace) -> None:
     # A pass whose interval straddles the gate is inconclusive: it warns and exits 3 (§2.6), not 0.
     # --strict makes it a failure (exit 1).
     if not summary["conclusive"]:
-        if summary["inconclusive_variants"]:
-            # --sequential ignores --bases, so pointing at it would send the user nowhere.
-            more = "Raise --max-bases or add answers (see above)." if args.sequential else "Re-run with more --bases."
-            print(
-                "\n⚠️  INCONCLUSIVE at this sample size: "
-                f"{', '.join(summary['inconclusive_variants'])}. {more}",
-                file=sys.stderr,
-            )
-        if summary["unmeasured_variants"]:
-            print(
-                f"\n⚠️  INCONCLUSIVE: no pair was built for {', '.join(summary['unmeasured_variants'])} "
-                "(the degradation left every answer unchanged).",
-                file=sys.stderr,
-            )
+        _warn_inconclusive(summary, args.sequential)
         sys.exit(1 if args.strict else EXIT_INCONCLUSIVE)
 
 
@@ -467,12 +476,17 @@ def register(sub, positive_int):
     # eval score pointwise
     score_p = score_sub.add_parser("pointwise", help="Score answers using LLM-as-judge")
     score_p.add_argument("--product", required=True, help="Product name (e.g., oneTBB)")
-    score_p.add_argument("--answers", required=True, help="Path to answers JSON file")
+    score_p.add_argument("--answers", required=True,
+                         help="Answers JSON file, or a run (its directory, run_id or name) whose answers to read")
     cli_flags.add(score_p, "run_name", "--name", default=None, dest="run_id", metavar="NAME",
                   help="Run name (e.g. gpt4o). Sets output to results/{product}_{name}/eval/{product}.json")
-    score_p.add_argument("--output", default=None, help="Output file (default: eval/{product}.json)")
-    score_p.add_argument("--judge-model", default=JUDGE_MODEL_FOR_PROVIDER, help=JUDGE_MODEL_HELP)
-    score_p.add_argument("--judge-provider", default=DEFAULT_JUDGE_PROVIDER, choices=JUDGE_PROVIDERS)
+    cli_flags.add(score_p, "output", "--out", dest="output", default=None, help="Output file (default: eval/{product}.json)")
+    add_model_flag(
+        score_p, "--judge", dest="judge_model", provider_dest="judge_provider",
+        providers=JUDGE_PROVIDERS, default_model=JUDGE_MODEL_FOR_PROVIDER, default_provider=DEFAULT_JUDGE_PROVIDER,
+        help=JUDGE_MODEL_HELP,
+        named_dest="judge_provider_named",
+    )
     score_p.add_argument("--concurrency", type=positive_int, default=DEFAULT_CONCURRENCY, help="Parallel judge calls (default: 5)")
     score_p.add_argument("--judge-temperature", type=float, default=None, dest="judge_temperature",
                          help="Judge sampling temperature, recorded as judge_temperature in the output")
@@ -494,7 +508,7 @@ def register(sub, positive_int):
         "grounding", help="Reference-free grounding/citation metrics with confidence intervals"
     )
     grounding_p.add_argument("--answers", required=True, help="Path to answers JSON file")
-    grounding_p.add_argument("--output", default=None, help="Output JSON report path")
+    cli_flags.add(grounding_p, "output", "--out", dest="output", default=None, help="Output JSON report path")
     grounding_p.add_argument("--threshold", type=float, default=0.5,
                              help="Grounding score above which an answer counts as grounded (default: 0.5)")
     grounding_p.set_defaults(func=cmd_eval_grounding)
@@ -537,13 +551,17 @@ def register(sub, positive_int):
     validity_p.add_argument("--escalate-model", default=None, dest="escalate_model",
                             help="With --mode pairwise: re-ask pairs the judge answered inconsistently across the two orders with this model")
     validity_p.add_argument("--escalate-provider", default=None, dest="escalate_provider", choices=JUDGE_PROVIDERS,
-                            help="Provider for --escalate-model (default: --judge-provider)")
+                            help="Provider for --escalate-model (defaults to the provider from --judge)")
     validity_p.add_argument("--escalate-ties", action="store_true", dest="escalate_ties",
                             help="Also escalate pairs called TIE in both orders (default: only order-inconsistent)")
     validity_p.add_argument("--concurrency", type=positive_int, default=DEFAULT_CONCURRENCY,
                             help=f"Parallel judge calls (default: {DEFAULT_CONCURRENCY})")
-    validity_p.add_argument("--judge-model", default=JUDGE_MODEL_FOR_PROVIDER, help=JUDGE_MODEL_HELP)
-    validity_p.add_argument("--judge-provider", default=DEFAULT_JUDGE_PROVIDER, choices=JUDGE_PROVIDERS)
+    add_model_flag(
+        validity_p, "--judge", dest="judge_model", provider_dest="judge_provider",
+        providers=JUDGE_PROVIDERS, default_model=JUDGE_MODEL_FOR_PROVIDER, default_provider=DEFAULT_JUDGE_PROVIDER,
+        help=JUDGE_MODEL_HELP,
+        named_dest="judge_provider_named",
+    )
     validity_p.add_argument("--judge-temperature", type=float, default=None, dest="judge_temperature",
                             help="Judge sampling temperature; match arms run --judge-temperature to certify the same judge")
     validity_p.add_argument("--scorer", default="judge",
@@ -556,7 +574,7 @@ def register(sub, positive_int):
                                  "longer than that and get truncated)")
     validity_p.add_argument("--typed-threads", type=positive_int, default=None, dest="typed_threads",
                             help="CPU threads for a typed arm (default: torch's own)")
-    validity_p.add_argument("--output", default=None, help="Output JSON report path")
+    cli_flags.add(validity_p, "output", "--out", dest="output", default=None, help="Output JSON report path")
     validity_p.set_defaults(func=cmd_eval_judge_validity)
 
     from dokimi.commands import judge_reliability
@@ -586,15 +604,18 @@ def register(sub, positive_int):
     panel_p = score_sub.add_parser("panel", help="Score answers using a multi-judge panel")
     panel_p.add_argument("--answers", required=True, help="Path to answers JSON file")
     panel_p.add_argument("--product", required=True, help="Product name (e.g., oneTBB)")
-    panel_p.add_argument("--output", default=None, help="Output file (default: eval/{product}_panel.json)")
-    panel_p.add_argument("--model", default=DEFAULT_JUDGE_MODEL, help="Default LLM model for all judges")
-    panel_p.add_argument("--provider", default=DEFAULT_JUDGE_PROVIDER, choices=ANSWER_PROVIDERS)
+    cli_flags.add(panel_p, "output", "--out", dest="output", default=None, help="Output file (default: eval/{product}_panel.json)")
+    add_model_flag(
+        panel_p, "--model", dest="model", provider_dest="provider",
+        providers=ANSWER_PROVIDERS, default_model=DEFAULT_JUDGE_MODEL, default_provider=DEFAULT_JUDGE_PROVIDER,
+        help="Default LLM model for all judges",
+    )
     panel_p.add_argument("--roles", default=None,
                          help="Comma-separated judge roles (default: technical_expert,developer_advocate,doc_reviewer)")
     panel_p.add_argument(
         "--judge-configs", default=None, dest="judge_configs",
         help=(
-            "Per-role model config (overrides --model/--provider/--roles). "
+            "Per-role model config (overrides --model/--roles). "
             "Format: 'role:model:provider,...' "
             "e.g. 'technical_expert:claude-sonnet-5-5:anthropic,"
             "developer_advocate:claude-opus-5-5:anthropic,"

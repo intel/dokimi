@@ -28,8 +28,9 @@ from typing import Any
 
 from dokimi.context import shell
 from dokimi.context.session_log import Event, Session
-from dokimi.novelty.spans import segment
+from dokimi.novelty.spans import blank_comments, segment
 from dokimi.repos.rule_frontmatter import blank_frontmatter
+from dokimi.text_spans import quote_after, quote_inert
 
 CANDIDATE = "candidate_for_ablation"
 IN_USE = "in_use"
@@ -46,6 +47,15 @@ _RULE_KINDS = frozenset({"sentence", "list_item", "table_row"})
 # the GFM delimiter row (``| --- | :-: |``) under a table's header row: column titles are no rule
 _TABLE_DELIMITER = re.compile(r"\s*(?:\|\s*)?:?-+:?(?:\s*\|\s*:?-+:?)*\s*(?:\|\s*)?")  # each whitespace run is written once (#1074)
 _BACKTICK = re.compile(r"`([^`\n]+)`")
+# a limit in words: a limit word then a number (``under 50 lines``), or a number then a counted noun (``3 retries``);
+# the novelty layer's ``threshold`` pattern reads only ``%`` and a fixed unit list, so a prefilter rule adds this (#937)
+_LIMIT = re.compile(
+    r"\b(?:under|over|above|below|at\s+most|at\s+least|up\s+to|no\s+more\s+than|no\s+fewer\s+than|fewer\s+than|"
+    r"less\s+than|more\s+than|max(?:imum)?|min(?:imum)?|limit(?:ed)?)\s+(?:[a-z]+\s+){0,8}?"
+    r"(?<![\w/\\.-])\d+(?:\.\d+)?(?![\w/\\-])(?!\.\w)"  # words only up to the number: ``under reports/2026/`` is a place
+    r"|(?<![\w/\\.-])\d+(?:\s+|-)(?:[a-z-]+\s+)?(?:lines?|retry|retries|attempts?|files?|characters?|chars?|words?|steps?|"
+    r"items?|commits?|rows?|columns?|minutes?|hours?|days?)\b", re.I)
+_BACKTICK_NUMBER = re.compile(r"`(\d[^`\n]*)`")  # ``50`` or ``50 lines`` is a quantity written as code, not a command
 _WORD = re.compile(r"[a-z][a-z0-9_-]{2,}")
 _PATH = re.compile(r"[/\\]|\.[A-Za-z0-9]{1,6}$|^\.[A-Za-z][\w-]*$")  # a bare dotfile (``.gitignore``) is a path too
 # a quoted argument is text, not a command; a backslash escapes the next character, also inside double quotes
@@ -151,10 +161,14 @@ def claims_from_guidance(text: str) -> list[Claim]:
         keys = [k for k in named if _matchable(k)]  # an unmatchable key stays a claim, not measurable
         if not (keywords or named or span.protection):  # a rule with nothing to match on is no claim
             continue
+        protection = tuple(span.protection)
+        if "threshold" not in protection and _LIMIT.search(
+                _BACKTICK.sub(" ", _BACKTICK_NUMBER.sub(r"\1", blank_comments(span.text, " ")))):
+            protection += ("threshold",)
         claims.append(Claim(
             id=span.id, text=span.text.strip(), heading=" > ".join(span.heading_path), keywords=keywords,
             commands=tuple(k for k in keys if not _is_path(k)),
-            paths=tuple(k for k in keys if _is_path(k)), protection=tuple(span.protection),
+            paths=tuple(k for k in keys if _is_path(k)), protection=protection,
         ))
     return claims
 
@@ -260,17 +274,21 @@ def _masked_line(line: str, quote: str) -> tuple[str, str]:
     return "".join(pieces) + line[pos:], quote
 
 
-def _heredoc_words(line: str, quote: str) -> tuple[list[tuple[str, bool]], str]:
-    """The heredocs ``line`` opens, as (WORD, whether ``<<-`` strips tabs), and the quote open at its end. ``quote`` is
-    the one an earlier line left open, so it still hides a ``<<`` here. A ``<<`` inside quotes, in a comment or in
-    arithmetic is text and opens none."""
-    masked, quote = _masked_line(line, quote)
-    opened_words = []
-    for opened in _HEREDOC_OPEN.finditer(_blank_arithmetic(masked)):
+def _heredoc_words(line: str, quote: str, scopes: str = "", prior: str = "") -> tuple[list[tuple[str, bool]], str, str]:
+    """The heredocs ``line`` opens, as (WORD, whether ``<<-`` strips tabs), and the quote and the scopes open at its end. ``quote`` is
+    the one an earlier line left open, and ``scopes`` the stack of quotes, ``$(`` and ``case`` of the lines kept.
+    ``prior`` is the line before, with its newline, when a backslash continues it into ``line``: a ``case`` here is read after it.
+    A ``<<`` inside quotes, in a comment, in arithmetic or in a quote of a substitution is text and opens none."""
+    _, quote = _masked_line(line, quote)
+    shift = len(prior)
+    text, read, opened_words = prior + line + "\n", shift, []
+    for opened in _HEREDOC_OPEN.finditer(_blank_arithmetic(line)):  # the stack, not the line's mask, decides: a ``<<`` in a quoted ``$(`` is live
         word = _HEREDOC_WORD.match(line, opened.end())
-        if word:
+        scopes, read = quote_after(text, read, shift + opened.start(), scopes)
+        if word and read <= shift + opened.start() and not quote_inert(scopes):
             opened_words.append((_dequote(word.group(2)), word.group(1) == "-"))
-    return opened_words, quote
+            read = max(read, shift + word.end())
+    return opened_words, quote, quote_after(text, read, len(text) - 1, scopes)[0]  # before the newline: a ``#`` on top of the stack is a comment still open at the line's end
 
 
 def _without_heredoc_bodies(command: str) -> str:
@@ -280,17 +298,21 @@ def _without_heredoc_bodies(command: str) -> str:
         return command
     out: list[str] = []
     pending: list[tuple[str, bool]] = []  # the WORDs of the bodies still to skip, in order
-    quote = ""  # the quote the kept lines so far leave open
+    quote, scopes, prior = "", "", ""  # the quote the kept lines so far leave open, the stack of quotes and substitutions, and the kept line a backslash continues
     for line in command.split("\n"):
         if pending:
             name, strip_tabs = pending[0]
             # a plain ``<<`` closes only on a WORD alone; ``<<-`` also on one indented with tabs
             if (line.lstrip("\t") if strip_tabs else line) == name:
                 pending.pop(0)
+            prior = ""
             continue
         out.append(line)
-        opened, quote = _heredoc_words(line, quote)
+        opened, quote, scopes = _heredoc_words(line, quote, scopes, prior)
         pending.extend(opened)
+        commented, scopes = scopes[-1:] == "#", scopes.removesuffix("#")
+        continued = (len(line) - len(line.rstrip("\\"))) % 2 and not commented  # a comment's backslash continues nothing
+        prior = (prior if not line.strip(" \t\\") else "") + line + "\n" if continued else ""  # a line of only blanks and backslashes keeps the lines before it, a command word is looked for back through them
     return "\n".join(out)
 
 
@@ -466,7 +488,7 @@ def _key_words(key: str) -> tuple[str, ...]:
 _DESCRIPTOR = re.compile(r"(?<![^\s;&|()])\d+(?=[<>])")
 
 
-def _command_words(command: str) -> tuple[tuple[str, ...], ...]:
+def command_words(command: str) -> tuple[tuple[str, ...], ...]:
     """Each simple command of a shell line as its words, wrappers stripped and redirections left out. A quoted
     operator-like word (``'>x'``) is an argument: words are unmasked only after the redirections are taken out."""
     return tuple(tuple(w.translate(_FROM_MASK) for w in shell.strip_wrappers(
@@ -480,7 +502,7 @@ def _invokes(key: str, commands: tuple[tuple[str, ...], ...]) -> bool:
     ``#`` comment that names it does not count. The key and the command are read the same way, so a quoted
     argument with a space is one word on both sides. The key ends where its last word ends: ``make ci-local``
     does not run ``make ci-local.debug``, while a redirection after it (``make ci-local>log``) still runs it.
-    ``commands`` is the command's ``_command_words``."""
+    ``commands`` is the command's ``command_words``."""
     words = _key_words(key)
     if not words:
         return False
@@ -528,7 +550,7 @@ class _Read:
 
     @functools.cached_property
     def commands(self) -> tuple[tuple[str, ...], ...]:
-        return _command_words(self.event.command) if self.event.kind == "tool" else ()
+        return command_words(self.event.command) if self.event.kind == "tool" else ()
 
 
 def _triggers(claim: Claim, read: _Read) -> bool:

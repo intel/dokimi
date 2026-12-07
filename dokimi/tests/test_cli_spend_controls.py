@@ -23,22 +23,23 @@ assert _spec and _spec.loader
 scs = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(scs)
 
-# Paid leaves with no cap flag yet. Reason for all: the cost is not metered per invocation.
+# Paid leaves with no cap flag yet: the cost is not metered per invocation.
+# Delivery scan records usage after each paid call.
 UNCAPPED = frozenset(
     """
+agent run
 answers generate
 arms matrix-run
 arms run
 benchmark batch
 benchmark run
 catalog trigger-probe
+delivery scan
 eval judge agreement
 eval judge validate
 eval judge wording
-eval questions analyze
 eval questions generate
 eval questions refine
-eval questions review
 eval redteam
 eval score checklist
 eval score pairwise

@@ -17,14 +17,18 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from collections.abc import Callable
+from functools import cache
 from pathlib import Path
 
+from dokimi.cli_model_ref import add_model_flag
 from dokimi.commands.catalog_scan import (
-    ROW_STATES, fail_on_reason, fails_on_finding, is_plain_markdown, listing_failed, listing_total, not_checked, row_ignore,
+    ROW_STATES, fail_on_reason, fails_on_finding, is_plain_markdown, listing_failed, listing_message, listing_tally, not_checked, row_ignore,
     ok_text, plain_note, print_skill_row, skill_row, skipped_note, unrestricted_and_risky,
 )
 from dokimi.external.catalog_rates import RateTally, text_lines
-from dokimi.utils import InputError
+from dokimi.llm import ANSWER_PROVIDERS, PROVIDER_ALIASES, is_litellm_route
+from dokimi.files import InputError
 
 
 def _print_strict_reasons(rows: list, strict: bool) -> None:
@@ -103,8 +107,9 @@ def _scan_skills(args: argparse.Namespace, root: Path, report: dict, as_json: bo
         for line in text_lines(report["rates"]):
             print(line)
         print()
-    report["listing"] = {"chars": listing_total(report["skills"])}
-    failed = listing_failed(args, report, as_json) or failed  # before the granularity section: after the counts
+    total = listing_tally(report["skills"])
+    report["listing"] = {"chars": total.total()}
+    failed = listing_failed(args, report, as_json, total) or failed  # before the granularity section: after the counts
     _granularity_section(skills, reviews, root, report, as_json)
     return failed, len(skills)
 
@@ -340,7 +345,8 @@ def _emit_check(args: argparse.Namespace, report: dict, failed: bool) -> None:
         bad = bool(row["error"]) or any(f["code"] == "unreadable" for f in row["findings"]) or (
             fails_on_finding(row, fail_on)) or (
             args.strict and (row["state"] == "error" or unrestricted_and_risky(row)))
-        findings = [cli_output.finding(f["level"], f["code"], f["message"], file, script=f.get("script")) for f in row["findings"]]
+        findings = [cli_output.finding(f["level"], f["code"], f["message"], file, f.get("line"),
+                                      script=f.get("script"), path=f.get("path"), sparse=True) for f in row["findings"]]
         if row["error"]:
             findings.insert(0, cli_output.finding("error", "load-error", str(row["error"]), file))
         subjects.append({"subject": row["name"], "verdict": "fail" if bad else "pass", "findings": findings})
@@ -353,7 +359,7 @@ def _emit_check(args: argparse.Namespace, report: dict, failed: bool) -> None:
     if listing.get("over_budget") and "listing-over-budget" not in (args.ignore or ()):
         # The cap is on the whole listing, not on one skill: its own subject, so the warning and, with --strict, the
         # failure have a name (#966).
-        message = f"the skill listing is {listing['chars']} characters, over the --listing-budget of {listing['budget']}"
+        message = listing_message(listing)
         subjects.append({"subject": "catalog:listing", "verdict": "fail" if args.strict or "listing-over-budget" in (args.fail_on or ()) else "pass",
                          "findings": [cli_output.finding("warn", "listing-over-budget", message, None)]})
     counts = {state: sum(r["state"] == state for r in report["skills"]) for state in ROW_STATES}
@@ -382,7 +388,7 @@ def _write_trigger_set(args: argparse.Namespace, queries, catalog_root: Path) ->
             # External tools' formats: no schema of ours to hold them to.
             payload = (ts.to_reach(queries, catalog_id=str(catalog_root)) if args.format == "reach"
                        else ts.to_skill_creator(queries, args.target))
-            Path(args.out).write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+            Path(args.out).write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8", errors="replace")
     except ArtifactValidationError as exc:  # the path was writable; the payload failed the schema
         raise InputError(f"questions set rejected: {exc}") from exc
     except (OSError, ValueError) as exc:  # unwritable --out: a directory, a file as parent, no permission, empty path (pathlib ValueError)
@@ -396,6 +402,35 @@ def _discover_catalog_skills(catalog_root: Path) -> list:
         return discover_skills(catalog_root)
     except (OSError, ValueError, RecursionError) as exc:  # unreadable, non-UTF-8, bad frontmatter or nesting too deep
         raise InputError(f"--catalog {catalog_root}: {exc}") from exc
+
+
+def _trigger_rewrite_model(model: str, provider: str, *, named: bool) -> tuple[str, str]:
+    """Resolve external providers after input validation, without importing LiteLLM at parse time."""
+    prefix, slash, name = model.partition("/")
+    if not named and slash and is_litellm_route(prefix):
+        if not name.strip():
+            raise InputError(f"--model {prefix}/ has no model: pass --model {prefix}/<MODEL>")
+        # LiteLLM needs its provider prefix on model names that already contain a slash.
+        return (model if "/" in name else name), prefix
+    return model, provider
+
+
+def _trigger_rewriter(args: argparse.Namespace, prompt: str) -> Callable[[str], str] | None:
+    if not args.rewrite:
+        return None
+    if not args.model:
+        raise InputError("--rewrite needs --model")
+    from dokimi.llm import llm_call
+
+    @cache
+    def rewrite_model() -> tuple[str, str]:
+        return _trigger_rewrite_model(args.model, args.provider, named=args.rewrite_provider_named)
+
+    def rewrite(text: str) -> str:
+        model, provider = rewrite_model()
+        return llm_call(prompt + text, model=model, provider=provider)
+
+    return rewrite
 
 
 def cmd_catalog_trigger_set(args: argparse.Namespace) -> None:
@@ -423,18 +458,11 @@ def cmd_catalog_trigger_set(args: argparse.Namespace) -> None:
     specs = list(args.questions or []) + [
         None if args.format == "questions" else spec for spec in (args.trigger_set or [])]
 
-    rewrite = None
-    if args.rewrite:
-        if not args.model:
-            raise InputError("--rewrite needs --model")
-        from dokimi.llm import llm_call
-
-        def rewrite(text: str) -> str:
-            return llm_call(ts.REWRITE_PROMPT + text, model=args.model, provider=args.provider)
+    rewrite = _trigger_rewriter(args, ts.REWRITE_PROMPT)
 
     try:
         queries = ts.build_trigger_set(sources, catalog, rewrite=rewrite, specs=specs)
-    except ts.TriggerSetInputError as exc:
+    except (ts.TriggerSetInputError, InputError) as exc:
         raise InputError(str(exc)) from exc
     except ValueError as exc:
         # A --rewrite that returned nothing: a runtime failure, not a bad invocation.
@@ -469,7 +497,10 @@ def cmd_catalog_formats(args: argparse.Namespace) -> None:
     root = Path(args.root)
     if not root.is_dir():
         raise InputError(f"--root is not a directory: {root}")
-    packages = formats.detect_skill_packages(root)
+    try:
+        packages = formats.detect_skill_packages(root)
+    except OSError as exc:  # a directory that cannot be listed: the table would miss its packages
+        raise InputError(f"--root: {exc}") from exc
     summary = formats.summarize(packages)
     if args.json:
         from dokimi import cli_output
@@ -489,7 +520,7 @@ def cmd_catalog_formats(args: argparse.Namespace) -> None:
 
 def _question_sources(specs: list) -> list:
     """Each ``--questions PATH=LABEL`` as a (questions, rule) source."""
-    from dokimi.utils import read_json_input
+    from dokimi.files import read_json_input
 
     sources = []
     for spec in specs:
@@ -512,7 +543,7 @@ def _trigger_set_sources(specs: list, catalog) -> list:
     any other source. TARGET names the skill a skill-creator set was written for.
     """
     from dokimi.external import trigger_set as ts
-    from dokimi.utils import read_json_input
+    from dokimi.files import read_json_input
 
     names = {s.name for s in catalog}
     out = []
@@ -598,6 +629,9 @@ def register(sub, positive_int, eval_sub) -> None:
     from dokimi.commands.routing_compare import add_routing_compare
 
     add_routing_compare(catalog_sub)  # catalog routing-compare: two saved runs (#710)
+    from dokimi.commands.repair_receipt import add_repair_receipt
+
+    add_repair_receipt(catalog_sub)  # catalog repair-receipt: two saved scans (#960)
 
     from dokimi.commands import catalog_novelty
 
@@ -621,7 +655,8 @@ def register(sub, positive_int, eval_sub) -> None:
     from dokimi import cli_flags
 
     scan_p = catalog_sub.add_parser(
-        "check", help="Report which skills/tasks under --root load cleanly"
+        "check", help="Report which skills/tasks under --root load cleanly",
+        description="Check skills and tasks under --root [free].",
     )
     scan_p.add_argument("--root", required=True, help="Local checkout to scan")
     scan_p.add_argument(
@@ -742,8 +777,12 @@ def register(sub, positive_int, eval_sub) -> None:
     ts_p.add_argument("--target", help="Target skill for --format skill-creator")
     ts_p.add_argument("--rewrite", action="store_true",
                       help="Rewrite each question into first-person user voice (model sees only the question)")
-    ts_p.add_argument("--model", help="Model for --rewrite")
-    ts_p.add_argument("--provider", default="openai", help="Provider for --rewrite (default: openai)")
+    add_model_flag(
+        ts_p, "--model", dest="model", provider_dest="provider",
+        providers=(*ANSWER_PROVIDERS, *PROVIDER_ALIASES), named_dest="rewrite_provider_named",
+        default_model=None, default_provider="openai",
+        help="Model for --rewrite (PROVIDER/MODEL or MODEL; default provider openai)",
+    )
     cli_flags.add(ts_p, "fail_on", "--fail-on", choices=("warn",), default=None,
                   help="warn: exit 1 if any query names a skill, keeps exam framing, or has an unresolved @field label")
     ts_p.add_argument("--out", required=True, help="Output JSON path")

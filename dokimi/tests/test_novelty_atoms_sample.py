@@ -22,7 +22,7 @@ from dokimi.novelty.atoms import (
 from dokimi.novelty.client import LLMClient
 from dokimi.novelty.spans import segment
 from dokimi.novelty.tiers import resolve_settings
-from dokimi.utils import InputError
+from dokimi.files import InputError
 from tests import test_novelty_cli as novelty_cli
 from tests.cli_paths import novelty_argv
 from tests.test_novelty_analyze import _scripted
@@ -447,7 +447,10 @@ def test_view_and_probe_warn_on_an_older_capped_atoms_file(
     if before_371:
         _as_written_before_371(atoms_json, saved)
     novelty_json = tmp_path / "novelty.json"
-    save_artifact("novelty", novelty_cli._minimal_artifact(), novelty_json)
+    artifact = novelty_cli._minimal_artifact()
+    # `view` refuses atoms of another revision (#1305): the artifact is of the text the atoms came from.
+    artifact["artifact"]["ref_digest"] = json.loads(atoms_json.read_text(encoding="utf-8"))["bundle"]["measured_digest"]
+    save_artifact("novelty", artifact, novelty_json)
     warning = f"WARNING: {atoms_json} {OLD_CAPPED_WARNING}"
     capsys.readouterr()
     _cli(monkeypatch, "view", "--novelty", str(novelty_json), "--atoms", str(atoms_json),

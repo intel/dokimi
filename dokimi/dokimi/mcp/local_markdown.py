@@ -7,16 +7,17 @@ import logging
 from pathlib import Path
 from typing import List, Dict, Any
 
-from . import MCPClient, MCPConnectionError
+from . import MCPConnectionError
+from .file_doc import _FileDocClient
 from .utils import strip_html, score_chunk
 
 logger = logging.getLogger(__name__)
 
 # Supported doc file extensions
-_DOC_EXTENSIONS = {".md", ".rst", ".html", ".htm", ".txt"}
+_DOC_EXTENSIONS = frozenset({".md", ".rst", ".html", ".htm", ".txt"})
 
 
-class LocalMarkdownClient(MCPClient):
+class LocalMarkdownClient(_FileDocClient):
     """
     Documentation client that reads from a local directory.
 
@@ -29,27 +30,13 @@ class LocalMarkdownClient(MCPClient):
         docs = client.get_library_docs("local:/path/to/docs", "parallel_for")
     """
 
-    def __init__(
-        self,
-        path: Path,
-        encoding: str = "utf-8",
-        max_file_size_kb: int = 512,
-    ):
-        """
-        Args:
-            path: Root directory (or single file) containing documentation.
-            encoding: Text encoding to use when reading files.
-            max_file_size_kb: Skip files larger than this (avoids OOM on huge HTML).
-        """
-        self.path = Path(path)
-        self.encoding = encoding
-        self.max_file_size_bytes = max_file_size_kb * 1024
+    _EXTENSIONS = _DOC_EXTENSIONS
+    _ID_PREFIX = "local"
+    _CAP_SINGLE_FILE = False
+    _SKIP_UNSTATABLE = False
+    _CONNECTION_COUNTS_CAPPED = True
 
     # ── MCPClient interface ────────────────────────────────────────────────
-
-    def resolve_library_id(self, library_name: str) -> str:
-        """Return a canonical ID for this local source."""
-        return f"local:{self.path}"
 
     def get_library_docs(
         self,
@@ -73,6 +60,11 @@ class LocalMarkdownClient(MCPClient):
 
         Returns:
             List of dicts with keys: content, source, file, library_id, query.
+
+        Raises:
+            MCPConnectionError: the path does not exist, or a directory under it (the root
+                included) cannot be listed; the message names that directory. A file that
+                cannot be read is skipped, and a directory with no doc files gives ``[]``.
         """
         if not self.path.exists():
             raise MCPConnectionError(f"LocalMarkdownClient: path does not exist: {self.path}")
@@ -118,25 +110,7 @@ class LocalMarkdownClient(MCPClient):
         )
         return results
 
-    def check_connection(self) -> bool:
-        """Return True if the path exists and contains at least one doc file."""
-        if not self.path.exists():
-            return False
-        return len(self._collect_files()) > 0
-
     # ── Helpers ───────────────────────────────────────────────────────────
-
-    def _collect_files(self) -> List[Path]:
-        """Recursively collect supported doc files under self.path."""
-        if self.path.is_file():
-            return [self.path] if self.path.suffix.lower() in _DOC_EXTENSIONS else []
-
-        files = []
-        for fp in self.path.rglob("*"):
-            if fp.is_file() and fp.suffix.lower() in _DOC_EXTENSIONS:
-                if fp.stat().st_size <= self.max_file_size_bytes:
-                    files.append(fp)
-        return files
 
     def _read_file(self, fp: Path, char_limit: int) -> str:
         """Read a file and return cleaned text, truncated to char_limit."""

@@ -54,6 +54,7 @@ Code that spawns takes a ``runner`` argument defaulting to :func:`run`.
 
 from __future__ import annotations
 
+from . import process_hooks
 from .process_io import (
     PipeReader,
     PipeReaderOwner,
@@ -303,7 +304,9 @@ def _on_signal(previous: object) -> Callable[[int, object], None]:
         if getattr(_spawning, "active", False):  # the new child is not in _live yet: kill it once it is
             _spawning.deferred.append((handler, signum, frame))
             return
+        process_hooks.notify(signum)  # before the kills: a killed child's caller then knows of the signal
         kill_children()
+        process_hooks.run(signum)  # a hook may raise, as a run directory does to record its stop
         if callable(previous):
             previous(signum, frame)
             with _live_lock:  # the earlier handler let the process go on: so may run()
@@ -667,6 +670,12 @@ GIT_TIMEOUT_SEC = 300.0
 GIT_ENV = Env.inherit({"GIT_TERMINAL_PROMPT": "0"})
 #: Git variables that name a repository outright: an inherited one redirects every git call.
 GIT_REPO_OVERRIDES = frozenset({"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"})
+
+
+def git_env_unpinned(*, extra: Mapping[str, str] | None = None) -> Env:
+    """:data:`GIT_ENV` without the :data:`GIT_REPO_OVERRIDES`, for a git call that names its repository
+    itself (``-C``): an inherited ``GIT_DIR`` must not point that call at another repository."""
+    return Env.only([k for k in os.environ if k not in GIT_REPO_OVERRIDES], {**(extra or {}), **GIT_ENV.set})
 
 
 def git(*args: str, cwd: str | os.PathLike[str] | None = None, timeout: float = GIT_TIMEOUT_SEC,

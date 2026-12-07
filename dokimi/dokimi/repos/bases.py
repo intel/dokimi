@@ -20,7 +20,7 @@ from typing import Any, Callable
 
 from dokimi import process
 
-from .manifest import RepoCheckReport, RepoManifest, match_glob
+from .manifest import RepoCheckReport, RepoManifest, match_glob, unreadable_guidance
 from .overlays import overlay_of
 from .source import GitTree, RepoTree, SourceError, isolated_git_env
 
@@ -102,6 +102,13 @@ def setup_writes_guidance(tree: RepoTree, manifest: RepoManifest, patches: tuple
     return False
 
 
+def _unreadable_at_base(base_tree: RepoTree, found: list[str], base: str) -> list[str]:
+    """A warning for each guidance match at a base that is no file to read (#1304); bases are checked once,
+    so it names the base, not the tasks sharing it."""
+    whys = {m: unreadable_guidance(base_tree, m) for m in found}
+    return [f"guidance file not scanned at base {base!r}: {m}: {why}" for m, why in whys.items() if why]
+
+
 def check_bases(report: RepoCheckReport, open_base: Callable[[str], RepoTree],
                 unmatched_at_eval_tree: list[str], tree: RepoTree) -> None:
     """Resolve each distinct task base and record what the guidance globs match there; ``tree`` holds the tasks."""
@@ -127,6 +134,7 @@ def check_bases(report: RepoCheckReport, open_base: Callable[[str], RepoTree],
                 matched_somewhere.add(pattern)
             found.extend(m for m in matched if m not in found)
         by_base[task.base] = found
+        report.warnings.extend(_unreadable_at_base(base_tree, found, task.base))
         if any(overlay_of(f) is not None and not manifest.in_eval_dir(f) for f in files):
             overlaid.add(task.base)  # guidance:none removes it and guidance:overlay keeps it, globs or not
         problem = tree_mcp_error(base_tree)

@@ -74,7 +74,7 @@ Return ONLY JSON:
 """
 
 def _prompt_version(system: str, prompt: str) -> str:
-    return "sha256:" + hashlib.sha256((system + "\0" + prompt).encode("utf-8")).hexdigest()
+    return "sha256:" + hashlib.sha256((system + "\0" + prompt).encode("utf-8", errors="surrogatepass")).hexdigest()
 
 
 def prompt_version() -> str:
@@ -177,6 +177,7 @@ def build_need_graph(name: str, description: str, *, client: LLMClient, strict: 
             ),
             system=_GRAPH_SYSTEM,
             usable=_has_a_node,
+            strict=False,
         )
     except Exception:
         if strict:

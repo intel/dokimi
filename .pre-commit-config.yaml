@@ -18,7 +18,7 @@
 # `unparseable`, `ttest`, `ans`, deliberate misspellings).
 repos:
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: ef6cf06c079dd6b299dfc720b0f14400c9d168e1  # frozen: v0.17.5
+    rev: 9026c9127e153371d7a78dfcb0c45ae2046a3d10  # frozen: v0.17.6
     hooks:
       # Lint only, like the CI job. Ruff reads dokimi/pyproject.toml, the closest
       # config to each file, so extend-exclude and per-file-target-version
@@ -45,7 +45,7 @@ repos:
         exclude: ^dokimi/docs/reference/cli-interface\.json$
 
   - repo: https://github.com/zizmorcore/zizmor-pre-commit
-    rev: 06a39750ec31860bb44f2acf67182c40016cd1e7  # frozen: v1.32.0
+    rev: 0eb9e4a60caf04df64b499ed1e8bef55f4440eae  # frozen: v1.33.0
     hooks:
       # The static job's zizmor step: the same command and scope (workflows and the composite actions).
       - id: zizmor

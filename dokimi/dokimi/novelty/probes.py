@@ -37,9 +37,9 @@ import re
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 
-from dokimi.utils import InputError
+from dokimi.files import InputError
 from .atoms import Atom
-from .client import LLMClient, SpendCapReached
+from .client import LLMClient, OutputTruncated, SpendCapReached, accepting
 from .routing_stop import stop_if_run_wide
 
 PROBE_KINDS = ("direct", "paraphrase", "reversal")
@@ -129,6 +129,17 @@ _CANCELLING_SKIP = re.compile(
 # explicit denial, so it still counts.
 _LEADING_NEGATIVE = re.compile(
     r"^\s*(?:isn't|aren't|doesn't|don't|didn't|can't|won't|wasn't|weren't|shouldn't)\b",
+    re.I,
+)
+# A spelled-out negation source ("Do not ...", "Never ...") keeps a candidate's imperative
+# "Don't <verb>" (#1232), not a frame such as "Don't you ...?" or "Isn't it true that".
+_LEADING_SPELLED_NEGATION = re.compile(
+    r"^\s*(?:(?:do|does|did|can|will|must|should|may)\s+not|cannot|never)\b",
+    re.I,
+)
+_LEADING_IMPERATIVE_DONT = re.compile(
+    r"^\s*don't\s+(?:(?:ever|always|just|still|also|even|really|actually|simply|again)\s+)*"
+    r"(?!(?:it|they|you|we|i|he|she|that|this|these|those|there|the|a|an)\b)(?P<verb>[\w'-]+)",
     re.I,
 )
 # A trailing tag ("..., doesn't it?") is question phrasing too, not a negation of the claim.
@@ -221,6 +232,9 @@ class ProbeSet:
     #: ``{kind: {generated, kept, rejected, reasons: {reason: n}, rejected_examples: [...]}}``;
     #: at most :data:`MAX_REJECTED_EXAMPLES` examples, while ``reasons`` counts every one.
     fidelity: dict[str, dict] = field(default_factory=dict)
+    #: One ``Type: message`` per wording call that failed (an error, not a malformed reply); its
+    #: atoms count as rejected wordings in ``fidelity``.
+    failed_calls: list[str] = field(default_factory=list)
 
     def malformed_rate(self, kind: str | None = None) -> float:
         """Share of generated wordings rejected, over one kind or all of them."""
@@ -417,8 +431,10 @@ def _claim_negations(text: str, source: str) -> tuple[int, frozenset[str]]:
     """How many negations ``text``'s claim carries, and which of ``source``'s words they hit.
 
     In a question, a trailing tag ("..., doesn't it?") is question phrasing and is never counted,
-    and neither is a leading negative auxiliary, unless ``source`` itself opens with one
-    (then both sides keep it); a statement keeps its leading "Don't". A negation's
+    and neither is a leading negative auxiliary, unless ``source`` itself opens with a negation,
+    contracted ("Don't") or spelled out ("Do not", "Does not", "Never", "Cannot"; then both
+    sides keep it, a candidate's only when it is an imperative "Don't <verb>" with a verb of the
+    source, not a frame such as "Isn't it true that" or "Don't applications ...?"); a statement keeps its leading "Don't". A negation's
     target is the first content word after it; only targets that are words of ``source``
     are kept, so a negation that moved onto another of the source's words ("computed with
     BLAKE3, not over contents" to "over contents, NOT with BLAKE3") can be told apart from
@@ -427,6 +443,11 @@ def _claim_negations(text: str, source: str) -> tuple[int, frozenset[str]]:
     claim = text
     if _is_question(text):
         keep_leading = bool(_LEADING_NEGATIVE.search(source))
+        imperative = _LEADING_IMPERATIVE_DONT.search(text)
+        if not keep_leading and imperative and _LEADING_SPELLED_NEGATION.search(source):
+            # The word after "Don't" must be one of the source's: "Don't applications store ...?"
+            # has a noun subject there, so its "Don't" is question phrasing.
+            keep_leading = _stems(imperative.group("verb")) <= _stems(source)
         claim = _TRAILING_TAG.sub("?", text, count=1)
         if not keep_leading:
             claim = _LEADING_NEGATIVE.sub(" ", claim, count=1)
@@ -530,7 +551,8 @@ def build_probe_set(
         return False
 
     if paraphrases:
-        for chunk, worded in _worded(client, _PARAPHRASE_PROMPT, atoms, batch, "question"):
+        for chunk, worded in _worded(client, _PARAPHRASE_PROMPT, atoms, batch, "question",
+                                   built.failed_calls):
             for atom, question in zip(chunk, worded, strict=False):
                 reasons = check_wording(
                     "paraphrase", source=atom.question, candidate=question,
@@ -541,7 +563,8 @@ def build_probe_set(
                                         question=question.strip(), expected=atom.answer,
                                         grading=atom_grading(atom)))
     if reversals:
-        for chunk, worded in _worded(client, _REVERSAL_PROMPT, atoms, batch, "statement"):
+        for chunk, worded in _worded(client, _REVERSAL_PROMPT, atoms, batch, "statement",
+                                   built.failed_calls):
             for atom, question in zip(chunk, worded, strict=False):
                 reasons = check_wording(
                     "reversal", source=atom.statement, candidate=question,
@@ -592,7 +615,7 @@ def _chunks(items: list, size: int) -> list[list]:
     return [items[i:i + size] for i in range(0, len(items), size)]
 
 
-def _generate(client: LLMClient, template: str, lines: list[str]) -> list[str]:
+def _generate(client: LLMClient, template: str, lines: list[str], failed: list[str]) -> list[str]:
     """One wording per input line, aligned by position.
 
     The result always has ``len(lines)`` entries. A failed call, a truncated array or a row
@@ -600,19 +623,33 @@ def _generate(client: LLMClient, template: str, lines: list[str]) -> list[str]:
     rejected wording. That keeps the malformed rate counted per *atom asked for*: a
     generator that produced nothing must not read as a perfect run, and it must not be
     indistinguishable from "no generator was available".
+
+    A call that raised adds its error to ``failed``, whatever its type: the call and the parse of its
+    reply are separate steps, so a transport's ``ValueError`` counts and a reply that did not parse
+    (or was cut at the output ceiling, :class:`OutputTruncated`) does not.
     """
+    from dokimi.llm_json import extract_json_array
+
     numbered = "\n".join(f"{i + 1}. {line}" for i, line in enumerate(lines))
     key = "questions" if "{questions}" in template else "statements"
+    rows: list = []
     try:
-        rows = client.json_array(template.format(**{key: numbered}))
-    except Exception:  # noqa: BLE001 - a failed rewording call leaves the lines unworded
+        reply = client.text(template.format(**{key: numbered}), accept=accepting(extract_json_array))
+    except Exception as exc:  # noqa: BLE001 - a failed rewording call leaves the lines unworded
         stop_if_run_wide()  # raises a permanent stop; any other failure is a chunk of rejected wordings
-        rows = []
+        if not isinstance(exc, OutputTruncated):
+            # mutation-ok[bump-int]: the cut only keeps a long message short
+            failed.append(f"{type(exc).__name__}: {str(exc)[:120]}")
+    else:
+        try:
+            rows = extract_json_array(reply)
+        except ValueError:  # a reply that is no array leaves the lines unworded, and is no failed call
+            pass
     return _aligned(rows, len(lines))
 
 
 def _worded(client: LLMClient, template: str, atoms: list, batch: int,
-            field_name: str) -> Iterator[tuple[list, list[str]]]:
+            field_name: str, failed: list[str]) -> Iterator[tuple[list, list[str]]]:
     """Each chunk of ``atoms`` with its wordings. A call with no price was paid for: its reply's
     wordings are yielded, and the stop is raised once the caller has kept them."""
     from dokimi.llm_json import extract_json_array
@@ -620,7 +657,7 @@ def _worded(client: LLMClient, template: str, atoms: list, batch: int,
     for chunk in _chunks(atoms, batch):
         lines = [getattr(atom, field_name) for atom in chunk]
         try:
-            worded = _generate(client, template, lines)
+            worded = _generate(client, template, lines, failed)
         except SpendCapReached as stop:
             if not stop.reply:
                 raise

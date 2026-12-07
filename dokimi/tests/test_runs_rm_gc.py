@@ -68,7 +68,9 @@ def _run(monkeypatch, capsys, *argv: str):
 
 
 def _left(results: Path) -> list[str]:
-    return sorted(p.relative_to(results).as_posix() for p in results.rglob("*") if p.is_file())
+    """The files under the root bar the baselines' store, whose lock gc --keep-baselines takes."""
+    return sorted(p.relative_to(results).as_posix() for p in results.rglob("*")
+                  if p.is_file() and p.relative_to(results).parts[0] != ".baselines")
 
 
 # rm
@@ -392,6 +394,30 @@ def test_gc_keep_baselines_refuses_a_manifest_link_to_nothing(root, monkeypatch,
     assert _left(root) == before
 
 
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="a FIFO is a POSIX file")
+@pytest.mark.parametrize("fifo, message", [
+    ("manifest.json", "baselines/eval/manifest.json: not a regular file, so the runs the baselines "
+                      "hold are not known"),
+    ("gone.json", "baseline gone: baselines/eval/gone.json: cannot read: not a regular file, so the "
+                  "run it holds is not known"),
+])
+def test_gc_keep_baselines_refuses_a_fifo_manifest_or_copy_without_opening_it(
+        root, monkeypatch, capsys, fifo, message):
+    # docs/runs.md, --keep-baselines: what cannot be read exits 2; a FIFO would block gc under the lock
+    eval_dir = Path("baselines/eval")
+    eval_dir.mkdir(parents=True)
+    (eval_dir / "manifest.json").write_text(json.dumps(
+        {"baselines": [{"name": "gone", "path": "baselines/eval/gone.json"}]}), encoding="utf-8")
+    (eval_dir / fifo).unlink(missing_ok=True)
+    os.mkfifo(eval_dir / fifo)
+    before = _left(root)
+
+    code, _, err = _run(monkeypatch, capsys, "gc", "--older-than", "30d", "--keep-baselines")
+
+    assert (code, err) == (2, f"Error: {message}\n")
+    assert _left(root) == before
+
+
 def test_gc_keep_baselines_refuses_when_a_baseline_copy_cannot_be_read(root, monkeypatch, capsys):
     manifest = Path("baselines/eval/manifest.json")
     manifest.parent.mkdir(parents=True)
@@ -405,6 +431,33 @@ def test_gc_keep_baselines_refuses_when_a_baseline_copy_cannot_be_read(root, mon
     assert "baseline gone: baselines/eval/gone.json: cannot read" in err
     assert "so the run it holds is not known" in err
     assert _left(root) == before
+
+
+@pytest.mark.parametrize("text", ["[]", "null", '"x"', "3"])
+def test_gc_keep_baselines_refuses_a_baseline_copy_that_is_not_an_object(root, monkeypatch, capsys, text):
+    """#1332: a copy that parses but is no object names no run, so gc exits 2 (docs/runs.md)."""
+    monkeypatch.setattr("sys.argv", ["dokimi", "baseline", "save", "--from-eval",
+                                     "results/r1/eval/onetbb.json", "--name", "main"])
+    cli.main()
+    capsys.readouterr()
+    Path("baselines/eval/main.json").write_text(text + "\n", encoding="utf-8")
+    before = _left(root)
+
+    code, _, err = _run(monkeypatch, capsys, "gc", "--older-than", "30d", "--keep-baselines",
+                        "--dry-run")
+
+    assert code == 2
+    assert "baseline main: baselines/eval/main.json: not a JSON object" in err
+    assert "so the run it holds is not known" in err
+    assert _left(root) == before
+
+
+def test_runs_guide_does_not_say_generated_questions_have_no_subject():
+    """#1332: `questions generate` saves `product`, so `runs list` shows it as the subject."""
+    text = " ".join((Path(__file__).resolve().parent.parent / "docs" / "runs.md")
+                    .read_text(encoding="utf-8").split())
+
+    assert "a questions set from `questions generate`" not in text
 
 
 @pytest.mark.parametrize("age", ["30", "4w", "-1d", "1.5d", "d"])

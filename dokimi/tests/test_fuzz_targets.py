@@ -18,6 +18,7 @@ sys.path.insert(0, str(FUZZ))
 from targets import NAMES, TARGETS, decode, run  # noqa: E402
 
 from dokimi.llm_json import extract_json_object  # noqa: E402
+from tests import deep_yaml  # noqa: E402
 
 SEEDS = sorted((FUZZ / "corpus").iterdir())
 
@@ -139,7 +140,7 @@ def test_a_date_that_is_not_real_is_invalid_frontmatter() -> None:
     # and the strict one raises the YAML error its docstring names.
     import yaml
 
-    from dokimi.utils import parse_frontmatter, parse_frontmatter_strict
+    from dokimi.frontmatter import parse_frontmatter, parse_frontmatter_strict
 
     text = "---\ndate: 2026-02-30\n---\nbody"
     assert parse_frontmatter(text) == ({}, "body")
@@ -149,7 +150,7 @@ def test_a_date_that_is_not_real_is_invalid_frontmatter() -> None:
 
 def test_the_frontmatter_target_holds_deep_nesting_to_its_contract() -> None:  # test-quality: ok the target asserts its contract
     # Both parsers read nesting past the recursion limit as invalid frontmatter, so the target skips no RecursionError.
-    TARGETS["frontmatter"]("---\nx: " + "[" * 100000 + "\n---\nbody")
+    TARGETS["frontmatter"]("---\nx: " + deep_yaml.OPEN + "\n---\nbody")
 
 
 @pytest.mark.parametrize(
@@ -165,7 +166,7 @@ def test_a_malformed_tagged_scalar_is_invalid_frontmatter(text: str) -> None:
     # Lenient readers return no metadata; strict ones raise the YAML error the docstring names.
     import yaml
 
-    from dokimi.utils import parse_frontmatter, parse_frontmatter_strict
+    from dokimi.frontmatter import parse_frontmatter, parse_frontmatter_strict
 
     meta, body = parse_frontmatter(text)
     assert meta == {}

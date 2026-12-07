@@ -93,8 +93,7 @@
               "level",
               "code",
               "message",
-              "file",
-              "line"
+              "file"
             ],
             "additionalProperties": false,
             "properties": {
@@ -122,6 +121,11 @@
                   "null"
                 ],
                 "minimum": 1
+              },
+              "path": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Only on a finding about a file other than the SKILL.md in `file`: its path relative to the skill directory, with `/` separators. `line` then counts lines in `path` (#942)."
               },
               "script": {
                 "type": "string",
@@ -267,9 +271,14 @@
         "dokimi_version": {
           "type": "string",
           "minLength": 1
+        },
+        "dokimi_commit": {
+          "type": ["string", "null"],
+          "pattern": "^[0-9a-f]{40}(?![\\s\\S])",
+          "description": "The commit of the dokimi that printed this document (dokimi.dokimi_commit); null when none is known, as for an install from an index. Absent from documents printed before the key."
         }
       },
-      "description": "Leaf-specific headline values; open beyond `dokimi_version`."
+      "description": "Leaf-specific headline values; open beyond `dokimi_version` and `dokimi_commit`."
     },
     "subjects": {
       "type": "array",

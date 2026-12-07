@@ -7,12 +7,13 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 
 def load_view_inputs(novelty_path: str, atoms_path: str):
     """``(artifact, atoms, spans, atoms record)`` from the two files; an unreadable or invalid one raises InputError.
 
+    An atoms file stamped with another revision than the novelty artifact is refused (#1305).
     An older capped atoms file that holds only its sample is said on stderr (#371).
     """
     from dokimi.artifacts import load_artifact
@@ -21,6 +22,14 @@ def load_view_inputs(novelty_path: str, atoms_path: str):
 
     artifact = load_artifact("novelty", Path(novelty_path))
     atoms, spans, saved = load_atoms_record(atoms_path)
+    # docs/skill-novelty.md and J14: saved intermediate output from a different input is refused (#1305).
+    measured = ((saved or {}).get("bundle") or {}).get("measured_digest")
+    wanted = artifact["artifact"].get("ref_digest")
+    if measured and measured != wanted:
+        raise InputError(
+            f"--atoms was extracted from {measured!r}, but --novelty measured "
+            f"{wanted!r}: pass the .atoms.json written beside that novelty.json"
+        )
     warn_capped_sample(saved, atoms_path)
     return artifact, atoms, spans, saved
 
@@ -73,12 +82,6 @@ def load_atom_verdicts(path: str | None, artifact: dict, atoms: list,
                 f"{path} is from another analysis of {ref!r}: its {name} is {mine!r}, but "
                 f"--novelty has {theirs!r}: pass the .atom_verdicts.json written beside that novelty.json"
             )
-    measured = ((saved or {}).get("bundle") or {}).get("measured_digest")
-    if measured and measured != artifact["artifact"].get("ref_digest"):
-        raise InputError(
-            f"--atoms was extracted from {measured!r}, but --novelty measured "
-            f"{artifact['artifact'].get('ref_digest')!r}: pass the .atoms.json written beside that novelty.json"
-        )
     known = {atom.id: atom for atom in atoms}
     foreign = sorted({row["id"] for row in record["atoms"]} - known.keys())
     if foreign:

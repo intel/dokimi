@@ -1,0 +1,3 @@
+### Fixed
+
+- **A `NAME+=value` word before a package call no longer hides the install** — `PATH+=:/opt/bin pip install scipy`, `env X+=1 pip install scipy` and `X+=1 py -m pip install scipy` gave no install choice, because the reader took only a `NAME=value` word as a variable set for the command that follows. They now give the install choice, as the same command with `NAME=value` does, and the probes read the command the same way. The other side of the same fix: `X+=1 exit && pip install scipy` no longer gives an install, since `exit` ends the shell before `pip` runs, as `X=1 exit && pip install scipy` already did. A command with no `+=` word is unchanged.

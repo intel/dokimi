@@ -3,7 +3,7 @@
 
 """personas discover and questions analyze: an unwritable output path is a clean exit, not a traceback."""
 
-from types import SimpleNamespace
+import json
 
 import pytest
 
@@ -54,29 +54,40 @@ def fakes(monkeypatch):
 
 
 @pytest.mark.parametrize("kind", ["under-a-file", "is-a-directory"])
-def test_discover_exits_2_when_the_personas_output_cannot_be_written(tmp_path, capsys, fakes, kind):
+def test_discover_exits_2_when_the_personas_output_cannot_be_written(tmp_path, monkeypatch, capsys, fakes, kind):
     out = _outputs(tmp_path)[kind]
-    args = SimpleNamespace(repo=None, description="d", product="p", output=str(out), count=1,
-                           model="m", provider="x", save_analysis=False, github_token=None,
-                           dry_run=False, max_usd=None)
+    monkeypatch.setattr("sys.argv", ["dokimi", "eval", "personas", "discover", "--product", "p",
+                                     "--description", "d", "--out", str(out)])
     with pytest.raises(SystemExit) as exc:
-        personas_cmd.cmd_personas_discover(args)
+        cli.main()
     assert exc.value.code == 2
-    err = capsys.readouterr().err
-    assert err.startswith("Error: cannot write ") and str(out) in err
+    assert capsys.readouterr().err.startswith(f"Error: cannot write {out}: ")
 
 
-def test_discover_exits_2_when_the_analysis_cannot_be_written(tmp_path, capsys, fakes):
+@pytest.mark.parametrize("extra", [[], ["--json"]], ids=["text", "json"])
+def test_discover_exits_2_when_the_analysis_cannot_be_written(tmp_path, monkeypatch, capsys, fakes, extra):
     blocker = tmp_path / "file"
     blocker.write_text("x", encoding="utf-8")
-    args = SimpleNamespace(repo="o/r", description=None, product="p", output=str(blocker / "out.json"),
-                           count=1, model="m", provider="x", save_analysis=True, github_token="t",
-                           dry_run=False, max_usd=None)
+    out = blocker / "out.json"
+    analysis = blocker / "p_analysis.json"
+
+    def no_call(self, **_):
+        pytest.fail("called the model before saving the requested analysis")
+
+    monkeypatch.setattr(_FakeGenerator, "generate_personas", no_call)
+    monkeypatch.setattr("sys.argv", ["dokimi", "eval", "personas", "discover", "--product", "p",
+                                     "--repo", "o/r", "--save-analysis", "--out", str(out), *extra])
     with pytest.raises(SystemExit) as exc:
-        personas_cmd.cmd_personas_discover(args)
+        cli.main()
     assert exc.value.code == 2
-    err = capsys.readouterr().err
-    assert err.startswith("Error: cannot write ") and "p_analysis.json" in err
+    captured = capsys.readouterr()
+    if extra:
+        doc = json.loads(captured.out)
+        assert doc["error"]["code"] == "input"
+        assert doc["error"]["message"].startswith(f"cannot write {analysis}: ")
+        assert doc["cost"]["calls"] == 0
+    else:
+        assert captured.err.startswith(f"Error: cannot write {analysis}: ")
 
 
 @pytest.mark.parametrize("kind", ["under-a-file", "is-a-directory"])
@@ -108,7 +119,7 @@ def test_analyze_exits_2_when_the_report_cannot_be_written(tmp_path, monkeypatch
     qfile.write_text('["a?"]', encoding="utf-8")
     out = _outputs(tmp_path)[kind]
     monkeypatch.setattr("sys.argv", ["dokimi", "eval", "questions", "analyze", "--questions", str(qfile),
-                                     "--product", "p", "--output", str(out)])
+                                     "--product", "p", "--out", str(out)])
     with pytest.raises(SystemExit) as exc:
         cli.main()
     assert exc.value.code == 2

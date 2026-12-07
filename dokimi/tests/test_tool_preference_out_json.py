@@ -13,10 +13,17 @@ import pytest
 GROUPS = Path(__file__).resolve().parent / "fixtures" / "tool_preference" / "groups.json"
 
 
+def _preference(monkeypatch, out: Path) -> None:
+    from dokimi.cli import main
+
+    monkeypatch.setattr("sys.argv", ["dokimi", "tools", "preference", "--groups", str(GROUPS), "--model", "m",
+                                     "--reps", "1", "--factors", "assertive", "--out", str(out)])
+    main()
+
+
 @pytest.mark.parametrize("blocked", ["file-as-parent", "directory"])
 def test_cli_refuses_an_unwritable_out_json_before_any_call(monkeypatch, tmp_path, capsys, blocked):
     import dokimi.llm as llm
-    from dokimi.cli import build_parser
 
     calls = []
 
@@ -31,10 +38,8 @@ def test_cli_refuses_an_unwritable_out_json_before_any_call(monkeypatch, tmp_pat
     else:
         out = tmp_path / "pref.json"
         out.mkdir()
-    args = build_parser().parse_args(["tools", "preference", "--groups", str(GROUPS), "--model", "m",
-                                      "--reps", "1", "--factors", "assertive", "--out", str(out)])
     with pytest.raises(SystemExit) as exc:
-        args.func(args)
+        _preference(monkeypatch, out)
     assert exc.value.code == 2
     assert calls == []
     err = capsys.readouterr().err
@@ -46,7 +51,6 @@ def test_cli_refuses_an_unwritable_out_json_before_any_call(monkeypatch, tmp_pat
 @pytest.mark.skipif(os.name == "nt", reason="chmod 0444 is not a write block on Windows")
 def test_cli_refuses_a_read_only_out_json_before_any_call(monkeypatch, tmp_path, capsys):
     import dokimi.llm as llm
-    from dokimi.cli import build_parser
 
     calls = []
 
@@ -64,10 +68,8 @@ def test_cli_refuses_a_read_only_out_json_before_any_call(monkeypatch, tmp_path,
     try:
         if os.access(out, os.W_OK):
             pytest.skip("chmod 0444 does not block writes here (for example, running as root)")
-        args = build_parser().parse_args(["tools", "preference", "--groups", str(GROUPS), "--model", "m",
-                                          "--reps", "1", "--factors", "assertive", "--out", str(out)])
         with pytest.raises(SystemExit) as exc:
-            args.func(args)
+            _preference(monkeypatch, out)
         assert exc.value.code == 2
         assert calls == []
         assert f"cannot write {out}: " in capsys.readouterr().err
@@ -103,8 +105,6 @@ def test_out_json_check_accepts_a_read_only_file_in_a_writable_dir(tmp_path):
 
 @pytest.mark.skipif(os.name == "nt", reason="sticky directories are POSIX")
 def test_out_json_check_refuses_a_read_only_file_of_another_user_in_a_sticky_directory(monkeypatch, tmp_path):
-    from dokimi.commands.tools import _check_out_json_writable
-
     out = tmp_path / "pref.json"
     out.write_text("{}", encoding="utf-8")
     out.chmod(0o444)
@@ -114,7 +114,7 @@ def test_out_json_check_refuses_a_read_only_file_of_another_user_in_a_sticky_dir
         if os.access(out, os.W_OK):
             pytest.skip("chmod 0444 does not block writes here (for example, running as root)")
         with pytest.raises(SystemExit) as exc:
-            _check_out_json_writable(str(out))
+            _preference(monkeypatch, out)
         assert exc.value.code == 2
     finally:
         out.chmod(0o644)
@@ -122,7 +122,6 @@ def test_out_json_check_refuses_a_read_only_file_of_another_user_in_a_sticky_dir
 
 def test_out_json_check_refuses_a_read_only_file_where_rename_cannot_replace_it(monkeypatch, tmp_path):
     import dokimi.atomic_write as aw
-    from dokimi.commands.tools import _check_out_json_writable
 
     monkeypatch.setattr(aw, "_RENAME_REPLACES_READ_ONLY", False)  # Windows: os.replace refuses a read-only destination
     out = tmp_path / "pref.json"
@@ -132,7 +131,7 @@ def test_out_json_check_refuses_a_read_only_file_where_rename_cannot_replace_it(
         if os.access(out, os.W_OK):
             pytest.skip("chmod 0444 does not block writes here (for example, running as root)")
         with pytest.raises(SystemExit) as exc:
-            _check_out_json_writable(str(out))
+            _preference(monkeypatch, out)
         assert exc.value.code == 2
     finally:
         out.chmod(0o644)
@@ -157,13 +156,11 @@ def test_out_json_check_leaves_no_file_at_a_dangling_symlink_target(tmp_path):
     assert link.is_symlink()
 
 
-def test_out_json_check_refuses_a_dangling_symlink_into_a_missing_dir(tmp_path, capsys):
-    from dokimi.commands.tools import _check_out_json_writable
-
+def test_out_json_check_refuses_a_dangling_symlink_into_a_missing_dir(tmp_path, capsys, monkeypatch):
     link = tmp_path / "link.json"
     _symlink_or_skip(link, tmp_path / "missing" / "t.json")
     with pytest.raises(SystemExit) as exc:
-        _check_out_json_writable(str(link))
+        _preference(monkeypatch, link)
     assert exc.value.code == 2
     assert "cannot write" in capsys.readouterr().err
 
@@ -187,9 +184,7 @@ def test_out_json_check_accepts_a_writable_file_in_a_read_only_dir(tmp_path):
 
 
 @pytest.mark.skipif(os.name == "nt", reason="chmod 0555 does not make a directory read-only on Windows")
-def test_out_json_check_refuses_a_new_file_in_a_read_only_dir(tmp_path):
-    from dokimi.commands.tools import _check_out_json_writable
-
+def test_out_json_check_refuses_a_new_file_in_a_read_only_dir(tmp_path, monkeypatch):
     ro = tmp_path / "ro"
     ro.mkdir()
     ro.chmod(0o555)
@@ -197,16 +192,14 @@ def test_out_json_check_refuses_a_new_file_in_a_read_only_dir(tmp_path):
         if os.access(ro, os.W_OK):
             pytest.skip("chmod 0555 does not block writes here (for example, running as root)")
         with pytest.raises(SystemExit) as exc:
-            _check_out_json_writable(str(ro / "pref.json"))
+            _preference(monkeypatch, ro / "pref.json")
         assert exc.value.code == 2
     finally:
         ro.chmod(0o755)
 
 
 @pytest.mark.skipif(os.name == "nt", reason="chmod 0555 does not make a directory read-only on Windows")
-def test_out_json_check_probes_the_symlink_target_directory(tmp_path):
-    from dokimi.commands.tools import _check_out_json_writable
-
+def test_out_json_check_probes_the_symlink_target_directory(tmp_path, monkeypatch):
     ro = tmp_path / "ro"
     ro.mkdir()
     out_dir = tmp_path / "out"
@@ -218,7 +211,7 @@ def test_out_json_check_probes_the_symlink_target_directory(tmp_path):
         if os.access(ro, os.W_OK):
             pytest.skip("chmod 0555 does not block writes here (for example, running as root)")
         with pytest.raises(SystemExit) as exc:
-            _check_out_json_writable(str(link))
+            _preference(monkeypatch, link)
         assert exc.value.code == 2
     finally:
         ro.chmod(0o755)
@@ -237,14 +230,12 @@ def test_out_json_check_accepts_a_name_the_save_temp_file_keeps_short(tmp_path):
     assert not out.exists()
 
 
-def test_out_json_check_refuses_a_symlink_to_a_directory(tmp_path, capsys):
-    from dokimi.commands.tools import _check_out_json_writable
-
+def test_out_json_check_refuses_a_symlink_to_a_directory(tmp_path, capsys, monkeypatch):
     real = tmp_path / "dir"
     real.mkdir()
     link = tmp_path / "link.json"
     _symlink_or_skip(link, real)
     with pytest.raises(SystemExit) as exc:
-        _check_out_json_writable(str(link))
+        _preference(monkeypatch, link)
     assert exc.value.code == 2
     assert "Is a directory" in capsys.readouterr().err

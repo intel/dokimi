@@ -28,9 +28,15 @@ from pathlib import Path, PurePosixPath
 from typing import Callable, Protocol
 
 from dokimi import process
-from dokimi.repos.links import _LinkLoop, _walk_links
-from dokimi.repos.source_errors import SourceArgumentError, SourceError, _NoSuchPath
-from dokimi.utils import key_bytes
+from dokimi.repos.links import LinkLoop, _is_link, names_dir, require_dir, walk_links
+from dokimi.repos.source_errors import (
+    LinkLoopError,
+    LinkToDirectoryError,
+    SourceArgumentError,
+    SourceError,
+    _NoSuchPath,
+)
+from dokimi.digest import key_bytes
 
 # A revision is a SHA, tag or branch (a "/" is allowed: origin/main, refs/heads/x), optionally
 # with ^ / ~N suffixes. No leading "-" (so a revision can never be read as a git option);
@@ -45,7 +51,6 @@ log = logging.getLogger(__name__)
 _GIT_TIMEOUT_S = 1800
 _FETCH_TRIES = 3  # a fetch that lost a ref to another run's fetch into the cache is run again
 _REF_LOST = ("cannot lock ref", "incorrect old value provided", "reference already exists")  # git's texts for it
-_FETCH_ENV = process.Env.inherit({"GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C"})  # untranslated: its error is matched
 READ_MANY_LIMIT = 2 * 1024 * 1024  # bytes; larger files are not text guidance or code to search
 
 
@@ -112,6 +117,10 @@ class RepoTree(Protocol):
         ...
 
 
+class NotRegularFileError(SourceArgumentError):
+    """A path that exists but is a FIFO, socket or device, which is never opened (#1272)."""
+
+
 class WorkTree:
     """A directory on disk, read as it is (uncommitted changes included); ``files``, when given, is its listing."""
 
@@ -121,6 +130,7 @@ class WorkTree:
         self._files: list[str] | None = sorted(files) if files is not None else None
         self.skipped: list[str] = []  # warnings for listed paths left out of ``files()`` because they could not be looked at
         self.skipped_paths: list[str] = []  # those paths, parallel to ``skipped`` (a path may hold ``": "``)
+        self.not_regular: list[str] = []  # the paths the plain-directory listing left out: not a file or a link (#1273)
         self.skipped_dirs: set[str] = set()  # the skipped paths that are directories whose content could not be listed
 
     def _resolve(self, path: str) -> Path:
@@ -128,8 +138,8 @@ class WorkTree:
         goes above the root escapes even if it comes back in by the root's own name; an absolute one is
         followed where it lands inside the root."""
         try:
-            return _walk_links(self.root, path)
-        except _LinkLoop:
+            return walk_links(self.root, path)
+        except LinkLoop:
             (self.root / path).resolve()  # Python before 3.13 raises RuntimeError on a loop, as callers expect
             raise
 
@@ -145,6 +155,12 @@ class WorkTree:
         self.skipped.append(f"{path}: {why}; the file and anything it leads to are not counted")
         self.skipped_paths.append(path)
 
+    def check_listable(self) -> None:
+        """:class:`SourceArgumentError` if the root cannot be read and searched."""
+        if not os.access(self.root, os.R_OK | os.X_OK):
+            # #1271: an unsearchable root lists as an empty tree, so its files would read as missing
+            raise SourceArgumentError(f"{self.root} cannot be listed: Permission denied")
+
     def _is_entry(self, path: str) -> bool:
         """Whether a listed path is a file or a link; one that cannot be looked at (a directory above it that
         cannot be searched) is left out and named in ``skipped``."""
@@ -158,17 +174,32 @@ class WorkTree:
             self._skip(path, exc)
             return False
 
+    def _listed(self, path: str) -> bool:
+        """:meth:`_is_entry`; a path that is there but is no file or link (a pipe, socket or device) is named in
+        ``not_regular`` and ``skipped`` too, so scan, budget and inspect report it (#1272, #1271)."""
+        seen = len(self.skipped)
+        if self._is_entry(path):
+            return True
+        if len(self.skipped) == seen and os.path.lexists(self.root / path) and not (self.root / path).is_dir():
+            # one that could not be looked at is in ``skipped``; a directory (a submodule) is no pipe
+            self.not_regular.append(path)
+            self.skipped.append(f"{path}: not a regular file; the file and anything it leads to are not counted")
+            self.skipped_paths.append(path)
+        return False
+
     def files(self) -> list[str]:
         """Every file, or inside a git working tree the files git would show: tracked or not ignored.
         A listed path that cannot be looked at (an unsearchable directory above it) is left out and named in ``skipped``.
 
         The root may be a subdirectory of the working tree; ``ls-files -C`` lists paths relative to it.
         """
+        if self._files is None:
+            self.check_listable()
         if self._files is None and _git(self.root, "rev-parse", "--is-inside-work-tree", check=False).strip() == "true":
             listed = _git_entries(self.root, "ls-files", "-z", "--cached", "--others", "--exclude-standard",
                                   check=False, warn=True)
             if listed:  # a link is an entry even when it dangles or names a directory, as in git
-                self._files = sorted({p for p in dict.fromkeys(listed) if self._is_entry(p)})
+                self._files = sorted({p for p in dict.fromkeys(listed) if self._listed(p)})
         if self._files is None:
             out: list[str] = []
             for dirpath, dirnames, filenames in os.walk(self.root, onerror=self._walk_failed):
@@ -176,40 +207,80 @@ class WorkTree:
                 rel = Path(dirpath).relative_to(self.root)
                 # A link to a directory is an entry, as in git, though walk lists it as a directory.
                 links = [d for d in dirnames if (Path(dirpath) / d).is_symlink()]
-                out.extend((rel / name).as_posix() for name in filenames + links)
+                # A FIFO, socket or device is no file to read (a read of a FIFO with no writer blocks), as in git (#1273).
+                paths = [(rel / name).as_posix().removeprefix("./") for name in filenames]
+                out.extend(p for p in paths if self._listed(p))
+                out.extend((rel / name).as_posix() for name in links)
             self._files = sorted(p.removeprefix("./") for p in out)
         return self._files
 
     def is_file(self, path: str) -> bool:
         try:
             return self._resolve(path).is_file()
-        except (_LinkLoop, _NoSuchPath):
+        except (LinkLoop, _NoSuchPath, RuntimeError):  # RuntimeError: a loop, before Python 3.13 (see ``_resolve``)
             return False
 
     def is_dir(self, path: str) -> bool:
         try:
             return self._resolve(path).is_dir()
-        except (_LinkLoop, _NoSuchPath):
+        except (LinkLoop, _NoSuchPath):
             return False
 
+    def _loop_checked(self, path: str) -> Path:
+        """:meth:`_resolve`, with a link loop (RuntimeError before Python 3.13, ELOOP after) as :class:`LinkLoopError`,
+        so `repo budget` names it (#1331); any other OSError is a :class:`SourceArgumentError` with its own cause."""
+        try:
+            return self._resolve(path)
+        except RuntimeError as exc:
+            raise LinkLoopError(f"too many levels of symbolic links: {path}") from exc
+        except OSError as exc:
+            if exc.errno == errno.ELOOP:
+                raise LinkLoopError(f"too many levels of symbolic links: {path}") from exc
+            raise SourceArgumentError(f"{path}: {exc.strerror or exc}") from exc
+
+    def _readable(self, path: str) -> Path:
+        """The file ``path`` names; :class:`NotRegularFileError` if it is a FIFO, socket or device, as opening a
+        FIFO waits for a writer (#1272). A directory is a :class:`SourceArgumentError` (#1271), and a link to one is
+        :class:`LinkToDirectoryError` (#1331)."""
+        target = self._loop_checked(path)
+        try:
+            mode = os.stat(target).st_mode
+        except OSError:
+            return target  # the open reports it
+        if not stat.S_ISREG(mode) and not stat.S_ISDIR(mode):
+            raise NotRegularFileError(f"{path} is not a regular file (#1272: opening a FIFO waits for a writer)")
+        if stat.S_ISDIR(mode) and _is_link(self.root / path):  # a symlink or a junction, as GitTree.resolve names it (#1331)
+            raise LinkToDirectoryError(f"{path} links to a directory: {target.relative_to(self.root).as_posix()}")
+        if stat.S_ISDIR(mode):
+            raise SourceArgumentError(f"{path} is a directory")  # #1271: not an IsADirectoryError traceback
+        return target
+
     def read_text(self, path: str) -> str:
-        return self._resolve(path).read_text(encoding="utf-8")
+        return self._readable(path).read_text(encoding="utf-8")
 
     def read_bytes(self, path: str) -> bytes:
-        return self._resolve(path).read_bytes()
+        return self._readable(path).read_bytes()
 
     def resolve(self, path: str, dirs: bool = False) -> str:
-        try:
-            target = self._resolve(path)
-        except (RuntimeError, OSError) as exc:  # a link loop (RuntimeError before Python 3.13)
-            raise SourceArgumentError(f"too many levels of symbolic links: {path}") from exc
-        if target.is_dir() and dirs:
-            return target.relative_to(self.root).as_posix()
-        if target.is_dir():
-            raise SourceArgumentError(f"{path} links to a directory: {target.relative_to(self.root).as_posix()}")
-        if not target.is_file():
-            raise SourceArgumentError(f"{path} links to nothing: {target.relative_to(self.root).as_posix()}")
-        return target.relative_to(self.root).as_posix()
+        target = self._loop_checked(path)
+        try:  # os.stat raises on every Python, where Path.is_dir stops raising on 3.14 (#1271)
+            mode: int | None = os.stat(target).st_mode
+        except (FileNotFoundError, NotADirectoryError):
+            mode = None
+        except OSError as exc:  # a directory above the target that cannot be searched
+            raise SourceArgumentError(f"{path} cannot be read: {exc.strerror or type(exc).__name__}") from exc
+        rel = target.relative_to(self.root).as_posix()
+        if mode is not None and stat.S_ISDIR(mode):
+            if dirs:
+                return rel
+            if _is_link(self.root / path) or rel != path:
+                raise LinkToDirectoryError(f"{path} links to a directory: {rel}")
+            raise SourceArgumentError(f"{path} is a directory")  # #1271: no link involved
+        if mode is None:
+            raise SourceArgumentError(f"{path} links to nothing: {rel}")
+        if not stat.S_ISREG(mode):  # a FIFO, socket or device: present, but not a file to read (#1272)
+            raise NotRegularFileError(f"{path} is not a regular file" + (f": {rel}" if rel != path else ""))
+        return rel
 
     def read_many(self, paths: list[str], max_bytes: int = READ_MANY_LIMIT,
                   skipped: dict[str, str] | None = None) -> dict[str, str]:
@@ -279,7 +350,7 @@ class GitTree:
 
     def is_file(self, path: str) -> bool:
         try:
-            return self._follow(path, follow_last=False) in set(self.files())
+            return self._follow(path) in set(self.files())  # a link counts by where it ends (#1300)
         except _NoSuchPath:
             return False
 
@@ -301,6 +372,12 @@ class GitTree:
         """The file's bytes as stored; a symlink is followed."""
         return _run_git(self.git_dir, ["show", f"{self.sha}:{self.resolve(path)}"], None, True).stdout_bytes
 
+    def _link_text(self, here: str) -> str:
+        try:
+            return _git(self.git_dir, "show", f"{self.sha}:{here}")
+        except UnicodeDecodeError as exc:  # a link whose text is not UTF-8 cannot be followed or named (#1272)
+            raise SourceArgumentError(f"link text is not UTF-8: {here}") from exc
+
     def _follow(self, path: str, follow_last: bool = True) -> str:
         """The tree path ``path`` names, walked one component at a time: a ``..`` after a link goes up from the
         link's target, as in a checkout. :class:`SourceArgumentError` if it leaves the tree or loops; a ``..``
@@ -311,6 +388,7 @@ class GitTree:
         pending: list[tuple[str, str | None]] = [(part, None) for part in path.split("/")]  # (component, the link it came from)
         walked: list[str] = []
         hops = 0
+        need_dir = False  # a link text ending in "/" names a directory: a file there is ENOTDIR in a checkout (#1272)
         while pending:
             part, via = pending.pop(0)
             if part in ("", "."):
@@ -326,14 +404,16 @@ class GitTree:
             here = "/".join(walked)
             if here not in links or (not pending and not follow_last):
                 continue
-            text = _git(self.git_dir, "show", f"{self.sha}:{here}")
+            text = self._link_text(here)
+            need_dir = names_dir(need_dir, text, [piece for piece, _ in pending])
             if posixpath.isabs(text):
                 raise SourceArgumentError(f"path escapes the repository: {here} -> {text}")
             hops += 1
-            if hops > 40:
-                raise SourceArgumentError(f"too many levels of symbolic links: {path}")
+            if hops > 40:  # ELOOP as in a checkout; typed so `repo budget` names it (#1331)
+                raise LinkLoopError(f"too many levels of symbolic links: {path}")
             walked.pop()
             pending = [(piece, f"{here} -> {text}") for piece in text.split("/")] + pending
+        require_dir(need_dir, lambda: "/".join(walked) in self._dir_set(), path, walked)
         return "/".join(walked) or "."
 
     def resolve(self, path: str, dirs: bool = False) -> str:
@@ -342,8 +422,9 @@ class GitTree:
         if real in self._dir_set() and dirs:
             return real
         if real in self._dir_set():
-            raise SourceArgumentError(f"{start} links to a directory: {real}" if real != start
-                                      else f"{real} is a directory")
+            if real != start:  # typed so `repo budget` says "links to a directory" (#1331)
+                raise LinkToDirectoryError(f"{start} links to a directory: {real}")
+            raise SourceArgumentError(f"{real} is a directory")  # unchanged message of the old conditional (#1331)
         if real != start and real not in self.files():
             raise SourceArgumentError(f"{start} links to nothing: {real}")
         return real
@@ -374,7 +455,7 @@ class GitTree:
         if not by_oid:
             return {}
         _prefetch(self.git_dir, self.sha, set(by_oid))
-        sizes = _git_bytes(self.git_dir, ["cat-file", "--batch-check"], "".join(f"{o}\n" for o in by_oid).encode())
+        sizes = _git_bytes(self.git_dir, ["cat-file", "--batch-check"], "".join(f"{o}\n" for o in by_oid).encode(errors="replace"))
         blobs = {}
         for line in sizes.decode().splitlines():
             oid, _, rest = line.partition(" ")
@@ -386,7 +467,7 @@ class GitTree:
                 skipped.update(dict.fromkeys(by_oid[oid], reason))
         if not blobs:
             return {}
-        data = _git_bytes(self.git_dir, ["cat-file", "--batch"], "".join(f"{o}\n" for o in blobs).encode())
+        data = _git_bytes(self.git_dir, ["cat-file", "--batch"], "".join(f"{o}\n" for o in blobs).encode(errors="replace"))
         out, pos = {}, 0
         while pos < len(data):
             end = data.index(b"\n", pos)
@@ -432,7 +513,7 @@ def _prefetch(git_dir: Path, sha: str, oids: set[str]) -> None:
     if absent:
         _git_bytes(git_dir, ["-c", "fetch.negotiationAlgorithm=noop", "fetch", "origin", "--no-tags",
                              "--no-write-fetch-head", "--recurse-submodules=no", "--filter=blob:none",
-                             "--stdin"], "".join(f"{o}\n" for o in absent).encode())
+                             "--stdin"], "".join(f"{o}\n" for o in absent).encode(errors="replace"))
 
 
 def default_cache_dir() -> Path:
@@ -464,6 +545,10 @@ def open_source(source: RepoSource, cache_dir: Path | None = None, refresh: bool
     """Return a readable tree for ``source``, cloning or fetching as needed; ``refresh`` re-fetches its refs."""
     if not source.remote:
         if source.rev is None:
+            root = Path(source.location)
+            # A directory that cannot be searched (mode 444) fails every lookup below it with PermissionError (#1293).
+            if os.name != "nt" and root.is_dir() and not os.access(root, os.X_OK):
+                raise SourceArgumentError(f"{source.location!r} is a directory that cannot be searched (no execute permission)")
             return WorkTree(source.location)
         check_pinned_root(source)
         sha = resolve_rev(Path(source.location), source.rev)
@@ -501,9 +586,8 @@ def base_opener(source: RepoSource, tree: RepoTree) -> Callable[[str], RepoTree]
     return open_base
 
 
-def is_shallow(git_dir: Path, env: process.Env = process.GIT_ENV) -> bool:
-    """Whether ``git_dir`` is a shallow clone, whose history stops at its boundary commits. ``env``:
-    git's environment, the caller's by default; a ``GIT_DIR`` in it wins over ``git_dir``."""
+def is_shallow(git_dir: Path, env: process.Env | None = None) -> bool:
+    """Whether ``git_dir`` is a shallow clone, ignoring inherited repository overrides by default."""
     return _git(git_dir, "rev-parse", "--is-shallow-repository", env=env).strip() == "true"
 
 
@@ -612,10 +696,11 @@ def ensure_rev(git_dir: Path, rev: str, refresh: bool = False) -> str:
 def _fetch_refs(git_dir: Path) -> None:
     """Fetch every branch and tag. Another run fetching into the same cache at once can take a ref's lock or move
     it first; the fetch is run again then, and finds the refs current."""
+    env = process.git_env_unpinned(extra={"LC_ALL": "C"})  # retry matches Git's untranslated error
     for attempt in range(_FETCH_TRIES):
         try:
             _git(git_dir, "fetch", "--filter=blob:none", "origin",
-                 "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*", env=_FETCH_ENV)
+                 "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*", env=env)
             return
         except SourceError as exc:
             if not any(text in str(exc) for text in _REF_LOST) or attempt == _FETCH_TRIES - 1:
@@ -651,11 +736,12 @@ def _is_rev(rev: str) -> bool:
     return bool(_REV_RE.match(rev)) and ".." not in rev and "//" not in rev and not rev.endswith("/")
 
 
-def resolve_rev(git_dir: Path, rev: str) -> str:
-    """Full commit SHA for ``rev``; raises :class:`SourceError` if unknown."""
+def resolve_rev(git_dir: Path, rev: str, env: process.Env | None = None) -> str:
+    """Full commit SHA for ``rev`` in ``git_dir``; raises :class:`SourceError` if unknown.
+    The default environment leaves out inherited repository overrides."""
     if not _is_rev(rev):
         raise SourceError(f"invalid revision: {rev!r}")
-    return _git(git_dir, "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}").strip()
+    return _git(git_dir, "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}", env=env).strip()
 
 
 def tree_path(path: str) -> str:
@@ -666,7 +752,7 @@ def tree_path(path: str) -> str:
     return PurePosixPath(inside).as_posix().removeprefix("./").rstrip("/") or "."
 
 
-def _git(git_dir: Path | None, *args: str, check: bool = True, env: process.Env = process.GIT_ENV) -> str:
+def _git(git_dir: Path | None, *args: str, check: bool = True, env: process.Env | None = None) -> str:
     raw = _run_git(git_dir, list(args), None, check, env).stdout_bytes
     return raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")  # strict, as a blob read always was
 
@@ -691,11 +777,12 @@ def _git_bytes(git_dir: Path, args: list[str], stdin: bytes) -> bytes:
 
 
 def _run_git(git_dir: Path | None, args: list[str], stdin: bytes | None, check: bool,
-             env: process.Env = process.GIT_ENV) -> process.Completed:
+             env: process.Env | None = None) -> process.Completed:
     # core.fsmonitor=false: a repository's own config must not run a command when it is read.
     where = ["-c", "core.fsmonitor=false"] + (["-C", str(git_dir)] if git_dir is not None else [])
+    policy = env if env is not None else process.git_env_unpinned()
     try:
-        proc = process.git(*where, *args, input=stdin, timeout=_GIT_TIMEOUT_S, env=env)
+        proc = process.git(*where, *args, input=stdin, timeout=_GIT_TIMEOUT_S, env=policy)
     except OSError as exc:
         raise SourceError(f"git {args[0]} failed: {exc}") from exc
     if proc.timed_out:

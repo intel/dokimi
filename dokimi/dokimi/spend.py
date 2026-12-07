@@ -16,8 +16,11 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Iterable
+import math
 from dataclasses import dataclass, field, fields, replace
 from typing import TYPE_CHECKING, Any
+
+from dokimi.measure import as_float, is_number
 
 if TYPE_CHECKING:
     from dokimi.metrics.usage import UsageRecord
@@ -59,7 +62,10 @@ class Spend:
         if usage.replayed:
             self.replayed_calls += n
             return
-        cost = _price(usage.cost_usd)
+        cost = as_float(usage.cost_usd)
+        # An invalid price must not lower the total or make a finite sum overflow.
+        if cost is not None and (cost < 0 or not math.isfinite(self.spent_usd + cost)):
+            cost = None
         # A row claiming more priced calls than it has must not offset another row's unpriced one.
         priced = 0 if cost is None else min(max(_count(usage.priced_calls), 0), n)
         self.unpriced_calls += n - priced
@@ -77,7 +83,13 @@ class Spend:
         self.add(usage)
 
     def __add__(self, other: Spend) -> Spend:
-        return Spend(**{f.name: getattr(self, f.name) + getattr(other, f.name) for f in fields(Spend)})
+        total = {f.name: getattr(self, f.name) + getattr(other, f.name) for f in fields(Spend)}
+        if not math.isfinite(total["spent_usd"]):
+            # The two dollar totals pass the float range together, so neither side's priced calls
+            # has a known total: each becomes unpriced (a replayed call stays priced, at $0).
+            paid_priced = sum(s.calls - s.replayed_calls - s.unpriced_calls for s in (self, other))
+            total.update(spent_usd=0.0, unpriced_calls=total["unpriced_calls"] + paid_priced)
+        return Spend(**total)
 
     @property
     def priced_calls(self) -> int:
@@ -96,16 +108,17 @@ class Spend:
 
 
 def _count(value: Any, missing: int = 0) -> int:
-    """A usage count as an int: a provider may send ``"12"`` (``_extract_usage`` copies it); what does not convert is ``missing``."""
+    """A usage count as an int: a provider may send ``"12"`` (``_extract_usage`` copies it); what does not convert is ``missing``.
+
+    A number that is not finite (``inf``, ``nan``) or is past the float range (``10 ** 400``) is ``missing``
+    too: ``int(inf)`` raises ``OverflowError``, and a count past the float range is no measurement.
+    """
+    if is_number(value) and as_float(value) is None:
+        return missing
     try:
         return int(value)
     except (TypeError, ValueError):
         return missing
-
-
-def _price(value: object) -> float | None:
-    """A usage row's ``cost_usd`` as a float; ``None`` (unpriced) for one that is not a number."""
-    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
 
 
 class SpendCapReached(BaseException):
@@ -133,47 +146,88 @@ class SpendCapReached(BaseException):
 
 @dataclass(kw_only=True, init=False)
 class SpendCap(Spend):
-    """One USD limit shared by every client of one run.
+    """One USD limit, one call limit, or both, shared by every client of one run.
 
-    Checked before each call, so the run can overshoot by the calls already in flight
-    (``--concurrency``). A call that comes back without a price stops the run: the cap
-    cannot be enforced on spend it cannot see. A reply replayed from the response cache
-    (``DOKIMI_RESPONSE_CACHE``) costs nothing now and counts as $0, so a stopped run
+    The USD limit is checked before each call, so the run can overshoot it by the calls already
+    in flight (``--concurrency``). A call that comes back without a price stops a run with a USD
+    limit: the cap cannot be enforced on spend it cannot see. A reply replayed from the response
+    cache (``DOKIMI_RESPONSE_CACHE``) costs nothing now and counts as $0, so a stopped run
     resumed with the same cap spends only on the calls it had not made.
+
+    The call limit (``--max-calls``) needs no price, so it works on a provider that reports none
+    (a CLI login): each provider request takes its slot in :meth:`before_call`, under the lock, so
+    calls in flight cannot overshoot it, and a retry takes a slot of its own. A client with a response
+    cache looks the cache up first and takes a slot only for a request it sends (``reserve=False`` for
+    the lookup), so a cache hit is never refused at a full cap. A transport that cannot tell a hit
+    in advance reserves up front and gives the slot back in :meth:`record` when the reply was replayed.
     """
 
-    limit_usd: float
+    limit_usd: float | None
+    max_calls: int | None = None
+    started_calls: int = field(default=0, init=False)
     _lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False, compare=False)
 
-    def __init__(self, limit_usd: float, spent_usd: float = 0.0, calls: int = 0, **counts: int) -> None:
+    def __init__(self, limit_usd: float | None, spent_usd: float = 0.0, calls: int = 0, *,
+                 max_calls: int | None = None, **counts: int) -> None:
         # Positional as before the move to Spend: SpendCap(limit_usd, spent_usd, calls).
         super().__init__(spent_usd=spent_usd, calls=calls, **counts)
         self.limit_usd = limit_usd
+        self.max_calls = max_calls
+        self.started_calls = calls
         self._lock = threading.Lock()
 
-    def before_call(self, model: str) -> None:
+    def before_call(self, model: str, *, reserve: bool = True) -> None:
+        """Refuse a call the limits forbid; with ``reserve`` (the default) take its call slot too.
+
+        ``reserve=False`` checks the USD limit only: for a call that may be answered from the response
+        cache, whose provider requests (if any) reserve their slots one by one.
+        """
         with self._lock:
             # An unpriced call stops every worker, not just the one whose call raised.
-            if self.unpriced_calls:
+            if self.limit_usd is not None and self.unpriced_calls:
                 raise SpendCapReached(
                     f"the run stopped on a call with no known price; not calling {model}. "
-                    "Drop --max-usd to run unmetered",
+                    "Cap it with --max-calls, or drop --max-usd to run unmetered",
                     reason="no_price",
                 )
-            if self.spent_usd >= self.limit_usd:
+            if self.limit_usd is not None and self.spent_usd >= self.limit_usd:
                 raise SpendCapReached(
                     f"spend cap reached: ${self.spent_usd:.2f} of ${self.limit_usd:.2f} "
                     f"after {self.calls} calls (next call: {model}). "
                     "Raise --max-usd, or measure less (a cheaper --tier, a lower --max-atoms)"
                 )
+            if not reserve:
+                return
+            if self.max_calls is not None and self.started_calls >= self.max_calls:
+                raise SpendCapReached(
+                    f"call cap reached: {self.started_calls} of {self.max_calls} calls made "
+                    f"(next call: {model}). Raise --max-calls, or measure less",
+                    reason="call_cap",
+                )
+            self.started_calls += 1
 
-    def record(self, usage: UsageRecord | None, model: str) -> None:
+    def record(self, usage: UsageRecord | None, model: str, *, reserved: bool = True) -> None:
+        """Count a finished call; ``reserved`` says :meth:`before_call` took a slot for it up front."""
         with self._lock:
             unpriced = self.unpriced_calls
             self.add_call(usage)
-            if self.unpriced_calls > unpriced:
+            if reserved and usage is not None and usage.replayed:
+                self.release_call()
+            if self.limit_usd is not None and self.unpriced_calls > unpriced:
                 raise SpendCapReached(
-                    f"no price is known for {model}, so --max-usd cannot be enforced; "
+                    f"no price is known for {model}, so --max-usd cannot be enforced (--max-calls can); "
                     f"stopped after {self.calls} calls. Drop --max-usd to run unmetered",
                     reason="no_price",
                 )
+
+
+    @property
+    def spent(self) -> bool:
+        """The USD limit or the call limit is used up: no further call may start."""
+        return ((self.limit_usd is not None and self.spent_usd >= self.limit_usd)
+                or (self.max_calls is not None and self.started_calls >= self.max_calls))
+
+    def release_call(self) -> None:
+        """Give back a slot :meth:`before_call` took for a call that was not paid for (or not made)."""
+        self.started_calls = max(self.started_calls - 1, 0)
+

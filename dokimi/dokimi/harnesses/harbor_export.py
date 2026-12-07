@@ -35,6 +35,7 @@ from typing import Any
 
 import yaml
 
+from dokimi.digest_entries import listed_entries
 from dokimi.process_io import joined_pairs
 
 from . import tbench_v1
@@ -98,9 +99,11 @@ def default_cache_root() -> Path:
 
 
 def _content_key(path: Path, resolved: str = "") -> str:
-    """Hash of the task's files and of *resolved*, what the export writes from runtime state."""
-    digest = hashlib.sha256(EXPORT_VERSION.encode() + b"\0" + resolved.encode("utf-8", "surrogatepass") + b"\0")
-    for file in sorted(p for p in path.rglob("*") if p.is_file() and not p.is_symlink()):
+    """Hash of the task's files and of *resolved*, what the export writes from runtime state.
+
+    A directory of the task that cannot be listed raises its OSError: the key never hashes a smaller tree."""
+    digest = hashlib.sha256(EXPORT_VERSION.encode(errors="surrogatepass") + b"\0" + resolved.encode("utf-8", "surrogatepass") + b"\0")
+    for file in sorted(p for p in listed_entries(path) if p.is_file() and not p.is_symlink()):
         digest.update(os.fsencode(file.relative_to(path).as_posix()) + b"\0")
         digest.update(hashlib.sha256(file.read_bytes()).digest())
     return digest.hexdigest()[:16]
@@ -125,7 +128,7 @@ def export(task: TaskSpec, dest: Path) -> Path:
     _append_dockerfile(dockerfile, tb)
     compose = _harbor_compose(task)
     if compose is not None:
-        (env_dir / "docker-compose.yaml").write_text(yaml.safe_dump(compose, sort_keys=False), encoding="utf-8")
+        (env_dir / "docker-compose.yaml").write_text(yaml.safe_dump(compose, sort_keys=False), encoding="utf-8", errors="replace")
     if (task.path / "solution.sh").is_file():
         (dest / "solution").mkdir()
         shutil.copy(task.path / "solution.sh", dest / "solution" / "solve.sh")
@@ -134,7 +137,7 @@ def export(task: TaskSpec, dest: Path) -> Path:
         shutil.copytree(task.tests_dir, tests, symlinks=True)
     tests.mkdir(exist_ok=True)
     shutil.copy(task.path / "run-tests.sh", tests / "run-tests.sh")
-    (tests / "test.sh").write_text(_TEST_SH, encoding="utf-8")
+    (tests / "test.sh").write_text(_TEST_SH, encoding="utf-8", errors="replace")
     for script in (tests / "test.sh", tests / "run-tests.sh", dest / "solution" / "solve.sh"):
         if script.is_file():
             script.chmod(0o755)
@@ -169,7 +172,7 @@ def _append_dockerfile(dockerfile: Path, tb: dict[str, Any]) -> None:
         lines.append(f"WORKDIR {tb['workdir']}")
     text = dockerfile.read_text(encoding="utf-8")
     dockerfile.write_text(text.rstrip("\n") + "\n\n# Mapped from docker-compose.yaml by dokimi\n"
-                          + "\n".join(lines) + "\n", encoding="utf-8")
+                          + "\n".join(lines) + "\n", encoding="utf-8", errors="strict")
 
 
 def _harbor_compose(task: TaskSpec) -> dict[str, Any] | None:

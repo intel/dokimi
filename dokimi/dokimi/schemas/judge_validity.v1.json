@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/intel/dokimi/schemas/judge_validity.v1.json",
   "title": "Judge validity report v1",
-  "description": "The `--output` of `eval judge validate`: whether the judge tells a real answer from one degraded on purpose (the validity gate). `judge_temperature` is added by the command.",
+  "description": "The `--out` of `eval judge validate`: whether the judge tells a real answer from one degraded on purpose (the validity gate). `judge_temperature` is added by the command.",
   "type": "object",
   "required": [
     "schema_version",
@@ -21,6 +21,11 @@
       "type": "string",
       "minLength": 1,
       "description": "The envelope: the dokimi version that saved this file. Absent from files saved before the envelope."
+    },
+    "dokimi_commit": {
+      "type": ["string", "null"],
+      "pattern": "^[0-9a-f]{40}(?![\\s\\S])",
+      "description": "The envelope: the commit of the dokimi that saved this file (the PEP 610 record of a VCS install, else the HEAD of a source checkout); null when none is known, as for an install from an index. Absent from files saved before the envelope."
     },
     "judge_temperature": {
       "type": [

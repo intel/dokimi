@@ -192,6 +192,11 @@
           "description": "`verbatim`: the answerer sends `question` as written, without its expert-answer wrapper (set by `eval import`, whose graders score the reply to the original prompt).",
           "type": "string"
         },
+        "expected_outcome": {
+          "description": "What a correct reply does. `answer` (the default when absent or null) is graded by the answer rubric. `ask` marks a question with a missing detail the answer depends on: the reply should ask for it, and is graded by the ask rubric (dokimi.eval.ask_outcome). Judge paths with no ask rubric refuse an `ask` record.",
+          "type": ["string", "null"],
+          "enum": ["answer", "ask", null]
+        },
         "grading": {
           "description": "Format-neutral reference checks from an imported eval (`eval import`): `checks` (match, exact, fuzzy, regex, choice, json, judge, unsupported), optional `threshold`, `source_format`, `native_scorer`. Scored by `eval score reference`; see dokimi.eval.reference_checks.",
           "type": "object",
@@ -202,7 +207,7 @@
           }
         },
         "source_type": {
-          "description": "Where the pipeline got the question: `generated` or `manual` (a curated or --custom-questions file).",
+          "description": "Where the pipeline got the question: `generated` or `manual` (a curated or `evaluate --questions` file).",
           "type": "string"
         },
         "question_source": {
@@ -238,7 +243,7 @@
           "type": "string"
         },
         "version": {
-          "description": "The author's revision of this question: a string (e.g. `2.1`) or an integer; absent means unknown. Any value loads: a malformed one is a warning at load and is kept as written (dokimi.provenance); no generator writes it."
+          "description": "The author's revision of this question: a non-empty string (e.g. `2.1`) or an integer; a float such as `1.0` is malformed. Absent means unknown. Any value loads: a malformed one is a warning at load and is kept as written (dokimi.provenance); no generator writes it."
         },
         "provenance": {
           "description": "Where the question came from and how far it has been checked: `source` (hand-written, generated:<tool>@<version>, imported:<format>), `reviewed_by`, `status` (candidate, validated, frozen). Every key is optional; absent is unknown. Any value loads: a malformed one is a warning at load and is kept as written (dokimi.provenance)."

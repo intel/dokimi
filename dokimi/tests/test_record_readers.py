@@ -18,7 +18,7 @@ import pytest
 
 from dokimi.eval.panel import JudgePanel, PanelVerdict
 from dokimi.records import RecordError
-from dokimi.utils import InputError
+from dokimi.files import InputError
 from tests.artifact_fixtures import artifact_fixture
 
 
@@ -39,7 +39,7 @@ def _panel_eval(failed=()):
     panel = JudgePanel.__new__(JudgePanel)
     panel.judges = [object(), object()]
 
-    def evaluate(question, answer, library_name, context="", ground_truth=None):
+    def evaluate(question, answer, library_name, context="", ground_truth=None, expected_outcome=None):
         dead = answer.startswith("context") and any(question.endswith(f" {i}?") for i in failed)
         agg = None if dead else float(60 + len(answer) % 7 + (10 if answer.startswith("context") else 0))
         return PanelVerdict(votes=[], mean_aggregate=agg, std_aggregate=None if dead else 1.0,
@@ -106,7 +106,8 @@ def test_question_panel_review_reads_the_questions_of_an_answers_file(tmp_path):
             return SimpleNamespace(summary={}, total=len(questions))
 
     args = argparse.Namespace(questions=str(path), product="lib", output=str(tmp_path / "out.json"),
-                              model="m", provider="openai", reviewers=None, concurrency=1, limit=None)
+                              model="m", provider="openai", reviewers=None, concurrency=1, limit=None,
+                              max_usd=None, dry_run=False)
     with patch("dokimi.questions.panel_reviewer.QuestionPanelReviewer", Reviewer):
         cmd_questions_panel_review(args)
     assert seen == [f"How do I use feature {i}?" for i in range(3)]
@@ -460,7 +461,7 @@ def test_the_arm_judges_send_no_binary_answer_to_a_judge():
 @pytest.mark.parametrize("command", [
     ["score", "pairwise", "--baseline-arm", "without_docs"],
     ["score", "checklist", "--baseline-arm", "without_docs"],
-    ["judge", "agreement", "--judges", "amazon-bedrock/m", "--baseline-arm", "without_docs"],
+    ["judge", "agreement", "--judge", "amazon-bedrock/m", "--baseline-arm", "without_docs"],
 ])
 def test_the_arm_judges_refuse_a_binary_answers_file_before_any_call(tmp_path, monkeypatch, capsys, command):
     """Base: no judge call and exit 2 (pairwise, checklist) or an empty table; never paid calls."""
@@ -478,7 +479,7 @@ def test_the_arm_judges_refuse_a_binary_answers_file_before_any_call(tmp_path, m
     monkeypatch.setattr("dokimi.commands.judge_reliability.pairwise_judge", lambda args: (judge, "stub/judge"))
     extra = ["--questions", str(questions)] if command[1] == "checklist" else []
     args = build_parser().parse_args(["eval", *command, "--answers", str(answers), *extra,
-                                      "--output", str(tmp_path / "out.json")])
+                                      "--out", str(tmp_path / "out.json")])
     with pytest.raises(InputError, match="has no arms answers"):
         args.func(args)
     assert judge.mock_calls == []
@@ -506,7 +507,7 @@ def test_cross_judge_on_a_legacy_inline_score_run_has_nothing_to_compare(tmp_pat
     path = tmp_path / "run.json"
     path.write_text(json.dumps(_legacy_arms_run()), encoding="utf-8")
     args = build_parser().parse_args(["eval", "judge", "agreement", "--answers", str(path),
-                                      "--output", str(tmp_path / "cj.json")])
+                                      "--out", str(tmp_path / "cj.json")])
     with refusal() as exc:
         args.func(args)
     assert exc.code == 2
@@ -601,7 +602,7 @@ def test_cross_judge_refuses_a_missing_result_file_before_any_judge_call(tmp_pat
     seen: dict = {}
     _recording_judge(monkeypatch, seen)
     missing = tmp_path / "missing.json"
-    args = _cross_judge_args(tmp_path, _material_arms_run(), "--no-stored", "--judges", "amazon-bedrock/m",
+    args = _cross_judge_args(tmp_path, _material_arms_run(), "--no-stored", "--judge", "amazon-bedrock/m",
                              flag, str(missing))
     with pytest.raises(InputError) as exc:
         args.func(args)
@@ -667,7 +668,7 @@ def test_cross_judge_names_a_result_file_measure_after_its_stem_without_a_usable
     result.write_text(json.dumps({**doc, **({} if summary is None else {"summary": summary})}), encoding="utf-8")
     out = tmp_path / "out.json"
     monkeypatch.setattr("sys.argv", ["dokimi", "eval", "judge", "agreement", "--answers", str(arms), "--no-stored",
-                                     flag, str(result), "--output", str(out)])
+                                     flag, str(result), "--out", str(out)])
     cli.main()
     assert " · result |" in out.with_suffix(".md").read_text(encoding="utf-8")  # named after result.json
 
@@ -683,7 +684,7 @@ def test_cross_judge_names_a_result_file_measure_after_its_summary_judge(tmp_pat
     result.write_text(json.dumps({**doc, "summary": {"judge": "judge-a"}}), encoding="utf-8")
     out = tmp_path / "out.json"
     monkeypatch.setattr("sys.argv", ["dokimi", "eval", "judge", "agreement", "--answers", str(arms), "--no-stored",
-                                     flag, str(result), "--output", str(out)])
+                                     flag, str(result), "--out", str(out)])
     cli.main()
     md = out.with_suffix(".md").read_text(encoding="utf-8")
     assert " · judge-a |" in md and " · result |" not in md
@@ -742,7 +743,7 @@ def test_cross_judge_names_a_result_entry_of_the_wrong_shape_before_any_judge_ca
     _recording_judge(monkeypatch, seen)
     wrong = tmp_path / "wrong.json"
     wrong.write_text(json.dumps(content), encoding="utf-8")
-    args = _cross_judge_args(tmp_path, _material_arms_run(), "--no-stored", "--judges", "amazon-bedrock/m",
+    args = _cross_judge_args(tmp_path, _material_arms_run(), "--no-stored", "--judge", "amazon-bedrock/m",
                              flag, str(wrong))
     with pytest.raises(InputError) as exc:
         args.func(args)
@@ -762,6 +763,6 @@ def test_cross_judge_takes_a_checklist_arm_with_a_null_coverage(tmp_path, monkey
                       encoding="utf-8")
     out = tmp_path / "out.json"
     monkeypatch.setattr("sys.argv", ["dokimi", "eval", "judge", "agreement", "--answers", str(arms), "--no-stored",
-                                     "--checklist", str(result), "--output", str(out)])
+                                     "--checklist", str(result), "--out", str(out)])
     cli.main()
     assert " · result |" in out.with_suffix(".md").read_text(encoding="utf-8")

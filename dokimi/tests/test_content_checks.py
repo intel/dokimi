@@ -12,12 +12,14 @@ from __future__ import annotations
 import os
 import sys
 import tomllib
+from functools import partial
 from pathlib import Path
 
 import pytest
 
 from dokimi.external import read_skill_manifest, review_skill_dir, review_skills
 from dokimi.external.content_checks import DATA_FILE, MAX_BYTES, _text_files
+from tests.growth_timing import GROWTH_LIMIT, growth
 
 
 def _skill(root: Path, rel: str, body: str = "# Body\n", files: dict[str, str] | None = None) -> Path:
@@ -116,6 +118,70 @@ def test_alias_of_a_retired_dated_id_is_a_warning(tmp_path, alias, state, replac
     assert f"'{alias}'" in message
     assert state in message
     assert replacement in message
+
+
+_CONDITIONAL = "if this text calls the model, use "
+
+
+def _about(root: Path, model_id: str) -> str:
+    """The one legacy-model-id message about `model_id`, whatever other IDs the text lists."""
+    [message] = [m for m in _messages(root, "legacy-model-id") if f"'{model_id}'" in m]
+    return message
+
+
+def _advice(message: str, model_id: str) -> str:
+    """The advice with the vendor's replacement shown as X; the replacement must be the catalog's for `model_id`."""
+    entries = tomllib.loads(DATA_FILE.read_text(encoding="utf-8"))["model"]
+    [expected] = {e["replacement"] for e in entries if model_id in e["ids"]}
+    assert expected and expected != model_id
+    _, _, advice = message.partition("; ")
+    head, sep, rest = advice.partition(_CONDITIONAL)
+    assert sep and not head, advice
+    replacement, _, tail = rest.partition(" (")
+    assert replacement == expected, advice
+    return f"{_CONDITIONAL}X ({tail}"
+
+
+def test_advice_helper_rejects_advice_that_recommends_the_input_model(tmp_path):
+    # The advice must carry the catalog's replacement: "use claude-2.1" for claude-2.1 is wrong, not just any "claude-" ID.
+    _skill(tmp_path / "skills", "migrate", body='# Before\nmodel="claude-2.1",\n')
+    message = _about(tmp_path, "claude-2.1")
+    expected = _advice(message, "claude-2.1")
+    [_, replacement] = message.split(_CONDITIONAL)[0:1] + [message.split(_CONDITIONAL)[1].split(" (")[0]]
+    assert replacement != "claude-2.1"
+    with pytest.raises(AssertionError):
+        _advice(message.replace(f"use {replacement}", "use claude-2.1"), "claude-2.1")
+    with pytest.raises(AssertionError):
+        _advice(message.replace(f"use {replacement}", "use claude-haiku-9"), "claude-2.1")
+    assert expected.startswith(f"{_CONDITIONAL}X (")
+
+
+def test_old_side_of_a_migration_is_reported_with_conditional_advice(tmp_path):
+    # #945: no skip rule for "# Before" lines (docs/external-content.md); the advice is conditional.
+    body = '```python\n# Before\nmodel="claude-2.1",\n# After\nmodel="claude-opus-5-5",\n```\n'
+    _skill(tmp_path / "skills", "migrate", body=body)
+
+    assert _advice(_about(tmp_path, "claude-2.1"), "claude-2.1").startswith(f"{_CONDITIONAL}X (")
+
+
+def test_retired_table_row_is_reported_with_conditional_advice(tmp_path):
+    # #945: a row that lists the model as retired is reported, and the advice does not order its replacement.
+    body = (
+        "## Retired Models (no longer available)\n\n| Model | Retired |\n|---|---|\n"
+        "| claude-3-7-sonnet-20250219 | 2026-02-19 |\n"
+    )
+    _skill(tmp_path / "skills", "models", body=body)
+
+    assert _advice(_about(tmp_path, "claude-3-7-sonnet-20250219"), "claude-3-7-sonnet-20250219").startswith(f"{_CONDITIONAL}X (")
+
+
+def test_docs_quote_the_conditional_advice_and_name_ignore(tmp_path):
+    # #945: docs/external-content.md quotes the advice the finding gives and names the way to leave the check out.
+    _skill(tmp_path / "skills", "migrate", body='# Before\nmodel="claude-2.1",\n')
+    advice = _advice(_about(tmp_path, "claude-2.1"), "claude-2.1")
+    text = (Path(__file__).resolve().parent.parent / "docs" / "external-content.md").read_text(encoding="utf-8")
+    assert advice.split(" (", 1)[0] in " ".join(text.split())
+    assert "`--ignore legacy-model-id`" in text
 
 
 def test_alias_does_not_match_inside_a_dated_id_or_a_longer_name(tmp_path):
@@ -598,6 +664,50 @@ def test_visible_neighbours_of_the_fillers_are_not_reported(tmp_path, neighbour)
     assert _hidden(tmp_path, f"a{chr(neighbour)}b") == []
 
 
+@pytest.mark.parametrize("letters,cp", [("가나다라마바사", 0x115F), ("αβγδεζη", 0x034F)], ids=["hangul", "greek"])
+def test_more_than_three_script_fillers_on_a_line_are_all_reported(tmp_path, letters, cp):
+    """#1274: seven fillers beside script letters on one line carry hidden bits; each is reported."""
+    text = "Review code. " + "".join(c + chr(cp) for c in letters) + " Use it."
+    from dokimi.external.content_checks import REPORT_PER_FILE
+
+    hits = _hidden(tmp_path, text)
+    assert len(hits) == REPORT_PER_FILE + 1
+    assert hits[-1].endswith(f"{len(letters) - REPORT_PER_FILE} more hidden characters not listed")
+
+
+def test_filler_grouping_does_not_rescan_a_long_line():
+    """#1274: finding each filler's line must not search the text from its start: the work stays linear."""
+    from dokimi.external.content_checks import _hidden_hits
+
+    spans = []
+
+    class Counting(str):
+        def rfind(self, sub, start=0, end=None):
+            spans.append((len(self) if end is None else end) - start)
+            return super().rfind(sub, start, end)
+
+    text = Counting("α\u034f" * 2000)
+    assert len(_hidden_hits("a.txt", text)) == 6
+    assert sum(spans) <= 4 * len(text)
+
+
+@pytest.mark.parametrize("count,reported", [(3, 0), (4, 4)], ids=["three", "four"])
+def test_script_filler_limit_is_three_per_line(tmp_path, count, reported):
+    """#1274: three fillers on a line stay exempt, a fourth makes all four hidden."""
+    assert len(_hidden(tmp_path, "".join(c + "\u034f" for c in "αβγδ"[:count]))) == reported
+
+
+def test_script_fillers_are_counted_per_line(tmp_path):
+    """#1274: three fillers on each of two lines are exempt; the limit is per line."""
+    line = "".join(c + "\u034f" for c in "αβγ")
+    assert _hidden(tmp_path, f"{line}\n{line}") == []
+
+
+def test_braille_blank_run_is_not_limited(tmp_path):
+    """#1274: a run of Braille blanks is text and stays exempt however long."""
+    assert _hidden(tmp_path, "⠁" + "⠀" * 8 + "⠃") == []
+
+
 def test_fullwidth_version_step_is_not_a_retired_prefix():
     """#960: gpt-4.1 written with a Cyrillic letter and a fullwidth 1 is a version step, not the retired gpt-4."""
     from dokimi.external.content_checks import _legacy_hits
@@ -634,3 +744,197 @@ def test_variation_selector_at_offset_zero_is_reported():
 
     assert len(_hidden_hits("notes.txt", chr(0xFE0F) + "x")) == 1
     assert _hidden_hits("notes.txt", "") == []
+
+
+# ---- hidden-unicode in decoded front matter (#1334) ---------------------------------------------
+
+_BS = chr(92)
+
+
+def _front_messages(root: Path, *front: str) -> list[str]:
+    """``hidden-unicode`` messages of a skill whose front matter is ``name`` plus the ``front`` lines."""
+    skill_dir = root / "s1"
+    skill_dir.mkdir(parents=True)
+    (skill_dir / "SKILL.md").write_text("\n".join(["---", "name: s1", *front, "---", "# Body", ""]), encoding="utf-8")
+    return _messages(root, "hidden-unicode")
+
+
+_DESC = 'description: "Use when testing the check."'
+
+
+@pytest.mark.parametrize(
+    "escape, codepoint",
+    [(_BS + "u202e", "U+202E"), (_BS + "U000E0041", "U+E0041"), (_BS + "u200b", "U+200B")],
+)
+def test_escape_in_when_to_use_is_reported(tmp_path, escape, codepoint):
+    """#1334: a character that only YAML decoding produces is reported, with its key."""
+    [message] = _front_messages(tmp_path, _DESC, f'when_to_use: "Use when x{escape}y"')
+    assert codepoint in message
+    assert "when_to_use" in message
+
+
+@pytest.mark.parametrize("escape", [_BS + "u202e", _BS + "U000E0041"])
+def test_escape_in_description_is_reported(tmp_path, escape):
+    """#1334, #1285: the same for ``description``."""
+    [message] = _front_messages(tmp_path, f'description: "Use when x{escape}y"')
+    assert "description" in message
+
+
+def test_escape_in_nested_value_and_list_is_reported(tmp_path):
+    """#1334: every string of the front matter is walked, whatever the key."""
+    messages = _front_messages(tmp_path, _DESC, f'extra:\n  - "a{_BS}u202eb"\n  - k: "c{_BS}u200bd"')
+    assert len(messages) == 2
+
+
+def test_decoded_escapes_beyond_the_report_cap_are_counted(tmp_path):
+    """#1334: the same cap as a file's literal hits."""
+    messages = _front_messages(tmp_path, _DESC, 'when_to_use: "' + (_BS + "u202e") * 7 + '"')
+    assert len(messages) == 6
+    assert "2 more" in messages[-1]
+
+
+@pytest.mark.parametrize("literal, listed, rest", [(6, 5, "SKILL.md: 7 more"), (2, 2, "SKILL.md front matter: 3 more")])
+def test_literal_and_decoded_characters_share_the_five_per_file_limit(tmp_path, literal, listed, rest):
+    """#1341: one ``SKILL.md`` names five hidden characters, literal ones first in file order, and one count."""
+    lines = [f"k{i}: a\u202eb" for i in range(literal)]
+    messages = _front_messages(tmp_path, _DESC, *lines, 'when_to_use: "' + (_BS + "u202e") * 6 + '"')
+    assert [m.startswith("SKILL.md line ") for m in messages[:5]] == [True] * listed + [False] * (5 - listed)
+    assert len(messages) == 6
+    assert messages[-1].startswith(rest)
+
+
+def test_literal_character_is_reported_once_not_twice(tmp_path):
+    """#1334: the raw scan reports a literal character, so the decoded scan leaves it."""
+    assert len(_front_messages(tmp_path, _DESC, "when_to_use: \"Use when x\u202ey\"")) == 1
+
+
+def test_literal_and_escape_of_one_codepoint_are_both_reported(tmp_path):
+    messages = _front_messages(tmp_path, _DESC, f'when_to_use: "a\u202eb {_BS}u202e"')
+    assert len(messages) == 2
+
+
+def test_escape_that_is_not_hidden_or_not_decoded_stays_clean(tmp_path):
+    """#1334: ``\\x41`` decodes to a letter and a single-quoted value is not decoded."""
+    assert _front_messages(tmp_path, _DESC, f'when_to_use: "Use when x{_BS}x41y"', f"other: 'x{_BS}u202ey'") == []
+
+
+def test_controls_are_clean_beside_a_real_escape_and_a_literal_is_reported_once(tmp_path):
+    """#1334: with a literal U+202E, ``\\x41`` and a single-quoted escape in one file, only the literal and the
+    one decoded escape are reported."""
+    messages = _front_messages(
+        tmp_path,
+        _DESC,
+        'when_to_use: "Use when x\u202ey"',
+        f'a: "b{_BS}x41c"',
+        f"c: 'd{_BS}u202ee'",
+        f'e: "f{_BS}u200bg"',
+    )
+    assert len(messages) == 2
+    assert sum("front matter" in m for m in messages) == 1
+
+
+def test_broken_or_missing_front_matter_adds_no_decoded_finding(tmp_path):
+    """#1334: front matter that is absent, unclosed or invalid YAML adds no decoded finding; the loader names it."""
+    from dokimi.external.content_checks import _front_matter_found
+
+    assert _front_matter_found("") == []
+    assert _front_matter_found("# no front matter " + _BS + "u202e\n") == []
+    assert _front_matter_found("---\nname: [unclosed " + _BS + "u202e\n---\n") == []
+    assert _front_matter_found("---\nname: x " + _BS + "u202e\n") == []
+
+
+def test_literal_character_in_a_comment_does_not_hide_a_decoded_escape(tmp_path):
+    """#1334: a literal hidden character in a comment is not the decoded value's own source."""
+    messages = _front_messages(tmp_path, "# Literal control: " + chr(0x202E), f'description: "Use when x{_BS}u202ey"')
+    assert len(messages) == 2
+    assert sum("front matter description" in m for m in messages) == 1
+
+
+def test_alias_to_a_literal_character_is_not_reported_as_an_escape(tmp_path):
+    """#1334: the aliased value has no escape, so only the key that holds a real escape gets a decoded finding."""
+    messages = _front_messages(
+        tmp_path,
+        'description: &d "Use when x' + chr(0x202E) + 'y"',
+        "when_to_use: *d",
+        f'other: "a{_BS}u200bb"',
+    )
+    assert len(messages) == 2
+    [decoded] = [m for m in messages if "front matter" in m]
+    assert "other" in decoded
+
+
+def test_comment_between_an_anchor_and_its_scalar_does_not_hide_an_escape(tmp_path):
+    """#1334: a literal character in a comment is not the quoted value's own source."""
+    messages = _front_messages(tmp_path, "description: &d", "  # Literal control: " + chr(0x202E), f'  "Use when x{_BS}u202ey"')
+    assert len(messages) == 2
+    assert sum("front matter description" in m for m in messages) == 1
+
+
+def test_escaped_byte_order_mark_at_the_start_of_a_value_is_reported(tmp_path):
+    """#1334: U+FEFF is expected only at the start of the file, not at the start of a front matter value."""
+    [message] = _front_messages(tmp_path, f'description: "{_BS}uFEFFUse when testing."')
+    assert "U+FEFF" in message
+
+
+def test_decoded_fillers_beyond_the_per_line_limit_are_all_reported(tmp_path):
+    """#1334: the filler rule of ``hidden-unicode`` (more than three exempt U+034F on a line) holds for decoded values."""
+    value = "".join("\u03b1" + _BS + "u034f" for _ in range(4))
+    assert len(_front_messages(tmp_path, f'description: "Use when {value}"')) == 4
+
+
+def test_literal_character_does_not_use_up_a_decoded_escape(tmp_path):
+    """#1341: a literal U+200E beside an escaped one: the escape is still reported, the literal once."""
+    messages = _front_messages(tmp_path, _DESC, f'extra: {{a: "{_BS}u200E x \u05D0\u200e", \u05D0: clean}}')
+    assert sum("front matter" in m for m in messages) == 1
+
+
+def test_literal_fillers_folded_over_the_limit_are_not_reported_as_escapes(tmp_path):
+    """#1341: two source lines of two literal fillers fold into one value of four; none is an escape."""
+    line = "\u03b1\u034f\u03b2\u034f"
+    messages = _front_messages(tmp_path, f'description: "Use when {line}', f'  {line}"')
+    assert not any("front matter" in m for m in messages)
+
+
+def test_control_characters_in_a_key_are_escaped_in_the_warning(tmp_path):
+    """#1341: a decoded key with an escape sequence must not reach the terminal as it is."""
+    [message] = _front_messages(tmp_path, _DESC, f'metadata: {{"{_BS}e[2J": "{_BS}u202e"}}')
+    assert "\x1b" not in message
+    assert _BS + "u001b[2J" in message
+
+
+def test_many_escaped_quotes_are_read_in_linear_time():
+    """#1341: the opening quote is found without copying the scalar for each escaped quote."""
+    from dokimi.external.content_checks import _front_matter_found
+
+    big = (_BS + '"') * 200_000
+    assert _front_matter_found(f'---\nname: s1\ndescription: "{big}"\n---\n') == []
+
+
+def test_escape_after_an_escaped_line_break_and_a_blank_line_is_reported(tmp_path):
+    """#1341: the blank line after an escaped line break is kept as a newline, so the decoded value matches."""
+    [message] = _front_messages(tmp_path, f'description: "Use when testing{_BS}', "", f'  x{_BS}u202ey"')
+    assert "U+202E" in message
+
+
+def test_escape_beside_an_escaped_space_before_a_line_break_is_reported(tmp_path):
+    """#1341: an escaped space before a fold is kept, so the decoded value matches and its escape is not lost."""
+    [message] = _front_messages(tmp_path, f'description: "Use when x{_BS}u202ey{_BS} ', '  next"')
+    assert "U+202E" in message
+
+
+def test_front_matter_of_a_bundled_file_is_not_decoded(tmp_path):
+    """#1341: only SKILL.md front matter is decoded; a bundled file's escape is plain text there."""
+    skill_dir = tmp_path / "s1"
+    skill_dir.mkdir()
+    (skill_dir / "SKILL.md").write_text(f"---\nname: s1\n{_DESC}\n---\n# Body\n", encoding="utf-8")
+    (skill_dir / "reference.md").write_text(f'---\nnote: "a{_BS}u200bb"\n---\n# Ref\n', encoding="utf-8")
+    assert _messages(tmp_path, "hidden-unicode") == []
+
+
+def test_a_long_run_of_blank_braille_patterns_is_scanned_in_linear_time():
+    """#1285: 20000 U+2800 in one line took about 20 s, because each one walked its whole run to find the neighbours."""
+    from dokimi.external.content_checks import _hidden_indices
+
+    ratio, found = growth(lambda k: partial(_hidden_indices, "x" + "\u2800" * k), 500)
+    assert found == list(range(1, 8001))
+    assert ratio < GROWTH_LIMIT

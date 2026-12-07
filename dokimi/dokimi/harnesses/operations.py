@@ -14,6 +14,8 @@ from typing import Any
 from .models import OperationRecord
 
 _MARKER = "DOKIMI_OP"
+# A marker starts its line: prose that mentions DOKIMI_OP, or DOKIMI_OPERATIONS_FILE, is no marker (#1306).
+_MARKER_LINE = re.compile(r"\s*" + _MARKER + r"(?![A-Za-z0-9_])")
 _KEYWORD_TYPES = ("tool", "subagent", "loop")
 
 
@@ -63,7 +65,7 @@ def _read_jsonl(path: Path) -> list[OperationRecord]:
 def _is_utf8(line: str) -> bool:
     """Whether ``line`` was UTF-8 in the file: a byte that was not is kept as a lone surrogate."""
     try:
-        line.encode("utf-8")
+        line.encode("utf-8", errors="strict")
     except UnicodeEncodeError:
         return False
     return True
@@ -79,9 +81,10 @@ def _lines(text: str) -> list[str]:
 def _parse_markers(text: str) -> list[OperationRecord]:
     out: list[OperationRecord] = []
     for line in _lines(text):
-        if _MARKER not in line:
+        found = _MARKER_LINE.match(line)
+        if not found:
             continue
-        out.append(_parse_record(line.split(_MARKER, 1)[1].strip(), "marker"))
+        out.append(_parse_record(line[found.end():].strip(), "marker"))
     return out
 
 
