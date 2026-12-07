@@ -54,6 +54,20 @@ def test_a_tree_with_only_the_github_file_applies_its_settings_and_names_it(tmp_
     assert data["incomplete"] is False and not [w for w in data["warnings"] if "scan.toml" in w]
 
 
+def test_a_tree_with_no_scan_toml_names_the_legacy_file_in_the_identifier_hint(tmp_path, capsys):
+    # contract: the default settings are the `.dokimi/scan.toml` spelling; the hint says where to set identifiers = "fail"
+    _, data = _scan(capsys, tmp_path, {})
+    why = _by_claim(data)["sibling_pkg"]["why"]
+    assert data["scan_config"]["source"] is None
+    assert why.endswith('so it does not fail unless .dokimi/scan.toml sets identifiers = "fail"')
+
+
+def test_the_identifier_hint_names_the_github_file_when_it_is_the_one_read(tmp_path, capsys):
+    # contract: the reason names the file read
+    _, data = _scan(capsys, tmp_path, {GITHUB: 'gitignored = "ignore"\n'})
+    assert _by_claim(data)["sibling_pkg"]["why"].endswith('unless .github/dokimi/scan.toml sets identifiers = "fail"')
+
+
 def test_with_both_files_the_github_one_is_read_and_the_other_is_named_in_a_warning(tmp_path, capsys):
     # contract: "When the tree lists both, the scan reads `.github/dokimi/scan.toml`, ignores the other, and says so"
     code, data = _scan(capsys, tmp_path, {GITHUB: 'gitignored = "ignore"\n', LEGACY: IGNORE_SIBLING}, "--fail-on", "fail")
