@@ -160,7 +160,7 @@ def _literal(value: list[tuple[str, str]], list_ok: bool) -> bool:
         k == "str" or v in "[]," for k, v in value)
 
 
-def _build_names(text: str) -> tuple[set[str], bool]:
+def _build_names(text: str, outputs_only: bool = False) -> tuple[set[str], bool]:  # outputs_only: only out/outs
     """The target and output names a BUILD file spells out, and whether it also makes names it does not spell out.
 
     Spelled out: ``name = "x"`` or ``out = "x"`` (either quote), ``outs = ["x.h", ...]``, and the files of a
@@ -187,12 +187,12 @@ def _build_names(text: str) -> tuple[set[str], bool]:
             comp = comp and bool(stack)
         elif kind == "id" and val == "exports_files" and nxt[1] == "(" and not stack:
             found, comp_args = _exports_names(toks, i + 2)
-            names |= found
+            names |= set() if outputs_only else found
             computed = computed or comp_args
         elif kind == "id" and nxt[1] == "(" and nxt[0] == "op" and prev[1] != ".":
             if ((not stack and first) or comp) and val not in BAZEL_NATIVE and val not in STARLARK_BUILTINS:
                 computed = True
-        elif (kind == "op" and val == "=" and prev[0] == "id" and prev[1] in ("name", "out", "outs")
+        elif (kind == "op" and val == "=" and prev[0] == "id" and prev[1] in (("out", "outs") if outputs_only else ("name", "out", "outs"))
               and stack[-1:] == ["("] and toks[i - 2][1] in ("(", ",") and nxt[1] != "="):
             depth, value, j = 0, [], i + 1
             while j < len(toks):

@@ -159,9 +159,19 @@ def test_a_malformed_build_file_is_skipped_not_fatal(tmp_path, capsys):
 
 
 def test_a_bazel_output_a_build_file_spells_out_is_declared(tmp_path, capsys):
-    # contract: "the names a Bazel BUILD file spells out"
+    # contract: "the `out` and `outs` names of a Bazel `BUILD` file"
     files = {"pkg/BUILD.bazel": 'genrule(\n    name = "gen",\n    outs = ["table.h"],\n    cmd = "true",\n)\n'}
-    assert _rule(files, "table.h", tmp_path, capsys)["generated"] == "pkg/BUILD.bazel:3 (`name or outs`)"
+    assert _rule(files, "table.h", tmp_path, capsys)["generated"] == "pkg/BUILD.bazel:3 (`outs`)"
+
+
+def test_a_bazel_target_name_and_an_exported_file_are_no_output(tmp_path, capsys):
+    # contract: "a target `name` is no output"
+    build = ('cc_library(name = "lib.c")\ngenrule(name = "gen.c", outs = ["gen.h"], cmd = "true")\n'
+             'exports_files(["src.txt"])\n')
+    files = {"BUILD": build}
+    got = {n: _rule(files, n, tmp_path / n, capsys) for n in ("gen.h", "lib.c", "gen.c", "src.txt")}
+    assert got["gen.h"]["generated"] == "BUILD:2 (`outs`)"
+    assert all(got[n]["status"] == "unresolved" and "generated" not in got[n] for n in ("lib.c", "gen.c", "src.txt"))
 
 
 def test_a_path_in_the_source_tree_the_build_does_not_write_keeps_its_status(tmp_path, capsys):

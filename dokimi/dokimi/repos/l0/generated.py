@@ -4,8 +4,8 @@
 """The outputs a build file declares with a literal name, to settle a missing path from the build rule (#1708).
 
 Read: Meson ``custom_target(output: ...)`` and ``configure_file(output: ...)`` (a string or a list of strings), CMake
-``add_custom_command(OUTPUT ...)`` and ``configure_file(<input> <output>)``, and the names a Bazel BUILD file spells out
-(``adapters._build_names``). A computed name (a variable, ``@BASENAME@``, ``${...}``, any string with ``@`` or ``$``) is
+``add_custom_command(OUTPUT ...)`` and ``configure_file(<input> <output>)``, and the ``out`` and ``outs`` names of a Bazel
+BUILD file (``adapters._build_names``; a target ``name`` is no output). A computed name (a variable, ``@BASENAME@``, ``${...}``, any string with ``@`` or ``$``) is
 skipped, and so is a build file that holds none.
 """
 
@@ -28,6 +28,7 @@ _CMAKE_KEYWORDS = frozenset({
     "DEPENDS_EXPLICIT_ONLY", "CODEGEN", "TARGET", "PRE_BUILD", "PRE_LINK", "POST_BUILD"})
 BUILD_FILES = ("meson.build", "CMakeLists.txt", "BUILD", "BUILD.bazel")
 Token = tuple[str, int]  # text, line
+BuildNames = Callable[..., tuple[set[str], bool]]  # adapters._build_names(text, outputs_only=...)
 
 
 @dataclass(frozen=True)
@@ -36,7 +37,7 @@ class Output:
     path: str  # relative to the build directory: the build file's directory and the declared name
     file: str
     line: int
-    kind: str  # the rule: custom_target, configure_file, add_custom_command, or the Bazel names
+    kind: str  # the rule: custom_target, configure_file, add_custom_command, or the Bazel outs
     target: str = ""
 
     def rule(self) -> str:
@@ -156,15 +157,15 @@ def _cmake(file: str, text: str) -> list[Output]:
     return [o for o in found if o]
 
 
-def _bazel(scan: Any, file: str, build_names: Callable[[str], tuple[set[str], bool]]) -> list[Output]:
-    names, _ = scan.cached(f"bazel_build:{file}", lambda: build_names(scan.text(file)))
+def _bazel(scan: Any, file: str, build_names: BuildNames) -> list[Output]:
+    names, _ = scan.cached(f"bazel_outs:{file}", lambda: build_names(scan.text(file), outputs_only=True))
     rows = scan.text(file).splitlines()
     found = [_output(file, n, next((i for i, row in enumerate(rows, 1) if f'"{n}"' in row or f"'{n}'" in row), 1),
-                     "name or outs") for n in sorted(names)]
+                     "outs") for n in sorted(names)]
     return [o for o in found if o]
 
 
-def outputs(scan: Any, build_names: Callable[[str], tuple[set[str], bool]]) -> tuple[dict[str, Output], dict[str, Output]]:
+def outputs(scan: Any, build_names: BuildNames) -> tuple[dict[str, Output], dict[str, Output]]:
     """The declared outputs of the snapshot ``scan`` holds, by name and by path relative to the build directory.
 
     The first declaration in path order wins a name or a path that two build files declare. ``build_names`` is the
@@ -186,7 +187,7 @@ def outputs(scan: Any, build_names: Callable[[str], tuple[set[str], bool]]) -> t
     return scan.cached("generated_outputs", read)
 
 
-def rule_for(scan: Any, build_names: Callable[[str], tuple[set[str], bool]], paths: list[str], bare: str) -> str:
+def rule_for(scan: Any, build_names: BuildNames, paths: list[str], bare: str) -> str:
     """The build rule that declares ``bare`` (a name alone) or one of ``paths`` as an output, or ``""``."""
     by_name, by_path = outputs(scan, build_names)
     if bare and bare in by_name:
@@ -194,7 +195,7 @@ def rule_for(scan: Any, build_names: Callable[[str], tuple[set[str], bool]], pat
     return next((by_path[p].rule() for p in paths if p in by_path), "")
 
 
-def settle(scan: Any, build_names: Callable[[str], tuple[set[str], bool]], paths: list[str], bare: str, why: str,
+def settle(scan: Any, build_names: BuildNames, paths: list[str], bare: str, why: str,
            status: str, ignore_text: str) -> tuple[str, str]:
     """Status and reason of a path the tree lacks: ``unresolved`` with the ``.gitignore`` rule (``ignore_text``) and the build rule.
 
