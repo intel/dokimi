@@ -544,7 +544,7 @@ def test_scan_dry_run_counts_calls_without_network_or_artifact(tmp_path, monkeyp
     monkeypatch.setattr(LLMClient, "_default_transport", unexpected)
     monkeypatch.setattr("dokimi.scorecard.web.httpx.post", unexpected)
     monkeypatch.setattr("dokimi.mcp.context7.index_observation", unexpected)
-    source, out = tmp_path / "key.json", tmp_path / "scan.json"
+    source, out = tmp_path / "key.json", tmp_path / "new-results" / "scan.json"
     migration = {**answer_key["questions"][0], "id": "migrate"}
     save_artifact("answer_key", {**answer_key, "migration": {"CUDA": [migration]}}, source)
     assert _scan_cli(monkeypatch, "choice", "--answer-key", source, "--model", "openai/fixture",
@@ -554,4 +554,4 @@ def test_scan_dry_run_counts_calls_without_network_or_artifact(tmp_path, monkeyp
     output = json.loads(capsys.readouterr().out)
     assert output["status"] == "complete"
     assert output["data"]["planned_calls"] == {"training_answers": 132, "web_answers": 66, "judge_calls_at_most": 198}
-    assert not out.exists()
+    assert not out.parent.exists()

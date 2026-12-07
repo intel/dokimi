@@ -48,7 +48,8 @@ def _choice(args: argparse.Namespace) -> None:
 
     key = _input_artifact("answer_key", args.answer_key)
     notes = _notes(args.notes)
-    _check_output(args.out, [p for p in (args.answer_key, args.notes) if p is not None])
+    if not args.dry_run:
+        _check_output(args.out, [p for p in (args.answer_key, args.notes) if p is not None])
     routes = args.web_route or []
     web = dict(routes)
     if len(web) != len(routes):
