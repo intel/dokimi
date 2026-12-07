@@ -15,6 +15,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -508,15 +509,6 @@ def test_code_arm_over_an_arm_without_tools_is_refused(spec):
         create_treatment(spec).prepare("q", "lib")
 
 
-class _Slow(Tool):
-    name = "slow"
-    description = "Waits, then answers."
-
-    def call(self):
-        threading.Event().wait(1.5)
-        return "slow done"
-
-
 class _One(Tool):
     name = "one"
     description = "Answers 1."
@@ -525,11 +517,39 @@ class _One(Tool):
         return "1"
 
 
-@needs_code_mode
-def test_inner_call_in_flight_at_timeout_is_recorded():
-    text, side = _run("slow()", [_Slow()], CodeLimits(timeout_sec=1.0))
+def test_inner_call_in_flight_at_timeout_is_recorded(monkeypatch):
+    active = threading.Event()
+    release = threading.Event()
+
+    class HeldTool(Tool):
+        name = "hold"
+
+        def call(self):
+            active.set()
+            assert release.wait(5)
+            return "finished"
+
+    def timeout_after_admission(argv, **kwargs):
+        endpoint = urlsplit(argv[-2])
+        conn = http.client.HTTPConnection(endpoint.hostname, endpoint.port, timeout=5)
+        try:
+            conn.request("POST", endpoint.path, body='{"tool":"hold"}', headers={"X-Run-Token": argv[-1]})
+            assert active.wait(5)
+        finally:
+            conn.close()
+        return code_mode.process.Completed(tuple(argv), code_mode.process.TIMEOUT_RC, timed_out=True)
+
+    close = _Bridge.close
+
+    def close_and_release(bridge):
+        close(bridge)
+        release.set()
+
+    monkeypatch.setattr(code_mode.process, "run", timeout_after_admission)
+    monkeypatch.setattr(_Bridge, "close", close_and_release)
+    _, side = _run("hold()", [HeldTool()])
     assert side["run"]["status"] == "timeout"
-    assert [(r["tool"], r["result_chars"]) for r in side["inner"]] == [("slow", len("slow done"))]
+    assert [(r["tool"], r["result_chars"]) for r in side["inner"]] == [("hold", len("finished"))]
 
 
 
