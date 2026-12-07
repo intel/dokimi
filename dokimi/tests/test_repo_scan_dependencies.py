@@ -16,6 +16,7 @@ import pytest
 
 from dokimi.repos.l0.config import apply_config, parse_config
 from dokimi.repos.l0.core import Claim
+from dokimi.repos.l0.dependencies import recorded
 from tests.scan_toml_helpers import by_claim, scan, write_tree
 
 PYPROJECT = '[build-system]\nrequires = ["setuptools", "numpy>=2"]\n\n[project]\nname = "x"\nversion = "0"\ndependencies = ["numpy >=1.26.4"]\n'
@@ -227,6 +228,67 @@ def test_a_brace_claim_keeps_the_dependency_of_its_alternatives(tmp_path, capsys
     # contract: "the claim carries `dependency`", a brace claim too
     claim = by_claim(_claims(capsys, tmp_path, {**TREE, "AGENTS.md": "- `numpy/random/{a,b}.py`\n"}))["numpy/random/{a,b}.py"]
     assert claim["status"] == "unresolved" and claim["dependency"] == DEP and claim["why"].startswith("numpy/random/a.py: tried ")
+
+
+def test_a_literal_configuration_path_of_a_dependency_still_fails(tmp_path, capsys):
+    # contract: "a path a `.gitignore` rule ... keeps that reason": the dependency note does not change a verdict other rules give (config path = fail)
+    claim = by_claim(_claims(capsys, tmp_path, {**TREE, "AGENTS.md": "- `numpy/config.toml`\n"}, 'dependencies = "ignore"\n'))["numpy/config.toml"]
+    assert claim["status"] == "fail" and claim["why"] == "numpy/config.toml does not exist" and "dependency" not in claim
+
+
+@pytest.mark.parametrize("line", ["`{numpy,scipy}/random/tests`", "`{scipy,numpy}/random/tests`"])
+def test_a_brace_claim_with_an_unexplained_alternative_is_not_settled(tmp_path, capsys, line):
+    # contract: "a brace claim carries `dependency` only when every alternative that is not `ok` starts with a declared dependency"
+    claim = _one(capsys, tmp_path, PYPROJECT + "\n", line)
+    assert claim["status"] == "unresolved" and "dependency" not in claim and "scipy/random/tests: tried" in claim["why"]
+    data = _claims(capsys, tmp_path, {**TREE, "AGENTS.md": f"- {line}\n"}, 'dependencies = "ignore"\n')
+    assert by_claim(data)[line.strip("`")]["status"] == "unresolved" and data["scan_config"]["dependencies_hits"] == 0
+
+
+def test_a_brace_claim_whose_alternatives_all_start_with_a_dependency_is_settled(tmp_path, capsys):
+    # contract: as above, every alternative that is not `ok` is backed by a declared dependency
+    pyproject = PYPROJECT.replace('"numpy >=1.26.4"', '"numpy", "scipy"')
+    files = {**TREE, "pyproject.toml": pyproject, "AGENTS.md": "- `{numpy,scipy}/random/tests`\n"}
+    data = _claims(capsys, tmp_path, files, 'dependencies = "ignore"\n')
+    assert by_claim(data)["{numpy,scipy}/random/tests"]["status"] == "unresolved_ignored" and data["scan_config"]["dependencies_hits"] == 1
+
+
+@pytest.mark.parametrize("content", [b"\xff\xfe\x00 binary", None])
+def test_a_diagnostic_after_the_reason_keeps_the_dependency(tmp_path, capsys, content):
+    # contract: "the claim carries `dependency`", also when the scan adds a diagnostic to its reason (a file it could not read)
+    write_tree(tmp_path, TREE)
+    pre_commit = tmp_path / ".pre-commit-config.yaml"
+    if content is None:
+        pre_commit.symlink_to("missing.yaml")  # dangling
+    else:
+        pre_commit.write_bytes(content)
+    data = scan(capsys, tmp_path, 'dependencies = "ignore"\n')[1]["data"]
+    claim = by_claim(data)["numpy/random/tests"]
+    assert ".pre-commit-config.yaml was not read" in claim["why"] and claim["status"] == "unresolved_ignored"
+    assert data["scan_config"]["dependencies_hits"] == 2
+
+
+def test_a_directory_claim_of_a_dependency_names_it(tmp_path, capsys):
+    # contract: "a path starts with a dependency": `numpy/` names the directory of the package itself
+    claim = _one(capsys, tmp_path, PYPROJECT, "`numpy/`")
+    assert claim["status"] == "unresolved" and claim["dependency"] == DEP and claim["why"] == f"tried numpy; {NOTE}"
+    data = _claims(capsys, tmp_path, {**TREE, "AGENTS.md": "- `numpy/`\n"}, 'dependencies = "ignore"\n')
+    assert by_claim(data)["numpy/"]["status"] == "unresolved_ignored"
+
+
+def test_a_directory_claim_matching_a_directory_elsewhere_keeps_its_basename_verdict(tmp_path, capsys):
+    # contract: "A path whose first part is a directory or file of the tree is judged as any other path"
+    claim = by_claim(_claims(capsys, tmp_path, {**TREE, "AGENTS.md": "- `numpy/`\n", "vendor/numpy/a.py": ""}))["numpy/"]
+    assert claim["status"] == "ok_basename" and "dependency" not in claim
+
+
+def test_a_recorded_reason_gives_its_dependency_only_to_an_unresolved_claim():
+    # contract: the note and the field belong to an `unresolved` claim only
+    seen = {"tried numpy/x": DEP}
+    assert recorded(seen, "unresolved", "tried numpy/x; a file was not read") == DEP
+    assert recorded(seen, "unresolved", "numpy/x: tried numpy/x") == DEP
+    assert recorded(seen, "ok", "tried numpy/x") is None and recorded(seen, "fail", "tried numpy/x") is None
+    assert recorded(seen, "unresolved", "tried numpy/x/y") is None and recorded({}, "unresolved", "tried numpy/x") is None
 
 
 def test_a_claim_writes_its_dependency_only_when_set():

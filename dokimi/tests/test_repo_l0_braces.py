@@ -289,6 +289,19 @@ def test_a_brace_of_missing_configuration_paths_is_a_fail_like_each_path_alone(t
                    ("path", "{config,settings}/app.yaml"): "fail"}
 
 
+def test_a_brace_of_missing_configuration_paths_in_a_command_is_not_failed_by_the_prose_rule(tmp_path):
+    cmd = "```bash\npytest conf/{a,b}.yaml\n```\n"
+    got = _verdicts(_scan(tmp_path, cmd, {"tests/test_a.py": "def test_x(): pass\n"}))
+    assert got[("pytest_path", "conf/{a,b}.yaml")] == "unresolved"
+
+
+def test_judge_makes_no_verdict_when_an_alternative_is_no_path_claim_and_names_an_unexplained_one():
+    assert braces.judge(["a", "b"], lambda a: None if a == "b" else ("unresolved", "x")) is None
+    unresolved = {"a": ("unresolved", "why a"), "b": ("unresolved", "why b"), "c": ("ok", "c")}
+    assert braces.judge(["a", "b", "c"], unresolved.get) == ("unresolved", "a: why a")
+    assert braces.judge(["a", "b", "c"], unresolved.get, lambda r: r[1] == "why a") == ("unresolved", "b: why b")
+
+
 def test_a_brace_without_a_comma_stays_a_template_and_a_comma_outside_a_brace_is_no_path(tmp_path):
     got = _verdicts(_scan(tmp_path, "`{run}/x.json` `a,b/c` `{a,b/c` `x,y.h` `x.{h,foo}`\n", {"out/x.json": ""}))
     assert got == {("path", "{run}/x.json"): "ok"}

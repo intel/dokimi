@@ -30,6 +30,20 @@ def found_in(known: dict[str, dict[str, str]], target: str, paths: list[str], ex
     return known.get(normalize(target.split("/")[0]))
 
 
+def recorded(seen: dict[str, dict[str, str]], status: str, why: str) -> dict[str, str] | None:
+    """The dependency ``seen`` holds for an ``unresolved`` reason ``why`` that starts with a reason it recorded.
+
+    The reason may have gained a ``; ...`` diagnostic after it, or an ``alt: `` of a brace before it.
+    """
+    if status != "unresolved":
+        return None
+    for text in (why, why.partition(": ")[2]):
+        for end in (len(text), *(m.start() for m in re.finditer("; ", text))):
+            if dep := seen.get(text[:end]):
+                return dep
+    return None
+
+
 def note_of(dep: dict[str, str]) -> str:
     return f"{dep['name']} is a dependency declared in {dep['source']} ({dep['table']}), so this is likely a path in that package"
 

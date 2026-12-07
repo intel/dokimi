@@ -24,7 +24,7 @@ from ..source import GitTree, RepoTree, SourceError
 from . import branches, braces, own_repo, workflows
 from .config_paths import config_fail
 from .claim import Claim
-from .dependencies import PYPROJECT, declared, found_in, note_of
+from .dependencies import PYPROJECT, declared, found_in, note_of, recorded
 from .gitignore import IGNORES_IT, GitIgnore, Rule, rule_of
 from .held import held_dirs
 from .identifiers import is_identifier
@@ -255,9 +255,14 @@ class Scan:
         return link[0] if link else None
 
     def add(self, file: str, line: int, kind: str, claim: str, status: str, why: str, ctx: str = "") -> None:
-        deps = self.cached("dependencied", dict)  # a brace claim puts its alternative before the reason: `a: why`
-        dep = deps.get(why) or deps.get(why.partition(": ")[2])
+        dep = self._dependency_of(status, why)
+        if dep:
+            why = f"{why}; {note_of(dep)}"
         self.claims.append(Claim(file, line, kind, claim, status, why, ctx.strip(), rule_of(self.cached("gitignored", dict), why), dep))
+
+    def _dependency_of(self, status: str, why: str) -> dict[str, str] | None:
+        """The declared dependency :meth:`_unplaced` found for this ``unresolved`` reason (see :func:`.dependencies.recorded`)."""
+        return recorded(self.cached("dependencied", dict), status, why)
 
     # ---------- generic checks ----------
     def resolve_path(self, file: str, raw: str, *, prose: bool = False, alt: bool = False) -> tuple[str, str] | None:
@@ -273,7 +278,8 @@ class Scan:
         if not p or not alt and (own_repo.is_url_start(p, self._own_slug, prose) or p.startswith(("~", "-", "%")) or dynamic(p) or "=" in p or " " in p):
             return None
         if not alt and (alts := braces.expand(p)):  # `src/a.{h,cpp}`: each alternative is a path, whatever its first character
-            return braces.judge(alts, lambda a: (config_fail if prose else lambda _s, r, _e: r)(a, self.resolve_path(file, a, prose=prose, alt=True), self.exists))
+            return braces.judge(alts, lambda a: (config_fail if prose else lambda _s, r, _e: r)(a, self.resolve_path(file, a, prose=prose, alt=True), self.exists),
+                                lambda r: self._dependency_of(*r) is not None)
         bases = ancestors(file)
         head, _, rest = p.partition("/")
         if rest and _PLACEHOLDER.match(head):
@@ -307,7 +313,7 @@ class Scan:
             hits = self._named(target, is_dir)
             if hits and not all(self.submodule_of([h]) for h in hits):
                 return "ok_basename", f"bare name; {len(hits)} match(es), e.g. {hits[0]}"
-            return self._missing(cands, is_dir, tried, "unresolved")
+            return self._unplaced(target, cands, is_dir, tried)
         parent_relative = target.startswith("../")
         paths = [c for c in cands if c != ".." and not c.startswith("../")]
         for c in paths:
@@ -323,12 +329,11 @@ class Scan:
         return self._unplaced(target, paths, is_dir, tried + self._unread_note(p, cands))
 
     def _unplaced(self, target: str, paths: list[str], is_dir: bool, why: str) -> tuple[str, str]:
-        """``unresolved`` for a path the tree lacks; the reason names the declared dependency its first part is, if no ``.gitignore`` rule does."""
+        """``unresolved`` for a path the tree lacks; :meth:`add` names the declared dependency its first part is, if no ``.gitignore`` rule does."""
         status, reason = self._missing(paths, is_dir, why, "unresolved")
-        if reason != why or not (dep := found_in(self.cached("declared", lambda: declared(self.text(PYPROJECT))), target, paths, self.exists)):
-            return status, reason
-        self.cached("dependencied", dict)[note := f"{why}; {note_of(dep)}"] = dep
-        return status, note
+        if reason == why and (dep := found_in(self.cached("declared", lambda: declared(self.text(PYPROJECT))), target, paths, self.exists)):
+            self.cached("dependencied", dict)[why] = dep
+        return status, reason
 
     def _named(self, name: str, is_dir: bool) -> list[str]:
         """The files and directories called ``name``; only the directories (or links to one) if ``is_dir``."""

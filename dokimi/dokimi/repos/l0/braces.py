@@ -76,10 +76,16 @@ def starred(path: str) -> str:
     return "".join(out)
 
 
-def judge(alts: list[str], resolve: Callable[[str], tuple[str, str] | None]) -> tuple[str, str] | None:
-    """:func:`combine` of ``resolve`` on each alternative, or ``None`` when one is no path claim (then none is claimed ``ok``)."""
+def judge(alts: list[str], resolve: Callable[[str], tuple[str, str] | None],
+          explained: Callable[[tuple[str, str]], bool] = lambda _r: False) -> tuple[str, str] | None:  # mutation-ok[flip-bool]: one key for every alternative keeps their order
+    """:func:`combine` of ``resolve`` on each alternative, or ``None`` when one is no path claim (then none is claimed ``ok``).
+
+    An alternative whose verdict ``explained`` accepts comes after the others, so the combined verdict names an unexplained one.
+    """
     got = [(a, resolve(a)) for a in alts]
-    return None if any(r is None for _, r in got) else combine([(a, *r) for a, r in got if r])
+    if any(r is None for _, r in got):
+        return None
+    return combine(sorted(((a, *r) for a, r in got if r), key=lambda v: explained((v[1], v[2]))))  # mutation-ok[drop-filter]: no verdict is None here, `if r` only narrows the type
 
 
 def _definitions(body: Sequence[ast.AST]) -> Iterator[ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef]:

@@ -2128,7 +2128,11 @@ and `[build-system].requires`, in that order, and the first that lists the name 
 requirement is read as PEP 508 words it, before extras, a version, a marker or a url, and both names are compared as
 PEP 503 normalizes a project name (lower case, each run of `-`, `_` and `.` as one `-`). A `pyproject.toml` that is
 missing, unreadable, not TOML or of the wrong shape, and a requirement that is no name, are skipped, and the path keeps the
-reason of any other unresolved path. An import name that differs from its distribution name (`sklearn` for `scikit-learn`,
+reason of any other unresolved path. The note is added to the final reason, after any other note (a file the scan did not
+read), and a rule that turns an `unresolved` path into `fail` (a literal configuration file such as `numpy/config.toml`)
+runs first. A directory claim (`numpy/`) is a path of that kind. A brace claim carries `dependency` only when every
+alternative that is not `ok` starts with a declared dependency; `{numpy,scipy}/random/tests` with only NumPy declared
+keeps the reason of the `scipy` alternative and no `dependency`. An import name that differs from its distribution name (`sklearn` for `scikit-learn`,
 `yaml` for `PyYAML`) does not match, and its paths keep that reason; nothing maps the names. A path whose first part is a
 directory or file of the tree is judged as any other path. A path a `.gitignore` rule made `unresolved` keeps that
 reason and has no `dependency`. `dependencies = "ignore"` in `.dokimi/scan.toml` counts such a claim as ignored. `ok_suffix`
