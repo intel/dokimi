@@ -96,7 +96,7 @@ def _ignore_header_lines(text: str) -> list[int]:
     """The 1-based lines of ``text`` that are an ``[[ignore]]`` header: a line that starts outside a multi-line string."""
     found: list[int] = []
     delimiter = ""  # the open multi-line string's delimiter, "" outside one
-    for n, line in enumerate(text.splitlines(), 1):
+    for n, line in enumerate(text.split("\n"), 1):  # TOML ends a line at LF only: U+2028 may sit in a string
         if not delimiter and IGNORE_HEADER.fullmatch(line):
             found.append(n)
         i = 0

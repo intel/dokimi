@@ -13,6 +13,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from dokimi.cli import build_parser
 from dokimi.cli_output import envelope
 from dokimi.commands.repo_scan import scan_subjects
@@ -133,6 +135,17 @@ def test_a_header_inside_a_multiline_string_is_not_an_entry_line():
     assert _lines(inline) == [None]
     literal = "ignore = [{pattern = 'gone_*', reason = '''\n[[ignore]]\n'''}]\n"
     assert _lines(literal) == [None]
+
+
+@pytest.mark.parametrize("separator", ["\u2028", "\u2029", "\x85"])  # the other characters str.splitlines splits on are controls that TOML refuses
+def test_a_line_separator_inside_a_string_does_not_make_a_header_or_shift_a_line(separator):
+    # contract: "no line when the file's headers do not map one to one to its entries"
+    hidden = f'ignore = [{{pattern = "gone_*", reason = "a{separator}[[ignore]]{separator}b"}}]\n'
+    assert _lines(hidden) == [None]
+    shifted = f'[[ignore]]\npattern = "a_*"\nreason = "x{separator}y"\n\n[[ignore]]\npattern = "b_*"\nreason = "r"\n'
+    assert _lines(shifted) == [1, 5]
+    crlf = shifted.replace("\n", "\r\n")
+    assert _lines(crlf) == [1, 5]
 
 
 def test_a_header_after_a_multiline_string_keeps_its_line():
