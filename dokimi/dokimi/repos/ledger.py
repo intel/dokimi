@@ -27,9 +27,9 @@ from typing import Any
 
 from dokimi.artifacts import schema_errors
 from dokimi.eval.comparison_verdict import ComparisonVerdict, decide
-from dokimi.files import InputError, read_json_input
 from dokimi.eval.sign_flip import ALPHA, EPS, min_sign_flip_p
 from dokimi.eval.stats import adjust_pvalues
+from dokimi.files import InputError, read_json_input
 
 from .compare import PRIMARY, compare, load_batches, parse_selector, selector_matches
 from .compare_interval import format_interval, format_value
