@@ -56,10 +56,12 @@ def skill_run(monkeypatch):
     """The run is mocked: the payload it returns, the table and the artifact path are fixed; no harness starts."""
     import dokimi.repos.skill_reach as sr
 
-    state: dict[str, Any] = {"payload": _skill_payload(), "raise": None, "calls": 0}
+    state: dict[str, Any] = {"payload": _skill_payload(), "raise": None, "calls": 0, "preflight_costs": []}
 
-    def fake_run(**_kwargs):
+    def fake_run(*, on_preflight_cost=None, **_kwargs):
         state["calls"] += 1
+        for cost in state["preflight_costs"]:
+            on_preflight_cost(cost)
         if state["raise"] is not None:
             raise state["raise"]
         return state["payload"]
@@ -117,6 +119,21 @@ def test_skill_reach_a_failed_run_json_exits_1_with_the_reason(monkeypatch, caps
 
     assert code == 1 and doc["status"] == "failed" and doc["reason"] == "the work dir vanished"
     assert doc["data"] is None and doc["cost"]["priced"] is False
+
+
+@pytest.mark.parametrize("preflight_cost", [0.03, None])
+def test_skill_reach_rejected_sign_in_json_keeps_the_preflight_cost(monkeypatch, capsys, skill_run, preflight_cost):
+    from dokimi.repos.sign_in import NotSignedIn
+
+    skill_run["preflight_costs"] = [preflight_cost]
+    skill_run["raise"] = NotSignedIn("authentication required")
+    code, doc = _cli(monkeypatch, capsys, *SKILL_REACH, "--json")
+
+    assert code == 2 and doc["error"]["message"] == "authentication required"
+    _assert_help_next(doc, ["repo", "skill-reach"])
+    assert doc["cost"]["calls"] == 1
+    assert doc["cost"]["spent_usd"] == pytest.approx(preflight_cost or 0.0)
+    assert doc["cost"]["priced"] is (preflight_cost is not None)
 
 
 def test_skill_reach_write_failure_json_keeps_the_completed_run(monkeypatch, capsys, tmp_path, skill_run):

@@ -35,11 +35,16 @@ def cmd_repo_skill_reach(args: argparse.Namespace) -> None:
     print(f"{len(selected)} cases, {len(_scenario_ids(selected))} scenarios, {spend}", file=sys.stderr)
     preflight_costs: list[float | None] = []
     # --json: stdout holds only the one document, so the run's own lines go to stderr
-    with cli_output.quiet_stdout() if args.json else contextlib.nullcontext():
-        payload, path, reason = _run(args, profile, selected, digest, budget, Path(args.out), preflight_costs)
-        if payload is not None and path is not None:
-            print(format_table(payload))
-            print(f"wrote {path}")
+    try:
+        with cli_output.quiet_stdout() if args.json else contextlib.nullcontext():
+            payload, path, reason = _run(args, profile, selected, digest, budget, Path(args.out), preflight_costs)
+            if payload is not None and path is not None:
+                print(format_table(payload))
+                print(f"wrote {path}")
+    except InputError as exc:
+        if args.json and preflight_costs:
+            _emit_preflight_error(args, str(exc), preflight_costs)
+        raise
     _emit_result(args, payload, path, reason, preflight_costs)
 
 
@@ -139,6 +144,17 @@ def _emit_result(args: argparse.Namespace, payload: dict | None, path: Path | No
         )
     if reason is not None:
         sys.exit(1)
+
+
+def _emit_preflight_error(args: argparse.Namespace, message: str, preflight_costs: list[float | None]) -> None:
+    from dokimi import cli_output
+
+    help_argv = getattr(args, "_leaf_help_argv", None)
+    next_steps = [cli_output.free_step(help_argv, "Show the accepted syntax of this command.")] if help_argv else []
+    cost = cli_output.cost_of(spent_usd=sum(value or 0.0 for value in preflight_costs),
+                              calls=len(preflight_costs), priced=None not in preflight_costs)
+    cli_output.emit_leaf(SKILL_REACH_KIND, None, status="failed", reason=message,
+                         error=cli_output.error_object("input", message), cost=cost, next_steps=next_steps)
 
 
 def _refuse_what_a_run_would_refuse(args: argparse.Namespace, profile, selected: list) -> None:
