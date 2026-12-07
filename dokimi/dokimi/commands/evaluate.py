@@ -297,15 +297,8 @@ def _judge_variants(args: argparse.Namespace) -> list[str]:
     return variants
 
 
-def _build_scorer(args: argparse.Namespace, answers: list, variants: list[str], library: str):
-    """``(scorer, typed, label)``: the scorer the run measures, the typed scorer (None for the judge), its label.
-
-    The default arm is the shipped judge. A typed arm is a local baseline that
-    reads the answer but generates nothing — a second reference line next to
-    the length-only one, not a judge replacement.
-    Built once and passed to both modes, so a new scorer kind is a change to
-    this block, not to each run path.
-    """
+def _validate_scorer(args: argparse.Namespace, answers: list, variants: list[str], library: str) -> str | None:
+    """Validate scorer inputs without building a client; return the spec for a typed scorer."""
     if args.scorer not in ("judge", "typed") and not args.scorer.startswith("typed:"):
         raise InputError(f"unknown --scorer {args.scorer!r}; use 'judge' or 'typed:<backend>'")
     if args.context == "stored" and (args.scorer != "judge" or args.mode == "pairwise"):
@@ -313,17 +306,13 @@ def _build_scorer(args: argparse.Namespace, answers: list, variants: list[str], 
         what = "the typed scorer" if args.scorer != "judge" else "--mode pairwise"
         raise InputError(f"--context stored needs a judge that takes context; {what} does not")
     if args.scorer == "judge":
-        from dokimi.eval.judge import Judge
-        from dokimi.eval.judge_validity import judge_scorer
-
-        judge = Judge(model=args.judge_model, provider=args.judge_provider, temperature=args.judge_temperature)
-        return judge_scorer(judge), None, f"{args.judge_provider}/{args.judge_model}"
+        return None
     if args.mode == "pairwise":
         # _score_pairs gives pair_scorer precedence, so the pairwise judge would grade
         # the pairs and the report would carry the typed arm's label.
         raise InputError("a typed scorer reads one answer at a time; it has no --mode pairwise")
     from dokimi.eval.degrade import build_pairs
-    from dokimi.eval.typed_scorer import parse_spec, typed_scorer
+    from dokimi.eval.typed_scorer import parse_spec
 
     spec = args.scorer.partition(":")[2] or "laya"
     try:
@@ -339,6 +328,20 @@ def _build_scorer(args: argparse.Namespace, answers: list, variants: list[str], 
         why = (f"every degradation left the answer unchanged (no-op pairs: {noop})"
                if noop else "too few answers, or all too short")
         raise InputError(f"the answers file yields no usable degradation pairs ({why})")
+    return spec
+
+
+def _build_scorer(args: argparse.Namespace, spec: str | None):
+    """Build one scorer for the run and return it with the typed model, if any, and its label."""
+    if spec is None:
+        from dokimi.eval.judge import Judge
+        from dokimi.eval.judge_validity import judge_scorer
+
+        judge = Judge(model=args.judge_model, provider=args.judge_provider, temperature=args.judge_temperature)
+        return judge_scorer(judge), None, f"{args.judge_provider}/{args.judge_model}"
+
+    from dokimi.eval.typed_scorer import typed_scorer
+
     try:
         typed = typed_scorer(
             spec,
@@ -434,9 +437,10 @@ def cmd_eval_judge_validity(args: argparse.Namespace) -> None:
     answers = list(run.records)
     library = args.product or run.meta.get("library_name") or "the library"
     variants = _judge_variants(args)
+    spec = _validate_scorer(args, answers, variants, library)
     if _price_validity(args, answers, variants, library):
         return
-    scorer, typed, label = _build_scorer(args, answers, variants, library)
+    scorer, typed, label = _build_scorer(args, spec)
     store = _context_store(args)
     warn_recorded_self_judge(run.meta, _validity_judges(args), "eval judge validate")
     pair_scorer = None

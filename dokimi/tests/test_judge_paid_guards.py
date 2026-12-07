@@ -116,6 +116,20 @@ def test_validate_typed_scorer_dry_run_makes_no_model_call(no_judge, tmp_path, m
     assert "0 model calls" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize(("extra", "message"), [
+    (["--scorer", "foo"], "unknown --scorer"),
+    (["--scorer", "typed:foo"], "unknown typed scorer backend"),
+    (["--scorer", "typed:laya", "--context", "stored"], "the typed scorer does not"),
+])
+@pytest.mark.parametrize("dry_run", [[], ["--dry-run"]])
+def test_validate_refuses_bad_scorer_arguments_before_loading_a_scorer(
+    no_judge, tmp_path, monkeypatch, capsys, extra, message, dry_run,
+):
+    argv = ["eval", "judge", "validate", "--answers", _arms_file(tmp_path)]
+    assert _cli(monkeypatch, *argv, *extra, *dry_run) == 2
+    assert message in capsys.readouterr().err
+
+
 def test_wording_dry_run_counts_every_condition_and_builds_no_judge(provider_calls, no_judge, tmp_path,
                                                                    monkeypatch, capsys):
     argv = ["eval", "judge", "wording", "--answers", _arms_file(tmp_path), "--product", "lib",
