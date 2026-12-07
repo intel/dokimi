@@ -239,7 +239,7 @@ def _page_coverage(rows: list[dict[str, Any]]) -> dict[str, Any]:
         if r["mode"] == "web" and "search_results" in r and (page := r.get("page")):
             sources = r["search_results"]
             ranks = r.get("search_result_ranks", range(1, len(sources) + 1))
-            rank = ranks[sources.index(page)] if page in sources else None
+            rank = min((rank for rank, url in zip(ranks, sources, strict=True) if url == page), default=None)
             cited = page in r["citations"]
             result.setdefault(r["question"], []).append({"id": r["id"], "page": page, "rank": rank, "cited": cited,
                                                         "pass": rank is not None and rank <= 10 and cited})

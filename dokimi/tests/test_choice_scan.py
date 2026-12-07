@@ -429,3 +429,20 @@ def test_failed_training_attempt_is_counted_with_unknown_price(fake_llm):
     data, spend = scan.run_with_spend()
     assert len(fake_llm.requests) == spend.calls == spend.unpriced_calls == 1
     assert data["scores"]["training"]["status"] == "INCONCLUSIVE"
+
+
+
+def test_page_coverage_uses_the_best_rank_from_each_search():
+    from dokimi.scorecard.web import _answer
+
+    page = "https://example.org/guide"
+    sources = [f"https://example.org/{i}" for i in range(10)]
+    payload = _web_payload(sources=[*sources, page], cited=[page])
+    second = _web_payload(sources=[page])["output"][0]
+    payload["output"].insert(1, second)
+    answer = _answer(payload)
+    row = {"id": "a", "mode": "web", "question": "q", "status": "INCONCLUSIVE", "page": page,
+           "search_results": answer.search_results, "search_result_ranks": answer.search_result_ranks,
+           "citations": answer.citations}
+    coverage = report("Product", [row], 1, {})["coverage_pages"]["q"]
+    assert coverage == [{"id": "a", "page": page, "rank": 1, "cited": True, "pass": True}]

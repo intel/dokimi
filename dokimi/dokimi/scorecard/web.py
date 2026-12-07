@@ -93,7 +93,8 @@ def _answer(data: dict[str, Any]) -> WebAnswer:
     if not text.strip():
         return WebAnswer("INCONCLUSIVE", "web search completed without an answer")
     cited = [a.get("url") for part in content for a in part.get("annotations", []) if a.get("type") == "url_citation"]
-    sources = [source.get("url") for item in searches for source in item.get("action", {}).get("sources", [])]
-    retrieved = [(rank, url) for rank, value in enumerate(sources, 1) if (url := public_url(value))]
+    retrieved = [(rank, url) for item in searches
+                 for rank, source in enumerate(item.get("action", {}).get("sources", []), 1)
+                 if (url := public_url(source.get("url")))]
     return WebAnswer("COMPLETE", answer=text, citations=list(dict.fromkeys(url for value in cited if (url := public_url(value)))),
                      search_results=[url for _, url in retrieved], search_result_ranks=[rank for rank, _ in retrieved])
