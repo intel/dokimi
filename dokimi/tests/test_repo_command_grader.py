@@ -9,6 +9,7 @@ import json
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -405,9 +406,11 @@ def test_a_staging_problem_runs_no_command(tmp_path):
     task = _hidden_task(tmp_path, hidden_files=["tests/test_a.py"])
     rd, runner = tmp_path / "rd", FakeRunner()
     (rd / "workspace/tests/test_a.py").mkdir(parents=True)  # a directory where the hidden file goes
+    write(rd / "workspace", "tests/test_a.py/keep.txt", "agent\n")
     _run_commands(_ctx(tmp_path, runner), task, rd, "none", [], None)
     assert json.loads((rd / command.RECORD).read_text())["problem"].startswith("hidden file tests/test_a.py")
     assert runner.specs == []
+    assert (rd / "workspace/tests/test_a.py/keep.txt").read_text() == "agent\n"
 
 
 def test_the_image_script_grades_a_command_run_under_dash_i(tmp_path):
@@ -619,6 +622,73 @@ def test_command_grade_checks_the_artifact_and_root_cause_before_restoring_hidde
     assert grade["metrics"]["artifact_ok"] is True
     assert grade["metrics"]["root_cause_fixed"] is True
     assert _tree(rd / "workspace") == agent
+
+
+def test_a_hidden_file_is_restored_if_the_command_removes_its_parent(tmp_path):
+    task = _hidden_task(tmp_path, hidden_files=["tests/test_a.py"],
+                        commands=[{"argv": [PY, "-c", "import shutil; shutil.rmtree('tests')"]}])
+    agent = {"tests/test_a.py": "agent's own\n"}
+    rd = _agent_run(tmp_path, agent)
+
+    _run_commands(_ctx(tmp_path, FakeRunner()), task, rd, "none", [Mount(rd.resolve(), RUN_DIR)], None)
+
+    assert _tree(rd / "workspace") == agent
+
+
+@pytest.mark.parametrize("agent", [{}, {"tests/test_a.py": "agent's own\n"}])
+def test_a_directory_at_a_staged_path_is_removed_before_restoring_the_agent_file(tmp_path, agent):
+    replace = (
+        "from pathlib import Path\n"
+        "p = Path('tests/test_a.py')\n"
+        "p.unlink()\n"
+        "p.mkdir()\n"
+        "(p / 'generated.txt').write_text('generated')\n"
+    )
+    task = _hidden_task(tmp_path, hidden_files=["tests/test_a.py"], commands=[{"argv": [PY, "-c", replace]}])
+    rd = _agent_run(tmp_path, agent)
+
+    _run_commands(_ctx(tmp_path, FakeRunner()), task, rd, "none", [Mount(rd.resolve(), RUN_DIR)], None)
+
+    assert _tree(rd / "workspace") == agent
+    assert (rd / "workspace/tests/test_a.py").is_file() is bool(agent)
+    assert not (rd / "workspace/tests/test_a.py").is_dir()
+
+
+@pytest.mark.parametrize("replace_root", [False, True])
+def test_a_link_inserted_during_grading_preserves_outside_files_and_the_backup(tmp_path, monkeypatch, replace_root):
+    outside = tmp_path / "outside"
+    agent = {"tests/test_a.py": "agent's own\n", "other/test_b.py": "another agent file\n"}
+    rd = _agent_run(tmp_path, agent)
+    replaced = rd / ("workspace" if replace_root else "workspace/tests")
+    prefix = "tests/" if replace_root else ""
+    write(outside, prefix + "test_a.py", "outside\n")
+    (outside / (prefix + "created")).mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    replace = (
+        "import shutil, sys\n"
+        "from pathlib import Path\n"
+        "p = Path(sys.argv[1])\n"
+        "shutil.rmtree(p)\n"
+        "p.symlink_to(sys.argv[2], target_is_directory=True)\n"
+    )
+    task = _hidden_task(tmp_path, hidden_files=[*agent, "tests/created/test_c.py"],
+                        commands=[{"argv": [PY, "-c", replace, str(replaced), str(outside)]}])
+    write(task.dir, "hidden/other/test_b.py", "staged\n")
+    write(task.dir, "hidden/tests/created/test_c.py", "staged\n")
+
+    with pytest.raises(OSError, match="symbolic link") as error:
+        _run_commands(_ctx(tmp_path, FakeRunner()), task, rd, "none", [Mount(rd.resolve(), RUN_DIR)], None)
+
+    assert (outside / (prefix + "test_a.py")).read_text() == "outside\n"
+    assert (outside / (prefix + "created")).is_dir()
+    backup, = tmp_path.glob("dokimi-hidden-*")
+    assert str(backup) in str(error.value).splitlines()[0]
+    assert (backup / "tests/test_a.py").read_text() == agent["tests/test_a.py"]
+    if replace_root:
+        assert (backup / "other/test_b.py").read_text() == agent["other/test_b.py"]
+    else:
+        assert (rd / "workspace/other/test_b.py").read_text() == agent["other/test_b.py"]
+        assert not (backup / "other/test_b.py").exists()
 
 
 def test_the_hidden_tests_grader_takes_its_files_back_too(tmp_path):

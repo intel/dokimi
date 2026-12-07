@@ -583,7 +583,8 @@ def _apply_reference(task: Task, run_dir: Path) -> None:
 
 
 def _stage_hidden(task: Task, workspace: Path,
-                  problems_of: Callable[[dict[str, Any]], list[str]] = hidden_task_problems) -> str | None:
+                  problems_of: Callable[[dict[str, Any]], list[str]] = hidden_task_problems, *,
+                  staged: list[str]) -> str | None:
     """Copy each hidden file into ``workspace``, replacing what is there; why it cannot, or ``None``. The agent
     has exited, so the tree holds still: a link on the way would write outside it, and is refused."""
     problems = problems_of(task.raw)
@@ -605,6 +606,7 @@ def _stage_hidden(task: Task, workspace: Path,
         if dest.exists() and not dest.is_symlink() and not dest.is_file():
             return f"hidden file {rel}: the workspace has a directory there"
         dest.parent.mkdir(parents=True, exist_ok=True)
+        staged.append(rel)  # also clean up a copy that failed partway through
         dest.unlink(missing_ok=True)  # a link the agent left there is replaced, not written through
         try:
             shutil.copy(task.dir / HIDDEN_DIR / src, dest)  # with its mode: a 100755 file stays executable
@@ -620,8 +622,8 @@ def _staged_hidden(task: Task, workspace: Path,
     :func:`restore.restored`), so a regrade of the run never reads the grader's files as the agent's changes."""
     usable = not problems_of(task.raw) and workspace.is_dir() and not workspace.is_symlink()
     rels = list(hidden_files(task.raw)) if usable else []
-    with restored(workspace, rels, lambda: _stage_hidden(task, workspace, problems_of)) as problem:
-        yield problem
+    with restored(workspace, rels) as staged:
+        yield _stage_hidden(task, workspace, problems_of, staged=staged)
 
 
 def _present_in_task(path: Path) -> bool:
