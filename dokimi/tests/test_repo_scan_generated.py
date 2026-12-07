@@ -443,3 +443,36 @@ def test_a_file_relative_output_is_found_when_a_root_directory_of_the_same_name_
     assert (claim["status"], claim["generated"]) == ("unresolved", "pkg/CMakeLists.txt:1 (`configure_file`)")
     other = _write(tmp_path / "other", {**files, "pkg/AGENTS.md": "- `include/other.h`\n"})
     assert _claims(_scan(capsys, other))[("pkg/AGENTS.md", "include/other.h")]["status"] == "fail"
+
+
+@pytest.mark.parametrize("cmake", [
+    "message(STATUS add_custom_command(OUTPUT src/ghost.h COMMAND tool))\n",
+    "if(add_custom_command(OUTPUT src/ghost.h COMMAND tool))\nendif()\n",
+    '"add_custom_command"(OUTPUT src/ghost.h COMMAND tool)\n',
+])
+def test_a_command_inside_another_commands_parentheses_declares_no_output(tmp_path, capsys, cmake):
+    # contract: "CMake `add_custom_command(OUTPUT ...)`": a call is a command of the file, not text in the arguments of another
+    got = _rule({"CMakeLists.txt": cmake, "src/live.c": ""}, "src/ghost.h", tmp_path, capsys)
+    assert got["status"] == "fail" and "generated" not in got
+
+
+def test_a_command_after_a_nested_call_is_still_read(tmp_path, capsys):
+    # contract: "CMake `add_custom_command(OUTPUT ...)`": the parentheses of an earlier call close before the next command
+    cmake = "message(STATUS (a (b)))\nadd_custom_command(OUTPUT src/real.h COMMAND tool)\n"
+    got = _rule({"CMakeLists.txt": cmake, "src/live.c": ""}, "src/real.h", tmp_path, capsys)
+    assert got["generated"] == "CMakeLists.txt:2 (`add_custom_command`)"
+
+
+def test_a_build_file_beside_a_build_bazel_is_not_read(tmp_path, capsys):
+    # contract: "the `out` and `outs` names of a Bazel `BUILD` file": Bazel reads BUILD.bazel and ignores the BUILD beside it
+    build = 'genrule(name = "g", outs = ["src/ghost.h"], cmd = "touch $@")\n'
+    shadowed = _rule({"BUILD.bazel": "", "BUILD": build, "src/live.c": ""}, "src/ghost.h", tmp_path / "shadowed", capsys)
+    assert shadowed["status"] == "fail" and "generated" not in shadowed
+    elsewhere = _rule({"BUILD.bazel": "", "pkg/BUILD": build, "pkg/src/live.c": ""}, "pkg/src/ghost.h", tmp_path / "elsewhere", capsys)
+    assert elsewhere["generated"] == "pkg/BUILD:1 (`outs`)"
+
+
+def test_an_output_argument_that_never_closes_is_read_to_the_end_of_the_file(tmp_path, capsys):
+    # contract: "the `out` and `outs` names of a Bazel `BUILD` file": a BUILD file cut off inside a call still declares its string
+    got = _rule({"BUILD": 'genrule(name = "g", out = "src/ghost.h"', "src/live.c": ""}, "src/ghost.h", tmp_path, capsys)
+    assert got["generated"] == "BUILD:1 (`outs`)"

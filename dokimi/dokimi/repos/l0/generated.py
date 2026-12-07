@@ -139,9 +139,15 @@ def _cmake_commands(text: str) -> list[tuple[str, list[Token]]]:
     """``(name, arguments)`` of each command call, the name in lower case; an argument in a nested ``(`` is left out."""
     toks = _tokens(_CMAKE_TOKEN, text)
     calls: list[tuple[str, list[Token]]] = []
+    top = 0  # the depth of the parentheses open before this token: a name inside another command's `(` is its argument
     for i, (tok, _) in enumerate(toks[:-1]):  # mutation-ok[bump-int]: a name at the second-to-last token is followed by a `(` that ends the file, a call with no arguments
-        if toks[i + 1][0] != "(" or tok in ("(", ")") or tok[:1] == '"':
-            continue  # mutation-ok[delete-statement]: a paren or a quoted string read as a command name matches no command; the skip only saves its argument scan
+        if tok in ("(", ")"):
+            top = max(0, top + (1 if tok == "(" else -1))
+            continue
+        if top or toks[i + 1][0] != "(":
+            continue
+        if tok[:1] == '"':
+            continue  # mutation-ok[delete-statement]: a quoted string read as a command name matches no command; the skip only saves its argument scan
         depth, args = 0, []
         for arg, line in toks[i + 1:]:
             if arg in ("(", ")"):
@@ -213,7 +219,8 @@ def outputs(scan: Any, build_names: BuildNames) -> tuple[dict[str, Output], dict
     Bazel reader of ``adapters``, which imports core and so cannot be imported here.
     """
     def read() -> tuple[dict[str, Output], dict[str, Output]]:
-        build = [f for f in sorted(scan.files) if posixpath.basename(f) in BUILD_FILES or f.endswith(".cmake")]
+        build = [f for f in sorted(scan.files) if (posixpath.basename(f) in BUILD_FILES or f.endswith(".cmake"))
+                 and not (posixpath.basename(f) == "BUILD" and f"{f}.bazel" in scan.file_set)]  # Bazel reads BUILD.bazel, not the BUILD beside it
         scan.preload(build)
         by_name: dict[str, Output] = {}
         by_path: dict[str, Output] = {}
