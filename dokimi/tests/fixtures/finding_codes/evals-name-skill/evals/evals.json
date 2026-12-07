@@ -1,0 +1,1 @@
+{"skill_name": "evals-name-skill", "evals": [{"id": 1, "prompt": "Use $evals-name-skill to answer", "expected_output": "x"}]}
