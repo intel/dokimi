@@ -308,11 +308,20 @@ def test_a_brace_of_wildcards_that_all_match_nothing_or_with_a_missing_literal_s
     assert got[("path", "src/{*.c,gone.c}")] == "fail"  # the literal alternative is a missing file
 
 
+def test_an_unresolved_alternative_does_not_keep_an_empty_wildcard_a_fail(tmp_path):
+    agents = "`src/*.{c,h,o}` `src/{*.c,missing/*.h}`\n"
+    got = _verdicts(_scan(tmp_path, agents, {"src/a.c": "", ".gitignore": "*.o\n"}))
+    assert got[("path", "src/*.{c,h,o}")] == "unresolved"  # *.o is ignored, *.h matches nothing
+    assert got[("path", "src/{*.c,missing/*.h}")] == "unresolved"  # a wildcard in a directory the tree lacks
+
+
 def test_combine_reads_an_empty_wildcard_beside_an_ok_alternative_as_unresolved_and_nothing_else_so():
     empty = ("src/*.h", "fail", "src/ exists but nothing in it matches *.h")
     found = ("src/*.c", "ok", "glob src/*.c -> e.g. src/a.c")
     assert braces.combine([found, empty]) == ("unresolved", "src/*.c: glob src/*.c -> e.g. src/a.c; src/*.h: src/ exists but nothing in it matches *.h")
     assert braces.combine([empty, ("src/*.i", "ok_suffix", "below x")])[0] == "unresolved"
+    assert braces.combine([found, empty, ("src/*.o", "unresolved", "ignored")])[0] == "unresolved"
+    assert braces.combine([found, ("src/*.o", "unresolved", "ignored")]) == ("unresolved", "src/*.o: ignored")  # no failure: the alternative alone
     assert braces.combine([empty, empty])[0] == "fail"
     assert braces.combine([found, empty, ("src/gone.c", "fail", "src/ exists but src/gone.c does not")])[0] == "fail"
     assert braces.combine([found, ("src/m*/x.h", "fail", "src/ exists but src/m*/x.h does not")])[0] == "fail"
