@@ -81,11 +81,18 @@ def _nested(a: Path, b: Path) -> bool:
 
 
 def _refuse_unwritable(copy: Path) -> None:
-    """A copy written once the run has ended must be writable before the run pays for anything: not a
-    directory, and its nearest existing parent a directory that takes the file (and the ones made to reach it)."""
-    if copy.is_dir():
+    """A copy written once the run has ended must be writable before the run pays for anything: the file
+    :func:`_copy` writes (the copy, or what a symlink there points to) not a directory, and its nearest existing
+    parent a directory that takes the file (and the ones made to reach it)."""
+    from dokimi.artifacts import _write_target
+
+    try:
+        target = _write_target(copy)
+    except OSError as exc:  # a symlink into a missing directory, or a link loop
+        raise InputError(f"cannot write {copy}: {exc}") from exc
+    if target.is_dir():
         raise InputError(f"cannot write {copy}: it is a directory")
-    blocked = _unwritable_parent(copy, make_dir=False)
+    blocked = _unwritable_parent(target, make_dir=False)
     if blocked is not None:
         raise InputError(f"cannot write {copy}: {blocked} is not a writable directory")
 
