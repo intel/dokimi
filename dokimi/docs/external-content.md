@@ -604,6 +604,7 @@ directory name, is the name for a `similar` match. A checkout that lacks blobs o
 partial clone) reports `history: partial` with `missing_blobs`; fetch them for an exact count.
 When a manifest leaves the head of the matched path unspecified, the behind column reads
 `unknown`. Its JSON fields `at_head`, `behind_commits`, and `behind_months` are null. `--format json` adds the upstreams, one row per skill and a `summary`.
+A directory under `--root` that cannot be listed and holds no `SKILL.md`, above the skills, exits 2 and names the directory (`--root: <dir> cannot be listed (Permission denied), so the skills under it may be missing`) with no table, since the table would describe a smaller tree.
 
 ### Upstream findings in `catalog check` (`--upstream`, `--upstream-manifest`)
 
