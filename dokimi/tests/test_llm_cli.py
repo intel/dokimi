@@ -685,6 +685,7 @@ def test_every_agentic_arm_kind_is_refused_on_the_cli_including_wrapped_and_comb
     from dokimi.plugins import PluginWrappedTreatment
     from dokimi.treatments.arms import (
         BaselineTreatment,
+        CodeModeTreatment,
         CombinedTreatment,
         MCPAgentTreatment,
         SkillAgentTreatment,
@@ -700,6 +701,9 @@ def test_every_agentic_arm_kind_is_refused_on_the_cli_including_wrapped_and_comb
         "skill_catalog": SkillCatalogTreatment([skill]),
         "combined_with_agent": CombinedTreatment([base, SkillAgentTreatment(skill)]),
         "plugin_wrapped_agent": PluginWrappedTreatment(SkillAgentTreatment(skill), []),
+        "code_mode": CodeModeTreatment(SkillAgentTreatment(skill)),
+        "plugin_wrapped_code": PluginWrappedTreatment(CodeModeTreatment(SkillAgentTreatment(skill)), []),
+        "combined_with_code": CombinedTreatment([base, CodeModeTreatment(SkillAgentTreatment(skill))]),
     }
     for arm in agentic.values():
         with pytest.raises(InputError, match="agentic arm"):

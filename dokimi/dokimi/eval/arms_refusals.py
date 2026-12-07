@@ -25,16 +25,18 @@ def _is_agentic_arm(treatment) -> bool:
     """
     from dokimi.plugins import PluginWrappedTreatment
     from dokimi.treatments.arms import (
+        CodeModeTreatment,
         CombinedTreatment,
         MCPAgentTreatment,
         SkillAgentTreatment,
         SkillCatalogTreatment,
     )
 
-    inner = treatment.inner if isinstance(treatment, PluginWrappedTreatment) else treatment
-    if isinstance(inner, CombinedTreatment):
-        return any(_is_agentic_arm(sub) for sub in inner.treatments)
-    return isinstance(inner, (MCPAgentTreatment, SkillAgentTreatment, SkillCatalogTreatment))
+    if isinstance(treatment, PluginWrappedTreatment):
+        return _is_agentic_arm(treatment.inner)
+    if isinstance(treatment, CombinedTreatment):
+        return any(_is_agentic_arm(sub) for sub in treatment.treatments)
+    return isinstance(treatment, (CodeModeTreatment, MCPAgentTreatment, SkillAgentTreatment, SkillCatalogTreatment))
 
 
 #: CLI providers that have no switch to turn their tools off, so a knowledge run (no docs) cannot use them.
