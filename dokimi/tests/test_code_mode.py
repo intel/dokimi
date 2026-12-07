@@ -432,6 +432,24 @@ def test_factory_builds_a_code_arm_over_the_inner_arm():
     assert cfg.metadata["inner_arm_kind"] == "skill_agent"
 
 
+@pytest.mark.parametrize("wrapper", ["direct", "plugin", "combined"])
+def test_cli_provider_refuses_code_mode_in_wrappers(wrapper, demo_skill):
+    from dokimi.eval.arms_refusals import refuse_cli_arms
+    from dokimi.eval.arms_run import ArmsRunConfig
+    from dokimi.files import InputError
+    from dokimi.plugins import PluginWrappedTreatment
+    from dokimi.treatments.arms import BaselineTreatment, CombinedTreatment
+
+    treatment = create_treatment(f"code-mode:skill-agent:{demo_skill}")
+    if wrapper == "plugin":
+        treatment = PluginWrappedTreatment(treatment, [])
+    elif wrapper == "combined":
+        treatment = CombinedTreatment([BaselineTreatment(), treatment])
+
+    with pytest.raises(InputError, match="agentic arm"):
+        refuse_cli_arms(ArmsRunConfig(product="p", provider="claude-cli"), [treatment])
+
+
 @pytest.mark.parametrize("spec", [f"code-mode:skill:{FASTCONTEXT}", "code-mode:baseline"])
 def test_code_arm_over_an_arm_without_tools_is_refused(spec):
     with pytest.raises(ValueError, match="offers no tools"):
