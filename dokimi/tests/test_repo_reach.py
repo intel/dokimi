@@ -70,8 +70,8 @@ if mode == "line_then_hang":  # some trace, then nothing until it is killed
     time.sleep(30)
 if mode in ("hang", "orphan"):  # a helper holding stdout, which killing the harness alone leaves running
     import subprocess, time
-    marker = str(Path(__file__).with_name("grandchild-alive"))
-    subprocess.Popen([sys.executable, "-c", "import sys, time; time.sleep(3); open(sys.argv[1], 'w')", marker])
+    helper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    Path(__file__).with_name("grandchild.pid").write_text(str(helper.pid))
     time.sleep(30 if mode == "hang" else 0)
     sys.exit(0)
 if mode == "linger":  # a harness and its helper, both running until someone kills them
@@ -645,8 +645,8 @@ def test_reach_timeout_kills_the_harness_process_tree(tmp_path, monkeypatch, mod
     payload = _reach(tmp_path, monkeypatch, mode=mode, kinds=("root",), timeout_s=1)
     assert time.monotonic() - start < 10
     assert payload["scenarios"][0]["error"].startswith(error)
-    time.sleep(3)  # timing-ok: an absence has no event to wait for; the helper would have written its marker by now
-    assert not (tmp_path / "grandchild-alive").exists()
+    helper = int((tmp_path / "grandchild.pid").read_text())
+    assert not wait_until_gone([helper], 10), describe(helper)
     assert not list((tmp_path / "work").iterdir())
 
 

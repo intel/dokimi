@@ -17,7 +17,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 from pathlib import Path
 
 import pytest
@@ -696,15 +695,16 @@ def test_registry_rejects_a_missing_or_empty_skill_path(harness):
 
 
 def test_a_probe_timeout_kills_the_hung_child_not_only_the_shell(tmp_path, monkeypatch):
-    marker = tmp_path / "child-survived"
+    pid_file = tmp_path / "child.pid"
     # Plain sh and sleep: the probe env has no LD_LIBRARY_PATH, so a toolcache python may not start.
-    monkeypatch.setattr(sandbox, "_PROBE_SH", '( sleep 4; : > "$DOKIMI_MARKER" ) & wait')
+    monkeypatch.setattr(sandbox, "_PROBE_SH", 'sh -c \'echo $$ > "$DOKIMI_PID"; exec sleep 60\' & wait')
     ws = AgentWorkspace.create()
     with pytest.raises(subprocess.TimeoutExpired):
-        run_probe(ws, {"PATH": "/usr/bin:/bin"}, extra_env={"DOKIMI_MARKER": marker.as_posix()}, timeout=1)
+        run_probe(ws, {"PATH": "/usr/bin:/bin"}, extra_env={"DOKIMI_PID": pid_file.as_posix()}, timeout=1)
     ws.cleanup()
-    time.sleep(5)  # timing-ok: an absence has no event to wait for; a surviving child writes the marker after 4 s
-    assert not marker.exists()
+    child = int(pid_file.read_text())
+    poll_until(lambda: not _alive(child), 5, interval=0.05)
+    assert not _alive(child), "the probe's child outlived its timeout"
 
 
 def test_a_probe_timeout_records_every_class_untested(tmp_path, monkeypatch):
