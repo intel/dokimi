@@ -13,6 +13,8 @@ from pathlib import Path
 
 import pytest
 
+from tests import deep_yaml
+
 DEEP = "[" * 200000 + "]" * 200000  # balanced: the parsers recurse on the nesting before they reach the end
 
 
@@ -65,7 +67,7 @@ def test_batch_stamp_reads_a_deeply_nested_stamp_as_no_stamp(tmp_path):
 def test_load_expectations_refuses_a_deeply_nested_yaml_naming_it(tmp_path):
     from dokimi.repos.conformance import ConformanceError, load_expectations
 
-    path = _deep(tmp_path, "expectations.yaml")
+    path = _deep(tmp_path, "expectations.yaml", deep_yaml.CLOSED)
     with pytest.raises(ConformanceError, match="expectations.yaml"):
         load_expectations(path)
 
@@ -119,8 +121,9 @@ def test_sweep_resume_refuses_a_deeply_nested_row_naming_it(tmp_path):
     from dokimi.novelty.sweep import read_rows
 
     path = _deep(tmp_path, "sweep.jsonl", DEEP + "\n")
-    with pytest.raises(InputError, match=f"--jsonl {path} line 1 is not a sweep row"):
+    with pytest.raises(InputError) as exc:
         read_rows(path)
+    assert str(exc.value).startswith(f"--jsonl {path} line 1 is not a sweep row")
 
 
 def test_task_source_jsonl_counts_a_deeply_nested_line_as_bad(tmp_path):
@@ -168,7 +171,7 @@ def test_context7_settings_refuses_a_deeply_nested_runtime_config_naming_it(tmp_
     from dokimi.files import InputError
     from dokimi.mcp.factory import _context7_settings
 
-    path = _deep(tmp_path, "config.yaml")
+    path = _deep(tmp_path, "config.yaml", deep_yaml.CLOSED)
     monkeypatch.setattr(dokimi.config, "runtime_config_path", lambda: path)
     with pytest.raises(InputError, match="cannot read the runtime config"):
         _context7_settings()
