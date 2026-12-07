@@ -98,13 +98,14 @@ def _emit_plan(args: argparse.Namespace, profile, budget: float, selected: list)
 
 def _run(args: argparse.Namespace, profile, selected: list, digest: str, budget: float,
          out_dir: Path, preflight_costs: list[float | None]) -> tuple[dict | None, Path | None, str | None]:
-    """Return the completed payload, saved path and failure reason as each becomes known."""
+    """Return available scenario data, the saved path and any failure reason."""
     from dokimi.repos.harness_profile import ProfileError
     from dokimi.repos.reach import ReachError
     from dokimi.repos.sign_in import NotSignedIn
     from dokimi.repos.skill_reach import SkillReachError, run_skill_reach, save_skill_reach
 
     payload = None
+    completed_scenarios: list[dict] = []
     try:  # a missing work dir or an unwritable --out-dir is a diagnostic, not a traceback
         payload = run_skill_reach(
             profile=profile, model=args.model, out_dir=out_dir, cases=selected,
@@ -112,12 +113,15 @@ def _run(args: argparse.Namespace, profile, selected: list, digest: str, budget:
             bin_path=args.bin, work_dir=Path(args.work_dir) if args.work_dir else None, salt=args.salt,
             max_turns=args.max_turns, budget_usd=budget, timeout_s=args.timeout, keep=args.keep,
             on_preflight_cost=preflight_costs.append if args.json else None,
+            on_scenario=completed_scenarios.append if args.json else None,
         )
         return payload, save_skill_reach(payload, out_dir), None
     except NotSignedIn as exc:  # the sign-in preflight: a missing credential, exit 2, no scenario run
         raise InputError(str(exc)) from exc
     except (ProfileError, SkillReachError, ReachError, OSError) as exc:
         print(f"✗ {exc}", file=sys.stderr)
+        if payload is None and completed_scenarios:
+            payload = {"scenarios": completed_scenarios}
         return payload, None, str(exc)
 
 
@@ -132,10 +136,10 @@ def _emit_result(args: argparse.Namespace, payload: dict | None, path: Path | No
         errored = sum(1 for s in scenarios if s["error"])
         if errored and reason is None:
             reason = f"{errored} scenario(s) errored"
-        total = payload["summary"]["cost_usd"]
+        total = payload.get("summary", {}).get("cost_usd")
         spend += sum(row.get("cost_usd") or 0.0 for row in scenarios) if total is None else total
         calls += len(scenarios)
-        priced = total is not None and None not in preflight_costs
+        priced = all(row.get("cost_usd") is not None for row in scenarios) and None not in preflight_costs
     if args.json:
         cli_output.emit_leaf(
             SKILL_REACH_KIND, payload, status="failed" if reason is not None else "complete",

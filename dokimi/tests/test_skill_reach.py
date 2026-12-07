@@ -902,6 +902,28 @@ def test_cli_json_cost_includes_the_sign_in_preflight(tmp_path, monkeypatch, cap
     assert doc["data"]["summary"]["cost_usd"] == pytest.approx(0.001)
 
 
+@pytest.mark.parametrize("suffix", ["stdout", "events.jsonl"])
+def test_cli_json_keeps_scenario_and_cost_when_a_trace_cannot_be_written(tmp_path, monkeypatch, capsys, suffix):
+    from dokimi import cli
+
+    profile = _profile(tmp_path)
+    out = tmp_path / "out"
+    (out / "skill-traces" / f"00-cwd_..{suffix}").mkdir(parents=True)
+    monkeypatch.setenv("FAKE_MODE", "ok")
+    monkeypatch.setattr(sys, "argv", [
+        "dokimi", "repo", "skill-reach", "--model", "m", "--harness", str(profile),
+        "--out-dir", str(out), "--work-dir", str(tmp_path), "--only", "project-client", "--json", "--no-preflight",
+    ])
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+    assert exc.value.code == 1
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["status"] == "failed" and doc["artifacts"] is None
+    assert doc["data"]["scenarios"][0]["cost_usd"] == pytest.approx(0.001)
+    assert doc["cost"]["calls"] == 1 and doc["cost"]["priced"] is True
+    assert doc["cost"]["spent_usd"] == pytest.approx(0.001)
+
+
 def test_a_new_run_clears_the_traces_of_an_earlier_one(tmp_path):
     trace = tmp_path / "out" / "skill-traces"
     trace.mkdir(parents=True)

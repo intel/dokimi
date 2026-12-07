@@ -437,6 +437,7 @@ def run_skill_reach(
     timeout_s: int = 300,
     keep: bool = False,
     on_preflight_cost: Callable[[float | None], None] | None = None,
+    on_scenario: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
     """Build the fixture, run every scenario once and return the skill_discovery.v1 payload (unsaved)."""
     check_profile(profile)
@@ -463,17 +464,21 @@ def run_skill_reach(
         rows, records = [], []
         for n, (sid, cwd) in enumerate(scenario_ids(cases)):
             transcript, row = _run_one(profile, sid, cwd, model, roots, bin_path, max_turns, budget_usd, timeout_s)
-            slug = f"{n:02d}-" + re.sub(r"[^A-Za-z0-9._-]+", "_", sid)
-            (trace_dir / f"{slug}.stdout").write_text(row.pop("_stdout"), encoding="utf-8", errors="replace")
+            stdout = row.pop("_stdout")
             looked = False
             if transcript is not None:
-                (trace_dir / f"{slug}.events.jsonl").write_text(transcript.events_jsonl(), encoding="utf-8", errors="replace")
                 reported = sorted(set(TOKEN_RE.findall(transcript.answer)))
                 looked = _looked_for_itself(transcript.events)
                 row.update(reported=reported, unknown=[t for t in reported if t not in known],
                            prose=prose_words(TOKEN_RE.sub(" ", transcript.answer)), looked=looked)
                 version = transcript.harness_version or version
             rows.append(row)
+            if on_scenario is not None:
+                on_scenario(row)
+            slug = f"{n:02d}-" + re.sub(r"[^A-Za-z0-9._-]+", "_", sid)
+            (trace_dir / f"{slug}.stdout").write_text(stdout, encoding="utf-8", errors="replace")
+            if transcript is not None:
+                (trace_dir / f"{slug}.events.jsonl").write_text(transcript.events_jsonl(), encoding="utf-8", errors="replace")
             for p in fixture.placed:
                 records.append({"case": p.case.id, "scenario": sid, **classify(p, transcript, looked)})
     finally:
