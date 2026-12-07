@@ -275,6 +275,40 @@ def test_tasks_run_a_partly_priced_run_json_sums_the_known_spend_and_says_unpric
     assert code == 0 and doc["cost"]["spent_usd"] == pytest.approx(0.5) and doc["cost"]["priced"] is False
 
 
+@pytest.mark.parametrize(("model_harness", "override", "calls", "spend", "priced"), [
+    (False, False, 0, 0.0, None),
+    (True, False, 1, 0.5, True),
+    (False, True, 4, 0.5, False),
+])
+def test_tasks_run_cost_excludes_built_in_docker_controls(
+        monkeypatch, capsys, tmp_path, tasks_run, model_harness, override, calls, spend, priced):
+    harnesses = ["docker-oracle", "docker-null", "docker-probe", "docker-probe-host:/fixture"]
+    if model_harness:
+        harnesses.append("docker-claude")
+    results = [
+        {"task": "t", "harness": harness, "repeat": 1, "reward": 1.0, "passed": True, "metrics": {}}
+        for harness in harnesses
+    ]
+    results[1].update(reward=0.0, passed=False, metrics={"null_check": "null_fail"})
+    output = _task_output(results=results, cost=None)
+    output["harnesses"] = harnesses
+    unpriced = output["summary"]["per_harness"]["h"]
+    priced_row = {**unpriced, "cost": {"total_cost_usd": 0.5, "cost_known_n": 1}}
+    output["summary"]["per_harness"] = dict.fromkeys(harnesses, unpriced)
+    if model_harness or override:
+        output["summary"]["per_harness"]["docker-claude" if model_harness else "docker-oracle"] = priced_row
+    tasks_run["output"] = output
+    argv = _task_argv(tmp_path)
+    argv[argv.index("--harness") + 1] = ",".join(harnesses)
+    if override:
+        argv.extend(["--command-template", "run {task}"])
+    code, doc = _cli(monkeypatch, capsys, *argv)
+
+    assert code == 0
+    assert doc["cost"]["calls"] == calls and doc["cost"]["priced"] is priced
+    assert doc["cost"]["spent_usd"] == pytest.approx(spend)
+
+
 def test_tasks_run_an_incomplete_run_json_exits_1_with_its_output(monkeypatch, capsys, tmp_path, tasks_run):
     tasks_run["output"] = _task_output(results=[], cost=0.0)  # the planned cell never ran
     code, doc = _cli(monkeypatch, capsys, *_task_argv(tmp_path))

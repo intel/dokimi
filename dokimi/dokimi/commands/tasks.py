@@ -300,20 +300,26 @@ def _emit_tasks_document(args: argparse.Namespace, result: dict, *, complete: bo
         reason = "the run is incomplete or a null check failed; see stderr"
     elif args.dry_run:
         reason = "dry run: no model was called; the artifact and report were written"
-    cost = cli_output.cost_of() if args.dry_run else _tasks_cost(output)
+    cost = cli_output.cost_of() if args.dry_run else _tasks_cost(output, command_template=args.command_template)
     cli_output.emit_leaf(TASKS_RUN_KIND, output, status="complete" if complete else "failed", reason=reason,
                          cost=cost, artifacts=result.get("artifacts") or None, error=error, next_steps=next_steps)
 
 
-def _tasks_cost(output: dict):
-    """The run's spend: the sum of every priced call. ``priced`` is False when any call was unpriced, so the sum
-    is then a lower bound, not the spend (a harness's total is set once one of its calls is priced)."""
+def _tasks_cost(output: dict, *, command_template: str | None):
+    """Sum the known spend and count model-backed cells, including custom command overrides."""
     from dokimi import cli_output
+    from dokimi.harnesses.registry import is_docker_control
 
-    rows = list(output["summary"]["per_harness"].values())
+    per_harness = output["summary"]["per_harness"]
+    model_harnesses = {name for name in per_harness if command_template or not is_docker_control(name)}
+    calls = sum(row["harness"] in model_harnesses for row in output["results"])
+    if not calls:
+        return cli_output.cost_of()
+
+    rows = [row for name, row in per_harness.items() if name in model_harnesses]
     spent = round(sum((row.get("cost", {}).get("total_cost_usd") or 0.0) for row in rows), 6)
     priced = all(row.get("cost", {}).get("cost_known_n") == row.get("n") for row in rows)
-    return cli_output.cost_of(spent_usd=spent, calls=len(output["results"]), priced=priced)
+    return cli_output.cost_of(spent_usd=spent, calls=calls, priced=priced)
 
 
 def _run_tasks(args: argparse.Namespace, result: dict) -> None:
