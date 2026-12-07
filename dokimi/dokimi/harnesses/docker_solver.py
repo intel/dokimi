@@ -53,6 +53,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping, Optional
@@ -130,6 +131,8 @@ class DockerSolverHarness:
     network: tuple[str, ...] = ()  # --network [PHASE=]MODE overrides (see :mod:`.network_policy`)
     runner: process.Runner = field(default=process.run, compare=False, repr=False)
     skill_notice: bool = True
+    # Observed independently of the result, since setup and solver errors can escape.
+    on_solver_state: Callable[[bool], None] | None = field(default=None, compare=False, repr=False)
 
     def run(
         self,
@@ -140,6 +143,8 @@ class DockerSolverHarness:
         timeout_sec: Optional[float] = None,
         dry_run: bool = False,
     ) -> HarnessResult:
+        if self.mode == "claude" and self.on_solver_state is not None:
+            self.on_solver_state(False)
         _refuse_unrunnable(task, self.mode, self.agent_location)
         output_dir = Path(output_dir) if output_dir else None
         plan = self._plan(task, record=None if dry_run else output_dir)
@@ -223,6 +228,8 @@ class DockerSolverHarness:
                     if self.mode == "oracle":
                         self._solve_oracle(task, container, log, plan.solve, timeout=solve_timeout)
                     elif self.mode == "claude":
+                        if self.on_solver_state is not None:
+                            self.on_solver_state(True)
                         usage = self._solve_claude(
                             task, container, output_dir, model, solve_timeout,
                             operations, log, extra_metrics, sandbox,

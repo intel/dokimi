@@ -71,6 +71,12 @@ class TaskSuiteRunner:
         generated_at = datetime.now(timezone.utc).replace(tzinfo=None).isoformat() + "Z"
         rows: list[dict[str, Any]] = []
         repeats = max(1, self.repeats)
+        solver_started: bool | None = None
+
+        def observe_solver(started: bool) -> None:
+            nonlocal solver_started
+            solver_started = started
+
         if not self.dry_run:
             # A missing tool (bench, Compose v2) fails every cell the same way;
             # say so once instead of recording N identical errored cells.
@@ -85,6 +91,9 @@ class TaskSuiteRunner:
             for harness_id in self.harnesses:
                 for rep in range(1, repeats + 1):
                     harness = self._create(harness_id)
+                    solver_started = None
+                    if isinstance(harness, DockerSolverHarness):
+                        harness = replace(harness, on_solver_state=observe_solver)
                     output_dir = cell_output_dir(self.output_root, task.name, harness_id, rep)
                     # Isolate each cell: a harness crash (docker build/exec error,
                     # bad config) must not abort the whole sweep and discard every
@@ -99,6 +108,8 @@ class TaskSuiteRunner:
                     except Exception as exc:  # noqa: BLE001 — one bad cell ≠ dead sweep
                         result = _error_result(harness_id, task, output_dir, exc)
                     row = TaskRunResult(task.name, harness_id, self.model, result).as_dict()
+                    if solver_started is not None:
+                        row["metrics"]["solver_started"] = solver_started
                     if repeats > 1:
                         row["repeat"] = rep
                     rows.append(row)

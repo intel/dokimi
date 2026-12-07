@@ -370,6 +370,53 @@ def test_tasks_run_cost_excludes_presolve_env_refusals(monkeypatch, capsys, tmp_
     assert doc["cost"]["spent_usd"] == pytest.approx(charge or 0.0)
 
 
+@pytest.mark.parametrize("stage", ["build", "start", "solve"])
+def test_tasks_run_cost_excludes_docker_infrastructure_before_solver(monkeypatch, capsys, tmp_path, stage):
+    from dokimi import process
+    from dokimi.harnesses.docker_solver import DockerSolverHarness
+    from dokimi.metrics.usage import UsageRecord
+    from tests.test_docker_task_md import _harbor
+
+    _harbor(tmp_path, "refused")
+    _harbor(tmp_path, "ran")
+    called = []
+
+    def ready(_self, task, *_args):
+        if task.name == "refused" and stage == "build":
+            raise RuntimeError("docker build failed")
+        return "test-image", {}
+
+    def start(_self, task, *_args):
+        if task.name == "refused" and stage == "start":
+            raise RuntimeError("docker start failed")
+        return False
+
+    def solve(_self, task, *_args):
+        called.append(task.name)
+        if task.name == "refused":
+            raise RuntimeError("solver failed after invocation")
+        return UsageRecord(cost_usd=0.5)
+
+    monkeypatch.setattr(DockerSolverHarness, "_ready_image", ready)
+    monkeypatch.setattr(DockerSolverHarness, "_open_sandbox", lambda *args: None)
+    monkeypatch.setattr(DockerSolverHarness, "_start_container", start)
+    monkeypatch.setattr(DockerSolverHarness, "_solve_claude", solve)
+    monkeypatch.setattr(DockerSolverHarness, "_verify_phase", lambda *args: 1.0)
+    monkeypatch.setattr(DockerSolverHarness, "_docker", lambda *args, **kwargs: process.Completed((), 0))
+    argv = ["tasks", "run", "--tasks-root", str(tmp_path), "--tasks", "refused,ran",
+            "--harness", "docker-claude", "--out-dir", str(tmp_path / "runs"), "--json"]
+    code, doc = _cli(monkeypatch, capsys, *argv)
+
+    rows = {row["task"]: row for row in doc["data"]["results"]}
+    reached_solver = stage == "solve"
+    assert code == 1 and set(called) == ({"refused", "ran"} if reached_solver else {"ran"})
+    assert "failed" in rows["refused"]["metrics"]["error"]
+    assert rows["refused"]["metrics"]["solver_started"] is reached_solver
+    assert doc["cost"]["calls"] == (2 if reached_solver else 1)
+    assert doc["cost"]["priced"] is not reached_solver
+    assert doc["cost"]["spent_usd"] == pytest.approx(0.5)
+
+
 def test_tasks_run_a_preflight_refusal_json_is_a_failed_document(monkeypatch, capsys, tmp_path, tasks_run):
     from dokimi.harnesses import PreflightError
 
