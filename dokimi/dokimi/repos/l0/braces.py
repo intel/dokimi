@@ -28,7 +28,7 @@ def pathlike(span: str) -> bool:
     return _pathlike(span, 0)
 
 
-_PAIR = re.compile(r"^([A-Za-z_]\w*?)(\d+)/(\d+)$")
+_PAIR = re.compile(r"^([A-Za-z_]\w*?)(?<!\d)(\d+)/(\d+)$")  # the stem ends in a non-digit, so a digit run is not retried at each of its digits
 
 
 def suffix_pair(span: str) -> tuple[str, str] | None:

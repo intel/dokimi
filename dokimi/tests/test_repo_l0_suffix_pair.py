@@ -4,9 +4,12 @@
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from dokimi.repos.l0 import braces
+from dokimi.repos.l0.identifier_claims import check_suffix_pair
 from dokimi.repos.l0.core import Scan
 from dokimi.repos.source import WorkTree
 
@@ -44,6 +47,36 @@ def test_a_directory_before_the_slash_keeps_the_path_verdict(tmp_path):
 @pytest.mark.parametrize("span", ["src/a32", "x86_64/foo", "a32/64/b", "32/64", "./NPY_INT32/64", "NPY_INT32/64/"])
 def test_other_shapes_stay_paths(tmp_path, span):
     assert {(kind, claim) for kind, claim, *_ in _claims(tmp_path, span, SRC)} == {("path", span)}
+
+
+@pytest.mark.parametrize("word", ["CamelCase", "camelCase", "PascalCase", "snake_case", "kebab_case",
+                                  "SCREAMING_SNAKE_CASE", "UPPER_CASE", "UPPER_SNAKE_CASE", "lower_case"])
+def test_a_naming_convention_word_is_no_identifier_claim(tmp_path, word):
+    assert _claims(tmp_path, word, SRC) == []
+
+
+def test_a_directory_is_looked_for_where_a_shell_fence_has_cd_ed(tmp_path):
+    (tmp_path / "sub" / "NPY_INT32").mkdir(parents=True)
+    (tmp_path / "sub" / "NPY_INT32" / "a.c").write_text("x\n", encoding="utf-8")
+    (tmp_path / "AGENTS.md").write_text("x\n", encoding="utf-8")
+    scan = Scan(WorkTree(tmp_path), frozenset())
+    scan._cd = ["sub"]
+    scan.check_span("AGENTS.md", 3, "NPY_INT32/64", "- `NPY_INT32/64`")
+    assert [(c.kind, c.claim) for c in scan.claims] == [("path", "NPY_INT32/64")]
+
+
+def test_a_span_that_is_no_pair_is_refused_with_false(tmp_path):
+    scan = Scan(WorkTree(tmp_path), frozenset())
+    assert check_suffix_pair(scan, lambda p: False, [""], "AGENTS.md", 1, "src/a32", "") is False
+    assert check_suffix_pair(scan, lambda p: True, [""], "AGENTS.md", 1, "NPY_INT32/64", "") is False
+    assert scan.claims == []
+
+
+def test_a_long_digit_run_is_rejected_in_linear_time():
+    span = "NPY_INT" + "3" * 20000 + "/foo"
+    start = time.perf_counter()
+    assert braces.suffix_pair(span) is None
+    assert time.perf_counter() - start < 0.3
 
 
 def test_the_shape_of_a_pair():
