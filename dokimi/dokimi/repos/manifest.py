@@ -394,7 +394,7 @@ def check_repo(tree: RepoTree, manifest: RepoManifest,
     if manifest.eval_dir is None or manifest.tasks is None:
         report.warnings.extend(f"guidance glob matches no file: {p}"
                                for p in _check_guidance(tree, manifest, report))
-        report.notes.append("guidance-only manifest: no eval_dir, tasks or entry_points, "
+        report.notes.append("guidance-only manifest: no eval_dir or tasks, "
                             "so `repo scan` and `repo reach` apply and `repo run` does not")
         return report
     _check_eval_paths(tree, manifest, report)
