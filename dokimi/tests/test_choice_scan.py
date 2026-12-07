@@ -465,3 +465,14 @@ def test_future_manual_freshness_is_inconclusive():
     row = report("Product", [], 1, notes)["freshness"]["DeepWiki"]
     assert row["status"] == "INCONCLUSIVE" and "future" in row["reason"]
     assert "age_days" not in row
+
+
+
+@pytest.mark.parametrize("record", [{"updated": "24/11/2026"}, {}])
+def test_bad_choice_notes_name_the_file_and_field(tmp_path, monkeypatch, capsys, answer_key, record):
+    notes = tmp_path / "review.json"
+    notes.write_text(json.dumps({"freshness": {"DeepWiki": record}}))
+    assert _scan_cli(monkeypatch, "choice", "--answer-key", tmp_path / "key.json", "--model", "openai/model",
+                     "--judge", "anthropic/judge", "--notes", notes) == 2
+    message = json.loads(capsys.readouterr().out)["error"]["message"]
+    assert str(notes) in message and "freshness.DeepWiki.updated" in message

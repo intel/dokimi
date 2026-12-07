@@ -44,11 +44,8 @@ def _choice(args: argparse.Namespace) -> None:
     from dokimi.scorecard.choice import Scan
     from dokimi.scorecard.web import check_route
 
-    try:
-        key = load_artifact("answer_key", args.answer_key)
-        notes = _notes(args.notes)
-    except (ValueError, OSError, TypeError, KeyError) as exc:
-        raise InputError(f"cannot read Choice inputs ({type(exc).__name__})") from exc
+    key = _input_artifact("answer_key", args.answer_key)
+    notes = _notes(args.notes)
     _check_output(args.out, [p for p in (args.answer_key, args.notes) if p is not None])
     web = dict(args.web_route or [])
     for url in web.values():
@@ -97,14 +94,29 @@ def _check_output(out: Path | None, sources: list[Path]) -> None:
     check_artifact_output(str(out))
 
 
+def _input_artifact(kind: str, path: Path) -> dict[str, Any]:
+    try:
+        return load_artifact(kind, path)
+    except (ValueError, OSError, TypeError, KeyError) as exc:
+        raise InputError(f"cannot read {kind} {path}: {exc}") from exc
+
+
 def _notes(path: Path | None) -> dict[str, Any]:
     if path is None:
         return {}
-    value = json.loads(path.read_text(encoding="utf-8"))
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (ValueError, OSError, RecursionError) as exc:
+        raise InputError(f"cannot read Choice notes {path}: {exc}") from exc
     if not isinstance(value, dict) or any(not isinstance(v, dict) for v in value.values()):
-        raise ValueError("scan notes need objects")
-    for rec in value.get("freshness", {}).values():
-        date.fromisoformat(rec["updated"])
+        raise InputError(f"{path}: Choice notes need objects")
+    if any(not isinstance(verdict, bool) for verdict in value.get("human_reviews", {}).values()):
+        raise InputError(f"{path}: human_reviews values must be boolean Current-Path verdicts")
+    for name, rec in value.get("freshness", {}).items():
+        try:
+            date.fromisoformat(rec["updated"])
+        except (ValueError, TypeError, KeyError) as exc:
+            raise InputError(f"{path}: freshness.{name}.updated must be an ISO date (YYYY-MM-DD)") from exc
     return value
 
 
@@ -115,7 +127,7 @@ def _replay(args: argparse.Namespace) -> None:
     try:
         data = replay_choice(args.archive.resolve(), args.profile)
     except (ValueError, OSError, RuntimeError, TypeError, KeyError) as exc:
-        raise InputError(f"cannot read Choice pilot archive ({type(exc).__name__})") from exc
+        raise InputError(f"cannot read Choice pilot archive {args.archive}: {exc}") from exc
     args.mode = ["training"]
     _publish(args, data, "scan replay")
 
