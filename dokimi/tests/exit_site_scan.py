@@ -19,10 +19,11 @@ EXIT_HELPER = "dokimi.exit_codes"
 _INTERACTIVE_EXIT_CALLS = {("builtins", "exit"), ("builtins", "quit")}
 _STATUS_CALLS = {("sys", "exit"), ("os", "_exit")} | _INTERACTIVE_EXIT_CALLS
 _EXIT_CALLS = _STATUS_CALLS | {(EXIT_HELPER, "usage_exit")}
-_OUTPUT_STATUS_CALLS = {
-    ("dokimi.commands._output", "save_artifact_or_exit"),
-    ("dokimi.commands._output", "write_text_or_exit"),
+_OUTPUT_STATUS_POSITIONS = {  # the position of each helper's ``code`` parameter
+    ("dokimi.commands._output", "save_artifact_or_exit"): 3,
+    ("dokimi.commands._output", "write_text_or_exit"): 2,
 }
+_OUTPUT_STATUS_CALLS = set(_OUTPUT_STATUS_POSITIONS)
 _BINDABLE_EXIT_CALLS = _EXIT_CALLS | _OUTPUT_STATUS_CALLS
 _EXIT_MODULES = {m for m, _ in _BINDABLE_EXIT_CALLS}
 
@@ -502,10 +503,12 @@ def _status_values(expr: ast.expr, table: ExitTable, owner: dict[int, ast.AST],
 
 
 def _has_nonzero_status(expr: ast.expr, table: ExitTable, owner: dict[int, ast.AST]) -> bool:
-    return any(
-        isinstance(value, ast.Constant) and type(value.value) is int and value.value != 0
-        for value in _status_values(expr, table, owner)
-    )
+    for value in _status_values(expr, table, owner):
+        if isinstance(value, ast.UnaryOp) and isinstance(value.op, ast.USub):  # sys.exit(-1)
+            value = value.operand
+        if isinstance(value, ast.Constant) and type(value.value) is int and value.value != 0:
+            return True
+    return False
 
 
 def _status_arguments(node: ast.Call, table: ExitTable, owner: dict[int, ast.AST]) -> list[ast.expr]:
@@ -515,8 +518,9 @@ def _status_arguments(node: ast.Call, table: ExitTable, owner: dict[int, ast.AST
             or isinstance(node.func, ast.Attribute) and node.func.attr in ("exit", "_exit")):
         keyword = "code" if _calls_exit(node, scope, table, owner, _INTERACTIVE_EXIT_CALLS) else "status"
         return node.args[:1] + [kw.value for kw in node.keywords if kw.arg == keyword]
-    if node.keywords and _calls_exit(node, scope, table, owner, _OUTPUT_STATUS_CALLS):
-        return [kw.value for kw in node.keywords if kw.arg == "code"]
+    for target, position in _OUTPUT_STATUS_POSITIONS.items():
+        if _calls_exit(node, scope, table, owner, {target}):
+            return node.args[position:position + 1] + [kw.value for kw in node.keywords if kw.arg == "code"]
     return []
 
 
@@ -526,7 +530,7 @@ def literal_exit_status_lines(tree: ast.Module, *, package: str | None = None) -
     An ``EXIT_*`` constant counts as a named status. Variable lookup uses source order and scopes
     as in the exit-site scan. It does not follow arbitrary expressions or branch-dependent assignments.
     Includes argparse's ``parser.exit``, module entry points, ``SystemExit`` constructors and
-    the ``code=`` keyword of the CLI output helpers and interactive exit functions. ``package`` is
+    the ``code`` argument of the CLI output helpers and interactive exit functions. ``package`` is
     the module's enclosing package, used to resolve relative imports.
     """
     if not may_end_process(tree):
@@ -540,8 +544,8 @@ def literal_exit_status_lines(tree: ast.Module, *, package: str | None = None) -
         statuses = _status_arguments(node, table, owner)
         if any(_has_nonzero_status(status, table, owner) for status in statuses):
             yield node.lineno
-        for status in statuses:
-            for result in _local_exit_returns(status, table, owner):
+        for value in (value for status in statuses for value in _status_values(status, table, owner)):
+            for result in _local_exit_returns(value, table, owner):
                 if result.value is not None and _has_nonzero_status(result.value, table, owner):
                     yield result.lineno
 

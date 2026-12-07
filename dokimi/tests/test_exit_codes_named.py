@@ -24,7 +24,7 @@ TABLE = PACKAGE / "exit_codes.py"
 def literal_exit_sites(path: Path, *, package_root: Path = PACKAGE) -> list[int]:
     """Exit call and entry-point return lines that use literal statuses, including through an assignment.
 
-    Includes the CLI output helpers' ``code=`` argument.
+    Includes the CLI output helpers' ``code`` argument, by keyword or position.
     """
     tree = ast.parse(path.read_text(encoding="utf-8"))
     package = None
@@ -39,6 +39,7 @@ def literal_exit_sites(path: Path, *, package_root: Path = PACKAGE) -> list[int]
     "from builtins import quit as bye\nbye(code=2)\n",
     "from sys import exit as bye\nbye(2)\n",
     "import sys\nbye = sys.exit\nbye(2)\n",
+    "import sys\nsys.exit(-1)\n",
 ])
 def test_literal_exit_sites_resolves_exit_aliases(tmp_path, source):
     path = tmp_path / "script.py"
@@ -64,6 +65,8 @@ def test_literal_exit_sites_allows_success_status(tmp_path):
     "from dokimi.commands._output import save_artifact_or_exit\n"
     "save_artifact_or_exit('arms', payload, path, code=0)\n",
     "from dokimi.commands._output import write_text_or_exit\n"
+    "write_text_or_exit(path, text, 0)\n",
+    "from dokimi.commands._output import write_text_or_exit\n"
     "write_text_or_exit(path, text, code=EXIT_USAGE if bad else 0)\n",
     "from somewhere import save_artifact_or_exit\nsave_artifact_or_exit(x, code=200)\n",
     "from dokimi.commands._output import save_artifact_or_exit\n"
@@ -85,6 +88,10 @@ def test_literal_exit_sites_ignores_unrelated_code_keywords_and_success(tmp_path
     "write = dokimi.commands._output.write_text_or_exit\n"
     "status = 2\n"
     "write(path, text, code=status)\n",
+    "from dokimi.commands._output import write_text_or_exit\n"
+    "write_text_or_exit(path, text, 2)\n",
+    "from dokimi.commands._output import save_artifact_or_exit\n"
+    "save_artifact_or_exit('arms', payload, path, 2)\n",
 ])
 def test_literal_exit_sites_reads_output_helper_statuses(tmp_path, source):
     path = tmp_path / "script.py"
@@ -160,6 +167,19 @@ def test_literal_exit_sites_reads_returns_from_local_entry_point(tmp_path):
         encoding="utf-8",
     )
     assert literal_exit_sites(path) == [8, 10]
+
+
+def test_literal_exit_sites_reads_returns_through_an_assigned_status(tmp_path):
+    path = tmp_path / "script.py"
+    path.write_text(
+        "import sys\n"
+        "def main():\n"
+        "    return 2\n"
+        "rc = main()\n"
+        "sys.exit(rc)\n",
+        encoding="utf-8",
+    )
+    assert literal_exit_sites(path) == [3]
 
 
 def test_literal_exit_sites_respects_the_entry_point_binding(tmp_path):
