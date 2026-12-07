@@ -31,7 +31,9 @@ An experiment that turns out wrong is not deleted: set `retracted: true` and say
 what was wrong with it. `retracted` means the whole experiment is invalid, so `check` fails
 any finding that still cites it; query, export and render keep it, marked. When only part of a
 result is withdrawn, keep the outcome, leave `retracted` unset and list the withdrawn claims
-under a `## Corrections` heading. Every record has a `date` (`YYYY-MM-DD`) and optional `links` (required on
+under a `## Corrections` heading. When the method of a `planned` or `running` experiment changes
+before its outcome, say so under a `## Amendments` heading: the date, what changed, and whether
+its window had started. Every record has a `date` (`YYYY-MM-DD`) and optional `links` (required on
 `implref`), which must be public `github.com/intel/` or `github.com/napetrov/` URLs. The register is public:
 leave out internal hosts, paths, names and raw traces, and describe local evidence in words
 ("local run, 96 runs").
