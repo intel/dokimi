@@ -208,7 +208,8 @@ def _named_last_parts(root: Path, pattern: str) -> list[Path]:
     directory that cannot be listed (mode 111) is missing from its result; ``select_docs`` adds these.
     """
     found: list[Path] = []
-    _walk_pattern(root, pattern, found)
+    if not pattern.endswith(("/", os.sep)):  # a trailing separator names directories only, as in Path.glob
+        _walk_pattern(root, pattern, found)
     return found
 
 

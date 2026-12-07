@@ -235,3 +235,12 @@ def _link(path: Path, target: Path) -> None:
         path.symlink_to(target, target_is_directory=True)
     except (OSError, NotImplementedError):
         pytest.skip("symlinks are not available")
+
+
+@pytest.mark.parametrize("pattern", ["docs/a.md/", "docs/*.md/"])
+def test_select_docs_of_a_pattern_ending_in_a_separator_selects_no_file(tmp_path: Path, pattern: str):
+    """A trailing separator names directories only, as in `Path.glob`: a file it would name is not selected."""
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "a.md").write_text("x", encoding="utf-8")
+    with pytest.raises(DocSelectionError, match="min_docs"):
+        select_docs(tmp_path, {"include": [pattern], "exclude": [], "min_docs": 1})
