@@ -138,6 +138,21 @@ def test_skill_manifest_reports_a_deeply_nested_manifest_as_unreadable(tmp_path)
     assert pkg.problems and pkg.problems[0].startswith("unreadable JSON")
 
 
+def test_skill_manifest_reports_a_deeply_nested_marketplace_as_unreadable(tmp_path):
+    from dokimi.skills.formats import FORMAT_CLAUDE_PLUGIN, _manifest
+
+    plugin_dir = tmp_path / ".claude-plugin"
+    plugin_dir.mkdir()
+    plugin = _deep(plugin_dir, "plugin.json", '{"name": "sample"}')
+    _deep(plugin_dir, "marketplace.json")
+
+    pkg = _manifest(plugin, FORMAT_CLAUDE_PLUGIN)
+
+    assert pkg.details["skills"] == 0
+    assert len(pkg.problems) == 1
+    assert pkg.problems[0].startswith("marketplace.json: unreadable JSON:")
+
+
 def test_context7_settings_refuses_a_deeply_nested_runtime_config_naming_it(tmp_path, monkeypatch):
     import dokimi.config
     from dokimi.files import InputError
