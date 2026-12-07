@@ -144,11 +144,13 @@ def cmd_repo_scan(args: argparse.Namespace) -> None:
     gate = args.fail_on == "fail"
     if args.json:
         failed = bool(gate and (new_failures(payload) or payload["incomplete"]) or static_errors)
+        passed = "pass" if gate and not failed else None  # a scan without the gate stays report only
         cli_output.emit_leaf("repo scan", stamp("repo_readiness", dict(payload)),
                              status="failed" if failed else "complete",
                              reason=scan_reason(payload, static_errors, gate) if failed else None,
                              next_steps=[] if failed else [_budget_step(args)],
-                             subjects=scan_subjects(payload),
+                             verdict=passed,
+                             subjects=scan_subjects(payload, verdict=passed),
                              summary={"claims": dict(payload["counts"]), "files": len(payload["files"]),
                                       "adapters": ", ".join(payload.get("adapters") or []) or "none"})
     else:
