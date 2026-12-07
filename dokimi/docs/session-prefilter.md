@@ -105,7 +105,7 @@ This slice reads **Claude Code** session logs: JSON lines under
 (`<session>/subagents/*.jsonl` next to `<session>.jsonl`) is read as part of that session, its
 records merged in time order, so its tool calls count as the agent acting and `**/*.jsonl` still
 gives one session per log; a subagent transcript named without its session log is skipped with a
-warning. A resumed or forked session log repeats the records it continues, with the same
+warning. A `subagents` directory that cannot be listed is a skipped part of its session in the same way (`cannot read <dir>: <reason>` on stderr, the session's own records kept, `status` `partial`, exit code 0). A resumed or forked session log repeats the records it continues, with the same
 `uuid`: logs that share a record are read as one session, each record once. A file that cannot be read, is a
 device (`/dev/zero`: "not a file") or holds no prompt and no tool call, is reported and the rest are still read; the exit
 code is 1 when any of the files named on the command line failed. A failed subagent transcript is not such a file: it is a skipped part of its session, named on stderr as a warning, and the exit code stays 0 (`status` `partial`). When no session can be read at all, the command refuses the input: exit 2, and with `--json` a `failed` document with an `input` error `no session could be read`. A guidance file that is a device exits 2, `guidance <path>: not a file`; one that is missing, a directory or unreadable exits 2 too, `guidance <path>: <reason>`. A line that is valid JSON but not an object, or a
