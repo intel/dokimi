@@ -23,6 +23,7 @@ import keyword
 import logging
 import re
 import secrets
+import socket
 import sys
 import tempfile
 import threading
@@ -43,6 +44,9 @@ RUN_CODE = "run_code"
 #: whether the model saw it (``reached_model``).
 REACHED_PROBE_CHARS = 60
 _TAIL_CHARS = 1000
+_MAX_REQUEST_BYTES = 1 << 20
+_MAX_HANDLERS = 8
+_REQUEST_READ_TIMEOUT_SEC = 5.0
 
 _CHILD = r'''
 import ctypes, io, json, os, sys, traceback, urllib.request
@@ -148,7 +152,7 @@ class SnippetRun:
     stdout: str
     stdout_chars: int
     error: Optional[str]
-    #: ``(transcript record, full inner result)`` per inner call that ran.
+    #: ``(transcript record, full inner result)`` per recorded inner attempt.
     calls: List[Tuple[Dict[str, Any], str]]
     denied: int
     elapsed_sec: float
@@ -225,15 +229,23 @@ class _Bridge:
 
 def _handler_for(bridge: _Bridge):
     class Handler(BaseHTTPRequestHandler):
+        timeout = _REQUEST_READ_TIMEOUT_SEC
+
         def do_POST(self) -> None:  # noqa: N802 - http.server's name
             if not hmac.compare_digest(self.headers.get("X-Run-Token", ""), bridge.token):
                 self.send_error(403)
                 return
             try:
                 size = int(self.headers.get("Content-Length", "0"))
-                request = json.loads(self.rfile.read(size) or b"{}")
+                if size > _MAX_REQUEST_BYTES:
+                    self.send_error(413)
+                    return
+                if size <= 0 or len(self.headers.get_all("Content-Length", [])) != 1:
+                    self.send_error(400)
+                    return
+                request = json.loads(self.rfile.read(size))
                 reply = bridge.handle(request.get("tool"), request.get("args", {}))
-            except (ValueError, TypeError, AttributeError) as exc:
+            except (ValueError, TypeError, AttributeError, RecursionError) as exc:
                 reply = {"error": f"bad request: {exc}"}
             data = json.dumps(reply).encode("utf-8", errors="replace")
             try:
@@ -249,6 +261,31 @@ def _handler_for(bridge: _Bridge):
             return  # one line per inner call would flood the run log
 
     return Handler
+
+
+
+class _BridgeServer(ThreadingHTTPServer):
+    """Bound the number of sockets that can hold request bodies in memory."""
+
+    def __init__(self, bridge: _Bridge):
+        self._slots = threading.BoundedSemaphore(_MAX_HANDLERS)
+        super().__init__(("127.0.0.1", 0), _handler_for(bridge))
+
+    def process_request(self, request: socket.socket | tuple[bytes, socket.socket], client_address: tuple[str, int]) -> None:
+        if not self._slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self._slots.release()
+            raise
+
+    def process_request_thread(self, request: socket.socket | tuple[bytes, socket.socket], client_address: tuple[str, int]) -> None:
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._slots.release()
 
 
 def _function_names(tools: Sequence[Tool]) -> List[str]:
@@ -271,7 +308,7 @@ def _parse_child(stdout: str) -> Optional[Dict[str, Any]]:
 def run_snippet(code: str, tools: Sequence[Tool], limits: CodeLimits) -> SnippetRun:
     """Run ``code`` in a child process; inner tool calls go to ``tools`` in this process."""
     bridge = _Bridge({t.name: t for t in tools}, limits.max_inner_calls)
-    server = ThreadingHTTPServer(("127.0.0.1", 0), _handler_for(bridge))
+    server = _BridgeServer(bridge)
     serving = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05},
                                daemon=True)
     serving.start()

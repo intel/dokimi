@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import socket
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from http.server import ThreadingHTTPServer
@@ -15,6 +16,7 @@ from pathlib import Path
 import pytest
 
 import dokimi.eval.agent_runner as ar_mod
+import dokimi.treatments.code_mode as code_mode
 from dokimi.eval.agent_runner import run_agent_loop
 from dokimi.skills import load_skill
 from dokimi.treatments import create_treatment
@@ -272,6 +274,66 @@ def test_bridge_refuses_a_request_without_the_run_token():
     assert status == 403
     assert echo.seen == []
 
+
+
+
+def test_bridge_refuses_oversized_request_from_its_headers():
+    bridge = _Bridge({"echo": _Echo()}, max_calls=5)
+    with ThreadingHTTPServer(("127.0.0.1", 0), _handler_for(bridge)) as server:
+        serving = threading.Thread(target=server.serve_forever, daemon=True)
+        serving.start()
+        try:
+            conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
+            try:
+                conn.request("POST", "/call", headers={
+                    "X-Run-Token": bridge.token, "Content-Length": str((1 << 20) + 1),
+                })
+                conn.sock.shutdown(socket.SHUT_WR)
+                assert conn.getresponse().status == 413
+            finally:
+                conn.close()
+        finally:
+            server.shutdown()
+            serving.join()
+    assert bridge.attempts == 0
+
+
+
+def test_bridge_rejects_connections_when_all_request_handlers_are_busy(monkeypatch):
+    monkeypatch.setattr(code_mode, "_MAX_HANDLERS", 1)
+    active = threading.Event()
+    release = threading.Event()
+
+    class HeldTool(Tool):
+        name = "hold"
+
+        def call(self):
+            active.set()
+            assert release.wait(5)
+            return "finished"
+
+    bridge = _Bridge({"hold": HeldTool()}, max_calls=5)
+    with code_mode._BridgeServer(bridge) as server:
+        serving = threading.Thread(target=server.serve_forever, daemon=True)
+        serving.start()
+        port = server.server_address[1]
+        first = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        excess = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        try:
+            first.request("POST", "/call", body='{"tool":"hold"}', headers={"X-Run-Token": bridge.token})
+            assert active.wait(5)
+            with pytest.raises((http.client.RemoteDisconnected, ConnectionResetError)):
+                excess.request("POST", "/call", body='{"tool":"hold"}', headers={"X-Run-Token": bridge.token})
+                excess.getresponse()
+            release.set()
+            assert json.loads(first.getresponse().read()) == {"result": "finished"}
+        finally:
+            release.set()
+            first.close()
+            excess.close()
+            server.shutdown()
+            serving.join()
+    assert bridge.attempts == 1
 
 
 def test_wrapper_advertises_complete_inner_argument_schemas(demo_skill):

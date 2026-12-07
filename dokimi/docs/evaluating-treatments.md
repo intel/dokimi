@@ -413,7 +413,8 @@ artifact per cell, a `matrix_rollup.v1` JSON/Markdown report, and paired
   `reached_model` says whether the result text was in what the model saw. Counts are over
   the inner calls: `run_code` itself is not a tool call, and a skill read in code counts as
   loaded only when its text was printed (its first 60 characters are matched). An inner call already running at the time limit
-  finishes before the run returns, so a snippet can run past 20 s. Linux Landlock
+  finishes before the run returns, so a snippet can run past 20 s. The local tool bridge
+  admits eight simultaneous requests with a 1 MiB body limit per request. Linux Landlock
   restricts ordinary filesystem writes and entry changes to the temporary directory.
   Code Mode requires Linux x86-64 or ARM64 with Landlock ABI 3 or later. The child
   retains host filesystem read and network access, so run Code Mode in an externally
