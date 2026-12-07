@@ -101,6 +101,7 @@ def restrict_filesystem_writes():
     handled = ctypes.c_uint64((1 << 1) | (((1 << 15) - 1) ^ ((1 << 4) - 1)))
 
     class PathBeneath(ctypes.Structure):
+        _layout_ = "ms"
         _pack_ = 1
         _fields_ = [("allowed_access", ctypes.c_uint64), ("parent_fd", ctypes.c_int32)]
 
