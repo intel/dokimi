@@ -436,8 +436,8 @@ def _exit_with_document(args: argparse.Namespace, code: str, message: str) -> No
     kind = getattr(args, "cli_kind", args.cmd)  # a group leaf names itself, e.g. "runs list"
     doc = cli_output.error_document(kind, code, message, run_id=cli_output.current_run_id(), reason=message)
     help_argv = getattr(args, "_leaf_help_argv", None)
-    if code == "input" and help_argv and getattr(args, "input_help_next", False):  # opt-in per leaf (#94 F2)
-        doc["next"] = [cli_output.free_step(help_argv, "Show the accepted syntax of this command.")]
+    if code == "input" and help_argv:  # the default (#94 F2): the free --help of this leaf names what it accepts
+        doc["next"] = [cli_output.free_step(help_argv, "Show the arguments and inputs this command accepts.")]
     cli_output.emit(doc)
     sys.exit(cli_output.EXIT_OF_ERROR[code])
 
