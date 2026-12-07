@@ -252,6 +252,25 @@ def test_a_matrix_run_lands_in_one_directory(calls, tmp_path, monkeypatch):
     assert (tmp_path / "rollup.md").is_file()
 
 
+@pytest.mark.parametrize("command", [_arms, _matrix])
+def test_a_copy_hard_linked_to_an_earlier_run_leaves_that_run_as_it_was(calls, tmp_path, monkeypatch, command):
+    """A --out / --out-md copy that is a hard link to an earlier run's files gets a new file: the earlier run's
+    record and report keep what they held (docs/run-directories.md: a copy never replaces a run's own files)."""
+    _run(monkeypatch, *_arms("--name", "old"))
+    old = tmp_path / "results" / "old"
+    before = {name: (old / name).read_bytes() for name in ("run.json", "arms.v1.md")}
+    os.link(old / "run.json", tmp_path / "copy.json")
+    os.link(old / "arms.v1.md", tmp_path / "copy.md")
+
+    _run(monkeypatch, *command("--name", "new", "--out", "copy.json"))
+
+    assert {name: (old / name).read_bytes() for name in before} == before
+    new = tmp_path / "results" / "new"
+    primary = new / ("arms.v1.json" if command is _arms else "matrix-rollup.json")
+    assert (tmp_path / "copy.json").read_bytes() == primary.read_bytes()
+    assert (tmp_path / "copy.md").read_bytes() == primary.with_suffix(".md").read_bytes()
+
+
 def test_a_stop_in_a_later_matrix_cell_keeps_the_cells_saved_before_it(calls, tmp_path, monkeypatch):
     """docs/run-directories.md: "A cell is recorded once its arms.v1 file is saved (the run, a repetition, a
     matrix cell), so a stop in a later one keeps it"."""

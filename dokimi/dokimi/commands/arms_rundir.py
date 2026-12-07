@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import shutil
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -105,13 +104,15 @@ def _judge(config: ArmsRunConfig) -> str | None:
 
 
 def _copy(src: Path, dst: Path | None) -> None:
-    """Copy a file of the ended run to ``dst``; an :class:`InputError` (exit 2) names a ``dst`` that cannot be
-    written, and the run stays recorded."""
+    """Copy a file of the ended run to ``dst`` as a new file (a ``dst`` hard-linked to another run's file leaves
+    that file as it was); an :class:`InputError` (exit 2) names a ``dst`` that cannot be written, and the run
+    stays recorded."""
+    from dokimi.atomic_write import write_bytes_atomic
+
     if dst is None:
         return
     try:
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(src, dst)
+        write_bytes_atomic(dst, src.read_bytes())
     except OSError as exc:
         raise InputError(f"cannot write {dst}: {exc}") from exc
     print(f"OK Copied {src.name} to {dst}")
