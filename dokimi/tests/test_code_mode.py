@@ -566,9 +566,6 @@ def test_failed_code_preparation_keeps_its_arm_kind(monkeypatch):
     from dokimi.treatments import arms
 
     monkeypatch.setattr(arms, "require_code_mode", lambda limits: None)
-    from dokimi.treatments import arms
-
-    monkeypatch.setattr(arms, "require_code_mode", lambda limits: None)
     treatment = create_treatment(f"code-mode:skill-agent:{FASTCONTEXT}")
     assert _static_arm_kind(PluginWrappedTreatment(treatment, [])) == {"arm_kind": "code_mode"}
 
