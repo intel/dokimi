@@ -105,14 +105,15 @@ def _judge(config: ArmsRunConfig) -> str | None:
 
 def _copy(src: Path, dst: Path | None) -> None:
     """Copy a file of the ended run to ``dst`` as a new file (a ``dst`` hard-linked to another run's file leaves
-    that file as it was); an :class:`InputError` (exit 2) names a ``dst`` that cannot be written, and the run
-    stays recorded."""
+    that file as it was; a symlink there stays, and the file it resolves to is replaced, as save_artifact does);
+    an :class:`InputError` (exit 2) names a ``dst`` that cannot be written, and the run stays recorded."""
+    from dokimi.artifacts import _write_target
     from dokimi.atomic_write import write_bytes_atomic
 
     if dst is None:
         return
     try:
-        write_bytes_atomic(dst, src.read_bytes())
+        write_bytes_atomic(_write_target(dst), src.read_bytes())
     except OSError as exc:
         raise InputError(f"cannot write {dst}: {exc}") from exc
     print(f"OK Copied {src.name} to {dst}")

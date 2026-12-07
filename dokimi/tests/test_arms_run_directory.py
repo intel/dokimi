@@ -271,6 +271,21 @@ def test_a_copy_hard_linked_to_an_earlier_run_leaves_that_run_as_it_was(calls, t
     assert (tmp_path / "copy.md").read_bytes() == primary.with_suffix(".md").read_bytes()
 
 
+def test_a_copy_at_a_symlink_replaces_the_file_it_points_to(calls, tmp_path, monkeypatch):
+    """A --out / --out-md at a symlink keeps the link and writes the file it resolves to, as save_artifact does."""
+    for name in ("shared.json", "shared.md"):
+        (tmp_path / name).write_text("OLD", encoding="utf-8")
+    (tmp_path / "link.json").symlink_to("shared.json")
+    (tmp_path / "link.md").symlink_to("shared.md")
+
+    _run(monkeypatch, *_arms("--name", "new", "--out", "link.json"))
+
+    new = tmp_path / "results" / "new"
+    assert [(tmp_path / name).is_symlink() for name in ("link.json", "link.md")] == [True, True]
+    assert (tmp_path / "shared.json").read_bytes() == (new / "arms.v1.json").read_bytes()
+    assert (tmp_path / "shared.md").read_bytes() == (new / "arms.v1.md").read_bytes()
+
+
 def test_a_stop_in_a_later_matrix_cell_keeps_the_cells_saved_before_it(calls, tmp_path, monkeypatch):
     """docs/run-directories.md: "A cell is recorded once its arms.v1 file is saved (the run, a repetition, a
     matrix cell), so a stop in a later one keeps it"."""
