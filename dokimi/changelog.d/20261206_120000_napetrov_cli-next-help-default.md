@@ -4,4 +4,4 @@ A changelog fragment. See changelog.d/README.md.
 
 ### Changed
 
-- **A `--json` command's input error names its `--help`** — an input error raised during a run (a bad value, a source that is refused) now prints a `next` step, the command's own `--help`, which is free and shows the accepted syntax. Before, only usage errors caught by the parser had one. Scripts that read an empty `next` on exit 2 as "no step" now see the `--help` step; nothing else changes.
+- **The CLI suggests `--help` for centrally handled `--json` input errors.** When a command raises an input error before printing a JSON document, the CLI's exit-2 document includes the command's free `--help` step in `next`. The parser and commands that previously opted in already supplied this step. A command that emits its own document controls its `next` field.
