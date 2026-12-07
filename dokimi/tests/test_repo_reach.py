@@ -31,7 +31,7 @@ from dokimi.repos.events import convert
 from dokimi.repos.transcript import OUTPUT_KEEP, OUTPUT_LIMIT, clip_output
 from dokimi.repos.harness_profile import ProfileError, load_profile, parse_profile
 from tests.pid_state import describe, wait_until_gone
-from tests.test_process import _fire_timeout_once_written
+from tests.test_process import _fire_timeout_once_written, _gone_soon
 from tests.waiting import poll_until
 from dokimi.repos.reach import (
     ReachError,
@@ -652,7 +652,8 @@ def test_reach_timeout_kills_the_harness_process_tree(tmp_path, monkeypatch, mod
     assert time.monotonic() - start < 10
     assert payload["scenarios"][0]["error"].startswith(error)
     helper = int((tmp_path / "grandchild.pid").read_text())
-    assert not wait_until_gone([helper], 10), describe(helper)
+    # not wait_until_gone: its os.kill(pid, 0) terminates a live process on Windows, where this test runs too
+    assert _gone_soon(helper, 10), helper if sys.platform == "win32" else describe(helper)
     assert not list((tmp_path / "work").iterdir())
 
 
