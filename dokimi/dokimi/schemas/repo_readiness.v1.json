@@ -16,7 +16,9 @@
         "unresolved": {"type": "integer", "minimum": 0},
         "fail": {"type": "integer", "minimum": 0},
         "total": {"type": "integer", "minimum": 0},
-        "ignored": {"type": "integer", "minimum": 0, "description": "How many of the `unresolved` claims are `unresolved_ignored` (a `.dokimi/scan.toml` [[ignore]] entry matched). The writer omits it when none is; `unresolved` still counts them."}
+        "ignored": {"type": "integer", "minimum": 0, "description": "How many of the `unresolved` claims are `unresolved_ignored` (a `.dokimi/scan.toml` [[ignore]] entry matched). The writer omits it when none is; `unresolved` still counts them."},
+        "basename": {"type": "integer", "minimum": 0, "description": "How many of the `ok` claims are `ok_basename`: a bare name that resolved to a file elsewhere in the tree, so the gate cannot see it moved. The writer omits it when none is; `ok` still counts them."},
+        "suffix": {"type": "integer", "minimum": 0, "description": "How many of the `ok` claims are `ok_suffix`: a path that resolved only below a directory the text does not name, so the gate cannot see it moved. The writer omits it when none is; `ok` still counts them."}
       }
     }
   },

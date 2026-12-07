@@ -4,7 +4,8 @@
 """One summary over any number of ``cli_output.v1`` documents (issue #749, layer 1).
 
 It reads envelope keys only (``kind``, ``status``, ``verdict``, ``reason``, ``error``,
-``subjects``, ``cost``), so a new leaf needs no change here. It computes no verdict: each row
+``subjects``, ``cost``), so a new leaf needs no change here; the one exception is the claims of a ``repo scan``
+document that resolve by name (``by_name``, #1715). It computes no verdict: each row
 shows the verdict its document carries, and ``verdict: null`` is report-only. A document that is
 unreadable or of another schema stays a row (``invalid``); it is never dropped and never shown as a
 pass. A missing path stays a ``not_run`` row here, but ``dokimi report summary`` refuses it (exit 2).
@@ -127,10 +128,28 @@ def load(path: Path) -> tuple[dict[str, Any], dict[str, Any] | None]:
     row = _row(source, state, kind=doc["kind"], status=doc.get("status"), verdict=verdict, reason=reason,
                cost=cost, subjects=len(doc.get("subjects") or []))
     row["summary"] = _flat(doc.get("summary"))
+    row.update(_by_name(doc))
     commit = doc["summary"].get("dokimi_commit") if isinstance(doc.get("summary"), dict) else None
     if is_commit(commit):
         row["dokimi_commit"] = commit
     return row, doc
+
+
+def _by_name(doc: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
+    """``{"by_name": [...]}`` or ``{}``: the ``ok_basename`` and ``ok_suffix`` claims of a ``repo scan`` document (#1715): file, line, the claim and the
+    file it matched (the ``e.g.`` of its ``why``). The one place this module reads a leaf's ``data``."""
+    data = doc.get("data")
+    if doc.get("kind") != "repo scan" or not isinstance(data, dict) or not isinstance(data.get("claims"), list):
+        return {}
+    out = []
+    for c in data["claims"]:
+        if isinstance(c, dict) and c.get("status") in ("ok_basename", "ok_suffix"):
+            why = str(c.get("why") or "")
+            matched = why.rpartition("e.g. ")[2] if "e.g. " in why else why
+            line = c.get("line")
+            out.append({"file": str(c.get("file")), "line": line if isinstance(line, int) else None,
+                        "claim": str(c.get("claim")), "status": c["status"], "matched": matched})
+    return {"by_name": out} if out else {}
 
 
 def _flat(summary: Any, prefix: str = "") -> dict[str, Any]:
@@ -231,7 +250,25 @@ def render_markdown(summary: dict[str, Any]) -> str:
                              f"| {_cell(f.get('code'))} | {_cell(f.get('message'))} |")
             if len(listed) > MAX_LISTED:
                 lines += ["", f"{len(listed) - MAX_LISTED} more findings in the JSON summary and the annotations"]
+    for c in summary["checks"]:
+        lines += _by_name_block(c)
     return "\n".join(lines) + "\n"
+
+
+def _by_name_block(check: dict[str, Any]) -> list[str]:
+    """The collapsed list of a check's claims that resolve by name (#1715); nothing when it has none."""
+    names = check.get("by_name") or []
+    if not names:
+        return []
+    lines = ["", "<details>",
+             f"<summary>{len(names)} claims of {_cell(check['source'])} resolve by name, not from the repository root "
+             "(the gate cannot see them moved)</summary>", "",
+             "| File | Line | Claim | Status | Matched |", "|---|---|---|---|---|"]
+    lines += [f"| {_cell(n['file'])} | {_cell(n['line'])} | `{_cell(n['claim'])}` | {n['status']} "
+              f"| `{_cell(n['matched'])}` |" for n in names[:MAX_LISTED]]
+    if len(names) > MAX_LISTED:
+        lines += ["", f"{len(names) - MAX_LISTED} more in the JSON summary"]
+    return lines + ["", "</details>"]
 
 
 def _escape(text: str) -> str:

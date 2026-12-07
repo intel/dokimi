@@ -186,6 +186,9 @@ def _counts(claims: list[dict[str, Any]]) -> dict[str, int]:
     counts["total"] = len(claims)
     if ignored := sum(c["status"] == "unresolved_ignored" for c in claims):
         counts["ignored"] = ignored  # a subset of unresolved; absent when no claim is ignored
+    for key, status in (("basename", "ok_basename"), ("suffix", "ok_suffix")):
+        if n := sum(c["status"] == status for c in claims):
+            counts[key] = n  # subsets of ok the gate cannot protect (#1715); absent when none
     return counts
 
 

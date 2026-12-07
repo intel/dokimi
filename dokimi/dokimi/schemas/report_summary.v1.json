@@ -29,6 +29,22 @@
           "subjects": {"type": "integer", "minimum": 0},
           "summary": {"type": "object", "description": "The scalar values of the document's `summary`, nested keys joined by `.`."},
           "dokimi_commit": {"type": "string", "pattern": "^[0-9a-f]{40}(?![\\s\\S])", "description": "The commit of the dokimi that wrote the document (its `summary.dokimi_commit`); absent when the document names none."},
+          "by_name": {
+            "type": "array",
+            "description": "Only for a `repo scan` document that has such claims: its `ok_basename` and `ok_suffix` claims, which the gate cannot protect. `matched` is the file the name resolved to (the `e.g.` of the claim's `why`).",
+            "items": {
+              "type": "object",
+              "required": ["file", "line", "claim", "status", "matched"],
+              "additionalProperties": false,
+              "properties": {
+                "file": {"type": "string"},
+                "line": {"type": ["integer", "null"]},
+                "claim": {"type": "string"},
+                "status": {"enum": ["ok_basename", "ok_suffix"]},
+                "matched": {"type": "string"}
+              }
+            }
+          },
           "spent_usd": {"type": ["number", "null"]},
           "cap_usd": {"type": ["number", "null"]},
           "priced": {"type": ["boolean", "null"], "description": "The document's `cost.priced`; false means `spent_usd` is not a real price."}
