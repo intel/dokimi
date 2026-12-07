@@ -239,9 +239,10 @@ def test_questions_review_on_an_answers_file_does_not_take_the_answer_model_as_g
     (["--scorer", "nope"], ("eval", "judge", "validate")),
     (["--context", "stored"], ("eval", "judge", "validate")),
 ], ids=["wording-wordings", "wording-variants", "validate-variants", "validate-scorer", "validate-stored"])
-def test_a_refused_run_does_not_warn(argv_tail, words, tmp_path, capsys):
+@pytest.mark.parametrize("plan", [[], ["--dry-run"]], ids=["run", "plan"])
+def test_a_refused_run_does_not_warn(argv_tail, words, tmp_path, capsys, plan):
     argv = next(a for argvs in _judge_argv(tmp_path).values() for a in argvs if tuple(a[:3]) == words)
-    args = parse_args([*argv, *argv_tail])
+    args = parse_args([*argv, *argv_tail, *plan])
     with pytest.raises((SystemExit, ValueError)):  # InputError is a ValueError; main turns it into exit 2
         args.func(args)
     assert WARN not in capsys.readouterr().err

@@ -398,7 +398,8 @@ def _warn_inconclusive(summary: dict, sequential: bool) -> None:
         )
 
 
-def _price_validity(args: argparse.Namespace, answers: list, variants: list[str], library: str) -> bool:
+def _price_validity(args: argparse.Namespace, answers: list, variants: list[str], library: str,
+                    run_meta: dict) -> bool:
     """The `--dry-run` / `--max-usd` step of `eval judge validate`: True when the leaf stops here. Built before the
     judge exists. A sequential run stops each base early, so its estimate is the most it can make, not what it makes."""
     from dokimi.eval.judge_plan import validity_prompts
@@ -423,6 +424,8 @@ def _price_validity(args: argparse.Namespace, answers: list, variants: list[str]
                                    store=_context_store(args), base_flag="--max-bases" if args.sequential else "--bases")
     except NoUsablePairs as exc:  # the same refusal the run gives, before any judge
         raise InputError(str(exc)) from exc
+    if args.dry_run:
+        warn_recorded_self_judge(run_meta, _validity_judges(args), "eval judge validate")
     shape = (f"up to {n_bases} base answers x {len(variants)} variants, sequential (the most it can make)"
              if args.sequential else f"{n_bases} base answers x {len(variants)} variants")
     return stop_if_priced(prompts, args=args, label=f"eval judge validate, {args.judge_provider}/{args.judge_model}: "
@@ -446,11 +449,11 @@ def cmd_eval_judge_validity(args: argparse.Namespace) -> None:
     library = args.product or run.meta.get("library_name") or "the library"
     variants = _judge_variants(args)
     spec = _validate_scorer(args, answers, variants, library)
-    warn_recorded_self_judge(run.meta, _validity_judges(args), "eval judge validate")
-    if _price_validity(args, answers, variants, library):
+    if _price_validity(args, answers, variants, library, run.meta):
         return
     scorer, typed, label = _build_scorer(args, spec)
     store = _context_store(args)
+    warn_recorded_self_judge(run.meta, _validity_judges(args), "eval judge validate")
     pair_scorer = None
     if args.mode == "pairwise":
         from dokimi.commands.judge_reliability import pairwise_judge
