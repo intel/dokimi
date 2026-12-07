@@ -220,7 +220,7 @@ def test_directory_with_both_files_loads_as_task_md(tmp_path):
         ("---\nmetadata: {}\n", "not closed"),
         ("---\n- a\n- b\n---\nbody\n", "must be a mapping"),
         ("---\nmetadata: [unclosed\n---\nbody\n", "not valid YAML"),
-        ("---\nx: " + deep_yaml.CLOSED + "\n---\nbody\n", "nested too deeply"),
+        ("---\nx: " + deep_yaml.CLOSED + "\n---\nbody\n", "frontmatter is nested too deeply: "),
     ],
 )
 def test_malformed_task_md_is_a_value_error(tmp_path, text, match):
@@ -753,7 +753,7 @@ _ALIAS_BOMB = (
     [
         (_ALIAS_BOMB, "uses a YAML alias, which is refused"),
         ("---\nmetadata: &m\n  self: *m\n---\nDo it.\n", "uses a YAML alias"),
-        ("---\nmetadata:\n  x: " + deep_yaml.CLOSED + "\n---\nDo it.\n", "nested too deeply"),
+        ("---\nmetadata:\n  x: " + deep_yaml.CLOSED + "\n---\nDo it.\n", "frontmatter is nested too deeply: "),
         ("---\n[]\n---\nnotes\n", "must be a mapping"),
     ],
     ids=["alias-bomb", "self-alias", "deep-nesting", "empty-list"],
