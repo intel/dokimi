@@ -143,7 +143,8 @@ exits 1, so the run ends `incomplete` by its cells, with no `stop`.
 `<runs root>/NAME` with `--name NAME`, else `<runs root>/<run_id>`. `--out FILE` and
 `--out-md FILE` also get copies of the comparison (of the rollup, for `matrix-run`) and
 its report once the run has ended; `--out` alone puts the report's copy beside it, as `.md`.
-Before any paid call, the command refuses (exit 2) a directory that is not new or empty, a bad
+Before any paid call, the command refuses (exit 2) a directory that is not new or empty or cannot
+be made (a runs root or a parent that is a file, no permission), a bad
 `--name`, `--name` with `--out-dir`, a `--out` and `--out-md` that name one file, and a copy that
 is in a run directory, would hold this run's directory, is a directory or has a parent it cannot write. A copy that still cannot be
 written after the run exits 2, and the run stays recorded by its cells.

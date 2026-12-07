@@ -38,13 +38,19 @@ def _copies(args: argparse.Namespace) -> tuple[Path | None, Path | None]:
 
 def run_home(args: argparse.Namespace) -> Path:
     """The run directory :func:`~dokimi.runs.rundir.open_run` gives this run, checked before any paid call:
-    a bad --name, --name with --out-dir, a directory that holds files, or a --out / --out-md copy in a run
-    directory or holding this one is an :class:`InputError` (exit 2)."""
+    a bad --name, --name with --out-dir, a directory that holds files or cannot be made, or a --out / --out-md
+    copy that is refused (docs/run-directories.md) is an :class:`InputError` (exit 2)."""
     from dokimi.runs.rundir import refuse_copies, refuse_taken, run_path
     from dokimi.runs.scan import runs_root
 
     home = run_path(runs_root().path, getattr(args, "run_name", None), getattr(args, "out_dir", None))
     refuse_taken(home)
+    from dokimi.write_probe import can_write
+
+    # an empty directory there is the run's: it takes run.json itself
+    blocked = (None if can_write(home) else home) if home.is_dir() else _unwritable_parent(home, make_dir=True)
+    if blocked is not None:
+        raise InputError(f"cannot make run directory {home}: {blocked} is not a writable directory")
     out_json, out_md = _copies(args)
     refuse_copies(home, [("--out", out_json), ("--out-md", out_md)])
     if out_json is not None and out_md is not None and _same_path(out_json, out_md):
@@ -66,13 +72,22 @@ def _same_path(a: Path, b: Path) -> bool:
 def _refuse_unwritable(copy: Path) -> None:
     """A copy written once the run has ended must be writable before the run pays for anything: not a
     directory, and its nearest existing parent a directory that takes the file (and the ones made to reach it)."""
-    from dokimi.write_probe import can_write
-
     if copy.is_dir():
         raise InputError(f"cannot write {copy}: it is a directory")
-    parent = next((p for p in copy.parents if p.exists() or p.is_symlink()), None)
-    if parent is not None and not (parent.is_dir() and can_write(parent, make_dir=parent != copy.parent)):
-        raise InputError(f"cannot write {copy}: {parent} is not a writable directory")
+    blocked = _unwritable_parent(copy, make_dir=False)
+    if blocked is not None:
+        raise InputError(f"cannot write {copy}: {blocked} is not a writable directory")
+
+
+def _unwritable_parent(path: Path, *, make_dir: bool) -> Path | None:
+    """The nearest existing parent of ``path`` when it cannot take ``path`` (a file, or a directory that
+    refuses the write, or the directories made to reach it), else None. ``make_dir``: ``path`` is a directory."""
+    from dokimi.write_probe import can_write
+
+    parent = next((p for p in path.parents if p.exists() or p.is_symlink()), None)
+    if parent is None or (parent.is_dir() and can_write(parent, make_dir=make_dir or parent != path.parent)):
+        return None
+    return parent
 
 
 def _open(args: argparse.Namespace) -> RunDir:

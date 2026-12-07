@@ -295,6 +295,7 @@ def test_a_matrix_cell_refused_in_setup_makes_no_directory(calls, tmp_path, monk
     (("--out-dir", "out/run", "--out", "out"), "holds the run directory"),
     (("--out-dir", "out", "--out", "blocker/arms.json"), "is not a writable directory"),
     (("--out-dir", "out", "--out-md", "adir"), "it is a directory"),
+    (("--out-dir", "blocker/out",), "cannot make run directory"),
     (("--out-dir", "out", "--out", "report.md"), "are both report.md"),
     (("--out-dir", "out", "--out", "x.json", "--out-md", "./x.json"), "are both x.json"),
     (("--out-dir", "out", "--out", "pool.json", "--out-md", "linked.md"), "are both pool.json"),
@@ -320,6 +321,20 @@ def test_a_refused_directory_or_copy_is_refused_before_any_call(calls, tmp_path,
     assert out.code == 2 and message in out.err
     assert calls == [] and probed == []
     assert not (tmp_path / "out").exists() and not (tmp_path / "results").exists()
+
+
+@pytest.mark.parametrize("command", [_arms, _matrix])
+def test_a_runs_root_that_is_a_file_is_refused_before_any_call(calls, tmp_path, monkeypatch, command):
+    """docs/run-directories.md: "So is a directory that cannot be made: a runs root ... that is a file"; arms run
+    and matrix-run refuse it "Before any paid call"."""
+    (tmp_path / "rootfile").write_text("x", encoding="utf-8")
+    monkeypatch.setenv("DOKIMI_RUNS_DIR", "rootfile")
+    probed = []
+    monkeypatch.setattr(arms_run, "prepare_arms", lambda *a, **k: probed.append(a))
+    with refusal() as out:
+        _run(monkeypatch, *command())
+    assert out.code == 2 and "cannot make run directory rootfile" in out.err
+    assert calls == [] and probed == []
 
 
 def test_runs_list_show_rm_and_gc_treat_the_directory_as_one_run(calls, tmp_path, monkeypatch, capsys):
