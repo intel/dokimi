@@ -136,6 +136,8 @@ class Treatment(ABC):
 
     #: Stable arm identifier used as the key in result/report tables.
     name: str = "treatment"
+    #: Whether ``prepare()`` supplies tools to the answerer.
+    offers_tools: bool = False
 
     @abstractmethod
     def prepare(

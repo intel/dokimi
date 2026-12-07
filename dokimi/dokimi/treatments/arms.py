@@ -126,6 +126,8 @@ class MCPAgentTreatment(Treatment):
     pre-injects retrieved chunks.
     """
 
+    offers_tools = True
+
     def __init__(
         self,
         mcp_client,
@@ -165,6 +167,7 @@ class SkillAgentTreatment(Treatment):
     """
 
     arm_kind = "skill_agent"
+    offers_tools = True
 
     def __init__(self, skill: Skill, name: Optional[str] = None, max_chars: int = 12_000):
         self.skill = skill
@@ -207,6 +210,7 @@ class SkillCatalogTreatment(Treatment):
     """
 
     arm_kind = "skill_catalog"
+    offers_tools = True
 
     def __init__(self, skills: List[Skill], name: Optional[str] = None, max_chars: int = 12_000):
         if not skills:
@@ -396,6 +400,7 @@ class CombinedTreatment(Treatment):
     def __init__(self, treatments: List[Treatment], name: Optional[str] = None):
         self.treatments = treatments
         self.name = name or combined_name(t.name for t in treatments)
+        self.offers_tools = any(t.offers_tools for t in treatments)
 
     def prepare(self, question_text, library_name, library_id=None) -> AgentConfig:
         # Prepare all sub-treatments independently
@@ -485,11 +490,16 @@ class CodeModeTreatment(Treatment):
     the arm differs from its inner arm only in how the model reaches the tools.
     """
 
+    offers_tools = True
+
     def __init__(self, inner: Treatment, name: Optional[str] = None,
                  limits: Optional[CodeLimits] = None):
         self.inner = inner
         self.name = name or f"code_mode:{inner.name}"
         self.limits = limits or CodeLimits()
+        if not inner.offers_tools:
+            raise ValueError(f"code-mode arm '{self.name}' wraps an arm that offers no tools; wrap an agentic "
+                             "arm (skill-agent, skill-catalog, agent)")
         require_code_mode(self.limits)
 
     def prepare(self, question_text, library_name, library_id=None) -> AgentConfig:

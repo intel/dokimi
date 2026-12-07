@@ -507,11 +507,10 @@ def test_cli_provider_refuses_code_mode_in_wrappers(wrapper, demo_skill, monkeyp
         refuse_cli_arms(ArmsRunConfig(product="p", provider="claude-cli"), [treatment])
 
 
-@pytest.mark.parametrize("spec", [f"code-mode:skill:{FASTCONTEXT}", "code-mode:baseline"])
-@needs_code_mode
+@pytest.mark.parametrize("spec", [f"code-mode:skill:{FASTCONTEXT}", "code-mode:baseline", "code-mode:docs"])
 def test_code_arm_over_an_arm_without_tools_is_refused(spec):
     with pytest.raises(ValueError, match="offers no tools"):
-        create_treatment(spec).prepare("q", "lib")
+        create_treatment(spec)
 
 
 def test_code_arm_refuses_unavailable_landlock_before_answering(monkeypatch):
