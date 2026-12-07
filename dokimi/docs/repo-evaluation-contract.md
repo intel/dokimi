@@ -298,6 +298,11 @@ leaves the repository, in a tree or at `<dir>@rev`) as an `error:` line, and exi
 `repo run` also refuses task paths that escape the exported eval tree; an unrelated
 dangling task link does not block a run that selects other tasks.
 
+`repo run` refuses a task whose `task.json` link leaves the source repository, with exit 2.
+It checks again after exporting the eval directory: relocation can make a relative link escape that was contained in the source tree.
+After export, a task directory or task target that resolves outside the exported eval directory is refused before it is read.
+Unresolved in-tree links are left to the selection-aware loader: a selected broken task fails, while an unrelated unselected broken task does not block the run.
+
 | Key | Required | Read by | Meaning |
 |---|---|---|---|
 | `id` | yes | framework | equals the directory name, and contains no whitespace or comma: the workflow's `tasks`, `smoke-tasks` and `exclude-tasks` inputs are lists of ids split on whitespace and commas, so `eval check --schema-only` refuses an id containing either |
