@@ -24,7 +24,7 @@ from dokimi.files import InputError, read_json_input
 from dokimi.model_names import warn_recorded_self_judge
 from dokimi.commands._output import save_artifact_or_exit, write_text_or_exit
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE, EXIT_INVALID
-from dokimi.commands._shared import pairwise_judges
+from dokimi.commands._shared import pairwise_judges, stop_if_priced
 
 if TYPE_CHECKING:
     from dokimi.eval.cross_judge import CrossJudgeReport, Measure
@@ -223,6 +223,33 @@ def cmd_eval_checklist(args: argparse.Namespace) -> None:
     print(f"✅ Coverage report saved to {out} (+ .md)")
 
 
+def _price_wording(args: argparse.Namespace, answers: list, library: str, variants: list[str], wordings: list[str],
+                   n_pairs: int, label: str) -> bool:
+    """The `--dry-run` / `--max-usd` step of `eval judge wording`: True when the leaf stops here. Priced before any
+    judge is built (its constructor builds a model client)."""
+    if not (args.dry_run or args.max_usd is not None):
+        return False
+    from dokimi.eval.judge_plan import wording_prompts
+
+    prompts, n_conditions = wording_prompts(answers, n_bases=args.bases, seed=args.seed, variants=variants,
+                                            library=library, redraws=args.redraws, wordings=wordings)
+    return stop_if_priced(prompts, args=args, label=f"eval judge wording, {label}: {n_pairs} pairs x "
+                                                    f"{n_conditions} conditions, {len(prompts)} judge calls")
+
+
+def _check_wording_names(wordings: list[str], variants: list[str]) -> None:
+    """InputError for a wording or a degradation name that is not known."""
+    from dokimi.eval.degrade import DEGRADATIONS
+    from dokimi.eval.judge_wording import WORDINGS
+
+    unknown = sorted(set(wordings) - set(WORDINGS))
+    if unknown:
+        raise InputError(f"unknown wording(s): {unknown}; known: {sorted(WORDINGS)}")
+    unknown = sorted(set(variants) - set(DEGRADATIONS))
+    if unknown:
+        raise InputError(f"unknown degradation(s): {unknown}; known: {sorted(DEGRADATIONS)}")
+
+
 def cmd_eval_judge_wording(args: argparse.Namespace) -> None:
     """Judge-validity under meaning-preserving rewrites of the judge prompt."""
     from dokimi.eval.degrade import DEGRADATIONS
@@ -234,12 +261,7 @@ def cmd_eval_judge_wording(args: argparse.Namespace) -> None:
     library = args.product or (data.get("library_name") if isinstance(data, dict) else None) or "the library"
     variants = [v.strip() for v in args.variants.split(",")] if args.variants else list(DEGRADATIONS)
     wordings = [w.strip() for w in args.wordings.split(",")] if args.wordings else list(WORDINGS)
-    unknown = sorted(set(wordings) - set(WORDINGS))
-    if unknown:
-        raise InputError(f"unknown wording(s): {unknown}; known: {sorted(WORDINGS)}")
-    unknown = sorted(set(variants) - set(DEGRADATIONS))
-    if unknown:
-        raise InputError(f"unknown degradation(s): {unknown}; known: {sorted(DEGRADATIONS)}")
+    _check_wording_names(wordings, variants)
     _check_judge_temperature([(args.judge_model, args.judge_provider)], args.judge_temperature)
     warn_recorded_self_judge(data, [(args.judge_model, args.judge_provider)], "eval judge wording")
     pairs = build_validity_pairs(answers, {}, n_bases=args.bases, seed=args.seed, variants=variants,
@@ -248,7 +270,8 @@ def cmd_eval_judge_wording(args: argparse.Namespace) -> None:
     n_cond = 1 + args.redraws + len(wordings)
     print(f"Judge wording sensitivity: {label}, {len(pairs)} pairs x {n_cond} conditions "
           f"(original, {args.redraws} re-draw(s), {', '.join(wordings)})")
-
+    if _price_wording(args, answers, library, variants, wordings, len(pairs), label):
+        return
 
     def scorer_for(template, draw):
         return judge_scorer(Judge(model=args.judge_model, provider=args.judge_provider,
@@ -588,6 +611,9 @@ def register(score_sub, judge_sub, positive_int) -> None:
     jw.add_argument("--concurrency", type=positive_int, default=DEFAULT_CONCURRENCY,
                     help="Judge calls in flight at once")
     cli_flags.add(jw, "output", "--out", dest="output", default=None, help="Output JSON report path")
+    from dokimi.eval.judge_plan import add_plan_flags
+
+    add_plan_flags(jw)
     jw.set_defaults(func=cmd_eval_judge_wording)
 
     cj = judge_sub.add_parser(

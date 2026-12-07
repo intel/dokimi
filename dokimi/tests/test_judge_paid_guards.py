@@ -1,0 +1,186 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""`eval score pointwise`, `eval judge validate|wording`: --dry-run prices the judge calls and builds no judge;
+--max-usd refuses an over-cap plan before its first call.
+
+Part of #94 (F1b, spend: paid-guards slice 5, the three judge leaves).
+"""
+
+from __future__ import annotations
+
+import json
+import re
+
+import pytest
+
+from dokimi import cli
+from dokimi.eval.judge import Judge
+from dokimi.eval.judge_plan import price_plan
+
+LONG = "Use parallel_for to split the loop across the worker threads, then join them. " * 30
+
+
+def _cli(monkeypatch, *argv: str) -> int:
+    monkeypatch.setattr("sys.argv", ["dokimi", *argv])
+    try:
+        cli.main()
+    except SystemExit as exc:
+        return int(exc.code or 0)
+    return 0
+
+
+@pytest.fixture
+def no_judge(monkeypatch):
+    """Building a judge (and with it a model client) fails the test: a dry run and a refusal must build none."""
+
+    def refuse(*_a, **_k):
+        raise AssertionError("a judge or model client was built")
+
+    monkeypatch.setattr(Judge, "__init__", refuse)
+
+
+def _answers_file(tmp_path, n: int = 3):
+    """Answers in the `with_docs` / `without_docs` shape `eval score pointwise` reads."""
+    path = tmp_path / "answers.json"
+    rows = [
+        {"question_id": f"Q{i}", "question_text": f"How do I split loop {i}?",
+         "with_docs": {"answer": LONG + str(i), "retrieved_docs": [{"snippet": "parallel_for"}]},
+         "without_docs": {"answer": LONG + "no docs " + str(i)}}
+        for i in range(n)
+    ]
+    path.write_text(json.dumps(rows), encoding="utf-8")
+    return str(path)
+
+
+def _arms_file(tmp_path, n: int = 3):
+    """Answers in the `arms` shape `eval judge validate|wording` read (degradation pairs are built from them)."""
+    path = tmp_path / "arms.json"
+    rows = [
+        {"question_id": f"Q{i}", "question_text": f"How do I split loop {i}?",
+         "arms": {"baseline": {"answer": LONG + str(i)}, "skill": {"answer": LONG + "more " + str(i)}}}
+        for i in range(n)
+    ]
+    path.write_text(json.dumps(rows), encoding="utf-8")
+    return str(path)
+
+
+def test_pointwise_dry_run_count_matches_the_real_run(provider_calls, tmp_path, monkeypatch, capsys):
+    answers = _answers_file(tmp_path, 2)
+    out = tmp_path / "eval.json"
+    argv = ["eval", "score", "pointwise", "--product", "lib", "--answers", answers, "--out", str(out),
+            "--judge", "openai/gpt-x"]
+    assert _cli(monkeypatch, *argv, "--dry-run") == 0
+    dry = capsys.readouterr().out
+    assert provider_calls.calls == []  # the dry run made no call
+    assert not out.exists()  # and wrote nothing
+    assert "eval score pointwise, openai/gpt-x: 4 judge calls" in dry
+    assert _cli(monkeypatch, *argv) == 0
+    assert len(provider_calls.calls) == 4  # the real run makes the calls the plan priced
+
+
+def test_pointwise_over_cap_is_refused_before_the_first_call(provider_calls, no_judge, tmp_path, monkeypatch, capsys):
+    argv = ["eval", "score", "pointwise", "--product", "lib", "--answers", _answers_file(tmp_path, 2),
+            "--judge", "openai/gpt-x", "--max-usd", "0.000000001", "--out", str(tmp_path / "eval.json")]
+    assert _cli(monkeypatch, *argv) == 3
+    assert provider_calls.calls == []
+    assert "no call was made" in capsys.readouterr().err
+    assert not (tmp_path / "eval.json").exists()
+
+
+def test_validate_dry_run_builds_no_judge(provider_calls, no_judge, tmp_path, monkeypatch, capsys):
+    argv = ["eval", "judge", "validate", "--answers", _arms_file(tmp_path), "--product", "lib",
+            "--judge", "openai/gpt-x", "--bases", "2", "--dry-run"]
+    assert _cli(monkeypatch, *argv) == 0
+    assert "eval judge validate, openai/gpt-x: 2 base answers x" in capsys.readouterr().out
+    assert provider_calls.calls == []
+
+
+def test_validate_over_cap_is_refused_exit_3(provider_calls, no_judge, tmp_path, monkeypatch, capsys):
+    argv = ["eval", "judge", "validate", "--answers", _arms_file(tmp_path), "--product", "lib",
+            "--judge", "openai/gpt-x", "--bases", "2", "--max-usd", "0.000000001"]
+    assert _cli(monkeypatch, *argv) == 3
+    assert provider_calls.calls == []
+
+
+def test_validate_pairwise_is_not_priced(tmp_path, monkeypatch, capsys):
+    argv = ["eval", "judge", "validate", "--answers", _arms_file(tmp_path), "--mode", "pairwise", "--dry-run"]
+    assert _cli(monkeypatch, *argv) == 2
+    assert "do not price --mode pairwise" in capsys.readouterr().err
+
+
+def test_validate_typed_scorer_dry_run_makes_no_model_call(no_judge, tmp_path, monkeypatch, capsys):
+    argv = ["eval", "judge", "validate", "--answers", _arms_file(tmp_path), "--scorer", "typed:laya",
+            "--dry-run"]
+    assert _cli(monkeypatch, *argv) == 0
+    assert "0 model calls" in capsys.readouterr().out
+
+
+def test_wording_dry_run_counts_every_condition_and_builds_no_judge(provider_calls, no_judge, tmp_path,
+                                                                   monkeypatch, capsys):
+    argv = ["eval", "judge", "wording", "--answers", _arms_file(tmp_path), "--product", "lib",
+            "--judge", "openai/gpt-x", "--bases", "2", "--redraws", "1", "--wordings", "persona",
+            "--dry-run"]
+    assert _cli(monkeypatch, *argv) == 0
+    out = capsys.readouterr().out
+    assert "x 3 conditions" in out  # the original, one re-draw, one rewording
+    assert "judge calls" in out
+    assert provider_calls.calls == []
+
+
+def test_wording_over_cap_is_refused_exit_3(provider_calls, no_judge, tmp_path, monkeypatch):
+    argv = ["eval", "judge", "wording", "--answers", _arms_file(tmp_path), "--product", "lib",
+            "--judge", "openai/gpt-x", "--bases", "2", "--wordings", "persona", "--max-usd", "0.000000001"]
+    assert _cli(monkeypatch, *argv) == 3
+    assert provider_calls.calls == []
+
+
+def test_price_plan_plain_run_is_not_priced_and_goes_on(capsys):
+    assert price_plan(["x" * 10], label="l", model="gpt-x", provider="openai", dry_run=False, max_usd=None) is None
+    assert capsys.readouterr().out == ""
+
+
+def test_price_plan_dry_run_stops_with_exit_0_and_says_nothing_was_called(capsys):
+    assert price_plan(["x" * 10], label="l", model="gpt-x", provider="openai", dry_run=True, max_usd=None) == 0
+    assert "no model was called" in capsys.readouterr().out
+
+
+def test_price_plan_refusal_returns_exit_3_and_never_exits(capsys):
+    code = price_plan(["x" * 10], label="l", model="gpt-x", provider="openai", dry_run=False, max_usd=1e-12)
+    assert code == 3
+    assert "no call was made" in capsys.readouterr().err
+
+
+def _planned_calls(out: str) -> int:
+    match = re.search(r"(\d+) judge calls", out)
+    assert match, out
+    return int(match.group(1))
+
+
+def test_validate_dry_run_count_matches_the_real_run(provider_calls, tmp_path, monkeypatch, capsys):
+    from dokimi.eval.degrade import DEGRADATIONS
+
+    argv = ["eval", "judge", "validate", "--answers", _arms_file(tmp_path), "--product", "lib",
+            "--judge", "openai/gpt-x", "--bases", "2", "--variants", next(iter(DEGRADATIONS)), "--seed", "1"]
+    assert _cli(monkeypatch, *argv, "--dry-run") == 0
+    planned = _planned_calls(capsys.readouterr().out)
+    assert provider_calls.calls == []
+    _cli(monkeypatch, *argv)  # the verdict may be FAIL (exit 1); the calls are what is compared
+    assert planned > 0 and len(provider_calls.calls) == planned
+
+
+def test_wording_dry_run_count_matches_the_real_run(provider_calls, tmp_path, monkeypatch, capsys):
+    from dokimi.eval.degrade import DEGRADATIONS
+    from tests import provider_calls as fake
+
+    # A reworded prompt is not one the fake knows by its first line; every purpose gets the judge reply here.
+    monkeypatch.setattr(fake, "canned_reply", lambda _purpose: fake.JUDGE_REPLY)
+
+    argv = ["eval", "judge", "wording", "--answers", _arms_file(tmp_path), "--product", "lib",
+            "--judge", "openai/gpt-x", "--bases", "2", "--variants", next(iter(DEGRADATIONS)), "--seed", "1",
+            "--redraws", "0", "--wordings", "persona"]
+    assert _cli(monkeypatch, *argv, "--dry-run") == 0
+    planned = _planned_calls(capsys.readouterr().out)
+    assert provider_calls.calls == []
+    assert _cli(monkeypatch, *argv) == 0
+    assert planned > 0 and len(provider_calls.calls) == planned

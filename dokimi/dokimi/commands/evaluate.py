@@ -30,7 +30,7 @@ from dokimi.commands._output import save_artifact_or_exit
 from dokimi.exit_codes import EXIT_INCONCLUSIVE
 from dokimi.files import InputError
 from dokimi.model_names import warn_judge_independence, warn_recorded_self_judge
-from dokimi.commands._shared import require_ragas, run_ragas_eval
+from dokimi.commands._shared import require_ragas, run_ragas_eval, stop_if_priced
 
 
 _warn_judge_independence = warn_judge_independence
@@ -171,6 +171,14 @@ def cmd_eval_score(args: argparse.Namespace) -> None:
         print(f"Warning: {args.answers} has method version {method_version} (evaluate, benchmark); this judge is "
               f"the version {ANSWERER_METHOD_VERSION} one (200-character doc snippets), so its scores are not "
               "comparable with that run's own eval", file=sys.stderr)
+    # Priced before the judge is built (its constructor builds a model client): a dry run or an over-cap plan stops here.
+    if args.dry_run or args.max_usd is not None:
+        from dokimi.eval.judge_plan import pointwise_prompts
+
+        prompts = pointwise_prompts(answers, args.product, getattr(args, "judge_placeholder", False))
+        if stop_if_priced(prompts, args=args, label=f"eval score pointwise, {args.judge_provider}/{args.judge_model}: "
+                                                    f"{len(prompts)} judge calls"):
+            return
     print(f"Evaluating with judge: {args.judge_provider}/{args.judge_model}")
 
     # Evaluate
@@ -383,6 +391,42 @@ def _warn_inconclusive(summary: dict, sequential: bool) -> None:
         )
 
 
+def _price_validity(args: argparse.Namespace, answers: list, variants: list[str], library: str) -> bool:
+    """The `--dry-run` / `--max-usd` step of `eval judge validate`: True when the leaf stops here. Built before the
+    judge exists. A sequential run stops each base early, so its estimate is the most it can make, not what it makes."""
+    from dokimi.eval.judge_plan import validity_prompts
+
+    if not (args.dry_run or args.max_usd is not None):
+        return False
+    if args.mode == "pairwise":
+        raise InputError("--dry-run and --max-usd price the absolute judge; they do not price --mode pairwise")
+    if args.scorer != "judge":  # a typed scorer reads the answer and makes no model call
+        if args.dry_run:
+            print(f"Plan: {args.scorer}, a typed scorer: 0 model calls. Dry run: nothing was written.")
+        return args.dry_run
+    n_bases = args.max_bases if args.sequential else args.bases
+    from dokimi.eval.judge_validity import NoUsablePairs
+
+    try:
+        prompts = validity_prompts(answers, n_bases=n_bases, seed=args.seed, variants=variants, library=library,
+                                   store=_context_store(args))
+    except NoUsablePairs as exc:  # the same refusal the run gives, before any judge
+        raise InputError(str(exc)) from exc
+    shape = (f"up to {n_bases} base answers x {len(variants)} variants, sequential (the most it can make)"
+             if args.sequential else f"{n_bases} base answers x {len(variants)} variants")
+    return stop_if_priced(prompts, args=args, label=f"eval judge validate, {args.judge_provider}/{args.judge_model}: "
+                                                    f"{shape}, {len(prompts)} judge calls")
+
+
+def _announce_validity(args: argparse.Namespace, label: str, variants: list[str]) -> None:
+    """The header line of `eval judge validate`: the shape of the run, sequential or fixed."""
+    if args.sequential:
+        print(f"Judge validity check: {label}, sequential — up to {args.max_bases} base answers "
+              f"x {len(variants)} variants, stopping each when decided")
+    else:
+        print(f"Judge validity check: {label}, {args.bases} base answers x {len(variants)} variants")
+
+
 def cmd_eval_judge_validity(args: argparse.Namespace) -> None:
     """Measure whether the judge can order pairs whose ordering is known."""
     _judge_arg_problems(args)
@@ -390,6 +434,8 @@ def cmd_eval_judge_validity(args: argparse.Namespace) -> None:
     answers = list(run.records)
     library = args.product or run.meta.get("library_name") or "the library"
     variants = _judge_variants(args)
+    if _price_validity(args, answers, variants, library):
+        return
     scorer, typed, label = _build_scorer(args, answers, variants, library)
     store = _context_store(args)
     warn_recorded_self_judge(run.meta, _validity_judges(args), "eval judge validate")
@@ -399,11 +445,7 @@ def cmd_eval_judge_validity(args: argparse.Namespace) -> None:
 
         pairwise, label = pairwise_judge(args)
         pair_scorer = pairwise.pair_scorer()
-    if args.sequential:
-        print(f"Judge validity check: {label}, sequential — up to {args.max_bases} base answers "
-              f"x {len(variants)} variants, stopping each when decided")
-    else:
-        print(f"Judge validity check: {label}, {args.bases} base answers x {len(variants)} variants")
+    _announce_validity(args, label, variants)
 
     def progress(done: int, total: int) -> None:
         if done % 10 == 0 or done == total:
@@ -465,6 +507,8 @@ def register(sub, positive_int):
     """
     # Eval subcommand group
     eval_p = sub.add_parser("eval", help="Build and check eval sets, score answers, calibrate judges")
+    from dokimi.eval.judge_plan import add_plan_flags
+
     eval_sub = eval_p.add_subparsers(dest="eval_cmd", required=True)
     eval_coverage.register(eval_sub)
     eval_graph.register(eval_sub)
@@ -492,6 +536,7 @@ def register(sub, positive_int):
                          help="Judge sampling temperature, recorded as judge_temperature in the output")
     score_p.add_argument("--judge-placeholder", action="store_true", dest="judge_placeholder",
                          help="Judge the no-retrieval placeholder answers too (default: they are not scored)")
+    add_plan_flags(score_p)
     score_p.set_defaults(func=cmd_eval_score)
 
     # eval score ragas
@@ -575,6 +620,7 @@ def register(sub, positive_int):
     validity_p.add_argument("--typed-threads", type=positive_int, default=None, dest="typed_threads",
                             help="CPU threads for a typed arm (default: torch's own)")
     cli_flags.add(validity_p, "output", "--out", dest="output", default=None, help="Output JSON report path")
+    add_plan_flags(validity_p)
     validity_p.set_defaults(func=cmd_eval_judge_validity)
 
     from dokimi.commands import judge_reliability
