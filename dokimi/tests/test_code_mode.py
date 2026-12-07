@@ -207,6 +207,25 @@ def test_caught_unknown_tool_is_counted_as_an_error(monkeypatch):
     assert result["tool_call_count"] == 0
 
 
+
+class _ConstrainedEcho(_Echo):
+    parameters = {
+        "type": "object", "properties": {"x": {"type": "string", "enum": ["valid"]}}, "required": ["x"],
+    }
+
+    def call(self, x="default"):
+        return super().call(x)
+
+
+@pytest.mark.parametrize("arguments", ["", "x=123", "x='wrong'"])
+def test_code_mode_rejects_inner_arguments_against_the_tool_schema(arguments):
+    echo = _ConstrainedEcho()
+    text, side = _run(f"echo({arguments})", [echo])
+    assert echo.seen == []
+    assert "invalid tool arguments" in text
+    assert side["inner"][0]["error"] == "malformed_args"
+
+
 def test_child_does_not_inherit_the_host_environment(monkeypatch):
     monkeypatch.setenv("DOKIMI_CODE_MODE_TEST_SECRET", "s3cret")
     text, _ = _run("import os\nprint(os.environ.get('DOKIMI_CODE_MODE_TEST_SECRET'))", [])

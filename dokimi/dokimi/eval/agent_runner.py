@@ -20,12 +20,10 @@ import logging
 import time
 from typing import Any, Dict, List, Optional
 
-import jsonschema
-
 from dokimi.eval.arm_summary import TOOL_COUNTS
 from dokimi.llm import chat_completion, _extract_usage
 from dokimi.metrics.usage import UsageRecord
-from dokimi.treatments.base import Tool
+from dokimi.treatments.base import Tool, argument_problem
 
 logger = logging.getLogger(__name__)
 
@@ -102,23 +100,6 @@ def _parse_arguments(raw: Any):
     if not isinstance(args, dict):
         return {}, f"arguments must be a JSON object, not {type(args).__name__}"
     return args, None
-
-
-def _schema_problem(tool: Tool, args: Dict[str, Any]):
-    """Return a problem string when ``args`` does not match the tool's schema.
-
-    ``{}`` parses, but handing it to a tool whose ``query`` is required runs the
-    same empty search the parse-failure path no longer does; ``{"query": 123}``
-    reaches the tool with a type it does not take. Keys the schema does not
-    list still pass, unless the schema sets ``additionalProperties``.
-    """
-    schema = tool.parameters
-    error = jsonschema.exceptions.best_match(
-        jsonschema.validators.validator_for(schema)(schema).iter_errors(args))
-    if error is None:
-        return None
-    where = "/".join(str(p) for p in error.absolute_path)
-    return f"{where}: {error.message}" if where else error.message
 
 
 def _completed_calls(transcript: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -325,7 +306,7 @@ def run_agent_loop(
             args, bad_args = _parse_arguments(args_str)
             tool = by_name.get(name)
             if tool is not None and not bad_args:
-                bad_args = _schema_problem(tool, args)
+                bad_args = argument_problem(tool, args)
             t_tool = time.time()
             error = None
             if tool is None:

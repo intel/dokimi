@@ -33,7 +33,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from dokimi import process
 
-from .base import Tool
+from .base import Tool, argument_problem
 
 logger = logging.getLogger(__name__)
 
@@ -148,6 +148,9 @@ class _Bridge:
             if not isinstance(args, dict):
                 result = "invalid tool arguments: expected a JSON object"
                 return self._record(tool.name, {}, result, t0, "malformed_args")
+            problem = argument_problem(tool, args)
+            if problem:
+                return self._record(tool.name, args, f"invalid tool arguments: {problem}", t0, "malformed_args")
             return self._run(tool, args)
 
     def _run(self, tool: Tool, args: Dict[str, Any]) -> Dict[str, Any]:
