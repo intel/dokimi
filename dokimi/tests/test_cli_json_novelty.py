@@ -572,7 +572,7 @@ def test_question_reports_expose_model_failures(tmp_path, monkeypatch, capsys, l
     code, doc = _cli(monkeypatch, capsys, "eval", "questions", leaf, "--questions", str(questions),
                      "--product", "oneTBB", "--out", str(out), "--concurrency", "1", "--json", *extra)
 
-    assert code == 0 and doc["status"] == ("failed" if all_fail else "partial")
+    assert code == 1 and doc["status"] == ("failed" if all_fail else "partial")
     assert doc["data"]["failed_calls"] == (2 if all_fail else 1)
     assert doc["cost"]["calls"] == 2 and doc["cost"]["spent_usd"] == 0.04
     assert doc["artifacts"] == {"out": str(out)}

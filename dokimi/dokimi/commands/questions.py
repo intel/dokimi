@@ -156,6 +156,8 @@ def cmd_questions_panel_review(args: argparse.Namespace) -> None:
         _emit_questions("eval questions review", args, state, stop)
         raise
     _emit_questions("eval questions review", args, state, None)
+    if state.get("status") in ("partial", "failed"):
+        sys.exit(EXIT_FAILURE)
 
 
 def _record_review_checkpoint(state: dict[str, Any], product: str, out: Path, reviews_saved: int) -> None:
@@ -341,6 +343,8 @@ def cmd_questions_analyze(args: argparse.Namespace) -> None:
         _emit_questions("eval questions analyze", args, state, stop)
         raise
     _emit_questions("eval questions analyze", args, state, None)
+    if state.get("status") in ("partial", "failed"):
+        sys.exit(EXIT_FAILURE)
 
 
 def _questions_analyze(args: argparse.Namespace, state: dict[str, Any]) -> None:
