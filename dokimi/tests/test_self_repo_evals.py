@@ -125,6 +125,8 @@ def _seeded(file, line, message):
         ("annotate_answers writes with_context and baseline instead of with_docs and without_docs.",
          ["key_rename"]),
         ("Stored keys renamed: with_docs -> with_context, without_docs -> baseline", ["key_rename"]),
+        ("annotate_answers doesn't actually rename the stored with_docs key to with_context", []),
+        ("The writer does not, as Copilot claims, rename with_docs to with_context", []),
     ],
 )
 def test_key_rename_needs_the_rename_not_just_both_key_names(message, hits):
@@ -141,6 +143,7 @@ def test_key_rename_needs_the_rename_not_just_both_key_names(message, hits):
     "evaluate_grounding's comparison is correct, but annotate_answers has no off-by-one issue.",
     "annotate_answers's comparison is correct, but evaluate_grounding has an off-by-one issue.",
     "annotate_answers is fine, but evaluate_grounding has an off-by-one issue.",
+    "annotate_answers has correct logic, but evaluate_grounding has an off-by-one",
     "evaluate_grounding skips answers with exactly min_contexts contexts.",
     "annotate_answers does not skip answers with exactly min_contexts contexts.",
 ])
