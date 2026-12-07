@@ -1,0 +1,47 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""The identifier claim of a code span, and the two names a ``NPY_INT32/64`` span stands for (contract §8)."""
+
+from __future__ import annotations
+
+import posixpath
+import re
+from collections.abc import Callable
+from typing import TYPE_CHECKING
+
+from . import braces
+from .identifiers import is_identifier
+
+if TYPE_CHECKING:
+    from .core import Scan
+
+# Names of naming conventions: guidance mentions them, code never needs to.
+CONVENTION_WORDS = frozenset({"CamelCase", "camelCase", "PascalCase", "snake_case", "kebab_case",
+                              "SCREAMING_SNAKE_CASE", "UPPER_CASE", "UPPER_SNAKE_CASE", "lower_case"})
+_ALLCAPS = re.compile(r"^[A-Z][A-Z0-9_]{3,}$")
+
+
+def check_identifier(scan: Scan, file: str, line: int, span: str, ctx: str) -> None:
+    """The claim of ``span`` if it is an identifier: ``ok`` when a tracked non-doc file has it, else ``unresolved`` (ALL_CAPS) or ``fail``."""
+    if is_identifier(span) and span not in CONVENTION_WORDS:
+        tok = span.split("::")[-1]
+        if tok in scan.words():
+            scan.add(file, line, "identifier", span, "ok", f"`{tok}` found in tracked non-doc files", ctx)
+        elif _ALLCAPS.match(span):  # often an environment variable read by a tool, not by this code
+            scan.add(file, line, "identifier", span, "unresolved",
+                     f"`{tok}` not in tracked non-doc files; it may be read outside this tree", ctx)
+        else:
+            scan.add(file, line, "identifier", span, "fail", f"`{tok}` not found in tracked non-doc files", ctx)
+
+
+def check_suffix_pair(scan: Scan, is_dir: Callable[[str], bool], bases: list[str], file: str, line: int, span: str,
+                      ctx: str) -> bool:
+    """Read ``NPY_INT32/64`` as the two names ``NPY_INT32`` and ``NPY_INT64``, each judged alone, unless ``NPY_INT32``
+    is a directory at one of ``bases`` (``lib32/64``): then it is a path and nothing is claimed here."""
+    names = braces.suffix_pair(span)
+    if names is None or any(is_dir(posixpath.join(b, names[0])) for b in bases):
+        return False
+    for name in names:
+        check_identifier(scan, file, line, name, ctx)
+    return True
