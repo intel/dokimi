@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 
 from dokimi.atomic_write import write_text_atomic
 from dokimi import cli_flags
-from dokimi.cli_types import positive_usd
+from dokimi.cli_types import docker_cpus, positive_usd
 from dokimi import docker_cmd
 from dokimi.exit_codes import EXIT_INCONCLUSIVE, EXIT_INFRA
 from dokimi.repos.container import DEFAULT_NAME_PREFIX
@@ -604,7 +604,7 @@ def _common(p: argparse.ArgumentParser, source_help: str, cache_help: str, posit
     cli_flags.add(p, "container", "--container-prefix", default=DEFAULT_NAME_PREFIX, dest="container_prefix",
                   metavar="PREFIX", help="The first part of each container's name (default dokimi), so a wrapper "
                                          "around docker can name its own containers")
-    cli_flags.add(p, "container", "--cpus", type=float, default=None, metavar="N",
+    cli_flags.add(p, "container", "--cpus", type=docker_cpus, default=None, metavar="N",
                   help="docker --cpus for each container a run starts: a cap on the CPUs a shared host gives it")
     p.add_argument("--cache", action="append", default=None, metavar="NAME=DIR",
                    help="Host directory for the manifest cache NAME; repeatable")

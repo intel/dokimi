@@ -56,3 +56,13 @@ def test_run_and_tasks_check_take_both_options(command):
 def test_a_cpu_limit_must_be_finite_and_meet_dockers_minimum(cpus):
     with pytest.raises(ContainerError, match="--cpus"):
         DockerRunner(cpus=cpus)
+
+
+@pytest.mark.parametrize("cpus", ["0", "-1", "0.009", "nan", "inf", "unlimited"])
+def test_eval_check_refuses_a_bad_limit_at_parse_time(cpus, tmp_path, capsys):
+    out = tmp_path / "out"
+    with pytest.raises(SystemExit) as exc:
+        build_parser().parse_args(["eval", "check", str(tmp_path), "--out-dir", str(out), f"--cpus={cpus}"])
+    assert exc.value.code == 2
+    assert "--cpus" in capsys.readouterr().err
+    assert not out.exists()
