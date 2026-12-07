@@ -109,8 +109,9 @@ def test_sweep_resume_refuses_a_deeply_nested_row_naming_it(tmp_path):
     from dokimi.novelty.sweep import read_rows
 
     path = _deep(tmp_path, "sweep.jsonl", DEEP + "\n")
-    with pytest.raises(InputError, match=f"--jsonl {path} line 1 is not a sweep row"):
+    with pytest.raises(InputError) as exc:
         read_rows(path)
+    assert str(exc.value).startswith(f"--jsonl {path} line 1 is not a sweep row")
 
 
 def test_task_source_jsonl_counts_a_deeply_nested_line_as_bad(tmp_path):
