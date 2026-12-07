@@ -285,3 +285,23 @@ def test_tasks_run_input_error_json_names_its_help(monkeypatch, capsys, tmp_path
     assert "No harnesses selected" in doc["error"]["message"]
     _assert_help_next(doc, ["tasks", "run"])
     assert tasks_run["calls"] == 0
+
+
+@pytest.mark.parametrize("blocked", ["task_runs.json", "report.md"])
+def test_tasks_run_write_error_json_keeps_output_and_saved_artifacts(monkeypatch, capsys, tmp_path, tasks_run, blocked):
+    tasks_run["output"] = _task_output(
+        results=[{"task": "t", "harness": "h", "repeat": 1, "reward": 1.0, "metrics": {}}], cost=0.5)
+    path = tmp_path / blocked
+    path.mkdir()
+    code, doc = _cli(monkeypatch, capsys, *_task_argv(tmp_path))
+
+    assert code == 2
+    _assert_help_next(doc, ["tasks", "run"])
+    assert str(path) in doc["error"]["message"]
+    assert doc["data"] == tasks_run["output"]
+    assert doc["cost"]["spent_usd"] == pytest.approx(0.5) and doc["cost"]["calls"] == 1
+    artifact = tmp_path / "task_runs.json"
+    if blocked == "report.md":
+        assert artifact.is_file() and doc["artifacts"] == {"task_runs": str(artifact)}
+    else:
+        assert doc["artifacts"] is None

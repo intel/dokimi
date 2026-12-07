@@ -271,6 +271,10 @@ def cmd_tasks_run(args: argparse.Namespace) -> None:
     try:
         with cli_output.quiet_stdout():  # stdout holds only the one document; the run's own lines go to stderr
             _run_tasks(args, result)
+    except InputError as exc:
+        if "output" in result:
+            _emit_tasks_document(args, result, complete=False, input_error=str(exc))
+        raise
     except SystemExit as exc:  # the completion check or the null check exits 1 once the run's output is known
         if "output" in result:
             _emit_tasks_document(args, result, complete=False)
@@ -280,19 +284,25 @@ def cmd_tasks_run(args: argparse.Namespace) -> None:
     _emit_tasks_document(args, result, complete=True)
 
 
-def _emit_tasks_document(args: argparse.Namespace, result: dict, *, complete: bool) -> None:
+def _emit_tasks_document(args: argparse.Namespace, result: dict, *, complete: bool,
+                         input_error: str | None = None) -> None:
     """The --json document: the run's output under data, its files under artifacts, its cost from the harness rows."""
     from dokimi import cli_output
 
     output = result["output"]
-    reason = None if complete else "the run is incomplete or a null check failed; see stderr"
-    cost = cli_output.cost_of()
-    if args.dry_run:
-        reason = reason or "dry run: no model was called; the artifact and report were written"
-    else:
-        cost = _tasks_cost(output)
+    reason = input_error
+    error, next_steps = None, []
+    if input_error is not None:
+        error = cli_output.error_object("input", input_error)
+        if help_argv := getattr(args, "_leaf_help_argv", None):
+            next_steps.append(cli_output.free_step(help_argv, "Show the accepted syntax of this command."))
+    elif not complete:
+        reason = "the run is incomplete or a null check failed; see stderr"
+    elif args.dry_run:
+        reason = "dry run: no model was called; the artifact and report were written"
+    cost = cli_output.cost_of() if args.dry_run else _tasks_cost(output)
     cli_output.emit_leaf(TASKS_RUN_KIND, output, status="complete" if complete else "failed", reason=reason,
-                         cost=cost, artifacts={"task_runs": str(result["out_json"]), "report": str(result["out_md"])})
+                         cost=cost, artifacts=result.get("artifacts") or None, error=error, next_steps=next_steps)
 
 
 def _tasks_cost(output: dict):
@@ -344,6 +354,8 @@ def _run_tasks(args: argparse.Namespace, result: dict) -> None:
     except PreflightError as exc:
         # A missing tool (bench, Compose v2): one line, not a traceback.
         raise SystemExit(f"Error: {exc}") from None
+    artifacts: dict[str, str] = {}
+    result.update(output=output, artifacts=artifacts)
 
     out_json = Path(args.out_json) if args.out_json else Path(args.output_dir) / "task_runs.json"
     from dokimi.artifacts import save_artifact
@@ -353,7 +365,7 @@ def _run_tasks(args: argparse.Namespace, result: dict) -> None:
     except OSError as exc:
         raise InputError(f"cannot write {out_json}: {exc}") from exc
     print(f"Saved task run artifact: {out_json}")
-    result.update(output=output, out_json=out_json)
+    artifacts["task_runs"] = str(out_json)
 
     out_md = Path(args.out_md) if args.out_md else out_json.with_suffix(".md")
     from dokimi.commands._output import write_report_text
@@ -365,7 +377,7 @@ def _run_tasks(args: argparse.Namespace, result: dict) -> None:
     except OSError as exc:
         raise InputError(f"cannot write {out_md}: {exc} (the artifact is saved at {out_json})") from exc
     print(f"Saved task run report:   {out_md}")
-    result["out_md"] = out_md
+    artifacts["report"] = str(out_md)
 
     _print_summary(output)
     null_ok = _print_null_check(output) if "docker-null" in harnesses and not args.dry_run else True
