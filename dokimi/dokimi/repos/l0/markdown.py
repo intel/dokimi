@@ -51,9 +51,9 @@ def split(text: str) -> Pieces:
     ends with its quote, at the first line with fewer markers, which is then read as any other line.
     """
     out = Pieces()
+    depth = 0  # mutation-ok[bump-int]: set at each line outside a fence, before any read
     fence: Fence | None = None
     marker = ""
-    depth = 0  # mutation-ok[bump-int]: set at each line outside a fence, before any read
     next_line = 1
     for chunk in text.splitlines(keepends=True):
         n = next_line
