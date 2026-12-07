@@ -479,11 +479,13 @@ def imports() -> Iterable[Imports]:
     gc.disable()
     try:
         built = build_imports(PROJECT)
-    finally:
         gc.freeze()
+    finally:
         gc.enable()
-    yield built
-    gc.unfreeze()
+    try:
+        yield built
+    finally:
+        gc.unfreeze()
 
 
 def test_legacy_utils_exports_still_resolve():
