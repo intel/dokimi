@@ -173,7 +173,7 @@ def apply_config(claims: list[dict[str, Any]], config: ScanConfig, files: Iterab
 
 def _is_builtin(name: Any) -> bool:
     """Whether ``name`` is, whole, a name in the ``builtins`` module of the running Python."""
-    return isinstance(name, str) and name in dir(builtins)
+    return isinstance(name, str) and name in dir(builtins)  # mutation-ok[drop-clause]: dir() holds only strings, so a non-string name is never in it
 
 
 def file_stems(files: list[str]) -> dict[str, str]:
