@@ -17,7 +17,8 @@ from dokimi import process
 
 from dokimi.repos.container import RUN_DIR, ContainerError, ContainerResult, ContainerSpec, DockerError, DockerRunner, Mount
 from dokimi.repos.graders import command, hidden_tests, main
-from dokimi.repos.grading import EvalContext, _apply_reference, _run_commands, _run_hidden_tests, _stashed, _Steps
+from dokimi.repos.grading import EvalContext, _apply_reference, _run_hidden_tests, _stashed, _Steps, run_entry
+from dokimi.repos.grading import _run_commands as _staged_commands
 from dokimi.repos.manifest import parse_manifest
 from dokimi.repos.workspace import Task
 from repo_eval_fixture import FakeRunner, write
@@ -224,6 +225,11 @@ def _hidden_task(tmp_path: Path, **raw) -> Task:
 def _ctx(tmp_path: Path, runner: FakeRunner, timeout_s: float = 3600) -> EvalContext:
     return EvalContext(manifest=parse_manifest(MANIFEST), git_dir=tmp_path, content_dir=tmp_path / "content",
                        image="img", runner=runner, entry_timeout_s=timeout_s)
+
+
+def _run_commands(ctx, task, rd, network, mounts, name):
+    with _staged_commands(ctx, task, rd, network, mounts, name):
+        pass
 
 
 def _run_task(tmp_path: Path, task: Task, timeout_s: float = 3600) -> tuple[Path, FakeRunner]:
@@ -597,6 +603,22 @@ def test_a_regrade_of_the_same_run_gives_the_same_verdict_and_leaves_the_same_tr
         assert _tree(rd / "workspace") == agent  # a regrade starts from the agent's tree, not the grader's files
         verdicts.append(_grade(tmp_path, rd))
     assert verdicts[0] == verdicts[1] and verdicts[0]["pass"] is True
+
+
+def test_command_grade_checks_the_artifact_and_root_cause_before_restoring_hidden_files(tmp_path):
+    task = _hidden_task(tmp_path, hidden_files=["tests/test_a.py", "out/result.txt"],
+                        artifact="out/result.txt", root_cause={"file": "tests/test_a.py", "must_contain": "def test_a"})
+    write(task.dir, "hidden/out/result.txt", "graded\n")
+    agent = {"tests/test_a.py": "agent's own\n"}
+    rd = _agent_run(tmp_path, agent)
+    (rd / "task.json").write_text(json.dumps(task.raw))
+    result = run_entry(_ctx(tmp_path, FakeRunner()), "grade", task, rd, "none")
+    assert result.returncode == 0
+    grade = json.loads((rd / "grade.json").read_text())
+    assert grade["pass"] is True
+    assert grade["metrics"]["artifact_ok"] is True
+    assert grade["metrics"]["root_cause_fixed"] is True
+    assert _tree(rd / "workspace") == agent
 
 
 def test_the_hidden_tests_grader_takes_its_files_back_too(tmp_path):

@@ -208,7 +208,7 @@ def run_entry(ctx: EvalContext, kind: str, task: Task, run_dir: Path, network: s
         if builtin == "hidden_tests" and kind == "grade":
             _run_hidden_tests(ctx, task, run_dir, network, mounts, name)
         if builtin == "command" and kind == "grade":
-            _run_commands(ctx, task, run_dir, network, mounts, name)
+            stack.enter_context(_run_commands(ctx, task, run_dir, network, mounts, name))
         if builtin == "mutation" and kind == "grade":
             _run_mutation(ctx, task, run_dir, network, name)
         if builtin == "command" and kind == "oracle":
@@ -324,11 +324,13 @@ def _forbidden_run(run_dir: Path, words: list[str]) -> bool:
     return False
 
 
+@contextlib.contextmanager
 def _run_commands(ctx: EvalContext, task: Task, run_dir: Path, network: str, mounts: list[Mount],
-                  name: str | None) -> None:
+                  name: str | None) -> Iterator[None]:
     """For ``dokimi:command``: copy the hidden files into the workspace, run every argv of ``commands``, then
     ``regression`` and ``cleanup`` in one grading container, and record every exit in the run dir for the grader
-    (``dokimi.repos.graders.command``). Every command runs whatever an earlier one exited with."""
+    (``dokimi.repos.graders.command``). Every command runs whatever an earlier one exited with.
+    Keep the files staged until the grader has checked the artifact and root cause."""
     for entry in (COMMAND_RECORD, COMMAND_LOG_DIR):  # a stale record or log is never read
         _clear(run_dir / entry)
     with _staged_hidden(task, run_dir / "workspace", command_hidden_problems) as problem:
@@ -347,7 +349,8 @@ def _run_commands(ctx: EvalContext, task: Task, run_dir: Path, network: str, mou
                 r = steps.results[f"{group}-{k}"]
                 record["groups"][group].append({"name": step_name, "argv": argv, "rc": r["rc"],
                                                 "timed_out": r["timed_out"]})
-    _write_record(run_dir / COMMAND_RECORD, record)
+        _write_record(run_dir / COMMAND_RECORD, record)
+        yield
 
 
 def _write_record(path: Path, record: dict[str, Any]) -> None:
