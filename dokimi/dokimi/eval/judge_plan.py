@@ -99,7 +99,7 @@ def wording_prompts(answers: Sequence[Any], *, n_bases: int, seed: int, variants
     from dokimi.eval.judge_wording import reword
 
     calls = _validity_calls(answers, n_bases=n_bases, seed=seed, variants=variants, library=library)
-    templates: list[Optional[str]] = [None] * (1 + redraws) + [reword(JUDGE_PROMPT, name) for name in wordings]
+    templates: list[Optional[str]] = [None] * (1 + max(0, redraws)) + [reword(JUDGE_PROMPT, name) for name in wordings]
     prompts = [judge_prompt(lib, q, a, ctx, template=t) for t in templates for lib, q, a, ctx in calls]
     return prompts, len(templates)
 

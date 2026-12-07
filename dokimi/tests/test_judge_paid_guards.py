@@ -208,7 +208,8 @@ def test_validate_dry_run_count_matches_the_real_run(provider_calls, tmp_path, m
     assert planned > 0 and len(provider_calls.calls) == planned
 
 
-def test_wording_dry_run_count_matches_the_real_run(provider_calls, tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize("redraws", ["-1", "0"])
+def test_wording_dry_run_count_matches_the_real_run(provider_calls, tmp_path, monkeypatch, capsys, redraws):
     from dokimi.eval.degrade import DEGRADATIONS
     from tests import provider_calls as fake
 
@@ -217,7 +218,7 @@ def test_wording_dry_run_count_matches_the_real_run(provider_calls, tmp_path, mo
 
     argv = ["eval", "judge", "wording", "--answers", _arms_file(tmp_path), "--product", "lib",
             "--judge", "openai/gpt-x", "--bases", "2", "--variants", next(iter(DEGRADATIONS)), "--seed", "1",
-            "--redraws", "0", "--wordings", "persona"]
+            "--redraws", redraws, "--wordings", "persona"]
     assert _cli(monkeypatch, *argv, "--dry-run") == 0
     planned = _planned_calls(capsys.readouterr().out)
     assert provider_calls.calls == []

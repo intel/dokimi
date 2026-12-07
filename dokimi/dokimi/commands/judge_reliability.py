@@ -267,9 +267,10 @@ def cmd_eval_judge_wording(args: argparse.Namespace) -> None:
     pairs = build_validity_pairs(answers, {}, n_bases=args.bases, seed=args.seed, variants=variants,
                                  library=library).pairs
     label = f"{args.judge_provider}/{args.judge_model}"
-    n_cond = 1 + args.redraws + len(wordings)
+    redraws = max(0, args.redraws)
+    n_cond = 1 + redraws + len(wordings)
     print(f"Judge wording sensitivity: {label}, {len(pairs)} pairs x {n_cond} conditions "
-          f"(original, {args.redraws} re-draw(s), {', '.join(wordings)})")
+          f"(original, {redraws} re-draw(s), {', '.join(wordings)})")
     if _price_wording(args, answers, library, variants, wordings, len(pairs), label):
         return
 
