@@ -155,6 +155,9 @@ def cmd_questions_panel_review(args: argparse.Namespace) -> None:
     except SystemExit as stop:
         _emit_questions("eval questions review", args, state, stop)
         raise
+    except Exception as exc:
+        _emit_question_crash("eval questions review", args, state, exc)
+        raise
     _emit_questions("eval questions review", args, state, None)
     if state.get("status") in ("partial", "failed"):
         sys.exit(EXIT_FAILURE)
@@ -164,6 +167,16 @@ def _record_review_checkpoint(state: dict[str, Any], product: str, out: Path, re
     if reviews_saved:
         state.update(data={"product": product, "output": str(out), "reviews_saved": reviews_saved},
                      artifacts={"out": str(out)})
+
+
+def _emit_question_crash(kind: str, args: argparse.Namespace, state: dict[str, Any], exc: Exception) -> None:
+    from dokimi import cli_output
+
+    if (meter := state.get("meter")) is not None:
+        cost = cli_output.cost_from_spend(meter.spend, cap_usd=args.max_usd)
+        if cost["calls"]:
+            cli_output.emit(cli_output.write_failure_document(
+                kind, exc, cost, help_argv=getattr(args, "_leaf_help_argv", None), artifacts=state.get("artifacts")))
 
 
 def _kept_reviews(out: Path, reviews_saved: int) -> int:
@@ -228,7 +241,7 @@ def _panel_review(args: argparse.Namespace, state: dict[str, Any]) -> None:
         state.update(reason=f"the --max-usd cap was reached: {exc}; {kept}")
         _record_review_checkpoint(state, args.product, output_path, reviewer.reviews_saved)
         sys.exit(EXIT_INCONCLUSIVE if reviewer.reviews_saved else EXIT_FAILURE)
-    except SystemExit:
+    except (SystemExit, Exception):
         if getattr(args, "json", False):
             _record_review_checkpoint(state, args.product, output_path, _kept_reviews(output_path, reviewer.reviews_saved))
         raise
@@ -341,6 +354,9 @@ def cmd_questions_analyze(args: argparse.Namespace) -> None:
             _questions_analyze(args, state)
     except SystemExit as stop:
         _emit_questions("eval questions analyze", args, state, stop)
+        raise
+    except Exception as exc:
+        _emit_question_crash("eval questions analyze", args, state, exc)
         raise
     _emit_questions("eval questions analyze", args, state, None)
     if state.get("status") in ("partial", "failed"):

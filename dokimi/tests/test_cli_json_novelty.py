@@ -576,3 +576,30 @@ def test_question_reports_expose_model_failures(tmp_path, monkeypatch, capsys, l
     assert doc["data"]["failed_calls"] == (2 if all_fail else 1)
     assert doc["cost"]["calls"] == 2 and doc["cost"]["spent_usd"] == 0.04
     assert doc["artifacts"] == {"out": str(out)}
+
+
+@pytest.mark.parametrize("leaf", ["analyze", "review"])
+def test_question_reports_keep_cost_after_unexpected_write_failure(tmp_path, monkeypatch, capsys, leaf):
+    from dokimi.metrics.usage import UsageRecord
+    from dokimi.questions import panel_reviewer, quality_analyzer
+
+    def fail(*_args, **_kwargs):
+        raise RuntimeError("report writer crashed")
+
+    analyzer = quality_analyzer if leaf == "analyze" else panel_reviewer
+    target = quality_analyzer.QuestionQualityAnalyzer if leaf == "analyze" else panel_reviewer
+    monkeypatch.setattr(target, "save_report" if leaf == "analyze" else "save_artifact", fail)
+    monkeypatch.setattr(analyzer, "llm_call_with_usage", lambda *_a, **_k: (
+        '{"difficulty": "advanced", "specificity": 75}', UsageRecord(cost_usd=0.02)))
+    questions = tmp_path / "questions.json"
+    questions.write_text(json.dumps({"questions": QUESTIONS[:2]}), encoding="utf-8")
+    out = tmp_path / "report.json"
+    extra = ["--reviewers", "domain_expert"] if leaf == "review" else []
+    code, doc = _cli(monkeypatch, capsys, "eval", "questions", leaf, "--questions", str(questions),
+                     "--product", "oneTBB", "--out", str(out), "--concurrency", "1", "--json", *extra)
+
+    assert code == 5 and doc["status"] == "failed" and doc["error"]["code"] == "infra"
+    assert "report writer crashed" in doc["error"]["message"]
+    assert doc["cost"]["calls"] == (2 if leaf == "analyze" else 1)
+    assert doc["cost"]["spent_usd"] == (0.04 if leaf == "analyze" else 0.02)
+    assert doc["artifacts"] is None and not out.exists()
