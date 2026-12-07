@@ -47,9 +47,20 @@ def run_home(args: argparse.Namespace) -> Path:
     refuse_taken(home)
     out_json, out_md = _copies(args)
     refuse_copies(home, [("--out", out_json), ("--out-md", out_md)])
+    if out_json is not None and out_md is not None and _same_path(out_json, out_md):
+        raise InputError(f"--out and --out-md are both {out_json}: the report's copy would replace the "
+                         "comparison's; give --out-md another file")
     for copy in (path for path in (out_json, out_md) if path is not None):
         _refuse_unwritable(copy)
     return home
+
+
+def _same_path(a: Path, b: Path) -> bool:
+    """Whether *a* and *b* name one file: the same resolved path, or one file through a hard link."""
+    try:
+        return a.resolve() == b.resolve() or (a.exists() and b.exists() and a.samefile(b))
+    except (OSError, RuntimeError):  # unresolvable: the copy check after this one names it
+        return False
 
 
 def _refuse_unwritable(copy: Path) -> None:
