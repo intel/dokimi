@@ -127,7 +127,7 @@ def _run(args: argparse.Namespace, profile, selected: list, digest: str, budget:
 
 def _emit_result(args: argparse.Namespace, payload: dict | None, path: Path | None, reason: str | None,
                  preflight_costs: list[float | None]) -> None:
-    from dokimi import cli_output
+    from dokimi import artifacts, cli_output
 
     spend = sum(cost or 0.0 for cost in preflight_costs)
     calls, priced = len(preflight_costs), False
@@ -141,8 +141,9 @@ def _emit_result(args: argparse.Namespace, payload: dict | None, path: Path | No
         calls += len(scenarios)
         priced = all(row.get("cost_usd") is not None for row in scenarios) and None not in preflight_costs
     if args.json:
+        data = artifacts.stamp("skill_discovery", payload) if payload is not None and not payload.get("partial") else payload
         cli_output.emit_leaf(
-            SKILL_REACH_KIND, payload, status="failed" if reason is not None else "complete",
+            SKILL_REACH_KIND, data, status="failed" if reason is not None else "complete",
             reason=reason, cost=cli_output.cost_of(spent_usd=spend, calls=calls, priced=priced),
             artifacts={"out": str(path)} if path is not None else None,
         )

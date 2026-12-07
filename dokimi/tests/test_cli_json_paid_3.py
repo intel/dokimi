@@ -48,7 +48,7 @@ def _assert_help_next(doc: dict[str, Any], leaf: list[str]) -> None:
 def _skill_payload(*, errors: int = 0, cost: float | None = 0.02) -> dict[str, Any]:
     scenarios = [{"id": f"s{i}", "error": "harness exited 1" if i < errors else None, "cost_usd": cost}
                  for i in range(2)]
-    return {"schema_version": "skill_discovery.v1", "scenarios": scenarios, "summary": {"cost_usd": cost}}
+    return {"scenarios": scenarios, "summary": {"cost_usd": cost}}
 
 
 @pytest.fixture
@@ -152,7 +152,9 @@ def test_skill_reach_write_failure_json_keeps_the_completed_run(monkeypatch, cap
 
     assert code == 1 and doc["status"] == "failed"
     assert str(target) in doc["reason"]
-    assert doc["data"] == skill_run["payload"]
+    from dokimi.artifacts import stamp
+
+    assert doc["data"] == stamp("skill_discovery", skill_run["payload"])
     assert doc["cost"]["spent_usd"] == pytest.approx(0.02) and doc["cost"]["calls"] == 2
     assert doc["artifacts"] is None
 

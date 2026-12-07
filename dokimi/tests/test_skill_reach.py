@@ -896,6 +896,10 @@ def test_cli_json_cost_includes_the_sign_in_preflight(tmp_path, monkeypatch, cap
     ])
     cli.main()
     doc = json.loads(capsys.readouterr().out)
+    artifact = json.loads(Path(doc["artifacts"]["out"]).read_text(encoding="utf-8"))
+    assert doc["data"] == artifact
+    assert doc["data"]["schema_version"] == "skill_discovery.v1"
+    assert doc["data"]["run_id"] == doc["run_id"]
     assert doc["cost"]["calls"] == calls
     assert doc["cost"]["spent_usd"] == pytest.approx(spend)
     assert doc["cost"]["priced"] is priced
