@@ -147,3 +147,21 @@ def test_rmtree_without_the_repair_keeps_plain_removal_and_logs_what_stayed(tmp_
         _unlock(work)
     (record,) = [r for r in caplog.records if r.name == sandbox._LOG.name]
     assert str(work) in record.getMessage()
+
+
+def test_rmtree_removes_the_rest_when_a_child_vanishes_meanwhile(tmp_path, monkeypatch, caplog):
+    """Python 3.11 and 3.12 stop ``rmtree`` at a child someone else removed after the listing; 3.13+ skip it."""
+    work = _tree(tmp_path, 0o700, nested=False)
+    real_unlink = os.unlink
+
+    def vanish_first(name, *args, **kwargs):
+        if os.path.basename(os.fspath(name)) == "a.txt":
+            real_unlink(name, *args, **kwargs)  # gone between the listing and the unlink
+        return real_unlink(name, *args, **kwargs)
+
+    monkeypatch.setattr(os, "unlink", vanish_first)
+    with caplog.at_level("WARNING", logger=sandbox._LOG.name):
+        docker_solver._rmtree(work)
+    monkeypatch.undo()
+    assert not os.path.lexists(work)
+    assert not [r for r in caplog.records if r.name == sandbox._LOG.name]

@@ -33,6 +33,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -250,11 +251,21 @@ def remove_tree(path: Path) -> None:
                 os.close(root)
         except (OSError, RecursionError):  # gone, or not ours to change: rmtree below reports what stays
             pass
+    failed: list[BaseException] = []
+
+    def note(_func: object, _name: object, exc: BaseException) -> None:
+        failed.append(exc)  # rmtree goes on with the rest; 3.11 and 3.12 report a child gone meanwhile here too
+
     try:
-        shutil.rmtree(path)
+        if sys.version_info >= (3, 12):
+            shutil.rmtree(path, onexc=note)
+        else:
+            shutil.rmtree(path, onerror=lambda func, name, info: note(func, name, info[1]))
     except OSError as exc:
-        if not (isinstance(exc, FileNotFoundError) and not path.is_symlink()):  # a dangling link stays: not "gone"
-            _LOG.warning("tree %s was not removed: %s", path, exc)
+        failed.append(exc)
+    if os.path.lexists(path):  # what stays is logged, a dangling link too; a child gone meanwhile is not the reason
+        reason = next((e for e in failed if not isinstance(e, FileNotFoundError)), failed[0] if failed else None)
+        _LOG.warning("tree %s was not removed: %s", path, reason)
 
 
 def _can_unlock() -> bool:
