@@ -49,7 +49,17 @@ import io, json, sys, traceback, urllib.request
 url, token = sys.argv[1], sys.argv[2]
 payload = json.loads(sys.stdin.read())
 sys.stdin = io.StringIO("")
-buf = io.StringIO()
+
+class Output(io.StringIO):
+    chars = 0
+
+    def write(self, text):
+        remaining = max(0, payload["max_output"] - self.chars)
+        super().write(text[:remaining])
+        self.chars += len(text)
+        return len(text)
+
+buf = Output()
 sys.stdout = buf
 sys.stderr = buf
 
@@ -71,9 +81,8 @@ try:
     exec(compile(payload["code"], "<run_code>", "exec"), scope)
 except BaseException:
     error = traceback.format_exc()
-text = buf.getvalue()
 sys.stdout = sys.__stdout__
-print(json.dumps({"stdout": text[: payload["max_output"]], "stdout_chars": len(text),
+print(json.dumps({"stdout": buf.getvalue(), "stdout_chars": buf.chars,
                   "error": error}))
 '''
 

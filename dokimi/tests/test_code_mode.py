@@ -167,6 +167,16 @@ def test_printed_output_is_capped_and_says_so():
     assert "[output truncated: 1001 chars in total]" in text
 
 
+
+def test_sustained_printing_keeps_the_prefix_within_memory_budget():
+    limits = CodeLimits(memory_bytes=96 << 20, max_output_chars=50)
+    code = "row = 'x' * (1 << 20)\nfor _ in range(128):\n    print(row)"
+    text, side = _run(code, [], limits)
+    assert side["run"]["status"] == "ok"
+    assert side["run"]["stdout_chars"] == 128 * ((1 << 20) + 1)
+    assert text.startswith("x" * 50 + "\n[output truncated:")
+
+
 def test_child_that_exits_without_reporting_is_an_error():
     text, side = _run("import os\nos._exit(3)", [])
     assert side["run"]["status"] == "error"
