@@ -46,7 +46,7 @@ from dokimi import __version__, cli_routes, llm_cli, process
 from dokimi.cli_types import positive_int
 from dokimi.console import tolerate_console_encoding
 from dokimi.defaults import JUDGE_MODEL_FOR_PROVIDER
-from dokimi.exit_codes import EXIT_INFRA
+from dokimi.exit_codes import EXIT_INFRA, EXIT_USAGE
 from dokimi.judge_rule import JudgeIsAnswerer, apply_default_judge, follow_answerer_cli, refuse_judge_model
 
 
@@ -161,7 +161,7 @@ def _moved_exit(parser: argparse.ArgumentParser, argv: list[str], text: str) -> 
     if leaf is not None and leaf._defaults.get("emits_cli_output") and _json_requested(leaf, argv):
         cli_output.emit(cli_output.error_document(_leaf_kind(leaf), "moved", text, reason=text,
                                                   run_id=cli_output.current_run_id()))
-    parser.exit(2, text + "\n")
+    parser.exit(EXIT_USAGE, text + "\n")
 
 
 def _move_option(leaf: argparse.ArgumentParser, name: str) -> argparse.Action | None:
@@ -480,7 +480,7 @@ def main() -> None:
         print(f"Error: {exc}", file=sys.stderr)
         # 2 is the one code for bad input: 1 is the verdict of `eval judge validate` and of the
         # --strict gates, and a malformed file must not read as a failed gate.
-        sys.exit(2)
+        sys.exit(EXIT_USAGE)
     except Exception as exc:  # noqa: BLE001 - printed with its traceback, exit 5
         # A crash is an infra failure, exit 5 for every command (§2.6): it never reads as a failed verdict.
         traceback.print_exc()

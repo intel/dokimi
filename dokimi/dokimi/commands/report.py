@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 from dokimi import cli_flags
 from dokimi.commands._output import exit_on_rejected
-from dokimi.exit_codes import EXIT_USAGE
+from dokimi.exit_codes import EXIT_FAILURE, EXIT_USAGE
 from dokimi.files import InputError, read_json_input
 
 
@@ -128,7 +128,7 @@ def cmd_report_generate(args: argparse.Namespace) -> None:
     evaluations = eval_data.get("evaluations", []) if isinstance(eval_data, dict) else eval_data
     if isinstance(evaluations, list) and not evaluations:  # {}, {"evaluations": []}, []
         print(f"Error: --eval {args.eval} holds no evaluations", file=sys.stderr)
-        raise SystemExit(1)
+        raise SystemExit(EXIT_FAILURE)
     if not isinstance(eval_data, dict):
         raise InputError(f"{args.eval} must hold a JSON object")
     from dokimi.questions.artifact import load_questions

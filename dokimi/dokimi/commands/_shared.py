@@ -23,6 +23,7 @@ from dokimi.defaults import (
     DEFAULT_JUDGE_MODEL,
     DEFAULT_JUDGE_PROVIDER,
 )
+from dokimi.exit_codes import EXIT_FAILURE, EXIT_USAGE
 from dokimi.repos.l0.config import new_failures
 from dokimi.files import InputError
 
@@ -56,7 +57,7 @@ def run_ragas_eval(answers, output_path, args) -> None:
         # Save ragas results alongside answers
         ragas_path = output_path.with_name(output_path.stem + "_ragas.json")
         payload = {**result.to_dict(), "ragas_model": f"{ragas_provider}/{ragas_model}"}
-        save_artifact_or_exit("ragas", payload, ragas_path, code=2)
+        save_artifact_or_exit("ragas", payload, ragas_path, code=EXIT_USAGE)
 
         print(result.format_summary())
         print(f"✅ Saved RAGAS results to {ragas_path}")
@@ -120,7 +121,7 @@ def scan_gate(payload: dict, gate: bool) -> None:
         return
     if payload["incomplete"]:
         print(f"✗ scan incomplete: {'; '.join(payload['incomplete_reasons'])}", file=sys.stderr)
-    sys.exit(1)
+    sys.exit(EXIT_FAILURE)
 
 
 def scan_reason(payload: dict, static_errors: list, gate: bool) -> str:
@@ -183,7 +184,7 @@ def parse_source(args: argparse.Namespace) -> RepoSource:
         raise InputError(str(exc)) from exc
     except OSError as exc:  # Path.is_dir raises PermissionError on Python 3.11-3.13
         print(f"✗ {exc}", file=sys.stderr)
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
     cache_dir_from_args(args)  # a bad --cache-dir is a usage error too, and must not reach a handler of the clone's failures
     return source
 

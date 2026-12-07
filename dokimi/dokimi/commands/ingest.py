@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
+from dokimi.exit_codes import EXIT_FAILURE, EXIT_USAGE
 from dokimi.files import InputError
 
 
@@ -24,12 +25,12 @@ def cmd_ingest_docling(args: argparse.Namespace) -> None:
             "Docling is not installed. Install it with: pip install 'dokimi[ocr]'",
             file=sys.stderr,
         )
-        sys.exit(2)
+        sys.exit(EXIT_USAGE)
 
     docs = discover_documents(Path(args.input), recursive=not args.no_recursive)
     if not docs:
         print(f"No supported documents found under {args.input}", file=sys.stderr)
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
 
     print(f"Converting {len(docs)} document(s) → {args.out_dir}")
     try:

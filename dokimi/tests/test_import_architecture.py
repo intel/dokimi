@@ -37,7 +37,7 @@ from typing import Iterable, Mapping
 
 import pytest
 
-from tests.exit_site_scan import EXIT_HELPER, exit_sites
+from tests.exit_site_scan import EXIT_HELPER, exit_sites, may_end_process
 
 PROJECT = Path(__file__).resolve().parents[1]
 PACKAGE = "dokimi"
@@ -431,29 +431,9 @@ def spawn_problems(imports: Imports, baseline: Mapping[str, tuple[int, str]],
 EXIT_BASELINE: dict[str, tuple[int, str]] = {}
 
 
-def _may_end_process(tree: ast.Module) -> bool:
-    """Whether any name in ``tree`` contains ``exit`` or ``quit``, in any case.
-
-    Every exit site names ``exit``, ``quit``, ``_exit``, ``usage_exit`` or ``SystemExit``, directly or in
-    the import or assignment that aliases it, so a module without such a name has none and is not scanned.
-    """
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Name):
-            name = node.id
-        elif isinstance(node, ast.Attribute):
-            name = node.attr
-        elif isinstance(node, ast.alias):
-            name = node.name
-        else:
-            continue
-        if "exit" in name.lower() or "quit" in name.lower():
-            return True
-    return False
-
-
 def exit_problems(imports: Imports, baseline: Mapping[str, tuple[int, str]],
                   helper: str = EXIT_HELPER) -> list[str]:
-    counts = {m: exit_sites(t) if _may_end_process(t) else [] for m, t in imports.trees.items()
+    counts = {m: exit_sites(t) if may_end_process(t) else [] for m, t in imports.trees.items()
               if layer_of(m) != "frontend" and m != helper}
     problems = []
     for mod, lines in sorted(counts.items()):

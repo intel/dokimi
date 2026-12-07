@@ -26,6 +26,7 @@ from dokimi.commands.catalog_scan import (
     ROW_STATES, fail_on_reason, fails_on_finding, is_plain_markdown, listing_failed, listing_message, listing_tally, not_checked, row_ignore,
     ok_text, plain_note, print_skill_row, skill_row, skipped_note, unrestricted_and_risky,
 )
+from dokimi.exit_codes import EXIT_FAILURE
 from dokimi.external.catalog_rates import RateTally, text_lines
 from dokimi.llm import ANSWER_PROVIDERS, PROVIDER_ALIASES, is_litellm_route
 from dokimi.files import InputError
@@ -326,7 +327,7 @@ def _finish_scan(args: argparse.Namespace, report: dict, as_json: bool, failed: 
     elif as_json:
         print(json.dumps(report, indent=2))
     if failed:
-        raise SystemExit(1)
+        raise SystemExit(EXIT_FAILURE)
 
 
 def _emit_check(args: argparse.Namespace, report: dict, failed: bool) -> None:
@@ -467,7 +468,7 @@ def cmd_catalog_trigger_set(args: argparse.Namespace) -> None:
     except ValueError as exc:
         # A --rewrite that returned nothing: a runtime failure, not a bad invocation.
         print(str(exc), file=sys.stderr)
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
     summary = ts.lint_summary(queries)
     if summary["label_unresolved"]:
         print(f"warning: {summary['label_unresolved']} questions have an unresolved @field label; "
@@ -478,7 +479,7 @@ def cmd_catalog_trigger_set(args: argparse.Namespace) -> None:
         # Refuse before writing, so a pipeline that only checks for the file
         # cannot pick up a set with a mistyped label. A lint gate verdict: exit 1, as on main.
         print(json.dumps(summary, indent=2))
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
     _write_trigger_set(args, queries, catalog_root)
 
     print(json.dumps(summary, indent=2))

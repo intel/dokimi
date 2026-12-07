@@ -30,7 +30,7 @@ from dokimi.defaults import (
     JUDGE_MODEL_HELP,
 )
 from dokimi.commands.library import load_registry
-from dokimi.exit_codes import EXIT_USAGE
+from dokimi.exit_codes import EXIT_FAILURE, EXIT_USAGE
 from dokimi.llm_cli import SamplingError
 from dokimi.files import InputError, refuse_device
 from dokimi.model_names import check_bedrock_model
@@ -423,7 +423,7 @@ def cmd_benchmark_preflight(args: argparse.Namespace) -> None:
             print(f"  ✗ {item}", file=sys.stderr)
         # A missing credential or input is a usage refusal (2), even with a failed check beside it;
         # a failed check alone is a failed gate (1).
-        sys.exit(EXIT_USAGE if refusals else 1)
+        sys.exit(EXIT_USAGE if refusals else EXIT_FAILURE)
     print("✅ Preflight OK")
 
 
@@ -568,7 +568,7 @@ def cmd_benchmark_batch(args: argparse.Namespace) -> None:
         print(f"  ❌ {f['name']}: {f['error']}")
 
     if failed:
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
 
 
 _FORCE_REGEN_HELP = ("Do not reuse the personas and questions cached in the output directory: "

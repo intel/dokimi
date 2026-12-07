@@ -220,7 +220,7 @@ def cmd_questions_refine(args: argparse.Namespace) -> None:
                 }, out)
         except ValueError as exc:  # ArtifactValidationError: the refined set is not valid v2
             print(f"Error: {exc}", file=sys.stderr)
-            sys.exit(1)
+            sys.exit(EXIT_FAILURE)
         print(f"\n✅ Refined questions saved to {out}")
     else:
         print("\n(dry-run: no file written)")
@@ -459,7 +459,7 @@ def cmd_questions_generate(args: argparse.Namespace) -> None:
             generator.save_questions(questions, output_path, product=args.product)
     except ValueError as exc:  # ArtifactValidationError: the generated set is not valid v2
         print(f"Error: {exc}", file=sys.stderr)
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
 
     print(f"\n✅ Saved {len(questions)} questions to {output_path}")
     warning = label_overuse_warning(args.product, questions, subject=subject,
