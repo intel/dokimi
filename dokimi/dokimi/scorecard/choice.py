@@ -269,7 +269,7 @@ def _competitors(rows: list[dict[str, Any]]) -> dict[str, Any]:
 
 def _freshness(notes: dict[str, Any], secrets: list[str]) -> dict[str, Any]:
     today = datetime.now(timezone.utc).date()
-    result = {}
+    result: dict[str, Any] = {}
     for name in ("Context7", "DeepWiki"):
         rec = notes.get(name)
         if rec:
