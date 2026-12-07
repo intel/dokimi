@@ -175,6 +175,7 @@ LEAVES: tuple[Leaf, ...] = (
     Leaf(("eval", "questions", "analyze"), PAID),
     Leaf(("eval", "questions", "refine"), PAID),
     Leaf(("eval", "questions", "review"), PAID),
+    Leaf(("eval", "triggers", "derive"), FREE),
     Leaf(("eval", "triggers", "generate"), PAID),
     Leaf(("eval", "score", "pointwise"), PAID),
     Leaf(("eval", "score", "pairwise"), PAID),

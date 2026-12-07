@@ -941,7 +941,12 @@ the top lexical score, so no field order decides it), an own rate per skill, and
 table: a skill picked for other skills' queries, with `wrongly_picked` of `sibling_queries` and
 the skills whose queries it took (`from`). Skills whose descriptions have the same words (case and punctuation aside) are a tied group
 (`tied_groups`, named once on the console): a pick between them is in the confusion matrix but
-is no attractor, and a tied skill's own rate is lower by the picks inside its group. Every rate is over the queries that were scored:
+is no attractor, and a tied skill's own rate is lower by the picks inside its group. Each arm also lists
+`boundaries`: pairs of skills where one took at least a quarter of the other's scored queries (two
+or more crossed queries in all), with the picks each way and the `shared_terms` both descriptions
+use. The console prints them after the attractors with the fix they suggest: a sentence in one
+description that says which requests are not its own, or `acceptable` alternatives for the queries
+both answer. A tied group is no boundary. Every rate is over the queries that were scored:
 `n_scored` and `n_unscored` per skill say how many, a query with no content word or a failed
 model call is unscored, and a skill with none scored has an own rate of `null`, not 0.0. The lexical arm
 also keeps `per_query`, one row per query whatever `--reps` is, in the shape of a single-artifact run's
