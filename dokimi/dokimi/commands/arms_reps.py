@@ -3,20 +3,20 @@
 
 """``arms run --reps N``: answer and judge the question set N times, then pool the reps.
 
-Each repetition is a whole ``arms.v1`` run saved beside ``--out`` as ``<stem>.rep<k>.json`` (and its
-report as ``<md stem>.rep<k>.md``), the per-repetition files ``eval headroom`` reads. ``--out`` then
-holds the ``arms_reps.v1`` pooled comparison (:func:`dokimi.eval.arms_reps.pool_reps`) and
-``--out-md`` its report. A repetition that stops is saved and the run exits 1 without pooling.
+Each repetition is a whole ``arms.v1`` run saved in the run directory as ``arms.v1.rep<k>.json`` (and its
+report as ``arms.v1.rep<k>.md``), the per-repetition files ``eval headroom`` reads. ``arms_reps.v1.json``
+there holds the pooled comparison (:func:`dokimi.eval.arms_reps.pool_reps`) and ``arms_reps.v1.md`` its
+report; ``--out`` and ``--out-md`` get copies. A repetition that stops is saved and the run exits 1 without
+pooling (docs/run-directories.md).
 """
 
 from __future__ import annotations
 
-import re
 import sys
 from pathlib import Path
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
-from dokimi.exit_codes import EXIT_FAILURE
 from dokimi.files import InputError
 
 if TYPE_CHECKING:  # mutation-ok[negate-condition]: type-only names; annotations are strings under `from __future__ import annotations`
@@ -51,48 +51,16 @@ def rep_path(path: Path, k: int) -> Path:
     return path.with_name(f"{path.stem}.rep{k}{path.suffix}")
 
 
-def refuse_stale_reps(*outs: Path) -> None:
-    """Refuse a run whose ``<stem>.rep<k><suffix>`` files already exist beside an ``--out`` / ``--out-md``.
-
-    Rerunning over them would overwrite what an earlier pooled file lists as its ``inputs`` (and leave the
-    ``.rep4`` of a ``--reps 5`` beside the pool of a later ``--reps 3``), so no file would say which run it belongs to."""
-    for out in outs:
-        pattern = re.compile(re.escape(out.stem) + r"\.rep\d+" + re.escape(out.suffix))
-        found = sorted(p for p in out.parent.glob("*") if pattern.fullmatch(p.name)) if out.parent.is_dir() else []
-        if found:
-            raise InputError(f"{found[0]} is left from an earlier --reps run and would be overwritten; remove the "
-                             f"earlier repetition files or choose another --out / --out-md")
-
-
-def refuse_colliding_outputs(reps: int, out_json: Path, out_md: Path) -> None:
-    """Refuse a run in which two of the files it writes would be the same path.
-
-    The files are ``--out``, ``--out-md`` and each repetition's JSON and report; a collision would overwrite a
-    saved repetition (one the pool lists as an input) with a report or with the pool itself."""
-    seen: dict[Any, str] = {}
-    paths = [("--out", out_json), ("--out-md", out_md)]
-    for k in range(1, reps + 1):
-        paths += [(f"repetition {k} JSON", rep_path(out_json, k)), (f"repetition {k} report", rep_path(out_md, k))]
-    for label, path in paths:
-        # A hard link has its own resolved path but writes through to the same file, so an existing path is
-        # keyed by (device, inode).
-        try:
-            st = path.stat()
-            key: Any = (st.st_dev, st.st_ino)
-        except OSError:
-            key = path.resolve()
-        if key in seen:
-            raise InputError(f"{label} and {seen[key]} are both {path}; give --out and --out-md different "
-                             "stems so no repetition file is overwritten")
-        seen[key] = label
-
-
 def run_reps(reps: int, prepared: PreparedArms, config: ArmsRunConfig, questions: list[dict],
-             out_json: Path, out_md: Path, io: Any) -> None:
+             out_json: Path, out_md: Path, io: Any, *, rep_json: Path,
+             on_rep: Callable[[int, dict], None]) -> None:
     """Run *prepared* *reps* times, save each rep and the pooled comparison, and print the verdicts.
 
-    *io* is :mod:`dokimi.commands.arms`, whose checkpoint and save helpers each rep uses (passed in, not
-    imported, so the two modules do not import each other)."""
+    Each rep is saved as the ``.rep<k>`` sibling of *rep_json* (its report beside it) and handed with its
+    number to *on_rep*; the pool goes to *out_json* and its report to *out_md*. A rep that fails raises
+    ``ValueError`` naming it and the reps saved before it. *io* is :mod:`dokimi.commands.arms`, whose
+    checkpoint and save helpers each rep uses (passed in, not imported, so the two modules do not import
+    each other)."""
     from dokimi.eval.arms_reps import pool_reps
     from dokimi.eval.arms_run import run_prepared
     from dokimi.eval.judge_context import JudgeContextStore
@@ -110,8 +78,8 @@ def run_reps(reps: int, prepared: PreparedArms, config: ArmsRunConfig, questions
         # and fall back to snippets, and the judge's usage would carry the earlier reps' calls into this file.
         runner.judge_context = JudgeContextStore(runner.judge_context_mode)
         _reset_judge_usage(prepared.judge)
-        rep_json, rep_md = rep_path(out_json, k), rep_path(out_md, k)
-        partial = io._Partial(rep_json)
+        this_json = rep_path(rep_json, k)
+        partial = io._Partial(this_json)
         partial.name()
         print(f"Repetition {k} of {reps}", file=sys.stderr)
         try:
@@ -120,10 +88,10 @@ def run_reps(reps: int, prepared: PreparedArms, config: ArmsRunConfig, questions
             raise
         except (ValueError, OSError, RecursionError) as exc:
             kept = f"; repetitions saved: {', '.join(map(str, saved))}" if saved else ""
-            print(f"Error running arms: repetition {k}: {exc}{partial.note()}{kept}", file=sys.stderr)
-            sys.exit(EXIT_FAILURE)
-        io._save_arms_output(output, rep_json, rep_md, partial)
-        saved.append(rep_json)
+            raise ValueError(f"repetition {k}: {exc}{partial.note()}{kept}") from exc
+        on_rep(k, output)
+        io._save_arms_output(output, this_json, this_json.with_suffix(".md"), partial)
+        saved.append(this_json)
         if output.get("terminated"):
             print(f"Repetition {k} stopped: the {len(saved)} saved repetition(s) are not pooled.", file=sys.stderr)
             io._exit_if_terminated(output)

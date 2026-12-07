@@ -13,8 +13,8 @@ SPDX-License-Identifier: Apache-2.0
 A run directory keeps one run's record, plan, result and artifacts together, and
 it still holds a result when the run is stopped part way: a signal, Ctrl-C or
 the spend cap ([#94](https://github.com/intel/dokimi/issues/94) §2.3, stage R2).
-The module that writes it is `dokimi/runs/rundir.py`. `subjects run` and
-`tools preference --out-dir` write one (see below); the other command families
+The module that writes it is `dokimi/runs/rundir.py`. `subjects run`, `arms run`,
+`arms matrix-run` and `tools preference --out-dir` write one (see below); the other command families
 move to it one by one in later PRs, each with its `--out-dir` and a run name.
 `runs export` and `runs import` move one to another machine ([runs.md](runs.md#moving-a-run-runs-export-and-runs-import)).
 
@@ -136,6 +136,46 @@ keeps it too. A harness named twice in `--work-harnesses` runs once, and
 two `suite.tasks` with one name are refused (exit 2), since a plan's cell ids
 are unique. A run-wide failure in an arms cell (a usage limit, no login)
 exits 1, so the run ends `incomplete` by its cells, with no `stop`.
+
+## `arms run` and `arms matrix-run`
+
+`arms run` and `arms matrix-run` run in a run directory: `--out-dir DIR`, else
+`<runs root>/NAME` with `--name NAME`, else `<runs root>/<run_id>`. `--out FILE` and
+`--out-md FILE` also get copies of the comparison (of the rollup, for `matrix-run`) and
+its report once the run has ended; `--out` alone puts the report's copy beside it, as `.md`.
+Before any paid call, the command refuses (exit 2) a directory that is not new or empty, a bad
+`--name`, `--name` with `--out-dir`, and a copy that is in a run directory, would hold this
+run's directory, is a directory or has a parent it cannot write. A copy that still cannot be
+written after the run exits 2, and the run stays recorded by its cells.
+
+```text
+results/20261207T101500Z-1a2b3c4d/       arms run
+  run.json, plan.v1.json, result.v1.json
+  arms.v1.json, arms.v1.md               the comparison and its report
+  arms.v1.partial.json                   the answers so far, left by a stop or a crash
+  arms.v1.rep<k>.json, arms.v1.rep<k>.md with --reps N, each repetition
+  arms_reps.v1.json, arms_reps.v1.md     with --reps N, the pooled comparison
+results/oneTBB-matrix/                   arms matrix-run --name oneTBB-matrix
+  run.json, plan.v1.json, result.v1.json
+  cells/<cell>.json, cells/<cell>.md     one arms.v1 per matrix cell; a stopped one's <cell>.partial.json
+  matrix-rollup.json, matrix-rollup.md   the rollup
+  plugin-delta-<cell>-to-<cell>.json     per no-plugin/plugin pair, with its report
+```
+
+A planned cell is one arm over the question set, its task the product: arm `<arm>` for
+`arms run` (one cell per rep with `--reps N`), `<matrix cell>/<arm>` for `arms matrix-run`, as in
+`subjects run`. The plan's subjects are the arm specs, each pinned by the digest of the
+content it reads, and its suite is the question file. An arm has no verdict of its own, so a
+cell whose arm answered a question is `inconclusive` (its detail `N of M questions answered`),
+and one whose arm answered none, or whose run stopped on a run-wide failure (a usage limit, no
+login), is `infra_error`. A cell is recorded once its `arms.v1` file is saved (the run, a
+repetition, a matrix cell), so a stop in a later one keeps it.
+
+A run-wide failure exits 1 and the run ends `incomplete` by its cells, with no `stop`; so does a
+matrix cell that fails while it runs. Another failure of `arms run` while it answers (a judge
+error, say) exits 1 and ends the run `failed`, with `arms.v1.partial.json` listed when it kept
+answers. `arms matrix-run` makes the directory only
+once every cell is set up, so a cell refused in setup (exit 2) leaves none.
 
 ## `tools preference`
 

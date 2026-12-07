@@ -10,6 +10,7 @@ import contextlib
 import os
 import sys
 from pathlib import Path
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from dokimi.repos.sign_in import add_flag as add_preflight_flag, apply_flag as apply_preflight_flag
@@ -105,22 +106,17 @@ def _print_ask_block(output: dict) -> None:
 def cmd_arms_run(args: argparse.Namespace) -> None:
     """Run an N-arm treatment comparison and optionally judge it."""
     apply_preflight_flag(args)
-    from dokimi.eval.arms_run import LibraryIdError, ProbeError, prepare_arms, run_prepared
+    from dokimi.eval.arms_run import LibraryIdError, ProbeError, prepare_arms
     from dokimi.llm_cli import NotSignedInError
 
-    from dokimi.commands.arms_reps import (
-        refuse_colliding_outputs, refuse_replayed_reps, refuse_stale_reps, refuse_unjudged_reps, run_reps,
-    )
+    from dokimi.commands import arms_rundir
+    from dokimi.commands.arms_reps import refuse_replayed_reps, refuse_unjudged_reps
 
     config = _flags_config(args)
     reps = getattr(args, "reps", 1)  # a caller that builds its own Namespace runs once
     refuse_replayed_reps(reps)
     refuse_unjudged_reps(reps, config)
-    out_json = Path(args.out_json) if args.out_json else Path(f"results/arms/{args.product}.json")
-    out_md = Path(args.out_md) if args.out_md else Path(f"results/arms/{args.product}.md")
-    if reps > 1:  # a destination known to be invalid is refused before any provider call
-        refuse_colliding_outputs(reps, out_json, out_md)
-        refuse_stale_reps(out_json, out_md)
+    arms_rundir.run_home(args)  # a run directory or a copy known to be invalid is refused before any provider call
     # Setup (inputs, arms, plugins, sampling, judge) exits 2; a failed sampling probe is a run failure (1).
     try:
         specs = _parse_arm_specs(args.arms)
@@ -136,38 +132,15 @@ def cmd_arms_run(args: argparse.Namespace) -> None:
         raise InputError(str(exc)) from exc
     except (ValueError, OSError, RecursionError) as exc:
         raise InputError(f"cannot build arms/plugins: {exc}") from exc
-    if reps > 1:
-        run_reps(reps, prepared, config, questions, out_json, out_md, sys.modules[__name__])
-        return
-    partial = _Partial(out_json)
-    partial.name()  # an --out whose partial file cannot be named is refused before any answer is paid for
-    try:
-        output = run_prepared(prepared, config, questions, on_partial=partial.save)
-    except EmptyQuestionError:
-        raise  # a bad input record, not a run error: cli.main reports it (exit 2)
-    except (ValueError, OSError, RecursionError) as exc:
-        print(f"Error running arms: {exc}{partial.note()}", file=sys.stderr)
-        sys.exit(EXIT_FAILURE)
-
-    _save_arms_output(output, out_json, out_md, partial)
-
-    _print_summary(output, args.baseline_arm)
-    _print_ask_block(output)
-    _exit_if_terminated(output)
+    arms_rundir.run_arms(args, prepared, config, questions, specs, sys.modules[__name__])
 
 
 def cmd_arms_matrix_run(args: argparse.Namespace) -> None:
     """Run every cell in a matrix.cells descriptor and write a rollup."""
     apply_preflight_flag(args)
-    out_dir = Path(args.out_dir) if args.out_dir else Path(f"results/arms/{args.product}-matrix")
-    config = _flags_config(args)
-    run_matrix(
-        config, arms=args.arms, questions=args.questions,
-        matrix_cells=args.matrix_cells, out_dir=out_dir,
-        out_json=Path(args.out_json) if args.out_json else None,
-        out_md=Path(args.out_md) if args.out_md else None,
-        plugin_deltas=args.plugin_deltas,
-    )
+    from dokimi.commands.arms_rundir import run_matrix as run_matrix_in_dir
+
+    run_matrix_in_dir(args, _flags_config(args), sys.modules[__name__])
 
 
 def _load_matrix_inputs(config: ArmsRunConfig, arms: str, questions: str, matrix_cells: str):
@@ -227,12 +200,12 @@ def _make_cells_dir(cells_dir: Path) -> None:
 
 def run_matrix(config: ArmsRunConfig, *, arms: str, questions: str, matrix_cells: str,
                out_dir: Path, out_json: Path | None = None, out_md: Path | None = None,
-               plugin_deltas: bool = True) -> None:
+               plugin_deltas: bool = True, on_ready: Callable[[], None] | None = None) -> None:
     """``arms matrix-run`` from a config: run every cell of *matrix_cells* and write the cells,
     the plugin deltas and the rollup.
 
     *out_json* defaults to ``matrix-rollup.json`` in *out_dir*, *out_md* to *out_json* with a
-    ``.md`` suffix.
+    ``.md`` suffix. *on_ready* is called once every cell is set up, before *out_dir* gets a file.
     """
     from dokimi.eval import arms_run
     from dokimi.eval.matrix_rollup import build_matrix_rollup, strip_internal_payloads
@@ -250,6 +223,8 @@ def run_matrix(config: ArmsRunConfig, *, arms: str, questions: str, matrix_cells
     partials: dict[str, _Partial] = {}
 
     def before_run() -> None:  # once every cell is set up; each cell names its partial file at its first save
+        if on_ready is not None:
+            on_ready()
         _make_cells_dir(cells_dir)
         partials.update((cell.name, _Partial(cells_dir / f"{safe_file_name(cell.name)}.json")) for cell in cells)
 
@@ -433,10 +408,7 @@ def register(sub, positive_int) -> None:
                   help="Answer and judge the question set N times (N times the calls). Each rep is saved as "
                        "<out stem>.rep<k>.json; --out then holds the arms_reps.v1 pooled comparison: per-question "
                        "paired deltas, the noise floor across reps and a verdict. One run gives no verdict (default 1)")
-    cli_flags.add(arms_run_p, "output", "--out", default=None, dest="out_json",
-                  help="Output JSON path (default: results/arms/{product}.json)")
-    arms_run_p.add_argument("--out-md", default=None, dest="out_md",
-                            help="Output Markdown report path (default: results/arms/{product}.md)")
+    _add_run_dir_args(arms_run_p, "the arms.v1 comparison (arms_reps.v1 with --reps)")
     add_preflight_flag(arms_run_p)
     arms_run_p.set_defaults(func=cmd_arms_run)
 
@@ -445,12 +417,7 @@ def register(sub, positive_int) -> None:
         help="Run every cell from a matrix.cells descriptor and write a rollup",
     )
     _add_common_run_args(matrix_run_p, positive_int, matrix_required=True)
-    matrix_run_p.add_argument("--out-dir", default=None, dest="out_dir",
-                              help="Directory for per-cell artifacts (default: results/arms/{product}-matrix)")
-    cli_flags.add(matrix_run_p, "output", "--out", default=None, dest="out_json",
-                  help="Matrix rollup JSON path")
-    matrix_run_p.add_argument("--out-md", default=None, dest="out_md",
-                              help="Matrix rollup Markdown path")
+    _add_run_dir_args(matrix_run_p, "the matrix rollup")
     matrix_run_p.add_argument("--no-plugin-deltas", action="store_false", dest="plugin_deltas",
                               help="Do not compute paired plugin_delta artifacts")
     add_preflight_flag(matrix_run_p)
@@ -473,6 +440,17 @@ def register(sub, positive_int) -> None:
     plugin_delta_p.add_argument("--out-md", default=None, dest="out_md",
                                 help="Plugin-delta Markdown output path (default: next to the JSON output)")
     plugin_delta_p.set_defaults(func=cmd_arms_plugin_delta)
+
+
+def _add_run_dir_args(parser, primary: str) -> None:
+    cli_flags.add(parser, "output", "--out-dir", default=None, dest="out_dir", metavar="DIR",
+                  help="The run directory, new or empty (default: <runs root>/<run_id>; docs/run-directories.md)")
+    cli_flags.add(parser, "run_name", "--name", default=None, dest="run_name", metavar="NAME",
+                  help="Name the run directory <runs root>/NAME instead of the run id; not with --out-dir")
+    cli_flags.add(parser, "output", "--out", default=None, dest="out_json",
+                  help=f"Also copy {primary} to this JSON file, outside every run directory")
+    parser.add_argument("--out-md", default=None, dest="out_md",
+                        help="Also copy its Markdown report to this file (default with --out: beside it, .md)")
 
 
 def _add_judge_context(parser) -> None:

@@ -143,7 +143,7 @@ def _stub_run(monkeypatch, scripted, judge=None, run_hook=None):
     import dokimi.eval.arms_run as arms_run
     from dokimi.commands import arms as arms_cmd
 
-    runner = SimpleNamespace(seed=7, judge_context_mode="arm", judge_context=None)
+    runner = SimpleNamespace(seed=7, judge_context_mode="arm", judge_context=None, arm_names=["baseline", "docs"], model="m")
     seeds = []
     outputs = iter(scripted)
 
@@ -164,7 +164,8 @@ def _args(tmp_path, *extra):
 
     return build_parser().parse_args([
         "arms", "run", "--product", "p", "--questions", "q.json", "--arm", "baseline,docs", "--judge",
-        "--out", str(tmp_path / "arms.json"), "--out-md", str(tmp_path / "arms.md"), *extra])
+        "--out-dir", str(tmp_path / "run"), "--out", str(tmp_path / "arms.json"), "--out-md", str(tmp_path / "arms.md"),
+        *extra])
 
 
 def test_reps_saves_each_rep_and_the_pooled_comparison(monkeypatch, tmp_path, capsys):
@@ -175,14 +176,16 @@ def test_reps_saves_each_rep_and_the_pooled_comparison(monkeypatch, tmp_path, ca
 
     assert seeds == [7, 8, 9]  # a pinned seed would sample the same answers every rep
     assert runner.seed == 7
+    run = tmp_path / "run"
     for k in (1, 2, 3):
-        rep = json.loads((tmp_path / f"arms.rep{k}.json").read_text("utf-8"))
+        rep = json.loads((run / f"arms.v1.rep{k}.json").read_text("utf-8"))
         assert rep["schema_version"] == "arms.v1"
-        assert (tmp_path / f"arms.rep{k}.md").is_file()
-    pooled = json.loads((tmp_path / "arms.json").read_text("utf-8"))
+        assert (run / f"arms.v1.rep{k}.md").is_file()
+    pooled = json.loads((tmp_path / "arms.json").read_text("utf-8"))  # the copy of the run's arms_reps.v1.json
+    assert pooled == json.loads((run / "arms_reps.v1.json").read_text("utf-8"))
     assert pooled["schema_version"] == "arms_reps.v1"
     assert pooled["reps"] == 3
-    assert pooled["inputs"] == [str(tmp_path / f"arms.rep{k}.json") for k in (1, 2, 3)]
+    assert pooled["inputs"] == [str(run / f"arms.v1.rep{k}.json") for k in (1, 2, 3)]
     assert pooled["comparisons"]["docs"]["verdict"] == WITHIN_NOISE
     assert "within noise" in (tmp_path / "arms.md").read_text("utf-8")
     assert "within noise" in capsys.readouterr().out
@@ -194,7 +197,7 @@ def test_reps_one_keeps_the_plain_arms_file(monkeypatch, tmp_path):
     args.func(args)
     assert seeds == [7]
     assert json.loads((tmp_path / "arms.json").read_text("utf-8"))["schema_version"] == "arms.v1"
-    assert not (tmp_path / "arms.rep1.json").exists()
+    assert sorted(p.name for p in (tmp_path / "run").glob("arms*")) == ["arms.v1.json", "arms.v1.md"]
 
 
 def test_reps_refused_while_the_response_cache_would_replay_them(monkeypatch, tmp_path):
@@ -216,9 +219,10 @@ def test_a_stopped_rep_is_saved_and_nothing_is_pooled(monkeypatch, tmp_path, cap
     with pytest.raises(SystemExit) as exc:
         args.func(args)
     assert exc.value.code == 1
-    assert (tmp_path / "arms.rep1.json").is_file() and (tmp_path / "arms.rep2.json").is_file()
-    assert not (tmp_path / "arms.rep3.json").exists()
-    assert not (tmp_path / "arms.json").exists()
+    run = tmp_path / "run"
+    assert (run / "arms.v1.rep1.json").is_file() and (run / "arms.v1.rep2.json").is_file()
+    assert not (run / "arms.v1.rep3.json").exists()
+    assert not (run / "arms_reps.v1.json").exists() and not (tmp_path / "arms.json").exists()
     assert "not pooled" in capsys.readouterr().err
 
 
@@ -453,52 +457,6 @@ def test_reps_without_a_judge_are_refused_before_any_rep(monkeypatch, tmp_path):
     assert seeds == []
 
 
-@pytest.mark.parametrize("left", ["arms.rep1.json", "arms.rep4.md"])
-def test_repetition_files_of_an_earlier_run_are_refused_and_left_alone(monkeypatch, tmp_path, left):
-    from dokimi.utils import InputError
-
-    monkeypatch.delenv("DOKIMI_RESPONSE_CACHE", raising=False)
-    _, seeds = _stub_run(monkeypatch, [_output(REP1), _output(REP2), _output(REP3)])
-    (tmp_path / left).write_text("old", "utf-8")
-    (tmp_path / "arms.json").write_text("old pool", "utf-8")
-    args = _args(tmp_path, "--reps", "3")
-    with pytest.raises(InputError, match="earlier --reps run"):
-        args.func(args)
-    assert seeds == []
-    assert (tmp_path / left).read_text("utf-8") == "old"
-    assert (tmp_path / "arms.json").read_text("utf-8") == "old pool"
-
-
-def test_an_out_md_that_is_a_repetition_file_is_refused_before_any_rep(monkeypatch, tmp_path):
-    from dokimi.utils import InputError
-
-    monkeypatch.delenv("DOKIMI_RESPONSE_CACHE", raising=False)
-    _, seeds = _stub_run(monkeypatch, [_output(REP1), _output(REP2)])
-    args = _args(tmp_path, "--reps", "2")
-    args.out_md = str(tmp_path / "arms.rep1.json")
-    with pytest.raises(InputError, match="both"):
-        args.func(args)
-    assert seeds == []
-    assert list(tmp_path.iterdir()) == []
-
-
-def test_an_out_md_hard_linked_to_out_is_refused_before_any_rep(monkeypatch, tmp_path):
-    import os
-
-    from dokimi.utils import InputError
-
-    monkeypatch.delenv("DOKIMI_RESPONSE_CACHE", raising=False)
-    _, seeds = _stub_run(monkeypatch, [_output(REP1), _output(REP2)])
-    (tmp_path / "pool.json").write_text("", "utf-8")
-    os.link(tmp_path / "pool.json", tmp_path / "report.md")
-    args = _args(tmp_path, "--reps", "2")
-    args.out_json = str(tmp_path / "pool.json")
-    args.out_md = str(tmp_path / "report.md")
-    with pytest.raises(InputError, match="both"):
-        args.func(args)
-    assert seeds == []
-
-
 def test_a_rep_that_left_the_comparison_unscored_cannot_differ():
     unscored = _output([10] * 10)
     for ev in unscored["evaluations"]:
@@ -507,19 +465,3 @@ def test_a_rep_that_left_the_comparison_unscored_cannot_differ():
     docs = pooled["comparisons"]["docs"]
     assert docs["per_rep_delta"] == [10.0, 10.0, None]
     assert docs["verdict"] == INCONCLUSIVE
-
-
-def test_stale_rep_files_are_refused_before_any_arm_is_prepared(monkeypatch, tmp_path):
-    from dokimi.files import InputError
-
-    _stub_run(monkeypatch, [])
-    import dokimi.eval.arms_run as arms_run
-
-    def prepare(*a, **k):
-        raise AssertionError("prepare_arms ran before the output check")
-
-    monkeypatch.setattr(arms_run, "prepare_arms", prepare)
-    (tmp_path / "arms.rep1.json").write_text("{}", "utf-8")
-    args = _args(tmp_path, "--reps", "2")
-    with pytest.raises(InputError):
-        args.func(args)

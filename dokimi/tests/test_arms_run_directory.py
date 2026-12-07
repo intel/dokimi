@@ -1,0 +1,321 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""`arms run` and `arms matrix-run` write a run directory (#94 R2, R-3; docs/run-directories.md)."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+import dokimi.eval.arm_runner as arm_runner_mod
+import dokimi.eval.arms_run as arms_run
+from dokimi import cli, llm_cli
+from dokimi.artifacts import load_artifact
+from dokimi.runner.plan import completeness
+from tests.cli_refusal import refusal
+
+PROJECT = Path(__file__).resolve().parents[1]
+PROFILE = PROJECT / "data" / "agent_profiles" / "concise_expert.md"
+ARMS = f"baseline,profile:{PROFILE}"
+ARM_NAMES = ["baseline", "profile:concise_expert"]
+
+
+@pytest.fixture
+def calls(tmp_path, monkeypatch) -> list:
+    """A fake model that answers every call; cwd is ``tmp_path``, the runs root its ``results/``."""
+    made: list = []
+
+    def fake(prompt, model, provider="openai", **kw):
+        made.append(prompt)
+        return f"answer {len(made)}", {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}
+
+    monkeypatch.setattr(arm_runner_mod, "llm_call_with_usage", fake)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("DOKIMI_RUNS_DIR", raising=False)
+    monkeypatch.delenv("DOKIMI_RESPONSE_CACHE", raising=False)
+    (tmp_path / "q.json").write_text(json.dumps([{"id": f"q{i}", "question": f"How do I do {i}?"} for i in range(2)]),
+                                     encoding="utf-8")
+    (tmp_path / "cells.json").write_text(json.dumps({"cells": [
+        {"name": name, "model": "m", "provider": "openai", "harness": "arms-runner"} for name in ("c1", "c2")]}),
+        encoding="utf-8")
+    return made
+
+
+def _run(monkeypatch, *argv: str) -> None:
+    monkeypatch.setattr("sys.argv", ["dokimi", *argv])
+    cli.main()
+
+
+def _arms(*extra: str, arms: str = ARMS) -> list[str]:
+    return ["arms", "run", "--product", "onedal", "--questions", "q.json", "--arm", arms, "--concurrency", "1",
+            *extra]
+
+
+def _matrix(*extra: str) -> list[str]:
+    return ["arms", "matrix-run", "--product", "onedal", "--questions", "q.json", "--arm", ARMS,
+            "--matrix-cells", "cells.json", "--concurrency", "1", *extra]
+
+
+def _listed(run_dir: Path) -> set[tuple[str, str]]:
+    return {(a["kind"], a["path"]) for a in load_artifact("run", run_dir / "run.json")["artifacts"]}
+
+
+def _cells(run_dir: Path) -> list[tuple[str, int, str]]:
+    """Each planned cell's arm, rep and result status."""
+    plan = load_artifact("plan", run_dir / "plan.v1.json")
+    result = load_artifact("result", run_dir / "result.v1.json")
+    return [(c["arm"], c["rep"], r["status"]) for c, r in zip(plan["cells"], result["cells"], strict=True)]
+
+
+def _fake_judge(monkeypatch) -> list[str]:
+    class Judge:
+        model, provider, temperature, prompt_sha256 = "fake-judge", "fake-provider", None, "sha256:fake"
+
+        def score_answer(self, library_name, question, answer, context="", ground_truth=None):
+            return {"aggregate": 50 + len(answer) % 7, "correctness": 3}
+
+    monkeypatch.setattr(arms_run, "_build_judge", lambda config: Judge())
+    return ["--judge", "--judge-provider", "openai", "--judge-model", "gpt-4o"]
+
+
+def test_an_arms_run_lands_in_one_directory_under_the_runs_root(calls, tmp_path, monkeypatch):
+    """docs/run-directories.md: "arms run and arms matrix-run run in a run directory: ... else
+    <runs root>/<run_id>"; "A run never writes into another run's directory"."""
+    monkeypatch.setenv("DOKIMI_RUN_ID", "run-a")
+    _run(monkeypatch, *_arms())
+
+    run_dir = tmp_path / "results" / "run-a"
+    assert [p.name for p in (tmp_path / "results").iterdir()] == ["run-a"]
+    record = load_artifact("run", run_dir / "run.json")
+    assert (record["status"], record["stop"], record["name"]) == ("complete", None, None)
+    assert _listed(run_dir) == {("plan", "plan.v1.json"), ("result", "result.v1.json"), ("arms", "arms.v1.json")}
+    assert sorted(p.name for p in run_dir.iterdir()) == [
+        "arms.v1.json", "arms.v1.md", "plan.v1.json", "result.v1.json", "run.json"]
+    assert _cells(run_dir) == [(arm, 1, "inconclusive") for arm in ARM_NAMES]
+    result = load_artifact("result", run_dir / "result.v1.json")
+    assert result["cells"][0]["detail"].startswith("2 of 2 questions answered")
+    assert load_artifact("arms", run_dir / "arms.v1.json")["run_id"] == "run-a"
+
+    paid = len(calls)
+    with refusal() as out:  # a second command with the same id
+        _run(monkeypatch, *_arms())
+    assert out.code == 2 and "already exists" in out.err
+    assert len(calls) == paid  # refused before any call
+
+
+def test_the_plan_pins_the_arms_content_and_the_questions(calls, tmp_path, monkeypatch):
+    """docs/run-directories.md: "The plan's subjects are the arm specs, each pinned by the digest of the
+    content it reads, and its suite is the question file"."""
+    profile = tmp_path / "p.md"
+    profile.write_text("Be brief.", encoding="utf-8")
+    arms = f"baseline,profile:{profile}"
+    _run(monkeypatch, *_arms("--out-dir", "a", arms=arms))
+    profile.write_text("Be thorough.", encoding="utf-8")
+    _run(monkeypatch, *_arms("--out-dir", "b", arms=arms))
+
+    first, second = (load_artifact("plan", tmp_path / d / "plan.v1.json") for d in ("a", "b"))
+    assert [s["id"] for s in first["subjects"]] == ["baseline", f"profile:{profile}"]
+    assert first["subjects"][0] == second["subjects"][0]
+    assert first["subjects"][1]["fingerprint"] != second["subjects"][1]["fingerprint"]
+    assert first["suites"] == second["suites"] and first["suites"][0]["id"] == "onedal"
+    assert (first["grader"]["id"], first["harnesses"], first["varied_variable"]) == ("unjudged", ["arms-runner"], "context")
+
+
+def test_name_names_the_directory_and_out_gets_copies(calls, tmp_path, monkeypatch):
+    """docs/run-directories.md: "<runs root>/NAME with --name NAME"; "--out FILE and --out-md FILE also get
+    copies ... --out alone puts the report's copy beside it, as .md"."""
+    _run(monkeypatch, *_arms("--name", "nightly-7", "--out", "copies/arms.json"))
+
+    run_dir = tmp_path / "results" / "nightly-7"
+    assert load_artifact("run", run_dir / "run.json")["name"] == "nightly-7"
+    assert (tmp_path / "copies" / "arms.json").read_bytes() == (run_dir / "arms.v1.json").read_bytes()
+    assert (tmp_path / "copies" / "arms.md").read_bytes() == (run_dir / "arms.v1.md").read_bytes()
+
+
+def test_a_stopped_run_leaves_run_json_incomplete_the_answers_and_a_result(tmp_path, monkeypatch, calls):
+    """docs/run-directories.md: "gets Ctrl-C (KeyboardInterrupt) | incomplete | interrupted | the cells left are
+    not_run"; arms.v1.partial.json holds "the answers so far, left by a stop or a crash"."""
+    def stop_at_the_second_question(prompt, model, provider="openai", **kw):
+        calls.append(prompt)
+        if len(calls) == 3:
+            raise KeyboardInterrupt
+        return "answer", {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}
+
+    monkeypatch.setattr(arm_runner_mod, "llm_call_with_usage", stop_at_the_second_question)
+    with pytest.raises(KeyboardInterrupt):
+        _run(monkeypatch, *_arms("--out-dir", "out", "--out", "copy.json"))
+
+    run_dir = tmp_path / "out"
+    record = load_artifact("run", run_dir / "run.json")
+    assert (record["status"], record["stop"]["reason"]) == ("incomplete", "interrupted")
+    assert _cells(run_dir) == [(arm, 1, "not_run") for arm in ARM_NAMES]
+    assert load_artifact("result", run_dir / "result.v1.json")["cells"][0]["detail"] == (
+        "the run stopped before this cell (interrupted)")
+    assert ("arms", "arms.v1.partial.json") in _listed(run_dir)
+    partial = json.loads((run_dir / "arms.v1.partial.json").read_text(encoding="utf-8"))
+    assert partial["partial"] == {"questions_requested": 2, "questions_recorded": 1}
+    assert not (run_dir / "arms.v1.json").exists() and not (tmp_path / "copy.json").exists()
+
+
+def test_a_failure_while_answering_ends_the_run_failed_and_exits_1(calls, tmp_path, monkeypatch):
+    """docs/run-directories.md: "Another failure of arms run while it answers (a judge error, say) exits 1 and
+    ends the run failed, with arms.v1.partial.json listed when it kept answers"."""
+    judged = _fake_judge(monkeypatch)
+
+    def judge(*a, **k):
+        raise ValueError("judge broke")
+
+    monkeypatch.setattr(arms_run, "_judge_records", judge)
+    with refusal() as out:
+        _run(monkeypatch, *_arms("--out-dir", "out", *judged))
+
+    assert out.code == 1
+    assert f"judge broke (2 answered questions are kept in {Path('out') / 'arms.v1.partial.json'})" in out.err
+    record = load_artifact("run", tmp_path / "out" / "run.json")
+    assert (record["status"], record["stop"]["reason"]) == ("failed", "error")
+    assert "judge broke" in record["stop"]["detail"]
+    assert ("arms", "arms.v1.partial.json") in _listed(tmp_path / "out")
+
+
+def test_a_run_wide_failure_is_an_infra_error_and_the_run_ends_incomplete(calls, tmp_path, monkeypatch):
+    """docs/run-directories.md: a cell "whose run stopped on a run-wide failure (a usage limit, no login), is
+    infra_error"; "A run-wide failure exits 1 and the run ends incomplete by its cells, with no stop"."""
+    def limit(prompt, model, provider="openai", **kw):
+        calls.append(prompt)
+        if len(calls) == 3:
+            raise llm_cli.CliCallError("usage limit exceeded", retryable=False, run_wide=True)
+        return "answer", {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}
+
+    monkeypatch.setattr(arm_runner_mod, "llm_call_with_usage", limit)
+    with refusal() as out:
+        _run(monkeypatch, *_arms("--out-dir", "out"))
+
+    assert out.code == 1 and "usage limit exceeded" in out.err
+    record = load_artifact("run", tmp_path / "out" / "run.json")
+    assert (record["status"], record["stop"]) == ("incomplete", None)
+    assert _cells(tmp_path / "out") == [(arm, 1, "infra_error") for arm in ARM_NAMES]
+    assert load_artifact("result", tmp_path / "out" / "result.v1.json")["cells"][0]["detail"] == (
+        "1 of 2 questions answered; the cell stopped: usage limit exceeded")
+    assert ("arms", "arms.v1.json") in _listed(tmp_path / "out")
+
+
+def test_reps_plan_a_cell_per_arm_and_rep_and_pool_in_the_directory(calls, tmp_path, monkeypatch):
+    """docs/run-directories.md: "one cell per rep with --reps N"; arms.v1.rep<k>.json "with --reps N, each
+    repetition", arms_reps.v1.json "the pooled comparison"."""
+    _run(monkeypatch, *_arms("--out-dir", "out", "--reps", "2", "--out", "pool.json", *_fake_judge(monkeypatch)))
+
+    run_dir = tmp_path / "out"
+    assert load_artifact("run", run_dir / "run.json")["status"] == "complete"
+    assert _cells(run_dir) == [(arm, rep, "inconclusive") for rep in (1, 2) for arm in ARM_NAMES]
+    assert _listed(run_dir) == {("plan", "plan.v1.json"), ("result", "result.v1.json"),
+                                ("arms_reps", "arms_reps.v1.json"),
+                                ("arms", "arms.v1.rep1.json"), ("arms", "arms.v1.rep2.json")}
+    pooled = load_artifact("arms_reps", run_dir / "arms_reps.v1.json")
+    assert pooled["inputs"] == [str(Path("out") / f"arms.v1.rep{k}.json") for k in (1, 2)]
+    assert (tmp_path / "pool.json").read_bytes() == (run_dir / "arms_reps.v1.json").read_bytes()
+    grader = load_artifact("plan", run_dir / "plan.v1.json")["grader"]["id"]
+    assert grader == "judge:openai/gpt-4o"
+
+
+def test_a_matrix_run_lands_in_one_directory(calls, tmp_path, monkeypatch):
+    """docs/run-directories.md: "<matrix cell>/<arm> for arms matrix-run"; cells/<cell>.json "one arms.v1 per
+    matrix cell", matrix-rollup.json "the rollup"."""
+    _run(monkeypatch, *_matrix("--name", "m", "--out", "rollup.json"))
+
+    run_dir = tmp_path / "results" / "m"
+    assert load_artifact("run", run_dir / "run.json")["status"] == "complete"
+    assert _cells(run_dir) == [(f"{c}/{arm}", 1, "inconclusive") for c in ("c1", "c2") for arm in ARM_NAMES]
+    assert _listed(run_dir) == {("plan", "plan.v1.json"), ("result", "result.v1.json"),
+                                ("matrix_rollup", "matrix-rollup.json"),
+                                ("arms", "cells/c1.json"), ("arms", "cells/c2.json")}
+    assert (tmp_path / "rollup.json").read_bytes() == (run_dir / "matrix-rollup.json").read_bytes()
+    assert (tmp_path / "rollup.md").is_file()
+
+
+def test_a_stop_in_a_later_matrix_cell_keeps_the_cells_saved_before_it(calls, tmp_path, monkeypatch):
+    """docs/run-directories.md: "A cell is recorded once its arms.v1 file is saved (the run, a repetition, a
+    matrix cell), so a stop in a later one keeps it"."""
+    def stop_in_c2(prompt, model, provider="openai", **kw):
+        calls.append(prompt)
+        if len(calls) == 5:  # c2's first call: c1 answered both questions with both arms
+            raise KeyboardInterrupt
+        return "answer", {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}
+
+    monkeypatch.setattr(arm_runner_mod, "llm_call_with_usage", stop_in_c2)
+    with pytest.raises(KeyboardInterrupt):
+        _run(monkeypatch, *_matrix("--out-dir", "out"))
+
+    run_dir = tmp_path / "out"
+    record = load_artifact("run", run_dir / "run.json")
+    assert (record["status"], record["stop"]["reason"]) == ("incomplete", "interrupted")
+    assert [status for _, _, status in _cells(run_dir)] == ["inconclusive"] * 2 + ["not_run"] * 2
+    assert ("arms", "cells/c1.json") in _listed(run_dir)
+    plan = load_artifact("plan", run_dir / "plan.v1.json")
+    assert not completeness(plan, load_artifact("result", run_dir / "result.v1.json")).complete
+
+
+def test_a_matrix_cell_refused_in_setup_makes_no_directory(calls, tmp_path, monkeypatch):
+    """docs/run-directories.md: "arms matrix-run makes the directory only once every cell is set up, so a cell
+    refused in setup (exit 2) leaves none"."""
+    (tmp_path / "cells.json").write_text(json.dumps({"cells": [
+        {"name": "c1", "model": "m", "provider": "openai", "harness": "arms-runner"},
+        {"name": "c2", "model": "m", "provider": "openai", "harness": "arms-runner", "plugins": ["plugin:nope"]}]}),
+        encoding="utf-8")
+    with refusal() as out:
+        _run(monkeypatch, *_matrix("--out-dir", "out"))
+    assert out.code == 2 and calls == []
+    assert not (tmp_path / "out").exists() and not (tmp_path / "results").exists()
+
+
+@pytest.mark.parametrize(("argv", "message"), [
+    (("--out-dir", "taken"), "already exists"),
+    (("--out-dir", "out", "--name", "n"), "give one of them"),
+    (("--name", "../up"), "run name '../up'"),
+    (("--out-dir", "out", "--out", "earlier/arms.json"), "is in a run directory"),
+    (("--out-dir", "out/run", "--out", "out"), "holds the run directory"),
+    (("--out-dir", "out", "--out", "blocker/arms.json"), "is not a writable directory"),
+    (("--out-dir", "out", "--out-md", "adir"), "it is a directory"),
+])
+@pytest.mark.parametrize("command", [_arms, _matrix])
+def test_a_refused_directory_or_copy_is_refused_before_any_call(calls, tmp_path, monkeypatch, argv, message,
+                                                                command):
+    """docs/run-directories.md: "Before any paid call, the command refuses (exit 2) a directory that is not new
+    or empty, a bad --name, --name with --out-dir, and a copy that is in a run directory, would hold this run's
+    directory, is a directory or has a parent it cannot write"."""
+    (tmp_path / "taken").mkdir()
+    (tmp_path / "taken" / "f").write_text("x", encoding="utf-8")
+    (tmp_path / "earlier").mkdir()
+    (tmp_path / "earlier" / "run.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "blocker").write_text("x", encoding="utf-8")
+    (tmp_path / "adir").mkdir()
+    probed = []
+    monkeypatch.setattr(arms_run, "prepare_arms", lambda *a, **k: probed.append(a))
+    with refusal() as out:
+        _run(monkeypatch, *command(*argv))
+    assert out.code == 2 and message in out.err
+    assert calls == [] and probed == []
+    assert not (tmp_path / "out").exists() and not (tmp_path / "results").exists()
+
+
+def test_runs_list_show_rm_and_gc_treat_the_directory_as_one_run(calls, tmp_path, monkeypatch, capsys):
+    """docs/run-directories.md: artifacts "carry the run's envelope like any artifact, so runs list groups them,
+    with run.json, as one run"."""
+    for run_id in ("run-a", "run-b"):
+        monkeypatch.setenv("DOKIMI_RUN_ID", run_id)
+        _run(monkeypatch, *_arms())
+    monkeypatch.delenv("DOKIMI_RUN_ID")
+    capsys.readouterr()
+    run_a = tmp_path / "results" / "run-a"
+    written = sorted(p.relative_to(tmp_path / "results").as_posix() for p in run_a.glob("*.json"))
+
+    _run(monkeypatch, "runs", "list", "--json")
+    assert sorted(r["run_id"] for r in json.loads(capsys.readouterr().out)["data"]["runs"]) == ["run-a", "run-b"]
+    _run(monkeypatch, "runs", "show", "run-a", "--json")
+    assert sorted(a["path"] for a in json.loads(capsys.readouterr().out)["data"]["artifacts"]) == written
+    _run(monkeypatch, "runs", "rm", "run-a")
+    assert list(run_a.glob("*.json")) == []
+    _run(monkeypatch, "runs", "gc", "--older-than", "0d")
+    assert list((tmp_path / "results" / "run-b").glob("*.json")) == []

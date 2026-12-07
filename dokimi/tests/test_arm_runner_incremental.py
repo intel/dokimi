@@ -3,8 +3,8 @@
 
 """An arms run keeps what it has paid for when the process dies before its save (#228 step 4).
 
-After each answered question the run rewrites ``<out stem>.partial.json``, an ``arms.v1`` file with
-a ``partial`` block; the whole run's save removes it. The readers refuse the partial file.
+After each answered question the run rewrites ``arms.v1.partial.json`` in its run directory, an ``arms.v1``
+file with a ``partial`` block; the whole run's save removes it. The readers refuse the partial file.
 The contract: docs/evaluating-treatments.md, the paragraph "While it answers ..." under Quick start.
 """
 
@@ -57,10 +57,15 @@ def _questions(tmp_path: Path) -> Path:
     return path
 
 
-def _arms_argv(tmp_path: Path, *extra: str) -> list[str]:
+def _arms_argv(tmp_path: Path, *extra: str, run: str = "run") -> list[str]:
     return ["arms", "run", "--product", "onedal", "--questions", str(_questions(tmp_path)),
-            "--arm", ARMS, "--concurrency", "1",
+            "--arm", ARMS, "--concurrency", "1", "--out-dir", str(tmp_path / run),
             "--out", str(tmp_path / "arms.json"), "--out-md", str(tmp_path / "arms.md"), *extra]
+
+
+def _partial(tmp_path: Path, run: str = "run") -> Path:
+    """The partial file of the run in ``tmp_path / run`` (docs/run-directories.md)."""
+    return tmp_path / run / "arms.v1.partial.json"
 
 
 def _fake_llm(monkeypatch) -> list:
@@ -100,7 +105,7 @@ def test_a_killed_run_leaves_its_answered_questions_in_a_valid_partial_file(tmp_
 
     assert proc.returncode == 137, proc.stderr
     assert finished.read_text(encoding="utf-8") == '{"an earlier": "finished run"}'  # never replaced
-    partial = tmp_path / "arms.partial.json"
+    partial = _partial(tmp_path)
     data = json.loads(partial.read_text(encoding="utf-8"))
     validate_artifact("arms", data)
     assert data["partial"] == {"questions_requested": 4, "questions_recorded": 2}
@@ -124,12 +129,12 @@ def test_rerunning_with_the_response_cache_reuses_paid_answers(tmp_path, monkeyp
         patch.setattr(_Partial, "save", save_then_stop)
         with pytest.raises(RuntimeError, match="interrupted after saving"):
             _run(argv)
-    partial = tmp_path / "arms.partial.json"
+    partial = _partial(tmp_path)
     kept = json.loads(partial.read_text(encoding="utf-8"))
     assert kept["partial"]["questions_recorded"] == 1
     assert len(fake_llm.requests) == 2
 
-    _run(argv)
+    _run(_arms_argv(tmp_path, run="run-2"))  # a run never writes into another run's directory
 
     saved = json.loads((tmp_path / "arms.json").read_text(encoding="utf-8"))
     assert len(fake_llm.requests) == 8
@@ -191,7 +196,7 @@ def test_a_crash_mid_run_keeps_the_questions_answered_in_the_partial_file(tmp_pa
 
     assert len(calls) == 8
     assert not (tmp_path / "arms.json").exists()
-    data = json.loads((tmp_path / "arms.partial.json").read_text(encoding="utf-8"))
+    data = json.loads(_partial(tmp_path).read_text(encoding="utf-8"))
     assert data["partial"] == {"questions_requested": 4, "questions_recorded": 3}
     assert [a["question_id"] for a in data["answers"]] == ["q0", "q1", "q3"]
 
@@ -224,7 +229,7 @@ def test_a_finished_run_saves_the_same_file_as_without_partial_saves(tmp_path, m
     _run(_arms_argv(tmp_path, *judged))
 
     assert saves == [1, 2, 3, 4]
-    assert not (tmp_path / "arms.partial.json").exists()
+    assert not _partial(tmp_path).exists()
     saved = json.loads((tmp_path / "arms.json").read_text(encoding="utf-8"))
 
     from dokimi.commands.arms import _parse_arm_specs, run_config_from_args
@@ -247,7 +252,7 @@ def test_an_unwritable_out_exits_2_before_any_answer_is_paid_for(tmp_path, monke
     with refusal() as exc:
         _run(argv)
     assert exc.code == 2
-    assert calls == []
+    assert calls == [] and not (tmp_path / "run").exists()
     assert f"Error: cannot write {blocker / 'arms.json'}" in capsys.readouterr().err
 
 
@@ -262,7 +267,7 @@ def test_a_judge_failure_names_the_partial_file_it_kept(tmp_path, monkeypatch, c
     with refusal() as exc:
         _run(_arms_argv(tmp_path, "--judge", "--judge-provider", "openai", "--judge-model", "gpt-4o"))
     assert exc.code == 1
-    partial = tmp_path / "arms.partial.json"
+    partial = _partial(tmp_path)
     assert f"judge broke (4 answered questions are kept in {partial})" in capsys.readouterr().err
     assert json.loads(partial.read_text(encoding="utf-8"))["partial"]["questions_recorded"] == 4
 
@@ -322,7 +327,7 @@ def test_a_partial_file_that_cannot_be_written_stops_the_run_with_one_message(tm
         _run(argv)
     assert exc.code == 2
     assert len(calls) == 3
-    assert capsys.readouterr().err.count(f"Error: cannot write {tmp_path / 'arms.partial.json'}") == 1
+    assert capsys.readouterr().err.count(f"Error: cannot write {_partial(tmp_path)}") == 1
 
 
 class _RetrievalArm(Treatment):
@@ -364,7 +369,7 @@ def test_a_failure_before_the_first_question_is_done_names_no_partial_file(tmp_p
     assert exc.code == 1
     err = capsys.readouterr().err
     assert "Error running arms: bad record" in err and "kept in" not in err
-    assert not (tmp_path / "arms.partial.json").exists()
+    assert not _partial(tmp_path).exists()
 
 
 def test_a_stopped_matrix_cell_is_saved_whole_and_its_message_names_no_partial_file(tmp_path, monkeypatch, capsys):
@@ -395,20 +400,6 @@ def test_a_stopped_matrix_cell_is_saved_whole_and_its_message_names_no_partial_f
     assert json.loads((out_dir / "cells" / "c1.json").read_text(encoding="utf-8"))["terminated"]["questions_recorded"] == 2
 
 
-def test_a_run_that_kept_nothing_leaves_an_earlier_runs_partial_file_alone(tmp_path, monkeypatch):
-    # An empty question set saves no partial file, so the one an earlier, killed run left is its own.
-    _fake_llm(monkeypatch)
-    earlier = tmp_path / "arms.partial.json"
-    earlier.write_text('{"partial": {"questions_requested": 9, "questions_recorded": 3}}', encoding="utf-8")
-    argv = _arms_argv(tmp_path)
-    empty = tmp_path / "empty.json"
-    empty.write_text("[]", encoding="utf-8")
-    argv[argv.index("--questions") + 1] = str(empty)
-    _run(argv)
-    assert json.loads((tmp_path / "arms.json").read_text(encoding="utf-8"))["answers"] == []
-    assert json.loads(earlier.read_text(encoding="utf-8"))["partial"]["questions_recorded"] == 3
-
-
 def test_a_cell_named_like_another_cells_partial_file_keeps_its_finished_output(tmp_path, monkeypatch):
     # Cell `x.partial` finishes cells/x.partial.json before cell `x` runs: x's partial file is
     # named when x first saves, so it passes over that finished file instead of replacing it.
@@ -429,14 +420,18 @@ def test_a_cell_named_like_another_cells_partial_file_keeps_its_finished_output(
 
 
 def test_a_failed_final_save_names_the_partial_file_with_every_answer(tmp_path, monkeypatch, capsys):
-    # --out is a directory: every question is answered and kept, then the whole run's save fails.
+    # Every question is answered and kept, then the whole run's save fails.
     _fake_llm(monkeypatch)
-    out = tmp_path / "arms.json"
-    out.mkdir()
+    out = tmp_path / "run" / "arms.v1.json"
+
+    def refuse(output, path):
+        raise PermissionError(13, "denied", str(path))
+
+    monkeypatch.setattr(arm_runner_mod.ArmRunner, "save", staticmethod(refuse))
     with refusal() as exc:
         _run(_arms_argv(tmp_path))
     assert exc.code == 2
-    partial = tmp_path / "arms.partial.json"
+    partial = _partial(tmp_path)
     err = capsys.readouterr().err
     assert f"Error: cannot write {out}" in err
     assert f"(4 answered questions are kept in {partial})" in err
@@ -456,7 +451,7 @@ def test_a_partial_file_that_cannot_be_removed_only_warns(tmp_path, monkeypatch,
     real_unlink = Path.unlink
 
     def unlink(self, missing_ok=False):
-        if self.name == "arms.partial.json":
+        if self.name == "arms.v1.partial.json":
             raise PermissionError(13, "denied", str(self))
         return real_unlink(self, missing_ok=missing_ok)
 
@@ -464,8 +459,8 @@ def test_a_partial_file_that_cannot_be_removed_only_warns(tmp_path, monkeypatch,
     _run(_arms_argv(tmp_path))
     assert "partial" not in json.loads((tmp_path / "arms.json").read_text(encoding="utf-8"))
     assert (tmp_path / "arms.md").exists()
-    assert f"Warning: could not remove {tmp_path / 'arms.partial.json'}" in capsys.readouterr().err
-    assert (tmp_path / "arms.partial.json").exists()
+    assert f"Warning: could not remove {_partial(tmp_path)}" in capsys.readouterr().err
+    assert _partial(tmp_path).exists()
 
 
 def test_a_run_wide_stop_halts_the_other_questions_before_its_partial_save(monkeypatch):
@@ -521,48 +516,9 @@ def test_a_run_wide_stop_halts_the_other_questions_before_its_partial_save(monke
     assert records[1]["arms"]["other"]["error"].startswith("not_asked")
 
 
-@pytest.mark.skipif(os.name == "nt", reason="symlinks need privileges on Windows")
-def test_an_out_symlinked_to_the_partial_name_keeps_the_finished_file(tmp_path, monkeypatch):
-    # --out is a dangling link to arms.partial.json: the whole run's save lands there, so the
-    # partial file takes the next name and its removal leaves the finished file alone.
-    _fake_llm(monkeypatch)
-    (tmp_path / "arms.json").symlink_to("arms.partial.json")
-    _run(_arms_argv(tmp_path))
-
-    finished = json.loads((tmp_path / "arms.json").read_text(encoding="utf-8"))
-    assert "partial" not in finished and len(finished["answers"]) == len(QUESTIONS)
-    assert not (tmp_path / "arms.partial2.json").exists()
-
-
 def test_an_arms_partial_block_without_counts_names_no_none():
     message = records.partial_refusal({"schema_version": "arms.v1", "partial": {}}, "out/arms.partial.json")
     assert message is not None and "None" not in message
-
-
-def test_a_run_never_replaces_the_checkpoint_an_earlier_crashed_run_left(tmp_path, monkeypatch):
-    # `--out demo` crashed and left demo.partial.json; a run to `--out demo.json` has the same stem.
-    _fake_llm(monkeypatch)
-    crashed = tmp_path / "demo.partial.json"
-    crashed.write_text('{"partial": {"questions_requested": 9, "questions_recorded": 3}}', encoding="utf-8")
-    kept = []
-    real = arms_run.run_prepared
-
-    def spy(*args, **kw):
-        save = kw["on_partial"]
-
-        def watch(output):
-            save(output)
-            kept.append(sorted(p.name for p in tmp_path.glob("demo*.partial*.json")))
-        kw["on_partial"] = watch
-        return real(*args, **kw)
-
-    monkeypatch.setattr(arms_run, "run_prepared", spy)
-    argv = _arms_argv(tmp_path)
-    argv[argv.index("--out") + 1] = str(tmp_path / "demo.json")
-    _run(argv)
-    assert json.loads(crashed.read_text(encoding="utf-8"))["partial"]["questions_recorded"] == 3
-    assert kept and all(names == ["demo.partial.json", "demo.partial2.json"] for names in kept)
-    assert sorted(p.name for p in tmp_path.glob("demo*")) == ["demo.json", "demo.partial.json"]
 
 
 def test_a_failed_save_exits_2_when_another_worker_is_between_arms(monkeypatch):

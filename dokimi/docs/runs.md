@@ -343,8 +343,9 @@ $ python cli.py arms plugin-delta --baseline baseline:main --plugin-json results
 A command that reads an earlier result can take the run that wrote it in place
 of the file ([#94](https://github.com/intel/dokimi/issues/94) §2.3): `report eval
 --eval RUN` reads the run's eval, `eval score pointwise --answers RUN` its answers.
-Other readers with `--eval` or `--answers` take a file only, for now. Only `subjects run` writes a
-[run directory](run-directories.md) so far, and it lists no `eval` or `answers`: until
+Other readers with `--eval` or `--answers` take a file only, for now. Only `subjects run`, `arms run`,
+`arms matrix-run` and `tools preference --out-dir` write a
+[run directory](run-directories.md) so far, and they list no `eval` or `answers`: until
 the other command families move to it, an artifact these commands read is read by
 its path. `RUN` is one of:
 

@@ -98,13 +98,16 @@ def test_arms_run_exits_1_and_names_the_stop_when_the_artifact_is_terminated(mon
 
     monkeypatch.setattr(arms_cmd, "_parse_arm_specs", lambda s: [])
     monkeypatch.setattr(arms_cmd, "_load_questions", lambda p: [])
-    monkeypatch.setattr(arms_cmd, "run_config_from_args", lambda a: SimpleNamespace(product="lib"))
+    monkeypatch.setattr(arms_cmd, "run_config_from_args",
+                        lambda a: SimpleNamespace(product="lib", harness="arms-runner", judge=False))
     monkeypatch.setattr(arms_cmd, "_with_named_cell", lambda cfg, cells, cell: cfg)
-    monkeypatch.setattr(arms_run, "prepare_arms", lambda cfg, specs, questions: object())
-    monkeypatch.setattr(arms_run, "run_prepared", lambda prepared, cfg, questions, on_partial=None: _terminated_output())
+    prepared = SimpleNamespace(runner=SimpleNamespace(arm_names=["baseline"], model="m"))
+    monkeypatch.setattr(arms_run, "prepare_arms", lambda cfg, specs, questions: prepared)
+    monkeypatch.setattr(arms_run, "run_prepared",
+                        lambda prepared, cfg, questions, on_partial=None: {**_terminated_output(), "answers": []})
     monkeypatch.setattr(arms_cmd, "_save_arms_output", lambda output, out_json, out_md, partial=None: None)
     args = SimpleNamespace(arms="baseline", questions="q.json", matrix_cells=None, matrix_cell=None,
-                           product="lib", out_json=str(tmp_path / "a.json"), out_md=str(tmp_path / "a.md"),
+                           product="lib", out_json=None, out_md=None,
                            baseline_arm="baseline")
 
     with pytest.raises(SystemExit) as exc:

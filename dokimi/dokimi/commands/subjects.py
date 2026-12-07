@@ -241,16 +241,10 @@ def _run_subject(run, descriptor, args: argparse.Namespace, *, baseline_arm: str
 def _record_product(run, product: str, cells: list, arms: list[str], product_dir: Path) -> None:
     """Give one product's awareness cells the status of the `arms.v1` files its matrix saved, and list
     those, a stopped cell's partial file, the rollup and the plugin deltas in run.json."""
-    from dokimi.artifacts import safe_file_name
-    from dokimi.subjects.run_plan import record_awareness
+    from dokimi.commands.arms_rundir import record_matrix_dir
+    from dokimi.subjects.run_plan import NO_VERDICT
 
-    saved = {cell.name: product_dir / "cells" / f"{safe_file_name(cell.name)}.json" for cell in cells}
-    record_awareness(run, product, cells, arms, {name: path for name, path in saved.items() if path.is_file()})
-    run.add_artifact("matrix_rollup", product_dir / "matrix-rollup.json")
-    for path in sorted((product_dir / "cells").glob("*.json")):  # finished cells and a stopped one's partial file
-        run.add_artifact("arms", path)
-    for path in sorted(product_dir.glob("plugin-delta-*.json")):
-        run.add_artifact("plugin_delta", path)
+    record_matrix_dir(run, product, cells, arms, product_dir, product_dir / "matrix-rollup.json", no_verdict=NO_VERDICT)
 
 
 def _refuse_copies_into_a_run(args: argparse.Namespace) -> None:
