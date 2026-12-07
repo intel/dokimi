@@ -6,6 +6,7 @@ the directory out and the smaller set was counted against ``min_docs``. The dire
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -63,61 +64,6 @@ def test_select_docs_looks_up_a_literal_last_name_in_a_directory_it_cannot_list(
             select_docs(root, {"include": ["docs/sub/*.md"]})
 
 
-def test_select_docs_ignores_an_unlistable_directory_the_exclude_list_drops(tmp_path: Path):
-    root = _docs(tmp_path)
-    with unlistable(root / "docs/sub"):
-        assert _names(root, ["docs/**/*.md"], ["docs/sub/**"]) == ["top.md"]
-        assert _names(root, ["docs/**/*.md"], ["docs/sub"]) == ["top.md"]
-
-
-def test_select_docs_refuses_a_directory_the_exclude_list_drops_without_the_files_below_it(tmp_path: Path):
-    root = _docs(tmp_path)
-    assert _names(root, ["docs/**/*.md"], ["docs/[s]ub"]) == ["a.md", "top.md", "x.md"]
-    with unlistable(root / "docs/sub"), pytest.raises(DocSelectionError, match=r"cannot list .*docs/sub"):
-        select_docs(root, {"include": ["docs/**/*.md"], "exclude": ["docs/[s]ub"]})
-
-
-def test_select_docs_refuses_a_directory_an_exclude_of_one_file_name_below_it_leaves_documents_in(tmp_path: Path):
-    root = _docs(tmp_path)
-    assert _names(root, ["docs/**/*.md"], ["docs/*/x"]) == ["a.md", "top.md", "x.md"]
-    with unlistable(root / "docs/sub"), pytest.raises(DocSelectionError, match=r"cannot list .*docs/sub"):
-        select_docs(root, {"include": ["docs/**/*.md"], "exclude": ["docs/*/x"]})
-
-
-def test_select_docs_ignores_an_unlistable_directory_a_trailing_wildcard_exclude_drops(tmp_path: Path):
-    root = _docs(tmp_path)
-    with unlistable(root / "docs/sub"):
-        assert _names(root, ["docs/**/*.md"], ["docs/s*"]) == ["top.md"]
-
-
-def test_select_docs_ignores_an_unlistable_directory_an_exclude_of_everything_in_it_drops(tmp_path: Path):
-    root = _docs(tmp_path)
-    with unlistable(root / "docs/sub"):
-        assert _names(root, ["docs/**/*.md"], ["docs/sub/*"]) == ["top.md"]
-        assert _names(root, ["docs/**/*.md"], ["docs/*/*"]) == ["top.md"]
-    with unlistable(root / "docs/sub"), pytest.raises(DocSelectionError, match=r"cannot list .*docs/sub"):
-        select_docs(root, {"include": ["docs/**/*.md"], "exclude": ["docs/sub/a*"]})
-
-
-def test_select_docs_refuses_a_directory_only_a_non_wildcard_form_of_an_exclude_matches(tmp_path: Path):
-    root = _docs(tmp_path)
-    assert _names(root, ["docs/**/*.md"], ["docs/sub?/**"]) == ["a.md", "top.md", "x.md"]
-    with unlistable(root / "docs/sub"), pytest.raises(DocSelectionError, match=r"cannot list .*docs/sub"):
-        select_docs(root, {"include": ["docs/**/*.md"], "exclude": ["docs/sub?/**"]})
-
-
-def test_select_docs_ignores_an_unlistable_directory_whose_every_selectable_document_an_exclude_drops(tmp_path: Path):
-    root = _docs(tmp_path)
-    (root / "README.md").write_text("readme", encoding="utf-8")
-    include = ["README.md", "docs/**/*.md"]
-    with unlistable(root / "docs/sub"):
-        assert _names(root, include, ["docs/*.md"]) == ["README.md"]
-        assert _names(root, ["docs/sub/*.md"], ["docs/*.md"]) == []
-        for exclude in (["docs/*.txt"], ["docs/a*.md"], ["docs/?.md"], ["docs/sub/?*.md"], ["docs/sub/a.md"], ["docs/sub/*/*.md"]):
-            with pytest.raises(DocSelectionError, match=r"cannot list .*docs/sub"):
-                select_docs(root, {"include": include, "exclude": exclude})
-
-
 def test_select_docs_does_not_list_a_path_the_pattern_only_names(tmp_path: Path):
     root = _docs(tmp_path)
     with unlistable(root / "docs/sub"):
@@ -158,21 +104,6 @@ def test_select_docs_does_not_list_a_directory_a_dotdot_pattern_leaves_the_root_
     outside.mkdir()
     with unlistable(outside):
         assert _names(root, ["docs/**/*.md", "../outside/**/*.md"]) == ["a.md", "top.md", "x.md"]
-
-
-def test_select_docs_does_not_list_the_directory_an_exclude_drops_where_a_literal_path_starts(tmp_path: Path):
-    root = _docs(tmp_path)
-    with unlistable(root / "docs/sub"):
-        assert _names(root, ["docs/top.md", "docs/sub/**/*.md"], ["docs/sub/**"]) == ["top.md"]
-
-
-def test_select_docs_ignores_an_unlistable_directory_below_one_the_exclude_list_names(tmp_path: Path):
-    root = _docs(tmp_path)
-    _link(root / "alias", root / "docs/sub/deep")
-    with unlistable(root / "docs/sub/deep"):
-        assert _names(root, ["alias/*.md"], ["docs/sub"]) == []
-        with pytest.raises(DocSelectionError, match=r"cannot list .*/root/alias"):
-            select_docs(root, {"include": ["alias/*.md"], "exclude": ["docs/other"]})
 
 
 def test_select_docs_does_not_list_a_directory_a_literal_path_reaches_through_a_link(tmp_path: Path):
@@ -248,12 +179,6 @@ def test_select_docs_leaves_out_a_link_whose_target_cannot_be_reached(tmp_path: 
         assert _names(root, ["docs/*/*.md"]) == ["a.md"]
 
 
-def test_select_docs_ignores_an_unlistable_directory_a_wildcard_with_a_question_mark_exclude_drops(tmp_path: Path):
-    root = _docs(tmp_path)
-    with unlistable(root / "docs/sub"):
-        assert _names(root, ["docs/**/*.md"], ["docs/su?/*"]) == ["top.md"]
-
-
 def test_select_docs_walks_on_through_a_dotdot_that_comes_back_into_the_root(tmp_path: Path):
     root = _docs(tmp_path)
     with unlistable(root / "docs/sub"), pytest.raises(DocSelectionError, match=r"cannot list .*docs/sub"):
@@ -267,73 +192,42 @@ def test_select_docs_does_not_list_a_directory_outside_the_root_after_a_dotdot_t
         assert _names(root, ["../root/docs/top.md", "../outside/*.md"]) == ["top.md"]
 
 
-def test_select_docs_does_not_list_the_root_an_exclude_drops_every_wildcard_match_of(tmp_path: Path):
+@pytest.mark.parametrize("exclude", [["docs/sub/**"], ["docs/sub"], ["docs/s*"], ["docs/sub/*"], ["docs/**/*.md"]])
+def test_select_docs_refuses_an_unlistable_directory_whatever_the_exclude_list_drops(tmp_path: Path, exclude: list[str]):
+    root = _docs(tmp_path)
+    assert "a.md" not in _names(root, ["docs/**/*.md"], exclude)  # the exclude list drops the directory's documents
+    with unlistable(root / "docs/sub"), pytest.raises(DocSelectionError, match=r"cannot list .*docs/sub: \S"):
+        select_docs(root, {"include": ["docs/**/*.md"], "exclude": exclude})
+
+
+def test_select_docs_refuses_an_unlistable_directory_that_may_hold_a_link_to_a_document_the_exclude_list_keeps(tmp_path: Path):
     root = _docs(tmp_path)
     (root / "README.md").write_text("readme", encoding="utf-8")
-    with unlistable(root):
-        assert _names(root, ["README.md", "*.txt"], ["*.txt"]) == ["README.md"]
-        assert _names(root, ["README.md", "d*/*.md"], ["d*/*.md"]) == ["README.md"]
-    with unlistable(root), pytest.raises(DocSelectionError, match=r"cannot list .*root"):
-        select_docs(root, {"include": ["README.md", "*.txt"], "exclude": ["*.md"]})
+    (root / "notes").mkdir()
+    (root / "notes/included.md").write_text("included", encoding="utf-8")
+    (root / "docs/restricted").mkdir()
+    try:
+        (root / "docs/restricted/alias.md").symlink_to(root / "notes/included.md")
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks are not available")
+    include, exclude = ["README.md", "docs/**/*.md"], ["docs/*.md"]
+    assert _names(root, include, exclude) == ["README.md", "alias.md"]
+    with unlistable(root / "docs/restricted"), pytest.raises(DocSelectionError, match=r"cannot list .*docs/restricted"):
+        select_docs(root, {"include": include, "exclude": exclude})
 
 
-def test_select_docs_lists_the_directory_a_literal_link_in_an_excluded_one_leads_to(tmp_path: Path):
+def test_select_docs_refuses_an_excluded_directory_that_can_be_read_but_not_searched(tmp_path: Path):
     root = _docs(tmp_path)
-    (root / "shared/locked").mkdir(parents=True)
-    (root / "shared/locked/a.md").write_text("a", encoding="utf-8")
-    _link(root / "docs/sub/alias", root / "shared/locked")
-    include, exclude = ["docs/top.md", "docs/sub/alias/*.md"], ["docs/sub/**"]
-    assert _names(root, include, exclude) == ["a.md", "top.md"]
-    with unlistable(root / "shared/locked"), pytest.raises(DocSelectionError, match=r"cannot list .*docs/sub/alias"):
-        select_docs(root, {"include": include, "exclude": exclude, "min_docs": 1})
-
-
-def test_select_docs_reads_a_bracket_class_that_starts_with_a_closing_bracket_as_fnmatch_does(tmp_path: Path):
-    root = _docs(tmp_path)
-    (root / "README.md").write_text("readme", encoding="utf-8")
-    include = ["README.md", "docs/[]x]*.md"]
-    (root / "docs/x.md").write_text("x", encoding="utf-8")
-    assert _names(root, include, ["docs/*x]*.md"]) == ["README.md", "x.md"]
-    with unlistable(root / "docs"), pytest.raises(DocSelectionError, match=r"cannot list .*docs"):
-        select_docs(root, {"include": include, "exclude": ["docs/*x]*.md"], "min_docs": 1})
-
-
-def test_select_docs_lists_a_directory_a_link_below_an_excluded_one_leads_to(tmp_path: Path):
-    root = _docs(tmp_path)
-    (root / "README.md").write_text("readme", encoding="utf-8")
-    (root / "shared/locked").mkdir(parents=True)
-    (root / "shared/locked/a.md").write_text("a", encoding="utf-8")
-    _link(root / "docs/sub/alias", root / "shared/locked")
-    include = ["README.md", "docs/*/alias/*.md"]
-    assert _names(root, include, ["docs/*.md"]) == ["README.md", "a.md"]
-    with unlistable(root / "shared/locked"), pytest.raises(DocSelectionError, match=r"cannot list .*docs/sub/alias"):
-        select_docs(root, {"include": include, "exclude": ["docs/*.md"], "min_docs": 1})
-    include = ["README.md", "docs/*/*/*.md"]
-    with unlistable(root / "shared/locked"), pytest.raises(DocSelectionError, match=r"cannot list .*docs/sub/alias"):
-        select_docs(root, {"include": include, "exclude": ["docs/sub/**"], "min_docs": 1})
-
-
-def test_select_docs_lists_a_directory_a_dotdot_after_an_excluded_wildcard_branch_leads_to(tmp_path: Path):
-    root = _docs(tmp_path)
-    (root / "README.md").write_text("readme", encoding="utf-8")
-    (root / "shared").mkdir()
-    (root / "shared/a.md").write_text("a", encoding="utf-8")
-    include = ["README.md", "docs/*/../../shared/*.md"]
-    assert _names(root, include, ["docs/**"]) == ["README.md", "a.md"]
-    with unlistable(root / "shared"), pytest.raises(DocSelectionError, match=r"cannot list .*shared"):
-        select_docs(root, {"include": include, "exclude": ["docs/**"], "min_docs": 1})
-
-
-def test_select_docs_lists_the_target_of_a_link_that_stays_inside_an_excluded_directory(tmp_path: Path):
-    root = _docs(tmp_path)
-    (root / "README.md").write_text("readme", encoding="utf-8")
-    (root / "docs/real").mkdir()
-    (root / "docs/real/x.md").write_text("x", encoding="utf-8")
-    _link(root / "docs/alias", root / "docs/real")
-    include, exclude = ["README.md", "docs/a*/*.md"], ["docs/a*/*.md"]
-    assert _names(root, include, exclude) == ["README.md", "x.md"]
-    with unlistable(root / "docs/real"), pytest.raises(DocSelectionError, match=r"cannot list .*docs/alias"):
-        select_docs(root, {"include": include, "exclude": exclude, "min_docs": 1})
+    (root / "docs/archive/old").mkdir(parents=True)
+    archive = root / "docs/archive"
+    archive.chmod(0o644)
+    try:
+        if os.access(archive, os.X_OK) or os.access(archive / "old", os.X_OK):
+            pytest.skip("the process searches a mode 644 directory (root, or a file system with no modes)")
+        with pytest.raises(DocSelectionError, match=r"cannot list .*docs/archive/old"):
+            select_docs(root, {"include": ["docs/**/*.md"], "exclude": ["docs/archive/**"]})
+    finally:
+        archive.chmod(0o755)
 
 
 def _link(path: Path, target: Path) -> None:

@@ -38,7 +38,7 @@ def test_the_unlistable_check_walks_nothing_under_a_docs_link_resolve_cannot_fol
 ):
     _link(tmp_path / "docs", tmp_path / "docs")
     _failing_resolve(monkeypatch, "docs", exc)
-    _refuse_unlistable(tmp_path, "docs/**/*.md", [])
+    _refuse_unlistable(tmp_path, "docs/**/*.md")
 
 
 def test_select_docs_min_docs_error_on_a_loop_below_the_pattern_base_is_a_selection_error(tmp_path: Path):
