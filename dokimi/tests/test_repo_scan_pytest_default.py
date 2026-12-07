@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import pytest
 
-from tests.test_repo_l0_cases import _scan, _verdicts
+from tests.test_repo_l0_cases import _both, _scan, _verdicts
 
 GUIDE = "- Run `pytest pkg/tests`, or one file with `pytest pkg/tests/test_cor.py`.\n"
 CLAIM = ("pytest_path", "pkg/tests/test_cor.py")
@@ -39,6 +39,18 @@ def test_a_name_pytest_does_not_collect_selects_nothing(tmp_path, name):
 def test_a_directory_named_like_a_test_file_is_no_test_file(tmp_path):
     payload = _detect(tmp_path, {"pkg/test_x.py/data.txt": "", "pkg/core_test.py/data.txt": ""})
     assert payload["adapters"] == []
+
+
+def test_a_link_to_a_directory_named_like_a_test_file_is_no_test_file(tmp_path):
+    files = {"AGENTS.md": GUIDE, "data/readme.txt": ""}
+    for payload in _both(tmp_path, files, {"test_alias.py": "data", "pkg/alias_test.py": "../data"}, build_systems=()):
+        assert payload["adapters"] == []
+
+
+def test_a_link_to_a_test_file_selects_pytest(tmp_path):
+    files = {"AGENTS.md": GUIDE, "data/real.py": ""}
+    for payload in _both(tmp_path, files, {"test_alias.py": "data/real.py"}, build_systems=()):
+        assert payload["adapters"] == ["pytest"]
 
 
 def test_guidance_without_a_pytest_command_gains_no_claim(tmp_path):
