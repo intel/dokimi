@@ -72,6 +72,49 @@ def test_the_repo_opts_back_in_and_ignores_its_own_names(tmp_path, capsys):
                                               "line": 2, "redundant": False, "gitignore": None}]
 
 
+BUILTIN_TREE = {
+    "pkg/mod.py": "def load(name):\n    return name\n",
+    "AGENTS.md": "- `load` raises `ImportError` or `TypeError`, not `ImportErorr` or `NotABuiltinError`.\n",
+}
+
+
+@pytest.mark.parametrize("setting", ["", 'identifiers = "fail"\n'])
+def test_a_python_builtin_is_ok_builtin_with_either_setting(tmp_path, capsys, setting):
+    _write(tmp_path, {**BUILTIN_TREE, ".dokimi/scan.toml": setting} if setting else BUILTIN_TREE)
+    _, doc = _scan(capsys, str(tmp_path))
+    data = doc["data"]
+    assert _status(data, "ImportError") == _status(data, "TypeError") == "ok_builtin"
+    why = next(c["why"] for c in data["claims"] if c["claim"] == "ImportError")
+    assert why == "`ImportError` is a Python builtin"
+    missing = "fail" if setting else "unresolved_identifier"
+    assert _status(data, "ImportErorr") == _status(data, "NotABuiltinError") == missing
+
+
+@pytest.mark.parametrize("setting", ["", 'identifiers = "fail"\n'])
+def test_a_scan_naming_only_builtins_passes_the_gate(tmp_path, capsys, setting):
+    files = {**BUILTIN_TREE, "AGENTS.md": "- `load` raises `ImportError` and `TypeError`.\n"}
+    _write(tmp_path, {**files, ".dokimi/scan.toml": setting} if setting else files)
+    code, _ = _scan(capsys, str(tmp_path), "--fail-on", "fail")
+    assert code == 0
+
+
+def test_an_ignore_entry_for_a_builtin_matches_nothing(tmp_path, capsys):
+    _write(tmp_path, {**BUILTIN_TREE, ".dokimi/scan.toml": '[[ignore]]\npattern = "ImportError"\nreason = "builtin"\n'})
+    _, doc = _scan(capsys, str(tmp_path))
+    assert _status(doc["data"], "ImportError") == "ok_builtin"
+    assert doc["data"]["scan_config"]["ignore"][0]["hits"] == 0
+
+
+def test_builtin_check_is_a_whole_name_of_a_framework_identifier_not_ok_already():
+    def claim(**over):
+        return {"kind": "identifier", "claim": "ImportError", "status": "unresolved", "why": "w", **over}
+
+    claims = [claim(), claim(claim="a::ImportError"), claim(claim="ImportError.x"), claim(status="ok", why="found"),
+              claim(kind="path"), claim(source="repository")]
+    apply_config(claims, parse_config(""))
+    assert [c["status"] for c in claims] == ["ok_builtin", "unresolved", "unresolved", "ok", "unresolved", "unresolved"]
+
+
 def test_a_malformed_config_keeps_the_defaults_and_warns():
     cfg = parse_config('identifiers = "loud"\nbad = 1\n[[ignore]]\npattern = "x"\n[[ignore]]\nreason = "y"\n')
     assert cfg.identifiers == "unresolved" and cfg.ignore == ()

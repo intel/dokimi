@@ -244,8 +244,10 @@ def _ignore_findings(scan_config: object) -> list[dict]:
     return out
 
 
-def scan_subjects(payload: dict) -> list[dict]:
-    """One report-only subject per guidance file; a failing claim is a `warn` finding at its file and line.
+def scan_subjects(payload: dict, verdict: str | None = None) -> list[dict]:
+    """One subject per guidance file, report-only (`verdict` null) unless a passed gate gives `verdict` `pass`.
+
+    A failing claim is a `warn` finding at its file and line.
 
     An `[[ignore]]` entry that is unused or redundant is an `info` finding at its line of the settings file, on the
     first subject.
@@ -272,4 +274,4 @@ def scan_subjects(payload: dict) -> list[dict]:
         by_file.setdefault(names[0], []).extend(
             finding("warn", "scan-warning", str(w)) for w in payload.get("warnings") or [])
         by_file[names[0]].extend(_ignore_findings(payload.get("scan_config")))
-    return [{"subject": f, "verdict": None, "findings": by_file.get(f, [])} for f in names]
+    return [{"subject": f, "verdict": verdict, "findings": by_file.get(f, [])} for f in names]
