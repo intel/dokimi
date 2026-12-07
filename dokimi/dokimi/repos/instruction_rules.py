@@ -122,7 +122,7 @@ RULES: tuple[Rule, ...] = (
     # .cursor/rules only, and nested AGENTS.md: one below the root is listed, its scope not known.
     Rule(_nested_cursor_rule, ("cursor",), "unknown", "unknown", directory=_cursor_dir,
          notes=("below the root: Cursor documents only the root .cursor/rules, so whether it reads this "
-                "one is not known",), globs=("*/**/.cursor/rules/**/?*.mdc",)),
+                "one is not known",), globs=("*/**/.cursor/rules/?*.mdc", "*/**/.cursor/rules/*/**/*.mdc")),
     Rule(_named(".cursorrules"), ("cursor", "cline"), "legacy", "always", legacy=True, globs=(".cursorrules",)),
     Rule(_named("GEMINI.md"), ("gemini", "github-copilot"), "root", "always", globs=("GEMINI.md",)),
     Rule(_nested("GEMINI.md"), ("gemini",), "path-specific", "path-scoped", directory=_parent,

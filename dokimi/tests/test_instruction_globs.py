@@ -21,6 +21,7 @@ MATCHED = [
     ".github/copilot-instructions.md", ".github/instructions/py.instructions.md",
     ".github/instructions/python/tests.instructions.md", ".github/agents/a.agent.md",
     ".cursor/rules/a.mdc", ".cursor/rules/.mdc", ".cursor/rules/x/y.mdc", "lib/.cursor/rules/a.mdc", ".cursorrules",
+    "lib/.cursor/rules/sub/.mdc", "lib/.cursor/rules/sub/x/.mdc", "lib/.cursor/rules/sub/a.mdc",
     "GEMINI.md", "a/GEMINI.md", ".windsurf/rules/a.md", ".windsurfrules",
     ".clinerules", ".clinerules/a.md", ".clinerules/x/a.txt",
     ".roo/rules/a.md", ".roo/rules/a/b.txt", ".roo/rules-code/a.md", ".roo/rules-code/x/y.txt",
