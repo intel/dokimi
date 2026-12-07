@@ -43,6 +43,7 @@ from dokimi.eval.judge_context import cite as cite_judge_materials
 from dokimi.eval.judge_context import join_injected
 from dokimi.eval.session import REMINDER_ARM_SUFFIX, check_session_questions, run_session, session_turns_of
 from dokimi.metrics.usage import to_record
+from dokimi.plugins import PluginWrappedTreatment
 from dokimi.treatments.base import Treatment
 
 logger = logging.getLogger(__name__)
@@ -80,10 +81,8 @@ MAX_CONTEXT_CHARS = 15_000
 
 def _static_arm_kind(treatment: Treatment) -> Dict[str, Any]:
     """The ``arm_kind`` metadata of a treatment whose ``prepare()`` never returned."""
-    from dokimi.plugins import PluginWrappedTreatment
-
-    if isinstance(treatment, PluginWrappedTreatment):
-        return _static_arm_kind(treatment.inner)
+    while isinstance(treatment, PluginWrappedTreatment):
+        treatment = treatment.inner
     subs = getattr(treatment, "treatments", None)  # a combined arm
     if isinstance(subs, list):
         return {"arm_kind": "combined",
@@ -98,7 +97,6 @@ def _refuse_session_records(recs: Sequence[Record]) -> None:
             "Session records are measurement-only: the judge would score a session's last "
             "answer against its first question. Judge a single-turn run instead."
         )
-
 
 
 class ArmRunner:
