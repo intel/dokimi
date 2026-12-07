@@ -333,13 +333,15 @@ def test_a_matrix_cell_refused_in_setup_makes_no_directory(calls, tmp_path, monk
     (("--out-dir", "out", "--out", "report.md"), "are both report.md"),
     (("--out-dir", "out", "--out", "x.json", "--out-md", "./x.json"), "are both x.json"),
     (("--out-dir", "out", "--out", "pool.json", "--out-md", "linked.md"), "are both pool.json"),
+    (("--out-dir", "out", "--out", "copies/report.json", "--out-md", "copies"), "inside each other"),
+    (("--out-dir", "out", "--out", "copies", "--out-md", "copies/report.md"), "inside each other"),
 ])
 @pytest.mark.parametrize("command", [_arms, _matrix])
 def test_a_refused_directory_or_copy_is_refused_before_any_call(calls, tmp_path, monkeypatch, argv, message,
                                                                 command):
     """docs/run-directories.md: "Before any paid call, the command refuses (exit 2) a directory that is not new
-    or empty, a bad --name, --name with --out-dir, a --out and --out-md that name one file, and a copy that is in
-    a run directory, would hold this run's directory, is a directory or has a parent it cannot write"."""
+    or empty, a bad --name, --name with --out-dir, a --out and --out-md that name one file or are inside each
+    other, and a copy that is in a run directory, would hold this run's directory, is a directory or has a parent it cannot write"."""
     (tmp_path / "taken").mkdir()
     (tmp_path / "taken" / "f").write_text("x", encoding="utf-8")
     (tmp_path / "earlier").mkdir()

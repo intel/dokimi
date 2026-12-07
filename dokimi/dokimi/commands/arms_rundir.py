@@ -55,6 +55,9 @@ def run_home(args: argparse.Namespace) -> Path:
     if out_json is not None and out_md is not None and _same_path(out_json, out_md):
         raise InputError(f"--out and --out-md are both {out_json}: the report's copy would replace the "
                          "comparison's; give --out-md another file")
+    if out_json is not None and out_md is not None and _nested(out_json, out_md):
+        raise InputError(f"--out {out_json} and --out-md {out_md}: one would be a directory holding the other; "
+                         "give two files that are not inside each other")
     for copy in (path for path in (out_json, out_md) if path is not None):
         _refuse_unwritable(copy)
     return home
@@ -66,6 +69,15 @@ def _same_path(a: Path, b: Path) -> bool:
         return a.resolve() == b.resolve() or (a.exists() and b.exists() and a.samefile(b))
     except (OSError, RuntimeError):  # unresolvable: the copy check after this one names it
         return False
+
+
+def _nested(a: Path, b: Path) -> bool:
+    """Whether one of *a* and *b* is a directory on the other's path, so writing one breaks the other."""
+    try:
+        ra, rb = a.resolve(), b.resolve()
+    except (OSError, RuntimeError):  # unresolvable: the copy check after this one names it
+        return False
+    return ra in rb.parents or rb in ra.parents
 
 
 def _refuse_unwritable(copy: Path) -> None:
