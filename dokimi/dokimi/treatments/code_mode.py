@@ -324,7 +324,9 @@ def _reached(full: str, shown: str) -> bool:
     # probe: it would match any run of spaces in the output.
     probes = [(text[:REACHED_PROBE_CHARS], len(text) <= REACHED_PROBE_CHARS)]
     if head.strip():
-        probes.append((repr(head)[1:-1], len(full) <= REACHED_PROBE_CHARS))
+        # The appended quote selects the full string's repr style and is itself unescaped.
+        quote = "'" if "'" in full and '"' not in full else '"'
+        probes.append((repr(head + quote)[1:-2], len(full) <= REACHED_PROBE_CHARS))
     return any(
         re.search(r"(?<!\w)" + re.escape(probe) + (r"(?!\w)" if whole else ""), shown)
         for probe, whole in probes)

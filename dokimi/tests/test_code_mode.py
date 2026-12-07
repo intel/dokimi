@@ -432,3 +432,16 @@ def test_skill_printed_in_full_through_the_loop_counts_as_loaded(monkeypatch):
 
     assert result["tool_usage"]["skill"]["loaded"] == [load_skill(FASTCONTEXT).name]
     assert result["transcript"][1]["reached_model"] is True
+
+
+class _MixedQuotes(Tool):
+    name = "quoted_rows"
+
+    def call(self):
+        return "can't\n" * 12 + '"quoted"'
+
+
+def test_printed_repr_uses_quote_style_of_the_entire_result():
+    text, side = _run("print({'rows': quoted_rows()})", [_MixedQuotes()])
+    assert text == repr({"rows": _MixedQuotes().call()})
+    assert side["inner"][0]["reached_model"] is True
