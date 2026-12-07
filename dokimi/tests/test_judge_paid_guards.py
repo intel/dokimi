@@ -159,7 +159,7 @@ def test_wording_dry_run_counts_every_condition_and_builds_no_judge(provider_cal
                                                                    monkeypatch, capsys):
     argv = ["eval", "judge", "wording", "--answers", _arms_file(tmp_path), "--product", "lib",
             "--judge", "openai/gpt-x", "--bases", "2", "--redraws", "1", "--wordings", "persona",
-            "--dry-run"]
+            "--judge-temperature", "0", "--dry-run"]
     assert _cli(monkeypatch, *argv) == 0
     out = capsys.readouterr().out
     assert "x 3 conditions" in out  # the original, one re-draw, one rewording
@@ -169,7 +169,8 @@ def test_wording_dry_run_counts_every_condition_and_builds_no_judge(provider_cal
 
 def test_wording_over_cap_is_refused_exit_3(provider_calls, no_judge, tmp_path, monkeypatch):
     argv = ["eval", "judge", "wording", "--answers", _arms_file(tmp_path), "--product", "lib",
-            "--judge", "openai/gpt-x", "--bases", "2", "--wordings", "persona", "--max-usd", "0.000000001"]
+            "--judge", "openai/gpt-x", "--bases", "2", "--wordings", "persona", "--judge-temperature", "0",
+            "--max-usd", "0.000000001"]
     assert _cli(monkeypatch, *argv) == 3
     assert provider_calls.calls == []
 
@@ -208,8 +209,8 @@ def test_validate_dry_run_count_matches_the_real_run(provider_calls, tmp_path, m
     assert planned > 0 and len(provider_calls.calls) == planned
 
 
-@pytest.mark.parametrize("redraws", ["-1", "0"])
-def test_wording_dry_run_count_matches_the_real_run(provider_calls, tmp_path, monkeypatch, capsys, redraws):
+@pytest.mark.parametrize(("redraws", "temperature"), [("-1", []), ("0", ["--judge-temperature", "0"])])
+def test_wording_dry_run_count_matches_the_real_run(provider_calls, tmp_path, monkeypatch, capsys, redraws, temperature):
     from dokimi.eval.degrade import DEGRADATIONS
     from tests import provider_calls as fake
 
@@ -218,7 +219,7 @@ def test_wording_dry_run_count_matches_the_real_run(provider_calls, tmp_path, mo
 
     argv = ["eval", "judge", "wording", "--answers", _arms_file(tmp_path), "--product", "lib",
             "--judge", "openai/gpt-x", "--bases", "2", "--variants", next(iter(DEGRADATIONS)), "--seed", "1",
-            "--redraws", redraws, "--wordings", "persona"]
+            "--redraws", redraws, "--wordings", "persona", *temperature]
     assert _cli(monkeypatch, *argv, "--dry-run") == 0
     planned = _planned_calls(capsys.readouterr().out)
     assert provider_calls.calls == []

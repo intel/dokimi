@@ -105,7 +105,7 @@ def _progress(label: str = ""):
     return cb
 
 
-def _check_judge_temperature(judges: list[tuple[str, str]], temperature) -> None:
+def _check_judge_temperature(judges: list[tuple[str, str]], temperature, *, probe: bool = True) -> None:
     """Refuse before any judgement when a (model, provider) judge rejects ``temperature``.
 
     The provider table naming the setting unsupported is an input refusal: exit 2, no call made.
@@ -121,6 +121,8 @@ def _check_judge_temperature(judges: list[tuple[str, str]], temperature) -> None
         if refused := sampling_refusals(model, provider, temperature=temperature):
             raise InputError(f"--judge-temperature {temperature} is rejected by judge {provider}/{model}: "
                              f"provider '{provider}' does not support {refusal_clause(refused)} for model '{model}'")
+        if not probe:
+            continue
         try:
             probe_sampling(model, provider, temperature, None)
         except ProbeError as exc:
@@ -233,8 +235,10 @@ def _price_wording(args: argparse.Namespace, answers: list, library: str, varian
 
     prompts, n_conditions = wording_prompts(answers, n_bases=args.bases, seed=args.seed, variants=variants,
                                             library=library, redraws=args.redraws, wordings=wordings)
+    sampling_probe = args.judge_temperature is not None
     return stop_if_priced(prompts, args=args, label=f"eval judge wording, {label}: {n_pairs} pairs x "
-                                                    f"{n_conditions} conditions, {len(prompts)} judge calls")
+                                                  f"{n_conditions} conditions, {len(prompts) + sampling_probe} judge calls",
+                          sampling_probe=sampling_probe)
 
 
 def _check_wording_names(wordings: list[str], variants: list[str]) -> None:
@@ -262,8 +266,9 @@ def cmd_eval_judge_wording(args: argparse.Namespace) -> None:
     variants = [v.strip() for v in args.variants.split(",")] if args.variants else list(DEGRADATIONS)
     wordings = [w.strip() for w in args.wordings.split(",")] if args.wordings else list(WORDINGS)
     _check_wording_names(wordings, variants)
-    _check_judge_temperature([(args.judge_model, args.judge_provider)], args.judge_temperature)
-    warn_recorded_self_judge(data, [(args.judge_model, args.judge_provider)], "eval judge wording")
+    judges = [(args.judge_model, args.judge_provider)]
+    _check_judge_temperature(judges, args.judge_temperature, probe=False)
+    warn_recorded_self_judge(data, judges, "eval judge wording")
     pairs = build_validity_pairs(answers, {}, n_bases=args.bases, seed=args.seed, variants=variants,
                                  library=library).pairs
     label = f"{args.judge_provider}/{args.judge_model}"
@@ -273,6 +278,7 @@ def cmd_eval_judge_wording(args: argparse.Namespace) -> None:
           f"(original, {redraws} re-draw(s), {', '.join(wordings)})")
     if _price_wording(args, answers, library, variants, wordings, len(pairs), label):
         return
+    _check_judge_temperature(judges, args.judge_temperature)
 
     def scorer_for(template, draw):
         return judge_scorer(Judge(model=args.judge_model, provider=args.judge_provider,

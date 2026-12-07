@@ -105,7 +105,7 @@ def wording_prompts(answers: Sequence[Any], *, n_bases: int, seed: int, variants
 
 
 def price_plan(prompts: Sequence[str], *, label: str, model: str, provider: str, dry_run: bool,
-               max_usd: Optional[float]) -> Optional[int]:
+               max_usd: Optional[float], sampling_probe: bool = False) -> Optional[int]:
     """Print the plan's estimate. None when the run goes on. Otherwise the exit code of the stop, for the caller to
     exit with (only the frontend ends the process): 0 for a dry run, EXIT_INCONCLUSIVE for a run over ``--max-usd``
     (or with no list price, or on a CLI login), refused before its first call. The cap is checked once, on this
@@ -113,6 +113,13 @@ def price_plan(prompts: Sequence[str], *, label: str, model: str, provider: str,
     if not dry_run and max_usd is None:
         return None
     est = price_calls(prompts, model, provider, JUDGE_REPLY_TOKENS)
+    if sampling_probe:
+        from dokimi.eval.arms_run import SAMPLING_PROBE_PROMPT, SAMPLING_PROBE_REPLY_TOKENS
+
+        probe = price_calls([SAMPLING_PROBE_PROMPT], model, provider, SAMPLING_PROBE_REPLY_TOKENS)
+        for key in ("calls", "prompt_tokens", "reply_tokens"):
+            est[key] += probe[key]
+        est["usd"] = est["usd"] + probe["usd"] if est["usd"] is not None and probe["usd"] is not None else None
     refusal = cap_refusal(max_usd, est, provider=provider)
     print(f"Plan: {label}")
     print(estimate_line(est))
