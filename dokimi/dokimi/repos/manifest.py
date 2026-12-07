@@ -44,7 +44,8 @@ from .useful_spec import UsefulSpecError, parse_useful
 
 SCHEMA_VERSION = "repo_manifest.v1"
 _RUN_KEYS = ("eval_dir", "tasks", "entry_points")
-# entry_points may be left out: a task whose grader is built in (`dokimi:*`) needs no command (contract §2)
+# entry_points may be left out: a task whose grader is built in (`dokimi:*`) needs no command, other than
+# `dokimi:hidden_tests`, which needs entry_points.test (contract §2)
 _REQUIRED_RUN_KEYS = ("eval_dir", "tasks")
 DEFAULT_MANIFEST_PATH = ".agent-eval/repo-eval.yaml"
 PLACEHOLDERS = frozenset({"eval_dir", "source_dir", "run_dir", "out", "task", "tests"})
