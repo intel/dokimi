@@ -119,6 +119,27 @@ def test_skill_reach_a_failed_run_json_exits_1_with_the_reason(monkeypatch, caps
     assert doc["data"] is None and doc["cost"]["priced"] is False
 
 
+def test_skill_reach_write_failure_json_keeps_the_completed_run(monkeypatch, capsys, tmp_path, skill_run):
+    from dokimi.repos import skill_reach
+
+    target = tmp_path / "skill-discovery.json"
+    target.mkdir()
+
+    def save(payload, out_dir):
+        path = out_dir / target.name
+        path.write_text(json.dumps(payload), encoding="utf-8")
+        return path
+
+    monkeypatch.setattr(skill_reach, "save_skill_reach", save)
+    code, doc = _cli(monkeypatch, capsys, *SKILL_REACH, "--out-dir", str(tmp_path), "--json")
+
+    assert code == 1 and doc["status"] == "failed"
+    assert str(target) in doc["reason"]
+    assert doc["data"] == skill_run["payload"]
+    assert doc["cost"]["spent_usd"] == pytest.approx(0.02) and doc["cost"]["calls"] == 2
+    assert doc["artifacts"] is None
+
+
 def test_skill_reach_an_unpriced_run_json_leaves_the_spend_unknown(monkeypatch, capsys, skill_run):
     skill_run["payload"] = _skill_payload(cost=None)
     code, doc = _cli(monkeypatch, capsys, *SKILL_REACH, "--json")

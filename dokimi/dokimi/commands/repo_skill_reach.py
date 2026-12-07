@@ -35,18 +35,11 @@ def cmd_repo_skill_reach(args: argparse.Namespace) -> None:
     print(f"{len(selected)} cases, {len(_scenario_ids(selected))} scenarios, {spend}", file=sys.stderr)
     # --json: stdout holds only the one document, so the run's own lines go to stderr
     with cli_output.quiet_stdout() if args.json else contextlib.nullcontext():
-        outcome = _run(args, profile, selected, digest, budget, Path(args.out))
-        if not isinstance(outcome, str):
-            print(format_table(outcome[0]))
-            print(f"wrote {outcome[1]}")
-    if isinstance(outcome, str):  # the failure document is printed outside the quiet block, on stdout
-        if args.json:
-            # the run died before its payload: the spend of the scenarios it did run is unknown
-            cli_output.emit_leaf(SKILL_REACH_KIND, None, status="failed", reason=outcome,
-                                 cost=cli_output.cost_of(spent_usd=None, priced=False))
-        sys.exit(1)
-    payload, path = outcome
-    _emit_result(args, payload, path)
+        payload, path, reason = _run(args, profile, selected, digest, budget, Path(args.out))
+        if payload is not None and path is not None:
+            print(format_table(payload))
+            print(f"wrote {path}")
+    _emit_result(args, payload, path, reason)
 
 
 def _scenario_ids(selected: list) -> list:
@@ -98,13 +91,14 @@ def _emit_plan(args: argparse.Namespace, profile, budget: float, selected: list)
 
 
 def _run(args: argparse.Namespace, profile, selected: list, digest: str, budget: float,
-         out_dir: Path) -> tuple[dict, Path] | str:
-    """The run and its artifact: (payload, path), or the reason a run that failed (exit 1)."""
+         out_dir: Path) -> tuple[dict | None, Path | None, str | None]:
+    """Return the completed payload, saved path and failure reason as each becomes known."""
     from dokimi.repos.harness_profile import ProfileError
     from dokimi.repos.reach import ReachError
     from dokimi.repos.sign_in import NotSignedIn
     from dokimi.repos.skill_reach import SkillReachError, run_skill_reach, save_skill_reach
 
+    payload = None
     try:  # a missing work dir or an unwritable --out-dir is a diagnostic, not a traceback
         payload = run_skill_reach(
             profile=profile, model=args.model, out_dir=out_dir, cases=selected,
@@ -112,26 +106,30 @@ def _run(args: argparse.Namespace, profile, selected: list, digest: str, budget:
             bin_path=args.bin, work_dir=Path(args.work_dir) if args.work_dir else None, salt=args.salt,
             max_turns=args.max_turns, budget_usd=budget, timeout_s=args.timeout, keep=args.keep,
         )
-        return payload, save_skill_reach(payload, out_dir)
+        return payload, save_skill_reach(payload, out_dir), None
     except NotSignedIn as exc:  # the sign-in preflight: a missing credential, exit 2, no scenario run
         raise InputError(str(exc)) from exc
     except (ProfileError, SkillReachError, ReachError, OSError) as exc:
         print(f"✗ {exc}", file=sys.stderr)
-        return str(exc)
+        return payload, None, str(exc)
 
 
-def _emit_result(args: argparse.Namespace, payload: dict, path: Path) -> None:
+def _emit_result(args: argparse.Namespace, payload: dict | None, path: Path | None, reason: str | None) -> None:
     from dokimi import cli_output
 
-    errored = sum(1 for s in payload["scenarios"] if s["error"])
+    if payload is None:
+        cost = cli_output.cost_of(spent_usd=None, priced=False)
+    else:
+        errored = sum(1 for s in payload["scenarios"] if s["error"])
+        if errored and reason is None:
+            reason = f"{errored} scenario(s) errored"
+        cost = cli_output.cost_of(spent_usd=payload["summary"]["cost_usd"], calls=len(payload["scenarios"]))
     if args.json:
         cli_output.emit_leaf(
-            SKILL_REACH_KIND, payload, status="failed" if errored else "complete",
-            reason=f"{errored} scenario(s) errored" if errored else None,
-            cost=cli_output.cost_of(spent_usd=payload["summary"]["cost_usd"], calls=len(payload["scenarios"])),
-            artifacts={"out": str(path)},
+            SKILL_REACH_KIND, payload, status="failed" if reason is not None else "complete",
+            reason=reason, cost=cost, artifacts={"out": str(path)} if path is not None else None,
         )
-    if errored:
+    if reason is not None:
         sys.exit(1)
 
 
