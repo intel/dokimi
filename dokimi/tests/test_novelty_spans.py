@@ -784,6 +784,20 @@ def test_a_quoted_line_with_a_backtick_in_the_info_string_is_a_sentence():
     assert _kinds("> ``` not a fence ``` text\n") == [("sentence", "> ``` not a fence ``` text")]
 
 
+def test_a_quoted_run_indented_four_columns_opens_no_fence():
+    assert [s.kind for s in segment(">     ~~~sh\n>     example\n>\n> Never run it.\n")] == ["sentence"]
+    assert dangling_fence(">     ```\n> x\n") is None
+
+
+def test_a_quoted_run_indented_four_columns_does_not_close_a_fence():
+    assert _kinds("> ```\n> x\n>     ```\n> y\n> ```\n> After.\n") == [
+        ("code", "> ```\n> x\n>     ```\n> y\n> ```"), ("sentence", "> After.")]
+
+
+def test_a_quoted_run_indented_three_columns_still_opens_and_closes():
+    assert _kinds(">    ```\n> x\n>    ```\n> After.\n") == [("code", ">    ```\n> x\n>    ```"), ("sentence", "> After.")]
+
+
 def test_a_quote_with_no_fence_is_read_as_before():
     assert _kinds("> A note. Do not run it.\n> More text.\n") == [
         ("sentence", "> A note."), ("sentence", "Do not run it.\n> More text.")]

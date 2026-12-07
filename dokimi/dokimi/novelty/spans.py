@@ -45,6 +45,7 @@ _PROTECTION_RULES: list[tuple[str, re.Pattern[str]]] = [
 # The whole run of fence characters: a fence closes only on a run at least as long.
 # A backtick run followed by another backtick on its line is inline code, not a fence.
 _FENCE = re.compile(r"^\s*(`{3,}(?!.*`)|~{3,})")
+_CODE_INDENT = re.compile(r" {4}|\t")  # four columns after a quote's markers: indented code, not a fence line
 _HEADING = re.compile(r"^ {0,3}(#{1,6})\s+(.*)$")
 # A Setext underline: `=` for a level 1 heading, `-` for level 2; one character is enough, and under a paragraph
 # line a lone `-` underlines it (an empty list item cannot interrupt a paragraph).
@@ -324,7 +325,7 @@ def _quoted_opener(line: str) -> tuple[int, str] | None:
     """``(depth, marker)`` when ``line`` is in a block quote and its text after the quote markers opens a fence."""
     rest, depth = strip_quote_marks(line)
     opener = _FENCE.match(rest) if depth else None  # mutation-ok[take-branch]: a top-level opener is read by the caller first
-    return (depth, opener.group(1)) if opener else None
+    return (depth, opener.group(1)) if opener and not _CODE_INDENT.match(rest) else None
 
 
 def _fenced(lines: list[str], i: int) -> tuple[int, str | None] | None:
@@ -345,7 +346,7 @@ def _fenced(lines: list[str], i: int) -> tuple[int, str | None] | None:
         inner, got = strip_quote_marks(lines[n], depth)
         if got < depth:
             return n, None
-        if _closes(inner, fence):
+        if _closes(inner, fence) and not _CODE_INDENT.match(inner):
             return n + 1, None
     return len(lines), None
 

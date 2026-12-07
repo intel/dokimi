@@ -67,6 +67,26 @@ def test_a_quoted_line_with_a_backtick_in_the_info_string_opens_nothing():
     assert _links(text) == [(2, "missing.md")]
 
 
+def test_a_quoted_run_indented_four_columns_opens_no_fence():
+    text = ">     ~~~sh\n>     example\n>\n> [policy](missing.md)\n"
+    assert split(text).fences == []
+    assert _links(text) == [(4, "missing.md")]
+
+
+def test_a_quoted_run_indented_four_columns_does_not_close_a_fence():
+    text = "> ```\n> x\n>     ```\n> [p](m.md)\n> ```\n[real](missing.md)\n"
+    assert _fences(text) == [(1, "", [(2, "x"), (3, "    ```"), (4, "[p](m.md)")])]
+    assert _links(text) == [(6, "missing.md")]
+
+
+def test_a_quoted_run_indented_three_columns_still_opens_and_closes():
+    assert _fences(">    ```\n> x\n>    ```\n") == [(1, "", [(2, "x")])]
+
+
+def test_the_four_column_rule_is_for_a_quote_only_a_top_level_run_reads_as_before():
+    assert _fences("    ```\n    x\n    ```\n") == [(1, "", [(2, "    x")])]
+
+
 def test_a_top_level_fence_keeps_its_quote_lines_as_they_are():
     assert _fences("```\n> x\n> > y\n```\n") == [(1, "", [(2, "> x"), (3, "> > y")])]
 

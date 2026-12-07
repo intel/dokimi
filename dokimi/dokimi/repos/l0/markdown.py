@@ -28,6 +28,7 @@ _LINK_RE = re.compile(rf"\]\(\s*(<[^<>\n]*>|(?:[^()\s]|\([^()\s]*\))+){_TITLE}\s
 _REFDEF_RE = re.compile(rf"^ {{0,3}}\[(?!\^)[^\]]+\]:\s*(<[^<>\n]*>|\S+){_TITLE}\s*$")
 _SPAN_RE = re.compile(r"(?<!`)`([^`\n]+)`(?!`)")
 _FENCE_RE = re.compile(r"^\s*(```+|~~~+)\s*([\w+-]*)")
+_CODE_INDENT = re.compile(r" {4}|\t")
 
 
 @dataclass
@@ -67,7 +68,8 @@ def split(text: str) -> Pieces:
                 fence = None
         if fence is None:
             body, depth = strip_quote_marks(line)
-        m = _FENCE_RE.match(body)
+        quoted_code = bool(depth and _CODE_INDENT.match(body))  # four columns after the markers: indented code
+        m = None if quoted_code else _FENCE_RE.match(body)
         # mutation-ok[bump-int]: a fence run is one repeated character, and the info word after it holds no backtick
         if m and m.group(1)[0] == "`" and "`" in body[m.end(1):]:
             m = None  # CommonMark: a backtick fence's info string has no backticks, so this is inline code
@@ -77,7 +79,7 @@ def split(text: str) -> Pieces:
             continue
         if fence is not None:
             # mutation-ok[bump-int]: a fence run is one repeated character, so its first and second are the same
-            if body.strip().startswith(marker[0] * len(marker)) and not body.strip().strip(marker[0]):
+            if not quoted_code and body.strip().startswith(marker[0] * len(marker)) and not body.strip().strip(marker[0]):
                 out.fences.append(fence)
                 fence = None
             else:
