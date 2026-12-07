@@ -390,7 +390,7 @@ def _outcome(done: process.Completed, parsed: Optional[Dict[str, Any]], stdout: 
 
 
 def _model_text(run: SnippetRun, limits: CodeLimits) -> str:
-    parts = [run.stdout]
+    parts = [run.stdout.rstrip("\n")]
     if run.stdout_chars > len(run.stdout):
         parts.append(f"\n[output truncated: {run.stdout_chars} chars in total]")
     if run.status == "timeout":
