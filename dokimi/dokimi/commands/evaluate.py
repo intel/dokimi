@@ -174,7 +174,11 @@ def cmd_eval_score(args: argparse.Namespace) -> None:
     # Priced before the judge is built (its constructor builds a model client): a dry run or an over-cap plan stops here.
     if args.dry_run or args.max_usd is not None:
         from dokimi.eval.judge_plan import pointwise_prompts
+        from dokimi.eval.judge_sampling import check_judge_sampling
+        from dokimi.llm_providers import check_caller_provider
 
+        check_judge_sampling(args.judge_provider, args.judge_model, args.judge_temperature, None)
+        check_caller_provider(args.judge_provider)
         prompts = pointwise_prompts(answers, args.product, getattr(args, "judge_placeholder", False))
         if stop_if_priced(prompts, args=args, label=f"eval score pointwise, {args.judge_provider}/{args.judge_model}: "
                                                     f"{len(prompts)} judge calls"):
@@ -408,8 +412,12 @@ def _price_validity(args: argparse.Namespace, answers: list, variants: list[str]
             print(f"Plan: {args.scorer}, a typed scorer: 0 model calls. Dry run: nothing was written.")
         return args.dry_run
     n_bases = args.max_bases if args.sequential else args.bases
+    from dokimi.eval.judge_sampling import check_judge_sampling
     from dokimi.eval.judge_validity import NoUsablePairs
+    from dokimi.llm_providers import check_caller_provider
 
+    check_judge_sampling(args.judge_provider, args.judge_model, args.judge_temperature, None)
+    check_caller_provider(args.judge_provider)
     try:
         prompts = validity_prompts(answers, n_bases=n_bases, seed=args.seed, variants=variants, library=library,
                                    store=_context_store(args), base_flag="--max-bases" if args.sequential else "--bases")

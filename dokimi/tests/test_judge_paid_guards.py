@@ -175,6 +175,17 @@ def test_wording_over_cap_is_refused_exit_3(provider_calls, no_judge, tmp_path, 
     assert provider_calls.calls == []
 
 
+@pytest.mark.parametrize("leaf", ["pointwise", "validate"])
+@pytest.mark.parametrize("option", [["--dry-run"], ["--max-usd", "0.000000001"]])
+def test_judge_plan_rejects_unsupported_sampling(provider_calls, no_judge, tmp_path, monkeypatch, capsys, leaf, option):
+    command, answers = (["score", "pointwise"], _answers_file(tmp_path)) if leaf == "pointwise" else (
+        ["judge", "validate"], _arms_file(tmp_path))
+    assert _cli(monkeypatch, "eval", *command, "--product", "lib", "--answers", answers,
+                "--judge", "claude-cli/sonnet", "--judge-temperature", "0.2", *option) == 2
+    assert "claude-cli takes no temperature or seed" in capsys.readouterr().err
+    assert provider_calls.calls == []
+
+
 def test_price_plan_plain_run_is_not_priced_and_goes_on(capsys):
     assert price_plan(["x" * 10], label="l", model="gpt-x", provider="openai", dry_run=False, max_usd=None) is None
     assert capsys.readouterr().out == ""
