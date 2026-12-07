@@ -4,11 +4,19 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from dokimi import process
 from dokimi.cli import build_parser
 from dokimi.repos.container import ContainerError, ContainerSpec, DockerRunner
+from dokimi.repos.grading import EvalContext
+from dokimi.repos.host import match_report, probe_host, unmet
+from dokimi.repos.manifest import parse_manifest
+from repo_eval_fixture import MANIFEST
+from test_repo_host import HostRunner, _probe_out, _task
+from test_repo_run import _run, setup  # noqa: F401  # the run fixture, with its helper
 
 
 def _name_of(argv: list[str]) -> str:
@@ -80,3 +88,54 @@ def test_session_uses_the_prefix_for_start_and_cleanup(name, prefix, tmp_path):
     assert actual.startswith(prefix)
     assert start.argv[start.argv.index("--cpus") + 1] == "0.5"
     assert kill.argv[-1] == actual
+
+
+def test_repo_run_forwards_the_container_options_to_its_runner(setup, monkeypatch):
+    def runner_factory(docker, *, name_prefix, cpus):
+        assert docker == "docker" and name_prefix == "ci-probe" and cpus == 2.5
+        return setup["runner"]
+
+    monkeypatch.setattr("dokimi.repos.container.DockerRunner", runner_factory)
+    _run(setup, "--arm", "guidance:raw", "--task", "fix_add", "--container-prefix", "ci-probe", "--cpus", "2.5")
+    assert setup["runner"].specs
+
+
+def test_cpu_cap_is_in_the_batch_pin_and_each_cell(setup):
+    setup["runner"].cpus = 2.5
+    _run(setup, "--arm", "guidance:raw", "--task", "fix_add", "--cpus", "2.5")
+    batch = setup["out"] / "b1"
+    cell = batch / "fix_add__guidance-raw__m-1__r1"
+    assert json.loads((batch / "_eval" / "batch.json").read_text())["cpus"] == 2.5
+    assert json.loads((cell / "meta.json").read_text())["container_cpus"] == 2.5
+    assert json.loads((cell / "result.json").read_text())["agent"]["cpus"] == 2.5
+
+
+@pytest.mark.parametrize("first, second", [(None, "2.5"), ("2.5", None), ("2.5", "3")])
+def test_a_batch_cannot_resume_under_a_different_cpu_cap(setup, capsys, first, second):
+    base = ("--arm", "guidance:raw", "--task", "fix_add")
+    _run(setup, *base, *(["--cpus", first] if first else []))
+    pin = setup["out"] / "b1/_eval/batch.json"
+    if first is None:  # a pin from a version predating the CPU option
+        assert "cpus" not in json.loads(pin.read_text())
+        _run(setup, *base)
+    before = pin.read_bytes()
+    capsys.readouterr()
+    with pytest.raises(SystemExit) as exc:
+        _run(setup, *base, *(["--cpus", second] if second else []))
+    assert exc.value.code == 1
+    assert f"cpus {first}, not cpus {second}" in capsys.readouterr().err
+    assert pin.read_bytes() == before
+
+
+@pytest.mark.parametrize("cap, minimum", [(3.5, 4), (0.5, 1)])
+def test_the_host_probe_keeps_explicit_fractional_caps(cap, minimum, tmp_path):
+    runner = HostRunner(_probe_out(cpu_max=f"{int(cap * 100_000)} 100000"))
+    runner.cpus = cap
+    ctx = EvalContext(manifest=parse_manifest(MANIFEST), git_dir=tmp_path, content_dir=tmp_path, image="img:1",
+                      runner=runner)
+    task = _task({"min_cpus": minimum, "cpu_flags": ["avx2"]})
+    facts = probe_host(ctx, tmp_path / "w")
+    assert facts["cpus"] == cap
+    assert match_report(task, facts)["met"] is False
+    reason, kind = unmet(task, facts)
+    assert kind == "host" and f"{cap} CPU(s) < min_cpus {minimum}" in reason

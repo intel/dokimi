@@ -309,7 +309,7 @@ def test_context_checks_task_links_before_and_after_export(tmp_path: Path, monke
     monkeypatch.setattr(repo_run, "_suite_bases", lambda *_: None)
     monkeypatch.setattr("dokimi.repos.workspace.source_git_dir", lambda *_: tmp_path / "git")
     monkeypatch.setattr("dokimi.repos.workspace.export_eval_dir", lambda *_: calls.append("export") or content)
-    monkeypatch.setattr("dokimi.repos.container.DockerRunner", lambda *_: SimpleNamespace(image_exists=lambda _: True))
+    monkeypatch.setattr("dokimi.repos.container.DockerRunner", lambda *_, **opts: SimpleNamespace(image_exists=lambda _: True))
     monkeypatch.setattr("dokimi.repos.grading.EvalContext", lambda **kwargs: kwargs)
 
     repo_run._context(args, tmp_path, SimpleNamespace())

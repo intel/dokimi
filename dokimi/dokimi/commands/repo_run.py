@@ -102,7 +102,9 @@ def _context(args: argparse.Namespace, out: Path, source, pin: bool = False):
     _check_exported_task_json_links(staged, manifest)
     _require_grade(staged, manifest, args.task)  # before the pin and the image build
     suite = _suite_bases(args, tree, staged, manifest, cache_dir_from_args(args))  # its pins go in the batch pin
-    runner = DockerRunner(args.docker, name_prefix=args.container_prefix, cpus=args.cpus)
+    cpus = getattr(args, "cpus", None)
+    prefix = getattr(args, "container_prefix", DEFAULT_NAME_PREFIX)
+    runner = DockerRunner(args.docker, name_prefix=prefix, cpus=cpus)
     image, ctx_dir = args.image, None
     if not image:
         sha = getattr(tree, "sha", None)
@@ -115,7 +117,7 @@ def _context(args: argparse.Namespace, out: Path, source, pin: bool = False):
     elif not runner.image_exists(image):
         raise ValueError(f"--image {image} does not exist")
     if pin:
-        stamp: dict[str, Any] = {"tree": tree.label, "eval_dir": tree_digest(staged), "image": image, "cpus": args.cpus}
+        stamp: dict[str, Any] = {"tree": tree.label, "eval_dir": tree_digest(staged), "image": image, "cpus": cpus}
         stamp.update(_suite_pin(suite))
         if _uses_builtin_graders(staged, manifest):  # else no score depends on them: an upgrade keeps the batch
             stamp["graders"] = graders_digest()
@@ -216,7 +218,8 @@ def _pin_batch(batch_dir: Path, pin: dict[str, Any]) -> None:
             raise ValueError(f"batch {batch_dir.name} was run from {was}, not {now}; use another --name")
         return
     path.parent.mkdir(parents=True, exist_ok=True)
-    write_text_atomic(path, json.dumps(pin) + "\n")
+    stored = {k: v for k, v in pin.items() if k != "cpus" or v is not None}
+    write_text_atomic(path, json.dumps(stored) + "\n")
 
 
 def _pair(text: str) -> tuple[str, str]:

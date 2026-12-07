@@ -240,6 +240,10 @@ def _write_trace_events(rd: Path, transcript: Transcript, ctx: EvalContext, opts
     (rd / "events.jsonl").write_text(transcript.events_jsonl(shown), encoding="utf-8", errors="replace")
 
 
+def _cpu_provenance(cpus: float | None, key: str) -> dict[str, float]:
+    return {} if cpus is None else {key: cpus}
+
+
 def run_cell(ctx: EvalContext, task: Task, arm: str, rep: int, batch_dir: Path, opts: AgentOptions,
              force: bool = False, host: dict[str, Any] | None = None,
              match: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -264,7 +268,7 @@ def run_cell(ctx: EvalContext, task: Task, arm: str, rep: int, batch_dir: Path, 
     held = held_guidance(rd, ctx.manifest)  # before the agent runs: a file it creates is not guidance it read
     meta.update(harness=opts.profile.name, harness_version=opts.harness_version, model=opts.model, rep=rep,
                 batch=batch_dir.name, agent_network=network, egress_proxy=False, execution=execution, host=host,
-                isolation=opts.profile.isolation, container_cpus=cpus)
+                isolation=opts.profile.isolation, **_cpu_provenance(cpus, "container_cpus"))
     _add_origin(meta, ctx, task, match)
     present = _workspace_args(task, opts, rd, meta)
     _write_json(rd / "meta.json", meta)
@@ -300,8 +304,8 @@ def run_cell(ctx: EvalContext, task: Task, arm: str, rep: int, batch_dir: Path, 
         "charged_usd": caps["budget_usd"], "num_turns": None, "is_error": None, "result_subtype": None,
         "input_tokens": None, "output_tokens": None, "cache_read_tokens": None,
         "cache_write_tokens": None, "usage_scope": None, "first_prompt_tokens": None, "subagent_calls": None,
-        "plugins": [], "over_budget": False, "caps": caps, "network": network, "cpus": cpus,
-        "trace_errors": [login_note] if login_note else []}
+        "plugins": [], "over_budget": False, "caps": caps, "network": network,
+        "trace_errors": [login_note] if login_note else [], **_cpu_provenance(cpus, "cpus")}
     process: dict[str, Any] | None = None  # null when the trace could not be read
     added = meta.get("arm_patch") or {}
     uptake_of = (added.get("added") or [], added.get("mcp_servers") or [])

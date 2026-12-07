@@ -154,7 +154,7 @@ def _tree_violations() -> list[str]:
 # Types a parser may use for each registry kind. A kind not listed takes any type.
 _TYPES_BY_KIND: Mapping[str, frozenset[str]] = {
     "int": frozenset({"int", "non_negative_int", "phase_seconds", "positive_int"}),
-    "float": frozenset({"float", "positive_fraction", "unit_interval"}),
+    "float": frozenset({"docker_cpus", "float", "positive_fraction", "unit_interval"}),
     "usd": frozenset({"positive_usd", "_usd"}),
 }
 
@@ -416,7 +416,7 @@ def test_a_usd_flag_requires_a_current_cli_usd_type():
 
 
 @pytest.mark.parametrize(("kind", "converter"), [
-    ("int", "non_negative_int"), ("float", "unit_interval"), ("float", "positive_fraction"),
+    ("int", "non_negative_int"), ("float", "unit_interval"), ("float", "positive_fraction"), ("float", "docker_cpus"),
 ])
 def test_constrained_numeric_converters_match_their_registry_kind(kind, converter):
     concepts = (cli_flags.Concept(name="x", help="", canonical=(cli_flags.Flag("--n", "N", kind),)),)
@@ -428,7 +428,7 @@ def test_a_float_flag_takes_float_and_not_an_int():
     concepts = (cli_flags.Concept(name="x", help="", canonical=(cli_flags.Flag("--rate", "RATE", "float"),)),)
     found = [Use("dokimi a", "--rate", "_StoreAction", t, "rate", None, "RATE") for t in ("float", "int")]
     assert [what for *_, what in meaning_clashes(found, concepts)] == [
-        "has type `int`, kind `float` takes float or positive_fraction or unit_interval"]
+        "has type `int`, kind `float` takes docker_cpus or float or positive_fraction or unit_interval"]
 
 
 def test_a_new_use_that_clashes_fails_and_an_exception_is_leaf_scoped(monkeypatch):
