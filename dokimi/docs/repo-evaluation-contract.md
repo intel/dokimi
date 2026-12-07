@@ -2033,8 +2033,11 @@ in one request.
 | `pre-commit` | `pre-commit run <hook>` against hook ids and aliases |
 
 `build_systems` picks the adapters. Without it they are detected from the
-files at the root (any `conftest.py` or a pytest section also selects
-`pytest`), and the report says so.
+files at the root (any `conftest.py`, any tracked file pytest collects by
+default (`test_*.py` or `*_test.py`, a directory of that name does not count) or
+a pytest section also selects `pytest`), and the report says so. The `pytest`
+adapter only claims what the guidance's `pytest` commands name, so a repository
+whose guidance names none sees no change.
 
 Starlark is a Python dialect, so guidance often fences a BUILD snippet as
 `python`. With the `bazel` adapter on, such a fence is checked as Starlark when
