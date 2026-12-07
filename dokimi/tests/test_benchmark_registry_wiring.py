@@ -48,7 +48,8 @@ class _Spy:
 
     built: list = []
 
-    def __init__(self, **kwargs):
+    def __init__(self, settings):
+        kwargs = vars(settings)  # every field is also a keyword: EvaluationPipeline(**kwargs) takes them back
         self.kwargs = kwargs
         _Spy.built.append(kwargs)
 
