@@ -29,7 +29,6 @@ eval native-import | log | dangling-link | exit 5 with a traceback (FileNotFound
 eval tasks list | --tasks-root | unreadable | exit 5 with a traceback (PermissionError)
 explore run | --out-md | directory | exit 2 but leaves a results directory behind in the working directory
 explore run | --out-md | unwritable-parent | exit 2 but leaves a results directory behind in the working directory
-repo compare | batch_dirs | unreadable | python <3.14: exit 5 with a traceback (PermissionError)
 repo hits judge | --labels | missing | exit 2 but leaves the batch's _eval directory behind
 repo hits judge | --labels | directory | exit 2 but leaves the batch's _eval directory behind
 repo hits judge | --labels | unreadable | exit 2 but leaves the batch's _eval directory behind
@@ -37,8 +36,6 @@ repo hits judge | --labels | dangling-link | exit 2 but leaves the batch's _eval
 repo hits judge | --labels | link-out-of-root | exit 2 but leaves the batch's _eval directory behind
 repo hits judge | --labels | dotdot | exit 2 but leaves the batch's _eval directory behind
 repo hits judge | --labels | absolute | exit 2 but leaves the batch's _eval directory behind
-repo hits sheet | batch_dir | unreadable | python <3.14: exit 5 with a traceback (PermissionError)
-repo report | batch_dir | unreadable | exit 5 with a traceback (PermissionError)
 repo skill-reach | --work-dir | unreadable | exit 5 with a traceback (PermissionError)
 report opportunities | inputs | empty | exit 0, nothing on stderr
 report summary | inputs | unreadable | exit 0, nothing on stderr
