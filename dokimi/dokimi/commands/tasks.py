@@ -311,13 +311,15 @@ def _tasks_cost(output: dict, *, command_template: str | None):
 
     per_harness = output["summary"]["per_harness"]
     model_harnesses = {name for name in per_harness if command_template or not is_model_free(name)}
-    calls = sum(row["harness"] in model_harnesses for row in output["results"])
+    # Docker records unresolved verifier env before building or starting the solver.
+    calls = sum(1 for row in output["results"] if row["harness"] in model_harnesses
+                and (command_template or not row.get("metrics", {}).get("unresolved_env")))
     if not calls:
         return cli_output.cost_of()
 
     rows = [row for name, row in per_harness.items() if name in model_harnesses]
     spent = round(sum((row.get("cost", {}).get("total_cost_usd") or 0.0) for row in rows), 6)
-    priced = all(row.get("cost", {}).get("cost_known_n") == row.get("n") for row in rows)
+    priced = sum(row.get("cost", {}).get("cost_known_n", 0) for row in rows) == calls
     return cli_output.cost_of(spent_usd=spent, calls=calls, priced=priced)
 
 

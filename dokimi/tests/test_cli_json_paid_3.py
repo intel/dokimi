@@ -321,6 +321,28 @@ def test_tasks_run_an_incomplete_run_json_exits_1_with_its_output(monkeypatch, c
     assert doc["data"]["results"] == []
 
 
+@pytest.mark.parametrize("charge", [0.5, None])
+def test_tasks_run_cost_excludes_presolve_env_refusals(monkeypatch, capsys, tmp_path, tasks_run, charge):
+    from dokimi.harnesses.runner import summarize_task_results
+
+    rows = [
+        {"task": "t", "harness": "docker-claude", "repeat": 1, "reward": None, "metrics": {
+            "mode": "claude", "unresolved_env": {"verifier": ["HOST_SECRET"]}, "error": "host env not forwarded"}},
+        {"task": "t", "harness": "docker-claude", "repeat": 2, "reward": None, "metrics": {
+            "error": "verifier crashed after solving", "cost_usd": charge}},
+    ]
+    output = _task_output(results=rows, cost=None)
+    output.update(harnesses=["docker-claude"], repeats=2, summary=summarize_task_results(rows))
+    tasks_run["output"] = output
+    argv = _task_argv(tmp_path)
+    argv[argv.index("--harness") + 1] = "docker-claude"
+    code, doc = _cli(monkeypatch, capsys, *argv, "--reps", "2")
+
+    assert code == 1 and doc["data"]["results"] == rows
+    assert doc["cost"]["calls"] == 1 and doc["cost"]["priced"] is (charge is not None)
+    assert doc["cost"]["spent_usd"] == pytest.approx(charge or 0.0)
+
+
 def test_tasks_run_a_preflight_refusal_json_is_a_failed_document(monkeypatch, capsys, tmp_path, tasks_run):
     from dokimi.harnesses import PreflightError
 
