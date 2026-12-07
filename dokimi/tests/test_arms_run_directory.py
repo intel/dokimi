@@ -197,6 +197,25 @@ def test_a_cell_whose_arms_file_cannot_be_saved_is_not_measured(calls, tmp_path,
     assert {status for _, _, status in _cells(tmp_path / "out")} == {"not_run"}
 
 
+@pytest.mark.parametrize("reps", [[], ["--reps", "2"]])
+def test_a_cell_whose_report_cannot_be_written_is_still_measured(calls, tmp_path, monkeypatch, reps):
+    """A cell is recorded once its arms.v1 file is saved: a report that then fails to write (exit 2) leaves
+    the saved answers measured, and the cells not reached not_run."""
+    import dokimi.commands._output as output_mod
+
+    def refuse(path, text):
+        raise PermissionError(13, "denied", str(path))
+
+    monkeypatch.setattr(output_mod, "write_report_text", refuse)
+    with refusal() as out:
+        _run(monkeypatch, *_arms("--out-dir", "out", *reps, *(_fake_judge(monkeypatch) if reps else [])))
+
+    assert out.code == 2 and "arms.v1" in out.err
+    assert (tmp_path / "out" / ("arms.v1.rep1.json" if reps else "arms.v1.json")).is_file()
+    expected = [(arm, 1, "inconclusive") for arm in ARM_NAMES] + [(arm, 2, "not_run") for arm in ARM_NAMES if reps]
+    assert _cells(tmp_path / "out") == expected
+
+
 def test_a_run_wide_failure_is_an_infra_error_and_the_run_ends_incomplete(calls, tmp_path, monkeypatch):
     """docs/run-directories.md: a cell "whose run stopped on a run-wide failure (a usage limit, no login), is
     infra_error"; "A run-wide failure exits 1 and the run ends incomplete by its cells, with no stop"."""

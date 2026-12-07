@@ -89,8 +89,11 @@ def run_reps(reps: int, prepared: PreparedArms, config: ArmsRunConfig, questions
         except (ValueError, OSError, RecursionError) as exc:
             kept = f"; repetitions saved: {', '.join(map(str, saved))}" if saved else ""
             raise ValueError(f"repetition {k}: {exc}{partial.note()}{kept}") from exc
-        io._save_arms_output(output, this_json, this_json.with_suffix(".md"), partial)
-        on_rep(k, output)
+        try:
+            io._save_arms_output(output, this_json, this_json.with_suffix(".md"), partial)
+        finally:  # once its file is saved, also when its report then cannot be written
+            if this_json.is_file():
+                on_rep(k, output)
         saved.append(this_json)
         if output.get("terminated"):
             print(f"Repetition {k} stopped: the {len(saved)} saved repetition(s) are not pooled.", file=sys.stderr)
