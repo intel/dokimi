@@ -30,6 +30,7 @@ cannot pass silently.
 from __future__ import annotations
 
 import ast
+import gc
 from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
@@ -472,8 +473,17 @@ def exit_problems(imports: Imports, baseline: Mapping[str, tuple[int, str]],
 
 
 @pytest.fixture(scope="module")
-def imports() -> Imports:
-    return build_imports(PROJECT)
+def imports() -> Iterable[Imports]:
+    # The ~540 trees, built and then frozen with the collector off, are not walked
+    # again by each later gen-2 collection of the worker (#1596 F).
+    gc.disable()
+    try:
+        built = build_imports(PROJECT)
+    finally:
+        gc.freeze()
+        gc.enable()
+    yield built
+    gc.unfreeze()
 
 
 def test_legacy_utils_exports_still_resolve():
