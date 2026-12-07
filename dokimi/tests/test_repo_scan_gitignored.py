@@ -232,3 +232,65 @@ def test_adding_many_brace_claims_does_not_read_every_earlier_gitignored_reason(
         scan.add("AGENTS.md", i, "path", f"out/{{a,b}}{i}.bin", status, why)
     assert {c.gitignore for c in scan.claims} == {".gitignore:1 (`out/`)"}
     assert _Counted.reads < 400
+
+
+BASE_TREE = {
+    ".gitignore": "build/\n*.cxx\n",
+    "pkg/core/mod.pyx": "",
+    "AGENTS.md": "- Cython writes `pkg/core/mod.cxx` and `pkg/legacy/old.cxx`.\n- CMake builds in `build/`, the docs in `docs/build/`.\n",
+}
+
+
+def _claims(capsys, tmp_path, files, toml):
+    _, doc = _scan(capsys, _write(tmp_path, files), toml)
+    return _by_claim(doc["data"]), doc["data"]
+
+
+def test_an_unanchored_rule_settles_only_a_path_whose_directory_the_tree_has(tmp_path, capsys):
+    # contract: an unanchored rule explains a missing path only when the directory above the segment it matched exists
+    claims, data = _claims(capsys, tmp_path, BASE_TREE, 'gitignored = "ignore"\n')
+    assert [claims[c]["status"] for c in ("pkg/core/mod.cxx", "build/")] == ["unresolved_ignored"] * 2
+    for gone in ("pkg/legacy/old.cxx", "docs/build/"):
+        assert claims[gone]["status"] == "unresolved" and claims[gone]["why"] == f"tried {gone.rstrip('/')}"
+        assert "gitignore" not in claims[gone]
+    assert data["scan_config"]["gitignored_hits"] == 2
+    assert data["counts"]["unresolved"] == 4 and data["counts"]["ignored"] == 2
+
+
+def test_a_dropped_rule_no_longer_calls_the_path_likely_generated(tmp_path, capsys):
+    # contract: a path under a directory the tree lacks carries no rule and keeps the reason it has without one
+    claims, _ = _claims(capsys, tmp_path, BASE_TREE, None)
+    assert "likely generated" in claims["pkg/core/mod.cxx"]["why"] and "likely generated" in claims["build/"]["why"]
+    for gone in ("pkg/legacy/old.cxx", "docs/build/"):
+        assert claims[gone]["status"] == "unresolved" and "likely generated" not in claims[gone]["why"]
+
+
+def test_a_path_inside_a_generated_directory_keeps_the_rule(tmp_path, capsys):
+    # contract: `build/lib.linux-x86_64/` is matched at `build`, under the root
+    files = {**BASE_TREE, "AGENTS.md": "The wheel is built in `build/lib.linux-x86_64/` and `build/lib/x86/mod.so`.\n"}
+    claims, _ = _claims(capsys, tmp_path, files, 'gitignored = "ignore"\n')
+    assert [claims[c]["status"] for c in ("build/lib.linux-x86_64/", "build/lib/x86/mod.so")] == ["unresolved_ignored"] * 2
+
+
+def test_an_anchored_rule_still_matches_below_a_missing_parent(tmp_path, capsys):
+    # contract: "an anchored rule such as `doc/reference/generated/` ... still matches below a missing parent"
+    files = {".gitignore": "out/gen/\n", "pkg/a.py": "", "AGENTS.md": "Output goes to `out/gen/` and `out/gen/x.bin`.\n"}
+    claims, _ = _claims(capsys, tmp_path, files, 'gitignored = "ignore"\n')
+    assert [claims[c]["status"] for c in ("out/gen/", "out/gen/x.bin")] == ["unresolved_ignored"] * 2
+
+
+def test_a_glob_is_judged_at_its_literal_directory_prefix(tmp_path, capsys):
+    # contract: "A glob is judged at its literal directory prefix (`dpctl/**/*.cxx` at `dpctl/`)"
+    files = {**BASE_TREE, "AGENTS.md": "Outputs: `pkg/**/*.cxx`, `pkg/core/*.cxx`, `pkg/legacy/*.cxx`, `legacy/*.cxx`.\n"}
+    claims, _ = _claims(capsys, tmp_path, files, 'gitignored = "ignore"\n')
+    assert [claims[c]["status"] for c in ("pkg/**/*.cxx", "pkg/core/*.cxx")] == ["unresolved_ignored"] * 2
+    for gone in ("pkg/legacy/*.cxx", "legacy/*.cxx"):
+        assert claims[gone]["status"] != "unresolved_ignored" and "gitignore" not in claims[gone]
+
+
+def test_a_directory_whose_probed_files_are_ignored_counts_as_the_matched_segment(tmp_path, capsys):
+    # contract: a directory every probed file of which is ignored is the segment the rule matched
+    files = {".gitignore": "*\n!*/\n", "src/a.py": "", "AGENTS.md": "Output goes to `gen/` and `docs/gen/`.\n"}
+    claims, _ = _claims(capsys, tmp_path, files, 'gitignored = "ignore"\n')
+    assert claims["gen/"]["status"] == "unresolved_ignored"
+    assert claims["docs/gen/"]["status"] != "unresolved_ignored" and "gitignore" not in claims["docs/gen/"]
