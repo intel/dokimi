@@ -32,6 +32,7 @@ from pathlib import Path
 import yaml
 
 from dokimi.repos.container import CONTENT_DIR, SOURCE_DIR, ContainerResult, ContainerSpec, run_process
+from dokimi.repos.host import PROBE
 
 GRADER = r'''
 import json, sys, importlib.util
@@ -210,6 +211,10 @@ SETUP_PATCH = """--- a/src/calc.py
 """
 
 
+# The host probe's answer per (script, environment): this process's CPU view, the same on every run (#1596).
+_PROBE_ANSWERS: dict[tuple[str, ...], tuple[str, str]] = {}
+
+
 def write(root: Path, rel: str, text: str) -> None:
     path = root / rel
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -317,7 +322,23 @@ class FakeRunner:
             stdout.write_text("")
             stderr.write_text("")
             return ContainerResult(returncode=0, timed_out=False, wall_s=0.0)
+        if argv[:3] == ["python3", "-c", PROBE]:
+            return self._host_probe(spec, argv, stdout, stderr, timeout_s)
         return self._host_process(spec, argv, stdout, stderr, timeout_s)
+
+    def _host_probe(self, spec: ContainerSpec, argv: list[str], stdout: Path, stderr: Path,
+                    timeout_s: float) -> ContainerResult:
+        """The host probe, run on the host once per process: a run that succeeded is answered again from its output."""
+        key = (*argv, *sorted(f"{k}={v}" for k, v in spec.env.items()))
+        if key not in _PROBE_ANSWERS:
+            result = self._host_process(spec, argv, stdout, stderr, timeout_s)
+            if not result.ok:
+                return result  # a failure is not kept: the next probe runs again
+            _PROBE_ANSWERS[key] = (stdout.read_text(encoding="utf-8"), stderr.read_text(encoding="utf-8"))
+        out, err = _PROBE_ANSWERS[key]
+        stdout.write_text(out, encoding="utf-8")
+        stderr.write_text(err, encoding="utf-8")
+        return ContainerResult(returncode=0, timed_out=False, wall_s=0.0)
 
     def _host_process(self, spec: ContainerSpec, argv: list[str], stdout: Path, stderr: Path,
                       timeout_s: float, input: bytes | None = None) -> ContainerResult:
