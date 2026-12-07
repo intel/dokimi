@@ -255,14 +255,15 @@ class Scan:
         return link[0] if link else None
 
     def add(self, file: str, line: int, kind: str, claim: str, status: str, why: str, ctx: str = "") -> None:
-        dep = self._dependency_of(status, why)
+        mixed = why.startswith(tuple(self.cached("mixed", set)))
+        dep = None if mixed else recorded(self.cached("dependencied", dict), status, why)  # the dependency `_unplaced` found for this reason
         if dep:
             why = f"{why}; {note_of(dep)}"
-        self.claims.append(Claim(file, line, kind, claim, status, why, ctx.strip(), rule_of(self.cached("gitignored", dict), why), dep))
+        self.claims.append(Claim(file, line, kind, claim, status, why, ctx.strip(), "" if mixed else rule_of(self.cached("gitignored", dict), why), dep))
 
-    def _dependency_of(self, status: str, why: str) -> dict[str, str] | None:
-        """The declared dependency :meth:`_unplaced` found for this ``unresolved`` reason (see :func:`.dependencies.recorded`)."""
-        return recorded(self.cached("dependencied", dict), status, why)
+    def _explanation(self, status: str, why: str) -> str:
+        """``dependency`` or ``gitignore`` for an ``unresolved`` reason one of them explains, else ``""``."""
+        return "dependency" if recorded(self.cached("dependencied", dict), status, why) else "gitignore" if status == "unresolved" and rule_of(self.cached("gitignored", dict), why) else ""
 
     # ---------- generic checks ----------
     def resolve_path(self, file: str, raw: str, *, prose: bool = False, alt: bool = False) -> tuple[str, str] | None:
@@ -279,7 +280,7 @@ class Scan:
             return None
         if not alt and (alts := braces.expand(p)):  # `src/a.{h,cpp}`: each alternative is a path, whatever its first character
             return braces.judge(alts, lambda a: (config_fail if prose else lambda _s, r, _e: r)(a, self.resolve_path(file, a, prose=prose, alt=True), self.exists),
-                                lambda r: self._dependency_of(*r) is not None)
+                                self._explanation, self.cached("mixed", set))
         bases = ancestors(file)
         head, _, rest = p.partition("/")
         if rest and _PLACEHOLDER.match(head):

@@ -253,6 +253,23 @@ def test_a_brace_claim_with_an_unexplained_alternative_is_not_settled(tmp_path, 
     assert by_claim(data)[line.strip("`")]["status"] == "unresolved" and data["scan_config"]["dependencies_hits"] == 0
 
 
+@pytest.mark.parametrize("line", ["`{numpy,cache}/tests`", "`{cache,numpy}/tests`"])
+@pytest.mark.parametrize("toml", ['gitignored = "ignore"\n', 'dependencies = "ignore"\n', 'gitignored = "ignore"\ndependencies = "ignore"\n'])
+def test_a_brace_claim_of_a_dependency_and_a_gitignored_path_is_not_settled_by_one_reason(tmp_path, capsys, line, toml):
+    # contract: a brace claim is ignored by a policy only when that policy explains every alternative that is not `ok`
+    data = _claims(capsys, tmp_path, {**TREE, ".gitignore": "cache/\n", "AGENTS.md": f"- {line}\n"}, toml)
+    claim = by_claim(data)[line.strip("`")]
+    assert claim["status"] == "unresolved" and "dependency" not in claim and "gitignore" not in claim and NOTE not in claim["why"]
+    assert data["scan_config"]["dependencies_hits"] == data["scan_config"]["gitignored_hits"] == 0
+
+
+@pytest.mark.parametrize("line", ["`{cache,other}/tests`", "`{other,cache}/tests`"])
+def test_a_brace_claim_with_a_gitignored_and_an_unexplained_alternative_is_not_settled(tmp_path, capsys, line):
+    # contract: as above, for `gitignored = "ignore"` and a path no rule explains
+    data = _claims(capsys, tmp_path, {**TREE, ".gitignore": "cache/\n", "AGENTS.md": f"- {line}\n"}, 'gitignored = "ignore"\n')
+    assert by_claim(data)[line.strip("`")]["status"] == "unresolved" and data["scan_config"]["gitignored_hits"] == 0
+
+
 def test_a_brace_claim_whose_alternatives_all_start_with_a_dependency_is_settled(tmp_path, capsys):
     # contract: as above, every alternative that is not `ok` is backed by a declared dependency
     pyproject = PYPROJECT.replace('"numpy >=1.26.4"', '"numpy", "scipy"')

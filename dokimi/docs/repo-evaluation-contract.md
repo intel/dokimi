@@ -2132,7 +2132,10 @@ reason of any other unresolved path. The note is added to the final reason, afte
 read), and a rule that turns an `unresolved` path into `fail` (a literal configuration file such as `numpy/config.toml`)
 runs first. A directory claim (`numpy/`) is a path of that kind. A brace claim carries `dependency` only when every
 alternative that is not `ok` starts with a declared dependency; `{numpy,scipy}/random/tests` with only NumPy declared
-keeps the reason of the `scipy` alternative and no `dependency`. An import name that differs from its distribution name (`sklearn` for `scikit-learn`,
+keeps the reason of the `scipy` alternative and no `dependency`. A brace that mixes a declared dependency with a path a
+`.gitignore` rule explains (`{numpy,cache}/tests`) is no more settled by `dependencies = "ignore"` or `gitignored = "ignore"`
+than by neither: it keeps `unresolved`, with no `dependency`, no `gitignore` and no note, since each policy
+explains only its own alternative; a gitignored alternative beside one no rule explains (`{cache,other}/tests`) names the latter. An import name that differs from its distribution name (`sklearn` for `scikit-learn`,
 `yaml` for `PyYAML`) does not match, and its paths keep that reason; nothing maps the names. A path whose first part is a
 directory or file of the tree is judged as any other path. A path a `.gitignore` rule made `unresolved` keeps that
 reason and has no `dependency`. `dependencies = "ignore"` in `scan.toml` counts such a claim as ignored. `ok_suffix`

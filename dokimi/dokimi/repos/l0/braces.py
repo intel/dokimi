@@ -77,15 +77,21 @@ def starred(path: str) -> str:
 
 
 def judge(alts: list[str], resolve: Callable[[str], tuple[str, str] | None],
-          explained: Callable[[tuple[str, str]], bool] = lambda _r: False) -> tuple[str, str] | None:  # mutation-ok[flip-bool]: one key for every alternative keeps their order
+          explain: Callable[[str, str], str] = lambda _s, _w: "", mixed: set[str] | None = None) -> tuple[str, str] | None:
     """:func:`combine` of ``resolve`` on each alternative, or ``None`` when one is no path claim (then none is claimed ``ok``).
 
-    An alternative whose verdict ``explained`` accepts comes after the others, so the combined verdict names an unexplained one.
+    ``explain(status, why)`` names what explains a verdict (``""``: nothing). An explained alternative comes after the
+    others, so the combined verdict names an unexplained one. When the alternatives are explained by two different things,
+    no one of them settles the claim: ``mixed`` gets the combined reason.
     """
     got = [(a, resolve(a)) for a in alts]
     if any(r is None for _, r in got):
         return None
-    return combine(sorted(((a, *r) for a, r in got if r), key=lambda v: explained((v[1], v[2]))))  # mutation-ok[drop-filter]: no verdict is None here, `if r` only narrows the type
+    verdicts = sorted(((a, *r) for a, r in got if r), key=lambda v: bool(explain(v[1], v[2])))  # mutation-ok[drop-filter]: no verdict is None here, `if r` only narrows the type
+    out = combine(verdicts)
+    if mixed is not None and len({k for _, s, w in verdicts if (k := explain(s, w))}) > 1:
+        mixed.add(out[1])
+    return out
 
 
 def _definitions(body: Sequence[ast.AST]) -> Iterator[ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef]:
