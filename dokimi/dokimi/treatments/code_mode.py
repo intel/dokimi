@@ -179,6 +179,7 @@ class SnippetRun:
     calls: List[Tuple[Dict[str, Any], str]]
     denied: int
     elapsed_sec: float
+    failure_note: str = ""
 
 
 class _Bridge:
@@ -357,17 +358,17 @@ def run_snippet(code: str, tools: Sequence[Tool], limits: CodeLimits) -> Snippet
 def _outcome(done: process.Completed, bridge: _Bridge, started: float) -> SnippetRun:
     parsed = None if done.timed_out else _parse_child(done.stdout)
     status, stdout, chars, error = "timeout", "", 0, None
+    failure_note = ""
     if not done.timed_out:
         if parsed is None:  # the child died before it reported (memory or CPU limit, crash)
             status = "error"
-            error = (done.stderr[-_TAIL_CHARS:]
-                     or f"child exited with code {done.returncode}")
+            failure_note = done.stderr[-_TAIL_CHARS:] or f"child exited with code {done.returncode}"
         else:
             status = "error" if parsed.get("error") else "ok"
             stdout, chars, error = parsed.get("stdout", ""), parsed.get("stdout_chars", 0), parsed.get("error")
     calls, denied = bridge.snapshot()
     return SnippetRun(status, stdout, chars, error, calls, denied,
-                      round(time.monotonic() - started, 4))
+                      round(time.monotonic() - started, 4), failure_note)
 
 
 def _model_text(run: SnippetRun, limits: CodeLimits) -> str:
@@ -377,7 +378,7 @@ def _model_text(run: SnippetRun, limits: CodeLimits) -> str:
     if run.status == "timeout":
         parts.append(f"\n[timed out after {limits.timeout_sec:g}s]")
     elif run.status == "error":
-        parts.append(f"\n[error]\n{(run.error or '')[-_TAIL_CHARS:]}")
+        parts.append(f"\n[error]\n{(run.error or run.failure_note)[-_TAIL_CHARS:]}")
     if run.denied:
         parts.append(f"\n[{run.denied} inner call(s) refused: budget of {limits.max_inner_calls} reached]")
     return "".join(parts).strip() or "(no output)"
@@ -454,7 +455,9 @@ def _reached(full: str, shown: str) -> bool:
 def _side_records(run: SnippetRun, shown: str) -> Dict[str, Any]:
     inner = []
     for record, full in run.calls:
-        record["reached_model"] = _reached(full, shown)
+        record["reached_model"] = (
+            _reached(full, run.stdout) or _reached(full, (run.error or "")[-_TAIL_CHARS:])
+        )
         inner.append(record)
     return {
         "run": {

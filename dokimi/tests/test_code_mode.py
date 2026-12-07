@@ -207,6 +207,14 @@ def test_timeout_stops_the_snippet():
 
 
 @needs_code_mode
+def test_budget_note_does_not_make_unprinted_result_reached():
+    code = "one()\ntry:\n    one()\nexcept RuntimeError:\n    pass"
+    text, side = _run(code, [_One()], CodeLimits(max_inner_calls=1))
+    assert "[1 inner call(s) refused" in text
+    assert side["inner"][0]["reached_model"] is False
+
+
+@needs_code_mode
 def test_printed_output_is_capped_and_says_so():
     text, _ = _run("print('x' * 1000)", [], CodeLimits(max_output_chars=50))
     assert text.startswith("x" * 50)
