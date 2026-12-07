@@ -96,9 +96,10 @@ def restrict_filesystem_writes():
 
 _CHILD = _LANDLOCK + r'''
 import io, json, traceback, urllib.request
-url, token = sys.argv[1], sys.argv[2]
+url, token, report_path = sys.argv[1:]
 payload = json.loads(sys.stdin.read())
 sys.stdin = io.StringIO("")
+report = open(report_path, "w", encoding="ascii")
 
 class Output(io.StringIO):
     chars = 0
@@ -133,9 +134,9 @@ try:
     exec(compile(payload["code"], "<run_code>", "exec"), scope)
 except BaseException:
     error = traceback.format_exc()
-sys.stdout = sys.__stdout__
-print(json.dumps({"stdout": buf.getvalue(), "stdout_chars": buf.chars,
-                  "error": error}))
+with report:
+    json.dump({"stdout": buf.getvalue(), "stdout_chars": buf.chars,
+               "error": error[-1000:] if error else None}, report)
 '''
 
 
@@ -320,11 +321,10 @@ def _function_names(tools: Sequence[Tool]) -> List[str]:
     return [t.name for t in tools if usable(t.name)]
 
 
-def _parse_child(stdout: str) -> Optional[Dict[str, Any]]:
-    lines = stdout.strip().splitlines()
+def _parse_child(report: bytes) -> Optional[Dict[str, Any]]:
     try:
-        parsed = json.loads(lines[-1]) if lines else None
-    except ValueError:
+        parsed = json.loads(report)
+    except (ValueError, RecursionError):
         return None
     return parsed if isinstance(parsed, dict) else None
 
@@ -342,21 +342,23 @@ def run_snippet(code: str, tools: Sequence[Tool], limits: CodeLimits) -> Snippet
         payload = json.dumps({"code": code, "functions": _function_names(tools),
                               "max_output": limits.max_output_chars})
         with tempfile.TemporaryDirectory(prefix="run-code-") as work:
-            done = process.run(
-                [sys.executable, "-I", "-c", _CHILD, url, bridge.token],
-                timeout=limits.timeout_sec, env=process.Env.only(), cwd=work, input=payload,
-                limits=process.Limits(cpu_sec=limits.cpu_sec, memory_bytes=limits.memory_bytes),
-            )
+            with tempfile.NamedTemporaryFile(dir=work) as report:
+                done = process.run(
+                    [sys.executable, "-I", "-c", _CHILD, url, bridge.token, report.name],
+                    timeout=limits.timeout_sec, env=process.Env.only(), cwd=work, input=payload,
+                    limits=process.Limits(cpu_sec=limits.cpu_sec, memory_bytes=limits.memory_bytes),
+                )
+                parsed = _parse_child(report.read(12 * (limits.max_output_chars + _TAIL_CHARS) + 128))
     finally:
         bridge.close()
         server.shutdown()
         server.server_close()
         serving.join()
-    return _outcome(done, bridge, started)
+    return _outcome(done, parsed, bridge, started)
 
 
-def _outcome(done: process.Completed, bridge: _Bridge, started: float) -> SnippetRun:
-    parsed = None if done.timed_out else _parse_child(done.stdout)
+def _outcome(done: process.Completed, parsed: Optional[Dict[str, Any]], bridge: _Bridge,
+             started: float) -> SnippetRun:
     status, stdout, chars, error = "timeout", "", 0, None
     failure_note = ""
     if not done.timed_out:

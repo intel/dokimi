@@ -207,6 +207,14 @@ def test_timeout_stops_the_snippet():
 
 
 @needs_code_mode
+def test_raw_stdout_does_not_corrupt_the_python_output_report():
+    text, side = _run("import os\nprint(echo(x='ready'))\nos.write(1, b'raw')", [_Echo()])
+    assert text == "E:ready"
+    assert side["run"]["status"] == "ok"
+    assert side["inner"][0]["reached_model"] is True
+
+
+@needs_code_mode
 def test_budget_note_does_not_make_unprinted_result_reached():
     code = "one()\ntry:\n    one()\nexcept RuntimeError:\n    pass"
     text, side = _run(code, [_One()], CodeLimits(max_inner_calls=1))
@@ -578,10 +586,10 @@ def test_inner_call_in_flight_at_timeout_is_recorded(monkeypatch):
             return "finished"
 
     def timeout_after_admission(argv, **kwargs):
-        endpoint = urlsplit(argv[-2])
+        endpoint = urlsplit(argv[-3])
         conn = http.client.HTTPConnection(endpoint.hostname, endpoint.port, timeout=5)
         try:
-            conn.request("POST", endpoint.path, body='{"tool":"hold"}', headers={"X-Run-Token": argv[-1]})
+            conn.request("POST", endpoint.path, body='{"tool":"hold"}', headers={"X-Run-Token": argv[-2]})
             assert active.wait(5)
         finally:
             conn.close()
