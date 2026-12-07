@@ -36,7 +36,7 @@ def refuse_cli_arms(config: ArmsRunConfig, treatments: list) -> None:
         return
     if [t.name for t in treatments] == ["baseline"]:
         refuse_knowledge_provider(config.provider)
-    agentic = [t.name for t in treatments if t.offers_tools]
+    agentic = [t.name for t in treatments if getattr(t, "offers_tools", False)]
     if agentic:
         raise InputError(f"--model {config.provider}/<MODEL> runs one prompt with no tools, so it cannot run "
                          f"the agentic arm(s) {', '.join(agentic)}: use an API provider for them")
