@@ -123,10 +123,11 @@ def test_command_checks_the_recorded_model(module, words, tmp_path, monkeypatch)
         seen.append((context, list(judges), roles, data))
         raise Stop
 
+    # Build the parser first so lazy command imports bind the real warning.
+    args = parse_args(argv)
     monkeypatch.setattr(importlib.import_module(module), "warn_recorded_self_judge", stop)
     if words == ("eval", "score", "ragas"):
         monkeypatch.setattr("dokimi.commands.evaluate.require_ragas", lambda: None)
-    args = parse_args(argv)
     with pytest.raises(Stop):
         args.func(args)
     assert seen[0][0] == " ".join(words)
