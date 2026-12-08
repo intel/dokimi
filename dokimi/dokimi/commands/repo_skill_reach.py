@@ -23,7 +23,7 @@ DEFAULT_BUDGET = 0.10  # USD per scenario, for a harness whose invoke passes {bu
 def cmd_repo_skill_reach(args: argparse.Namespace) -> None:
     """Skill-discovery probe: which skills one harness/version/model lists, from a fixture catalogue."""
     apply_preflight_flag(args)
-    from dokimi.repos.harness_profile import ConfigDirError, ProfileError, load_profile
+    from dokimi.repos.harness_profile import ProfileError, load_profile
     from dokimi.repos.login_carry import LoginError, with_login
     from dokimi.repos.sign_in import NotSignedIn
     from dokimi.repos.reach import ReachError
@@ -72,7 +72,7 @@ def cmd_repo_skill_reach(args: argparse.Namespace) -> None:
             max_turns=args.max_turns, budget_usd=budget, timeout_s=args.timeout, keep=args.keep,
         )
         path = save_skill_reach(payload, out_dir)
-    except (NotSignedIn, ConfigDirError) as exc:  # a missing credential, or a --work-dir the config files cannot hold: exit 2
+    except NotSignedIn as exc:  # the sign-in preflight: a missing credential, exit 2, no scenario run
         raise InputError(str(exc)) from exc
     except (ProfileError, SkillReachError, ReachError, OSError) as exc:
         print(f"✗ {exc}", file=sys.stderr)

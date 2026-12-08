@@ -174,7 +174,7 @@ def cmd_repo_reach(args: argparse.Namespace, open_tree: Callable, load_manifest:
     """L1 reach probe: which guidance files one harness/version/model loads."""
     apply_preflight_flag(args)
     from dokimi.repos import RepoSource, SourceError
-    from dokimi.repos.harness_profile import ConfigDirError, ProfileError, load_profile
+    from dokimi.repos.harness_profile import ProfileError, load_profile
     from dokimi.repos.login_carry import LoginError, with_login
     from dokimi.repos.sign_in import NotSignedIn
     from dokimi.repos.reach import ReachError, check_flags, check_kinds, check_shadow, run_reach, save_reach
@@ -205,7 +205,7 @@ def cmd_repo_reach(args: argparse.Namespace, open_tree: Callable, load_manifest:
             only=only, salt=args.salt, max_turns=args.max_turns, budget_usd=args.budget,
             timeout_s=args.timeout, keep=args.keep, dry_run=args.dry_run,
         )
-    except (NotSignedIn, ConfigDirError) as exc:  # a missing credential, or a --work-dir the config files cannot hold: exit 2
+    except NotSignedIn as exc:  # the sign-in preflight: a missing credential, exit 2, no scenario run
         raise InputError(str(exc)) from exc
     except (SourceError, ProfileError, ReachError) as exc:  # ProfileError: --bin cannot run its version command
         print(f"✗ {exc}", file=sys.stderr)

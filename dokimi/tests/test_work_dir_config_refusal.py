@@ -18,6 +18,7 @@ from pathlib import Path
 
 import pytest
 
+from dokimi.files import InputError
 from dokimi.repos.harness_profile import ConfigDirError, ProfileError, load_profile
 from dokimi.repos.sign_in import SKIP_ENV
 
@@ -132,7 +133,7 @@ def test_write_config_names_the_file_and_the_placeholder_and_leaves_no_file(tmp_
     config = tmp_path / "cfg"
     with pytest.raises(ConfigDirError) as raised:
         profile.write_config(config, {"config_dir": "/w\udcff/cfg", "support_dir": "/support"})
-    assert isinstance(raised.value, ProfileError)
+    assert isinstance(raised.value, InputError) and not isinstance(raised.value, ProfileError)
     assert str(raised.value) == (f"{profile.path}: config_files/x.json holds {{config_dir}}, '/w\\udcff/cfg', {ADVICE}")
     assert list(config.iterdir()) == []  # no empty file where the write began
 

@@ -26,6 +26,7 @@ import yaml
 
 from dokimi import process
 from dokimi.artifacts import schema_errors
+from dokimi.files import InputError
 from dokimi.process_io import joined_pairs
 from dokimi.repos.login_carry import copy_login, isolation, login_env_names
 
@@ -41,8 +42,11 @@ class ProfileError(ValueError):
     """A harness profile that cannot be loaded or used."""
 
 
-class ConfigDirError(ProfileError):
-    """A config file would hold a directory name that is not UTF-8: a usage error, refused before any spend."""
+class ConfigDirError(InputError):
+    """A config file would hold a directory name that is not UTF-8: a usage error, refused before any spend.
+
+    An ``InputError``, not a ``ProfileError``: ``repo reach`` and ``repo skill-reach`` let it reach the CLI,
+    which prints the message and exits 2, while a ``ProfileError`` they catch ends as exit 1."""
 
 
 @dataclass(frozen=True)
