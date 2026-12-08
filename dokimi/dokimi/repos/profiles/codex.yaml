@@ -55,6 +55,7 @@ guidance:
   names: [AGENTS.md, AGENTS.override.md]
   resolution: codex-home + git-root-to-cwd + lazy-by-shell-read
   imports: null
+  max_bytes: 32768  # project_doc_max_bytes, its default (32 KiB): a larger AGENTS.md is cut
   notes: >-
     Documented for codex-cli 0.160: one AGENTS.override.md or AGENTS.md per
     directory from the git root down to the working directory, joined root
