@@ -209,7 +209,9 @@ python cli.py tasks run \
   --out results/oracle.json
 ```
 
-Expect `passed: 1` / `pass_rate: 1.0` in the summary. Add `docker-null` to the
+Expect `passed: 1` / `pass_rate: 1.0` in the summary. `--json` prints one
+`cli_output.v1` document with the run's output under `data`; an incomplete run or a
+failed null check is status `failed`, exit 1. Add `docker-null` to the
 same run (`--harness docker-oracle,docker-null`) for the null check: the
 untouched start must fail the tests, or the tests check nothing. The run exits 1
 and names each task that fails it. A pytest error at setup or collection
