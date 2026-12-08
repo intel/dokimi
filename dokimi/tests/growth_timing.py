@@ -13,9 +13,9 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-FACTOR = 16  # the larger size over the smaller: a 4x margin each side of the limit
+FACTOR = 16  # the larger size over the smaller: a 4x margin each side of GROWTH_LIMIT
 GROWTH_LIMIT = 64  # CPU time at 16n over that at n: about 16 for linear work, 256 for quadratic
-ATTEMPTS = 3  # a ratio at or above GROWTH_LIMIT is measured again, this many times in all (#1007)
+ATTEMPTS = 3  # a ratio at or above the caller's limit (GROWTH_LIMIT by default) is measured again, this many times in all (#1007)
 STEPS = 20  # a sample spans at least this many clock steps, so one step is at most 5% of it
 
 
