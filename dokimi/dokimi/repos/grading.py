@@ -193,7 +193,9 @@ def run_entry(ctx: EvalContext, kind: str, task: Task, run_dir: Path, network: s
     builtin = builtin_name(task.raw.get("grader"))
     if builtin == "mutation" and (run_dir / "workspace").is_symlink():
         raise ContainerError("mutation workspace is a symbolic link")
+    ran: list[ContainerResult] = []  # the grade, for a restore failure after it
     with ExitStack() as stack:
+        stack.push(lambda _type, exc, _tb: _grade_failed_first(ran, exc))
         argv, extra = (_builtin_entry(ctx, kind, task, builtin, stack) if builtin is not None
                        else _repo_entry(ctx, kind, task))
         home = run_dir / GRADE_HOME
@@ -215,12 +217,19 @@ def run_entry(ctx: EvalContext, kind: str, task: Task, run_dir: Path, network: s
             _apply_reference(task, run_dir)
         spec = ContainerSpec(image=ctx.image, argv=argv, workdir=WORKSPACE, mounts=mounts + extra + ctx.cache_mounts(),
                              env=ctx.grade_env(task), network=network, name=name, survives_halt=kind == "grade")
-        result = ctx.runner.run(spec, stdout=run_dir / f"{kind}.log", stderr=run_dir / f"{kind}.err",
-                                timeout_s=ctx.entry_timeout_s)
+        ran.append(result := ctx.runner.run(spec, stdout=run_dir / f"{kind}.log", stderr=run_dir / f"{kind}.err",
+                                            timeout_s=ctx.entry_timeout_s))
     if builtin is not None and result.returncode == _NOT_FOUND_EXIT and _python3_not_found_in_stderr(run_dir, kind):
         raise ContainerError(f"{task.raw['grader']} runs on the image's python3, and the image has none on PATH "
                              f"(`{kind}` exited {_NOT_FOUND_EXIT}; see {run_dir / f'{kind}.err'})")
     return result
+
+
+def _grade_failed_first(ran: list[ContainerResult], exc: BaseException | None) -> None:
+    if isinstance(exc, ContainerError) and ran and not ran[0].ok:  # contract: the grading error comes first
+        failure = ContainerError(_run_reasons(ran[0], None)[0])
+        failure.add_note(str(exc))
+        raise failure from exc
 
 
 def _repo_entry(ctx: EvalContext, kind: str, task: Task) -> tuple[list[str], list[Mount]]:

@@ -668,6 +668,31 @@ def test_check_records_a_restore_failure_and_the_grading_error(tmp_path, monkeyp
     assert json.loads((work / "check.json").read_text())["tasks"] == [result]
 
 
+@pytest.mark.parametrize("failed", [ContainerResult(returncode=3, timed_out=False, wall_s=0),
+                                    ContainerResult(returncode=-9, timed_out=True, wall_s=0)])
+def test_a_failed_grade_is_reported_before_the_restore_failure(tmp_path, monkeypatch, failed):
+    breaks = "import shutil; shutil.rmtree('tests'); open('tests', 'w').write('not a directory')"
+    task = _hidden_task(tmp_path, hidden_files=["tests/test_a.py"], commands=[{"argv": [PY, "-c", breaks]}])
+    rd = _agent_run(tmp_path, {"tests/test_a.py": "agent's own\n"})
+    (rd / "task.json").write_text(json.dumps(task.raw))
+    runner = FakeRunner()
+    real_run = runner.run
+
+    def grade(spec, **kwargs):
+        real_run(spec, **kwargs)  # the grader runs, and its container then fails
+        return failed
+
+    monkeypatch.setattr(runner, "run", grade)
+
+    with pytest.raises(ContainerError) as error:
+        run_entry(_ctx(tmp_path, runner), "grade", task, rd, "none")
+
+    assert str(error.value) == ("grade timed out" if failed.timed_out else "grade exited 3")
+    note, = error.value.__notes__
+    backup, = tmp_path.glob("dokimi-hidden-*")
+    assert note.startswith(f"cannot restore hidden files (saved originals under {backup})")
+
+
 def test_a_regrade_of_the_same_run_gives_the_same_verdict_and_leaves_the_same_tree(tmp_path):
     task = _hidden_task(tmp_path, hidden_files=["tests/test_a.py"], regression=[
         {"name": "reg", "argv": [PY, "-c", "import sys; sys.exit(0)"]}])
