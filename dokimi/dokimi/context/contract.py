@@ -75,9 +75,18 @@ def _names(value: Any, where: str) -> tuple[str, ...]:
 
 def _pattern(value: Any, where: str) -> str:
     """A regex, or a list of them as one alternation; anything else (a number, a mapping) is refused,
-    so that `[pytest, tox]` is not read as the character class `['pytest', 'tox']`."""
+    so that `[pytest, tox]` is not read as the character class `['pytest', 'tox']`. Each element must be a regex
+    on its own: joined, `a)|(?:b` would compile as two groups and pass. So a list element cannot refer to a group
+    of another element (`["(a)", "\\1"]`), though the joined pattern compiled before."""
     if isinstance(value, list) and value:
-        return "|".join(f"(?:{p})" for p in _names(value, where))
+        parts = []
+        for p in _names(value, where):
+            try:
+                compile_user_regex(p)
+            except ValueError as exc:
+                raise ValueError(f"{where}: element {p!r}: bad regex ({exc})") from exc
+            parts.append(f"(?:{p})")
+        return "|".join(parts)
     if isinstance(value, str):
         return value
     raise ValueError(f"{where} wants a regex or a list of regexes, got {value!r}")

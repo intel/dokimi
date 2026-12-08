@@ -7,13 +7,13 @@ from __future__ import annotations
 
 import os
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
 
 from dokimi.repos import RepoSource, open_source
 from dokimi.repos.source_errors import SourceArgumentError
+from tests.cli_inprocess import run_main
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -41,8 +41,7 @@ def _plain_dir(tmp_path: Path) -> Path:
 def _check(d: Path, *extra: str) -> subprocess.CompletedProcess[str]:
     d.chmod(0o444)
     try:
-        return subprocess.run([sys.executable, str(ROOT / "cli.py"), "eval", "check", str(d), "--schema-only", *extra],
-                              capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=ROOT)
+        return run_main(["eval", "check", str(d), "--schema-only", *extra], cwd=ROOT)
     finally:
         d.chmod(0o755)
 

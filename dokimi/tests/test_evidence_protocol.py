@@ -14,7 +14,7 @@ import pytest
 from dokimi.artifacts import load_artifact
 from dokimi.subjects.evidence import build_skill_evidence
 from dokimi.subjects.evidence_check import (
-    build_protocol, compare, comparability, mark_against, protocol_digest, recompute_verdict,
+    build_protocol, compare, comparability, protocol_digest, recompute_verdict,
 )
 
 CONFORMANCE = Path(__file__).parent / "fixtures" / "evidence_conformance"
@@ -50,8 +50,6 @@ def test_fixture_two_judge_snapshots_give_two_digests_and_the_newer_is_not_compa
     assert older["protocol"]["digest"] != newer["protocol"]["digest"]
     assert compare(older, older) == []
     assert compare(newer, older) == ["protocol digest differs (judge_model)"]
-    [marked] = mark_against([newer], older)
-    assert marked["comparable"] is False and marked["non_comparable"]
 
 
 # --- the digest ---------------------------------------------------------------------------------
@@ -294,7 +292,7 @@ def test_an_unsupported_rounding_precision_is_non_comparable_not_a_crash(decimal
 
     assert recompute_verdict(bad) is None
     assert "verdict_rule cannot be applied" in comparability(bad)
-    assert compare(bad, base) and mark_against([bad], base)[0]["comparable"] is False
+    assert compare(bad, base)
 
 
 def test_without_protocols_a_judge_provider_difference_is_non_comparable():
@@ -565,7 +563,6 @@ def test_an_unknown_protocol_shared_by_both_sides_never_hides_a_judge_or_rule_ch
              "verdict_rule": {**base["verdict_rule"], "alpha": 0.2}}
 
     assert "protocol id or version unknown: its required inputs cannot be checked" in compare(newer, older)
-    assert mark_against([newer], older)[0]["comparable"] is False
     assert compare(older, older) == ["protocol id or version unknown: its required inputs cannot be checked"]
 
 

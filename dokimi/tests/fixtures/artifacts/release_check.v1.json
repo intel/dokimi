@@ -1,0 +1,44 @@
+{
+  "schema_version": "release_check.v1",
+  "product": "example",
+  "profile": "host Linux",
+  "items": [
+    {
+      "action": 1,
+      "item": "install and quickstart as pasted",
+      "status": "PASS"
+    },
+    {
+      "action": 2,
+      "item": "retirement list",
+      "status": "PASS",
+      "reason": "no retirements declared"
+    },
+    {
+      "action": 3,
+      "item": "pypi",
+      "status": "PASS"
+    },
+    {
+      "action": 4,
+      "item": "quickstart",
+      "status": "PASS"
+    },
+    {
+      "action": 4,
+      "item": "llms.txt",
+      "status": "PASS"
+    },
+    {
+      "action": 4,
+      "item": "llms-full.txt",
+      "status": "PASS"
+    }
+  ],
+  "actions": {
+    "1": "PASS",
+    "2": "PASS",
+    "3": "PASS",
+    "4": "PASS"
+  }
+}

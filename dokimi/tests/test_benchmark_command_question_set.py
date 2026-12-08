@@ -161,8 +161,8 @@ def test_questions_root_reaches_the_pipeline(monkeypatch, tmp_path):
     seen: dict[str, object] = {}
 
     class FakePipeline:
-        def __init__(self, **kwargs):
-            seen.update(kwargs)
+        def __init__(self, settings):
+            seen.update(vars(settings))
 
         def run(self, concurrency=5):
             return {}

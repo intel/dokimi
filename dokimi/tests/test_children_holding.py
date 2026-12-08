@@ -28,8 +28,8 @@ def test_a_dangling_or_looping_leaf_link_is_a_hit_like_the_glob_found_it(tmp_pat
     (tmp_path / "dir" / "result.json").mkdir()
     assert _names(tmp_path, children_holding(tmp_path, "*", "result.json")) == [
         "dangling/result.json", "dir/result.json", "file/result.json", "loop/result.json"]
-    assert _names(tmp_path, children_holding(tmp_path, "*", "result.json")) == sorted(
-        str(p.relative_to(tmp_path)) for p in tmp_path.glob("*/result.json"))
+    # Path.glob leaves a dangling or looping link out on some Pythons, so it is checked only for what it finds
+    assert set(_names(tmp_path, tmp_path.glob("*/result.json"))) <= set(_names(tmp_path, children_holding(tmp_path, "*", "result.json")))
 
 
 def test_an_absent_name_a_child_that_is_no_directory_and_a_missing_root_are_no_hit(tmp_path):

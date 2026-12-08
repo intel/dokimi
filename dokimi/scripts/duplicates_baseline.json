@@ -7,7 +7,6 @@
     "a2801d27c7b0": {"count": 2, "rationale": "pre-existing when the gate was introduced", "where": ["dokimi/eval/ragas_eval.py"]},
     "b120773b627e": {"count": 2, "rationale": "pre-existing when the gate was introduced", "where": ["dokimi/commands/repo_run.py"]},
     "e00d5aa50148": {"count": 2, "rationale": "pre-existing when the gate was introduced", "where": ["dokimi/repos/reach.py", "dokimi/repos/skill_reach.py"]},
-    "e1ae802e7aec": {"count": 2, "rationale": "pre-existing when the gate was introduced", "where": ["dokimi/eval_coverage.py", "dokimi/skill_coverage.py"]},
     "fcc318c1e962": {"count": 2, "rationale": "pre-existing when the gate was introduced", "where": ["dokimi/commands/redteam.py", "dokimi/commands/skill_coverage.py"]}
   }
 }
