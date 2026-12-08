@@ -208,3 +208,35 @@ def test_test_only_code_counts_a_use_inside_an_f_string(tmp_path):
     _only_tree(tmp_path)
     _write(tmp_path / "dokimi" / "dokimi" / "n.py", 'def show():\n    return f"{helper()}"\n')
     assert only.find(tmp_path) == []
+
+
+@pytest.mark.parametrize("src, expected", [
+    # a class body runs inside the try
+    ("try:\n    class C:\n        v = json.loads(s)\nexcept ValueError:\n    pass\n", [3]),
+    ("try:\n    class C:\n        try:\n            v = json.loads(s)\n        except ValueError:\n            pass\n"
+     "except RecursionError:\n    pass\n", []),
+    # a decorator or default runs where the def is
+    ("try:\n    @deco(json.loads(s))\n    def f(x=json.loads(t)):\n        pass\nexcept ValueError:\n    pass\n", [2, 3]),
+    ("try:\n    f = lambda: json.loads(s)\nexcept ValueError:\n    pass\n", []),
+])
+def test_deep_parse_follows_where_code_runs(tmp_path, src, expected):
+    assert deep.sites(_write(tmp_path / "m.py", src)) == expected
+
+
+def test_test_only_code_skips_qualified_registry_decorator_calls(tmp_path):
+    _write(tmp_path / "dokimi" / "dokimi" / "m.py", "@plugin.register('h')\ndef handler():\n    return 1\n")
+    _write(tmp_path / "dokimi" / "tests" / "test_m.py", "from dokimi.m import handler\nhandler()\n")
+    assert only.find(tmp_path) == []
+
+
+def test_deleting_a_baseline_the_base_branch_has_fails(tmp_path, monkeypatch, capsys):
+    _git(tmp_path, "init", "-q", "-b", "main")
+    base = tmp_path / "b.json"
+    base.write_text("{}\n")
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, "commit", "-qm", "base")
+    _git(tmp_path, "checkout", "-qb", "topic")
+    base.unlink()
+    monkeypatch.setenv("DOKIMI_RATCHET_BASE", "main")
+    assert rc.ratchet_main("x", lambda _r: {}, lambda *a: None, ["--baseline", str(base)]) == 1
+    assert "deletes it" in capsys.readouterr().out

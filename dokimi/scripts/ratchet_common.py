@@ -8,7 +8,8 @@ entries and never raises or adds one, and the check fails when a file's count is
 
 The baseline in the checkout is the candidate's own copy, so the check also compares it with the baseline
 at the commit the branch forked from (``base_ref()``): an entry added or raised there fails, and a new site
-needs its in-line waiver instead. The comparison is skipped when git, the ref or the file there is missing.
+needs its in-line waiver instead, and deleting a baseline the base branch has fails too (an exhausted ratchet
+keeps an empty file). The comparison is skipped when git or the ref is missing, or the base has no baseline yet.
 """
 from __future__ import annotations
 
@@ -54,6 +55,22 @@ def grown_past_base(current: Mapping[str, int], base: Mapping[str, int]) -> list
     return out
 
 
+def against_base(baseline: Path, current: Mapping[str, int]) -> bool:
+    """Print and return False when this branch deleted, added to or raised ``baseline`` against the base."""
+    old = base_text(baseline)
+    if old is None:
+        return True
+    if not baseline.exists():
+        print(f"::error file={baseline.name}::the baseline exists on the base branch and this branch deletes "
+              f"it. Keep the file, even when it is empty ({{}}), so a later baseline cannot start over.")
+        return False
+    grown = grown_past_base(current, json.loads(old))
+    for line in grown:
+        print(f"::error file={baseline.name}::{line}. The baseline may only shrink: fix the new site "
+              f"(or use this check's in-line waiver, where it has one) instead of raising its entry.")
+    return not grown
+
+
 def ratchet_main(
     baseline_name: str,
     scan: Callable[[Path], Mapping[str, Sequence]],
@@ -88,10 +105,6 @@ def ratchet_main(
         if len(hits) > base.get(file, 0):
             failed = True
             report(file, hits, len(hits), base.get(file, 0))
-    old = base_text(args.baseline)
-    if old is not None:
-        for line in grown_past_base(base, json.loads(old)):
-            failed = True
-            print(f"::error file={args.baseline.name}::{line}. The baseline may only shrink: fix the new site "
-                  f"(or use this check's in-line waiver, where it has one) instead of raising its entry.")
+    if not against_base(args.baseline, base):
+        failed = True
     return 1 if failed else 0

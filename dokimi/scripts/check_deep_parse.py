@@ -57,7 +57,8 @@ def sites(path: Path) -> list[int]:
     """Parse calls inside at least one ``try`` body where no enclosing ``try`` catches RecursionError.
 
     Only the ``try`` bodies between the call and its function count: an inner handler protects the call
-    even when an outer one does not, and a ``try`` around a ``def`` does not protect the call at run time."""
+    even when an outer one does not, and a ``try`` around a ``def`` does not protect its body at run time
+    (it does protect the def's decorators and defaults, and a class body)."""
     text = path.read_text(encoding="utf-8")
     lines = text.splitlines()
     found: set[int] = set()
@@ -66,8 +67,16 @@ def sites(path: Path) -> list[int]:
         if isinstance(node, ast.Call) and _call_name(node) in PARSERS and in_try and not protected \
                 and not WAIVER.search(lines[node.lineno - 1]):
             found.add(node.lineno)
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
-            in_try, protected = False, False
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            # decorators, defaults and annotations run where the def is; only the body runs later, outside
+            # this try. A class body runs where the class statement is, so it keeps the context.
+            body = node.body if isinstance(node.body, list) else [node.body]
+            for child in ast.iter_child_nodes(node):
+                if child in body:
+                    visit(child, False, False)
+                else:
+                    visit(child, in_try, protected)
+            return
         if isinstance(node, (ast.Try, ast.TryStar)):
             inner = protected or _catches_recursion(node)
             for stmt in node.body:

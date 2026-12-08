@@ -86,7 +86,8 @@ def _definitions(root: Path) -> tuple[dict[str, list[tuple[str, int]]], set[str]
 
 def _decorators(node: ast.FunctionDef | ast.AsyncFunctionDef) -> set[str]:
     decos = {d.id if isinstance(d, ast.Name) else d.attr if isinstance(d, ast.Attribute) else "" for d in node.decorator_list}
-    return decos | {d.func.id for d in node.decorator_list if isinstance(d, ast.Call) and isinstance(d.func, ast.Name)}
+    calls = [d.func for d in node.decorator_list if isinstance(d, ast.Call)]  # @register(...), @plugin.register(...)
+    return decos | {f.id if isinstance(f, ast.Name) else f.attr for f in calls if isinstance(f, (ast.Name, ast.Attribute))}
 
 
 def _doc_words(root: Path, skipped: set[Path]) -> set[str]:
@@ -158,11 +159,15 @@ def main(argv: list[str] | None = None) -> int:
         print(f"::error file={f},line={n}::{name}() is called only by tests. Delete it (and the tests that only "
               f"exercise it), or call it from production code; if it is an API, list it in the module's __all__.")
     old = base_text(args.baseline)
+    deleted = old is not None and not args.baseline.exists()
+    if deleted:
+        print(f"::error file={args.baseline.name}::the baseline exists on the base branch and this branch deletes "
+              f"it. Keep the file, even with only its header, so a later baseline cannot start over.")
     added = sorted(base_keys - {_key(b) for b in _entries(old)}) if old is not None else []
     for k in added:
         print(f"::error file={args.baseline.name}::{k}: added to the baseline. The baseline may only shrink: "
               f"delete the function or call it from production code instead.")
-    return 1 if new or added else 0
+    return 1 if new or added or deleted else 0
 
 
 if __name__ == "__main__":
