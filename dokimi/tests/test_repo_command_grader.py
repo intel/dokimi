@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -706,6 +707,23 @@ def test_a_hidden_file_is_restored_if_the_command_removes_its_parent(tmp_path):
     _run_commands(_ctx(tmp_path, FakeRunner()), task, rd, "none", [Mount(rd.resolve(), RUN_DIR)], None)
 
     assert _tree(rd / "workspace") == agent
+
+
+@pytest.mark.parametrize("target", ["../missing-target", "../dir"])
+def test_the_agents_own_link_at_a_hidden_path_is_back_after_the_grade(tmp_path, target):
+    check = "import os, sys; p = 'tests/test_a.py'; sys.exit(os.path.islink(p) or not os.path.isfile(p))"
+    task = _hidden_task(tmp_path, hidden_files=["tests/test_a.py"], commands=[{"argv": [PY, "-c", check]}])
+    rd = _agent_run(tmp_path, {})
+    (rd / "workspace/dir").mkdir()
+    link = rd / "workspace/tests/test_a.py"
+    link.parent.mkdir()
+    link.symlink_to(target)
+
+    _run_commands(_ctx(tmp_path, FakeRunner()), task, rd, "none", [Mount(rd.resolve(), RUN_DIR)], None)
+
+    record = json.loads((rd / command.RECORD).read_text())
+    assert record["problem"] is None and [e["rc"] for e in record["groups"]["commands"]] == [0]
+    assert link.is_symlink() and os.readlink(link) == target
 
 
 @pytest.mark.parametrize("agent", [{}, {"tests/test_a.py": "agent's own\n"}])
