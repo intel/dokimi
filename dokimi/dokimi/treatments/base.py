@@ -7,6 +7,8 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional
 
+import jsonschema
+
 
 class Tool(ABC):
     """A callable the agent may invoke during an agentic arm.
@@ -39,12 +41,37 @@ class Tool(ABC):
             },
         }
 
+    def telemetry_tools(self) -> List["Tool"]:
+        """The tools a run's usage is reported against; a wrapper tool lists the tools it runs."""
+        return [self]
+
+    def drain(self) -> Optional[Dict[str, Any]]:
+        """Records a call left for the loop: ``{"run": {...}, "inner": [...]}``, or None."""
+        return None
+
     def telemetry_metadata(self) -> Dict[str, Any]:
         """Return stable, non-secret metadata for usage/discoverability reports."""
         return {
             "name": self.name,
             "kind": getattr(self, "kind", "tool"),
         }
+
+
+def argument_problem(tool: Tool, args: Dict[str, Any]) -> Optional[str]:
+    """Return a problem string when ``args`` does not match the tool's schema.
+
+    ``{}`` parses, but handing it to a tool whose ``query`` is required runs the
+    same empty search the parse-failure path no longer does; ``{"query": 123}``
+    reaches the tool with a type it does not take. Keys the schema does not
+    list still pass, unless the schema sets ``additionalProperties``.
+    """
+    schema = tool.parameters
+    error = jsonschema.exceptions.best_match(
+        jsonschema.validators.validator_for(schema)(schema).iter_errors(args))
+    if error is None:
+        return None
+    where = "/".join(str(p) for p in error.absolute_path)
+    return f"{where}: {error.message}" if where else error.message
 
 
 @dataclass
@@ -109,6 +136,8 @@ class Treatment(ABC):
 
     #: Stable arm identifier used as the key in result/report tables.
     name: str = "treatment"
+    #: Whether ``prepare()`` supplies tools to the answerer.
+    offers_tools: bool = False
 
     @abstractmethod
     def prepare(
