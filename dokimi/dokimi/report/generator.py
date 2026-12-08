@@ -435,7 +435,7 @@ def _md_bottom_deltas(bottom_deltas: List[Dict]) -> List[str]:
 def _score_rows(items: List[Dict]) -> List[str]:
     """One row per question with its context-arm score."""
     return [
-        f"| {item['question_id']} | {fmt.fixed(item['score'])} | {item['question_text']}... |"
+        f"| {fmt.cell(item['question_id'])} | {fmt.fixed(item['score'])} | {fmt.cell(item['question_text'])}... |"
         for item in items
     ]
 
@@ -443,9 +443,9 @@ def _score_rows(items: List[Dict]) -> List[str]:
 def _delta_rows(items: List[Dict]) -> List[str]:
     """One row per question: its delta, the two arm scores and the question text."""
     return [
-        f"| {item['question_id']} | **{fmt.signed(item['delta'])}** | "
+        f"| {fmt.cell(item['question_id'])} | **{fmt.signed(item['delta'])}** | "
         f"{fmt.fixed(item['with_score'])} | {fmt.fixed(item['without_score'])} | "
-        f"{item['question_text']}... |"
+        f"{fmt.cell(item['question_text'])}... |"
         for item in items
     ]
 
@@ -483,7 +483,7 @@ def _md_sources(sources_summary: List[Dict]) -> List[str]:
 def _means_rows(entries: List[Dict], label_key: str) -> List[str]:
     """One row per group with its counts and arm means."""
     return [
-        f"| {entry[label_key]} | {_count_cell(entry)} | "
+        f"| {fmt.cell(entry[label_key])} | {_count_cell(entry)} | "
         f"{fmt.fixed(entry['with_avg'])} | {fmt.fixed(entry['without_avg'])} | "
         f"**{fmt.signed(entry['delta_avg'])}** |"
         for entry in entries
@@ -509,7 +509,7 @@ def _md_failures(failure_summary: Dict) -> List[str]:
         count = counts.get(label, 0)
         rate = fmt.percent(count / total_q) if total_q else "n/a"  # the pipeline may judge 0 answers
         desc = DIAGNOSIS_DESCRIPTIONS.get(label, "")
-        lines.append(f"| {display} | {count} | {rate} | {desc} |")
+        lines.append(f"| {fmt.cell(display)} | {count} | {rate} | {fmt.cell(desc)} |")
 
     # Detail table for failures (delta < 0)
     failures = failure_summary.get("failures", [])
@@ -531,8 +531,8 @@ def _md_failures(failure_summary: Dict) -> List[str]:
                 if k != "delta" and v is not None
             )
             lines.append(
-                f"| {e['question_id']} | **{fmt.signed(e.get('delta') or 0)}** "
-                f"| {display} | {ev_str} |"
+                f"| {fmt.cell(e['question_id'])} | **{fmt.signed(e.get('delta') or 0)}** "
+                f"| {fmt.cell(display)} | {fmt.cell(ev_str)} |"
             )
     return lines
 
