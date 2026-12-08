@@ -22,7 +22,14 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ratchet_common import ratchet_main  # noqa: E402 - scripts/ is not a package; the shared ratchet is imported by path
 
-SUPPRESSION = re.compile(r"#\s*(?:noqa\b(?::\s*[A-Z][A-Z0-9]*(?:\s*,\s*[A-Z][A-Z0-9]*)*)?|type:\s*ignore(?:\[[\w, -]+\])?|nosec\b)(.*)$")
+_CODES = r"[A-Z][A-Z0-9]*(?:\s*,\s*[A-Z][A-Z0-9]*)*"
+# one directive: line or file-level (``ruff:`` / ``flake8:``) noqa with its codes, type: ignore with its
+# codes, or nosec with its optional bandit test ids, so a code is never read as the reason
+DIRECTIVE = (r"(?:(?:ruff|flake8)\s*:\s*)?noqa\b(?:\s*:\s*" + _CODES + r")?"
+             r"|type:\s*ignore(?:\[[\w, -]+\])?"
+             r"|nosec\b(?:\s*:?\s*" + _CODES + r")?")
+SUPPRESSION = re.compile(r"#\s*(?:" + DIRECTIVE + r")(.*)$")
+OTHER_DIRECTIVE = re.compile(r"#\s*(?:" + DIRECTIVE + r")")
 REASON = re.compile(r"\S{3,}")
 SKIP = ("benchmarks/", "data/", "tests/fixtures/")
 
@@ -36,9 +43,10 @@ def bare(path: Path) -> list[int]:
         m = SUPPRESSION.match(tok.string)
         if not m:
             continue
-        rest = m.group(1).strip(" #-\u2014:;")
-        # a following second suppression (another noqa or type-ignore on the same line) is not a reason
-        if not REASON.search(re.sub(SUPPRESSION.pattern, "", rest)):
+        # a following second suppression (another noqa or type-ignore on the same line) is not a reason;
+        # it is removed while its ``#`` still marks it, before the separators are stripped
+        rest = OTHER_DIRECTIVE.sub("", m.group(1)).strip(" #-\u2014:;")
+        if not REASON.search(rest):
             out.append(tok.start[0])
     return out
 

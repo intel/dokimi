@@ -5,10 +5,10 @@
 ``json.loads`` and ``yaml.safe_load`` raise RecursionError (not a ValueError) on input nested past the
 interpreter's limit, so a reader whose ``try`` catches only ValueError / OSError / YAMLError ends in a traceback
 and exit 5 (#1645, merged #1650, open #1666, #1685; #1681 does the same for YAML). ``dokimi.files.read_json_input``
-already refuses it, and so would the proposed ``files.parse_json_text`` for text already read.
+already refuses it for a file; text already read needs its own ``except RecursionError``.
 
-Flags, in ``dokimi/dokimi/``, a ``try`` whose body calls ``json.load(s)`` or ``yaml.safe_load/load/full_load``
-and whose handlers name neither ``RecursionError`` nor ``BaseException``. A parse with no enclosing ``try``
+Flags, in ``dokimi/dokimi/``, a call of ``json.load(s)`` or ``yaml.safe_load/load/full_load`` inside a ``try``
+when no enclosing ``try`` (up to its function) has a handler naming ``RecursionError`` or ``BaseException``. A parse with no enclosing ``try``
 at all is not seen (known limit). Ratchet: a file's count may only shrink. An in-memory or trusted document
 (a cache, a model's reply) says so with ``# deep-ok: <reason>`` on the call's line.
 
@@ -49,21 +49,36 @@ def _handler_names(h: ast.ExceptHandler) -> set[str]:
     return out
 
 
+def _catches_recursion(t: ast.Try) -> bool:
+    return any({"RecursionError", "BaseException"} & _handler_names(h) for h in t.handlers)
+
+
 def sites(path: Path) -> list[int]:
+    """Parse calls inside at least one ``try`` body where no enclosing ``try`` catches RecursionError.
+
+    Only the ``try`` bodies between the call and its function count: an inner handler protects the call
+    even when an outer one does not, and a ``try`` around a ``def`` does not protect the call at run time."""
     text = path.read_text(encoding="utf-8")
     lines = text.splitlines()
-    tree = ast.parse(text)
     found: set[int] = set()
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Try):
-            continue
-        if any({"RecursionError", "BaseException"} & _handler_names(h) for h in node.handlers):
-            continue
-        for stmt in node.body:
-            for c in ast.walk(stmt):
-                if isinstance(c, ast.Call) and _call_name(c) in PARSERS:
-                    if not WAIVER.search(lines[c.lineno - 1]):
-                        found.add(c.lineno)
+
+    def visit(node: ast.AST, in_try: bool, protected: bool) -> None:
+        if isinstance(node, ast.Call) and _call_name(node) in PARSERS and in_try and not protected \
+                and not WAIVER.search(lines[node.lineno - 1]):
+            found.add(node.lineno)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+            in_try, protected = False, False
+        if isinstance(node, (ast.Try, ast.TryStar)):
+            inner = protected or _catches_recursion(node)
+            for stmt in node.body:
+                visit(stmt, True, inner)
+            for part in (*node.handlers, *node.orelse, *node.finalbody):
+                visit(part, in_try, protected)
+            return
+        for child in ast.iter_child_nodes(node):
+            visit(child, in_try, protected)
+
+    visit(ast.parse(text), False, False)
     return sorted(found)
 
 
@@ -84,9 +99,8 @@ def report(file: str, hits, count: int, baseline: int) -> None:
     for n in hits:
         print(f"::error file=dokimi/{file},line={n}::JSON/YAML parse whose try does not catch RecursionError "
               f"({count} in this file, baseline {baseline}). Read the file with "
-              f"dokimi.files.read_json_input(path), or parse text already read with "
-              f"dokimi.files.parse_json_text(text); add RecursionError to this handler only if the caller "
-              f"turns it into its own refusal.")
+              f"dokimi.files.read_json_input(path); for text already read, catch RecursionError next to the "
+              f"parse and turn it into this caller's own refusal, as it does for a malformed document.")
 
 
 if __name__ == "__main__":

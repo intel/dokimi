@@ -13,7 +13,7 @@ with a registry/route/fixture decorator, not named in its module's ``__all__``) 
 Name-based, so a same-named function elsewhere hides a candidate (undercounts); functions reached only through
 ``getattr``/entry points are excluded via ``__all__`` and text mentions.
 
-    python scripts/check_test_only_code.py [--baseline scripts/test_only_code_baseline.txt] [--update]
+    python scripts/check_test_only_code.py [--baseline scripts/test_only_code_baseline.txt] [--update | --init]
 """
 from __future__ import annotations
 
@@ -30,6 +30,8 @@ REPO_ROOT_DEFAULT = Path(__file__).resolve().parents[2]  # dokimi/scripts/ -> re
 PROD_DIRS = ("dokimi/dokimi", "dokimi/scripts", "ci", "actions", ".agent-eval")
 PROD_FILES = ("dokimi/cli.py",)
 TEXT_EXT = {".md", ".yaml", ".yml", ".toml", ".rst", ".txt", ".json", ".html"}
+BASELINE_NAME = "test_only_code_baseline.txt"
+HEADER = "# Copyright (C) 2026 Intel Corporation\n# SPDX-License-Identifier: Apache-2.0\n"
 REGISTRY_DECORATORS = {"register", "fixture", "hookimpl", "lru_cache", "cache", "route", "command", "overload",
                        "contextmanager", "singledispatch", "property"}
 
@@ -43,13 +45,19 @@ def _py_files(root: Path, dirs, files=()):
 
 def _names_in_code(path: Path) -> Counter:
     """Identifiers in code tokens only: a mention in a comment or docstring does not keep a function alive."""
+    text = path.read_text(encoding="utf-8", errors="replace")
     c: Counter = Counter()
     try:
-        for tok in tokenize.generate_tokens(io.StringIO(path.read_text(encoding="utf-8", errors="replace")).readline):
+        for tok in tokenize.generate_tokens(io.StringIO(text).readline):
             if tok.type == tokenize.NAME:
                 c[tok.string] += 1
+            elif tok.type == tokenize.STRING and re.match(r"[A-Za-z]*[fF]", tok.string):
+                # before 3.12 an f-string is one STRING token: count the names its fields use
+                c.update(re.findall(r"[A-Za-z_]\w*", tok.string))
     except (tokenize.TokenError, IndentationError, SyntaxError):
-        pass
+        # syntax newer than this interpreter (a 3.12 f-string on 3.11): count every word, so a use is never
+        # missed; a mention in a comment then keeps a function alive, which only undercounts candidates
+        return Counter(re.findall(r"[A-Za-z_]\w*", text))
     return c
 
 
@@ -57,11 +65,10 @@ def _words_in_text(path: Path) -> set[str]:
     return set(re.findall(r"[A-Za-z_]\w*", path.read_text(encoding="utf-8", errors="replace")))
 
 
-def find(root: Path) -> list[str]:
+def _definitions(root: Path) -> tuple[dict[str, list[tuple[str, int]]], set[str]]:
+    """Public, undecorated module-level functions of the package, and the names its ``__all__`` lists."""
     defs: dict[str, list[tuple[str, int]]] = defaultdict(list)
     exported: set[str] = set()
-    prod = _py_files(root, PROD_DIRS, PROD_FILES)
-    prod_names: dict[Path, Counter] = {p: _names_in_code(p) for p in prod}
     for p in sorted((root / "dokimi" / "dokimi").rglob("*.py")):
         try:
             tree = ast.parse(p.read_text(encoding="utf-8"))
@@ -71,60 +78,91 @@ def find(root: Path) -> list[str]:
         for node in tree.body:
             if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "__all__" for t in node.targets):
                 exported |= {e.value for e in ast.walk(node.value) if isinstance(e, ast.Constant) and isinstance(e.value, str)}
-            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                continue
-            name = node.name
-            if name.startswith("_"):
-                continue
-            decos = {d.id if isinstance(d, ast.Name) else d.attr if isinstance(d, ast.Attribute) else "" for d in node.decorator_list}
-            decos |= {d.func.id for d in node.decorator_list if isinstance(d, ast.Call) and isinstance(d.func, ast.Name)}
-            if decos & REGISTRY_DECORATORS:
-                continue
-            defs[name].append((rel, node.lineno))
-    tests = sorted((root / "dokimi" / "tests").rglob("*.py"))
-    test_names: Counter = Counter()
-    for p in tests:
-        test_names.update(_names_in_code(p))
-    doc_words: set[str] = set()
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and not node.name.startswith("_") \
+                    and not _decorators(node) & REGISTRY_DECORATORS:
+                defs[node.name].append((rel, node.lineno))
+    return defs, exported
+
+
+def _decorators(node: ast.FunctionDef | ast.AsyncFunctionDef) -> set[str]:
+    decos = {d.id if isinstance(d, ast.Name) else d.attr if isinstance(d, ast.Attribute) else "" for d in node.decorator_list}
+    return decos | {d.func.id for d in node.decorator_list if isinstance(d, ast.Call) and isinstance(d.func, ast.Name)}
+
+
+def _doc_words(root: Path, skipped: set[Path]) -> set[str]:
+    words: set[str] = set()
     for p in root.rglob("*"):
         if p.is_file() and p.suffix in TEXT_EXT and ".git" not in p.parts and "node_modules" not in p.parts \
-                and "changelog.d" not in p.parts and "research" not in p.parts:
-            doc_words |= _words_in_text(p)
+                and "changelog.d" not in p.parts and "research" not in p.parts and p.resolve() not in skipped:
+            words |= _words_in_text(p)
+    return words
 
+
+def find(root: Path, skip: tuple[Path, ...] = ()) -> list[str]:
+    """Candidates as ``file:line:name``. ``skip`` are files left out of the text search: the baseline lists
+    every recorded candidate's name, and would otherwise hide each of them as "documented"."""
+    skipped = {p.resolve() for p in skip} | {Path(__file__).with_name(BASELINE_NAME).resolve()}
+    defs, exported = _definitions(root)
+    prod_names = {p.relative_to(root).as_posix(): _names_in_code(p) for p in _py_files(root, PROD_DIRS, PROD_FILES)}
+    test_names: Counter = Counter()
+    for p in sorted((root / "dokimi" / "tests").rglob("*.py")):
+        test_names.update(_names_in_code(p))
+    doc_words = _doc_words(root, skipped)
     out = []
     for name, sites in defs.items():
         if name in exported or name in doc_words or test_names[name] == 0:
             continue
         defining = {s[0] for s in sites}
-        elsewhere = sum(c[name] for p, c in prod_names.items() if p.relative_to(root).as_posix() not in defining)
-        inside = sum(c[name] for p, c in prod_names.items() if p.relative_to(root).as_posix() in defining)
+        elsewhere = sum(c[name] for rel, c in prod_names.items() if rel not in defining)
+        inside = sum(c[name] for rel, c in prod_names.items() if rel in defining)
         if elsewhere == 0 and inside <= len(sites):  # only the def lines themselves
-            for rel, line in sites:
-                out.append(f"{rel}:{line}:{name}")
+            out += [f"{rel}:{line}:{name}" for rel, line in sites]
     return sorted(out)
 
 
+def _entries(text: str) -> set[str]:
+    return {line.split("#")[0].strip() for line in text.splitlines() if line.split("#")[0].strip()}
+
+
+def _key(s: str) -> str:
+    """``file:name``, so a moved line is not new."""
+    f, _, name = s.split(":")
+    return f"{f}:{name}"
+
+
 def main(argv: list[str] | None = None) -> int:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from ratchet_common import base_text
+
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", type=Path, default=REPO_ROOT_DEFAULT)
-    ap.add_argument("--baseline", type=Path, default=Path(__file__).with_name("test_only_code_baseline.txt"))
-    ap.add_argument("--update", action="store_true")
+    ap.add_argument("--baseline", type=Path, default=Path(__file__).with_name(BASELINE_NAME))
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--update", action="store_true", help="drop entries no longer found; never adds one")
+    mode.add_argument("--init", action="store_true", help="write the current candidates (no baseline file yet)")
     args = ap.parse_args(argv)
-    found = find(args.root)
-    base = set()
-    if args.baseline.exists():
-        base = {l.split("#")[0].strip() for l in args.baseline.read_text().splitlines() if l.split("#")[0].strip()}
-    key = lambda s: s.split(":")[0] + ":" + s.split(":")[2]  # file:name, so a moved line is not new
-    if args.update:
-        keep = [s for s in found if key(s) in {key(b) for b in base}] if base else found
-        args.baseline.write_text("".join(s + "\n" for s in sorted(keep)))
+    found = find(args.root, skip=(args.baseline,))
+    if args.init and args.baseline.exists():
+        ap.error(f"{args.baseline} exists; --init is only for a ratchet with no baseline yet, use --update")
+    if args.update and not args.baseline.exists():
+        ap.error(f"{args.baseline} does not exist; write the first one with --init")
+    base = _entries(args.baseline.read_text()) if args.baseline.exists() else set()
+    base_keys = {_key(b) for b in base}
+    if args.init or args.update:
+        keep = found if args.init else [s for s in found if _key(s) in base_keys]
+        args.baseline.write_text(HEADER + "".join(s + "\n" for s in sorted(keep)))
         return 0
-    new = [s for s in found if key(s) not in {key(b) for b in base}]
+    new = [s for s in found if _key(s) not in base_keys]
     for s in new:
         f, n, name = s.split(":")
         print(f"::error file={f},line={n}::{name}() is called only by tests. Delete it (and the tests that only "
               f"exercise it), or call it from production code; if it is an API, list it in the module's __all__.")
-    return 1 if new else 0
+    old = base_text(args.baseline)
+    added = sorted(base_keys - {_key(b) for b in _entries(old)}) if old is not None else []
+    for k in added:
+        print(f"::error file={args.baseline.name}::{k}: added to the baseline. The baseline may only shrink: "
+              f"delete the function or call it from production code instead.")
+    return 1 if new or added else 0
 
 
 if __name__ == "__main__":
