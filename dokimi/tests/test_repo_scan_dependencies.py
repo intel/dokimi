@@ -104,6 +104,17 @@ def test_a_string_where_a_list_of_requirements_belongs_is_not_read_letter_by_let
     assert claim["status"] == "unresolved" and claim["why"] == "tried n/x" and "dependency" not in claim
 
 
+def test_an_extra_that_names_the_project_itself_does_not_hide_its_stale_paths(tmp_path, capsys):
+    # contract: "the project's own `[project].name` is not a dependency"
+    pyproject = '[project]\nname = "My_Pkg"\n[project.optional-dependencies]\nall = ["my-pkg[cli]"]\ncli = ["click"]\n'
+    files = {"pyproject.toml": pyproject, "src/my_pkg/__init__.py": "", "src/my_pkg/core.py": "",
+             "AGENTS.md": "- `my_pkg/core.py`\n- `my_pkg/gone.py`\n- `click/x.py`\n"}
+    claims = by_claim(_claims(capsys, tmp_path, files, 'dependencies = "ignore"\n'))
+    assert claims["my_pkg/gone.py"]["status"] == "unresolved" and claims["my_pkg/gone.py"]["why"] == "tried my_pkg/gone.py"
+    assert "dependency" not in claims["my_pkg/gone.py"] and claims["my_pkg/core.py"]["status"] == "ok_suffix"
+    assert claims["click/x.py"]["status"] == "unresolved_ignored" and claims["click/x.py"]["dependency"]["name"] == "click"
+
+
 def test_no_pyproject_leaves_the_verdict(tmp_path, capsys):
     # contract: "a tree without `pyproject.toml` ... keeps the reason of any other unresolved path"
     claim = _one(capsys, tmp_path, None)

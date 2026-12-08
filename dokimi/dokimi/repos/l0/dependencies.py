@@ -60,6 +60,7 @@ def declared(text: str) -> dict[str, dict[str, str]]:
 
     Read from ``[project].dependencies``, then each list of ``[project.optional-dependencies]``, then
     ``[build-system].requires``. A file that is not TOML, nested too deep to parse, or a table of the wrong shape, declares nothing.
+    The project's own ``[project].name`` is never one of them.
     """
     try:
         data = tomllib.loads(text)
@@ -75,4 +76,5 @@ def declared(text: str) -> dict[str, dict[str, str]]:
     out: dict[str, dict[str, str]] = {}
     for name, table in found:
         out.setdefault(normalize(name), {"name": name, "source": PYPROJECT, "table": table})
+    out.pop(normalize(str(project.get("name", ""))), None)  # an extra such as `all = ["mypkg[cli]"]` names the project itself
     return out

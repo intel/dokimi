@@ -2124,7 +2124,8 @@ first part names no file or directory of the tree (at any base it is tried from)
 pyproject.toml ([project].dependencies), so this is likely a path in that package`; the claim carries
 `dependency` (`name` as the file writes it, `source`, `table`) in the report, only when set. The tables read are
 `[project].dependencies`, each list of `[project.optional-dependencies]` (`[project.optional-dependencies].<extra>`)
-and `[build-system].requires`, in that order, and the first that lists the name is the one named. The name of a
+and `[build-system].requires`, in that order, and the first that lists the name is the one named; the project's own
+`[project].name` is not a dependency (an extra such as `all = ["mypkg[cli]"]` names it). The name of a
 requirement is read as PEP 508 words it, before extras, a version, a marker or a url, and both names are compared as
 PEP 503 normalizes a project name (lower case, each run of `-`, `_` and `.` as one `-`). A `pyproject.toml` that is
 missing, unreadable, not TOML or of the wrong shape, and a requirement that is no name, are skipped, and the path keeps the
