@@ -20,7 +20,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from typing import Any, Iterable, Mapping
+from typing import Any, Mapping
 
 from dokimi.eval.judge_context import PROTOCOL_MIXED
 from dokimi.measure import as_float
@@ -56,7 +56,7 @@ def _normal(value: Any) -> Any:
 def canonical_json(value: Any) -> bytes:
     """Sorted keys, no whitespace, UTF-8, no NaN, integral floats as ints: the bytes the digest is over."""
     return json.dumps(_normal(value), sort_keys=True, separators=(",", ":"), ensure_ascii=False,
-                      allow_nan=False).encode("utf-8")
+                      allow_nan=False).encode("utf-8", errors="strict")
 
 
 def _encodable(value: Any) -> bool:
@@ -269,16 +269,6 @@ def _unresolved(protocol: Mapping[str, Any]) -> set[str]:
         listed |= set(REQUIRED_INPUTS) - set(_resolved(protocol))
     listed |= {key for key, value in _resolved(protocol).items() if value in (None, PROTOCOL_MIXED) or is_alias(value)}
     return listed
-
-
-def mark_against(results: Iterable[Mapping[str, Any]],
-                 reference: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """Copies of ``results``, each with ``comparable`` and ``non_comparable`` set against ``reference``."""
-    out = []
-    for result in results:
-        reasons = compare(result, reference)
-        out.append({**result, "comparable": not reasons, "non_comparable": reasons})
-    return out
 
 
 def _resolved(protocol: Mapping[str, Any]) -> Mapping[str, Any]:

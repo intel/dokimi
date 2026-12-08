@@ -820,6 +820,29 @@ def test_non_input_path_is_skipped_but_missing_input_on_same_line_remains(tmp_pa
     assert "'references/guide.md'" in finding.message
 
 
+@pytest.mark.parametrize("phrase", ["does not ship", "emits", "writes advisory", "write it to"])
+@pytest.mark.parametrize("wrap", ["\n", " \n  ", "\r\n", "\n> "], ids=["newline", "indented", "crlf", "quote"])
+def test_non_input_cue_reaches_a_path_wrapped_onto_the_next_line(tmp_path, phrase, wrap):
+    """A soft line break between the cue and its path is read as one line: wrapping the Markdown does not bring
+    back the ``path-missing`` the one-line form suppresses."""
+    from dokimi.external.bundle_paths import mask_non_input_paths
+
+    text = f"The runner {phrase}{wrap}`resources/plan.json`.\n"
+    masked = mask_non_input_paths(text)
+    assert "resources/plan.json" not in masked
+    assert len(masked) == len(text) and masked.count("\n") == text.count("\n")
+    review, _ = _review(tmp_path, f"The runner {phrase}\n`resources/plan.json`; read `references/guide.md`.\n")
+    [finding] = _path_findings(review)
+    assert "'references/guide.md'" in finding.message
+
+
+def test_non_input_cue_does_not_reach_past_a_blank_line(tmp_path):
+    """A blank line ends the paragraph, so a path after it is an input again."""
+    review, _ = _review(tmp_path, "The runner emits\n\n`resources/plan.json`.\n")
+    [finding] = _path_findings(review)
+    assert "'resources/plan.json'" in finding.message
+
+
 def test_missing_input_points_to_the_use_after_a_negated_mention(tmp_path):
     review, _ = _review(tmp_path, "This skill does not ship `scripts/run.py`.\nRun `scripts/run.py`.\n")
     [finding] = _path_findings(review)

@@ -40,6 +40,7 @@ from dokimi.skills.loader import VENDORED_DIR_NAMES
 
 from .js_bindings import js_bindings as _js_bindings
 from .lookalikes import fold, readings
+from .skill_folder import holds_skill_md
 from .unlisted import recorder
 
 DATA_FILE = Path(__file__).with_name("legacy_models.toml")
@@ -482,14 +483,6 @@ def _front_matter_found(text: str) -> list[tuple[str, str]]:
     return found
 
 
-def _holds_skill(folder: Path) -> bool:
-    """Whether ``folder`` holds another skill's ``SKILL.md``. A folder the walk cannot stat holds none."""
-    try:
-        return (folder / "SKILL.md").exists()
-    except OSError:  # e.g. EACCES on a folder without search permission: the walk must not stop on it
-        return False
-
-
 def _text_files(skill_dir: Path, unlisted: list[str] | None = None) -> list[Path]:
     """The text files under ``skill_dir``, in walk order; hidden folders, symlinks, non-regular files and
     oversize files are left out. A folder that cannot be listed is left out too, and added to *unlisted* (#1209)."""
@@ -499,7 +492,7 @@ def _text_files(skill_dir: Path, unlisted: list[str] | None = None) -> list[Path
         dirnames[:] = sorted(
             d
             for d in dirnames
-            if d not in VENDORED_DIR_NAMES and not d.startswith(".") and not _holds_skill(here / d)
+            if d not in VENDORED_DIR_NAMES and not d.startswith(".") and not holds_skill_md(here / d)
         )
         for name in sorted(filenames):
             path = Path(dirpath) / name

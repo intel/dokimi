@@ -6,14 +6,13 @@
 from __future__ import annotations
 
 import json
-import subprocess
-import sys
 
 import pytest
 
 from dokimi.memory import MemoryStoreError, read_claude_memory
 from dokimi.memory.lint import lint
 from tests import deep_yaml
+from tests.cli_inprocess import run_main
 
 
 def _entry(name: str, kind: str = "project", body: str = "fact") -> str:
@@ -148,8 +147,7 @@ def test_not_a_memory_dir(tmp_path):
 
 
 def _cli(*args):
-    return subprocess.run([sys.executable, "-m", "dokimi.cli", "memory", "lint", *args],
-                          capture_output=True, text=True, check=False)
+    return run_main(["memory", "lint", *args])
 
 
 def test_cli_exit_codes_and_json(mem):
@@ -182,6 +180,15 @@ def test_index_size_counts_crlf_bytes_on_disk(mem):
     on_disk = (mem / "MEMORY.md").stat().st_size
     assert lint(store, max_bytes=on_disk - 1)[0].rule == "index-over-limit"  # LF text is 2 bytes shorter
     assert lint(store, max_bytes=on_disk - 1)[0].message.startswith(f"2 lines / {on_disk} bytes")
+
+
+def test_index_size_without_the_file_counts_a_lone_surrogate_as_one_byte(mem):
+    store = read_claude_memory(mem)
+    store.index.text = "x\ud800\n"  # a "\ud800" escape of the text; the index file is gone from disk
+    (mem / "MEMORY.md").unlink()
+    found = lint(store, max_bytes=2)
+    assert [(f.rule, f.message.split(";")[0]) for f in found if f.rule == "index-over-limit"] == [
+        ("index-over-limit", "1 lines / 3 bytes")]  # `x`, `?`, newline
 
 
 def test_bom_alias_archive_and_date_false_positives(mem):

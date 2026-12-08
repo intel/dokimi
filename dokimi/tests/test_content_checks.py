@@ -960,7 +960,7 @@ def test_a_long_run_of_blank_braille_patterns_is_scanned_in_linear_time():
 
 
 @pytest.mark.parametrize(("name", "bound"), [
-    ("a.js", {6}), ("a.mjs", {6}), ("a.cjs", {6}), ("a.ts", {6}), ("a.tsx", {6}), ("a.py", set()),
+    *((f"a.{ext}", {6}) for ext in ("js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts")), ("a.py", set()),
 ])
 def test_only_a_declared_javascript_name_is_a_binding(name, bound):
     """A model-like name used but not declared, or written in a template string, is still a mention; only a JS or
@@ -981,7 +981,14 @@ def test_only_a_declared_javascript_name_is_a_binding(name, bound):
     ("const o1 = first.opacity;\nclient.create({o1: 1});\n", 1),
     ("const first = 1;\nconst second = o1;\n", 0),
     ("const f = () => { const o1 = 1; return o1; };\n", 2),
-], ids=["declarators", "destructured", "renamed-and-default", "array", "property", "key", "initializer-only", "nested"])
+    ("const {[o1]: value} = settings;\nconsume(o1);\n", 0),
+    ("const {a: [o1], [o3]: b} = settings;\nconsume(o1, o3);\n", 2),
+    ('const first = "x" in settings, o1 = first;\nconsume(o1);\n', 2),
+    ("const first = 1\n  + 2, o1 = first;\nconsume(o1);\n", 2),
+    ("for (const o1 of list) { consume(o1); }\n", 2),
+    ("for (const k in o1) {}\n", 0),
+], ids=["declarators", "destructured", "renamed-and-default", "array", "property", "key", "initializer-only", "nested",
+        "computed-key", "computed-key-and-nested-array", "in-initializer", "operator-continuation", "for-of", "for-in"])
 def test_javascript_binding_covers_declarators_and_not_properties(text, count):
     """Every declarator and destructured name is a variable and so are its uses; a property or key is a mention."""
     import re

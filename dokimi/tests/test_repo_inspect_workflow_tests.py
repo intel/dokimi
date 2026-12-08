@@ -104,6 +104,10 @@ def test_a_unittest_script_calls_unittest_main_under_the_main_guard(text, runs):
     ("uv run local_check.py", ("python", "unittest")),
     ("uv run", None), ("python", None), ("uv run python", None),  # no script
     ("uv run run_tests", None),  # a script is a .py file
+    ("uv run --frozen python -m unittest", ("python", "unittest")),  # options before the command are skipped
+    ("uv run --with x local_check.py", ("python", "unittest")), ("uv run --with=x -p 3.12 local_check.py", ("python", "unittest")),
+    ("uv run --directory sub local_check.py", None), ("uv run --project=sub local_check.py", None),  # another directory
+    ("uv run --frozen", None),
     ("python dist/generated/check.py", None),  # a generated file is not the project's runner
     ("node --test -h", None), ("node --test --version", None),
 ])
@@ -145,7 +149,7 @@ def test_a_node_test_module_of_each_script_kind_declares_the_runner(tmp_path, na
     """The evidence directory is the deepest project root that holds the module."""
     from dokimi.repos.environment import workflow_tests
     scan = _scan(tmp_path, {name: "const t = require('node:test');\n", "aaa/test_x.py": "import t from 'node:test'\n"})
-    assert list(workflow_tests.test_runners(scan, [".", "pkg", "zzzzzz"])) == [("node", name, "node:test", "pkg")]
+    assert list(workflow_tests.test_runners(scan, [".", "pkg", "zzzzzz"], frozenset())) == [("node", name, "node:test", "pkg")]
 
 
 def test_each_project_root_gets_its_own_standalone_test_check(tmp_path):
@@ -156,7 +160,7 @@ def test_each_project_root_gets_its_own_standalone_test_check(tmp_path):
                             "web-a/a.test.mjs": "import test from 'node:test'\n",
                             "web-b/b.test.mjs": "import test from 'node:test'\n"})
     roots = [".", "pkg-a", "pkg-b", "web-a", "web-b"]
-    assert list(workflow_tests.test_runners(scan, roots)) == [
+    assert list(workflow_tests.test_runners(scan, roots, frozenset())) == [
         ("python", "pkg-a/test_a.py", "unittest", "pkg-a"), ("python", "pkg-b/test_b.py", "unittest", "pkg-b"),
         ("node", "web-a/a.test.mjs", "node:test", "web-a"), ("node", "web-b/b.test.mjs", "node:test", "web-b")]
 
@@ -167,3 +171,38 @@ def test_a_workflow_with_an_impossible_date_is_skipped_not_fatal(tmp_path):
     scan = _scan(tmp_path, {".github/workflows/ci.yml":
                             "on: push\nenv: {RELEASE_DATE: 2026-02-30}\njobs:\n  t:\n    steps:\n      - run: node --test\n"})
     assert list(workflow_tests._workflow_runners(scan)) == []
+
+
+@pytest.mark.parametrize(("text", "runs"), [
+    ("const t = require('node:test');\n", True),
+    ("const t = require ( 'node:test' );\n", True),
+    ("obj.require('node:test');\n", False),
+    ("const client = { require: x => x };\nclient . require('node:test');\n", False),
+    ("client /* call */ .\n  require('node:test');\n", False),
+    ("client?. require('node:test');\n", False),
+], ids=["require", "spaced-require", "property", "spaced-property", "comment-between", "optional-chain"])
+def test_a_property_require_of_node_test_is_no_runner(text, runs):
+    """A property call is never Node's ``require``, whatever spaces or comments sit after the dot."""
+    from dokimi.repos.environment.workflow_tests import _node_test_script
+    assert _node_test_script(text) is runs
+
+
+def test_a_test_check_in_one_root_does_not_hide_another_roots_runner(tmp_path):
+    """§8.1: the fallback is decided per project root. A ``go.mod`` toolchain check in ``tools/`` keeps the root's
+    ``node --test`` workflow runner."""
+    workflow = {"jobs": {"check": {"steps": [{"run": "node --test"}]}}}
+    _repo(tmp_path, {".github/workflows/check.yml": json.dumps(workflow), "package.json": "{}",
+                     "a.test.js": "const test = require('node:test');\n", "tools/go.mod": "module tools\n"})
+    payload = inspect_repo(WorkTree(tmp_path))
+    tests = [(c["ecosystem"], c["name"], c["directory"]) for c in payload["checks"] if c["kind"] == "test"]
+    assert ("node", "node --test", ".") in tests and ("go", None, "tools") in tests
+
+
+def test_a_workflow_runner_for_one_root_leaves_another_roots_test_module(tmp_path):
+    from dokimi.repos.environment import workflow_tests
+    workflow = {"jobs": {"a": {"steps": [{"run": "python -m unittest", "working-directory": "py"}]}}}
+    scan = _scan(tmp_path, {".github/workflows/a.yml": json.dumps(workflow), "py/test_a.py": _MAIN,
+                            "js/a.test.js": "const test = require('node:test');\n"})
+    assert list(workflow_tests.test_runners(scan, [".", "js", "py"], frozenset())) == [
+        ("python", ".github/workflows/a.yml", "unittest", "py"), ("node", "js/a.test.js", "node:test", "js")]
+    assert list(workflow_tests.test_runners(scan, [".", "js", "py"], frozenset({"py", "js"}))) == []

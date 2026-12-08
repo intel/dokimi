@@ -6,10 +6,11 @@
 from __future__ import annotations
 
 import ast
-import itertools
 import re
 from collections.abc import Iterator, Sequence
 from typing import Callable
+
+from dokimi.brace_alternatives import MAX_DEPTH, expand as expand, over_cap as over_cap, pairs as _pairs
 
 _EXT = (r"h|hh|hpp|hxx|c|cc|cpp|cxx|cu|i|py|pyx|pxd|pyi|bzl|bazel|md|rst|txt|yml|yaml|json|toml|cfg|ini|"
         r"mk|cmake|in|sh|bat|ps1|ver|js|ts|go|rs|java")
@@ -19,29 +20,21 @@ _FLAT = re.compile(
     rf"^(?:\.{{0,2}}/)?(?:[\w.@\-*<>}}]|(?>\{{(?:[\w.@\-*,]*+\}})?))+(?:/[\w.@\-*<>{{}},]*)+$"
     rf"|^(?:[\w\-*.]|\{{[\w\-*.]*,[\w\-*.,]*\}})+\.(?:(?:{_EXT})|\{{(?:{_EXT})(?:,(?:{_EXT}))*\}})$"
     rf"|^\{{[\w\-*.]+\.(?:{_EXT})(?:,[\w\-*.]+\.(?:{_EXT}))+\}}$")  # a brace of complete filenames: `{{a.h,b.h}}`
-MAX_ALTERNATIVES = 16  # in total; a span with more is judged with each brace read as ``*``
-_MAX_DEPTH = 32  # braces inside braces; a span nested deeper is no brace expansion
-
-
-class _TooMany(Exception):
-    """More alternatives, or a deeper nesting, than a path claim is read with."""
-
-
-def _pairs(text: str) -> dict[int, int]:
-    """The index of each ``{`` that a ``}`` closes, to that ``}``; a brace with no partner is a plain character."""
-    open_at: list[int] = []
-    pairs: dict[int, int] = {}
-    for i, c in enumerate(text):
-        if c == "{":
-            open_at.append(i)
-        elif c == "}" and open_at:
-            pairs[open_at.pop()] = i
-    return pairs
+_MAX_DEPTH = MAX_DEPTH  # a span nested deeper is no brace expansion; a span with more than MAX_ALTERNATIVES is judged with each brace read as ``*``
 
 
 def pathlike(span: str) -> bool:
     """Whether ``span`` has the shape of a path claim, the braces inside a brace (``{src,{lib,include}}/a.h``) read as one level."""
     return _pathlike(span, 0)
+
+
+_PAIR = re.compile(r"^([A-Za-z_]\w*?)(?<!\d)(\d+)/(\d+)$")  # the stem ends in a non-digit, so a digit run is not retried at each of its digits
+
+
+def suffix_pair(span: str) -> tuple[str, str] | None:
+    """The two names ``NPY_INT32/64`` stands for (``NPY_INT32``, ``NPY_INT64``), or ``None`` for a span of another shape."""
+    m = _PAIR.match(span)
+    return None if m is None else (m[1] + m[2], m[1] + m[3])
 
 
 def _filenames(span: str, pairs: dict[int, int], level: int) -> bool:
@@ -90,71 +83,6 @@ def starred(path: str) -> str:
             out.append(path[i])
             i += 1
     return "".join(out)
-
-
-def expand(path: str) -> list[str] | None:
-    """The alternatives ``path`` spells with its comma braces (left to right, nested ones in place), or ``None``.
-
-    ``None`` when ``path`` has no comma brace, or would have more than :data:`MAX_ALTERNATIVES` alternatives.
-    """
-    pairs = _pairs(path)
-    try:
-        alts, has_comma = _sequence(path, pairs, 0, len(path), 0)
-    except _TooMany:
-        return None
-    return list(dict.fromkeys(alts)) if has_comma else None
-
-
-def over_cap(path: str) -> bool:
-    """Whether ``path`` has a comma brace that would spell more than :data:`MAX_ALTERNATIVES` alternatives."""
-    try:
-        _sequence(path, _pairs(path), 0, len(path), 0)
-    except _TooMany:
-        return True
-    return False
-
-
-def _sequence(text: str, pairs: dict[int, int], lo: int, hi: int, depth: int) -> tuple[list[str], bool]:
-    """The alternatives of ``text[lo:hi]``, and whether a brace in it has a comma; the count is checked before a string is built."""
-    if depth > _MAX_DEPTH:
-        raise _TooMany
-    parts: list[list[str]] = []  # a literal run, or the options of a brace, in order; joined once at the end
-    count, has_comma, i, run = 1, False, lo, lo
-    while i < hi:
-        if i not in pairs:
-            i += 1
-            continue
-        end = pairs[i]
-        options, comma = _group(text, pairs, i + 1, end, depth)
-        count *= len(options)
-        if count > MAX_ALTERNATIVES:
-            raise _TooMany
-        parts += [[text[run:i]], options]
-        has_comma, i = has_comma or comma, end + 1
-        run = i
-    parts.append([text[run:hi]])
-    return ["".join(p) for p in itertools.product(*parts)], has_comma
-
-
-def _group(text: str, pairs: dict[int, int], lo: int, hi: int, depth: int) -> tuple[list[str], bool]:
-    """The options of the brace around ``text[lo:hi]``: one per top-level comma, or the braced text as it is with none."""
-    cuts, i = [lo - 1], lo
-    while i < hi:
-        if text[i] == ",":
-            cuts.append(i)
-            if len(cuts) > MAX_ALTERNATIVES:
-                raise _TooMany
-        i = pairs[i] + 1 if i in pairs else i + 1
-    if len(cuts) == 1:
-        inner, comma = _sequence(text, pairs, lo, hi, depth + 1)
-        return [f"{{{x}}}" for x in inner], comma
-    cuts.append(hi)
-    options: list[str] = []
-    for a, b in zip(cuts, cuts[1:], strict=False):
-        options += _sequence(text, pairs, a + 1, b, depth + 1)[0]
-        if len(options) > MAX_ALTERNATIVES:
-            raise _TooMany
-    return options, True
 
 
 def judge(alts: list[str], resolve: Callable[[str], tuple[str, str] | None]) -> tuple[str, str] | None:
@@ -219,14 +147,26 @@ def defined_in(files: list[str], read: Callable[[str], str], node: str) -> tuple
     return "ok", f"defined in {', '.join(files)}"
 
 
+def _empty_glob(verdict: tuple[str, str, str]) -> bool:
+    """Whether the failed alternative holds a wildcard and failed because nothing in its existing directory matches it."""
+    alt, _, why = verdict
+    return any(c in alt for c in "*?[") and "/ exists but nothing in it matches " in why
+
+
 def combine(verdicts: list[tuple[str, str, str]]) -> tuple[str, str]:
     """One verdict for alternatives' ``(alternative, status, why)``.
 
     Every ``ok*`` gives the first one's status and reason. Otherwise the worst: the first ``fail``, else the first
-    that is not ``ok*``, with the alternative that failed named in the reason.
+    that is not ``ok*``, with the alternative that failed named in the reason. Except that wildcard alternatives
+    that match nothing in a directory that exists (``*.{yml,yaml}`` in a tree of ``.yml``) make ``unresolved``,
+    not ``fail``, when no other alternative fails and another is ``ok*``: every alternative is then named.
+    An ``unresolved`` alternative is no failure, so it does not stop that.
     """
     bad = [v for v in verdicts if not v[1].startswith("ok")]
     if not bad:
         return verdicts[0][1], verdicts[0][2]
+    failed = [v for v in bad if v[1] == "fail"]
+    if failed and len(bad) < len(verdicts) and all(_empty_glob(v) for v in failed):
+        return "unresolved", "; ".join(f"{alt}: {why}" for alt, _, why in verdicts)
     alt, status, why = next((v for v in bad if v[1] == "fail"), bad[0])
     return status, f"{alt}: {why}"

@@ -56,6 +56,26 @@ def _python_test(scan: Scan, words: list[str], uv_run: bool, directory: str) -> 
     return script in scan.file_set and not is_generated(script) and _unittest_script(scan.text(script))
 
 
+# The ``uv run`` options that take the next word as their value (``--with x``). An option that moves the
+# directory the command runs in (``--directory``, ``--project``) leaves the script unknown.
+_UV_VALUE_OPTIONS = frozenset({"--with", "--with-editable", "--with-requirements", "--python", "-p", "--group",
+                               "--extra", "--package", "--env-file", "--index", "--default-index", "--index-url",
+                               "--extra-index-url", "--find-links", "-f", "--only-group", "--no-group"})
+_UV_MOVING_OPTIONS = frozenset({"--directory", "--project"})
+
+
+def _after_uv_options(words: list[str]) -> list[str] | None:
+    """The command after the options of ``uv run`` (``uv run --frozen --with x python -m unittest``), or None when an
+    option moves the working directory."""
+    i = 0
+    while i < len(words) and words[i].startswith("-"):
+        option = words[i].split("=", 1)[0]
+        if option in _UV_MOVING_OPTIONS:
+            return None
+        i += 2 if option in _UV_VALUE_OPTIONS and "=" not in words[i] else 1
+    return words[i:]
+
+
 def _runner(scan: Scan, command: str, directory: str) -> tuple[str, str] | None:
     command = command.strip()
     if not _WORDS.fullmatch(command):
@@ -65,7 +85,10 @@ def _runner(scan: Scan, command: str, directory: str) -> tuple[str, str] | None:
         return None
     uv_run = words[:2] == ["uv", "run"]
     if uv_run:
-        words = words[2:]
+        command_words = _after_uv_options(words[2:])
+        if command_words is None:
+            return None
+        words = command_words
     if words[:2] == ["node", "--test"]:
         return "node", "node --test"
     return ("python", "unittest") if _python_test(scan, words, uv_run, directory) else None
@@ -121,13 +144,20 @@ def _node_test_script(text: str) -> bool:
     if "node:test" not in text:
         return False
     from pygments.lexers.javascript import JavascriptLexer
-    from pygments.token import Keyword, Name
+    from pygments.token import Comment, Keyword, Name, Text
 
-    # Only a real import/require token qualifies. A quoted example, template string or comment cannot declare a runner.
-    # mutation-ok[drop-clause]: a string or comment token holding just the bare word is never followed by the import
-    return any(value in ("import", "require") and (token in Keyword or token in Name)
-               and _NODE_TEST_IMPORT.match(text, offset) is not None
-               for offset, token, value in JavascriptLexer().get_tokens_unprocessed(text))
+    # Only a real import/require token qualifies. A quoted example, template string or comment cannot declare a runner,
+    # and neither can a property call (``client . require(...)``): the token before it, past spaces and comments, is a dot.
+    previous = ""
+    for offset, token, value in JavascriptLexer().get_tokens_unprocessed(text):
+        if token in Comment or token in Text:
+            continue
+        # mutation-ok[drop-clause]: a string or comment token holding just the bare word is never followed by the import
+        if value in ("import", "require") and (token in Keyword or token in Name) and previous not in (".", "?.") \
+                and _NODE_TEST_IMPORT.match(text, offset) is not None:
+            return True
+        previous = value
+    return False
 
 
 def _first_test(scan: Scan, paths: list[str], uses_runner: Callable[[str], bool]) -> str | None:
@@ -141,15 +171,22 @@ def _first_test(scan: Scan, paths: list[str], uses_runner: Callable[[str], bool]
     return None
 
 
-def test_runners(scan: Scan, roots: list[str]) -> Iterator[tuple[str, str, str, str]]:
-    workflows = list(_workflow_runners(scan))
-    if workflows:
-        yield from workflows
-        return
+def test_runners(scan: Scan, roots: list[str], covered: frozenset[str]) -> Iterator[tuple[str, str, str, str]]:
+    """The test runners of the project roots not in ``covered`` (the roots that already have a test check): a
+    workflow step's runner, then, for a root still without one, a standalone test module. Each root is decided on its
+    own, so a check in one root does not hide the runner of another."""
+
+    def root_of(path: str) -> str:
+        return max((r for r in roots if path == r or path.startswith(r + "/")), key=len, default=".")
+
+    workflows = [w for w in _workflow_runners(scan) if root_of(w[3]) not in covered]
+    yield from workflows
+    covered = covered | {root_of(w[3]) for w in workflows}
     candidates = [f for f in scan.files if is_test_file(f) and not is_generated(f)]
     groups: dict[str, list[str]] = {}  # the candidates under each deepest project root, so each root has its own check
     for f in candidates:
-        groups.setdefault(max((r for r in roots if f.startswith(r + "/")), key=len, default="."), []).append(f)
+        if (root := root_of(f)) not in covered:
+            groups.setdefault(root, []).append(f)
     for ecosystem, runner, suffixes, predicate in (
         ("python", "unittest", (".py",), _unittest_script), ("node", "node:test", (".js", ".mjs", ".cjs"), _node_test_script)
     ):

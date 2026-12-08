@@ -90,6 +90,10 @@ jobs:
       - name: Test timing ratchet
         if: ${{ !cancelled() }}
         run: python scripts/check_test_timing.py
+      # Every UTF-8 encode and text write in dokimi/dokimi/ names its errors= handler (#1619); no baseline.
+      - name: Encoding error handlers
+        if: ${{ !cancelled() }}
+        run: python scripts/check_encoding_errors.py
       - name: guidance self-scan (L0)
         if: ${{ !cancelled() }}
         run: python cli.py repo scan .. --manifest-file benchmarks/self-scan.repo-eval.yaml --fail-on fail
@@ -640,3 +644,4 @@ jobs:
         run: |
           pytest -q tests/test_cli_help.py tests/test_console_encoding.py tests/test_runs_scan.py tests/test_runs_show.py
           pytest -q tests/test_agent_run.py
+          pytest -q tests/test_release_check.py -k 'cmd_quickstart_returns_from_activation or windows_quickstart_stops_at_nonzero_exit'

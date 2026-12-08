@@ -119,7 +119,7 @@ def _checks(template: str, args: Mapping[str, Any], ideals: list[Any], imp: Impo
         for t in texts:
             try:
                 values.append(json.loads(t))
-            except ValueError:
+            except (ValueError, RecursionError):  # RecursionError: an ideal nested too deeply is not JSON we can use
                 imp.note("ideal that is not JSON dropped")
         # An empty `values` means "any JSON" to the grader; with no ideal left nothing is compared.
         return [{"type": "json", "values": values}] if values else [unsupported("json_match")]

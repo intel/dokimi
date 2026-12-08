@@ -7,32 +7,51 @@ from __future__ import annotations
 
 import re
 
-_JS_FILES = (".js", ".mjs", ".cjs", ".ts", ".tsx")
+_JS_FILES = (".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts")
 _DECLARATIONS = frozenset({"var", "const", "let"})
 _OPEN, _CLOSE = "{[(", "}])"
 
 
-def _pattern_names(sig: list, j: int) -> tuple[list[str], int]:
-    """The names a destructuring pattern binds, from its opener at ``sig[j]``, and the index after its closer.
-    A key before ``:`` binds nothing; a default value after ``=`` is an expression."""
-    from pygments.token import Name, Operator
-
-    names: list[str] = []
+def _skip_group(sig: list, j: int) -> int:
+    """The index after the closer that matches the opener at ``sig[j]``."""
     depth = 0
-    default_at: int | None = None
     while j < len(sig):
-        _, token, value = sig[j]
+        value = sig[j][2]
         if value in _OPEN:
             depth += 1
         elif value in _CLOSE:
             depth -= 1
             if depth == 0:
+                return j + 1
+        j += 1
+    return j
+
+
+def _pattern_names(sig: list, j: int) -> tuple[list[str], int]:
+    """The names a destructuring pattern binds, from its opener at ``sig[j]``, and the index after its closer.
+    A key before ``:`` binds nothing, nor does a computed key (``{[o1]: value}``); a default value after ``=`` is an
+    expression."""
+    from pygments.token import Name, Operator
+
+    names: list[str] = []
+    openers: list[str] = []
+    default_at: int | None = None
+    while j < len(sig):
+        _, token, value = sig[j]
+        if value == "[" and openers and openers[-1] == "{" and default_at is None and sig[j - 1][2] in ("{", ","):
+            j = _skip_group(sig, j)  # a computed key: an expression, whose target comes after the ``:``
+            continue
+        if value in _OPEN:
+            openers.append(value)
+        elif value in _CLOSE:
+            openers.pop()
+            if not openers:
                 return names, j + 1
-            if default_at is not None and depth < default_at:
+            if default_at is not None and len(openers) < default_at:
                 default_at = None
         elif value == "=" and token in Operator and default_at is None:
-            default_at = depth
-        elif value == "," and default_at == depth:
+            default_at = len(openers)
+        elif value == "," and default_at == len(openers):
             default_at = None
         elif token in Name and default_at is None and (j + 1 >= len(sig) or sig[j + 1][2] != ":"):
             names.append(value)
@@ -40,31 +59,44 @@ def _pattern_names(sig: list, j: int) -> tuple[list[str], int]:
     return names, j
 
 
-def _statement_ends(sig: list, j: int, text: str, want_target: bool) -> bool:
+# An operator that cannot start a statement, so a line that begins with it goes on with the line before
+# (``1\n + 2``). ``++``, ``--``, ``!``, ``~`` and a word such as ``typeof`` can, so a new line before one ends it.
+_CONTINUING_WORDS = frozenset({"in", "instanceof"})
+_STARTING_OPERATORS = frozenset({"++", "--", "!", "~"})
+
+
+def _statement_ends(sig: list, j: int, text: str, want_target: bool, in_loop: bool) -> bool:
     """Whether the token at ``sig[j]``, at the top level of a declaration, ends it: a ``;``, the ``of`` or ``in`` of a
-    loop, or a new line that goes on with a statement of its own."""
+    ``for`` loop's head, or a new line that goes on with a statement of its own. In any other declaration ``in`` is an
+    operator of an initializer (``const first = "x" in settings, o1 = first``)."""
     from pygments.token import Operator
 
-    start, _, value = sig[j][0], sig[j][1], sig[j][2]
+    start, token, value = sig[j]
     if want_target:
         return False
-    if value in (";", "of", "in"):
+    if value == ";" or (in_loop and value in ("of", "in")):
         return True
     previous = sig[j - 1]
-    return "\n" in text[previous[0] : start] and previous[2] not in (",", "=") and previous[1] not in Operator \
-        and value not in _OPEN + ".,"
+    if "\n" not in text[previous[0] : start] or previous[2] in (",", "=") or previous[1] in Operator \
+            or value in _OPEN + ".,":
+        return False
+    if token in Operator.Word:
+        return value not in _CONTINUING_WORDS
+    return token not in Operator or value in _STARTING_OPERATORS
 
 
 def _declarators(sig: list, k: int, text: str) -> tuple[set[str], int]:
     """The names bound by the declaration whose keyword is before ``sig[k]``, and the index where it ends."""
     from pygments.token import Name
 
+    head = [v for _, _, v in sig[max(0, k - 4) : k - 1]]
+    in_loop = head[-2:] == ["for", "("] or head[-3:] == ["for", "await", "("]
     names: set[str] = set()
     want_target, depth, j = True, 0, k
     while j < len(sig):
         _, token, value = sig[j]
         if depth == 0:
-            if _statement_ends(sig, j, text, want_target):
+            if _statement_ends(sig, j, text, want_target, in_loop):
                 break
             if value == "," and not want_target:
                 want_target = True

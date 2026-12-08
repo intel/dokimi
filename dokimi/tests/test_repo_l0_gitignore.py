@@ -210,3 +210,19 @@ def test_a_negation_is_named_only_when_asked_for():
     rules = GitIgnore({".gitignore": line}, lambda _: line)
     assert rules.names("x") == ["gen.h"]
     assert rules.names("x", negated=True) == ["keep.o"]
+
+
+def _explained(text, path, is_dir):
+    rule = GitIgnore({".gitignore": text}, lambda _: text).explained_by(path, is_dir, lambda *_: True)
+    return rule.line if rule else None
+
+
+@pytest.mark.parametrize(("text", "path", "is_dir", "line"), [
+    ("gen\n!gen/\n", "gen/", True, None),  # a directory reading sees the `!gen/` line last
+    ("gen\n!gen/\n", "gen", False, 1),  # a file named `gen` is still ignored by `gen`
+    ("!gen\ngen/\n", "gen", False, 2),  # no slash: the path may still name the directory `gen/` ignores
+    ("*\n!*/\n!*.py\n", "gen/", True, None),  # a whitelist that re-includes `*.py` does not hide a directory
+    ("*\n!*/\n", "gen/", True, 1),
+])
+def test_a_path_is_read_as_the_kind_the_caller_names_and_as_a_directory_when_it_may_be_one(text, path, is_dir, line):
+    assert _explained(text, path, is_dir) == line

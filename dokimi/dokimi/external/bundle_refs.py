@@ -28,7 +28,7 @@ from typing import Callable, Iterable, Optional
 
 from dokimi.skills.loader import VENDORED_DIR_NAMES
 
-from .command_checks import _is_skill_dir
+from .skill_folder import holds_skill_md
 from .skill_markdown import outside_fences
 
 COUNTED_SUFFIXES = frozenset(
@@ -108,7 +108,7 @@ def _walk(skill_dir: Path, *, counted: bool, failed: list[OSError]) -> list[str]
         here = Path(dirpath)
         dirnames[:] = sorted(
             d for d in dirnames
-            if d not in VENDORED_DIR_NAMES and not _is_skill_dir(here / d)
+            if d not in VENDORED_DIR_NAMES and not holds_skill_md(here / d)
             and (not counted or (not d.startswith(".") and d.lower() not in SKIPPED_DIRS))
         )
         for name in sorted(filenames):
@@ -386,14 +386,3 @@ def unreferenced_check(
 def _skipped(reason: str) -> str:
     return (f"the bundled-file check did not count: {reason}; a name the search cannot see may be the one "
             "a script relies on")
-
-
-def unreferenced_message(
-    skill_path: Path,
-    links: Iterable[Optional[str]],
-    *,
-    at_root: bool,
-    doc_links: Callable[[str], Iterable[Optional[str]]],
-) -> Optional[str]:
-    """The ``bundle-file-unreferenced`` message only; see :func:`unreferenced_check`."""
-    return unreferenced_check(skill_path, links, at_root=at_root, doc_links=doc_links)[0]

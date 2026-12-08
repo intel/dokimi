@@ -37,7 +37,7 @@ from pathlib import Path
 from typing import Any
 
 from dokimi.digest_entries import listed_entries
-from dokimi.eval_coverage import _evals_files, _is_task
+from dokimi.eval_coverage import _evals_files, _is_task, read_evals_rows
 from dokimi.novelty.client import LLMClient
 
 SCHEMA_VERSION = "skill_coverage.v1"
@@ -102,19 +102,14 @@ def read_skill(path: Path) -> SkillDoc:
         raise ValueError(f"{target}: {len(text)} characters, over the {MAX_SKILL_CHARS} one mapping call takes")
     name = target.resolve().parent.name if target.name == "SKILL.md" else target.stem
     return SkillDoc(path=str(target), name=name, text=text,
-                    sha256=hashlib.sha256(text.encode("utf-8")).hexdigest())
+                    sha256=hashlib.sha256(text.encode("utf-8", errors="surrogatepass")).hexdigest())
 
 
 def _evals_checks(root: Path) -> list[tuple[str, str, str]]:
     """(unit, name, source) for each evals.json row: the row's id, its body without ``needs``."""
     out: list[tuple[str, str, str]] = []
     for path in _evals_files(root):
-        try:
-            rows = json.loads(path.read_text(encoding="utf-8")).get("evals", [])
-        except (OSError, ValueError, AttributeError) as exc:
-            raise ValueError(f"{path}: not a skill-creator evals.json ({exc})") from exc
-        if not isinstance(rows, list):
-            raise ValueError(f"{path}: \"evals\" is not a list")
+        rows = read_evals_rows(path)
         for index, row in enumerate(rows):
             if not isinstance(row, dict):
                 continue

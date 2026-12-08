@@ -330,5 +330,5 @@ def _plugin_label(p: Dict[str, Any]) -> str:
 
 
 def _hash_obj(obj: Any) -> str:
-    payload = json.dumps(obj, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    payload = json.dumps(obj, sort_keys=True, separators=(",", ":")).encode("utf-8", errors="surrogatepass")
     return "sha256:" + hashlib.sha256(payload).hexdigest()[:32]
