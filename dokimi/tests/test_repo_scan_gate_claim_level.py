@@ -52,7 +52,7 @@ def _sarif_levels(tmp_path: Path, doc: dict) -> list[str]:
     """The SARIF level of each result at AGENTS.md line 4, where the failed claim is."""
     results = json.loads(_render(tmp_path, doc, "sarif"))["runs"][0]["results"]
     return [r["level"] for r in results
-            if r["locations"][0]["physicalLocation"].get("region") == {"startLine": 4}]
+            if (r["locations"][0]["physicalLocation"].get("region") or {}).get("startLine") == 4]
 
 
 def test_a_gated_failed_claim_is_an_error_annotation_at_its_line(tmp_path, capsys):
