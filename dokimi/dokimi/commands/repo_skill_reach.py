@@ -14,6 +14,7 @@ import tempfile
 from pathlib import Path
 
 from dokimi import cli_flags
+from dokimi.exit_codes import EXIT_FAILURE
 from dokimi.files import InputError
 from dokimi.repos.sign_in import add_flag as add_preflight_flag, apply_flag as apply_preflight_flag
 
@@ -151,7 +152,7 @@ def _emit_result(args: argparse.Namespace, payload: dict | None, path: Path | No
             artifacts={"out": str(path)} if path is not None else None,
         )
     if reason is not None:
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
 
 
 def _emit_preflight_error(args: argparse.Namespace, message: str, preflight_costs: list[float | None]) -> None:
@@ -222,5 +223,4 @@ def add_skill_reach_parser(repo_sub, positive_int) -> None:
     cli_flags.add(skill_p, "output", "--json", action="store_true",
                   help="Print cli_output.v1 on stdout (the plan under data for --dry-run, else the payload)")
     add_preflight_flag(skill_p)
-    skill_p.set_defaults(func=cmd_repo_skill_reach, emits_cli_output=True, cli_kind=SKILL_REACH_KIND,
-                         input_help_next=True)
+    skill_p.set_defaults(func=cmd_repo_skill_reach, emits_cli_output=True, cli_kind=SKILL_REACH_KIND)

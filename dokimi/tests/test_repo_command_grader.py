@@ -6,9 +6,11 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -16,9 +18,11 @@ import pytest
 from dokimi import process
 
 from dokimi.repos.container import RUN_DIR, ContainerError, ContainerResult, ContainerSpec, DockerError, DockerRunner, Mount
-from dokimi.repos.graders import command, main
-from dokimi.repos.grading import EvalContext, _apply_reference, _run_commands, _stashed, _Steps
+from dokimi.repos.graders import command, hidden_tests, main
+from dokimi.repos.grading import EvalContext, _apply_reference, _run_hidden_tests, _stashed, _Steps, run_entry
+from dokimi.repos.grading import _run_commands as _staged_commands
 from dokimi.repos.manifest import parse_manifest
+from dokimi.repos.selfcheck import run_check
 from dokimi.repos.workspace import Task
 from repo_eval_fixture import FakeRunner, write
 
@@ -226,6 +230,11 @@ def _ctx(tmp_path: Path, runner: FakeRunner, timeout_s: float = 3600) -> EvalCon
                        image="img", runner=runner, entry_timeout_s=timeout_s)
 
 
+def _run_commands(ctx, task, rd, network, mounts, name):
+    with _staged_commands(ctx, task, rd, network, mounts, name):
+        pass
+
+
 def _run_task(tmp_path: Path, task: Task, timeout_s: float = 3600) -> tuple[Path, FakeRunner]:
     """Run ``task``'s commands the way run_entry does: one container, the run dir mounted at its container path."""
     rd, runner = tmp_path / "rd", FakeRunner()
@@ -236,7 +245,7 @@ def _run_task(tmp_path: Path, task: Task, timeout_s: float = 3600) -> tuple[Path
 
 def test_the_framework_runs_every_command_in_one_container_in_order(tmp_path):
     task = _hidden_task(tmp_path, hidden_files=["tests/test_a.py"], regression=[
-        {"name": "reg", "argv": [PY, "-c", "import sys; sys.exit(0)"]}],
+        {"name": "reg", "argv": [PY, "-c", "import os, sys; sys.exit(0 if os.path.isfile('tests/test_a.py') else 1)"]}],
         cleanup=[{"argv": [PY, "-c", "pass"]}],
         commands=[{"name": "run", "argv": [PY, "-c", "import sys; sys.exit(4)"]}])
     rd, runner = _run_task(tmp_path, task)
@@ -245,7 +254,7 @@ def test_the_framework_runs_every_command_in_one_container_in_order(tmp_path):
     assert [e["rc"] for e in record["groups"]["commands"]] == [4]
     assert [e["rc"] for e in record["groups"]["regression"]] == [0]
     assert [e["rc"] for e in record["groups"]["cleanup"]] == [0]
-    assert (rd / "workspace/tests/test_a.py").is_file()  # the hidden file is staged for the grade
+    assert not (rd / "workspace/tests/test_a.py").exists()  # the regression saw it staged; it is taken back after
     assert len(runner.specs) == 1 and runner.specs[0].argv == ["sleep", "infinity"]  # one idle container
     assert len(runner.execs) == 3  # the three steps are docker exec calls into it
     assert (rd / "commands/commands-0.out").is_file() and (rd / "commands/cleanup-0.out").is_file()
@@ -399,9 +408,11 @@ def test_a_staging_problem_runs_no_command(tmp_path):
     task = _hidden_task(tmp_path, hidden_files=["tests/test_a.py"])
     rd, runner = tmp_path / "rd", FakeRunner()
     (rd / "workspace/tests/test_a.py").mkdir(parents=True)  # a directory where the hidden file goes
+    write(rd / "workspace", "tests/test_a.py/keep.txt", "agent\n")
     _run_commands(_ctx(tmp_path, runner), task, rd, "none", [], None)
     assert json.loads((rd / command.RECORD).read_text())["problem"].startswith("hidden file tests/test_a.py")
     assert runner.specs == []
+    assert (rd / "workspace/tests/test_a.py/keep.txt").read_text() == "agent\n"
 
 
 def test_the_image_script_grades_a_command_run_under_dash_i(tmp_path):
@@ -556,3 +567,269 @@ def test_docker_session_streams_input_only_for_steps_that_supply_it(tmp_path):
     assert patch.input == b"patch\n"
     assert regular.argv[1:] == ("exec", "test-session", "true")
     assert regular.input is None
+
+
+def _agent_run(tmp_path: Path, agent: dict[str, str]) -> Path:
+    """A run dir whose workspace holds what the agent left: ``agent`` maps each path to its text."""
+    rd = tmp_path / "rd"
+    (rd / "workspace").mkdir(parents=True)
+    for rel, text in agent.items():
+        write(rd / "workspace", rel, text)
+    return rd
+
+
+def _tree(root: Path) -> dict[str, str]:
+    return {p.relative_to(root).as_posix(): p.read_text(encoding="utf-8") for p in sorted(root.rglob("*")) if p.is_file()}
+
+
+def test_the_workspace_is_as_the_agent_left_it_once_the_hidden_files_are_graded(tmp_path):
+    task = _hidden_task(tmp_path, hidden_files=["tests/test_a.py", "tests/test_b.py", "deep/x/test_c.py"])
+    write(tmp_path / "content/t", "hidden/tests/test_b.py", "def test_b():\n    pass\n")
+    write(tmp_path / "content/t", "hidden/deep/x/test_c.py", "def test_c():\n    pass\n")
+    agent = {"tests/test_a.py": "agent's own\n", "src/app.py": "x = 1\n"}
+    rd = _agent_run(tmp_path, agent)
+    (rd / "task.json").write_text(json.dumps(task.raw))
+    runner = FakeRunner()
+    _run_commands(_ctx(tmp_path, runner), task, rd, "none", [Mount(rd.resolve(), RUN_DIR)], None)
+    assert json.loads((rd / command.RECORD).read_text())["problem"] is None  # the hidden files were staged
+    assert _tree(rd / "workspace") == agent  # the agent's copy is back, the hidden files that it lacked are gone
+    assert not (rd / "workspace/deep").exists()  # and so are the directories the staging made
+
+
+@pytest.mark.parametrize("agent", [{}, {"tests/test_a.py": "agent's own\n"}])
+def test_a_staged_link_is_cleared_and_its_backup_removed(tmp_path, monkeypatch, agent):
+    elsewhere = tmp_path / "system-temp"
+    elsewhere.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(elsewhere))
+    outside = tmp_path / "outside"
+    write(outside, "keep.txt", "keep\n")
+    rd = _agent_run(tmp_path, agent)
+    staged = rd / "workspace/tests/test_a.py"
+    task = _hidden_task(tmp_path, hidden_files=["tests/test_a.py"])
+    runner = FakeRunner()
+
+    def replace_link(*args, **kwargs):
+        staged.unlink()
+        staged.symlink_to(outside, target_is_directory=True)
+        return ContainerResult(returncode=0, timed_out=False, wall_s=0)
+
+    monkeypatch.setattr(runner, "_host_process", replace_link)
+    with _staged_commands(_ctx(tmp_path, runner), task, rd, "none", [Mount(rd, RUN_DIR)], None):
+        backup, = rd.parent.glob("dokimi-hidden-*")
+        assert not list(elsewhere.iterdir())
+        if agent:
+            assert (backup / "tests/test_a.py").read_text() == agent["tests/test_a.py"]
+
+    assert _tree(rd / "workspace") == agent
+    assert not staged.is_symlink()
+    assert _tree(outside) == {"keep.txt": "keep\n"}
+    assert not backup.exists()
+
+
+@pytest.mark.parametrize("primary_error", [False, True])
+def test_check_records_a_restore_failure_and_the_grading_error(tmp_path, monkeypatch, primary_error):
+    from dokimi.repos import selfcheck
+
+    task = _hidden_task(tmp_path, hidden_files=["tests/test_a.py"])
+    runner = FakeRunner()
+    original_run = runner.run
+    work = tmp_path / "check"
+
+    def prepare(ctx, task, rd):
+        write(rd, "workspace/tests/test_a.py", "agent's own\n")
+        (rd / "task.json").write_text(json.dumps(task.raw))
+
+    def grade(spec, **kwargs):
+        result = original_run(spec, **kwargs)
+        if spec.survives_halt and "-I" in spec.argv and "grade" in spec.argv:
+            tests = work / "t__null/workspace/tests"
+            if tests.is_dir():
+                shutil.rmtree(tests)
+                tests.write_text("no longer a directory")
+                if primary_error:
+                    raise ContainerError("grade container died")
+        return result
+
+    monkeypatch.setattr(selfcheck, "_prepare", prepare)
+    monkeypatch.setattr(selfcheck, "_oracle_applies", lambda task: False)
+    monkeypatch.setattr(selfcheck, "probe_host", lambda *args: {})
+    monkeypatch.setattr(runner, "run", grade)
+
+    result, = run_check(_ctx(tmp_path, runner), [task], work, jobs=2)
+
+    assert result["verdict"] == "broken"
+    problem, = result["problems"]
+    if primary_error:
+        assert problem.startswith("null: grade container died\n")
+    assert "cannot restore hidden files" in problem
+    backup, = work.glob("dokimi-hidden-*")
+    assert str(backup) in problem
+    assert (backup / "tests/test_a.py").read_text() == "agent's own\n"
+    assert json.loads((work / "check.json").read_text())["tasks"] == [result]
+
+
+@pytest.mark.parametrize("failed", [ContainerResult(returncode=3, timed_out=False, wall_s=0),
+                                    ContainerResult(returncode=-9, timed_out=True, wall_s=0)])
+def test_a_failed_grade_is_reported_before_the_restore_failure(tmp_path, monkeypatch, failed):
+    breaks = "import shutil; shutil.rmtree('tests'); open('tests', 'w').write('not a directory')"
+    task = _hidden_task(tmp_path, hidden_files=["tests/test_a.py"], commands=[{"argv": [PY, "-c", breaks]}])
+    rd = _agent_run(tmp_path, {"tests/test_a.py": "agent's own\n"})
+    (rd / "task.json").write_text(json.dumps(task.raw))
+    runner = FakeRunner()
+    real_run = runner.run
+
+    def grade(spec, **kwargs):
+        real_run(spec, **kwargs)  # the grader runs, and its container then fails
+        return failed
+
+    monkeypatch.setattr(runner, "run", grade)
+
+    with pytest.raises(ContainerError) as error:
+        run_entry(_ctx(tmp_path, runner), "grade", task, rd, "none")
+
+    assert str(error.value) == ("grade timed out" if failed.timed_out else "grade exited 3")
+    note, = error.value.__notes__
+    backup, = tmp_path.glob("dokimi-hidden-*")
+    assert note.startswith(f"cannot restore hidden files (saved originals under {backup})")
+
+
+def test_a_regrade_of_the_same_run_gives_the_same_verdict_and_leaves_the_same_tree(tmp_path):
+    task = _hidden_task(tmp_path, hidden_files=["tests/test_a.py"], regression=[
+        {"name": "reg", "argv": [PY, "-c", "import sys; sys.exit(0)"]}])
+    agent = {"tests/test_a.py": "agent's own\n", "src/app.py": "x = 1\n"}
+    rd = _agent_run(tmp_path, agent)
+    (rd / "task.json").write_text(json.dumps(task.raw))
+    verdicts = []
+    for _ in range(2):
+        _run_commands(_ctx(tmp_path, FakeRunner()), task, rd, "none", [Mount(rd.resolve(), RUN_DIR)], None)
+        assert _tree(rd / "workspace") == agent  # a regrade starts from the agent's tree, not the grader's files
+        verdicts.append(_grade(tmp_path, rd))
+    assert verdicts[0] == verdicts[1] and verdicts[0]["pass"] is True
+
+
+def test_command_grade_checks_the_artifact_and_root_cause_before_restoring_hidden_files(tmp_path):
+    task = _hidden_task(tmp_path, hidden_files=["tests/test_a.py", "out/result.txt"],
+                        artifact="out/result.txt", root_cause={"file": "tests/test_a.py", "must_contain": "def test_a"})
+    write(task.dir, "hidden/out/result.txt", "graded\n")
+    agent = {"tests/test_a.py": "agent's own\n"}
+    rd = _agent_run(tmp_path, agent)
+    (rd / "task.json").write_text(json.dumps(task.raw))
+    result = run_entry(_ctx(tmp_path, FakeRunner()), "grade", task, rd, "none")
+    assert result.returncode == 0
+    grade = json.loads((rd / "grade.json").read_text())
+    assert grade["pass"] is True
+    assert grade["metrics"]["artifact_ok"] is True
+    assert grade["metrics"]["root_cause_fixed"] is True
+    assert _tree(rd / "workspace") == agent
+
+
+def test_a_hidden_file_is_restored_if_the_command_removes_its_parent(tmp_path):
+    task = _hidden_task(tmp_path, hidden_files=["tests/test_a.py"],
+                        commands=[{"argv": [PY, "-c", "import shutil; shutil.rmtree('tests')"]}])
+    agent = {"tests/test_a.py": "agent's own\n"}
+    rd = _agent_run(tmp_path, agent)
+
+    _run_commands(_ctx(tmp_path, FakeRunner()), task, rd, "none", [Mount(rd.resolve(), RUN_DIR)], None)
+
+    assert _tree(rd / "workspace") == agent
+
+
+@pytest.mark.parametrize("target", ["../missing-target", "../dir"])
+def test_the_agents_own_link_at_a_hidden_path_is_back_after_the_grade(tmp_path, target):
+    check = "import os, sys; p = 'tests/test_a.py'; sys.exit(os.path.islink(p) or not os.path.isfile(p))"
+    task = _hidden_task(tmp_path, hidden_files=["tests/test_a.py"], commands=[{"argv": [PY, "-c", check]}])
+    rd = _agent_run(tmp_path, {})
+    (rd / "workspace/dir").mkdir()
+    link = rd / "workspace/tests/test_a.py"
+    link.parent.mkdir()
+    link.symlink_to(target)
+
+    _run_commands(_ctx(tmp_path, FakeRunner()), task, rd, "none", [Mount(rd.resolve(), RUN_DIR)], None)
+
+    record = json.loads((rd / command.RECORD).read_text())
+    assert record["problem"] is None and [e["rc"] for e in record["groups"]["commands"]] == [0]
+    assert link.is_symlink() and os.readlink(link) == target
+
+
+@pytest.mark.parametrize("agent", [{}, {"tests/test_a.py": "agent's own\n"}])
+def test_a_directory_at_a_staged_path_is_removed_before_restoring_the_agent_file(tmp_path, agent):
+    replace = (
+        "from pathlib import Path\n"
+        "p = Path('tests/test_a.py')\n"
+        "p.unlink()\n"
+        "p.mkdir()\n"
+        "(p / 'generated.txt').write_text('generated')\n"
+    )
+    task = _hidden_task(tmp_path, hidden_files=["tests/test_a.py"], commands=[{"argv": [PY, "-c", replace]}])
+    rd = _agent_run(tmp_path, agent)
+
+    _run_commands(_ctx(tmp_path, FakeRunner()), task, rd, "none", [Mount(rd.resolve(), RUN_DIR)], None)
+
+    assert _tree(rd / "workspace") == agent
+    assert (rd / "workspace/tests/test_a.py").is_file() is bool(agent)
+    assert not (rd / "workspace/tests/test_a.py").is_dir()
+
+
+@pytest.mark.parametrize("replace_root", [False, True])
+def test_a_link_inserted_during_grading_preserves_outside_files_and_the_backup(tmp_path, monkeypatch, replace_root):
+    outside = tmp_path / "outside"
+    agent = {"tests/test_a.py": "agent's own\n", "other/test_b.py": "another agent file\n"}
+    rd = _agent_run(tmp_path, agent)
+    replaced = rd / ("workspace" if replace_root else "workspace/tests")
+    prefix = "tests/" if replace_root else ""
+    write(outside, prefix + "test_a.py", "outside\n")
+    (outside / (prefix + "created")).mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    replace = (
+        "import shutil, sys\n"
+        "from pathlib import Path\n"
+        "p = Path(sys.argv[1])\n"
+        "shutil.rmtree(p)\n"
+        "p.symlink_to(sys.argv[2], target_is_directory=True)\n"
+    )
+    task = _hidden_task(tmp_path, hidden_files=[*agent, "tests/created/test_c.py"],
+                        commands=[{"argv": [PY, "-c", replace, str(replaced), str(outside)]}])
+    write(task.dir, "hidden/other/test_b.py", "staged\n")
+    write(task.dir, "hidden/tests/created/test_c.py", "staged\n")
+
+    with pytest.raises(ContainerError, match="symbolic link") as error:
+        _run_commands(_ctx(tmp_path, FakeRunner()), task, rd, "none", [Mount(rd.resolve(), RUN_DIR)], None)
+
+    assert (outside / (prefix + "test_a.py")).read_text() == "outside\n"
+    assert (outside / (prefix + "created")).is_dir()
+    backup, = tmp_path.glob("dokimi-hidden-*")
+    assert str(backup) in str(error.value).splitlines()[0]
+    assert (backup / "tests/test_a.py").read_text() == agent["tests/test_a.py"]
+    if replace_root:
+        assert (backup / "other/test_b.py").read_text() == agent["other/test_b.py"]
+    else:
+        assert (rd / "workspace/other/test_b.py").read_text() == agent["other/test_b.py"]
+        assert not (backup / "other/test_b.py").exists()
+
+
+def test_the_hidden_tests_grader_takes_its_files_back_too(tmp_path):
+    task = _hidden_task(tmp_path, grader="dokimi:hidden_tests", hidden_tests=["tests/test_a.py"])
+    manifest = parse_manifest({**MANIFEST, "entry_points": {**MANIFEST["entry_points"], "test": f"{PY} -c pass {{out}} {{tests}}"}})
+    agent = {"tests/test_a.py": "agent's own\n", "src/app.py": "x = 1\n"}
+    rd = _agent_run(tmp_path, agent)
+    ctx = EvalContext(manifest=manifest, git_dir=tmp_path, content_dir=tmp_path / "content", image="img",
+                      runner=FakeRunner(), entry_timeout_s=3600)
+    _run_hidden_tests(ctx, task, rd, "none", [Mount(rd.resolve(), RUN_DIR)], None)
+    record = json.loads((rd / hidden_tests.RUN_RECORD).read_text())
+    assert record["rc"] == 0  # the test command ran with the hidden file staged
+    assert _tree(rd / "workspace") == agent
+
+
+def test_a_link_on_the_way_of_a_hidden_file_is_neither_written_nor_cleared(tmp_path):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "test_x.py").write_text("host\n", encoding="utf-8")
+    task = _hidden_task(tmp_path, hidden_files=["tests/test_a.py", "link/test_x.py"])
+    write(tmp_path / "content/t", "hidden/link/test_x.py", "def test_x():\n    pass\n")
+    rd = _agent_run(tmp_path, {"tests/test_a.py": "agent's own\n"})
+    (rd / "workspace/link").symlink_to(outside)
+    _run_commands(_ctx(tmp_path, FakeRunner()), task, rd, "none", [Mount(rd.resolve(), RUN_DIR)], None)
+    assert "symbolic link" in json.loads((rd / command.RECORD).read_text())["problem"]
+    assert (outside / "test_x.py").read_text(encoding="utf-8") == "host\n"  # the host file is not the task's to touch
+    assert (rd / "workspace/link").is_symlink()
+    assert (rd / "workspace/tests/test_a.py").read_text(encoding="utf-8") == "agent's own\n"

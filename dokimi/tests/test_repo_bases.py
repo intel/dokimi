@@ -16,7 +16,7 @@ import yaml
 from dokimi.cli import build_parser
 from dokimi.repos import RepoSource, check_repo, load_manifest, open_source
 from dokimi.repos.source import WorkTree, base_opener
-from dokimi.repos.static import check_static, static_counts
+from dokimi.repos.static import check_static
 
 MANIFEST = {
     "schema": "repo_manifest.v1",
@@ -293,7 +293,6 @@ def test_repo_static_v1():
                       {"file": "AGENTS.md", "line": 9, "kind": "target", "claim": "//x", "status": "fail",
                        "why": "no such target", "ctx": "bazel test //x"}]}
     assert check_static(doc) == []
-    assert static_counts(doc) == {"ok": 2, "unresolved": 0, "fail": 1}
     bad = {"schema": "repo_static.v1", "claims": [{"file": "a", "status": "broken"}]}
     problems = check_static(bad)
     assert any("'line' is a required property" in p for p in problems), problems

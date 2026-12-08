@@ -290,7 +290,7 @@ def register(eval_sub, positive_int) -> None:
     discover_p.add_argument("--json", action="store_true",
                             help="Print cli_output.v1 on stdout (the persona count under data; the estimate "
                                  "under a dry run or a refusal)")
-    discover_p.set_defaults(func=cmd_personas_discover, emits_cli_output=True, cli_kind="eval personas discover", input_help_next=True)
+    discover_p.set_defaults(func=cmd_personas_discover, emits_cli_output=True, cli_kind="eval personas discover")
 
     # eval personas validate
     approve_p = personas_sub.add_parser("validate", help="Validate and approve persona file")
