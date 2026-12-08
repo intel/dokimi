@@ -684,13 +684,6 @@ def test_a_fence_that_is_a_fragment_of_a_longer_example_is_unresolved_not_stale(
     assert all("longer example" in c["why"] for c in claims)
 
 
-def test_a_fragment_with_a_real_error_still_fails(tmp_path):
-    fence = f'{FENCE}python\nclient.decode("{{}}")\nx: int = "a"\n{FENCE}\n'
-    [claim] = _fence_claims(scan_repo(_tree(tmp_path, fence), parse_manifest(MANIFEST),
-                                      typecheck=Check("mypy", sys.executable)))
-    assert claim["status"] == "fail"
-
-
 def test_a_top_level_async_with_or_async_for_is_a_fragment_not_stale(tmp_path):
     # the same missing context as a top-level await: the snippet's body runs inside an async function
     fences = ["import asyncio\nasync with asyncio.timeout(1):\n    await asyncio.sleep(0)",

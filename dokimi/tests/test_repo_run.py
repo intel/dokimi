@@ -912,29 +912,22 @@ def test_a_task_json_the_pin_cannot_read_pins_the_graders_and_a_non_object_one_d
     assert ("graders" in json.loads((setup["out"] / "b1/_eval/batch.json").read_text())) is pinned
 
 
-@pytest.mark.parametrize("text", ["{", "[]", '"pin"', pytest.param("[" * 100000, id="deep")])
-def test_a_batch_whose_pin_is_unreadable_exits_1_naming_the_file(setup, capsys, text):
-    _run(setup, "--arm", "guidance:raw", "--task", "fix_add")
-    (setup["out"] / "b1/_eval/batch.json").write_text(text)
-    capsys.readouterr()
-    with pytest.raises(SystemExit) as exc:
-        _run(setup, "--arm", "guidance:none", "--task", "fix_add")
-    assert exc.value.code == 1
-    err = capsys.readouterr().err
-    assert err.startswith("✗ ") and str(Path("_eval") / "batch.json") in err and "use another --name" in err
-
-
-def test_a_batch_whose_pin_is_a_directory_exits_1_naming_the_file(setup, capsys):
+def test_a_batch_whose_pin_is_unreadable_exits_1_naming_the_file(setup, capsys):
+    # one batch for every input: a refused run leaves the batch as it was; the last pin is a directory
     _run(setup, "--arm", "guidance:raw", "--task", "fix_add")
     pin = setup["out"] / "b1/_eval/batch.json"
-    pin.unlink()
-    pin.mkdir()
-    capsys.readouterr()
-    with pytest.raises(SystemExit) as exc:
-        _run(setup, "--arm", "guidance:none", "--task", "fix_add")
-    assert exc.value.code == 1
-    err = capsys.readouterr().err
-    assert err.startswith("✗ ") and str(Path("_eval") / "batch.json") in err and "use another --name" in err
+    for text in ["{", "[]", '"pin"', "[" * 100000, None]:
+        if text is None:
+            pin.unlink()
+            pin.mkdir()
+        else:
+            pin.write_text(text)
+        capsys.readouterr()
+        with pytest.raises(SystemExit) as exc:
+            _run(setup, "--arm", "guidance:none", "--task", "fix_add")
+        assert exc.value.code == 1, str(text)[:10]
+        err = capsys.readouterr().err
+        assert err.startswith("✗ ") and str(Path("_eval") / "batch.json") in err and "use another --name" in err, err
 
 
 def test_graders_digest_follows_the_grader_sources(tmp_path, monkeypatch):
