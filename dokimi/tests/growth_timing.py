@@ -3,7 +3,7 @@
 
 """How much a call's CPU time grows from size n to 16n: the bound of the linear-scan tests (#505).
 
-A ratio at or above :data:`GROWTH_LIMIT` is measured again, up to :data:`ATTEMPTS` times, keeping the best sample of each size over the attempts (#1007).
+A ratio at or above the caller's limit (:data:`GROWTH_LIMIT` by default) is measured again, up to :data:`ATTEMPTS` times, keeping the best sample of each size over the attempts (#1007).
 """
 
 from __future__ import annotations
@@ -42,18 +42,18 @@ def _sample(clock: Callable[[], float], call: Callable[[], Any], loops: int) -> 
 
 
 def growth(timed: Callable[[int], Callable[[], Any]], n: int, reps: int = 5,
-           clock: Callable[[], float] = time.process_time) -> tuple[float, Any]:
+           clock: Callable[[], float] = time.process_time, limit: float = GROWTH_LIMIT) -> tuple[float, Any]:
     """CPU time of the call ``timed(FACTOR * n)`` returns over that of ``timed(n)``'s, and the call's result.
 
     A sample runs a call ``loops`` times, ``loops`` doubled until the call at n spans :data:`STEPS`
     steps of ``clock``: a coarse clock (Windows) times a short call as 0. Both sizes run as many
     loops; the best of ``reps`` interleaved samples each: a slow or busy runner slows both sizes,
     not the ratio (#505). A burst of load on the 16n samples can still lift the ratio to
-    :data:`GROWTH_LIMIT` or more: then the measurement runs again, up to :data:`ATTEMPTS` in all,
-    and the best sample of each size over all attempts so far gives the ratio (#1007). A burst
-    never lowers a best sample, so one on the n samples of a later attempt cannot hide quadratic
-    work; it stays near 256. Linear work that passes the first time is measured once. The result
-    is the last call's.
+    ``limit``, the bound the caller asserts (:data:`GROWTH_LIMIT` by default), or more: then the
+    measurement runs again, up to :data:`ATTEMPTS` in all, and the best sample of each size over
+    all attempts so far gives the ratio (#1007). A burst never lowers a best sample, so one on the
+    n samples of a later attempt cannot hide quadratic work; it stays near 256. Linear work that
+    passes the first time is measured once. The result is the last call's.
     """
     calls = [timed(n), timed(FACTOR * n)]
     floor, loops = STEPS * clock_step(clock), 1
@@ -65,6 +65,6 @@ def growth(timed: Callable[[int], Callable[[], Any]], n: int, reps: int = 5,
             for k, call in enumerate(calls):
                 elapsed, result = _sample(clock, call, loops)
                 best[k] = min(best[k], elapsed)
-        if best[1] / best[0] < GROWTH_LIMIT:
+        if best[1] / best[0] < limit:
             break
     return best[1] / best[0], result

@@ -49,7 +49,7 @@ def _letters(i: int) -> str:
 
 
 def _linear(call: Callable[[str], Any], shape: Callable[[int], str], n: int = 2_000, limit: float = GROWTH_LIMIT) -> None:
-    ratio, _ = growth(lambda k: partial(call, shape(k)), n)
+    ratio, _ = growth(lambda k: partial(call, shape(k)), n, limit=limit)
     assert ratio < limit
 
 
