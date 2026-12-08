@@ -77,6 +77,9 @@ def _published_sklearnex(record: Path) -> dict[str, Any]:
         raise ValueError("published sklearnex Choice counts are unavailable")
     total, *values = map(int, match.groups())
     counts = dict(zip(WEIGHTS, values, strict=True))
+    for name, count in counts.items():
+        if count > total:
+            raise ValueError(f"published sklearnex {name} count {count} exceeds total {total}")
     data = report("sklearnex", [], 0, {})
     if not total:
         return data

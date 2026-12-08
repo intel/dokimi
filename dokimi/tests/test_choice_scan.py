@@ -259,6 +259,28 @@ def test_replay_needs_sklearnex_section_before_using_totals(tmp_path, monkeypatc
     assert json.loads(capsys.readouterr().out)["error"]["code"] == "input"
 
 
+@pytest.mark.parametrize(("total", "invalid_count"), [
+    (10, "recall"), (10, "rank"), (10, "current"), (10, "no_retired"), (0, "recall"), (0, None),
+])
+def test_sklearnex_replay_validates_published_counts(tmp_path, monkeypatch, capsys, total, invalid_count):
+    counts = {name: (total + 1 if name == invalid_count else 0)
+              for name in ("recall", "rank", "current", "no_retired")}
+    columns = " | ".join(f"{count} (0%)" for count in counts.values())
+    (tmp_path / "pilot-sklearnex-dokimi-2026-11.md").write_text(
+        f"## A1 — scikit-learn-intelex\n| **All** | {total} | {columns} |\n", encoding="utf-8",
+    )
+    code = _scan_cli(monkeypatch, "replay", tmp_path, "--profile", "sklearnex")
+    doc = json.loads(capsys.readouterr().out)
+    if invalid_count is None:
+        assert code == 3
+        assert doc["status"] == "partial"
+        assert doc["data"]["scores"]["training"]["choice"] is None
+    else:
+        assert code == 2
+        assert doc["error"]["code"] == "input"
+        assert f"{invalid_count} count {total + 1} exceeds total {total}" in doc["error"]["message"]
+
+
 @pytest.mark.parametrize("has_own_counts", [True, False])
 def test_replay_bounds_the_real_round_two_sklearnex_subsection(tmp_path, monkeypatch, capsys, has_own_counts):
     counts = "| **All** | 10 | 7 (70%) | 2 (20%) | 6 (60%) | 9 (90%) |\n"
