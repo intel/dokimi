@@ -27,9 +27,10 @@ import sys
 from pathlib import Path
 
 from dokimi.config import detect_registry_drift
-from dokimi.coverage import add_roots_args, coverage_issues
-from dokimi.intents import IntentRegistry
 from dokimi.console import tolerate_console_encoding
+from dokimi.coverage import add_roots_args, coverage_issues
+from dokimi.exit_codes import EXIT_FAILURE
+from dokimi.intents import IntentRegistry
 
 
 def _parse_args(argv: list[str]) -> argparse.Namespace:
@@ -61,7 +62,7 @@ def main(argv: list[str] | None = None) -> int:
         print("✗ registry drift detected:", file=sys.stderr)
         for issue in issues:
             print(f"  - {issue}", file=sys.stderr)
-        return 1
+        return EXIT_FAILURE
     print("✓ product and intent registries are consistent")
     return 0
 

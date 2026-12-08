@@ -72,12 +72,12 @@ def judge_panel_roles(value: str) -> str:
     return value
 
 
-def _exit_if_terminated(output: dict) -> None:
+def _exit_if_terminated(output: dict, kept: str = "") -> None:
     """A run-wide stop: the artifact is saved and says what stopped, and the run exits 1."""
     term = output.get("terminated")
     if term:
         print(f"Error running arms: stopped after {term['questions_recorded']} of "
-              f"{term['questions_requested']} questions: {term['reason']}", file=sys.stderr)
+              f"{term['questions_requested']} questions: {term['reason']}{kept}", file=sys.stderr)
         sys.exit(EXIT_FAILURE)
 
 
@@ -114,15 +114,19 @@ def cmd_arms_run(args: argparse.Namespace) -> None:
 
     config = _flags_config(args)
     reps = getattr(args, "reps", 1)  # a caller that builds its own Namespace runs once
+    resume_from = arms_rundir.resume_source(args)
+    if reps > 1 and resume_from is not None:
+        raise InputError("--resume-from requires a single run (--reps 1)")
     refuse_replayed_reps(reps)
     refuse_unjudged_reps(reps, config)
-    arms_rundir.run_home(args)  # a run directory or a copy known to be invalid is refused before any provider call
+    home = arms_rundir.run_home(args)  # a run directory or a copy known to be invalid is refused before any provider call
     # Setup (inputs, arms, plugins, sampling, judge) exits 2; a failed sampling probe is a run failure (1).
     try:
         specs = _parse_arm_specs(args.arms)
         questions = _load_questions(args.questions)
         config = _with_named_cell(config, args.matrix_cells, args.matrix_cell)
-        prepared = prepare_arms(config, specs, questions)
+        prepared = prepare_arms(config, specs, questions, checkpoint=reps == 1, resume_from=resume_from,
+                                checkpoint_outputs=arms_rundir.checkpoint_outputs(args, home))
     except InputError:  # EmptyQuestionError is one
         raise  # a bad input record or an unreadable file, not an arm setup error: cli.main reports it (exit 2)
     except ProbeError as exc:
@@ -409,6 +413,8 @@ def register(sub, positive_int) -> None:
                        "<out stem>.rep<k>.json; --out then holds the arms_reps.v1 pooled comparison: per-question "
                        "paired deltas, the noise floor across reps and a verdict. One run gives no verdict (default 1)")
     _add_run_dir_args(arms_run_p, "the arms.v1 comparison (arms_reps.v1 with --reps)")
+    cli_flags.add(arms_run_p, "checkpoint", "--resume-from", metavar="FILE",
+                  help="Resume complete questions from an interrupted run with baseline, profile, or local-skill arms")
     add_preflight_flag(arms_run_p)
     arms_run_p.set_defaults(func=cmd_arms_run)
 

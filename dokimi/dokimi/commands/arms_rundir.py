@@ -35,6 +35,25 @@ def _copies(args: argparse.Namespace) -> tuple[Path | None, Path | None]:
     return out_json, out_md
 
 
+def resume_source(args: argparse.Namespace) -> Path | None:
+    """The --resume-from checkpoint, refused when a --out or --out-md copy would replace it."""
+    source = getattr(args, "resume_from", None)
+    if source is None:
+        return None
+    resume_from = Path(source)
+    if any(copy is not None and _same_path(resume_from, copy) for copy in _copies(args)):
+        raise InputError(f"--resume-from {resume_from}: choose a different path for --out and --out-md")
+    return resume_from
+
+
+def checkpoint_outputs(args: argparse.Namespace, home: Path) -> tuple[tuple[str, Path], ...]:
+    """The files a single run writes, each with the flag that names it, for the checkpoint's check that none
+    is inside a skill directory: the run directory's ``arms.v1.json`` (its partial file is beside it) and the copies."""
+    run_flag = "--out-dir" if getattr(args, "out_dir", None) else "run directory"
+    copies = zip(("--out", "--out-md"), _copies(args), strict=True)
+    return ((run_flag, home / "arms.v1.json"), *((flag, path) for flag, path in copies if path is not None))
+
+
 def run_home(args: argparse.Namespace) -> Path:
     """The run directory :func:`~dokimi.runs.rundir.open_run` gives this run, checked before any paid call:
     a bad --name, --name with --out-dir, a directory that holds files or cannot be made, or a --out / --out-md
@@ -147,7 +166,7 @@ def run_arms(args: argparse.Namespace, prepared: PreparedArms, config: ArmsRunCo
     try:
         with _open(args) as run:  # run_home checked it before any paid call
             try:
-                output = _answer(run, prepared, config, (questions, args.questions), specs, reps, io)
+                output, kept = _answer(run, prepared, config, (questions, args.questions), specs, reps, io)
             finally:
                 for path in sorted(run.path.glob("arms.v1*.json")):  # each rep's file and a stopped one's partial file
                     run.add_artifact("arms", path)
@@ -164,13 +183,14 @@ def run_arms(args: argparse.Namespace, prepared: PreparedArms, config: ArmsRunCo
         return
     io._print_summary(output, args.baseline_arm)
     io._print_ask_block(output)
-    io._exit_if_terminated(output)
+    io._exit_if_terminated(output, kept)
 
 
 def _answer(run: RunDir, prepared: PreparedArms, config: ArmsRunConfig, questions: tuple[list[dict], str],
-            specs: list[str], reps: int, io: Any) -> dict:
+            specs: list[str], reps: int, io: Any) -> tuple[dict, str]:
     """The plan, the answers and their cells' statuses; returns the single run's ``arms.v1`` output
-    (an empty dict for ``--reps``, whose pool is saved and printed by :func:`run_reps`). *questions* is the
+    (an empty dict for ``--reps``, whose pool is saved and printed by :func:`run_reps`) and the note naming
+    the partial file a provider stop keeps for ``--resume-from``. *questions* is the
     loaded set and its file. A failure while it answers is a ``ValueError`` (exit 1) naming what it kept,
     as :func:`run_reps` raises one; a bad question record (``EmptyQuestionError``) passes through."""
     from dokimi.commands.arms_reps import rep_path, run_reps
@@ -192,7 +212,7 @@ def _answer(run: RunDir, prepared: PreparedArms, config: ArmsRunConfig, question
         pooled = run.artifact_path("arms_reps")
         run_reps(reps, prepared, config, questions[0], pooled, pooled.with_suffix(".md"), io, rep_json=arms_json,
                  on_rep=lambda k, out: record_arms(run, out, str(rep_path(arms_json, k)), cells(k)))
-        return {}
+        return {}, ""
     partial = io._Partial(arms_json)
     partial.name()  # a partial file that cannot be named is refused before any answer is paid for
     try:
@@ -202,11 +222,12 @@ def _answer(run: RunDir, prepared: PreparedArms, config: ArmsRunConfig, question
     except (ValueError, OSError, RecursionError) as exc:
         raise ValueError(f"{exc}{partial.note()}") from exc
     try:
-        io._save_arms_output(output, arms_json, arms_json.with_suffix(".md"), partial)
+        # a provider stop keeps the partial file: --resume-from reads it
+        io._save_arms_output(output, arms_json, arms_json.with_suffix(".md"), None if output.get("terminated") else partial)
     finally:  # once its arms.v1 file is saved, also when its report then cannot be written
         if arms_json.is_file():
             record_arms(run, output, str(arms_json), cells(1))
-    return output
+    return output, partial.note()
 
 
 def run_matrix(args: argparse.Namespace, config: ArmsRunConfig, io: Any) -> None:

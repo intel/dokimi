@@ -57,9 +57,9 @@ def _questions(tmp_path: Path) -> Path:
     return path
 
 
-def _arms_argv(tmp_path: Path, *extra: str, run: str = "run") -> list[str]:
+def _arms_argv(tmp_path: Path, *extra: str, run: str = "run", arms: str = ARMS) -> list[str]:
     return ["arms", "run", "--product", "onedal", "--questions", str(_questions(tmp_path)),
-            "--arm", ARMS, "--concurrency", "1", "--out-dir", str(tmp_path / run),
+            "--arm", arms, "--concurrency", "1", "--out-dir", str(tmp_path / run),
             "--out", str(tmp_path / "arms.json"), "--out-md", str(tmp_path / "arms.md"), *extra]
 
 
@@ -108,6 +108,7 @@ def test_a_killed_run_leaves_its_answered_questions_in_a_valid_partial_file(tmp_
     partial = _partial(tmp_path)
     data = json.loads(partial.read_text(encoding="utf-8"))
     validate_artifact("arms", data)
+    assert data["partial"].pop("resume_fingerprint").startswith("sha256:")
     assert data["partial"] == {"questions_requested": 4, "questions_recorded": 2}
     assert [a["question_id"] for a in data["answers"]] == ["q0", "q1"]
     assert [a["arms"]["baseline"]["answer"] for a in data["answers"]] == ["answer 1", "answer 3"]
@@ -197,6 +198,7 @@ def test_a_crash_mid_run_keeps_the_questions_answered_in_the_partial_file(tmp_pa
     assert len(calls) == 8
     assert not (tmp_path / "arms.json").exists()
     data = json.loads(_partial(tmp_path).read_text(encoding="utf-8"))
+    assert data["partial"].pop("resume_fingerprint").startswith("sha256:")
     assert data["partial"] == {"questions_requested": 4, "questions_recorded": 3}
     assert [a["question_id"] for a in data["answers"]] == ["q0", "q1", "q3"]
 
@@ -270,6 +272,219 @@ def test_a_judge_failure_names_the_partial_file_it_kept(tmp_path, monkeypatch, c
     partial = _partial(tmp_path)
     assert f"judge broke (4 answered questions are kept in {partial})" in capsys.readouterr().err
     assert json.loads(partial.read_text(encoding="utf-8"))["partial"]["questions_recorded"] == 4
+
+
+@pytest.fixture
+def local_skill(tmp_path):
+    skill = tmp_path / "local-skill"
+    skill.mkdir()
+    (skill / "SKILL.md").write_text(
+        "---\nname: local-skill\ndescription: Local answers\n---\nRead the reference.\n", encoding="utf-8",
+    )
+    resource = skill / "reference.md"
+    resource.write_text("reference text\n", encoding="utf-8")
+    return skill
+
+
+@pytest.mark.parametrize(("flag", "arm"), [
+    ("--out-dir", "skill-agent:{skill}"),
+    ("--out", "skill-agent:{skill}"),
+    ("--out-md", "skill:{skill}"),
+    ("--out", "baseline+skill:{skill}/SKILL.md"),
+    ("--out", "skill-catalog:{parent}"),
+])
+def test_resume_outputs_stay_outside_skill_roots(tmp_path, monkeypatch, local_skill, flag, arm):
+    def paid_call(config):
+        pytest.fail("The output must be refused before the paid sampling probe")
+
+    monkeypatch.setattr(arms_run, "check_sampling_support", paid_call)
+    destination = local_skill / "results" / {"--out-dir": "run", "--out": "arms.json", "--out-md": "arms.md"}[flag]
+    args = _arms_argv(tmp_path, flag, str(destination), "--plugins", "caveman",
+                     arms=arm.format(skill=local_skill, parent=tmp_path))
+    with pytest.raises(InputError, match=rf"{flag} .*outside the skill directory"):
+        _run(args)
+    assert not destination.parent.exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="symlinks need privileges on Windows")
+@pytest.mark.parametrize("link_inside_skill", [False, True])
+def test_resume_refuses_an_output_link_overlapping_a_skill(
+    tmp_path, monkeypatch, local_skill, link_inside_skill,
+):
+    def paid_call(config):
+        pytest.fail("The output must be refused before the paid sampling probe")
+
+    monkeypatch.setattr(arms_run, "check_sampling_support", paid_call)
+    inside = local_skill / "answers.json"
+    outside = tmp_path / "answers.json"
+    destination, target = (inside, outside) if link_inside_skill else (outside, inside)
+    destination.symlink_to(target)
+    args = _arms_argv(tmp_path, "--out", str(destination), arms=f"skill:{local_skill}")
+    with pytest.raises(InputError, match=r"--out .*outside the skill directory"):
+        _run(args)
+    assert not target.exists()
+
+
+@pytest.fixture
+def resumable_skill_run(tmp_path, monkeypatch, local_skill):
+    """Keep the regular CLI checkpoint from an interrupted run with read-only skill tools."""
+    from dokimi.eval import agent_runner
+
+    calls = _fake_llm(monkeypatch)
+    agent_calls = []
+    judged = []
+
+    def agent(question, tools, **kwargs):
+        agent_calls.append(question)
+        return {
+            "answer": f"{question}\n{tools[0].call(file='reference.md')}",
+            "token_usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
+            "transcript": [],
+            "tool_call_count": 1,
+            "iterations": 1,
+            "stopped_reason": "completed",
+        }
+
+    class Judge(_FakeJudge):
+        def score_answer(self, library_name, question, answer, context="", ground_truth=None):
+            judged.append((question, answer, context))
+            return super().score_answer(library_name, question, answer, context, ground_truth)
+
+    monkeypatch.setattr(agent_runner, "run_agent_loop", agent)
+    monkeypatch.setattr(arms_run, "_build_judge", lambda config: Judge())
+    args = _arms_argv(tmp_path, "--judge", arms=f"baseline,skill-agent:{local_skill}")
+    save = _Partial.save
+
+    def interrupt(self, output):
+        save(self, output)
+        if self.recorded == 2:
+            raise OSError("interrupted")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(_Partial, "save", interrupt)
+        with pytest.raises(SystemExit) as error:
+            _run(args)
+        assert error.value.code == 1
+    checkpoint = _partial(tmp_path)
+    args.extend(["--out-dir", str(tmp_path / "run-2")])  # the rerun opens a run directory of its own
+    assert len(calls) == len(agent_calls) == 2
+    calls.clear()
+    agent_calls.clear()
+    return args, checkpoint, local_skill / "reference.md", calls, agent_calls, judged
+
+
+@pytest.mark.parametrize("defect", [None, "error", "empty"])
+def test_resume_uses_complete_answers_in_input_order(resumable_skill_run, tmp_path, defect):
+    complete = defect is None
+    args, checkpoint, _, calls, agent_calls, judged = resumable_skill_run
+    payload = json.loads(checkpoint.read_text(encoding="utf-8"))
+    # A different worker could have answered q1 first. Save only that row.
+    saved = payload["answers"][1]
+    payload["answers"] = [saved]
+    payload["partial"]["questions_recorded"] = 1
+    arm = "skill_agent:local-skill"
+    if defect == "error":
+        saved["arms"][arm]["error"] = "agent failed"
+    elif defect == "empty":
+        saved["arms"][arm]["answer"] = "  "
+    checkpoint.write_text(json.dumps(payload), encoding="utf-8")
+    original_bytes = checkpoint.read_bytes()
+
+    _run([*args, "--resume-from", str(checkpoint), "--concurrency", "3", "--judge-model", "other-judge"])
+
+    result = load_artifact("arms", tmp_path / "arms.json")
+    assert result["resumed_questions"] == int(complete)
+    assert [row["question_id"] for row in result["answers"]] == [f"q{i}" for i in range(4)]
+    expected = {item["question"] for i, item in enumerate(QUESTIONS) if not complete or i != 1}
+    assert set(agent_calls) == expected
+    assert len(calls) == len(agent_calls) == len(expected)
+    if complete:
+        assert result["answers"][1] == saved
+    assert all(row["scores"][arm]["judge_context_source"] == "stored" for row in result["evaluations"])
+    assert len(judged) == 8
+    assert checkpoint.read_bytes() == original_bytes
+    assert not _partial(tmp_path, "run-2").exists()
+
+
+_CHECKPOINT_EDITS = {
+    "legacy": lambda p: p["partial"].pop("resume_fingerprint"),
+    "context": lambda p: p["judge_materials"].clear(),
+    "foreign_id": lambda p: p["answers"][0].update(question_id="zz"),
+    "duplicate_row": lambda p: (p["answers"].append(p["answers"][0]),
+                                p["partial"].update(questions_recorded=len(p["answers"]))),
+    "requested_count": lambda p: p["partial"].update(questions_requested=9),
+}
+
+
+@pytest.mark.parametrize("changed, message", [
+    ("model", "settings"),
+    ("route", "settings"),
+    ("commit", "settings"),
+    ("question", "questions"),
+    ("resource", "treatment contents"),
+    ("output", "different path"),
+    ("context", "judge context"),
+    ("legacy", "no resume fingerprint"),
+    ("list", "expected an arms.v1 checkpoint"),
+    ("reps", "requires a single run"),
+    ("foreign_id", "unexpected or repeated answer record"),
+    ("duplicate_row", "unexpected or repeated answer record"),
+    ("requested_count", "inconsistent checkpoint question counts"),
+])
+def test_resume_refuses_incompatible_checkpoints_before_answers(resumable_skill_run, monkeypatch, changed, message):
+    args, checkpoint, resource, calls, agent_calls, _ = resumable_skill_run
+    if changed == "model":
+        args.extend(["--model", "gpt-4o"])
+    changed_lookup = {"route": ("resolve_model", lambda model, provider: "new-route"),
+                      "commit": ("dokimi_commit", lambda: "0" * 40)}
+    if changed in changed_lookup:
+        name, lookup = changed_lookup[changed]
+        monkeypatch.setattr(f"dokimi.eval.arms_checkpoint.{name}", lookup)
+    if changed == "list":
+        checkpoint.write_text("[]", encoding="utf-8")
+    if changed == "question":
+        questions = Path(args[args.index("--questions") + 1])
+        questions.write_text(questions.read_text(encoding="utf-8").replace("thing 3", "thing X"), encoding="utf-8")
+    if changed == "resource":
+        resource.write_text("reference TEXT\n", encoding="utf-8")
+    if changed == "output":
+        args.extend(["--out-md", str(checkpoint)])
+    if changed == "reps":
+        args.extend(["--reps", "2"])
+    if changed in _CHECKPOINT_EDITS:
+        payload = json.loads(checkpoint.read_text(encoding="utf-8"))
+        _CHECKPOINT_EDITS[changed](payload)
+        checkpoint.write_text(json.dumps(payload), encoding="utf-8")
+    before = checkpoint.read_bytes()
+    with pytest.raises(InputError, match=message):
+        _run([*args, "--resume-from", str(checkpoint)])
+    assert calls == agent_calls == []
+    assert checkpoint.read_bytes() == before
+
+
+def test_resume_refuses_an_edited_profile_before_answers(tmp_path, monkeypatch):
+    calls = _fake_llm(monkeypatch)
+    profile = tmp_path / "profile.md"
+    profile.write_text("Answer briefly.\n", encoding="utf-8")
+    args = _arms_argv(tmp_path, arms=f"baseline,profile:{profile}")
+    save = _Partial.save
+
+    def interrupt(partial, output):
+        save(partial, output)
+        raise OSError("interrupted")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(_Partial, "save", interrupt)
+        with pytest.raises(SystemExit) as outcome:
+            _run(args)
+        assert outcome.value.code == 1
+    assert len(calls) == 2
+    calls.clear()
+    profile.write_text("Answer at length.\n", encoding="utf-8")
+    checkpoint = _partial(tmp_path)
+    with pytest.raises(InputError, match="treatment contents differ"):
+        _run([*args, "--resume-from", str(checkpoint), "--out-dir", str(tmp_path / "run-2")])
+    assert calls == []
 
 
 def test_a_matrix_cell_keeps_its_partial_file_until_its_save(tmp_path, monkeypatch, capsys):

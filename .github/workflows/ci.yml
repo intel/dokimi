@@ -289,6 +289,46 @@ jobs:
         if: ${{ !cancelled() }}
         run: deptry .
 
+  # repo-eval.yml's guidance-only path (`deps: core`) with requirements-core.lock.txt alone installed:
+  # an import of litellm, numpy or another full dependency there fails here, not on a caller's runner.
+  core-lock:
+    name: Core lock (guidance-only path)
+    if: ${{ !(github.event_name == 'pull_request' && (github.event.action == 'labeled' || github.event.action == 'unlabeled') && !contains(fromJSON('["skip-changelog","schema-break-ok"]'), github.event.label.name)) }}
+    runs-on: ${{ github.repository_owner == 'intel' && github.event_name == 'pull_request' && vars.LINUX_RUNNER_OFF != 'true' && 'dokimi-ec2' || 'ubuntu-latest' }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: '3.13'
+      # The wheel is built with the tools lock, as package-smoke does, in a venv of its own.
+      - name: Build the wheel
+        run: |
+          python -m venv "$RUNNER_TEMP/build-venv"
+          "$RUNNER_TEMP/build-venv/bin/python" -m pip install --require-hashes -r requirements-ci.lock.txt
+          "$RUNNER_TEMP/build-venv/bin/python" -m build --no-isolation --outdir "$RUNNER_TEMP/dist"
+      - name: Install the core lock and the wheel
+        run: |
+          python -m venv "$RUNNER_TEMP/core-venv"
+          "$RUNNER_TEMP/core-venv/bin/python" -m pip install --no-deps --require-hashes -r requirements-core.lock.txt
+          "$RUNNER_TEMP/core-venv/bin/python" -m pip install --no-deps "$RUNNER_TEMP"/dist/*.whl
+      # The commands of repo-eval.yml's validate and scan jobs on a guidance-only manifest.
+      - name: Run the guidance-only commands
+        run: |
+          bin="$RUNNER_TEMP/core-venv/bin"
+          "$bin/python" -c "import importlib.util, sys; bad = [m for m in ('litellm', 'openai', 'numpy', 'scipy', 'pandas', 'datasets', 'pyarrow', 'httpx', 'pytest') if importlib.util.find_spec(m)]; sys.exit(f'installed in the core venv: {bad}' if bad else 0)"
+          cd tests/fixtures/core_lock_guidance
+          "$bin/dokimi" eval check . --schema-only --manifest repo.yaml
+          "$bin/dokimi" eval check . --schema-only --manifest repo.yaml --json > "$RUNNER_TEMP/validate.json"
+          "$bin/dokimi" report summary "$RUNNER_TEMP/validate.json"
+          "$bin/python" -c 'from dokimi.repos import load_manifest; from dokimi.repos.source import WorkTree; print(load_manifest(WorkTree("."), "repo.yaml").tasks)'
+          "$bin/dokimi" repo scan . --manifest repo.yaml --out "$RUNNER_TEMP/repo-readiness.json" --json > "$RUNNER_TEMP/scan.json"
+          "$bin/dokimi" repo scan . --manifest repo.yaml --out "$RUNNER_TEMP/repo-readiness.json" --json --fail-on fail > "$RUNNER_TEMP/scan.json"
+          "$bin/dokimi" report summary "$RUNNER_TEMP/scan.json"
+          "$bin/dokimi" report summary "$RUNNER_TEMP/scan.json" --format annotations
+
   # Waits for `static`, PR-only checks included, so a PR that fails one never starts the matrix on
   # a runner; typecheck and windows-smoke do not wait.
   test:
@@ -644,3 +684,4 @@ jobs:
         run: |
           pytest -q tests/test_cli_help.py tests/test_console_encoding.py tests/test_runs_scan.py tests/test_runs_show.py
           pytest -q tests/test_agent_run.py
+          pytest -q tests/test_release_check.py -k 'cmd_quickstart_returns_from_activation or windows_quickstart_stops_at_nonzero_exit'

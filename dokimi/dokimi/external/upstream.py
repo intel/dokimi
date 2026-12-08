@@ -359,7 +359,7 @@ def load_manifest(path: Path, order: int) -> tuple[Upstream, list[Version]]:
     """The upstream and versions a manifest lists. Each entry is ``{"path", "content", "head"?, "commit"?, "date"?}``."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
         raise InputError(f"{path}: not a readable JSON manifest: {exc}") from exc
     if not isinstance(data, dict) or data.get("schema") != MANIFEST_SCHEMA:
         raise InputError(f"{path}: a manifest is a JSON object with \"schema\": \"{MANIFEST_SCHEMA}\"")

@@ -398,4 +398,4 @@ def register(sub: argparse._SubParsersAction, positive_int) -> None:
     pref_p.add_argument("--json", action="store_true",
                         help="Print cli_output.v1 on stdout (the tool_preference.v1 payload under data; the item "
                              "counts under a dry run)")
-    pref_p.set_defaults(func=cmd_tools_preference, emits_cli_output=True, cli_kind="tools preference", input_help_next=True)
+    pref_p.set_defaults(func=cmd_tools_preference, emits_cli_output=True, cli_kind="tools preference")

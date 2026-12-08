@@ -6,12 +6,12 @@
 from __future__ import annotations
 
 import errno
-import json
 import tomllib
 from pathlib import Path
 from typing import Any
 
 from dokimi.defaults import DEFAULT_ANSWER_MODEL, DEFAULT_ANSWER_PROVIDER
+from dokimi.files import read_json_input
 from dokimi.treatments.specs import combine_specs
 
 from .models import NON_ARM_KINDS, SUBJECT_KINDS, SubjectArtifact, SubjectDescriptor, SubjectMember, SubjectSuite
@@ -95,7 +95,7 @@ def _load_mapping(path: Path) -> dict[str, Any]:
         raise FileNotFoundError(path)
     suffix = path.suffix.lower()
     if suffix == ".json":
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw = read_json_input(path)  # the shared reader: a deeply nested descriptor is an InputError, not a RecursionError
     elif suffix == ".toml":
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
     else:

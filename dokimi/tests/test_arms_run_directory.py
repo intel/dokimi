@@ -157,6 +157,7 @@ def test_a_stopped_run_leaves_run_json_incomplete_the_answers_and_a_result(tmp_p
         "the run stopped before this cell (interrupted)")
     assert ("arms", "arms.v1.partial.json") in _listed(run_dir)
     partial = json.loads((run_dir / "arms.v1.partial.json").read_text(encoding="utf-8"))
+    assert partial["partial"].pop("resume_fingerprint").startswith("sha256:")
     assert partial["partial"] == {"questions_requested": 2, "questions_recorded": 1}
     assert not (run_dir / "arms.v1.json").exists() and not (tmp_path / "copy.json").exists()
 

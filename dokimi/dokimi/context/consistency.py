@@ -56,7 +56,7 @@ from dokimi.context.contract import load_contract as load_contract
 from dokimi.context.contract import parse_contract as parse_contract
 from dokimi.context.shell_directory import write_directories
 from dokimi.context.trace import TraceError
-from dokimi.eval.stats import _mean as stats_mean
+from dokimi.eval.stats import mean_in_range as stats_mean
 from dokimi.eval.stats import _pow2_scale as pow2_scale
 from dokimi.eval.stats import _sample_sd as sample_sd
 from dokimi.files import InputError, refuse_device

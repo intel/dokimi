@@ -68,7 +68,8 @@ def test_the_repo_opts_back_in_and_ignores_its_own_names(tmp_path, capsys):
     data = doc["data"]
     assert _status(data, "PyArray_Resize") == "fail"
     assert _status(data, "mkl_random") == "unresolved_ignored"
-    assert data["scan_config"]["ignore"] == [{"pattern": "mkl_*", "kind": None, "reason": "sibling package", "hits": 1}]
+    assert data["scan_config"]["ignore"] == [{"pattern": "mkl_*", "kind": None, "reason": "sibling package", "hits": 1,
+                                              "line": 2, "redundant": False, "gitignore": None}]
 
 
 BUILTIN_TREE = {

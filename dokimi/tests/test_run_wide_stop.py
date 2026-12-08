@@ -102,7 +102,7 @@ def test_arms_run_exits_1_and_names_the_stop_when_the_artifact_is_terminated(mon
                         lambda a: SimpleNamespace(product="lib", harness="arms-runner", judge=False))
     monkeypatch.setattr(arms_cmd, "_with_named_cell", lambda cfg, cells, cell: cfg)
     prepared = SimpleNamespace(runner=SimpleNamespace(arm_names=["baseline"], model="m"))
-    monkeypatch.setattr(arms_run, "prepare_arms", lambda cfg, specs, questions: prepared)
+    monkeypatch.setattr(arms_run, "prepare_arms", lambda cfg, specs, questions, **kwargs: prepared)
     monkeypatch.setattr(arms_run, "run_prepared",
                         lambda prepared, cfg, questions, on_partial=None: {**_terminated_output(), "answers": []})
     monkeypatch.setattr(arms_cmd, "_save_arms_output", lambda output, out_json, out_md, partial=None: None)
