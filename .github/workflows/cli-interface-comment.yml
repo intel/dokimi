@@ -3,9 +3,8 @@
 
 name: cli-interface-comment
 
-# Posts the sticky PR comments for the results cli-interface (and its label), ci's mutation-diff job and ci's static job
-# (the gardening checks) upload: on a fork PR their pull_request token is read-only, so this runs in the base repository
-# after them, with a write token.
+# Posts the sticky PR comments for the results cli-interface (and its label), ci's mutation-diff and ci's static job
+# (gardening checks) upload: a fork PR's token is read-only, so this runs in the base repository, with a write token.
 on:
   workflow_run:  # zizmor: ignore[dangerous-triggers] -- intended: no checkout, untrusted artifact is validated (see below)
     workflows: [cli-interface, ci]

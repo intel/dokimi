@@ -125,9 +125,8 @@ jobs:
         env:
           RATCHET_RESULTS: ${{ runner.temp }}/ratchet-results
         run: python scripts/check_test_only_code.py
-      # The five checks above, in one short report: a bold sentence and a collapsed section per check that found
-      # something, in the step summary, and as data for a sticky PR comment (cli-interface-comment.yml). Never
-      # fails: each check's own step is the gate. A clean run posts no comment.
+      # The five checks above in one short report, for the step summary and the sticky PR comment
+      # (cli-interface-comment.yml); never fails, each check's own step is the gate.
       - name: Gardening checks report
         if: ${{ !cancelled() }}
         env:
