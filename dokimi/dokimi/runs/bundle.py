@@ -484,7 +484,7 @@ def _first_difference(directory: Path, bundle: Bundle) -> str | None:
 
 
 def _is_empty_dir(path: Path) -> bool:
-    """Whether ``path`` is a directory with nothing in it. Raises ``InputError`` when it cannot be listed."""
+    """Whether ``path`` is a directory with nothing in it. Raises ``InputError`` when it cannot be inspected or listed."""
     try:
         return not is_link(path) and path.is_dir() and not any(path.iterdir())
     except OSError as exc:

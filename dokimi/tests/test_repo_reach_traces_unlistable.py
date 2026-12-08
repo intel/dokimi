@@ -6,6 +6,9 @@ it ended in a PermissionError traceback and exit 5 (docs/repo-evaluation-contrac
 
 from __future__ import annotations
 
+import errno
+import os
+
 from dokimi.cli import build_parser
 from tests.cli_refusal import refusal
 from tests.test_repo_reach import _profile, _repo
@@ -32,7 +35,7 @@ def test_a_traces_directory_that_cannot_be_listed_is_named_and_exits_1(tmp_path,
         args.func(args)
 
     assert exc.code == 1
-    assert f"✗ cannot list {traces}: Permission denied" in capsys.readouterr().err
+    assert f"✗ cannot list {traces}: {os.strerror(errno.EACCES)}" in capsys.readouterr().err
 
 
 def test_a_listable_traces_directory_loses_the_trace_files_of_an_earlier_run_only(tmp_path, monkeypatch, capsys):

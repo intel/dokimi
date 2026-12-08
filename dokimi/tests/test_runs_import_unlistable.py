@@ -6,6 +6,9 @@ does for a run's own directory (docs/run-directories.md); an empty listable one 
 
 from __future__ import annotations
 
+import errno
+import os
+
 import pytest
 
 from tests.test_runs_bundle import _export, _import, _tree, dst, src  # noqa: F401  (src and dst are fixtures)
@@ -22,7 +25,8 @@ def test_import_into_a_target_directory_that_cannot_be_listed_exits_2_and_names_
         code, _, err = _import(monkeypatch, capsysbinary, dst, path)
 
     assert code == 2
-    assert err == "Error: cannot make run directory results/nightly-7: Permission denied\n"  # the root is relative to the cwd
+    denied = os.strerror(errno.EACCES)
+    assert err == f"Error: cannot make run directory results/nightly-7: {denied}\n"  # the root is relative to the cwd
 
 
 @pytest.mark.parametrize("kind", ["file", "link to an empty directory"])
