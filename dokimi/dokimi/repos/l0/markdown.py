@@ -28,6 +28,7 @@ _LINK_RE = re.compile(rf"\]\(\s*(<[^<>\n]*>|(?:[^()\s]|\([^()\s]*\))+){_TITLE}\s
 _REFDEF_RE = re.compile(rf"^ {{0,3}}\[(?!\^)[^\]]+\]:\s*(<[^<>\n]*>|\S+){_TITLE}\s*$")
 _SPAN_RE = re.compile(r"(?<!`)`([^`\n]+)`(?!`)")
 _FENCE_RE = re.compile(r"^\s*(```+|~~~+)\s*([\w+-]*)")
+_ITEM_RE = re.compile(r"^( *)([-*+]|\d{1,9}[.)])([ \t]+)\S")
 
 
 @dataclass
@@ -42,6 +43,46 @@ class Pieces:
     links: list[tuple[int, str, str]] = field(default_factory=list)  # (line, target, line text)
     spans: list[tuple[int, str, str]] = field(default_factory=list)  # (line, span, line text)
     fences: list[Fence] = field(default_factory=list)
+    parents: dict[int, list[int]] = field(default_factory=dict)  # list item line -> lines of the items it is nested in, nearest first
+    item_of: dict[int, int] = field(default_factory=dict)  # continuation line of a list item -> line of its item (its parents are the item's)
+
+
+def _nest(stack: list[tuple[int, int]], line: str, n: int, pieces: Pieces) -> None:
+    """Track the list items open at ``line`` (``stack`` holds ``(content column, line number)``) and record the parents of an item.
+
+    An item is nested in the nearest open item whose content it starts at or past; one that starts before it is a sibling.
+    An indented line that is no item closes the deeper items and continues the deepest one whose content it reaches (``item_of``).
+    """
+    text = line.expandtabs(4)
+    item = _ITEM_RE.match(text)
+    if item is None:
+        if not line.strip():
+            return
+        if not line[:1].isspace():  # a paragraph or heading ends the list
+            stack.clear()
+            return
+        _close_items(stack, line)
+        owner = stack[-1][1] if stack else None
+        if owner is not None:
+            pieces.item_of[n] = owner
+            if owner in pieces.parents:
+                pieces.parents[n] = pieces.parents[owner]
+        return
+    indent = len(item.group(1))
+    while stack and stack[-1][0] > indent:
+        stack.pop()
+    if stack:
+        pieces.parents[n] = [ln for _, ln in reversed(stack)]
+    gap = len(item.group(3))
+    stack.append((indent + len(item.group(2)) + (gap if gap <= 4 else 1), n))
+
+
+def _close_items(stack: list[tuple[int, int]], line: str) -> None:
+    """An opening fence or an indented line closes the open items whose content it does not reach."""
+    text = line.expandtabs(4)
+    indent = len(text) - len(text.lstrip())
+    while stack and stack[-1][0] > indent:
+        stack.pop()
 
 
 def split(text: str) -> Pieces:
@@ -54,6 +95,7 @@ def split(text: str) -> Pieces:
     depth = 0  # mutation-ok[bump-int]: set at each line outside a fence, before any read
     fence: Fence | None = None
     marker = ""
+    items: list[tuple[int, int]] = []
     next_line = 1
     for chunk in text.splitlines(keepends=True):
         n = next_line
@@ -75,6 +117,7 @@ def split(text: str) -> Pieces:
         if fence is None and m:
             marker = m.group(1)
             fence = Fence(n, m.group(2).lower())
+            _close_items(items, line)
             continue
         if fence is not None:
             # mutation-ok[bump-int]: a fence run is one repeated character, so its first and second are the same
@@ -84,6 +127,7 @@ def split(text: str) -> Pieces:
             else:
                 fence.lines.append((n, body))
             continue
+        _nest(items, line, n, out)
         prose = _SPAN_RE.sub("", line)  # not in code
         ref = _REFDEF_RE.match(prose)
         out.links.extend((n, t, line) for t in ([ref.group(1)] if ref else _LINK_RE.findall(prose)))
