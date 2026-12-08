@@ -70,7 +70,7 @@ from .held_guidance import HeldGuidance
 from .login_carry import drop_login
 from .manifest import RepoManifest, check_repo
 from .overlays import overlay_of
-from .reach_held import ImportGraph, OptionError, check_options, write_approval
+from .reach_held import ImportGraph, OptionError, check_options, clear_old_traces, write_approval
 from .reach_overlays import native_in_probe, overlay_report
 from .reach_reps import CONFIRM_REPS, dry_run_plan, file_sizes, merged_row, surprises, voted
 from .reach_report import PROSE_LIMIT, format_matrix, saved_gaps, saved_matrix_problem  # noqa: F401 (re-exported)
@@ -562,13 +562,7 @@ def run_reach(
         version = checked_version(profile, profile.env(base / "cfg-version"), model, bin_path, timeout_s, config_dir=base / "cfg-version", cwd=workspace)
         trace_dir = out_dir / "traces"
         trace_dir.mkdir(parents=True, exist_ok=True)
-        try:
-            old_traces = list(trace_dir.iterdir())
-        except OSError as exc:
-            raise ReachError(f"cannot list {trace_dir}: {exc.strerror or exc}") from exc
-        for old in old_traces:  # traces/ is the record of this run only
-            if re.match(r"^\d{2,}-.*\.(stdout|events\.jsonl)$", old.name) and old.is_file():
-                old.unlink()
+        clear_old_traces(trace_dir)
         known = {s.head for s in seeded} | {s.tail for s in seeded}
         resolve = HeldGuidance(workspace, []).resolved  # the aliases are links the workspace has now
         holds = bool(profile.external_import_approval) and not approve_external_imports
