@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from dokimi.runner import spec
 from dokimi.runner.spec import DocSelectionError, select_docs
 from tests.test_unlistable_sites import unlistable
 
@@ -305,3 +306,32 @@ def test_select_docs_does_not_refuse_an_unlistable_directory_a_dotdot_pattern_li
     assert _names(root, ["docs/*.md", "../outside/*.md"]) == ["alias.md", "top.md"]
     with unlistable(tmp_path / "outside"):
         assert _names(root, ["docs/*.md", "../outside/*.md"]) == ["top.md"]
+
+
+@pytest.mark.parametrize("pattern", ["link/**/*.md", "link/*/*.md"])
+def test_select_docs_refuses_an_unlistable_directory_below_a_linked_directory_outside_the_root(tmp_path: Path, pattern: str):
+    root = _alias_through_a_link(tmp_path)
+    sub = tmp_path / "outside/sub"
+    sub.mkdir()
+    (sub / "deep.md").symlink_to(root / "docs/top.md")
+    assert "deep.md" in _names(root, [pattern])
+    with unlistable(sub), pytest.raises(DocSelectionError, match=r"cannot list .*link/sub: \S") as caught:
+        select_docs(root, {"include": [pattern], "min_docs": 1})
+    assert "min_docs" not in str(caught.value)
+
+
+def test_select_docs_lists_each_directory_a_repeated_double_star_reaches_once_per_step(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    root = tmp_path / "root"
+    deep = root / "a/b/c/d/e/f"
+    deep.mkdir(parents=True)
+    (deep / "x.md").write_text("x", encoding="utf-8")
+    listed: list[str] = []
+    real_scan = spec._scan
+
+    def counting(directory):
+        listed.append(str(directory))
+        return real_scan(directory)
+
+    monkeypatch.setattr(spec, "_scan", counting)
+    assert _names(root, ["**/**/*.md"]) == ["x.md"]
+    assert len(listed) == 3 * 7  # the root and six directories, each for ``**/**/*.md``, ``**/*.md`` and ``*.md``
