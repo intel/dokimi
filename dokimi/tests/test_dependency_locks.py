@@ -326,14 +326,16 @@ def _dokimi_forms(runs: list[str]) -> set[tuple[str, frozenset[str]]]:
             continue
         rest = tokens[3:]
         end = next((i for i, token in enumerate(rest) if token in {">", ">>", "||"}), len(rest))
-        # repo-eval.yml's scan passes --fail-on through its flags array; nothing else goes in it.
-        flags = {"--fail-on" if token == '"${flags[@]}"' else token for token in rest[:end]}
-        forms.add((" ".join(tokens[1:3]), frozenset(t for t in flags if t.startswith("--"))))
+        flags = frozenset(token for token in rest[:end] if token.startswith("--"))
+        # repo-eval.yml's scan passes `--fail-on fail` through its flags array, or nothing (the report-only default).
+        for extra in (frozenset(), frozenset({"--fail-on"})) if '"${flags[@]}"' in rest[:end] else (frozenset(),):
+            forms.add((" ".join(tokens[1:3]), flags | extra))
     return forms
 
 
 def test_the_core_lock_job_runs_every_command_form_of_the_core_jobs_of_repo_eval() -> None:
-    """A lazy full-lock import on a branch only one flag reaches (text mode, --out) must fail core-lock, not a caller's job."""
+    """A lazy full-lock import on a branch only one flag reaches (text mode, --out, a scan without --fail-on)
+    must fail core-lock, not a caller's job."""
     workflows = ROOT.parent / ".github" / "workflows"
     caller = yaml.safe_load((workflows / "repo-eval.yml").read_text(encoding="utf-8"))
     core_jobs = [job for job in caller["jobs"].values() if any(step.get("with", {}).get("deps") == "core" for step in job["steps"])]
