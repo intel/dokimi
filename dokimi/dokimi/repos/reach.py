@@ -547,7 +547,7 @@ def run_reach(
         version = checked_version(profile, profile.env(base / "cfg-version"), model, bin_path, timeout_s, config_dir=base / "cfg-version", cwd=workspace)
         trace_dir = out_dir / "traces"
         trace_dir.mkdir(parents=True, exist_ok=True)
-        for old in trace_dir.iterdir():  # traces/ is the record of this run only
+        for old in _listed(trace_dir):  # traces/ is the record of this run only
             if re.match(r"^\d{2,}-.*\.(stdout|events\.jsonl)$", old.name) and old.is_file():
                 old.unlink()
         known = {s.head for s in seeded} | {s.tail for s in seeded}
@@ -598,6 +598,14 @@ def run_reach(
             "matrix": _matrix(records),
         },
     }
+
+
+def _listed(directory: Path) -> list[Path]:
+    """The entries of ``directory``; one that cannot be listed is a ReachError naming it (an input error, exit 2)."""
+    try:
+        return list(directory.iterdir())
+    except OSError as exc:
+        raise ReachError(f"cannot list {directory}: {exc.strerror or exc}") from exc
 
 
 def _make_base(work_dir: Path | None) -> Path:
