@@ -48,6 +48,7 @@ class Progress:
     faithfulness: dict | None = None
     probe_set: ProbeSet | None = None
     measure_result: MeasureResult | None = None
+    check_calls: list = field(default_factory=list)  # faithfulness and need-graph calls that raised
 
 
 def stop_block(progress: Progress, stop: SpendCapReached) -> dict:

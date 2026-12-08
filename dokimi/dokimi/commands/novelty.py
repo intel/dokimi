@@ -155,10 +155,11 @@ def cmd_novelty_atoms(args: argparse.Namespace) -> None:
     for warning in extraction.warnings(len(spans)) + sampled:
         print(f"WARNING {warning}", file=sys.stderr)
     partial = extraction.partial  # a cap that stopped extraction keeps what it read
+    check_calls: list[str] = []
     if settings.values["verify_faithfulness"] and partial is None:
-        partial = verify_or_partial(sample, spans, extractor)
+        partial = verify_or_partial(sample, spans, extractor, check_calls)
     out = Path(args.out) if args.out else default_dir(args.artifact) / "atoms.json"
-    failed = failed_calls_note(extraction, n_spans=len(spans))
+    failed = failed_calls_note(extraction, n_spans=len(spans), check_calls=check_calls)
     save_atoms_run(atoms, spans, out, partial, failed=failed, extractor=extractor.model,
                    extractor_provider=extractor.provider, cap=cap,
                    bundle=artifact_bundle.summary(), extraction=extraction, sample=sample)

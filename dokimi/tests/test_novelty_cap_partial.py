@@ -329,7 +329,7 @@ def test_the_faithfulness_check_counts_the_spans_extraction_left_unread(monkeypa
     for span in spans[:25]:
         span.unread = True  # the first batch of 25 spans was never read
 
-    def capped(sample, spans, client):
+    def capped(sample, spans, client, failed=None):
         raise SpendCapReached("cap")
 
     monkeypatch.setattr(atoms_mod, "verify_atoms", capped)
