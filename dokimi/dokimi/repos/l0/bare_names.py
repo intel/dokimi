@@ -50,13 +50,13 @@ def _probes(scan: Scan, directory: str, name: str) -> list[str]:
 
 def bare(scan: Scan, file: str, name: str, is_dir: bool, cands: list[str], tried: str, written_bare: bool) -> tuple[str, str]:
     """The verdict of a bare ``name`` that is at none of ``cands``: see :func:`workflow_verdict` (only when ``written_bare``: the
-    claim had no ``/`` before it was normalised), else ``ok_basename`` when some file or directory has the name, else ``unresolved``."""
+    claim had no ``/`` before it was normalised), else ``ok_basename`` when some file or directory has the name, else ``unresolved`` (:meth:`Scan._unplaced` notes a declared dependency)."""
     if written_bare and (flow := workflow_verdict(scan, file, name, is_dir)):
         return flow
     hits = scan._named(name, is_dir)
     if any(not scan.submodule_of([h]) for h in hits):
         return "ok_basename", f"bare name; {len(hits)} match(es), e.g. {hits[0]}"
-    return scan._missing(cands, is_dir, tried, "unresolved")
+    return scan._unplaced(name, cands, is_dir, tried)
 
 
 def workflow_verdict(scan: Scan, file: str, name: str, is_dir: bool) -> tuple[str, str] | None:

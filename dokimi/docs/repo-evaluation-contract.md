@@ -2125,7 +2125,29 @@ the name of any rule (`_skbuild`), which says nothing about the glob. The probe
 tries a few names, not every name the glob matches. `.git/info/exclude` and
 `core.excludesFile` belong to a clone, not the tree,
 and are not read. `gitignored = "ignore"` in `scan.toml` (`.github/dokimi/` or `.dokimi/`) counts such a claim as ignored (see the
-`scan.toml` entry below); the default keeps it `unresolved`. `ok_suffix`
+`scan.toml` entry below); the default keeps it `unresolved`. A path no `.gitignore` rule ignores whose
+first part names no file or directory of the tree (at any base it is tried from) and is a project that
+`pyproject.toml` at the root of the tree declares stays `unresolved`, and its reason ends with `numpy is a dependency declared in
+pyproject.toml ([project].dependencies), so this is likely a path in that package`; the claim carries
+`dependency` (`name` as the file writes it, `source`, `table`) in the report, only when set. The tables read are
+`[project].dependencies`, each list of `[project.optional-dependencies]` (`[project.optional-dependencies].<extra>`)
+and `[build-system].requires`, in that order, and the first that lists the name is the one named; the project's own
+`[project].name` is not a dependency (an extra such as `all = ["mypkg[cli]"]` names it). The name of a
+requirement is read as PEP 508 words it, before extras, a version, a marker or a url, and both names are compared as
+PEP 503 normalizes a project name (lower case, each run of `-`, `_` and `.` as one `-`). A `pyproject.toml` that is
+missing, unreadable, not TOML or of the wrong shape, and a requirement that is no name, are skipped, and the path keeps the
+reason of any other unresolved path. The note is added to the final reason, after any other note (a file the scan did not
+read), and a rule that turns an `unresolved` path into `fail` (a literal configuration file such as `numpy/config.toml`)
+runs first. A directory claim (`numpy/`) is a path of that kind. A brace claim carries `dependency` only when every
+alternative that is not `ok` starts with a declared dependency; `{numpy,scipy}/random/tests` with only NumPy declared
+keeps the reason of the `scipy` alternative and no `dependency`. A brace that mixes a declared dependency with a path a
+`.gitignore` rule explains (`{numpy,cache}/tests`) is no more settled by `dependencies = "ignore"` or `gitignored = "ignore"`
+than by neither: it keeps `unresolved`, with no `dependency`, no `gitignore` and no dependency note, and its reason ends with
+`its alternatives are explained by different rules, so no one policy settles it`, for that claim only, since each policy
+explains only its own alternative; a gitignored alternative beside one no rule explains (`{cache,other}/tests`) names the latter. An import name that differs from its distribution name (`sklearn` for `scikit-learn`,
+`yaml` for `PyYAML`) does not match, and its paths keep that reason; nothing maps the names. A path whose first part is a
+directory or file of the tree is judged as any other path. A path a `.gitignore` rule made `unresolved` keeps that
+reason and has no `dependency`. `dependencies = "ignore"` in `scan.toml` counts such a claim as ignored. `ok_suffix`
 and `ok_basename` resolve a path but cannot see it renamed, which then reads as
 `unresolved`; guidance the gate must protect names its paths from the repository
 root, with two exceptions for a bare name. A bare name in a list item nested under
@@ -2392,6 +2414,11 @@ the repository cannot fix:
   judged at its literal directory prefix (`dpctl/**/*.cxx` at `dpctl/`), at the same base the rule is read from: a directory that exists only at another base does not count. Opting in accepts one loss: an unanchored rule also
   matches a wrong base directory that exists (`libsyclinterface/build/` for `build/`). An anchored rule such as
   `doc/reference/generated/` does not match a misspelled path, which keeps its own status, and still matches below a missing parent.
+  `dependencies = "unresolved"` (the default) leaves a path that starts with a declared dependency `unresolved`, with the note;
+  `dependencies = "ignore"` makes each such claim `unresolved_ignored`, with a reason that begins `ignored by` and the path of the `scan.toml` read,
+  names the dependency and `pyproject.toml`, and ends with `was:` and the earlier reason. The `scan_config` block lists
+  `dependencies` and `dependencies_hits`. An `[[ignore]]` entry that also matches a claim is applied first, and a claim counts for
+  that rule only. A `fail` claim is not touched, and any other value is an error, as for `identifiers`.
 - An `ok_basename` claim (a bare name that names some file) and an `ok_suffix` claim (a path found only below a
   directory the text does not name) stay in the `ok` class, but the gate does not protect them: deleting or
   moving the file leaves the claim `ok` or turns it `unresolved`, never `fail`. `counts`, `by_file`, `by_kind`,

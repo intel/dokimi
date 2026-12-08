@@ -23,6 +23,8 @@ from ..shell_split import substitution_end
 from ..source import GitTree, RepoTree, SourceError
 from . import bare_names, branches, braces, own_repo, workflows
 from .config_paths import config_fail
+from .claim import Claim
+from .dependencies import PYPROJECT, declared, found_in, note_of, recorded
 from .gitignore import IGNORES_IT, GitIgnore, Rule, literal_dir, rule_of
 from .held import held_dirs
 from .identifier_claims import check_identifier, check_suffix_pair
@@ -97,25 +99,6 @@ def is_doc(path: str) -> bool:
     if name == "CMakeLists.txt" or name.startswith("requirements"):
         return False
     return path.lower().endswith(DOC_SUFFIXES)
-
-
-@dataclass
-class Claim:
-    file: str
-    line: int
-    kind: str
-    claim: str
-    status: str
-    why: str
-    ctx: str = ""
-    gitignore: str = ""  # the rule that made it unresolved, as `.gitignore:1 (`.asv/`)`; empty when none did
-
-    def to_dict(self) -> dict[str, Any]:
-        out = {"file": self.file, "line": self.line, "kind": self.kind, "claim": self.claim,
-               "status": self.status, "why": self.why, "ctx": self.ctx[:200]}
-        if self.gitignore:
-            out["gitignore"] = self.gitignore
-        return out
 
 
 @dataclass
@@ -268,7 +251,15 @@ class Scan:
         return link[0] if link else None
 
     def add(self, file: str, line: int, kind: str, claim: str, status: str, why: str, ctx: str = "") -> None:
-        self.claims.append(Claim(file, line, kind, claim, status, why, ctx.strip(), rule_of(self.cached("gitignored", dict), why)))
+        mixed = braces.MIXED in why
+        dep = None if mixed else recorded(self.cached("dependencied", dict), status, why)  # the dependency `_unplaced` found for this reason
+        if dep:
+            why = f"{why}; {note_of(dep)}"
+        self.claims.append(Claim(file, line, kind, claim, status, why, ctx.strip(), "" if mixed else rule_of(self.cached("gitignored", dict), why), dep))
+
+    def _explanation(self, status: str, why: str) -> str:
+        """``dependency`` or ``gitignore`` for an ``unresolved`` reason one of them explains, else ``""``."""
+        return "dependency" if recorded(self.cached("dependencied", dict), status, why) else "gitignore" if status == "unresolved" and rule_of(self.cached("gitignored", dict), why) else ""
 
     # ---------- generic checks ----------
     def resolve_path(self, file: str, raw: str, *, prose: bool = False, alt: bool = False,
@@ -286,7 +277,8 @@ class Scan:
         if not p or not alt and (own_repo.is_url_start(p, self._own_slug, prose) or p.startswith(("~", "-", "%")) or dynamic(p) or "=" in p or " " in p):
             return None
         if not alt and (alts := braces.expand(p)):  # `src/a.{h,cpp}`: each alternative is a path, whatever its first character
-            return braces.judge(alts, lambda a: (config_fail if prose else lambda _s, r, _e: r)(a, self.resolve_path(file, a, prose=prose, alt=True, under=under), self.exists))
+            return braces.judge(alts, lambda a: (config_fail if prose else lambda _s, r, _e: r)(a, self.resolve_path(file, a, prose=prose, alt=True, under=under), self.exists),
+                                self._explanation)
         bases = ancestors(file)
         head, _, rest = p.partition("/")
         if rest and _PLACEHOLDER.match(head):
@@ -330,7 +322,14 @@ class Scan:
                                           if x.endswith("/" + target)]
         if hits:
             return "ok_suffix", f"below a directory the text does not name; {len(hits)} match(es), e.g. {hits[0]}"
-        return self._missing(paths, is_dir, tried + self._unread_note(p, cands), "unresolved")
+        return self._unplaced(target, paths, is_dir, tried + self._unread_note(p, cands))
+
+    def _unplaced(self, target: str, paths: list[str], is_dir: bool, why: str) -> tuple[str, str]:
+        """``unresolved`` for a path the tree lacks; :meth:`add` names the declared dependency its first part is, if no ``.gitignore`` rule does."""
+        status, reason = self._missing(paths, is_dir, why, "unresolved")
+        if reason == why and (dep := found_in(self.cached("declared", lambda: declared(self.text(PYPROJECT))), target, paths, self.exists)):
+            self.cached("dependencied", dict)[why] = dep
+        return status, reason
 
     def _named(self, name: str, is_dir: bool) -> list[str]:
         """The files and directories called ``name``; only the directories (or links to one) if ``is_dir``."""

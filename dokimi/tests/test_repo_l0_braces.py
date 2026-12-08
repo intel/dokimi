@@ -289,6 +289,26 @@ def test_a_brace_of_missing_configuration_paths_is_a_fail_like_each_path_alone(t
                    ("path", "{config,settings}/app.yaml"): "fail"}
 
 
+def test_a_brace_of_missing_configuration_paths_in_a_command_is_not_failed_by_the_prose_rule(tmp_path):
+    cmd = "```bash\npytest conf/{a,b}.yaml\n```\n"
+    got = _verdicts(_scan(tmp_path, cmd, {"tests/test_a.py": "def test_x(): pass\n"}))
+    assert got[("pytest_path", "conf/{a,b}.yaml")] == "unresolved"
+
+
+def test_judge_makes_no_verdict_when_an_alternative_is_no_path_claim_and_names_an_unexplained_one():
+    assert braces.judge(["a", "b"], lambda a: None if a == "b" else ("unresolved", "x")) is None
+    unresolved = {"a": ("unresolved", "why a"), "b": ("unresolved", "why b"), "c": ("ok", "c")}
+    assert braces.judge(["a", "b", "c"], unresolved.get) == ("unresolved", "a: why a")
+    assert braces.judge(["a", "b", "c"], unresolved.get, lambda _s, why: "x" if why == "why a" else "") == ("unresolved", "b: why b")
+
+
+def test_judge_marks_the_reason_of_a_claim_that_two_different_explanations_share():
+    verdicts = {"a": ("unresolved", "why a"), "b": ("unresolved", "why b"), "c": ("ok", "c")}
+    assert braces.judge(["a", "b", "c"], verdicts.get, lambda _s, why: why[-1]) == ("unresolved", f"a: why a; {braces.MIXED}")
+    assert braces.judge(["a", "b", "c"], verdicts.get, lambda _s, _w: "x") == ("unresolved", "a: why a")
+    assert braces.judge(["a", "b", "c"], verdicts.get, lambda _s, why: "x" if why == "why a" else "") == ("unresolved", "b: why b")
+
+
 def test_a_wildcard_alternative_that_matches_nothing_beside_one_that_matches_is_unresolved(tmp_path):
     agents = "- CI: `.github/workflows/*.{yml,yaml}`\n- Sources: `src/*.{c,h}`\n- Entry points: `src/{a,gone}.c`\n"
     files = {".github/workflows/ci.yml": "", ".github/workflows/lint.yml": "", "src/a.c": "", "src/b.c": ""}

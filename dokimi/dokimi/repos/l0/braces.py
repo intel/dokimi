@@ -21,6 +21,7 @@ _FLAT = re.compile(
     rf"|^(?:[\w\-*.]|\{{[\w\-*.]*,[\w\-*.,]*\}})+\.(?:(?:{_EXT})|\{{(?:{_EXT})(?:,(?:{_EXT}))*\}})$"
     rf"|^\{{[\w\-*.]+\.(?:{_EXT})(?:,[\w\-*.]+\.(?:{_EXT}))+\}}$")  # a brace of complete filenames: `{{a.h,b.h}}`
 _MAX_DEPTH = MAX_DEPTH  # a span nested deeper is no brace expansion; a span with more than MAX_ALTERNATIVES is judged with each brace read as ``*``
+MIXED = "its alternatives are explained by different rules, so no one policy settles it"
 
 
 def pathlike(span: str) -> bool:
@@ -85,10 +86,22 @@ def starred(path: str) -> str:
     return "".join(out)
 
 
-def judge(alts: list[str], resolve: Callable[[str], tuple[str, str] | None]) -> tuple[str, str] | None:
-    """:func:`combine` of ``resolve`` on each alternative, or ``None`` when one is no path claim (then none is claimed ``ok``)."""
+def judge(alts: list[str], resolve: Callable[[str], tuple[str, str] | None],
+          explain: Callable[[str, str], str] = lambda _s, _w: "") -> tuple[str, str] | None:
+    """:func:`combine` of ``resolve`` on each alternative, or ``None`` when one is no path claim (then none is claimed ``ok``).
+
+    ``explain(status, why)`` names what explains a verdict (``""``: nothing). An explained alternative comes after the
+    others, so the combined verdict names an unexplained one. When the alternatives are explained by two different things,
+    no one of them settles the claim: the combined reason ends with ``MIXED``, for this claim only.
+    """
     got = [(a, resolve(a)) for a in alts]
-    return None if any(r is None for _, r in got) else combine([(a, *r) for a, r in got if r])
+    if any(r is None for _, r in got):
+        return None
+    verdicts = sorted(((a, *r) for a, r in got if r), key=lambda v: bool(explain(v[1], v[2])))  # mutation-ok[drop-filter]: no verdict is None here, `if r` only narrows the type
+    status, why = combine(verdicts)
+    if len({k for _, s, w in verdicts if (k := explain(s, w))}) > 1:
+        return status, f"{why}; {MIXED}"
+    return status, why
 
 
 def _definitions(body: Sequence[ast.AST]) -> Iterator[ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef]:

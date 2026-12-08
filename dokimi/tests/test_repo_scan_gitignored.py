@@ -15,10 +15,10 @@ from typing import Any
 
 import pytest
 
-from dokimi.cli import build_parser
 from dokimi.commands.repo_scan import scan_subjects
 from dokimi.repos.l0.config import apply_config, parse_config
 from dokimi.report.summary import render, summarize
+from tests.scan_toml_helpers import by_claim as _by_claim, scan as _scan, write_tree as _write
 
 TREE = {
     ".gitignore": ".asv/\ndoc/generated/\n",
@@ -31,29 +31,6 @@ TREE = {
                  "- The old script is `scripts/old.sh`.\n- The binary is `out/bin.so`.\n",
 }
 SETTLED = [".asv/", "doc/generated/", "pkg/*.cxx"]
-
-
-def _write(root: Path, files: dict[str, str]) -> Path:
-    for rel, text in files.items():
-        (root / rel).parent.mkdir(parents=True, exist_ok=True)
-        (root / rel).write_text(text, encoding="utf-8")
-    return root
-
-
-def _scan(capsys, root: Path, scan_toml: str | None, *flags: str) -> tuple[int, dict[str, Any]]:
-    if scan_toml is not None:
-        _write(root, {".dokimi/scan.toml": scan_toml})
-    args = build_parser().parse_args(["repo", "scan", str(root), *flags, "--json"])
-    code = 0
-    try:
-        args.func(args)
-    except SystemExit as exc:
-        code = int(exc.code or 0)
-    return code, json.loads(capsys.readouterr().out)
-
-
-def _by_claim(data: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    return {c["claim"]: c for c in data["claims"]}
 
 
 def test_gitignored_ignore_settles_every_gitignored_claim_and_counts_it_as_ignored(tmp_path, capsys):
