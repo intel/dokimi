@@ -7,32 +7,38 @@ entries and never raises or adds one, and the check fails when a file's count is
 ``--init`` writes the current counts; it is for a ratchet that has no baseline file yet.
 
 The baseline in the checkout is the candidate's own copy, so the check also compares it with the baseline
-at the commit the branch forked from (``base_ref()``): an entry added or raised there fails, and a new site
-needs its in-line waiver instead, and deleting a baseline the base branch has fails too (an exhausted ratchet
-keeps an empty file). The comparison is skipped when git or the ref is missing, or the base has no baseline yet.
+at the commit the branch forked from (``check_growth.base_ref()``: ``DOKIMI_GROWTH_BASE``, which
+``ci_local.py`` sets from ``--remote``/``--base``, else the PR's base branch, else ``origin/main``). An entry
+added or raised there fails, and a new site needs its in-line waiver instead; deleting a baseline the base
+branch has fails too (an exhausted ratchet keeps an empty file), and a baseline must be a regular file. The comparison is skipped when git or the ref is missing, or the base has no baseline yet.
 """
 from __future__ import annotations
 
 import argparse
 import json
-import os
 import subprocess
+import sys
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+# the ref every base comparison uses: ci_local.py resolves --remote/--base into it, PR CI sets GITHUB_BASE_REF
+from check_growth import base_ref  # noqa: E402 - scripts/ is not a package; imported by path
 
-def base_ref() -> str:
-    """The branch a PR merges into: ``DOKIMI_RATCHET_BASE``, else ``origin/`` plus GitHub's
-    ``GITHUB_BASE_REF`` (set on pull_request runs), else ``origin/main``."""
-    if os.environ.get("DOKIMI_RATCHET_BASE"):
-        return os.environ["DOKIMI_RATCHET_BASE"]
-    return "origin/" + (os.environ.get("GITHUB_BASE_REF") or "main")
+
+class BaselineError(Exception):
+    """A baseline the base comparison cannot trust."""
 
 
 def base_text(path: Path, ref: str | None = None) -> str | None:
-    """``path`` as it was at the commit HEAD forked from ``ref``, or None when that cannot be read."""
+    """``path`` as it was at the commit HEAD forked from ``ref``, or None when that cannot be read.
+
+    A baseline is a regular file: a symlink would be read through its target here but looked up by its own
+    path at the base, so it is refused rather than compared."""
+    if path.is_symlink():
+        raise BaselineError(f"{path.name} is a symlink; a baseline must be a regular file")
     ref = ref or base_ref()
-    cwd = path.resolve().parent
+    cwd = path.absolute().parent
     try:
         fork = subprocess.run(["git", "merge-base", "HEAD", ref], cwd=cwd, capture_output=True, text=True,
                               check=False)
@@ -57,7 +63,11 @@ def grown_past_base(current: Mapping[str, int], base: Mapping[str, int]) -> list
 
 def against_base(baseline: Path, current: Mapping[str, int]) -> bool:
     """Print and return False when this branch deleted, added to or raised ``baseline`` against the base."""
-    old = base_text(baseline)
+    try:
+        old = base_text(baseline)
+    except BaselineError as e:
+        print(f"::error file={baseline.name}::{e}")
+        return False
     if old is None:
         return True
     if not baseline.exists():

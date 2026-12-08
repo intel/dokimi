@@ -93,7 +93,7 @@ def test_check_fails_when_the_branch_raised_its_baseline_against_the_base(tmp_pa
     _git(tmp_path, "checkout", "-qb", "topic")
     base.write_text(json.dumps({"a.py": 2, "b.py": 1}))  # b.py's site was allowed by editing the baseline
     _git(tmp_path, "commit", "-qam", "raise")
-    monkeypatch.setenv("DOKIMI_RATCHET_BASE", "main")
+    monkeypatch.setenv("DOKIMI_GROWTH_BASE", "main")
     assert rc.ratchet_main("x", _scan_two, lambda *a: None, ["--baseline", str(base)]) == 1
     assert "b.py: added to the baseline at 1" in capsys.readouterr().out
     base.write_text(json.dumps({"a.py": 2}))
@@ -237,6 +237,21 @@ def test_deleting_a_baseline_the_base_branch_has_fails(tmp_path, monkeypatch, ca
     _git(tmp_path, "commit", "-qm", "base")
     _git(tmp_path, "checkout", "-qb", "topic")
     base.unlink()
-    monkeypatch.setenv("DOKIMI_RATCHET_BASE", "main")
+    monkeypatch.setenv("DOKIMI_GROWTH_BASE", "main")
     assert rc.ratchet_main("x", lambda _r: {}, lambda *a: None, ["--baseline", str(base)]) == 1
     assert "deletes it" in capsys.readouterr().out
+
+
+def test_a_symlinked_baseline_is_refused(tmp_path, capsys):
+    real = tmp_path / "elsewhere" / "b.json"
+    _write(real, "{}\n")
+    link = tmp_path / "b.json"
+    link.symlink_to(real)
+    assert rc.ratchet_main("x", lambda _r: {}, lambda *a: None, ["--baseline", str(link)]) == 1
+    assert "symlink" in capsys.readouterr().out
+
+
+def test_the_base_ref_is_the_one_ci_local_resolves(monkeypatch):
+    # ci_local.py passes --remote/--base to every step as DOKIMI_GROWTH_BASE
+    monkeypatch.setenv("DOKIMI_GROWTH_BASE", "upstream/main")
+    assert rc.base_ref() == "upstream/main"

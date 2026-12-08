@@ -133,7 +133,7 @@ def _key(s: str) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from ratchet_common import base_text
+    from ratchet_common import BaselineError, base_text
 
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", type=Path, default=REPO_ROOT_DEFAULT)
@@ -158,7 +158,11 @@ def main(argv: list[str] | None = None) -> int:
         f, n, name = s.split(":")
         print(f"::error file={f},line={n}::{name}() is called only by tests. Delete it (and the tests that only "
               f"exercise it), or call it from production code; if it is an API, list it in the module's __all__.")
-    old = base_text(args.baseline)
+    try:
+        old = base_text(args.baseline)
+    except BaselineError as e:
+        print(f"::error file={args.baseline.name}::{e}")
+        return 1
     deleted = old is not None and not args.baseline.exists()
     if deleted:
         print(f"::error file={args.baseline.name}::the baseline exists on the base branch and this branch deletes "
