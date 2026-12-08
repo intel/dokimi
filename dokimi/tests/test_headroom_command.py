@@ -726,6 +726,30 @@ def test_command_pools_a_digest_stamped_scoring_with_a_legacy_one_of_the_same_pa
     assert json.loads(out.read_text(encoding="utf-8"))["runs"] == 2
 
 
+@pytest.mark.parametrize("legacy_at", [0, 1, 2])
+def test_command_refuses_two_disagreeing_stamps_even_beside_a_legacy_scoring(tmp_path, legacy_at):
+    # CHANGELOG fragment: exit 2 when two stamped inputs disagree; the legacy input gets the scorer and path check (#356)
+    digests = ["a" * 64, "b" * 64]
+    digests.insert(legacy_at, None)
+    files = [_reference_file(tmp_path / f"run{i}.json", "x1.json", 50, digest=d) for i, d in enumerate(digests)]
+    stamped = [f for f, d in zip(files, digests, strict=True) if d is not None]
+    with refusal() as exc:
+        cmd_eval_headroom(_args(files))
+    assert exc.code == 2
+    assert (f"{stamped[1]} was scored by eval score reference against different grading than {stamped[0]} "
+            "(the questions file at that path held other grading") in exc.err
+
+
+def test_command_refuses_a_legacy_scoring_of_another_path_beside_stamped_ones(tmp_path):
+    # docs/evaluating-treatments.md, Headroom: a file scored before the stamp is checked on scorer and path (#356)
+    first = _reference_file(tmp_path / "first.json", "x1.json", 90, digest="a" * 64)
+    legacy = _reference_file(tmp_path / "legacy.json", "x2.json", 10)
+    with refusal() as exc:
+        cmd_eval_headroom(_args([first, legacy]))
+    assert exc.code == 2
+    assert f"{legacy} was scored by eval score reference against different grading than {first} (its scorer" in exc.err
+
+
 def test_command_names_the_path_not_an_edit_when_stamped_scorings_name_two_questions_files(tmp_path, capsys):
     first = _reference_file(tmp_path / "first.json", "x1.json", 90, digest="a" * 64)
     second = _reference_file(tmp_path / "second.json", "x2.json", 10, digest="b" * 64)

@@ -110,19 +110,23 @@ _RUN_TALLIES = ("summary", "ungraded_questions")
 _QUESTIONS_DIGEST = "questions_sha256"
 
 
-def _grading_identity(meta, *, digest: bool = True) -> Any:
-    """What a reference scoring graded against (its scorer, questions file and, with ``digest``, that file's
-    grading digest), without the tallies."""
+def _grading_identity(meta) -> Any:
+    """What a reference scoring graded against (its scorer and questions file), without the tallies or digest."""
     scoring = meta.get("reference_scoring")
     if isinstance(scoring, dict):
-        dropped = _RUN_TALLIES if digest else (*_RUN_TALLIES, _QUESTIONS_DIGEST)
-        scoring = {key: value for key, value in scoring.items() if key not in dropped}
+        scoring = {key: value for key, value in scoring.items() if key not in (*_RUN_TALLIES, _QUESTIONS_DIGEST)}
     return _canonical(scoring)
 
 
-def _has_questions_digest(meta) -> bool:
+def _questions_digest(meta) -> Any:
+    """The grading digest a reference scoring stamps, or None for a file scored before the stamp (#356)."""
     scoring = meta.get("reference_scoring")
-    return isinstance(scoring, dict) and _QUESTIONS_DIGEST in scoring
+    return scoring.get(_QUESTIONS_DIGEST) if isinstance(scoring, dict) else None
+
+
+def _first_mismatch(indices, values) -> int | None:
+    """The first index in ``indices[1:]`` whose value differs from the first one's."""
+    return next((i for i, value in zip(indices[1:], values[1:], strict=True) if value != values[0]), None)
 
 
 def _exit_on_mixed_scoring(runs, inputs) -> None:
@@ -135,19 +139,21 @@ def _exit_on_mixed_scoring(runs, inputs) -> None:
         raise InputError(f"{inputs[odd]} was scored by the {kinds[odd]} and {inputs[0]} by the {kinds[0]}: "
               "the two scorings are different measurements, and are not pooled")
     references = [i for i, kind in enumerate(kinds) if kind == "reference"]
-    if references:
-        first = references[0]
-        # A file scored before the digest was stamped keeps the scorer and path check only (#356).
-        digest = all(_has_questions_digest(runs[i].meta) for i in references)
-        identity = [_grading_identity(runs[i].meta, digest=digest) for i in references]
-        odd = next((i for i, ident in zip(references[1:], identity[1:], strict=True) if ident != identity[0]), None)
-        if odd is not None:
-            edited = digest and (_grading_identity(runs[odd].meta, digest=False)
-                                 == _grading_identity(runs[first].meta, digest=False))
-            why = ("the questions file at that path held other grading: it was edited between the two scorings, "
-                   "or the path names another file" if edited else "its scorer or questions file differ")
-            raise InputError(f"{inputs[odd]} was scored by eval score reference against different grading than {inputs[first]} "
-                  f"({why}): the two scorings are different measurements, and are not pooled")
+    odd = _first_mismatch(references, [_grading_identity(runs[i].meta) for i in references])
+    if odd is not None:
+        _refuse_other_grading(inputs[odd], inputs[references[0]], "its scorer or questions file differ")
+    # Every input shares scorer and path; the digests are compared among the stamped ones only (#356).
+    stamped = [i for i in references if _questions_digest(runs[i].meta) is not None]
+    odd = _first_mismatch(stamped, [_questions_digest(runs[i].meta) for i in stamped])
+    if odd is not None:
+        _refuse_other_grading(inputs[odd], inputs[stamped[0]], "the questions file at that path held other grading: "
+                              "it was edited between the two scorings, or the path names another file")
+
+
+def _refuse_other_grading(odd, first, why: str) -> None:
+    """Exit 2 on reference scorings of other grading (docs/evaluating-treatments.md, Headroom; #356)."""
+    raise InputError(f"{odd} was scored by eval score reference against different grading than {first} "
+                     f"({why}): the two scorings are different measurements, and are not pooled")
 
 
 def _exit_on_mixed_grounding(runs, inputs) -> None:
