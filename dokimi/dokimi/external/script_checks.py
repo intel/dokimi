@@ -26,6 +26,7 @@ from typing import Callable, NamedTuple, Optional
 from dokimi import process
 from dokimi.skills.loader import TEMPLATE_DIR_NAMES, VENDORED_DIR_NAMES
 
+from .skill_folder import holds_skill_md
 from .unlisted import recorder
 
 ScriptFinding = tuple[str, str, str, Optional[str]]  # (level, code, message, script), as ``validate.Finding`` takes them
@@ -122,14 +123,6 @@ def _file_findings(path: Path, rel: str, data: bytes, bash: Optional[str], runne
     return found
 
 
-def _holds_skill(folder: Path) -> bool:
-    """Whether ``folder`` holds a SKILL.md of its own: another skill, whose scripts are that skill's to check."""
-    try:
-        return (folder / "SKILL.md").is_file()
-    except OSError:
-        return False
-
-
 def _bundled_files(skill_dir: Path, base: Path, unlisted: Optional[list[str]] = None) -> list[Path]:
     """Every regular file under ``skill_dir`` that resolves inside ``base``, in path order; no link is followed out.
 
@@ -138,7 +131,7 @@ def _bundled_files(skill_dir: Path, base: Path, unlisted: Optional[list[str]] = 
     found: list[Path] = []
     considered = 0
     for root, dirnames, filenames in os.walk(skill_dir, onerror=recorder(skill_dir, unlisted)):
-        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS and not _holds_skill(Path(root) / d))
+        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS and not holds_skill_md(Path(root) / d))
         for name in sorted(filenames):
             if considered >= MAX_FILES:
                 break  # past the cap: the rest of this directory is not read

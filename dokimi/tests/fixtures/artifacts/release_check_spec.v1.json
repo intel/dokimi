@@ -1,0 +1,10 @@
+{
+  "schema_version": "release_check_spec.v1",
+  "product": "example",
+  "profile": "host Linux",
+  "quickstart": {"install": {"source": "start.md", "block": 1}, "run": {"source": "start.md", "block": 2}},
+  "retirements": [],
+  "listings": [{"id": "pypi", "source": "listing.json", "fields": {"info.version": "1.0.0", "info.project_urls.Home": "https://example.org"}}],
+  "pages": [{"id": "quickstart", "source": "start.md", "title": ["Example Quickstart"], "lead": ["Install the Example package"], "markdown": "start.md"}],
+  "docs_files": {"llms.txt": "llms.txt", "llms-full.txt": "llms-full.txt"}
+}

@@ -15,8 +15,9 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from dokimi.runner.spec import SpecValidationError, load_spec
 from dokimi.console import tolerate_console_encoding
+from dokimi.exit_codes import EXIT_FAILURE
+from dokimi.runner.spec import SpecValidationError, load_spec
 
 DEFAULT_SPECS = ["benchmarks/spec.v1.yaml"]
 
@@ -37,7 +38,7 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print(f"✓ {path}")
 
-    return 1 if failures else 0
+    return EXIT_FAILURE if failures else 0
 
 
 if __name__ == "__main__":

@@ -28,6 +28,7 @@ END = ">>>>> End Test Output"
 BAD_CODES = (">>>>> Patch Apply Failed", ">>>>> Reset Failed", ">>>>> Tests Errored",
              ">>>>> Tests Timed Out")
 STATUSES = ("FAILED", "PASSED", "SKIPPED", "ERROR", "XFAIL")
+EXIT_UNRESOLVED = 1
 
 StatusMap = Dict[str, str]
 
@@ -227,7 +228,7 @@ def main(argv: List[str]) -> int:
         if len(failed) > 10:
             print(f"  {key}: {len(failed) - 10} more failed")
     # The verdict is the exit code too: a reward.txt that cannot be copied out reads as a fail.
-    return 0 if report["resolved"] else 1
+    return 0 if report["resolved"] else EXIT_UNRESOLVED
 
 
 if __name__ == "__main__":

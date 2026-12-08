@@ -356,11 +356,6 @@ def run_checklist(
     return report
 
 
-def load_points(path: str) -> Dict[str, List[str]]:
-    """question_id -> required points, from a questions file."""
-    return load_points_and_asks(path)[0]
-
-
 def load_points_and_asks(path: str) -> Tuple[Dict[str, List[str]], frozenset]:
     """question_id -> required points, and the ids of the ``expected_outcome: ask`` questions."""
     from dokimi.questions.artifact import load_questions

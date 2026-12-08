@@ -26,7 +26,8 @@ class _FakePipeline:
 
     built: list = []
 
-    def __init__(self, **kwargs):
+    def __init__(self, settings):
+        kwargs = vars(settings)
         _FakePipeline.built.append(kwargs)
         self.answers_path = kwargs["output_dir"] / "answers" / f"{kwargs['product_key']}.json"
 
