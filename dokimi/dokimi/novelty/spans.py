@@ -195,6 +195,26 @@ def _enter_heading(path: list[str], level: int, chunk: str) -> None:
 
 
 _QUERY_ATX = re.compile(r"#{2,3}[ \t]+(.+)")
+_LIST_FENCE = re.compile(r"(?:[-*+]|\d+[.)])[ \t]+(`{3,}(?!.*`)|~{3,})")
+
+
+def list_fence_end(body: str, item: Span) -> int | None:
+    """Offset of ``body`` where the fence the list item ``item`` opens on its own line ends, or ``None``.
+
+    :func:`segment` reads that line as the item's text, so the lines of the fence come out as spans of their own.
+    The fence ends after the line that closes it, or at the first unindented line (the item ends there), or at the end of ``body``.
+    """
+    opener = _LIST_FENCE.match(item.text) if item.kind == "list_item" else None
+    if not opener:
+        return None
+    offset = item.end
+    for line in body[offset:].splitlines(keepends=True):
+        if line[:1].strip():
+            break
+        offset += len(line)
+        if _closes(line, opener.group(1)):
+            break
+    return offset
 
 
 def query_title(chunk: str) -> str | None:

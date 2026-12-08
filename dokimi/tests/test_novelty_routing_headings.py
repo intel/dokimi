@@ -64,6 +64,51 @@ def test_the_limit_cuts_the_list() -> None:
     assert headings_as_queries(body, limit=2) == ["One two", "Three four"]
 
 
+@pytest.mark.parametrize("body", [
+    "- ```\n  ## Alpha beta\n  ```\n",
+    "1. ```\n   ## Alpha beta\n   ```\n",
+    "- ~~~\n  ## Alpha beta\n  ~~~\n",
+    "* ```python\n  ## Alpha beta\n  ```\n",
+    "- ````\n  ## Alpha beta\n  ```\n  text\n  ```\n  ## Gamma delta\n  ````\n",
+    "- ```\n  ## Alpha beta\n",
+    "- ```\n" + "\n" * 10 + "  ## ab cd\n",
+    "- ```\n\n\tcode\n  ## ab cd\n",
+], ids=["bullet", "ordered", "tilde", "info_string", "shorter_closer_holds", "never_closed", "never_closed_blank_lines",
+        "never_closed_tab_line"])
+def test_a_fence_opened_on_a_list_marker_line_holds_no_heading(body: str) -> None:
+    """docs/skill-novelty.md: a heading inside a fenced code block is not offered, whatever block opened the fence."""
+    assert headings_as_queries(body) == []
+
+
+def test_a_heading_before_a_list_fence_is_offered_and_one_inside_it_is_not() -> None:
+    """The fence is skipped over its own lines only: the heading above it stays a query."""
+    assert headings_as_queries("## Real heading\n\n- ```\n  ## Alpha beta\n  ```\n") == ["Real heading"]
+
+
+def test_a_heading_after_the_closing_line_of_a_list_fence_is_offered() -> None:
+    """The skip ends at the closing line: a heading that `segment` reads after it is a query again."""
+    assert headings_as_queries("- ```\n  ## Alpha beta\n  ```\n  text\n  ```\n## Real one\n") == ["Real one"]
+
+
+@pytest.mark.parametrize("body", [
+    "- ```\ncode\n## Real one\n",
+    "- ```\n  code\n\n## Real one\n",
+], ids=["unindented_text", "blank_then_unindented"])
+def test_a_list_fence_that_nothing_closes_ends_with_its_item(body: str) -> None:
+    """CommonMark (markdown-it): an unindented line ends the list item and its fence, so the heading after it is a query."""
+    assert headings_as_queries(body) == ["Real one"]
+
+
+def test_a_sentence_that_starts_like_a_fenced_list_item_opens_no_fence() -> None:
+    """Text after a closing `-->` is prose, whatever it starts with: only a list item opens a fence on its marker's line."""
+    assert headings_as_queries("<!-- c --> - ```\n\n  ## Real one\n") == ["Real one"]
+
+
+def test_a_list_item_with_inline_code_opens_no_fence() -> None:
+    """A backtick run closed on its own line is inline code, not a fence: the heading after it is offered."""
+    assert headings_as_queries("- ```x``` here\n\n## Alpha beta\n") == ["Alpha beta"]
+
+
 def test_a_title_of_one_word_is_not_offered() -> None:
     """A title needs two content words, for a Setext heading as for an ATX one."""
     assert headings_as_queries("Alpha\n---\n\n## Beta\n") == []

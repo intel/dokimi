@@ -47,14 +47,6 @@ novelty.routing.headings_as_queries | quote_in_bullet:setext2_two_lines | 1 | h2
 # kept: a link reference definition is read as a paragraph line, so a Setext heading right under it takes it into its title.
 novelty.routing.headings_as_queries | pair:link_reference+setext2:adjacent | 2 | h2-h3-missed
 
-# novelty.routing.headings_as_queries | not-a-heading-offered | bullet: 1 rows
-# kept: the block opens on a list marker's own line, and the reader takes that line as the item's text.
-novelty.routing.headings_as_queries | bullet:fence_holds_atx2 | Alpha beta | not-a-heading-offered
-
-# novelty.routing.headings_as_queries | not-a-heading-offered | ordered: 1 rows
-# kept: the block opens on a list marker's own line, and the reader takes that line as the item's text.
-novelty.routing.headings_as_queries | ordered:fence_holds_atx2 | Alpha beta | not-a-heading-offered
-
 # novelty.routing.headings_as_queries | not-a-heading-offered | pair: 3 rows
 # kept: an HTML block and a link reference definition are not modelled: a line right after an HTML tag line is read as Markdown, and a definition as a paragraph line.
 novelty.routing.headings_as_queries | pair:html_div+atx2:adjacent | Alpha beta | not-a-heading-offered

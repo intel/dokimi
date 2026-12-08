@@ -49,7 +49,7 @@ from .catalog_keep import check_keep_copies_under, keep_past_broken_copies, reso
 from .client import LLMClient, OutputTruncated, SpendCapReached, parse_json_object
 from .noise import partial_record, repeat_noise
 from .routing_stop import PERMANENT_STOP, is_run_wide
-from .spans import query_title, segment
+from .spans import list_fence_end, query_title, segment
 
 if TYPE_CHECKING:
     from dokimi.external.validate import SkillReview
@@ -418,10 +418,19 @@ def headings_as_queries(body: str, *, limit: int = 40) -> list[str]:
     relevance. Callers must stamp ``queries_self_derived`` on any result built from these.
     A heading is a ``heading`` span of :func:`~dokimi.novelty.spans.segment`: level 2 or 3
     (``##``, ``###``, indented up to three spaces) or a level 2 Setext heading (a ``---``
-    underline). A heading inside a fenced code block or an HTML comment is not one.
+    underline). A heading inside a fenced code block (also one opened on a list marker's line) or an HTML comment is not one.
     """
-    titles = [query_title(s.text) for s in segment(body) if s.kind == "heading"]
-    return [t for t in titles if t and len(tokenize(t)) >= 2][:limit]
+    queries: list[str] = []
+    code_end = 0  # offset where the fence opened on a list marker's line closes
+    for s in segment(body):
+        if (end := list_fence_end(body, s)) is not None:
+            code_end = end
+        elif s.kind == "heading" and s.start >= code_end:
+            if (title := query_title(s.text)) and len(tokenize(title)) >= 2:
+                queries.append(title)
+                if len(queries) == limit:
+                    break
+    return queries
 
 
 def non_skill_reason(ref: str) -> str | None:

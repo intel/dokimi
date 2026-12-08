@@ -5,4 +5,4 @@ SPDX-License-Identifier: Apache-2.0
 
 ### Fixed
 
-- **`skill routing --queries-from-headings` takes a level 2 heading written with a `---` underline and a `##` or `###` heading indented up to three spaces** — it no longer takes a `##` line inside an HTML comment.
+- **`skill routing --queries-from-headings` takes a level 2 heading written with a `---` underline and a `##` or `###` heading indented up to three spaces** — it no longer takes a `##` line inside an HTML comment, and still takes none inside a fenced code block that opens on a list marker's own line.
