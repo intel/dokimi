@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import errno
 import os
+import runpy
 
 import pytest
 
@@ -72,6 +73,26 @@ def test_config_check_keeps_exit_0_for_a_listable_root_and_exit_1_for_a_drift(tm
     monkeypatch.setattr(coverage, "_load_products", lambda path=None: {"demo": {"coverage_status": "covered"}})
     assert config_check.main(["--tasks-root", str(root)]) == EXIT_FAILURE
     assert "demo: coverage_status=covered but no terminal-bench task" in capsys.readouterr().err
+
+
+def test_config_check_reads_the_questions_root_it_is_given(tmp_path, capsys, monkeypatch):
+    root = _root(tmp_path)
+    empty = tmp_path / "questions"
+    empty.mkdir()
+    monkeypatch.setattr(coverage, "_load_products", lambda path=None: {"onedal": {"coverage_status": "covered"}})
+    assert config_check.main(["--tasks-root", str(root)]) == 0
+    assert config_check.main(["--tasks-root", str(root), "--questions-root", str(empty)]) == EXIT_FAILURE
+    assert "onedal: coverage_status=covered but no question set resolves" in capsys.readouterr().err
+
+
+@pytest.mark.filterwarnings("ignore:'dokimi.coverage' found in sys.modules:RuntimeWarning")
+def test_python_m_coverage_exits_2_for_a_tasks_root_it_cannot_list(tmp_path, capsys, monkeypatch):
+    root = _root(tmp_path)
+    monkeypatch.setattr("sys.argv", ["coverage", "--tasks-root", str(root)])
+    with unlistable(root), pytest.raises(SystemExit) as raised:
+        runpy.run_module("dokimi.coverage", run_name="__main__")
+    assert raised.value.code == EXIT_USAGE
+    assert capsys.readouterr().err == f"Error: {_message(root)}\n"
 
 
 def test_coverage_prints_the_matrix_and_exits_0_for_a_listable_root(tmp_path, capsys):
