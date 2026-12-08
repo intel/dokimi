@@ -75,13 +75,13 @@ def test_trigger_set_keeps_question_zero():
 def test_checklist_keeps_question_zero(tmp_path):
     import json
 
-    from dokimi.eval.checklist import load_points, run_checklist
+    from dokimi.eval.checklist import load_points_and_asks, run_checklist
 
     path = tmp_path / "questions.json"
     path.write_text(json.dumps({"questions": [
         {"id": 0, "question": "q", "expected_topics": ["a point"]},
         {"id": 1, "question": "q", "expected_topics": ["a point"]}]}), encoding="utf-8")
-    points = load_points(str(path))
+    points = load_points_and_asks(str(path))[0]
     assert sorted(points) == [0, 1]
 
     records = [{"question_id": i, "question_text": "q", "arms": {"baseline": {"answer": "an answer"}}}

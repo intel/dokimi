@@ -167,7 +167,7 @@ def _manifest(path: Path, fmt: str) -> SkillPackage:
     pkg = SkillPackage(path, fmt, selected_by="install")
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:  # RecursionError: nested too deeply to parse
         pkg.problems.append(f"unreadable JSON: {exc}")
         return pkg
     if not isinstance(data, dict):
@@ -222,7 +222,7 @@ def _marketplace_skills(bundle: Path, marketplace: Path, problems: list[str]) ->
     if marketplace.is_file():
         try:
             market = json.loads(marketplace.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, RecursionError) as exc:  # RecursionError: nested too deeply to parse
             problems.append(f"marketplace.json: unreadable JSON: {exc}")
             return found
         if not isinstance(market, dict):

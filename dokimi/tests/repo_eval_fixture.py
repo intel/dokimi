@@ -18,8 +18,10 @@ script printing Claude stream-json; ``FAKE_ACTION`` picks what it does.
 
 from __future__ import annotations
 
+import argparse
 import contextlib
 import dataclasses
+import functools
 import json
 import os
 import re
@@ -32,6 +34,7 @@ from pathlib import Path
 import yaml
 
 from dokimi.repos.container import CONTENT_DIR, SOURCE_DIR, ContainerResult, ContainerSpec, run_process
+from dokimi.repos.host import PROBE
 
 GRADER = r'''
 import json, sys, importlib.util
@@ -210,6 +213,21 @@ SETUP_PATCH = """--- a/src/calc.py
 """
 
 
+@functools.cache
+def cli_parser() -> argparse.ArgumentParser:
+    """The ``dokimi`` parser tree, built once per process: a build is ~40 ms, a ``repo run`` test makes several (#1596).
+
+    A parse leaves the tree as it was: it sets only ``_LeafParser._json_argv``, which the same parse reads after.
+    """
+    from dokimi.cli import build_parser
+
+    return build_parser()
+
+
+# The host probe's answer per (script, environment): this process's CPU view, the same on every run (#1596).
+_PROBE_ANSWERS: dict[tuple[str, ...], tuple[str, str]] = {}
+
+
 def write(root: Path, rel: str, text: str) -> None:
     path = root / rel
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -317,7 +335,29 @@ class FakeRunner:
             stdout.write_text("")
             stderr.write_text("")
             return ContainerResult(returncode=0, timed_out=False, wall_s=0.0)
+        if argv[:3] == ["python3", "-c", PROBE] and type(self)._host_process is FakeRunner._host_process:
+            return self._host_probe(spec, argv, stdout, stderr, timeout_s)
         return self._host_process(spec, argv, stdout, stderr, timeout_s)
+
+    def _host_probe(self, spec: ContainerSpec, argv: list[str], stdout: Path, stderr: Path,
+                    timeout_s: float) -> ContainerResult:
+        """The host probe, run on the host once per process: a run that succeeded is answered again from its output.
+
+        Keyed on what :meth:`_host_process` gives the probe: its argv, its environment and the host variables it
+        forwards. A subclass that runs processes its own way (its own ``_host_process``) gets no cached answer.
+        """
+        passed = {k: os.environ.get(k) for k in spec.pass_env}
+        loader = {k: os.environ.get(k) for k in ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH")}
+        key = (*argv, *(repr(sorted(d.items())) for d in (spec.env, passed, loader)))
+        if key not in _PROBE_ANSWERS:
+            result = self._host_process(spec, argv, stdout, stderr, timeout_s)
+            if result.ok:  # a failure is not kept: the next probe runs again
+                _PROBE_ANSWERS[key] = (stdout.read_text(encoding="utf-8"), stderr.read_text(encoding="utf-8"))
+            return result
+        out, err = _PROBE_ANSWERS[key]
+        stdout.write_text(out, encoding="utf-8")
+        stderr.write_text(err, encoding="utf-8")
+        return ContainerResult(returncode=0, timed_out=False, wall_s=0.0)
 
     def _host_process(self, spec: ContainerSpec, argv: list[str], stdout: Path, stderr: Path,
                       timeout_s: float, input: bytes | None = None) -> ContainerResult:

@@ -47,6 +47,12 @@ def test_bootstrap_ci_keeps_a_real_inf_in_the_mean():
     assert ci["mean"] == math.inf
 
 
+def test_bootstrap_ci_preserves_resample_overflow_when_the_input_contains_inf():
+    # Seed 2 draws the first value twice, so the finite resample sum overflows.
+    ci = stats.bootstrap_ci([BIG, math.inf], n_resamples=1, seed=2)
+    assert (ci["mean"], ci["lo"], ci["hi"]) == (math.inf, math.inf, math.inf)
+
+
 def _evals(with_score, without_score, n=3):
     return [{"id": f"q{i}", "with_docs": {"aggregate": with_score}, "without_docs": {"aggregate": without_score}}
             for i in range(n)]

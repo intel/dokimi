@@ -18,8 +18,9 @@ def lexical(path: str) -> str:
 
 
 def is_own_file(path: str, manifest_paths: frozenset[str]) -> bool:
-    """``.dokimi/`` (``scan.toml``, a committed baseline) and the files the manifest was read from, as :func:`lexical` spells them."""
-    return path.startswith(".dokimi/") or path in manifest_paths
+    """``.dokimi/`` (``scan.toml``, a committed baseline), ``.github/dokimi/scan.toml`` alone and the files the manifest
+    was read from, as :func:`lexical` spells them."""
+    return path.startswith(".dokimi/") or path == ".github/dokimi/scan.toml" or path in manifest_paths
 
 
 def is_scan_report(text: str) -> bool:

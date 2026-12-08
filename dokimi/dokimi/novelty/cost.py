@@ -219,6 +219,13 @@ def usd_cap_refusal(max_usd: float | None, providers: Iterable[str]) -> str | No
             "price per call. Cap the run with --max-calls N instead, or use an API provider")
 
 
+def measure_less(args: argparse.Namespace) -> str:
+    """What a cap refusal suggests besides a higher ``--max-usd``: only the cost flags this leaf has."""
+    flags = [text for name, text in (("tier", "a cheaper --tier"), ("max_atoms", "a lower --max-atoms"))
+             if hasattr(args, name)]
+    return f"measure less ({', '.join(flags)})" if flags else "measure less"
+
+
 def spend_cap(args: argparse.Namespace, provider: str | None = None):
     """The invocation's one cap (``--max-usd``, ``--max-calls`` or both), shared by every role client.
 
@@ -237,7 +244,7 @@ def spend_cap(args: argparse.Namespace, provider: str | None = None):
         return args._spend_cap
     if limit is None and max_calls is None:
         return None
-    args._spend_cap = SpendCap(limit_usd=limit, max_calls=max_calls)
+    args._spend_cap = SpendCap(limit_usd=limit, max_calls=max_calls, measure_less=measure_less(args))
     return args._spend_cap
 
 

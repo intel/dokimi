@@ -96,7 +96,7 @@ def cases(fixtures: Path) -> list[str]:
 def load_expectations(path: Path) -> dict[str, Any]:
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError, yaml.YAMLError) as exc:
+    except (OSError, ValueError, yaml.YAMLError, RecursionError) as exc:  # RecursionError: deep nesting
         raise ConformanceError(f"{path}: {exc}") from exc
     errors = schema_errors(SCHEMA_EXPECTATIONS, data)
     if errors:
