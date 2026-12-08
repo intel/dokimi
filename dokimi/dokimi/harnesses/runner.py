@@ -84,21 +84,7 @@ class TaskSuiteRunner:
         for task in self.tasks:
             for harness_id in self.harnesses:
                 for rep in range(1, repeats + 1):
-                    harness = self._create(harness_id)
-                    output_dir = cell_output_dir(self.output_root, task.name, harness_id, rep)
-                    # Isolate each cell: a harness crash (docker build/exec error,
-                    # bad config) must not abort the whole sweep and discard every
-                    # completed cell — record it as a failed row and continue.
-                    try:
-                        result = harness.run(
-                            task,
-                            model=self.model,
-                            output_dir=output_dir,
-                            dry_run=self.dry_run,
-                        )
-                    except Exception as exc:  # noqa: BLE001 — one bad cell ≠ dead sweep
-                        result = _error_result(harness_id, task, output_dir, exc)
-                    row = TaskRunResult(task.name, harness_id, self.model, result).as_dict()
+                    row = self._run_cell(task, harness_id, rep)
                     if repeats > 1:
                         row["repeat"] = rep
                     rows.append(row)
@@ -116,6 +102,26 @@ class TaskSuiteRunner:
             "results": rows,
             "summary": summary,
         }
+
+    def _run_cell(self, task: TaskSpec, harness_id: str, rep: int) -> dict[str, Any]:
+        harness = self._create(harness_id)
+        solver_started: bool | None = None
+
+        def observe_solver(started: bool) -> None:
+            nonlocal solver_started
+            solver_started = started
+
+        if isinstance(harness, DockerSolverHarness) and harness.mode == "claude":
+            harness = replace(harness, on_solver_state=observe_solver)
+        output_dir = cell_output_dir(self.output_root, task.name, harness_id, rep)
+        try:
+            result = harness.run(task, model=self.model, output_dir=output_dir, dry_run=self.dry_run)
+        except Exception as exc:  # noqa: BLE001 - a bad cell leaves the rest of the sweep running
+            result = _error_result(harness_id, task, output_dir, exc)
+        row = TaskRunResult(task.name, harness_id, self.model, result).as_dict()
+        if solver_started is not None:
+            row["metrics"]["solver_started"] = solver_started
+        return row
 
 
 _COST_KEYS = (
