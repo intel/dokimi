@@ -137,6 +137,8 @@ def test_the_fix_notice_step_runs_locally_with_an_empty_title() -> None:
     ctx = cl.Context("main", PYV, Path("."))
     assert ctx.expand(step["env"]["PR_TITLE"]) == ""
     assert ctx.expand(step["env"]["BASE_REF"]) == "main"
+    assert ctx.expand(step["env"]["PR_HEAD_SHA"]) == "HEAD"
+    assert '--head "$PR_HEAD_SHA"' in step["run"]
     assert ctx.condition(str(step["if"])) is True
 
 

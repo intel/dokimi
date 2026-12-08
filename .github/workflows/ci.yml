@@ -257,7 +257,8 @@ jobs:
         env:
           BASE_REF: ${{ github.event.pull_request.base.ref }}
           PR_TITLE: ${{ github.event.pull_request.title }}
-        run: python scripts/fix_notice.py --base "origin/$BASE_REF" --head HEAD
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python scripts/fix_notice.py --base "origin/$BASE_REF" --head "$PR_HEAD_SHA"
 
   typecheck:
     name: mypy
