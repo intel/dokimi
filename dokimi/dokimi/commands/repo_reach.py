@@ -17,15 +17,16 @@ from pathlib import Path
 from typing import Any, NoReturn
 
 from dokimi import cli_flags
-from dokimi.exit_codes import EXIT_USAGE
+from dokimi.exit_codes import EXIT_FAILURE, EXIT_USAGE
 from dokimi.files import InputError
 from dokimi.repos.sign_in import add_flag as add_preflight_flag, apply_flag as apply_preflight_flag
 
 # The probe's flags, unset by default: --from refuses any of them given, even at its default value.
 _PROBE_ONLY = {"only": None, "salt": None, "work_dir": None, "keep": False, "bin": None, "dry_run": False,
                "model": None, "carry_login": False, "scenarios": None, "max_turns": None, "budget": None,
-               "timeout": None, "out": None}
-_PROBE_DEFAULTS = {"scenarios": "root,cwd,read", "max_turns": 4, "budget": 0.10, "timeout": 300}
+               "timeout": None, "out": None, "reps": None, "approve_external_imports": False,
+               "confirm_surprises": False}
+_PROBE_DEFAULTS = {"scenarios": "root,cwd,read", "max_turns": 4, "budget": 0.10, "timeout": 300, "reps": 1}
 
 
 def _reach_entry(args: argparse.Namespace, *, open_tree: Callable, load_manifest: Callable) -> None:
@@ -97,7 +98,7 @@ def _reach_from_saved(args: argparse.Namespace, open_tree: Callable, load_manife
         print(format_matrix(reach))
         _print_findings(reach.get("findings", []))  # as saved: the tree may have changed since the probe
     if any(s["error"] for s in reach["scenarios"]):
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
 
 
 def _tree_read_exit_code(exc: Exception) -> int:
@@ -107,7 +108,7 @@ def _tree_read_exit_code(exc: Exception) -> int:
     from dokimi.repos.source import SourceArgumentError
 
     git_failure = isinstance(exc, SourceError) and not isinstance(exc, SourceArgumentError)
-    return 1 if git_failure else EXIT_USAGE
+    return EXIT_FAILURE if git_failure else EXIT_USAGE
 
 
 def _refuse_tree_read(exc: Exception) -> NoReturn:
@@ -115,7 +116,7 @@ def _refuse_tree_read(exc: Exception) -> NoReturn:
     if _tree_read_exit_code(exc) == EXIT_USAGE:
         raise InputError(str(exc)) from exc
     print(f"✗ {exc}", file=sys.stderr)
-    sys.exit(1)
+    sys.exit(EXIT_FAILURE)
 
 
 def _refuse_receipt_over_probe(args: argparse.Namespace, out_dir: Path) -> None:
@@ -155,7 +156,7 @@ def _reach_plan(args: argparse.Namespace, tree, profile, kinds: tuple[str, ...],
         probed = followable(tree, files)[0]
     except ReachError as exc:
         print(f"✗ {exc}", file=sys.stderr)
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
     try:  # the scenarios they select: a usage error; a failed git read is a fetch failure (1)
         shadow = shadow_for(profile, tree, kinds)
         available = [s.id for s in scenarios(probed, kinds, shadow=shadow)]
@@ -178,6 +179,8 @@ def cmd_repo_reach(args: argparse.Namespace, open_tree: Callable, load_manifest:
     from dokimi.repos.login_carry import LoginError, with_login
     from dokimi.repos.sign_in import NotSignedIn
     from dokimi.repos.reach import ReachError, check_flags, check_kinds, check_shadow, run_reach, save_reach
+    from dokimi.repos.reach_held import OptionError, check_options
+    from dokimi.repos.reach_reps import CONFIRM_REPS
 
     kinds = tuple(k.strip() for k in args.scenarios.split(",") if k.strip())
     only = tuple(args.only or ())
@@ -188,14 +191,19 @@ def cmd_repo_reach(args: argparse.Namespace, open_tree: Callable, load_manifest:
             profile = with_login(profile)
         check_kinds(profile, kinds)
         check_shadow(profile, kinds)
+        check_options(profile, args.reps, args.approve_external_imports, args.confirm_surprises)
         source = RepoSource.parse(args.source)
-    except (SourceError, ProfileError, LoginError, ReachError) as exc:
+    except (SourceError, ProfileError, LoginError, ReachError, OptionError) as exc:
         raise InputError(str(exc)) from exc
     tree = open_tree(source, args)
     manifest, files, planned_count = _reach_plan(args, tree, profile, kinds, only, load_manifest)
     if not args.dry_run:
-        print(f"{len(files)} guidance files, {planned_count} scenarios, "
-              f"at most ${args.budget:g} each", file=sys.stderr)
+        reps = f" x {args.reps} reps" if args.reps > 1 else ""
+        calls = planned_count * (args.reps + (CONFIRM_REPS if args.confirm_surprises else 0))
+        more = f", up to {calls} calls with --confirm-surprises" if args.confirm_surprises else ""
+        capped = any("{budget}" in part for part in profile.invoke)  # a profile without the placeholder passes no cap
+        cap = f"at most ${args.budget:g} each call" if capped else f"no spend cap ({profile.name} takes none)"
+        print(f"{len(files)} guidance files, {planned_count} scenarios{reps}{more}, {cap}", file=sys.stderr)
     out_dir = Path(args.out or "reach-out")
     _refuse_receipt_over_probe(args, out_dir)
     try:  # the harness runs, or with --dry-run every check before the first: a runtime failure
@@ -203,13 +211,14 @@ def cmd_repo_reach(args: argparse.Namespace, open_tree: Callable, load_manifest:
             tree=tree, manifest=manifest, profile=profile, model=args.model, out_dir=out_dir,
             bin_path=args.bin, work_dir=Path(args.work_dir) if args.work_dir else None, kinds=kinds,
             only=only, salt=args.salt, max_turns=args.max_turns, budget_usd=args.budget,
-            timeout_s=args.timeout, keep=args.keep, dry_run=args.dry_run,
+            timeout_s=args.timeout, keep=args.keep, dry_run=args.dry_run, reps=args.reps,
+            approve_external_imports=args.approve_external_imports, confirm_surprises=args.confirm_surprises,
         )
     except NotSignedIn as exc:  # the sign-in preflight: a missing credential, exit 2, no scenario run
         raise InputError(str(exc)) from exc
     except (SourceError, ProfileError, ReachError) as exc:  # ProfileError: --bin cannot run its version command
         print(f"✗ {exc}", file=sys.stderr)
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
     if args.dry_run:
         print(json.dumps(payload, indent=2))
         return
@@ -217,7 +226,7 @@ def cmd_repo_reach(args: argparse.Namespace, open_tree: Callable, load_manifest:
     path = save_reach(payload, out_dir)
     _print_reach_output(tree, profile, payload, out_dir, path, receipt=args.format == "receipt")
     if any(s["error"] for s in payload["scenarios"]):
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
 
 
 def _print_reach_output(tree, profile, payload: dict, out_dir: Path, path: Path, receipt: bool) -> None:
@@ -291,7 +300,7 @@ def _print_receipt(tree, profile, payload: dict, out_dir: Path) -> None:
         written = save_artifact("effective_instructions", receipt, out_dir / RECEIPT_NAME)
     except OSError as exc:
         print(f"✗ cannot write {out_dir / RECEIPT_NAME}: {exc}", file=sys.stderr)
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
     print(json.dumps(written, indent=2))
 
 
@@ -335,9 +344,23 @@ def add_reach_parser(repo_sub, positive_int, source_help: str, cache_help: str, 
     reach_p.add_argument("--max-turns", type=positive_int, default=None, dest="max_turns",
                          help="Turn cap per scenario (default: 4)")
     cli_flags.add(reach_p, "spend", "--max-usd-per-cell", type=float, default=None, dest="budget", metavar="X",
-                  help="Per-scenario USD cap (default: 0.10)")
+                  help="USD cap of each harness call: each scenario, rep and confirmation run, for a profile "
+                  "that passes {budget} to its harness (claude-code; codex and copilot take none) "
+                  "(default: 0.10)")
     reach_p.add_argument("--timeout", type=positive_int, default=None, help="Per-scenario seconds (default: 300)")
     reach_p.add_argument("--keep", action="store_true", help="Keep the temporary workspace")
+    cli_flags.add(reach_p, "reps", "--reps", type=positive_int, default=None, metavar="N",
+                  help="Run each scenario N times; a cell's class is the majority of its reps, with every rep's "
+                  "class and the agreement kept in reach.json (default: 1). Costs N calls per scenario")
+    reach_p.add_argument("--approve-external-imports", action="store_true", dest="approve_external_imports",
+                         help="Pre-approve, in each scenario's config dir, the one-time approval the harness asks "
+                         "before it loads an @import from outside the working directory (profile "
+                         "external_import_approval). Without it such a file is reported held, not not_loaded")
+    reach_p.add_argument("--confirm-surprises", action="store_true", dest="confirm_surprises",
+                         help="Run a scenario 2 more times when one of its cells contradicts the profile's declared "
+                         "rules (a truncated file no declared size limit explains, or a guidance file loaded outside the "
+                         "cwd's ancestors, the read path and the imports), and vote those cells over every run. "
+                         "Ancestors-of-cwd profiles only")
     reach_p.add_argument("--carry-login", action="store_true", dest="carry_login", help=cli_flags.CARRY_LOGIN_HELP)
     reach_p.add_argument("--format", choices=["matrix", "receipt"], default="matrix",
                          help="matrix: the table (default). receipt: print the effective-instructions/v0 receipt as JSON and "

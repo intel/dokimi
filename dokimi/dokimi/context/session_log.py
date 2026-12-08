@@ -25,6 +25,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from dokimi.digest_entries import children_matching
 from dokimi.text_spans import replace_pairs
 from dokimi.files import InputError, refuse_device
 
@@ -85,14 +86,27 @@ def read_session(path: Path) -> Session:
 
 
 def subagent_files(path: Path) -> list[Path]:
-    """The subagent transcripts Claude Code wrote for the session log ``path``."""
-    return sorted((path.parent / path.stem / "subagents").glob("*.jsonl")) if path.suffix == ".jsonl" else []
+    """The subagent transcripts Claude Code wrote for the session log ``path``: none when it has no ``subagents``
+    directory; a ``subagents`` directory that cannot be listed raises SessionError."""
+    if path.suffix != ".jsonl":
+        return []
+    directory = path.parent / path.stem / "subagents"
+    try:
+        return children_matching(directory, "*.jsonl")
+    except OSError as exc:
+        raise SessionError(f"cannot read {directory}: {exc}") from exc
 
 
 def read_session_tree(path: Path) -> Session:
-    """A session log with its subagents' transcripts folded in, in time order: their tool calls are the agent acting."""
+    """A session log with its subagents' transcripts folded in, in time order: their tool calls are the agent acting.
+    A ``subagents`` directory that cannot be listed is an error of the session, as an unreadable transcript is."""
     session = read_session(path)
-    for sub in subagent_files(path):
+    try:
+        subagents = subagent_files(path)
+    except SessionError as exc:
+        add_error(session, str(exc))
+        subagents = []
+    for sub in subagents:
         try:
             session.events.extend(read_session(sub).events)
         except SessionError as exc:

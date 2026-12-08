@@ -125,14 +125,6 @@ def safe_delta(
     return round(float(treated_score) - float(baseline_score), ndigits)
 
 
-def group_by_cell(rows: list[dict]) -> dict[str, list[dict]]:
-    """Group stamped result rows by their cell key."""
-    out: dict[str, list[dict]] = {}
-    for row in rows:
-        out.setdefault(Cell.from_row(row).key, []).append(row)
-    return out
-
-
 @dataclass(frozen=True)
 class MatrixCellDescriptor:
     """User-facing descriptor for one explicit benchmark matrix cell."""

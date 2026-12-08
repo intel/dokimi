@@ -683,14 +683,18 @@ def test_a_replay_window_is_checked_only_for_replay_and_defaults_to_five(tmp_pat
     assert not any(t in e for e in errors for t in ("replay_nowin", "replay_win3", "seeds_strwin")), errors
 
 
-def test_a_cell_graded_by_a_builtin_grader_needs_no_grade_entry_point(tmp_path, monkeypatch):
+@pytest.mark.parametrize("omit_entry_points", [False, True])
+def test_a_cell_graded_by_a_builtin_grader_needs_no_grade_entry_point(tmp_path, monkeypatch, omit_entry_points):
     # `repo validate` accepts a manifest without entry_points.grade when every grader is `dokimi:`;
     # `repo run` must then grade with the built-in one instead of failing every cell.
     root = _repo(tmp_path)
-    manifest = {**MANIFEST, "entry_points": {}}
-    write(root, ".agent-eval/repo-eval.yaml", yaml.safe_dump(manifest))
-    git(root, "add", "-A")
-    git(root, "commit", "-qm", "no grade entry point")
+    if omit_entry_points:
+        _commit_manifest_without_entry_points(root, drop=("fix_add", "review_add"))
+    else:
+        manifest = {**MANIFEST, "entry_points": {}}
+        write(root, ".agent-eval/repo-eval.yaml", yaml.safe_dump(manifest))
+        git(root, "add", "-A")
+        git(root, "commit", "-qm", "no grade entry point")
     exe, profile = fake_harness(tmp_path)
     runner = FakeRunner()
     monkeypatch.setattr("dokimi.repos.container.DockerRunner", lambda *a, **k: runner)
@@ -724,3 +728,67 @@ def test_a_repository_grader_without_a_grade_entry_point_is_refused_before_any_a
         args.func(args)
     assert runner.specs == [] and not (out / "b1/_eval/batch.json").exists()
     assert "entry_points/grade: required" in capsys.readouterr().err
+
+
+def _commit_manifest_without_entry_points(root, drop=()):
+    for task_id in drop:  # the fixture's own-grader tasks
+        shutil.rmtree(root / ".agent-eval/tasks" / task_id)
+    raw = {k: v for k, v in MANIFEST.items() if k != "entry_points"}
+    write(root, ".agent-eval/repo-eval.yaml", yaml.safe_dump(raw))
+    git(root, "add", "-A")
+    git(root, "commit", "-qm", "manifest without entry_points")
+
+
+def _schema_errors(root, tmp_path, capsys):
+    args = build_parser().parse_args(["eval", "check", "--schema-only", f"{root}@HEAD", "--manifest", ".agent-eval/repo-eval.yaml",
+                                      "--cache-dir", str(tmp_path / "caches"), "--json"])
+    exit_code = 0
+    try:
+        args.func(args)
+    except SystemExit as exc:
+        exit_code = exc.code
+    return exit_code, json.loads(capsys.readouterr().out)["data"]["errors"]
+
+
+def test_a_runnable_manifest_may_omit_entry_points_when_every_task_is_built_in():
+    # contract §2: entry_points.grade is needed only for a repository grader, so eval_dir and tasks alone run
+    from dokimi.repos.manifest import parse_manifest, require_runnable
+
+    manifest = parse_manifest({k: v for k, v in MANIFEST.items() if k != "entry_points"})
+    assert manifest.runnable and manifest.entry_points == {}
+    require_runnable(manifest)
+
+
+def test_entry_points_without_eval_dir_and_tasks_is_refused_for_them():
+    from dokimi.repos.manifest import ManifestError
+
+    raw = {k: v for k, v in MANIFEST.items() if k not in ("eval_dir", "tasks")}
+    with pytest.raises(ManifestError, match="entry_points without eval_dir, tasks: .*entry_points, when present, needs both"):
+        parse_manifest(raw)
+
+
+def test_builtin_only_tasks_validate_without_entry_points(tmp_path, capsys):
+    root = _repo(tmp_path)
+    _commit_manifest_without_entry_points(root, drop=("fix_add", "review_add"))
+    assert _schema_errors(root, tmp_path, capsys) == (0, [])
+
+
+def test_a_repository_grader_task_still_needs_a_grade_entry_point(tmp_path, capsys):
+    root = _repo(tmp_path, {"own": {**REVIEW, "grader": "repo_check"}})
+    _commit_manifest_without_entry_points(root, drop=("fix_add", "review_add"))
+    code, errors = _schema_errors(root, tmp_path, capsys)
+    assert code == 1
+    assert errors == ["entry_points/grade: required, since these tasks use the repository's own grader "
+                      "(not dokimi:*): own"], errors
+
+
+def test_hidden_tests_task_still_needs_its_test_entry_point(tmp_path, capsys):
+    root, _ = make_repo(tmp_path, {"hidden": {
+        "family": "feature", "grader": "dokimi:hidden_tests", "prompt": "Implement the feature.",
+        "hidden_tests": ["tests/test_calc.py"],
+    }})
+    write(root, ".agent-eval/tasks/hidden/hidden/tests/test_calc.py", "def test_calc():\n    assert True\n")
+    _commit_manifest_without_entry_points(root, drop=("fix_add", "review_add"))
+    assert _schema_errors(root, tmp_path, capsys) == (1, [
+        "entry_points/test: required, since these tasks run their hidden tests with it (dokimi:hidden_tests): hidden",
+    ])

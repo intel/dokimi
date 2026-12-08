@@ -60,9 +60,10 @@ class Runner:
 
 
 def _tree(directory: Path) -> None:
-    """main <- ci <- docs, mutation and fuzz <- main; the names sort docs before main's tools locks."""
+    """main <- ci <- docs, core, mutation and fuzz <- main; the names sort docs before main's tools locks."""
     _lock(directory, "requirements.lock.txt")
     _lock(directory, "requirements-ci.lock.txt", "requirements.lock.txt")
+    _lock(directory, "requirements-core.lock.txt", "requirements.lock.txt")
     _lock(directory, "requirements-docs.lock.txt", "requirements.lock.txt", "requirements-ci.lock.txt")
     _lock(directory, "requirements-mutation.lock.txt", "requirements.lock.txt")
     _lock(directory, "requirements-fuzz.lock.txt", "requirements.lock.txt")
@@ -78,7 +79,10 @@ def test_a_lock_runs_after_every_lock_it_is_constrained_to_whatever_the_names_so
     _tree(tmp_path)
     runner = Runner()
     assert rsl.main(["--dir", str(tmp_path)], runner) == 0
-    assert _names(runner) == ["requirements-ci.lock.txt", "requirements-docs.lock.txt", "requirements-fuzz.lock.txt", "requirements-mutation.lock.txt"]
+    assert _names(runner) == [
+        "requirements-ci.lock.txt", "requirements-core.lock.txt", "requirements-docs.lock.txt",
+        "requirements-fuzz.lock.txt", "requirements-mutation.lock.txt",
+    ]
     reversed_names = tmp_path / "reversed"
     reversed_names.mkdir()
     _lock(reversed_names, "requirements-a.lock.txt", "requirements-z.lock.txt")
@@ -392,7 +396,7 @@ def test_a_failing_compile_exits_1_naming_the_lock_with_uvs_stderr(tmp_path: Pat
     assert rsl.main(["--dir", str(tmp_path)], runner) == 1
     err = capsys.readouterr().err
     assert "requirements-docs.lock.txt" in err and "you require x==1 and x==2" in err
-    assert _names(runner) == ["requirements-ci.lock.txt", "requirements-docs.lock.txt"]
+    assert _names(runner) == ["requirements-ci.lock.txt", "requirements-core.lock.txt", "requirements-docs.lock.txt"]
 
 
 def test_an_uv_that_cannot_start_exits_1_naming_the_lock(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -413,4 +417,5 @@ def test_the_committed_locks_run_in_constraint_order() -> None:
     order = rsl.run_order(directory, locks)
     assert order.index("requirements-ci.lock.txt") < order.index("requirements-docs.lock.txt")
     assert "requirements.lock.txt" not in order and "requirements-conda-lock.lock.txt" not in order
-    assert {"requirements-mutation.lock.txt", "requirements-fuzz.lock.txt"} <= set(order)
+    assert {"requirements-mutation.lock.txt", "requirements-fuzz.lock.txt", "requirements-core.lock.txt"} <= set(order)
+    assert "--constraint=requirements.lock.txt" in locks["requirements-core.lock.txt"]

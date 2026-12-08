@@ -27,7 +27,7 @@ from dokimi.atomic_write import write_bytes_in_place_or_atomic
 from dokimi.process_io import text_file_bytes
 # This module defines a local ``stats()`` helper, hence the ``eval_stats`` alias.
 from dokimi.eval import stats as eval_stats
-from dokimi.eval.arm_summary import mean_in_range
+from dokimi.eval.stats import mean_in_range
 from dokimi.records import ASK, BASELINE, CONTEXT, Record, records
 from dokimi.report.eval_io import (
     answers_for_sidecar,

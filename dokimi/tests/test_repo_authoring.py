@@ -387,6 +387,28 @@ def test_an_existing_task_is_kept_unless_forced(toy, tmp_path, capsys):
     assert _task(out, 1)["family"] == "feature" and not (out / "authoring_pr1/reference/stale.txt").exists()
 
 
+def test_an_out_directory_that_cannot_be_listed_exits_1_naming_it_and_authors_nothing_again(toy, tmp_path, capsys):
+    """#1507: the tasks index of `--out` at mode 111 is a refusal, not `{}` (which authors PR 1 a second time)."""
+    from dokimi.repos.errors import PrepError
+    from dokimi.repos.replay.authoring import task_of_pr, tasks_by_pr
+    from tests.unlistable_dir import unlistable
+
+    out = tmp_path / "tasks"
+    _authoring(toy["root"], [_pr1(toy)], out)
+    capsys.readouterr()
+    (out / "notes").mkdir()
+    (out / "notes" / "task.json").write_text(json.dumps({"source_pr": 9}), encoding="utf-8")  # not an authoring_ directory
+    assert tasks_by_pr(out) == {1: "authoring_pr1"} and task_of_pr(out, 1) == "authoring_pr1"
+    assert tasks_by_pr(tmp_path / "missing") == {}
+    with unlistable(out):
+        with pytest.raises(PrepError, match=f"cannot list {out}: Permission denied"):
+            task_of_pr(out, 1)
+        with pytest.raises(SystemExit) as exc:
+            _authoring(toy["root"], [_pr1(toy)], out)
+    err = capsys.readouterr().err
+    assert exc.value.code == 1 and err.startswith("✗ ") and f"cannot list {out}: Permission denied" in err
+
+
 @pytest.mark.parametrize(("raw", "message"), [
     (None, "cannot read the pull request file"),
     ("", "cannot read the pull request file"),
@@ -443,7 +465,7 @@ def test_the_task_passes_eval_check_base_fails_and_the_oracle_passes_twice(toy, 
     null = _metrics(out, "authoring_pr1", "null")
     assert null["n_errors"] == 1 and null["pass_share"] == 0.0 and null["tests_rc"] != 0  # mul cannot be imported
     ws = out / "check/authoring_pr1__oracle/workspace"
-    assert (ws / "src/calc.py").read_text() == MUL and (ws / "tests/test_mul.py").read_text() == TEST_MUL
+    assert (ws / "src/calc.py").read_text() == MUL and not (ws / "tests/test_mul.py").exists()  # taken back after grading
     assert not (out / "check/authoring_pr1__null/workspace/docs/mul.md").exists()
 
 
@@ -667,13 +689,15 @@ def test_staging_replaces_a_link_and_refuses_a_linked_directory(tmp_path):
     write(ws, "tests/keep.txt", "")
     (tmp_path / "target.py").write_text("outside\n")
     (ws / "tests/test_a.py").symlink_to(tmp_path / "target.py")
-    assert _stage_hidden(task, ws) is None
+    staged = []
+    assert _stage_hidden(task, ws, staged=staged) is None
     assert not (ws / "tests/test_a.py").is_symlink() and (tmp_path / "target.py").read_text() == "outside\n"
     ws2 = tmp_path / "ws2"
     ws2.mkdir()
     (ws2 / "tests").symlink_to(tmp_path / "elsewhere", target_is_directory=True)
     (tmp_path / "elsewhere").mkdir()
-    assert "tests in the workspace is a symbolic link" in (_stage_hidden(task, ws2) or "")
+    assert "tests in the workspace is a symbolic link" in (_stage_hidden(task, ws2, staged=staged) or "")
+    assert staged == ["tests/test_a.py"]
     assert not (tmp_path / "elsewhere/test_a.py").exists()
 
 
@@ -690,8 +714,8 @@ def test_staging_refuses_a_hidden_file_reached_through_a_link_and_copies_nothing
     else:
         (task.dir / "hidden/tests/test_a.py").unlink()
         (task.dir / "hidden/tests/test_a.py").symlink_to(tmp_path / ("host/test_a.py" if link == "absolute" else "no"))
-    assert _stage_hidden(task, ws) == ("hidden file tests/test_a.py: hidden/tests/test_a.py in the task is a "
-                                       "symbolic link or not a file")
+    assert _stage_hidden(task, ws, staged=[]) == ("hidden file tests/test_a.py: hidden/tests/test_a.py in the task is a "
+                                                  "symbolic link or not a file")
     assert not (ws / "tests/test_a.py").exists()
 
 
@@ -700,7 +724,10 @@ def test_a_hidden_file_that_cannot_be_copied_is_a_staging_problem(tmp_path, monk
         raise PermissionError(13, "Permission denied", str(dest))
 
     monkeypatch.setattr("dokimi.repos.grading.shutil.copy", denied)
-    assert (_stage_hidden(_hidden_task(tmp_path), tmp_path) or "").startswith("hidden file tests/test_a.py: [Errno 13]")
+    staged = []
+    problem = _stage_hidden(_hidden_task(tmp_path), tmp_path, staged=staged)
+    assert (problem or "").startswith("hidden file tests/test_a.py: [Errno 13]")
+    assert staged == ["tests/test_a.py"]
 
 
 def test_staging_keeps_each_hidden_files_mode(tmp_path):
@@ -711,7 +738,7 @@ def test_staging_keeps_each_hidden_files_mode(tmp_path):
     write(ws, "tests/test_a.py", "")
     (ws / "tests/test_a.py").chmod(0o777)
     staged = Task(id=task.id, raw={**task.raw, "hidden_files": ["tests/test_a.py", "tests/run.sh"]}, dir=task.dir)
-    assert _stage_hidden(staged, ws) is None
+    assert _stage_hidden(staged, ws, staged=[]) is None
     assert [oct((ws / p).stat().st_mode & 0o777) for p in ("tests/run.sh", "tests/test_a.py")] == ["0o755", "0o640"]
 
 
@@ -719,11 +746,12 @@ def test_staging_refuses_a_bad_task_and_a_workspace_that_is_no_directory(tmp_pat
     task = _hidden_task(tmp_path)
     bad = Task(id=task.id, raw={**task.raw, "hidden_tests": ["../x.py"]}, dir=task.dir)
     (tmp_path / "ws").mkdir()
-    assert _stage_hidden(bad, tmp_path / "ws") == ("hidden_tests must be a non-empty list of workspace-relative "
-                                                   "file paths")
+    assert _stage_hidden(bad, tmp_path / "ws", staged=[]) == (
+        "hidden_tests must be a non-empty list of workspace-relative file paths")
     (tmp_path / "file").write_text("")
     (tmp_path / "linked").symlink_to(tmp_path / "ws", target_is_directory=True)
-    assert [_stage_hidden(task, tmp_path / w) for w in ("file", "linked")] == ["the workspace is not a directory"] * 2
+    assert [_stage_hidden(task, tmp_path / w, staged=[]) for w in ("file", "linked")] == [
+        "the workspace is not a directory"] * 2
     assert not (tmp_path / "ws/tests").exists()
 
 

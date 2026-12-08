@@ -30,7 +30,7 @@ from typing import Protocol
 from dokimi import process
 from dokimi.harnesses.models import OperationRecord
 from dokimi.harnesses.operations import load_operations
-from dokimi.metrics.exploration import CitationSet, parse_final_answer
+from dokimi.metrics.exploration import CitationSet
 
 # `timeout_sec=None` meant no timeout before the process runner, which needs one.
 _NO_TIMEOUT_SEC = 7 * 24 * 3600.0
@@ -187,15 +187,6 @@ def build_subagent_op(
             "citation_count": len(cset.citations),
             "citation_paths": sorted({c.path for c in cset.citations}),
         },
-    )
-
-
-def subagent_op_from_answer(
-    name: str, final_answer: str, *, elapsed_sec: float = 0.0, status: str = "ok"
-) -> OperationRecord:
-    """Parse a ``<final_answer>`` block and build its subagent op."""
-    return build_subagent_op(
-        name, parse_final_answer(final_answer), elapsed_sec=elapsed_sec, status=status
     )
 
 

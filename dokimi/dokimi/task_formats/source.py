@@ -147,7 +147,7 @@ def _parse_jsonl(text: str, problems: list[str]) -> list[Any]:
             continue
         try:
             rows.append(json.loads(line))
-        except ValueError as exc:
+        except (ValueError, RecursionError) as exc:  # RecursionError: nested too deeply, a bad line
             bad += 1
             if bad <= 3:
                 problems.append(f"line {number}: not valid JSON: {_one_line(exc)}")
