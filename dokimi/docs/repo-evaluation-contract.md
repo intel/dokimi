@@ -2305,7 +2305,8 @@ output prints them after the warnings, on one `incomplete: ...` line, and when
 
 A doc the guidance sends the reader to is checked only when the manifest scans it. The report's
 `referenced_unscanned` lists each tracked Markdown (`.md`) file that a resolved path claim of a scanned file
-(`kind` `path`, status `ok`) names exactly and that neither `guidance.globs` nor `also_scan` matches, with the
+(`kind` `path`, status `ok`) names exactly and that the scan does not read (no file `guidance.globs` or `also_scan` matches is it or a link
+to it), with the
 claims that name it: `[{"file": "ci/README.md", "named_by": ["AGENTS.md:3"]}]`, sorted by file, then by file and
 line. It is one hop (a listed file's own references are not followed), and a claim that is ignored, unresolved or
 failed, or a bare-name or suffix match (`ok_basename`, `ok_suffix`), names nothing to list. The list is `[]` when

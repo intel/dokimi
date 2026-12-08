@@ -92,6 +92,31 @@ def test_a_doc_named_through_a_link_to_a_directory_is_listed_as_its_real_path(tm
     assert _data(root, capsys)["referenced_unscanned"] == [{"file": "docs/README.md", "named_by": ["AGENTS.md:1"]}]
 
 
+def test_a_doc_scanned_through_a_link_in_also_scan_is_not_listed(tmp_path, capsys):
+    files = {"AGENTS.md": "- see `docs/guide.md`\n", "docs/guide.md": "- `docs/gone.sh`\n"}
+    root = _repo(tmp_path, files, MANIFEST + '  also_scan: ["SCAN.md"]\n')
+    (root / "SCAN.md").symlink_to("docs/guide.md")
+    data = _data(root, capsys)
+    assert data["counts"]["total"] == 2 and data["counts"]["fail"] == 1
+    assert data["referenced_unscanned"] == []
+
+
+def test_a_doc_scanned_through_a_guidance_link_is_not_listed(tmp_path, capsys):
+    root = _repo(tmp_path, {"AGENTS.md": "- see `docs/main.md`\n", "docs/main.md": "- `none`\n"})
+    (root / "sub").mkdir()
+    (root / "sub/AGENTS.md").symlink_to("../docs/main.md")
+    data = _data(root, capsys)
+    assert data["files"] == ["AGENTS.md", "sub/AGENTS.md"]
+    assert data["referenced_unscanned"] == []
+
+
+def test_a_scanned_link_that_reaches_nothing_keeps_the_list(tmp_path, capsys):
+    files = {"AGENTS.md": "- see `docs/a.md`\n", "docs/a.md": ""}
+    root = _repo(tmp_path, files, MANIFEST + '  also_scan: ["SCAN.md"]\n')
+    (root / "SCAN.md").symlink_to("nowhere.md")
+    assert _data(root, capsys)["referenced_unscanned"] == [{"file": "docs/a.md", "named_by": ["AGENTS.md:1"]}]
+
+
 def test_the_text_output_has_one_line_for_one_file(tmp_path, capsys):
     out = _scan(_repo(tmp_path, _tree({})), capsys)
     lines = out.splitlines()

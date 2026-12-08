@@ -164,6 +164,11 @@ def _referenced_unscanned(claims: list[dict[str, Any]], files: list[str], scan: 
     bare-name and suffix matches (``ok_basename``, ``ok_suffix``) are guesses and name nothing.
     """
     scanned = set(files)
+    for f in files:  # a scanned link reads its target, so that doc is scanned
+        try:
+            scanned.add(scan.tree.resolve(f))
+        except SourceError:
+            continue
     named: dict[str, list[tuple[str, int]]] = {}
     for c in claims:
         # mutation-ok[drop-clause]: no other claim's `why` is a tracked path; the clauses state the rule
