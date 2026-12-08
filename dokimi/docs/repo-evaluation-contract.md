@@ -2359,6 +2359,16 @@ the repository cannot fix:
   judged at its literal directory prefix (`dpctl/**/*.cxx` at `dpctl/`), at the same base the rule is read from: a directory that exists only at another base does not count. Opting in accepts one loss: an unanchored rule also
   matches a wrong base directory that exists (`libsyclinterface/build/` for `build/`). An anchored rule such as
   `doc/reference/generated/` does not match a misspelled path, which keeps its own status, and still matches below a missing parent.
+- An `ok_basename` claim (a bare name that names some file) and an `ok_suffix` claim (a path found only below a
+  directory the text does not name) stay in the `ok` class, but the gate does not protect them: deleting or
+  moving the file leaves the claim `ok` or turns it `unresolved`, never `fail`. `counts`, `by_file`, `by_kind`,
+  `by_source` and `summary.claims` of the `--json` document add `basename` and `suffix`, how many of the `ok`
+  claims are `ok_basename` and `ok_suffix` (each absent when none is). The console line reads
+  `ok 2 (1 by bare name)`, or `ok 5 (3 by bare name, 2 by suffix)` with both, and `report summary` shows
+  `claims.basename 1`. The job summary of `repo-eval.yml` lists these claims (file, line, the claim, its status
+  and the file it matched) in a collapsed `<details>` block, and shows none when there are none; the same
+  rows are the `by_name` list of the check in `report summary --format json`. A guidance file the gate must
+  protect names its paths from the repository root. Verdicts, the other counts and exit codes do not change.
 - `--baseline FILE` reads an earlier report (`--out`, or the `--json` document); `--baseline baseline:NAME` reads the
   `repo_readiness.v1` report of the run a [runs baseline](runs.md#reading-a-baseline-baselinename) points to. A `fail` claim that
   report also fails, matched by file, kind and text and not by line, is `baselined` (once per claim the baseline holds), and the gate
