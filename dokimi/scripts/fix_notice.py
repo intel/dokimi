@@ -57,7 +57,7 @@ class GitError(Exception):
 
 
 def _git(*args: str) -> str:
-    done = subprocess.run(["git", "-c", "core.quotepath=off", *args], cwd=REPO, capture_output=True,
+    done = subprocess.run(["git", "--no-replace-objects", "-c", "core.quotepath=off", *args], cwd=REPO, capture_output=True,
                           text=True, encoding="utf-8", errors="replace", check=False)
     if done.returncode != 0:
         raise GitError(done.stderr.strip().splitlines()[-1] if done.stderr.strip() else f"git {args[0]} failed")

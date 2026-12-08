@@ -352,6 +352,39 @@ def test_the_users_git_configuration_does_not_change_the_notice(scratch: Scratch
     assert (code, out[0]) == (0, "fix notice: 1")
 
 
+def _rev(s: Scratch, *args: str) -> str:
+    done = subprocess.run(["git", *args], cwd=s.path, check=True, capture_output=True, text=True)
+    return done.stdout.strip()
+
+
+def _same_tree_other_subject(s: Scratch, rev: str, subject: str) -> str:
+    parents = _rev(s, "rev-list", "--parents", "-n1", rev).split()[1:]
+    cmd = ["commit-tree", _rev(s, "rev-parse", f"{rev}^{{tree}}"), "-m", subject]
+    for parent in parents:
+        cmd += ["-p", parent]
+    return _rev(s, *cmd)
+
+
+@pytest.mark.parametrize(("earlier", "replacement", "first"), [
+    (EARLIER_FIX, "chore: not a fix (#1)", "fix notice: 1"),
+    ("chore: tidy (#1234)", "fix(x): a fix (#9)", "fix notice: none"),
+], ids=["a-fix-replaced-by-a-non-fix", "a-non-fix-replaced-by-a-fix"])
+def test_a_replace_ref_does_not_change_the_notice(scratch: Scratch, capsys, earlier, replacement, first) -> None:
+    """A contributor's local replace ref must not make the local run disagree with CI, which has none."""
+    history(scratch, earlier=earlier)
+    sha = _rev(scratch, "rev-parse", "main")
+    scratch.git("replace", sha, _same_tree_other_subject(scratch, sha, replacement))
+    code, out = run(capsys)
+    assert (code, out[0]) == (0, first)
+
+
+def test_a_graft_does_not_change_the_notice(scratch: Scratch, capsys) -> None:
+    history(scratch)
+    scratch.git("replace", "--graft", _rev(scratch, "rev-parse", "pr"), _rev(scratch, "rev-list", "--max-parents=0", "main"))
+    code, out = run(capsys)
+    assert (code, out[0]) == (0, "fix notice: 1")
+
+
 def test_a_package_path_with_a_non_ascii_character_is_read(scratch: Scratch, capsys) -> None:
     history(scratch, path="dokimi/dokimi/größe.py")
     scratch.git("config", "core.quotePath", "true")
