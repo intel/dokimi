@@ -36,3 +36,68 @@ Read [results and next steps](results.md) and [comparison statistics](../benchma
 [Experiment features](../features/experiments.md) · [Grader checks](../features/judging.md) · [Methodology](../methodology.md)
 
 [Coverage development](../development/README.md#coverage-and-relevance) · [Grading development](../development/README.md#grading-evidence)
+
+## AI-Ready visibility scans
+
+`dokimi scan choice` [paid] asks each versioned answer-key phrasing three
+times per model by default. Training-only and web-search results are reported
+independently. Use an HTTPS route that supports the Responses API's `web_search`
+tool and returns its trace. Dokimi marks this mode `NOT RUN` for routes without it.
+The judge must use a different provider/model pair from each answering model.
+Set `--web-key-env PROVIDER=ENV` for each non-OpenAI web route. The OpenAI
+route uses `OPENAI_API_KEY` by default. One route also accepts the variable
+name on its own.
+
+```bash
+dokimi scan choice --answer-key answer-key.json --model openai/gpt-example \
+  --judge anthropic/claude-example --mode web \
+  --web-route openai=https://api.openai.com/v1/responses \
+  --out results/choice.json --json
+```
+
+Choice weights Recall 30%, Rank 20%, Current-Path 30% and No-Retired 20%.
+Name the product aliases, competitors, and retired names in the key. The
+judge measures the current path, whether the answer recommends the product
+first, and whether it recommends retired items without a caveat. Current-Path
+also checks any `expected_terms`. Put migration prompts under `migration` for
+`CUDA`, `ROCm` and `Arm`. Migration prompts appear in the per-question report.
+Product and component Choice use the core questions. Give each core or
+migration question a unique ID.
+
+The JSON records answers, citations, original search-source ranks and
+competitor mentions. Competitor share is computed separately for training
+and web answers. Associate a query-free canonical `page` with a question to
+check whether it ranks among the first 10 sources in a search and is cited.
+For multiple searches in one answer, the best original rank is used.
+Search coverage is available when the trace is usable, including if the judge
+fails. The report selects stable answer IDs for human review. Supply `--notes`
+with `human_reviews` keyed by ID and a boolean Current-Path verdict. The ID
+binds the verdict to the prompt, answer and grading key. The same notes can
+supply `page_fixes` keyed by URL, `content_plans`
+keyed by question ID, and `freshness` entries for Context7 and DeepWiki with
+`updated` dates and source `record` URLs. Apply reviews to the saved answers
+with `dokimi scan review` [free]. The updated report lists unmatched IDs in
+`unmatched_human_reviews` and keeps the original observation timestamp.
+
+```bash
+dokimi scan review results/choice.json --notes reviewed.json --out results/reviewed.json --json
+```
+
+Pass `--context7-index uxlfoundation/scikit-learn-intelex` to fetch the latest
+published Context7 index date for that exact library. The live observation
+takes precedence over the notes for Context7. Missing or inaccessible
+timestamps leave the freshness check inconclusive. Record the DeepWiki date
+in notes when it can be verified from the service.
+
+Use `dokimi scan choice --dry-run` with the scan arguments to preview
+training, web and maximum judging calls before retries. The preview makes
+no network calls and writes no artifact. Live scans have no spend limit.
+Live JSON counts model and web calls. `cost.priced: false` means some pricing
+is unavailable and `cost.spent_usd` is the known subtotal. Exit 0 means the
+requested modes have usable results, 2 means invalid input, and 3 means a
+requested mode is inconclusive or was not run.
+
+`dokimi scan replay` [free] recalculates the November pilot using its historical
+Choice rules. It exits 0 for usable training evidence, 2 for invalid archive
+data, and 3 with JSON status `partial` when the archive is inconclusive.
+Run `pytest tests/test_choice_scan.py` after changing the scan or its grading.

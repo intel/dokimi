@@ -11,6 +11,7 @@ by default (a name may be an external API, a sibling package or a builtin); ``id
 ```toml
 identifiers = "unresolved"   # or "fail"
 gitignored = "unresolved"    # or "ignore": a claim a tracked .gitignore ignores counts as ignored
+dependencies = "unresolved"  # or "ignore": a path inside a dependency of pyproject.toml counts as ignored
 [[ignore]]
 pattern = "mkl_*"            # fnmatch on the claim text
 kind = "identifier"          # optional: only claims of this kind
@@ -41,6 +42,7 @@ CONFIG_PATHS = (".github/dokimi/scan.toml", ".dokimi/scan.toml")  # the lookup o
 CONFIG_PATH = CONFIG_PATHS[1]
 IDENTIFIER_POLICIES = ("unresolved", "fail")
 GITIGNORED_POLICIES = ("unresolved", "ignore")
+DEPENDENCIES_POLICIES = ("unresolved", "ignore")
 NOT_FOUND = "not found in tracked non-doc files"
 IGNORE_HEADER = re.compile(r"\s*\[\[ignore\]\]\s*(#.*)?")
 ONE_LINE_STRING = re.compile(r"\"(?:[^\"\\]|\\.)*\"|'[^']*'")
@@ -65,6 +67,7 @@ class ScanConfig:
     source: str | None = None  # the file it was read from, None when the tree has none
     errors: tuple[str, ...] = field(default=())
     gitignored: str = "unresolved"
+    dependencies: str = "unresolved"
     warnings: tuple[str, ...] = field(default=())  # said, never a reason for an incomplete scan
 
 
@@ -135,17 +138,21 @@ def parse_config(text: str, source: str = CONFIG_PATH) -> ScanConfig:
     if gitignored not in GITIGNORED_POLICIES:
         errors.append(f"{source}: gitignored must be one of {', '.join(GITIGNORED_POLICIES)}, not {gitignored!r}")
         gitignored = "unresolved"
+    dependencies = data.get("dependencies", "unresolved")
+    if dependencies not in DEPENDENCIES_POLICIES:
+        errors.append(f"{source}: dependencies must be one of {', '.join(DEPENDENCIES_POLICIES)}, not {dependencies!r}")
+        dependencies = "unresolved"
     ignores = _parse_ignores(data.get("ignore", []), source, errors)
     headers = _ignore_header_lines(text)
     if len(headers) == len(ignores):  # an inline `ignore = [...]` or a miss of the scan leaves no line, not a wrong one
         # mutation-ok[flip-bool]: the length guard above makes strict=True never differ from strict=False
         ignores = [replace(ignore, line=n) for ignore, n in zip(ignores, headers, strict=True)]
-    unknown = sorted(set(data) - {"identifiers", "gitignored", "ignore"})
+    unknown = sorted(set(data) - {"identifiers", "gitignored", "dependencies", "ignore"})
     if unknown:
         errors.append(f"{source}: unknown key(s) {', '.join(unknown)}")
     if errors:  # one mistake discards every setting, so a half-read file never changes a verdict
         return ScanConfig(source=source, errors=tuple(errors))
-    return ScanConfig(identifiers, tuple(ignores), source, gitignored=gitignored)
+    return ScanConfig(identifiers, tuple(ignores), source, gitignored=gitignored, dependencies=dependencies)
 
 
 def load_config(tree: Any) -> ScanConfig:
@@ -182,7 +189,8 @@ def apply_config(claims: list[dict[str, Any]], config: ScanConfig, files: Iterab
     hits = [0] * len(config.ignore)
     needed = [False] * len(config.ignore)  # the entry matched a claim that gitignored = "ignore" would not settle
     rules: list[str | None] = [None] * len(config.ignore)  # the first .gitignore rule of a claim the entry matched
-    demoted = gitignored_hits = 0
+    demoted = 0
+    settled = {"gitignored": 0, "dependencies": 0, "": 0}  # "": a claim neither setting settles
     stems = file_stems(list(files))
     for claim in claims:
         status = str(claim.get("status", ""))
@@ -216,18 +224,36 @@ def apply_config(claims: list[dict[str, Any]], config: ScanConfig, files: Iterab
                 claim["why"] = f"ignored by {where} (`{rule.pattern}`: {rule.reason}); was: {claim.get('why')}"
                 break
         else:  # an [[ignore]] entry that matched has the claim already: it counts for one rule only
-            if by_gitignore:
-                gitignored_hits += 1
-                claim["status"] = "unresolved_ignored"
-                claim["why"] = (f"ignored by {where} (`gitignored = \"ignore\"`): {claim['gitignore']}; "
-                                f"was: {claim.get('why')}")
+            by_dependency = _settled_by_dependency(claim, config, framework, status)
+            settled[_settle_by_policy(claim, where, by_gitignore, by_dependency)] += 1
     return {"source": config.source, "identifiers": config.identifiers, "identifiers_demoted": demoted,
-            "gitignored": config.gitignored, "gitignored_hits": gitignored_hits,
+            "gitignored": config.gitignored, "gitignored_hits": settled["gitignored"],
+            "dependencies": config.dependencies, "dependencies_hits": settled["dependencies"],
             "ignore": [{"pattern": r.pattern, "kind": r.kind, "reason": r.reason, "hits": n, "line": r.line,
                         "redundant": n > 0 and not need, "gitignore": None if need else rule}
                        # mutation-ok[flip-bool]: the four lists are built with one length, so strict=True never differs
                        for r, n, need, rule in zip(config.ignore, hits, needed, rules, strict=True)],
             "errors": list(config.errors), "warnings": list(config.warnings)}
+
+
+def _settle_by_policy(claim: dict[str, Any], where: str, by_gitignore: Any, by_dependency: bool) -> str:
+    """Settle ``claim`` by ``gitignored = "ignore"`` or else ``dependencies = "ignore"``; the setting that did, or ``""``."""
+    if by_gitignore:
+        claim["status"] = "unresolved_ignored"
+        claim["why"] = (f"ignored by {where} (`gitignored = \"ignore\"`): {claim['gitignore']}; "
+                        f"was: {claim.get('why')}")
+        return "gitignored"
+    if by_dependency:
+        claim["status"] = "unresolved_ignored"
+        claim["why"] = (f"ignored by {where} (`dependencies = \"ignore\"`): {claim['dependency']['name']} is a "
+                        f"dependency declared in {claim['dependency']['source']}; was: {claim.get('why')}")
+        return "dependencies"
+    return ""
+
+
+def _settled_by_dependency(claim: dict[str, Any], config: ScanConfig, framework: bool, status: str) -> bool:
+    """``dependencies = "ignore"`` settles an ``unresolved`` claim of the scan that names a declared dependency."""
+    return framework and config.dependencies == "ignore" and status == "unresolved" and bool(claim.get("dependency"))
 
 
 def _is_builtin(name: Any) -> bool:

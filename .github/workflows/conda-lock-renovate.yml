@@ -17,7 +17,7 @@ permissions:
 
 env:
   # The paths the solve may change and the push commits: one list for both jobs (the artifact's `path:` globs below name the same files).
-  LOCK_PATHS: ci/conda-lock dokimi/requirements-ci.lock.txt dokimi/requirements-docs.lock.txt dokimi/requirements-mutation.lock.txt dokimi/requirements-fuzz.lock.txt
+  LOCK_PATHS: ci/conda-lock dokimi/requirements-ci.lock.txt dokimi/requirements-core.lock.txt dokimi/requirements-docs.lock.txt dokimi/requirements-mutation.lock.txt dokimi/requirements-fuzz.lock.txt
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -83,6 +83,7 @@ jobs:
           path: |
             ci/conda-lock/linux-64-py*.txt
             dokimi/requirements-ci.lock.txt
+            dokimi/requirements-core.lock.txt
             dokimi/requirements-docs.lock.txt
             dokimi/requirements-mutation.lock.txt
             dokimi/requirements-fuzz.lock.txt
@@ -128,7 +129,7 @@ jobs:
           mkdir -p ci/conda-lock
           rm -f ci/conda-lock/linux-64-py*.txt
           find "$LOCKS/ci/conda-lock" -maxdepth 1 -type f -name 'linux-64-py*.txt' -exec cp {} ci/conda-lock/ \;
-          find "$LOCKS/dokimi" -maxdepth 1 -type f \( -name requirements-ci.lock.txt -o -name requirements-docs.lock.txt -o -name requirements-mutation.lock.txt -o -name requirements-fuzz.lock.txt \) -exec cp {} dokimi/ \;
+          find "$LOCKS/dokimi" -maxdepth 1 -type f \( -name requirements-ci.lock.txt -o -name requirements-core.lock.txt -o -name requirements-docs.lock.txt -o -name requirements-mutation.lock.txt -o -name requirements-fuzz.lock.txt \) -exec cp {} dokimi/ \;
           if [ -z "$(git status --porcelain -- "${PATHS[@]}")" ]; then
             echo "The locks are current."
             exit 0

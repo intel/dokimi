@@ -101,6 +101,19 @@ CONCEPTS: tuple[Concept, ...] = (
             Flag("--controls-report", "PATH", "path"),
             Flag("--evals", "PATH", "path", meaning="the eval catalog whose need labels are already covered"),
             Flag("--group", "GROUP", "choice", meaning="the checklist Usage group of proposed tasks"),
+            Flag("--helper", "NAME=DIR", repeatable=True, meaning="a shipping helper to measure in a separate arm"),
+        ),
+    ),
+    Concept(
+        name="visibility",
+        help="AI-Ready visibility inputs, web search routes and human sample",
+        canonical=(
+            Flag("--answer-key", "PATH", "path"),
+            Flag("--web-route", "PROVIDER=URL", repeatable=True),
+            Flag("--web-key-env", "PROVIDER=ENV", repeatable=True),
+            Flag("--human-sample", "N", "int"),
+            Flag("--notes", "PATH", "path"),
+            Flag("--context7-index", "ORG/REPO"),
         ),
     ),
     Concept(
@@ -219,6 +232,11 @@ CONCEPTS: tuple[Concept, ...] = (
         help="estimate without spending",
         canonical=(Flag("--dry-run", kind="flag", meaning="estimate, make no paid call"),),
         banned=("--estimate-only", "--work-dry-run"),
+    ),
+    Concept(
+        name="checkpoint",
+        help="resume an interrupted run from a checkpoint",
+        canonical=(Flag("--resume-from", "FILE", "path"),),
     ),
     Concept(
         name="tokens",

@@ -14,7 +14,7 @@ on:
           dokimi commit SHA (40 hex digits) or release tag to install; a branch is refused.
           Empty means the called workflow's own commit (`job.workflow_sha`), so the `uses:` line
           pins dokimi. GitHub Enterprise Server has no such value: set `dokimi-ref` there. The
-          ref must contain `actions/setup`: a ref from before that action fails at "Set up dokimi".
+          ref must contain `actions/setup`: a ref from before that action fails at "Set up dokimi". A ref whose action is from before the `deps` input installs the full lock. Only with `dokimi-repository` set to another repository, whose ref lacks `dokimi/requirements-core.lock.txt`, does the core install fail there.
         required: false
         type: string
         default: ''
@@ -190,6 +190,7 @@ jobs:
           dokimi-ref: ${{ steps.action-ref.outputs.package-repository == steps.action-ref.outputs.action-repository && steps.action-ref.outputs.sha || steps.action-ref.outputs.ref }}
           dokimi-repository: ${{ steps.action-ref.outputs.package-repository }}
           python-version: '3.13'
+          deps: core
       # The manifest is read by dokimi's own loader, as `eval check` reads it, so "has tasks" means what `Select tasks` tests.
       # A manifest that cannot be read keeps the shallow checkout: `eval check --schema-only` reports it.
       - name: Decide whether the history is needed
@@ -385,6 +386,7 @@ jobs:
           dokimi-ref: ${{ needs.validate.outputs.dokimi-sha }}
           dokimi-repository: ${{ needs.validate.outputs.package-repository }}
           python-version: '3.13'
+          deps: core
       # Report only by default; `scan-fail-on: fail` makes a failed claim fail the job
       # (an unreadable manifest fails it either way).
       - name: repo scan

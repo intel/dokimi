@@ -17,7 +17,8 @@ import copy
 import functools
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from dokimi.defaults import (
@@ -323,6 +324,10 @@ def check_sampling_support(config: ArmsRunConfig) -> ArmsRunConfig:
     return config
 
 
+SAMPLING_PROBE_PROMPT = "Reply with OK."
+SAMPLING_PROBE_REPLY_TOKENS = 16
+
+
 @functools.lru_cache(maxsize=None)
 def probe_sampling(model: str, provider: str, temperature, seed) -> None:
     """One short real call with the requested sampling, so a value the provider
@@ -332,8 +337,8 @@ def probe_sampling(model: str, provider: str, temperature, seed) -> None:
     from dokimi.llm import llm_call_with_usage
 
     try:
-        llm_call_with_usage("Reply with OK.", model=model, provider=provider,
-                            max_tokens=16, temperature=temperature, seed=seed)
+        llm_call_with_usage(SAMPLING_PROBE_PROMPT, model=model, provider=provider,
+                            max_tokens=SAMPLING_PROBE_REPLY_TOKENS, temperature=temperature, seed=seed)
     except Exception as exc:
         # litellm's own table refused the value while building the request, so nothing was sent.
         # Matched by class name, as dokimi.llm.is_retryable does.
@@ -465,9 +470,13 @@ class PreparedArms:
     runner: ArmRunner
     judge: Judge | JudgePanel | None
     library_id: str | None
+    checkpoint_fingerprint: str | None = None
+    completed: dict[int, dict] | None = None
 
 
-def prepare_arms(config: ArmsRunConfig, specs: list[str], questions: list[dict]) -> PreparedArms:
+def prepare_arms(config: ArmsRunConfig, specs: list[str], questions: list[dict], *,
+                 checkpoint: bool = False, resume_from: Path | None = None,
+                 checkpoint_outputs: tuple[tuple[str, Path], ...] = ()) -> PreparedArms:
     """Setup and every refusal: the config, the arms, the plugins, the sampling, the judge.
 
     Nothing here answers a question. A refused input raises ``ValueError`` (a usage error, exit 2),
@@ -475,6 +484,7 @@ def prepare_arms(config: ArmsRunConfig, specs: list[str], questions: list[dict])
     call, raises :class:`ProbeError` (a run failure, exit 1).
     """
     from dokimi.eval.arm_runner import ArmRunner
+    from dokimi.eval.arms_checkpoint import checkpoint_setup
     from dokimi.eval.session import check_session_questions
 
     _refuse_judged_session(config)
@@ -484,6 +494,10 @@ def prepare_arms(config: ArmsRunConfig, specs: list[str], questions: list[dict])
         check_session_questions(questions, config.session_turns)
     treatments, library_id, plugin_set = _treatments(config, specs, questions)
     refuse_cli_arms(config, treatments)
+    identity, restored = (
+        checkpoint_setup(asdict(config), treatments, questions, resume_from, outputs=checkpoint_outputs)
+        if checkpoint or resume_from is not None else (None, None)
+    )
     check_clis_signed_in((config.provider, config.judge_provider if config.judge else None))
     config = check_sampling_support(config)
     judge = None
@@ -509,7 +523,10 @@ def prepare_arms(config: ArmsRunConfig, specs: list[str], questions: list[dict])
         turn_reminder=config.turn_reminder,
         judge_context_mode=config.judge_context,
     )
-    return PreparedArms(runner=runner, judge=judge, library_id=library_id)
+    if restored is not None:
+        runner.judge_context = restored.context
+        print(f"Restored {len(restored.records)}/{len(questions)} completed questions from {resume_from}")
+    return PreparedArms(runner, judge, library_id, identity, None if restored is None else restored.records)
 
 
 def partial_output(runner: ArmRunner, config: ArmsRunConfig, records: list[dict]) -> dict:
@@ -529,19 +546,28 @@ def run_prepared(prepared: PreparedArms, config: ArmsRunConfig, questions: list[
     *on_partial* gets the :func:`partial_output` each time a question is answered, so a caller can
     save what is paid for before the run ends; an exception from it stops the run.
     """
+    def save_partial(done: list[dict]) -> None:
+        assert on_partial is not None
+        output = partial_output(prepared.runner, config, done)
+        if prepared.checkpoint_fingerprint is not None:
+            output["partial"]["resume_fingerprint"] = prepared.checkpoint_fingerprint
+        on_partial(output)
+
     records = prepared.runner.run(
         library_name=config.product,
         questions=questions,
         library_id=prepared.library_id,
         concurrency=config.concurrency,
-        on_record=None if on_partial is None else (
-            lambda done: on_partial(partial_output(prepared.runner, config, done))),
+        on_record=None if on_partial is None else save_partial,
+        completed=prepared.completed,
     )
     evaluations = None if prepared.judge is None else _judge_records(prepared.runner, prepared.judge, config, records)
     output = prepared.runner.build_output(
         config.product, records, evaluations=evaluations, baseline_arm=config.baseline_arm,
         judge=prepared.judge,
     )
+    if prepared.completed is not None:
+        output["resumed_questions"] = len(prepared.completed)
     if prepared.runner.stop_error is not None:  # the artifact says the run stopped, not that it completed
         output["terminated"] = {
             "reason": str(prepared.runner.stop_error),

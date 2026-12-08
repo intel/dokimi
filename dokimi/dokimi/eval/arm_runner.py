@@ -43,6 +43,7 @@ from dokimi.eval.judge_context import cite as cite_judge_materials
 from dokimi.eval.judge_context import join_injected
 from dokimi.eval.session import REMINDER_ARM_SUFFIX, check_session_questions, run_session, session_turns_of
 from dokimi.metrics.usage import to_record
+from dokimi.plugins import PluginWrappedTreatment
 from dokimi.treatments.base import Treatment
 
 logger = logging.getLogger(__name__)
@@ -80,12 +81,13 @@ MAX_CONTEXT_CHARS = 15_000
 
 def _static_arm_kind(treatment: Treatment) -> Dict[str, Any]:
     """The ``arm_kind`` metadata of a treatment whose ``prepare()`` never returned."""
-    t = getattr(treatment, "inner", treatment)  # a plugin wrapper
-    subs = getattr(t, "treatments", None)  # a combined arm
+    while isinstance(treatment, PluginWrappedTreatment):
+        treatment = treatment.inner
+    subs = getattr(treatment, "treatments", None)  # a combined arm
     if isinstance(subs, list):
         return {"arm_kind": "combined",
                 "treatments": [{"name": s.name, **_static_arm_kind(s)} for s in subs]}
-    return {"arm_kind": getattr(t, "arm_kind", None)}
+    return {"arm_kind": getattr(treatment, "arm_kind", None)}
 
 
 def _refuse_session_records(recs: Sequence[Record]) -> None:
@@ -95,7 +97,6 @@ def _refuse_session_records(recs: Sequence[Record]) -> None:
             "Session records are measurement-only: the judge would score a session's last "
             "answer against its first question. Judge a single-turn run instead."
         )
-
 
 
 class ArmRunner:
@@ -216,6 +217,7 @@ class ArmRunner:
         library_id: Optional[str] = None,
         concurrency: int = 5,
         on_record: Optional[Callable[[List[Dict[str, Any]]], None]] = None,
+        *, completed: Optional[Dict[int, Dict[str, Any]]] = None,
     ) -> List[Dict[str, Any]]:
         """Answer every question under every arm. Returns one record per question; *on_record* gets the records so far, in question order, as each question is done."""
         n = len(questions)
@@ -224,8 +226,8 @@ class ArmRunner:
         if self.session_turns is not None:
             # Before any answer is paid for: a question short of follow-ups fails the run.
             check_session_questions(questions, self.session_turns)
-        results: Dict[int, Dict[str, Any]] = {}
-        lock, done = threading.Lock(), [0]
+        results = dict(completed or {})
+        lock, done = threading.Lock(), [len(results)]
         stop = threading.Event()  # set by a run-wide error: questions not yet started are not asked
 
         def _keep(idx: int, rec: Dict[str, Any]) -> None:  # under the lock
@@ -259,7 +261,7 @@ class ArmRunner:
         print(f"Running {len(self.treatments)} arms over {n} questions "
               f"(arms: {', '.join(self.arm_names)})", flush=True)
         with ThreadPoolExecutor(max_workers=concurrency) as pool:
-            futures = [pool.submit(_process, i, q) for i, q in enumerate(questions)]
+            futures = [pool.submit(_process, i, q) for i, q in enumerate(questions) if i not in results]
             for f in as_completed(futures):
                 f.result()
 

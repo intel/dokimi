@@ -916,7 +916,13 @@ stops the copy and the grade is a grader error; so does a hidden file that is a 
 container like the grading one (same mounts, network and environment, no grader code), with
 its output in `test.log` and `test.err`, records its exit in `hidden-tests.json`, and runs
 the grader, which reads that record and the JUnit report at `{out}`
-(`hidden-tests.xml`). A test case with a `failure` element failed, one with `error` errored,
+(`hidden-tests.xml`). The agent's copy of each hidden path returns after grading, and paths that were
+absent are removed, so a regrade of the run reads the same hidden paths. Restoration recreates
+missing parent directories for saved files. If a parent link or another error prevents restoration,
+the grade fails and reports a backup directory beside the run with the unrestored originals at their
+workspace-relative paths. If grading already failed, its error comes before the restoration error.
+Files the grader's commands write elsewhere in the workspace (a build cache, for one) stay in place.
+A test case with a `failure` element failed, one with `error` errored,
 one with `skipped` was skipped, and any other passed. No report, an unreadable one, one over 64 MB,
 or one that declares a DOCTYPE or an entity is a failed run with no test case (`n_tests` 0,
 `details.report` says why), not a grader error: the subject's code may break the test command.
@@ -1000,7 +1006,8 @@ the agent's own trace (`events.jsonl`) must not show in executable position. The
 executable basenames, including inside literal `sh -c` and `bash -lc` scripts, accounts for shell quoting
 and common wrappers, and skips denied events. `answer_must_contain` lists
 strings that the agent's final answer must contain; `oracle_answer` is the answer the oracle writes. `artifact` is
-a workspace-relative glob that must match a regular file that resolves inside the run directory. Before the oracle
+a workspace-relative glob that must match a regular file that resolves inside the run directory. The grader checks
+`artifact` and `root_cause` before the framework restores the staged paths. Before the oracle
 runs, the host applies `oracle_patch` with `git apply`, or reverses the `setup_patch` files when there is none; a
 patch that does not apply fails the oracle.
 
@@ -1822,9 +1829,70 @@ per scenario).
       no shell: the scripts venv, virtualenv and uv write set variables and
       `PATH` and run no `cd`. Any other `source` (`source env.sh`, a computed
       `source $V/bin/activate`, `bin/activate.fish`) may;
+    - `held`: not reported, and an `@` import from outside the scenario's
+      working directory that the harness holds until a one-time per-project
+      approval (Claude Code's external imports). Only for a profile that
+      declares `external_import_approval`, and only when the run did not give
+      the approval: a `not_loaded` cell becomes `held` when a file that loaded
+      in that scenario (or a held file) imports it and the file lies outside
+      the cwd (a held file's own imports are held wherever they lie, but only
+      along the route that crossed the gate). Imports are followed as `repo
+      budget` follows them: only for a profile with an import syntax
+      (`guidance.imports`), each `@path` relative to the path the importing
+      file was read at (a link's own folder for a link), no more than
+      `guidance.import_max_depth` hops from a guidance file loaded in the cwd,
+      its ancestors or the read path, and only through `loaded` or `truncated`
+      files: a `fetched` file was read with a tool, which follows no import.
+      Held is decided per rep, before the `--reps` vote.
+      A profile with the gate needs `config_dir_env` (the approval is written
+      into the per-run config dir), and the approval file may not lie under a
+      `config_files` name nor be the login file `--carry-login` copies (in any
+      letter case); a `config_files` entry at the approval file must be a JSON
+      object. A probed file that imports a path outside the repository
+      (absolute, `~` or escaping) refuses the flag, dry run included: approved,
+      the harness would read that host file.
+      `--approve-external-imports` writes the profile's per-project flags into
+      each scenario's config directory for the workspace and the cwd (merged
+      into that file when a profile config file has the same name), so both
+      states can be measured; `external_imports_approved` records which. A
+      receipt reads a held cell `unknown`, with an `unknowns` line naming it;
     - `not_loaded`;
     - `error`: the scenario produced no usable answer: no answer, a non-zero
       exit, or an error result.
+- With `--reps N` (N > 1) each scenario runs N times, each with its own
+  config directory and traces (`NN-<id>-rK.*`). A record's `class` is the
+  majority of its reps; `reps` lists each rep's class and `agreement` the share
+  of usable reps that gave the voted class. An errored rep does not vote (all
+  errored: `error`); a tie goes to the class seen first. The scenario row sums
+  the cost, keeps every rep's row under `reps`, and errs only when every rep
+  did; its `prose` and shadow vote come from the `--reps` runs only, not from
+  `--confirm-surprises` runs. `--from` refuses a scenario `reps` that is not a
+  list of rows. The payload carries `reps`, and the matrix prints a `split:` line for
+  each cell whose reps disagreed and an `error in <id> rep K/N` line for each
+  errored rep of a scenario that still had a usable one. `--dry-run` prints
+  `reps` and `calls` (planned runs times reps), and with `--confirm-surprises`
+  `max_calls`.
+- With `--confirm-surprises` (profiles whose `guidance.resolution` starts from
+  the cwd's ancestors: claude-code, codex) a cell that contradicts the
+  declared rules is a surprise: a `truncated` cell (unless the files loaded or
+  truncated in that scenario, tool reads aside, together exceed the profile's
+  `guidance.max_bytes`, Codex's 32 KiB for the joined chain), or a `loaded`
+  file with a path named like the harness's guidance (the file or one of its
+  links; a file with no such path is not judged) none of which lies in the cwd, an
+  ancestor of it or on the path to the file the scenario read (a `CLAUDE.md`
+  in a `.claude` folder counts as its parent folder's), and that the harness
+  did not reach as an import in that scenario, by the walk `held` uses from
+  a guidance file loaded there, in a rep where the file itself loaded (no
+  import counts for a profile without an import syntax).
+  Each scenario holding one runs 2 more times; only its surprising cells are
+  voted again over every rep and marked `confirmed`, the others keep their
+  first vote. The payload carries `confirm_surprises: 2`. `--max-usd-per-cell`
+  caps each harness call for a profile that passes `{budget}` (claude-code;
+  codex and copilot take no cap, and the run's first line says so), so a
+  confirmed scenario may cost `--reps` + 2 times it; the first line counts
+  those calls. A confirmed `not_loaded` cell of a scenario whose confirmation
+  run answered in prose is no finding, and the matrix warns of it. `run_reach` makes the option
+  checks the CLI makes, before it builds the workspace.
 
 - A model can miscopy a token (`RC FD1CA3`, `RC3E71A` for `RCB3E71A`, leading
   characters dropped). A miscopy that is one edit from exactly one unreported
@@ -1911,7 +1979,7 @@ hold, and the receipt describes the tree as committed. Their results stay in
 | `sha256` | the text dokimi reads (LF-normalised UTF-8) | null when the file is not readable as text |
 | `scope` | path | `repo` for a root-level file and for `.claude/CLAUDE.md` and `.claude/AGENTS.md` only; `subtree` for a nested AGENTS.md, CLAUDE.md or CLAUDE.local.md (`.claude/CLAUDE.local.md` included); else `unknown` (a skill, for one) |
 | `expected` | budget `when` | see the table below |
-| `observed` | reach class | `loaded` → loaded, `fetched` → fetched, `not_loaded` → not_loaded, `truncated` and `error` → unknown |
+| `observed` | reach class | `loaded` → loaded, `fetched` → fetched, `not_loaded` → not_loaded, `truncated`, `held` and `error` → unknown |
 | `observation_method` | | `unknown` for every source: the thread vocabulary's method, since no runtime event, prompt capture or hook backs the probe |
 | `dokimi_method` | | `marker_self_report` for a source the probe recorded; null for a start-up file budget found and reach did not probe |
 | `states.accessed` | the harness's read events | `true` if the trace has a read event of the file, neither denied nor failed (a read tool, or a shell read §7 lists, under all three harnesses); for a probed source `false` with tools off, else `unknown`; always `unknown` for a start-up file budget found and reach did not probe |
@@ -2129,11 +2197,47 @@ the name of any rule (`_skbuild`), which says nothing about the glob. The probe
 tries a few names, not every name the glob matches. `.git/info/exclude` and
 `core.excludesFile` belong to a clone, not the tree,
 and are not read. `gitignored = "ignore"` in `scan.toml` (`.github/dokimi/` or `.dokimi/`) counts such a claim as ignored (see the
-`scan.toml` entry below); the default keeps it `unresolved`. `ok_suffix`
+`scan.toml` entry below); the default keeps it `unresolved`. A path no `.gitignore` rule ignores whose
+first part names no file or directory of the tree (at any base it is tried from) and is a project that
+`pyproject.toml` at the root of the tree declares stays `unresolved`, and its reason ends with `numpy is a dependency declared in
+pyproject.toml ([project].dependencies), so this is likely a path in that package`; the claim carries
+`dependency` (`name` as the file writes it, `source`, `table`) in the report, only when set. The tables read are
+`[project].dependencies`, each list of `[project.optional-dependencies]` (`[project.optional-dependencies].<extra>`)
+and `[build-system].requires`, in that order, and the first that lists the name is the one named; the project's own
+`[project].name` is not a dependency (an extra such as `all = ["mypkg[cli]"]` names it). The name of a
+requirement is read as PEP 508 words it, before extras, a version, a marker or a url, and both names are compared as
+PEP 503 normalizes a project name (lower case, each run of `-`, `_` and `.` as one `-`). A `pyproject.toml` that is
+missing, unreadable, not TOML or of the wrong shape, and a requirement that is no name, are skipped, and the path keeps the
+reason of any other unresolved path. The note is added to the final reason, after any other note (a file the scan did not
+read), and a rule that turns an `unresolved` path into `fail` (a literal configuration file such as `numpy/config.toml`)
+runs first. A directory claim (`numpy/`) is a path of that kind. A brace claim carries `dependency` only when every
+alternative that is not `ok` starts with a declared dependency; `{numpy,scipy}/random/tests` with only NumPy declared
+keeps the reason of the `scipy` alternative and no `dependency`. A brace that mixes a declared dependency with a path a
+`.gitignore` rule explains (`{numpy,cache}/tests`) is no more settled by `dependencies = "ignore"` or `gitignored = "ignore"`
+than by neither: it keeps `unresolved`, with no `dependency`, no `gitignore` and no dependency note, and its reason ends with
+`its alternatives are explained by different rules, so no one policy settles it`, for that claim only, since each policy
+explains only its own alternative; a gitignored alternative beside one no rule explains (`{cache,other}/tests`) names the latter. An import name that differs from its distribution name (`sklearn` for `scikit-learn`,
+`yaml` for `PyYAML`) does not match, and its paths keep that reason; nothing maps the names. A path whose first part is a
+directory or file of the tree is judged as any other path. A path a `.gitignore` rule made `unresolved` keeps that
+reason and has no `dependency`. `dependencies = "ignore"` in `scan.toml` counts such a claim as ignored. `ok_suffix`
 and `ok_basename` resolve a path but cannot see it renamed, which then reads as
 `unresolved`; guidance the gate must protect names its paths from the repository
-root. A bare name
-that names some file or directory is `ok_basename`. A glob is tried the same
+root, with two exceptions for a bare name. A bare name in a list item nested under
+one whose code span names a directory of the tree (``- **Workflows:** `.github/workflows/` ``
+then ``  - `lint.yml` ``) is read in that directory: `ok` there, else `fail` with
+`.github/workflows/ exists but .github/workflows/lint.yml does not`, and a file of that name
+elsewhere does not help. Only the nearest item above with a code span counts, and none when it
+names no directory or two; an item is nested in the one above when its marker starts at or after that
+item's content (two columns after `- `, three after `1. `), a line indented under an item belongs to it, so its
+code spans count as the item's, and an unindented fence ends the list. A name in a submodule or
+that a `.gitignore` of the directory (or of the directory a link leads to) ignores is `unresolved`, as when
+written in full. In guidance under `.github/`, a bare `.yml` or `.yaml` name (one written without a `/`, not
+`./lint.yml`) is also
+tried as `.github/workflows/<name>` (`ok`); when no file of that name is anywhere and that
+directory exists it is `fail`, and a name another file has (a local action's `action.yml`) stays `ok_basename`. Both
+`why` texts name the rule. Under both rules, a name starting with `.` that ends a longer file name of the tree
+(the suffix `.lock.yml` beside `triage.lock.yml`) is read as before. A bare name elsewhere that names some file or directory is `ok_basename`,
+which a move out of `.github/workflows/` does not change. A glob is tried the same
 way: `ok` when something matches at the file's directory or an ancestor, `fail`
 when its literal parent directory exists there and nothing in it matches
 (`src/*.zzz`), `ok_suffix` when it ends a longer path in the tree,
@@ -2382,6 +2486,11 @@ the repository cannot fix:
   judged at its literal directory prefix (`dpctl/**/*.cxx` at `dpctl/`), at the same base the rule is read from: a directory that exists only at another base does not count. Opting in accepts one loss: an unanchored rule also
   matches a wrong base directory that exists (`libsyclinterface/build/` for `build/`). An anchored rule such as
   `doc/reference/generated/` does not match a misspelled path, which keeps its own status, and still matches below a missing parent.
+  `dependencies = "unresolved"` (the default) leaves a path that starts with a declared dependency `unresolved`, with the note;
+  `dependencies = "ignore"` makes each such claim `unresolved_ignored`, with a reason that begins `ignored by` and the path of the `scan.toml` read,
+  names the dependency and `pyproject.toml`, and ends with `was:` and the earlier reason. The `scan_config` block lists
+  `dependencies` and `dependencies_hits`. An `[[ignore]]` entry that also matches a claim is applied first, and a claim counts for
+  that rule only. A `fail` claim is not touched, and any other value is an error, as for `identifiers`.
 - An `ok_basename` claim (a bare name that names some file) and an `ok_suffix` claim (a path found only below a
   directory the text does not name) stay in the `ok` class, but the gate does not protect them: deleting or
   moving the file leaves the claim `ok` or turns it `unresolved`, never `fail`. `counts`, `by_file`, `by_kind`,
@@ -3129,10 +3238,17 @@ that runs the no-LLM checks on the caller's checkout and needs no secret.
   `dokimi-ref` (a SHA or a tag; a branch is refused) is still taken; it is required on
   GitHub Enterprise Server, which has no called-workflow commit. The workflow installs
   `dokimi @ git+https://github.com/intel/dokimi@<sha>#subdirectory=dokimi` with
-  that commit's `requirements.lock.txt` as constraints, so a rerun checks with the
-  same framework and dependencies. Moving the pin is a change to the calling
+  that commit's hashed dependency lock (`pip install --no-deps --require-hashes`), so a rerun checks with the
+  same framework and dependencies. `validate` and `scan` install the core lock,
+  `requirements-core.lock.txt` (`deps: core` of `actions/setup`): PyYAML, jsonschema, regex,
+  markdown-it-py and their dependencies, nine packages on Python 3.13, the only ones `eval check --schema-only`,
+  `repo scan` and `report summary` import. `tasks-check` installs `requirements.lock.txt`
+  (the `deps` default, `full`). Moving the pin is a change to the calling
   workflow, so it runs the smoke set. The ref must contain `actions/setup`: a
-  ref from before that action fails at "Set up dokimi". actionlint 1.7.12 reports
+  ref from before that action fails at "Set up dokimi". The action is checked out at that ref, so a ref
+  from before the `deps` input has an action that ignores it and installs the full lock. The core
+  install fails only when the ref's action knows `deps` and the package repository's copy of the ref
+  (`dokimi-repository`) has no `requirements-core.lock.txt`. actionlint 1.7.12 reports
   `job.workflow_sha` and `job.workflow_repository` as not defined, which matters only to a
   repository that lints a copy of this workflow. A caller that needs a feature no release has yet
   (`scan-fail-on`, `gitignored`) pins a `main` commit and bumps it by hand; it adds

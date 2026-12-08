@@ -503,7 +503,7 @@ def test_the_recipe_tests_run_its_imports_and_commands_in_the_env(tmp_path: Path
 
 _RENOVATE_WORKFLOW = _REPO / ".github" / "workflows" / "conda-lock-renovate.yml"
 _PUSH_STEP = "Push the re-solved locks to the branch"
-_STACKED = ("requirements-ci.lock.txt", "requirements-docs.lock.txt", "requirements-fuzz.lock.txt", "requirements-mutation.lock.txt")
+_STACKED = ("requirements-ci.lock.txt", "requirements-core.lock.txt", "requirements-docs.lock.txt", "requirements-fuzz.lock.txt", "requirements-mutation.lock.txt")
 
 
 def _renovate_workflow() -> dict:
