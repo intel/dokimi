@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 
+from dokimi.repos.l0 import braces
 from dokimi.repos.l0.config import apply_config, parse_config
 from dokimi.repos.l0.core import Claim
 from dokimi.repos.l0.dependencies import recorded
@@ -261,6 +262,21 @@ def test_a_brace_claim_of_a_dependency_and_a_gitignored_path_is_not_settled_by_o
     claim = by_claim(data)[line.strip("`")]
     assert claim["status"] == "unresolved" and "dependency" not in claim and "gitignore" not in claim and NOTE not in claim["why"]
     assert data["scan_config"]["dependencies_hits"] == data["scan_config"]["gitignored_hits"] == 0
+
+
+@pytest.mark.parametrize("toml, plain, settled", [('gitignored = "ignore"\n', "{cache,build}/tests", "gitignore"),
+                                                   ('dependencies = "ignore"\n', "{numpy,scipy}/tests", "dependency")])
+@pytest.mark.parametrize("mixed", ["{cache,numpy}/tests", "{numpy,cache}/tests"])
+@pytest.mark.parametrize("first", [True, False])
+def test_a_mixed_brace_does_not_unsettle_another_brace_of_the_scan(tmp_path, capsys, toml, plain, settled, mixed, first):
+    # contract: a brace claim is ignored by a policy when that policy explains every alternative that is not `ok`, whatever else the scan holds
+    pyproject = PYPROJECT.replace('"numpy >=1.26.4"', '"numpy", "scipy"')
+    order = [plain, mixed] if first else [mixed, plain]
+    files = {**TREE, "pyproject.toml": pyproject, ".gitignore": "cache/\nbuild/\n", "AGENTS.md": "".join(f"- `{c}`\n" for c in order)}
+    claims = by_claim(data := _claims(capsys, tmp_path, files, toml))
+    assert claims[plain]["status"] == "unresolved_ignored" and settled in claims[plain]
+    assert claims[mixed]["status"] == "unresolved" and braces.MIXED in claims[mixed]["why"]
+    assert data["scan_config"][f"{toml.split()[0]}_hits"] == 1
 
 
 @pytest.mark.parametrize("line", ["`{cache,other}/tests`", "`{other,cache}/tests`"])

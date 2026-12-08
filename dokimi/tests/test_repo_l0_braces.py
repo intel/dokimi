@@ -302,16 +302,11 @@ def test_judge_makes_no_verdict_when_an_alternative_is_no_path_claim_and_names_a
     assert braces.judge(["a", "b", "c"], unresolved.get, lambda _s, why: "x" if why == "why a" else "") == ("unresolved", "b: why b")
 
 
-def test_judge_records_a_reason_that_two_different_explanations_share():
+def test_judge_marks_the_reason_of_a_claim_that_two_different_explanations_share():
     verdicts = {"a": ("unresolved", "why a"), "b": ("unresolved", "why b"), "c": ("ok", "c")}
-    mixed: set[str] = set()
-    assert braces.judge(["a", "b", "c"], verdicts.get, lambda _s, why: why[-1], mixed) == ("unresolved", "a: why a")
-    assert mixed == {"a: why a"}
-    assert braces.judge(["a", "b", "c"], verdicts.get, lambda _s, why: why[-1]) == ("unresolved", "a: why a")  # no `mixed` to fill: nothing to record
-    same: set[str] = set()
-    braces.judge(["a", "b", "c"], verdicts.get, lambda _s, _w: "x", same)
-    braces.judge(["a", "b", "c"], verdicts.get, lambda _s, why: "x" if why == "why a" else "", same)
-    assert same == set()
+    assert braces.judge(["a", "b", "c"], verdicts.get, lambda _s, why: why[-1]) == ("unresolved", f"a: why a; {braces.MIXED}")
+    assert braces.judge(["a", "b", "c"], verdicts.get, lambda _s, _w: "x") == ("unresolved", "a: why a")
+    assert braces.judge(["a", "b", "c"], verdicts.get, lambda _s, why: "x" if why == "why a" else "") == ("unresolved", "b: why b")
 
 
 def test_a_brace_without_a_comma_stays_a_template_and_a_comma_outside_a_brace_is_no_path(tmp_path):
