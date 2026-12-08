@@ -200,6 +200,7 @@ class Context:
         self.tmp = tmp
         self.values = {
             "github.event.pull_request.base.ref": base,
+            "github.event.pull_request.title": "",  # a local run has no PR: fix_notice.py reads the first commit's subject
             "github.base_ref": base,
             "github.event_name": "pull_request",
             "github.event.action": "synchronize",

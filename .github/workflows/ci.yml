@@ -251,6 +251,13 @@ jobs:
             exit 0
           fi
           exit 1
+      # Tells a fix PR that it rewrites lines a fix of the last 14 days wrote (#1707); it warns and never fails.
+      - name: Fix notice
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: python scripts/fix_notice.py --base "origin/$BASE_REF" --head HEAD
 
   typecheck:
     name: mypy
