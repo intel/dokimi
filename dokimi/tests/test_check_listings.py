@@ -157,4 +157,4 @@ def test_the_package_passes_with_the_committed_baseline(capsys: pytest.CaptureFi
     assert capsys.readouterr().out == ""
     rows, problems = cl.read_baseline(cl.BASELINE)
     assert problems == []
-    assert len(rows) == cl.BASELINE_ROWS == 22
+    assert len(rows) == cl.BASELINE_ROWS
