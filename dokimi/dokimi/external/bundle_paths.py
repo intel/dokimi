@@ -45,10 +45,11 @@ USER_LOCAL_SUFFIX = ".local.md"
 # Only the path right after the cue is an output or absent, also on the paragraph's next line (not after a heading).
 # A negated output verb (``never generates``, ``Do not write``) declares nothing (external-content.md).
 _NON_INPUT = re.compile(
-    r"(?<!not )(?<!n't )(?<!never )(?<!no longer )"
     r"\b(?:(?:does not|doesn't) (?:ship|include|bundle)|(?:writes?|emits?|generates?)(?: advisory)?|"
     r"(?:write|save) (?:it |the result )?to)(?:[ \t]+|[ \t]*\r?\n[ \t]*(?:>[ \t]*)*)(?=`)", re.IGNORECASE,
 )
+# The negation may sit before a line break of the paragraph or more than one space (``never\ngenerates``).
+_NEGATED = re.compile(r"(?:not|n't|\bnever|\bno longer)[ \t]*(?:\r?\n[ \t]*(?:>[ \t]*)*)?$", re.IGNORECASE)
 _HEADING = re.compile(r" {0,3}#{1,6}(?:[ \t]|$)", re.MULTILINE)
 _BARE_FILE = re.compile(r"(?:\./)?(?:" + "|".join(BUNDLE_DIRS) + r")/[\w./-]+\.\w+")
 
@@ -60,7 +61,8 @@ def mask_non_input_paths(text: str) -> str:
     if "`" not in text:
         return text
     starts = {m.end() for m in _NON_INPUT.finditer(text)
-              if "\n" not in m.group() or not _HEADING.match(text, text.rfind("\n", 0, m.start()) + 1)}
+              if not _NEGATED.search(text, max(0, m.start() - 40), m.start())
+              and ("\n" not in m.group() or not _HEADING.match(text, text.rfind("\n", 0, m.start()) + 1))}
     if not starts:
         return text
 

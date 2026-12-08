@@ -19,7 +19,10 @@ from tests.test_catalog_validate import _skill
     "The tool doesn't emit `resources/plan.json`, so ship it.\n",
     "It no longer writes `resources/plan.json`; keep the bundled copy.\n",
     "## What the runner emits\n`resources/plan.json` is a required input for the next step.\n",
-], ids=["never", "do-not", "doesnt", "no-longer", "heading"])
+    "The runner never\ngenerates `resources/plan.json`; the bundle must provide it.\n",
+    "The runner never  generates `resources/plan.json`; the bundle must provide it.\n",
+    "The runner cannot write `resources/plan.json`; ship it.\n",
+], ids=["never", "do-not", "doesnt", "no-longer", "heading", "wrapped-never", "two-spaces", "cannot"])
 def test_a_negated_or_heading_cue_does_not_skip_the_path(tmp_path, body):
     """A negated output verb declares no output, and a heading is a block of its own: the path is still an input."""
     review, _ = _review(tmp_path, body)
@@ -33,6 +36,18 @@ def test_the_finding_points_at_the_checked_mention_not_a_link_label(tmp_path):
     review, _ = _review(tmp_path, "[`templates/ledger.md`](../templates/ledger.md)\n\nRead `templates/ledger.md` locally.\n")
     [finding] = _path_findings(review)
     assert finding.line == 7
+
+
+@pytest.mark.parametrize(("body", "line"), [
+    ("[`templates/ledger.md`][shared]\n\n[shared]: https://example.com/ledger\n\nRead `templates/ledger.md` locally.\n", 9),
+    ("[`templates/ledger.md`](\nhttps://example.com/ledger)\n\nRead `templates/ledger.md` locally.\n", 8),
+], ids=["reference", "wrapped-destination"])
+def test_the_finding_line_reads_labels_as_the_whole_body_does(tmp_path, body, line):
+    """A URL label is known only from the definition below it or the destination on the next line: the line is
+    still the later instruction."""
+    review, _ = _review(tmp_path, body)
+    [finding] = _path_findings(review)
+    assert finding.line == line and "'templates/ledger.md'" in finding.message
 
 
 def test_a_sibling_target_that_leaves_the_sibling_is_missing_even_with_a_local_copy(tmp_path):

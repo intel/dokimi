@@ -110,14 +110,15 @@ def _statement_ends(sig: list, j: int, text: str, want_target: bool, in_loop: bo
     return token not in Operator or value in _STARTING_OPERATORS
 
 
-def _declarators(sig: list, k: int, text: str) -> tuple[list[int], int]:
-    """The indexes of the names bound by the declaration whose keyword is before ``sig[k]``, and the index where it
-    ends. A type annotation after a name or pattern binds nothing."""
+def _declarators(sig: list, k: int, text: str) -> tuple[list[int], int, set[int]]:
+    """The indexes of the names bound by the declaration whose keyword is before ``sig[k]``, the index where it
+    ends, and the indexes inside its type annotations: a type annotation after a name or pattern binds nothing."""
     from pygments.token import Name
 
     head = [v for _, _, v in sig[max(0, k - 4) : k - 1]]
     in_loop = head[-2:] == ["for", "("] or head[-3:] == ["for", "await", "("]
     names: list[int] = []
+    types: set[int] = set()
     want_target, depth, j = True, 0, k
     while j < len(sig):
         _, token, value = sig[j]
@@ -137,19 +138,40 @@ def _declarators(sig: list, k: int, text: str) -> tuple[list[int], int]:
                     j += 1
                 want_target = False
                 if j < len(sig) and sig[j][2] == ":":
-                    j = _skip_annotation(sig, j)
+                    colon, j = j, _skip_annotation(sig, j)
+                    types.update(range(colon + 1, j))
                 continue
         if value in _OPEN:
             depth += 1
         elif value in _CLOSE:
             depth -= 1
         j += 1
-    return names, j
+    return names, j, types
 
 
-def _declared(sig: list, text: str) -> tuple[dict[str, list[tuple[int, int]]], set[int]]:
-    """For each name a ``var``, ``const`` or ``let`` statement binds, the text ranges of the blocks it is declared in
-    (the innermost ``{ }`` around the keyword, or the whole file); and the offsets of the bound names themselves."""
+def _loop_scope(sig: list, k: int, ends: dict[int, int], text: str) -> tuple[int, int] | None:
+    """For a ``let`` or ``const`` at ``sig[k]`` in a ``for`` head, the text range of the loop: its head and its body
+    (a ``{ }`` block, or the statement up to its ``;``). None for any other declaration."""
+    from pygments.token import Punctuation
+
+    head = [v for _, _, v in sig[max(0, k - 3) : k]]
+    if sig[k][2] == "var" or not (head[-2:] == ["for", "("] or head == ["for", "await", "("]):
+        return None
+    body = _skip_group(sig, k - 1)  # after the head's ``)``
+    if body < len(sig) and sig[body][1] in Punctuation and sig[body][2] == "{":
+        return sig[k - 1][0], ends.get(body, len(text))
+    depth = 0
+    for i, _, value in sig[body:]:
+        depth += (value in _OPEN) - (value in _CLOSE)
+        if depth <= 0 and value == ";" or depth < 0:
+            return sig[k - 1][0], i
+    return sig[k - 1][0], len(text)
+
+
+def _declared(sig: list, text: str) -> tuple[dict[str, list[tuple[int, int]]], set[int], set[int]]:
+    """For each name a ``var``, ``const`` or ``let`` statement binds, the text ranges it is visible in (the innermost
+    ``{ }`` around the keyword, the loop for one in a ``for`` head, or the whole file); the offsets of the bound names
+    themselves; and the indexes of the tokens in their type annotations."""
     from pygments.token import Keyword, Punctuation
 
     ends: dict[int, int] = {}  # each block opener's index: the offset of its closer
@@ -161,6 +183,7 @@ def _declared(sig: list, text: str) -> tuple[dict[str, list[tuple[int, int]]], s
             ends[stack.pop()] = i
     scopes: dict[str, list[tuple[int, int]]] = {}
     at: set[int] = set()
+    types: set[int] = set()
     stack = []
     for k, (_, token, value) in enumerate(sig):
         if token in Punctuation and value == "{":
@@ -168,11 +191,14 @@ def _declared(sig: list, text: str) -> tuple[dict[str, list[tuple[int, int]]], s
         elif token in Punctuation and value == "}" and stack:
             stack.pop()
         elif value in _DECLARATIONS and token in Keyword and not (k and sig[k - 1][2] == "."):
-            scope = (sig[stack[-1]][0], ends.get(stack[-1], len(text))) if stack else (0, len(text))
-            for n in _declarators(sig, k + 1, text)[0]:  # a declaration inside its initializer is found as k goes on
+            block = (sig[stack[-1]][0], ends.get(stack[-1], len(text))) if stack else (0, len(text))
+            scope = _loop_scope(sig, k, ends, text) or block
+            names, _, annotated = _declarators(sig, k + 1, text)  # one inside its initializer is found as k goes on
+            types |= annotated
+            for n in names:
                 scopes.setdefault(sig[n][2], []).append(scope)
                 at.add(sig[n][0])
-    return scopes, at
+    return scopes, at, types
 
 
 def _jsx_text(sig: list) -> set[int]:
@@ -220,7 +246,7 @@ def js_bindings(where: str, text: str, matches: list[re.Match]) -> set[int]:
 
     lexer = JsxLexer() if where.endswith(_JSX_FILES) else JavascriptLexer()
     sig = [(i, t, v) for i, t, v in lexer.get_tokens_unprocessed(text) if t not in Comment and t not in Text]
-    scopes, declared_at = _declared(sig, text)
+    scopes, declared_at, types = _declared(sig, text)
     if not names & scopes.keys():
         return set()
     text_words = _jsx_text(sig) if where.endswith(_JSX_FILES) else set()
@@ -233,7 +259,8 @@ def js_bindings(where: str, text: str, matches: list[re.Match]) -> set[int]:
             continue
         before = sig[n - 1][2] if n else ""
         after = sig[n + 1][2] if n + 1 < len(sig) else ""
-        if n in text_words or before in (".", "?.") or (after == ":" and before in ("{", ",")):
+        if n in text_words or n in types or before in (".", "?.", "type", "interface") \
+                or (after == ":" and before in ("{", ",")):
             continue
         if any(a <= i < b for a, b in scopes[value]):
             found.add(i)

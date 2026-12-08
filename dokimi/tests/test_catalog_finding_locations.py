@@ -416,3 +416,5 @@ def test_a_definition_line_inside_a_paragraph_is_not_the_link(tmp_path):
     assert link_line(text, "references/missing.md") == 4
     assert link_line("# Guide\n[guide]: references/missing.md\n", "references/missing.md") == 2
     assert link_line("[a]: references/a.md\n[guide]: references/missing.md\n", "references/missing.md") == 2
+    # a run of definition-like lines under prose is prose all the way down
+    assert link_line("Intro\n[a]: other.md\n[b]: missing.md\n\n[b]: missing.md\n", "missing.md") == 5

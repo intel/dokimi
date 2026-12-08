@@ -107,16 +107,19 @@ def link_line(text: str, raw: str) -> Optional[int]:
     return text_line(text, raw)
 
 
-_BLOCK_BEFORE = re.compile(r"[ \t]*|[ ]{0,3}(?:\[[^\]]*\]:.*|#{1,6}(?:[ \t].*)?|(?:=+|-+|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})[ \t]*|<!--.*-->.*)")
+_BLOCK_BEFORE = re.compile(r"[ \t]*|[ ]{0,3}(?:#{1,6}(?:[ \t].*)?|(?:=+|-+|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})[ \t]*|<!--.*-->.*)")
+_DEFINITION_LINE = re.compile(r"[ ]{0,3}\[[^\]]*\]:.*")
 
 
 def _starts_block(body: str, at: int) -> bool:
-    """Whether the line at ``at`` may hold a reference definition: the first line, or one after a blank line, a heading,
-    a rule or setext underline, a closed HTML comment or another definition."""
-    if at == 0:
-        return True
-    previous = body[body.rfind("\n", 0, at - 1) + 1 : at - 1]
-    return _BLOCK_BEFORE.fullmatch(previous) is not None
+    """Whether the line at ``at`` may hold a reference definition: one that a run of definitions reaches from the
+    first line, or from after a blank line, a heading, a rule or setext underline, or a closed HTML comment. A run
+    under prose is prose."""
+    lines = body[:at].split("\n")[:-1]  # the lines above, nearest last
+    for line in reversed(lines):
+        if not _DEFINITION_LINE.fullmatch(line):
+            return _BLOCK_BEFORE.fullmatch(line) is not None
+    return True
 
 
 def written_path(message: str) -> str:

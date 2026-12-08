@@ -639,3 +639,14 @@ def test_a_double_backtick_label_spelling_its_parent_relative_destination_is_one
     _skill(tmp_path / "skills", "kit", name="kit", description="Use for guides.", body=body)
     [review] = review_skills(read_skill_manifest(tmp_path))
     assert [f.code for f in review.findings if f.code in ("path-missing", "link-escapes-skill")] == ["link-escapes-skill"]
+
+
+def test_a_setext_heading_ends_at_its_underline(tmp_path):
+    """A lone ``-`` underline ends the heading, so a backtick in the heading does not pair with one in the next
+    paragraph and the path there is still checked (CommonMark §4.3)."""
+    from dokimi.external.skill_markdown import link_pieces
+    assert link_pieces(["Heading `", "-", "See `scripts/missing.py`."])[1] == ["scripts/missing.py"]
+    _skill(tmp_path / "skills", "kit", name="kit", description="Use for guides.",
+           body="Heading `\n-\nSee `scripts/missing.py`.\n")
+    [review] = review_skills(read_skill_manifest(tmp_path))
+    assert [f.code for f in review.findings if f.code == "path-missing"] == ["path-missing"]

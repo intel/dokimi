@@ -181,6 +181,11 @@ def _ends_block(line: str, block: list[str]) -> bool:
     return not line.strip() or bool(_LIST_ITEM_RE.match(line) and not underline) or bool(_HEADING_RE.match(line))
 
 
+def _closes_heading(block: list[str]) -> bool:
+    """Whether the last line of ``block`` is a setext underline: the heading above ends there (CommonMark §4.3)."""
+    return len(block) > 1 and not _LIST_ITEM_RE.match(block[0]) and _SETEXT_UNDERLINE_RE.match(block[-1]) is not None
+
+
 def _paragraph_blocks(lines: list[str]) -> list[tuple[int, str]]:
     """The paragraphs of ``lines`` (blank lines end one), each joined by newlines, with the index in ``lines`` of its first line.
 
@@ -208,7 +213,7 @@ def _paragraph_blocks(lines: list[str]) -> list[tuple[int, str]]:
             if not block:
                 first = index
             block.append(line)
-            if _HEADING_RE.match(line):
+            if _HEADING_RE.match(line) or _closes_heading(block):  # a heading ends at its line or its underline
                 out.append((first, "\n".join(block)))
                 block = []
         index += 1

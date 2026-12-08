@@ -64,12 +64,32 @@ def _is_localized_skill(name: str) -> bool:
     return match is not None and match.group(1).lower() in LANGUAGE_CODES
 
 
+_SETEXT = re.compile(r" {0,3}(?:=+|-+)[ \t]*")
+
+
+def _first_heading(lines: list[str]) -> str | None:
+    """The text of the first heading a reader sees: ATX (``# Title``) or setext (``Title`` over ``===``), outside
+    HTML comments (CommonMark §4.2, §4.3, §4.6)."""
+    comment = False
+    previous = ""  # the line before, when it could be a setext heading's text
+    for line in lines:
+        if comment or line.lstrip().startswith("<!--"):
+            comment = "-->" not in line[line.find("<!--") + 4 if not comment else 0 :]
+            previous = ""
+            continue
+        if atx := ATX_HEADING.fullmatch(line):
+            return atx.group(2) or ""
+        if previous and _SETEXT.fullmatch(line):
+            return previous.strip()
+        previous = line if line.strip() and len(line) - len(line.lstrip(" ")) < 4 else ""
+    return None
+
+
 def _root_paperwork(path: Path) -> bool:
     name = path.name.lower()
     if name == "benchmark.md":
-        headings = (ATX_HEADING.fullmatch(line) for line in outside_fences(_read_doc(path) or ""))
-        first = next((h for h in headings if h), None)
-        return first is not None and REPORT_TITLE.fullmatch(first.group(2) or "") is not None
+        first = _first_heading(outside_fences(_read_doc(path) or ""))
+        return first is not None and REPORT_TITLE.fullmatch(first) is not None
     return name == "skill-card.md" or _is_localized_skill(path.name)
 
 

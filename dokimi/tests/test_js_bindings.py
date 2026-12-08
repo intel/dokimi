@@ -40,9 +40,14 @@ def _bound(name: str, text: str) -> list[int]:
     ("a.jsx", "const o1 = 1;\nconst a = <p title={o1}>hi {o1} o1<br/></p>;\nconst b = <>o1</>;\nuse(o1);\n",
      [0, 1, 2, 5]),
     ("a.jsx", "const o1 = 1;\nconst a = <p o1={o1}>x</p>;\n", [0, 2]),
+    ("a.js", "import { o1 } from './models.js';\nfor (const o1 of items) consume(o1);\nrequest({model: o1});\n", [1, 2]),
+    ("a.js", "for (let o1 = 0; o1 < 3; o1++) { use(o1); }\nrequest({model: o1});\n", [0, 1, 2, 3]),
+    ("a.js", "for (var o1 of items) {}\nuse(o1);\n", [0, 1]),
+    ("a.ts", "type o1 = unknown;\nconst o1 = 1;\nlet selected: Array<o1>;\nuse(o1);\n", [1, 3]),
 ], ids=["var", "computed-key-with-index", "nested-computed-key", "classic-for-property-of", "for-of",
         "type-argument", "annotated-declarator", "nested-type-arguments", "annotated-pattern", "other-block",
-        "shadowed-import", "template", "tsx-text", "jsx-text-and-expressions", "jsx-attribute-name"])
+        "shadowed-import", "template", "tsx-text", "jsx-text-and-expressions", "jsx-attribute-name",
+        "loop-head", "loop-block", "loop-var", "same-name-type"])
 def test_a_use_counts_only_where_a_declaration_binds_it(name, text, bound):
     assert _bound(name, text) == bound
 

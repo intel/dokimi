@@ -16,7 +16,7 @@ from .finding_lines import body_view, link_line, path_needles, text_line, view_l
 from .findings import Finding
 from .link_files import _file_ref
 from .paths import _exists, _in_checkout, _inside, _resolved
-from .skill_markdown import link_pieces, outside_fences
+from .skill_markdown import labelled_paragraphs, link_pieces, outside_fences
 
 
 def _link_finding(raw: str, skill_dir: Path, source_root: Path, real_dir: Path) -> Optional[Finding]:
@@ -81,13 +81,28 @@ def bundle_findings(skill: Skill, source_root: Path) -> list[Finding]:
     # A line is searched only for the spans it has that are checked, so a link's label that names the same path
     # (``[`templates/a.md`](../templates/a.md)``) does not stand for the instruction that needs the file.
     missing = path_missing(spans, skill_dir, source_root, real_dir, linked)
-    checked = [(number, " ".join(f"`{span}`" for span in link_pieces([line])[1])) for number, line in view] if missing else []
+    checked = _without_labels(view) if missing else []
     return located + [
         Finding("warn", "path-missing", message,
                 line=view_line(checked, *path_needles(message)) or view_line(view, *path_needles(message)))
         for message in missing
     ]
 
+
+
+def _without_labels(view: list[tuple[int, str]]) -> list[tuple[int, str]]:
+    """``view`` with each link label that describes its destination blanked, read as the whole body is (a reference
+    definition elsewhere, a label wrapped over lines), so a line is found for a span that is checked."""
+    out = list(view)
+    for first, paragraph, labels in labelled_paragraphs([line for _, line in view]):
+        if not labels:
+            continue
+        chars = list(paragraph)
+        for a, b in labels:
+            chars[a:b] = " " * (b - a)
+        for offset, line in enumerate("".join(chars).split("\n")):
+            out[first + offset] = (out[first + offset][0], line)
+    return out
 
 
 def _escapes_link(raw: str) -> Finding:
