@@ -298,7 +298,9 @@ formats do not read the key.
   `Dockerfile` or `docker-compose.yaml` are copied into `environment.workdir`,
   else the image's `WORKDIR`, else `/` (Harbor's
   `should_upload_environment_dir`). A top-level
-  `environment/skills` is left out, as it is left out of a build context.
+  `environment/skills` is left out, as it is left out of a build context. An `environment/` that cannot
+  be listed errors the cell (`metrics.error` is `ValueError: cannot list <dir>: <reason>`), after the
+  image is ready and the container started; the container is still removed.
 - `metrics.image` says which image ran: `{"source": "docker_image", "ref",
   "pulled", "id", "repo_digests"}` for a prebuilt one (the id and digests of what
   ran, since a tag moves), `{"source": "build", "ref"}` for a built one.
