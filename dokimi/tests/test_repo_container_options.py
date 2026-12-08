@@ -12,7 +12,7 @@ from dokimi import process
 from dokimi.cli import build_parser
 from dokimi.repos.container import ContainerError, ContainerSpec, DockerRunner
 from dokimi.repos.grading import EvalContext
-from dokimi.repos.host import match_report, probe_host, unmet
+from dokimi.repos.host import match_report, probe_host, shortfall_kinds, unmet
 from dokimi.repos.manifest import parse_manifest
 from repo_eval_fixture import MANIFEST
 from test_repo_host import HostRunner, _probe_out, _task
@@ -127,7 +127,7 @@ def test_a_batch_cannot_resume_under_a_different_cpu_cap(setup, capsys, first, s
     assert pin.read_bytes() == before
 
 
-@pytest.mark.parametrize("cap, minimum", [(3.5, 4), (0.5, 1)])
+@pytest.mark.parametrize("cap, minimum", [(3.5, 4), (0.5, 2)])
 def test_the_host_probe_keeps_explicit_fractional_caps(cap, minimum, tmp_path):
     runner = HostRunner(_probe_out(cpu_max=f"{int(cap * 100_000)} 100000"))
     runner.cpus = cap
@@ -139,3 +139,19 @@ def test_the_host_probe_keeps_explicit_fractional_caps(cap, minimum, tmp_path):
     assert match_report(task, facts)["met"] is False
     reason, kind = unmet(task, facts)
     assert kind == "host" and f"{cap} CPU(s) < min_cpus {minimum}" in reason
+
+
+@pytest.mark.parametrize("host, field", [
+    ({"cpu_vendors": ["GenuineIntel"]}, "cpu_vendors"),
+    ({"cpu_flags": ["avx2"]}, "cpu_flags.avx2"),
+    ({"min_cpus": 1, "cpu_flags": ["avx2"]}, "cpu_flags.avx2"),
+])
+def test_a_sub_cpu_cap_allows_a_matching_vendor_or_flag(host, field):
+    # The host requirements in contract §9 use 1 as the default, with no CPU count test.
+    task = _task(host)
+    facts = {"cpus": 0.5, "cpu_vendor": "GenuineIntel", "cpu_flags": ["avx2"]}
+    report = match_report(task, facts)
+    assert report["met"] is True
+    assert [match["field"] for match in report["fields"]] == [field]
+    assert unmet(task, facts) == (None, None)
+    assert shortfall_kinds(task, facts) == set()

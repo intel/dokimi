@@ -247,7 +247,7 @@ def _match_fields(need: HostRequirements, facts: dict[str, Any]) -> list[dict[st
     have = {f.lower() for f in facts.get("cpu_flags") or []}  # docs write AVX512F, cpuinfo avx512f
     decided = cpus is not None and bool(vendor or have)  # no cpuinfo vendor or flags: a miss would be a guess
     fields: list[dict[str, Any]] = []
-    if need.min_cpus > 1 or (cpus is not None and cpus < need.min_cpus):
+    if need.min_cpus > 1:
         fields.append({"field": "min_cpus", "required": need.min_cpus, "actual": cpus,
                        "met": cpus >= need.min_cpus if cpus is not None else None})
     if need.cpu_vendors:
@@ -320,7 +320,7 @@ def shortfall_kinds(task: Task, facts: dict[str, Any] | None) -> set[str]:
 
 def _shortfalls(need: HostRequirements, facts: dict[str, Any]) -> list[tuple[str, str]]:
     short = []
-    if facts["cpus"] < need.min_cpus:
+    if need.min_cpus > 1 and facts["cpus"] < need.min_cpus:
         short.append(("cpus", f"{facts['cpus']} CPU(s) < min_cpus {need.min_cpus}"))
     if need.cpu_vendors and (facts.get("cpu_vendor") or "").lower() not in {v.lower() for v in need.cpu_vendors}:
         short.append(("vendor", f"vendor {facts.get('cpu_vendor')} not in {', '.join(need.cpu_vendors)}"))
