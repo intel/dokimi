@@ -96,10 +96,11 @@ def _toolkit(folder: Path) -> list[dict[str, Any]]:
     tkm = folder / "tkm"
     tasks = _manifest(tkm / "tasks.py")
     rows = {}
+    runs_dir = tkm / "runs"
     try:
-        sources = pack_files(tkm / "runs", "session.json")
+        sources = pack_files(runs_dir, "session.json")
     except OSError as exc:
-        raise ValueError(unlistable_message(tkm / "runs", exc)) from exc
+        raise ValueError(unlistable_message(runs_dir, exc)) from exc
     for source in sources:
         data = _load(source)
         label = str(data["run"])

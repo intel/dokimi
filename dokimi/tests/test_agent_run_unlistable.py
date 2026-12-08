@@ -37,6 +37,19 @@ def test_a_trace_under_a_directory_that_cannot_be_listed_is_an_error_naming_it(t
     assert str(err.value).startswith(f"cannot list {root / 'sub'}: ")
 
 
+def test_a_listing_error_that_names_no_path_is_reported_against_the_root(tmp_path, monkeypatch):
+    root = tmp_path / "root"
+    root.mkdir()
+
+    def refuse(_root):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr("dokimi.agent_run.container.listed_entries", refuse)
+    with pytest.raises(Unavailable) as err:
+        _trace(root, _out(tmp_path), [])
+    assert str(err.value).startswith(f"cannot list {root}: ")
+
+
 def test_a_listable_tree_gives_the_same_trace_and_a_missing_trace_gives_none(tmp_path):
     root = tmp_path / "root"
     (root / "a" / "b").mkdir(parents=True)
