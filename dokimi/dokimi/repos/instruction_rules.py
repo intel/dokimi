@@ -43,8 +43,8 @@ class Instruction:
     activation: str
     directory: str | None = None
     mode: str | None = None
-    legacy: bool = False
-    local_private: bool = False
+    legacy: bool = False  # mutation-ok[flip-bool]: the one constructor, detect_instructions, passes legacy
+    local_private: bool = False  # mutation-ok[flip-bool]: the one constructor, detect_instructions, passes local_private
     size_bytes: int | None = None
     notes: list[str] = field(default_factory=list)
 

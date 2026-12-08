@@ -52,13 +52,14 @@ def _coverage_warnings(tree: RepoTree, manifest: RepoManifest, files: list[str])
 def _unscanned_instructions(tree: RepoTree, files: list[str]) -> list[str]:
     """One warning per tracked instruction file (the ones ``repo inspect`` lists) that is not in ``files``, in tree order.
 
-    A local-private file (``CLAUDE.local.md``) is not listed. It is only a warning: a repository may leave a
-    vendored or generated rule file out on purpose, and no count or ``incomplete`` reason changes.
+    A local-private file (``CLAUDE.local.md``) is not listed, nor is a link to a file in ``files`` (``CLAUDE.md`` ->
+    ``AGENTS.md``): its text was checked. It is only a warning: a repository may leave a vendored or generated rule
+    file out on purpose, and no count or ``incomplete`` reason changes.
     """
     scanned = set(files)
     harnesses: dict[str, list[str]] = {}
     for item in detect_instructions(tree.files()):
-        if item.local_private or item.path in scanned:
+        if item.local_private or item.path in scanned or scanned.intersection(_link_target(tree, item.path)):
             continue
         names = harnesses.setdefault(item.path, [])
         names.extend(h for h in item.harnesses if h not in names)

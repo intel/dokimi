@@ -21,7 +21,6 @@ from dokimi.commands._shared import (cache_dir_from_args, code_index_for, normal
                                      print_scan_text, scan_gate, scan_reason, typecheck_or_exit)
 from dokimi.commands.repo_scan import loaded_with_default
 from dokimi.files import InputError, read_json_input
-from dokimi.repos.instruction_rules import instruction_globs
 
 
 def _open_tree(source: RepoSource, args: argparse.Namespace):
@@ -308,15 +307,11 @@ def cmd_repo_budget(args: argparse.Namespace) -> None:
         sys.exit(EXIT_FAILURE)
 
 
-# The guidance `scan` and `reach` check in a repository that has no manifest yet.
-DEFAULT_GUIDANCE_GLOBS = instruction_globs()
-
-
 def manifest_for_tree(tree, args: argparse.Namespace, *, guidance_default: bool = False):
     """The manifest from the tree, or from --manifest-file for a repository not aligned yet.
 
     With ``guidance_default`` (the commands that only read guidance), a tree with neither
-    falls back to a guidance-only manifest over :data:`DEFAULT_GUIDANCE_GLOBS`, said on
+    falls back to a guidance-only manifest with ``guidance: {instructions: all}``, said on
     stderr, so a first scan needs no manifest written by hand.
     """
     import yaml

@@ -106,6 +106,15 @@ def test_a_local_private_file_is_not_listed(tmp_path, capsys):
     assert payload["warnings"] == []
 
 
+def test_a_link_to_a_scanned_file_is_no_warning_but_a_link_to_an_unscanned_one_is(tmp_path, capsys):
+    """contract §8: `CLAUDE.md -> AGENTS.md` was checked as `AGENTS.md`; `GEMINI.md -> notes.md` was checked as nothing."""
+    root = _repo(tmp_path, '{globs: ["**/AGENTS.md"]}', {"AGENTS.md": "x\n", "notes.md": "y\n"})
+    (root / "CLAUDE.md").symlink_to("AGENTS.md")
+    (root / "GEMINI.md").symlink_to("notes.md")
+    payload, _ = _scan(capsys, root)
+    assert payload["warnings"] == [f"instruction file not scanned: GEMINI.md (gemini, github-copilot){HINT}"]
+
+
 def test_instructions_all_reads_every_instruction_file_without_a_missing_kind_warning(tmp_path, capsys):
     payload, code = _scan(capsys, _repo(tmp_path, "{instructions: all}"), "--fail-on", "fail")
     assert payload["files"] == [".claude/skills/build/SKILL.md", ".cursor/rules/style.mdc",
