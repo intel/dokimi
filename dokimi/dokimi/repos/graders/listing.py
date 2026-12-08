@@ -31,7 +31,7 @@ def _directories(base: Path) -> list[Path]:
     while todo:
         found.append(todo.pop())
         todo += [child for child in (found[-1] / name for name in _listed(found[-1]))
-                 if child.is_dir() and not child.is_symlink()]
+                 if not child.is_symlink() and child.is_dir()]
     return found
 
 
@@ -39,7 +39,7 @@ def matches(root: Path, pattern: str) -> list[Path]:
     """``sorted(root.glob(pattern))``, except that a directory the pattern lists and cannot be listed raises an
     ``OSError`` (``cannot list <dir>: <reason>``). A literal part is looked up, not listed: a directory that can be
     searched but not listed still gives its file. A missing ``root`` has no match. A final ``**`` matches the directories
-    (``glob`` of Python 3.13 and later adds the files)."""
+    (``glob`` of Python 3.13 and later adds the files). A pattern that ends in ``/`` matches directories only."""
     found: set[Path] = set()
     todo = [(Path(root), PurePosixPath(pattern).parts)]
     while todo:
@@ -53,4 +53,4 @@ def matches(root: Path, pattern: str) -> list[Path]:
             todo += [(base / name, parts[1:]) for name in _listed(base) if fnmatch.fnmatchcase(name, parts[0])]
         else:
             todo.append((base / parts[0], parts[1:]))
-    return sorted(found)
+    return sorted(p for p in found if p.is_dir()) if pattern.endswith("/") else sorted(found)

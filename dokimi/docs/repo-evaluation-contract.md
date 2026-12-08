@@ -1026,7 +1026,7 @@ apply is an error in the task. Applicability is checked once the targets pass on
 `eval check` requires at least one mutant patch and reference files under `oracle/`. A mutant that
 does not build is a `build_error`, and one whose test run exits 3 is killed. An unsuccessful apply or
 revert ends the sequence and leaves the grade incomplete. Zero applicable mutants never
-pass. The oracle copies `oracle/` into the workspace and answers with `oracle_targets`. A directory of `oracle/`
+pass. The oracle copies `oracle/` into the workspace and answers with `oracle_targets`. A directory under `oracle/`
 that cannot be listed makes the oracle fail with `cannot list <dir>: <reason>`, and a `mutants/` directory that cannot be
 listed is a task error with the same text (`task <id>: cannot list <dir>: <reason>`), neither read as no files.
 

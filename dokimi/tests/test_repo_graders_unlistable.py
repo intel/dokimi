@@ -18,7 +18,7 @@ from dokimi.repos.graders import command, listing, main, mutation
 from dokimi.repos.grading import _mutant_patches
 from dokimi.repos.workspace import Task
 from repo_eval_fixture import write
-from unlistable_dir import unlistable
+from unlistable_dir import unlistable, unsearchable
 
 PKG = "cpp/pkg"
 TARGET = f"//{PKG}:test_src"
@@ -81,6 +81,25 @@ def test_matches_lists_what_glob_lists(tmp_path):
     assert listing.matches(tmp_path / "missing", "**/*") == []
     assert listing.matches(tmp_path, "**") == sorted([tmp_path, tmp_path / ".h", tmp_path / "d", tmp_path / "d/e"])
     assert listing.matches(tmp_path / "a.txt", "**") == []
+
+
+def test_a_link_into_an_unsearchable_directory_is_not_followed_by_a_recursive_glob(tmp_path):
+    write(tmp_path / "ws", "out.txt", "x\n")
+    write(tmp_path / "away", "inner/f.txt", "x\n")
+    (tmp_path / "ws/link").symlink_to(tmp_path / "away/inner")
+    with unsearchable(tmp_path / "away"):
+        assert listing.matches(tmp_path / "ws", "**/out.txt") == [tmp_path / "ws/out.txt"]
+
+
+def test_a_trailing_slash_matches_directories_only(tmp_path):
+    write(tmp_path, "out", "x\n")
+    write(tmp_path, "d/out/f.txt", "x\n")
+    write(tmp_path, "d/file", "x\n")
+    for pattern in ("out/", "*/", "d/*/", "d/file/", "none/"):
+        assert listing.matches(tmp_path, pattern) == [p for p in sorted(tmp_path.glob(pattern)) if p.is_dir()], pattern
+    assert listing.matches(tmp_path, "out/") == []
+    assert listing.matches(tmp_path, "d/*/") == [tmp_path / "d/out"]
+    assert listing.matches(tmp_path, "out") == [tmp_path / "out"]
 
 
 def test_an_oracle_directory_that_cannot_be_listed_fails_the_oracle(tmp_path):
