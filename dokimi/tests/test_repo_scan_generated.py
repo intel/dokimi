@@ -463,6 +463,26 @@ def test_a_command_after_a_nested_call_is_still_read(tmp_path, capsys):
     assert got["generated"] == "CMakeLists.txt:2 (`add_custom_command`)"
 
 
+@pytest.mark.parametrize("argument", ["\\(", "\\)", '\\"', "\\#x", "a\\(b", "\\\\"])
+def test_an_escaped_character_in_an_argument_does_not_hide_the_next_command(tmp_path, capsys, argument):
+    # contract: "CMake `add_custom_command(OUTPUT ...)`": `\(` is a literal parenthesis in an unquoted argument, not one of the call
+    cmake = f"message(STATUS {argument})\nadd_custom_command(OUTPUT src/real.h COMMAND tool)\n"
+    got = _rule({"CMakeLists.txt": cmake, "src/live.c": ""}, "src/real.h", tmp_path, capsys)
+    assert got["generated"] == "CMakeLists.txt:2 (`add_custom_command`)"
+
+
+def test_a_command_in_the_parentheses_after_an_escaped_one_declares_no_output(tmp_path, capsys):
+    # contract: "CMake `add_custom_command(OUTPUT ...)`": the escaped `\)` leaves the call open, so the command inside stays an argument
+    cmake = "message(STATUS \\) add_custom_command(OUTPUT src/ghost.h COMMAND tool))\n"
+    got = _rule({"CMakeLists.txt": cmake, "src/live.c": ""}, "src/ghost.h", tmp_path, capsys)
+    assert got["status"] == "fail" and "generated" not in got
+
+
+def test_only_a_command_name_followed_by_an_opening_parenthesis_is_a_call():
+    # contract: "CMake `add_custom_command(OUTPUT ...)`": the `)` that closes one call is not the name of the next
+    assert [name for name, _ in generated._cmake_commands("a()\n(x)\nb(y)\n")] == ["a", "b"]
+
+
 def test_a_build_file_beside_a_build_bazel_is_not_read(tmp_path, capsys):
     # contract: "the `out` and `outs` names of a Bazel `BUILD` file": Bazel reads BUILD.bazel and ignores the BUILD beside it
     build = 'genrule(name = "g", outs = ["src/ghost.h"], cmd = "touch $@")\n'
