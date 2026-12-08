@@ -79,8 +79,26 @@ def test_matches_lists_what_glob_lists(tmp_path):
     for pattern in ("*", "**/*", "*/*.txt", "**/c.txt", "d/*/c.txt", "?.txt", "[ab].txt", "none/*", "./a.txt"):
         assert listing.matches(tmp_path, pattern) == sorted(tmp_path.glob(pattern)), pattern
     assert listing.matches(tmp_path / "missing", "**/*") == []
-    assert listing.matches(tmp_path, "**") == sorted([tmp_path, tmp_path / ".h", tmp_path / "d", tmp_path / "d/e"])
     assert listing.matches(tmp_path / "a.txt", "**") == []
+
+
+def test_a_final_double_star_matches_files_as_the_running_glob_does(tmp_path):
+    rd = _command_run(tmp_path, artifact="output/**")
+    for rel in ("output/result.txt", "output/sub/b.txt", "output/.h"):
+        write(rd / "workspace", rel, "x\n")
+    (rd / "workspace/output/link").symlink_to(rd / "workspace/output/sub")
+    ws = rd / "workspace"
+    for pattern in ("output/**", "output/**/"):
+        assert listing.matches(ws, pattern) == sorted(ws.glob(pattern)), pattern
+    doc = main.grade("command", tmp_path, rd)
+    assert doc["metrics"]["artifact_ok"] is (sys.version_info >= (3, 13))
+
+
+def test_a_final_double_star_matches_directories_only_where_glob_does(tmp_path, monkeypatch):
+    monkeypatch.setattr(listing, "_GLOB_FINAL_STARS_FILES", False)
+    for rel in ("output/result.txt", "output/sub/b.txt"):
+        write(tmp_path, rel, "x\n")
+    assert listing.matches(tmp_path, "output/**") == [tmp_path / "output", tmp_path / "output/sub"]
 
 
 def test_a_link_into_an_unsearchable_directory_is_not_followed_by_a_recursive_glob(tmp_path):
