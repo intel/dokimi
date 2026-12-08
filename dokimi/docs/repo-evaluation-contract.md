@@ -2037,8 +2037,11 @@ in one request.
 | `pre-commit` | `pre-commit run <hook>` against hook ids and aliases |
 
 `build_systems` picks the adapters. Without it they are detected from the
-files at the root (any `conftest.py` or a pytest section also selects
-`pytest`), and the report says so.
+files at the root (any `conftest.py`, any tracked file pytest collects by
+default (`test_*.py` or `*_test.py`, a directory of that name does not count) or
+a pytest section also selects `pytest`), and the report says so. The `pytest`
+adapter only claims what the guidance's `pytest` commands name, so a repository
+whose guidance names none sees no change.
 
 Starlark is a Python dialect, so guidance often fences a BUILD snippet as
 `python`. With the `bazel` adapter on, such a fence is checked as Starlark when
@@ -2140,6 +2143,7 @@ the first one's verdict, else the first `fail` (or, with none, the first alterna
 verdict, naming that alternative in the reason. A brace in a brace is expanded by its own alternatives, and an alternative that
 starts with `-` is a path like the others. A pytest node (`tests/{a,b}.py::test_x`) must be defined in every file found, a wildcard alternative (`tests/{test_a*,test_b}.py`) counting every file it matches, as does a placeholder alternative (`{name}`) or a span past the cap (each brace read as `*`), and so does a bare file name (`{test_a,tests/test_b}.py` counts every `test_a.py` of the tree, not the one a path resolves to). The node is read from the file's syntax tree (a leading byte order mark is ignored): a file the running Python cannot parse, such as one with a newer syntax, gives `unresolved` for its node, where a file that parses and lacks the name gives `fail`.
 The exception to "the first `fail`": when every alternative that fails is a wildcard that matches nothing in a directory that exists (`.github/workflows/*.{yml,yaml}` in a tree with no `.yaml` workflow), and another alternative is `ok*`, the claim is `unresolved`, its reason naming every alternative with its own reason. An alternative that is `unresolved` does not stop that (`src/*.{c,h,o}` with `*.o` ignored is `unresolved`). A missing literal alternative (`src/{a,gone}.c`) and a brace whose wildcards all match nothing stay `fail`; a wildcard in a directory the tree lacks (`src/{*.c,missing/*.h}`) is `unresolved` as before.
+A span of a name that ends in digits, a slash and digits (`NPY_INT32/64`) names two identifiers, `NPY_INT32` and `NPY_INT64`, each judged as if written alone (`viRngUniformBits32/64` makes no claim, as `viRngUniformBits32` makes none), unless the part before the slash is a directory at the file's directory or an ancestor (`lib32/64` beside `lib32/`), when the span stays a path.
 More than 16 alternatives in all read each brace as `*`, and a brace without a comma
 (`{run_dir}`) is a placeholder. A GitHub Action reference (`actions/checkout@v6`) is not a
 path claim. An Action named without its ref (`actions/checkout`, `owner/repo/path`)
@@ -2308,7 +2312,8 @@ output prints them after the warnings, on one `incomplete: ...` line, and when
 `--fail-on fail` exits 1 on an incomplete scan it prints them on stderr as
 `✗ scan incomplete: ...`.
 With `--json`, every warning is also a `warn` finding `scan-warning` of the subject named by the manifest `id`
-(after the guidance files; there is none when the scan has no warning and no `referenced_unscanned`), located at the file it is about: the
+(after the guidance files; there is none when the scan has no warning, no `referenced_unscanned` and no unused or redundant
+`[[ignore]]` entry), located at the file it is about: the
 `.dokimi/scan.toml` of a settings error, the manifest of a glob or `also_scan` entry with no match, the guidance or
 build file that was not scanned. A manifest outside the tree, or the built-in default, is no file: those findings have none.
 
@@ -2362,13 +2367,27 @@ the repository cannot fix:
   entry that also matches a claim is applied first, and a claim counts for that rule only. The `scan_config`
   block lists `gitignored` and `gitignored_hits`. A `fail` claim and an `unresolved` claim no `.gitignore`
   rule matches (a build output the tree merely lacks) are not touched. Any other value is an error, as for
-  `identifiers`. A rule that is not anchored, such as `.asv/` or `*.cxx`, matches at every directory, so it
+  `identifiers`. An `[[ignore]]` entry that matched no claim is an `info` finding `unused_ignore`, and with
+  `gitignored = "ignore"` an entry whose matched claims that setting would all settle anyway is an `info` finding
+  `redundant_ignore`; both are at `scan_config.source` and the line of the entry's `[[ignore]]` header (no line when
+  the file's headers do not map one to one to its entries), on the subject named by the manifest `id`. They change no
+  count, verdict or exit code, and `scan_config.ignore[]` adds `line`, `redundant` and `gitignore` to `hits`. A rule that is not anchored, such as `.asv/` or `*.cxx`, matches at every directory, so it
   explains a missing path only when the directory above the segment it matched is the root or a directory of the
   tree (`pkg/core/mod.cxx` with `pkg/core/` present, `build/`, `build/lib.linux-x86_64/`); a path under a directory the tree
   lacks (`pkg/legacy/old.cxx`, `docs/build/`) carries no rule and keeps the status and reason it has without one. A glob is
   judged at its literal directory prefix (`dpctl/**/*.cxx` at `dpctl/`), at the same base the rule is read from: a directory that exists only at another base does not count. Opting in accepts one loss: an unanchored rule also
   matches a wrong base directory that exists (`libsyclinterface/build/` for `build/`). An anchored rule such as
   `doc/reference/generated/` does not match a misspelled path, which keeps its own status, and still matches below a missing parent.
+- An `ok_basename` claim (a bare name that names some file) and an `ok_suffix` claim (a path found only below a
+  directory the text does not name) stay in the `ok` class, but the gate does not protect them: deleting or
+  moving the file leaves the claim `ok` or turns it `unresolved`, never `fail`. `counts`, `by_file`, `by_kind`,
+  `by_source` and `summary.claims` of the `--json` document add `basename` and `suffix`, how many of the `ok`
+  claims are `ok_basename` and `ok_suffix` (each absent when none is). The console line reads
+  `ok 2 (1 by bare name)`, or `ok 5 (3 by bare name, 2 by suffix)` with both, and `report summary` shows
+  `claims.basename 1`. The job summary of `repo-eval.yml` lists these claims (file, line, the claim, its status
+  and the file it matched) in a collapsed `<details>` block, and shows none when there are none; the same
+  rows are the `by_name` list of the check in `report summary --format json`. A guidance file the gate must
+  protect names its paths from the repository root. Verdicts, the other counts and exit codes do not change.
 - `--baseline FILE` reads an earlier report (`--out`, or the `--json` document); `--baseline baseline:NAME` reads the
   `repo_readiness.v1` report of the run a [runs baseline](runs.md#reading-a-baseline-baselinename) points to. A `fail` claim that
   report also fails, matched by file, kind and text and not by line, is `baselined` (once per claim the baseline holds), and the gate
@@ -3068,7 +3087,7 @@ that runs the no-LLM checks on the caller's checkout and needs no secret.
   (report only by default; `scan-fail-on: fail` passes `--fail-on fail`, so a failed claim or an incomplete scan fails the job after the summary and the artifact are written, and an unresolved claim never does. A gate that passes carries `verdict: pass`, so the summary reads `pass` instead of `report_only`. Report: the claim counts, the failing claims and the unresolved claims that are not ignored go to the job summary, the
   `repo_readiness.v1` report to an artifact; a failing claim is a `warn` finding and an unresolved one an `info` finding,
   so `--format annotations` emits it as a `::notice` and `--format sarif` as a `note`, and neither changes a count or an exit code;
-  a claim `unresolved_ignored` by `scan.toml` (`.github/dokimi/` or `.dokimi/`) is no finding); `tasks-check` runs `eval check`
+  a claim `unresolved_ignored` by `scan.toml` (`.github/dokimi/` or `.dokimi/`) is no finding, and an unused or redundant `[[ignore]]` entry is an `info` finding); `tasks-check` runs `eval check`
   for each selected task in a job of its own (docker; the image is built from the
   manifest's Dockerfile), and uploads `check.json` and the grade logs. If the job is
   cancelled by its `timeout-minutes` before the check finishes, the Summary step
