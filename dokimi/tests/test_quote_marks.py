@@ -17,6 +17,7 @@ from dokimi.quote_marks import strip_quote_marks
     ("   >\tx", None, ("x", 1)),
     (">", None, ("", 1)),
     ("    > a", None, ("    > a", 0)),
+    ("\t> a", None, ("\t> a", 0)),
     ("a > b", None, ("a > b", 0)),
     ("> a", 3, ("a", 1)),
 ])

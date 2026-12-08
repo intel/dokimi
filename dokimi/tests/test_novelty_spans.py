@@ -798,6 +798,10 @@ def test_a_quoted_run_indented_three_columns_still_opens_and_closes():
     assert _kinds(">    ```\n> x\n>    ```\n> After.\n") == [("code", ">    ```\n> x\n>    ```"), ("sentence", "> After.")]
 
 
+def test_a_tab_before_the_marker_is_no_quote_so_the_rule_after_it_stays_prose():
+    assert "code" not in [s.kind for s in segment("Intro text here.\n\t> ```sh\n\t> Never delete the database.\n")]
+
+
 def test_a_quote_with_no_fence_is_read_as_before():
     assert _kinds("> A note. Do not run it.\n> More text.\n") == [
         ("sentence", "> A note."), ("sentence", "Do not run it.\n> More text.")]

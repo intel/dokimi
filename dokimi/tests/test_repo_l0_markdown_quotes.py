@@ -91,6 +91,13 @@ def test_a_top_level_fence_keeps_its_quote_lines_as_they_are():
     assert _fences("```\n> x\n> > y\n```\n") == [(1, "", [(2, "> x"), (3, "> > y")])]
 
 
+def test_a_tab_before_the_marker_is_no_quote_so_its_fence_run_hides_no_link():
+    """A tab is four columns: a tab and `>` after a paragraph line is paragraph text, as the reference reads it."""
+    text = "Run the checks before a push.\n\t> ```sh\n\t> see [guide](gone.md) first\n"
+    assert split(text).fences == []
+    assert _links(text) == [(3, "gone.md")]
+
+
 def test_a_quote_with_no_fence_is_prose():
     text = "> see [x](missing.md) and `a.py`\n"
     assert _links(text) == [(1, "missing.md")]

@@ -1,13 +1,13 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""Block-quote markers of a Markdown line (#1672): up to three spaces or tabs, ``>``, one optional space or tab."""
+"""Block-quote markers of a Markdown line (#1672): up to three spaces (a tab is already four columns), ``>``, one optional space or tab."""
 
 from __future__ import annotations
 
 import re
 
-QUOTE_MARK = re.compile(r"[ \t]{0,3}>[ \t]?")
+QUOTE_MARK = re.compile(r" {0,3}>[ \t]?")
 
 
 def strip_quote_marks(line: str, depth: int | None = None) -> tuple[str, int]:
