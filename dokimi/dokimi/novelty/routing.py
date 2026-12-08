@@ -423,7 +423,7 @@ def headings_as_queries(body: str, *, limit: int = 40) -> list[str]:
     queries: list[str] = []
     code_end = 0  # offset where the fence opened on a list marker's line closes
     for s in segment(body):
-        if (end := list_fence_end(body, s)) is not None:
+        if s.start >= code_end and (end := list_fence_end(body, s)) is not None:
             code_end = end
         elif s.kind == "heading" and s.start >= code_end:
             if (title := query_title(s.text)) and len(tokenize(title)) >= 2:

@@ -198,6 +198,10 @@ _QUERY_ATX = re.compile(r"#{2,3}[ \t]+(.+)")
 _LIST_FENCE = re.compile(r"(?:[-*+]|\d+[.)])[ \t]+(`{3,}(?!.*`)|~{3,})")
 
 
+_LINE_ENDS = r"\n\r\v\f\x1c-\x1e\x85\u2028\u2029"  # the characters ``str.splitlines`` ends a line at
+_LINE = re.compile(rf"[^{_LINE_ENDS}]*(?:\r\n|[{_LINE_ENDS}])|[^{_LINE_ENDS}]+")  # one line of ``splitlines(keepends=True)``
+
+
 def list_fence_end(body: str, item: Span) -> int | None:
     """Offset of ``body`` where the fence the list item ``item`` opens on its own line ends, or ``None``.
 
@@ -208,7 +212,8 @@ def list_fence_end(body: str, item: Span) -> int | None:
     if not opener:
         return None
     offset = item.end
-    for line in body[offset:].splitlines(keepends=True):
+    for found in _LINE.finditer(body, offset):
+        line = found.group()
         if line[:1].strip():
             break
         offset += len(line)
