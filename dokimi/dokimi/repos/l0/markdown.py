@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from dokimi.quote_marks import strip_quote_marks
+from dokimi.quote_marks import code_indented, strip_quote_marks
 
 SHELL_LANGS = frozenset({"", "bash", "sh", "shell", "console", "zsh"})  # not `text`: that is output
 STARLARK_LANGS = frozenset({"starlark", "bzl", "bazel", "build"})
@@ -28,7 +28,6 @@ _LINK_RE = re.compile(rf"\]\(\s*(<[^<>\n]*>|(?:[^()\s]|\([^()\s]*\))+){_TITLE}\s
 _REFDEF_RE = re.compile(rf"^ {{0,3}}\[(?!\^)[^\]]+\]:\s*(<[^<>\n]*>|\S+){_TITLE}\s*$")
 _SPAN_RE = re.compile(r"(?<!`)`([^`\n]+)`(?!`)")
 _FENCE_RE = re.compile(r"^\s*(```+|~~~+)\s*([\w+-]*)")
-_CODE_INDENT = re.compile(r" {4}|\t")
 
 
 @dataclass
@@ -68,7 +67,7 @@ def split(text: str) -> Pieces:
                 fence = None
         if fence is None:
             body, depth = strip_quote_marks(line)
-        quoted_code = bool(depth and _CODE_INDENT.match(body))  # four columns after the markers: indented code
+        quoted_code = bool(depth) and code_indented(line, depth)  # four columns after the markers: indented code
         m = None if quoted_code else _FENCE_RE.match(body)
         # mutation-ok[bump-int]: a fence run is one repeated character, and the info word after it holds no backtick
         if m and m.group(1)[0] == "`" and "`" in body[m.end(1):]:

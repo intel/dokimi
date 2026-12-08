@@ -5,7 +5,7 @@
 
 import pytest
 
-from dokimi.quote_marks import strip_quote_marks
+from dokimi.quote_marks import code_indented, strip_quote_marks
 
 
 @pytest.mark.parametrize(("line", "depth", "want"), [
@@ -23,3 +23,19 @@ from dokimi.quote_marks import strip_quote_marks
 ])
 def test_strip_quote_marks_strips_up_to_depth_markers_and_counts_them(line, depth, want):
     assert strip_quote_marks(line, depth) == want
+
+
+@pytest.mark.parametrize(("line", "depth", "want"), [
+    (">     x", 1, True),
+    (">    x", 1, False),
+    (">    \tx", 1, True),
+    (">   \tx", 1, True),
+    (">  \tx", 1, False),
+    ("> \tx", 1, False),
+    (">\t\tx", 1, True),
+    (">\tx", 1, False),
+    ("> >\t  x", 2, False),
+    ("> >   \tx", 2, True),
+])
+def test_code_indented_counts_columns_to_tab_stops_of_four(line, depth, want):
+    assert code_indented(line, depth) is want

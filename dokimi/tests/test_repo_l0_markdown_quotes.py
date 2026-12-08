@@ -91,6 +91,22 @@ def test_a_top_level_fence_keeps_its_quote_lines_as_they_are():
     assert _fences("```\n> x\n> > y\n```\n") == [(1, "", [(2, "> x"), (3, "> > y")])]
 
 
+def test_spaces_then_a_tab_after_the_marker_count_to_a_tab_stop_so_the_run_opens_no_fence():
+    text = ">    \t~~~sh\n>    \texample\n>\n> [policy](missing.md)\n"
+    assert split(text).fences == []
+    assert _links(text) == [(4, "missing.md")]
+
+
+def test_spaces_then_a_tab_after_the_marker_count_to_a_tab_stop_so_the_run_closes_no_fence():
+    text = "> ```\n> x\n>   \t```\n> [p](m.md)\n> ```\n"
+    assert _fences(text) == [(1, "", [(2, "x"), (3, "  \t```"), (4, "[p](m.md)")])]
+    assert _links(text) == []
+
+
+def test_a_tab_after_the_marker_short_of_four_columns_still_opens_and_closes():
+    assert _fences("> \t```sh\n> make a\n> \t```\n") == [(1, "sh", [(2, "make a")])]
+
+
 def test_a_tab_before_the_marker_is_no_quote_so_its_fence_run_hides_no_link():
     """A tab is four columns: a tab and `>` after a paragraph line is paragraph text, as the reference reads it."""
     text = "Run the checks before a push.\n\t> ```sh\n\t> see [guide](gone.md) first\n"

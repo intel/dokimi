@@ -798,6 +798,19 @@ def test_a_quoted_run_indented_three_columns_still_opens_and_closes():
     assert _kinds(">    ```\n> x\n>    ```\n> After.\n") == [("code", ">    ```\n> x\n>    ```"), ("sentence", "> After.")]
 
 
+def test_spaces_then_a_tab_after_the_marker_count_to_a_tab_stop_so_the_run_opens_no_fence():
+    assert "code" not in [s.kind for s in segment(">    \t~~~sh\n>    \texample\n>\n> Never delete the database.\n")]
+
+
+def test_spaces_then_a_tab_after_the_marker_count_to_a_tab_stop_so_the_run_closes_no_fence():
+    assert _kinds("> ```\n> x\n>   \t```\n> y\n> ```\n> After.\n") == [
+        ("code", "> ```\n> x\n>   \t```\n> y\n> ```"), ("sentence", "> After.")]
+
+
+def test_a_tab_after_the_marker_short_of_four_columns_still_opens_and_closes():
+    assert _kinds("> \t```\n> x\n> \t```\n> After.\n") == [("code", "> \t```\n> x\n> \t```"), ("sentence", "> After.")]
+
+
 def test_a_tab_before_the_marker_is_no_quote_so_the_rule_after_it_stays_prose():
     assert "code" not in [s.kind for s in segment("Intro text here.\n\t> ```sh\n\t> Never delete the database.\n")]
 

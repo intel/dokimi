@@ -20,3 +20,9 @@ def strip_quote_marks(line: str, depth: int | None = None) -> tuple[str, int]:
         line = line[mark.end():]
         count += 1
     return line, count
+
+
+def code_indented(line: str, depth: int) -> bool:
+    """Whether the text after the first ``depth`` quote markers of ``line`` is indented four columns, tab stops of 4."""
+    rest, _ = strip_quote_marks(line.expandtabs(4), depth)
+    return rest.startswith("    ")
