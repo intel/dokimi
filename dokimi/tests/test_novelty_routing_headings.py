@@ -80,13 +80,29 @@ def test_a_fence_opened_on_a_list_marker_line_holds_no_heading(body: str) -> Non
     assert headings_as_queries(body) == []
 
 
+@pytest.mark.parametrize("opener", ["-    ```", "-\t```", "- \t```", "1.   ```", "1.\t~~~", "-\t ```", "\n  -\t  ```"],
+                         ids=["four_spaces", "tab", "space_then_tab", "ordered_three_spaces", "ordered_tab", "tab_and_space",
+                              "tab_stop_after_an_indented_marker"])
+def test_a_marker_followed_by_up_to_four_columns_opens_a_fence(opener: str) -> None:
+    """CommonMark: one to four columns after the marker (a tab goes to the next stop of four) are padding, so the fence holds the heading."""
+    assert headings_as_queries(f"{opener}\n  ## Alpha beta\n") == []
+
+
+@pytest.mark.parametrize("opener", ["-     ```", "-\t  ```", "- \t  ```", "1.     ```", "1.\t   ```", "intro\n\n   -\t  ```"],
+                         ids=["five_spaces", "tab_and_two_spaces", "space_tab_two_spaces", "ordered_five_spaces", "ordered_tab_and_three",
+                              "tab_stop_after_a_marker_indented_three"])
+def test_a_marker_followed_by_five_columns_opens_indented_code_not_a_fence(opener: str) -> None:
+    """CommonMark (markdown-it): the backticks are code text of the item, so the heading after them is a query."""
+    assert headings_as_queries(f"{opener}\n\n  ## Real heading\n") == ["Real heading"]
+
+
 def test_a_heading_before_a_list_fence_is_offered_and_one_inside_it_is_not() -> None:
     """The fence is skipped over its own lines only: the heading above it stays a query."""
     assert headings_as_queries("## Real heading\n\n- ```\n  ## Alpha beta\n  ```\n") == ["Real heading"]
 
 
 def test_a_heading_after_the_closing_line_of_a_list_fence_is_offered() -> None:
-    """The skip ends at the closing line: a heading that `segment` reads after it is a query again."""
+    """Where the skip ends: the closing line of the fence. This body holds a second fence, which closes the block `segment` reads from the first closing line; a body without it is #1672's."""
     assert headings_as_queries("- ```\n  ## Alpha beta\n  ```\n  text\n  ```\n## Real one\n") == ["Real one"]
 
 

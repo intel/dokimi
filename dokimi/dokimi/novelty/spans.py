@@ -195,7 +195,15 @@ def _enter_heading(path: list[str], level: int, chunk: str) -> None:
 
 
 _QUERY_ATX = re.compile(r"#{2,3}[ \t]+(.+)")
-_LIST_FENCE = re.compile(r"(?:[-*+]|\d+[.)])[ \t]+(`{3,}(?!.*`)|~{3,})")
+_LIST_FENCE = re.compile(r"((?:[-*+]|\d+[.)]))([ \t]+)(`{3,}(?!.*`)|~{3,})")
+_MAX_ITEM_PADDING = 4  # columns between a list marker and its text: five or more make the text an indented code block
+
+
+def _columns(text: str, column: int) -> int:
+    """The column after ``text`` written from ``column``, a tab going to the next tab stop of four."""
+    for char in text:
+        column += 4 - column % 4 if char == "\t" else 1
+    return column
 
 
 _LINE_ENDS = r"\n\r\v\f\x1c-\x1e\x85\u2028\u2029"  # the characters ``str.splitlines`` ends a line at
@@ -207,9 +215,14 @@ def list_fence_end(body: str, item: Span) -> int | None:
 
     :func:`segment` reads that line as the item's text, so the lines of the fence come out as spans of their own.
     The fence ends after the line that closes it, or at the first unindented line (the item ends there), or at the end of ``body``.
+    A marker followed by more than four columns of space (a tab goes to the next tab stop of four) opens indented code, not a fence.
     """
     opener = _LIST_FENCE.match(item.text) if item.kind == "list_item" else None
     if not opener:
+        return None
+    before = body[body.rfind("\n", 0, item.start) + 1:item.start]
+    marker_end = _columns(opener.group(1), _columns(before, 0))
+    if _columns(opener.group(2), marker_end) - marker_end > _MAX_ITEM_PADDING:
         return None
     offset = item.end
     for found in _LINE.finditer(body, offset):
@@ -217,7 +230,7 @@ def list_fence_end(body: str, item: Span) -> int | None:
         if line[:1].strip():
             break
         offset += len(line)
-        if _closes(line, opener.group(1)):
+        if _closes(line, opener.group(3)):
             break
     return offset
 
