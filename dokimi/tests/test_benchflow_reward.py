@@ -110,3 +110,19 @@ def test_suite_counts_an_infinite_reward_as_an_errored_cell_not_a_pass(tmp_path,
     validate_artifact("task_runs", report)
     stats = report["summary"]["per_harness"]["benchflow:claude-agent-acp"]
     assert (stats["n"], stats["errored"], stats["scored"], stats["passed"], stats["pass_rate"]) == (1, 1, 0, 0, None)
+
+
+@pytest.mark.parametrize("rewards", [{}, {"reward": "1"}, {"reward": True}])
+def test_run_a_complete_scoring_with_no_usable_reward_is_an_error_cell_not_incomplete(tmp_path, monkeypatch, rewards):
+    """#1778: the cell says 'no rewards.reward', not 'scoring incomplete', and stays out of pass_rate."""
+    task = load_task(_task(tmp_path))
+    bench = _fake_bench(monkeypatch, {**_RESULT, "rewards": rewards, "scoring": {"status": "complete"}})
+
+    res = create_harness("benchflow:claude-agent-acp", runner=bench).run(task, output_dir=tmp_path / "o")
+    report = TaskSuiteRunner(tasks=[task], harnesses=["benchflow:claude-agent-acp"],
+                             output_root=tmp_path / "runs", runner=bench).run()
+
+    assert (res.reward, res.passed) == (None, False)
+    assert res.metrics["error"] == "BenchFlow result.json has no rewards.reward (exit 0)"
+    stats = report["summary"]["per_harness"]["benchflow:claude-agent-acp"]
+    assert (stats["errored"], stats["passed"], stats["pass_rate"]) == (1, 0, None)
