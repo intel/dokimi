@@ -81,6 +81,20 @@ def judge_ref(text: str) -> tuple[str, str]:
     return provider, model
 
 
+def unscanned_note(payload: dict) -> str | None:
+    """The one line naming the docs the guidance names and the scan does not read, or None when there are none."""
+    listed = payload.get("referenced_unscanned") or []  # mutation-ok[drop-clause]: None and [] both end at `not listed`
+    if not listed:
+        return None
+    parts = []
+    for item in listed:
+        names = item["named_by"]
+        more = ", ..." if len(names) > 3 else ""
+        parts.append(f"{item['file']} ({', '.join(names[:3])}{more})")
+    pronoun = "it" if len(listed) == 1 else "them"
+    return f"named by the guidance, not scanned: {', '.join(parts)}; list {pronoun} under guidance.also_scan to check {pronoun}"
+
+
 def print_scan_text(manifest, payload: dict, out: str | None) -> None:
     """The text report of ``repo scan``: the counts, the warnings, the typecheck and static lines, the FAIL lines."""
     c = payload["counts"]
@@ -91,6 +105,8 @@ def print_scan_text(manifest, payload: dict, out: str | None) -> None:
     by_name = [f"{c[key]} by {what}" for key, what in (("basename", "bare name"), ("suffix", "suffix")) if c.get(key)]
     unguarded = f" ({', '.join(by_name)})" if by_name else ""
     print(f"  claims: {c['total']} (ok {c['ok']}{unguarded}, unresolved {c['unresolved']}{ignored}, fail {c['fail']})")
+    if note := unscanned_note(payload):
+        print(f"  {note}")
     for warning in payload["warnings"]:
         print(f"  warning: {warning}")
     if payload["incomplete"]:

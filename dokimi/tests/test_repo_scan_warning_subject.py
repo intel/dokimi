@@ -53,7 +53,8 @@ def test_a_settings_error_is_at_scan_toml_and_not_under_the_guidance_file(tmp_pa
                                             ".dokimi/scan.toml": 'gitignore = "ignore"\n'})
     by_subject = {s["subject"]: s["findings"] for s in doc["subjects"]}
     assert [f["code"] for f in by_subject["AGENTS.md"]] == []
-    (finding,) = by_subject["scan-warnings-repro"]
+    finding, note = by_subject["scan-warnings-repro"]  # README.md, named and not scanned: the note of #1731
+    assert (note["code"], note["file"]) == ("referenced-unscanned", MANIFEST)
     assert (finding["file"], finding["message"]) == (".dokimi/scan.toml", ".dokimi/scan.toml: unknown key(s) gitignore")
     assert "::warning file=.dokimi/scan.toml,title=repo scan scan-warning::" in render(_report(tmp_path, doc), "annotations")
     assert list(by_subject) == ["AGENTS.md", "scan-warnings-repro"]

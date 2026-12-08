@@ -253,6 +253,8 @@ def scan_subjects(payload: dict, manifest_source: tuple[str, ...] | None = None,
 
     Every scan warning is a `warn` finding `scan-warning` of one more subject, last, named by the manifest `id`: it exists
     only when it has a finding, guidance file or not, and each finding is at the file its warning is about.
+    The docs the guidance names and the scan does not read are an `info` finding `referenced-unscanned` of that subject,
+    at the manifest, whose `guidance.also_scan` would list them.
     `manifest_source` are the tree paths a `--manifest-file` was read from (none when it lies outside the tree); None
     takes `repo.manifest` of the payload. `tree_files` are the paths a `<file>: <why>` warning may name besides the guidance files.
     An `[[ignore]]` entry that is unused or redundant is an `info` finding of that subject, at its line of
@@ -262,6 +264,7 @@ def scan_subjects(payload: dict, manifest_source: tuple[str, ...] | None = None,
     is an `info` finding, so the summary and the annotations name it; no verdict follows from either.
     """
     from dokimi.cli_output import finding
+    from dokimi.commands._shared import unscanned_note
 
     by_file: dict[str, list[dict]] = {}
     for claim in payload.get("claims") or []:
@@ -280,6 +283,8 @@ def scan_subjects(payload: dict, manifest_source: tuple[str, ...] | None = None,
     named = sorted(set(files) | set(tree_files), key=len, reverse=True)
     warned = [finding("warn", "scan-warning", str(w), _warning_file(payload, str(w), manifest, named))
               for w in payload.get("warnings") or []]
+    if note := unscanned_note(payload):
+        warned.append(finding("info", "referenced-unscanned", note, manifest))
     warned.extend(_ignore_findings(payload.get("scan_config")))
     return [{"subject": f, "verdict": verdict, "findings": by_file.get(f, [])} for f in names] + (
         [{"subject": str((payload.get("repo") or {}).get("id") or "repository"), "verdict": verdict,
