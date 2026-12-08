@@ -25,7 +25,7 @@ from . import branches, braces, own_repo, workflows
 from .config_paths import config_fail
 from .gitignore import IGNORES_IT, GitIgnore, Rule, literal_dir, rule_of
 from .held import held_dirs
-from .identifiers import is_identifier
+from .identifier_claims import check_identifier, check_suffix_pair
 from .markdown import PYTHON_LANGS, SHELL_LANGS, STARLARK_LANGS, Fence, split
 from .own_files import corpus_words, is_own_file, lexical
 from .rule_links import loaded_text, rule_link_targets
@@ -38,10 +38,6 @@ ROOT_FILES = frozenset({
     "conftest.py", "pytest.ini", "tox.ini", "requirements.txt", ".pre-commit-config.yaml", ".clang-format",
     ".editorconfig", ".gitignore", "Dockerfile",
 })
-# Names of naming conventions: guidance mentions them, code never needs to.
-CONVENTION_WORDS = frozenset({"CamelCase", "camelCase", "PascalCase", "snake_case", "kebab_case",
-                              "SCREAMING_SNAKE_CASE", "UPPER_CASE", "UPPER_SNAKE_CASE", "lower_case"})
-_ALLCAPS = re.compile(r"^[A-Z][A-Z0-9_]{3,}$")
 _ENV_ASSIGN = re.compile(r"^[A-Za-z_]\w*\+?=")
 _PROMPT = re.compile(r"^\s*(?:\$|>|#\s*\$)\s+")
 _PLACEHOLDER = re.compile(r"^(?:<[^>]+>|\{[^}]+\}|\$\w+|\$\{[^}]+\}|\.\.\.)$")
@@ -565,20 +561,15 @@ class Scan:
             return
         if "//" in span and adapters.label_claims(self, file, line, span):
             return
+        if check_suffix_pair(self, self._is_dir, ancestors(file) if self._cd is None else self._cd, file, line, span, ctx):
+            return
         if braces.pathlike(span) or span in ROOT_FILES:
             r = self.resolve_path(file, span, prose=True)
             if r:
                 r = config_fail(span, r, self.exists) or r
                 self.add(file, line, "path", span, r[0], r[1], ctx)
-        elif is_identifier(span) and span not in CONVENTION_WORDS:
-            tok = span.split("::")[-1]
-            if tok in self.words():
-                self.add(file, line, "identifier", span, "ok", f"`{tok}` found in tracked non-doc files", ctx)
-            elif _ALLCAPS.match(span):  # often an environment variable read by a tool, not by this code
-                self.add(file, line, "identifier", span, "unresolved",
-                         f"`{tok}` not in tracked non-doc files; it may be read outside this tree", ctx)
-            else:
-                self.add(file, line, "identifier", span, "fail", f"`{tok}` not found in tracked non-doc files", ctx)
+        else:
+            check_identifier(self, file, line, span, ctx)
 
     def check_command(self, file: str, line: int, text: str, ctx: str) -> None:
         from . import adapters

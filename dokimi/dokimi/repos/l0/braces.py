@@ -28,6 +28,15 @@ def pathlike(span: str) -> bool:
     return _pathlike(span, 0)
 
 
+_PAIR = re.compile(r"^([A-Za-z_]\w*?)(?<!\d)(\d+)/(\d+)$")  # the stem ends in a non-digit, so a digit run is not retried at each of its digits
+
+
+def suffix_pair(span: str) -> tuple[str, str] | None:
+    """The two names ``NPY_INT32/64`` stands for (``NPY_INT32``, ``NPY_INT64``), or ``None`` for a span of another shape."""
+    m = _PAIR.match(span)
+    return None if m is None else (m[1] + m[2], m[1] + m[3])
+
+
 def _filenames(span: str, pairs: dict[int, int], level: int) -> bool:
     """A span that is one brace of two or more options, each a filename by itself (``{a.{h,c},b.{h,c}}``), however many alternatives it spells."""
     cuts, i = [0], 1
