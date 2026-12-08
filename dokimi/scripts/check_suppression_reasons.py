@@ -22,10 +22,11 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ratchet_common import ratchet_main  # noqa: E402 - scripts/ is not a package; the shared ratchet is imported by path
 
-_CODES = r"[A-Z][A-Z0-9]*(?:\s*,\s*[A-Z][A-Z0-9]*)*"
+# codes separated by commas and/or spaces, as ruff reads them (``F401, F811`` or ``F401 F811``)
+_CODES = r"[A-Z][A-Z0-9]*(?:(?:\s*,\s*|\s+)[A-Z][A-Z0-9]*)*"
 # one directive: line or file-level (``ruff:`` / ``flake8:``) noqa with its codes, type: ignore with its
 # codes, or nosec with its optional bandit test ids, so a code is never read as the reason
-DIRECTIVE = (r"(?:(?:ruff|flake8)\s*:\s*)?noqa\b(?:\s*:\s*" + _CODES + r")?"
+DIRECTIVE = (r"(?:(?:ruff|flake8)\s*:\s*)?(?i:noqa)\b(?:\s*:\s*" + _CODES + r")?"
              r"|type:\s*ignore(?:\[[\w, -]+\])?"
              r"|nosec\b(?:\s*:?\s*" + _CODES + r")?")
 SUPPRESSION = re.compile(r"#\s*(?:" + DIRECTIVE + r")(.*)$")

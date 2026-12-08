@@ -23,13 +23,22 @@ from ratchet_common import ratchet_main  # noqa: E402 - scripts/ is not a packag
 
 def _targets(node: ast.AST) -> list[tuple[str, str]]:
     """``(test module, what is imported)`` for each test-module import ``node`` makes."""
-    if isinstance(node, ast.Import):
-        return [(a.name.split(".")[-1], a.name) for a in node.names]
-    if not isinstance(node, ast.ImportFrom) or not node.module:
+    if isinstance(node, ast.Import):  # import test_x / import tests.test_x
+        return [(_local(a.name), a.name) for a in node.names if _local(a.name)]
+    if not isinstance(node, ast.ImportFrom) or node.level > 1:
         return []
-    if node.module == "tests":  # from tests import test_x
+    if node.module == "tests" or (node.level and not node.module):  # from tests import test_x / from . import
         return [(a.name, a.name) for a in node.names]
-    return [(node.module.split(".")[-1], ", ".join(a.name for a in node.names))]
+    if not node.module:
+        return []
+    target = _local(node.module)  # from test_x import ... / from tests.test_x import ...
+    return [(target, ", ".join(a.name for a in node.names))] if target else []
+
+
+def _local(dotted: str) -> str:
+    """The test module ``dotted`` names when it is ``test_x`` or ``tests.test_x``; ``vendor.test_x`` is not ours."""
+    parts = dotted.split(".")
+    return parts[-1] if len(parts) == 1 or parts[:-1] == ["tests"] else ""
 
 
 def count(root: Path) -> dict[str, list[tuple[int, str]]]:

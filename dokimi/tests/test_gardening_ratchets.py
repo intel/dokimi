@@ -328,3 +328,93 @@ def test_the_comment_workflow_carries_the_same_check_texts_as_the_report():
         for field in fields:
             assert json.dumps(field) in text
     assert json.dumps(report.BASELINE_ROW) in text and json.dumps(report.BASELINE_NOTE) in text
+
+
+@pytest.mark.parametrize("handler", ["RuntimeError", "Exception", "(ValueError, RuntimeError)"])
+def test_a_handler_for_a_class_above_recursion_error_protects_a_parse(tmp_path, handler):
+    src = f"try:\n    json.loads(s)\nexcept {handler}:\n    pass\n"
+    assert deep.sites(_write(tmp_path / "m.py", src)) == []
+
+
+walks = _load("check_tree_walks")
+
+
+@pytest.mark.parametrize("call, flagged", [
+    ("os.walk(root)", True),
+    ("os.walk(root, onerror=None)", True),                  # an explicit None is no handler
+    ("os.walk(root, True, None)", True),
+    ("os.walk(root, onerror=raise_unlistable)", False),
+    ("os.walk(root, True, raise_unlistable)", False),       # the handler passed by position
+    ("os.walk(root, **opts)", False),
+])
+def test_tree_walk_reads_the_effective_onerror(tmp_path, call, flagged):
+    found = walks.sites(_write(tmp_path / "m.py", f"import os\nfor x in {call}:\n    pass\n"))
+    assert (found == [(2, "walk")]) is flagged
+
+
+def test_a_stale_baseline_entry_fails_until_it_is_lowered(tmp_path, capsys):
+    base = tmp_path / "b.json"
+    base.write_text(json.dumps({"a.py": 3, "b.py": 1, "gone.py": 1}))
+    argv = ["--root", str(tmp_path), "--baseline", str(base)]
+    assert rc.ratchet_main("x", _scan_two, _describe, argv) == 1
+    out = capsys.readouterr().out
+    assert "a.py" in out and "gone.py" in out and "b.py" not in out
+    assert rc.ratchet_main("x", _scan_two, _describe, [*argv, "--update"]) == 0
+    assert rc.ratchet_main("x", _scan_two, _describe, argv) == 0
+
+
+def test_test_only_code_stale_entry_fails(tmp_path):
+    _only_tree(tmp_path)
+    base = tmp_path / "base.txt"
+    base.write_text(only.HEADER + "dokimi/dokimi/m.py:1:helper\ndokimi/dokimi/old.py:3:gone\n")
+    argv = ["--root", str(tmp_path), "--baseline", str(base)]
+    assert only.main(argv) == 1
+    assert only.main([*argv, "--update"]) == 0
+    assert only.main(argv) == 0
+
+
+def test_test_only_code_ignores_untracked_files(tmp_path):
+    # a run's output that names the helper does not make it documented
+    _only_tree(tmp_path)
+    _git(tmp_path, "init", "-q")
+    _git(tmp_path, "add", ".")
+    _write(tmp_path / "dokimi" / "results" / "run.json", '{"called": "helper"}\n')
+    assert only.find(tmp_path) == ["dokimi/dokimi/m.py:1:helper"]
+
+
+@pytest.mark.parametrize("src, expected", [
+    ("import os  # NOQA: F401\n", [1]),                              # ruff reads noqa in any case
+    ("import os  # noqa: F401 F811\n", [1]),                        # space-separated codes are codes
+    ("import os  # noqa: F401 F811 - re-exported for the CLI\n", []),
+])
+def test_suppression_reasons_reads_noqa_like_ruff(tmp_path, src, expected):
+    assert supp.bare(_write(tmp_path / "m.py", src)) == expected
+
+
+def test_cross_imports_ignores_a_same_named_module_elsewhere(tmp_path):
+    _write(tmp_path / "tests" / "test_a.py", "X = 1\n")
+    _write(tmp_path / "tests" / "test_b.py", """\
+        import vendor.test_a
+        from vendor.test_a import X
+        from .test_a import X
+        from . import test_a
+    """)
+    assert [line for line, _ in cross.count(tmp_path)["tests/test_b.py"]] == [3, 4]
+
+
+@pytest.mark.parametrize("decl", ['__all__: list[str] = ["probe"]', '__all__ = []\n__all__ += ["probe"]'])
+def test_test_only_code_reads_every_form_of_all(tmp_path, decl):
+    _write(tmp_path / "dokimi" / "dokimi" / "m.py", f"{decl}\n\n\ndef probe():\n    return 1\n")
+    _write(tmp_path / "dokimi" / "tests" / "test_m.py", "from dokimi.m import probe\nprobe()\n")
+    assert only.find(tmp_path) == []
+
+
+@pytest.mark.parametrize("text", ['{"a.py": NaN}', '{"a.py": true}', '{"a.py": -1}', '{"a.py": 1.5}', "[1]",
+                                  '{"a.py": Infinity}'])
+def test_a_baseline_count_that_is_not_a_whole_number_fails(tmp_path, text, capsys):
+    base = tmp_path / "b.json"
+    base.write_text(text)
+    assert rc.ratchet_main("x", _scan_two, _describe, ["--root", str(tmp_path), "--baseline", str(base)]) == 1
+    assert "b.json" in capsys.readouterr().out
+    with pytest.raises(SystemExit):
+        rc.ratchet_main("x", _scan_two, _describe, ["--baseline", str(base), "--update"])

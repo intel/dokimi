@@ -6,7 +6,7 @@
 (#1168, fixed one site at a time: #1207, #1390, #1481, #1505, #1512, #1618, then open #1635 #1636 #1638 #1639).
 Flags, per file, in ``dokimi/dokimi/``:
 
-  walk      ``os.walk(...)`` with no ``onerror=``
+  walk      ``os.walk(...)`` with no error handler (``onerror=`` or the third positional argument), or ``None``
   rglob     ``.rglob(...)`` (silently skips an unlistable directory; there is no onerror)
   callback  a function whose whole body is ``raise <its parameter>``: a private copy of ``files.raise_unlistable``
 
@@ -38,6 +38,17 @@ HINT = {
 WAIVER = re.compile(r"#\s*walk-ok:\s*\S")
 
 
+def _has_onerror(call: ast.Call) -> bool:
+    """``os.walk(top, topdown, onerror, followlinks)``: the handler is the ``onerror=`` keyword or the third
+    positional argument, and an explicit ``None`` is no handler."""
+    handler = next((k.value for k in call.keywords if k.arg == "onerror"), None)
+    if handler is None and len(call.args) >= 3:
+        handler = call.args[2]
+    if handler is None and any(k.arg is None for k in call.keywords):
+        return True  # **kwargs may carry it; give the benefit of the doubt
+    return handler is not None and not (isinstance(handler, ast.Constant) and handler.value is None)
+
+
 def sites(path: Path) -> list[tuple[int, str]]:
     text = path.read_text(encoding="utf-8")
     lines = text.splitlines()
@@ -46,7 +57,7 @@ def sites(path: Path) -> list[tuple[int, str]]:
         if isinstance(node, ast.Call):
             f = node.func
             if isinstance(f, ast.Attribute) and f.attr == "walk" and isinstance(f.value, ast.Name) and f.value.id == "os":
-                if not any(k.arg == "onerror" for k in node.keywords):
+                if not _has_onerror(node):
                     out.append((node.lineno, "walk"))
             elif isinstance(f, ast.Attribute) and f.attr == "rglob":
                 out.append((node.lineno, "rglob"))

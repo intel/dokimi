@@ -8,8 +8,9 @@ and exit 5 (#1645, merged #1650, open #1666, #1685; #1681 does the same for YAML
 already refuses it for a file; text already read needs its own ``except RecursionError``.
 
 Flags, in ``dokimi/dokimi/``, a call of ``json.load(s)`` or ``yaml.safe_load/load/full_load`` inside a ``try``
-when no enclosing ``try`` (up to its function) has a handler naming ``RecursionError`` or ``BaseException``. A parse with no enclosing ``try``
-at all is not seen (known limit). Ratchet: a file's count may only shrink. An in-memory or trusted document
+when no enclosing ``try`` (up to its function) has a handler naming ``RecursionError`` or a class above it
+(``RuntimeError``, ``Exception``, ``BaseException``). A parse with no enclosing ``try`` at all is not seen
+(known limit). Ratchet: a file's count may only shrink. An in-memory or trusted document
 (a cache, a model's reply) says so with ``# deep-ok: <reason>`` on the call's line.
 
     python scripts/check_deep_parse.py [--root dokimi/] [--baseline scripts/deep_parse_baseline.json] [--update]
@@ -49,8 +50,12 @@ def _handler_names(h: ast.ExceptHandler) -> set[str]:
     return out
 
 
+# RecursionError and the built-in classes above it: a handler for any of them stops the traceback
+CATCHES_RECURSION = {"RecursionError", "RuntimeError", "Exception", "BaseException"}
+
+
 def _catches_recursion(t: ast.Try) -> bool:
-    return any({"RecursionError", "BaseException"} & _handler_names(h) for h in t.handlers)
+    return any(CATCHES_RECURSION & _handler_names(h) for h in t.handlers)
 
 
 def sites(path: Path) -> list[int]:

@@ -3,7 +3,8 @@
 """The command line and baseline file the per-file ratchets in ``scripts/`` share.
 
 A ratchet keeps a JSON baseline of per-file counts that may only shrink: ``--update`` lowers or drops
-entries and never raises or adds one, and the check fails when a file's count is above its baseline.
+entries and never raises or adds one, and the check fails when a file's count is above its baseline, or below
+it (a stale entry would let a fixed problem come back: lower it with ``--update``).
 ``--init`` writes the current counts; it is for a ratchet that has no baseline file yet.
 
 The baseline in the checkout is the candidate's own copy, so the check also compares it with the baseline
@@ -123,6 +124,24 @@ def base_text(path: Path, ref: str | None = None) -> str | None:
     return shown.stdout if shown.returncode == 0 else None
 
 
+def load_counts(text: str, name: str) -> dict[str, int]:
+    """A baseline's ``{file: count}``; anything else (``NaN``, a bool, a negative or fractional count, a list)
+    would compare false both ways and switch the check off, so it is refused."""
+    def refuse(const: str) -> None:
+        raise BaselineError(f"{name} holds {const}; a count is a whole number of at least 0")
+
+    try:
+        data = json.loads(text, parse_constant=refuse)
+    except json.JSONDecodeError as e:
+        raise BaselineError(f"{name} is not valid JSON ({e.msg}, line {e.lineno})") from None
+    if not isinstance(data, dict):
+        raise BaselineError(f"{name} is not a JSON object of file: count")
+    for f, n in data.items():
+        if type(n) is not int or n < 0:
+            raise BaselineError(f"{name} gives {f} the count {n!r}; a count is a whole number of at least 0")
+    return data
+
+
 def grown_past_base(current: Mapping[str, int], base: Mapping[str, int]) -> list[str]:
     """Entries of ``current`` that are absent from ``base`` or above it."""
     out = []
@@ -138,8 +157,9 @@ def against_base(baseline: Path, current: Mapping[str, int]) -> list[Finding]:
     """What this branch did to ``baseline`` against the base: deleted it, added to it or raised it."""
     try:
         old = base_text(baseline)
+        before = load_counts(old, f"{baseline.name} on the base branch") if old is not None else {}
     except BaselineError as e:
-        return [Finding(baseline.name, 0, str(e), "make it a regular file", baseline=True)]
+        return [Finding(baseline.name, 0, str(e), "make it a regular file of whole-number counts", baseline=True)]
     if old is None:
         return []
     if not baseline.exists():
@@ -149,7 +169,15 @@ def against_base(baseline: Path, current: Mapping[str, int]) -> list[Finding]:
     return [Finding(baseline.name, 0, f"The list of known old problems was edited to allow a new one ({line})",
                     "fix the new site (or use this check's in-line waiver, where it has one) instead of raising "
                     "the entry; the list may only shrink", baseline=True)
-            for line in grown_past_base(current, json.loads(old))]
+            for line in grown_past_base(current, before)]
+
+
+def stale(base: Mapping[str, int], found: Mapping[str, Sequence]) -> list[Finding]:
+    """Baseline entries above what the scan finds: left in place, they would let a fixed problem come back."""
+    return [Finding(f"{PROJECT_DIR}/{file}", 0, f"The list of known old problems still allows {allowed} here and "
+                    f"the check now finds {len(found.get(file, ()))}",
+                    "run this check with --update to lower the list, and commit it", baseline=True)
+            for file, allowed in sorted(base.items()) if len(found.get(file, ())) < allowed]
 
 
 def ratchet_main(
@@ -175,18 +203,27 @@ def ratchet_main(
     elif args.update:
         if not args.baseline.exists():
             ap.error(f"{args.baseline} does not exist; write the first one with --init")
-        base = json.loads(args.baseline.read_text())
+        try:
+            base = load_counts(args.baseline.read_text(), args.baseline.name)
+        except BaselineError as e:
+            ap.error(str(e))
         new = {f: min(len(v), base[f]) for f, v in found.items() if f in base}
     if args.init or args.update:
         args.baseline.write_text(json.dumps(dict(sorted(new.items())), indent=1) + "\n")
         return 0
-    base = json.loads(args.baseline.read_text()) if args.baseline.exists() else {}
+    try:
+        base = load_counts(args.baseline.read_text(), args.baseline.name) if args.baseline.exists() else {}
+    except BaselineError as e:
+        publish(baseline_name.removesuffix("_baseline.json"), sum(len(v) for v in found.values()),
+                [Finding(args.baseline.name, 0, str(e), "restore the count the check last wrote", baseline=True)])
+        return 1
     findings: list[Finding] = []
     for file, hits in found.items():
         excess = len(hits) - base.get(file, 0)
         if excess > 0:
             described = [Finding(f"{PROJECT_DIR}/{file}", *describe(file, h)) for h in hits]
             findings += pick_new(args.root, file, described, excess)
+    findings += stale(base, found)
     findings += against_base(args.baseline, base)
     publish(baseline_name.removesuffix("_baseline.json"), sum(len(v) for v in found.values()), findings)
     return 1 if findings else 0

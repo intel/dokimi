@@ -21,6 +21,7 @@ import argparse
 import ast
 import io
 import re
+import subprocess
 import sys
 import tokenize
 from collections import Counter, defaultdict
@@ -76,7 +77,9 @@ def _definitions(root: Path) -> tuple[dict[str, list[tuple[str, int]]], set[str]
             continue
         rel = p.relative_to(root).as_posix()
         for node in tree.body:
-            if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "__all__" for t in node.targets):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target] \
+                if isinstance(node, (ast.AnnAssign, ast.AugAssign)) and node.value is not None else []
+            if any(isinstance(t, ast.Name) and t.id == "__all__" for t in targets):  # =, : list[str] =, +=
                 exported |= {e.value for e in ast.walk(node.value) if isinstance(e, ast.Constant) and isinstance(e.value, str)}
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and not node.name.startswith("_") \
                     and not _decorators(node) & REGISTRY_DECORATORS:
@@ -90,10 +93,25 @@ def _decorators(node: ast.FunctionDef | ast.AsyncFunctionDef) -> set[str]:
     return decos | {f.id if isinstance(f, ast.Name) else f.attr for f in calls if isinstance(f, (ast.Name, ast.Attribute))}
 
 
+def _text_files(root: Path) -> list[Path]:
+    """The repository's own text files: what git tracks, so a run's output, a virtualenv or any other
+    untracked file cannot make a name look documented. Outside a git checkout, the tree minus hidden
+    directories and ``results/``."""
+    try:
+        listed = subprocess.run(["git", "ls-files", "-z", "--cached", "--", "."], cwd=root, capture_output=True,
+                                check=False)
+    except OSError:
+        listed = None
+    if listed is not None and listed.returncode == 0:
+        return [root / n for n in listed.stdout.decode("utf-8", "replace").split("\0") if n]
+    return [p for p in root.rglob("*")
+            if not any(part.startswith(".") or part == "results" for part in p.relative_to(root).parts[:-1])]
+
+
 def _doc_words(root: Path, skipped: set[Path]) -> set[str]:
     words: set[str] = set()
-    for p in root.rglob("*"):
-        if p.is_file() and p.suffix in TEXT_EXT and ".git" not in p.parts and "node_modules" not in p.parts \
+    for p in _text_files(root):
+        if p.suffix in TEXT_EXT and p.is_file() and "node_modules" not in p.parts \
                 and "changelog.d" not in p.parts and "research" not in p.parts and p.resolve() not in skipped:
             words |= _words_in_text(p)
     return words
@@ -160,6 +178,10 @@ def main(argv: list[str] | None = None) -> int:
             findings.append(Finding(f, int(n), f"{name}() is used only by tests",
                                     "delete it (and the tests that only exercise it), or call it from production "
                                     "code; if it is a public API, list it in the module's __all__"))
+    found_keys = {_key(s) for s in found}
+    findings += [Finding(args.baseline.name, 0, f"The list of known old problems still names {k}, which is "
+                         "gone or now used by production code", "run this check with --update to drop it, and "
+                         "commit the list", baseline=True) for k in sorted(base_keys - found_keys)]
     try:
         old = base_text(args.baseline)
     except BaselineError as e:
