@@ -1620,8 +1620,11 @@ For credentials, export a variable and reference it by
 name, for example with Codex `bearer_token_env_var = "DOCS_TOKEN"` or Claude
 `${DOCS_TOKEN}` in an authorization header. Missing or empty required variables
 are input errors before any session starts. A Claude reference with a default
-such as `${DOCS_TOKEN:-anonymous}` can use that default. The treated agent receives
-the referenced variables. Baseline agents and checkers keep their own environments.
+such as `${DOCS_TOKEN:-anonymous}` can use that default. Use a separate variable
+name for a helper credential that differs from the model-route credential.
+Conflicting values are input errors before any session starts. The treated agent
+receives the referenced variables. Baseline agents and checkers keep their own
+environments.
 
 `data.helpers` reports the Usage difference for each helper, agent and model.
 Each difference uses the same scored repeats on both sides. Evidence below

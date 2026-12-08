@@ -27,7 +27,7 @@ from dokimi.harnesses.tasks import TaskSpec
 from dokimi.repos.events import convert
 from dokimi.repos.transcript import Transcript
 
-from .adapters import Adapter, Codex, Route, Unavailable, adapter_for
+from .adapters import Adapter, ClaudeCode, Codex, Route, Unavailable, adapter_for
 from .checker import SYSTEM_ENV, check, inconclusive, refuse_workspace_checker, session_env
 from .container import claim, container_evidence, model_activity
 from .controls import check_controls, task_control_digest
@@ -70,7 +70,7 @@ class Run:
             return self._execute(self._prepare_helpers(Path(snapshot)))
 
     def _execute(self, helpers: tuple[Helper, ...]) -> dict[str, Any]:
-        adapters = self._validate()
+        adapters = self._validate(helpers)
         try:
             self.output.mkdir(parents=True, exist_ok=False)
         except FileExistsError as exc:
@@ -88,10 +88,9 @@ class Run:
         return result
 
     def validate(self) -> dict[str, Adapter]:
-        self._prepare_helpers()
-        return self._validate()
+        return self._validate(self._prepare_helpers())
 
-    def _validate(self) -> dict[str, Adapter]:
+    def _validate(self, helpers: tuple[Helper, ...]) -> dict[str, Adapter]:
         if len({task.name for task in self.tasks}) != len(self.tasks):
             raise InputError("task names must be unique")
         if self.mode == "docker" and any(agent.name != "claude-code" for agent in self.agents):
@@ -99,6 +98,14 @@ class Run:
         adapters = {a.name: adapter_for(a.name) for a in self.agents} if self.mode == "host" else {}
         for task in self.tasks:
             self._validate_task(task)
+        for name, adapter in adapters.items():
+            if isinstance(adapter, (ClaudeCode, Codex)) and any(name in helper.configs for helper in helpers):
+                try:
+                    route_env = adapter.route_env(self.route)
+                except Unavailable:
+                    continue  # The host session records an unavailable route.
+                for helper in helpers:
+                    helper.check_env_overrides(name, route_env, os.environ, "the model route")
         return adapters
 
     def _prepare_helpers(self, snapshot: Path | None = None) -> tuple[Helper, ...]:
@@ -170,13 +177,20 @@ class Run:
             shutil.copytree(seed, workspace)
         else:
             workspace.mkdir()
-        helper_env = helper.install(workspace, config, agent.name, cmd) if helper is not None else {}
         venv = workspace / ".dokimi-venv"
         plain_env = session_env(home, venv)
+        overrides = {**plain_env, **route_env}
+        helper_env: dict[str, str] = {}
+        if helper is not None:
+            helper_env = helper.install(workspace, config, agent.name, cmd)
+            try:
+                helper.check_env_overrides(agent.name, overrides, helper_env, "the session environment")
+            except InputError as exc:
+                raise Unavailable(str(exc)) from exc
         self._create_venv(workspace, venv, plain_env)
         try:
             proc = self.runner(cmd, cwd=workspace, timeout=task.timeout_sec or 1500,
-                               env=process.Env.only(SYSTEM_ENV, {**helper_env, **plain_env, **route_env}),
+                               env=process.Env.only(SYSTEM_ENV, {**helper_env, **overrides}),
                                capture_limit=_HOST_CAPTURE_LIMIT)
         except FileNotFoundError:
             raise Unavailable(f"agent executable {Path(cmd[0]).name!r} was not found") from None

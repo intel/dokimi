@@ -10,6 +10,7 @@ import os
 import re
 import shutil
 import tomllib
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -82,6 +83,17 @@ class Helper:
 
     def applies_to(self, agent: str) -> bool:
         return agent in self.configs if self.configs else self.overlay is not None
+
+    def check_env_overrides(self, agent: str, overrides: dict[str, str], source: Mapping[str, str], label: str) -> None:
+        server = self.configs.get(agent)
+        if server is None:
+            return
+        assigned = {os.path.normcase(name): value for name, value in overrides.items()}
+        conflicts = sorted(name for name in server.env_names
+                           if (key := os.path.normcase(name)) in assigned and source.get(name) != assigned[key])
+        if conflicts:
+            raise InputError(f"{self.name}: {server.name} references variables that conflict with {label}: "
+                             f"{', '.join(conflicts)}. Use a different variable name for the helper.")
 
     def install(self, workspace: Path, config: Path, agent: str, argv: list[str]) -> dict[str, str]:
         """Install this treatment and return its explicitly requested process environment."""

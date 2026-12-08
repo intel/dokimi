@@ -265,6 +265,88 @@ def test_cli_rejects_invalid_helper_inputs_before_controls(tmp_path, monkeypatch
     assert expected in json.loads(capsys.readouterr().out)["error"]["message"]
 
 
+@pytest.mark.parametrize(("agent", "route", "file", "variable"), [
+    ("claude-code", "litellm", "claude-mcp.json", "ANTHROPIC_AUTH_TOKEN"),
+    ("claude-code", "bedrock", "claude-mcp.json", "AWS_BEARER_TOKEN_BEDROCK"),
+    ("codex", "litellm", "codex-mcp.toml", "DOKIMI_AGENT_ROUTE_KEY"),
+])
+@pytest.mark.parametrize("same_value", [False, True])
+def test_cli_checks_helper_credential_against_model_route(
+    tmp_path, monkeypatch, capsys, agent, route, file, variable, same_value,
+):
+    from dokimi.agent_run import adapters, runner
+
+    monkeypatch.setattr(adapters, "_WINDOWS", False)
+    monkeypatch.setenv(variable, "fake-docs-value")
+    monkeypatch.setenv("MODEL_KEY", "fake-docs-value" if same_value else "fake-model-value")
+    task = _cli_task(tmp_path / "task")
+    helper = tmp_path / "helper"
+    helper.mkdir()
+    if agent == "claude-code":
+        snippet = json.dumps({"mcpServers": {"docs": {"url": "https://example.org/mcp",
+                             "headers": {"Authorization": f"Bearer ${{{variable}}}"}}}})
+    else:
+        snippet = f'[mcp_servers.docs]\nurl="https://example.org/mcp"\nbearer_token_env_var="{variable}"\n'
+    (helper / file).write_text(snippet, encoding="utf-8")
+    output = tmp_path / "runs"
+
+    def controls_started(*args, **kwargs):
+        if not same_value:
+            pytest.fail("checker controls started after a credential collision")
+        return {"tasks": [{"task": task.name, "status": "FAIL", "reason": "checker controls ran"}]}
+
+    monkeypatch.setattr(runner, "check_controls", controls_started)
+    monkeypatch.setattr(sys, "argv", ["dokimi", "agent", "run", "--tasks", str(task), "--agent", f"{agent}=m",
+                                     "--route", route, "--key-env", "MODEL_KEY", "--arms", "base,assets",
+                                     "--helper", f"docs={helper}", "--out-dir", str(output), "--json"])
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+
+    captured = capsys.readouterr()
+    doc = json.loads(captured.out)
+    if same_value:
+        assert exc.value.code == 1
+        assert doc["data"]["controls"]["tasks"][0]["reason"] == "checker controls ran"
+        return
+
+    assert exc.value.code == 2
+    message = doc["error"]["message"]
+    assert file in message and variable in message and "model route" in message
+    assert "fake-docs-value" not in captured.out + captured.err
+    assert "fake-model-value" not in captured.out + captured.err
+    assert not output.exists()
+
+
+def test_helper_session_refuses_overwritten_isolated_environment(tmp_path, monkeypatch):
+    from dokimi.agent_run import adapters, runner
+
+    monkeypatch.setattr(adapters, "_WINDOWS", False)
+    monkeypatch.setenv("LITELLM_KEY", "fake-model-value")
+    monkeypatch.setenv("HOME", "fake-docs-value")
+    task_dir = _cli_task(tmp_path / "task")
+    task = TaskSpec("fit", task_dir, "Fit data", {"usage_group": "Core"},
+                    {"host_command": ["{python}", "{task_path}/checker.py"]})
+    helper = tmp_path / "helper"
+    helper.mkdir()
+    (helper / "claude-mcp.json").write_text(json.dumps({"mcpServers": {"docs": {
+        "url": "https://example.org/mcp", "headers": {"Authorization": "Bearer ${HOME}"},
+    }}}), encoding="utf-8")
+    controls = {"tasks": [{"task": task.name, "status": "PASS", "task_digest": task_control_digest(task_dir)}]}
+    monkeypatch.setattr(runner, "check_controls", lambda *args, **kwargs: controls)
+
+    def execute(argv, *, env, **kwargs):
+        assert "--mcp-config" not in argv
+        return process.Completed(tuple(argv), 1, b"", b"authentication failed")
+
+    run = Run([task], [Agent("claude-code", "m")], Route("litellm", None, None), "host", 1, tmp_path / "out",
+              runner=execute, helpers=(Helper("docs", helper),))
+    treated = run.execute()["sessions"][1]
+    assert treated["verdict"] == "INCONCLUSIVE"
+    assert "session environment: HOME" in treated["reason"]
+    assert "fake-docs-value" not in treated["reason"]
+
+
 def test_cli_failed_helper_gate_exits_one_with_the_report(tmp_path, monkeypatch, capsys):
     from dokimi.agent_run import runner
 

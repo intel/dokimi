@@ -97,7 +97,10 @@ class ClaudeCode:
     def launch(self, prompt: str, model: str, config: Path, route: Route) -> tuple[list[str], dict[str, str]]:
         cmd = [*_command("claude"), "-p", "--model", model, "--max-turns", "40", "--output-format", "stream-json",
                "--verbose", "--permission-mode", "bypassPermissions", "--no-session-persistence", "--", prompt]
-        env = {"CLAUDE_CONFIG_DIR": str(config)}
+        return cmd, {"CLAUDE_CONFIG_DIR": str(config), **self.route_env(route)}
+
+    def route_env(self, route: Route) -> dict[str, str]:
+        env: dict[str, str] = {}
         if route.name == "bedrock":
             env["CLAUDE_CODE_USE_BEDROCK"] = "1"
             env.update({k: os.environ[k] for k in (
@@ -111,7 +114,7 @@ class ClaudeCode:
         else:
             env["ANTHROPIC_BASE_URL"] = route.endpoint or "http://localhost:4000"
             env["ANTHROPIC_AUTH_TOKEN"] = route.credential()
-        return cmd, env
+        return env
 
 
 @dataclass
@@ -119,9 +122,7 @@ class Codex:
     trace_format: str = "codex-json"
 
     def launch(self, prompt: str, model: str, config: Path, route: Route) -> tuple[list[str], dict[str, str]]:
-        if route.name == "bedrock" and not route.endpoint:
-            raise Unavailable("Codex on Bedrock requires a Responses-compatible --endpoint")
-        credential = route.credential()
+        route_env = self.route_env(route)
         base = route.endpoint or "http://localhost:4000"
         (config / "config.toml").write_text(
             'model_provider = "dokimi"\napproval_policy = "never"\n'
@@ -131,8 +132,12 @@ class Codex:
         )
         cmd = [*_command("codex"), "exec", "--json", "--ephemeral", "--skip-git-repo-check", "--model", model,
                "--sandbox", "workspace-write", "-c", "sandbox_workspace_write.network_access=true", "--", prompt]
-        env = {"CODEX_HOME": str(config), "DOKIMI_AGENT_ROUTE_KEY": credential}
-        return cmd, env
+        return cmd, {"CODEX_HOME": str(config), **route_env}
+
+    def route_env(self, route: Route) -> dict[str, str]:
+        if route.name == "bedrock" and not route.endpoint:
+            raise Unavailable("Codex on Bedrock requires a Responses-compatible --endpoint")
+        return {"DOKIMI_AGENT_ROUTE_KEY": route.credential()}
 
 
 _BUILTINS: dict[str, type[ClaudeCode] | type[Codex]] = {"claude-code": ClaudeCode, "codex": Codex}
