@@ -276,6 +276,7 @@ def test_strict_run_exits_2_when_a_band_metric_is_none(tmp_path, monkeypatch, ca
 ])
 def test_strict_run_refuses_a_band_that_is_not_finite_and_still_enforces_a_finite_one(
         tmp_path, monkeypatch, capsys, value, code, message):
+    """#1778: a ``.nan`` band exits 2 under ``docs check --strict`` where it used to pass; 0.6 still exits 1."""
     spec = tmp_path / "spec.yaml"
     spec.write_text(_STRICT_BANDS.format(condition="coverage_below").replace("value: 0.5", f"value: {value}"),
                     encoding="utf-8")

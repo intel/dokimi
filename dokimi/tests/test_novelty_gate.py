@@ -361,6 +361,7 @@ _NAN = float("nan")
     pytest.param(0.0, True, "kind paraphrase", id="bool-kind"),
 ])
 def test_a_malformed_rate_that_is_not_a_finite_number_fails_the_check_with_no_value(total, kind, named):
+    """#1778: a malformed rate that is not a finite number fails the check, where a NaN total passed."""
     verdict = evaluate_novelty(_artifact(probes={
         "n_probes": 10, "malformed_rate": total,
         "by_kind": {"paraphrase": {"generated": 10, "rejected": 0, "malformed_rate": kind}},
@@ -371,12 +372,14 @@ def test_a_malformed_rate_that_is_not_a_finite_number_fails_the_check_with_no_va
 
 
 def test_a_nan_total_over_no_kind_rows_fails_the_check():
+    """#1778: the aggregate is tested even when no kind row is."""
     verdict = evaluate_novelty(_artifact(probes={"n_probes": 10, "malformed_rate": _NAN, "by_kind": {}}))
     check = _named(verdict, "probe_wording_fidelity")
     assert (check.passed, check.value, check.measured) == (False, None, True)
 
 
 def test_a_kind_row_with_no_rate_still_reads_as_zero():
+    """#1778: the finiteness test leaves a kind row with no rate reading 0, as before."""
     verdict = evaluate_novelty(_artifact(probes={
         "n_probes": 10, "malformed_rate": 0.1, "by_kind": {"paraphrase": {"generated": 10, "rejected": 1}}}))
     check = _named(verdict, "probe_wording_fidelity")
@@ -385,7 +388,7 @@ def test_a_kind_row_with_no_rate_still_reads_as_zero():
 
 @pytest.mark.parametrize(("total", "kind", "value"), [(0.9, 0.0, 0.9), (_NAN, 0.0, None), (0.0, _NAN, None)])
 def test_the_cell_of_a_novelty_json_with_a_nan_rate_loads_and_holds_no_nan(tmp_path, total, kind, value):
-    """The issue's repro: ``load_artifact`` accepts the NaN (the schema's bounds do not refuse it), then the gate's caller."""
+    """#1778, the issue's repro: ``load_artifact`` accepts the NaN (the schema's bounds do not refuse it), then the gate's caller."""
     fixture = json.loads((Path(__file__).parent / "fixtures" / "artifacts" / "novelty.v1.json").read_text(encoding="utf-8"))
     probes = {"n_probes": 10, "malformed_rate": total,
               "by_kind": {"paraphrase": {"generated": 10, "kept": 10, "rejected": 0, "malformed_rate": kind}}}

@@ -491,11 +491,11 @@ def parse_result(result: Optional[dict[str, Any]]) -> tuple[Optional[float], dic
         # e.g. "verifier timed out after 20.0s", rather than "no rewards.reward"
         metrics["error"] = (f"benchflow: {metrics.get('verifier_error_category') or 'verifier_error'}: "
                             f"{metrics['verifier_error'][:200]}")
-    elif reward is None and scoring is not None:
+    elif reward is None and scoring is not None and not (isinstance(scoring, dict) and scoring.get("status") == "complete"):
         metrics["error"] = "benchflow: scoring incomplete"
     if bad_reward:
         metrics["error"] = bad_reward
-    return reward,{k: v for k, v in metrics.items() if v is not None}
+    return reward, {k: v for k, v in metrics.items() if v is not None}
 
 
 _TIMEOUT_CATEGORIES = frozenset({"timeout", "idle_timeout"})

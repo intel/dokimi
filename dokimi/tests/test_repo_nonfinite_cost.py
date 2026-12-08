@@ -30,7 +30,7 @@ def _result(cost) -> str:
     return json.dumps({**record, **({} if cost is ... else {"total_cost_usd": cost})})
 
 
-@pytest.mark.parametrize("cost", [float("nan"), float("inf"), float("-inf"), 1e999, -10, -0.01, True, "0.5", [1], {}])
+@pytest.mark.parametrize("cost", [float("nan"), float("inf"), float("-inf"), 1e999, -10, -0.01, True, False, "0.5", [1], {}])
 def test_a_cost_that_is_not_a_finite_number_of_0_or_more_is_unknown(cost):
     out = convert("claude-stream-json", _result(cost))
 

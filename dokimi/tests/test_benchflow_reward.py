@@ -60,6 +60,29 @@ def test_parse_result_an_invalid_reward_keeps_the_error_benchflow_reports_beside
     assert m["benchflow_error"] == "ACP error"
 
 
+def test_parse_result_an_out_of_range_reward_message_cuts_a_long_number():
+    """#1778: the message of an out-of-range reward is bounded, as the non-finite one is."""
+    raw = 10 ** 300
+    reward, m = parse_result({**_RESULT, "rewards": {"reward": raw}})
+
+    assert reward is None and m["error"] == _OUT_OF_RANGE + repr(raw)[:50]
+
+
+@pytest.mark.parametrize("rewards", [{}, {"reward": "1.0"}, {"reward": True}])
+def test_parse_result_a_complete_scoring_with_no_usable_reward_is_not_called_incomplete(rewards):
+    """#1778: only a scoring that did not complete is 'scoring incomplete'."""
+    reward, m = parse_result({**_RESULT, "rewards": rewards, "scoring": {"status": "complete"}})
+
+    assert reward is None and "error" not in m
+
+
+@pytest.mark.parametrize("scoring", [{"status": "pending"}, {}, "complete"])
+def test_parse_result_a_scoring_that_is_not_complete_with_no_reward_is_called_incomplete(scoring):
+    reward, m = parse_result({**_RESULT, "rewards": {}, "scoring": scoring})
+
+    assert reward is None and m["error"] == "benchflow: scoring incomplete"
+
+
 def test_parse_result_an_incomplete_scoring_still_says_so_over_an_invalid_reward():
     reward, m = parse_result({**_RESULT, "rewards": {"reward": 7.5}, "scoring": {"status": "pending"}})
 

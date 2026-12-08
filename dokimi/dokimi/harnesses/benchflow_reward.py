@@ -29,5 +29,5 @@ def read_reward(result: dict[str, Any]) -> tuple[Optional[float], Optional[str]]
     if value is None:
         return None, f"benchflow: rewards.reward is not a finite number: {repr(raw)[:50]}"
     if not 0.0 <= value <= 1.0:
-        return None, f"benchflow: rewards.reward is not between 0 and 1: {raw!r}"
+        return None, f"benchflow: rewards.reward is not between 0 and 1: {repr(raw)[:50]}"
     return value, None
