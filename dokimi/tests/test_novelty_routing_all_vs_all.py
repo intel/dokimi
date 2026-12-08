@@ -14,7 +14,7 @@ from dokimi.novelty import cost as novelty_cost
 from dokimi.files import InputError
 from dokimi.cli import build_parser
 from dokimi.novelty.client import LLMClient
-from dokimi.novelty.all_vs_all import all_vs_all, load_queries_by_skill
+from dokimi.novelty.all_vs_all import all_vs_all, load_queries_with_acceptable
 from dokimi.novelty.routing import Candidate, RoutingInputError
 
 PERF = Candidate(name="linux-perf",
@@ -111,7 +111,7 @@ def test_all_vs_all_refuses_a_field_where_it_would_not_measure_selection(field, 
 
 def test_a_queries_file_names_skills_by_object_and_drops_blank_requests(tmp_path):
     path = _write_queries(tmp_path, {"linux-perf": ["  ", "profile it"], "db": [" "]})
-    assert load_queries_by_skill(str(path)) == {"linux-perf": ["profile it"]}
+    assert load_queries_with_acceptable(str(path))[0] == {"linux-perf": ["profile it"]}
 
 
 @pytest.mark.parametrize("payload", ['["a list"]', '{"linux-perf": "one string"}',
@@ -120,7 +120,7 @@ def test_a_queries_file_that_is_not_an_object_of_string_lists_is_refused(tmp_pat
     path = tmp_path / "q.json"
     path.write_text(payload, encoding="utf-8")
     with pytest.raises(RoutingInputError):
-        load_queries_by_skill(str(path))
+        load_queries_with_acceptable(str(path))
 
 
 def _recursion_on_load(monkeypatch):
@@ -135,7 +135,7 @@ def test_a_queries_file_nested_too_deeply_is_refused_by_name(tmp_path, monkeypat
     path.write_text('{"linux-perf": []}', encoding="utf-8")
     _recursion_on_load(monkeypatch)
     with pytest.raises(RoutingInputError, match="nested too deeply"):
-        load_queries_by_skill(str(path))
+        load_queries_with_acceptable(str(path))
 
 
 def test_a_queries_file_nested_too_deeply_exits_with_a_message(tmp_path, monkeypatch):
@@ -591,7 +591,7 @@ def test_a_skill_named_twice_in_the_queries_file_is_refused(tmp_path):
     path = tmp_path / "q.json"
     path.write_text('{"a": ["profile"], "a": ["slow"]}', encoding="utf-8")
     with pytest.raises(RoutingInputError, match="skill 'a' appears more than once"):
-        load_queries_by_skill(str(path))
+        load_queries_with_acceptable(str(path))
 
 
 def test_the_not_in_the_field_error_names_the_disable_flag_and_its_override():

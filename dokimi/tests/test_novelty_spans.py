@@ -732,3 +732,93 @@ def test_a_single_hyphen_under_a_paragraph_line_is_a_level_two_setext_heading():
     spans = segment("Setup\n-\n\nNever delete the database.\n")
     assert [s.kind for s in spans] == ["heading", "sentence"]
     assert spans[1].heading_path == ("Setup",)
+
+
+def _kinds(text):
+    return [(s.kind, s.text) for s in segment(text)]
+
+
+def test_a_fence_in_a_block_quote_is_one_code_span_with_exact_offsets():
+    """#1672: the quoted fence is code, markers included, and the text after the quote is its own sentence."""
+    text = "> ```sh\n> make test\n> ```\n\nAfter the quote.\n"
+    spans = segment(text)
+    assert [(s.kind, s.text) for s in spans] == [("code", "> ```sh\n> make test\n> ```"), ("sentence", "After the quote.")]
+    assert [(s.start, s.end) for s in spans] == [(0, text.index("\n\nAfter")), (text.index("After"), len(text) - 1)]
+    assert all(text[s.start:s.end] == s.text for s in spans)
+
+
+def test_a_quoted_fence_never_dangles_and_ends_with_its_quote():
+    text = "> ```\n> code\n\nAfter.\n"
+    assert _kinds(text) == [("code", "> ```\n> code"), ("sentence", "After.")]
+    assert dangling_fence(text) is None
+    assert dangling_fence("> ```\n> code\n") is None
+    assert dangling_fence("```\ncode\n") == "```"
+
+
+def test_a_nested_quoted_fence_ends_at_a_line_of_a_lower_depth():
+    assert _kinds("> > ```\n> > x\n> y\n") == [("code", "> > ```\n> > x"), ("sentence", "> y")]
+
+
+def test_a_bare_marker_line_stays_in_a_quoted_fence():
+    assert _kinds("> ```\n>\n> x\n> ```\n") == [("code", "> ```\n>\n> x\n> ```")]
+
+
+def test_a_quoted_fence_closes_by_the_rule_of_a_top_level_one():
+    assert _kinds("> ~~~\n> a\n> ~~~~\n\nAfter.\n") == [("code", "> ~~~\n> a\n> ~~~~"), ("sentence", "After.")]
+    assert _kinds("> ````\n> ```\n> x\n> ````\n") == [("code", "> ````\n> ```\n> x\n> ````")]
+
+
+def test_a_quoted_fence_with_no_content_closes_on_the_next_line():
+    assert _kinds("> ```\n> ```\n> After.\n") == [("code", "> ```\n> ```"), ("sentence", "> After.")]
+
+
+def test_a_quoted_fence_closes_on_its_closing_line_and_the_quote_goes_on():
+    assert _kinds("> ```\n> x\n> ```\n> After.\n") == [("code", "> ```\n> x\n> ```"), ("sentence", "> After.")]
+
+
+def test_a_quoted_fence_after_a_paragraph_line_is_its_own_span():
+    assert _kinds("Intro:\n> ```\n> code\n> ```\n") == [("sentence", "Intro:"), ("code", "> ```\n> code\n> ```")]
+
+
+def test_a_quoted_line_with_a_backtick_in_the_info_string_is_a_sentence():
+    assert _kinds("> ``` not a fence ``` text\n") == [("sentence", "> ``` not a fence ``` text")]
+
+
+def test_a_quoted_run_indented_four_columns_opens_no_fence():
+    assert [s.kind for s in segment(">     ~~~sh\n>     example\n>\n> Never run it.\n")] == ["sentence"]
+    assert dangling_fence(">     ```\n> x\n") is None
+
+
+def test_a_quoted_run_indented_four_columns_does_not_close_a_fence():
+    assert _kinds("> ```\n> x\n>     ```\n> y\n> ```\n> After.\n") == [
+        ("code", "> ```\n> x\n>     ```\n> y\n> ```"), ("sentence", "> After.")]
+
+
+def test_a_quoted_run_indented_three_columns_still_opens_and_closes():
+    assert _kinds(">    ```\n> x\n>    ```\n> After.\n") == [("code", ">    ```\n> x\n>    ```"), ("sentence", "> After.")]
+
+
+def test_spaces_then_a_tab_after_the_marker_count_to_a_tab_stop_so_the_run_opens_no_fence():
+    assert "code" not in [s.kind for s in segment(">    \t~~~sh\n>    \texample\n>\n> Never delete the database.\n")]
+
+
+def test_spaces_then_a_tab_after_the_marker_count_to_a_tab_stop_so_the_run_closes_no_fence():
+    assert _kinds("> ```\n> x\n>   \t```\n> y\n> ```\n> After.\n") == [
+        ("code", "> ```\n> x\n>   \t```\n> y\n> ```"), ("sentence", "> After.")]
+
+
+def test_a_tab_after_the_marker_short_of_four_columns_still_opens_and_closes():
+    assert _kinds("> \t```\n> x\n> \t```\n> After.\n") == [("code", "> \t```\n> x\n> \t```"), ("sentence", "> After.")]
+
+
+def test_a_tab_before_the_marker_is_no_quote_so_the_rule_after_it_stays_prose():
+    assert "code" not in [s.kind for s in segment("Intro text here.\n\t> ```sh\n\t> Never delete the database.\n")]
+
+
+def test_a_quote_with_no_fence_is_read_as_before():
+    assert _kinds("> A note. Do not run it.\n> More text.\n") == [
+        ("sentence", "> A note."), ("sentence", "Do not run it.\n> More text.")]
+
+
+def test_a_top_level_fence_that_holds_quote_lines_is_one_code_span():
+    assert _kinds("```\n> x\n> y\n```\n") == [("code", "```\n> x\n> y\n```")]

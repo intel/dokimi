@@ -11,12 +11,14 @@ key has the meaning the proposal gives it. The schema is ``dokimi/schemas/cli_ou
 from __future__ import annotations
 
 import json
+from argparse import Namespace
 from typing import TYPE_CHECKING, Any
 
 from dokimi._version import __version__
 from dokimi import artifacts
 from dokimi.artifacts import SCHEMA_DIR
 from dokimi.dokimi_commit import dokimi_commit
+from dokimi.exit_codes import EXIT_INFRA, EXIT_USAGE
 from dokimi.files import InputError
 
 if TYPE_CHECKING:
@@ -26,7 +28,12 @@ SCHEMA_VERSION = "cli_output.v1"
 STATUSES = ("complete", "partial", "budget_stopped", "cancelled", "failed")
 ERROR_CODES = ("moved", "input", "no_credentials", "infra")
 #: The exit code of each error code, as §2.6 gives them. ``moved`` and ``input`` are exit 2.
-EXIT_OF_ERROR = {"moved": 2, "input": 2, "no_credentials": 2, "infra": 5}
+EXIT_OF_ERROR = {
+    "moved": EXIT_USAGE,
+    "input": EXIT_USAGE,
+    "no_credentials": EXIT_USAGE,
+    "infra": EXIT_INFRA,
+}
 
 
 def _zero_cost() -> dict[str, Any]:
@@ -159,6 +166,16 @@ def write_failure_document(kind: str, exc: BaseException, cost: dict[str, Any], 
 def free_step(argv: list[str], why: str) -> dict[str, Any]:
     """One ``next`` entry for a command that costs nothing to run: ``spends`` false, ``est_usd`` 0 (#941)."""
     return {"argv": argv, "why": why, "spends": False, "est_usd": 0, "kind": "sequence"}
+
+
+def input_help_steps(help_argv: list[str] | None) -> list[dict[str, Any]]:
+    """The free help step of an input error: the leaf's ``--help`` names what it accepts (#94 F2)."""
+    return [free_step(help_argv, "Show the arguments and inputs this command accepts.")] if help_argv else []
+
+
+def input_help_argv(args: Namespace) -> list[str] | None:
+    """Read the configured leaf help command after argument parsing."""
+    return getattr(args, "_leaf_help_argv", None)
 
 
 def error_object(code: str, message: str, *, field: str | None = None) -> dict[str, Any]:

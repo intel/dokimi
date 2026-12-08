@@ -18,15 +18,15 @@ from tests.growth_timing import GROWTH_LIMIT, growth
 
 
 def _resolve_raises_on_loop() -> bool:
-    """Whether this interpreter's `Path.resolve()` raises RuntimeError on a symlink loop.
+    """Whether this interpreter's `Path.glob` raises RuntimeError under a directory that links to itself.
 
-    3.13 stopped raising, and so did later 3.11 and 3.12 patch releases, so the version alone is not the answer; the probe replaces the version check.
+    It is the call `select_docs` makes first, and what the test below depends on; `resolve()` raises on more releases than `glob` does, so probing it marks a passing test as an expected failure.
     """
     with tempfile.TemporaryDirectory() as tmp:
-        loop = Path(tmp) / "loop"
+        loop = Path(tmp) / "docs"
         loop.symlink_to(loop)
         try:
-            loop.resolve()
+            list(Path(tmp).glob("docs/**/*.md"))
         except RuntimeError:
             return True
         return False
@@ -42,7 +42,7 @@ def _mark_xfail_where_resolve_raises(request):
             pytest.mark.xfail(
                 raises=RuntimeError,
                 strict=True,
-                reason="Path.resolve() raises RuntimeError on a symlink loop on some Python releases; select_docs is not changed here",
+                reason="Path.glob raises RuntimeError under a self-linking directory on some Python releases; select_docs is not changed here",
             )
         )
 
@@ -65,12 +65,12 @@ def test_the_xfail_is_applied_only_where_resolve_raises(monkeypatch):
     def loop(self, *args, **kwargs):
         raise RuntimeError("Symlink loop")
 
-    monkeypatch.setattr(Path, "resolve", loop)
+    monkeypatch.setattr(Path, "glob", loop)
     request = _Request()
     _mark_xfail_where_resolve_raises(request)
     assert [m.name for m in request.markers] == ["xfail"]
     assert request.markers[0].kwargs["strict"] is True
-    monkeypatch.setattr(Path, "resolve", lambda self, *args, **kwargs: self)
+    monkeypatch.setattr(Path, "glob", lambda self, *args, **kwargs: iter(()))
     request = _Request()
     _mark_xfail_where_resolve_raises(request)
     assert request.markers == []
@@ -87,7 +87,7 @@ def test_a_platform_without_symlinks_skips_the_symlink_test(monkeypatch):
 
 @pytest.mark.usefixtures("xfail_where_resolve_raises")
 def test_select_docs_of_a_docs_link_to_itself_is_a_selection_error(tmp_path):
-    """`docs` a symlink to itself: the min_docs refusal is a ValueError, not a RuntimeError from `resolve()`."""
+    """`docs` a symlink to itself: the min_docs refusal is a ValueError, not a RuntimeError from `glob()`."""
     (tmp_path / "docs").symlink_to(tmp_path / "docs")
     with pytest.raises(ValueError, match="min_docs"):
         select_docs(tmp_path, {"include": ["docs/**/*.md"], "exclude": [], "min_docs": 1})

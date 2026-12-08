@@ -43,6 +43,7 @@ from typing import Any
 
 from dokimi import process
 from dokimi.console import tolerate_console_encoding
+from dokimi.exit_codes import EXIT_FAILURE, EXIT_USAGE
 from dokimi.process_io import exact_path_text, path_text
 
 SCHEMA_DIR = Path(__file__).resolve().parent / "schemas"
@@ -469,7 +470,7 @@ def main(argv: list[str] | None = None) -> int:
         no_base_schemas = not results and not _base_has_schemas(args.base)
     except GitError as exc:
         print(f"cannot diff against {args.base}: {exc}", file=sys.stderr)
-        return 2
+        return EXIT_USAGE
     n_breaking = 0
     if no_base_schemas and any(SCHEMA_DIR.glob("*.json")):
         print(f"WARNING  - no schemas found at {args.base} to compare against: nothing was "
@@ -486,7 +487,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"\n{n_breaking} breaking change(s) to existing schema versions. Add "
               "<kind>.v<N+1>.json instead of editing a version in place (see this "
               "module's docstring).", file=sys.stderr)
-        return 1
+        return EXIT_FAILURE
     if any(d.warnings for d in results.values()):
         print("\nWarnings are narrowings no known artifact hits. If some producer does write "
               "such a key, it is a new version.")

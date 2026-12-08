@@ -12,6 +12,7 @@ from pathlib import Path
 from dokimi.cli_model_ref import add_model_flag
 from dokimi import cli_flags
 from dokimi.eval.judge_sampling import check_judge_sampling
+from dokimi.exit_codes import EXIT_FAILURE
 from dokimi.llm import CALLER_CHOICES
 from dokimi.llm_cli import SamplingError
 from dokimi.model_names import check_bedrock_model
@@ -31,7 +32,7 @@ def cmd_evaluate(args: argparse.Namespace) -> None:
     """Run full evaluation pipeline (orchestrator)."""
     from dokimi.commands.arms import pipeline_checkpoint
     from dokimi.mcp.factory import require_local_doc_source
-    from dokimi.orchestrator import EvaluationPipeline
+    from dokimi.orchestrator import EvaluationPipeline, EvaluationSettings
 
     if not getattr(args, "repo", None) and not getattr(args, "description", None):
         raise InputError("either --repo or --description must be provided.")
@@ -65,7 +66,7 @@ def cmd_evaluate(args: argparse.Namespace) -> None:
     require_local_doc_source(getattr(args, "doc_source", "context7"))
     # Create pipeline; it checks --questions and creates the output directories
     try:
-        pipeline = EvaluationPipeline(
+        pipeline = EvaluationPipeline(settings=EvaluationSettings(
             product=args.product,
             repo=getattr(args, "repo", None),
             description=getattr(args, "description", None),
@@ -87,7 +88,7 @@ def cmd_evaluate(args: argparse.Namespace) -> None:
             doc_source=getattr(args, "doc_source", "context7"),
             context7_id=getattr(args, "context7_id", None),
             checkpoint=pipeline_checkpoint,  # the answered questions, until the answers file is saved (#1004)
-        )
+        ))
     except OSError as exc:  # a missing --questions file, an unusable --out-dir
         raise InputError(str(exc)) from exc
 
@@ -122,7 +123,7 @@ def cmd_evaluate(args: argparse.Namespace) -> None:
         print(f"\n❌ Pipeline failed: {e}", file=sys.stderr)
         import traceback
         traceback.print_exc()
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
 
 
 def register(sub, positive_int) -> None:

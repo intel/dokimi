@@ -143,7 +143,7 @@ class ViewSkillTool(Tool):
         root = self.skill.path.parent.resolve()
         target = (root / file).resolve()
         # Keep reads inside the skill directory even if the model invents a path.
-        if root not in target.parents:
+        if root not in target.parents or target.is_relative_to(root / ".git"):
             return f"(file '{file}' is outside the skill directory)"
         if not target.is_file() or target.suffix != ".md":
             return f"(file '{file}' not found or not a .md file)"

@@ -31,6 +31,7 @@ from dokimi.repos.events import convert
 from dokimi.repos.transcript import OUTPUT_KEEP, OUTPUT_LIMIT, clip_output
 from dokimi.repos.harness_profile import ProfileError, load_profile, parse_profile
 from tests.pid_state import describe, wait_until_gone
+from tests.test_process import _fire_timeout_once_written, _gone_soon
 from tests.waiting import poll_until
 from dokimi.repos.reach import (
     ReachError,
@@ -70,8 +71,10 @@ if mode == "line_then_hang":  # some trace, then nothing until it is killed
     time.sleep(30)
 if mode in ("hang", "orphan"):  # a helper holding stdout, which killing the harness alone leaves running
     import subprocess, time
-    marker = str(Path(__file__).with_name("grandchild-alive"))
-    subprocess.Popen([sys.executable, "-c", "import sys, time; time.sleep(3); open(sys.argv[1], 'w')", marker])
+    helper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    pid_file = Path(__file__).with_name("grandchild.pid")
+    pid_file.with_suffix(".tmp").write_text(str(helper.pid))
+    os.replace(pid_file.with_suffix(".tmp"), pid_file)
     time.sleep(30 if mode == "hang" else 0)
     sys.exit(0)
 if mode == "linger":  # a harness and its helper, both running until someone kills them
@@ -641,12 +644,16 @@ def test_an_answer_with_a_failed_exit_or_an_error_result_is_not_scored(tmp_path,
                                          # exited at once: its helper is killed then, not at the timeout
                                          ("orphan", "exit 0 (no answer)")])
 def test_reach_timeout_kills_the_harness_process_tree(tmp_path, monkeypatch, mode, error):
+    if mode == "hang":  # the harness's timeout fires once it has written the helper's pid, not before
+        _fire_timeout_once_written(monkeypatch, tmp_path / "grandchild.pid", argv_has="-p")
     start = time.monotonic()
-    payload = _reach(tmp_path, monkeypatch, mode=mode, kinds=("root",), timeout_s=1)
+    # orphan: a slow start must not reach the timeout; a helper killed only at it fails both checks below
+    payload = _reach(tmp_path, monkeypatch, mode=mode, kinds=("root",), timeout_s=1 if mode == "hang" else 9)
     assert time.monotonic() - start < 10
     assert payload["scenarios"][0]["error"].startswith(error)
-    time.sleep(3)  # timing-ok: an absence has no event to wait for; the helper would have written its marker by now
-    assert not (tmp_path / "grandchild-alive").exists()
+    helper = int((tmp_path / "grandchild.pid").read_text())
+    # not wait_until_gone: its os.kill(pid, 0) terminates a live process on Windows, where this test runs too
+    assert _gone_soon(helper, 10), helper if sys.platform == "win32" else describe(helper)
     assert not list((tmp_path / "work").iterdir())
 
 

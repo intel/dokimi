@@ -144,6 +144,7 @@ class PluginWrappedTreatment(Treatment):
         self.inner = inner
         self.plugins = list(plugins)
         self.name = inner.name
+        self.offers_tools = inner.offers_tools
         self.plugin_set = plugin_set_metadata(self.plugins)
 
     def prepare(self, question_text, library_name, library_id=None) -> AgentConfig:

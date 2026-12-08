@@ -23,6 +23,7 @@ from dokimi import records
 from dokimi.artifacts import ENVELOPE_KEYS
 from dokimi.commands._output import exit_on_unwritable
 from dokimi.eval.judge_context import PROTOCOL_MIXED
+from dokimi.exit_codes import EXIT_FAILURE
 from dokimi.files import InputError
 
 
@@ -275,7 +276,7 @@ def cmd_eval_headroom(args: argparse.Namespace) -> None:
                 save_artifact("headroom", result, args.output)
         except ArtifactValidationError as e:  # a payload the schema refuses is an internal failure: exit 1
             print(f"Error: {e}", file=sys.stderr)
-            sys.exit(1)
+            sys.exit(EXIT_FAILURE)
         print(f"Wrote headroom artifact to {args.output}")
 
 

@@ -282,4 +282,4 @@ def register_eval(eval_sub) -> None:
     p.add_argument("--json", action="store_true",
                    help="Print cli_output.v1 on stdout (the skill_coverage.v1 map under data; the estimate under "
                         "a dry run or a refusal)")
-    p.set_defaults(func=cmd_eval_skill_coverage, emits_cli_output=True, cli_kind="eval skill-coverage", input_help_next=True)
+    p.set_defaults(func=cmd_eval_skill_coverage, emits_cli_output=True, cli_kind="eval skill-coverage")

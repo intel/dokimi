@@ -100,7 +100,8 @@ behaviour are different things. It stands up a workspace holding the repo's
 guidance files at their real paths, plants a head and a tail token in each, and
 asks the agent which tokens it can see — so a file comes back `loaded`,
 `truncated` (only one token: it was cut), `fetched` (seen only after the agent
-opened it), `not_loaded`, or `error` (the scenario gave no usable answer).
+opened it), `held` (an `@` import from outside the working directory awaiting
+the harness's one-time approval), `not_loaded`, or `error` (the scenario gave no usable answer).
 Guidance nobody reads cannot help anyone, which makes this the cheapest check
 to run first.
 [repo-evaluation-contract.md](repo-evaluation-contract.md) is the interface a
