@@ -20,7 +20,7 @@ LARGE_INSTRUCTION_BYTES = 200_000  # a file this big costs a session a large sha
 AGENTS_MD = ("codex", "github-copilot", "cursor", "windsurf", "cline", "generic")
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True)  # mutation-ok[flip-bool]: nothing assigns to a Rule; frozen only guards the table against edits
 class Rule:
     match: Callable[[str], bool]
     harnesses: tuple[str, ...]
