@@ -15,13 +15,13 @@ from __future__ import annotations
 
 import logging
 import math
-import statistics
 import time
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from dokimi.measure import as_float
 from dokimi.metrics.usage import to_record
 from dokimi.eval.ask_outcome import ASK_JUDGE_PROMPT_SHA256
+from dokimi.eval.stats import mean_in_range
 from dokimi.records import ASK, Answer, RecordLike
 from dokimi.records import record as as_record
 from dokimi.records import records as as_records
@@ -80,14 +80,6 @@ def question_deltas(scores: Mapping[str, Any], baseline_arm: str) -> Tuple[Dict[
         else:
             errors[arm_name] = "the difference of the scores leaves the float range"
     return deltas, errors
-
-
-def mean_in_range(values: Sequence[float]) -> float:
-    """``sum(values) / len(values)``, averaging exactly (``statistics.mean``) when the sum of finite values leaves the float range."""
-    mean = sum(values) / len(values)
-    if math.isfinite(mean) or not all(math.isfinite(v) for v in values):
-        return mean
-    return statistics.mean(values)
 
 
 def summarize_agentic_usage(records: Iterable[RecordLike]) -> Dict[str, Any]:

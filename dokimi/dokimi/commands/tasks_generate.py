@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING
 
 from dokimi import cli_flags
 from dokimi.cli_types import non_negative_int
+from dokimi.exit_codes import EXIT_FAILURE
 from dokimi.files import InputError
 
 if TYPE_CHECKING:
@@ -117,7 +118,7 @@ def _generate_graph(args: argparse.Namespace) -> None:
             write(p, opts, {"tool": index.tool, "sha256": _sha256(args.index)})
         except OSError as exc:
             print(f"✗ cannot write the tasks to {args.out}: {exc}", file=sys.stderr)
-            sys.exit(1)
+            sys.exit(EXIT_FAILURE)
     for o in p.outcomes:
         c = o.candidate
         if o.status == "kept":  # what is on disk may come from another revision: say nothing about its gold
@@ -131,7 +132,7 @@ def _generate_graph(args: argparse.Namespace) -> None:
     print(f"{n['written']} task(s) {verb}, {n['kept']} kept; in {opts.out}")
     if not p.outcomes:
         print("✗ no target of the index has a gold list of the allowed size", file=sys.stderr)
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
 
 
 def _generate_history(args: argparse.Namespace) -> None:
@@ -178,7 +179,7 @@ def _generate_history(args: argparse.Namespace) -> None:
         outcomes = build_all(h, manifest, commits, opts, dry_run=args.dry_run)
     except run_errors() as exc:
         print(f"✗ {exc}", file=sys.stderr)
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
     print(f"{len(commits)} of {n_read} first-parent commit(s) of {tree.label} have a subject --subject matches"
           + (f"; {n_merges} merge commit(s) left out" if n_merges else ""))
     for o in outcomes:
@@ -194,7 +195,7 @@ def _generate_history(args: argparse.Namespace) -> None:
           f"skipped; in {opts.out}")
     if not done and not n["kept"]:
         print("✗ no commit gave a task", file=sys.stderr)
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
 
 
 def _print_coverage(p: Plan) -> None:

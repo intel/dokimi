@@ -13,11 +13,10 @@ from pathlib import Path
 import pytest
 import yaml
 
-from dokimi.cli import build_parser
 from dokimi.repos.source import RepoSource, open_source
 from dokimi.repos.suite import SuiteError, load_suite, parse_suite, resolve_suite
 from dokimi.files import InputError
-from repo_eval_fixture import PROFILE, FakeRunner, fake_harness, git, make_repo, write
+from repo_eval_fixture import PROFILE, FakeRunner, cli_parser, fake_harness, git, make_repo, write
 from test_repo_host import AMD_CPUINFO, HostRunner, _probe_out
 from test_repo_host import _check as _host_check
 from test_repo_host import _repo as _race_repo
@@ -167,7 +166,7 @@ def run(tmp_path, monkeypatch):
         argv = ["repo", "run", f"{root}@HEAD", "--manifest", ".agent-eval/repo-eval.yaml", "--harness",
                 str(profile), "--bin", str(exe), "--model", "m-1", "--name", "b1", "--out", str(state["out"]),
                 "--cache-root", str(state["out"] / "caches"), "--agent-network", "host", *extra]
-        args = build_parser().parse_args(argv)
+        args = cli_parser().parse_args(argv)
         args.func(args)
 
     state["invoke"] = invoke
@@ -352,7 +351,7 @@ def _check(tmp: Path, monkeypatch, suite: dict, *extra: str, tasks: dict | None 
     _commit_suite(root, base_of_fix, suite)
     monkeypatch.setattr("dokimi.repos.container.DockerRunner", lambda *a, **k: FakeRunner())
     out = tmp / "check-out"
-    args = build_parser().parse_args(["eval", "check", f"{root}@HEAD", "--out-dir", str(out), "--cache-root",
+    args = cli_parser().parse_args(["eval", "check", f"{root}@HEAD", "--out-dir", str(out), "--cache-root",
                                       str(out / "caches"), "--suite", ".agent-eval/suite.yaml", *extra])
     code = 0
     try:
@@ -463,7 +462,7 @@ def test_an_empty_suite_path_is_refused_by_self_check_too(tmp_path, monkeypatch,
     root, _ = make_repo(tmp_path)
     monkeypatch.setattr("dokimi.repos.container.DockerRunner", lambda *a, **k: FakeRunner())
     out = tmp_path / "check-out"
-    args = build_parser().parse_args(["eval", "check", f"{root}@HEAD", "--out-dir", str(out), "--cache-root",
+    args = cli_parser().parse_args(["eval", "check", f"{root}@HEAD", "--out-dir", str(out), "--cache-root",
                                       str(out / "caches"), "--suite", "", "--task", "review_add"])
     with pytest.raises(SystemExit) as exc:
         args.func(args)

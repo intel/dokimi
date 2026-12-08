@@ -162,7 +162,8 @@ def _check_step(ctx: EvalContext, task: Task, rd: Path, kind: str, run_it: bool,
                 return
         res[kind] = outcome(task, rd, run_entry(ctx, "grade", task, rd, net, container_name(rd.name, "grade")))
     except (PrepError, ContainerError) as exc:
-        res["problems"].append(f"{kind}: {exc}")
+        detail = "\n".join([str(exc), *getattr(exc, "__notes__", [])])
+        res["problems"].append(f"{kind}: {detail}")
         return
     res["problems"] += _verdict_problems(task, kind, res[kind], rd)
 

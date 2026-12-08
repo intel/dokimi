@@ -1,0 +1,12 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+# The direct dependencies of the guidance-only path (`eval check --schema-only`, the
+# history probe, `repo scan`, `report summary`), compiled with hashes into
+# requirements-core.lock.txt, constrained to requirements.lock.txt. The same ranges as
+# requirements.txt. actions/setup installs it for `deps: core`.
+PyYAML>=6.0.1,<7
+jsonschema>=4.20,<5
+# The reference `regex` check runs with a timeout, which `re` lacks.
+regex>=2024.11.6
+markdown-it-py>=4.2,<5

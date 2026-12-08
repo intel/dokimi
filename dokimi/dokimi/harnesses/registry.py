@@ -71,6 +71,17 @@ def create_harness(harness: str, *, command_template: str | None = None,
 
 # The docker-* ids that solve (or skip solving) with no LLM: their mode is the id's suffix.
 _DOCKER_SOLVE_MODES = {"docker-oracle": "oracle", "docker-null": "null"}
+_DOCKER_PROBE_LOCATIONS = {"docker-probe-host": "host", "docker-probe": "container"}
+
+
+def is_model_free(harness: str) -> bool:
+    """Whether the built-in harness runs without an LLM."""
+    family, _, agent = harness.partition(":")
+    if harness in _DOCKER_SOLVE_MODES or family in _DOCKER_PROBE_LOCATIONS:
+        return True
+    if family == "terminal-bench":
+        return agent == "oracle"
+    return family in ("benchflow", "benchflow-skill") and agent.partition(":")[0] == "oracle"
 
 
 def _create(harness: str, command_template: str | None):
@@ -90,7 +101,7 @@ def _create(harness: str, command_template: str | None):
                 return DockerSolverHarness(harness_id=harness, mode="claude",
                                            skill_path=_skill_arg(harness, f"{prefix}-{arm}"),
                                            agent_location=location, skill_notice=notice)
-    for name, location in (("docker-probe-host", "host"), ("docker-probe", "container")):
+    for name, location in _DOCKER_PROBE_LOCATIONS.items():
         if harness == name:
             return DockerSolverHarness(harness_id=harness, mode="probe", agent_location=location)
         if harness.startswith(f"{name}:"):

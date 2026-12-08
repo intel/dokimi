@@ -5,10 +5,10 @@
 
 This is the registry of issue #94 §2.4 (stage F1a). A leaf adds a registry flag with ``add``;
 ``FLAG_MOVES`` tombstones the old spellings of a concept that moved (F1b, one concept per PR).
-The contract test in ``tests/test_cli_flags.py`` runs in ratchet mode: a
-spelling that is neither canonical here nor on ``tests/data/cli_flags_allowlist.txt``
-fails the build, and so does a banned synonym whose concept has a canonical spelling,
-unless that spelling is on the allowlist. The same test also compares every use of a canonical
+The contract test in ``tests/test_cli_flags.py`` runs in strict mode (F1c): a banned synonym
+fails the build unless it is a ``FLAG_MOVES`` tombstone or has a reason row in
+``tests/data/cli_flags_allowlist.txt``, and a local flag ending in a stem the registry owns
+fails unless it has one. The same test also compares every use of a canonical
 spelling with its registry row: switch or value (``kind``), metavar (``value``), choices and
 type (``int``, ``float`` and ``usd`` rows). ``meaning_clashes`` in ``tests/test_cli_flags.py`` says what is compared; a
 flag's repeatability is not compared.
@@ -220,6 +220,11 @@ CONCEPTS: tuple[Concept, ...] = (
         help="estimate without spending",
         canonical=(Flag("--dry-run", kind="flag", meaning="estimate, make no paid call"),),
         banned=("--estimate-only", "--work-dry-run"),
+    ),
+    Concept(
+        name="checkpoint",
+        help="resume an interrupted run from a checkpoint",
+        canonical=(Flag("--resume-from", "FILE", "path"),),
     ),
     Concept(
         name="tokens",

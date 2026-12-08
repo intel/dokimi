@@ -2,13 +2,13 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/intel/dokimi/schemas/repo_manifest.v1.json",
   "title": "Repository evaluation manifest v1",
-  "description": "repo-eval.yaml: what a scanned repository provides so dokimi can evaluate it (docs/repo-evaluation-contract.md §2). This is an input the repository owns, not an artifact the framework writes, so it carries `schema` rather than `schema_version`. eval_dir, tasks and entry_points come together or not at all (dependentRequired here; dokimi/repos/manifest.py says so in friendlier words); without them the manifest is guidance-only, enough for `repo scan` and `repo reach` but not for running tasks. Paths are relative to the repository root; semantic rules (placeholders, path containment) are checked in dokimi/repos/manifest.py.",
+  "description": "repo-eval.yaml: what a scanned repository provides so dokimi can evaluate it (docs/repo-evaluation-contract.md §2). This is an input the repository owns, not an artifact the framework writes, so it carries `schema` rather than `schema_version`. eval_dir and tasks come together or not at all, and entry_points needs both (dependentRequired here; dokimi/repos/manifest.py says so in friendlier words); entry_points may be omitted when every task uses a built-in dokimi: grader other than dokimi:hidden_tests, which needs entry_points.test; without them the manifest is guidance-only, enough for `repo scan` and `repo reach` but not for running tasks. Paths are relative to the repository root; semantic rules (placeholders, path containment) are checked in dokimi/repos/manifest.py.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema", "id", "guidance"],
   "dependentRequired": {
-    "eval_dir": ["tasks", "entry_points"],
-    "tasks": ["eval_dir", "entry_points"],
+    "eval_dir": ["tasks"],
+    "tasks": ["eval_dir"],
     "entry_points": ["eval_dir", "tasks"],
     "image": ["eval_dir"],
     "explore_tasks": ["eval_dir"]
@@ -83,7 +83,7 @@
       "additionalProperties": {"type": "array", "items": {"type": "string", "minLength": 1}}
     },
     "label_host": {
-      "description": "Run a task whose host requirements this host misses, and record what was met (docs/repo-evaluation-contract.md §2, §4.3). `repo run --label-host` / `--no-label-host` overrides it. Needs eval_dir, tasks and entry_points.",
+      "description": "Run a task whose host requirements this host misses, and record what was met (docs/repo-evaluation-contract.md §2, §4.3). `repo run --label-host` / `--no-label-host` overrides it. Needs eval_dir and tasks.",
       "type": "boolean"
     },
     "process_metrics": {
