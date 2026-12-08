@@ -22,10 +22,6 @@ catalog list | --registry | empty | exit 0
 eval inspect | path | not-a-directory | exit 0, nothing on stderr
 eval inspect | path | unreadable | exit 0, nothing on stderr
 eval judge wording | --answers | json-list | exit 5 with a traceback (NoUsablePairs)
-eval native-import | log | missing | exit 5 with a traceback (FileNotFoundError)
-eval native-import | log | directory | exit 5 with a traceback (IsADirectoryError)
-eval native-import | log | unreadable | exit 5 with a traceback (PermissionError)
-eval native-import | log | dangling-link | exit 5 with a traceback (FileNotFoundError)
 eval tasks list | --tasks-root | unreadable | exit 5 with a traceback (PermissionError)
 explore run | --out-md | directory | exit 2 but leaves a results directory behind in the working directory
 explore run | --out-md | unwritable-parent | exit 2 but leaves a results directory behind in the working directory

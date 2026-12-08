@@ -11,6 +11,7 @@ time (not only in CI/Make) and resolves the document set from the spec's
 
 from __future__ import annotations
 
+import errno
 import fnmatch
 import itertools
 import os
@@ -187,6 +188,74 @@ def _symlink_note(root: Path, include: list[str], exclude: list[str], escaped: l
     return (" " + "; ".join(notes) + ".") if notes else ""
 
 
+def _walk_matches(root: Path, pattern: str) -> list[Path]:
+    """Walk a pattern and raise for any in-root directory it has to list and cannot (#1383).
+
+    The walk also finds literal names in searchable directories that older ``Path.glob`` versions try to list,
+    and keeps visiting siblings after an inaccessible symlink (#1757). Excludes are applied to resolved file names
+    later, since an unlistable directory could hold a link to a document the excludes keep.
+    """
+    root_resolved = root.resolve()
+    matches: list[Path] = []
+    seen: set[tuple[Path, tuple[str, ...]]] = set()
+
+    def walk(directory: Path, parts: tuple[str, ...]) -> None:
+        try:
+            real = directory.resolve()
+        except (RuntimeError, OSError):  # a loop of links leads nowhere
+            return
+        lists = any(c in parts[0] for c in "*?[")  # a name is only looked up
+        # mutation-ok[drop-clause]: ``seen`` only keeps ``**/**`` from walking a directory twice
+        if (lists and not real.is_relative_to(root_resolved)) or (directory, parts) in seen:
+            return
+        seen.add((directory, parts))  # mutation-ok[delete-statement]: see above
+        for child, remaining in _next_steps(directory, parts):
+            if remaining:
+                walk(child, remaining)
+            else:
+                matches.append(child)
+
+    walk(root, Path(pattern).parts)
+    return [] if pattern.endswith(("/", os.sep)) else matches
+
+
+def _next_steps(directory: Path, parts: tuple[str, ...]) -> list[tuple[Path, tuple[str, ...]]]:
+    """Where ``Path.glob`` goes from ``directory`` with ``parts``: a name is entered, a wildcard lists, ``**`` skips links."""
+    head, rest = parts[0], parts[1:]
+    if not any(c in head for c in "*?["):
+        return [(directory / head, rest)]
+    entries = _scan(directory)
+    if head == "**":
+        deeper = [(Path(entry.path), parts) for entry in entries if _is_dir(entry, follow_symlinks=False)]
+        if rest:
+            deeper.append((directory, rest))
+        return deeper
+    return [
+        (Path(entry.path), rest)
+        for entry in entries
+        if fnmatch.fnmatch(entry.name, head) and (not rest or _is_dir(entry))
+    ]
+
+
+def _scan(directory: Path) -> list[os.DirEntry[str]]:
+    """The entries of ``directory``; none for a path that is not there, :class:`DocSelectionError` if it cannot be listed."""
+    try:
+        with os.scandir(directory) as entries:
+            return list(entries)
+    except OSError as exc:
+        if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.ELOOP):
+            return []
+        raise DocSelectionError(f"cannot list {exc.filename}: {exc.strerror}") from exc
+
+
+def _is_dir(entry: os.DirEntry[str], follow_symlinks: bool = True) -> bool:
+    """``entry.is_dir``, false for a link whose target cannot be reached (``Path.glob`` leaves it out too)."""
+    try:
+        return entry.is_dir(follow_symlinks=follow_symlinks)
+    except OSError:
+        return False  # mutation-ok[return-none]: None is as false as False
+
+
 def select_docs(root: Path, manifest: dict) -> list[Path]:
     """Resolve and bound the document set from a ``golden_manifest``.
 
@@ -206,7 +275,7 @@ def select_docs(root: Path, manifest: dict) -> list[Path]:
             matches = list(root.glob(pattern))
         except (ValueError, NotImplementedError) as exc:  # an empty or absolute pattern
             raise DocSelectionError(f"golden_manifest include pattern {pattern!r}: {exc}") from exc
-        for p in matches:
+        for p in dict.fromkeys([*matches, *_walk_matches(root, pattern)]):
             # Reject matches that escape root (e.g. via ".." in a pattern).
             if not p.is_file():
                 continue

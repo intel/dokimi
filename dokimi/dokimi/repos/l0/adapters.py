@@ -22,7 +22,7 @@ from typing import Callable, Iterator
 import yaml
 
 from ..project_markers import MAKEFILE_NAMES
-from . import braces, node_files
+from . import braces, node_files, pytest_files
 from .core import Scan, ancestors, dynamic, glob_regex
 from .markdown import Fence
 
@@ -68,10 +68,10 @@ Handler = Callable[[Scan, str, int, list[str], str], None]
 
 
 def detect(scan: Scan) -> list[str]:
-    """Adapters whose marker files exist at the repository root (any ``conftest.py`` for pytest)."""
+    """Adapters whose marker files exist at the repository root (any ``conftest.py`` or test file for pytest)."""
     found = [a for a in ADAPTERS if any(m in scan.file_set for m in _DETECT[a])]
     if "pytest" not in found and (
-            "conftest.py" in scan.by_name or "[tool.pytest" in scan.text("pyproject.toml")
+            "conftest.py" in scan.by_name or pytest_files.has_test_file(scan) or "[tool.pytest" in scan.text("pyproject.toml")
             or "[tool:pytest]" in scan.text("setup.cfg")):
         found.append("pytest")
     return [a for a in ADAPTERS if a in found]

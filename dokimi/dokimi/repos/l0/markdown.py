@@ -12,6 +12,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from dokimi.quote_marks import code_indented, strip_quote_marks
+
 SHELL_LANGS = frozenset({"", "bash", "sh", "shell", "console", "zsh"})  # not `text`: that is output
 STARLARK_LANGS = frozenset({"starlark", "bzl", "bazel", "build"})
 # Starlark is a Python dialect, so a BUILD snippet is often fenced as Python; such a fence is checked when it reads
@@ -26,6 +28,7 @@ _LINK_RE = re.compile(rf"\]\(\s*(<[^<>\n]*>|(?:[^()\s]|\([^()\s]*\))+){_TITLE}\s
 _REFDEF_RE = re.compile(rf"^ {{0,3}}\[(?!\^)[^\]]+\]:\s*(<[^<>\n]*>|\S+){_TITLE}\s*$")
 _SPAN_RE = re.compile(r"(?<!`)`([^`\n]+)`(?!`)")
 _FENCE_RE = re.compile(r"^\s*(```+|~~~+)\s*([\w+-]*)")
+_ITEM_RE = re.compile(r"^( *)([-*+]|\d{1,9}[.)])([ \t]+)\S")
 
 
 @dataclass
@@ -40,32 +43,91 @@ class Pieces:
     links: list[tuple[int, str, str]] = field(default_factory=list)  # (line, target, line text)
     spans: list[tuple[int, str, str]] = field(default_factory=list)  # (line, span, line text)
     fences: list[Fence] = field(default_factory=list)
+    parents: dict[int, list[int]] = field(default_factory=dict)  # list item line -> lines of the items it is nested in, nearest first
+    item_of: dict[int, int] = field(default_factory=dict)  # continuation line of a list item -> line of its item (its parents are the item's)
+
+
+def _nest(stack: list[tuple[int, int]], line: str, n: int, pieces: Pieces) -> None:
+    """Track the list items open at ``line`` (``stack`` holds ``(content column, line number)``) and record the parents of an item.
+
+    An item is nested in the nearest open item whose content it starts at or past; one that starts before it is a sibling.
+    An indented line that is no item closes the deeper items and continues the deepest one whose content it reaches (``item_of``).
+    """
+    text = line.expandtabs(4)
+    item = _ITEM_RE.match(text)
+    if item is None:
+        if not line.strip():
+            return
+        if not line[:1].isspace():  # a paragraph or heading ends the list
+            stack.clear()
+            return
+        _close_items(stack, line)
+        owner = stack[-1][1] if stack else None
+        if owner is not None:
+            pieces.item_of[n] = owner
+            if owner in pieces.parents:
+                pieces.parents[n] = pieces.parents[owner]
+        return
+    indent = len(item.group(1))
+    while stack and stack[-1][0] > indent:
+        stack.pop()
+    if stack:
+        pieces.parents[n] = [ln for _, ln in reversed(stack)]
+    gap = len(item.group(3))
+    stack.append((indent + len(item.group(2)) + (gap if gap <= 4 else 1), n))
+
+
+def _close_items(stack: list[tuple[int, int]], line: str) -> None:
+    """An opening fence or an indented line closes the open items whose content it does not reach."""
+    text = line.expandtabs(4)
+    indent = len(text) - len(text.lstrip())
+    while stack and stack[-1][0] > indent:
+        stack.pop()
 
 
 def split(text: str) -> Pieces:
-    """Links and spans outside fences, and every fenced block with its language."""
+    """Links and spans outside fences, and every fenced block with its language.
+
+    A fence in a block quote is read too: its lines lose the quote's markers (a deeper ``>`` is content) and it
+    ends with its quote, at the first line with fewer markers, which is then read as any other line.
+    """
     out = Pieces()
+    depth = 0  # mutation-ok[bump-int]: set at each line outside a fence, before any read
     fence: Fence | None = None
     marker = ""
+    items: list[tuple[int, int]] = []
     next_line = 1
     for chunk in text.splitlines(keepends=True):
         n = next_line
         next_line += chunk.endswith(("\r", "\n"))
         line = chunk.splitlines()[0]
-        m = _FENCE_RE.match(line)
-        if m and m.group(1)[0] == "`" and "`" in line[m.end(1):]:
+        body = line
+        if fence is not None:
+            body, got = strip_quote_marks(line, depth)
+            if got < depth:  # the quote ended, and the fence with it
+                out.fences.append(fence)
+                fence = None
+        if fence is None:
+            body, depth = strip_quote_marks(line)
+        quoted_code = bool(depth) and code_indented(line, depth)  # four columns after the markers: indented code
+        m = None if quoted_code else _FENCE_RE.match(body)
+        # mutation-ok[bump-int]: a fence run is one repeated character, and the info word after it holds no backtick
+        if m and m.group(1)[0] == "`" and "`" in body[m.end(1):]:
             m = None  # CommonMark: a backtick fence's info string has no backticks, so this is inline code
         if fence is None and m:
             marker = m.group(1)
             fence = Fence(n, m.group(2).lower())
+            _close_items(items, line)
             continue
         if fence is not None:
-            if line.strip().startswith(marker[0] * len(marker)) and not line.strip().strip(marker[0]):
+            # mutation-ok[bump-int]: a fence run is one repeated character, so its first and second are the same
+            if not quoted_code and body.strip().startswith(marker[0] * len(marker)) and not body.strip().strip(marker[0]):
                 out.fences.append(fence)
                 fence = None
             else:
-                fence.lines.append((n, line))
+                fence.lines.append((n, body))
             continue
+        _nest(items, line, n, out)
         prose = _SPAN_RE.sub("", line)  # not in code
         ref = _REFDEF_RE.match(prose)
         out.links.extend((n, t, line) for t in ([ref.group(1)] if ref else _LINK_RE.findall(prose)))

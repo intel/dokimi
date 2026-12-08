@@ -108,7 +108,8 @@ CI additionally holds a PR to:
   of `markdown-it-py`: which lines are code, headings and HTML comment blocks. Its inputs
   are the generated documents of `tests/markdown_constructs.py` and every Markdown file of
   the repository (a leading front matter block is cut). The known differences are rows of
-  `tests/data/markdown_reference_baseline.txt`, which only shrinks. For a new discrepancy,
+  `tests/data/markdown_reference_baseline.txt`, which only shrinks; a group kept by design
+  carries a `# kept:` line with its reason under its header. For a new discrepancy,
   fix the reader, or, where dokimi differs from CommonMark by design, add the row with a
   reviewer's say (it changes `BASELINE_ROWS` and `BASELINE_DIGEST`); for a row that passes
   now, delete it and lower `BASELINE_ROWS`. A reader is added as one function and one
@@ -235,7 +236,14 @@ release job and the eval image use (`requirements-ci.txt`) from
 `requirements-ci.lock.txt`. That lock also pins the build backend, setuptools:
 package-smoke and the release job build with `python -m build --no-isolation`,
 so the published sdist and wheel are not built by a backend resolved fresh from
-PyPI. The mutation workflow adds mutmut's closure
+PyPI. The core lock, `requirements-core.lock.txt` (input `requirements-core.txt`: the
+same ranges of PyYAML, jsonschema, regex and markdown-it-py as `requirements.txt`), holds
+the nine packages the guidance-only path imports (`eval check --schema-only`, `repo scan`,
+`report summary`). `actions/setup` installs it for `deps: core`, which the `validate` and
+`scan` jobs of `repo-eval.yml` pass; `deps: full`, the default and what `tasks-check`
+uses, installs `requirements.lock.txt`. ci.yml's `core-lock` job installs only the core
+lock and runs those commands on `tests/fixtures/core_lock_guidance/`, so an import of
+a full dependency on that path fails there. The mutation workflow adds mutmut's closure
 (`requirements-mutation.txt`) from `requirements-mutation.lock.txt`, and the
 fuzz workflow atheris from `requirements-fuzz.lock.txt` (compiled for Linux
 x86_64: atheris has no sdist), which nothing else installs, and pip-audit audits with the others. The conda-lock workflow installs py-rattler and PyYAML
@@ -249,8 +257,8 @@ against litellm's declared cap, and so every install of `requirements.lock.txt`
 passes `--no-deps` (`SECURITY.md` says why). The command's `--exclude-newer=P7D` skips releases
 less than 7 days old; if a security fix is newer than that, its vulnerability PR
 fails to resolve, so regenerate the lock by hand without the flag. The docs lock
-and the tools locks (`requirements-ci.lock.txt`, `requirements-mutation.lock.txt`,
-`requirements-fuzz.lock.txt`) are constrained to the main one,
+and the tools locks (`requirements-ci.lock.txt`, `requirements-core.lock.txt`,
+`requirements-mutation.lock.txt`, `requirements-fuzz.lock.txt`) are constrained to the main one,
 so regenerate them (command in each header, the docs lock after the tools lock)
 after the main lock changes too; on a `renovate/**` branch the
 `conda-lock-renovate.yml` workflow does it (`scripts/resolve_stacked_locks.py`,
@@ -312,8 +320,11 @@ Versioning, the changelog and releases: [docs/releasing.md](docs/releasing.md).
 Every concept a `dokimi` flag can name is one row of `CONCEPTS` in
 `dokimi/cli_flags.py`: its canonical spellings, its type and the synonyms banned for it.
 `tests/test_cli_flags.py` walks every parser of `dokimi.cli.build_parser()` and fails when
-a flag is neither a canonical spelling nor a row of `tests/data/cli_flags_allowlist.txt`.
-A banned synonym fails too, with the canonical spelling in the message. Until the flags
+a banned synonym is not a `FLAG_MOVES` tombstone for its leaf and has no reason row in
+`tests/data/cli_flags_allowlist.txt`, or a local flag ends in a stem the registry owns
+(`out`, `model`, `judge`, `usd`, `budget`, `token`, `reps`, `json`, `format`, `strict`)
+without one, or a local flag is not lower kebab-case (`--sample_out`, `--sampleOut`)
+without one. The canonical spelling is named in the message. Until the flags
 move onto the registry, `cli_flags.py` is data only: no command reads it.
 
 - **New flag.** Use the canonical spelling of its concept. A new concept needs a row in
@@ -328,9 +339,10 @@ move onto the registry, `cli_flags.py` is data only: no command reads it.
   reviewer checks the parser types for other kinds.
 - **Non-canonical spelling.** Only if the flag must keep it, add one row to
   `tests/data/cli_flags_allowlist.txt` with the reason after `#`, for example
-  `--sample-size  # the spelling the external runner already passes`. An allowlist row
-  exempts its spelling on every command, so a new command may use an allowlisted banned
-  spelling without failing.
+  `--runner-out  # the spelling the external runner already passes`. A row needs a reason:
+  a row without one fails, unless it is one of the legacy rows in `LEGACY_NO_REASON`,
+  which only shrink. An allowlist row exempts its spelling on every command. A lower
+  kebab-case local flag whose last word is not a registry stem needs no row.
 - **Removing or renaming.** An allowlist row that no parser uses fails the test, and so
   does a row for a spelling that is now canonical. Delete the row when the flag goes.
 - **Why the snapshot test runs on one Python.** The dumper hashes validators with

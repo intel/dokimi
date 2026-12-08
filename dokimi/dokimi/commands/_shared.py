@@ -23,6 +23,7 @@ from dokimi.defaults import (
     DEFAULT_JUDGE_MODEL,
     DEFAULT_JUDGE_PROVIDER,
 )
+from dokimi.exit_codes import EXIT_FAILURE, EXIT_USAGE
 from dokimi.repos.l0.config import new_failures
 from dokimi.files import InputError
 
@@ -56,7 +57,7 @@ def run_ragas_eval(answers, output_path, args) -> None:
         # Save ragas results alongside answers
         ragas_path = output_path.with_name(output_path.stem + "_ragas.json")
         payload = {**result.to_dict(), "ragas_model": f"{ragas_provider}/{ragas_model}"}
-        save_artifact_or_exit("ragas", payload, ragas_path, code=2)
+        save_artifact_or_exit("ragas", payload, ragas_path, code=EXIT_USAGE)
 
         print(result.format_summary())
         print(f"✅ Saved RAGAS results to {ragas_path}")
@@ -80,6 +81,20 @@ def judge_ref(text: str) -> tuple[str, str]:
     return provider, model
 
 
+def unscanned_note(payload: dict) -> str | None:
+    """The one line naming the docs the guidance names and the scan does not read, or None when there are none."""
+    listed = payload.get("referenced_unscanned") or []  # mutation-ok[drop-clause]: None and [] both end at `not listed`
+    if not listed:
+        return None
+    parts = []
+    for item in listed:
+        names = item["named_by"]
+        more = ", ..." if len(names) > 3 else ""
+        parts.append(f"{item['file']} ({', '.join(names[:3])}{more})")
+    pronoun = "it" if len(listed) == 1 else "them"
+    return f"named by the guidance, not scanned: {', '.join(parts)}; list {pronoun} under guidance.also_scan to check {pronoun}"
+
+
 def print_scan_text(manifest, payload: dict, out: str | None) -> None:
     """The text report of ``repo scan``: the counts, the warnings, the typecheck and static lines, the FAIL lines."""
     c = payload["counts"]
@@ -87,7 +102,11 @@ def print_scan_text(manifest, payload: dict, out: str | None) -> None:
     print(f"{manifest.id}: {len(payload['files'])} guidance files in {payload['repo']['tree']}; "
           f"adapters: {', '.join(payload['adapters']) or 'none'}{detected}")
     ignored = f" ({c['ignored']} ignored)" if c.get("ignored") else ""
-    print(f"  claims: {c['total']} (ok {c['ok']}, unresolved {c['unresolved']}{ignored}, fail {c['fail']})")
+    by_name = [f"{c[key]} by {what}" for key, what in (("basename", "bare name"), ("suffix", "suffix")) if c.get(key)]
+    unguarded = f" ({', '.join(by_name)})" if by_name else ""
+    print(f"  claims: {c['total']} (ok {c['ok']}{unguarded}, unresolved {c['unresolved']}{ignored}, fail {c['fail']})")
+    if note := unscanned_note(payload):
+        print(f"  {note}")
     for warning in payload["warnings"]:
         print(f"  warning: {warning}")
     if payload["incomplete"]:
@@ -120,7 +139,7 @@ def scan_gate(payload: dict, gate: bool) -> None:
         return
     if payload["incomplete"]:
         print(f"✗ scan incomplete: {'; '.join(payload['incomplete_reasons'])}", file=sys.stderr)
-    sys.exit(1)
+    sys.exit(EXIT_FAILURE)
 
 
 def scan_reason(payload: dict, static_errors: list, gate: bool) -> str:
@@ -183,7 +202,7 @@ def parse_source(args: argparse.Namespace) -> RepoSource:
         raise InputError(str(exc)) from exc
     except OSError as exc:  # Path.is_dir raises PermissionError on Python 3.11-3.13
         print(f"✗ {exc}", file=sys.stderr)
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
     cache_dir_from_args(args)  # a bad --cache-dir is a usage error too, and must not reach a handler of the clone's failures
     return source
 

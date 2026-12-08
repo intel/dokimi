@@ -32,6 +32,7 @@ from dokimi.commands import (
     orchestrate,
     personas,
     questions,
+    release_check,
     repo,
     report,
     run,
@@ -45,7 +46,7 @@ from dokimi import __version__, cli_routes, llm_cli, process
 from dokimi.cli_types import positive_int
 from dokimi.console import tolerate_console_encoding
 from dokimi.defaults import JUDGE_MODEL_FOR_PROVIDER
-from dokimi.exit_codes import EXIT_INFRA
+from dokimi.exit_codes import EXIT_INFRA, EXIT_USAGE
 from dokimi.judge_rule import JudgeIsAnswerer, apply_default_judge, follow_answerer_cli, refuse_judge_model
 
 
@@ -130,8 +131,7 @@ def _usage_document(kind: str, message: str, *, help_argv: list[str] | None = No
     if cli_output.printed():
         return
     doc = cli_output.error_document(kind, "input", message, run_id=cli_output.current_run_id(), reason=message)
-    if help_argv:
-        doc["next"] = [cli_output.free_step(help_argv, "Show the accepted syntax of this command.")]
+    doc["next"] = cli_output.input_help_steps(help_argv)
     cli_output.emit(doc)
 
 
@@ -160,7 +160,7 @@ def _moved_exit(parser: argparse.ArgumentParser, argv: list[str], text: str) -> 
     if leaf is not None and leaf._defaults.get("emits_cli_output") and _json_requested(leaf, argv):
         cli_output.emit(cli_output.error_document(_leaf_kind(leaf), "moved", text, reason=text,
                                                   run_id=cli_output.current_run_id()))
-    parser.exit(2, text + "\n")
+    parser.exit(EXIT_USAGE, text + "\n")
 
 
 def _move_option(leaf: argparse.ArgumentParser, name: str) -> argparse.Action | None:
@@ -306,6 +306,7 @@ def build_parser() -> argparse.ArgumentParser:
     catalog.register(sub, positive_int, eval_sub)  # catalog; eval triggers generate; catalog intents
     explore.register(sub, positive_int)         # explore (ExploreBench)
     skill.register(sub, positive_int)           # skill: novelty, shorten (#94 M2)
+    release_check.register(sub)
     repo.register(sub, positive_int, eval_sub)  # repo; eval check
     tools.register(sub, positive_int)           # tools (tool-choice probes)
     memory.register(sub, positive_int)          # memory: lint (#728)
@@ -433,9 +434,8 @@ def _exit_with_document(args: argparse.Namespace, code: str, message: str) -> No
 
     kind = getattr(args, "cli_kind", args.cmd)  # a group leaf names itself, e.g. "runs list"
     doc = cli_output.error_document(kind, code, message, run_id=cli_output.current_run_id(), reason=message)
-    help_argv = getattr(args, "_leaf_help_argv", None)
-    if code == "input" and help_argv and getattr(args, "input_help_next", False):  # opt-in per leaf (#94 F2)
-        doc["next"] = [cli_output.free_step(help_argv, "Show the accepted syntax of this command.")]
+    if code == "input":  # the default (#94 F2): the free --help of this leaf names what it accepts
+        doc["next"] = cli_output.input_help_steps(cli_output.input_help_argv(args))
     cli_output.emit(doc)
     sys.exit(cli_output.EXIT_OF_ERROR[code])
 
@@ -478,7 +478,7 @@ def main() -> None:
         print(f"Error: {exc}", file=sys.stderr)
         # 2 is the one code for bad input: 1 is the verdict of `eval judge validate` and of the
         # --strict gates, and a malformed file must not read as a failed gate.
-        sys.exit(2)
+        sys.exit(EXIT_USAGE)
     except Exception as exc:  # noqa: BLE001 - printed with its traceback, exit 5
         # A crash is an infra failure, exit 5 for every command (§2.6): it never reads as a failed verdict.
         traceback.print_exc()

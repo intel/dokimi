@@ -18,14 +18,12 @@ sandbox isolation.
 import json
 import logging
 import time
-from typing import Any, Dict, List
-
-import jsonschema
+from typing import Any, Dict, List, Optional
 
 from dokimi.eval.arm_summary import TOOL_COUNTS
 from dokimi.llm import chat_completion, _extract_usage
 from dokimi.metrics.usage import UsageRecord
-from dokimi.treatments.base import Tool
+from dokimi.treatments.base import Tool, argument_problem
 
 logger = logging.getLogger(__name__)
 
@@ -104,26 +102,35 @@ def _parse_arguments(raw: Any):
     return args, None
 
 
-def _schema_problem(tool: Tool, args: Dict[str, Any]):
-    """Return a problem string when ``args`` does not match the tool's schema.
-
-    ``{}`` parses, but handing it to a tool whose ``query`` is required runs the
-    same empty search the parse-failure path no longer does; ``{"query": 123}``
-    reaches the tool with a type it does not take. Keys the schema does not
-    list still pass, unless the schema sets ``additionalProperties``.
-    """
-    schema = tool.parameters
-    error = jsonschema.exceptions.best_match(
-        jsonschema.validators.validator_for(schema)(schema).iter_errors(args))
-    if error is None:
-        return None
-    where = "/".join(str(p) for p in error.absolute_path)
-    return f"{where}: {error.message}" if where else error.message
-
-
 def _completed_calls(transcript: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Transcript records whose tool ran and returned (no ``error``)."""
     return [call for call in transcript if not call.get("error")]
+
+
+def _counted_calls(transcript: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Completed calls the run counts: a code arm's inner calls, not the ``run_code`` call that ran them."""
+    return [call for call in _completed_calls(transcript) if "code" not in call]
+
+
+def _unread_in_code(call: Dict[str, Any]) -> bool:
+    """A call made inside code whose result was not printed, so the model never saw it."""
+    return call.get("via") == "code" and not call.get("reached_model")
+
+
+def _telemetry_tools(tools: List[Tool]) -> List[Tool]:
+    """The tools usage is reported against: a code arm's run_code stands for the tools it runs."""
+    return [t for tool in tools for t in tool.telemetry_tools()]
+
+
+def _absorb_side_records(tool: Optional[Tool], iteration: int, transcript: List[Dict[str, Any]]) -> None:
+    """Add what a call left for the loop (code-mode inner calls) after its own record."""
+    side = tool.drain() if tool is not None else None
+    if not side:
+        return
+    transcript[-1]["code"] = side["run"]
+    for inner in side["inner"]:
+        inner["iteration"] = iteration
+        transcript.append(inner)
 
 
 def _summarize_tool_usage(
@@ -136,7 +143,7 @@ def _summarize_tool_usage(
     ``loaded`` (and does not reach the judge reference built from that list).
     ``counts`` stamps that protocol (:data:`~dokimi.eval.arm_summary.TOOL_COUNTS`).
     """
-    offered = [t.telemetry_metadata() for t in tools]
+    offered = [t.telemetry_metadata() for t in _telemetry_tools(tools)]
     offered_by_name = {t["name"]: t for t in offered}
     calls_by_name: Dict[str, int] = {name: 0 for name in offered_by_name}
     first_iteration_by_name: Dict[str, int] = {}
@@ -145,7 +152,7 @@ def _summarize_tool_usage(
     for call in transcript:
         if call.get("error") in call_errors:
             call_errors[call["error"]] += 1
-    ran = _completed_calls(transcript)
+    ran = _counted_calls(transcript)
 
     for call in ran:
         name = call.get("tool")
@@ -158,7 +165,9 @@ def _summarize_tool_usage(
     called_tools = [name for name, count in calls_by_name.items() if count > 0]
     skill_tools = [t for t in offered if t.get("kind") == "skill"]
     skill_tool_names = {t["name"] for t in skill_tools}
-    skill_calls = sum(calls_by_name.get(name, 0) for name in skill_tool_names)
+    # A skill read inside code counts only when its text reached the model, as it does for ``loaded``.
+    skill_reads = [call for call in ran if call.get("tool") in skill_tool_names and not _unread_in_code(call)]
+    skill_calls = len(skill_reads)
     # Skill names in the order the model first loaded them; the head is what a
     # selection metric scores (a catalog arm offers many skill tools at once).
     skill_by_tool = {t["name"]: t.get("skill_name") for t in skill_tools}
@@ -169,7 +178,7 @@ def _summarize_tool_usage(
     first_turn = None
     for call in ran:
         skill_name = skill_by_tool.get(call.get("tool"))
-        if not skill_name:
+        if not skill_name or _unread_in_code(call):
             continue
         if first_turn is None:
             first_turn = call.get("iteration")
@@ -196,11 +205,7 @@ def _summarize_tool_usage(
             "selected": skills_loaded[0] if skills_loaded else None,
             "first_turn_loaded": first_turn_loaded,
             "first_call_iteration": min(
-                (
-                    first_iteration_by_name[name]
-                    for name in skill_tool_names
-                    if name in first_iteration_by_name
-                ),
+                (call["iteration"] for call in skill_reads if call.get("iteration") is not None),
                 default=None,
             ),
         },
@@ -224,7 +229,8 @@ def run_agent_loop(
     Returns a dict with: ``answer``, ``transcript`` (list of tool-call records,
     each with ``tool_elapsed_sec``, plus ``error`` — one of :data:`CALL_ERRORS` —
     on a call that failed), ``tool_call_count`` and ``tool_usage`` (both count
-    only calls without ``error``; ``tool_usage["call_errors"]`` counts the
+    only calls without ``error``, and a code arm's ``run_code`` call not at all:
+    its inner calls count; ``tool_usage["call_errors"]`` counts the
     rest), ``iterations``, ``stopped_reason``,
     ``usage`` (serialised metrics accumulated across turns), ``token_usage`` (the
     legacy 3-key alias), and ``per_turn`` (per-turn latency/token detail).
@@ -300,7 +306,7 @@ def run_agent_loop(
             args, bad_args = _parse_arguments(args_str)
             tool = by_name.get(name)
             if tool is not None and not bad_args:
-                bad_args = _schema_problem(tool, args)
+                bad_args = argument_problem(tool, args)
             t_tool = time.time()
             error = None
             if tool is None:
@@ -329,6 +335,7 @@ def run_agent_loop(
                 if error == "malformed_args":
                     record["arguments_raw"] = _arguments_text(args_str)[:200]
             transcript.append(record)
+            _absorb_side_records(tool, iteration, transcript)
             messages.append({
                 "role": "tool",
                 "tool_call_id": tc_id,
@@ -359,7 +366,7 @@ def run_agent_loop(
         "answer": answer,
         "transcript": transcript,
         "iterations": iteration,
-        "tool_call_count": len(_completed_calls(transcript)),
+        "tool_call_count": len(_counted_calls(transcript)),
         "tool_usage": _summarize_tool_usage(tools, transcript),
         "stopped_reason": stopped_reason,
         "usage": usage_total.as_metrics_dict(answer_chars=len(answer or "")),
