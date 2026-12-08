@@ -5,16 +5,21 @@
 
 from __future__ import annotations
 
-import sys
+import importlib.util
 from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-import check_listings as cl  # noqa: E402
+_SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "check_listings.py"
+_spec = importlib.util.spec_from_file_location("check_listings", _SCRIPT)
+assert _spec and _spec.loader
+cl = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(cl)
 
 FOUND = [
     "os.walk(root)",
+    "os.walk(root, onerror=None)",
+    "os.walk(root, True, None)",
     "os.walk(root, topdown=False)",
     "root.glob('*')",
     "Path(root).glob('*.py')",
@@ -129,6 +134,14 @@ def test_a_row_with_no_reason_or_label_or_field_fails(row: str, tree: Path) -> N
     """#1620: a row needs three fields and a reason that starts with a label and says something."""
     failures = _run(tree, "def f(root):\n    return root.glob('*')\n", row)
     assert any(f.startswith("baseline.txt:3: ") for f in failures)
+
+
+@pytest.mark.parametrize("row", ["mod.py | f | lists a directory", "mod.py | f | handled:"])
+def test_a_bad_reason_is_one_failure_not_two(row: str, tree: Path) -> None:
+    """#1620: a row with a bad reason still stands for its site, so the mistake is reported once."""
+    failures = _run(tree, "def f(root):\n    return root.glob('*')\n", row)
+    assert len(failures) == 1
+    assert failures[0].startswith("baseline.txt:3: ")
 
 
 @pytest.mark.parametrize("label", cl.LABELS)

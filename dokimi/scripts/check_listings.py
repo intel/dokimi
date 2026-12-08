@@ -7,7 +7,8 @@
 an error, so the caller works on a smaller tree. This walks every ``*.py`` under the package and finds
 a site, which is a call of one of these shapes:
 
-* ``os.walk(...)`` with no ``onerror`` (keyword, or the third positional argument);
+* ``os.walk(...)`` with no ``onerror`` (keyword, or the third positional argument) or a literal ``None``
+  there (a name that only holds ``None`` at run time is not seen);
 * a method call named ``glob``, ``rglob`` or ``iglob`` on anything (``Path(...).glob(...)``,
   ``root.rglob("*")``, ``glob.glob(...)``, ``glob.iglob(...)``), except on the names ``fnmatch`` and ``re``,
   whose attributes of those names list nothing.
@@ -70,7 +71,9 @@ def _is_site(call: ast.Call) -> bool:
     if not isinstance(func, ast.Attribute):
         return False
     if func.attr == "walk" and isinstance(func.value, ast.Name) and func.value.id == "os":
-        return len(call.args) < 3 and not any(kw.arg == "onerror" for kw in call.keywords)
+        handlers = [call.args[2]] if len(call.args) >= 3 else []
+        handlers += [kw.value for kw in call.keywords if kw.arg == "onerror"]
+        return not handlers or any(isinstance(h, ast.Constant) and h.value is None for h in handlers)
     if func.attr in _LISTING_NAMES:
         return not (isinstance(func.value, ast.Name) and func.value.id in _NOT_LISTINGS)
     return False
