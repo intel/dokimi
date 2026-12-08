@@ -30,7 +30,6 @@ from dokimi.explore.explorer import (
     ExplorerResult,
     build_subagent_op,
     op_marker_line,
-    subagent_op_from_answer,
 )
 from dokimi.explore.tasks import (
     REPO_ROOT,
@@ -254,9 +253,9 @@ def test_oracle_explorer_scores_perfectly(tmp_path):
     assert score_input.citations[0].path == "a.py"
 
 
-def test_subagent_op_from_answer_and_marker_roundtrip():
+def test_subagent_op_marker_roundtrip():
     answer = "<final_answer>\nsrc/a.py:1-5\nsrc/b.py:9\n</final_answer>"
-    op = subagent_op_from_answer("fastcontext", answer, elapsed_sec=1.2)
+    op = build_subagent_op("fastcontext", parse_final_answer(answer), elapsed_sec=1.2, status="ok")
     assert op.type == "subagent"
     assert op.metadata["citation_count"] == 2
     assert op.metadata["citation_paths"] == ["src/a.py", "src/b.py"]

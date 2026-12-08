@@ -29,6 +29,15 @@ def pathlike(span: str) -> bool:
     return _pathlike(span, 0)
 
 
+_PAIR = re.compile(r"^([A-Za-z_]\w*?)(?<!\d)(\d+)/(\d+)$")  # the stem ends in a non-digit, so a digit run is not retried at each of its digits
+
+
+def suffix_pair(span: str) -> tuple[str, str] | None:
+    """The two names ``NPY_INT32/64`` stands for (``NPY_INT32``, ``NPY_INT64``), or ``None`` for a span of another shape."""
+    m = _PAIR.match(span)
+    return None if m is None else (m[1] + m[2], m[1] + m[3])
+
+
 def _filenames(span: str, pairs: dict[int, int], level: int) -> bool:
     """A span that is one brace of two or more options, each a filename by itself (``{a.{h,c},b.{h,c}}``), however many alternatives it spells."""
     cuts, i = [0], 1
@@ -151,14 +160,26 @@ def defined_in(files: list[str], read: Callable[[str], str], node: str) -> tuple
     return "ok", f"defined in {', '.join(files)}"
 
 
+def _empty_glob(verdict: tuple[str, str, str]) -> bool:
+    """Whether the failed alternative holds a wildcard and failed because nothing in its existing directory matches it."""
+    alt, _, why = verdict
+    return any(c in alt for c in "*?[") and "/ exists but nothing in it matches " in why
+
+
 def combine(verdicts: list[tuple[str, str, str]]) -> tuple[str, str]:
     """One verdict for alternatives' ``(alternative, status, why)``.
 
     Every ``ok*`` gives the first one's status and reason. Otherwise the worst: the first ``fail``, else the first
-    that is not ``ok*``, with the alternative that failed named in the reason.
+    that is not ``ok*``, with the alternative that failed named in the reason. Except that wildcard alternatives
+    that match nothing in a directory that exists (``*.{yml,yaml}`` in a tree of ``.yml``) make ``unresolved``,
+    not ``fail``, when no other alternative fails and another is ``ok*``: every alternative is then named.
+    An ``unresolved`` alternative is no failure, so it does not stop that.
     """
     bad = [v for v in verdicts if not v[1].startswith("ok")]
     if not bad:
         return verdicts[0][1], verdicts[0][2]
+    failed = [v for v in bad if v[1] == "fail"]
+    if failed and len(bad) < len(verdicts) and all(_empty_glob(v) for v in failed):
+        return "unresolved", "; ".join(f"{alt}: {why}" for alt, _, why in verdicts)
     alt, status, why = next((v for v in bad if v[1] == "fail"), bad[0])
     return status, f"{alt}: {why}"

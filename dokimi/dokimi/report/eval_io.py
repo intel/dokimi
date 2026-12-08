@@ -31,7 +31,7 @@ def answers_by_id(answers_path: str) -> dict[str, Record]:
 
     try:
         data = json.loads(Path(answers_path).read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError):
         return {}
     items = data.get("answers") if isinstance(data, dict) else data
     return answers_from_items(items, source=answers_path)
@@ -61,6 +61,8 @@ def load_eval(eval_path: str) -> dict:
             data = json.load(f)
     except OSError as exc:
         raise RecordError(f"cannot read {eval_path}: {exc}") from exc
+    except RecursionError as exc:  # nested too deeply to parse
+        raise RecordError(f"{eval_path} is nested too deeply to read as JSON") from exc
     except ValueError as exc:  # not JSON, or not UTF-8
         raise RecordError(f"{eval_path} is not valid UTF-8 JSON: {exc}") from exc
     if not isinstance(data, dict) or not isinstance(data.get("evaluations"), list):

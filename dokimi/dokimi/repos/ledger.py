@@ -17,7 +17,6 @@ Holm-adjusted p below alpha), ``review`` (the baseline beats it at that level), 
 
 from __future__ import annotations
 
-import json
 import math
 import re
 from collections import Counter
@@ -28,6 +27,7 @@ from typing import Any
 
 from dokimi.artifacts import schema_errors
 from dokimi.eval.comparison_verdict import ComparisonVerdict, decide
+from dokimi.files import InputError, read_json_input
 from dokimi.eval.sign_flip import ALPHA, EPS, min_sign_flip_p
 from dokimi.eval.stats import adjust_pvalues
 
@@ -66,9 +66,9 @@ class Ledger:
 def load_ledger(path: Path) -> Ledger:
     """The ledger in ``path``, validated against ``repo_ledger.v1`` and checked for duplicate ids."""
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        raise LedgerError(f"{path}: cannot read the ledger: {exc}") from exc
+        raw = read_json_input(path)  # the shared reader: deep nesting is refused there too (RecursionError)
+    except InputError as exc:
+        raise LedgerError(f"cannot read the ledger: {exc}") from exc
     errors = schema_errors("repo_ledger.v1", raw)
     if errors:
         raise LedgerError(f"{path}: " + "; ".join(errors))

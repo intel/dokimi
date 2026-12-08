@@ -16,7 +16,7 @@ if TYPE_CHECKING:
 from dokimi import cli_flags, cli_output
 from dokimi.commands.repo_reach import add_reach_parser
 from dokimi.commands.repo_skill_reach import add_skill_reach_parser
-from dokimi.exit_codes import EXIT_USAGE
+from dokimi.exit_codes import EXIT_FAILURE, EXIT_USAGE
 from dokimi.commands._shared import (cache_dir_from_args, code_index_for, normalize_whitespace, parse_source,
                                      print_scan_text, scan_gate, scan_reason, typecheck_or_exit)
 from dokimi.commands.repo_scan import loaded_with_default
@@ -35,7 +35,7 @@ def _open_tree(source: RepoSource, args: argparse.Namespace):
         raise InputError(str(exc)) from exc
     except (SourceError, OSError, ValueError) as exc:  # a cache dir that cannot be made, or git output that is not UTF-8
         print(f"✗ {exc}", file=sys.stderr)
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
 
 
 def source_tree(args: argparse.Namespace) -> tuple:
@@ -57,7 +57,7 @@ def _manifest_or_exit(tree, args: argparse.Namespace, *, guidance_default: bool 
         raise InputError(str(exc)) from exc
     except SourceError as exc:
         print(f"✗ {exc}", file=sys.stderr)
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
 
 
 def cmd_repo_validate(args: argparse.Namespace) -> None:
@@ -106,7 +106,7 @@ def cmd_repo_validate(args: argparse.Namespace) -> None:
         for error in report.errors:
             print(f"  error: {error}", file=sys.stderr)
     if failed:
-        sys.exit(EXIT_USAGE if report.refused else 1)  # #1275: a patch link no run can open is an input refusal
+        sys.exit(EXIT_USAGE if report.refused else EXIT_FAILURE)  # #1275: a patch link no run can open is an input refusal
 
 
 def _read_static(path: str) -> Any:
@@ -127,8 +127,9 @@ def cmd_repo_scan(args: argparse.Namespace) -> None:
     check = typecheck_or_exit(args)
     try:
         loaded, not_counted = loaded_with_default(tree, manifest)
+        manifest_files = _manifest_file_in_tree(tree, args) if args.manifest_file else None
         payload = scan_repo(tree, manifest, static, typecheck=check, also=loaded, not_counted=not_counted,
-                            manifest_files=_manifest_file_in_tree(tree, args) if args.manifest_file else None)
+                            manifest_files=manifest_files)
     except TypecheckError as exc:
         print(f"✗ repo scan --typecheck: {exc}", file=sys.stderr)  # the error says whether the tool or the interpreter
         sys.exit(EXIT_USAGE)
@@ -152,14 +153,14 @@ def cmd_repo_scan(args: argparse.Namespace) -> None:
                              reason=scan_reason(payload, static_errors, gate) if failed else None,
                              next_steps=[] if failed else [_budget_step(args)],
                              verdict=passed,
-                             subjects=scan_subjects(payload, verdict=passed),
+                             subjects=scan_subjects(payload, manifest_files, tree.files(), verdict=passed),
                              summary={"claims": dict(payload["counts"]), "files": len(payload["files"]),
                                       "adapters": ", ".join(payload.get("adapters") or []) or "none"})
     else:
         print_scan_text(manifest, payload, args.out)
     scan_gate(payload, gate)  # runs first: an invalid --static still gets the incomplete reason
     if static_errors:
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
 
 
 def _print_structure(section: dict[str, Any] | None) -> None:
@@ -240,7 +241,7 @@ def cmd_repo_inspect(args: argparse.Namespace) -> None:
         if args.out:
             print(f"wrote {args.out}")
     if failed:
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
 
 
 def cmd_repo_fetch(args: argparse.Namespace) -> None:
@@ -303,7 +304,7 @@ def cmd_repo_budget(args: argparse.Namespace) -> None:
         for warning in payload["warnings"]:
             print(f"warning: {warning}")
     if failed:
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
 
 
 # The guidance `scan` and `reach` check in a repository that has no manifest yet.

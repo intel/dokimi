@@ -126,3 +126,37 @@ def _no_sign_in_preflight(monkeypatch):
     """A fake harness counts its runs: the sign-in preflight call is off unless a test turns it on
     (tests/test_sign_in_preflight.py removes the variable)."""
     monkeypatch.setenv("DOKIMI_NO_PREFLIGHT", "1")
+
+
+_HOST_FINGERPRINTS: dict[tuple[str | None, ...], dict] = {}
+
+
+@pytest.fixture(autouse=True)
+def _host_fingerprint_once(monkeypatch):
+    """A batch's host fingerprint (``dokimi.repos.host.collect``) is collected once per process: it runs about six
+    ``--version`` commands, ~0.1 s on every ``repo run`` of a test, and this machine answers the same each time (#1596).
+
+    Kept per what the collectors read from the environment (PATH for ``which``, the proxy variables). A call with
+    a :class:`Probe` (a fake host) runs the real function, and a test that patches ``collect`` itself replaces this;
+    :mod:`dokimi.repos.host_fingerprint` is not patched, so its own tests see the real collectors. A test of the
+    collectors through ``probe_host`` (one that patches ``COLLECTORS``, say) must pass a Probe or patch
+    ``dokimi.repos.host.collect`` itself: without a Probe it gets the snapshot.
+    """
+    import copy
+
+    from dokimi.repos import host, host_fingerprint
+
+    real = host_fingerprint.collect
+
+    def collect(probe=None):
+        if probe is not None:
+            return real(probe)
+        key = tuple(os.environ.get(name) for name in ("PATH", *host_fingerprint.PROXY_VARS))
+        if key in _HOST_FINGERPRINTS:
+            return copy.deepcopy(_HOST_FINGERPRINTS[key])
+        facts = real()
+        if not any("error" in value for value in facts["collectors"].values()):  # a transient failure is not kept
+            _HOST_FINGERPRINTS[key] = copy.deepcopy(facts)
+        return facts
+
+    monkeypatch.setattr(host, "collect", collect)
