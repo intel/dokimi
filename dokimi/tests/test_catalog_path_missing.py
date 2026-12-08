@@ -622,14 +622,15 @@ def test_1089_consecutive_definitions_at_the_start_of_a_block_all_count(tmp_path
 
 def test_1089_many_adjacent_url_links_are_read_in_linear_time():
     """#1089: each label is checked for a nested link, which must not scan every other link."""
-    import time
+    from functools import partial
 
     from dokimi.external.skill_markdown import link_pieces
+    from tests.growth_timing import GROWTH_LIMIT, growth
 
-    line = "[`a/b.py`](https://example.com) " * 40000
-    started = time.monotonic()
-    assert link_pieces([line]) == (["https://example.com"], [])
-    assert time.monotonic() - started < 10
+    # n=500: a scan of every label per code span (the code before #1089's bisect) gives ~100 here, ~40 at n=100
+    ratio, got = growth(lambda k: partial(link_pieces, ["[`a/b.py`](https://example.com) " * k]), 500)
+    assert got == (["https://example.com"], [])
+    assert ratio < GROWTH_LIMIT  # CPU time, not a wall-clock bound a loaded runner can pass (#505)
 
 
 def test_1089_link_shaped_text_in_an_image_title_is_no_link(tmp_path):
