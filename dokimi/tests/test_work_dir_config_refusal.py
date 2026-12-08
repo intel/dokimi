@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -43,13 +44,15 @@ def _profile(tmp_path: Path, config_files: str | None) -> Path:
 def _fake_bin(tmp_path: Path) -> Path:
     """Prints a version and records the arguments of every call in ``calls``: a sign-in call is one more line."""
     path = tmp_path / "fakebin"
-    path.write_text(f'#!/bin/sh\necho "$@" >> {tmp_path}/calls\necho 1.2.3\n', encoding="utf-8")
+    log = tmp_path / "log dir" / "calls"  # a space in the path: the script must quote it
+    log.parent.mkdir(exist_ok=True)
+    path.write_text(f"#!/bin/sh\nprintf '%s\\n' \"$*\" >> {shlex.quote(str(log))}\necho 1.2.3\n", encoding="utf-8")
     path.chmod(0o755)
     return path
 
 
 def _calls(tmp_path: Path) -> list[str]:
-    log = tmp_path / "calls"
+    log = tmp_path / "log dir" / "calls"
     return log.read_text(encoding="utf-8").splitlines() if log.exists() else []
 
 

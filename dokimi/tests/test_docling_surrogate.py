@@ -32,8 +32,8 @@ def test_data_import_docling_writes_a_lone_surrogate_of_the_markdown_as_a_questi
     with refusal() as exit_info:
         args.func(args)
     assert exit_info.code == 0
-    assert (tmp_path / "out" / "a-pdf.md").read_bytes() == b"a ? b"
-    assert (tmp_path / "out" / "b-pdf.md").read_bytes() == b"# plain\n"  # a text that encodes is written as it was
+    assert (tmp_path / "out" / "a-pdf.md").read_text(encoding="utf-8") == "a ? b"
+    assert (tmp_path / "out" / "b-pdf.md").read_text(encoding="utf-8") == "# plain\n"  # a text that encodes is written as it was
     record = load_artifact("docling_sources", tmp_path / "out" / SOURCES_NAME)
     assert record["files"] == [{"name": "a-pdf.md", "source": "../in/a.pdf"},
                                {"name": "b-pdf.md", "source": "../in/b.pdf"}]
