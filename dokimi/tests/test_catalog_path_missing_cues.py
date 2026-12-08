@@ -41,7 +41,8 @@ def test_the_finding_points_at_the_checked_mention_not_a_link_label(tmp_path):
 @pytest.mark.parametrize(("body", "line"), [
     ("[`templates/ledger.md`][shared]\n\n[shared]: https://example.com/ledger\n\nRead `templates/ledger.md` locally.\n", 9),
     ("[`templates/ledger.md`](\nhttps://example.com/ledger)\n\nRead `templates/ledger.md` locally.\n", 8),
-], ids=["reference", "wrapped-destination"])
+    ("[remote\n`templates/ledger.md`](https://example.com/ledger)\n\nRead `templates/ledger.md` locally.\n", 8),
+], ids=["reference", "wrapped-destination", "wrapped-label"])
 def test_the_finding_line_reads_labels_as_the_whole_body_does(tmp_path, body, line):
     """A URL label is known only from the definition below it or the destination on the next line: the line is
     still the later instruction."""
@@ -64,3 +65,10 @@ def test_a_sibling_target_that_leaves_the_sibling_is_missing_even_with_a_local_c
     review = next(r for e, r in zip(entries, review_skills(entries), strict=True) if e.name == "router")
     [finding] = _path_findings(review)
     assert "referenced sibling skill 'engine'" in finding.message and finding.line == 5
+
+
+def test_an_unclosed_html_comment_does_not_stop_the_check(tmp_path):
+    """An HTML comment that never closes runs to the end of the body; the path above it is still reported."""
+    review, _ = _review(tmp_path, "Run `scripts/missing.py`.\n\n<!-- see [`scripts/b.py`](https://x.org/b.py)\n")
+    [finding] = _path_findings(review)
+    assert finding.line == 5 and "'scripts/missing.py'" in finding.message

@@ -9,7 +9,7 @@ import ast
 import re
 from typing import Optional
 
-from .skill_markdown import fenced_view
+from .skill_markdown import _DEFINITION_RE, fenced_view
 
 _QUOTED_START = re.compile(r"""^('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")""")
 
@@ -99,27 +99,37 @@ def link_line(text: str, raw: str) -> Optional[int]:
         rf"|^ {{0,3}}\[[^\]]*\]:{gap}(?:<(?P<c>{word})>|(?P<d>{word})(?=\s|$))",
         re.MULTILINE,
     )  # inside <...> only ">" ends it; the destination may sit on a line after its opener
+    starts: set[int] | None = None  # the offsets of the definitions the check reads, found once when needed
     for found in form.finditer(body):
         start = next(found.start(g) for g in "abcd" if found.group(g) is not None)
-        if found.group("a") is None and found.group("b") is None and not _starts_block(body, found.start()):
+        if found.group("a") is None and found.group("b") is None:
+            starts = _definition_starts(body) if starts is None else starts
+            if found.start() in starts:
+                return view[body.count("\n", 0, start)][0]
             continue  # a definition cannot interrupt a paragraph: that line is prose, as the check reads it
         return view[body.count("\n", 0, start)][0]
     return text_line(text, raw)
 
 
 _BLOCK_BEFORE = re.compile(r"[ \t]*|[ ]{0,3}(?:#{1,6}(?:[ \t].*)?|(?:=+|-+|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})[ \t]*|<!--.*-->.*)")
-_DEFINITION_LINE = re.compile(r"[ ]{0,3}\[[^\]]*\]:.*")
 
 
-def _starts_block(body: str, at: int) -> bool:
-    """Whether the line at ``at`` may hold a reference definition: one that a run of definitions reaches from the
-    first line, or from after a blank line, a heading, a rule or setext underline, or a closed HTML comment. A run
-    under prose is prose."""
-    lines = body[:at].split("\n")[:-1]  # the lines above, nearest last
-    for line in reversed(lines):
-        if not _DEFINITION_LINE.fullmatch(line):
-            return _BLOCK_BEFORE.fullmatch(line) is not None
-    return True
+def _definition_starts(body: str) -> set[int]:
+    """The offsets of the reference definitions a reader sees: a run of them (each may span lines) at the start of
+    the body or after a blank line, a heading, a rule or setext underline, or a closed HTML comment. A run under
+    prose is prose."""
+    starts: set[int] = set()
+    pos, block_start = 0, True
+    while pos < len(body):
+        if block_start and (m := _DEFINITION_RE.match(body, pos)) and m.end() > pos:
+            starts.add(pos)
+            pos = m.end()
+            continue
+        eol = body.find("\n", pos)
+        end = len(body) if eol == -1 else eol
+        block_start = _BLOCK_BEFORE.fullmatch(body, pos, end) is not None
+        pos = end + 1
+    return starts
 
 
 def written_path(message: str) -> str:

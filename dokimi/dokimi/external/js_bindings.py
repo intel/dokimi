@@ -60,13 +60,22 @@ def _pattern_names(sig: list, j: int) -> tuple[list[int], int]:
     return names, j
 
 
-def _skip_annotation(sig: list, j: int) -> int:
+# Where a type goes on past a line break: after one of these, or before one (``A |\n B``, ``Map<\n K, V>``).
+_TYPE_JOINS = frozenset({"|", "&", ":", "=>", ",", "<", ".", "=", "[", ";", "?", "extends", "keyof", "typeof"})
+
+
+def _skip_annotation(sig: list, j: int, text: str) -> int:
     """From the ``:`` of a TypeScript annotation at ``sig[j]`` (``o1: Pair<string, number>``), the index of the ``=``,
-    ``,`` or ``;`` that ends it, or of a closer it is inside. Brackets and angle brackets nest."""
+    ``,`` or ``;`` that ends it, of a closer it is inside, or of the token after a line break that starts a new
+    statement (``let selected: number\nconsume(o1)``). Brackets and angle brackets nest."""
     angle = depth = 0
     j += 1
     while j < len(sig):
-        value = sig[j][2]
+        start, _, value = sig[j]
+        before = sig[j - 1]
+        if depth == angle == 0 and "\n" in text[before[0] + len(before[2]) : start] \
+                and before[2] not in _TYPE_JOINS and value not in _TYPE_JOINS:
+            return j  # automatic semicolon insertion ends the declaration here
         if value in _OPEN:
             depth += 1
         elif value in _CLOSE:
@@ -138,7 +147,7 @@ def _declarators(sig: list, k: int, text: str) -> tuple[list[int], int, set[int]
                     j += 1
                 want_target = False
                 if j < len(sig) and sig[j][2] == ":":
-                    colon, j = j, _skip_annotation(sig, j)
+                    colon, j = j, _skip_annotation(sig, j, text)
                     types.update(range(colon + 1, j))
                 continue
         if value in _OPEN:
@@ -151,7 +160,8 @@ def _declarators(sig: list, k: int, text: str) -> tuple[list[int], int, set[int]
 
 def _loop_scope(sig: list, k: int, ends: dict[int, int], text: str) -> tuple[int, int] | None:
     """For a ``let`` or ``const`` at ``sig[k]`` in a ``for`` head, the text range of the loop: its head and its body
-    (a ``{ }`` block, or the statement up to its ``;``). None for any other declaration."""
+    (a ``{ }`` block, or the statement up to its ``;`` or the ``}`` that closes a block it holds). None for any other
+    declaration."""
     from pygments.token import Punctuation
 
     head = [v for _, _, v in sig[max(0, k - 3) : k]]
@@ -163,14 +173,33 @@ def _loop_scope(sig: list, k: int, ends: dict[int, int], text: str) -> tuple[int
     depth = 0
     for i, _, value in sig[body:]:
         depth += (value in _OPEN) - (value in _CLOSE)
-        if depth <= 0 and value == ";" or depth < 0:
-            return sig[k - 1][0], i
+        if (depth <= 0 and value in (";", "}")) or depth < 0:
+            return sig[k - 1][0], i + (value == "}" and depth == 0)
     return sig[k - 1][0], len(text)
+
+
+_CONTROL = frozenset({"if", "for", "while", "switch", "catch", "with"})
+
+
+def _function_body(sig: list, opener: int) -> bool:
+    """Whether the ``{`` at ``sig[opener]`` opens a function body: after ``=>``, or after the ``)`` of a parameter
+    list (not of an ``if``, ``for``, ``while``, ``switch``, ``catch`` or ``with``)."""
+    before = sig[opener - 1][2] if opener else ""
+    if before != ")":
+        return before == "=>"
+    depth = 0
+    for n in range(opener - 1, -1, -1):
+        value = sig[n][2]
+        depth += (value == ")") - (value == "(")
+        if depth == 0:
+            return n == 0 or sig[n - 1][2] not in _CONTROL
+    return False
 
 
 def _declared(sig: list, text: str) -> tuple[dict[str, list[tuple[int, int]]], set[int], set[int]]:
     """For each name a ``var``, ``const`` or ``let`` statement binds, the text ranges it is visible in (the innermost
-    ``{ }`` around the keyword, the loop for one in a ``for`` head, or the whole file); the offsets of the bound names
+    ``{ }`` around the keyword, the loop for one in a ``for`` head, the function or the file for a ``var``); the offsets of
+    the bound names
     themselves; and the indexes of the tokens in their type annotations."""
     from pygments.token import Keyword, Punctuation
 
@@ -191,7 +220,8 @@ def _declared(sig: list, text: str) -> tuple[dict[str, list[tuple[int, int]]], s
         elif token in Punctuation and value == "}" and stack:
             stack.pop()
         elif value in _DECLARATIONS and token in Keyword and not (k and sig[k - 1][2] == "."):
-            block = (sig[stack[-1]][0], ends.get(stack[-1], len(text))) if stack else (0, len(text))
+            blocks = [b for b in stack if _function_body(sig, b)] if value == "var" else stack
+            block = (sig[blocks[-1]][0], ends.get(blocks[-1], len(text))) if blocks else (0, len(text))
             scope = _loop_scope(sig, k, ends, text) or block
             names, _, annotated = _declarators(sig, k + 1, text)  # one inside its initializer is found as k goes on
             types |= annotated
@@ -199,6 +229,14 @@ def _declared(sig: list, text: str) -> tuple[dict[str, list[tuple[int, int]]], s
                 scopes.setdefault(sig[n][2], []).append(scope)
                 at.add(sig[n][0])
     return scopes, at, types
+
+
+def _type_arguments(sig: list, n: int, depth: int) -> bool:
+    """Whether the ``<`` at ``sig[n]``, outside any element, follows a name, ``)`` or ``]``: the type arguments of a
+    generic call or type (``useState<string>(o1)``), not a tag."""
+    from pygments.token import Name
+
+    return depth == 0 and n > 0 and sig[n][2] == "<" and (sig[n - 1][1] in Name or sig[n - 1][2] in (")", "]"))
 
 
 def _jsx_text(sig: list) -> set[int]:
@@ -210,7 +248,7 @@ def _jsx_text(sig: list) -> set[int]:
     saved: list[tuple[int, bool]] = []  # the element depth and tag state outside each ``{ }``
     for n, (_, token, value) in enumerate(sig):
         if token in Punctuation:
-            if value in ("<", "</"):
+            if value in ("<", "</") and not _type_arguments(sig, n, depth):
                 in_tag, closing, self_closing = True, value == "</", False
             elif value == "/" and in_tag:
                 self_closing = True

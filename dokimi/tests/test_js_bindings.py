@@ -44,10 +44,20 @@ def _bound(name: str, text: str) -> list[int]:
     ("a.js", "for (let o1 = 0; o1 < 3; o1++) { use(o1); }\nrequest({model: o1});\n", [0, 1, 2, 3]),
     ("a.js", "for (var o1 of items) {}\nuse(o1);\n", [0, 1]),
     ("a.ts", "type o1 = unknown;\nconst o1 = 1;\nlet selected: Array<o1>;\nuse(o1);\n", [1, 3]),
+    ("a.ts", "const o1 = 1;\nlet selected: number\nconsume(o1);\n", [0, 1]),
+    ("a.ts", "const o1 = 1;\nlet selected: Map<\n  string, number>\n= load()\nconsume(o1);\n", [0, 1]),
+    ("a.js", "for (const o1 of xs) for (const item of ys) { consume(o1); }\nrequest({model: o1});\n", [0, 1]),
+    ("a.tsx", "const o1 = 'gpt';\nconst [v, setV] = useState<string>(o1);\nconsole.log(o1);\n", [0, 1, 2]),
+    ("a.js", "if (x) {\n  var o1 = 'a'\n}\nconsole.log(o1);\n", [0, 1]),
+    ("a.js", "try { var o1 = load(); } catch (e) {}\nuse(o1);\n", [0, 1]),
+    ("a.js", "function f() { var o1 = 1; }\nuse(o1);\n", [0]),
+    ("a.js", "const f = () => { if (x) { var o1 = 1; } return o1; };\nuse(o1);\n", [0, 1]),
 ], ids=["var", "computed-key-with-index", "nested-computed-key", "classic-for-property-of", "for-of",
         "type-argument", "annotated-declarator", "nested-type-arguments", "annotated-pattern", "other-block",
         "shadowed-import", "template", "tsx-text", "jsx-text-and-expressions", "jsx-attribute-name",
-        "loop-head", "loop-block", "loop-var", "same-name-type"])
+        "loop-head", "loop-block", "loop-var", "same-name-type", "annotation-without-semicolon",
+        "annotation-over-lines", "nested-loop", "tsx-generic-call", "var-in-if", "var-in-try", "var-in-function",
+        "var-in-arrow"])
 def test_a_use_counts_only_where_a_declaration_binds_it(name, text, bound):
     assert _bound(name, text) == bound
 

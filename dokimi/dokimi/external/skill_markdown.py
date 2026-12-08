@@ -205,7 +205,7 @@ def _paragraph_blocks(lines: list[str]) -> list[tuple[int, str]]:
                 out.append((first, "\n".join(block)))
                 block = []
         if comment:
-            end = _comment_end(padded, index)
+            end = _comment_end(lines, index)  # an unclosed comment runs to the last line, not past it
             out.append((index, "\n".join(padded[index:end])))
             index = end
             continue

@@ -63,7 +63,7 @@ PROSE_SUFFIXES = (".md", ".markdown", ".mdx", ".txt", ".rst", ".adoc")
 # A word that runs what it reads (exec, eval, a shell, a child process, ``code.interact()``); a word that ends a string
 # literal ("eval") is data. A command substitution (``$(``, a backtick) hands the program to the shell.
 _EXEC = (r"(?:(?<!\w)(?:exec|eval|system|popen|spawn|subprocess|child_process|__import__|Function|runpy"
-         r"|instance_eval|instance_exec|class_eval|module_eval|qx|interact|runsource|runcode)(?!\w*['\"])|\$\(|`)")
+         r"|instance_eval|instance_exec|class_eval|module_eval|qx|(?:interact|runsource|runcode)(?!\w))(?!\w*['\"])|\$\(|`)")
 # The inline program after ``-c``/``-e``: one quoted string (it may span lines; a double-quoted one holds ``\"``) or one
 # word, none of it running anything, and ended there: a quoted segment glued to it is part of the program.
 _CLEAN_PROGRAM = (

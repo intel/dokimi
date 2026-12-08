@@ -121,7 +121,7 @@ Two checks, both `warn`:
   `replacement` are the vendor's, verbatim, or empty when it gives none. An entry also lists
   the vendor's alias of a listed ID (`claude-opus-4-0` for `claude-opus-4-20250514`), with
   the same status and date.
-  The check reads mentions of a listed ID, including strings and comments. In JavaScript and TypeScript it skips uses of a declared variable with the same name inside the block that declares it; a TypeScript type argument and JSX element text stay mentions. A line that documents a
+  The check reads mentions of a listed ID, including strings and comments. In JavaScript and TypeScript it skips uses of a declared variable with the same name inside the block that declares it (for a `var`, its function; for a `for` loop's `let` or `const`, the loop); a TypeScript type and JSX element text stay mentions. A line that documents a
   retirement (a row of a retired-models table) or shows the old side of a migration
   (`# Before`, `# Old`) is reported too, since a heading or comment label is a guess and
   would hide a real call placed under it. The advice is conditional (`if this text calls the

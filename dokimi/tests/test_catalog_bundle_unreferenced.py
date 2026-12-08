@@ -144,8 +144,11 @@ def test_only_root_benchmark_reports_are_excluded(tmp_path):
     ("Running the benchmarks\n======================\n\nRun the timing script.\n\n## Benchmark results\n", False),
     ("<!--\n# Benchmark results\n-->\n\n# Running the benchmarks\nRun the timing script.\n", False),
     ("<!-- draft -->\n# Benchmark results\n", True),
+    ("How to interpret\nBenchmark results\n=================\n", False),
+    ("Benchmark results\nfor June\n========\n", True),
 ], ids=["indented", "qualified", "closing-hashes", "format-section", "results-section", "format-title", "code-block",
-        "setext-report", "setext-procedure", "commented-heading", "comment-before-report"])
+        "setext-report", "setext-procedure", "commented-heading", "comment-before-report", "setext-two-line-guide",
+        "setext-two-line-report"])
 def test_a_benchmark_report_is_named_by_its_first_heading(tmp_path, doc, report):
     """external-content.md: a root BENCHMARK.md is paperwork when its first heading names a report, results, metadata
     or summary; a procedure with such a section stays a task resource."""

@@ -68,20 +68,21 @@ _SETEXT = re.compile(r" {0,3}(?:=+|-+)[ \t]*")
 
 
 def _first_heading(lines: list[str]) -> str | None:
-    """The text of the first heading a reader sees: ATX (``# Title``) or setext (``Title`` over ``===``), outside
-    HTML comments (CommonMark §4.2, §4.3, §4.6)."""
+    """The text of the first heading a reader sees: ATX (``# Title``) or setext (the paragraph over ``===``, all its
+    lines), outside HTML comments (CommonMark §4.2, §4.3, §4.6)."""
     comment = False
-    previous = ""  # the line before, when it could be a setext heading's text
+    paragraph: list[str] = []  # the lines a setext underline would make a heading
     for line in lines:
         if comment or line.lstrip().startswith("<!--"):
             comment = "-->" not in line[line.find("<!--") + 4 if not comment else 0 :]
-            previous = ""
+            paragraph = []
             continue
         if atx := ATX_HEADING.fullmatch(line):
             return atx.group(2) or ""
-        if previous and _SETEXT.fullmatch(line):
-            return previous.strip()
-        previous = line if line.strip() and len(line) - len(line.lstrip(" ")) < 4 else ""
+        if paragraph and _SETEXT.fullmatch(line):
+            return " ".join(part.strip() for part in paragraph)
+        indented = len(line) - len(line.lstrip(" ")) >= 4 and not paragraph  # an indented code block opens no paragraph
+        paragraph = paragraph + [line] if line.strip() and not indented else []
     return None
 
 

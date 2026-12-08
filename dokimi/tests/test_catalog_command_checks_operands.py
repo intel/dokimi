@@ -107,6 +107,12 @@ def test_an_inline_program_that_runs_what_it_reads_is_still_a_pipe_to_shell(prog
         assert any(code == "pipe-to-shell" for code, _ in _findings_in([("run.sh", line)])), line
 
 
+def test_a_word_that_only_starts_with_interact_runs_nothing():
+    """``d.interactions`` reads data; only the words ``interact``, ``runsource`` and ``runcode`` run what they read."""
+    line = 'curl -s https://x/api | python -c "import json,sys; d=json.load(sys.stdin); print(d.interactions)"'
+    assert not any(code == "pipe-to-shell" for code, _ in _findings_in([("run.sh", line)]))
+
+
 def test_an_environment_marker_that_ends_like_a_file_does_not_hide_the_requirement():
     """A marker's value (``"legacy.cfg"``) names no local file, so ``requests`` is still an unpinned package."""
     text = """```bash\npip install 'requests; os_name != "legacy.cfg"' urllib3\n```\n"""

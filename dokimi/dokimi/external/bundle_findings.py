@@ -99,7 +99,7 @@ def _without_labels(view: list[tuple[int, str]]) -> list[tuple[int, str]]:
             continue
         chars = list(paragraph)
         for a, b in labels:
-            chars[a:b] = " " * (b - a)
+            chars[a:b] = ["\n" if c == "\n" else " " for c in chars[a:b]]  # a wrapped label keeps its lines
         for offset, line in enumerate("".join(chars).split("\n")):
             out[first + offset] = (out[first + offset][0], line)
     return out
