@@ -18,6 +18,7 @@ if TYPE_CHECKING:
     from dokimi.context.consistency import Event, Run
 
 _WRITE_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
+_NUMBERED_REFERENCE = re.compile(r"(?![0-7]{3})[1-9]")
 CHANGES = ("add", "modify")
 RULES = ("requires", "forbids", "before", "after_last", "last_ok")
 
@@ -75,12 +76,12 @@ def _names(value: Any, where: str) -> tuple[str, ...]:
 
 def _backreference_kind(source: str) -> str | None:
     """The first group reference in a regex: "numbered" (`\\1`-`\\99` or `(?(1)...)`), "named" (`(?P=name)`), or None.
-    An escaped backslash (`\\\\1`) is not one, and neither is anything in a character class, where `\\1` is an octal escape."""
+    Skip escaped backslashes, three-digit octal escapes, and character classes, where `\\1` is also an octal escape."""
     i, in_class = 0, False
     while i < len(source):
         c = source[i]
         if c == "\\":
-            if not in_class and i + 1 < len(source) and source[i + 1] in "123456789":
+            if not in_class and _NUMBERED_REFERENCE.match(source, i + 1):
                 return "numbered"
             i += 2
         elif in_class:
