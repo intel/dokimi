@@ -7,12 +7,16 @@ import json
 
 import pytest
 
-from dokimi.artifacts import ArtifactValidationError, validate_artifact
+import dokimi.eval.arm_runner as arm_runner_mod
+from dokimi import llm_cli
+from dokimi.artifacts import ArtifactValidationError, load_artifact, validate_artifact
 from dokimi.eval.arms_checkpoint import checkpoint_setup, fingerprint
 from dokimi.files import InputError
 from dokimi.skills import load_skill
 from dokimi.treatments.arms import BaselineTreatment, DocTreatment, SkillAgentTreatment
 from dokimi.treatments.tools import ViewSkillTool
+from tests.cli_refusal import refusal
+from tests.test_arm_runner_incremental import _arms_argv, _run
 
 
 @pytest.mark.parametrize("session_turns, message", [(2, "session runs cannot be resumed"), (None, "cannot be fingerprinted")])
@@ -73,3 +77,34 @@ def test_arms_schema_rejects_malformed_resume_fields(count, identity):
             "schema_version": "arms.v1", "arms": ["baseline"], "answers": [], "resumed_questions": count,
             "partial": {"questions_requested": 1, "questions_recorded": 0, "resume_fingerprint": identity},
         })
+
+
+def test_a_provider_stop_keeps_a_checkpoint_that_resume_continues(tmp_path, monkeypatch, capsys):
+    # A usage limit is the common interruption: each stopped attempt, first or resumed, keeps the
+    # questions it holds in a checkpoint that --resume-from accepts, and names it.
+    calls = []
+
+    def stopping_at(call):
+        def fake(prompt, model, provider="openai", **kw):
+            calls.append(prompt)
+            if len(calls) == call:
+                raise llm_cli.CliCallError("usage limit exceeded", retryable=False, run_wide=True)
+            return f"answer {len(calls)}", {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}
+        monkeypatch.setattr(arm_runner_mod, "llm_call_with_usage", fake)
+
+    args = _arms_argv(tmp_path)
+    source = None
+    for stop_call, checkpoint in ((5, "arms.partial.json"), (3, "arms.partial2.json")):
+        calls.clear()
+        stopping_at(stop_call)  # q2's first arm, then (resumed at q2) q3's first arm
+        with refusal() as exc:
+            _run(args if source is None else [*args, "--resume-from", str(source)])
+        assert exc.code == 1
+        source = tmp_path / checkpoint
+        assert f"kept in {source})" in capsys.readouterr().err
+        assert "terminated" in json.loads((tmp_path / "arms.json").read_text(encoding="utf-8"))
+    calls.clear()
+    stopping_at(0)
+    _run([*args, "--resume-from", str(source)])
+    result = load_artifact("arms", tmp_path / "arms.json")
+    assert len(calls) == 2 and result["resumed_questions"] == 3 and "terminated" not in result

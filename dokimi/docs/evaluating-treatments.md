@@ -205,6 +205,7 @@ Outputs default to `results/arms/<product>.{json,md}` (ignored by git).
 
 While it answers, the run keeps the questions done so far in `<out stem>.partial.json` beside
 the `--out` file, rewritten after each question and removed once the whole run is saved. A run
+that a provider stop (a usage limit or sign-in) ends keeps it next to its `terminated` artifact. A run
 killed or crashed before that save leaves it behind: an `arms.v1` file with a `partial` block
 (`questions_requested`, `questions_recorded`) and the answers paid for, none judged. It never
 replaces a file (a name that holds one, finished, left by a crashed run or taken by a run going on at the

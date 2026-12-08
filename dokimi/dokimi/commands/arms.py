@@ -71,12 +71,12 @@ def judge_panel_roles(value: str) -> str:
     return value
 
 
-def _exit_if_terminated(output: dict) -> None:
+def _exit_if_terminated(output: dict, kept: str = "") -> None:
     """A run-wide stop: the artifact is saved and says what stopped, and the run exits 1."""
     term = output.get("terminated")
     if term:
         print(f"Error running arms: stopped after {term['questions_recorded']} of "
-              f"{term['questions_requested']} questions: {term['reason']}", file=sys.stderr)
+              f"{term['questions_requested']} questions: {term['reason']}{kept}", file=sys.stderr)
         sys.exit(EXIT_FAILURE)
 
 
@@ -161,11 +161,11 @@ def cmd_arms_run(args: argparse.Namespace) -> None:
         print(f"Error running arms: {exc}{partial.note()}", file=sys.stderr)
         sys.exit(EXIT_FAILURE)
 
-    _save_arms_output(output, out_json, out_md, partial)
+    _save_arms_output(output, out_json, out_md, None if output.get("terminated") else partial)  # resume reads it
 
     _print_summary(output, args.baseline_arm)
     _print_ask_block(output)
-    _exit_if_terminated(output)
+    _exit_if_terminated(output, partial.note())
 
 
 def cmd_arms_matrix_run(args: argparse.Namespace) -> None:
