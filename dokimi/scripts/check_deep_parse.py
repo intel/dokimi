@@ -101,15 +101,13 @@ def scan(root: Path) -> dict[str, list[int]]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    return ratchet_main("deep_parse_baseline.json", scan, report, argv)
+    return ratchet_main("deep_parse_baseline.json", scan, describe, argv)
 
 
-def report(file: str, hits, count: int, baseline: int) -> None:
-    for n in hits:
-        print(f"::error file=dokimi/{file},line={n}::JSON/YAML parse whose try does not catch RecursionError "
-              f"({count} in this file, baseline {baseline}). Read the file with "
-              f"dokimi.files.read_json_input(path); for text already read, catch RecursionError next to the "
-              f"parse and turn it into this caller's own refusal, as it does for a malformed document.")
+def describe(file: str, hit: int) -> tuple[int, str, str]:
+    return (hit, "This reads JSON or YAML and would crash on a file nested very deeply",
+            "read the file with dokimi.files.read_json_input(path); for text already read, catch RecursionError "
+            "next to the parse and turn it into this caller's own refusal, as it does for a malformed document")
 
 
 if __name__ == "__main__":

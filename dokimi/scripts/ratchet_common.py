@@ -11,23 +11,98 @@ at the commit the branch forked from (``check_growth.base_ref()``: ``DOKIMI_GROW
 ``ci_local.py`` sets from ``--remote``/``--base``, else the PR's base branch, else ``origin/main``). An entry
 added or raised there fails, and a new site needs its in-line waiver instead; deleting a baseline the base
 branch has fails too (an exhausted ratchet keeps an empty file), and a baseline must be a regular file. The comparison is skipped when git or the ref is missing, or the base has no baseline yet.
+
+A failing check says only what is new, in plain words: a file over its baseline has ``count - baseline`` new
+sites, taken from the lines the branch added where git can say (else the last lines of the file), so the
+grandfathered ones are never listed. Each check prints at most ``ANNOTATIONS_PER_CHECK`` one-line ``::error``
+annotations and puts the rest in a collapsed log group. When ``RATCHET_RESULTS`` names a directory, every check
+also writes its result there as ``<check>.json`` for ``scripts/ratchet_report.py``, which builds the one short
+step summary and PR comment.
 """
 from __future__ import annotations
 
 import argparse
 import json
+import os
+import re
 import subprocess
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
+from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 # the ref every base comparison uses: ci_local.py resolves --remote/--base into it, PR CI sets GITHUB_BASE_REF
 from check_growth import base_ref  # noqa: E402 - scripts/ is not a package; imported by path
 
 
+ANNOTATIONS_PER_CHECK = 5
+PROJECT_DIR = Path(__file__).resolve().parents[1].name  # annotation paths are relative to the repository root
+
+
 class BaselineError(Exception):
     """A baseline the base comparison cannot trust."""
+
+
+class Finding(NamedTuple):
+    """One new problem. ``line`` is 0 for a problem with a whole file; ``baseline`` marks one about the
+    baseline file itself (raised, deleted or a symlink) rather than a site in the code."""
+
+    path: str
+    line: int
+    what: str
+    fix: str
+    baseline: bool = False
+
+    def annotation(self) -> str:
+        where = f"file={self.path},line={self.line}" if self.line else f"file={self.path}"
+        return f"::error {where}::{self.what}. Fix: {self.fix}"
+
+
+def _fork_point(cwd: Path, ref: str) -> str:
+    fork = subprocess.run(["git", "merge-base", "HEAD", ref], cwd=cwd, capture_output=True, text=True, check=False)
+    return fork.stdout.strip() if fork.returncode == 0 else ref
+
+
+def added_lines(root: Path, rel: str) -> set[int]:
+    """Line numbers of ``rel`` that the working tree added over the commit HEAD forked from the base; empty
+    when git or the ref is missing or the file is new to git."""
+    try:
+        diff = subprocess.run(["git", "diff", "-U0", _fork_point(root, base_ref()), "--", rel], cwd=root,
+                              capture_output=True, text=True, check=False).stdout
+    except OSError:
+        return set()
+    added: set[int] = set()
+    for m in re.finditer(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@", diff, re.MULTILINE):
+        start = int(m.group(1))
+        added.update(range(start, start + (1 if m.group(2) is None else int(m.group(2)))))
+    return added
+
+
+def pick_new(root: Path, rel: str, found: Sequence[Finding], n: int) -> list[Finding]:
+    """The ``n`` of ``found`` most likely to be the branch's: the ones on added lines, then the last in the file."""
+    added = added_lines(root, rel) if n < len(found) else set()
+    ranked = sorted(found, key=lambda f: (f.line not in added, -f.line))
+    return sorted(ranked[:n], key=lambda f: f.line)
+
+
+def publish(check: str, sites: int, findings: Sequence[Finding]) -> None:
+    """Print the new problems of ``check`` (``sites`` is how many it finds in all) and record them for the report."""
+    for f in findings[:ANNOTATIONS_PER_CHECK]:
+        print(f.annotation())
+    rest = findings[ANNOTATIONS_PER_CHECK:]
+    if rest:
+        print(f"{len(rest)} more new problems of this kind, listed in the collapsed group below.")
+        print(f"::group::{len(rest)} more")
+        for f in rest:
+            print(f"{f.path}:{f.line}  {f.what}")
+        print("::endgroup::")
+    results = os.environ.get("RATCHET_RESULTS")
+    if results:
+        out = Path(results)
+        out.mkdir(parents=True, exist_ok=True)
+        (out / f"{check}.json").write_text(
+            json.dumps({"check": check, "sites": sites, "new": [f._asdict() for f in findings]}), encoding="utf-8")
 
 
 def base_text(path: Path, ref: str | None = None) -> str | None:
@@ -40,9 +115,7 @@ def base_text(path: Path, ref: str | None = None) -> str | None:
     ref = ref or base_ref()
     cwd = path.absolute().parent
     try:
-        fork = subprocess.run(["git", "merge-base", "HEAD", ref], cwd=cwd, capture_output=True, text=True,
-                              check=False)
-        point = fork.stdout.strip() if fork.returncode == 0 else ref
+        point = _fork_point(cwd, ref)
         shown = subprocess.run(["git", "show", f"{point}:./{path.name}"], cwd=cwd, capture_output=True,
                                text=True, check=False)
     except OSError:
@@ -61,34 +134,32 @@ def grown_past_base(current: Mapping[str, int], base: Mapping[str, int]) -> list
     return out
 
 
-def against_base(baseline: Path, current: Mapping[str, int]) -> bool:
-    """Print and return False when this branch deleted, added to or raised ``baseline`` against the base."""
+def against_base(baseline: Path, current: Mapping[str, int]) -> list[Finding]:
+    """What this branch did to ``baseline`` against the base: deleted it, added to it or raised it."""
     try:
         old = base_text(baseline)
     except BaselineError as e:
-        print(f"::error file={baseline.name}::{e}")
-        return False
+        return [Finding(baseline.name, 0, str(e), "make it a regular file", baseline=True)]
     if old is None:
-        return True
+        return []
     if not baseline.exists():
-        print(f"::error file={baseline.name}::the baseline exists on the base branch and this branch deletes "
-              f"it. Keep the file, even when it is empty ({{}}), so a later baseline cannot start over.")
-        return False
-    grown = grown_past_base(current, json.loads(old))
-    for line in grown:
-        print(f"::error file={baseline.name}::{line}. The baseline may only shrink: fix the new site "
-              f"(or use this check's in-line waiver, where it has one) instead of raising its entry.")
-    return not grown
+        return [Finding(baseline.name, 0, "The list of known old problems exists on the base branch and this "
+                        "branch deletes it", "keep the file, even when it is empty ({}), so a later list cannot "
+                        "start over", baseline=True)]
+    return [Finding(baseline.name, 0, f"The list of known old problems was edited to allow a new one ({line})",
+                    "fix the new site (or use this check's in-line waiver, where it has one) instead of raising "
+                    "the entry; the list may only shrink", baseline=True)
+            for line in grown_past_base(current, json.loads(old))]
 
 
 def ratchet_main(
     baseline_name: str,
     scan: Callable[[Path], Mapping[str, Sequence]],
-    report: Callable[[str, Sequence, int, int], None],
+    describe: Callable[[str, object], tuple[int, str, str]],
     argv: list[str] | None = None,
 ) -> int:
-    """Run one per-file ratchet: ``scan(root)`` gives ``{file: hits}``; ``report(file, hits, count, baseline)``
-    prints one finding."""
+    """Run one per-file ratchet: ``scan(root)`` gives ``{file: hits}``; ``describe(file, hit)`` gives the
+    ``(line, what, fix)`` of one hit: plain words, one line each, for the annotation."""
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1])
     ap.add_argument("--baseline", type=Path, default=Path(__file__).with_name(baseline_name))
@@ -110,11 +181,12 @@ def ratchet_main(
         args.baseline.write_text(json.dumps(dict(sorted(new.items())), indent=1) + "\n")
         return 0
     base = json.loads(args.baseline.read_text()) if args.baseline.exists() else {}
-    failed = False
+    findings: list[Finding] = []
     for file, hits in found.items():
-        if len(hits) > base.get(file, 0):
-            failed = True
-            report(file, hits, len(hits), base.get(file, 0))
-    if not against_base(args.baseline, base):
-        failed = True
-    return 1 if failed else 0
+        excess = len(hits) - base.get(file, 0)
+        if excess > 0:
+            described = [Finding(f"{PROJECT_DIR}/{file}", *describe(file, h)) for h in hits]
+            findings += pick_new(args.root, file, described, excess)
+    findings += against_base(args.baseline, base)
+    publish(baseline_name.removesuffix("_baseline.json"), sum(len(v) for v in found.values()), findings)
+    return 1 if findings else 0

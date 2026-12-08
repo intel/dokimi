@@ -25,10 +25,14 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ratchet_common import ratchet_main  # noqa: E402 - scripts/ is not a package; the shared ratchet is imported by path
 
+WHAT = {
+    "walk": "This folder scan skips a folder it cannot open without saying so",
+    "rglob": "This folder search skips a folder it cannot open without saying so",
+    "callback": "This is a second copy of a helper dokimi already has",
+}
 HINT = {
-    "walk": "pass onerror=dokimi.files.raise_unlistable (or collect with onerror=failed.append and report them), "
-            "or use dokimi.files.walk_tree(root)",
-    "rglob": "use dokimi.files.walk_tree(root), which raises InputError naming the directory it cannot list",
+    "walk": "pass onerror=dokimi.files.raise_unlistable, or use dokimi.files.walk_tree(root)",
+    "rglob": "use dokimi.files.walk_tree(root), which reports the folder it cannot open",
     "callback": "delete this copy and use dokimi.files.raise_unlistable",
 }
 WAIVER = re.compile(r"#\s*walk-ok:\s*\S")
@@ -66,13 +70,12 @@ def scan(root: Path) -> dict[str, list[tuple[int, str]]]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    return ratchet_main("tree_walks_baseline.json", scan, report, argv)
+    return ratchet_main("tree_walks_baseline.json", scan, describe, argv)
 
 
-def report(file: str, hits, count: int, baseline: int) -> None:
-    for line, kind in hits:
-        print(f"::error file=dokimi/{file},line={line}::{kind}: {HINT[kind]} "
-              f"({count} sites in this file, baseline {baseline})")
+def describe(file: str, hit: tuple[int, str]) -> tuple[int, str, str]:
+    line, kind = hit
+    return line, WHAT[kind], HINT[kind]
 
 
 if __name__ == "__main__":

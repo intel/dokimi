@@ -133,7 +133,7 @@ def _key(s: str) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from ratchet_common import BaselineError, base_text
+    from ratchet_common import BaselineError, Finding, base_text, publish
 
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", type=Path, default=REPO_ROOT_DEFAULT)
@@ -153,25 +153,28 @@ def main(argv: list[str] | None = None) -> int:
         keep = found if args.init else [s for s in found if _key(s) in base_keys]
         args.baseline.write_text(HEADER + "".join(s + "\n" for s in sorted(keep)))
         return 0
-    new = [s for s in found if _key(s) not in base_keys]
-    for s in new:
-        f, n, name = s.split(":")
-        print(f"::error file={f},line={n}::{name}() is called only by tests. Delete it (and the tests that only "
-              f"exercise it), or call it from production code; if it is an API, list it in the module's __all__.")
+    findings: list[Finding] = []
+    for s in found:
+        if _key(s) not in base_keys:
+            f, n, name = s.split(":")
+            findings.append(Finding(f, int(n), f"{name}() is used only by tests",
+                                    "delete it (and the tests that only exercise it), or call it from production "
+                                    "code; if it is a public API, list it in the module's __all__"))
     try:
         old = base_text(args.baseline)
     except BaselineError as e:
-        print(f"::error file={args.baseline.name}::{e}")
-        return 1
-    deleted = old is not None and not args.baseline.exists()
-    if deleted:
-        print(f"::error file={args.baseline.name}::the baseline exists on the base branch and this branch deletes "
-              f"it. Keep the file, even with only its header, so a later baseline cannot start over.")
+        findings.append(Finding(args.baseline.name, 0, str(e), "make it a regular file", baseline=True))
+        old = None
+    if old is not None and not args.baseline.exists():
+        findings.append(Finding(args.baseline.name, 0, "The list of known old problems exists on the base branch "
+                                "and this branch deletes it", "keep the file, even with only its header, so a "
+                                "later list cannot start over", baseline=True))
     added = sorted(base_keys - {_key(b) for b in _entries(old)}) if old is not None else []
-    for k in added:
-        print(f"::error file={args.baseline.name}::{k}: added to the baseline. The baseline may only shrink: "
-              f"delete the function or call it from production code instead.")
-    return 1 if new or added or deleted else 0
+    findings += [Finding(args.baseline.name, 0, f"The list of known old problems was edited to allow a new one "
+                         f"({k}: added to the baseline)", "delete the function or call it from production code "
+                         "instead; the list may only shrink", baseline=True) for k in added]
+    publish("test_only_code", len(found), findings)
+    return 1 if findings else 0
 
 
 if __name__ == "__main__":

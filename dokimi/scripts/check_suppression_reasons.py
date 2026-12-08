@@ -65,14 +65,12 @@ def scan(root: Path) -> dict[str, list[int]]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    return ratchet_main("suppression_reasons_baseline.json", scan, report, argv)
+    return ratchet_main("suppression_reasons_baseline.json", scan, describe, argv)
 
 
-def report(file: str, hits, count: int, baseline: int) -> None:
-    for n in hits:
-        print(f"::error file=dokimi/{file},line={n}::suppression with no reason ({count} in this file, "
-              f"baseline {baseline}). Fix the cause, or write the reason after the code: "
-              f"`# noqa: E731 - <why the rule does not apply here>`.")
+def describe(file: str, hit: int) -> tuple[int, str, str]:
+    return (hit, "This turns off a code warning without saying why",
+            "write the reason after it, like `# noqa: E731 - <why the rule does not apply here>`")
 
 
 if __name__ == "__main__":

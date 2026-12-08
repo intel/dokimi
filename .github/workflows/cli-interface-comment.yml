@@ -3,8 +3,9 @@
 
 name: cli-interface-comment
 
-# Posts the sticky PR comments for the results cli-interface (and its label) and ci's mutation-diff job upload: on a
-# fork PR their pull_request token is read-only, so this runs in the base repository after them, with a write token.
+# Posts the sticky PR comments for the results cli-interface (and its label), ci's mutation-diff job and ci's static job
+# (the gardening checks) upload: on a fork PR their pull_request token is read-only, so this runs in the base repository
+# after them, with a write token.
 on:
   workflow_run:  # zizmor: ignore[dangerous-triggers] -- intended: no checkout, untrusted artifact is validated (see below)
     workflows: [cli-interface, ci]
@@ -52,18 +53,21 @@ jobs:
             const bot = 'github-actions[bot]';
             const STATUSES = ['killed', 'timeout', 'error', 'survived', 'waived', 'inconclusive', 'not run'];
 
-            // Per followed workflow: the artifact it uploads, its sticky comment's marker, how a result
-            // is checked (a reason to ignore it, or null) and posted.
+            // Per result: the artifact it comes in, its sticky comment's marker, how it is checked (a reason to
+            // ignore it, or null) and posted. A followed workflow may upload several (ci: mutation and ratchets).
             const kinds = {
               'cli-interface': { artifact: 'cli-interface-result', marker: '<!-- cli-interface-diff -->',
                 what: 'The CLI interface result', kept: ` The \`${label}\` label is as it was.`,
                 check: checkCli, post: postCli },
-              ci: { artifact: 'mutation-diff-result', marker: '<!-- mutation-survivors -->',
+              mutation: { artifact: 'mutation-diff-result', marker: '<!-- mutation-survivors -->',
                 what: 'The mutation result', kept: '', check: checkMutation, post: postMutation },
+              ratchets: { artifact: 'ratchet-result', marker: '<!-- gardening-ratchets -->',
+                what: 'The gardening checks result', kept: '', check: checkRatchets, post: postRatchets },
             };
-            if (!Object.hasOwn(kinds, run.name)) { core.warning(`No comment for workflow ${run.name}.`); return; }
-            const kind = kinds[run.name];
-            const { marker } = kind;
+            const followed = { 'cli-interface': ['cli-interface'], ci: ['mutation', 'ratchets'] };
+            if (!Object.hasOwn(followed, run.name)) { core.warning(`No comment for workflow ${run.name}.`); return; }
+            let kind;  // the result being handled: set before each handle(), which runs one at a time
+            let marker;
             const runLink = `[${run.name} run](${run.html_url})`;
 
             // The sticky comment of a PR: its existing one (only the bot's own counts) and a
@@ -281,46 +285,129 @@ jobs:
               await put(parts.join('\n'));
             }
 
-            const artifacts = await github.paginate(github.rest.actions.listWorkflowRunArtifacts,
-              { owner, repo, run_id: run.id });
-            const art = artifacts.find((a) => a.name === kind.artifact && !a.expired &&
-              a.workflow_run && a.workflow_run.id === run.id);
-            if (!art) { core.warning(`No ${kind.artifact} artifact on the run.`); return; }
-            if (!(art.size_in_bytes <= MAX_ZIP_BYTES)) {
-              return tooLarge(`artifact is ${art.size_in_bytes} bytes, over the ${MAX_ZIP_BYTES} cap`);
-            }
-            const dl = await github.rest.actions.downloadArtifact({ owner, repo,
-              artifact_id: art.id, archive_format: 'zip' });
-            const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-comment-'));
-            const zip = path.join(dir, 'a.zip');
-            fs.writeFileSync(zip, Buffer.from(dl.data));
-            if (fs.statSync(zip).size > MAX_ZIP_BYTES) {
-              return tooLarge('the downloaded artifact is over the size cap');
-            }
-            let raw;
-            try {
-              // argv only, no shell; exactly the one expected member is read, size-capped.
-              raw = execFileSync('unzip', ['-p', zip, 'result.json'], { maxBuffer: MAX_JSON_BYTES });
-            } catch (e) {
-              if (e.code === 'ENOBUFS') return tooLarge(`result.json is over ${MAX_JSON_BYTES} bytes`);
-              core.warning(`Could not read result.json: ${e.message}`); return;
-            }
-            let res;
-            try { res = JSON.parse(raw.toString('utf8')); } catch (e) {
-              core.warning('result.json is not valid JSON.'); return;
-            }
-            const bad = (why) => core.warning(`Ignoring the artifact: ${why}`);
-            if (!isObject(res)) return bad('not an object');
-            const issue_number = res.pr_number;
-            if (!Number.isSafeInteger(issue_number) || issue_number <= 0) return bad('pr_number is not a positive integer');
-            if (res.head_sha !== run.head_sha) return bad('head_sha differs from the run\'s head');
-            const why = kind.check(res);
-            if (why) return bad(why);
+            // The gardening checks (scripts/ratchet_report.py holds the same CHECKS; a test keeps them equal):
+            // [title, what the top line says, why it matters, the fix]. Text here is the base repository's own: the
+            // artifact only says which checks found something, where, and how many.
+            const RATCHET_CHECKS = {
+              tree_walks: ["Folder scan can skip unreadable folders", "a folder scan can skip folders it can't open", "When a scan meets a folder it is not allowed to open and skips it quietly, its result describes a smaller tree than the one that exists.", "Pass `onerror=dokimi.files.raise_unlistable`, or use `dokimi.files.walk_tree(root)`, so an unreadable folder is reported. If skipping is intended, end the line with `# walk-ok: <reason>`."],
+              deep_parse: ["File read can crash on deeply nested JSON or YAML", "a file read can crash on a deeply nested file", "A JSON or YAML file nested very deeply makes the parser fail with a `RecursionError` (Python's \"too deeply nested\" error), which reaches the user as a crash instead of a clear message.", "Read the file with `dokimi.files.read_json_input(path)`, or catch `RecursionError` next to the parse and turn it into a clear refusal. If it is safe, end the line with `# deep-ok: <reason>`."],
+              test_only_code: ["Function that only tests use", "a function is used only by tests", "Code that only tests call is dead weight in the product that still has to be maintained.", "Delete it and the tests that only exercise it, call it from product code, or list it in the module's `__all__` if it is a public API."],
+              test_cross_imports: ["Test imports from another test", "a test imports from another test", "When one test file borrows from another, renaming or editing either one can break the other.", "Move the shared helper to `tests/support/<topic>.py`, or the fixture to `tests/conftest.py`, and import it from there."],
+              suppression_reasons: ["Warning switched off with no reason", "a code warning is switched off without a reason", "A `noqa`, `type: ignore` or `nosec` comment tells the linter, type checker or security scanner to stay quiet on that line; with no reason written, nobody can tell later whether it is still needed.", "Write the reason after it, for example `# noqa: E731 - <why the rule does not apply here>`."],
+            };
+            const RATCHET_BASELINE_ROW = "The list of known old problems (the \"baseline\", `scripts/<check>_baseline.json`) was edited to allow a new one. It may only shrink: fix the new site instead.";
+            const RATCHET_BASELINE_NOTE = "Old cases are already on record (the \"baseline\", a file in `scripts/`), so only new ones fail; fixing old ones lowers the count.";
+            const RATCHET_ROWS_PER_CHECK = 10;  // the step summary lists more
+            const RATCHET_MAX_ROWS = 50;
 
-            // The number is only a claim of the PR's code: check it is a PR of this
-            // repository whose current head is the commit this run was for.
-            const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: issue_number });
-            if (pr.base.repo.full_name !== `${owner}/${repo}`) return bad('PR is not in this repository');
-            if (pr.head.sha !== run.head_sha) { core.info('A newer commit was pushed; skipping the stale result.'); return; }
-            const { existing, put } = await sticky(issue_number);
-            await kind.post(res, issue_number, existing, put);
+            function checkRatchets(res) {
+              if (!['ok', 'error'].includes(res.status)) return 'status is not one of ok, error';
+              if (res.status === 'error') return null;
+              const r = res.result;
+              if (!isObject(r) || !isObject(r.counts)) return 'result or its counts is not an object';
+              if (!Object.entries(r.counts).every(([k, v]) => Object.hasOwn(RATCHET_CHECKS, k) && isCount(v))) {
+                return 'a count is for an unknown check or is not a non-negative integer';
+              }
+              if (!Array.isArray(r.missing) || !r.missing.every((m) => Object.hasOwn(RATCHET_CHECKS, m))) {
+                return 'missing is not a list of known checks';
+              }
+              if (!Array.isArray(r.rows) || r.rows.length > RATCHET_MAX_ROWS) return 'rows is not a short list';
+              for (const e of r.rows) {
+                if (!isObject(e) || !Object.hasOwn(RATCHET_CHECKS, e.check) || typeof e.path !== 'string' ||
+                    !isCount(e.line) || typeof e.baseline !== 'boolean') return 'rows has a malformed entry';
+              }
+              return null;
+            }
+
+            async function postRatchets(res, issue_number, existing, put) {
+              const sha = run.head_sha.slice(0, 7);
+              if (res.status === 'error') {
+                await put(`${marker}\n## Gardening checks could not report\n\nNo result was written for ` +
+                  `${sha}; see the ${runLink}.`);
+                return;
+              }
+              const r = res.result;
+              const found = Object.keys(RATCHET_CHECKS).filter((c) => (r.counts[c] || 0) > 0);
+              const total = found.reduce((n, c) => n + r.counts[c], 0);
+              if (!total && !r.missing.length && !existing) return;
+              const plural = (n, one, many) => (n === 1 ? one : many);
+              const phrases = found.map((c) => RATCHET_CHECKS[c][1]);
+              const said = phrases.length === 1 ? phrases[0] : `${phrases.slice(0, -1).join(', ')}, and ${phrases.at(-1)}`;
+              const total_line = total ? `${total} new ${plural(total, 'problem', 'problems')}: ${said}.`
+                : r.missing.length ? `No new problems found, but ${r.missing.length} of the ${Object.keys(RATCHET_CHECKS).length} ` +
+                  'gardening checks did not report.'
+                : `No new problems; the ${Object.keys(RATCHET_CHECKS).length} gardening checks passed.`;
+              const parts = [marker, `**${total_line}**\n`];
+              for (const c of found) {
+                const [title, , why, fix] = RATCHET_CHECKS[c];
+                const rows = r.rows.filter((e) => e.check === c);
+                const shown = rows.slice(0, RATCHET_ROWS_PER_CHECK).map((e) =>
+                  `- ${cell(e.line ? `${e.path}:${e.line}` : e.path, 200)}${e.baseline ? ': ' + RATCHET_BASELINE_ROW : ''}`);
+                const more = r.counts[c] - shown.length;
+                if (more > 0) shown.push(`- and ${more} more: see the ${runLink} summary.`);
+                parts.push(`<details><summary>${title} (${r.counts[c]})</summary>\n`, `**Why it matters:** ${why}\n`,
+                  `**Fix:** ${fix}\n`, `${RATCHET_BASELINE_NOTE}\n`, `${shown.join('\n')}\n`, '</details>\n');
+              }
+              const passed = Object.keys(RATCHET_CHECKS).filter((c) => c in r.counts && !r.counts[c]);
+              if (passed.length) {
+                parts.push(`<details><summary>Passed (${passed.length})</summary>\n`,
+                  `${passed.map((c) => '- ' + RATCHET_CHECKS[c][0]).join('\n')}\n`, '</details>\n');
+              }
+              if (r.missing.length) parts.push(`Did not report: ${r.missing.map((c) => RATCHET_CHECKS[c][0]).join(', ')}.\n`);
+              parts.push(`_Updated on every push; the full list is in the ${runLink} summary._`);
+              await put(parts.join('\n'));
+            }
+
+            async function handle() {
+              const artifacts = await github.paginate(github.rest.actions.listWorkflowRunArtifacts,
+                { owner, repo, run_id: run.id });
+              const art = artifacts.find((a) => a.name === kind.artifact && !a.expired &&
+                a.workflow_run && a.workflow_run.id === run.id);
+              if (!art) { core.warning(`No ${kind.artifact} artifact on the run.`); return; }
+              if (!(art.size_in_bytes <= MAX_ZIP_BYTES)) {
+                return tooLarge(`artifact is ${art.size_in_bytes} bytes, over the ${MAX_ZIP_BYTES} cap`);
+              }
+              const dl = await github.rest.actions.downloadArtifact({ owner, repo,
+                artifact_id: art.id, archive_format: 'zip' });
+              const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-comment-'));
+              const zip = path.join(dir, 'a.zip');
+              fs.writeFileSync(zip, Buffer.from(dl.data));
+              if (fs.statSync(zip).size > MAX_ZIP_BYTES) {
+                return tooLarge('the downloaded artifact is over the size cap');
+              }
+              let raw;
+              try {
+                // argv only, no shell; exactly the one expected member is read, size-capped.
+                raw = execFileSync('unzip', ['-p', zip, 'result.json'], { maxBuffer: MAX_JSON_BYTES });
+              } catch (e) {
+                if (e.code === 'ENOBUFS') return tooLarge(`result.json is over ${MAX_JSON_BYTES} bytes`);
+                core.warning(`Could not read result.json: ${e.message}`); return;
+              }
+              let res;
+              try { res = JSON.parse(raw.toString('utf8')); } catch (e) {
+                core.warning('result.json is not valid JSON.'); return;
+              }
+              const bad = (why) => core.warning(`Ignoring the artifact: ${why}`);
+              if (!isObject(res)) return bad('not an object');
+              const issue_number = res.pr_number;
+              if (!Number.isSafeInteger(issue_number) || issue_number <= 0) return bad('pr_number is not a positive integer');
+              if (res.head_sha !== run.head_sha) return bad('head_sha differs from the run\'s head');
+              const why = kind.check(res);
+              if (why) return bad(why);
+
+              // The number is only a claim of the PR's code: check it is a PR of this
+              // repository whose current head is the commit this run was for.
+              const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: issue_number });
+              if (pr.base.repo.full_name !== `${owner}/${repo}`) return bad('PR is not in this repository');
+              if (pr.head.sha !== run.head_sha) { core.info('A newer commit was pushed; skipping the stale result.'); return; }
+              const { existing, put } = await sticky(issue_number);
+              await kind.post(res, issue_number, existing, put);
+            }
+
+            const failures = [];
+            for (const id of followed[run.name]) {
+              kind = kinds[id];
+              ({ marker } = kind);
+              try { await handle(); } catch (e) { failures.push(e); }
+            }
+            if (failures.length) throw failures[0];

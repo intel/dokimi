@@ -44,15 +44,14 @@ def count(root: Path) -> dict[str, list[tuple[int, str]]]:
     return found
 
 
-def report(file: str, hits, count: int, baseline: int) -> None:
-    for line, what in hits:
-        print(f"::error file=dokimi/{file},line={line}::imports {what} from another test module "
-              f"({count} such imports, baseline {baseline}). Move the helper to "
-              f"tests/support/<topic>.py, or the fixture to tests/conftest.py, and import it from there.")
+def describe(file: str, hit: tuple[int, str]) -> tuple[int, str, str]:
+    line, what = hit
+    return (line, f"This test file imports {what} from another test file",
+            "move the helper to tests/support/<topic>.py, or the fixture to tests/conftest.py, and import it from there")
 
 
 def main(argv: list[str] | None = None) -> int:
-    return ratchet_main("test_cross_imports_baseline.json", count, report, argv)
+    return ratchet_main("test_cross_imports_baseline.json", count, describe, argv)
 
 
 if __name__ == "__main__":

@@ -47,6 +47,10 @@ def _write(path: Path, src: str) -> Path:
 # --- the shared ratchet ----------------------------------------------------------------
 
 
+def _describe(_file: str, hit: int) -> tuple[int, str, str]:
+    return hit, "a problem", "a fix"
+
+
 def _scan_two(_root: Path) -> dict[str, list[int]]:
     return {"a.py": [1, 2], "b.py": [1]}
 
@@ -54,23 +58,23 @@ def _scan_two(_root: Path) -> dict[str, list[int]]:
 def test_update_never_adds_a_file_missing_from_the_baseline(tmp_path):
     base = tmp_path / "b.json"
     base.write_text(json.dumps({"a.py": 5}))
-    assert rc.ratchet_main("x", _scan_two, lambda *a: None, ["--root", str(tmp_path), "--baseline", str(base),
+    assert rc.ratchet_main("x", _scan_two, _describe, ["--root", str(tmp_path), "--baseline", str(base),
                                                                "--update"]) == 0
     assert json.loads(base.read_text()) == {"a.py": 2}
-    assert rc.ratchet_main("x", _scan_two, lambda *a: None, ["--root", str(tmp_path), "--baseline", str(base)]) == 1
+    assert rc.ratchet_main("x", _scan_two, _describe, ["--root", str(tmp_path), "--baseline", str(base)]) == 1
 
 
 def test_init_writes_current_counts_and_refuses_an_existing_baseline(tmp_path):
     base = tmp_path / "b.json"
-    assert rc.ratchet_main("x", _scan_two, lambda *a: None, ["--baseline", str(base), "--init"]) == 0
+    assert rc.ratchet_main("x", _scan_two, _describe, ["--baseline", str(base), "--init"]) == 0
     assert json.loads(base.read_text()) == {"a.py": 2, "b.py": 1}
     with pytest.raises(SystemExit):
-        rc.ratchet_main("x", _scan_two, lambda *a: None, ["--baseline", str(base), "--init"])
+        rc.ratchet_main("x", _scan_two, _describe, ["--baseline", str(base), "--init"])
 
 
 def test_update_without_a_baseline_refuses(tmp_path):
     with pytest.raises(SystemExit):
-        rc.ratchet_main("x", _scan_two, lambda *a: None, ["--baseline", str(tmp_path / "none.json"), "--update"])
+        rc.ratchet_main("x", _scan_two, _describe, ["--baseline", str(tmp_path / "none.json"), "--update"])
 
 
 def test_grown_past_base_names_added_and_raised_entries():
@@ -94,10 +98,10 @@ def test_check_fails_when_the_branch_raised_its_baseline_against_the_base(tmp_pa
     base.write_text(json.dumps({"a.py": 2, "b.py": 1}))  # b.py's site was allowed by editing the baseline
     _git(tmp_path, "commit", "-qam", "raise")
     monkeypatch.setenv("DOKIMI_GROWTH_BASE", "main")
-    assert rc.ratchet_main("x", _scan_two, lambda *a: None, ["--baseline", str(base)]) == 1
+    assert rc.ratchet_main("x", _scan_two, _describe, ["--baseline", str(base)]) == 1
     assert "b.py: added to the baseline at 1" in capsys.readouterr().out
     base.write_text(json.dumps({"a.py": 2}))
-    assert rc.ratchet_main("x", _scan_two, lambda *a: None, ["--baseline", str(base)]) == 1  # b.py over 0
+    assert rc.ratchet_main("x", _scan_two, _describe, ["--baseline", str(base)]) == 1  # b.py over 0
 
 
 # --- deep parse --------------------------------------------------------------------------
@@ -118,14 +122,13 @@ def test_deep_parse_sites(tmp_path, src, expected):
     assert deep.sites(_write(tmp_path / "m.py", src)) == expected
 
 
-def test_deep_parse_remedy_names_only_helpers_that_exist(capsys):
+def test_deep_parse_remedy_names_only_helpers_that_exist():
     from dokimi import files
 
-    deep.report("dokimi/x.py", [3], 1, 0)
-    out = capsys.readouterr().out
-    for name in ("read_json_input",):
-        assert f"dokimi.files.{name}" in out and hasattr(files, name)
-    assert "parse_json_text" not in out
+    _, what, fix = deep.describe("dokimi/x.py", 3)
+    assert "dokimi.files.read_json_input" in fix and hasattr(files, "read_json_input")
+    assert "parse_json_text" not in fix
+    assert "RecursionError" not in what  # the one-line problem is in plain words
 
 
 # --- suppression reasons -----------------------------------------------------------------
@@ -238,7 +241,7 @@ def test_deleting_a_baseline_the_base_branch_has_fails(tmp_path, monkeypatch, ca
     _git(tmp_path, "checkout", "-qb", "topic")
     base.unlink()
     monkeypatch.setenv("DOKIMI_GROWTH_BASE", "main")
-    assert rc.ratchet_main("x", lambda _r: {}, lambda *a: None, ["--baseline", str(base)]) == 1
+    assert rc.ratchet_main("x", lambda _r: {}, _describe, ["--baseline", str(base)]) == 1
     assert "deletes it" in capsys.readouterr().out
 
 
@@ -247,7 +250,7 @@ def test_a_symlinked_baseline_is_refused(tmp_path, capsys):
     _write(real, "{}\n")
     link = tmp_path / "b.json"
     link.symlink_to(real)
-    assert rc.ratchet_main("x", lambda _r: {}, lambda *a: None, ["--baseline", str(link)]) == 1
+    assert rc.ratchet_main("x", lambda _r: {}, _describe, ["--baseline", str(link)]) == 1
     assert "symlink" in capsys.readouterr().out
 
 
@@ -255,3 +258,73 @@ def test_the_base_ref_is_the_one_ci_local_resolves(monkeypatch):
     # ci_local.py passes --remote/--base to every step as DOKIMI_GROWTH_BASE
     monkeypatch.setenv("DOKIMI_GROWTH_BASE", "upstream/main")
     assert rc.base_ref() == "upstream/main"
+
+
+# --- the short report -------------------------------------------------------------------------
+
+
+report = _load("ratchet_report")
+WORKFLOW = PROJECT.parent / ".github" / "workflows" / "cli-interface-comment.yml"
+
+
+def _scan_five(_root: Path) -> dict[str, list[int]]:
+    return {"a.py": [1, 2, 3, 4, 5, 6, 7, 8]}
+
+
+def test_a_failing_check_lists_only_the_new_sites_and_caps_its_annotations(tmp_path, monkeypatch, capsys):
+    base = tmp_path / "b.json"
+    base.write_text(json.dumps({"a.py": 1}))
+    monkeypatch.setenv("RATCHET_RESULTS", str(tmp_path / "out"))
+    assert rc.ratchet_main("x_baseline.json", _scan_five, _describe, ["--root", str(tmp_path), "--baseline", str(base)]) == 1
+    out = capsys.readouterr().out
+    assert out.count("::error") == rc.ANNOTATIONS_PER_CHECK
+    assert "::group::2 more" in out and "a.py:7" in out and "a.py:1  " not in out  # the grandfathered line is never named
+    saved = json.loads((tmp_path / "out" / "x.json").read_text())
+    assert [n["line"] for n in saved["new"]] == [2, 3, 4, 5, 6, 7, 8] and saved["sites"] == 8
+
+
+def test_new_sites_are_the_ones_on_lines_the_branch_added(tmp_path, monkeypatch):
+    _git(tmp_path, "init", "-q", "-b", "main")
+    src = tmp_path / "a.py"
+    src.write_text("1\n2\n3\n")
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, "commit", "-qm", "base")
+    src.write_text("1\nnew\n2\n3\n")  # one site was added in the middle
+    monkeypatch.setenv("DOKIMI_GROWTH_BASE", "main")
+    found = [rc.Finding("a.py", n, "w", "f") for n in (1, 3, 4, 5)]  # lines 1, 3, 4 existed; 2 is the new line
+    assert [f.line for f in rc.pick_new(tmp_path, "a.py", [rc.Finding("a.py", n, "w", "f") for n in (1, 2, 3, 4)], 1)] == [2]
+    assert [f.line for f in rc.pick_new(tmp_path, "a.py", found, 4)] == [1, 3, 4, 5]
+
+
+def _result(new: dict[str, int]) -> dict[str, dict]:
+    return {c: {"check": c, "sites": 3, "new": [{"path": f"dokimi/{c}.py", "line": i + 1, "what": "w", "fix": "f"}
+                                                  for i in range(new.get(c, 0))]} for c in report.CHECKS}
+
+
+def test_the_report_says_the_result_in_one_plain_sentence():
+    clean = report.markdown(_result({}), [])
+    assert clean.startswith("**No new problems; the 5 gardening checks passed.**")
+    two = report.markdown(_result({"tree_walks": 1, "test_cross_imports": 1}), [])
+    assert two.startswith("**2 new problems: a folder scan can skip folders it can't open, and a test imports from "
+                          "another test.**")
+    top = two.split("\n")[0]
+    for jargon in ("ratchet", "baseline", "RecursionError", "noqa"):
+        assert jargon not in top
+    assert "<details><summary>Folder scan can skip unreadable folders (1)</summary>" in two
+    assert "<details><summary>Passed (3)</summary>" in two
+    assert "Function that only tests use (0)" not in two  # a check with nothing to report is only in Passed
+
+
+def test_a_check_that_wrote_no_result_is_said_not_passed():
+    data = _result({})
+    del data["deep_parse"]
+    assert report.markdown(data, [report.CHECKS["deep_parse"][0]]).startswith(
+        "**No new problems found, but 1 of the 5 gardening checks did not report.**")
+
+
+def test_the_comment_workflow_carries_the_same_check_texts_as_the_report():
+    text = WORKFLOW.read_text(encoding="utf-8")
+    for fields in report.CHECKS.values():
+        for field in fields:
+            assert json.dumps(field) in text
+    assert json.dumps(report.BASELINE_ROW) in text and json.dumps(report.BASELINE_NOTE) in text
