@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
 dokimi/dokimi/cli_routes.py:757:tombstone_problems
 dokimi/dokimi/commands/novelty_budget.py:25:partial_destination
 dokimi/dokimi/eval/cells.py:101:safe_delta

@@ -59,7 +59,6 @@ def _words_in_text(path: Path) -> set[str]:
 
 def find(root: Path) -> list[str]:
     defs: dict[str, list[tuple[str, int]]] = defaultdict(list)
-    own_uses: dict[tuple[str, str], int] = {}
     exported: set[str] = set()
     prod = _py_files(root, PROD_DIRS, PROD_FILES)
     prod_names: dict[Path, Counter] = {p: _names_in_code(p) for p in prod}

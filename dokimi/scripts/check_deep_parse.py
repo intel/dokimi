@@ -16,12 +16,13 @@ at all is not seen (known limit). Ratchet: a file's count may only shrink. An in
 """
 from __future__ import annotations
 
-import argparse
 import ast
-import json
 import re
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from ratchet_common import ratchet_main  # noqa: E402 - scripts/ is not a package; the shared ratchet is imported by path
 
 PARSERS = {("json", "loads"), ("json", "load"), ("yaml", "safe_load"), ("yaml", "load"), ("yaml", "full_load")}
 WAIVER = re.compile(r"#\s*deep-ok:\s*\S")
@@ -76,28 +77,16 @@ def scan(root: Path) -> dict[str, list[int]]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1])
-    ap.add_argument("--baseline", type=Path, default=Path(__file__).with_name("deep_parse_baseline.json"))
-    ap.add_argument("--update", action="store_true")
-    args = ap.parse_args(argv)
-    found = scan(args.root)
-    base: dict[str, int] = json.loads(args.baseline.read_text()) if args.baseline.exists() else {}
-    if args.update:
-        new = {f: (min(len(v), base[f]) if f in base else len(v)) for f, v in found.items()}
-        args.baseline.write_text(json.dumps(dict(sorted(new.items())), indent=1) + "\n")
-        return 0
-    failed = False
-    for file, hits in found.items():
-        if len(hits) > base.get(file, 0):
-            failed = True
-            for n in hits:
-                print(f"::error file=dokimi/{file},line={n}::JSON/YAML parse whose try does not catch RecursionError "
-                      f"({len(hits)} in this file, baseline {base.get(file, 0)}). Read the file with "
-                      f"dokimi.files.read_json_input(path), or parse text already read with "
-                      f"dokimi.files.parse_json_text(text); add RecursionError to this handler only if the caller "
-                      f"turns it into its own refusal.")
-    return 1 if failed else 0
+    return ratchet_main("deep_parse_baseline.json", scan, report, argv)
+
+
+def report(file: str, hits, count: int, baseline: int) -> None:
+    for n in hits:
+        print(f"::error file=dokimi/{file},line={n}::JSON/YAML parse whose try does not catch RecursionError "
+              f"({count} in this file, baseline {baseline}). Read the file with "
+              f"dokimi.files.read_json_input(path), or parse text already read with "
+              f"dokimi.files.parse_json_text(text); add RecursionError to this handler only if the caller "
+              f"turns it into its own refusal.")
 
 
 if __name__ == "__main__":

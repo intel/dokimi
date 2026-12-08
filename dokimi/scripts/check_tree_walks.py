@@ -17,12 +17,13 @@ a tree dokimi itself made) says so with ``# walk-ok: <reason>`` on the call's li
 """
 from __future__ import annotations
 
-import argparse
 import ast
-import json
 import re
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from ratchet_common import ratchet_main  # noqa: E402 - scripts/ is not a package; the shared ratchet is imported by path
 
 HINT = {
     "walk": "pass onerror=dokimi.files.raise_unlistable (or collect with onerror=failed.append and report them), "
@@ -65,25 +66,13 @@ def scan(root: Path) -> dict[str, list[tuple[int, str]]]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1])
-    ap.add_argument("--baseline", type=Path, default=Path(__file__).with_name("tree_walks_baseline.json"))
-    ap.add_argument("--update", action="store_true")
-    args = ap.parse_args(argv)
-    found = scan(args.root)
-    base: dict[str, int] = json.loads(args.baseline.read_text()) if args.baseline.exists() else {}
-    if args.update:
-        new = {f: (min(len(v), base[f]) if f in base else (len(v) if not base else len(v))) for f, v in found.items()}
-        args.baseline.write_text(json.dumps(dict(sorted(new.items())), indent=1) + "\n")
-        return 0
-    failed = False
-    for file, hits in found.items():
-        if len(hits) > base.get(file, 0):
-            failed = True
-            for line, kind in hits:
-                print(f"::error file=dokimi/{file},line={line}::{kind}: {HINT[kind]} "
-                      f"({len(hits)} sites in this file, baseline {base.get(file, 0)})")
-    return 1 if failed else 0
+    return ratchet_main("tree_walks_baseline.json", scan, report, argv)
+
+
+def report(file: str, hits, count: int, baseline: int) -> None:
+    for line, kind in hits:
+        print(f"::error file=dokimi/{file},line={line}::{kind}: {HINT[kind]} "
+              f"({count} sites in this file, baseline {baseline})")
 
 
 if __name__ == "__main__":
