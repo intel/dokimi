@@ -120,6 +120,7 @@ PAID_PATHS = {
     ("skill", "novelty", "analyze"),
     ("skill", "novelty", "atoms"),
     ("skill", "novelty", "probe"),
+    ("skill", "propose"),
     ("skill", "shorten"),
     ("skill", "routing"),
     ("skill", "sensitivity"),

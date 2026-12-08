@@ -366,6 +366,7 @@ class SkillTreatment(Treatment):
                 "arm_kind": "skill",
                 "skill_name": self.skill.name,
                 "skill_path": str(self.skill.path),
+                "skill_context_sha256": digest_text(content),
                 # Three sizes, because two of them are easy to confuse. `skill_chars` is
                 # the body after the cap, so it pairs with `skill_chars_source` the way
                 # `profile_prompt_chars` pairs with its source and the difference is what

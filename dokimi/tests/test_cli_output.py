@@ -671,7 +671,7 @@ LEAVES_WITHOUT_NEXT_BY_DESIGN = {
     ("repo", "hits", "judge"), ("repo", "report"), ("runs", "gc"), ("runs", "import"), ("runs", "rm"), ("runs", "show"),
     ("runs", "baseline", "list"), ("runs", "baseline", "rm"), ("runs", "baseline", "save"),
     ("scan", "choice"), ("scan", "replay"), ("scan", "review"),
-    ("skill", "routing"), ("trace", "consistency"), ("trace", "inspect"), ("trace", "prefilter"),
+    ("skill", "propose"), ("skill", "routing"), ("trace", "consistency"), ("trace", "inspect"), ("trace", "prefilter"),
     ("eval", "personas", "discover"), ("eval", "skill-coverage"), ("tools", "preference"),
     ("repo", "skill-reach"), ("tasks", "run"),
 }

@@ -1,0 +1,268 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from dokimi import llm, process
+from dokimi.cli import main
+from dokimi.digest import digest_text
+from dokimi.external import skillopt, skillopt_worker
+from dokimi.files import InputError
+from dokimi.metrics.usage import UsageRecord
+from dokimi.skills.loader import load_skill
+from dokimi.treatments.arms import SkillTreatment
+from tests.artifact_fixtures import artifact_fixture
+
+SEED = b"---\r\nname: quickstart\r\n# retained\r\ndescription: Use this skill\r\n---\r\n\r\n  Old guide."
+ARM = "skill:quickstart"
+
+
+@pytest.fixture()
+def inputs(tmp_path):
+    root = tmp_path / "seed"
+    root.mkdir()
+    entry = root / "SKILL.md"
+    entry.write_bytes(SEED)
+    reference = root / "references" / "guide.md"
+    reference.parent.mkdir()
+    reference.write_bytes(b"Shared reference\n")
+    treatment = SkillTreatment(load_skill(root)).prepare("sample", "lib")
+    assert treatment.metadata["skill_context_sha256"].startswith("sha256:")
+    assert treatment.metadata["skill_truncated"] is False
+    training = tmp_path / "train.json"
+    artifact = artifact_fixture("arms", {
+        "library_name": "lib", "model": "target", "provider": "openai",
+        "judge_model": "judge", "judge_provider": "openai",
+        "arms": [ARM], "baseline_arm": ARM, "total_questions": 3,
+        "answers": [
+            {
+                "question_id": q, "question_text": f"Question {q}",
+                "arms": {ARM: {"answer": f"Answer {q}", "truncated": False, "metadata": treatment.metadata}},
+                "ground_truth_chunk": "Private full reference",
+            }
+            for q in ("first", "second", "passing")
+        ],
+        "evaluations": [
+            {"question_id": q, "scores": {ARM: {"aggregate": score, "reasoning": {"correctness": f"Feedback {q}"}}}}
+            for q, score in (("first", 78), ("second", 60), ("passing", 80))
+        ],
+    })
+    training.write_text(json.dumps(artifact), encoding="utf-8")
+    return root, training, tmp_path / "proposal", artifact
+
+
+def _proposal(root, training, out, **kwargs):
+    candidate, _ = skillopt.propose(
+        root, training, out, python=Path(sys.executable),
+        model=llm.LLM("gpt-6.1-sol"), **{"max_examples": 6, "edit_budget": 4, **kwargs},
+    )
+    return candidate
+
+
+def _worker(monkeypatch, *, body="  Revised guide.", statuses=None):
+    received = []
+
+    def run(argv, *, input, env, timeout, capture_limit):
+        call = json.loads(input)
+        received.append(call)
+        assert argv[1] == "-I"
+        assert env.allow is not None and not {"AWS_BEARER_TOKEN_BEDROCK", "OPENAI_API_KEY"}.intersection(env.allow)
+        assert timeout > 0 and capture_limit > 0
+        if "response" in call:
+            assert call["response"] == "optimizer reply"
+            payload = {"body": body, "statuses": statuses if statuses is not None else ["applied_replace"]}
+        else:
+            payload = {"system": "Analyst", "user": json.dumps(call)}
+        return process.Completed(tuple(map(str, argv)), 0, json.dumps({"version": "0.2.0", **payload}).encode())
+
+    monkeypatch.setattr(skillopt.process, "run", run)
+    return received
+
+
+@pytest.mark.parametrize("json_mode", [False, True])
+def test_cli_packages_candidate_and_limits_optimizer_evidence(inputs, monkeypatch, capsys, json_mode):
+    root, training, out, _ = inputs
+    calls = _worker(monkeypatch)
+    monkeypatch.setattr(sys, "argv", [
+        "dokimi", "skill", "propose", str(root), "--training", str(training),
+        "--out-dir", str(out), "--skillopt-python", sys.executable,
+        "--model", "openai/gpt-6.1-sol", "--max-examples", "1", *(["--json"] if json_mode else []),
+    ])
+    with llm.use_adapter(llm.FakeAdapter("optimizer reply")) as fake:
+        main()
+    stdout = capsys.readouterr().out
+    if json_mode:
+        doc = json.loads(stdout)
+        assert doc["schema_version"] == "cli_output.v1"
+        assert doc["data"] == {"candidate": True}
+        assert doc["artifacts"]["report"] == str(out / "proposal.md")
+    else:
+        assert "Candidate:" in stdout
+    assert len(calls) == 2
+    assert [example["id"] for example in calls[0]["examples"]] == ["second"]
+    assert "Feedback second" in fake.prompts[0]
+    assert "Private full reference" not in fake.prompts[0]
+    assert "Question first" not in fake.prompts[0]
+    assert (root / "SKILL.md").read_bytes() == SEED
+    bundle = out / "quickstart"
+    assert (bundle / "SKILL.md").read_bytes() == SEED.replace(b"Old", b"Revised")
+    assert (bundle / "references/guide.md").read_bytes() == b"Shared reference\n"
+    assert load_skill(bundle).body == "  Revised guide."
+    diff = (out / "proposal.diff").read_text(encoding="utf-8")
+    assert "-  Old guide." in diff and "+  Revised guide." in diff and "No newline" in diff
+    report = (out / "proposal.md").read_text(encoding="utf-8")
+    assert "10 input and 5 output" in report
+    assert digest_text((bundle / "SKILL.md").read_bytes().decode("utf-8")) in report
+    with pytest.raises(InputError, match="new directory"):
+        _proposal(root, training, out)
+
+
+@pytest.mark.parametrize("cause", ["truncated", "stale", "unjudged", "partial", "ask", "invalid score"])
+def test_refuses_bad_evidence_before_worker(inputs, monkeypatch, cause):
+    root, training, out, artifact = inputs
+    first = artifact["answers"][0]
+    if cause == "truncated":
+        first["arms"][ARM]["truncated"] = True
+    elif cause == "stale":
+        first["arms"][ARM]["metadata"]["skill_context_sha256"] = "other seed"
+    elif cause == "unjudged":
+        artifact["evaluations"].pop()
+    elif cause == "partial":
+        artifact["partial"] = {"questions_recorded": 1, "questions_requested": 3}
+    elif cause == "ask":
+        first["expected_outcome"] = "ask"
+    elif cause == "invalid score":
+        artifact["evaluations"][0]["scores"][ARM]["aggregate"] = 110
+    training.write_text(json.dumps(artifact), encoding="utf-8")
+    calls = _worker(monkeypatch)
+    with pytest.raises(InputError, match="training|partial"):
+        _proposal(root, training, out)
+    assert not calls and not out.exists()
+
+
+def test_refuses_unsuitable_paths_and_budgets(inputs):
+    root, training, out, _ = inputs
+    with pytest.raises(InputError, match="outside the seed skill bundle"):
+        _proposal(root, training, root / "inside")
+    with pytest.raises(InputError, match="between 1 and 12"):
+        _proposal(root, training, out, max_examples=13)
+    entry = root / "SKILL.md"
+    entry.write_bytes(SEED.replace(b"name: quickstart", b"name: ../escaping"))
+    with pytest.raises(InputError, match="cannot be packaged"):
+        _proposal(root, training, out)
+
+
+def test_all_passing_skips_worker_and_optimizer(inputs, monkeypatch):
+    root, training, out, artifact = inputs
+    for score in artifact["evaluations"]:
+        score["scores"][ARM]["aggregate"] = 80
+    training.write_text(json.dumps(artifact), encoding="utf-8")
+    calls = _worker(monkeypatch)
+    with llm.use_adapter(llm.FakeAdapter()) as fake:
+        assert not _proposal(root, training, out)
+    assert not calls and not fake.requests
+    assert sorted(path.name for path in out.iterdir()) == ["proposal.md"]
+    assert "Sampled training question IDs: `[]`" in (out / "proposal.md").read_text()
+
+
+@pytest.mark.parametrize("body,statuses,expected", [
+    ("  Old guide.", [], None),
+    ("Different", ["skipped_replace_target_not_found"], "could not apply"),
+    ("  \n", ["applied_delete"], "empty body"),
+    ("x" * 12_001, ["applied_append"], "12,000-character cap"),
+    ("invalid \ud800", ["applied_append"], "written as UTF-8"),
+])
+def test_handles_empty_and_invalid_patches(inputs, monkeypatch, body, statuses, expected):
+    root, training, out, _ = inputs
+    _worker(monkeypatch, body=body, statuses=statuses)
+    with llm.use_adapter(llm.FakeAdapter("optimizer reply")):
+        if expected:
+            with pytest.raises(InputError, match=expected):
+                _proposal(root, training, out)
+            assert not out.exists()
+        else:
+            assert not _proposal(root, training, out)
+            assert not (out / "proposal.diff").exists()
+
+
+def test_stops_after_truncated_optimizer_reply(inputs, monkeypatch):
+    root, training, out, _ = inputs
+    calls = _worker(monkeypatch)
+    reply = llm.Reply("incomplete", UsageRecord(truncated=True))
+    with llm.use_adapter(llm.FakeAdapter(reply)), pytest.raises(InputError, match="reply was empty or truncated"):
+        _proposal(root, training, out)
+    assert len(calls) == 1 and not out.exists()
+
+
+@pytest.mark.parametrize("result,error", [
+    (process.Completed(("python",), 1), "worker failed"),
+    (process.Completed(("python",), 0, b"html"), "invalid response"),
+    (process.Completed(("python",), 0, b"[]"), "incompatible response"),
+    (process.Completed(("python",), 0, b'{"error": "install the package"}'), "install the package"),
+])
+def test_bad_worker_output(result, error, monkeypatch, tmp_path):
+    monkeypatch.setattr(process, "run", lambda *args, **kwargs: result)
+    with pytest.raises(InputError, match=error):
+        skillopt._worker(tmp_path / "python", {})
+
+
+def test_unavailable_interpreter(inputs, tmp_path):
+    root, training, out, _ = inputs
+    with pytest.raises(InputError, match="Cannot start --skillopt-python"):
+        skillopt.propose(
+            root, training, out, python=tmp_path / "missing",
+            model=llm.LLM("gpt-6.1-sol"), max_examples=6, edit_budget=4,
+        )
+
+
+def test_worker_builds_upstream_trajectory_and_applies_reply(monkeypatch):
+    saved = []
+
+    def analyze(body, items, directory, edit_budget):
+        assert body == "Old guide."
+        assert items == [{"id": "0", "soft": .6, "hard": 0, "task_description": "Q"}]
+        assert edit_budget == 2
+        trace = Path(directory, "0", "conversation.json").read_text(encoding="utf-8")
+        assert json.loads(trace) == [{"role": "assistant", "content": "A"}, {"role": "system", "content": "Feedback"}]
+        response, _ = analyst.chat_optimizer(system="system", user=trace)
+        saved.append(response)
+        return json.loads(response)
+
+    def apply(body, patch):
+        assert body == "Old guide."
+        assert patch["edits"][0]["op"] == "append"
+        return "New guide.", [{"status": "applied_append"}]
+
+    analyst = SimpleNamespace(run_error_analyst_minibatch=analyze)
+    modules = {
+        "skillopt": SimpleNamespace(__version__="0.2.0"),
+        "skillopt.gradient.reflect": analyst,
+        "skillopt.optimizer.skill": SimpleNamespace(apply_patch_with_report=apply),
+    }
+    monkeypatch.setattr(skillopt_worker, "import_module", modules.__getitem__)
+    request = {"body": "Old guide.", "edit_budget": 2,
+               "examples": [{"question": "Q", "answer": "A", "feedback": "Feedback", "score": 60}]}
+    assert skillopt_worker.reflect(request)["system"] == "system"
+    result = skillopt_worker.reflect({**request, "response": '{"patch": {"edits": [{"op": "append"}]}}'})
+    assert result == {"version": "0.2.0", "body": "New guide.", "statuses": ["applied_append"]}
+    assert len(saved) == 2
+
+
+def test_worker_rejects_an_incompatible_version_and_missing_dependencies(monkeypatch, capsys):
+    monkeypatch.setattr(skillopt_worker, "import_module", lambda name: SimpleNamespace(__version__="9"))
+    assert skillopt_worker.reflect({}) == {"error": "Install the supported SkillOpt 0.2.0 revision"}
+
+    def missing(name):
+        raise ModuleNotFoundError(name)
+
+    monkeypatch.setattr(skillopt_worker, "import_module", missing)
+    monkeypatch.setattr(skillopt_worker.json, "load", lambda stream: {})
+    skillopt_worker.main()
+    assert json.loads(capsys.readouterr().out) == {"error": "Install SkillOpt and its dependencies in --skillopt-python"}

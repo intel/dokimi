@@ -1,0 +1,173 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+from __future__ import annotations
+
+import json
+import sys
+from dataclasses import replace
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from dokimi import llm
+from dokimi.cli import main
+from dokimi.eval.arms_run import ArmsRunConfig
+from dokimi.external import skill_search, skillopt
+from dokimi.files import InputError
+from dokimi.metrics.usage import UsageRecord
+from dokimi.skills.loader import load_skill
+from dokimi.treatments.arms import SkillTreatment
+from tests.artifact_fixtures import artifact_fixture
+
+
+@pytest.fixture
+def setup(tmp_path):
+    seed = tmp_path / "seed"
+    seed.mkdir()
+    skill = seed / "SKILL.md"
+    skill.write_text("---\nname: quickstart\ndescription: Use this skill\n---\n\nOld guide.\n", encoding="utf-8")
+    (seed / "resource.txt").write_text("reference", encoding="utf-8")
+    train, val = tmp_path / "train.json", tmp_path / "val.json"
+    for path, key in ((train, "train1"), (val, "validation1")):
+        path.write_text(json.dumps({"questions": [{"id": key, "text": f"Question {key}"}]}), encoding="utf-8")
+    config = skill_search.SearchConfig(train, val, ArmsRunConfig(product="oneTBB"), 12, 2, 1, 4)
+    return seed, config, tmp_path / "out"
+
+
+def mock_arms(config, specs, questions):
+    assert config.baseline_arm == "skill:quickstart"
+    skill = load_skill(Path(specs[0].removeprefix("skill:")))
+    arm = f"skill:{skill.name}"
+    material = SkillTreatment(skill).prepare("question", config.product).metadata
+    score = 70 if skill.body == "Old guide." else 90
+    return artifact_fixture("arms", {
+        "library_name": config.product, "arms": [arm], "baseline_arm": arm, "total_questions": len(questions),
+        "model": "target", "provider": "openai", "judge_model": "judge", "judge_provider": "openai",
+        "answers": [
+            {"question_id": q["id"], "question_text": q["question"], "ground_truth_chunk": "Private reference",
+             "arms": {arm: {"answer": f"Answer {q['id']}", "metadata": material, "truncated": False}}}
+            for q in questions
+        ],
+        "evaluations": [
+            {"question_id": q["id"], "scores": {arm: {"aggregate": score, "reasoning": {"correctness": "Explanation"}}}}
+            for q in questions
+        ],
+        "cost_summary": {arm: {"total_llm_calls": len(questions), "cost_known_n": len(questions),
+                               "total_cost_usd": 0.01, "prompt_tokens": 5, "completion_tokens": 5, "total_tokens": 10}},
+        "judge_metrics": {"calls": len(questions), "cost_known_calls": 0, "cost_usd": None,
+                          "prompt_tokens": 2, "completion_tokens": 2, "total_tokens": 4},
+    }, closed=False)
+
+
+def mock_gepa(optimize):
+    return SimpleNamespace(
+        optimize_anything=optimize, ReflectionConfig=SimpleNamespace, EngineConfig=SimpleNamespace,
+        GEPAConfig=SimpleNamespace,
+    )
+
+
+@pytest.mark.parametrize("hybrid", [False, True])
+def test_search_reuses_dokimi_judge_and_saves_validation_winner(setup, monkeypatch, hybrid):
+    seed, config, out = setup
+    if hybrid:
+        config = replace(config, skillopt_python=Path(sys.executable))
+    monkeypatch.setattr(skill_search, "run_arms", mock_arms)
+
+    def mock_patch(python, model, body, evidence, limit):
+        assert python == Path(sys.executable) and limit == 4
+        assert body == "Old guide." and len(evidence) == 1
+        assert evidence[0]["question"] == "Question train1"
+        return "Revised guide.", ["applied_replace"], UsageRecord(total_tokens=6)
+
+    def optimize_anything(*, seed_candidate, batch_evaluator, dataset, valset, config, **kwargs):
+        assert dataset == ["train1"] and valset == ["validation1"]
+        assert config.engine.max_metric_calls == 12 and config.engine.max_candidate_proposals == 2
+        before = batch_evaluator([(seed_candidate, valset[0]), (seed_candidate, dataset[0])])
+        assert before[0] == (0.7, {})
+        evidence = before[1][1]
+        assert evidence["dokimi"]["answer"] == "Answer train1"
+        assert "Private reference" not in json.dumps(evidence)
+        proposer = config.reflection.custom_candidate_proposer
+        if proposer is not None:
+            assert proposer({"skill": seed_candidate}, {"skill": [evidence]}, ["skill"]) == {"skill": "Revised guide."}
+            passed = {"dokimi": {**evidence["dokimi"], "score": 90}}
+            assert proposer({"skill": seed_candidate}, {"skill": [passed]}, ["skill"]) == {"skill": seed_candidate}
+        else:
+            assert config.reflection.reflection_lm("GEPA prompt") == "Revised guide."
+        assert batch_evaluator([("Revised guide.", valset[0])]) == [(0.9, {})]
+        assert batch_evaluator([(" ", valset[0])]) == [(-1.0, {})]
+        return SimpleNamespace(best_candidate="Revised guide.", best_idx=1, val_aggregate_scores=[0.7, 0.9],
+                               total_metric_calls=4, candidates=[seed_candidate, "Revised guide."])
+
+    monkeypatch.setattr(skillopt, "_reflect", mock_patch)
+    monkeypatch.setattr(skill_search, "_gepa", lambda: mock_gepa(optimize_anything))
+    with llm.use_adapter(llm.FakeAdapter("Revised guide.")):
+        changed, spend = skill_search.search(seed, out, llm.LLM("gpt-6.1-sol"), config)
+    assert changed and spend.calls == 7 and spend.usd is None
+    assert (out / "quickstart" / "resource.txt").read_text(encoding="utf-8") == "reference"
+    assert "Revised guide." in (out / "proposal.diff").read_text(encoding="utf-8")
+    assert "70.00 seed, 90.00 selected" in (out / "proposal.md").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("error", ["overlap-id", "overlap-text", "budget", "empty"])
+def test_search_checks_inputs_before_engine(setup, error):
+    seed, config, out = setup
+    if error == "overlap-id":
+        config = replace(config, validation=config.train)
+    elif error == "overlap-text":
+        config.validation.write_text('{"questions":[{"id":"different","text":"QUESTION train1"}]}', encoding="utf-8")
+    elif error == "budget":
+        config = replace(config, max_evals=1)
+    else:
+        config.validation.write_text('[]', encoding="utf-8")
+    with pytest.raises(InputError, match="disjoint|--max-evals|validation|question"):
+        skill_search.search(seed, out, llm.LLM("gpt-6.1-sol"), config)
+    assert not out.exists()
+
+
+def test_search_default_seed_writes_only_report(setup, monkeypatch):
+    seed, config, out = setup
+
+    def no_winner(**kwargs):
+        assert kwargs["seed_candidate"] == "Old guide."
+        return SimpleNamespace(best_candidate="Old guide.", best_idx=0, val_aggregate_scores=[0.7],
+                               total_metric_calls=6, candidates=["Old guide."])
+
+    monkeypatch.setattr(skill_search, "_gepa", lambda: mock_gepa(no_winner))
+    assert skill_search.search(seed, out, llm.LLM("gpt-6.1-sol"), config) == (False, skill_search.Spend())
+    assert sorted(p.name for p in out.iterdir()) == ["proposal.md"]
+
+
+@pytest.mark.parametrize(("engine", "default_judge"), [("gepa", False), ("hybrid", False), ("gepa", True)])
+def test_cli_search_parses_roles_and_reports_json(setup, monkeypatch, capsys, engine, default_judge):
+    seed, config, out = setup
+
+    def search(root, dest, optimizer, settings):
+        assert (root, dest) == (seed, out)
+        assert settings.train == config.train and settings.validation == config.validation
+        assert settings.arms.judge_context == "baseline"
+        if default_judge:
+            assert (settings.arms.provider, settings.arms.model) == ("claude-cli", "sonnet")
+            assert (settings.arms.judge_provider, settings.arms.judge_model) == ("claude-cli", "opus")
+            assert optimizer.provider == "anthropic"
+        else:
+            assert settings.arms.model == "claude-haiku-5-5"
+            assert settings.arms.judge_model == "gpt-6.2-sol"
+            assert settings.arms.provider == settings.arms.judge_provider == "amazon-bedrock"
+            assert optimizer.provider == "openai"
+        assert settings.skillopt_python == (Path(sys.executable) if engine == "hybrid" else None)
+        return False, skill_search.Spend()
+
+    monkeypatch.setattr(skill_search, "search", search)
+    roles = (["--answerer", "claude-cli/sonnet", "--model", "anthropic/claude-sonnet-5-5"] if default_judge else
+             ["--answerer", "amazon-bedrock/claude-haiku-5-5", "--judge", "amazon-bedrock/gpt-6.2-sol",
+              "--model", "openai/gpt-6.1-sol"])
+    monkeypatch.setattr(sys, "argv", [
+        "dokimi", "skill", "propose", str(seed), "--out-dir", str(out), "--engine", engine,
+        "--train-questions", str(config.train), "--validation-questions", str(config.validation), "--product", "oneTBB",
+        *roles, "--json", *(["--skillopt-python", sys.executable] if engine == "hybrid" else []),
+    ])
+    main()
+    assert json.loads(capsys.readouterr().out)["data"] == {"candidate": False}

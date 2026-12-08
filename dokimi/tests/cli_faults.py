@@ -40,6 +40,8 @@ FILLERS: dict[tuple[str, str], list[str]] = {
     ("scan choice", "--model"): ["openai/fixture"],
     ("scan choice", "--judge"): ["anthropic/fixture"],
     ("scan choice", "--mode"): ["web"],
+    ("skill propose", "--training"): ["training.json"],
+    ("skill propose", "--skillopt-python"): ["python"],
     ("tasks run", "--all"): [],
 }
 

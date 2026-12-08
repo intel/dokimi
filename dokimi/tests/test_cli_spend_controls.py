@@ -24,7 +24,7 @@ scs = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(scs)
 
 # Paid leaves with no cap flag yet: the cost is not metered per invocation.
-# Delivery scan records usage after each paid call.
+# Delivery scan records each call. Skill propose bounds one reply by an output token ceiling.
 UNCAPPED = frozenset(
     """
 agent run
@@ -49,6 +49,7 @@ explore run
 repo reach
 repo skill-reach
 scan choice
+skill propose
 subjects run
 tasks run
 """.split("\n")

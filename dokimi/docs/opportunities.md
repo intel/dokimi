@@ -57,6 +57,11 @@ The JSON output is an `opportunities.v1` artifact
 ([schema](https://github.com/intel/dokimi/blob/main/dokimi/dokimi/schemas/opportunities.v1.json)),
 so `runs list` and `runs show` see it.
 
+The bundled `dokimi-fix-opportunities` skill guides an agent through source
+verification, editing and re-checking. For novelty findings, the workflow can
+optionally call [SkillOpt to draft a skill edit](features/skills.md#propose-edits-from-failed-training-answers)
+when a judged training run for the seed is available.
+
 ## Limits
 
 Impact compares findings within one kind well, and across kinds only roughly: it is a
