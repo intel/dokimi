@@ -58,7 +58,7 @@ def test_the_config_is_read_from_the_home_directory_without_codex_home(tmp_path,
     (tmp_path / ".codex").mkdir()
     (tmp_path / ".codex" / "config.toml").write_text('model = " gpt-x "\n', encoding="utf-8")
     monkeypatch.setattr(cli_preset.Path, "home", lambda: tmp_path)
-    assert cli_preset.codex_default_model({}) == "gpt-x"
+    assert cli_preset.codex_config({})[0] == "gpt-x"
 
 
 @pytest.mark.parametrize("signed_in", [False, None])
@@ -157,11 +157,11 @@ def test_analyze_and_probe_apply_the_preset_before_anything_else(monkeypatch, su
 def test_without_an_env_argument_codex_home_comes_from_the_process_environment(tmp_path, monkeypatch):
     (tmp_path / "config.toml").write_text('model = "gpt-env"\n', encoding="utf-8")
     monkeypatch.setenv("CODEX_HOME", str(tmp_path))
-    assert cli_preset.codex_default_model() == "gpt-env"
+    assert cli_preset.codex_config()[0] == "gpt-env"
 
 
 def test_a_blank_configured_model_is_no_model(tmp_path):
-    assert cli_preset.codex_default_model(_home(tmp_path, 'model = "   "\n')) is None
+    assert cli_preset.codex_config(_home(tmp_path, 'model = "   "\n'))[0] is None
 
 
 def test_an_explicit_model_equal_to_the_default_is_still_refused(monkeypatch):

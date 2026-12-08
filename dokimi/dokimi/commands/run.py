@@ -14,7 +14,7 @@ from pathlib import Path
 
 from dokimi import cli_flags
 from dokimi.commands._output import exit_on_rejected
-from dokimi.exit_codes import EXIT_USAGE
+from dokimi.exit_codes import EXIT_FAILURE, EXIT_USAGE
 from dokimi.metrics.example_runner import ExecutionRefused
 from dokimi.report.json_report import write_json
 from dokimi.report.markdown_report import write_compare_report, write_run_report
@@ -112,19 +112,19 @@ def cmd_run(args: argparse.Namespace) -> None:
         # Exit 1 if hard gate fails
         if hard_gate.enabled and not hard_gate.passed:
             print(f"\n❌ HARD GATE FAILED: score {hard_score.value:.4f} < {hard_score.threshold:.4f}", file=sys.stderr)
-            sys.exit(1)
+            sys.exit(EXIT_FAILURE)
 
         # Exit 1 if any critical band violated
         if bands.blocking:
             print("\n❌ CRITICAL BAND VIOLATIONS:", file=sys.stderr)
             for c in bands.failures:
                 print(f"  - {c.name}: {c.value:.4f} < {c.threshold:.4f}", file=sys.stderr)
-            sys.exit(1)
+            sys.exit(EXIT_FAILURE)
 
         # A score over no document passes any gate set at 0 or switched off.
         if not result["summary"].get("docs"):
             print(f"\n❌ incomplete: no document was measured under {root} (0 docs)", file=sys.stderr)
-            sys.exit(1)
+            sys.exit(EXIT_FAILURE)
 
 
 def _load_compare_spec(spec_path: Path) -> dict | None:

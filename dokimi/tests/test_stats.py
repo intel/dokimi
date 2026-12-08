@@ -771,7 +771,7 @@ def test_sample_sd_of_values_at_1e300_is_finite_and_scales_linearly():
 def test_mean_and_sd_of_values_near_the_float_maximum_stay_finite():
     """The sum and the deviations left the float range though every value is finite: https://github.com/intel/dokimi/issues/553."""
     big = 1.7e308
-    assert stats._mean([big, big, big, -big]) == pytest.approx(big / 2, rel=1e-12)
+    assert stats.mean_in_range([big, big, big, -big]) == pytest.approx(big / 2, rel=1e-12)
     # [1, -1, -1, -1, -1]: mean -3/5, so the first deviation is 1.6 * 1.7e308 in plain floats, yet the sd is sqrt(4/5) * 1.7e308.
     sd = stats._sample_sd([big, -big, -big, -big, -big])
     assert math.isfinite(sd)
@@ -782,10 +782,15 @@ def test_mean_and_sd_of_values_near_the_float_maximum_stay_finite():
     assert sd == pytest.approx((4 / 3) ** 0.5 * 1.5e308, rel=1e-12)
 
 
+def test_mean_of_ordinary_values_uses_sum_over_length():
+    values = [0.1, 0.2, 0.3]
+    assert stats.mean_in_range(values) == sum(values) / len(values)
+
+
 def test_mean_of_huge_values_keeps_a_small_term_that_survives_the_cancellation():
     """Scaling the 1e-100 by 2**1023 would underflow it to zero before the large terms cancel."""
     big = 1.7e308
-    assert stats._mean([big, big, -big, -big, 1e-100]) == pytest.approx(2e-101, rel=1e-12, abs=0.0)
+    assert stats.mean_in_range([big, big, -big, -big, 1e-100]) == pytest.approx(2e-101, rel=1e-12, abs=0.0)
 
 
 def test_paired_test_keeps_two_significant_digits_of_a_tiny_delta_std():

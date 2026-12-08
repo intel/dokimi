@@ -70,7 +70,7 @@ def _context7_settings() -> dict:
             raise ValueError(f"products config root must be a mapping: {path}")
         block = load_products_config(path).context7
         block = {} if block is None else block
-    except (yaml.YAMLError, ValueError, OSError) as exc:
+    except (yaml.YAMLError, ValueError, OSError, RecursionError) as exc:  # RecursionError: deep nesting
         raise InputError(f"{path}: cannot read the runtime config: {exc} (#1291)") from exc
     if not isinstance(block, dict):
         raise InputError(f"{path}: 'context7' must be a mapping (#1291)")

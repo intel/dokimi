@@ -27,7 +27,7 @@ def add_repair_receipt(catalog_sub) -> None:
 def _load(path: str) -> dict:
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:  # UnicodeDecodeError and JSONDecodeError are ValueErrors
+    except (OSError, ValueError, RecursionError) as exc:  # UnicodeDecodeError and JSONDecodeError are ValueErrors
         raise InputError(f"cannot read {path} as a `catalog check --format json` report (#960, docs/external-content.md, Repair receipt): {exc}") from exc
     if not isinstance(data, dict):
         raise InputError(f"{path} is not a `catalog check --format json` report (#960, docs/external-content.md, Repair receipt)")

@@ -164,6 +164,10 @@ def test_a_report_with_the_list_validates_and_a_malformed_list_does_not(tmp_path
 def test_report_summary_shows_the_list_as_an_info_note(tmp_path, capsys):
     scan = tmp_path / "scan.json"
     scan.write_text(_scan(_repo(tmp_path / "repo", _tree({})), capsys, "--json"), encoding="utf-8")
+    by_subject = {s["subject"]: s["findings"] for s in json.loads(scan.read_text(encoding="utf-8"))["subjects"]}
+    assert by_subject["AGENTS.md"] == []
+    (found,) = by_subject["unscanned-doc-repro"]
+    assert (found["level"], found["code"], Path(found["file"]).parts[-3:]) == ("info", "referenced-unscanned", (".github", "dokimi", "repo.yaml"))
     note = render(summarize([str(scan)]), "annotations")
     assert "::notice" in note and "named by the guidance, not scanned: ci/README.md (AGENTS.md:3)" in note
     assert "::warning" not in note and "::error" not in note

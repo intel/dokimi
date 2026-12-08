@@ -496,7 +496,9 @@ def test_chosen_letters_unwrapping_is_linear_when_the_wrapper_closes() -> None:
 
 # --- repos/l0/core.py: the identifier shapes of a code span --------------------------------------
 
-_OLD_IDENT = re.compile(r"^[A-Za-z_]\w*(::\w+)+$|^[A-Z][A-Z0-9_]{3,}$|^[a-z]+_[a-z_]+$|^[A-Z]\w*[a-z]\w*[A-Z]\w*$")
+_OLD_IDENT = re.compile(
+    r"^[A-Za-z_]\w*(::\w+)+$|^[A-Z][A-Z0-9_]{3,}$|^[a-z][a-z0-9]*_[a-z0-9_]+$|^_+[a-z][a-z0-9_]*$|^[A-Z]\w*[a-z]\w*[A-Z]\w*$"
+)  # the shapes of identifiers.py as one regex; the snake branches take digits and leading underscores (#1738)
 
 _IDENT_TABLE = [
     ("", False),
@@ -519,6 +521,25 @@ _IDENT_TABLE = [
     ("a__", True),
     ("Snake_case", False),
     ("snake_Case", False),
+    # #1738: digits after the first letter and leading underscores
+    ("fft_2d", True),
+    ("bench_fft1d", True),
+    ("_check_alignment", True),
+    ("_tensor_impl", True),
+    ("__all__", True),
+    ("l2_norm", True),
+    ("test_1in_1out", True),
+    ("_a", True),
+    ("foo", False),
+    ("_", False),
+    ("__", False),
+    ("type_", False),
+    ("_1abc", False),
+    ("1_a", False),
+    ("Foo_", False),
+    ("a-b", False),
+    ("a1", False),
+    ("a1_", False),
     ("CamelCase", True),
     ("McCabe", True),
     ("AbC", True),
@@ -576,7 +597,11 @@ def test_identifier_random_spans_match_old_regex() -> None:
     lambda k: "a" * k + "::" + "b" * k + "!",
     lambda k: "a_" * k + "!",
     lambda k: "a" * k + "_" + "b" * k + "!",
-], ids=["camel", "lower-run", "alternating", "capitals", "scope", "snake-repeat", "snake"])
+    lambda k: "a1_" * k + "!",
+    lambda k: "_" * k + "!",
+    lambda k: "a" + "1" * k + "_" + "9" * k + "!",
+], ids=["camel", "lower-run", "alternating", "capitals", "scope", "snake-repeat", "snake",
+        "snake-digits-repeat", "leading-underscores", "snake-digits"])
 def test_identifier_check_is_linear(shape) -> None:  # type: ignore[no-untyped-def]
     ratio, ident = growth(lambda k: partial(is_identifier, shape(k)), 375)
     assert ident is False

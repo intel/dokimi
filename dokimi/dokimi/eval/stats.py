@@ -64,7 +64,6 @@ import statistics
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
-from dokimi.eval.arm_summary import mean_in_range
 from dokimi.eval.finite_delta import checked_delta
 from dokimi.eval.sign_flip import (
     ALPHA,
@@ -186,12 +185,12 @@ def bootstrap_ci(
     def resample_mean(picked: List[int]) -> float:
         mean = sum(vals[i] for i in picked) / n
         # A sum that leaves the float range is not a mean that does: https://github.com/intel/dokimi/issues/598
-        return _mean([vals[i] for i in picked]) if finite and not math.isfinite(mean) else mean
+        return mean_in_range([vals[i] for i in picked]) if finite and not math.isfinite(mean) else mean
 
     means = bootstrap_statistics(n, resample_mean, n_resamples=n_resamples, seed=seed)
     lo, hi = percentile_bounds(means, confidence)
     return {
-        "mean": _rnd(_mean(vals), ndigits),
+        "mean": _rnd(mean_in_range(vals), ndigits),
         "lo": _rnd(lo, ndigits),
         "hi": _rnd(hi, ndigits),
         "n": n,
@@ -232,7 +231,7 @@ def _mean_ci(values, confidence: float, seed: int, ndigits: Optional[int], n_res
     if not HAS_SCIPY or n < 2:
         return bootstrap_ci(vals, confidence=confidence, n_resamples=n_resamples, seed=seed, ndigits=ndigits)
 
-    mu = _mean(vals)
+    mu = mean_in_range(vals)
     sd = _sample_sd(vals)
     if _is_degenerate_at_scale(mu, sd, max(abs(v) for v in vals)):
         # Every value identical: the interval is the point itself, and a
@@ -388,18 +387,19 @@ def _pow2_scale(vals: Sequence[float]) -> float:
     return math.ldexp(1.0, math.frexp(max(abs(v) for v in vals))[1] - 1)
 
 
-def _mean(vals: Sequence[float]) -> float:
-    mu = sum(vals) / len(vals)
-    if math.isfinite(mu) or not all(math.isfinite(v) for v in vals):
+def mean_in_range(values: Sequence[float]) -> float:
+    """``sum(values) / len(values)``, averaging exactly (``statistics.mean``) when the sum of finite values leaves the float range."""
+    mu = sum(values) / len(values)
+    if math.isfinite(mu) or not all(math.isfinite(v) for v in values):
         return mu
     # The sum left the float range though every value is finite: average exactly (dividing by a scale would underflow a small term before the large ones cancel).
-    return statistics.mean(vals)
+    return statistics.mean(values)
 
 
 def _sample_sd(vals: Sequence[float]) -> float:
     if len(vals) < 2:
         return 0.0
-    mu = _mean(vals)
+    mu = mean_in_range(vals)
     devs = [x - mu for x in vals]
     if all(math.isfinite(v) for v in vals) and not all(math.isfinite(d) for d in devs):
         # A deviation left the float range (values near +-1e308 of both signs): work on scaled values.
@@ -532,9 +532,9 @@ def paired_summary(evaluations: Iterable[RecordLike]) -> PairedSummary:
         total=len(recs),
         paired=paired,
         unpaired=len(recs) - paired,
-        with_mean=_mean(with_s) if paired else 0.0,
-        without_mean=_mean(without_s) if paired else 0.0,
-        delta_mean=None if overflow else _mean(deltas) if paired else 0.0,
+        with_mean=mean_in_range(with_s) if paired else 0.0,
+        without_mean=mean_in_range(without_s) if paired else 0.0,
+        delta_mean=None if overflow else mean_in_range(deltas) if paired else 0.0,
         with_min=min(with_s, default=0.0),
         with_max=max(with_s, default=0.0),
         without_min=min(without_s, default=0.0),
@@ -589,11 +589,11 @@ def point_biserial(flags: Sequence[bool], totals: Sequence[float]) -> Dict[str, 
     pairs = [(flag, t / scale) for flag, t in pairs]
     all_totals = [t for _, t in pairs]
     sd = _sample_sd(all_totals)
-    if _is_degenerate(_mean(all_totals), sd):
+    if _is_degenerate(mean_in_range(all_totals), sd):
         return {"r": None, "n": n, "n_pass": n_pass,
                 "reason": "no variance in the totals: nothing for the item to discriminate"}
-    mean_pass = _mean([t for flag, t in pairs if flag])
-    mean_fail = _mean([t for flag, t in pairs if not flag])
+    mean_pass = mean_in_range([t for flag, t in pairs if flag])
+    mean_fail = mean_in_range([t for flag, t in pairs if not flag])
     proportion = n_pass / n
     # Population sd, which is the point-biserial convention; _sample_sd is n-1.
     sd_pop = sd * ((n - 1) / n) ** 0.5
@@ -645,7 +645,7 @@ def describe_deltas(
     if not math.isclose(confidence, 1.0 - ALPHA):
         raise ValueError(f"confidence must be {1.0 - ALPHA}: the interval inverts the test at alpha {ALPHA}")
     d = [float(x) for x in deltas]
-    d_mean = _mean(d)
+    d_mean = mean_in_range(d)
     d_sd = _sample_sd(d)
     cohens_d = _cohens_d(d_mean, d_sd)
     if all(math.isfinite(x) for x in d):
