@@ -886,7 +886,9 @@ Note: no --questions-root given; the awareness half is unresolved.
 ```
 
 Use `config_check` as the CI-friendly form of the same question; it validates
-the registries and, when given roots, the coverage contract:
+the registries and, when given roots, the coverage contract. A `--tasks-root` that cannot be listed
+is an input error for both commands (`Error: cannot list <dir>: <reason>`, exit 2), not a root with no
+tasks; `config_check` exits 1 for a drift:
 
 ```console
 $ python -m dokimi.config_check \
