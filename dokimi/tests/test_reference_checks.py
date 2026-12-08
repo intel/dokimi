@@ -572,6 +572,12 @@ def test_questions_digest_ignores_question_order_key_order_and_the_question_text
     assert questions_digest(reordered) == questions_digest(_DIGEST_SET)
 
 
+def test_questions_digest_of_a_non_ascii_id_is_stable_across_releases():
+    # A file stamped by an earlier release pools with a rescoring of the same grading only if the value holds (#356).
+    q = [{"id": "café-1", "question": "Où?", "grading": {"checks": [{"type": "match", "values": ["Paris"]}]}}]
+    assert questions_digest(q) == "787062a3b534d734968727c1bfa93a24fefe45baa9524d842339f7b9e5706fa0"
+
+
 def test_artifact_stamps_the_questions_digest_in_both_shapes(tmp_path):
     binary = {"answers": [{"question_id": "1", "question_text": "Capital of France?",
                            "with_docs": {"answer": "Paris."}, "without_docs": {"answer": "Lyon"}}]}

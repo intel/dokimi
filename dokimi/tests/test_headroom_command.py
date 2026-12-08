@@ -750,6 +750,18 @@ def test_command_refuses_a_legacy_scoring_of_another_path_beside_stamped_ones(tm
     assert f"{legacy} was scored by eval score reference against different grading than {first} (its scorer" in exc.err
 
 
+def test_command_pools_reference_scorings_whose_block_is_not_an_object_as_the_base_did(tmp_path):
+    # The schema leaves the block's shape open: a non-object one is compared as it is, with no digest (#356).
+    files = [_reference_file(tmp_path / f"run{i}.json", "x1.json", score) for i, score in enumerate((90, 10))]
+    for path in files:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["reference_scoring"] = "reference"
+        path.write_text(json.dumps(data), encoding="utf-8")
+    out = tmp_path / "headroom.json"
+    cmd_eval_headroom(_args(files, output=out))
+    assert json.loads(out.read_text(encoding="utf-8"))["runs"] == 2
+
+
 def test_command_names_the_path_not_an_edit_when_stamped_scorings_name_two_questions_files(tmp_path, capsys):
     first = _reference_file(tmp_path / "first.json", "x1.json", 90, digest="a" * 64)
     second = _reference_file(tmp_path / "second.json", "x2.json", 10, digest="b" * 64)

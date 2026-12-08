@@ -126,6 +126,7 @@ def _questions_digest(meta) -> Any:
 
 def _first_mismatch(indices, values) -> int | None:
     """The first index in ``indices[1:]`` whose value differs from the first one's."""
+    # mutation-ok[flip-bool]: the callers build ``values`` from ``indices``, so the lengths always match
     return next((i for i, value in zip(indices[1:], values[1:], strict=True) if value != values[0]), None)
 
 
