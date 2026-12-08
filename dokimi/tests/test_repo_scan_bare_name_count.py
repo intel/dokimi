@@ -13,8 +13,8 @@ import json
 from pathlib import Path
 
 from dokimi.artifacts import schema_errors
-from dokimi.cli import build_parser
 from dokimi.report.summary import render, summarize
+from repo_eval_fixture import cli_parser
 
 MANIFEST = """schema: repo_manifest.v1
 id: bare-repro
@@ -37,7 +37,7 @@ def _repo(root: Path, notes: str) -> Path:
 
 
 def _scan(root: Path, capsys, *flags: str) -> str:
-    args = build_parser().parse_args(["repo", "scan", str(root), "--manifest", str(root / ".github/dokimi/repo.yaml"),
+    args = cli_parser().parse_args(["repo", "scan", str(root), "--manifest", str(root / ".github/dokimi/repo.yaml"),
                                       *flags])
     args.func(args)
     return capsys.readouterr().out

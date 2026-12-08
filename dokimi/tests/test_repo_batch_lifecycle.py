@@ -16,11 +16,10 @@ import threading
 import pytest
 import yaml
 
-from dokimi.cli import build_parser
 from dokimi.repos import runner as repo_runner
 from dokimi.repos.compare import compare
 from dokimi.repos.report import CellFileError, refuse_mixed_executions, summarize
-from repo_eval_fixture import FakeRunner, fake_harness, make_repo
+from repo_eval_fixture import FakeRunner, cli_parser, fake_harness, make_repo
 
 
 @pytest.fixture
@@ -38,7 +37,7 @@ def _run(s, *extra, models=("m-1",)):
             str(s["profile"]), "--bin", str(s["exe"]), *[a for m in models for a in ("--model", m)],
             "--name", "b1", "--out", str(s["out"]), "--cache-root", str(s["out"] / "caches"),
             "--agent-network", "host", "--arm", "guidance:raw", *extra]
-    args = build_parser().parse_args(argv)
+    args = cli_parser().parse_args(argv)
     args.func(args)
 
 

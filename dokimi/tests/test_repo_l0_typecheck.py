@@ -14,11 +14,11 @@ from pathlib import Path
 import pytest
 
 from tests.cli_refusal import refusal
-from dokimi.cli import build_parser
 from dokimi.repos import parse_manifest
 from dokimi.repos.l0 import Check, scan_repo
 from dokimi.repos.source import WorkTree
 from dokimi.repos.l0.typecheck import _fence_index
+from repo_eval_fixture import cli_parser
 
 MANIFEST = {
     "schema": "repo_manifest.v1",
@@ -129,7 +129,7 @@ def test_fence_file_names_map_back_to_their_index_only():
 
 
 def test_the_scan_command_refuses_python_env_without_typecheck(tmp_path, capsys):
-    args = build_parser().parse_args(["repo", "scan", str(tmp_path), "--python-env", sys.executable])
+    args = cli_parser().parse_args(["repo", "scan", str(tmp_path), "--python-env", sys.executable])
     from dokimi.commands._shared import typecheck_or_exit
 
     with refusal() as out:
@@ -140,7 +140,7 @@ def test_the_scan_command_refuses_python_env_without_typecheck(tmp_path, capsys)
 
 def test_the_scan_command_refuses_a_python_env_that_is_not_executable(tmp_path, capsys):
     missing = tmp_path / "no-such-python"
-    args = build_parser().parse_args(["repo", "scan", str(tmp_path), "--typecheck", "--python-env", str(missing)])
+    args = cli_parser().parse_args(["repo", "scan", str(tmp_path), "--typecheck", "--python-env", str(missing)])
     from dokimi.commands._shared import typecheck_or_exit
 
     with refusal() as out:
@@ -152,7 +152,7 @@ def test_the_scan_command_refuses_a_python_env_that_is_not_executable(tmp_path, 
 def test_bare_typecheck_flag_means_mypy(tmp_path):
     from dokimi.commands._shared import typecheck_or_exit
 
-    args = build_parser().parse_args(["repo", "scan", str(tmp_path), "--typecheck"])
+    args = cli_parser().parse_args(["repo", "scan", str(tmp_path), "--typecheck"])
     assert args.typecheck is True
     assert args.python_env is None
     assert typecheck_or_exit(args).tool == "mypy"
@@ -160,20 +160,20 @@ def test_bare_typecheck_flag_means_mypy(tmp_path):
 
 def test_the_typecheck_flag_takes_no_value_so_a_source_after_it_is_not_its_checker(tmp_path):
     # `repo scan --typecheck <source>`: the source must not be read as the checker name
-    args = build_parser().parse_args(["repo", "scan", "--typecheck", str(tmp_path)])
+    args = cli_parser().parse_args(["repo", "scan", "--typecheck", str(tmp_path)])
     assert str(tmp_path) in vars(args).values()
     assert args.typecheck is True
 
 
 def test_the_checker_is_chosen_by_typecheck_tool(tmp_path):
-    args = build_parser().parse_args(["repo", "scan", str(tmp_path), "--typecheck", "--typecheck-tool", "basedpyright"])
+    args = cli_parser().parse_args(["repo", "scan", str(tmp_path), "--typecheck", "--typecheck-tool", "basedpyright"])
     assert args.typecheck_tool == "basedpyright"
 
 
 def test_typecheck_tool_without_typecheck_is_refused(tmp_path, capsys):
     from dokimi.commands._shared import typecheck_or_exit
 
-    args = build_parser().parse_args(["repo", "scan", str(tmp_path), "--typecheck-tool", "mypy"])
+    args = cli_parser().parse_args(["repo", "scan", str(tmp_path), "--typecheck-tool", "mypy"])
     with refusal() as out:
         typecheck_or_exit(args)
     assert out.code == 2
@@ -192,7 +192,7 @@ def _scan_args(tmp_path: Path, *extra: str):
     (tree / "AGENTS.md").write_text(AGENTS, encoding="utf-8")
     manifest_file = tmp_path / "m.json"
     manifest_file.write_text(json.dumps(MANIFEST), encoding="utf-8")
-    return build_parser().parse_args(["repo", "scan", str(tree), "--manifest-file", str(manifest_file), *extra])
+    return cli_parser().parse_args(["repo", "scan", str(tree), "--manifest-file", str(manifest_file), *extra])
 
 
 def test_the_scan_text_report_names_the_tool_and_the_interpreter(tmp_path, capsys):
@@ -287,7 +287,7 @@ def test_a_relative_python_env_is_made_absolute_before_the_tool_runs(tmp_path, m
     link = tmp_path / "py"
     link.symlink_to(sys.executable)
     monkeypatch.chdir(tmp_path)
-    args = build_parser().parse_args(["repo", "scan", str(tmp_path), "--typecheck", "--python-env", "py"])
+    args = cli_parser().parse_args(["repo", "scan", str(tmp_path), "--typecheck", "--python-env", "py"])
     assert Path(typecheck_or_exit(args).python).is_absolute()
 
 
@@ -919,7 +919,7 @@ def test_the_fence_parser_runs_where_ast_parse_has_no_type_comments_keyword(monk
 
 def test_the_scan_command_refuses_a_python_env_that_is_a_directory(tmp_path, capsys):
     # os.access(X_OK) is true for a directory: only a regular file can be the interpreter
-    args = build_parser().parse_args(["repo", "scan", str(tmp_path), "--typecheck", "--python-env", str(tmp_path)])
+    args = cli_parser().parse_args(["repo", "scan", str(tmp_path), "--typecheck", "--python-env", str(tmp_path)])
     from dokimi.commands._shared import typecheck_or_exit
 
     with refusal() as out:

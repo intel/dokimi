@@ -9,8 +9,7 @@ import json
 
 import pytest
 
-from dokimi.cli import build_parser
-from repo_eval_fixture import FakeRunner, fake_harness, make_repo
+from repo_eval_fixture import FakeRunner, cli_parser, fake_harness, make_repo
 from test_repo_host import AMD_CPUINFO, HostRunner, _probe_out
 from test_repo_host import _repo as _race_repo
 from test_repo_host import _run as _run_on
@@ -31,7 +30,7 @@ def _run(s):
             str(s["profile"]), "--bin", str(s["exe"]), "--model", "m-1", "--name", "b1", "--out", str(s["out"]),
             "--cache-root", str(s["out"] / "caches"), "--agent-network", "host", "--arm", "guidance:raw",
             "--task", "fix_add", "--reps", "3"]
-    args = build_parser().parse_args(argv)
+    args = cli_parser().parse_args(argv)
     args.func(args)
 
 
