@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import os
+from collections.abc import Iterable
 import posixpath
 import re
 import sys
@@ -244,13 +245,18 @@ def _ignore_findings(scan_config: object) -> list[dict]:
     return out
 
 
-def scan_subjects(payload: dict, verdict: str | None = None) -> list[dict]:
+def scan_subjects(payload: dict, manifest_source: tuple[str, ...] | None = None,
+                  tree_files: Iterable[str] = (), verdict: str | None = None) -> list[dict]:
     """One subject per guidance file, report-only (`verdict` null) unless a passed gate gives `verdict` `pass`.
 
     A failing claim is a `warn` finding at its file and line.
 
-    An `[[ignore]]` entry that is unused or redundant is an `info` finding at its line of the settings file, on the
-    first subject.
+    Every scan warning is a `warn` finding `scan-warning` of one more subject, last, named by the manifest `id`: it exists
+    only when it has a finding, guidance file or not, and each finding is at the file its warning is about.
+    `manifest_source` are the tree paths a `--manifest-file` was read from (none when it lies outside the tree); None
+    takes `repo.manifest` of the payload. `tree_files` are the paths a `<file>: <why>` warning may name besides the guidance files.
+    An `[[ignore]]` entry that is unused or redundant is an `info` finding of that subject, at its line of
+    the settings file.
 
     A claim whose status class is `unresolved` (`unresolved`, `unresolved_identifier`, ...) other than `unresolved_ignored`
     is an `info` finding, so the summary and the annotations name it; no verdict follows from either.
@@ -270,8 +276,40 @@ def scan_subjects(payload: dict, verdict: str | None = None) -> list[dict]:
         by_file.setdefault(str(claim.get("file")), []).append(_claim_finding(claim, severity))
     files = [str(f.get("path", f)) if isinstance(f, dict) else str(f) for f in payload.get("files") or []]
     names = sorted(set(files) | set(by_file))
-    if names:
-        by_file.setdefault(names[0], []).extend(
-            finding("warn", "scan-warning", str(w)) for w in payload.get("warnings") or [])
-        by_file[names[0]].extend(_ignore_findings(payload.get("scan_config")))
-    return [{"subject": f, "verdict": verdict, "findings": by_file.get(f, [])} for f in names]
+    manifest = _manifest_path(payload, manifest_source)
+    named = sorted(set(files) | set(tree_files), key=len, reverse=True)
+    warned = [finding("warn", "scan-warning", str(w), _warning_file(payload, str(w), manifest, named))
+              for w in payload.get("warnings") or []]
+    warned.extend(_ignore_findings(payload.get("scan_config")))
+    return [{"subject": f, "verdict": verdict, "findings": by_file.get(f, [])} for f in names] + (
+        [{"subject": str((payload.get("repo") or {}).get("id") or "repository"), "verdict": verdict,
+          "findings": warned}]
+        if warned else [])
+
+
+def _manifest_path(payload: dict, source: tuple[str, ...] | None) -> str | None:
+    """The tree path of the manifest the scan read: None for a built-in one or a `--manifest-file` outside the tree.
+
+    With `--manifest-file`, `repo.manifest` is a virtual path, so the caller gives the tree paths the file was read from."""
+    if source is not None:
+        return source[0] if source else None
+    manifest = str((payload.get("repo") or {}).get("manifest") or "")
+    return manifest if manifest and not manifest.startswith("<") else None
+
+
+def _warning_file(payload: dict, warning: str, manifest: str | None, named: list[str]) -> str | None:
+    """The file a scan warning is about, from the text the scan writes: None when it names none the scan can place.
+
+    A settings error is at `scan_config["source"]`, a guidance glob or `guidance/also_scan` with no match at the manifest
+    (when it is in the tree), and `guidance file not scanned: <file>: <why>` or `build file not scanned: <file>: <why>`
+    at that file, the longest of `named` that the text starts with."""
+    config = payload.get("scan_config") or {}
+    if config.get("source") and warning in (config.get("errors") or []):
+        return str(config["source"])
+    if warning.startswith(("guidance glob matches no file: ", "guidance/also_scan matches no file: ")):
+        return manifest
+    for prefix in ("guidance file not scanned: ", "build file not scanned: "):
+        if warning.startswith(prefix):
+            rest = warning.removeprefix(prefix)
+            return next((f for f in named if rest.startswith(f + ": ")), None)
+    return None

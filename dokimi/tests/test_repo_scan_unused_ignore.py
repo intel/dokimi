@@ -57,7 +57,7 @@ def test_an_entry_that_matches_no_claim_is_an_info_finding_at_its_header(tmp_pat
     assert _notices(doc, "unused_ignore") == [
         (".dokimi/scan.toml", 2, "[[ignore]] `numpy_helper` (kind identifier) matched no claim; remove it or fix its pattern"),
         (".dokimi/scan.toml", 7, "[[ignore]] `PyBUF_*` (kind identifier) matched no claim; remove it or fix its pattern")]
-    assert [f["level"] for s in doc["subjects"] for f in s["findings"]] == ["info", "info"]
+    assert [(s["subject"], f["level"]) for s in doc["subjects"] for f in s["findings"]] == [("ignore-repro", "info")] * 2
     assert code == 0 and doc["data"]["warnings"] == [] and doc["data"]["incomplete"] is False
     assert [i["hits"] for i in doc["data"]["scan_config"]["ignore"]] == [0, 0]
 
@@ -69,7 +69,7 @@ def test_the_annotation_is_a_notice_at_the_entry_line(tmp_path, capsys):
     (tmp_path / "out" / "scan.json").write_text(json.dumps(doc), encoding="utf-8")
     lines = render(summarize([str(tmp_path / "out")]), "annotations").splitlines()
     assert [line for line in lines if "unused_ignore" in line] == [
-        "::notice file=.dokimi/scan.toml,line=1,title=repo scan unused_ignore::AGENTS.md: "
+        "::notice file=.dokimi/scan.toml,line=1,title=repo scan unused_ignore::ignore-repro: "
         "[[ignore]] `numpy_helper` (kind identifier) matched no claim; remove it or fix its pattern"]
 
 
@@ -110,7 +110,7 @@ def test_a_report_written_before_the_notice_still_summarises_with_no_line(tmp_pa
     # contract: `scan_config.ignore[]` adds `line`, `redundant` and `gitignore` to `hits`: an older report lacks them
     old = {"files": ["AGENTS.md"], "claims": [], "scan_config": {"source": ".dokimi/scan.toml", "ignore": [
         {"pattern": "a_*", "kind": None, "reason": "r", "hits": 1}, {"pattern": "b_*", "kind": None, "reason": "r", "hits": 0}]}}
-    (subject,) = scan_subjects(old)
+    (subject,) = _repository(old)
     assert [(f["code"], f["file"], f["line"]) for f in subject["findings"]] == [("unused_ignore", ".dokimi/scan.toml", None)]
     (tmp_path / "scan.json").write_text(json.dumps(envelope("repo scan", subjects=[subject])), encoding="utf-8")
     assert "unused_ignore" in render(summarize([str(tmp_path / "scan.json")]), "annotations")
@@ -191,9 +191,17 @@ def test_an_entry_records_redundant_and_the_first_gitignore_rule_of_its_claims()
     assert [i["line"] for i in block] == [2, 6, 10, 14]  # the gitignored line comes first
 
 
+def _repository(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    """The subjects after the guidance file's: the notices are the repository's, never the guidance file's (#1741)."""
+    guide, *rest = scan_subjects(payload)
+    assert guide == {"subject": "AGENTS.md", "verdict": None, "findings": []}
+    assert [s["subject"] for s in rest] in ([], ["repository"])
+    return rest
+
+
 def _subject_findings(scan_config: object) -> list[tuple[str, str | None, int | None]]:
-    (subject,) = scan_subjects({"files": ["AGENTS.md"], "claims": [], "scan_config": scan_config})
-    return [(f["code"], f["file"], f["line"]) for f in subject["findings"]]
+    subjects = _repository({"files": ["AGENTS.md"], "claims": [], "scan_config": scan_config})
+    return [(f["code"], f["file"], f["line"]) for s in subjects for f in s["findings"]]
 
 
 def test_scan_settings_without_a_source_file_get_no_notice():
@@ -219,7 +227,7 @@ def test_an_entry_of_a_wrong_shape_is_skipped_and_a_bad_line_is_left_out():
 def test_a_redundant_entry_is_a_notice_that_names_the_rule():
     # contract: "an entry whose matched claims that setting would all settle anyway is an `info` finding `redundant_ignore`"
     entry = {"pattern": "a/*", "kind": "path", "reason": "r", "hits": 2, "redundant": True, "gitignore": ".gitignore:1", "line": 3}
-    (subject,) = scan_subjects({"files": ["AGENTS.md"], "claims": [], "scan_config": {"source": "s.toml", "ignore": [entry]}})
+    (subject,) = _repository({"files": ["AGENTS.md"], "claims": [], "scan_config": {"source": "s.toml", "ignore": [entry]}})
     assert [(f["code"], f["line"], f["message"]) for f in subject["findings"]] == [(
         "redundant_ignore", 3, '[[ignore]] `a/*` (kind path) only matches claims that gitignored = "ignore" settles '
                                "(.gitignore:1); remove it")]

@@ -645,6 +645,9 @@ python cli.py eval triggers generate --catalog <skills-checkout>/skills \
 - `--rewrite` turns exam-style questions ("Scenario: … Describe how …") into the
   first-person request a developer would type. The rewriting model is given only the
   question text, never the catalog, so it cannot copy a description into the query.
+  `--dry-run` prices one rewrite call per question and calls no model; `--max-usd X`
+  exits 3 before the first call when the estimate is over the cap, and a stop mid-run
+  exits 1 and writes no set.
 - Lint per query, summarised on stdout: `names_skill` (the query tells the agent the
   answer), `echo_terms` (words only the expected skill's description uses),
   `exam_framing`, and `lexical_rank` (1 = word overlap alone picks the skill).

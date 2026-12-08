@@ -22,6 +22,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping, Optional
 
+from dokimi.files import read_json_input
+
 NATIVE_CONDITION = "without_docs"
 
 #: Inspect's score letters (CORRECT, PARTIAL, INCORRECT, NOANSWER) as numbers.
@@ -117,7 +119,7 @@ def read_promptfoo(data: Mapping[str, Any]) -> NativeRun:
 
 def read_log(path: Path) -> NativeRun:
     """A native log, by shape: Inspect (``eval`` + ``samples``) or promptfoo (``results.results``)."""
-    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    data = read_json_input(path)  # the shared reader: a deeply nested log is an InputError, not a RecursionError
     if isinstance(data, Mapping) and "samples" in data and "eval" in data:
         return read_inspect(data)
     if isinstance(data, Mapping) and isinstance((data.get("results") or {}).get("results"), list):

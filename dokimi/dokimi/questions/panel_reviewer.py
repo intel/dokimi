@@ -25,6 +25,7 @@ from dokimi.artifacts import save_artifact
 from dokimi.llm import llm_call_with_usage, extract_json_object
 from dokimi.defaults import DEFAULT_GENERATOR_MODEL, DEFAULT_GENERATOR_PROVIDER
 from dokimi.questions.metered import MeteredCalls
+from dokimi.spend_preview import REVIEW_REPLY_TOKENS
 from dokimi.spend import SpendCap
 
 logger = logging.getLogger(__name__)
@@ -179,7 +180,7 @@ class QuestionPanelReviewer:
         self.provider = provider
         self.concurrency = concurrency
         self.cap = cap
-        self._meter = MeteredCalls(self.model, self.provider, cap)
+        self._meter = MeteredCalls(self.model, self.provider, cap, reply_tokens=REVIEW_REPLY_TOKENS)
         self.spend = self._meter.spend
 
     def _build_prompt(self, reviewer: str, question: str, library_name: str) -> str:
