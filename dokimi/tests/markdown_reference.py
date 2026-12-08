@@ -24,8 +24,8 @@ from markdown_it import MarkdownIt
 DATA = Path(__file__).resolve().parent / "data" / "markdown_reference_baseline.txt"
 
 # The baseline only shrinks: a row added, deleted or swapped changes this count or digest, so review sees it.
-BASELINE_ROWS = 356
-BASELINE_DIGEST = "0d954b85ffce"
+BASELINE_ROWS = 319
+BASELINE_DIGEST = "fae7b1ceef14"
 
 Place = int | str
 Discrepancy = tuple[str, Place]
@@ -58,7 +58,8 @@ def reference(text: str) -> dict[str, Any]:
 def _add_block(ref: dict[str, Any], lines: list[str], tok: Any, inner: str) -> None:
     lo, hi = tok.map
     if tok.type == "fence":
-        body = range(lo + 1, lo + 1 + tok.content.count("\n"))
+        # the content of a fence that ends with a text with no final newline has no newline after its last line
+        body = range(lo + 1, lo + 1 + tok.content.count("\n") + bool(tok.content) * (not tok.content.endswith("\n")))
         ref["code_any"].update(range(lo, hi))
         ref["fence_content"].update(body)
         ref["code"] |= _code_lines(lines, body)

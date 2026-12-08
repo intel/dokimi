@@ -12,6 +12,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from dokimi.quote_marks import code_indented, strip_quote_marks
+
 SHELL_LANGS = frozenset({"", "bash", "sh", "shell", "console", "zsh"})  # not `text`: that is output
 STARLARK_LANGS = frozenset({"starlark", "bzl", "bazel", "build"})
 # Starlark is a Python dialect, so a BUILD snippet is often fenced as Python; such a fence is checked when it reads
@@ -43,8 +45,13 @@ class Pieces:
 
 
 def split(text: str) -> Pieces:
-    """Links and spans outside fences, and every fenced block with its language."""
+    """Links and spans outside fences, and every fenced block with its language.
+
+    A fence in a block quote is read too: its lines lose the quote's markers (a deeper ``>`` is content) and it
+    ends with its quote, at the first line with fewer markers, which is then read as any other line.
+    """
     out = Pieces()
+    depth = 0  # mutation-ok[bump-int]: set at each line outside a fence, before any read
     fence: Fence | None = None
     marker = ""
     next_line = 1
@@ -52,19 +59,30 @@ def split(text: str) -> Pieces:
         n = next_line
         next_line += chunk.endswith(("\r", "\n"))
         line = chunk.splitlines()[0]
-        m = _FENCE_RE.match(line)
-        if m and m.group(1)[0] == "`" and "`" in line[m.end(1):]:
+        body = line
+        if fence is not None:
+            body, got = strip_quote_marks(line, depth)
+            if got < depth:  # the quote ended, and the fence with it
+                out.fences.append(fence)
+                fence = None
+        if fence is None:
+            body, depth = strip_quote_marks(line)
+        quoted_code = bool(depth) and code_indented(line, depth)  # four columns after the markers: indented code
+        m = None if quoted_code else _FENCE_RE.match(body)
+        # mutation-ok[bump-int]: a fence run is one repeated character, and the info word after it holds no backtick
+        if m and m.group(1)[0] == "`" and "`" in body[m.end(1):]:
             m = None  # CommonMark: a backtick fence's info string has no backticks, so this is inline code
         if fence is None and m:
             marker = m.group(1)
             fence = Fence(n, m.group(2).lower())
             continue
         if fence is not None:
-            if line.strip().startswith(marker[0] * len(marker)) and not line.strip().strip(marker[0]):
+            # mutation-ok[bump-int]: a fence run is one repeated character, so its first and second are the same
+            if not quoted_code and body.strip().startswith(marker[0] * len(marker)) and not body.strip().strip(marker[0]):
                 out.fences.append(fence)
                 fence = None
             else:
-                fence.lines.append((n, line))
+                fence.lines.append((n, body))
             continue
         prose = _SPAN_RE.sub("", line)  # not in code
         ref = _REFDEF_RE.match(prose)
