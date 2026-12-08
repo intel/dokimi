@@ -483,6 +483,17 @@ def test_only_a_command_name_followed_by_an_opening_parenthesis_is_a_call():
     assert [name for name, _ in generated._cmake_commands("a()\n(x)\nb(y)\n")] == ["a", "b"]
 
 
+def test_a_brace_of_a_build_output_and_a_gitignored_path_is_settled_by_neither_rule(tmp_path, capsys):
+    # contract: ".gitignore paragraph": a brace whose alternatives are explained by different rules is no more settled by one policy than by none
+    files = {"CMakeLists.txt": "add_custom_command(OUTPUT src/gen.h COMMAND tool)\n", ".gitignore": "/src/out.h\n", "src/live.c": ""}
+    got = _rule(files, "src/{gen,out}.h", tmp_path, capsys)
+    assert got["status"] == "unresolved" and got["why"].endswith("so no one policy settles it")
+    assert "generated" not in got and "gitignore" not in got
+    both = _rule({**files, ".gitignore": "", "CMakeLists.txt": "add_custom_command(OUTPUT src/gen.h src/out.h COMMAND tool)\n"},
+                 "src/{gen,out}.h", tmp_path / "both", capsys)
+    assert both["status"] == "unresolved" and both["generated"] == "CMakeLists.txt:1 (`add_custom_command`)"
+
+
 def test_a_build_file_beside_a_build_bazel_is_not_read(tmp_path, capsys):
     # contract: "the `out` and `outs` names of a Bazel `BUILD` file": Bazel reads BUILD.bazel and ignores the BUILD beside it
     build = 'genrule(name = "g", outs = ["src/ghost.h"], cmd = "touch $@")\n'
