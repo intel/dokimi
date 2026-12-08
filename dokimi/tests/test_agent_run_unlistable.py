@@ -1,0 +1,61 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""#1625: a trace under a directory the container left unlistable is an error naming it, not no trace."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from dokimi.agent_run.adapters import Unavailable
+from dokimi.agent_run.container import _trace
+from tests.unlistable_dir import unlistable
+
+_DONE = "\n".join([
+    json.dumps({"type": "assistant", "message": {"id": "m1", "role": "assistant", "content": [{"type": "text", "text": "DONE"}]}}),
+    json.dumps({"type": "result", "result": "DONE", "is_error": False}),
+]) + "\n"
+
+
+def _out(tmp_path: Path) -> Path:
+    out = tmp_path / "out"
+    out.mkdir()
+    return out
+
+
+def test_a_trace_under_a_directory_that_cannot_be_listed_is_an_error_naming_it(tmp_path):
+    root = tmp_path / "root"
+    (root / "sub" / "deep").mkdir(parents=True)
+    (root / "sub" / "deep" / "solver.jsonl").write_text(_DONE)
+    out = _out(tmp_path)
+    assert _trace(root, out, [])[:2] == ("solver.jsonl", True)
+    with unlistable(root / "sub"), pytest.raises(Unavailable) as err:
+        _trace(root, out, [])
+    assert str(err.value).startswith(f"cannot list {root / 'sub'}: ")
+
+
+def test_a_listable_tree_gives_the_same_trace_and_a_missing_trace_gives_none(tmp_path):
+    root = tmp_path / "root"
+    (root / "a" / "b").mkdir(parents=True)
+    (root / "a" / "b" / "trajectory.json").write_text("{")
+    (root / "a" / "claude-code.txt").write_text(_DONE)
+    out = _out(tmp_path)
+    assert _trace(root, out, [])[:2] == ("claude-code.txt", True)
+    assert (out / "claude-code.txt").read_text() == _DONE
+    (root / "solver.jsonl").write_text(_DONE.replace("DONE", "not yet"))
+    assert _trace(root, out, [])[:2] == ("solver.jsonl", False)
+    empty = tmp_path / "empty"
+    (empty / "sub").mkdir(parents=True)
+    assert _trace(empty, out, []) == (None, None, False)
+
+
+def test_a_trace_behind_a_linked_directory_is_not_found(tmp_path):
+    root = tmp_path / "root"
+    root.mkdir()
+    (tmp_path / "real").mkdir()
+    (tmp_path / "real" / "solver.jsonl").write_text(_DONE)
+    (root / "link").symlink_to(tmp_path / "real", target_is_directory=True)
+    assert _trace(root, _out(tmp_path), []) == (None, None, False)

@@ -1,0 +1,3 @@
+### Fixed
+
+- **`agent run` names a directory of a container run it cannot list.** The container trace (`solver.jsonl`, `claude-code.txt` or `trajectory.json`) was found with `rglob`, which skips a directory without list permission and the files behind it, so a trace under one was recorded as no trace and no word that a directory was left out. The tree is now listed strictly, and such a directory makes the session `INCONCLUSIVE` with the reason `cannot list <dir>: <reason>`. A listable tree gives the same trace, a missing trace is still no trace, and a trace behind a symlinked directory is still not found ([#1625](https://github.com/intel/dokimi/issues/1625)).

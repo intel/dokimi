@@ -6,15 +6,18 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from pathlib import Path
 from typing import Any
 
+from dokimi.digest_entries import listed_entries, unlistable_message
 from dokimi.harnesses.models import HarnessResult
 from dokimi.harnesses.solver_stream import redact
 from dokimi.repos.events import convert
 from dokimi.repos.transcript import Transcript
 
+from .adapters import Unavailable
 from .checker import inconclusive, score
 from .scoring import PROCESS_POINTS
 
@@ -104,8 +107,12 @@ def _rubric(rewards: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def _trace(root: Path, output: Path, secrets: list[str]) -> tuple[str | None, bool | None, bool]:
+    try:
+        entries = sorted(listed_entries(root))
+    except OSError as exc:
+        raise Unavailable(unlistable_message(Path(os.fsdecode(exc.filename)) if exc.filename is not None else root, exc)) from exc
     for name in ("solver.jsonl", "claude-code.txt", "trajectory.json"):
-        trace = next(root.rglob(name), None)
+        trace = next((entry for entry in entries if entry.name == name), None)
         if trace is None:
             continue
         raw = trace.read_text(encoding="utf-8", errors="replace")
