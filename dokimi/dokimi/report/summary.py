@@ -220,6 +220,14 @@ def _cell(value: Any) -> str:
             .replace("<", "&lt;").replace(">", "&gt;"))
 
 
+def _code(value: str) -> str:
+    """A table cell as a code span: ``|`` and line breaks cannot split it; no entities, as a code span shows them raw."""
+    text = value.replace("|", "\\|").replace("\n", " ").replace("\r", " ")
+    fence = "`" * (max(map(len, re.findall("`+", text)), default=0) + 1)
+    pad = " " if "`" in text else ""
+    return f"{fence}{pad}{text}{pad}{fence}"
+
+
 def render_markdown(summary: dict[str, Any]) -> str:
     commits = sorted({c["dokimi_commit"][:12] for c in summary["checks"] if c.get("dokimi_commit")})
     lines = [f"## dokimi summary: {summary['overall']}", ""]
@@ -265,8 +273,8 @@ def _by_name_block(check: dict[str, Any]) -> list[str]:
              f"<summary>{len(names)} claims of {_cell(check['source'])} resolve by name, not from the repository root "
              "(the gate cannot see them moved)</summary>", "",
              "| File | Line | Claim | Status | Matched |", "|---|---|---|---|---|"]
-    lines += [f"| {_cell(n['file'])} | {_cell(n['line'])} | `{_cell(n['claim'])}` | {n['status']} "
-              f"| `{_cell(n['matched'])}` |" for n in names[:MAX_LISTED]]
+    lines += [f"| {_cell(n['file'])} | {_cell(n['line'])} | {_code(n['claim'])} | {n['status']} "
+              f"| {_code(n['matched'])} |" for n in names[:MAX_LISTED]]
     if len(names) > MAX_LISTED:
         lines += ["", f"{len(names) - MAX_LISTED} more in the JSON summary"]
     return lines + ["", "</details>"]
