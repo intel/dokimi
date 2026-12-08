@@ -222,6 +222,29 @@ def _claim_finding(claim: dict, severity: str) -> dict:
     return finding(severity, str(claim.get("status")), message, str(claim.get("file")), line)
 
 
+def _ignore_findings(scan_config: object) -> list[dict]:
+    """An `info` finding per `[[ignore]]` entry of the scan settings that matched no claim (`unused_ignore`) or only
+    claims `gitignored = "ignore"` settles anyway (`redundant_ignore`), at the entry's header in the settings file."""
+    from dokimi.cli_output import finding
+
+    if not isinstance(scan_config, dict) or not isinstance(scan_config.get("source"), str):
+        return []
+    out = []
+    for entry in scan_config.get("ignore") or []:
+        if not isinstance(entry, dict):
+            continue
+        line = entry.get("line") if type(entry.get("line")) is int and entry["line"] >= 1 else None
+        what = f"[[ignore]] `{entry.get('pattern')}` (kind {entry.get('kind') or 'any'})"
+        if entry.get("hits") == 0:
+            out.append(finding("info", "unused_ignore", f"{what} matched no claim; remove it or fix its pattern",
+                               scan_config["source"], line))
+        elif entry.get("redundant") is True:
+            out.append(finding("info", "redundant_ignore", f"{what} only matches claims that gitignored = \"ignore\" "
+                                                          f"settles ({entry.get('gitignore')}); remove it",
+                               scan_config["source"], line))
+    return out
+
+
 def scan_subjects(payload: dict, manifest_source: tuple[str, ...] | None = None,
                   tree_files: Iterable[str] = (), verdict: str | None = None) -> list[dict]:
     """One subject per guidance file, report-only (`verdict` null) unless a passed gate gives `verdict` `pass`.
@@ -229,9 +252,11 @@ def scan_subjects(payload: dict, manifest_source: tuple[str, ...] | None = None,
     A failing claim is a `warn` finding at its file and line.
 
     Every scan warning is a `warn` finding `scan-warning` of one more subject, last, named by the manifest `id`: it exists
-    only when the scan has a warning, guidance file or not, and each finding is at the file its warning is about.
+    only when it has a finding, guidance file or not, and each finding is at the file its warning is about.
     `manifest_source` are the tree paths a `--manifest-file` was read from (none when it lies outside the tree); None
     takes `repo.manifest` of the payload. `tree_files` are the paths a `<file>: <why>` warning may name besides the guidance files.
+    An `[[ignore]]` entry that is unused or redundant is an `info` finding of that subject, at its line of
+    the settings file.
 
     A claim whose status class is `unresolved` (`unresolved`, `unresolved_identifier`, ...) other than `unresolved_ignored`
     is an `info` finding, so the summary and the annotations name it; no verdict follows from either.
@@ -255,6 +280,7 @@ def scan_subjects(payload: dict, manifest_source: tuple[str, ...] | None = None,
     named = sorted(set(files) | set(tree_files), key=len, reverse=True)
     warned = [finding("warn", "scan-warning", str(w), _warning_file(payload, str(w), manifest, named))
               for w in payload.get("warnings") or []]
+    warned.extend(_ignore_findings(payload.get("scan_config")))
     return [{"subject": f, "verdict": verdict, "findings": by_file.get(f, [])} for f in names] + (
         [{"subject": str((payload.get("repo") or {}).get("id") or "repository"), "verdict": verdict,
           "findings": warned}]
