@@ -82,7 +82,8 @@ def changed_hunks(fork: str, head: str) -> list[tuple[str, int, int]]:
 
     A count of 0 is a hunk that only adds, after old line ``first``.
     """
-    diff = _git("diff", "-U0", "-M", fork, head, "--", PACKAGE_PATHSPEC)
+    diff = _git("diff", "-U0", "-M", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/",
+                fork, head, "--", PACKAGE_PATHSPEC)
     hunks: list[tuple[str, int, int]] = []
     old_path: str | None = None
     for line in diff.splitlines():
@@ -98,7 +99,8 @@ def blame_counts(fork: str, path: str, first: int, last: int) -> dict[int, str]:
     """Commit per counted old line among lines ``first..last`` of ``path`` at ``fork``."""
     owners: dict[int, str] = {}
     try:
-        out = _git("blame", "-w", "-M", "-C", "--line-porcelain", "-L", f"{first},{last}", fork, "--", path)
+        out = _git("blame", "-w", "-M", "-C", "--ignore-revs-file=", "--line-porcelain", "-L", f"{first},{last}",
+                   fork, "--", path)
     except GitError:
         return owners  # a range that starts past the end of the file, or a file the base does not have
     sha, number = None, 0

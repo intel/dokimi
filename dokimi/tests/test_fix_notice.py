@@ -336,6 +336,29 @@ def test_only_python_files_of_the_package_are_read(scratch: Scratch, capsys, nam
     assert (code, out) == (0, ["fix notice: none"])
 
 
+@pytest.mark.parametrize("config", [
+    ("diff.noprefix", "true"), ("diff.mnemonicPrefix", "true"), ("color.ui", "always"), ("color.diff", "always"),
+    ("diff.renames", "false"), ("diff.relative", "true"), ("diff.algorithm", "patience"),
+    ("diff.interHunkContext", "5"), ("diff.external", "true"), ("log.showSignature", "true"),
+    ("diff.x.textconv", "tail -n +2"), ("blame.ignoreRevsFile", "ignore-revs"),
+], ids=lambda c: c[0])
+def test_the_users_git_configuration_does_not_change_the_notice(scratch: Scratch, capsys, config: tuple[str, str]) -> None:
+    """The script parses git's output: a setting that changes the diff, blame or log format must not hide the notice."""
+    history(scratch)
+    (scratch.path / ".gitattributes").write_text("*.py diff=x\n", encoding="utf-8")
+    (scratch.path / "ignore-revs").write_text(fn._git("rev-parse", "main").strip() + "\n", encoding="utf-8")
+    scratch.git("config", *config)
+    code, out = run(capsys)
+    assert (code, out[0]) == (0, "fix notice: 1")
+
+
+def test_a_package_path_with_a_non_ascii_character_is_read(scratch: Scratch, capsys) -> None:
+    history(scratch, path="dokimi/dokimi/größe.py")
+    scratch.git("config", "core.quotePath", "true")
+    code, out = run(capsys)
+    assert (code, out[0]) == (0, "fix notice: 1")
+
+
 def test_an_unknown_base_exits_2_with_one_line(scratch: Scratch, capsys) -> None:
     history(scratch)
     assert fn.main(["--base", "nowhere", "--head", "pr"]) == 2
