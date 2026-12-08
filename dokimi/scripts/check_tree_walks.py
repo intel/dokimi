@@ -1,6 +1,6 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-"""PROPOSED (not in the repo): a walk of a user's tree may not leave out a directory it cannot list.
+"""A walk of a user's tree may not leave out a directory it cannot list.
 
 ``os.walk`` with no ``onerror`` and ``Path.rglob`` skip an unlistable directory and describe a smaller tree
 (#1168, fixed one site at a time: #1207, #1390, #1481, #1505, #1512, #1618, then open #1635 #1636 #1638 #1639).

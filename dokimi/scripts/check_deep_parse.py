@@ -1,6 +1,6 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-"""PROPOSED (not in the repo): a JSON or YAML parse of a file is not left to raise RecursionError.
+"""A JSON or YAML parse of a file is not left to raise RecursionError.
 
 ``json.loads`` and ``yaml.safe_load`` raise RecursionError (not a ValueError) on input nested past the
 interpreter's limit, so a reader whose ``try`` catches only ValueError / OSError / YAMLError ends in a traceback

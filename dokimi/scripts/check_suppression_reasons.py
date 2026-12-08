@@ -1,6 +1,6 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-"""PROPOSED (not in the repo): every lint or type suppression says why, after a `` - ``.
+"""Every lint or type suppression says why, after a `` - ``.
 
 tests/test_noqa_reasons.py covers only BLE001/S110/S112. Every other ``# noqa: X`` and ``# type: ignore[x]``
 may be added bare: at 13715e4c this script finds 175 reasonless suppressions in 92 files, and all suppressions

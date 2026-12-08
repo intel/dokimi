@@ -1,6 +1,6 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-"""PROPOSED (not in the repo): a module-level function of the package that only tests call.
+"""A module-level function of the package that only tests call.
 
 Nine such helpers were deleted by hand in #1686. This finds more deterministically.
 

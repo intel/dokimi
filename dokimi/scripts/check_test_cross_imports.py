@@ -1,6 +1,6 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-"""PROPOSED (not in the repo): no new test module imports from another test module.
+"""No new test module imports from another test module.
 
 A helper or fixture two test files need goes in ``tests/support/<topic>.py`` (plain helper) or
 ``tests/conftest.py`` (fixture). Importing it from ``test_repo_run.py`` couples every importer to that
