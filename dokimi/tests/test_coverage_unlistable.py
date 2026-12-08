@@ -85,12 +85,11 @@ def test_config_check_reads_the_questions_root_it_is_given(tmp_path, capsys, mon
     assert "onedal: coverage_status=covered but no question set resolves" in capsys.readouterr().err
 
 
-@pytest.mark.filterwarnings("ignore:'dokimi.coverage' found in sys.modules:RuntimeWarning")
 def test_python_m_coverage_exits_2_for_a_tasks_root_it_cannot_list(tmp_path, capsys, monkeypatch):
     root = _root(tmp_path)
     monkeypatch.setattr("sys.argv", ["coverage", "--tasks-root", str(root)])
     with unlistable(root), pytest.raises(SystemExit) as raised:
-        runpy.run_module("dokimi.coverage", run_name="__main__")
+        runpy.run_path(coverage.__file__, run_name="__main__")  # run_module needs a loader with get_code, which pytest's hook lacks on 3.14
     assert raised.value.code == EXIT_USAGE
     assert capsys.readouterr().err == f"Error: {_message(root)}\n"
 
