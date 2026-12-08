@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 RENOVATE_LOCKS = (
     "requirements.lock.txt",
     "requirements-ci.lock.txt",
+    "requirements-core.lock.txt",
     "requirements-docs.lock.txt",
     "requirements-mutation.lock.txt",
     "requirements-fuzz.lock.txt",
@@ -31,6 +32,7 @@ RENOVATE_LOCKS = (
 # make dev), so a pin both carry has to be the same version.
 STACKED_LOCKS = (
     ("requirements.lock.txt", "requirements-ci.lock.txt"),
+    ("requirements.lock.txt", "requirements-core.lock.txt"),
     ("requirements.lock.txt", "requirements-docs.lock.txt"),
     ("requirements.lock.txt", "requirements-mutation.lock.txt"),
     ("requirements.lock.txt", "requirements-fuzz.lock.txt"),
@@ -42,6 +44,7 @@ BARE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 HASHED_LOCKS = (
     "requirements.lock.txt",
     "requirements-ci.lock.txt",
+    "requirements-core.lock.txt",
     "requirements-docs.lock.txt",
     "requirements-mutation.lock.txt",
     "requirements-fuzz.lock.txt",
@@ -136,7 +139,10 @@ def test_lock_is_compiled_with_hashes(name: str) -> None:
     assert "--generate-hashes" in compile_command(name).split(), name
 
 
-@pytest.mark.parametrize("name", ("requirements-ci.lock.txt", "requirements-mutation.lock.txt", "requirements-fuzz.lock.txt"))
+@pytest.mark.parametrize(
+    "name",
+    ("requirements-ci.lock.txt", "requirements-core.lock.txt", "requirements-mutation.lock.txt", "requirements-fuzz.lock.txt"),
+)
 def test_tools_lock_is_constrained_to_main_lock(name: str) -> None:
     """The tools locks are compiled against the main lock, so shared pins cannot drift."""
     assert "--constraint=requirements.lock.txt" in header_command(name)
@@ -272,6 +278,75 @@ def test_renovate_recompiles_the_conda_lock_tool_lock() -> None:
     assert not [p for p in patterns if "conda-lock" in p and "requirements" not in p], patterns
 
 
+def test_renovate_hands_every_lock_to_the_pip_compile_manager() -> None:
+    (pip_compile,) = [p for p in _renovate_file_patterns() if "lock" in p and "requirements" in p]
+    regex = re.search(r'"/(.*)/"', pip_compile)
+    assert regex, pip_compile
+    pattern = re.compile(regex[1].replace("\\\\", "\\"))
+    assert [name for name in RENOVATE_LOCKS if not pattern.search(f"dokimi/{name}")] == []
+
+
+def test_licence_header_check_exempts_every_lock() -> None:
+    """uv rewrites a lock's header on every compile, so none carries the SPDX lines the header check wants."""
+    config = yaml.safe_load((ROOT.parent / ".github" / ".licenserc.yaml").read_text(encoding="utf-8"))
+    exempt = set(config["header"]["paths-ignore"])
+    assert [name for name in RENOVATE_LOCKS if f"dokimi/{name}" not in exempt] == []
+
+
+def test_the_core_lock_job_installs_only_the_core_lock_and_runs_the_guidance_only_commands() -> None:
+    """ci.yml's core-lock job is the check that no full dependency creeps onto the guidance-only path: it cannot run offline, so its contract is pinned here."""
+    workflow = yaml.safe_load((ROOT.parent / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))
+    runs = [step["run"] for step in workflow["jobs"]["core-lock"]["steps"] if "run" in step]
+    text = "\n".join(runs)
+    installs = [line for line in text.splitlines() if " pip install " in line and "core-venv" in line]
+    assert installs, text
+    assert any("-r requirements-core.lock.txt" in line for line in installs)
+    assert all("--no-deps" in line for line in installs)
+    assert all("--require-hashes" in line for line in installs if "-r " in line)
+    assert "requirements.lock.txt" not in text
+    for command in (
+        "eval check . --schema-only --manifest repo.yaml\n",
+        "eval check . --schema-only --manifest repo.yaml --json",
+        "report summary \"$RUNNER_TEMP/validate.json\"",
+        "load_manifest(WorkTree(\".\"), \"repo.yaml\").tasks",
+        "repo scan . --manifest repo.yaml --out \"$RUNNER_TEMP/repo-readiness.json\" --json --fail-on fail",
+        "report summary \"$RUNNER_TEMP/scan.json\"",
+        "report summary \"$RUNNER_TEMP/scan.json\" --format annotations",
+    ):
+        assert command in text, command
+    manifest = yaml.safe_load((ROOT / "tests/fixtures/core_lock_guidance/repo.yaml").read_text(encoding="utf-8"))
+    assert "tasks" not in manifest, "the fixture is the guidance-only manifest the job is for"
+
+
+def _dokimi_forms(runs: list[str]) -> set[tuple[str, frozenset[str]]]:
+    forms = set()
+    for line in "\n".join(runs).replace("\\\n", " ").splitlines():
+        tokens = line.split()
+        if not tokens or tokens[0].strip('"') not in {"dokimi", "$bin/dokimi"}:
+            continue
+        rest = tokens[3:]
+        end = next((i for i, token in enumerate(rest) if token in {">", ">>", "||"}), len(rest))
+        flags = frozenset(token for token in rest[:end] if token.startswith("--"))
+        # repo-eval.yml's scan passes `--fail-on fail` through its flags array, or nothing (the report-only default).
+        for extra in (frozenset(), frozenset({"--fail-on"})) if '"${flags[@]}"' in rest[:end] else (frozenset(),):
+            forms.add((" ".join(tokens[1:3]), flags | extra))
+    return forms
+
+
+def test_the_core_lock_job_runs_every_command_form_of_the_core_jobs_of_repo_eval() -> None:
+    """A lazy full-lock import on a branch only one flag reaches (text mode, --out, a scan without --fail-on)
+    must fail core-lock, not a caller's job."""
+    workflows = ROOT.parent / ".github" / "workflows"
+    caller = yaml.safe_load((workflows / "repo-eval.yml").read_text(encoding="utf-8"))
+    core_jobs = [job for job in caller["jobs"].values() if any(step.get("with", {}).get("deps") == "core" for step in job["steps"])]
+    assert len(core_jobs) == 2, "validate and scan install the core lock"
+    wanted = _dokimi_forms([step["run"] for job in core_jobs for step in job["steps"] if "run" in step])
+    assert {name for name, _ in wanted} == {"eval check", "report summary", "repo scan"}
+    ci = yaml.safe_load((workflows / "ci.yml").read_text(encoding="utf-8"))
+    ran = _dokimi_forms([step["run"] for step in ci["jobs"]["core-lock"]["steps"] if "run" in step])
+    assert sorted(wanted - ran) == []
+
+
 @pytest.mark.parametrize(("base", "name"), STACKED_LOCKS)
 def test_stacked_lock_pins_agree(base: str, name: str) -> None:
     """A refresh of one lock alone makes `pip install -r <base> -r <name>` unresolvable."""
@@ -284,6 +359,45 @@ def test_stacked_lock_pins_agree(base: str, name: str) -> None:
         assert not drift, (
             f"regenerate {name} after {base} with its header command ({where}): {drift}"
         )
+
+
+def required_by(name: str) -> dict[str, set[str]]:
+    """Per pin of a lock, the packages its `# via` comment names as requiring it (an `-r`/`-c` entry is not one)."""
+    parents: dict[str, set[str]] = {}
+    current: set[str] | None = None
+    listing = False
+    for line in (ROOT / name).read_text(encoding="utf-8").splitlines():
+        if m := PIN.match(line):
+            current = parents.setdefault(canonical(m[1]), set())
+            listing = False
+        elif current is not None and (comment := line.strip()).startswith("#"):
+            text = comment[1:].strip()
+            if text.startswith("via"):
+                text, listing = text[3:].strip(), True
+            if listing and text and not text.startswith("-"):
+                current.add(canonical(text.split()[0]))
+    return parents
+
+
+def test_core_lock_is_the_closure_of_the_core_requirements_inside_the_main_lock() -> None:
+    """requirements-core.lock.txt holds what requirements-core.txt needs and nothing of the full lock's other dependencies,
+    each at the version the main lock pins (the stacked-lock test above checks the same per platform)."""
+    main, core = pins("requirements.lock.txt"), pins("requirements-core.lock.txt")
+    heavy = {"litellm", "numpy", "openai", "pandas", "scipy", "datasets", "pyarrow"}
+    assert heavy <= set(main), "the main lock no longer pins one of the packages this test keeps out of the core lock"
+    assert not heavy & set(core)
+    parents = required_by("requirements.lock.txt")
+    direct = {
+        canonical(Requirement(line).name)
+        for line in (ROOT / "requirements-core.txt").read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.startswith("#")
+    }
+    assert direct == {"pyyaml", "jsonschema", "regex", "markdown-it-py"}
+    closure = set(direct)
+    while grown := {name for name, who in parents.items() if who & closure} - closure:
+        closure |= grown
+    assert set(core) == closure
+    assert {name: versions for name, versions in main.items() if name in core} == core
 
 
 @pytest.mark.parametrize("name", RENOVATE_LOCKS)

@@ -228,8 +228,8 @@ def test_evaluate_command_forwards_questions_root(tmp_path, monkeypatch):
     seen: dict[str, object] = {}
 
     class FakePipeline:
-        def __init__(self, **kwargs):
-            seen.update(kwargs)
+        def __init__(self, settings):
+            seen.update(vars(settings))
 
         def run(self, concurrency=5):
             return {

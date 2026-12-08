@@ -1,0 +1,3 @@
+### Added
+
+- **`dokimi repo scan` names an `[[ignore]]` entry of `.dokimi/scan.toml` that does nothing.** An entry that matched no claim is an `info` finding `unused_ignore`, and with `gitignored = "ignore"` an entry whose matched claims that setting would all settle anyway is an `info` finding `redundant_ignore`. Each is at `.dokimi/scan.toml` and the line of the entry's `[[ignore]]` header (no line when the file's headers do not map one to one to its entries), so `report summary --format annotations` emits a `::notice` and the job summary lists it. No count, verdict or exit code changes. `scan_config.ignore[]` of the report adds `line`, `redundant` and `gitignore` to `hits`.

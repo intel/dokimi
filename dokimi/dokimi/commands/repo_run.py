@@ -22,7 +22,7 @@ from dokimi.atomic_write import write_text_atomic
 from dokimi import cli_flags
 from dokimi.cli_types import docker_cpus, positive_usd
 from dokimi import docker_cmd
-from dokimi.exit_codes import EXIT_INCONCLUSIVE, EXIT_INFRA
+from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE, EXIT_INFRA
 from dokimi.repos.container import DEFAULT_NAME_PREFIX
 from dokimi.repos.harness_profile import DELEGATION_MODES
 from dokimi.repos.source import SourceArgumentError, tree_path
@@ -49,7 +49,7 @@ def refuse_typed(source, args: argparse.Namespace) -> None:
         raise InputError(str(exc)) from exc
     except ValueError as exc:  # SourceError: git cannot read the pinned path; or a prefix that is not UTF-8
         print(f"✗ {exc}", file=sys.stderr)
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
     if args.manifest and not args.manifest_file:
         _refuse_escape(args.manifest)
     if getattr(args, "suite", None) is not None:  # an empty path is given, not omitted: refused below, not skipped
@@ -325,7 +325,7 @@ def cmd_repo_tasks_check(args: argparse.Namespace) -> None:
         raise
     except run_errors() as exc:
         print(f"✗ {exc}", file=sys.stderr)
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
     bad = [r for r in results if r["verdict"] != "ok"]
     print(f"{len(results) - len(bad)}/{len(results)} ok; wrote {out / 'check' / 'check.json'}")
     unavailable = [r["task"] for r in bad if r.get("unsupported_by") == "suite"]
@@ -333,16 +333,16 @@ def cmd_repo_tasks_check(args: argparse.Namespace) -> None:
         print(f"{len(unavailable)} not checked, the repository of their base is missing: " + ", ".join(unavailable))
     if results and len(unavailable) == len(results):  # a gate that checked nothing is incomplete, not a pass
         print("✗ incomplete: no task was checked, the repository of every base is missing", file=sys.stderr)
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
     allowed = [r for r in bad if args.allow_unsupported and r.get("unsupported_by") == "host"]
     if allowed:
         print(f"{len(allowed)} unsupported on this host, allowed by --allow-unsupported: "
               + ", ".join(r["task"] for r in allowed))
     if len(bad) > len(allowed) + len(unavailable):
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
     if allowed and len(allowed) == len(results) - len(unavailable):  # every task that could be checked was passed by
         print(f"✗ incomplete: no task passed the self-check (0 ok, {len(allowed)} unsupported)", file=sys.stderr)
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
 
 
 def cmd_repo_tasks_replay(args: argparse.Namespace) -> None:
@@ -367,7 +367,7 @@ def cmd_repo_tasks_replay(args: argparse.Namespace) -> None:
         outcomes = build_all(History(source_git_dir(source, tree, cache_dir_from_args(args))), manifest, prs, opts)
     except run_errors() as exc:
         print(f"✗ {exc}", file=sys.stderr)
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
     for o in outcomes:
         what = f"{o.status} {o.task}: {o.n_gold} gold thread(s), {o.n_addressed} addressed" \
             if o.status == "written" else f"{o.status}{f' {o.task}' if o.task else ''}: {o.reason}"
@@ -378,7 +378,7 @@ def cmd_repo_tasks_replay(args: argparse.Namespace) -> None:
     print(f"{n['written']} task(s) written, {n['kept']} kept, {n['skipped']} pull request(s) skipped; in {opts.out}")
     if not n["written"] and not n["kept"]:
         print("✗ no pull request gave a task", file=sys.stderr)
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
 
 
 def cmd_repo_tasks_authoring(args: argparse.Namespace) -> None:
@@ -407,7 +407,7 @@ def cmd_repo_tasks_authoring(args: argparse.Namespace) -> None:
         outcomes = build_all(History(source_git_dir(source, tree, cache_dir_from_args(args))), manifest, prs, opts)
     except run_errors() as exc:
         print(f"✗ {exc}", file=sys.stderr)
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
     for o in outcomes:
         d = o.dropped
         what = (f"{o.status} {o.task}: {o.n_hidden} hidden test file(s), {o.n_lines} line(s) outside the tests; "
@@ -421,7 +421,7 @@ def cmd_repo_tasks_authoring(args: argparse.Namespace) -> None:
     print(f"{n['written']} task(s) written, {n['kept']} kept, {n['skipped']} pull request(s) skipped; in {opts.out}")
     if not n["written"] and not n["kept"]:
         print("✗ no pull request gave a task", file=sys.stderr)
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
 
 
 def cmd_repo_run(args: argparse.Namespace) -> None:
@@ -497,7 +497,7 @@ def _run_locked(args: argparse.Namespace, arms: list[str], batch_dir: Path, lock
         raise InputError(str(exc)) from exc  # no credential: refused before any cell, not rerun (cli.main exits 2)
     except run_errors() as exc:
         print(f"✗ {exc}", file=sys.stderr)
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
     print(f"{summary['ran']} ran, {summary['skipped']} already done, {len(summary['errors'])} crashed, "
           f"{summary['budget_stopped']} not started (batch budget), {summary['unsupported']} unsupported; "
           f"${summary['spent_usd']:.4f}")
@@ -528,13 +528,13 @@ def _exit_of_batch(summary: dict) -> None:
     if any(err.get("infra") for err in summary["errors"]):
         sys.exit(EXIT_INFRA)
     if summary["errors"] or summary["probe_failed"]:
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
     if summary["budget_stopped"] and (summary["ran"] or summary["skipped"]):
         sys.exit(EXIT_INCONCLUSIVE)
     if not summary["ran"] and not summary["skipped"]:  # every cell unsupported or not started: the batch holds no result
         print(f"✗ incomplete: no cell has a result ({summary['cells']} cells, {summary['unsupported']} unsupported)",
               file=sys.stderr)
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
 
 
 def _harness_bin(name: str) -> Path:

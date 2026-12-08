@@ -188,17 +188,15 @@ def _symlink_note(root: Path, include: list[str], exclude: list[str], escaped: l
     return (" " + "; ".join(notes) + ".") if notes else ""
 
 
-def _refuse_unlistable(root: Path, pattern: str) -> None:
-    """Raise :class:`DocSelectionError` for a directory the include ``pattern`` has to list and cannot (#1383).
+def _walk_matches(root: Path, pattern: str) -> list[Path]:
+    """Walk a pattern and raise for any in-root directory it has to list and cannot (#1383).
 
-    ``Path.glob`` skips such a directory, so the documents under it would be missing from a set that is then
-    counted against ``min_docs``. Only a directory a wildcard part lists is an error: one outside ``root``, one only
-    named (a literal part, however it is reached) and a path that is not there are not. The ``exclude`` list does not
-    excuse a directory: it is judged on the resolved name of a document, and a link in a directory that cannot be
-    listed, which may lead to a document the list leaves in, cannot be seen. A literal part is followed also outside
-    ``root``, since ``..`` or a link can lead back in.
+    The walk also finds literal names in searchable directories that older ``Path.glob`` versions try to list,
+    and keeps visiting siblings after an inaccessible symlink (#1757). Excludes are applied to resolved file names
+    later, since an unlistable directory could hold a link to a document the excludes keep.
     """
     root_resolved = root.resolve()
+    matches: list[Path] = []
     seen: set[tuple[Path, tuple[str, ...]]] = set()
 
     def walk(directory: Path, parts: tuple[str, ...]) -> None:
@@ -208,31 +206,35 @@ def _refuse_unlistable(root: Path, pattern: str) -> None:
             return
         lists = any(c in parts[0] for c in "*?[")  # a name is only looked up
         # mutation-ok[drop-clause]: ``seen`` only keeps ``**/**`` from walking a directory twice
-        if (lists and not real.is_relative_to(root_resolved)) or (real, parts) in seen:  # outside: never selected
+        if (lists and not real.is_relative_to(root_resolved)) or (directory, parts) in seen:
             return
-        seen.add((real, parts))  # mutation-ok[delete-statement]: see above
+        seen.add((directory, parts))  # mutation-ok[delete-statement]: see above
         for child, remaining in _next_steps(directory, parts):
-            walk(child, remaining)
+            if remaining:
+                walk(child, remaining)
+            else:
+                matches.append(child)
 
     walk(root, Path(pattern).parts)
+    return [] if pattern.endswith(("/", os.sep)) else matches
 
 
 def _next_steps(directory: Path, parts: tuple[str, ...]) -> list[tuple[Path, tuple[str, ...]]]:
     """Where ``Path.glob`` goes from ``directory`` with ``parts``: a name is entered, a wildcard lists, ``**`` skips links."""
     head, rest = parts[0], parts[1:]
-    recursive = head == "**"
-    if not any(c in head for c in "*?["):  # ``**`` has a ``*``
-        return [(directory / head, rest)] if rest else []  # the last name is looked up, not listed
-    steps = []
-    for entry in _scan(directory):
-        if recursive and _is_dir(entry, follow_symlinks=False):
-            steps.append((Path(entry.path), parts))
-        elif not recursive and rest and fnmatch.fnmatch(entry.name, head) and _is_dir(entry):
-            steps.append((Path(entry.path), rest))
-    # mutation-ok[drop-clause]: a wildcard part walking its own directory again lists only what it listed already
-    if recursive and rest:  # ``**`` also matches no directory
-        steps.append((directory, rest))
-    return steps
+    if not any(c in head for c in "*?["):
+        return [(directory / head, rest)]
+    entries = _scan(directory)
+    if head == "**":
+        deeper = [(Path(entry.path), parts) for entry in entries if _is_dir(entry, follow_symlinks=False)]
+        if rest:
+            deeper.append((directory, rest))
+        return deeper
+    return [
+        (Path(entry.path), rest)
+        for entry in entries
+        if fnmatch.fnmatch(entry.name, head) and (not rest or _is_dir(entry))
+    ]
 
 
 def _scan(directory: Path) -> list[os.DirEntry[str]]:
@@ -273,8 +275,7 @@ def select_docs(root: Path, manifest: dict) -> list[Path]:
             matches = list(root.glob(pattern))
         except (ValueError, NotImplementedError) as exc:  # an empty or absolute pattern
             raise DocSelectionError(f"golden_manifest include pattern {pattern!r}: {exc}") from exc
-        _refuse_unlistable(root, pattern)
-        for p in matches:
+        for p in dict.fromkeys([*matches, *_walk_matches(root, pattern)]):
             # Reject matches that escape root (e.g. via ".." in a pattern).
             if not p.is_file():
                 continue
