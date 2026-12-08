@@ -56,6 +56,7 @@ eval score ragas
 eval score reference
 eval tasks generate
 eval tasks list
+eval triggers derive
 eval triggers generate
 evaluate
 explore run
