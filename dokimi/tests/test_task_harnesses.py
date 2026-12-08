@@ -775,8 +775,8 @@ def test_a_timed_out_harbor_gets_the_grace_to_remove_its_container(tmp_path, mon
 
 
 def test_an_arm_that_hangs_is_not_scored_above_one_that_fails_fast(tmp_path):
-    """Real sweep: two arms identical except that on the hard tasks one hangs
-    past timeout_sec and the other exits 1. Both are failures, so the arms tie
+    """Real sweep: two arms identical except that on the hard task one hangs
+    past its timeout_sec and the other exits 1. Both are failures, so the arms tie
     and the delta is reported (nothing errored)."""
     import sys
 
