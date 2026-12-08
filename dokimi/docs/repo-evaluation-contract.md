@@ -1009,7 +1009,9 @@ strings that the agent's final answer must contain; `oracle_answer` is the answe
 a workspace-relative glob that must match a regular file that resolves inside the run directory. The grader checks
 `artifact` and `root_cause` before the framework restores the staged paths. Before the oracle
 runs, the host applies `oracle_patch` with `git apply`, or reverses the `setup_patch` files when there is none; a
-patch that does not apply fails the oracle.
+patch that does not apply fails the oracle. A workspace directory that `artifact` has to list and that cannot be
+listed leaves the run not graded (`pass: null`, the error `cannot list <dir>: <reason>` in `grade.json`), where it
+would read as a missing artifact.
 
 `dokimi:mutation` grades a test-writing task: the agent's tests must pass on the pristine library and fail on
 each seeded bug (`mutants`). The agent's final answer ends with a fenced block `{"targets": [...]}`. The host
@@ -1024,7 +1026,9 @@ apply is an error in the task. Applicability is checked once the targets pass on
 `eval check` requires at least one mutant patch and reference files under `oracle/`. A mutant that
 does not build is a `build_error`, and one whose test run exits 3 is killed. An unsuccessful apply or
 revert ends the sequence and leaves the grade incomplete. Zero applicable mutants never
-pass. The oracle copies `oracle/` into the workspace and answers with `oracle_targets`.
+pass. The oracle copies `oracle/` into the workspace and answers with `oracle_targets`. A directory of `oracle/`
+that cannot be listed makes the oracle fail with `cannot list <dir>: <reason>`, and a `mutants/` directory that cannot be
+listed is a task error with the same text (`task <id>: cannot list <dir>: <reason>`), neither read as no files.
 
 ### 4.6 Replay tasks from review threads
 
