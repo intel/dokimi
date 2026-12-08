@@ -127,3 +127,8 @@ _TREE = {"ci/build.yml": FLOW, "elsewhere/lint.yml": FLOW}
 ])
 def test_what_nests_an_item(tmp_path, agents, line, want):
     assert _status(tmp_path, {"AGENTS.md": agents, **_TREE}, "lint.yml", line) == want
+
+
+def test_a_line_back_at_an_ancestor_item_closes_the_deeper_items(tmp_path):
+    agents = "- `ci/`\n  - `other/`\n\n  Parent paragraph.\n\n    - `lint.yml`\n"
+    assert _status(tmp_path, {"AGENTS.md": agents, **_TREE, "other/lint.yml": FLOW}, "lint.yml", 6) == "fail"

@@ -49,7 +49,7 @@ def _nest(stack: list[tuple[int, int]], line: str, n: int, pieces: Pieces) -> No
     """Track the list items open at ``line`` (``stack`` holds ``(content column, line number)``) and record the parents of an item.
 
     An item is nested in the nearest open item whose content it starts at or past; one that starts before it is a sibling.
-    An indented line that is no item continues the deepest open item whose content it reaches (``item_of``).
+    An indented line that is no item closes the deeper items and continues the deepest one whose content it reaches (``item_of``).
     """
     text = line.expandtabs(4)
     item = _ITEM_RE.match(text)
@@ -59,8 +59,8 @@ def _nest(stack: list[tuple[int, int]], line: str, n: int, pieces: Pieces) -> No
         if not line[:1].isspace():  # a paragraph or heading ends the list
             stack.clear()
             return
-        indent = len(text) - len(text.lstrip())
-        owner = next((ln for col, ln in reversed(stack) if col <= indent), None)
+        _close_items(stack, line)
+        owner = stack[-1][1] if stack else None
         if owner is not None:
             pieces.item_of[n] = owner
             if owner in pieces.parents:
@@ -75,8 +75,8 @@ def _nest(stack: list[tuple[int, int]], line: str, n: int, pieces: Pieces) -> No
     stack.append((indent + len(item.group(2)) + (gap if gap <= 4 else 1), n))
 
 
-def _end_items_at_fence(stack: list[tuple[int, int]], line: str) -> None:
-    """An opening fence closes the open items whose content it does not reach."""
+def _close_items(stack: list[tuple[int, int]], line: str) -> None:
+    """An opening fence or an indented line closes the open items whose content it does not reach."""
     text = line.expandtabs(4)
     indent = len(text) - len(text.lstrip())
     while stack and stack[-1][0] > indent:
@@ -100,7 +100,7 @@ def split(text: str) -> Pieces:
         if fence is None and m:
             marker = m.group(1)
             fence = Fence(n, m.group(2).lower())
-            _end_items_at_fence(items, line)
+            _close_items(items, line)
             continue
         if fence is not None:
             if line.strip().startswith(marker[0] * len(marker)) and not line.strip().strip(marker[0]):
