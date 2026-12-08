@@ -140,7 +140,7 @@ eval_dir: dev/agent_evals
 
 guidance:                       # what the guidance:* arms add, remove or replace
   globs: ["**/AGENTS.md", ".github/instructions/*.md", ".github/copilot-instructions.md"]
-  also_scan: ["CONTRIBUTING.md"]          # checked by L0, never changed by arms
+  also_scan: ["CONTRIBUTING.md"]          # checked by L0, never changed by arms; a doc the guidance names and this omits is listed by `repo scan` (§8)
 
 image:
   dockerfile: dev/agent_evals/Dockerfile
@@ -177,9 +177,11 @@ Rules:
 
 - Every path is relative to the repository root.
 - A glob of `guidance.globs`, `guidance.also_scan` and `useful.edit` is matched by `match_glob`: `*` and `?` stay inside one path segment, `**/` matches zero or more directories, and a `{a,b}` brace lists alternatives (`**/{AGENTS,CLAUDE}.md`, `src/a.{h,cpp}`; a nested brace and an empty alternative `a{,b}` too). A brace with no comma (`{b}`) or no closing `}` is literal. A glob that would spell more than 16 alternatives reads each such brace as `*`.
-- `eval_dir`, `tasks` and `entry_points` come together or not at all. Without them the
-  manifest is *guidance-only*: `scan` and `reach` run on it and `validate` checks its
-  globs, while `eval check` and `run` refuse it. `image` and `explore_tasks` need
+- `eval_dir` and `tasks` come together or not at all, and `entry_points` needs both. Without
+  them the manifest is *guidance-only*: `scan` and `reach` run on it and `validate` checks its
+  globs, while `eval check` and `run` refuse it. `entry_points` may be left out when every
+  task uses a built-in `dokimi:` grader other than `dokimi:hidden_tests`, which requires
+  `entry_points.test`. `image` and `explore_tasks` need
   `eval_dir`, and so does `process_metrics` and `label_host`.
 - `entry_points.grade` is required only when some task's `grader` does not
   start with `dokimi:` (a grader built into the framework); `eval check --schema-only`
@@ -845,7 +847,8 @@ on its metrics is not applied (`success` is null), and without `score` the run
 is a grader failure. A clean-diff control (no seeds) has `recall: null`, so it
 takes no `score`; its gate is the default `["pass"]`. The manifest's
 `entry_points.grade` is optional when every task's `grader` starts with
-`dokimi:`.
+`dokimi:`. The manifest can omit `entry_points` entirely if it also contains
+no `dokimi:hidden_tests` task, which requires `entry_points.test`.
 
 Both review graders read the answer the same way. Its last parseable
 ` ```json ` fence (one nesting arrays or objects more than 100 deep counts
@@ -913,7 +916,13 @@ stops the copy and the grade is a grader error; so does a hidden file that is a 
 container like the grading one (same mounts, network and environment, no grader code), with
 its output in `test.log` and `test.err`, records its exit in `hidden-tests.json`, and runs
 the grader, which reads that record and the JUnit report at `{out}`
-(`hidden-tests.xml`). A test case with a `failure` element failed, one with `error` errored,
+(`hidden-tests.xml`). The agent's copy of each hidden path returns after grading, and paths that were
+absent are removed, so a regrade of the run reads the same hidden paths. Restoration recreates
+missing parent directories for saved files. If a parent link or another error prevents restoration,
+the grade fails and reports a backup directory beside the run with the unrestored originals at their
+workspace-relative paths. If grading already failed, its error comes before the restoration error.
+Files the grader's commands write elsewhere in the workspace (a build cache, for one) stay in place.
+A test case with a `failure` element failed, one with `error` errored,
 one with `skipped` was skipped, and any other passed. No report, an unreadable one, one over 64 MB,
 or one that declares a DOCTYPE or an entity is a failed run with no test case (`n_tests` 0,
 `details.report` says why), not a grader error: the subject's code may break the test command.
@@ -997,7 +1006,8 @@ the agent's own trace (`events.jsonl`) must not show in executable position. The
 executable basenames, including inside literal `sh -c` and `bash -lc` scripts, accounts for shell quoting
 and common wrappers, and skips denied events. `answer_must_contain` lists
 strings that the agent's final answer must contain; `oracle_answer` is the answer the oracle writes. `artifact` is
-a workspace-relative glob that must match a regular file that resolves inside the run directory. Before the oracle
+a workspace-relative glob that must match a regular file that resolves inside the run directory. The grader checks
+`artifact` and `root_cause` before the framework restores the staged paths. Before the oracle
 runs, the host applies `oracle_patch` with `git apply`, or reverses the `setup_patch` files when there is none; a
 patch that does not apply fails the oracle.
 
@@ -1234,7 +1244,8 @@ second defining file (a `.pyi` next to its `.py`); a person may add more;
 `distinct`: the other functions (for function answers) or classes (for class
 answers) of a gold file whose last name is a gold item's, so a bare name that
 fits one of them names no gold item). The
-manifest needs `entry_points: {}` when every task uses a built-in grader. A
+manifest needs no `entry_points` when every task uses a built-in grader other
+than `dokimi:hidden_tests`, which requires `entry_points.test`. A
 task directory that has a `task.json` is kept and printed as `kept <id>`;
 `--force` rewrites it.
 
@@ -2033,8 +2044,11 @@ in one request.
 | `pre-commit` | `pre-commit run <hook>` against hook ids and aliases |
 
 `build_systems` picks the adapters. Without it they are detected from the
-files at the root (any `conftest.py` or a pytest section also selects
-`pytest`), and the report says so.
+files at the root (any `conftest.py`, any tracked file pytest collects by
+default (`test_*.py` or `*_test.py`, a directory of that name does not count) or
+a pytest section also selects `pytest`), and the report says so. The `pytest`
+adapter only claims what the guidance's `pytest` commands name, so a repository
+whose guidance names none sees no change.
 
 Starlark is a Python dialect, so guidance often fences a BUILD snippet as
 `python`. With the `bazel` adapter on, such a fence is checked as Starlark when
@@ -2118,11 +2132,47 @@ the name of any rule (`_skbuild`), which says nothing about the glob. The probe
 tries a few names, not every name the glob matches. `.git/info/exclude` and
 `core.excludesFile` belong to a clone, not the tree,
 and are not read. `gitignored = "ignore"` in `scan.toml` (`.github/dokimi/` or `.dokimi/`) counts such a claim as ignored (see the
-`scan.toml` entry below); the default keeps it `unresolved`. A build file also settles a missing path (a Meson build writes into the build directory, so its `.gitignore` names no generated file): the scan reads the outputs the tracked build files declare with a literal name, Meson `custom_target(output: ...)` and `configure_file(output: ...)` (a string or a list of strings) in any `meson.build`, CMake `add_custom_command(OUTPUT ...)` (the signature that starts with `OUTPUT`) and `configure_file(<input> <output>)` in `CMakeLists.txt` and `*.cmake`, and the `out` and `outs` names of a Bazel `BUILD` file, relative to its package (a target `name`, an `exports_files` source and an `out` inside a `dict(...)` or another builtin call are no output). In a CMake output a leading `${CMAKE_CURRENT_SOURCE_DIR}/`, `${CMAKE_CURRENT_BINARY_DIR}/` (the directory of that file) or `${CMAKE_SOURCE_DIR}/`, `${CMAKE_BINARY_DIR}/` (the repository root) is resolved to the path relative to the build directory. A `configure_file` output that ends in `/` is a directory, and the output is the input's file name in it. A `*.cmake` file belongs to the directory of the file that includes it, which it does not say, so its outputs are settled by name, except one that starts with `${CMAKE_SOURCE_DIR}/` or `${CMAKE_BINARY_DIR}/`. A bracket argument (`[=[...]=]`) is one argument, so a command written inside it declares nothing, and neither does a command written inside the parentheses of another command (`message(STATUS add_custom_command(OUTPUT src/gen.h))`). A `BUILD` file in a directory that also holds a `BUILD.bazel` is not read, since Bazel reads `BUILD.bazel` only. Any other name with `@`, `$`, `<`, `>`, `%`, `;` or a backslash (a variable, `@BASENAME@`, `${...}`), a list element that is not one string alone (`'a' + x`), a name outside the build directory (an absolute path, a drive such as `C:/x`, `..`) and a comment are skipped, and so is a build file the scan cannot read. A missing path that is a bare name equal to a declared output's name, or equal to the output's path relative to the build directory (the build file's directory and the name), is `unresolved` rather than `fail`, with the rule in the reason (`meson.build:146 (`custom_target` `gen_c`) generates it in the build directory`) and as `generated` in the report, as `gitignore` carries a `.gitignore` rule; when a `.gitignore` rule applies too the reason names both and `gitignore` is unchanged. A path in the source tree that the build does not write keeps its own status, and so does a path under a directory the tree holds unless it is equal to a declared output's path (`src/gen.h` for an output `gen.h` of `src/meson.build`, or `include/cfg/config.h` for a root `configure_file(include/cfg/config.h.in include/cfg/config.h)`, is `unresolved` even though `src/` or `include/cfg/` exists; `src/other.h` stays `fail`, a rename reads as a rename; the declared path is looked up at every base the guidance file's directory and its ancestors give, whichever of them holds the directory). A directory claim (a trailing `/`) is not settled. A brace of alternatives is settled only when each alternative that is `unresolved` is declared by a build rule. `generated = "ignore"` in `scan.toml` counts such a claim as ignored; the default keeps it `unresolved`. `ok_suffix`
+`scan.toml` entry below); the default keeps it `unresolved`. A build file also settles a missing path (a Meson build writes into the build directory, so its `.gitignore` names no generated file): the scan reads the outputs the tracked build files declare with a literal name, Meson `custom_target(output: ...)` and `configure_file(output: ...)` (a string or a list of strings) in any `meson.build`, CMake `add_custom_command(OUTPUT ...)` (the signature that starts with `OUTPUT`) and `configure_file(<input> <output>)` in `CMakeLists.txt` and `*.cmake`, and the `out` and `outs` names of a Bazel `BUILD` file, relative to its package (a target `name`, an `exports_files` source and an `out` inside a `dict(...)` or another builtin call are no output). In a CMake output a leading `${CMAKE_CURRENT_SOURCE_DIR}/`, `${CMAKE_CURRENT_BINARY_DIR}/` (the directory of that file) or `${CMAKE_SOURCE_DIR}/`, `${CMAKE_BINARY_DIR}/` (the repository root) is resolved to the path relative to the build directory. A `configure_file` output that ends in `/` is a directory, and the output is the input's file name in it. A `*.cmake` file belongs to the directory of the file that includes it, which it does not say, so its outputs are settled by name, except one that starts with `${CMAKE_SOURCE_DIR}/` or `${CMAKE_BINARY_DIR}/`. A bracket argument (`[=[...]=]`) is one argument, so a command written inside it declares nothing, and neither does a command written inside the parentheses of another command (`message(STATUS add_custom_command(OUTPUT src/gen.h))`). A `BUILD` file in a directory that also holds a `BUILD.bazel` is not read, since Bazel reads `BUILD.bazel` only. Any other name with `@`, `$`, `<`, `>`, `%`, `;` or a backslash (a variable, `@BASENAME@`, `${...}`), a list element that is not one string alone (`'a' + x`), a name outside the build directory (an absolute path, a drive such as `C:/x`, `..`) and a comment are skipped, and so is a build file the scan cannot read. A missing path that is a bare name equal to a declared output's name, or equal to the output's path relative to the build directory (the build file's directory and the name), is `unresolved` rather than `fail`, with the rule in the reason (`meson.build:146 (`custom_target` `gen_c`) generates it in the build directory`) and as `generated` in the report, as `gitignore` carries a `.gitignore` rule; when a `.gitignore` rule applies too the reason names both and `gitignore` is unchanged. A path in the source tree that the build does not write keeps its own status, and so does a path under a directory the tree holds unless it is equal to a declared output's path (`src/gen.h` for an output `gen.h` of `src/meson.build`, or `include/cfg/config.h` for a root `configure_file(include/cfg/config.h.in include/cfg/config.h)`, is `unresolved` even though `src/` or `include/cfg/` exists; `src/other.h` stays `fail`, a rename reads as a rename; the declared path is looked up at every base the guidance file's directory and its ancestors give, whichever of them holds the directory). A directory claim (a trailing `/`) is not settled. A brace of alternatives is settled only when each alternative that is `unresolved` is declared by a build rule. `generated = "ignore"` in `scan.toml` counts such a claim as ignored; the default keeps it `unresolved`. A path no `.gitignore` rule ignores whose
+first part names no file or directory of the tree (at any base it is tried from) and is a project that
+`pyproject.toml` at the root of the tree declares stays `unresolved`, and its reason ends with `numpy is a dependency declared in
+pyproject.toml ([project].dependencies), so this is likely a path in that package`; the claim carries
+`dependency` (`name` as the file writes it, `source`, `table`) in the report, only when set. The tables read are
+`[project].dependencies`, each list of `[project.optional-dependencies]` (`[project.optional-dependencies].<extra>`)
+and `[build-system].requires`, in that order, and the first that lists the name is the one named; the project's own
+`[project].name` is not a dependency (an extra such as `all = ["mypkg[cli]"]` names it). The name of a
+requirement is read as PEP 508 words it, before extras, a version, a marker or a url, and both names are compared as
+PEP 503 normalizes a project name (lower case, each run of `-`, `_` and `.` as one `-`). A `pyproject.toml` that is
+missing, unreadable, not TOML or of the wrong shape, and a requirement that is no name, are skipped, and the path keeps the
+reason of any other unresolved path. The note is added to the final reason, after any other note (a file the scan did not
+read), and a rule that turns an `unresolved` path into `fail` (a literal configuration file such as `numpy/config.toml`)
+runs first. A directory claim (`numpy/`) is a path of that kind. A brace claim carries `dependency` only when every
+alternative that is not `ok` starts with a declared dependency; `{numpy,scipy}/random/tests` with only NumPy declared
+keeps the reason of the `scipy` alternative and no `dependency`. A brace that mixes a declared dependency with a path a
+`.gitignore` rule explains (`{numpy,cache}/tests`) is no more settled by `dependencies = "ignore"` or `gitignored = "ignore"`
+than by neither: it keeps `unresolved`, with no `dependency`, no `gitignore` and no dependency note, and its reason ends with
+`its alternatives are explained by different rules, so no one policy settles it`, for that claim only, since each policy
+explains only its own alternative; a gitignored alternative beside one no rule explains (`{cache,other}/tests`) names the latter. An import name that differs from its distribution name (`sklearn` for `scikit-learn`,
+`yaml` for `PyYAML`) does not match, and its paths keep that reason; nothing maps the names. A path whose first part is a
+directory or file of the tree is judged as any other path. A path a `.gitignore` rule made `unresolved` keeps that
+reason and has no `dependency`. `dependencies = "ignore"` in `scan.toml` counts such a claim as ignored. `ok_suffix`
 and `ok_basename` resolve a path but cannot see it renamed, which then reads as
 `unresolved`; guidance the gate must protect names its paths from the repository
-root. A bare name
-that names some file or directory is `ok_basename`. A glob is tried the same
+root, with two exceptions for a bare name. A bare name in a list item nested under
+one whose code span names a directory of the tree (``- **Workflows:** `.github/workflows/` ``
+then ``  - `lint.yml` ``) is read in that directory: `ok` there, else `fail` with
+`.github/workflows/ exists but .github/workflows/lint.yml does not`, and a file of that name
+elsewhere does not help. Only the nearest item above with a code span counts, and none when it
+names no directory or two; an item is nested in the one above when its marker starts at or after that
+item's content (two columns after `- `, three after `1. `), a line indented under an item belongs to it, so its
+code spans count as the item's, and an unindented fence ends the list. A name in a submodule or
+that a `.gitignore` of the directory (or of the directory a link leads to) ignores is `unresolved`, as when
+written in full. In guidance under `.github/`, a bare `.yml` or `.yaml` name (one written without a `/`, not
+`./lint.yml`) is also
+tried as `.github/workflows/<name>` (`ok`); when no file of that name is anywhere and that
+directory exists it is `fail`, and a name another file has (a local action's `action.yml`) stays `ok_basename`. Both
+`why` texts name the rule. Under both rules, a name starting with `.` that ends a longer file name of the tree
+(the suffix `.lock.yml` beside `triage.lock.yml`) is read as before. A bare name elsewhere that names some file or directory is `ok_basename`,
+which a move out of `.github/workflows/` does not change. A glob is tried the same
 way: `ok` when something matches at the file's directory or an ancestor, `fail`
 when its literal parent directory exists there and nothing in it matches
 (`src/*.zzz`), `ok_suffix` when it ends a longer path in the tree,
@@ -2135,6 +2185,8 @@ or in any segment (`src/a.{h,cpp}`, `{lib,include}/a.h`), is read as its alterna
 the first one's verdict, else the first `fail` (or, with none, the first alternative that is not `ok*`) gives its
 verdict, naming that alternative in the reason. A brace in a brace is expanded by its own alternatives, and an alternative that
 starts with `-` is a path like the others. A pytest node (`tests/{a,b}.py::test_x`) must be defined in every file found, a wildcard alternative (`tests/{test_a*,test_b}.py`) counting every file it matches, as does a placeholder alternative (`{name}`) or a span past the cap (each brace read as `*`), and so does a bare file name (`{test_a,tests/test_b}.py` counts every `test_a.py` of the tree, not the one a path resolves to). The node is read from the file's syntax tree (a leading byte order mark is ignored): a file the running Python cannot parse, such as one with a newer syntax, gives `unresolved` for its node, where a file that parses and lacks the name gives `fail`.
+The exception to "the first `fail`": when every alternative that fails is a wildcard that matches nothing in a directory that exists (`.github/workflows/*.{yml,yaml}` in a tree with no `.yaml` workflow), and another alternative is `ok*`, the claim is `unresolved`, its reason naming every alternative with its own reason. An alternative that is `unresolved` does not stop that (`src/*.{c,h,o}` with `*.o` ignored is `unresolved`). A missing literal alternative (`src/{a,gone}.c`) and a brace whose wildcards all match nothing stay `fail`; a wildcard in a directory the tree lacks (`src/{*.c,missing/*.h}`) is `unresolved` as before.
+A span of a name that ends in digits, a slash and digits (`NPY_INT32/64`) names two identifiers, `NPY_INT32` and `NPY_INT64`, each judged as if written alone (`viRngUniformBits32/64` makes no claim, as `viRngUniformBits32` makes none), unless the part before the slash is a directory at the file's directory or an ancestor (`lib32/64` beside `lib32/`), when the span stays a path.
 More than 16 alternatives in all read each brace as `*`, and a brace without a comma
 (`{run_dir}`) is a placeholder. A GitHub Action reference (`actions/checkout@v6`) is not a
 path claim. An Action named without its ref (`actions/checkout`, `owner/repo/path`)
@@ -2302,6 +2354,25 @@ they appear in `warnings` and in its order (`[]` for a complete scan). The text
 output prints them after the warnings, on one `incomplete: ...` line, and when
 `--fail-on fail` exits 1 on an incomplete scan it prints them on stderr as
 `✗ scan incomplete: ...`.
+With `--json`, every warning is also a `warn` finding `scan-warning` of the subject named by the manifest `id`
+(after the guidance files; there is none when the scan has no warning, no `referenced_unscanned` and no unused or redundant
+`[[ignore]]` entry), located at the file it is about: the
+`.dokimi/scan.toml` of a settings error, the manifest of a glob or `also_scan` entry with no match, the guidance or
+build file that was not scanned. A manifest outside the tree, or the built-in default, is no file: those findings have none.
+
+A doc the guidance sends the reader to is checked only when the manifest scans it. The report's
+`referenced_unscanned` lists each tracked Markdown (`.md`) file that a resolved path claim of a scanned file
+(`kind` `path`, status `ok`) names exactly and that the scan does not read (no file `guidance.globs` or `also_scan` matches is it or a link
+to it), with the
+claims that name it: `[{"file": "ci/README.md", "named_by": ["AGENTS.md:3"]}]`, sorted by file, then by file and
+line. It is one hop (a listed file's own references are not followed), and a claim that is ignored, unresolved or
+failed, or a bare-name or suffix match (`ok_basename`, `ok_suffix`), names nothing to list. The list is `[]` when
+there is none, and it changes no count, status, warning, `incomplete` or exit code: `--fail-on fail` does not read
+it. The text output prints one line after `claims:`, `named by the guidance, not scanned: ci/README.md
+(AGENTS.md:3); list it under guidance.also_scan to check it` (at most three claims per file, then `, ...`), and
+`report summary` shows the same text as an `info` finding `referenced-unscanned` of the subject named by the manifest
+`id`, at the manifest (none outside the tree). To act on it, list the file
+under `guidance.also_scan`; leave out one whose paths are old on purpose (a changelog).
 
 Statuses are those of §4.4. Only `fail` counts against the guidance;
 `unresolved` needs a human look.
@@ -2339,10 +2410,33 @@ the repository cannot fix:
   entry that also matches a claim is applied first, and a claim counts for that rule only. The `scan_config`
   block lists `gitignored` and `gitignored_hits`. A `fail` claim and an `unresolved` claim no `.gitignore`
   rule matches (a build output the tree merely lacks) are not touched. Any other value is an error, as for
-  `identifiers`. Opting in accepts one loss: a rule that is not anchored, such as `.asv/`, matches at every
-  directory the scan tries, so a wrong base directory is accepted too; an anchored rule such as
-  `doc/reference/generated/` does not match a misspelled path, which keeps its own status.
-  `generated = "unresolved"` (the default) leaves a claim a tracked build file declares as an output `unresolved`; `generated = "ignore"` makes each such claim `unresolved_ignored`, so one line settles every generated name. Its reason begins with `ignored by .dokimi/scan.toml`, names the build rule by file, line and rule (`meson.build:146`, `custom_target`) and ends with `was:` and the earlier reason. A claim a build rule made `unresolved` carries the rule as `generated` in the report (see the `.gitignore` paragraph of the path claims for what is read). An `[[ignore]]` entry that also matches a claim is applied first, and a claim counts for that rule only; a claim that a `.gitignore` rule and a build rule both cover is counted by `gitignored = "ignore"` when it is set, else by `generated = "ignore"`. The `scan_config` block lists `generated` and `generated_hits`. Any other value is an error, as for `gitignored`.
+  `identifiers`. An `[[ignore]]` entry that matched no claim is an `info` finding `unused_ignore`, and with
+  `gitignored = "ignore"` an entry whose matched claims that setting would all settle anyway is an `info` finding
+  `redundant_ignore`; both are at `scan_config.source` and the line of the entry's `[[ignore]]` header (no line when
+  the file's headers do not map one to one to its entries), on the subject named by the manifest `id`. They change no
+  count, verdict or exit code, and `scan_config.ignore[]` adds `line`, `redundant` and `gitignore` to `hits`. A rule that is not anchored, such as `.asv/` or `*.cxx`, matches at every directory, so it
+  explains a missing path only when the directory above the segment it matched is the root or a directory of the
+  tree (`pkg/core/mod.cxx` with `pkg/core/` present, `build/`, `build/lib.linux-x86_64/`); a path under a directory the tree
+  lacks (`pkg/legacy/old.cxx`, `docs/build/`) carries no rule and keeps the status and reason it has without one. A glob is
+  judged at its literal directory prefix (`dpctl/**/*.cxx` at `dpctl/`), at the same base the rule is read from: a directory that exists only at another base does not count. Opting in accepts one loss: an unanchored rule also
+  matches a wrong base directory that exists (`libsyclinterface/build/` for `build/`). An anchored rule such as
+  `doc/reference/generated/` does not match a misspelled path, which keeps its own status, and still matches below a missing parent.
+  `generated = "unresolved"` (the default) leaves a claim a tracked build file declares as an output `unresolved`; `generated = "ignore"` makes each such claim `unresolved_ignored`, so one line settles every generated name. Its reason begins with `ignored by` and the path of the `scan.toml` read, names the build rule by file, line and rule (`meson.build:146`, `custom_target`) and ends with `was:` and the earlier reason. A claim a build rule made `unresolved` carries the rule as `generated` in the report (see the `.gitignore` paragraph of the path claims for what is read). An `[[ignore]]` entry that also matches a claim is applied first, and a claim counts for that rule only; a claim that a `.gitignore` rule and a build rule both cover is counted by `gitignored = "ignore"` when it is set, else by `generated = "ignore"`. The `scan_config` block lists `generated` and `generated_hits`. Any other value is an error, as for `gitignored`.
+  `dependencies = "unresolved"` (the default) leaves a path that starts with a declared dependency `unresolved`, with the note;
+  `dependencies = "ignore"` makes each such claim `unresolved_ignored`, with a reason that begins `ignored by` and the path of the `scan.toml` read,
+  names the dependency and `pyproject.toml`, and ends with `was:` and the earlier reason. The `scan_config` block lists
+  `dependencies` and `dependencies_hits`. An `[[ignore]]` entry that also matches a claim is applied first, and a claim counts for
+  that rule only. A `fail` claim is not touched, and any other value is an error, as for `identifiers`.
+- An `ok_basename` claim (a bare name that names some file) and an `ok_suffix` claim (a path found only below a
+  directory the text does not name) stay in the `ok` class, but the gate does not protect them: deleting or
+  moving the file leaves the claim `ok` or turns it `unresolved`, never `fail`. `counts`, `by_file`, `by_kind`,
+  `by_source` and `summary.claims` of the `--json` document add `basename` and `suffix`, how many of the `ok`
+  claims are `ok_basename` and `ok_suffix` (each absent when none is). The console line reads
+  `ok 2 (1 by bare name)`, or `ok 5 (3 by bare name, 2 by suffix)` with both, and `report summary` shows
+  `claims.basename 1`. The job summary of `repo-eval.yml` lists these claims (file, line, the claim, its status
+  and the file it matched) in a collapsed `<details>` block, and shows none when there are none; the same
+  rows are the `by_name` list of the check in `report summary --format json`. A guidance file the gate must
+  protect names its paths from the repository root. Verdicts, the other counts and exit codes do not change.
 - `--baseline FILE` reads an earlier report (`--out`, or the `--json` document); `--baseline baseline:NAME` reads the
   `repo_readiness.v1` report of the run a [runs baseline](runs.md#reading-a-baseline-baselinename) points to. A `fail` claim that
   report also fails, matched by file, kind and text and not by line, is `baselined` (once per claim the baseline holds), and the gate
@@ -3042,7 +3136,7 @@ that runs the no-LLM checks on the caller's checkout and needs no secret.
   (report only by default; `scan-fail-on: fail` passes `--fail-on fail`, so a failed claim or an incomplete scan fails the job after the summary and the artifact are written, and an unresolved claim never does. A gate that passes carries `verdict: pass`, so the summary reads `pass` instead of `report_only`. Report: the claim counts, the failing claims and the unresolved claims that are not ignored go to the job summary, the
   `repo_readiness.v1` report to an artifact; a failing claim is a `warn` finding and an unresolved one an `info` finding,
   so `--format annotations` emits it as a `::notice` and `--format sarif` as a `note`, and neither changes a count or an exit code;
-  a claim `unresolved_ignored` by `scan.toml` (`.github/dokimi/` or `.dokimi/`) is no finding); `tasks-check` runs `eval check`
+  a claim `unresolved_ignored` by `scan.toml` (`.github/dokimi/` or `.dokimi/`) is no finding, and an unused or redundant `[[ignore]]` entry is an `info` finding); `tasks-check` runs `eval check`
   for each selected task in a job of its own (docker; the image is built from the
   manifest's Dockerfile), and uploads `check.json` and the grade logs. If the job is
   cancelled by its `timeout-minutes` before the check finishes, the Summary step
@@ -3064,10 +3158,17 @@ that runs the no-LLM checks on the caller's checkout and needs no secret.
   `dokimi-ref` (a SHA or a tag; a branch is refused) is still taken; it is required on
   GitHub Enterprise Server, which has no called-workflow commit. The workflow installs
   `dokimi @ git+https://github.com/intel/dokimi@<sha>#subdirectory=dokimi` with
-  that commit's `requirements.lock.txt` as constraints, so a rerun checks with the
-  same framework and dependencies. Moving the pin is a change to the calling
+  that commit's hashed dependency lock (`pip install --no-deps --require-hashes`), so a rerun checks with the
+  same framework and dependencies. `validate` and `scan` install the core lock,
+  `requirements-core.lock.txt` (`deps: core` of `actions/setup`): PyYAML, jsonschema, regex,
+  markdown-it-py and their dependencies, nine packages on Python 3.13, the only ones `eval check --schema-only`,
+  `repo scan` and `report summary` import. `tasks-check` installs `requirements.lock.txt`
+  (the `deps` default, `full`). Moving the pin is a change to the calling
   workflow, so it runs the smoke set. The ref must contain `actions/setup`: a
-  ref from before that action fails at "Set up dokimi". actionlint 1.7.12 reports
+  ref from before that action fails at "Set up dokimi". The action is checked out at that ref, so a ref
+  from before the `deps` input has an action that ignores it and installs the full lock. The core
+  install fails only when the ref's action knows `deps` and the package repository's copy of the ref
+  (`dokimi-repository`) has no `requirements-core.lock.txt`. actionlint 1.7.12 reports
   `job.workflow_sha` and `job.workflow_repository` as not defined, which matters only to a
   repository that lints a copy of this workflow. A caller that needs a feature no release has yet
   (`scan-fail-on`, `gitignored`) pins a `main` commit and bumps it by hand; it adds

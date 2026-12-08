@@ -1,12 +1,12 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-"""Which code spans of a README or guidance file name an identifier (``std::vector``, ``MKL_THREADS``, ``snake_case``, ``CamelCase``)."""
+"""Which code spans of a README or guidance file name an identifier (``std::vector``, ``MKL_THREADS``, ``snake_case``, ``_private_name``, ``CamelCase``)."""
 
 from __future__ import annotations
 
 import re
 
-_SHAPES = re.compile(r"^[A-Za-z_]\w*(::\w+)+$|^[A-Z][A-Z0-9_]{3,}$|^[a-z]+_[a-z_]+$")
+_SHAPES = re.compile(r"^[A-Za-z_]\w*(::\w+)+$|^[A-Z][A-Z0-9_]{3,}$|^[a-z][a-z0-9]*_[a-z0-9_]+$|^_+[a-z][a-z0-9_]*$")
 _WORD = re.compile(r"\w+")
 _LOWER = re.compile(r"[a-z]")
 _UPPER = re.compile(r"[A-Z]")
@@ -26,5 +26,9 @@ def _is_camel(span: str) -> bool:
 
 
 def is_identifier(span: str) -> bool:
-    """``span`` is ``a::b``, ``SCREAMING_CASE``, ``snake_case`` or ``CamelCase``; any word character may fill a name."""
+    """``span`` is ``a::b``, ``SCREAMING_CASE``, ``snake_case`` or ``CamelCase``; any word character may fill a name.
+
+    A snake_case name may hold digits after its first letter and may start with underscores
+    (``fft_2d``, ``bench_fft1d``, ``_check_alignment``, ``__all__``); a plain word, ``_`` and ``type_`` are not names.
+    """
     return bool(_SHAPES.match(span)) or _is_camel(span)

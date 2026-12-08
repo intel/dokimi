@@ -29,6 +29,7 @@ Tracks and the tools beside them:
 - [`memory`][dokimi.memory] reads an agent's memory store and lints it.
 - [`runs`][dokimi.runs] lists what the runs wrote: the artifacts under the runs
   root (`results/`, or `DOKIMI_RUNS_DIR`).
+- [`scorecard`][dokimi.scorecard] measures evidence for the AI-Ready checklist.
 - Content novelty: [`novelty`][dokimi.novelty]. Repositories as subjects:
   [`repos`][dokimi.repos]. Subject scorecards, one per run:
   [`subjects`][dokimi.subjects].

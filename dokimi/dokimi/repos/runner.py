@@ -351,7 +351,8 @@ def run_cell(ctx: EvalContext, task: Task, arm: str, rep: int, batch_dir: Path, 
         # What the agent left behind (a read-only .git, a hostile trace) can break any host step after it.
         # Excluding the run would favour arms that break workspaces (contract §4.2): it fails the task.
         what = "grade run failed" if isinstance(exc, ContainerError) else f"host error after the agent ran ({type(exc).__name__})"
-        grade = failed_outcome(f"{what}: {str(exc)[:300]}")
+        detail = "\n".join([str(exc)[:300], *getattr(exc, "__notes__", [])])
+        grade = failed_outcome(f"{what}: {detail}")
     record: dict[str, Any] = {"task": task.id, "family": task.family, "arm": arm, "model": opts.model,
                               "model_resolved": meta.get("model_resolved"), "rep": rep,
                               "harness": opts.profile.name, "harness_version": meta["harness_version"],

@@ -4,7 +4,8 @@
 name: dokimi setup
 description: >-
   Installs dokimi at one pinned commit (a SHA, or a release tag resolved to its
-  commit; a branch is refused) with its locked dependencies, sets up Python, and
+  commit; a branch is refused) with its locked dependencies (all of them, or with
+  `deps: core` only those of the guidance-only path), sets up Python, and
   exports CI=true. Needs no secret. Callers grant `contents: read` at most.
 
 inputs:
@@ -21,6 +22,13 @@ inputs:
     description: Python the install and the checks run under
     required: false
     default: '3.13'
+  deps:
+    description: >-
+      Dependency lock to install: `full` (default, `requirements.lock.txt`, every dependency and
+      the test tools) or `core` (`requirements-core.lock.txt`, the 9 packages the guidance-only
+      path imports: `eval check --schema-only`, `repo scan`, `report summary`). Anything else is refused.
+    required: false
+    default: full
   out-dir:
     description: >-
       Directory for the run output, created by this action; empty means
@@ -80,9 +88,18 @@ runs:
       env:
         SHA: ${{ steps.ref.outputs.sha }}
         DOKIMI_REPO: ${{ inputs.dokimi-repository }}
+        DEPS: ${{ inputs.deps }}
       run: |
         # The lock is hashed, and pip cannot hash a git URL: install the lock, then dokimi without deps.
-        pip install --no-deps --require-hashes -r "https://raw.githubusercontent.com/$DOKIMI_REPO/$SHA/dokimi/requirements.lock.txt"
+        # core: the packages of the guidance-only path only (requirements-core.txt), at the versions of the full lock.
+        case "$DEPS" in
+          full) pip install --no-deps --require-hashes -r "https://raw.githubusercontent.com/$DOKIMI_REPO/$SHA/dokimi/requirements.lock.txt" ;;
+          core) pip install --no-deps --require-hashes -r "https://raw.githubusercontent.com/$DOKIMI_REPO/$SHA/dokimi/requirements-core.lock.txt" ;;
+          *)
+            echo "::error title=deps::deps is neither full nor core"
+            exit 1
+            ;;
+        esac
         pip install --no-deps "dokimi @ git+https://github.com/$DOKIMI_REPO@$SHA#subdirectory=dokimi"
 
     - name: Output directory and environment

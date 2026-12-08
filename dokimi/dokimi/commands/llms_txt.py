@@ -14,6 +14,7 @@ import sys
 from pathlib import Path
 
 from dokimi import cli_flags, llms_txt
+from dokimi.exit_codes import EXIT_FAILURE
 from dokimi.files import InputError
 
 
@@ -65,7 +66,7 @@ def cmd_docs_llms_txt(args: argparse.Namespace) -> None:
     else:
         sys.stdout.write(render_text(name, findings))
     if fails:
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
 
 
 def register(docs_sub, positive_int) -> None:
