@@ -74,6 +74,7 @@ _ENV_EXACT = frozenset({
     "PATH", "LANG", "LANGUAGE", "TERM", "TZ", "SHELL", "USER", "LOGNAME",
     "http_proxy", "https_proxy", "no_proxy", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY",
     "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "NODE_EXTRA_CA_CERTS", "NODE_OPTIONS",
+    "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH",  # a relocatable (setup-python) interpreter the agent starts needs it
     # LLM provider selection and credentials.
     "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL",
     "ANTHROPIC_MODEL", "ANTHROPIC_SMALL_FAST_MODEL",
