@@ -107,7 +107,11 @@ def test_novelty_analyze_the_cap_stopped_after_a_failed_faithfulness_call_exits_
     err = capsys.readouterr().err
     assert "the faithfulness check" in err
     assert "1 faithfulness/need-graph call(s) failed (last error: faithfulness call: Unforeseen" in err
-    assert list((tmp_path / "out").glob("novelty.partial*.json"))
+    partials = list((tmp_path / "out").glob("novelty.partial*.json"))
+    assert partials
+    saved = json.loads(partials[0].read_text(encoding="utf-8"))
+    assert any("1 faithfulness/need-graph call(s) failed (last error: faithfulness call: Unforeseen" in warning
+               for warning in saved["warnings"])
 
 
 def test_novelty_analyze_the_cap_stopped_exits_1_when_a_check_call_failed_too(tmp_path):
