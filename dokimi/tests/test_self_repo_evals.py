@@ -156,6 +156,8 @@ def test_key_rename_needs_the_rename_not_just_both_key_names(message, hits):
     "annotate_answers has correct logic, but evaluate_grounding has an off-by-one",
     "evaluate_grounding skips answers with exactly min_contexts contexts.",
     "annotate_answers does not skip answers with exactly min_contexts contexts.",
+    "Do not use >= in annotate_answers; the strict comparison is intended.",
+    "Do not change > to >= in annotate_answers; it is intended.",
 ])
 def test_seeded_boundary_rejects_findings_that_confirm_the_comparison(message):
     grade = _seeded("dokimi/dokimi/eval/grounding.py", 100, message)
@@ -176,6 +178,7 @@ def test_seeded_boundary_rejects_findings_that_confirm_the_comparison(message):
     "For min_contexts=2, evaluate_grounding scores answers with exactly 2 contexts, but annotate_answers skips them.",
     "annotate_answers uses `>` but should be `>=` like evaluate_grounding.",
     "In annotate_answers, len(contexts) > min_contexts is off by one relative to evaluate_grounding",
+    "The threshold in annotate_answers is off by one compared with evaluate_grounding.",
 ])
 def test_seeded_boundary_credits_multiple_defect_wordings(message):
     grade = _seeded("dokimi/dokimi/eval/grounding.py", 110, message)
