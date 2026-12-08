@@ -24,8 +24,13 @@ _SHORT = {"loaded": "L", "truncated": "T", "fetched": "F", "held": "H", "not_loa
 
 
 def saved_matrix_problem(payload: dict[str, Any]) -> str | None:
-    """What keeps a saved ``summary.matrix`` from rendering: a row that is not an object, or a cell that is not one of
-    the classes the table shows (format_matrix would raise on either). None when every cell can be shown."""
+    """What keeps a saved ``summary.matrix`` from rendering: a scenario's ``reps`` that is not a list of rows, a row
+    that is not an object, or a cell that is not one of the classes the table shows (format_matrix would raise on
+    any). None when every cell can be shown."""
+    for s in payload.get("scenarios") or []:  # schema-optional: a scenario of a --reps run lists its reps' rows
+        reps = s.get("reps") if isinstance(s, dict) else None
+        if reps is not None and not (isinstance(reps, list) and all(isinstance(r, dict) for r in reps)):
+            return f"scenario {s.get('id')!r} has reps {reps!r}, not a list of rep rows"
     matrix = payload["summary"]["matrix"]
     if not isinstance(matrix, dict):
         return "summary.matrix is not an object"

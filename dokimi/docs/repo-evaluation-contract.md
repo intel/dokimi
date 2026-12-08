@@ -1828,13 +1828,18 @@ per scenario).
       declares `external_import_approval`, and only when the run did not give
       the approval: a `not_loaded` cell becomes `held` when a file that loaded
       in that scenario (or a held file) imports it and the file lies outside
-      the cwd (a held file's own imports are held wherever they lie). Imports
-      are followed as `repo budget` follows them: only for a profile with an
-      import syntax (`guidance.imports`), each `@path` relative to the path the
-      importing file was read at (a link's own folder for a link), and no more
-      than `guidance.import_max_depth` hops from a guidance file loaded in the
-      cwd, its ancestors or the read path. Held is decided per rep, before the
-      `--reps` vote.
+      the cwd (a held file's own imports are held wherever they lie, but only
+      along the route that crossed the gate). Imports are followed as `repo
+      budget` follows them: only for a profile with an import syntax
+      (`guidance.imports`), each `@path` relative to the path the importing
+      file was read at (a link's own folder for a link), no more than
+      `guidance.import_max_depth` hops from a guidance file loaded in the cwd,
+      its ancestors or the read path, and only through `loaded` or `truncated`
+      files: a `fetched` file was read with a tool, which follows no import.
+      Held is decided per rep, before the `--reps` vote.
+      A profile with the gate needs `config_dir_env` (the approval is written
+      into the per-run config dir), and the approval file may not lie under a
+      `config_files` name nor be the login file `--carry-login` copies.
       `--approve-external-imports` writes the profile's per-project flags into
       each scenario's config directory for the workspace and the cwd (merged
       into that file when a profile config file has the same name), so both
@@ -1849,23 +1854,29 @@ per scenario).
   of usable reps that gave the voted class. An errored rep does not vote (all
   errored: `error`); a tie goes to the class seen first. The scenario row sums
   the cost, keeps every rep's row under `reps`, and errs only when every rep
-  did. The payload carries `reps`, and the matrix prints a `split:` line for
+  did; its `prose` and shadow vote come from the `--reps` runs only, not from
+  `--confirm-surprises` runs. `--from` refuses a scenario `reps` that is not a
+  list of rows. The payload carries `reps`, and the matrix prints a `split:` line for
   each cell whose reps disagreed and an `error in <id> rep K/N` line for each
   errored rep of a scenario that still had a usable one. `--dry-run` prints
   `reps` and `calls` (planned runs times reps), and with `--confirm-surprises`
   `max_calls`.
 - With `--confirm-surprises` (profiles whose `guidance.resolution` starts from
   the cwd's ancestors: claude-code, codex) a cell that contradicts the
-  declared rules is a surprise: a `truncated` cell (unless the file is larger
-  than the profile's `guidance.max_bytes`, Codex's 32 KiB), or a `loaded` file
-  none of whose paths (the file and its links) named like the harness's
-  guidance lies in the cwd, an ancestor of it or on the path to the file the
-  scenario read (project memory in a `.claude` folder counts as its parent
-  folder's), and that no file seen there `@`-imports (no import counts for a
-  profile without an import syntax).
+  declared rules is a surprise: a `truncated` cell (unless the files seen in
+  that scenario together exceed the profile's `guidance.max_bytes`, Codex's
+  32 KiB for the joined chain), or a `loaded` file none of whose paths (the
+  file and its links) named like the harness's guidance lies in the cwd, an
+  ancestor of it or on the path to the file the scenario read (a `CLAUDE.md`
+  in a `.claude` folder counts as its parent folder's), and that the harness
+  did not reach as an import in that scenario, by the walk `held` uses (no
+  import counts for a profile without an import syntax).
   Each scenario holding one runs 2 more times; only its surprising cells are
   voted again over every rep and marked `confirmed`, the others keep their
-  first vote. The payload carries `confirm_surprises: 2`.
+  first vote. The payload carries `confirm_surprises: 2`. `--max-usd-per-cell`
+  caps each harness call, so a confirmed scenario may cost three times it;
+  the run's first line counts those calls. `run_reach` makes the option
+  checks the CLI makes, before it builds the workspace.
 
 - A model can miscopy a token (`RC FD1CA3`, `RC3E71A` for `RCB3E71A`, leading
   characters dropped). A miscopy that is one edit from exactly one unreported

@@ -272,6 +272,22 @@ def _check_overlay(raw: dict[str, Any], path: str) -> None:
         raise ProfileError(f"{path}: overlay {overlay!r} is not an agent name (lower case, digits, dashes)")
 
 
+def _check_approval_gate(raw: dict[str, Any], path: str) -> None:
+    """``external_import_approval`` is written into the per-run config dir: the harness must be pointed there
+    (``config_dir_env``), and no folder on the approval file's path may be one of the ``config_files``."""
+    gate = raw.get("external_import_approval")
+    if not gate:
+        return
+    if not raw.get("config_dir_env"):
+        raise ProfileError(f"{path}: external_import_approval needs config_dir_env, or the harness never reads the "
+                           "approval written into the per-run config dir")
+    folders = gate["file"].split("/")[:-1]
+    clash = [f for i in range(len(folders)) if (f := "/".join(folders[:i + 1])) in (raw.get("config_files") or {})]
+    if clash:
+        raise ProfileError(f"{path}: external_import_approval.file {gate['file']!r} lies under {clash[0]!r}, "
+                           "which config_files writes as a file")
+
+
 def parse_profile(raw: Any, path: str = "<profile>") -> HarnessProfile:
     errors = schema_errors("harness_profile.v1", raw)
     if errors:
@@ -297,6 +313,7 @@ def parse_profile(raw: Any, path: str = "<profile>") -> HarnessProfile:
                            "uses its own)")
     _check_tools_element(raw, path)
     _check_overlay(raw, path)
+    _check_approval_gate(raw, path)
     return HarnessProfile(
         name=raw["name"],
         bin=raw["bin"],

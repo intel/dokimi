@@ -70,9 +70,9 @@ from .held_guidance import HeldGuidance
 from .login_carry import drop_login
 from .manifest import RepoManifest, check_repo
 from .overlays import overlay_of
-from .reach_held import ApprovalError, ImportGraph, write_approval
+from .reach_held import ApprovalError, ImportGraph, OptionError, check_options, write_approval
 from .reach_overlays import native_in_probe, overlay_report
-from .reach_reps import CONFIRM_REPS, capped, merged_row, surprises, voted
+from .reach_reps import CONFIRM_REPS, file_sizes, merged_row, surprises, voted
 from .reach_report import PROSE_LIMIT, format_matrix, saved_gaps, saved_matrix_problem  # noqa: F401 (re-exported)
 from .reach_tokens import LEAD_IN_WORDS, TOKEN_RE, answer_tokens, miscopied, prose_words  # noqa: F401  (re-exported)
 from .runner import SUPPORT_HOST
@@ -543,6 +543,10 @@ def run_reach(
     the files and the planned runs: the dry run makes every check a run makes up to there, the built workspace
     included, so it refuses what the run would refuse."""
     check_kinds(profile, kinds)
+    try:
+        check_options(profile, reps, approve_external_imports, confirm_surprises)
+    except OptionError as exc:
+        raise ReachError(str(exc)) from None
     files = probe_files(tree, manifest, profile)
     check_files(files, profile, tree, manifest)
     probed, groups, unresolved = followable(tree, files)
@@ -596,12 +600,12 @@ def run_reach(
         runs = [run_reps(n, s, 0, reps, "r" if reps > 1 else "") for n, s in enumerate(plan)]
         records = _records(plan, runs, seeded, profile.name, version, model)
         if confirm_surprises:
-            odd = surprises(records, plan, profile.guidance_names, graph.file_edges(),
-                            {s.path: s.aliases for s in seeded},
-                            capped(profile.guidance_max_bytes, workspace, [s.path for s in seeded]))
+            odd = surprises(records, plan, profile.guidance_names, graph.imported(records, plan),
+                            {s.path: s.aliases for s in seeded}, file_sizes(workspace, [s.path for s in seeded]),
+                            profile.guidance_max_bytes)
             _confirm(plan, runs, odd, lambda n, sc: run_reps(n, sc, reps, CONFIRM_REPS, "r"))
             records = _records(plan, runs, seeded, profile.name, version, model, odd)
-        scenario_rows = [merged_row(rows) for rows, _ in runs]
+        scenario_rows = [merged_row(rows, reps) for rows, _ in runs]
     finally:
         if dry_run or not keep:  # a dry run names no workspace, so it keeps none
             shutil.rmtree(base, onerror=retry_writable)

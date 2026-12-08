@@ -30,9 +30,11 @@ from typing import Any
 
 from .budget import _CODE_BLOCK, IMPORT, _normalize, _strip_code_spans
 from .harness_profile import HarnessProfile
-from .reach_overlays import SEEN
-from .reach_reps import _covers, _dir
+from .login_carry import LOGIN_FILES
+from .reach_reps import _covers, _dir, checks_surprises
 from .source import RepoTree
+
+AUTO = ("loaded", "truncated")  # the classes of a file the harness loaded by itself, a tool read aside
 
 
 class ImportGraph:
@@ -60,51 +62,58 @@ class ImportGraph:
                 if hits:
                     self.edges[route] = hits
 
-    def file_edges(self) -> dict[str, set[str]]:
-        """Probed file -> the probed files it imports through any of its routes (--confirm-surprises' exemption)."""
-        out: dict[str, set[str]] = {}
-        for route, hits in self.edges.items():
-            out.setdefault(self.target_of[route], set()).update(self.target_of[p] for p in hits)
-        return out
-
-    def held(self, classes: dict[str, str], cwd: str, read: str | None) -> set[str]:
-        """The ``not_loaded`` files of one rep of one scenario that are held for the approval (see the module)."""
+    def walk(self, classes: dict[str, str], cwd: str, read: str | None) -> tuple[set[str], set[str]]:
+        """For one rep of one scenario: the ``not_loaded`` files held for the approval (see the module), and the files
+        the harness reached as imports there (--confirm-surprises' exemption). A tool read (``fetched``) is no
+        evidence the harness followed a file's imports, so the walk goes only through loaded or truncated files."""
         if not self.edges:
-            return set()
-        seen = {f for f, c in classes.items() if c in SEEN}
+            return set(), set()
+        auto = {f for f, c in classes.items() if c in AUTO}
         read_dir = _dir(read) if read else None
-        starts = [r for f in sorted(seen) for r in self.routes_of.get(f, (f,))
+        starts = [r for f in sorted(auto) for r in self.routes_of.get(f, (f,))
                   if PurePosixPath(r).name in self.names and (_covers(_dir(r), cwd) or
                                                              (read_dir is not None and _covers(_dir(r), read_dir)))]
         held: set[str] = set()
-        depth: dict[str, int] = {}
-        self._walk(deque((r, 0) for r in starts), classes, cwd, held, depth)
-        # a seen file no walk reached loaded some other way: its imports start at its own path
-        rest = [f for f in sorted(seen) if not any(r in depth for r in self.routes_of.get(f, (f,)))]
-        self._walk(deque((f, 0) for f in rest), classes, cwd, held, depth)
-        return held
+        imported: set[str] = set()
+        depth: dict[tuple[str, bool], int] = {}
+        self._walk(deque((r, 0, False) for r in starts), classes, cwd, held, imported, depth)
+        # a loaded file no walk reached loaded some other way: its imports start at its own path
+        rest = [f for f in sorted(auto) if not any((r, False) in depth for r in self.routes_of.get(f, (f,)))]
+        self._walk(deque((f, 0, False) for f in rest), classes, cwd, held, imported, depth)
+        return held, imported
 
-    def _walk(self, queue: deque, classes: dict[str, str], cwd: str, held: set[str], depth: dict[str, int]) -> None:
+    def _walk(self, queue: deque, classes: dict[str, str], cwd: str, held: set[str], imported: set[str],
+              depth: dict[tuple[str, bool], int]) -> None:
+        """Breadth first over (route, gated): ``gated`` once the route has crossed the approval gate (an import from
+        outside the cwd that did not load), so only what lies behind a gate is held, by the route that crossed it."""
         while queue:
-            route, d = queue.popleft()
-            if depth.get(route, d + 1) <= d:
+            route, d, gated = queue.popleft()
+            if depth.get((route, gated), d + 1) <= d:
                 continue
-            depth[route] = d
+            depth[(route, gated)] = d
             if self.max_depth is not None and d >= self.max_depth:
                 continue  # the harness reads this file but follows none of its imports
-            importer_held = self.target_of[route] in held
             for path in self.edges.get(route, ()):
                 target = self.target_of[path]
                 cls = classes.get(target)
-                if cls == "not_loaded" and target not in held and (importer_held or _outside(path, cwd)):
+                if cls in AUTO:
+                    imported.add(target)
+                    queue.append((path, d + 1, False))
+                elif cls == "not_loaded" and (gated or _outside(path, cwd)):
                     held.add(target)
-                if cls in SEEN or target in held:
-                    queue.append((path, d + 1))
+                    queue.append((path, d + 1, True))
+
+    def imported(self, records: list[dict[str, Any]], plan: list[Any]) -> dict[str, set[str]]:
+        """Scenario id -> the files the harness reached as imports there, from the voted records."""
+        classes: dict[str, dict[str, str]] = {}
+        for r in records:
+            classes.setdefault(r["scenario"], {})[r["file"]] = r["class"]
+        return {s.id: self.walk(classes.get(s.id, {}), s.cwd, s.read)[1] for s in plan}
 
     def mark_held(self, cells: list[dict[str, Any]], seeded: list[Any], scenario: Any) -> list[dict[str, Any]]:
         """One rep's ``classify`` results (in ``seeded`` order) with each held file relabelled ``held``."""
         classes = {s.path: c["class"] for s, c in zip(seeded, cells, strict=True)}
-        held = self.held(classes, scenario.cwd, scenario.read)
+        held, _ = self.walk(classes, scenario.cwd, scenario.read)
         return [{**c, "class": "held"} if s.path in held else c for s, c in zip(seeded, cells, strict=True)]
 
 
@@ -112,16 +121,40 @@ def _outside(path: str, cwd: str) -> bool:
     return bool(cwd) and cwd not in (str(p) for p in PurePosixPath(path).parents)
 
 
-class ApprovalError(ValueError):
-    """--approve-external-imports for a profile that declares no approval to write."""
+class OptionError(ValueError):
+    """A ``repo reach`` option the profile or the other options make meaningless (check_options)."""
+
+
+class ApprovalError(OptionError):
+    """--approve-external-imports for a profile that declares no approval to write, or one it cannot write."""
+
+
+def check_options(profile: HarnessProfile, reps: int, approve: bool, confirm: bool) -> None:
+    """The checks of --reps, --approve-external-imports and --confirm-surprises, made by the CLI and by run_reach
+    before the workspace is built: at least one rep, an approval the profile can write, a profile whose rules
+    --confirm-surprises can judge (contract §7)."""
+    if reps < 1:
+        raise OptionError(f"--reps must be at least 1, not {reps}")
+    check_approval(profile, approve)
+    if confirm and not checks_surprises(profile.guidance):
+        raise OptionError(f"--confirm-surprises judges cells against an ancestors-of-cwd resolution; "
+                          f"{profile.name} declares {profile.guidance.get('resolution')!r}")
 
 
 def check_approval(profile: HarnessProfile, approve: bool) -> None:
-    """Refuse ``--approve-external-imports`` for a profile without ``external_import_approval``: it would change
-    nothing and still read as approved."""
-    if approve and not profile.external_import_approval:
+    """Refuse ``--approve-external-imports`` for a profile without ``external_import_approval`` (it would change
+    nothing and still read as approved), or whose approval file is the login file --carry-login copies (the approval
+    would be written back into the operator's own login)."""
+    if not approve:
+        return
+    gate = profile.external_import_approval
+    if not gate:
         raise ApprovalError(f"--approve-external-imports needs external_import_approval in the harness profile; "
                             f"{profile.name} declares none")
+    login = LOGIN_FILES.get(profile.config_dir_env or "") if profile.carry_login else None
+    if login and gate["file"] == login[0]:
+        raise ApprovalError(f"--approve-external-imports with --carry-login: {profile.name}'s approval file "
+                            f"{gate['file']} is the carried login file")
 
 
 def write_approval(profile: HarnessProfile, config_dir: Path, workspace: Path, cwd: str) -> None:
@@ -132,7 +165,10 @@ def write_approval(profile: HarnessProfile, config_dir: Path, workspace: Path, c
         return
     flags = {flag: True for flag in gate["flags"]}
     target = config_dir / gate["file"]
-    target.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise ApprovalError(f"{profile.path}: cannot make the folder of the approval file {gate['file']}: {exc}") from None
     config: dict[str, Any] = {}
     if target.is_file():  # a profile config file of the same name: keep its settings, add the approval
         try:

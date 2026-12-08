@@ -136,7 +136,8 @@ def check_saved_reach(reach: dict[str, Any], repo_id: str, harness_name: str, tr
 def check_saved_guidance(reach: dict[str, Any], guidance: dict[str, Any]) -> None:
     """Refuse a receipt of a saved probe whose declared guidance (``harness.declared``) is not the profile's now: budget's
     expectations come from the profile and the gate from the probe, so they must be one declaration. The free-text
-    ``notes`` declare nothing and are not compared. A probe saved without the declaration has none to compare."""
+    ``notes`` declare nothing and ``max_bytes`` only steers --confirm-surprises, so neither is compared. A probe saved
+    without the declaration has none to compare."""
     declared = reach["harness"].get("declared")
     if not isinstance(declared, dict):
         return
@@ -148,7 +149,7 @@ def check_saved_guidance(reach: dict[str, Any], guidance: dict[str, Any]) -> Non
 
 
 def _without_notes(guidance: dict[str, Any]) -> dict[str, Any]:
-    return {key: value for key, value in guidance.items() if key != "notes"}
+    return {key: value for key, value in guidance.items() if key not in ("notes", "max_bytes")}
 
 
 def check_receipt_provenance(reach: dict[str, Any], tree_sha: str | None) -> None:

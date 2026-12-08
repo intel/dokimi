@@ -179,8 +179,8 @@ def cmd_repo_reach(args: argparse.Namespace, open_tree: Callable, load_manifest:
     from dokimi.repos.login_carry import LoginError, with_login
     from dokimi.repos.sign_in import NotSignedIn
     from dokimi.repos.reach import ReachError, check_flags, check_kinds, check_shadow, run_reach, save_reach
-    from dokimi.repos.reach_held import ApprovalError, check_approval
-    from dokimi.repos.reach_reps import checks_surprises
+    from dokimi.repos.reach_held import OptionError, check_options
+    from dokimi.repos.reach_reps import CONFIRM_REPS
 
     kinds = tuple(k.strip() for k in args.scenarios.split(",") if k.strip())
     only = tuple(args.only or ())
@@ -191,19 +191,18 @@ def cmd_repo_reach(args: argparse.Namespace, open_tree: Callable, load_manifest:
             profile = with_login(profile)
         check_kinds(profile, kinds)
         check_shadow(profile, kinds)
-        check_approval(profile, args.approve_external_imports)
-        if args.confirm_surprises and not checks_surprises(profile.guidance):
-            raise ReachError(f"--confirm-surprises judges cells against an ancestors-of-cwd resolution; "
-                             f"{profile.name} declares {profile.guidance.get('resolution')!r}")
+        check_options(profile, args.reps, args.approve_external_imports, args.confirm_surprises)
         source = RepoSource.parse(args.source)
-    except (SourceError, ProfileError, LoginError, ReachError, ApprovalError) as exc:
+    except (SourceError, ProfileError, LoginError, ReachError, OptionError) as exc:
         raise InputError(str(exc)) from exc
     tree = open_tree(source, args)
     manifest, files, planned_count = _reach_plan(args, tree, profile, kinds, only, load_manifest)
     if not args.dry_run:
         reps = f" x {args.reps} reps" if args.reps > 1 else ""
-        print(f"{len(files)} guidance files, {planned_count} scenarios{reps}, "
-              f"at most ${args.budget:g} each", file=sys.stderr)
+        calls = planned_count * (args.reps + (CONFIRM_REPS if args.confirm_surprises else 0))
+        more = f", up to {calls} calls with --confirm-surprises" if args.confirm_surprises else ""
+        print(f"{len(files)} guidance files, {planned_count} scenarios{reps}{more}, "
+              f"at most ${args.budget:g} each call", file=sys.stderr)
     out_dir = Path(args.out or "reach-out")
     _refuse_receipt_over_probe(args, out_dir)
     try:  # the harness runs, or with --dry-run every check before the first: a runtime failure
@@ -344,7 +343,7 @@ def add_reach_parser(repo_sub, positive_int, source_help: str, cache_help: str, 
     reach_p.add_argument("--max-turns", type=positive_int, default=None, dest="max_turns",
                          help="Turn cap per scenario (default: 4)")
     cli_flags.add(reach_p, "spend", "--max-usd-per-cell", type=float, default=None, dest="budget", metavar="X",
-                  help="Per-scenario USD cap (default: 0.10)")
+                  help="USD cap of each harness call: each scenario, rep and confirmation run (default: 0.10)")
     reach_p.add_argument("--timeout", type=positive_int, default=None, help="Per-scenario seconds (default: 300)")
     reach_p.add_argument("--keep", action="store_true", help="Keep the temporary workspace")
     cli_flags.add(reach_p, "reps", "--reps", type=positive_int, default=None, metavar="N",

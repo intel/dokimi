@@ -41,16 +41,18 @@ def voted(per_rep: list[dict[str, Any]]) -> dict[str, Any]:
     return {**first, "reps": classes, "agreement": agreement}
 
 
-def merged_row(rows: list[dict[str, Any]]) -> dict[str, Any]:
+def merged_row(rows: list[dict[str, Any]], first: int | None = None) -> dict[str, Any]:
     """One scenario row from its reps' rows: the cost summed, the first usable rep's answer fields, the tokens and
     unknown tokens of every rep, the largest prose count, and an error only when every rep errored. Each rep's own
-    row is kept under ``reps``."""
+    row is kept under ``reps``. The prose count and the shadow vote come from the ``first`` reps only (the others are
+    --confirm-surprises runs, which re-vote only the surprising cells)."""
     if len(rows) == 1:
         return rows[0]
+    initial = rows[:first] if first else rows
     usable = [r for r in rows if not r["error"]]
     base = dict(usable[0] if usable else rows[0])
     costs = [r["cost_usd"] for r in rows if r.get("cost_usd") is not None]
-    proses = [r["prose"] for r in usable if r.get("prose") is not None]
+    proses = [r["prose"] for r in initial if not r["error"] and r.get("prose") is not None]
     base.update(
         cost_usd=round(sum(costs), 6) if costs else None,
         reported=sorted({t for r in rows for t in r.get("reported", [])}),
@@ -59,7 +61,7 @@ def merged_row(rows: list[dict[str, Any]]) -> dict[str, Any]:
         error=None if usable else rows[0]["error"],
         reps=[{k: v for k, v in r.items() if k != "shadow"} for r in rows],
     )
-    shadows = [r["shadow"] for r in rows if r.get("shadow")]
+    shadows = [r["shadow"] for r in initial if r.get("shadow")]
     if shadows:
         base["shadow"] = {**voted([{k: s[k] for k in ("head", "tail", "read_by_tool", "class")} for s in shadows]),
                           "path": shadows[0]["path"], "tokens": shadows[0]["tokens"]}
@@ -77,21 +79,18 @@ def checks_surprises(guidance: dict[str, Any]) -> bool:
     return any(r in resolution for r in ANCESTOR_RESOLUTIONS)
 
 
-def capped(limit: int | None, workspace: Path, paths: list[str]) -> set[str]:
-    """The files of ``paths`` (in ``workspace``) larger than the size limit the profile declares
-    (``guidance.max_bytes``): a truncated cell of one is the declared cut, not a surprise."""
-    if limit is None:
-        return set()
-    return {p for p in paths if (workspace / p).stat().st_size > limit}
+def file_sizes(workspace: Path, paths: list[str]) -> dict[str, int]:
+    """The size in bytes of each seeded file of ``paths`` (in ``workspace``), for the profile's size limit."""
+    return {p: (workspace / p).stat().st_size for p in paths}
 
 
 def _dir(path: str) -> str:
-    """The directory a guidance file applies to: its own, or for project memory in a ``.claude`` folder (``.claude/
-    CLAUDE.md``, ``sub/.claude/CLAUDE.md``) the folder that holds it."""
+    """The directory a guidance file applies to: its own, or for Claude Code project memory in a ``.claude`` folder
+    (``.claude/CLAUDE.md``, ``sub/.claude/CLAUDE.md``) the folder that holds it."""
     parent = path.rsplit("/", 1)[0] if "/" in path else ""
-    if parent == ".claude":
-        return ""
-    return parent.removesuffix("/.claude")
+    if path.rsplit("/", 1)[-1] != "CLAUDE.md":
+        return parent
+    return "" if parent == ".claude" else parent.removesuffix("/.claude")
 
 
 def _covers(directory: str, start: str) -> bool:
@@ -100,13 +99,13 @@ def _covers(directory: str, start: str) -> bool:
 
 
 def surprises(records: list[dict[str, Any]], plan: list[Any], names: tuple[str, ...],
-              edges: dict[str, set[str]], aliases: dict[str, tuple[str, ...]] | None = None,
-              capped: set[str] | frozenset[str] = frozenset()) -> set[tuple[str, str]]:
+              imported: dict[str, set[str]], aliases: dict[str, tuple[str, ...]] | None = None,
+              sizes: dict[str, int] | None = None, limit: int | None = None) -> set[tuple[str, str]]:
     """(file, scenario) cells whose class contradicts an ancestors-of-cwd profile: a ``truncated`` cell (unless the
-    file is in ``capped``, larger than the size limit the profile declares), or a guidance file that ``loaded``
-    although none of its paths (the file and its ``aliases``) named like the harness's own guidance lies in the cwd,
-    an ancestor of it, or on the path to the file the scenario read, and no file seen in that scenario ``@``-imports
-    it (``edges``: empty for a profile that follows no import)."""
+    profile declares a size ``limit`` that the files seen in that scenario exceed together: the chain was cut), or a
+    guidance file that ``loaded`` although none of its paths (the file and its ``aliases``) named like the harness's
+    own guidance lies in the cwd, an ancestor of it, or on the path to the file the scenario read, and the harness did
+    not reach it as an import there (``imported``, by scenario: ImportGraph.walk)."""
     by_id = {s.id: s for s in plan}
     aliases = aliases or {}
     seen: dict[str, set[str]] = {}
@@ -119,7 +118,8 @@ def surprises(records: list[dict[str, Any]], plan: list[Any], names: tuple[str, 
         if scenario is None:
             continue
         if r["class"] == "truncated":
-            if r["file"] not in capped:
+            total = sum((sizes or {}).get(f, 0) for f in seen.get(r["scenario"], ()))
+            if limit is None or total <= limit:
                 out.add((r["file"], r["scenario"]))
             continue
         routes = [p for p in (r["file"], *aliases.get(r["file"], ())) if p.rsplit("/", 1)[-1] in names]
@@ -128,7 +128,6 @@ def surprises(records: list[dict[str, Any]], plan: list[Any], names: tuple[str, 
         read_dir = _dir(scenario.read) if scenario.read else None
         expected = any(_covers(_dir(p), scenario.cwd) or (read_dir is not None and _covers(_dir(p), read_dir))
                        for p in routes)
-        imported = any(r["file"] in edges.get(f, ()) for f in seen.get(r["scenario"], ()))
-        if not (expected or imported):
+        if not (expected or r["file"] in imported.get(r["scenario"], ())):
             out.add((r["file"], r["scenario"]))
     return out

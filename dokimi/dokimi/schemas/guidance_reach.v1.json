@@ -89,6 +89,7 @@
           "reported": {"type": "array", "items": {"type": "string"}},
           "unknown": {"type": "array", "items": {"type": "string"}},
           "prose": {"type": ["integer", "null"], "description": "Words in the answer besides tokens; a high count flags an explanation or refusal."},
+          "reps": {"description": "With --reps N > 1 or --confirm-surprises: each rep's own row, in run order (the scenario fields, without `shadow`); the scenario row sums their cost, and its `prose` and `shadow` vote come from the --reps runs only. `repo reach --from` refuses a value that is not a list of objects."},
           "shadow": {
             "type": "object",
             "description": "A shadow scenario only (`--scenarios shadow`): the profile's guidance.shadow_file, written seeded at `path` for this scenario alone. It is not a tree file, so it has no `files` entry and no records; its result is here, with a record's fields.",
