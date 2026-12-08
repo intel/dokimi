@@ -916,7 +916,13 @@ stops the copy and the grade is a grader error; so does a hidden file that is a 
 container like the grading one (same mounts, network and environment, no grader code), with
 its output in `test.log` and `test.err`, records its exit in `hidden-tests.json`, and runs
 the grader, which reads that record and the JUnit report at `{out}`
-(`hidden-tests.xml`). A test case with a `failure` element failed, one with `error` errored,
+(`hidden-tests.xml`). The agent's copy of each hidden path returns after grading, and paths that were
+absent are removed, so a regrade of the run reads the same hidden paths. Restoration recreates
+missing parent directories for saved files. If a parent link or another error prevents restoration,
+the grade fails and reports a backup directory beside the run with the unrestored originals at their
+workspace-relative paths. If grading already failed, its error comes before the restoration error.
+Files the grader's commands write elsewhere in the workspace (a build cache, for one) stay in place.
+A test case with a `failure` element failed, one with `error` errored,
 one with `skipped` was skipped, and any other passed. No report, an unreadable one, one over 64 MB,
 or one that declares a DOCTYPE or an entity is a failed run with no test case (`n_tests` 0,
 `details.report` says why), not a grader error: the subject's code may break the test command.
@@ -1000,7 +1006,8 @@ the agent's own trace (`events.jsonl`) must not show in executable position. The
 executable basenames, including inside literal `sh -c` and `bash -lc` scripts, accounts for shell quoting
 and common wrappers, and skips denied events. `answer_must_contain` lists
 strings that the agent's final answer must contain; `oracle_answer` is the answer the oracle writes. `artifact` is
-a workspace-relative glob that must match a regular file that resolves inside the run directory. Before the oracle
+a workspace-relative glob that must match a regular file that resolves inside the run directory. The grader checks
+`artifact` and `root_cause` before the framework restores the staged paths. Before the oracle
 runs, the host applies `oracle_patch` with `git apply`, or reverses the `setup_patch` files when there is none; a
 patch that does not apply fails the oracle.
 
