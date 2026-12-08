@@ -922,12 +922,15 @@ def test_a_batch_whose_pin_is_unreadable_exits_1_naming_the_file(setup, capsys):
             pin.mkdir()
         else:
             pin.write_text(text)
+        what = "a directory" if text is None else repr(text[:20])
         capsys.readouterr()
         with pytest.raises(SystemExit) as exc:
             _run(setup, "--arm", "guidance:none", "--task", "fix_add")
-        assert exc.value.code == 1, str(text)[:10]
+            pytest.fail(f"{what}: the run was not refused")
+        assert exc.value.code == 1, what
         err = capsys.readouterr().err
-        assert err.startswith("✗ ") and str(Path("_eval") / "batch.json") in err and "use another --name" in err, err
+        assert err.startswith("✗ ") and str(Path("_eval") / "batch.json") in err and "use another --name" in err, \
+            f"{what}: {err}"
 
 
 def test_graders_digest_follows_the_grader_sources(tmp_path, monkeypatch):
