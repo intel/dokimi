@@ -129,7 +129,7 @@ class AnalyzeResult:
     #: The wordings (:class:`~dokimi.novelty.probes.ProbeSet`), with the calls that failed to make them.
     probe_set: object | None = None
     #: The faithfulness and need-graph calls that raised (``Progress.check_calls``).
-    check_calls: list = field(default_factory=list)
+    check_calls: list[str] = field(default_factory=list)
 
 
 def kind_agreement_warnings(rows: dict[str, dict]) -> list[str]:

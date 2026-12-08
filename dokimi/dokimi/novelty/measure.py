@@ -380,10 +380,11 @@ def run_measurement(
 
     stops: list[SpendCapReached] = []
     ungraded: list[ProbeRun] = []
-    failed_calls: list[str] = []  # the workers append to it: list.append is atomic
+    failed_by_job: dict[int, list[str]] = {id(job): [] for job in jobs}  # joined in job order, not timing's
 
     def one(job: tuple[Probe, str]) -> ProbeRun:
         probe, arm = job
+        failed = failed_by_job[id(job)]
         by_judge: dict[str, str] | None = None
         answered = True
         try:
@@ -395,14 +396,14 @@ def run_measurement(
             return _unpriced_answer_run(probe, arm, exc, stops, ungraded)
         except Exception as exc:  # noqa: BLE001 - a provider failure is a missing datum, not a wrong answer
             stop_if_run_wide(exc)  # but one every later call meets stops the measurement (#708)
-            note_failed_call(failed_calls, "answer call", exc)
+            note_failed_call(failed, "answer call", exc)
             response, confidence = f"<error: {exc}>", None
             verdict = ERRORED
             answered = False
         else:
             try:
                 verdict, by_judge = grade_panel(
-                    lambda m: _grade_unless_stopped(stops, probe, response, m, failed_calls),
+                    lambda m: _grade_unless_stopped(stops, probe, response, m, failed),
                     judges, aggregate, ERRORED)
             except SpendCapReached as exc:
                 return _capped_grade_run(probe, arm, response, confidence, exc, stops, ungraded)
@@ -428,7 +429,8 @@ def run_measurement(
     stop = (stops[0].reason, str(stops[0])) if stops else None
     return MeasureResult(runs=runs, arms=tuple(arms), with_arm="full",
                          not_run=len(jobs) - len(runs), ungraded=len(ungraded), stop=stop,
-                         probes=list(probes), judges=tuple(j.model for j in judges), failed_calls=failed_calls)
+                         probes=list(probes), judges=tuple(j.model for j in judges),
+                         failed_calls=[msg for job in jobs for msg in failed_by_job[id(job)]])
 
 
 def _held_permanent_stop(stops: list[SpendCapReached]) -> SpendCapReached | None:

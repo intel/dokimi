@@ -73,7 +73,8 @@ def note_failed_call(failed: list[str] | None, stage: str, exc: Exception) -> No
     the parse of its reply are separate steps, so a transport's own ``ValueError`` is a failed call.
     """
     if failed is not None and not isinstance(exc, (OutputTruncated, UnparseableReply, EmptyReply)):
-        failed.append(f"{stage}: {type(exc).__name__}: {str(exc)[:120]}")
+        message = " ".join(str(exc).split())  # one line: the note goes to stderr and into a warning
+        failed.append(f"{stage}: {type(exc).__name__}: {message[:120]}")
 
 
 @dataclass(kw_only=True, init=False)

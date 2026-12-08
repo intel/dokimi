@@ -107,6 +107,41 @@ def test_grade_reports_a_raised_call_only_to_a_caller_that_asks():
     assert _grade(probe, "r", _broken_judge()) == ERRORED
 
 
+def test_a_failed_call_message_is_one_line():
+    probe = Probe(atom_id="a1", kind="original", question="q", expected="e")
+    failed: list[str] = []
+
+    def transport(prompt, system):
+        raise Unforeseen("first line\r\nsecond   line\n\n  third")
+
+    assert _grade(probe, "r", LLMClient(model="j", transport=transport), failed) == ERRORED
+    assert failed == ["grade call: Unforeseen: first line second line third"]
+
+
+def test_the_last_failed_call_is_the_last_job_whichever_worker_ends_last():
+    import threading
+
+    from dokimi.novelty import measure
+
+    first_failed_last = threading.Event()
+    second_done = threading.Event()
+
+    def transport(prompt, system):
+        if "question one" in prompt:
+            assert second_done.wait(10)
+            first_failed_last.set()
+            raise Unforeseen("job one")
+        second_done.set()
+        raise Unforeseen("job two")
+
+    probes = [Probe(atom_id="a1", kind="original", question="question one", expected="e"),
+              Probe(atom_id="a2", kind="original", question="question two", expected="e")]
+    result = measure.run_measurement([], probes, "artifact", answerer=LLMClient(model="a", transport=transport),
+                                     judge=LLMClient(model="j"), arms=("full",), concurrency=2)
+    assert first_failed_last.is_set()
+    assert result.failed_calls == ["answer call: Unforeseen: job one", "answer call: Unforeseen: job two"]
+
+
 def test_a_grade_reply_cut_at_the_output_ceiling_is_no_failed_call():
     from dokimi.metrics.usage import UsageRecord
 
