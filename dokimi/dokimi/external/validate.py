@@ -90,7 +90,7 @@ from typing import Optional, Sequence
 import yaml
 
 from dokimi.skills import Skill
-from dokimi.utils import describe_yaml_error, parse_frontmatter_strict
+from dokimi.frontmatter import describe_yaml_error, parse_frontmatter_strict
 
 from .description_overlap import (NEAR_DUPLICATE_JACCARD, NEAR_DUPLICATE_MIN_SHARED, SIMILAR_JACCARD,
                                   _candidate_pairs, _jaccard, _tokens)
@@ -102,6 +102,7 @@ from .allowed_tools import RISKY_COMMAND_CODES, tool_names, grants_unrestricted_
 from .content_checks import content_findings, skill_md_content_findings
 from .frontmatter_shape import keeps_load_error, opens_frontmatter
 from .bundle_findings import bundle_findings
+from .eval_naming import eval_naming_findings
 from .finding_lines import key_line
 from .findings import Finding, SkillReview, state_of  # noqa: F401 (state_of: re-exported, it lived here)
 from .listing import entry_chars, in_field
@@ -154,6 +155,7 @@ FINDING_CODES = (
     "description-too-long",
     "description-when-not-checked",
     "duplicate",
+    "evals-name-skill",
     "frontmatter-parse",
     "frontmatter-unknown-key",
     "hidden-unicode",
@@ -325,7 +327,8 @@ def _frontmatter_findings(
     opencode = fmt == FORMAT_OPENCODE
     dir_name = _dir_name_of(skill.path.parent)
     findings: list[Finding] = []
-    declared = str(meta.get("name") or "").strip()
+    written = str(meta.get("name") or "")  # name-format reads the name as written, padding included (#1303)
+    declared = written.strip()
     if not declared:
         if not opencode:  # OpenCode falls back to the path-derived ID without a warning
             findings.append(
@@ -351,15 +354,15 @@ def _frontmatter_findings(
             )
         # ``name-format`` also covers the length: a name over 64 characters is not a separate code.
         problems = []
-        if not NAME_PATTERN.fullmatch(declared):
+        if not NAME_PATTERN.fullmatch(written):
             problems.append("is not kebab-case (lowercase letters, digits, single hyphens)")
-        if len(declared) > NAME_MAX:
-            problems.append(f"is {len(declared)} characters; the limit is {NAME_MAX}")
+        if len(written) > NAME_MAX:
+            problems.append(f"is {len(written)} characters; the limit is {NAME_MAX}")
         if problems:
             # OpenCode states the kebab-case rule only for the path-derived ID, and does not enforce it: a warning.
             findings.append(
                 Finding("warn" if opencode else "error", "name-format",
-                        f"name {declared!r} {' and '.join(problems)}; use lowercase letters, digits and single "
+                        f"name {written!r} {' and '.join(problems)}; use lowercase letters, digits and single "
                         f"hyphens, at most {NAME_MAX} characters",
                         line=key_line(text, "name"))
             )
@@ -704,6 +707,8 @@ def review_skills(
             review = SkillReview(findings=findings, disable_model_invocation=hidden)
             review.findings += bundle_findings(skill, entry.source_root)
             review.findings += _body_findings(skill)
+            if not hidden:  # a skill only invoked by name has no trigger set to measure
+                review.findings += eval_naming_findings(skill.path.parent, skill.name)
             unlisted: dict[str, list[str]] = {"command": [], "content": [], "script": []}
             review.findings += [
                 Finding("warn", code, message)

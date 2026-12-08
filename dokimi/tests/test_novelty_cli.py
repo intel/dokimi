@@ -25,8 +25,9 @@ from dokimi.defaults import (
     DEFAULT_JUDGE_MODEL,
     DEFAULT_JUDGE_PROVIDER,
 )
-from dokimi.utils import InputError
+from dokimi.files import InputError
 from tests.cli_paths import artifact_flag, novelty_argv
+from tests import deep_yaml
 
 
 def _parse(*argv):
@@ -98,7 +99,7 @@ def test_a_judge_provider_with_no_default_judge_there_exits(argv):
 
 @pytest.mark.parametrize("model", ["sonnet", "opus", "haiku", "claude-opus-5-5"])
 def test_a_cli_answerer_with_no_judge_flags_is_judged_on_the_cli_by_another_family(model):
-    from dokimi.utils import same_model
+    from dokimi.model_names import same_model
 
     args = _parse("skill", "novelty", "analyze", "--artifact", "skill:x", "--model", f"claude-cli/{model}")
     _extractor, _answerer, judge = novelty_cost.clients(args)
@@ -919,7 +920,7 @@ def _deep_skill(tmp_path, name="deep"):
     root = tmp_path / name
     root.mkdir()
     (root / "SKILL.md").write_text(
-        f"---\nname: {name}\ndescription: " + "[" * 5000 + "\n---\n\nBody.\n", encoding="utf-8")
+        f"---\nname: {name}\ndescription: " + deep_yaml.OPEN + "\n---\n\nBody.\n", encoding="utf-8")
     return f"skill:{root}"
 
 

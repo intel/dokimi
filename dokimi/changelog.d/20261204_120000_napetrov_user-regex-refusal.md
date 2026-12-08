@@ -1,0 +1,3 @@
+### Fixed
+
+- **A regex a user writes that Python cannot compile is refused, not a traceback.** `re.compile` raises `OverflowError` for a repeat count that does not fit (`a{999999999999}`) and `RecursionError` for groups nested too deep, not the `re.error` the `process_metrics` and contract loaders caught. A `trace consistency --contract` pattern that triggers either error is refused with exit 2 and `Error: ...`. If a `process_metrics` counter in a repo manifest triggers either error, `eval check --schema-only` reports `Error: ...` and exits 2. An `eval check` self-check or `repo run` reports the manifest error with `✗` and exits 1.

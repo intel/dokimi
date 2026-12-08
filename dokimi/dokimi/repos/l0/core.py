@@ -19,12 +19,15 @@ from typing import Any
 
 from ...text_spans import HEREDOC_WORD, dequote_word
 from ..project_markers import MAKEFILE_NAMES, PYTHON_MANIFESTS
+from ..shell_split import substitution_end
 from ..source import GitTree, RepoTree, SourceError
-from . import branches, own_repo, workflows
-from .gitignore import GitIgnore, Rule
+from . import branches, braces, own_repo, workflows
+from .config_paths import config_fail
+from .gitignore import IGNORES_IT, GitIgnore, Rule, literal_dir, rule_of
 from .held import held_dirs
-from .identifiers import is_identifier
+from .identifier_claims import check_identifier, check_suffix_pair
 from .markdown import PYTHON_LANGS, SHELL_LANGS, STARLARK_LANGS, Fence, split
+from .own_files import corpus_words, is_own_file, lexical
 from .rule_links import loaded_text, rule_link_targets
 
 # Identifiers found only in prose are not in the code.
@@ -35,14 +38,6 @@ ROOT_FILES = frozenset({
     "conftest.py", "pytest.ini", "tox.ini", "requirements.txt", ".pre-commit-config.yaml", ".clang-format",
     ".editorconfig", ".gitignore", "Dockerfile",
 })
-# Names of naming conventions: guidance mentions them, code never needs to.
-CONVENTION_WORDS = frozenset({"CamelCase", "camelCase", "PascalCase", "snake_case", "kebab_case",
-                              "SCREAMING_SNAKE_CASE", "UPPER_CASE", "UPPER_SNAKE_CASE", "lower_case"})
-_EXT = (r"h|hh|hpp|hxx|c|cc|cpp|cxx|cu|i|py|pyx|pxd|pyi|bzl|bazel|md|rst|txt|yml|yaml|json|toml|cfg|ini|"
-        r"mk|cmake|in|sh|bat|ps1|ver|js|ts|go|rs|java")
-_PATHLIKE = re.compile(rf"^(?:\.{{0,2}}/)?[\w.@\-*<>{{}}]+(?:/[\w.@\-*<>{{}},]*)+$|^[\w\-*.]+\.(?:{_EXT})$")
-_LITERAL_CONFIG = re.compile(r"/?(?:[\w.-]+/)+[\w.-]+\.(?:ya?ml|toml|cfg|ini)$", re.IGNORECASE)
-_ALLCAPS = re.compile(r"^[A-Z][A-Z0-9_]{3,}$")
 _ENV_ASSIGN = re.compile(r"^[A-Za-z_]\w*\+?=")
 _PROMPT = re.compile(r"^\s*(?:\$|>|#\s*\$)\s+")
 _PLACEHOLDER = re.compile(r"^(?:<[^>]+>|\{[^}]+\}|\$\w+|\$\{[^}]+\}|\.\.\.)$")
@@ -113,10 +108,14 @@ class Claim:
     status: str
     why: str
     ctx: str = ""
+    gitignore: str = ""  # the rule that made it unresolved, as `.gitignore:1 (`.asv/`)`; empty when none did
 
     def to_dict(self) -> dict[str, Any]:
-        return {"file": self.file, "line": self.line, "kind": self.kind, "claim": self.claim,
-                "status": self.status, "why": self.why, "ctx": self.ctx[:200]}
+        out = {"file": self.file, "line": self.line, "kind": self.kind, "claim": self.claim,
+               "status": self.status, "why": self.why, "ctx": self.ctx[:200]}
+        if self.gitignore:
+            out["gitignore"] = self.gitignore
+        return out
 
 
 @dataclass
@@ -128,6 +127,7 @@ class Scan:
     repo_url: str | None = None
     guidance: tuple[str, ...] = ()
     guidance_globs: tuple[str, ...] = ()
+    manifest_paths: tuple[str, ...] = ()
     claims: list[Claim] = field(default_factory=list)
 
     def __post_init__(self) -> None:
@@ -177,12 +177,10 @@ class Scan:
     def words(self) -> set[str]:
         """Every word in tracked non-doc text files, for identifier claims."""
         if self._words is None:
-            corpus = [f for f in self.files if not is_doc(f) and f not in self.guidance]
+            own = frozenset(lexical(p) for p in self.manifest_paths)
+            corpus = [f for f in self.files if not is_doc(f) and f not in self.guidance and not is_own_file(f, own)]
             self.preload(corpus)
-            words: set[str] = set()
-            for f in corpus:
-                words.update(re.findall(r"\w+", self._texts.get(f, "")))
-            self._words = words
+            self._words = corpus_words(self._texts.get(f, "") for f in corpus)
         return self._words
 
     def cached(self, key: str, make: Any) -> Any:
@@ -270,21 +268,23 @@ class Scan:
         return link[0] if link else None
 
     def add(self, file: str, line: int, kind: str, claim: str, status: str, why: str, ctx: str = "") -> None:
-        self.claims.append(Claim(file, line, kind, claim, status, why, ctx.strip()))
+        self.claims.append(Claim(file, line, kind, claim, status, why, ctx.strip(), rule_of(self.cached("gitignored", dict), why)))
 
     # ---------- generic checks ----------
-    def resolve_path(self, file: str, raw: str, *, prose: bool = False) -> tuple[str, str] | None:
+    def resolve_path(self, file: str, raw: str, *, prose: bool = False, alt: bool = False) -> tuple[str, str] | None:
         """(status, why) for a path claim made in ``file``, or ``None`` if it is not a path claim.
 
         Tried at the file's directory and each ancestor. Not found there, a path is ``fail``
         when its parent directory exists at one of those bases (a rename or a deleted file),
         ``ok_suffix`` when it ends some path in the tree (a root file naming paths inside a
         subproject), and ``unresolved`` otherwise (a build output, say). Only a ``prose`` span can be
-        this repository's ``owner/name``.
+        this repository's ``owner/name``. An ``alt`` is one alternative of a brace, a path whatever it starts with.
         """
         p = raw.strip().rstrip(".,:;")
-        if not p or own_repo.is_url_start(p, self._own_slug, prose) or p.startswith(("~", "-", "%")) or dynamic(p) or "=" in p or " " in p:
+        if not p or not alt and (own_repo.is_url_start(p, self._own_slug, prose) or p.startswith(("~", "-", "%")) or dynamic(p) or "=" in p or " " in p):
             return None
+        if not alt and (alts := braces.expand(p)):  # `src/a.{h,cpp}`: each alternative is a path, whatever its first character
+            return braces.judge(alts, lambda a: (config_fail if prose else lambda _s, r, _e: r)(a, self.resolve_path(file, a, prose=prose, alt=True), self.exists))
         bases = ancestors(file)
         head, _, rest = p.partition("/")
         if rest and _PLACEHOLDER.match(head):
@@ -338,21 +338,21 @@ class Scan:
         return [x for x in self.by_name.get(name, []) if not is_dir or self._is_dir(x)]
 
     def _submodule_or_action(self, name: str, cands: list[str]) -> tuple[str, str] | None:
-        """``unresolved`` for a path into a submodule, else ``ok`` for a used Action no candidate holds, else ``None``.
+        """``unresolved`` for a submodule path, else ``ok`` for a used Action, else :func:`.workflows.github_own` read by :meth:`_as_branch`.
 
         The Action is one a workflow step uses as ``uses: <name>@<ref>``, named here without the ref, or as a
         local ``uses: ./<name>`` (a claim ``./<name>`` finds only a local use, ``<name>`` either, see :func:`.workflows.local_key`); the
         submodule verdict comes first, as the snapshot does not hold what the name may be there. A name
         whose directory the tree holds at the root (``tools/gone`` beside ``tools/`` or a link ``tools`` to one) is a path.
         """
-        sub = self.submodule_of(cands)
-        if sub:
+        if sub := self.submodule_of(cands):
             return "unresolved", f"inside the submodule {sub}, which this snapshot does not hold"
-        used = None
-        if self._reads_as_action(name, cands):
+        used, as_action = None, self._reads_as_action(name, cands)
+        if as_action:
             users = workflows.action_users(self)
             used = users.get(workflows.local_key(name)) if name.startswith("./") else users.get(name) or users.get(workflows.local_key(name))
-        return ("ok", f"used by {used}") if used else None
+        own = None if used else workflows.github_own(name, as_action, self._unread_note(name, cands))
+        return ("ok", f"used by {used}") if used else own and self._as_branch(name, own)
 
     def _as_branch(self, name: str, verdict: tuple[str, str]) -> tuple[str, str]:
         """``ok`` for an ``unresolved`` path a name or pattern of :mod:`.branches` names, else ``verdict``.
@@ -392,7 +392,7 @@ class Scan:
     def _glob(self, bases: list[str], rel: str) -> tuple[str, str]:
         """A glob is judged like the plain path it generalises (see :meth:`resolve_path`)."""
         template = re.search(r"<[^>]+>|\{[^},]*\}", rel) is not None  # `<run>`: a name to fill in, maybe no instance yet
-        pat = posixpath.normpath(re.sub(r"\{[^}]*\}", "*", re.sub(r"<[^>]+>", "*", rel)).rstrip("/"))
+        pat = posixpath.normpath(braces.starred(re.sub(r"<[^>]+>", "*", rel)).rstrip("/"))
         is_dir = rel.endswith("/")
         for b in bases:
             full = posixpath.normpath(posixpath.join(b, pat))
@@ -409,9 +409,14 @@ class Scan:
                 return "ok_suffix", f"below a directory the text does not name; e.g. {hit}"
         elif bare := self._bare_glob(pat, is_dir):
             return bare
-        probes = [p for b in bases for p in self._probes(posixpath.normpath(posixpath.join(b, pat)))]
-        return self._missing(probes, is_dir,
-                             f"glob {pat} matches nothing in the tree; a build may create it", "unresolved")
+        prefix_ok: dict[str, bool] = {}  # each probe: the literal directory prefix exists at the base it was made for
+        for b in bases:
+            ok = self._dir_or_root(posixpath.normpath(posixpath.join(b, literal_dir(pat))))
+            for p in self._probes(posixpath.normpath(posixpath.join(b, pat))):
+                # mutation-ok[drop-clause]: two bases make the same probe only from one directory prefix, so `ok` agrees
+                prefix_ok[p] = prefix_ok.get(p, False) or ok
+        return self._missing(list(prefix_ok), is_dir, f"glob {pat} matches nothing in the tree; a build may create it",
+                             "unresolved", prefix_ok)
 
     def _in_parent(self, bases: list[str], pat: str, is_dir: bool) -> tuple[str, str] | None:
         """``fail`` for a glob no base matches whose literal parent is a directory at a base, or a link to one.
@@ -468,36 +473,31 @@ class Scan:
                  for n in (_fill(name, fill), *(self.gitignore().names(fill) if named else ()))]
         return [p for p in dict.fromkeys(paths) if rx.match(p)]
 
-    def _missing(self, paths: list[str], is_dir: bool, why: str, status: str = "fail") -> tuple[str, str]:
+    def _missing(self, paths: list[str], is_dir: bool, why: str, status: str = "fail",
+                 prefix_ok: dict[str, bool] | None = None) -> tuple[str, str]:
         """``status`` for a path the tree lacks, unless a ``.gitignore`` ignores it: a build output.
 
         ``paths`` are the files a glob names, or the path at each base it is tried from; any of them
-        being ignored is enough.
+        being ignored is enough. An unanchored rule counts only above a directory the tree has (see :meth:`_explains`).
         """
-        rule = next(filter(None, (self._ignored_by(p, is_dir) for p in paths)), None)
-        if rule is None:
+        if (rule := next(filter(None, (self._ignored_by(p, is_dir, prefix_ok is not None and prefix_ok[p]) for p in paths)), None)) is None:
             return status, why
-        return "unresolved", (f"{why}; {rule.source}:{rule.line} (`{rule.pattern}`) ignores it, "
-                              "so it is likely generated rather than tracked")
+        text = f"{rule.source}:{rule.line} (`{rule.pattern}`)"
+        self.cached("gitignored", dict)[reason := f"{why}; {text}{IGNORES_IT}"] = text
+        return "unresolved", reason
 
-    def _ignored_by(self, path: str, is_dir: bool) -> Rule | None:
-        """The rule that ignores ``path``, read as a directory too: without a trailing slash it may
-        still name one (``dist`` under ``dist/``).
+    def _ignored_by(self, path: str, is_dir: bool, prefix_ok: bool) -> Rule | None:
+        """The rule that ignores ``path`` and explains its miss (:meth:`.GitIgnore.explained_by`, :meth:`_explains`)."""
+        return self.gitignore().explained_by(path, is_dir, lambda rule, at: self._explains(rule, at, prefix_ok))
 
-        A path no ``!`` line names (``!/setup.py``, ``!*.py``; ``!*/`` names every directory, not this
-        one) also counts when every file probed directly inside it would be (``include/*``, or ``out/*``
-        with ``!*/``): a plain name and each name a ``!`` line re-includes, so a whitelist (``*``,
-        ``!*/``, ``!*.py``) does not hide a renamed directory.
-        """
-        ig = self.gitignore()
-        readings = (True,) if is_dir else (False, True)
-        rule = next(filter(None, (ig.ignored_by(path, d) for d in readings)), None)
-        if rule is not None:
-            return rule
-        if any(r and r.name.strip("*") for r in (ig.reincluded_by(path, d) for d in readings)):
-            return None
-        inside = [ig.ignored_by(posixpath.join(path, n)) for n in ("file", *ig.names("x", negated=True))]
-        return inside[0] if all(inside) else None
+    def _explains(self, rule: Rule, matched: str, prefix_ok: bool) -> bool:
+        """An anchored rule names its base directory; any other (``*.cxx``, ``build/``) matches the last segment
+        whatever is above, so it explains a miss only above a directory of the tree: the one above the segment it
+        matched, or (``prefix_ok``) the literal prefix of the glob at the base the probe was made for (see :meth:`_glob`)."""
+        return rule.anchored or prefix_ok or self._dir_or_root(posixpath.dirname(matched))
+
+    def _dir_or_root(self, path: str) -> bool:
+        return path == "" or self._is_dir(path)  # the tree's root is "." in ``dir_set``; "" is what ``dirname`` gives it
 
     def gitignore(self) -> GitIgnore:
         def load() -> GitIgnore:
@@ -561,22 +561,15 @@ class Scan:
             return
         if "//" in span and adapters.label_claims(self, file, line, span):
             return
-        if _PATHLIKE.match(span) or span in ROOT_FILES:
+        if check_suffix_pair(self, self._is_dir, ancestors(file) if self._cd is None else self._cd, file, line, span, ctx):
+            return
+        if braces.pathlike(span) or span in ROOT_FILES:
             r = self.resolve_path(file, span, prose=True)
             if r:
-                if r[0] == "unresolved" and r[1].startswith("tried ") and ";" not in r[1] and _LITERAL_CONFIG.fullmatch(span) and (
-                        len(top := posixpath.normpath(span).strip("/").split("/")) <= 2 or top[0] == ".." or self.exists(top[0])):
-                    r = "fail", f"{span} does not exist"
+                r = config_fail(span, r, self.exists) or r
                 self.add(file, line, "path", span, r[0], r[1], ctx)
-        elif is_identifier(span) and span not in CONVENTION_WORDS:
-            tok = span.split("::")[-1]
-            if tok in self.words():
-                self.add(file, line, "identifier", span, "ok", f"`{tok}` found in tracked non-doc files", ctx)
-            elif _ALLCAPS.match(span):  # often an environment variable read by a tool, not by this code
-                self.add(file, line, "identifier", span, "unresolved",
-                         f"`{tok}` not in tracked non-doc files; it may be read outside this tree", ctx)
-            else:
-                self.add(file, line, "identifier", span, "fail", f"`{tok}` not found in tracked non-doc files", ctx)
+        else:
+            check_identifier(self, file, line, span, ctx)
 
     def check_command(self, file: str, line: int, text: str, ctx: str) -> None:
         from . import adapters
@@ -725,25 +718,22 @@ def logical_lines(lines: list[tuple[int, str]]) -> list[tuple[int, str]]:
 
 def _substitutions(text: str) -> str:
     """``$(...)``, ``${...}`` and backtick substitutions -> ``$_``, so each stays inside its word."""
-    out, i = [], 0
+    out, i, padded = [], 0, text + ")"  # a ``$(`` that only the added ``)`` closes is unclosed
     while i < len(text):
-        c = text[i]
-        if c == "$" and text.startswith(("$(", "${"), i):
-            close = ")" if text[i + 1] == "(" else "}"
-            depth, j = 0, i + 1
-            while j < len(text):
-                depth += text[j] == text[i + 1]
-                depth -= text[j] == close
-                j += 1
-                if depth == 0:
-                    break
-            if depth == 0:
-                out.append("$_")
-                i = j
-                continue
-        elif c == "`" and text.find("`", i + 1) > 0:
+        c, end = text[i], 0  # ``end``: the index past a closed substitution, 0 for none
+        if c == "$" and text.startswith("$(", i):
+            end = substitution_end(padded, i + 2)
+        elif c == "$" and text.startswith("${", i):
+            depth, end = 0, i + 1
+            while end < len(text) and (end == i + 1 or depth):
+                depth += (text[end] == "{") - (text[end] == "}")
+                end += 1
+            end = end if depth == 0 else 0
+        elif c == "`":
+            end = text.find("`", i + 1) + 1
+        if 0 < end <= len(text):
             out.append("$_")
-            i = text.find("`", i + 1) + 1
+            i = end
             continue
         out.append(c)
         i += 1

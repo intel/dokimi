@@ -11,6 +11,7 @@ import pytest
 
 from dokimi.repos.budget import budget
 from dokimi.repos.source import GitTree, WorkTree
+from tests import deep_yaml
 
 NAMES = ("CLAUDE.md", "CLAUDE.local.md", "AGENTS.md")
 
@@ -207,7 +208,7 @@ def test_an_ordinary_import_keeps_the_frontmatter_that_a_rule_link_to_the_same_f
     ("paths: # none yet\n", "start"),
     ('paths: [\n  "src/**"]\n', "lazy"),
     ('paths:\n  # the api\n  - "src/**"\n', "lazy"),
-    pytest.param("paths: " + "[" * 3000 + "]" * 3000 + "\n", "start", id="too-deep-for-yaml"),
+    pytest.param("paths: " + deep_yaml.CLOSED + "\n", "start", id="too-deep-for-yaml"),
     pytest.param("unused: " + "9" * 5000 + "\n", "start", id="oversized-integer-unrelated-to-paths"),
     # the same for YAML that does not parse: the fallback reads the key line by line
     pytest.param("paths: # none yet\nfoo: [unclosed\n", "start", id="unparsed-comment-only-value"),

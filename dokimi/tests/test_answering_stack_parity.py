@@ -12,8 +12,9 @@ A later PR that changes one difference flips the rows for that difference, and
 only the rows whose comment names it (the D9 delta moved with D3 in step 3, see
 the table), so the diff of that PR shows the change in numbers. A difference that is
 gone has no row left and is listed in :data:`RESOLVED`. Each row is
-``(difference, key, p_value, a_value)``: P is Stack P (``EvaluationPipeline``
-plus ``Answerer``), A is Stack A (``ArmRunner``).
+``(difference, key, p_value, a_value)``: P is Stack P (``EvaluationPipeline``;
+it answers and judges through ``ArmRunner`` since step 4c and writes its files
+through the arms adapter), A is Stack A (``ArmRunner`` as ``arms run`` drives it).
 """
 
 from __future__ import annotations
@@ -55,6 +56,8 @@ DIFFERENCES = {f"D{i}" for i in range(1, 10)}
 RESOLVED = {
     "D1": "step 3: Stack P retrieves through DocTreatment",
     "D3": "step 3: the shared retrieval keeps the raw docs when the reranker raises",
+    "D2": "step 4c: the pipeline's docs arm answers a question with no docs with the plain prompt, judged",
+    "D5": "step 4c: the pipeline's judge sees the arm's whole material, through ArmRunner",
 }
 
 # (difference, key, value on Stack P, value on Stack A). Pinned at main b69b15f8.
@@ -72,41 +75,43 @@ PINNED: Tuple[Tuple[str, str, Any, Any], ...] = (
     ("shared", "retrieval.max_tokens", 4000, 4000),
     # D7: the arms commands have no retrieval budget flag (step 5), so the client default 8000 applies.
     ("D7", "retrieval.max_tokens.unset_on_a", 4000, 8000),
-    # D2 no docs found
-    ("D2", "empty.answer_kinds", ("plain",), ("plain", "plain")),
-    ("D2", "empty.with_docs_answer", "placeholder", "model_reply"),
+    # no docs found (D2 until step 4c): both docs arms answer with the plain prompt
+    ("shared", "empty.answer_kinds", ("plain", "plain"), ("plain", "plain")),
+    ("shared", "empty.with_docs_answer", "model_reply", "model_reply"),
     # reranker raises (D3 until step 3): both answer from the raw docs
     ("shared", "rerank.answer_kinds", ("docs", "plain"), ("docs", "plain")),
     ("shared", "rerank.with_docs_answer", "model_reply", "model_reply"),
-    # D4 answer call and prompts
+    # D4 answer call: intended. The pipeline commands have no output ceiling, temperature or seed flag
+    # (their --max-tokens is the retrieval budget, step 5), so P sends none; the A fixture passes all three.
     ("D4", "answer.max_tokens", None, 4000),
     ("D4", "answer.temperature", None, 0.0),
     ("D4", "answer.seed", None, 1),
+    # the prompts (D4 until step 4c): ArmRunner's on both
     (
-        "D4",
+        "shared",
         "docs_prompt.first_line",
-        "You are a technical documentation expert answering a user question.",
+        "You are answering a user question.",
         "You are answering a user question.",
     ),
-    ("D4", "docs_prompt.order", ("question", "documentation"), ("context", "question")),
-    ("D4", "docs_prompt.guidance", ("only_docs",), ("where_relevant",)),
+    ("shared", "docs_prompt.order", ("context", "question"), ("context", "question")),
+    ("shared", "docs_prompt.guidance", ("where_relevant",), ("where_relevant",)),
     (
-        "D4",
+        "shared",
         "plain_prompt.first_line",
-        "You are a technical expert answering a user question based on your knowledge.",
+        "Answer the following user question. Be specific and include code examples if relevant.",
         "Answer the following user question. Be specific and include code examples if relevant.",
     ),
-    # D5 what the judge sees
+    # what the judge sees (D5 until step 4c): the whole material on both
     (
-        "D5",
+        "shared",
         "judge.docs_context.q-docs",
-        {"starts_with": "Doc 1: ", "chunks": 3, "whole_passage": False},
+        {"starts_with": "Passage", "chunks": 3, "whole_passage": True},
         {"starts_with": "Passage", "chunks": 3, "whole_passage": True},
     ),
     (
-        "D5",
+        "shared",
         "judge.baseline_context.q-docs",
-        "(No documentation provided)",
+        "(No documentation retrieved)",
         "(No documentation retrieved)",
     ),
     # D6 judge temperature (CLI: P = benchmark run, A = arms run)
@@ -117,48 +122,48 @@ PINNED: Tuple[Tuple[str, str, Any, Any], ...] = (
     # D8 library id: EvaluationPipeline with no context7_id (the `orchestrate` path without
     # --context7-id). `benchmark run` passes the registry's context7_id, so it is not this row.
     ("D8", "library_id", "registry/lib", "registry/lib"),
-    # D2 judge calls: P no longer judges the placeholder with-docs answer of q-empty (D2),
-    # so 1 of the 12 calls is gone. A still judges all 12.
-    ("D2", "judge.calls", 11, 12),
-    # D9 statistics. P's paired deltas are q-docs, q-docs-2, q-docs-3, q-gt, q-rerank: 5 pairs; A has 6.
-    # Both get a sign-flip p, and neither a verdict: at most 5 changed pairs, where p cannot go below 0.05.
-    ("D9", "stats.delta_mean", 20.0, 16.67),
-    ("D9", "stats.pairs", 5, 6),
-    ("D9", "significance.n", 5, 6),
+    # judge calls (D2 until step 4c): both judge q-empty's plain-prompt docs-arm answer, so all 12
+    ("shared", "judge.calls", 12, 12),
+    # statistics: the 6 paired deltas on both (5 on P until step 4c, q-empty had none).
+    # Both get a sign-flip p, and neither a verdict: 5 changed pairs, where p cannot go below 0.05.
+    ("shared", "stats.delta_mean", 16.67, 16.67),
+    ("shared", "stats.pairs", 6, 6),
+    ("shared", "significance.n", 6, 6),
+    # D9: P's test is `report eval`'s significance_test, uncorrected; A's corrects across its arms
     ("D9", "significance.correction", None, "holm"),
-    ("D9", "significance.significant", None, None),
-    # what the judge sees per case: no docs (D2), reranker raises and ground-truth chunk (D5)
+    ("shared", "significance.significant", None, None),
+    # what the judge sees per case (D2, D5 until step 4c): no docs, reranker raises and ground-truth chunk
     (
-        "D2",
+        "shared",
         "judge.contexts.q-empty",
-        ("(No documentation provided)",),
+        ("(No documentation retrieved)",),
         ("(No documentation retrieved)",),
     ),
     (
-        "D5",
+        "shared",
         "judge.contexts.q-rerank",
-        ("(No documentation provided)", ("docs", "Doc 1: ", 3, False)),
+        ("(No documentation retrieved)", ("docs", "Passage", 3, True)),
         ("(No documentation retrieved)", ("docs", "Passage", 3, True)),
     ),
     (
-        "D5",
+        "shared",
         "judge.contexts.q-gt",
-        ("(No documentation provided)", ("docs", "Doc 1: ", 3, False)),
+        ("(No documentation retrieved)", ("docs", "Passage", 3, True)),
         ("(No documentation retrieved)", ("docs", "Passage", 3, True)),
     ),
     # what the judge is handed as ground truth: the q-gt chunk on both stacks, None on the rest
     ("shared", "judge.ground_truth.q-gt", (GROUND_TRUTH_CHUNK,), (GROUND_TRUTH_CHUNK,)),
     ("shared", "judge.ground_truth.others", (None,), (None,)),
-    # Per-question deltas feeding D9's statistics. q-empty has no P delta (no with-docs judgement, D2);
-    # A's q-empty is 0. q-rerank falls back to the raw docs on both (20).
+    # Per-question deltas feeding the statistics. q-empty is 0 on both (no delta on P until step 4c:
+    # no with-docs judgement, D2). q-rerank falls back to the raw docs on both (20).
     (
-        "D9",
+        "shared",
         "delta.per_question",
         (
             ("q-docs", 20.0),
             ("q-docs-2", 20.0),
             ("q-docs-3", 20.0),
-            ("q-empty", None),
+            ("q-empty", 0.0),
             ("q-gt", 20.0),
             ("q-rerank", 20.0),
         ),
@@ -171,12 +176,15 @@ PINNED: Tuple[Tuple[str, str, Any, Any], ...] = (
             ("q-rerank", 20.0),
         ),
     ),
-    # only in one stack
+    # only in one stack, intended. P writes answers.v1 through the arms adapter, which has no room
+    # for the arms run's cost_summary.
     ("only", "record.shape", "with_docs/without_docs", "arms"),
-    ("only", "answer.token_usage.context_chars", True, False),
     ("only", "artifact.cost_summary", False, True),
-    # #228 step 2 stamp (v3 since step 3): the answers artifact carries method_version; the arms artifact does not
-    ("only", "artifact.method_version", 3, None),
+    # P counted its docs' characters until step 4c; ArmRunner does not (arms.v1 has no field for it)
+    ("shared", "answer.token_usage.context_chars", False, False),
+    # #228 step 2 stamp (v3 since step 3, v4 since step 4c): the answers artifact carries method_version;
+    # the arms artifact does not, as arms run's method did not change
+    ("only", "artifact.method_version", 4, None),
 )
 
 

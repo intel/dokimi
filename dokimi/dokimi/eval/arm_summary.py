@@ -15,13 +15,13 @@ from __future__ import annotations
 
 import logging
 import math
-import statistics
 import time
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from dokimi.measure import as_float
 from dokimi.metrics.usage import to_record
 from dokimi.eval.ask_outcome import ASK_JUDGE_PROMPT_SHA256
+from dokimi.eval.stats import mean_in_range
 from dokimi.records import ASK, Answer, RecordLike
 from dokimi.records import record as as_record
 from dokimi.records import records as as_records
@@ -80,14 +80,6 @@ def question_deltas(scores: Mapping[str, Any], baseline_arm: str) -> Tuple[Dict[
         else:
             errors[arm_name] = "the difference of the scores leaves the float range"
     return deltas, errors
-
-
-def mean_in_range(values: Sequence[float]) -> float:
-    """``sum(values) / len(values)``, averaging exactly (``statistics.mean``) when the sum of finite values leaves the float range."""
-    mean = sum(values) / len(values)
-    if math.isfinite(mean) or not all(math.isfinite(v) for v in values):
-        return mean
-    return statistics.mean(values)
 
 
 def summarize_agentic_usage(records: Iterable[RecordLike]) -> Dict[str, Any]:
@@ -392,6 +384,17 @@ def per_arm_block(values: Mapping[str, List[float]], errors: Mapping[str, int]) 
     """The per-arm mean, count and error count for the aggregates :func:`cell_values` returned."""
     return {name: {"avg_aggregate": round(mean_in_range(vals), 1) if vals else None, "n": len(vals),
                    "errors": errors.get(name, 0)} for name, vals in values.items()}
+
+
+def paired_mean_fields(stats: Mapping[str, Any], arm_values: Sequence[float]) -> Dict[str, Any]:
+    """An arm's mean and count over the questions it and the baseline both scored, beside its ``delta_vs_baseline``.
+
+    Nothing when the arm has no delta (the baseline, no complete pair, a refused range), so the
+    fields never stand without a delta they agree with. ``avg_aggregate`` and ``n`` stay over every scored question.
+    """
+    if stats.get("delta_vs_baseline") is None or not arm_values:
+        return {}
+    return {"paired_avg_aggregate": round(mean_in_range(arm_values), 1), "paired_n": len(arm_values)}
 
 
 def split_outcomes(evaluations: Iterable[Any]) -> Tuple[List[Any], List[Any]]:

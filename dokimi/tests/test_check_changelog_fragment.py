@@ -251,3 +251,10 @@ def test_a_pyproject_without_a_version_is_read(repo):
     _git(repo, "commit", "-qm", "dynamic")
     project, _ = ccf._install_tables("HEAD")
     assert "version" not in project
+
+
+def test_the_script_finds_its_sibling_git_z_with_pythonsafepath():
+    # ci/test.py sets PYTHONSAFEPATH=1, which keeps scripts/ off sys.path.
+    result = subprocess.run([sys.executable, str(_SCRIPT), "--help"], capture_output=True, text=True,
+                            env={**os.environ, "PYTHONSAFEPATH": "1"}, check=False)
+    assert result.returncode == 0, result.stderr

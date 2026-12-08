@@ -26,15 +26,16 @@ from dokimi.repos.conformance import scenarios_of
 from dokimi.skills.formats import detect_skill_packages
 from dokimi.skills.loader import _not_listed_as_resource, load_skill
 from dokimi.treatments.factory import create_treatment
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 FRONTMATTER = "---\nname: demo\ndescription: A demo skill.\n---\nBody.\n"
 
 
 @contextlib.contextmanager
-def unlistable(directory: Path) -> Iterator[Path]:
-    """``directory`` with mode 111 (searchable, not listable); skips when the process can still list it."""
-    directory.chmod(0o111)
+def unlistable(directory: Path, mode: int = 0o111) -> Iterator[Path]:
+    """``directory`` with mode 111 (searchable, not listable; ``mode`` 0 is not even searchable); skips when the
+    process can still list it."""
+    directory.chmod(mode)
     try:
         if os.access(directory, os.R_OK):
             pytest.skip("the process lists a mode 111 directory (root, or a file system with no modes)")

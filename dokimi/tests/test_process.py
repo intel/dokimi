@@ -62,13 +62,16 @@ def _wait_for(path: Path, within: float = 60.0) -> str:
                       interval=0.05)
 
 
-def _fire_timeout_once_written(monkeypatch, marker: Path) -> list[float]:
+def _fire_timeout_once_written(monkeypatch, marker: Path, argv_has: str | None = None) -> list[float]:
     """Make the timeout of `process.run` fire only once the child has written ``marker``, not at a
     wall-clock time a starved host can pass before the child has started. Returns a list that holds
-    `time.monotonic()` of the firing once it happened, for a test to measure the grace from."""
+    `time.monotonic()` of the firing once it happened, for a test to measure the grace from. With
+    ``argv_has``, only a call whose argv holds that word is gated; the others run as they would."""
     real_collect, fired = process._collect, []
 
     def collect_once_written(proc, pipes, deadline, job, term_grace=0.0):
+        if argv_has is not None and argv_has not in map(str, proc.args):
+            return real_collect(proc, pipes, deadline, job, term_grace)
         _wait_for(marker, 120)
         fired.append(time.monotonic())
         return real_collect(proc, pipes, fired[0], job, term_grace)
@@ -177,18 +180,18 @@ def test_env_policies(monkeypatch):
 _TREE = """
 import subprocess, sys, time
 child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
-open(sys.argv[1], "w").write(str(child.pid))
 print("partial out", flush=True)
 print("partial err", file=sys.stderr, flush=True)
+open(sys.argv[1], "w").write(str(child.pid))
 time.sleep(60)
 """
 
 
-def test_timeout_kills_grandchildren_and_keeps_partial_output(tmp_path):
+def test_timeout_kills_grandchildren_and_keeps_partial_output(tmp_path, monkeypatch):
     pid_file = tmp_path / "pid"
-    start = time.monotonic()
-    done = _py(_TREE, str(pid_file), timeout=2)
-    assert time.monotonic() - start < 2 + process.DRAIN_GRACE_SEC + 3
+    fired = _fire_timeout_once_written(monkeypatch, pid_file)  # after the prints: the partial output is there
+    done = _py(_TREE, str(pid_file), timeout=1)
+    assert time.monotonic() - fired[0] < process.DRAIN_GRACE_SEC + 3
     assert done.timed_out is True and done.returncode == TIMEOUT_RC and not done.ok
     assert done.stdout == "partial out\n" and done.stderr == "partial err\n"
     assert _gone_soon(int(pid_file.read_text()))
@@ -601,7 +604,9 @@ def test_limits_cap_memory():
 
 @_POSIX_ONLY
 def test_limits_cap_cpu_time():
-    done = _py("while True: pass", timeout=30, limits=Limits(cpu_sec=1))
+    # SIGXCPU dumps core by default; the child turns cores off first so the run leaves no `core` file behind.
+    spin = "import resource; resource.setrlimit(resource.RLIMIT_CORE, (0, 0))\nwhile True: pass"
+    done = _py(spin, timeout=30, limits=Limits(cpu_sec=1))
     assert not done.timed_out and done.returncode == -signal.SIGXCPU
 
 
@@ -663,7 +668,7 @@ def test_the_thread_reader_is_bounded_too(monkeypatch):
     assert done.ok and done.truncated and done.stdout == "HEAD.....TAIL"
     assert done.stderr_bytes.startswith(b"HEAD") and done.stderr_bytes.endswith(b"TAIL")
     assert len(done.stderr_bytes) < process.CAPTURE_LIMIT + 200
-    late = _py("import time; time.sleep(5)", timeout=1)
+    late = _py("import time; time.sleep(5)", timeout=0.2)
     assert late.timed_out and late.returncode == TIMEOUT_RC
 
 
@@ -785,7 +790,7 @@ def test_reply_encodes_a_surrogate_pair_as_one_character():
 
 def test_input_larger_than_the_pipe_reaches_a_child_that_reads_late():
     data = b"x" * 300_000
-    done = _py("import sys, time; time.sleep(0.6); sys.stdout.buffer.write(sys.stdin.buffer.read())",
+    done = _py("import sys, time; time.sleep(0.1); sys.stdout.buffer.write(sys.stdin.buffer.read())",
                input=data, timeout=20)
     assert not done.timed_out
     assert done.stdout_bytes == data

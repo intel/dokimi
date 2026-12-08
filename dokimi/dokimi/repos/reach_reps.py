@@ -13,7 +13,10 @@ With N = 1 nothing here changes the payload.
 from __future__ import annotations
 
 from collections import Counter
+from pathlib import Path
 from typing import Any
+
+from .reach_overlays import SEEN
 
 
 def vote(classes: list[str]) -> tuple[str, float]:
@@ -74,9 +77,21 @@ def checks_surprises(guidance: dict[str, Any]) -> bool:
     return any(r in resolution for r in ANCESTOR_RESOLUTIONS)
 
 
+def capped(limit: int | None, workspace: Path, paths: list[str]) -> set[str]:
+    """The files of ``paths`` (in ``workspace``) larger than the size limit the profile declares
+    (``guidance.max_bytes``): a truncated cell of one is the declared cut, not a surprise."""
+    if limit is None:
+        return set()
+    return {p for p in paths if (workspace / p).stat().st_size > limit}
+
+
 def _dir(path: str) -> str:
+    """The directory a guidance file applies to: its own, or for project memory in a ``.claude`` folder (``.claude/
+    CLAUDE.md``, ``sub/.claude/CLAUDE.md``) the folder that holds it."""
     parent = path.rsplit("/", 1)[0] if "/" in path else ""
-    return "" if parent == ".claude" else parent  # .claude/CLAUDE.md is project memory at the root
+    if parent == ".claude":
+        return ""
+    return parent.removesuffix("/.claude")
 
 
 def _covers(directory: str, start: str) -> bool:
@@ -85,15 +100,18 @@ def _covers(directory: str, start: str) -> bool:
 
 
 def surprises(records: list[dict[str, Any]], plan: list[Any], names: tuple[str, ...],
-              edges: dict[str, set[str]]) -> set[tuple[str, str]]:
-    """(file, scenario) cells whose class contradicts an ancestors-of-cwd profile: a ``truncated`` cell (the profile
-    declares no size limit), or a guidance file named like the harness's own that ``loaded`` although its directory
-    is neither the cwd, an ancestor of it, nor on the path to the file the scenario read, and no file seen in that
-    scenario ``@``-imports it."""
+              edges: dict[str, set[str]], aliases: dict[str, tuple[str, ...]] | None = None,
+              capped: set[str] | frozenset[str] = frozenset()) -> set[tuple[str, str]]:
+    """(file, scenario) cells whose class contradicts an ancestors-of-cwd profile: a ``truncated`` cell (unless the
+    file is in ``capped``, larger than the size limit the profile declares), or a guidance file that ``loaded``
+    although none of its paths (the file and its ``aliases``) named like the harness's own guidance lies in the cwd,
+    an ancestor of it, or on the path to the file the scenario read, and no file seen in that scenario ``@``-imports
+    it (``edges``: empty for a profile that follows no import)."""
     by_id = {s.id: s for s in plan}
+    aliases = aliases or {}
     seen: dict[str, set[str]] = {}
     for r in records:
-        if r["class"] in ("loaded", "truncated", "fetched"):
+        if r["class"] in SEEN:
             seen.setdefault(r["scenario"], set()).add(r["file"])
     out: set[tuple[str, str]] = set()
     for r in records:
@@ -101,13 +119,16 @@ def surprises(records: list[dict[str, Any]], plan: list[Any], names: tuple[str, 
         if scenario is None:
             continue
         if r["class"] == "truncated":
-            out.add((r["file"], r["scenario"]))
+            if r["file"] not in capped:
+                out.add((r["file"], r["scenario"]))
             continue
-        if r["class"] != "loaded" or r["file"].rsplit("/", 1)[-1] not in names:
+        routes = [p for p in (r["file"], *aliases.get(r["file"], ())) if p.rsplit("/", 1)[-1] in names]
+        if r["class"] != "loaded" or not routes:
             continue
-        d = _dir(r["file"])
         read_dir = _dir(scenario.read) if scenario.read else None
+        expected = any(_covers(_dir(p), scenario.cwd) or (read_dir is not None and _covers(_dir(p), read_dir))
+                       for p in routes)
         imported = any(r["file"] in edges.get(f, ()) for f in seen.get(r["scenario"], ()))
-        if not (_covers(d, scenario.cwd) or (read_dir is not None and _covers(d, read_dir)) or imported):
+        if not (expected or imported):
             out.add((r["file"], r["scenario"]))
     return out

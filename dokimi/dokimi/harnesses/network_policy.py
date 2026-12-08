@@ -47,7 +47,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional, Sequence
 
-from dokimi.utils import parse_frontmatter
+from dokimi.frontmatter import parse_frontmatter
 
 from .egress_proxy import normalize_entry
 
@@ -176,7 +176,7 @@ def resolve_recorded(task: Any, overrides: Sequence[str], *, agent: bool, record
     except ValueError as exc:
         if record is not None:
             record.mkdir(parents=True, exist_ok=True)
-            (record / "network.json").write_text(json.dumps({"error": str(exc)}, indent=1), encoding="utf-8")
+            (record / "network.json").write_text(json.dumps({"error": str(exc)}, indent=1), encoding="utf-8", errors="replace")
         raise
 
 

@@ -42,7 +42,7 @@ from dokimi.eval.ask_outcome import ASK, outcome_of, require_judgeable_outcome
 from dokimi.eval.question_text import require_question_text
 from dokimi.records import RecordLike, arm_answers, records as as_records
 from dokimi.eval.stats import mean_ci
-from dokimi.utils import question_id
+from dokimi.records import question_id
 
 logger = logging.getLogger(__name__)
 
@@ -354,11 +354,6 @@ def run_checklist(
             if progress:
                 progress(i, len(jobs))
     return report
-
-
-def load_points(path: str) -> Dict[str, List[str]]:
-    """question_id -> required points, from a questions file."""
-    return load_points_and_asks(path)[0]
 
 
 def load_points_and_asks(path: str) -> Tuple[Dict[str, List[str]], frozenset]:

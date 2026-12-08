@@ -18,7 +18,7 @@ import pytest
 
 from dokimi import cli, cli_output
 from dokimi.artifacts import schema_errors
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 def _leaves(parser: argparse.ArgumentParser, prefix: tuple[str, ...] = ()):
     """Every leaf parser under ``parser`` as (path, parser); an alias is the same parser twice."""
@@ -46,6 +46,13 @@ def test_the_envelope_has_every_key_of_the_proposal_and_validates():
     assert doc["verdict"] is None and doc["summary"]["dokimi_version"] and doc["run_id"] is None
     assert doc["cost"]["remaining_usd"] is None and doc["cost"]["calls"] == 0
     assert schema_errors("cli_output.v1", doc) == []
+
+
+def test_a_summary_cannot_override_which_dokimi_wrote_the_document():
+    doc = cli_output.envelope("backends", summary={"dokimi_version": "9.9.9", "dokimi_commit": "f" * 40, "n": 1})
+    assert doc["summary"]["dokimi_version"] == cli_output.__version__
+    assert doc["summary"]["dokimi_commit"] != "f" * 40
+    assert doc["summary"]["n"] == 1
 
 
 def test_an_error_document_carries_the_code_and_the_exit_code_of_the_table():
@@ -260,6 +267,26 @@ def test_a_missing_argument_document_carries_the_same_help_step(monkeypatch, cap
     doc = json.loads(capsys.readouterr().out)
     assert schema_errors("cli_output.v1", doc) == []
     assert [s["argv"] for s in doc["next"]] == [["dokimi", "repo", "budget", "--help"]]
+
+
+def _wrapped_leaves() -> list[tuple[str, ...]]:
+    """Every leaf that wraps its errors in cli_output.v1 (``emits_cli_output``)."""
+    return sorted(path for path, p in _leaves(cli.build_parser()) if p._defaults.get("emits_cli_output"))
+
+
+@pytest.mark.parametrize("path", _wrapped_leaves(), ids=" ".join)
+def test_an_input_error_of_a_wrapped_leaf_names_its_help_step(capsys, path):
+    # #94 F2: an InputError raised by the leaf's run (not by argparse) prints a document whose next is the free --help
+    cli_output.reset()
+    leaf = dict(_leaves(cli.build_parser()))[path]
+    args = argparse.Namespace(**leaf._defaults, cmd=path[0], _leaf_help_argv=[*leaf.prog.split(), "--help"])
+    with pytest.raises(SystemExit) as exc:
+        cli._exit_with_document(args, "input", "a bad value")
+    assert exc.value.code == 2
+    doc = json.loads(capsys.readouterr().out)
+    assert schema_errors("cli_output.v1", doc) == []
+    assert [s["argv"] for s in doc["next"]] == [["dokimi", *path, "--help"]]
+    assert "syntax" not in doc["next"][0]["why"]  # a missing file or an empty set is no syntax error
 
 
 def test_an_empty_help_argv_adds_no_next_step(capsys):
@@ -485,7 +512,7 @@ def test_an_error_object_is_retryable_only_for_infra_and_an_error_document_takes
 
 
 @pytest.mark.parametrize("argv, kind", [
-    (["eval", "check", "--schema-only", ".", "--json", "--out-json", "f"], "eval check"),  # a moved flag
+    (["agent", "replay", "x", "--json", "--out-json", "f"], "agent replay"),  # a moved flag
     (["tasks", "inspect", "x", "--json"], "eval inspect"),  # a moved command (a tombstone)
 ])
 def test_a_moved_spelling_under_json_prints_its_moved_document_with_exit_2(monkeypatch, capsys, argv, kind):
@@ -497,7 +524,7 @@ def test_a_moved_spelling_under_json_prints_its_moved_document_with_exit_2(monke
     assert doc["reason"].startswith("moved: dokimi ") and schema_errors("cli_output.v1", doc) == []
 
 
-@pytest.mark.parametrize("argv", [["eval", "check", "--schema-only", ".", "--out-json", "f"], ["tasks", "inspect", "x"]])
+@pytest.mark.parametrize("argv", [["agent", "replay", "x", "--out-json", "f"], ["tasks", "inspect", "x"]])
 def test_a_moved_spelling_without_json_prints_no_document(monkeypatch, capsys, argv):
     with pytest.raises(SystemExit) as exc:
         _run_main(monkeypatch, argv)
@@ -576,17 +603,17 @@ def test_a_payload_that_will_not_serialize_leaves_the_fallback_document_to_print
 
 
 def test_a_failed_scan_with_no_incomplete_reason_still_says_what_failed():
-    from dokimi.commands.repo import _scan_reason
+    from dokimi.commands._shared import scan_reason
 
-    assert _scan_reason({"incomplete": True, "incomplete_reasons": [], "counts": {"fail": 0}}, [], True) == "scan incomplete"
-    assert _scan_reason({"incomplete": False, "incomplete_reasons": [], "counts": {"fail": 2}}, [], True) == "2 claim(s) failed"
+    assert scan_reason({"incomplete": True, "incomplete_reasons": [], "counts": {"fail": 0}}, [], True) == "scan incomplete"
+    assert scan_reason({"incomplete": False, "incomplete_reasons": [], "counts": {"fail": 2}}, [], True) == "2 claim(s) failed"
     # every cause the gate tripped on is in the reason, not only the first
-    assert _scan_reason({"incomplete": True, "incomplete_reasons": ["x"], "counts": {"fail": 2}}, [], True) == \
+    assert scan_reason({"incomplete": True, "incomplete_reasons": ["x"], "counts": {"fail": 2}}, [], True) == \
         "2 claim(s) failed; scan incomplete: x"
-    assert _scan_reason({"incomplete": False, "incomplete_reasons": [], "counts": {"fail": 0}}, ["bad"], True) == \
+    assert scan_reason({"incomplete": False, "incomplete_reasons": [], "counts": {"fail": 0}}, ["bad"], True) == \
         "1 --static problem(s) not merged"
     # without --fail-on fail, failed claims and an incomplete scan are not what failed the run
-    assert _scan_reason({"incomplete": True, "incomplete_reasons": ["x"], "counts": {"fail": 2}}, ["bad"], False) == \
+    assert scan_reason({"incomplete": True, "incomplete_reasons": ["x"], "counts": {"fail": 2}}, ["bad"], False) == \
         "1 --static problem(s) not merged"
 
 
@@ -637,11 +664,14 @@ LEAVES_WITHOUT_NEXT_BY_DESIGN = {
     ("agent", "run"), ("agent", "replay"),
     ("backends",), ("catalog", "check"), ("catalog", "eval"), ("catalog", "formats"),
     ("delivery", "release"), ("delivery", "report"), ("delivery", "scan"), ("docs", "llms-txt"),
-    ("eval", "check"), ("eval", "graph"),
+    ("eval", "check"), ("eval", "coverage"), ("eval", "graph"),
+    ("eval", "tasks", "interview"), ("eval", "tasks", "propose"),
+    ("release", "check"),
     ("eval", "inspect"), ("memory", "lint"), ("repo", "budget"), ("repo", "compare"), ("repo", "fetch"),
-    ("repo", "hits", "judge"), ("repo", "report"), ("runs", "gc"), ("runs", "rm"), ("runs", "show"),
+    ("repo", "hits", "judge"), ("repo", "report"), ("runs", "gc"), ("runs", "import"), ("runs", "rm"), ("runs", "show"),
     ("runs", "baseline", "list"), ("runs", "baseline", "rm"), ("runs", "baseline", "save"),
     ("skill", "routing"), ("trace", "consistency"), ("trace", "inspect"), ("trace", "prefilter"),
+    ("eval", "personas", "discover"), ("eval", "skill-coverage"), ("tools", "preference"),
 }
 
 
@@ -848,5 +878,5 @@ def test_a_source_starting_with_a_dash_is_refused_so_no_budget_step_is_suggested
     assert _exit_code(monkeypatch, ["repo", leaf, "--json", "--", "-repo"]) == 2
     doc = json.loads(capsys.readouterr().out)
     assert doc["status"] != "complete"
-    assert not doc.get("next")
+    assert [s["argv"] for s in doc["next"]] == [["dokimi", "repo", leaf, "--help"]]  # the default --help, no budget step
     assert "invalid repository source" in json.dumps(doc)

@@ -6,12 +6,12 @@
 `questions.v1` allows integer ids, and ``q.get("id") or ...`` reads ``0`` as
 missing: a question with id 0 was renamed, dropped, or given a fallback id
 depending on which module read it. Every site now goes through
-``dokimi.utils.question_id``.
+``dokimi.records.question_id``.
 """
 
 import pytest
 
-from dokimi.utils import question_id
+from dokimi.records import question_id
 
 
 @pytest.mark.parametrize("q, expected", [
@@ -41,11 +41,11 @@ def test_normalizer_keeps_id_zero():
 
 
 def test_degradation_pool_keeps_question_zero():
-    from dokimi.eval.degrade import _answer_pool
+    from dokimi.eval.degrade import answer_pool
 
     answer = "word " * 200
-    pool = _answer_pool([{"question_id": 0, "question_text": "q?",
-                          "arms": {"baseline": {"answer": answer}}}])
+    pool = answer_pool([{"question_id": 0, "question_text": "q?",
+                         "arms": {"baseline": {"answer": answer}}}])
     assert [row["question_id"] for row in pool] == [0]
 
 
@@ -75,13 +75,13 @@ def test_trigger_set_keeps_question_zero():
 def test_checklist_keeps_question_zero(tmp_path):
     import json
 
-    from dokimi.eval.checklist import load_points, run_checklist
+    from dokimi.eval.checklist import load_points_and_asks, run_checklist
 
     path = tmp_path / "questions.json"
     path.write_text(json.dumps({"questions": [
         {"id": 0, "question": "q", "expected_topics": ["a point"]},
         {"id": 1, "question": "q", "expected_topics": ["a point"]}]}), encoding="utf-8")
-    points = load_points(str(path))
+    points = load_points_and_asks(str(path))[0]
     assert sorted(points) == [0, 1]
 
     records = [{"question_id": i, "question_text": "q", "arms": {"baseline": {"answer": "an answer"}}}

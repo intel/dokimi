@@ -71,23 +71,36 @@ class NestedSpendCap(SpendCap):
     # Set to stop this unit at once: the call in flight ends on its own, and no later call starts.
     hard_stop: threading.Event | None = field(default=None, repr=False, compare=False)
 
-    def __init__(self, limit_usd: float, spent_usd: float = 0.0, calls: int = 0, *,
+    def __init__(self, limit_usd: float | None, spent_usd: float = 0.0, calls: int = 0, *,
                  parent: SpendCap | None = None, hard_stop: threading.Event | None = None,
-                 **counts: int) -> None:
-        super().__init__(limit_usd, spent_usd, calls, **counts)
+                 measure_less: str = "measure less", **counts: int) -> None:
+        super().__init__(limit_usd, spent_usd, calls, measure_less=measure_less, **counts)
         self.parent, self.hard_stop = parent, hard_stop
 
-    def before_call(self, model: str) -> None:
+    def before_call(self, model: str, *, reserve: bool = True, reserve_usd: float = 0.0) -> None:
         if self.hard_stop is not None and self.hard_stop.is_set():
             raise SpendCapReached(f"stopped by a second signal; not calling {model}", reason="stopped")
-        super().before_call(model)
+        super().before_call(model, reserve=reserve, reserve_usd=reserve_usd)
         if self.parent is not None:
-            self.parent.before_call(model)
+            try:
+                self.parent.before_call(model, reserve=reserve, reserve_usd=reserve_usd)
+            except SpendCapReached:
+                if reserve:
+                    with self._lock:
+                        self.release_call()  # the call is not made: its slot here is free again
+                        self._release_usd_locked(reserve_usd)
+                raise
 
-    def record(self, usage: UsageRecord | None, model: str) -> None:
+    def release_usd(self, reserve_usd: float) -> None:
         if self.parent is not None:
-            self.parent.record(usage, model)
-        super().record(usage, model)
+            self.parent.release_usd(reserve_usd)
+        super().release_usd(reserve_usd)
+
+    def record(self, usage: UsageRecord | None, model: str, *, reserved: bool = True,
+               reserve_usd: float = 0.0) -> None:
+        if self.parent is not None:
+            self.parent.record(usage, model, reserved=reserved, reserve_usd=reserve_usd)
+        super().record(usage, model, reserved=reserved, reserve_usd=reserve_usd)
 
 
 @dataclass
@@ -133,8 +146,10 @@ class LLMClient:
         repeated ask is only a new sample when it passes a new one. Draw 0 is the default
         and keeps every existing cache entry. An injected transport is not given it.
         """
+        # The default transport reserves a slot for each provider request it sends (a retry included),
+        # after its cache lookup; an injected transport is one opaque call, reserved here.
         if self.cap is not None:
-            self.cap.before_call(self.model)
+            self.cap.before_call(self.model, **({} if self.transport is not None else {"reserve": False}))
         if self.transport is not None:
             reply, usage = self.transport(prompt, system)
         else:
@@ -145,7 +160,7 @@ class LLMClient:
             self.usage.append(replace(usage, role=self.role))
         if self.cap is not None:
             try:
-                self.cap.record(usage, self.model)
+                self.cap.record(usage, self.model, **({} if self.transport is not None else {"reserved": False}))
             except SpendCapReached as exc:
                 exc.reply = reply or ""  # the call is paid for: the caller keeps its reply
                 exc.truncated = usage is not None and usage.truncated
@@ -210,6 +225,14 @@ class LLMClient:
             spend.add_call(usage)
         return spend
 
+    def _reserving_adapter(self, request):
+        """The provider adapter, after the call slot: a retry passes here again, a cache replay never does."""
+        from dokimi import llm
+
+        if self.cap is not None:
+            self.cap.before_call(self.model)
+        return llm._default_adapter(request)
+
     def _default_transport(
         self, prompt: str, system: str | None, *, accept: Accept | None = None,
         draw: int = 0,
@@ -224,6 +247,7 @@ class LLMClient:
             max_tokens=self.max_tokens or DEFAULT_MAX_TOKENS,
             cache_if=accept,
             draw=draw,
+            adapter=None if self.cap is None else self._reserving_adapter,
         )
 
 
@@ -280,25 +304,20 @@ def _cost_block(spend: Spend) -> dict[str, Any]:
 
 def same_client(a: LLMClient, b: LLMClient) -> bool:
     """Whether two clients run one model: the same name, or a CLI alias and a full id of its family."""
-    from dokimi.utils import same_model
+    from dokimi.model_names import same_model
 
     return a.model == b.model or same_model(a.model, b.model)
 
 
-# Substring of a lowercased model id -> vendor, first match wins. Minimal on purpose:
-# PR #429 (novelty/provenance.py vendor_of) reads the same thing; reconcile on merge.
-_VENDOR_MARKERS = (
-    ("claude", "anthropic"), ("anthropic", "anthropic"), ("sonnet", "anthropic"),
-    ("opus", "anthropic"), ("haiku", "anthropic"),
-    ("gpt", "openai"), ("openai", "openai"), ("gemini", "google"), ("mistral", "mistral"),
-    ("grok", "xai"), ("xai", "xai"),
-)
-
-
 def vendor_of(model: str | None) -> str | None:
-    """The vendor family a model id names (``us.anthropic.claude-...`` is ``anthropic``), else ``None``."""
-    lowered = (model or "").lower()
-    return next((vendor for marker, vendor in _VENDOR_MARKERS if marker in lowered), None)
+    """The vendor family a model id names (``us.anthropic.claude-...`` is ``anthropic``), else ``None``.
+
+    The one rule is ``dokimi.model_names.vendor_of``; this spells its ``unknown`` as ``None``.
+    """
+    from dokimi.model_names import UNKNOWN_VENDOR, vendor_of as named_vendor
+
+    vendor = named_vendor(model)
+    return None if vendor == UNKNOWN_VENDOR else vendor
 
 
 def extractor_judge_relation(extractor_model: str, judge: LLMClient,
@@ -307,9 +326,9 @@ def extractor_judge_relation(extractor_model: str, judge: LLMClient,
 
     Takes a name, not a client: a saved atoms file records only the extractor's model id.
     """
-    from dokimi.utils import same_model
+    from dokimi.model_names import same_model
 
-    # the same id behind a routing prefix or a Bedrock spelling is one model (utils.same_model, the one rule)
+    # the same id behind a routing prefix or a Bedrock spelling is one model (dokimi.model_names.same_model, the one rule)
     identical = extractor_model == judge.model or same_model(extractor_model, judge.model)
     vendor = vendor_of(extractor_model)
     return {

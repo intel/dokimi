@@ -168,7 +168,7 @@ def source_digests(tree: RepoTree, paths: list[str]) -> dict[str, str | None]:
     out: dict[str, str | None] = {}
     for path in dict.fromkeys(paths):
         try:
-            out[path] = hashlib.sha256(tree.read_text(path).encode("utf-8")).hexdigest()
+            out[path] = hashlib.sha256(tree.read_text(path).encode("utf-8", errors="surrogatepass")).hexdigest()
         except (OSError, ValueError, RuntimeError):  # SourceError and UnicodeDecodeError are ValueErrors
             out[path] = None
     return out
@@ -317,6 +317,8 @@ def _run_unknowns(row: dict[str, Any], sources: list[dict[str, Any]], run: _Run)
                 for s in sources if _recorded_class(s, run) == "truncated"]
         out += [f"{s['path']}: the probe recorded an error for this file; no state is established"
                 for s in sources if _recorded_class(s, run) == "error"]
+        out += [f"{s['path']}: an external import the harness holds until its one-time approval; not measured "
+                "(--approve-external-imports)" for s in sources if _recorded_class(s, run) == "held"]
     if (row.get("prose") or 0) > PROSE_LIMIT:
         out.append(f"answered with {row['prose']} words besides tokens; its not_loaded states may be under-reports")
     if row.get("unknown"):

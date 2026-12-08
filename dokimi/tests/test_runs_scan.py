@@ -18,7 +18,7 @@ import pytest
 from dokimi.artifacts import INPUT_KINDS, SCHEMA_VERSIONS, SUPERSEDED_VERSIONS, run_id, save_artifact
 from dokimi.runs import kinds, runs_root, scan
 from dokimi.runs.scan import HEAD_BYTES, RunsRoot
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "artifacts"
 # The module, not the scan() that dokimi.runs re-exports under the same name.
@@ -42,6 +42,10 @@ EXPECTED: dict[str, tuple[dict, str | None, str | None, str | None]] = {
     "novelty_retest.v1": ({}, "skill:/s/one", None, None),
     "task_runs.v1": ({}, None, "haiku", "2026-01-01T00:00:00Z"),
     "agent_run.v1": ({}, None, "fixture-model", "2026-11-01T00:00:00+00:00"),
+    "eval_controls.v1": ({}, None, None, None),
+    "answer_key.v1": ({}, 'example', None, None),
+    "release_check_spec.v1": ({}, 'example', None, None),
+    "release_check.v1": ({}, 'example', None, None),
     "explore_runs.v1": ({"model": "explorer-m"}, None, "explorer-m", "2026-10-04T17:47:15.816155Z"),
     "guidance_reach.v1": ({}, "toy", "m", "2026-10-06T04:30:15.383519+00:00"),
     "skill_discovery.v1": ({}, None, "m", "2026-11-01T10:00:00+00:00"),
@@ -61,6 +65,7 @@ EXPECTED: dict[str, tuple[dict, str | None, str | None, str | None]] = {
     "repo_ledger.v1": ({}, None, None, None),
     "dokimi_config.v1": ({}, "skill/onetbb, repo", None, None),
     "headroom.v1": ({}, None, None, None),
+    "arms_reps.v1": ({}, "onetbb", None, None),
     "redteam.v1": ({}, "questions.json", None, None),
     "skill_coverage.v1": ({}, "demo", "claude-sonnet-5-5", None),
     "leak.v1": ({}, "questions.json", None, None),

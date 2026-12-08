@@ -18,7 +18,7 @@ from dokimi.cli import build_parser
 from dokimi.metrics.usage import UsageRecord
 from dokimi.novelty.client import SpendCapReached
 from dokimi.novelty import cost as novelty_cost
-from dokimi.utils import InputError
+from dokimi.files import InputError
 from tests.test_novelty_analyze import SKILL, _scripted
 from tests.waiting import wait_for_event, wait_until
 
@@ -623,13 +623,13 @@ def test_identical_skill_copies_are_one_skill_and_the_help_says_so(tmp_path, cap
 
 
 def test_a_tree_digest_failure_leaves_no_digest_so_resume_runs_the_skill_again(tmp_path, monkeypatch):
-    import dokimi.utils as utils
+    import dokimi.digest as digest
     from dokimi.commands.catalog_novelty import _items
 
     def broken(*args, **kwargs):
         raise OSError("unreadable")
 
-    monkeypatch.setattr(utils, "tree_digest", broken)
+    monkeypatch.setattr(digest, "tree_digest", broken)
     items = _items(_root(tmp_path), None)
     assert [i.sha256 for i in items] == [None, None]
 
@@ -960,3 +960,20 @@ def test_the_guide_puts_the_sweep_shares_on_the_line_the_summary_prints_them():
     bullet = re.search(r"- \*\*Summary\.\*\*(.*?)\n- \*\*", text, re.S).group(1)
     assert "first line" in bullet and "second line" in bullet
     assert bullet.index("first line") < bullet.index("count") < bullet.index("second line") < bullet.index("k0.lenient")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a directory name that is not UTF-8 needs a POSIX file system")
+def test_a_skill_directory_whose_name_is_not_utf8_gets_an_output_directory(tmp_path):
+    from dokimi.commands.catalog_novelty import _dirname
+
+    assert _dirname("accel-tuning") == "accel-tuning-101d2518"  # the value main gives: no valid name moves
+    assert _dirname("a\udcff") == "a-d76edf05"
+    root = tmp_path / "catalog"
+    bad = Path(os.fsdecode(os.fsencode(root) + b"/a\xff"))
+    bad.mkdir(parents=True)
+    (bad / "SKILL.md").write_text(SKILL.replace("accel-tuning", "s"), encoding="utf-8")
+    out = tmp_path / "out"
+    _sweep(root, out, "--max-usd", "5")
+    assert [r["status"] for r in _rows(out / "sweep.jsonl")] == ["ok"]
+    assert (out / _dirname("a\udcff") / "novelty.json").is_file()
+    assert "a?" in (out / _dirname("a\udcff") / "novelty.md").read_text(encoding="utf-8")

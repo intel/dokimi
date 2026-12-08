@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from dokimi.utils import InputError
+from dokimi.files import InputError
 from dokimi.artifacts import validate_artifact
 from dokimi.explore import (
     ExploreRunner,
@@ -30,13 +30,12 @@ from dokimi.explore.explorer import (
     ExplorerResult,
     build_subagent_op,
     op_marker_line,
-    subagent_op_from_answer,
 )
 from dokimi.explore.tasks import (
     REPO_ROOT,
     ExploreReference,
     ExploreTask,
-    _task_from_data,
+    task_from_data,
 )
 from dokimi.harnesses.operations import load_operations
 from dokimi.metrics.exploration import parse_final_answer
@@ -58,7 +57,7 @@ def _write_task(tmp_path: Path, body: str) -> Path:
 
 def test_task_from_data_builds_reference_locations(tmp_path):
     path = _write_task(tmp_path, "")
-    task = _task_from_data(
+    task = task_from_data(
         {
             "id": "t1",
             "product": "oneTBB",
@@ -77,7 +76,7 @@ def test_task_from_data_builds_reference_locations(tmp_path):
 
 
 def test_task_single_line_reference(tmp_path):
-    task = _task_from_data(
+    task = task_from_data(
         {"id": "t", "query": "q", "references": [{"path": "a.py", "lines": [42]}]},
         _write_task(tmp_path, ""),
     )
@@ -86,13 +85,13 @@ def test_task_single_line_reference(tmp_path):
 
 def test_task_missing_fields_raise(tmp_path):
     with pytest.raises(ValueError):
-        _task_from_data({"id": "t"}, _write_task(tmp_path, ""))
+        task_from_data({"id": "t"}, _write_task(tmp_path, ""))
 
 
 @pytest.mark.parametrize("bad", [[1, 2, 3], [0], [-5, 10], ["x"]])
 def test_parse_lines_rejects_malformed(tmp_path, bad):
     with pytest.raises(ValueError):
-        _task_from_data(
+        task_from_data(
             {"id": "t", "query": "q", "references": [{"path": "a.py", "lines": bad}]},
             _write_task(tmp_path, ""),
         )
@@ -254,9 +253,9 @@ def test_oracle_explorer_scores_perfectly(tmp_path):
     assert score_input.citations[0].path == "a.py"
 
 
-def test_subagent_op_from_answer_and_marker_roundtrip():
+def test_subagent_op_marker_roundtrip():
     answer = "<final_answer>\nsrc/a.py:1-5\nsrc/b.py:9\n</final_answer>"
-    op = subagent_op_from_answer("fastcontext", answer, elapsed_sec=1.2)
+    op = build_subagent_op("fastcontext", parse_final_answer(answer), elapsed_sec=1.2, status="ok")
     assert op.type == "subagent"
     assert op.metadata["citation_count"] == 2
     assert op.metadata["citation_paths"] == ["src/a.py", "src/b.py"]

@@ -22,6 +22,35 @@ import re
 from dataclasses import dataclass
 from typing import Callable, Iterable
 
+IGNORES_IT = " ignores it, so it is likely generated rather than tracked"  # ends the reason of a path a rule ignores
+
+def rule_of(seen: dict[str, str], why: str) -> str:
+    """The rule ``seen`` recorded for the reason ``why``, or ``""`` when no rule made it unresolved.
+
+    The reason ends at ``IGNORES_IT`` (a note may follow). ``braces.combine`` may put an alternative before it
+    (``out/a.bin: tried ...``): that miss takes the longest recorded reason the text ends in after a ``": "``, one lookup per ``": "``.
+    """
+    end = why[:why.find(IGNORES_IT) + len(IGNORES_IT)] if IGNORES_IT in why else ""
+    if not end or end in seen:
+        return seen.get(end, "")
+    for at in (m.end() for m in re.finditer(": ", end)):  # the longest tail first, one lookup each
+        if end[at:] in seen:
+            return seen[end[at:]]
+    return ""
+
+
+def literal_dir(pat: str) -> str:
+    """The directories of the glob ``pat`` before its first wildcard segment (``dpctl/**/*.cxx``: ``dpctl``).
+
+    ``_fill`` turns ``dpctl/**/*.cxx`` into ``dpctl/x/x.cxx``, whose parent never exists: a glob is judged at ``dpctl/``.
+    """
+    head: list[str] = []
+    for seg in pat.split("/")[:-1]:
+        if re.search(r"[*?\[{<]", seg):
+            break
+        head.append(seg)
+    return "/".join(head)
+
 
 @dataclass(frozen=True)
 class Rule:
@@ -239,11 +268,39 @@ class GitIgnore:
         rule = self._last(posixpath.normpath(path).strip("/"), is_dir)
         return rule if rule is not None and rule.negated else None
 
-    def ignored_by(self, path: str, is_dir: bool = False) -> Rule | None:
-        """The rule that ignores ``path`` or one of its directories, or ``None`` when git would not."""
+    def ignored_at(self, path: str, is_dir: bool) -> tuple[Rule, str] | None:
+        """The rule that ignores ``path`` or one of its directories, and the shortest prefix of ``path`` it ignores."""
         parts = posixpath.normpath(path).strip("/").split("/")
         for i in range(1, len(parts) + 1):
-            rule = self._last("/".join(parts[:i]), is_dir or i < len(parts))
+            prefix = "/".join(parts[:i])
+            rule = self._last(prefix, is_dir or i < len(parts))
             if rule is not None and not rule.negated:
-                return rule
+                return rule, prefix
         return None
+
+    def explained_by(self, path: str, is_dir: bool, explains: Callable[[Rule, str], bool]) -> Rule | None:
+        """The rule that ignores ``path`` and that ``explains(rule, matched)`` accepts, ``matched`` the prefix it ignored.
+
+        ``path`` is read as a directory too: without a trailing slash it may still name one (``dist`` under ``dist/``).
+        A path no ``!`` line names (``!/setup.py``, ``!*.py``; ``!*/`` names every directory, not this
+        one) also counts when every file probed directly inside it would be (``include/*``, or ``out/*``
+        with ``!*/``): a plain name and each name a ``!`` line re-includes, so a whitelist (``*``,
+        ``!*/``, ``!*.py``) does not hide a renamed directory. The directory itself is ``matched`` then.
+        """
+        readings = (True,) if is_dir else (False, True)
+        for rule, matched in filter(None, (self.ignored_at(path, d) for d in readings)):
+            if explains(rule, matched):
+                return rule
+        if any(r and r.name.strip("*") for r in (self.reincluded_by(path, d) for d in readings)):
+            return None
+        inside = [self.ignored_by(posixpath.join(path, n)) for n in ("file", *self.names("x", negated=True))]
+        first = inside[0]
+        # mutation-ok[drop-clause]: all(inside) is false when first is None, so `first and` only narrows the type for mypy
+        if first and all(inside) and explains(first, posixpath.normpath(path).strip("/")):
+            return first
+        return None
+
+    def ignored_by(self, path: str, is_dir: bool = False) -> Rule | None:
+        """The rule that ignores ``path`` or one of its directories, or ``None`` when git would not."""
+        found = self.ignored_at(path, is_dir)
+        return found[0] if found else None

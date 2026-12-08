@@ -26,7 +26,7 @@ from dokimi.novelty.measure import (
 from dokimi.novelty.panel import aggregate, panel_warnings, shared_vendors
 from dokimi.novelty.panel_record import panel_record
 from dokimi.novelty.probes import Probe
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 CC, CMQ, PC = "correct_complete", "correct_missing_qualifier", "partially_correct"
 WO, WR, AB = "wrong_other", "wrong_reversed", "abstained"
@@ -302,6 +302,7 @@ def test_the_report_names_the_panel_and_analyze_saves_each_verdict(tmp_path):
     dest = save_panel_verdicts(result, out)
     assert dest == tmp_path / "novelty.judge_verdicts.json"
     assert json.loads(dest.read_text())[0]["judge_verdicts"] == {"j1": WO, "j2": CC}
+    assert dest.read_text(encoding="utf-8") == json.dumps([run.as_dict() for run in runs], indent=2)  # two-space indent
     assert "panel of 2 judges" in _judged_by({"judge_model": "j1", "judge_panel":
                                               {"judges": ["j1", "j2"], "rule": "median"}})
     assert _judged_by({"judge_model": "j1"}) == "**j1**"

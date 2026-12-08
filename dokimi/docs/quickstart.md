@@ -89,6 +89,8 @@ Reads the GitHub repo (README, issues, API patterns), generates 5–8 user
 personas via LLM, and writes `personas/oneTBB.json`. Each persona has `id`,
 `name`, `description`, `skill_level`, `concerns`, and `typical_questions`.
 Add `--dry-run` to price the call first (it reads the repo and calls no model); `--max-usd X` makes the call only if its estimate is within X, else it exits 3.
+Add `--json` for one `cli_output.v1` document on stdout. `data` holds the persona count on success or the
+estimate for a dry run or a pre-call refusal.
 
 Review and approve:
 
@@ -258,11 +260,14 @@ failed check.
 | Code | Meaning | Examples |
 |------|---------|----------|
 | 0 | The command ran and, if it checks something, the check passed. | |
-| 1 | A verdict or a gate that ran and failed, or a runtime failure the command reports (a model call, a run, a clone or fetch); a crash that escapes is 5. `eval judge validate --strict` and `eval leak`/`eval redteam` that fail as blocked. | `baseline compare --max-context-drop 0` over a regression, `repo reach` with a harness binary that cannot run, `eval triggers generate --fail-on warn` over a lint finding |
+| 1 | A verdict or a gate that ran and failed, or a runtime failure the command reports (a model call, a model call that failed and the run went on, a run, a clone or fetch); `skill routing`, `skill novelty atoms`, `probe` and `analyze` and `catalog routing` write their result first, with a status that is not `ok` where the file has one, while `tools preference` and `repo hits judge` record the failed item in their output and exit 0; a crash that escapes is 5. `eval judge validate --strict` and `eval leak`/`eval redteam` that fail as blocked. | `baseline compare --max-context-drop 0` over a regression, `repo reach` with a harness binary that cannot run, `eval triggers generate --fail-on warn` over a lint finding |
 | 2 | A bad invocation: a missing, unreadable or malformed input file, a configuration the agent's CLI rejects (`repo run --tools all` with a `.mcp.json` the CLI does not accept: refused before any cell runs), a device given as one (`<flag> <path>: not a file`), a flag combination the command refuses, an output file that cannot be written, a missing provider credential, a source string that is malformed, unpinned or not a repository root. | `baseline save` on a bad eval file, `evaluate --questions` on an empty or non-JSON file (`--questions <path>: <reason>`), `benchmark preflight` with no golden set, `repo scan --manifest ../x.yaml` |
-| 3 | Inconclusive: the run stopped short because a budget ran out (`--max-usd`, or a call with no price) and kept the partial output (`tools preference`, `skill novelty atoms`, `probe` and `analyze`, `skill routing` and `catalog routing`, `repo run` when the batch budget is the only reason a cell was not started (with a cell error or a failed probe too it exits 1, 5 for a cell that crashed of the machinery; a batch that started no cell exits 1), and `repo hits judge`; a stop on a permanent provider error, on 3 judge calls in a row failing with one error, or a `catalog routing` run with a failed model call, exits 1; `eval personas discover` refuses its one call before it runs, so nothing is written), or the result is undecided (`eval judge validate`: a pass whose interval straddles the gate, or a variant no pair was built for, with `--strict` making it 1; `eval leak`: an item that could not be checked, or none could; `eval redteam`: a graded question not measured, or nothing graded; `eval judge agreement --strict`: an arm NOT MEASURED, or no arm to compare; `repo security --fail-on`: an unfinished cell or an arm with no measured cell, when no arm failed and every model has a baseline cell). | `tools preference --max-usd 5` with calls not run; `eval judge validate` with too few bases |
+| 3 | Inconclusive: the run stopped short because a budget ran out (`--max-usd`, or a call with no price) and kept the partial output (`tools preference`, `skill novelty atoms`, `probe` and `analyze`, `skill routing` and `catalog routing`, `repo run` when the batch budget is the only reason a cell was not started (with a cell error or a failed probe too it exits 1, 5 for a cell that crashed of the machinery; a batch that started no cell exits 1), and `repo hits judge`; a stop on a permanent provider error, on 3 judge calls in a row failing with one error, or a `skill routing`, `skill novelty atoms`, `probe` or `analyze` or `catalog routing` run with a failed model call, exits 1; `eval personas discover` refuses its one call before it runs, so nothing is written), or the result is undecided (`trace consistency --contract`: a rule depends on an unlabelled write; `eval judge validate`: a pass whose interval straddles the gate, or a variant no pair was built for, with `--strict` making it 1; `eval leak`: an item that could not be checked, or none could; `eval redteam`: a graded question not measured, or nothing graded; `eval judge agreement --strict`: an arm NOT MEASURED, or no arm to compare; `repo security --fail-on`: an unfinished cell or an arm with no measured cell, when no arm failed and every model has a baseline cell). | `tools preference --max-usd 5` with calls not run; `eval judge validate` with too few bases |
 | 4 | Invalid: the result is not comparable or not trustworthy: a model that differs from the baseline's, or one that cannot be verified, under `baseline compare --strict` or the regression gate (`--max-context-drop` or `--max-lift-drop`); under `repo security --fail-on`, a model with no baseline cell when no arm failed; under `eval judge agreement --strict`, an arm JUDGE-DEPENDENT; under `runs baseline save --expect-previous`, a baseline that no longer points to the run expected (a stale baseline, the pointer left as it was). | `baseline compare --strict` over a baseline scored with another judge |
 | 5 | Infrastructure failure: a crash (an uncaught exception) in any command, with its traceback on stderr. For a command that emits the cli_output document, `--json` prints its `infra` document on stdout first. Also a `repo run` cell that crashes (a harness that exits nonzero before its first trace line, unless the cap killed it, a docker daemon or CLI failure that stops the agent, a scratch directory that vanished): the batch keeps the other cells and exits 5. | `backends --json` when `detect` raises; `repo run` with the docker daemon down |
+
+The codes are the names `EXIT_USAGE`, `EXIT_FAILURE`, `EXIT_INCONCLUSIVE`, `EXIT_INVALID` and `EXIT_INFRA` in
+`dokimi/exit_codes.py`, and the commands exit with those names; that module and this table list the same codes.
 
 A command that validates its input and then runs exits 2 for the first and 1
 for the second. Not every command follows this yet: `repo run` and
@@ -277,12 +282,16 @@ or an unpriced model stopped it short, and `eval personas discover` exits 3 when
 `skill novelty atoms`, `probe` and `analyze` and `skill routing` and `catalog routing` exit 3 when
 the budget or an unpriced call stops them and they keep a partial file, and 1 when they keep
 nothing (`skill shorten`, and a stop that leaves no partial file: "nothing was written") or a permanent provider error
-stopped them or, in `catalog routing`, a model call failed (`catalog novelty` exits 1 too, once it has written
+stopped them or a model call failed and the run went on (`catalog novelty` exits 1 too, once it has written
 its rows, when any skill it took on is `partial`, `error` or not run).
+`eval questions analyze` and `eval questions review` exit 3 before the first call if `--max-usd` is used with a CLI login.
+`eval questions analyze` exits 1 on a mid-run budget stop and discards completed classifications.
+`eval questions review` exits 3 if a mid-run stop leaves a checkpoint from this run, or 1 if it saved no complete review.
+Its JSON records how many questions were planned and how many were reviewed.
 `eval judge agreement` with a repeated `--judge` and `eval score pairwise` exit 1, not 2, when
 every judge call fails, a missing provider credential included.
 
-`trace inspect`, `trace consistency` and `trace prefilter` exit 2 when no trace or session reads.
+`trace inspect`, `trace consistency` and `trace prefilter` exit 2 when no trace or session reads. `trace consistency --contract` exits 3 when a rule remains inconclusive.
 
 ## Troubleshooting
 

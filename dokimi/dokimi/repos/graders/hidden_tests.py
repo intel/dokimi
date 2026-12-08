@@ -19,21 +19,23 @@ The oracle copies ``reference/`` over the workspace, as ``dokimi:typecheck``'s d
 from __future__ import annotations
 
 import importlib
-import json
 import os
 import posixpath
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 from xml.etree import ElementTree
 
 if __package__:
-    from . import typecheck
+    from . import run_record, typecheck
 else:  # a script under -I, loaded by main.py, which put this directory on sys.path
+    run_record = importlib.import_module("run_record")
     typecheck = importlib.import_module("typecheck")
 
 # Bump when a result for the same inputs changes (a metric or ``pass``).
 VERSION = "1"
 HIDDEN_DIR = "hidden"  # task dir: the hidden files, at their repository paths
+ORACLE_SUFFIX = ".oracle"  # task dir: a hidden BUILD file, stored as BUILD.oracle
+BUILD_NAMES = ("BUILD", "BUILD.bazel")
 REPORT = "hidden-tests.xml"  # run dir: the JUnit XML report the test command writes to {out}
 RUN_RECORD = "hidden-tests.json"  # run dir: the test command's exit, written by the framework
 MAX_REPORT_BYTES = 64 * 1024 * 1024
@@ -68,16 +70,15 @@ def hidden_files(raw: dict[str, Any]) -> list[str]:
     return [posixpath.normpath(p) for p in raw.get("hidden_files") or raw.get("hidden_tests") or []]
 
 
-def _record(run_dir: Path) -> dict[str, Any]:
-    path = run_dir / RUN_RECORD
-    if not path.is_file():
-        raise ValueError(f"no {RUN_RECORD}: the test command did not run")
-    doc = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(doc, dict):
-        raise ValueError(f"{RUN_RECORD} is not an object")
-    if doc.get("problem"):  # the framework could not stage the hidden files
-        raise ValueError(str(doc["problem"]))
-    return doc
+def hidden_source(rel: str, exists: Callable[[str], bool]) -> str | None:
+    """The path under ``hidden/`` that holds the hidden file ``rel``: ``rel``, else, for a BUILD file only, ``rel`` +
+    ``.oracle`` (the BUILD file is stored so that the eval tree holds no Bazel package), else None. ``exists`` tells
+    whether a candidate under hidden/ is present for validation."""
+    if exists(rel):
+        return rel
+    if posixpath.basename(rel) in BUILD_NAMES and exists(rel + ORACLE_SUFFIX):
+        return rel + ORACLE_SUFFIX
+    return None
 
 
 def _cases(run_dir: Path) -> tuple[list[tuple[str, str]], str | None]:
@@ -115,7 +116,7 @@ def grade(task: dict[str, Any], task_dir: Path, answer: str, run_dir: Path | Non
     if problems:
         raise ValueError("; ".join(problems))
     rd = Path(run_dir or "/eval/run")
-    record = _record(rd)
+    record = run_record.read_run_record(rd, RUN_RECORD, "the test command did not run")
     cases, why = _cases(rd)
     count = {k: sum(o == k for _, o in cases) for k in ("passed", "failed", "error", "skipped")}
     rc, timed_out = record.get("rc"), record.get("timed_out") is True

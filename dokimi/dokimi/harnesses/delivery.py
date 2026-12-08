@@ -22,7 +22,7 @@ from dokimi.container_policy import ContainerPolicy
 from dokimi.gate.delivery import compare_pairs, evaluate, score
 from dokimi.llm_json import extract_json_object
 from dokimi.llm_providers import ANSWER_PROVIDERS, PROVIDER_ALIASES
-from dokimi.utils import InputError, read_json_input_bytes
+from dokimi.files import InputError, read_json_input_bytes
 
 
 def digest(data: bytes) -> str:
@@ -166,7 +166,7 @@ def attempt(
                 answer = None
         else:
             answer = task["fixture"].get(
-                digest("\n".join(supplied).encode()), task["fixture"]["default"]
+                digest("\n".join(supplied).encode(errors="surrogatepass")), task["fixture"]["default"]
             )
         fields = answer if isinstance(answer, dict) else {}
         row["claimed_success"] = fields.get("claimed_success")

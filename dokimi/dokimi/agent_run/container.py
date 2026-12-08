@@ -35,7 +35,7 @@ def model_activity(trace: Transcript) -> bool:
 def container_evidence(result: HarnessResult, root: Path, output: Path, secrets: list[str]) -> dict[str, Any]:
     metrics = result.metrics
     trace, claimed, activity = _trace(root, output, secrets)
-    assessment = _assessment(result, root)
+    assessment = assess_container(result, root)
     tokens_in = metrics.get("prompt_tokens")
     if result.harness == "docker-claude" and tokens_in is not None:
         # Docker Claude reports uncached input separately. Harbor already includes its cache in prompt_tokens.
@@ -45,10 +45,10 @@ def container_evidence(result: HarnessResult, root: Path, output: Path, secrets:
             "tokens_in": tokens_in, "tokens_out": metrics.get("completion_tokens"), "model_activity": activity}
 
 
-def _assessment(result: HarnessResult, root: Path) -> dict[str, Any]:
+def assess_container(result: HarnessResult, root: Path) -> dict[str, Any]:
     metrics = result.metrics
     solver_timeout = metrics.get("solver_timeout")
-    docker_timed_out = result.harness == "docker-claude" and result.returncode == 124
+    docker_timed_out = result.harness in {"docker-claude", "docker-oracle"} and result.returncode == 124
     if metrics.get("timed_out") or metrics.get("verifier_timeout") or (docker_timed_out and not solver_timeout):
         return inconclusive("container session timed out before a checker verdict")
     if metrics.get("solver_error") or (result.reward is None and not solver_timeout):
@@ -110,7 +110,7 @@ def _trace(root: Path, output: Path, secrets: list[str]) -> tuple[str | None, bo
             continue
         raw = trace.read_text(encoding="utf-8", errors="replace")
         dest = output / name
-        dest.write_text(redact(raw, secrets), encoding="utf-8")
+        dest.write_text(redact(raw, secrets), encoding="utf-8", errors="replace")
         if name == "trajectory.json":
             message, activity = _harbor_trace(raw)
             return dest.name, claim(message) if message is not None else None, activity

@@ -9,7 +9,7 @@ import argparse
 import json
 from pathlib import Path
 
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 #: How many changed picks the console lists; the whole list is in ``--out``.
 SHOWN_CHANGES = 20
@@ -51,7 +51,7 @@ def cmd_routing_compare(args: argparse.Namespace) -> None:
         try:
             out.parent.mkdir(parents=True, exist_ok=True)
             out.write_text(json.dumps({"mode": "routing_compare", **result}, indent=2),
-                           encoding="utf-8")
+                           encoding="utf-8", errors="replace")
         except OSError as exc:
             raise InputError(f"cannot write --out {out}: {exc}") from exc
     print_comparison(result)

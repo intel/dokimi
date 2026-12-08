@@ -1,0 +1,215 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+"""markdown-it-py as the reference for three Markdown readers (#1672).
+
+`reference(text)` reads the block tokens of CommonMark as line sets (0-based). One function per reader
+compares what the reader takes as code, headings and HTML comment blocks with them and returns its
+discrepancies as `(kind, place)`, the place being a 1-based line of the document (or, for a heading
+the reader offers, its text). `READERS` maps a reader's dotted name to its function: a reader is added
+as one function and one entry. The known discrepancies are the rows of data/markdown_reference_baseline.txt.
+"""
+
+from __future__ import annotations
+
+import bisect
+import hashlib
+import re
+from collections import Counter
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from markdown_it import MarkdownIt
+
+DATA = Path(__file__).resolve().parent / "data" / "markdown_reference_baseline.txt"
+
+# The baseline only shrinks: a row added, deleted or swapped changes this count or digest, so review sees it.
+BASELINE_ROWS = 356
+BASELINE_DIGEST = "0d954b85ffce"
+
+Place = int | str
+Discrepancy = tuple[str, Place]
+
+# The generated documents that are not compared, with the reason.
+SKIPPED_DOCUMENTS = {"top:thematic_dashes": "it opens with a `---` line, which dokimi reads as front matter by design"}
+
+_MD = MarkdownIt("commonmark")
+_CLOSING = re.compile(r"[ \t]+#+[ \t]*$")
+
+
+def _code_lines(lines: list[str], span: range) -> set[int]:
+    return {k for k in span if k < len(lines) and lines[k].strip()}
+
+
+def reference(text: str) -> dict[str, Any]:
+    """Block labels of markdown-it, by 0-based line: `code` (non-blank content lines of fenced and indented
+    code), `code_any` (every line of a code block), `fence_content`, `headings` (first line -> (level, text)),
+    `heading_any` and `comment` (non-blank lines of an HTML block that starts with `<!--`)."""
+    ref: dict[str, Any] = {"code": set(), "code_any": set(), "fence_content": set(), "headings": {},
+                           "heading_any": set(), "comment": set()}
+    lines = text.split("\n")
+    tokens = _MD.parse(text)
+    for i, tok in enumerate(tokens):
+        if tok.map:
+            _add_block(ref, lines, tok, tokens[i + 1].content.strip() if i + 1 < len(tokens) else "")
+    return ref
+
+
+def _add_block(ref: dict[str, Any], lines: list[str], tok: Any, inner: str) -> None:
+    lo, hi = tok.map
+    if tok.type == "fence":
+        body = range(lo + 1, lo + 1 + tok.content.count("\n"))
+        ref["code_any"].update(range(lo, hi))
+        ref["fence_content"].update(body)
+        ref["code"] |= _code_lines(lines, body)
+    elif tok.type == "code_block":
+        ref["code_any"].update(range(lo, hi))
+        ref["code"] |= _code_lines(lines, range(lo, hi))
+    elif tok.type == "heading_open":
+        ref["heading_any"].update(range(lo, hi))
+        ref["headings"][lo] = (int(tok.tag[1]), inner)
+    elif tok.type == "html_block" and tok.content.lstrip().startswith("<!--"):
+        ref["comment"] |= _code_lines(lines, range(lo, hi))
+
+
+def cut_front_matter(text: str) -> tuple[str, int] | None:
+    """The text after a leading front matter block and the number of lines cut; the text itself (0 lines)
+    when it opens with no `---` line; None when the block never closes."""
+    lines = text.split("\n")
+    if lines[0].rstrip("\r") != "---":
+        return text, 0
+    for k, line in enumerate(lines[1:], 1):
+        if line.rstrip("\r") == "---":
+            return "\n".join(lines[k + 1:]), k + 1
+    return None
+
+
+def line_starts(text: str) -> list[int]:
+    starts, pos = [0], 0
+    for line in text.split("\n")[:-1]:
+        pos += len(line) + 1
+        starts.append(pos)
+    return starts
+
+
+def lines_of(start: int, end: int, starts: list[int]) -> range:
+    first = bisect.bisect_right(starts, start) - 1
+    last = bisect.bisect_right(starts, max(start, end - 1)) - 1
+    return range(first, last + 1)
+
+
+def _segment_labels(text: str) -> dict[int, str]:
+    """The label of each non-blank line: what the span that holds it says (a line two spans share keeps the
+    more specific one)."""
+    from dokimi.novelty import spans
+
+    starts = line_starts(text)
+    src = text.split("\n")
+    label: dict[int, str] = {}
+    for span in spans.segment(text):
+        kind = span.kind if span.kind in ("code", "heading", "comment") else "text"
+        for k in lines_of(span.start, span.end, starts):
+            if src[k].strip() and label.get(k) in (None, "text"):
+                label[k] = kind
+    return label
+
+
+def _code_rows(label: dict[int, str], ref: dict[str, Any]) -> list[tuple[str, int]]:
+    out = []
+    for k in sorted(ref["code"]):
+        got = label.get(k)
+        if got in ("text", "heading", "comment"):
+            out.append((f"code-read-as-{got}", k))
+        elif got is None:
+            out.append(("code-in-no-span", k))
+    return out
+
+
+def _extra_rows(label: dict[int, str], ref: dict[str, Any]) -> list[tuple[str, int]]:
+    out = []
+    for k, got in sorted(label.items()):
+        if got == "code" and k not in ref["code_any"]:
+            out.append(("prose-read-as-code", k))
+        if got == "heading" and k not in ref["heading_any"]:
+            out.append(("not-a-heading-read-as-heading", k))
+        if got == "comment" and k not in ref["comment"]:
+            out.append(("prose-read-as-comment", k))
+    return out
+
+
+def check_segment(text: str, ref: dict[str, Any]) -> list[Discrepancy]:
+    label = _segment_labels(text)
+    src = text.split("\n")
+    rows = _code_rows(label, ref) + _extra_rows(label, ref)
+    rows += [(f"heading-read-as-{label.get(k) or 'nothing'}", k) for k in sorted(ref["heading_any"])
+             if src[k].strip() and label.get(k) != "heading"]
+    rows += [(f"comment-read-as-{label.get(k) or 'nothing'}", k) for k in sorted(ref["comment"])
+             if label.get(k) != "comment"]
+    return [(kind, k + 1) for kind, k in rows]
+
+
+def check_split(text: str, ref: dict[str, Any]) -> list[Discrepancy]:
+    from dokimi.repos.l0 import markdown
+
+    got = {n - 1 for fence in markdown.split(text).fences for n, _ in fence.lines}
+    want = ref["fence_content"]
+    return ([("fence-line-missed", k + 1) for k in sorted(want - got)]
+            + [("not-fenced-read-as-fenced", k + 1) for k in sorted(got - want)])
+
+
+def _closing_trimmed(heading: str) -> str:
+    return _CLOSING.sub("", heading).strip()
+
+
+def check_headings(text: str, ref: dict[str, Any]) -> list[Discrepancy]:
+    from dokimi.novelty import routing
+
+    offered = [_closing_trimmed(h) for h in routing.headings_as_queries(text, limit=10_000)]
+    wanted = {k: _closing_trimmed(t) for k, (level, t) in sorted(ref["headings"].items())
+              if level in (2, 3) and len(routing.tokenize(t)) >= 2}
+    # One for one: a text offered once answers the first heading with that text; the later ones are missed.
+    left = Counter(offered)
+    missed: list[Discrepancy] = []
+    for k, h in wanted.items():
+        if left[h] > 0:
+            left[h] -= 1
+        else:
+            missed.append(("h2-h3-missed", k + 1))
+    return missed + [("not-a-heading-offered", h) for h, n in left.items() if n > 0]
+
+
+# reader -> (its function, the kinds it can report)
+READERS: dict[str, tuple[Callable[[str, dict[str, Any]], list[Discrepancy]], tuple[str, ...]]] = {
+    "novelty.spans.segment": (check_segment, tuple(
+        [f"code-read-as-{x}" for x in ("text", "heading", "comment")] + ["code-in-no-span", "prose-read-as-code",
+         "not-a-heading-read-as-heading"] + [f"heading-read-as-{x}" for x in ("text", "code", "comment", "nothing")]
+        + [f"comment-read-as-{x}" for x in ("text", "heading", "code", "nothing")] + ["prose-read-as-comment"])),
+    "repos.l0.markdown.split": (check_split, ("fence-line-missed", "not-fenced-read-as-fenced")),
+    "novelty.routing.headings_as_queries": (check_headings, ("h2-h3-missed", "not-a-heading-offered")),
+}
+
+
+def discrepancies(reader: str, text: str) -> list[Discrepancy]:
+    """The discrepancies of one reader on one document, one per (kind, place).
+
+    Only `check_headings` can name one twice: a text offered twice that is no heading gives
+    `not-a-heading-offered` with the same place (the text) each time.
+    """
+    return list(dict.fromkeys(READERS[reader][0](text, reference(text))))
+
+
+def row_key(reader: str, doc: str, place: Place, kind: str) -> str:
+    return f"{reader} | {doc} | {place} | {kind}"
+
+
+def load_baseline() -> list[str]:
+    """The rows of the baseline file, as `reader | document | place | kind`."""
+    rows = []
+    for line in DATA.read_text(encoding="utf-8").splitlines():
+        if line.strip() and not line.startswith("#"):
+            rows.append(line.strip())
+    return rows
+
+
+def digest(rows: list[str]) -> str:
+    return hashlib.sha256("\n".join(sorted(rows)).encode()).hexdigest()[:12]

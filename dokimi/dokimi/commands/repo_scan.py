@@ -8,36 +8,15 @@ from __future__ import annotations
 
 import argparse
 import os
+from collections.abc import Iterable
 import posixpath
 import re
 import sys
-import shutil
 
-from dokimi.repos.l0.config import new_failures
-from dokimi.utils import InputError, read_json_input
+from dokimi.files import InputError, read_json_input
 
 
-def _typecheck_or_exit(args: argparse.Namespace):
-    """The ``--typecheck`` check, or None; ``--python-env`` needs it and must name an interpreter."""
-    from dokimi.repos.l0 import Check
-
-    if not args.typecheck:
-        if args.python_env is not None:
-            raise InputError("--python-env needs --typecheck")
-        if args.typecheck_tool is not None:
-            raise InputError("--typecheck-tool needs --typecheck")
-        return None
-    tool = args.typecheck_tool or "mypy"
-    # a directory is X_OK too: only a regular file can be the interpreter
-    if args.python_env is not None and not (os.path.isfile(args.python_env) and os.access(args.python_env, os.X_OK)):
-        raise InputError(f"--python-env {args.python_env}: not an executable interpreter")
-    if tool != "mypy" and shutil.which(tool) is None:
-        raise InputError(f"--typecheck-tool {tool}: not on PATH")
-    python = os.path.abspath(args.python_env) if args.python_env is not None else None  # the tool runs elsewhere
-    return Check(tool, python)
-
-
-def _loaded_with_default(tree, manifest) -> tuple[tuple[str, ...], tuple[str, ...]]:
+def loaded_with_default(tree, manifest) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """The rules and the Markdown ``@`` imports Claude Code loads with the default guidance, and the warnings of the rules
     budget does not count (a linked ``.claude/rules``); for a written manifest the rules and imports are () and the
     warnings are the guidance paths the tree could not look at.
@@ -213,98 +192,129 @@ def _listed(tree, listed: set[str], path: str) -> str | None:
     return target if target in listed else None
 
 
-def _print_scan_text(manifest, payload: dict, out: str | None) -> None:
-    """The text report of ``repo scan``: the counts, the warnings, the typecheck and static lines, the FAIL lines."""
-    c = payload["counts"]
-    detected = " (detected)" if payload["adapters_detected"] else ""
-    print(f"{manifest.id}: {len(payload['files'])} guidance files in {payload['repo']['tree']}; "
-          f"adapters: {', '.join(payload['adapters']) or 'none'}{detected}")
-    ignored = f" ({c['ignored']} ignored)" if c.get("ignored") else ""
-    print(f"  claims: {c['total']} (ok {c['ok']}, unresolved {c['unresolved']}{ignored}, fail {c['fail']})")
-    for warning in payload["warnings"]:
-        print(f"  warning: {warning}")
-    if payload["incomplete"]:
-        print(f"  incomplete: {'; '.join(payload['incomplete_reasons'])} (repo scan --fail-on fail exits 1)")
-    tc = payload["typecheck"]
-    if tc is not None:
-        where = tc["python"] or "no --python-env: unknown"
-        print(f"  typecheck {tc['tool']} {tc['tool_version'] or ''} ({where}): {tc['fences']} python fences, "
-              f"{tc['checked']} checked, {tc['fail']} fail, {tc['unknown']} unknown, {tc['syntax']} not Python")
-    static_info = payload["static"]
-    if static_info is not None and not static_info["errors"]:
-        r = payload["by_source"]["repository"]
-        print(f"  repository static: {r['total']} claims, {r['fail']} fail; "
-              f"{static_info['superseded']} framework claims replaced")
-    base = payload.get("baseline")
-    if base:
-        print(f"  baseline {base['source']}: {base['new']} new fail, {base['known']} known, {base['fixed']} fixed")
-    for claim in payload["claims"]:
-        if claim["status"].split("_", 1)[0] == "fail":
-            mark = "known" if claim.get("baselined") else "FAIL"
-            print(f"  {mark} {claim['file']}:{claim['line']} [{claim.get('kind')}] "
-                  f"{str(claim.get('claim'))[:90]} -- {claim.get('why')}")
-    if out:
-        print(f"wrote {out}")
-
-
-def _scan_reason(payload: dict, static_errors: list, gate: bool) -> str:
-    """Why a --json scan failed: every cause the gate tripped on, joined by ``; `` (a scan can fail on more than
-    one). The --static problems always fail the run; the failed claims and the incomplete scan only under
-    --fail-on fail."""
-    parts = []
-    if static_errors:
-        parts.append(f"{len(static_errors)} --static problem(s) not merged")
-    if gate and new_failures(payload):
-        known = (payload.get("baseline") or {}).get("known")
-        parts.append(f"{new_failures(payload)} claim(s) failed" + (f" ({known} more known in the baseline)" if known else ""))
-    if gate and payload["incomplete"]:
-        reasons = "; ".join(payload.get("incomplete_reasons") or [])
-        parts.append(f"scan incomplete: {reasons}" if reasons else "scan incomplete")
-    return "; ".join(parts)
-
-
-def _scan_gate(payload: dict, gate: bool) -> None:
-    """--fail-on fail: exit 1 on a failed claim or an incomplete scan, saying on stderr what the scan missed."""
-    if not gate or not (new_failures(payload) or payload["incomplete"]):
-        return
-    if payload["incomplete"]:
-        print(f"✗ scan incomplete: {'; '.join(payload['incomplete_reasons'])}", file=sys.stderr)
-    sys.exit(1)
-
-
 def baseline_from(args: argparse.Namespace, payload: dict) -> None:
-    """--baseline FILE: mark the fail claims that earlier report also fails; a file that cannot be read is exit 2."""
+    """--baseline FILE|baseline:NAME: mark the fail claims that earlier report also fails; a file that cannot be read
+    is exit 2. A baseline's name reads the repo_readiness.v1 report of the run it points to, and records its path."""
     from dokimi.repos.l0.config import apply_baseline
+    from dokimi.runs.baseline import is_ref, resolve_ref
 
     if not getattr(args, "baseline", None):
         return
-    doc = read_json_input(args.baseline, flag="--baseline")
+    named = is_ref(args.baseline)
+    source = resolve_ref(args.baseline, "repo_readiness").as_posix() if named else args.baseline  # a path as given
+    doc = read_json_input(source, flag="--baseline")
     doc = doc.get("data", doc) if isinstance(doc, dict) and doc.get("schema_version") == "cli_output.v1" else doc
     if not isinstance(doc, dict) or not isinstance(doc.get("claims"), list):
-        raise InputError(f"--baseline {args.baseline}: not a repo_readiness.v1 report (no claims list)")
+        raise InputError(f"--baseline {source}: not a repo_readiness.v1 report (no claims list)")
     if not all(isinstance(c, dict) for c in doc["claims"]):
-        raise InputError(f"--baseline {args.baseline}: every entry of claims must be an object")
-    apply_baseline(payload, doc, args.baseline)
+        raise InputError(f"--baseline {source}: every entry of claims must be an object")
+    apply_baseline(payload, doc, source)
 
 
-def scan_subjects(payload: dict) -> list[dict]:
-    """One report-only subject per guidance file; each failing claim is a finding at its file and line."""
+def _claim_finding(claim: dict, severity: str) -> dict:
+    """The finding of one claim: its status as the code, `<kind>: `<claim>`: <why>` as the message, at its file and line."""
     from dokimi.cli_output import finding
+
+    line = claim.get("line") if type(claim.get("line")) is int and claim["line"] >= 1 else None
+    message = f"{claim.get('kind')}: `{str(claim.get('claim'))[:80]}`: {claim.get('why')}"
+    if claim.get("baselined"):
+        message += " (known: in the baseline)"
+    return finding(severity, str(claim.get("status")), message, str(claim.get("file")), line)
+
+
+def _ignore_findings(scan_config: object) -> list[dict]:
+    """An `info` finding per `[[ignore]]` entry of the scan settings that matched no claim (`unused_ignore`) or only
+    claims `gitignored = "ignore"` settles anyway (`redundant_ignore`), at the entry's header in the settings file."""
+    from dokimi.cli_output import finding
+
+    if not isinstance(scan_config, dict) or not isinstance(scan_config.get("source"), str):
+        return []
+    out = []
+    for entry in scan_config.get("ignore") or []:
+        if not isinstance(entry, dict):
+            continue
+        line = entry.get("line") if type(entry.get("line")) is int and entry["line"] >= 1 else None
+        what = f"[[ignore]] `{entry.get('pattern')}` (kind {entry.get('kind') or 'any'})"
+        if entry.get("hits") == 0:
+            out.append(finding("info", "unused_ignore", f"{what} matched no claim; remove it or fix its pattern",
+                               scan_config["source"], line))
+        elif entry.get("redundant") is True:
+            out.append(finding("info", "redundant_ignore", f"{what} only matches claims that gitignored = \"ignore\" "
+                                                          f"settles ({entry.get('gitignore')}); remove it",
+                               scan_config["source"], line))
+    return out
+
+
+def scan_subjects(payload: dict, manifest_source: tuple[str, ...] | None = None,
+                  tree_files: Iterable[str] = (), verdict: str | None = None) -> list[dict]:
+    """One subject per guidance file, report-only (`verdict` null) unless a passed gate gives `verdict` `pass`.
+
+    A failing claim is a `warn` finding at its file and line.
+
+    Every scan warning is a `warn` finding `scan-warning` of one more subject, last, named by the manifest `id`: it exists
+    only when it has a finding, guidance file or not, and each finding is at the file its warning is about.
+    The docs the guidance names and the scan does not read are an `info` finding `referenced-unscanned` of that subject,
+    at the manifest, whose `guidance.also_scan` would list them.
+    `manifest_source` are the tree paths a `--manifest-file` was read from (none when it lies outside the tree); None
+    takes `repo.manifest` of the payload. `tree_files` are the paths a `<file>: <why>` warning may name besides the guidance files.
+    An `[[ignore]]` entry that is unused or redundant is an `info` finding of that subject, at its line of
+    the settings file.
+
+    A claim whose status class is `unresolved` (`unresolved`, `unresolved_identifier`, ...) other than `unresolved_ignored`
+    is an `info` finding, so the summary and the annotations name it; no verdict follows from either.
+    """
+    from dokimi.cli_output import finding
+    from dokimi.commands._shared import unscanned_note
 
     by_file: dict[str, list[dict]] = {}
     for claim in payload.get("claims") or []:
-        if str(claim.get("status", "")).split("_", 1)[0] != "fail":
+        status = str(claim.get("status", ""))
+        cls = status.split("_", 1)[0]
+        if cls == "fail":
+            severity = "info" if claim.get("baselined") else "warn"
+        elif cls == "unresolved" and status != "unresolved_ignored":
+            severity = "info"
+        else:
             continue
-        file = str(claim.get("file"))
-        line = claim.get("line") if isinstance(claim.get("line"), int) and claim["line"] >= 1 else None
-        message = f"{claim.get('kind')}: `{str(claim.get('claim'))[:80]}`: {claim.get('why')}"
-        if claim.get("baselined"):
-            message += " (known: in the baseline)"
-        by_file.setdefault(file, []).append(
-            finding("info" if claim.get("baselined") else "warn", str(claim.get("status")), message, file, line))
+        by_file.setdefault(str(claim.get("file")), []).append(_claim_finding(claim, severity))
     files = [str(f.get("path", f)) if isinstance(f, dict) else str(f) for f in payload.get("files") or []]
     names = sorted(set(files) | set(by_file))
-    if names:
-        by_file.setdefault(names[0], []).extend(
-            finding("warn", "scan-warning", str(w)) for w in payload.get("warnings") or [])
-    return [{"subject": f, "verdict": None, "findings": by_file.get(f, [])} for f in names]
+    manifest = _manifest_path(payload, manifest_source)
+    named = sorted(set(files) | set(tree_files), key=len, reverse=True)
+    warned = [finding("warn", "scan-warning", str(w), _warning_file(payload, str(w), manifest, named))
+              for w in payload.get("warnings") or []]
+    if note := unscanned_note(payload):
+        warned.append(finding("info", "referenced-unscanned", note, manifest))
+    warned.extend(_ignore_findings(payload.get("scan_config")))
+    return [{"subject": f, "verdict": verdict, "findings": by_file.get(f, [])} for f in names] + (
+        [{"subject": str((payload.get("repo") or {}).get("id") or "repository"), "verdict": verdict,
+          "findings": warned}]
+        if warned else [])
+
+
+def _manifest_path(payload: dict, source: tuple[str, ...] | None) -> str | None:
+    """The tree path of the manifest the scan read: None for a built-in one or a `--manifest-file` outside the tree.
+
+    With `--manifest-file`, `repo.manifest` is a virtual path, so the caller gives the tree paths the file was read from."""
+    if source is not None:
+        return source[0] if source else None
+    manifest = str((payload.get("repo") or {}).get("manifest") or "")
+    return manifest if manifest and not manifest.startswith("<") else None
+
+
+def _warning_file(payload: dict, warning: str, manifest: str | None, named: list[str]) -> str | None:
+    """The file a scan warning is about, from the text the scan writes: None when it names none the scan can place.
+
+    A settings error is at `scan_config["source"]`, a guidance glob or `guidance/also_scan` with no match at the manifest
+    (when it is in the tree), and `guidance file not scanned: <file>: <why>` or `build file not scanned: <file>: <why>`
+    at that file, the longest of `named` that the text starts with."""
+    config = payload.get("scan_config") or {}
+    if config.get("source") and warning in (config.get("errors") or []):
+        return str(config["source"])
+    if warning.startswith(("guidance glob matches no file: ", "guidance/also_scan matches no file: ")):
+        return manifest
+    for prefix in ("guidance file not scanned: ", "build file not scanned: "):
+        if warning.startswith(prefix):
+            rest = warning.removeprefix(prefix)
+            return next((f for f in named if rest.startswith(f + ": ")), None)
+    return None

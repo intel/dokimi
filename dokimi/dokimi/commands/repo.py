@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import argparse
-import re
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -17,32 +16,11 @@ if TYPE_CHECKING:
 from dokimi import cli_flags, cli_output
 from dokimi.commands.repo_reach import add_reach_parser
 from dokimi.commands.repo_skill_reach import add_skill_reach_parser
-from dokimi.exit_codes import EXIT_USAGE
-from dokimi.commands.repo_scan import (_loaded_with_default, _print_scan_text, _scan_gate, _scan_reason,
-                                         _typecheck_or_exit)
-from dokimi.utils import InputError, read_json_input
-
-
-def _normalize_whitespace(text: str, max_len: int | None = 100) -> str:
-    """One line: whitespace runs become one space, control characters are escaped, then truncated."""
-    flat = re.sub(r"\s+", " ", text).strip()
-    printable = "".join(c if c.isprintable() else c.encode("unicode_escape").decode("ascii") for c in flat)
-    return printable[:max_len]
-
-
-def _parse_source(args: argparse.Namespace) -> RepoSource:
-    """The source as typed: a malformed string, an unpinned remote, a local path that is not a directory or a ``--cache-dir`` that is not a usable directory is a usage error (2); a local path the filesystem refuses to stat (no permission to traverse it) is 1."""
-    from dokimi.repos import RepoSource, SourceError
-
-    try:
-        source = RepoSource.parse(args.source)
-    except SourceError as exc:
-        raise InputError(str(exc)) from exc
-    except OSError as exc:  # Path.is_dir raises PermissionError on Python 3.11-3.13
-        print(f"✗ {exc}", file=sys.stderr)
-        sys.exit(1)
-    _cache_dir(args)  # a bad --cache-dir is a usage error too, and must not reach a handler of the clone's failures
-    return source
+from dokimi.exit_codes import EXIT_FAILURE, EXIT_USAGE
+from dokimi.commands._shared import (cache_dir_from_args, code_index_for, normalize_whitespace, parse_source,
+                                     print_scan_text, scan_gate, scan_reason, typecheck_or_exit)
+from dokimi.commands.repo_scan import loaded_with_default
+from dokimi.files import InputError, read_json_input
 
 
 def _open_tree(source: RepoSource, args: argparse.Namespace):
@@ -50,19 +28,19 @@ def _open_tree(source: RepoSource, args: argparse.Namespace):
     from dokimi.repos import SourceError, open_source
     from dokimi.repos.source import SourceArgumentError
 
-    cache_dir = _cache_dir(args)  # before the handlers below: InputError is a ValueError
+    cache_dir = cache_dir_from_args(args)  # before the handlers below: InputError is a ValueError
     try:
         return open_source(source, cache_dir)
     except SourceArgumentError as exc:
         raise InputError(str(exc)) from exc
     except (SourceError, OSError, ValueError) as exc:  # a cache dir that cannot be made, or git output that is not UTF-8
         print(f"✗ {exc}", file=sys.stderr)
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
 
 
-def _source_tree(args: argparse.Namespace) -> tuple:
+def source_tree(args: argparse.Namespace) -> tuple:
     """The source (source, tree): a malformed string, unpinned remote or pinned local path that is not the repository root is a usage error (2); a clone, fetch or pin resolution failure is 1."""
-    source = _parse_source(args)
+    source = parse_source(args)
     return source, _open_tree(source, args)
 
 
@@ -74,12 +52,12 @@ def _manifest_or_exit(tree, args: argparse.Namespace, *, guidance_default: bool 
     from dokimi.repos.source import SourceArgumentError
 
     try:
-        return _load_manifest(tree, args, guidance_default=guidance_default)
+        return manifest_for_tree(tree, args, guidance_default=guidance_default)
     except (SourceArgumentError, ManifestError, *also_usage) as exc:
         raise InputError(str(exc)) from exc
     except SourceError as exc:
         print(f"✗ {exc}", file=sys.stderr)
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
 
 
 def cmd_repo_validate(args: argparse.Namespace) -> None:
@@ -87,7 +65,7 @@ def cmd_repo_validate(args: argparse.Namespace) -> None:
     from dokimi.repos import check_repo
     from dokimi.repos.source import base_opener
 
-    source, tree = _source_tree(args)
+    source, tree = source_tree(args)
     manifest = _manifest_or_exit(tree, args)
     open_base = base_opener(source, tree)
     report = check_repo(tree, manifest, open_base)
@@ -104,8 +82,10 @@ def cmd_repo_validate(args: argparse.Namespace) -> None:
                                           else f"{len(report.warnings)} warning(s) under --fail-on warn")
         findings = [cli_output.finding("error", "validate-error", str(e), manifest.path) for e in report.errors]
         findings += [cli_output.finding("warn", "validate-warning", str(w), manifest.path) for w in report.warnings]
+        verdict = None if failed else "pass"  # the error gate has no flag to turn it off: a run that did not fail passed
         cli_output.emit_leaf("eval check", report.to_dict(), status="failed" if failed else "complete",
-                             reason=reason, subjects=[{"subject": manifest.id, "verdict": None, "findings": findings}])
+                             verdict=verdict, reason=reason,
+                             subjects=[{"subject": manifest.id, "verdict": verdict, "findings": findings}])
     else:
         mark = "✓" if report.ok else "✗"
         families = ", ".join(f"{k} {v}" for k, v in report.to_dict()["tasks"]["by_family"].items())
@@ -126,7 +106,7 @@ def cmd_repo_validate(args: argparse.Namespace) -> None:
         for error in report.errors:
             print(f"  error: {error}", file=sys.stderr)
     if failed:
-        sys.exit(EXIT_USAGE if report.refused else 1)  # #1275: a patch link no run can open is an input refusal
+        sys.exit(EXIT_USAGE if report.refused else EXIT_FAILURE)  # #1275: a patch link no run can open is an input refusal
 
 
 def _read_static(path: str) -> Any:
@@ -141,13 +121,15 @@ def cmd_repo_scan(args: argparse.Namespace) -> None:
     from dokimi.repos.l0 import scan_repo
     from dokimi.repos.l0.typecheck import TypecheckError
 
-    _, tree = _source_tree(args)
+    _, tree = source_tree(args)
     manifest = _manifest_or_exit(tree, args, guidance_default=True, also_usage=(OSError,))
     static = _read_static(args.static) if args.static else None
-    check = _typecheck_or_exit(args)
+    check = typecheck_or_exit(args)
     try:
-        loaded, not_counted = _loaded_with_default(tree, manifest)
-        payload = scan_repo(tree, manifest, static, typecheck=check, also=loaded, not_counted=not_counted)
+        loaded, not_counted = loaded_with_default(tree, manifest)
+        manifest_files = _manifest_file_in_tree(tree, args) if args.manifest_file else None
+        payload = scan_repo(tree, manifest, static, typecheck=check, also=loaded, not_counted=not_counted,
+                            manifest_files=manifest_files)
     except TypecheckError as exc:
         print(f"✗ repo scan --typecheck: {exc}", file=sys.stderr)  # the error says whether the tool or the interpreter
         sys.exit(EXIT_USAGE)
@@ -165,31 +147,20 @@ def cmd_repo_scan(args: argparse.Namespace) -> None:
     gate = args.fail_on == "fail"
     if args.json:
         failed = bool(gate and (new_failures(payload) or payload["incomplete"]) or static_errors)
+        passed = "pass" if gate and not failed else None  # a scan without the gate stays report only
         cli_output.emit_leaf("repo scan", stamp("repo_readiness", dict(payload)),
                              status="failed" if failed else "complete",
-                             reason=_scan_reason(payload, static_errors, gate) if failed else None,
+                             reason=scan_reason(payload, static_errors, gate) if failed else None,
                              next_steps=[] if failed else [_budget_step(args)],
-                             subjects=scan_subjects(payload),
+                             verdict=passed,
+                             subjects=scan_subjects(payload, manifest_files, tree.files(), verdict=passed),
                              summary={"claims": dict(payload["counts"]), "files": len(payload["files"]),
                                       "adapters": ", ".join(payload.get("adapters") or []) or "none"})
     else:
-        _print_scan_text(manifest, payload, args.out)
-    _scan_gate(payload, gate)  # runs first: an invalid --static still gets the incomplete reason
+        print_scan_text(manifest, payload, args.out)
+    scan_gate(payload, gate)  # runs first: an invalid --static still gets the incomplete reason
     if static_errors:
-        sys.exit(1)
-
-
-def _code_index(path: str | None) -> Any:
-    """The SCIP index at ``path`` (``None`` without one); exit 2 when it cannot be read."""
-    if path is None:
-        return None
-    from dokimi.repos.code_index import load
-    from dokimi.repos.errors import CodeIndexError
-
-    try:
-        return load(path)
-    except (OSError, CodeIndexError) as exc:
-        raise InputError(f"cannot read the code index {path}: {exc}") from exc
+        sys.exit(EXIT_FAILURE)
 
 
 def _print_structure(section: dict[str, Any] | None) -> None:
@@ -202,9 +173,18 @@ def _print_structure(section: dict[str, Any] | None) -> None:
           + f", {len(section['modules'])} modules, {len(kept)} kept" + ("; top reference fan-in:" if kept else ""))
     for m in kept[:5]:
         share = "n/a" if m["ambiguity"] is None else f"{m['ambiguity']:.2f}"
-        print(f"    {_normalize_whitespace(m['module'], max_len=None)}: fan-in {m['reference_fanin']}, "
+        print(f"    {normalize_whitespace(m['module'], max_len=None)}: fan-in {m['reference_fanin']}, "
               f"other-tree modules {m['other_tree_modules']}, ambiguity {share}"
               + ("" if m["in_guidance"] else ", not in guidance"))
+
+
+def _inspected(inspect_repo, tree, args: argparse.Namespace) -> dict:
+    from dokimi.repos.source import SourceArgumentError
+
+    try:
+        return inspect_repo(tree, large=args.large_bytes, index=code_index_for(args.index))
+    except SourceArgumentError as exc:  # #1271: a directory that cannot be listed is bad input, exit 2
+        raise InputError(str(exc)) from exc
 
 
 def _budget_step(args: argparse.Namespace) -> dict:
@@ -223,8 +203,8 @@ def cmd_repo_inspect(args: argparse.Namespace) -> None:
     from dokimi.artifacts import save_artifact, stamp
     from dokimi.repos.environment import inspect_repo
 
-    _, tree = _source_tree(args)
-    payload = inspect_repo(tree, large=args.large_bytes, index=_code_index(args.index))
+    _, tree = source_tree(args)
+    payload = _inspected(inspect_repo, tree, args)
     if "structure" in payload and not payload["structure"]["index"]["documents_in_tree"]:
         raise InputError(f"no document of the code index {args.index} is a file of this tree")
     if args.out:
@@ -238,6 +218,7 @@ def cmd_repo_inspect(args: argparse.Namespace) -> None:
     if args.json:
         cli_output.emit_leaf("repo inspect", stamp("repo_environment", dict(payload)),
                              status="failed" if failed else "complete",
+                             verdict="pass" if args.fail_on and not failed else None,
                              reason=f"{c['error']} error(s)" + (f", {c['warning']} warning(s)" if args.fail_on == "warn"
                                                                  else "") + f" under --fail-on {args.fail_on}"
                              if failed else None,
@@ -253,14 +234,14 @@ def cmd_repo_inspect(args: argparse.Namespace) -> None:
         print(f"  findings: {c['error']} error, {c['warning']} warning, {c['info']} info")
         for f in payload["findings"]:
             if f["severity"] != "info":
-                where = f" {_normalize_whitespace(f['path'], max_len=None)}" if f["path"] else ""
-                print(f"  {f['severity'].upper()} {f['rule']}{where} -- {_normalize_whitespace(f['why'])}")
+                where = f" {normalize_whitespace(f['path'], max_len=None)}" if f["path"] else ""
+                print(f"  {f['severity'].upper()} {f['rule']}{where} -- {normalize_whitespace(f['why'])}")
         print("  stages: " + ", ".join(f"{s['stage']} {s['status']}" for s in payload["stages"]))
         _print_structure(payload.get("structure"))
         if args.out:
             print(f"wrote {args.out}")
     if failed:
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
 
 
 def cmd_repo_fetch(args: argparse.Namespace) -> None:
@@ -292,7 +273,7 @@ def cmd_repo_budget(args: argparse.Namespace) -> None:
         profile = load_profile(args.harness)
     except ProfileError as exc:
         raise InputError(str(exc)) from exc
-    _, tree = _source_tree(args)
+    _, tree = source_tree(args)
     payload = budget(tree, profile.guidance_names, profile.import_max_depth, profile.reads_claude_rules,
                      claude_displaces_agents=profile.claude_displaces_agents,
                      follow_imports=profile.follows_imports)
@@ -306,6 +287,7 @@ def cmd_repo_budget(args: argparse.Namespace) -> None:
     if args.json:
         cli_output.emit_leaf("repo budget", stamp("repo_budget", dict(payload)),
                              status="failed" if failed else "complete",
+                             verdict="pass" if args.fail_on and not failed else None,
                              reason=f"{len(payload['warnings'])} warning(s) under --fail-on warn" if failed else None)
     else:
         t = payload["totals"]
@@ -322,7 +304,7 @@ def cmd_repo_budget(args: argparse.Namespace) -> None:
         for warning in payload["warnings"]:
             print(f"warning: {warning}")
     if failed:
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
 
 
 # The guidance `scan` and `reach` check in a repository that has no manifest yet.
@@ -331,7 +313,7 @@ DEFAULT_GUIDANCE_GLOBS = (
 )
 
 
-def _load_manifest(tree, args: argparse.Namespace, *, guidance_default: bool = False):
+def manifest_for_tree(tree, args: argparse.Namespace, *, guidance_default: bool = False):
     """The manifest from the tree, or from --manifest-file for a repository not aligned yet.
 
     With ``guidance_default`` (the commands that only read guidance), a tree with neither
@@ -367,6 +349,65 @@ def _load_manifest(tree, args: argparse.Namespace, *, guidance_default: bool = F
     return parse_manifest(raw, path)
 
 
+def _manifest_file_in_tree(tree, args: argparse.Namespace) -> tuple[str, ...]:
+    """The tree paths ``--manifest-file`` names when it lies inside the tree, as typed and with links followed; else none.
+
+    A pinned tree has no file system root: see :func:`_pinned_manifest_file`.
+    """
+    root = getattr(tree, "root", None)
+    if not args.manifest_file:
+        return ()
+    if root is None:
+        return _pinned_manifest_file(tree, args.manifest_file)
+    named = Path(args.manifest_file)
+    found = []
+    for candidate in (named if named.is_absolute() else Path.cwd() / named, named.resolve()):  # no `..` collapsing: after a link it names another file
+        try:
+            found.append(candidate.relative_to(root).as_posix())
+        except ValueError:
+            continue
+    return tuple(found)
+
+
+def _pinned_manifest_file(tree, manifest_file: str) -> tuple[str, ...]:
+    """The path of a pinned commit that ``--manifest-file`` names, and its link target, when the commit lists it; else none.
+
+    The commit has no file system path, so the file is named through the checkout the commit was named by (``git_dir``), as typed:
+    what the commit holds there is read from its own listing, never from the disk.
+    """
+    from dokimi.repos.source import SourceError
+
+    git_dir = tree.git_dir
+    named = Path(manifest_file)
+    typed = named if named.is_absolute() else Path.cwd() / named
+    listed = set(tree.files())
+    found: list[str] = []
+    bases = [Path(git_dir).absolute(), Path(git_dir).resolve()]
+    bases += [parent for parent in typed.parents if _same_directory(parent, git_dir)]  # a link to the checkout in the typed prefix
+    for base in bases:
+        try:
+            path = typed.relative_to(base).as_posix()
+        except ValueError:
+            continue
+        if path in listed and path not in found:
+            found.append(path)
+        try:
+            real = tree.resolve(path)  # the commit's own walk: a link's target, and a `..` after a link, are the manifest's text
+        except SourceError:
+            continue
+        if real in listed and real not in found:
+            found.append(real)
+    return tuple(found)
+
+
+def _same_directory(path: Path, other) -> bool:
+    """True when both name the same directory on disk (a link followed); false when either cannot be read."""
+    try:
+        return path.samefile(other)
+    except OSError:
+        return False
+
+
 def _is_fd_pipe(path: Path) -> bool:
     """True for ``/dev/fd/N``, ``/dev/stdin`` or ``/proc/<pid>/fd/N`` naming a pipe: process substitution (``<(cat m.yaml)``) and ``cat m.yaml | ... /dev/stdin`` have a writer."""
     import stat
@@ -383,22 +424,6 @@ def _manifest_id(label: str) -> str:
     name = re.split(r"[/:]", label.rstrip("/"))[-1].split("@")[0].removesuffix(".git").lower()
     name = re.sub(r"[^a-z0-9._-]+", "-", name).strip("-._")
     return name or "repo"
-
-
-def _cache_dir(args: argparse.Namespace) -> Path | None:
-    """``--cache-dir`` as given, or ``None``; a value no clone can be cached in is a usage error (2) (#765).
-
-    Without the flag, a non-empty ``$DOKIMI_REPO_CACHE`` is checked and returned the same way (#827); the flag wins.
-    A read-only directory passes: a populated one replays without writing; an empty one fails later with exit 1.
-    """
-    import os
-
-    from dokimi.commands.cache_dir import CLONE_USE, resolved_cache_dir
-
-    env = os.environ.get("DOKIMI_REPO_CACHE")
-    if not args.cache_dir and env:
-        return resolved_cache_dir(env, CLONE_USE, label="$DOKIMI_REPO_CACHE")
-    return resolved_cache_dir(args.cache_dir, CLONE_USE, label="--cache-dir")
 
 
 def register(sub, positive_int, eval_sub) -> None:
@@ -449,9 +474,10 @@ def register(sub, positive_int, eval_sub) -> None:
                         "are checked against its site-packages. Needs --typecheck")
     scan_p.add_argument("--out", default=None, help="Write the repo_readiness.v1 report to this file")
     scan_p.add_argument("--json", action="store_true", help="Print cli_output.v1 on stdout (the full report under data)")
-    scan_p.add_argument("--baseline", default=None, metavar="FILE",
-                        help="An earlier repo_readiness.v1 report (--out): --fail-on fail then fails only on a "
-                        "claim that report does not also fail")
+    scan_p.add_argument("--baseline", default=None, metavar="baseline:NAME|FILE",
+                        help="An earlier repo_readiness.v1 report (--out), or baseline:NAME for the one of the run "
+                        "a runs baseline points to: --fail-on fail then fails only on a claim that report does "
+                        "not also fail")
     cli_flags.add(scan_p, "fail_on", "--fail-on", choices=("fail",), default=None,
                   help="fail: exit 1 when any claim fails, an also_scan file is missing, a guidance file "
                   "or Bazel build input cannot be read, or no guidance file matched (for a CI gate)")
@@ -485,7 +511,7 @@ def register(sub, positive_int, eval_sub) -> None:
     fetch_p.add_argument("--cache-dir", default=None, dest="cache_dir", help=cache_help)
     fetch_p.set_defaults(func=cmd_repo_fetch, emits_cli_output=True, cli_kind="repo fetch")
 
-    add_reach_parser(repo_sub, positive_int, source_help, cache_help, _open_tree, _load_manifest)
+    add_reach_parser(repo_sub, positive_int, source_help, cache_help, _open_tree, manifest_for_tree)
 
     add_skill_reach_parser(repo_sub, positive_int)
 

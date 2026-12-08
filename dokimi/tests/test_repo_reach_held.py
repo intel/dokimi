@@ -22,7 +22,7 @@ from dokimi.cli import build_parser
 from dokimi.repos import WorkTree, load_manifest
 from dokimi.repos.harness_profile import load_profile
 from dokimi.repos.reach import format_matrix, run_reach
-from dokimi.repos.reach_held import ApprovalError, check_approval, import_edges, mark_held
+from dokimi.repos.reach_held import ApprovalError, ImportGraph, check_approval
 from dokimi.repos.reach_reps import merged_row, vote, voted
 from dokimi.repos.receipt import _STATE
 
@@ -106,13 +106,13 @@ def _repo(tmp_path: Path) -> Path:
     return root
 
 
-def _reach(tmp_path: Path, monkeypatch, gate: bool = True, **kwargs):
+def _reach(tmp_path: Path, monkeypatch, gate: bool = True, profile: Path | None = None, **kwargs):
     root = _repo(tmp_path)
     tree = WorkTree(root)
     work = tmp_path / "work"
     work.mkdir(exist_ok=True)
     return run_reach(tree=tree, manifest=load_manifest(tree, "evals/repo-eval.yaml"),
-                     profile=load_profile(_profile(tmp_path, gate)), model="m", out_dir=tmp_path / "out",
+                     profile=load_profile(profile or _profile(tmp_path, gate)), model="m", out_dir=tmp_path / "out",
                      work_dir=work, salt="s", kinds=("root", "cwd"), **kwargs)
 
 
@@ -158,44 +158,73 @@ def test_the_approval_is_written_for_the_workspace_and_the_cwd_even_in_a_nested_
     assert written == {"projects": {(tmp_path / "ws").as_posix(): flags, (tmp_path / "ws" / ".github").as_posix(): flags}}
 
 
-def test_mark_held_relabels_only_not_loaded_cells_reached_from_a_seen_importer():
-    def rec(f, s, c):
-        return {"file": f, "scenario": s, "class": c}
-    # the held file's import comes first, so it is held only on a second pass
-    edges = {"AGENTS.md": {"sub/x.md"}, "CLAUDE.md": {"AGENTS.md"}, "lost.md": {"y.md"}}
-    records = [rec("CLAUDE.md", "cwd=sub", "loaded"), rec("AGENTS.md", "cwd=sub", "not_loaded"),
-               rec("sub/x.md", "cwd=sub", "not_loaded"),  # inside the cwd, but imported by a held file
-               rec("lost.md", "cwd=sub", "not_loaded"), rec("y.md", "cwd=sub", "not_loaded"),  # importer unseen
-               rec("CLAUDE.md", "cwd=other", "error"), rec("AGENTS.md", "cwd=other", "not_loaded"),
-               rec("CLAUDE.md", "cwd=.", "loaded"), rec("AGENTS.md", "cwd=.", "not_loaded"),  # root cwd: never outside
-               rec("CLAUDE.md", "cwd=t", "truncated"), rec("AGENTS.md", "cwd=t", "not_loaded"),  # a truncated importer
-               rec("in.md", "cwd=sub2", "loaded"), rec("sub2/y.md", "cwd=sub2", "not_loaded")]  # inside the cwd
-    edges["in.md"] = {"sub2/y.md"}
-    mark_held(records, {"cwd=sub": "sub", "cwd=other": "other", "cwd=.": "", "cwd=t": "t", "cwd=sub2": "sub2"}, edges)
-    assert [r["class"] for r in records] == ["loaded", "held", "held", "not_loaded", "not_loaded", "error",
-                                             "not_loaded", "loaded", "not_loaded", "truncated", "held",
-                                             "loaded", "not_loaded"]
-
-
-def test_import_edges_skip_code_and_name_an_alias_target(tmp_path):
+def _graph(tmp_path: Path, files: dict[str, str], groups: dict[str, list[str]], depth: int | None = None,
+           imports: str | None = "@path") -> ImportGraph:
+    from types import SimpleNamespace
     root = tmp_path / "r"
-    root.mkdir()
-    (root / "CLAUDE.md").write_text("@AGENTS.md\n`@skip.md`\n```\n@fenced.md\n```\n@LINK.md\n", encoding="utf-8")
-    for name in ("AGENTS.md", "skip.md", "fenced.md", "real.md"):
-        (root / name).write_text("x\n", encoding="utf-8")
-    edges = import_edges(WorkTree(root), {"CLAUDE.md": [], "AGENTS.md": [], "skip.md": [], "fenced.md": [],
-                                          "real.md": ["LINK.md"]})
-    assert edges == {"CLAUDE.md": {"AGENTS.md", "real.md"}}
+    for rel, text in files.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text, encoding="utf-8")
+    profile = SimpleNamespace(guidance_names=("CLAUDE.md", "AGENTS.md"), import_max_depth=depth,
+                              follows_imports=imports is not None)
+    return ImportGraph(WorkTree(root), groups, profile)
 
 
-def test_import_edges_resolve_from_the_importer_folder_and_skip_a_self_import(tmp_path):
-    root = tmp_path / "r"
-    (root / "sub").mkdir(parents=True)
-    (root / "sub" / "CLAUDE.md").write_text("@x.md\n@SELF.md\n@../top.md\n", encoding="utf-8")
-    for name in ("sub/x.md", "x.md", "top.md"):
-        (root / name).write_text("x\n", encoding="utf-8")
-    edges = import_edges(WorkTree(root), {"sub/CLAUDE.md": ["sub/SELF.md"], "sub/x.md": [], "x.md": [], "top.md": []})
-    assert edges == {"sub/CLAUDE.md": {"sub/x.md", "top.md"}}
+def test_held_relabels_only_not_loaded_cells_reached_from_a_seen_importer(tmp_path):
+    graph = _graph(tmp_path, {"CLAUDE.md": "@AGENTS.md\n", "AGENTS.md": "@sub/x.md\n", "sub/x.md": "x\n",
+                              "lost.md": "@y.md\n", "y.md": "y\n", "sub2/CLAUDE.md": "@y2.md\n", "sub2/y2.md": "y\n"},
+                   {f: [] for f in ("CLAUDE.md", "AGENTS.md", "sub/x.md", "lost.md", "y.md", "sub2/CLAUDE.md",
+                                    "sub2/y2.md")})
+    base = dict.fromkeys(graph.routes_of, "not_loaded")
+    # sub/x.md lies inside the cwd, but a held file imports it; lost.md is no guidance file and was not seen
+    assert graph.held({**base, "CLAUDE.md": "loaded"}, "sub", None) == {"AGENTS.md", "sub/x.md"}
+    assert graph.held({**base, "CLAUDE.md": "truncated"}, "sub", None) == {"AGENTS.md", "sub/x.md"}
+    assert graph.held({**base, "CLAUDE.md": "error"}, "sub", None) == set()
+    assert graph.held({**base, "CLAUDE.md": "loaded"}, "", None) == set()  # root cwd: nothing is outside
+    assert graph.held({**base, "sub2/CLAUDE.md": "loaded"}, "sub2", None) == set()  # inside the cwd: not_loaded
+    assert graph.held({**base, "CLAUDE.md": "loaded", "AGENTS.md": "loaded"}, "sub", None) == set()  # measured wins
+
+
+def test_imports_skip_code_and_name_an_alias_target(tmp_path):
+    graph = _graph(tmp_path, {"CLAUDE.md": "@AGENTS.md\n`@skip.md`\n```\n@fenced.md\n```\n@LINK.md\n",
+                              "AGENTS.md": "x\n", "skip.md": "x\n", "fenced.md": "x\n", "real.md": "x\n"},
+                   {"CLAUDE.md": [], "AGENTS.md": [], "skip.md": [], "fenced.md": [], "real.md": ["LINK.md"]})
+    assert graph.file_edges() == {"CLAUDE.md": {"AGENTS.md", "real.md"}}
+
+
+def test_imports_resolve_from_the_importer_folder_and_skip_a_self_import(tmp_path):
+    graph = _graph(tmp_path, {"sub/CLAUDE.md": "@x.md\n@SELF.md\n@../top.md\n", "sub/x.md": "x\n", "x.md": "x\n",
+                              "top.md": "x\n"},
+                   {"sub/CLAUDE.md": ["sub/SELF.md"], "sub/x.md": [], "x.md": [], "top.md": []})
+    assert graph.file_edges() == {"sub/CLAUDE.md": {"sub/x.md", "top.md"}}
+
+
+def test_a_profile_that_follows_no_import_has_no_edges_and_holds_nothing(tmp_path):
+    graph = _graph(tmp_path, {"AGENTS.md": "@sub/AGENTS.md\n", "sub/AGENTS.md": "x\n"},
+                   {"AGENTS.md": [], "sub/AGENTS.md": []}, imports=None)
+    assert graph.file_edges() == {}
+    assert graph.held({"AGENTS.md": "loaded", "sub/AGENTS.md": "not_loaded"}, "other", None) == set()
+
+
+def test_held_stops_at_the_profile_import_depth(tmp_path):
+    chain = {"CLAUDE.md": "@c1.md\n", **{f"c{i}.md": f"@c{i + 1}.md\n" for i in range(1, 5)}, "c5.md": "end\n"}
+    graph = _graph(tmp_path, chain, {f: [] for f in chain}, depth=4)
+    classes = {**dict.fromkeys(chain, "not_loaded"), "CLAUDE.md": "loaded"}
+    assert graph.held(classes, "sub", None) == {"c1.md", "c2.md", "c3.md", "c4.md"}  # c5 is a fifth hop
+    unlimited = _graph(tmp_path / "u", chain, {f: [] for f in chain})
+    assert unlimited.held(classes, "sub", None) == {f"c{i}.md" for i in range(1, 6)}
+    # a measured file in the chain keeps its class and still counts its hop
+    assert graph.held({**classes, "c2.md": "loaded"}, "sub", None) == {"c1.md", "c3.md", "c4.md"}
+
+
+def test_held_resolves_an_import_from_the_link_the_harness_read(tmp_path):
+    files = {"docs/shared.md": "@AGENTS.md\n", "AGENTS.md": "root\n", "docs/AGENTS.md": "docs\n"}
+    graph = _graph(tmp_path, files, {"docs/shared.md": ["CLAUDE.md"], "AGENTS.md": [], "docs/AGENTS.md": []})
+    classes = {"docs/shared.md": "loaded", "AGENTS.md": "not_loaded", "docs/AGENTS.md": "not_loaded"}
+    # read as the root CLAUDE.md, @AGENTS.md is the root AGENTS.md; docs/AGENTS.md is no import of that route
+    assert graph.held(classes, ".github", None) == {"AGENTS.md"}
+    # in docs/ too only the root link is a guidance file that loads by itself: docs/AGENTS.md is never its import
+    assert graph.held(classes, "docs", None) == {"AGENTS.md"}
 
 
 def test_a_version_missing_from_the_trace_keeps_the_version_command_answer(tmp_path, monkeypatch):
@@ -359,3 +388,135 @@ def test_a_saved_matrix_cell_that_is_not_a_string_is_named_not_raised():
     problem = saved_matrix_problem({"summary": {"matrix": {"CLAUDE.md": {"cwd=.": ["held"]}}}})
     assert problem == "summary.matrix['CLAUDE.md']['cwd=.'] is ['held'], not a reach class"
     assert saved_matrix_problem({"summary": {"matrix": {"CLAUDE.md": {"cwd=.": "held"}}}}) is None
+
+
+def test_held_is_decided_per_rep_before_the_vote(tmp_path, monkeypatch):
+    from dokimi.repos.reach import token
+    claude = [token("s", "CLAUDE.md", p) for p in ("head", "tail")]
+    script = tmp_path / "script.json"
+    # cwd=. three times, then cwd=.github: CLAUDE.md not reported, reported, half reported; AGENTS.md never
+    script.write_text(json.dumps(["NONE"] * 3 + ["NONE", "\n".join(claude), claude[0]]), encoding="utf-8")
+    monkeypatch.setenv("FAKE_SCRIPT", str(script))
+    payload = _reach(tmp_path, monkeypatch, reps=3)
+    cell = _cell(payload, "AGENTS.md", "cwd=.github")
+    assert cell["reps"] == ["not_loaded", "held", "held"]
+    assert cell["class"] == "held" and cell["agreement"] == 0.6667
+    assert "split: AGENTS.md in cwd=.github: held by 67% of not_loaded, held, held" in format_matrix(payload)
+    validate_artifact("guidance_reach", {"schema_version": "guidance_reach.v1", **payload})
+
+
+def test_surprises_judge_a_link_by_its_own_folder_and_nested_memory_by_its_parent():
+    from types import SimpleNamespace as S
+
+    from dokimi.repos.reach_reps import surprises
+
+    plan = [S(id="cwd=.", cwd="", read=None), S(id="cwd=sub", cwd="sub", read=None)]
+
+    def rec(f, s, c):
+        return {"file": f, "scenario": s, "class": c}
+    records = [rec(".agents/CLAUDE.md", "cwd=.", "loaded"),  # loaded through its root link .claude/CLAUDE.md
+               rec("docs/shared.md", "cwd=.", "loaded"),  # through the root link CLAUDE.md, no guidance name itself
+               rec("sub/.claude/CLAUDE.md", "cwd=sub", "loaded"),  # project memory of sub
+               rec("other/.claude/CLAUDE.md", "cwd=sub", "loaded"),  # project memory of another folder
+               rec("lib/notes.md", "cwd=.", "loaded")]
+    aliases = {".agents/CLAUDE.md": (".claude/CLAUDE.md",), "docs/shared.md": ("CLAUDE.md",),
+               "lib/notes.md": ("lib/CLAUDE.md",)}  # a nested link: lib is no ancestor of the root
+    assert surprises(records, plan, ("CLAUDE.md",), {}, aliases) == {("other/.claude/CLAUDE.md", "cwd=sub"),
+                                                                      ("lib/notes.md", "cwd=.")}
+
+
+def test_a_truncated_cell_of_a_file_past_the_declared_size_limit_is_no_surprise(tmp_path):
+    from types import SimpleNamespace as S
+
+    from dokimi.repos.reach_reps import capped as capped_files, surprises
+
+    for name, size in (("AGENTS.md", 40_000), ("sub/AGENTS.md", 100)):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text("x" * size, encoding="utf-8")
+    paths = ["AGENTS.md", "sub/AGENTS.md"]
+    assert load_profile("codex").guidance_max_bytes == 32768
+    capped = capped_files(load_profile("codex").guidance_max_bytes, tmp_path, paths)
+    assert capped == {"AGENTS.md"}
+    assert capped_files(load_profile("claude-code").guidance_max_bytes, tmp_path, paths) == set()
+    records = [{"file": f, "scenario": "cwd=.", "class": "truncated"} for f in ("AGENTS.md", "sub/AGENTS.md")]
+    assert surprises(records, [S(id="cwd=.", cwd="", read=None)], ("AGENTS.md",), {}, {}, capped) == \
+        {("sub/AGENTS.md", "cwd=.")}
+
+
+def test_codex_confirms_a_nested_load_that_only_an_at_reference_names(tmp_path, monkeypatch):
+    """Codex declares no import syntax: an @ line in the root AGENTS.md does not explain a nested AGENTS.md."""
+    from types import SimpleNamespace as S
+
+    from dokimi.repos.reach_reps import surprises
+
+    graph = _graph(tmp_path, {"AGENTS.md": "@sub/AGENTS.md\n", "sub/AGENTS.md": "x\n"},
+                   {"AGENTS.md": [], "sub/AGENTS.md": []}, imports=None)
+    records = [{"file": f, "scenario": "cwd=.", "class": "loaded"} for f in ("AGENTS.md", "sub/AGENTS.md")]
+    assert surprises(records, [S(id="cwd=.", cwd="", read=None)], ("AGENTS.md",), graph.file_edges()) == \
+        {("sub/AGENTS.md", "cwd=.")}
+
+
+def test_the_approval_merges_into_a_profile_config_file_of_the_same_name(tmp_path):
+    from dataclasses import replace
+
+    from dokimi.repos.reach_held import write_approval
+    profile = load_profile(_profile(tmp_path))
+    cfg = tmp_path / "cfg"
+    cfg.mkdir()
+    ws = (tmp_path / "ws").as_posix()
+    (cfg / ".claude.json").write_text(json.dumps({"theme": "dark", "projects": {ws: {"keep": 1}}}), encoding="utf-8")
+    write_approval(profile, cfg, tmp_path / "ws", "")
+    written = json.loads((cfg / ".claude.json").read_text())
+    assert written == {"theme": "dark", "projects": {ws: {"keep": 1, **dict.fromkeys(GATE["flags"], True)}}}
+    (cfg / ".claude.json").write_text("[1]", encoding="utf-8")
+    with pytest.raises(ApprovalError, match="not an object"):
+        write_approval(replace(profile), cfg, tmp_path / "ws", "")
+
+
+@pytest.mark.parametrize("name", ["../ws/CLAUDE.md", "C:\\temp\\approval.json", "/abs.json", "a/./b.json", "sub/"])
+def test_an_approval_file_outside_the_config_dir_is_refused(tmp_path, name):
+    from dokimi.repos.harness_profile import ProfileError
+    raw = yaml.safe_load(_profile(tmp_path).read_text())
+    raw["external_import_approval"] = {**GATE, "file": name}
+    (tmp_path / "bad.yaml").write_text(yaml.safe_dump(raw), encoding="utf-8")
+    with pytest.raises(ProfileError):
+        load_profile(tmp_path / "bad.yaml")
+
+
+def test_the_run_keeps_a_profile_config_file_that_is_also_the_approval_file(tmp_path, monkeypatch):
+    raw = yaml.safe_load(_profile(tmp_path).read_text())
+    raw["config_files"] = {".claude.json": json.dumps({"theme": "dark"})}
+    (tmp_path / "with-config.yaml").write_text(yaml.safe_dump(raw), encoding="utf-8")
+    payload = _reach(tmp_path, monkeypatch, profile=tmp_path / "with-config.yaml", approve_external_imports=True,
+                     keep=True)
+    written = json.loads((Path(payload["workspace"]).parent / "cfg-1" / ".claude.json").read_text())
+    assert written["theme"] == "dark" and written["projects"]
+    assert _cell(payload, "AGENTS.md", "cwd=.github")["class"] == "loaded"
+
+
+def test_the_matrix_names_errored_reps_and_a_split_saved_without_its_reps():
+    payload = {"harness": {"name": "h", "version": "1"}, "model": "m", "reps": 2,
+               "summary": {"cost_usd": 0, "matrix": {"A.md": {"s": "loaded"}}}, "files": [{"path": "A.md"}],
+               "scenarios": [{"id": "s", "error": None, "prose": 9, "reps": [{"error": "exit 5"}, {"error": None}]}],
+               "records": [{"file": "A.md", "scenario": "s", "class": "loaded", "agreement": 0.5}]}
+    text = format_matrix(payload)
+    assert "error in s rep 1/2: exit 5" in text and "rep 2/2" not in text
+    assert "split: A.md in s: loaded by 50% of reps not saved" in text
+    assert "warning: s answered with 9 words" in text  # one word past PROSE_LIMIT
+    payload["scenarios"][0]["prose"] = 8
+    assert "warning" not in format_matrix(payload)
+
+
+def test_a_receipt_names_a_held_file(tmp_path):
+    from dokimi.repos.receipt import _run_unknowns
+    from types import SimpleNamespace as S
+    run = S(records={("AGENTS.md", "s"): {"class": "held"}}, row={"id": "s"})
+    lines = _run_unknowns({"id": "s", "error": None}, [{"path": "AGENTS.md"}], run)
+    assert lines == ["AGENTS.md: an external import the harness holds until its one-time approval; not measured "
+                     "(--approve-external-imports)"]
+
+
+def test_the_dry_run_counts_the_calls_of_the_reps(tmp_path, monkeypatch):
+    plan = _reach(tmp_path, monkeypatch, reps=3, confirm_surprises=True, dry_run=True)
+    assert plan["reps"] == 3 and plan["calls"] == 3 * len(plan["runs"]) == 6
+    assert plan["confirm_surprises"] == 2 and plan["max_calls"] == 10

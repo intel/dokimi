@@ -9,6 +9,7 @@
     "schema_version": {"const": "guidance_reach.v1"},
     "run_id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}(?![\\s\\S])", "description": "The envelope: the id of the run that saved this file (dokimi.artifacts.run_id). Absent from files saved before the envelope."},
     "dokimi_version": {"type": "string", "minLength": 1, "description": "The envelope: the dokimi version that saved this file. Absent from files saved before the envelope."},
+    "dokimi_commit": {"type": ["string", "null"], "pattern": "^[0-9a-f]{40}(?![\\s\\S])", "description": "The envelope: the commit of the dokimi that saved this file (the PEP 610 record of a VCS install, else the HEAD of a source checkout); null when none is known, as for an install from an index. Absent from files saved before the envelope."},
     "generated_at": {"type": "string"},
     "repo": {
       "type": "object",
@@ -27,7 +28,8 @@
         "name": {"type": "string"},
         "version": {"type": "string"},
         "profile": {"type": "string"},
-        "declared": {"type": "object"}
+        "declared": {"type": "object"},
+        "isolation": {"type": "object", "description": "What of the operator's own the run carried: login isolated, or carried (--carry-login) with no settings", "required": ["login"], "properties": {"login": {"enum": ["isolated", "carried"]}, "note": {"type": "string"}, "files": {"type": "array", "items": {"type": "string"}}, "env": {"type": "array", "items": {"type": "string"}}}}
       }
     },
     "model": {"type": "string"},
@@ -118,7 +120,7 @@
           "tail": {"type": "boolean"},
           "read_by_tool": {"type": "boolean"},
           "class": {"enum": ["loaded", "truncated", "fetched", "held", "not_loaded", "error"]},
-          "reps": {"type": "array", "minItems": 2, "items": {"enum": ["loaded", "truncated", "fetched", "not_loaded", "error"]}, "description": "With --reps N > 1: each rep's class, in run order; `class` is their majority (errored reps do not vote; a tie goes to the class seen first)."},
+          "reps": {"type": "array", "minItems": 2, "items": {"enum": ["loaded", "truncated", "fetched", "held", "not_loaded", "error"]}, "description": "With --reps N > 1: each rep's class, in run order (held decided per rep, before the vote); `class` is their majority (errored reps do not vote; a tie goes to the class seen first)."},
           "confirmed": {"const": true, "description": "--confirm-surprises: the cell contradicted the profile's declared rules, so its scenario ran again and `class` is voted over every rep."},
           "agreement": {"type": "number", "minimum": 0, "maximum": 1, "description": "With --reps N > 1: the share of usable reps that gave `class` (0 when every rep errored)."}
         }
@@ -127,6 +129,21 @@
     "reps": {"type": "integer", "minimum": 2, "description": "--reps N > 1: every scenario ran N times. Absent: once."},
     "confirm_surprises": {"type": "integer", "minimum": 1, "description": "--confirm-surprises: the extra runs of a scenario that held a surprising cell."},
     "external_imports_approved": {"type": "boolean", "description": "For a profile with `external_import_approval`: whether each scenario's config dir pre-approved external imports (--approve-external-imports). Absent for a profile without the gate."},
+    "findings": {
+      "type": "array",
+      "description": "Each probed file set against the profile's declared loading rules (repo budget's start-up rules): as_declared (loaded where expected, or not loaded where turned off), missing (expected, not loaded), unexpected (loaded where turned off or not expected), with the scenarios it was seen in, budget's when, and a fix hint for a known pattern. Only cells whose expected state is known.",
+      "items": {
+        "type": "object",
+        "required": ["kind", "file", "scenarios"],
+        "properties": {
+          "kind": {"type": "string", "enum": ["as_declared", "missing", "unexpected"]},
+          "file": {"type": "string"},
+          "scenarios": {"type": "array", "items": {"type": "string"}},
+          "when": {"type": "string"},
+          "hint": {"type": "string"}
+        }
+      }
+    },
     "summary": {
       "type": "object",
       "required": ["cost_usd", "by_class"],

@@ -30,6 +30,7 @@ cannot pass silently.
 from __future__ import annotations
 
 import ast
+import gc
 from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
@@ -37,7 +38,7 @@ from typing import Iterable, Mapping
 
 import pytest
 
-from tests.exit_site_scan import EXIT_HELPER, exit_sites
+from tests.exit_site_scan import EXIT_HELPER, exit_sites, may_end_process
 
 PROJECT = Path(__file__).resolve().parents[1]
 PACKAGE = "dokimi"
@@ -55,7 +56,7 @@ LAYERS: tuple[tuple[str, tuple[str, ...]], ...] = (
         "dokimi.datasets_export", "dokimi.eval_coverage", "dokimi.explore", "dokimi.external", "dokimi.harnesses",
         "dokimi.memory",
         "dokimi.novelty", "dokimi.opportunities", "dokimi.orchestrator", "dokimi.report", "dokimi.repos",
-        "dokimi.runner", "dokimi.runs", "dokimi.schema_check", "dokimi.schema_compat",
+        "dokimi.runner", "dokimi.runs", "dokimi.schema_check", "dokimi.schema_compat", "dokimi.scorecard",
         "dokimi.skill_coverage",
         "dokimi.subjects", "dokimi.task_formats", "dokimi.tool_preference",
     )),
@@ -80,10 +81,11 @@ LAYERS: tuple[tuple[str, tuple[str, ...]], ...] = (
         "dokimi.intents", "dokimi.judged", "dokimi.llm", "dokimi.llm_cli", "dokimi.llm_json",
         "dokimi.llm_providers", "dokimi.llm_sampling", "dokimi.llm_turn",
         "dokimi.llm_pricing", "dokimi.measure", "dokimi.process", "dokimi.process_hooks", "dokimi.process_io",
-        "dokimi.atomic_write", "dokimi.provenance", "dokimi.records", "dokimi.registry", "dokimi.utils", "dokimi.write_probe",
-        "dokimi.yaml_unique", "dokimi.pattern_glob",
-        "dokimi.judge_rule", "dokimi.spend", "dokimi.text_spans",
-        "dokimi.code_spans",
+        "dokimi.atomic_write", "dokimi.digest", "dokimi.files", "dokimi.frontmatter", "dokimi.model_names",
+        "dokimi.provenance", "dokimi.records", "dokimi.registry", "dokimi.utils", "dokimi.write_probe",
+        "dokimi.yaml_unique", "dokimi.pattern_glob", "dokimi.brace_alternatives", "dokimi.user_regex",
+        "dokimi.judge_rule", "dokimi.spend", "dokimi.spend_preview", "dokimi.text_spans",
+        "dokimi.code_spans", "dokimi.dokimi_commit",
         # Token/cost record the LLM chokepoint fills; it lives under metrics/ but
         # depends on nothing and is read by every LLM caller.
         "dokimi.metrics.usage",
@@ -430,35 +432,15 @@ def spawn_problems(imports: Imports, baseline: Mapping[str, tuple[int, str]],
 EXIT_BASELINE: dict[str, tuple[int, str]] = {}
 
 
-def _may_end_process(tree: ast.Module) -> bool:
-    """Whether any name in ``tree`` contains ``exit`` or ``quit``, in any case.
-
-    Every exit site names ``exit``, ``quit``, ``_exit``, ``usage_exit`` or ``SystemExit``, directly or in
-    the import or assignment that aliases it, so a module without such a name has none and is not scanned.
-    """
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Name):
-            name = node.id
-        elif isinstance(node, ast.Attribute):
-            name = node.attr
-        elif isinstance(node, ast.alias):
-            name = node.name
-        else:
-            continue
-        if "exit" in name.lower() or "quit" in name.lower():
-            return True
-    return False
-
-
 def exit_problems(imports: Imports, baseline: Mapping[str, tuple[int, str]],
                   helper: str = EXIT_HELPER) -> list[str]:
-    counts = {m: exit_sites(t) if _may_end_process(t) else [] for m, t in imports.trees.items()
+    counts = {m: exit_sites(t) if may_end_process(t) else [] for m, t in imports.trees.items()
               if layer_of(m) != "frontend" and m != helper}
     problems = []
     for mod, lines in sorted(counts.items()):
         allowed = baseline.get(mod, (0, ""))[0]
         if len(lines) > allowed:
-            problems.append(f"{mod} ends the process at lines {lines}; raise InputError (dokimi.utils) "
+            problems.append(f"{mod} ends the process at lines {lines}; raise InputError (dokimi.files) "
                             "and let cli.main exit 2")
     for mod, (allowed, _) in sorted(baseline.items()):
         now = len(counts.get(mod, []))
@@ -471,8 +453,43 @@ def exit_problems(imports: Imports, baseline: Mapping[str, tuple[int, str]],
 
 
 @pytest.fixture(scope="module")
-def imports() -> Imports:
-    return build_imports(PROJECT)
+def imports() -> Iterable[Imports]:
+    # The ~540 trees, built and then frozen with the collector off, are not walked
+    # again by each later gen-2 collection of the worker (#1596 F).
+    gc.disable()
+    try:
+        built = build_imports(PROJECT)
+        gc.freeze()
+    finally:
+        gc.enable()
+    try:
+        yield built
+    finally:
+        gc.unfreeze()
+
+
+def test_legacy_utils_exports_still_resolve():
+    from dokimi import digest, files, frontmatter, model_names, records, utils
+
+    modules = {
+        digest: ("GitDigestTree", "digest_text", "file_contents", "file_digest", "git_tree", "key_bytes", "link_text",
+                 "tree_digest"),
+        files: ("InputError", "is_symlink_loop", "read_json_input", "read_json_input_bytes", "refuse_device",
+                "retry_writable"),
+        frontmatter: ("describe_yaml_error", "parse_frontmatter", "parse_frontmatter_strict"),
+        model_names: ("check_bedrock_model", "model_identity", "same_evaluator", "same_model",
+                      "warn_judge_independence", "warn_recorded_self_judge"),
+        records: ("question_id",),
+    }
+    assert set(utils.__all__) == {name for names in modules.values() for name in names}
+    for module, names in modules.items():
+        for name in names:
+            assert getattr(utils, name) is getattr(module, name)
+
+
+def test_package_uses_the_new_modules(imports):
+    users = sorted(module for module, deps in imports.edges.items() if "dokimi.utils" in deps)
+    assert not users, f"{users} import dokimi.utils; import the names from their defining modules"
 
 
 def test_every_module_is_in_a_layer(imports):

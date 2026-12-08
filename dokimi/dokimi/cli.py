@@ -32,6 +32,7 @@ from dokimi.commands import (
     orchestrate,
     personas,
     questions,
+    release_check,
     repo,
     report,
     run,
@@ -45,7 +46,7 @@ from dokimi import __version__, cli_routes, llm_cli, process
 from dokimi.cli_types import positive_int
 from dokimi.console import tolerate_console_encoding
 from dokimi.defaults import JUDGE_MODEL_FOR_PROVIDER
-from dokimi.exit_codes import EXIT_INFRA
+from dokimi.exit_codes import EXIT_INFRA, EXIT_USAGE
 from dokimi.judge_rule import JudgeIsAnswerer, apply_default_judge, follow_answerer_cli, refuse_judge_model
 
 
@@ -160,7 +161,7 @@ def _moved_exit(parser: argparse.ArgumentParser, argv: list[str], text: str) -> 
     if leaf is not None and leaf._defaults.get("emits_cli_output") and _json_requested(leaf, argv):
         cli_output.emit(cli_output.error_document(_leaf_kind(leaf), "moved", text, reason=text,
                                                   run_id=cli_output.current_run_id()))
-    parser.exit(2, text + "\n")
+    parser.exit(EXIT_USAGE, text + "\n")
 
 
 def _move_option(leaf: argparse.ArgumentParser, name: str) -> argparse.Action | None:
@@ -273,6 +274,8 @@ class _LeafParser(argparse.ArgumentParser):
         # For the root, which reports extras before the leaf name; a group parser keeps its leaf's, the innermost.
         if not hasattr(ns, "_help_argv"):
             ns._help_argv = [*self.prog.split(), "--help"]
+        if not hasattr(ns, "_leaf_help_argv"):  # kept on the namespace: an input error's document names it in next
+            ns._leaf_help_argv = [*self.prog.split(), "--help"]
         # argparse reports these on the root parser, which knows no leaf: the document comes from here.
         if extras and self._defaults.get("emits_cli_output") and self._json_argv:
             self._print_usage_document(f"unrecognized arguments: {' '.join(extras)}")
@@ -304,6 +307,7 @@ def build_parser() -> argparse.ArgumentParser:
     catalog.register(sub, positive_int, eval_sub)  # catalog; eval triggers generate; catalog intents
     explore.register(sub, positive_int)         # explore (ExploreBench)
     skill.register(sub, positive_int)           # skill: novelty, shorten (#94 M2)
+    release_check.register(sub)
     repo.register(sub, positive_int, eval_sub)  # repo; eval check
     tools.register(sub, positive_int)           # tools (tool-choice probes)
     memory.register(sub, positive_int)          # memory: lint (#728)
@@ -430,8 +434,11 @@ def _exit_with_document(args: argparse.Namespace, code: str, message: str) -> No
     from dokimi import cli_output
 
     kind = getattr(args, "cli_kind", args.cmd)  # a group leaf names itself, e.g. "runs list"
-    cli_output.emit(cli_output.error_document(kind, code, message, run_id=cli_output.current_run_id(),
-                                              reason=message))
+    doc = cli_output.error_document(kind, code, message, run_id=cli_output.current_run_id(), reason=message)
+    help_argv = getattr(args, "_leaf_help_argv", None)
+    if code == "input" and help_argv:  # the default (#94 F2): the free --help of this leaf names what it accepts
+        doc["next"] = [cli_output.free_step(help_argv, "Show the arguments and inputs this command accepts.")]
+    cli_output.emit(doc)
     sys.exit(cli_output.EXIT_OF_ERROR[code])
 
 
@@ -459,7 +466,7 @@ def main() -> None:
     tolerate_console_encoding()
     from dokimi import cli_output
     from dokimi.artifacts import run_id
-    from dokimi.utils import InputError
+    from dokimi.files import InputError
 
     cli_output.reset()  # before the parse: a usage error prints its document from there
     args = parse_args()
@@ -468,12 +475,12 @@ def main() -> None:
         run_id()  # a malformed DOKIMI_RUN_ID stops here, not at the first save after paid calls
         args.func(args)
     except (InputError, llm_cli.SamplingError) as exc:  # bad input, not a bug: no traceback
-        if _emits_cli_output(args):
+        if _emits_cli_output(args) and not cli_output.printed():  # a leaf that printed its own document keeps it
             _exit_with_document(args, "input", str(exc) or type(exc).__name__)
         print(f"Error: {exc}", file=sys.stderr)
         # 2 is the one code for bad input: 1 is the verdict of `eval judge validate` and of the
         # --strict gates, and a malformed file must not read as a failed gate.
-        sys.exit(2)
+        sys.exit(EXIT_USAGE)
     except Exception as exc:  # noqa: BLE001 - printed with its traceback, exit 5
         # A crash is an infra failure, exit 5 for every command (§2.6): it never reads as a failed verdict.
         traceback.print_exc()

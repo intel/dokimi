@@ -18,7 +18,7 @@ from pathlib import Path
 from dokimi import cli_flags, llms_txt, opportunities
 from dokimi.artifacts import schema_errors
 from dokimi.commands._output import write_report_text
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 
 def _looks_like_json(path: str, text: str) -> bool:
@@ -32,7 +32,7 @@ def _looks_like_json(path: str, text: str) -> bool:
 
 def _check_json_unicode(path: str, data: object) -> None:
     try:
-        json.dumps(data, ensure_ascii=False).encode("utf-8")
+        json.dumps(data, ensure_ascii=False).encode("utf-8", errors="strict")
     except UnicodeEncodeError as exc:
         raise InputError(f"{path}: JSON contains an unpaired Unicode surrogate") from exc
 
@@ -52,7 +52,7 @@ def _read(path: str, repository: str | None) -> tuple[str, list[opportunities.Op
         raise InputError(f"{path}: {e}") from e
     try:
         data = json.loads(text)
-    except ValueError as e:
+    except (ValueError, RecursionError) as e:  # RecursionError: nested too deeply to parse
         if _looks_like_json(path, text):
             raise InputError(f"{path}: not valid JSON ({e})") from e
         return "llms_txt", opportunities.from_llms_txt(llms_txt.check(text), target=path)

@@ -8,7 +8,8 @@ from __future__ import annotations
 import argparse
 import sys
 
-from dokimi.utils import InputError
+from dokimi.exit_codes import EXIT_FAILURE
+from dokimi.files import InputError
 
 
 def cmd_memory_lint(args: argparse.Namespace) -> None:
@@ -29,7 +30,7 @@ def cmd_memory_lint(args: argparse.Namespace) -> None:
     else:
         print(render_text(doc))
     if bad:
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
 
 
 def register(sub, positive_int) -> None:

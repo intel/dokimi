@@ -9,7 +9,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 
 def warn_unread(spans: list, consequence: str) -> None:
@@ -28,7 +28,16 @@ def warn_unread(spans: list, consequence: str) -> None:
 
 def _capped_sample(saved: dict) -> str | None:
     """How an ``atoms.json`` that predates ``sampled_atom_ids`` holds only its probed atoms:
-    ``"holds"``, ``"may hold"`` (the cap may not have cut any), or ``None``."""
+    ``"holds"``, ``"may hold"`` (the cap may not have cut any), or ``None``.
+
+    Such a file holds only the atoms its run probed. A spread cap (#293) recorded
+    ``extraction.sampled``; a document-order cap before it recorded ``cap`` and an
+    ``extraction.reached`` object, which it wrote only when the cap bound. Even a reach at the
+    input's last span (``report.reach_is_end``) may have cut that reply's later atoms, so it
+    counts too, and so does a file from before ``reached`` (#299) with ``cap`` set and at least
+    ``cap`` atoms, whose cap may have bound. A file this version wrote has the key, ``null``
+    when its cap kept every atom.
+    """
     if "sampled_atom_ids" in saved:
         return None
     extraction = saved.get("extraction") or {}  # an object or absent: the loader checked
@@ -43,20 +52,6 @@ def _capped_sample(saved: dict) -> str | None:
     # Before `reached` (#299) a document-order cap stopped at exactly `cap` atoms.
     return "may hold" if "reached" not in extraction and len(saved.get("atoms") or []) >= cap \
         else None
-
-
-def holds_only_a_capped_sample(saved: dict) -> bool:
-    """Whether ``atoms.json`` predates ``sampled_atom_ids`` and its cap may have left atoms out.
-
-    Such a file holds only the atoms its run probed. A spread cap (#293) recorded
-    ``extraction.sampled``; a document-order cap before it recorded ``cap`` and an
-    ``extraction.reached`` object, which it wrote only when the cap bound. Even a reach at the
-    input's last span (``report.reach_is_end``) may have cut that reply's later atoms, so it
-    counts too, and so does a file from before ``reached`` (#299) with ``cap`` set and at least
-    ``cap`` atoms, whose cap may have bound. A file this version wrote has the key, ``null``
-    when its cap kept every atom.
-    """
-    return _capped_sample(saved) is not None
 
 
 def warn_capped_sample(saved: dict, path) -> None:
@@ -149,7 +144,8 @@ def _verdicts_hint(oracle, cache_dir, stop) -> str:
     stored = max(0, oracle.escalations - oracle.errors - 1)
     dropped = stop.reply is not None
     rerun = ("no --max-usd" if stop.reason == "no_price" else
-             "the error fixed" if stop.reason == "permanent_error" else "a higher --max-usd")
+             "the error fixed" if stop.reason == "permanent_error" else
+             "a higher --max-calls" if stop.reason == "call_cap" else "a higher --max-usd")
     tail = "; the call with no price was paid for and its verdict was not stored" if dropped else ""
     if cache_dir and stored:
         return (f"the retention verdicts adjudicated before the stop ({stored}) are stored in "
@@ -203,7 +199,7 @@ def score_candidates(args: argparse.Namespace, spans: list, atoms: list, scored:
 def warn_answer_key(saved: dict, answerer, judge) -> None:
     """Warn when the saved answer key was written by the model under measurement, or by the judge's model or family."""
     from dokimi.novelty.client import _REMEDY_PROBE, warn_extractor_judge
-    from dokimi.utils import same_model
+    from dokimi.model_names import same_model
 
     extractor = saved.get("extractor")
     if not isinstance(extractor, str):

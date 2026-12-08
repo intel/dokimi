@@ -7,19 +7,22 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import shlex
 import shutil
 import time
 from dataclasses import dataclass, field
+from os.path import normcase
 from pathlib import Path
 from typing import Any
 
 from dokimi import process
-from dokimi.utils import retry_writable
+from dokimi.files import retry_writable
 
 from .models import HarnessResult, OperationRecord
 from .operations import load_operations
 from .harbor_export import harbor_view
+from .rollouts import cannot_list, harbor_results
 from .tasks import TaskSpec, harbor_task_problem
 from .verifier_reward import _parse_reward_text, primary_reward, reward_in_file
 
@@ -154,19 +157,14 @@ class CommandHarness:
                     given_dir / Path(harbor_metrics["result_json"]).relative_to(output_dir))
             passed = reward is not None and reward >= 1.0
         else:
-            # A printed reward is no verdict from a command that never ran or was killed.
-            printed = (stdout, stderr) if not _never_finished(returncode) else ("", "")
-            reward = _find_reward(output_dir, *printed)
-            if reward is None:
-                reward = _exit_code_reward(returncode, output_dir)
-                harbor_metrics = _no_verdict(reward, returncode, output_dir)
+            reward, harbor_metrics = _command_verdict(output_dir, returncode, stdout, stderr)
             passed = reward is not None and reward >= 1.0
 
         metrics: dict[str, Any] = {
             "dry_run": False,
             "timeout_sec": timeout,
-            "stdout_bytes": len(stdout.encode("utf-8")),
-            "stderr_bytes": len(stderr.encode("utf-8")),
+            "stdout_bytes": len(stdout.encode("utf-8", errors="replace")),
+            "stderr_bytes": len(stderr.encode("utf-8", errors="replace")),
         }
         metrics.update(harbor_metrics)
         if timed_out:
@@ -255,11 +253,13 @@ def read_harbor_job(jobs_dir: Path | None, returncode: int) -> tuple[float | Non
     """
     if jobs_dir is None:
         return None, {"error": "harbor: no output dir, so no Harbor result.json to read"}
-    trials = sorted(jobs_dir.glob("*/*/result.json"))
+    try:
+        trials, has_job_result = harbor_results(jobs_dir)
+    except OSError as exc:  # not "no result.json": the jobs could not be looked through
+        return None, {"n_trials": 0, "error": f"harbor: {cannot_list(exc, jobs_dir)}"}
     metrics: dict[str, Any] = {"n_trials": len(trials)}
     if not trials:
-        found = "a job result.json but no trial result.json" if any(jobs_dir.glob("*/result.json")) \
-            else "no Harbor result.json"
+        found = "a job result.json but no trial result.json" if has_job_result else "no Harbor result.json"
         metrics["error"] = f"harbor: {found} (exit {returncode})"
         return None, metrics
     if len(trials) > 1:
@@ -472,22 +472,61 @@ def _no_verdict(reward: float | None, returncode: int, output_dir: Path | None) 
     return {"solver_error": f"no verdict: exit {returncode}{no_reward}"}
 
 
+class _UnreadableReward(Exception):
+    """A reward file that is listed but cannot be read, not one that cannot be listed."""
+
+
+def _command_verdict(output_dir: Path | None, returncode: int, stdout: str, stderr: str) -> tuple[float | None, dict[str, Any]]:
+    """``(reward, metrics)`` of a command cell. A directory of the output dir that cannot be listed is no verdict
+    that names it: a reward file in it would be missed, and the exit code read as the reward."""
+    # A printed reward is no verdict from a command that never ran or was killed.
+    printed = (stdout, stderr) if not _never_finished(returncode) else ("", "")
+    try:
+        reward = _find_reward(output_dir, *printed)
+        if reward is None:
+            reward = _exit_code_reward(returncode, output_dir)
+            return reward, _no_verdict(reward, returncode, output_dir)
+    except _UnreadableReward as exc:
+        return None, {"solver_error": f"no verdict: {exc}"}
+    except OSError as exc:
+        return None, {"solver_error": f"no verdict: {cannot_list(exc, output_dir)}"}
+    return reward, {}
+
+
+def _reward_files(output_dir: Path) -> list[Path]:
+    """The ``reward.txt`` files under ``output_dir``, then its ``reward.json`` files, each sorted: what ``rglob`` finds
+    (names compared as the platform's file system does, so ``REWARD.TXT`` counts on Windows), except that a
+    directory that cannot be listed, or sit behind one that cannot be searched, raises its OSError, and so does one
+    that vanishes mid-walk (an absent ``output_dir``, or one that is no directory, has no reward files)."""
+    from dokimi.digest_entries import listed_entries
+
+    try:
+        entries = listed_entries(output_dir)
+    except (FileNotFoundError, NotADirectoryError) as exc:
+        if os.fspath(exc.filename) != os.fspath(output_dir):
+            raise  # a directory under it went away mid-walk: the walk is incomplete, not the output dir absent
+        entries = []
+    return [path for name in ("reward.txt", "reward.json") for path in sorted(e for e in entries if normcase(e.name) == name)]
+
+
 def _has_reward_file(output_dir: Path | None) -> bool:
     if not output_dir:
         return False
-    return any(next(output_dir.rglob(name), None) for name in ("reward.txt", "reward.json"))
+    return bool(_reward_files(output_dir))
 
 
 def _find_reward(output_dir: Path | None, stdout: str, stderr: str) -> float | None:
     if output_dir:
-        candidates = sorted(output_dir.rglob("reward.txt")) + sorted(
-            output_dir.rglob("reward.json")
-        )
+        candidates = _reward_files(output_dir)
         for path in candidates:
             if not path.is_file():  # a directory of that name holds no reward, like an empty file
                 continue
             try:
-                return reward_in_file(path.name, path.read_bytes())
+                data = path.read_bytes()
+            except OSError as exc:
+                raise _UnreadableReward(f"cannot read {path}: {exc.strerror or exc}") from exc
+            try:
+                return reward_in_file(normcase(path.name), data)
             except ValueError:  # no reward in this one: the next file may have it
                 continue
         if candidates:

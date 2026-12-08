@@ -7,8 +7,9 @@ A pointer is a file under ``<runs root>/.baselines/`` that holds one line, the `
 points to. The file is named by the baseline (``/`` is stored as ``%2F``, so ``skill/a@main``
 is one file) and replaced in one step (:func:`dokimi.atomic_write.write_text_atomic`). Saving
 and removing hold ``.baselines/.lock``, so ``--expect-previous`` is a compare-and-swap: of two
-saves that expect the same run, one wins and the other finds the pointer moved. Nothing here
-prints or exits.
+saves that expect the same run, one wins and the other finds the pointer moved. The commands
+docs/runs.md lists read a baseline file or ``baseline:NAME`` (:func:`resolve_ref`). Nothing
+here prints or exits.
 """
 
 from __future__ import annotations
@@ -26,10 +27,21 @@ from pathlib import Path
 
 from dokimi.artifacts import is_run_id
 from dokimi.atomic_write import write_text_atomic
-from dokimi.runs.scan import BASELINE_POINTERS, Unreadable, is_link, plain, read_error_reason, scan
-from dokimi.utils import InputError
+from dokimi.files import InputError
+from dokimi.runs.scan import (
+    BASELINE_POINTERS,
+    ScanResult,
+    Unreadable,
+    existing_root,
+    is_link,
+    plain,
+    read_error_reason,
+    scan,
+)
 
 LOCK = ".lock"
+#: What makes a ``--baseline`` value a baseline's name, not a path (#94 §2.3: ``compare RUN baseline:NAME``).
+REF_PREFIX = "baseline:"
 _SEGMENT = r"[A-Za-z0-9][A-Za-z0-9._@-]*"
 _NAME = re.compile(rf"{_SEGMENT}(?:/{_SEGMENT})*")
 #: The run id's limit; with at most 63 ``/`` stored as ``%2F`` the file name stays under 255 bytes.
@@ -347,11 +359,15 @@ def _artifacts_of(root: Path, run_id: str) -> int:
     found = sum(1 for a in result.artifacts if a.run_id == run_id)
     if found:
         return found
-    unread = len(result.unreadable)
-    note = (f"; {unread} {'entry' if unread == 1 else 'entries'} under the root could not be read"
-            if unread else "")
     raise InputError(f"no artifact under the runs root {plain(root.as_posix())}/ has the run_id "
-                     f"{plain(run_id)}{note}")
+                     f"{plain(run_id)}{_unread_note(result)}")
+
+
+def _unread_note(result: ScanResult) -> str:
+    """What a "no artifact" error adds when some files could not be read: one may be the run's."""
+    unread = len(result.unreadable)
+    return (f"; {unread} {'entry' if unread == 1 else 'entries'} under the root could not be read"
+            if unread else "")
 
 
 def save(root: Path, name: str, run_id: str, expect_previous: str | None) -> Saved:
@@ -388,14 +404,11 @@ def remove(root: Path, name: str) -> str | None:
     pointer cannot be removed."""
     check_name(name)
     path = store(root) / _file_name(name)
-    missing = InputError(f"no baseline {name} under the runs root {plain(root.as_posix())}/")
+    missing = _no_baseline(root, name)
     if not store(root).is_dir():
         raise missing
     with locked(root):
-        if _file_name(name) not in _names(store(root)):  # Windows and macOS would open main for MAIN
-            other = _same_but_case(store(root), name)
-            raise InputError(str(missing) + (f" (baseline {plain(other)} differs only in case)"
-                                             if other else ""))
+        _check_listed(root, name)
         try:  # None: a pointer another process removed since the listing
             held = _read(path) or ""
         except (OSError, UnicodeDecodeError):
@@ -405,3 +418,77 @@ def remove(root: Path, name: str) -> str | None:
         except FileNotFoundError:
             raise missing from None
     return held if is_run_id(held) else None
+
+
+def _no_baseline(root: Path, name: str) -> InputError:
+    return InputError(f"no baseline {name} under the runs root {plain(root.as_posix())}/")
+
+
+def _check_listed(root: Path, name: str) -> None:
+    """Raise :func:`_no_baseline` unless the store lists ``name`` itself, naming a baseline that
+    differs only in case: Windows and macOS would open ``main`` for ``MAIN``."""
+    if _file_name(name) not in _names(store(root)):
+        other = _same_but_case(store(root), name)
+        raise InputError(str(_no_baseline(root, name))
+                         + (f" (baseline {plain(other)} differs only in case)" if other else ""))
+
+
+def pointed(root: Path, name: str) -> Pointer:
+    """The baseline ``name`` under ``root``, read under :func:`read_locked` as ``list`` reads it.
+    Raises ``InputError`` for a bad name, no such baseline, and a pointer that cannot be read or
+    holds no run id."""
+    check_name(name)
+    with read_locked(root) as present:
+        if not present:
+            raise _no_baseline(root, name)
+        _check_listed(root, name)
+        found = _entry(store(root), _file_name(name))
+    if isinstance(found, Unreadable):
+        raise InputError(f"baseline {name}: {plain(found.reason)}")
+    return found
+
+
+#: How many of a run's artifacts of one kind an ambiguous ``baseline:NAME`` names.
+_SHOWN = 3
+
+
+def run_artifact(root: Path, pointer: Pointer, kind: str) -> Path:
+    """The one ``kind`` artifact under ``root`` that carries the run ``pointer`` holds. Raises
+    ``InputError`` when there is none, and when there are several: which of them is the baseline
+    is the caller's to say, by its path."""
+    result = scan(root)
+    found = [a for a in result.artifacts if a.run_id == pointer.run_id and a.kind == kind]
+    if len(found) == 1:
+        return root / found[0].path
+    held = f"baseline {pointer.name} points to run {pointer.run_id}"
+    if found:
+        paths = sorted(plain((root / a.path).as_posix()) for a in found)  # as --baseline takes them
+        more = f" and {len(paths) - _SHOWN} more" if len(paths) > _SHOWN else ""
+        raise InputError(f"{held}, which has {len(found)} {kind} artifacts under the runs root "
+                         f"{plain(root.as_posix())}/ ({', '.join(paths[:_SHOWN])}{more}): give the "
+                         "one to compare against by its path")
+    raise InputError(f"{held}, and no {kind} artifact under the runs root "
+                     f"{plain(root.as_posix())}/ carries it{_unread_note(result)}")
+
+
+def is_ref(value: str) -> bool:
+    """Whether a ``--baseline`` value names a baseline (``baseline:NAME``) rather than a path."""
+    return value.startswith(REF_PREFIX)
+
+
+def resolve_pointer(ref: str, kind: str) -> tuple[Pointer, Path]:
+    """For a ``baseline:NAME`` value (:func:`is_ref`): the baseline under the runs root and the
+    ``kind`` artifact of the run it points to (:func:`pointed`, :func:`run_artifact`). Raises
+    ``InputError`` as those do, and when there is no runs root (after a bad name)."""
+    name = check_name(ref.removeprefix(REF_PREFIX))
+    root = existing_root().path
+    pointer = pointed(root, name)
+    return pointer, run_artifact(root, pointer, kind)
+
+
+def resolve_ref(ref: str, kind: str) -> Path:
+    """The file a ``--baseline`` value names for a command that reads a ``kind`` artifact: for
+    ``baseline:NAME``, that artifact of the run the baseline points to under the runs root
+    (:func:`resolve_pointer`); any other value is the path it spells. Raises ``InputError`` as
+    :func:`resolve_pointer` does."""
+    return resolve_pointer(ref, kind)[1] if is_ref(ref) else Path(ref)

@@ -20,8 +20,8 @@ import pytest
 from dokimi.novelty import cost as novelty_cost
 from dokimi.cli import build_parser
 from dokimi.metrics.usage import UsageRecord
-from dokimi.novelty.client import LLMClient, SpendCap
-from dokimi.utils import InputError
+from dokimi.novelty.client import LLMClient, SpendCap, SpendCapReached
+from dokimi.files import InputError
 from tests.cli_paths import novelty_argv
 
 ROWS = "\n\n".join(f"Setting number {i} defaults to {i * 10}." for i in range(1, 201)) + "\n"
@@ -721,3 +721,33 @@ def test_a_cut_analyze_names_the_cap_once_and_keeps_its_figures(reason):
     assert message.count("nothing was written") == 1
     assert message.count("Raise --max-usd") == (1 if reason == "spend_cap" else 0)
     assert cause in message
+
+
+def test_analyze_cli_cap_refusal_names_its_cost_flags(tmp_path, monkeypatch):
+    from dokimi.novelty import measure
+
+    def cut_short(*args, **kwargs):
+        cap = kwargs["answerer"].cap
+        cap.record(UsageRecord(cost_usd=100.0), "m", reserved=False)
+        with pytest.raises(SpendCapReached) as stop:
+            cap.before_call("m")
+        return measure.MeasureResult(runs=[], arms=("full",), with_arm="full", not_run=1,
+                                     stop=(stop.value.reason, str(stop.value)), probes=[])
+
+    original_client = novelty_cost.client
+
+    def offline_client(*args):
+        client = original_client(*args)
+        client.transport = _one_atom_per_span
+        return client
+
+    monkeypatch.setattr(novelty_cost, "client", offline_client)
+    monkeypatch.setattr(measure, "run_measurement", cut_short)
+    artifact = tmp_path / "rows.md"
+    artifact.write_text(ROWS, encoding="utf-8")
+    args = _parse(*novelty_argv("analyze"), "--artifact", str(artifact), "--model", "m", "--allow-self-judge",
+                  "--max-usd", "100", "--out-dir", str(tmp_path / "run"), "--tier", "triage")
+    with pytest.raises(SystemExit) as stop:
+        args.func(args)
+    assert stop.value.code == 3
+    assert "Raise --max-usd, or measure less (a cheaper --tier, a lower --max-atoms)" in str(stop.value)

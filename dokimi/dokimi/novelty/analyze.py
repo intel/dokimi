@@ -16,6 +16,7 @@ artifact so a partial run is never quoted as a full sweep.
 
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -125,6 +126,8 @@ class AnalyzeResult:
     #: Ids of the atoms the conflict check never compared with anything, and the extraction report.
     unchecked: list = field(default_factory=list)
     extraction: object | None = None
+    #: The wordings (:class:`~dokimi.novelty.probes.ProbeSet`), with the calls that failed to make them.
+    probe_set: object | None = None
 
 
 def kind_agreement_warnings(rows: dict[str, dict]) -> list[str]:
@@ -242,7 +245,74 @@ def analyze(
         return AnalyzeResult(
             artifact=record, atoms=progress.atoms, spans=progress.spans,
             measure_result=progress.measure_result, extracted_atoms=progress.extracted,
-            partial=record["partial"])
+            partial=record["partial"], extraction=progress.extraction, probe_set=progress.probe_set)
+
+
+def _note_extractor_vendor(extractor_model: str, answerer_model: str, warnings: list[str]) -> None:
+    """Warn when the answer key's writer and the answerer share a vendor family.
+
+    The extractor writes the answer key that grades the answerer's answers: one vendor on both sides
+    favours the answerer's own family. Warned, never refused (the judge's check is the refusal).
+    """
+    if text := provenance.extractor_vendor_warning(extractor_model, answerer_model):
+        print(f"WARNING {text}", file=sys.stderr)
+        warnings.append(text)
+
+
+@dataclass
+class _Sampled:
+    """What extraction and the sampling cap leave for the paid stages."""
+
+    spans: list
+    extraction: atoms_mod.ExtractionReport
+    extracted: list
+    atoms: list
+    settings: RunSettings
+    capped: bool
+    sampling: str
+
+
+@dataclass
+class _Probed:
+    """Faithfulness, the need graph, and the probe set the measurement asks."""
+
+    faithfulness: dict | None
+    graph: needs.NeedGraph
+    relevance: dict
+    probe_set: probes.ProbeSet
+
+
+@dataclass
+class _Measured:
+    """The measurement, and what it says about each atom."""
+
+    measure_result: measure.MeasureResult
+    judge_panel: dict | None
+    outcomes: dict
+    strict_outcomes: dict
+    by_knowledge_kind: dict
+
+
+@dataclass
+class _Classified:
+    """Content categories, conflicts and attribution, and the retention oracle later stages call."""
+
+    categories: dict[str, str]
+    verdicts: dict[str, classify.AtomVerdict]
+    conflicts: list[dict]
+    conflict_coverage: dict | None
+    unchecked: list[str]
+    attributions: list
+    oracle: RetentionOracle
+
+
+@dataclass
+class _Shortened:
+    """Carrier confirmation, the shortening candidates, and the per-item statistics."""
+
+    confirmation: dict | None
+    candidates: list
+    item_stats: dict
 
 
 def _analyze(
@@ -259,12 +329,33 @@ def _analyze(
     panel: tuple[LLMClient, ...],
     aggregate: str,
 ) -> AnalyzeResult:
-    """The pipeline of :func:`analyze`; ``progress`` records each stage as it starts and what it
-    produced, so a spend stop anywhere can be saved."""
+    """The pipeline of :func:`analyze`, one helper per stage in dependency order. Each helper
+    writes ``progress`` where the straight-line body did, so a spend stop keeps the same record.
+    """
     panel_grade.check_judges(
         (judge, *panel), aggregate,
         lambda member: measure.check_self_judge(member, answerer, config.allow_self_judge))
     relation = warn_extractor_judge(extractor.model, judge, extractor.provider)
+    _note_extractor_vendor(extractor.model, answerer.model, progress.warnings)
+    sampled = _extract_and_sample(text, config, extractor=extractor, tier=tier,
+                                  progress=progress, relation=relation)
+    probed = _verify_and_probe(sampled, config, extractor=extractor, progress=progress)
+    measured = _measure_and_judge(text, sampled, probed, config, answerer=answerer, judge=judge,
+                                  panel=panel, aggregate=aggregate, progress=progress)
+    classified = _classify_and_attribute(sampled, probed, measured, config, extractor=extractor,
+                                         answerer=answerer, judge=judge, panel=panel,
+                                         progress=progress)
+    shortened = _shorten_and_confirm(sampled, probed, measured, classified, config,
+                                     answerer=answerer, progress=progress)
+    return _assemble(sampled, probed, measured, classified, shortened, config,
+                     extractor=extractor, answerer=answerer, judge=judge, panel=panel,
+                     ref_digest=ref_digest, artifact_bundle=artifact_bundle, relation=relation,
+                     progress=progress)
+
+
+def _extract_and_sample(text: str, config: AnalyzeConfig, *, extractor: LLMClient,
+                        tier: dict | None, progress: Progress, relation: dict) -> _Sampled:
+    """Extraction, then the sampling cap: the atoms the paid stages see."""
     warnings: list[str] = progress.warnings
     span_list = progress.spans = spans.segment(text)
     extraction = progress.extraction = atoms_mod.ExtractionReport()
@@ -294,7 +385,15 @@ def _analyze(
         warnings.append(report.cap_warning(extraction.as_dict()))
     if not atom_list:
         warnings.append("no atoms with span provenance were extracted; nothing to measure")
+    return _Sampled(spans=span_list, extraction=extraction, extracted=extracted,
+                    atoms=atom_list, settings=settings, capped=capped, sampling=sampling)
 
+
+def _verify_and_probe(sampled: _Sampled, config: AnalyzeConfig, *, extractor: LLMClient,
+                      progress: Progress) -> _Probed:
+    """Faithfulness of the atoms, the need graph, and the probe wordings."""
+    warnings: list[str] = progress.warnings
+    atom_list, span_list = sampled.atoms, sampled.spans
     faithfulness = None
     if not config.verify_faithfulness:
         warnings.append(
@@ -331,11 +430,16 @@ def _analyze(
         paraphrases=config.paraphrases, reversals=config.reversals,
         into=progress.probe_set,
     )
-    probe_list = probe_set.probes
     # A generated wording that lost the version bound, or a "reversal" that never
     # reversed, corrupts the answer key the judge grades against. Rejects are dropped,
     # but a high reject rate also means the kind it hit was measured on a thinner probe
     # budget than the run claims, so it has to be visible.
+    if probe_set.failed_calls:
+        warnings.append(
+            f"{len(probe_set.failed_calls)} wording call(s) failed (last error: "
+            f"{probe_set.failed_calls[-1]}); the atoms in them have no reworded probe, and count "
+            "as rejected wordings"
+        )
     for kind, row in probe_set.fidelity.items():
         if row["generated"] and row["rejected"] / row["generated"] > 0.2:
             warnings.append(
@@ -345,9 +449,18 @@ def _analyze(
                 f"{row['kept']} of {len(atom_list)} atoms; the first rejected wordings are in "
                 f"probes.by_kind.{kind}.rejected_examples"
             )
+    return _Probed(faithfulness=faithfulness, graph=graph, relevance=relevance,
+                   probe_set=probe_set)
+
+
+def _measure_and_judge(text: str, sampled: _Sampled, probed: _Probed, config: AnalyzeConfig, *,
+                       answerer: LLMClient, judge: LLMClient, panel: tuple[LLMClient, ...],
+                       aggregate: str, progress: Progress) -> _Measured:
+    """The paid measurement, and the per-atom outcomes and knowledge kinds it yields."""
+    warnings: list[str] = progress.warnings
     progress.stage = "measurement"
     measure_result = progress.measure_result = measure.run_measurement(
-        atom_list, probe_list, text,
+        sampled.atoms, probed.probe_set.probes, text,
         answerer=answerer, judge=judge, arms=config.arms,
         concurrency=config.concurrency, allow_self_judge=config.allow_self_judge,
         placebo_text=config.placebo_text, seed=config.seed, framing=config.context_framing,
@@ -357,10 +470,6 @@ def _analyze(
     judge_panel = panel_record_mod.panel_record(measure_result, aggregate, answerer.model)
     warnings.extend(panel_mod.panel_warnings(judge_panel))
     progress.stage = "classify"
-    if config.allow_self_judge and panel_mod.same_as_answerer((judge, *panel), answerer):
-        warnings.append(
-            "judge and answerer are the same model (--allow-self-judge): scores are inflated"
-        )
     outcomes = measure.atom_outcomes(measure_result.runs, with_arm=measure_result.with_arm)
     strict_outcomes = measure.atom_outcomes(
         measure_result.runs, with_arm=measure_result.with_arm, scoring="strict")
@@ -368,12 +477,26 @@ def _analyze(
     # §10.1). The slices are the actionable cut for an author; the caveats ride along in the report.
     by_knowledge_kind = {
         scoring: measure.outcomes_by_atom_kind(
-            measure_result.runs, atom_list,
+            measure_result.runs, sampled.atoms,
             with_arm=measure_result.with_arm, scoring=scoring,
         )
         for scoring in ("lenient", "strict")
     }
+    return _Measured(measure_result=measure_result, judge_panel=judge_panel, outcomes=outcomes,
+                     strict_outcomes=strict_outcomes, by_knowledge_kind=by_knowledge_kind)
 
+
+def _classify_and_attribute(sampled: _Sampled, probed: _Probed, measured: _Measured,
+                            config: AnalyzeConfig, *, extractor: LLMClient,
+                            answerer: LLMClient, judge: LLMClient,
+                            panel: tuple[LLMClient, ...], progress: Progress) -> _Classified:
+    """Content categories and conflicts, then which spans carried which atoms."""
+    warnings: list[str] = progress.warnings
+    atom_list, span_list = sampled.atoms, sampled.spans
+    if config.allow_self_judge and panel_mod.same_as_answerer((judge, *panel), answerer):
+        warnings.append(
+            "judge and answerer are the same model (--allow-self-judge): scores are inflated"
+        )
     categories: dict[str, str] = {}
     verdicts: dict[str, classify.AtomVerdict] = {}
     conflicts: list[dict] = []
@@ -382,7 +505,7 @@ def _analyze(
     if config.classify_content and atom_list:
         judged = classify.ClassifyReport()
         verdicts = classify.judge_value(
-            atom_list, client=extractor, task=graph.task_statement(), report=judged
+            atom_list, client=extractor, task=probed.graph.task_statement(), report=judged
         )
         # One call over the whole (capped) atom set compares every pair; the default batch of
         # 40 under a cap of 120 compared about a third of them. The prompt sends the same
@@ -392,7 +515,7 @@ def _analyze(
             batch=max(config.max_atoms or len(atom_list), 2),
         )
         classify.apply_conflicts(verdicts, conflicts)
-        categories = classify.categorize(atom_list, verdicts, outcomes)
+        categories = classify.categorize(atom_list, verdicts, measured.outcomes)
         warnings.extend(judged.warnings(len(atom_list)))
         unchecked = list(judged.unchecked)
         conflict_coverage = {
@@ -404,12 +527,24 @@ def _analyze(
 
     progress.stage = "attribution"
     attributions = attribute.attribute_spans(
-        span_list, extracted, outcomes=outcomes, categories=categories
+        span_list, sampled.extracted, outcomes=measured.outcomes, categories=categories
     )
     oracle = RetentionOracle(client=extractor, cache_dir=config.cache_dir)
+    return _Classified(categories=categories, verdicts=verdicts, conflicts=conflicts,
+                       conflict_coverage=conflict_coverage, unchecked=unchecked,
+                       attributions=attributions, oracle=oracle)
+
+
+def _shorten_and_confirm(sampled: _Sampled, probed: _Probed, measured: _Measured,
+                         classified: _Classified, config: AnalyzeConfig, *,
+                         answerer: LLMClient, progress: Progress) -> _Shortened:
+    """Carrier confirmation, the shortening candidates, and the per-item statistics."""
+    warnings: list[str] = progress.warnings
+    atom_list, span_list = sampled.atoms, sampled.spans
     confirmation: dict | None = None
     if config.confirm_carriers and atom_list:
-        confirmation = attribute.carrier_confirmation(span_list, atom_list, oracle=oracle)
+        confirmation = attribute.carrier_confirmation(
+            span_list, atom_list, oracle=classified.oracle)
         if confirmation["n_unlocated"]:
             warnings.append(
                 f"{confirmation['n_unlocated']} of {confirmation['n_atoms']} atoms were not "
@@ -425,8 +560,9 @@ def _analyze(
     candidates: list = []
     if config.shorten_artifact and atom_list:
         candidates = shorten.build_candidates(
-            span_list, extracted, oracle=oracle, budgets=config.budgets,
-            relevance=relevance, outcomes=outcomes, categories=categories, seed=config.seed,
+            span_list, sampled.extracted, oracle=classified.oracle, budgets=config.budgets,
+            relevance=probed.relevance, outcomes=measured.outcomes,
+            categories=classified.categories, seed=config.seed,
             scored_atoms=atom_list,
         )
         for candidate in candidates:
@@ -439,36 +575,53 @@ def _analyze(
     # the artifact's phrasing is not prior knowledge (open question the kind split exists for).
     item_stats = {
         "kind_agreement": {
-            arm: items_mod.kind_agreement(measure_result.runs, arm=arm)
-            for arm in (measure.BASELINE_ARM, measure_result.with_arm)
+            arm: items_mod.kind_agreement(measured.measure_result.runs, arm=arm)
+            for arm in (measure.BASELINE_ARM, measured.measure_result.with_arm)
         },
         "discrimination": items_mod.discrimination(
-            [{"model": answerer.model, "runs": measure_result.runs}],
-            arm=measure_result.with_arm,
+            [{"model": answerer.model, "runs": measured.measure_result.runs}],
+            arm=measured.measure_result.with_arm,
         ),
     }
     warnings.extend(kind_agreement_warnings(item_stats["kind_agreement"]))
+    return _Shortened(confirmation=confirmation, candidates=candidates, item_stats=item_stats)
 
+
+def _bundle_summary(artifact_bundle: "bundle_mod.Bundle", span_list: list, extracted: list,
+                    atom_list: list, outcomes: dict[str, str], warnings: list[str]) -> dict:
+    """The bundle's own summary, with its pointer spans named and the outcomes cut by file."""
+    bundle_summary = artifact_bundle.summary()
+    pointer_ids = bundle_mod.pointer_spans(span_list, artifact_bundle)
+    # Pointer spans carry no knowledge by design ("see `references/x.md`"), so they are
+    # named rather than scored as waste; the renderer's per-file headings are the same.
+    bundle_summary["pointer_spans"] = {
+        "n": len(pointer_ids),
+        "ids": sorted(pointer_ids),
+        "tokens": sum(s.tokens for s in span_list if s.id in pointer_ids),
+    }
+    bundle_summary["by_source"] = _outcomes_by_source(
+        span_list, extracted, {atom.id for atom in atom_list}, outcomes, artifact_bundle
+    )
+    warnings.extend(artifact_bundle.coverage_warnings())
+    return bundle_summary
+
+
+def _assemble(sampled: _Sampled, probed: _Probed, measured: _Measured, classified: _Classified,
+              shortened: _Shortened, config: AnalyzeConfig, *, extractor: LLMClient,
+              answerer: LLMClient, judge: LLMClient, panel: tuple[LLMClient, ...],
+              ref_digest: str | None, artifact_bundle: "bundle_mod.Bundle | None",
+              relation: dict, progress: Progress) -> AnalyzeResult:
+    """The bundle view and the record the run is saved as."""
+    warnings: list[str] = progress.warnings
+    span_list, extracted = sampled.spans, sampled.extracted
     bundle_summary: dict = {}
     if artifact_bundle is not None:
-        bundle_summary = artifact_bundle.summary()
-        pointer_ids = bundle_mod.pointer_spans(span_list, artifact_bundle)
-        # Pointer spans carry no knowledge by design ("see `references/x.md`"), so they
-        # are named rather than scored as waste. 53 of 2,600 spans in the study corpus, plus
-        # the per-file headings the bundle renderer injects.
-        bundle_summary["pointer_spans"] = {
-            "n": len(pointer_ids),
-            "ids": sorted(pointer_ids),
-            "tokens": sum(s.tokens for s in span_list if s.id in pointer_ids),
-        }
-        bundle_summary["by_source"] = _outcomes_by_source(
-            span_list, extracted, {atom.id for atom in atom_list}, outcomes, artifact_bundle
-        )
-        warnings.extend(artifact_bundle.coverage_warnings())
+        bundle_summary = _bundle_summary(artifact_bundle, span_list, extracted, sampled.atoms,
+                                         measured.outcomes, warnings)
         if ref_digest is None:
             ref_digest = artifact_bundle.measured_digest()
 
-    oracle_warning = retention.error_warning(oracle)
+    oracle_warning = retention.error_warning(classified.oracle)
     if oracle_warning:
         warnings.append(oracle_warning)
 
@@ -480,29 +633,29 @@ def _analyze(
         model=answerer.model,
         provider=answerer.provider,
         judge_model=judge.model,
-        atoms=atom_list,
-        sampling=sampling,
-        measure_result=measure_result,
+        atoms=sampled.atoms,
+        sampling=sampled.sampling,
+        measure_result=measured.measure_result,
         span_summary=spans.span_summary(span_list, extracted),
-        by_knowledge_kind=by_knowledge_kind,
-        probe_fidelity=probe_set.as_dict(),
-        items=item_stats,
+        by_knowledge_kind=measured.by_knowledge_kind,
+        probe_fidelity=probed.probe_set.as_dict(),
+        items=shortened.item_stats,
         bundle=bundle_summary,
         attribution_summary=attribute.attribution_summary(
-            attributions, confirmation=confirmation
+            classified.attributions, confirmation=shortened.confirmation
         ),
-        categories=classify.category_counts(categories) if categories else {},
-        faithfulness=faithfulness,
-        graph_summary=graph.summary(),
-        relevance=needs.relevance_summary(relevance),
-        retention_stats=oracle.stats(),
-        candidates=candidates,
-        dead_weight=attribute.dead_weight(attributions),
-        sole_carriers=attribute.sole_carriers(attributions),
-        topics=attribute.topic_rollup(attributions),
-        conflicts=conflicts,
-        conflict_coverage=conflict_coverage,
-        extraction=extraction.as_dict(),
+        categories=classify.category_counts(classified.categories) if classified.categories else {},
+        faithfulness=probed.faithfulness,
+        graph_summary=probed.graph.summary(),
+        relevance=needs.relevance_summary(probed.relevance),
+        retention_stats=classified.oracle.stats(),
+        candidates=shortened.candidates,
+        dead_weight=attribute.dead_weight(classified.attributions),
+        sole_carriers=attribute.sole_carriers(classified.attributions),
+        topics=attribute.topic_rollup(classified.attributions),
+        conflicts=classified.conflicts,
+        conflict_coverage=classified.conflict_coverage,
+        extraction=sampled.extraction.as_dict(),
         cost=roll_up_cost([extractor, answerer, judge, *panel]),
         warnings=warnings,
     )
@@ -512,24 +665,25 @@ def _analyze(
         context_framing=config.context_framing)
     payload["warnings"] = sorted({*payload["warnings"], *filter(None, [
         provenance.same_vendor_warning(payload["provenance"])])})
-    payload["run_config"]["tier"] = settings.tier_record(sampled=capped)
+    payload["run_config"]["tier"] = sampled.settings.tier_record(sampled=sampled.capped)
     payload["run_config"]["extractor_judge"] = relation
-    payload.update(panel_mod.panel_block(judge_panel))
+    payload.update(panel_mod.panel_block(measured.judge_panel))
     return AnalyzeResult(
         artifact=payload,
-        attributions=attributions,
-        candidates=candidates,
-        atoms=atom_list,
+        attributions=classified.attributions,
+        candidates=shortened.candidates,
+        atoms=sampled.atoms,
         spans=span_list,
-        measure_result=measure_result,
+        measure_result=measured.measure_result,
         extracted_atoms=extracted,
-        outcomes=outcomes,
-        strict_outcomes=strict_outcomes,
-        verdicts=verdicts,
-        categories=categories,
-        conflicts=conflicts,
-        unchecked=unchecked,
-        extraction=extraction,
+        outcomes=measured.outcomes,
+        strict_outcomes=measured.strict_outcomes,
+        verdicts=classified.verdicts,
+        categories=classified.categories,
+        conflicts=classified.conflicts,
+        unchecked=classified.unchecked,
+        extraction=sampled.extraction,
+        probe_set=probed.probe_set,
     )
 
 

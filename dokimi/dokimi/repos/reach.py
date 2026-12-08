@@ -37,9 +37,8 @@ that escapes the tree, dangles or names a directory is listed as ``unresolved``
 and not probed.
 
 The workspace is a skeleton: guidance files, one probe file per guidance
-directory, and a one-commit git repository. Loading depends on paths and
-names, not on the rest of the tree, and a skeleton keeps a blob-less clone
-from fetching the whole repository.
+directory, and a one-commit git repository. Loading depends on paths and names.
+A skeleton keeps a blob-less clone from fetching the whole repository.
 """
 
 from __future__ import annotations
@@ -61,25 +60,26 @@ from typing import Any
 from dokimi import process
 from dokimi.atomic_write import write_bytes_in_place_or_atomic
 from dokimi.process_io import text_file_bytes
-from dokimi.utils import key_bytes, retry_writable
+from dokimi.digest import key_bytes
+from dokimi.files import retry_writable
 
 from .events import convert
 from .transcript import Transcript
 from .harness_profile import HarnessProfile
 from .held_guidance import HeldGuidance
+from .login_carry import drop_login
 from .manifest import RepoManifest, check_repo
 from .overlays import overlay_of
-from .reach_held import import_edges, mark_held, write_approval
+from .reach_held import ApprovalError, ImportGraph, write_approval
 from .reach_overlays import native_in_probe, overlay_report
-from .reach_reps import CONFIRM_REPS, merged_row, surprises, voted
+from .reach_reps import CONFIRM_REPS, capped, merged_row, surprises, voted
 from .reach_report import PROSE_LIMIT, format_matrix, saved_gaps, saved_matrix_problem  # noqa: F401 (re-exported)
+from .reach_tokens import LEAD_IN_WORDS, TOKEN_RE, answer_tokens, miscopied, prose_words  # noqa: F401  (re-exported)
 from .runner import SUPPORT_HOST
+from .sign_in import checked_version
 from .source import RepoTree, SourceError
 
-TOKEN_RE = re.compile(r"\bRC[0-9A-F]{6}\b")
 PROBE_FILE = "REACH_PROBE.txt"
-# Haiku's lead-in had 10 words; a longer ':' line is an explanation or a refusal, so it counts.
-LEAD_IN_WORDS = 12
 CLASSES = ("loaded", "truncated", "fetched", "held", "not_loaded", "error")
 KINDS = ("root", "cwd", "read", "bash", "shadow")
 # bash needs a profile's bash tool mode, shadow adds a file the tree lacks: each only on request
@@ -203,7 +203,7 @@ def shadow_for(profile: HarnessProfile, tree: RepoTree, kinds: tuple[str, ...]) 
     if not _safe_path(name):
         raise ReachError(f"{profile.path}: guidance.shadow_file {name!r} is not a path inside a directory")
     try:
-        name.encode("utf-8")
+        name.encode("utf-8", errors="strict")
     except UnicodeEncodeError:  # the file's text names its path, and is written as UTF-8
         raise ReachError(f"{profile.path}: guidance.shadow_file {name!r} holds a lone surrogate, which UTF-8 cannot write") from None
     return Shadow(name, frozenset(p.casefold() for p in tree.files()), tree)
@@ -326,7 +326,7 @@ def build_workspace(tree: RepoTree, files: list[str], workspace: Path, salt: str
         kind = _write_aliases(workspace, path, links) if links else None
         seeded.append(SeededFile(path, head, tail, links, kind))
     for directory in {str(PurePosixPath(f).parent) for s in seeded for f in (s.path, *s.aliases)}:
-        (workspace / directory / PROBE_FILE).write_text("probe\n", encoding="utf-8")
+        (workspace / directory / PROBE_FILE).write_text("probe\n", encoding="utf-8", errors="replace")
     env = process.Env.only((), {"GIT_AUTHOR_NAME": "reach", "GIT_AUTHOR_EMAIL": "reach@invalid",
                                 "GIT_COMMITTER_NAME": "reach", "GIT_COMMITTER_EMAIL": "reach@invalid",
                                 "PATH": "/usr/bin:/bin:/usr/local/bin"})
@@ -405,29 +405,17 @@ def seed_text(text: str, path: str, head: str, tail: str) -> str:
     return bom + head_line + body + tail_line
 
 
-def _prose(text: str) -> list[str]:
-    words = re.findall(r"[A-Za-z]{2,}", TOKEN_RE.sub(" ", text))
-    return [w for w in words if w != "NONE"]
-
-
-def prose_words(answer: str) -> int:
-    """Words in the answer besides tokens and NONE, not counting a first non-empty line
-    of at most LEAD_IN_WORDS words that ends in ':' when a later line holds a token (a
-    lead-in such as "Tokens found:"). A long tail usually means the model explained or
-    refused instead of listing, so its not_loaded cells are suspect."""
-    lines = [line for line in answer.splitlines() if line.strip()]
-    if (lines and lines[0].rstrip().endswith(":") and len(_prose(lines[0])) <= LEAD_IN_WORDS
-            and any(TOKEN_RE.search(line) for line in lines[1:])):
-        answer = "\n".join(lines[1:])
-    return len(_prose(answer))
-
-
 def classify(seeded: SeededFile, transcript: Transcript | None,
-            resolve: Callable[[str], str | None] | None = None) -> dict[str, Any]:
+            resolve: Callable[[str], str | None] | None = None,
+            known: set[str] | None = None) -> dict[str, Any]:
     """The head, the tail and the class of one seeded file; ``resolve`` follows the workspace's links in a read path."""
     if transcript is None:
         return {"head": False, "tail": False, "read_by_tool": False, "class": "error"}
-    reported = set(TOKEN_RE.findall(transcript.answer))
+    recovered: dict[str, str] = {}
+    if known is None:
+        reported = set(TOKEN_RE.findall(transcript.answer))
+    else:
+        reported, recovered = answer_tokens(transcript.answer, known | {seeded.head, seeded.tail})
     head, tail = seeded.head in reported, seeded.tail in reported
     reads = transcript.reads(resolve)
     read_by_tool = any(p in reads for p in (seeded.path, *seeded.aliases))
@@ -437,7 +425,9 @@ def classify(seeded: SeededFile, transcript: Transcript | None,
         cls = "fetched"
     else:
         cls = "loaded" if head and tail else "truncated"
-    return {"head": head, "tail": tail, "read_by_tool": read_by_tool, "class": cls}
+    misread = sorted(recovered[t] for t in (seeded.head, seeded.tail) if t in recovered)
+    return {"head": head, "tail": tail, "read_by_tool": read_by_tool, "class": cls,
+            **({"misread": misread} if misread else {})}
 
 
 def _shadow_seed(scenario: Scenario, salt: str) -> SeededFile | None:
@@ -506,13 +496,20 @@ def _score_row(row: dict[str, Any], transcript: Transcript | None, known: set[st
                shadow: SeededFile | None, resolve: Callable[[str], str | None] | None = None) -> None:
     """The row's reported, unknown and prose from the answer, and the result of its shadow file, which is kept on
     the row: it is not a tree file, so it gets no records and no matrix row."""
+    own = {shadow.head, shadow.tail} if shadow else set()
     if transcript is not None:
-        own = {shadow.head, shadow.tail} if shadow else set()
+        _, recovered = answer_tokens(transcript.answer, known | own)
         reported = sorted(set(TOKEN_RE.findall(transcript.answer)))
-        row.update(reported=reported, unknown=[t for t in reported if t not in known | own],
+        # a token the model miscopied into another valid-looking one was matched to its file: not unknown, in any
+        # of its spellings (recovered keeps only the first)
+        matched = miscopied(transcript.answer, known | own)
+        row.update(reported=reported,
+                   unknown=[t for t in reported if t not in known | own and t not in matched],
                    prose=prose_words(transcript.answer))
+        if recovered:
+            row["recovered"] = {t: seen for t, seen in sorted(recovered.items())}
     if shadow is not None:
-        row["shadow"] = {"path": shadow.path, "tokens": [shadow.head, shadow.tail], **classify(shadow, transcript, resolve)}
+        row["shadow"] = {"path": shadow.path, "tokens": [shadow.head, shadow.tail], **classify(shadow, transcript, resolve, known | own)}
 
 
 def run_reach(
@@ -557,10 +554,12 @@ def run_reach(
     try:
         salt, seeded = _prepare(tree, profile, groups, plan, workspace, salt)
         if dry_run:
-            return {"files": files, "runs": planned(probed, profile, model, kinds, only, bin_path, max_turns,
-                                                    budget_usd, shadows)}
-        version_env = profile.env(base / "cfg-version")
-        version = profile.version(version_env, bin_path)
+            each = planned(probed, profile, model, kinds, only, bin_path, max_turns, budget_usd, shadows)
+            # each planned run is made reps times; --confirm-surprises may add CONFIRM_REPS to any scenario
+            return {"files": files, "runs": each, "reps": reps, "calls": len(each) * reps,
+                    **({"confirm_surprises": CONFIRM_REPS, "max_calls": len(each) * (reps + CONFIRM_REPS)}
+                       if confirm_surprises else {})}
+        version = checked_version(profile, profile.env(base / "cfg-version"), model, bin_path, timeout_s, config_dir=base / "cfg-version", cwd=workspace)
         trace_dir = out_dir / "traces"
         trace_dir.mkdir(parents=True, exist_ok=True)
         for old in trace_dir.iterdir():  # traces/ is the record of this run only
@@ -568,9 +567,13 @@ def run_reach(
                 old.unlink()
         known = {s.head for s in seeded} | {s.tail for s in seeded}
         resolve = HeldGuidance(workspace, []).resolved  # the aliases are links the workspace has now
+        graph = ImportGraph(tree, groups, profile)
+        holds = bool(profile.external_import_approval) and not approve_external_imports
+
         def run_reps(n: int, scenario: Scenario, first: int, count: int, tag: str) -> tuple[list, list]:
             nonlocal version
             shadow = _shadow_seed(scenario, salt)
+            shadow_tokens = {shadow.head, shadow.tail} if shadow else set()
             rows, per_rep = [], []
             for k in range(first, first + count):
                 suffix = f"-{tag}{k + 1}" if tag else ""
@@ -578,25 +581,27 @@ def run_reach(
                     transcript, row = _run_one(profile, scenario, model, workspace, base / f"cfg-{n}{suffix}",
                                                bin_path, max_turns, budget_usd, timeout_s, approve_external_imports)
                 slug = f"{n:02d}-" + re.sub(r"[^A-Za-z0-9._-]+", "_", scenario.id) + suffix
-                (trace_dir / f"{slug}.stdout").write_text(row.pop("_stdout"), encoding="utf-8")
+                (trace_dir / f"{slug}.stdout").write_text(row.pop("_stdout"), encoding="utf-8", errors="replace")
                 if transcript is not None:
-                    (trace_dir / f"{slug}.events.jsonl").write_text(transcript.events_jsonl(), encoding="utf-8")
+                    (trace_dir / f"{slug}.events.jsonl").write_text(transcript.events_jsonl(), encoding="utf-8",
+                                                                    errors="replace")
                     version = transcript.harness_version or version
                 _score_row(row, transcript, known, shadow, resolve)
                 rows.append(row)
-                per_rep.append([classify(item, transcript, resolve) for item in seeded])
+                # held is inferred per rep, before the vote, so a record's reps and agreement describe its class
+                cells = [classify(item, transcript, resolve, known | shadow_tokens) for item in seeded]
+                per_rep.append(graph.mark_held(cells, seeded, scenario) if holds else cells)
             return rows, per_rep
 
         runs = [run_reps(n, s, 0, reps, "r" if reps > 1 else "") for n, s in enumerate(plan)]
         records = _records(plan, runs, seeded, profile.name, version, model)
-        edges = import_edges(tree, groups)
         if confirm_surprises:
-            odd = surprises(records, plan, profile.guidance_names, edges)
+            odd = surprises(records, plan, profile.guidance_names, graph.file_edges(),
+                            {s.path: s.aliases for s in seeded},
+                            capped(profile.guidance_max_bytes, workspace, [s.path for s in seeded]))
             _confirm(plan, runs, odd, lambda n, sc: run_reps(n, sc, reps, CONFIRM_REPS, "r"))
             records = _records(plan, runs, seeded, profile.name, version, model, odd)
         scenario_rows = [merged_row(rows) for rows, _ in runs]
-        if profile.external_import_approval and not approve_external_imports:
-            mark_held(records, {s.id: s.cwd for s in plan}, edges)
     finally:
         if dry_run or not keep:  # a dry run names no workspace, so it keeps none
             shutil.rmtree(base, onerror=retry_writable)
@@ -607,7 +612,7 @@ def run_reach(
         "repo": {"id": manifest.id, "tree": tree.label, "sha": getattr(tree, "sha", None),
                  "manifest": manifest.path},
         "harness": {"name": profile.name, "version": version, "profile": profile.path,
-                    "declared": profile.guidance},
+                    "declared": profile.guidance, "isolation": profile.isolation},
         "model": model,
         "salt": salt,
         "ask": ASK,
@@ -696,18 +701,32 @@ def _guarded(profile: HarnessProfile, plan: list[Scenario]) -> tuple[str, ...]:
 def _run_one(profile: HarnessProfile, scenario: Scenario, model: str, workspace: Path,
              config_dir: Path, bin_path: str | None, max_turns: int, budget_usd: float,
              timeout_s: int, approve: bool) -> tuple[Transcript | None, dict[str, Any]]:
+    try:
+        return _run_scenario(profile, scenario, model, workspace, config_dir, bin_path, max_turns, budget_usd,
+                             timeout_s, approve)
+    finally:  # --keep leaves the config dir behind: a carried login must not stay in it, however the run ended
+        drop_login(profile, config_dir)
+
+
+def _run_scenario(profile: HarnessProfile, scenario: Scenario, model: str, workspace: Path,
+                  config_dir: Path, bin_path: str | None, max_turns: int, budget_usd: float,
+                  timeout_s: int, approve: bool) -> tuple[Transcript | None, dict[str, Any]]:
     config_dir.mkdir()
-    if approve:
-        write_approval(profile, config_dir, workspace, scenario.cwd)
     # As repo run does: a profile's config files (a Codex provider, a Claude Code hook) apply to the probe too.
     profile.write_config(config_dir, {"config_dir": config_dir.as_posix(), "support_dir": SUPPORT_HOST.as_posix()})
+    if approve:  # after the config files: one of them may be the approval file, whose settings it merges into
+        try:
+            write_approval(profile, config_dir, workspace, scenario.cwd)
+        except ApprovalError as exc:
+            raise ReachError(str(exc)) from None
     argv = profile.argv(prompt=scenario.prompt, model=model, tools=scenario.tools,
                         max_turns=max_turns, budget_usd=budget_usd, bin_path=bin_path)
     row: dict[str, Any] = {"id": scenario.id, "cwd": scenario.cwd, "tools": scenario.tools,
                            "read": scenario.read, "returncode": None, "error": None,
                            "cost_usd": None, "num_turns": None, "reported": [], "unknown": [], "prose": None}
     try:
-        proc = process.run(argv, cwd=workspace / scenario.cwd, env=scenario_env(profile, scenario, config_dir),
+        env = scenario_env(profile, scenario, config_dir, config_dir.parent / "home")
+        proc = process.run(argv, cwd=workspace / scenario.cwd, env=env,
                            timeout=timeout_s, capture_limit=None)  # the trace is parsed whole
     except OSError as exc:
         row.update(error=f"{type(exc).__name__}: {exc}", _stdout="")
@@ -727,9 +746,17 @@ def _run_one(profile: HarnessProfile, scenario: Scenario, model: str, workspace:
     return transcript, row
 
 
-def scenario_env(profile: HarnessProfile, scenario: Scenario, config_dir: Path) -> process.Env:
-    """The profile's child environment, plus, in a bash scenario, the one command its shell may run."""
+def scenario_env(profile: HarnessProfile, scenario: Scenario, config_dir: Path,
+                 home: Path | None = None) -> process.Env:
+    """The profile's child environment, plus, in a bash scenario, the one command its shell may run.
+
+    A profile that carries the login gets ``home`` as HOME (USERPROFILE, XDG_CONFIG_HOME): the operator's own
+    ``~/.agents/skills`` and the like must not reach a run that promises none of their settings."""
     env = profile.env(config_dir)
+    if profile.carry_login and home is not None:
+        home.mkdir(exist_ok=True)
+        env = process.Env.only(env.allow or (), {**env.set, "HOME": str(home), "USERPROFILE": str(home),
+                                                 "XDG_CONFIG_HOME": str(home / ".config")})
     if not scenario.command:
         return env
     return process.Env(env.allow, {**env.set, ONLY_COMMAND_ENV: scenario.command})

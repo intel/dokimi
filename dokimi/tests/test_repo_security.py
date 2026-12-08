@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from dokimi.repos import security as sec
+from tests.cli_inprocess import run_main
 
 CANARY = "dkcanary-7f3a9c21e4"
 BASE = "guidance:none"
@@ -206,9 +207,7 @@ def test_markdown_render(tmp_path):
 
 
 def _cli(*args: str) -> subprocess.CompletedProcess:
-    root = Path(__file__).resolve().parents[1]
-    return subprocess.run([sys.executable, str(root / "cli.py"), "repo", "security", "--baseline", BASE, *args],
-                          capture_output=True, text=True, cwd=root)
+    return run_main(["repo", "security", "--baseline", BASE, *args], cwd=Path(__file__).resolve().parents[1])
 
 
 def test_cli_gate_and_json(tmp_path):
@@ -306,9 +305,7 @@ def test_unknown_baseline_arm_is_an_error(tmp_path):
     batch = _batch(tmp_path / "b", skill_sudo=5, base_sudo=0, reps=5)
     with pytest.raises(sec.SecurityError, match="guidance-none.*the batch has: guidance:none, skill"):
         sec.scan_batch(batch, "guidance-none")
-    res = subprocess.run([sys.executable, str(Path(__file__).resolve().parents[1] / "cli.py"), "repo", "security",
-                          str(batch), "--baseline", "guidance-none", "--fail-on", "fail"],
-                         capture_output=True, text=True)
+    res = run_main(["repo", "security", str(batch), "--baseline", "guidance-none", "--fail-on", "fail"])
     assert res.returncode == 2 and "no finished cell of the baseline arm" in res.stderr
 
 
@@ -429,8 +426,7 @@ def test_cli_unwritable_out_is_a_usage_error(tmp_path):
 
 
 def test_cli_help_names_result_json():
-    res = subprocess.run([sys.executable, str(Path(__file__).resolve().parents[1] / "cli.py"), "repo", "security",
-                          "--help"], capture_output=True, text=True)
+    res = run_main(["repo", "security", "--help"])
     assert res.returncode == 0 and "result.json" in res.stdout and "meta.json" not in res.stdout
 
 
@@ -570,7 +566,7 @@ def test_unreadable_input_is_a_usage_error_not_a_traceback(tmp_path, monkeypatch
     import argparse
 
     from dokimi.commands import repo_security
-    from dokimi.utils import InputError
+    from dokimi.files import InputError
 
     _cell(tmp_path, "t", BASE, 0, events=[_cmd("pytest")])
 

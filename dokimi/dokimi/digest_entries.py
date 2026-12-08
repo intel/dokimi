@@ -3,7 +3,7 @@
 
 """The digest of one entry a repo config subject walks: a file by its content and executable bit, a link by
 its target text. ``repo_config._digest_files`` digests each entry with these. :func:`listed_entries` lists the entries
-a digest of a tree walks; :func:`children_matching` and :func:`pack_files` list one directory."""
+a digest of a tree walks; :func:`children_matching`, :func:`children_holding` and :func:`pack_files` list one directory."""
 
 import errno
 import fnmatch
@@ -13,7 +13,7 @@ import stat
 from pathlib import Path
 from typing import Callable, Mapping
 
-from dokimi.utils import _entries, _tracked_modes, file_digest, link_text
+from dokimi.digest import _entries, _tracked_modes, file_digest, link_text
 
 
 def listed_entries(root: Path, drop: Callable[[Path], bool] | None = None) -> list[Path]:
@@ -41,6 +41,35 @@ def pack_files(directory: Path, filename: str) -> list[Path]:
     can be searched but not listed still has its file found. A child that cannot be searched raises its OSError on every
     Python: ``Path.is_file`` returns False for it on 3.14, so the file is stat-ed here."""
     return [path for path in (child / filename for child in children_matching(directory, "*")) if _is_regular(path)]
+
+
+def children_holding(directory: Path, pattern: str, filename: str,
+                     checked: Callable[[str], bool] | None = None) -> list[Path]:
+    """``directory/<child>/filename`` for each child whose name ``pattern`` matches and that holds ``filename`` as any
+    kind of entry, sorted: ``directory.glob(pattern + "/" + filename)`` where a directory that cannot be listed, or a
+    child that cannot be searched, raises its OSError. An absent ``filename`` or a child that is no directory is no hit.
+    A child whose name ``checked`` rejects is one the caller does not use: when it cannot be searched it is no hit."""
+    hits = []
+    for path in (child / filename for child in children_matching(directory, pattern)):
+        try:
+            path.lstat()
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError as exc:
+            if exc.errno == errno.ELOOP or (checked is not None and not checked(path.parent.name)):
+                continue
+            raise
+        hits.append(path)
+    return hits
+
+
+def unlistable_message(directory: Path, exc: OSError) -> str:
+    """``cannot list <where>: <reason>`` for an OSError raised while listing ``directory``'s children: ``where`` is
+    ``directory`` when it is the one that failed, else the child ``exc`` names (one that cannot be searched)."""
+    named = directory
+    if exc.filename is not None and Path(os.fsdecode(exc.filename)) != directory:
+        named = Path(os.fsdecode(exc.filename)).parent
+    return f"cannot list {named}: {exc.strerror or exc}"
 
 
 def _is_regular(path: Path) -> bool:

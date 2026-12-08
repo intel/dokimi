@@ -130,10 +130,10 @@ def test_fence_file_names_map_back_to_their_index_only():
 
 def test_the_scan_command_refuses_python_env_without_typecheck(tmp_path, capsys):
     args = build_parser().parse_args(["repo", "scan", str(tmp_path), "--python-env", sys.executable])
-    from dokimi.commands.repo import _typecheck_or_exit
+    from dokimi.commands._shared import typecheck_or_exit
 
     with refusal() as out:
-        _typecheck_or_exit(args)
+        typecheck_or_exit(args)
     assert out.code == 2
     assert "needs --typecheck" in capsys.readouterr().err
 
@@ -141,21 +141,21 @@ def test_the_scan_command_refuses_python_env_without_typecheck(tmp_path, capsys)
 def test_the_scan_command_refuses_a_python_env_that_is_not_executable(tmp_path, capsys):
     missing = tmp_path / "no-such-python"
     args = build_parser().parse_args(["repo", "scan", str(tmp_path), "--typecheck", "--python-env", str(missing)])
-    from dokimi.commands.repo import _typecheck_or_exit
+    from dokimi.commands._shared import typecheck_or_exit
 
     with refusal() as out:
-        _typecheck_or_exit(args)
+        typecheck_or_exit(args)
     assert out.code == 2
     assert "not an executable interpreter" in capsys.readouterr().err
 
 
 def test_bare_typecheck_flag_means_mypy(tmp_path):
-    from dokimi.commands.repo import _typecheck_or_exit
+    from dokimi.commands._shared import typecheck_or_exit
 
     args = build_parser().parse_args(["repo", "scan", str(tmp_path), "--typecheck"])
     assert args.typecheck is True
     assert args.python_env is None
-    assert _typecheck_or_exit(args).tool == "mypy"
+    assert typecheck_or_exit(args).tool == "mypy"
 
 
 def test_the_typecheck_flag_takes_no_value_so_a_source_after_it_is_not_its_checker(tmp_path):
@@ -171,11 +171,11 @@ def test_the_checker_is_chosen_by_typecheck_tool(tmp_path):
 
 
 def test_typecheck_tool_without_typecheck_is_refused(tmp_path, capsys):
-    from dokimi.commands.repo import _typecheck_or_exit
+    from dokimi.commands._shared import typecheck_or_exit
 
     args = build_parser().parse_args(["repo", "scan", str(tmp_path), "--typecheck-tool", "mypy"])
     with refusal() as out:
-        _typecheck_or_exit(args)
+        typecheck_or_exit(args)
     assert out.code == 2
     assert "needs --typecheck" in capsys.readouterr().err
 
@@ -282,13 +282,13 @@ def test_truncated_tool_output_is_an_error_not_a_partial_result(monkeypatch):
 
 
 def test_a_relative_python_env_is_made_absolute_before_the_tool_runs(tmp_path, monkeypatch):
-    from dokimi.commands.repo import _typecheck_or_exit
+    from dokimi.commands._shared import typecheck_or_exit
 
     link = tmp_path / "py"
     link.symlink_to(sys.executable)
     monkeypatch.chdir(tmp_path)
     args = build_parser().parse_args(["repo", "scan", str(tmp_path), "--typecheck", "--python-env", "py"])
-    assert Path(_typecheck_or_exit(args).python).is_absolute()
+    assert Path(typecheck_or_exit(args).python).is_absolute()
 
 
 def test_a_fence_too_deep_for_the_parser_is_unresolved_not_a_crash(tmp_path):
@@ -352,6 +352,23 @@ def test_a_python_env_that_reports_no_version_is_a_usage_error_not_a_traceback(t
         args.func(args)
     assert out.code == 2
     assert "did not report its version" in capsys.readouterr().err
+
+
+@pytest.mark.skipif(sys.platform in ("win32", "darwin"),
+                    reason="the stand-in interpreter is a POSIX shell script, and macOS strips DYLD_* from /bin/sh")
+def test_a_python_env_that_needs_the_loader_path_reports_its_version(tmp_path, monkeypatch):
+    # a setup-python interpreter on a CI runner finds libpython through LD_LIBRARY_PATH, so the tool keeps it
+    from dokimi.repos.l0 import typecheck as l0_typecheck
+
+    lib = str(tmp_path / "lib")
+    for name in ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"):
+        monkeypatch.setenv(name, os.pathsep.join(filter(None, [os.environ.get(name), lib])))
+    python = tmp_path / "relocatable-python"
+    python.write_text(f'#!/bin/sh\ncase ":$LD_LIBRARY_PATH:|:$DYLD_LIBRARY_PATH:" in *":{lib}:"*"|"*":{lib}:"*) ;; *)\n'
+                      '  echo "libpython3.14.so.1.0: cannot open shared object file" >&2; exit 127;;\nesac\n'
+                      f'exec "{sys.executable}" "$@"\n', encoding="utf-8")
+    python.chmod(0o755)
+    assert l0_typecheck.python_version(Check("mypy", python)) == sys.version_info[:2]
 
 
 def test_the_version_probe_is_not_shadowed_by_a_module_in_the_checkout(tmp_path, monkeypatch):
@@ -903,9 +920,9 @@ def test_the_fence_parser_runs_where_ast_parse_has_no_type_comments_keyword(monk
 def test_the_scan_command_refuses_a_python_env_that_is_a_directory(tmp_path, capsys):
     # os.access(X_OK) is true for a directory: only a regular file can be the interpreter
     args = build_parser().parse_args(["repo", "scan", str(tmp_path), "--typecheck", "--python-env", str(tmp_path)])
-    from dokimi.commands.repo import _typecheck_or_exit
+    from dokimi.commands._shared import typecheck_or_exit
 
     with refusal() as out:
-        _typecheck_or_exit(args)
+        typecheck_or_exit(args)
     assert out.code == 2
     assert "not an executable interpreter" in capsys.readouterr().err

@@ -19,8 +19,9 @@ from dokimi.context.consistency import (_cv, apply_outcomes, check_contract, jsd
                                         load_contract, load_outcomes, parse_contract, parse_run,
                                         pass_at, pass_hat, profile, run_from_events, seq_distance)
 from dokimi.context.shell import program as _program
-from dokimi.utils import InputError
+from dokimi.files import InputError
 from dokimi.context.shell import written as _written
+from tests import deep_yaml
 
 
 def _trace(*steps, ok=True, turns=None):
@@ -125,9 +126,33 @@ def test_a_list_pattern_is_an_alternation_not_a_character_class():
     assert check_contract(_run("r", ("Bash", {"command": "tox -e py"})), c) == []
 
 
+def test_list_pattern_wraps_each_alternative_in_a_noncapturing_group():
+    contract = parse_contract({"actions": {"test": {"tool": "Bash", "command": [r"a|b", r"(c)\1"]}}, "rules": []})
+    pattern = contract["actions"]["test"].patterns["command"]
+    assert pattern.pattern == r"(?:a|b)|(?:(c)\1)"
+
+
 @pytest.mark.parametrize("value", [3, {"a": 1}, [1, 2], []])
 def test_a_pattern_that_is_not_a_regex_is_refused(value):
     with pytest.raises(ValueError, match="wants a"):
+        parse_contract({"actions": {"test": {"tool": "Bash", "command": value}}, "rules": []})
+
+
+@pytest.mark.parametrize("value", [
+    ["a)|(?:b"], [r"\bpytest\b", "a)|(?:b"], ["(", "x"],
+    ["(a)", "\\1"], ["(?P<x>a)", "(?P=x)"],  # each joins to a pattern that compiled before; alone, neither element does
+])
+def test_each_element_of_a_list_pattern_must_be_a_valid_regex_on_its_own(value):
+    """Joined with `|` and each wrapped in `(?:...)`, `a)|(?:b` compiles; it is not a regex on its own. The
+    backreference cases are refused on the same rule: `\\1` alone is not a regex."""
+    with pytest.raises(ValueError, match="bad regex"):
+        parse_contract({"actions": {"test": {"tool": "Bash", "command": value}}, "rules": []})
+
+
+@pytest.mark.parametrize("value", ["a{999999999999}", "(" * 2000 + ")" * 2000])
+def test_a_regex_that_overflows_or_nests_too_deep_is_refused(value):
+    """re.compile raises OverflowError or RecursionError for these; the contract refuses them as bad input."""
+    with pytest.raises(ValueError, match="bad regex"):
         parse_contract({"actions": {"test": {"tool": "Bash", "command": value}}, "rules": []})
 
 
@@ -440,7 +465,7 @@ def test_cli_refuses_malformed_files_cleanly(tmp_path, flag, content):
     assert str(f) in str(exc.value)
 
 
-@pytest.mark.parametrize("content", ["a: 2026-99-99\n", "[" * 100000], ids=["bad-date", "deep"])
+@pytest.mark.parametrize("content", ["a: 2026-99-99\n", deep_yaml.OPEN], ids=["bad-date", "deep"])
 def test_cli_names_a_contract_whose_yaml_does_not_load(tmp_path, content):
     (tmp_path / "t.jsonl").write_text(_trace(READ))
     f = tmp_path / "c.yaml"

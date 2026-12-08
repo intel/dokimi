@@ -126,7 +126,7 @@ from dokimi.eval.sign_flip import (
 )
 from dokimi.eval.stats import correct_family
 from dokimi.eval.finite_delta import checked_delta, checked_mean
-from dokimi.utils import same_model
+from dokimi.model_names import same_model
 
 from .compare_judged import (check_reported, judge_names, judge_warnings, judged_cells, judged_lines,
                              read_judged)
@@ -188,7 +188,7 @@ def batch_stamp(batch_dir: Path) -> dict[str, str]:
     """What ``repo run`` pinned the batch to (``_eval/batch.json``); empty for a batch that has none."""
     try:
         stamp = json.loads((batch_dir / "_eval" / "batch.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):  # RecursionError: nested too deeply to parse, read as no stamp
         return {}
     return {k: str(v) for k, v in stamp.items() if k in ("tree", *STAMP_KEYS)} if isinstance(stamp, dict) else {}
 

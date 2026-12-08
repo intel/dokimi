@@ -15,7 +15,7 @@ import hashlib
 from dataclasses import asdict, dataclass, field
 
 from dokimi.llms_txt import Finding
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 EFFORTS = ("low", "medium", "high")
 QUADRANTS = ("act_now", "plan", "if_capacity", "deprioritize")
@@ -39,7 +39,8 @@ class Opportunity:
     @property
     def source_key(self) -> str:
         ident = self.identity or self.title
-        return hashlib.sha256(f"{self.kind}|{self.identity_target or self.target}|{ident}".encode()).hexdigest()[:16]
+        text = f"{self.kind}|{self.identity_target or self.target}|{ident}"
+        return hashlib.sha256(text.encode("utf-8", errors="surrogatepass")).hexdigest()[:16]
 
     @property
     def quadrant(self) -> str:

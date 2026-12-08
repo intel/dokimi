@@ -11,7 +11,9 @@ time (not only in CI/Make) and resolves the document set from the spec's
 
 from __future__ import annotations
 
+import errno
 import fnmatch
+import itertools
 import os
 from pathlib import Path
 
@@ -84,15 +86,31 @@ def load_spec(spec_path: Path, *, validate: bool = True) -> dict:
     return data
 
 
+def _zero_dir_forms(pattern: str) -> set[str]:
+    """The fnmatch forms of an exclude ``pattern``, where ``**`` matches zero or more directories.
+
+    fnmatch's ``*`` already crosses ``/``, so a ``**`` segment is kept as ``*`` (one or more directories) and, as a
+    second form, dropped (zero directories). Dropping a trailing ``**`` gives the directory itself:
+    ``**/archive/**`` matches ``archive``.
+    """
+    segs = pattern.split("/")
+    stars = [i for i, seg in enumerate(segs) if seg == "**"]
+    forms = set()
+    for drop in itertools.product((False, True), repeat=len(stars)):
+        gone = {i for i, dropped in zip(stars, drop, strict=True) if dropped}
+        forms.add("/".join(seg for i, seg in enumerate(segs) if i not in gone).replace("**", "*"))
+    return forms
+
+
 def _is_excluded(rel_path: str, patterns: list[str]) -> bool:
     """Match a repo-relative posix path against exclude glob patterns.
 
     Supports both file globs (``docs/*.md``) and directory-recursive patterns
     (``docs/archive/**``), the latter excluding everything beneath the prefix.
+    A ``**`` segment also matches zero directories: ``docs/**/draft.md`` excludes ``docs/draft.md``.
     """
     for pattern in patterns:
-        # fnmatch's '*' already crosses '/', so collapse '**' to '*'.
-        if fnmatch.fnmatch(rel_path, pattern.replace("**", "*")):
+        if any(fnmatch.fnmatch(rel_path, form) for form in _zero_dir_forms(pattern)):
             return True
         prefix = pattern.rstrip("/").removesuffix("/**").rstrip("/")
         if prefix and (rel_path == prefix or rel_path.startswith(prefix + "/")):
@@ -123,6 +141,16 @@ def _could_match(parts: tuple[str, ...], pattern_parts: tuple[str, ...]) -> bool
     return fnmatch.fnmatch(parts[0], pattern_parts[0]) and _could_match(parts[1:], pattern_parts[1:])
 
 
+def _leaves_root(root_resolved: Path, path: Path) -> bool:
+    """Whether ``path`` is a link that leads out of the root; a link loop (RuntimeError before Python 3.13) leads nowhere."""
+    if not path.is_symlink():
+        return False
+    try:
+        return not path.resolve().is_relative_to(root_resolved)
+    except (RuntimeError, OSError):
+        return False
+
+
 def _outside_links(root: Path, include: list[str], exclude: list[str]) -> list[str]:
     """Directory links that lead out of ``root`` where an include pattern looks: they are never entered.
 
@@ -130,15 +158,11 @@ def _outside_links(root: Path, include: list[str], exclude: list[str]) -> list[s
     """
     root_resolved = root.resolve()
     links: list[str] = []
-
-    def leaves_root(path: Path) -> bool:
-        return path.is_symlink() and not path.resolve().is_relative_to(root_resolved)
-
     for pattern in include:
         pattern_parts = Path(pattern).parts
         base = _literal_prefix(root, pattern)
         if (root / base).is_symlink():
-            if leaves_root(root / base):
+            if _leaves_root(root_resolved, root / base):
                 if not _is_excluded(base.as_posix(), exclude):
                     links.append(base.as_posix())
                 continue
@@ -148,7 +172,7 @@ def _outside_links(root: Path, include: list[str], exclude: list[str]) -> list[s
                 rel = (Path(here) / d).relative_to(root)
                 if _is_excluded(rel.as_posix(), exclude) or not _could_match(rel.parts, pattern_parts):
                     dirs.remove(d)
-                elif leaves_root(Path(here) / d):
+                elif _leaves_root(root_resolved, Path(here) / d):
                     links.append(rel.as_posix())
     return sorted(set(links))[:3]
 
@@ -162,6 +186,74 @@ def _symlink_note(root: Path, include: list[str], exclude: list[str], escaped: l
     notes += [f"{link} is a symlink to a path outside the root, so its files are skipped"
               for link in _outside_links(root, include, exclude)]
     return (" " + "; ".join(notes) + ".") if notes else ""
+
+
+def _walk_matches(root: Path, pattern: str) -> list[Path]:
+    """Walk a pattern and raise for any in-root directory it has to list and cannot (#1383).
+
+    The walk also finds literal names in searchable directories that older ``Path.glob`` versions try to list,
+    and keeps visiting siblings after an inaccessible symlink (#1757). Excludes are applied to resolved file names
+    later, since an unlistable directory could hold a link to a document the excludes keep.
+    """
+    root_resolved = root.resolve()
+    matches: list[Path] = []
+    seen: set[tuple[Path, tuple[str, ...]]] = set()
+
+    def walk(directory: Path, parts: tuple[str, ...]) -> None:
+        try:
+            real = directory.resolve()
+        except (RuntimeError, OSError):  # a loop of links leads nowhere
+            return
+        lists = any(c in parts[0] for c in "*?[")  # a name is only looked up
+        # mutation-ok[drop-clause]: ``seen`` only keeps ``**/**`` from walking a directory twice
+        if (lists and not real.is_relative_to(root_resolved)) or (directory, parts) in seen:
+            return
+        seen.add((directory, parts))  # mutation-ok[delete-statement]: see above
+        for child, remaining in _next_steps(directory, parts):
+            if remaining:
+                walk(child, remaining)
+            else:
+                matches.append(child)
+
+    walk(root, Path(pattern).parts)
+    return [] if pattern.endswith(("/", os.sep)) else matches
+
+
+def _next_steps(directory: Path, parts: tuple[str, ...]) -> list[tuple[Path, tuple[str, ...]]]:
+    """Where ``Path.glob`` goes from ``directory`` with ``parts``: a name is entered, a wildcard lists, ``**`` skips links."""
+    head, rest = parts[0], parts[1:]
+    if not any(c in head for c in "*?["):
+        return [(directory / head, rest)]
+    entries = _scan(directory)
+    if head == "**":
+        deeper = [(Path(entry.path), parts) for entry in entries if _is_dir(entry, follow_symlinks=False)]
+        if rest:
+            deeper.append((directory, rest))
+        return deeper
+    return [
+        (Path(entry.path), rest)
+        for entry in entries
+        if fnmatch.fnmatch(entry.name, head) and (not rest or _is_dir(entry))
+    ]
+
+
+def _scan(directory: Path) -> list[os.DirEntry[str]]:
+    """The entries of ``directory``; none for a path that is not there, :class:`DocSelectionError` if it cannot be listed."""
+    try:
+        with os.scandir(directory) as entries:
+            return list(entries)
+    except OSError as exc:
+        if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.ELOOP):
+            return []
+        raise DocSelectionError(f"cannot list {exc.filename}: {exc.strerror}") from exc
+
+
+def _is_dir(entry: os.DirEntry[str], follow_symlinks: bool = True) -> bool:
+    """``entry.is_dir``, false for a link whose target cannot be reached (``Path.glob`` leaves it out too)."""
+    try:
+        return entry.is_dir(follow_symlinks=follow_symlinks)
+    except OSError:
+        return False  # mutation-ok[return-none]: None is as false as False
 
 
 def select_docs(root: Path, manifest: dict) -> list[Path]:
@@ -183,7 +275,7 @@ def select_docs(root: Path, manifest: dict) -> list[Path]:
             matches = list(root.glob(pattern))
         except (ValueError, NotImplementedError) as exc:  # an empty or absolute pattern
             raise DocSelectionError(f"golden_manifest include pattern {pattern!r}: {exc}") from exc
-        for p in matches:
+        for p in dict.fromkeys([*matches, *_walk_matches(root, pattern)]):
             # Reject matches that escape root (e.g. via ".." in a pattern).
             if not p.is_file():
                 continue

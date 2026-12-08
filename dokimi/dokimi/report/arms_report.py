@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Mapping
 from dokimi.eval.arm_summary import TOOL_COUNTS
 from dokimi.records import ASK, read
 from dokimi.report import fmt
+from dokimi.report.arms_pairs import pairs_note_lines, shown_mean
 from dokimi.report.stop_note import stop_note
 
 
@@ -35,6 +36,19 @@ def _raw_p(result: Dict[str, Any]) -> str:
 def _ttest_note(results: List[Dict[str, Any]]) -> List[str]:
     """The note under a table that printed a ``p_ttest``, so it is not read as the sign-flip p."""
     return ["", _TTEST_NOTE] if any(_is_ttest_p(r) for r in results) else []
+
+
+#: The Sig. cell of a single run. One run cannot tell an effect from run-to-run noise: on one
+#: question set a docs arm was -5.6 points at p 0.025 in one run, and -0.5 and -2.0 in the next two.
+ONE_RUN = "1 run"
+_ONE_RUN_NOTE = (f"_**Sig.** reads `{ONE_RUN}` instead of yes or no: one run gives no verdict, since "
+                 "the answers and the judge vary from run to run. `arms run --reps N` (N >= 2) pools the "
+                 "repetitions per question and gives one against their noise floor._")
+
+
+def _one_run_verdict(result: Dict[str, Any]) -> str:
+    """The Sig. cell of one run: never ``yes`` or ``no``, only that there is no verdict, or ``—`` without a p."""
+    return fmt.DASH if result.get("significant_adjusted") is None else ONE_RUN
 
 
 def _significance_lines(
@@ -82,9 +96,10 @@ def _significance_lines(
             f"{fmt.ci(sig.get('ci_lo'), sig.get('ci_hi'))} | "
             f"{fmt.signed(sig.get('cohens_d'), 2)} | {sig.get('effect', '—')} | "
             f"{_raw_p(sig)} | {fmt.p_value(sig.get('p_adjusted'))} | "
-            f"{fmt.verdict(sig.get('significant_adjusted'))} | {sig.get('n', 0)} |"
+            f"{_one_run_verdict(sig)} | {sig.get('n', 0)} |"
         )
     lines += _ttest_note([sig for _, sig in rows])
+    lines += ["", _ONE_RUN_NOTE]
     lines.append("")
     return lines + notes
 
@@ -124,9 +139,10 @@ def _interaction_lines(summary: Dict[str, Any]) -> List[str]:
             f"**{fmt.ci_end(it.get('interaction'))}** | "
             f"{fmt.ci(it.get('ci_lo'), it.get('ci_hi'))} | "
             f"{_raw_p(it)} | {fmt.p_value(it.get('p_adjusted'))} | "
-            f"{fmt.verdict(it.get('significant_adjusted'))} | {it.get('n', 0)} |"
+            f"{_one_run_verdict(it)} | {it.get('n', 0)} |"
         )
     lines += _ttest_note(interactions)
+    lines += ["", _ONE_RUN_NOTE]
     lines.append("")
     return lines
 
@@ -155,15 +171,10 @@ def _short_question(ev: Any) -> str:
     return short + (" (ask)" if ev.expected_outcome == ASK else "")
 
 
-def render_arms_report(data: Dict[str, Any]) -> str:
-    """Render the artifact produced by ``ArmRunner.build_output`` as Markdown."""
-    lines: List[str] = []
+def _section_header(data: Dict[str, Any], arms: List[str], baseline: str) -> List[str]:
+    """Title, the stop note, and the run's identity lines."""
     lib = data.get("library_name", "?")
-    arms = data.get("arms", [])
-    baseline = data.get("baseline_arm", "baseline")
-
-    lines.append(f"# Treatment-arm comparison — {lib}")
-    lines.append("")
+    lines = [f"# Treatment-arm comparison — {lib}", ""]
     lines.extend(stop_note(data))
     lines.append(f"- Model: `{data.get('provider', '?')}/{data.get('model', '?')}`")
     lines.append(f"- Harness: `{data.get('harness', 'arms-runner')}`")
@@ -174,131 +185,172 @@ def render_arms_report(data: Dict[str, Any]) -> str:
     lines.append(f"- Baseline arm: `{baseline}`")
     lines.append(f"- Questions: {data.get('total_questions', 0)}")
     lines.append("")
+    return lines
 
+
+def _section_summary(data: Dict[str, Any], arms: List[str], baseline: str) -> List[str]:
+    """Headline per-arm means, then the significance, interaction and ask blocks."""
     summary = data.get("summary")
-    if summary and summary.get("per_arm"):
-        lines.append("## Summary (avg aggregate score, 0–100)")
-        lines.append("")
-        lines.append("| Arm | Avg | Δ vs baseline | n | Errors |")
-        lines.append("| --- | ---: | ---: | ---: | ---: |")
-        for arm in arms:
-            stats = summary["per_arm"].get(arm, {})
-            avg = stats.get("avg_aggregate")
-            delta = stats.get("delta_vs_baseline")
-            delta_s = "(baseline)" if arm == baseline else fmt.signed(delta)
-            lines.append(f"| `{arm}` | {fmt.fixed(avg)} | {delta_s} | {stats.get('n', 0)} | {stats.get('errors', '—')} |")
-        lines.append("")
-        lines.extend(_significance_lines(summary, arms, baseline))
-        lines.extend(_interaction_lines(summary))
-        lines.extend(_ask_block(summary, arms))
-    else:
-        lines.append("_No evaluations available (answers were not judged)._")
-        lines.append("")
+    if not (summary and summary.get("per_arm")):
+        return ["_No evaluations available (answers were not judged)._", ""]
+    lines = [
+        "## Summary (avg aggregate score, 0–100)",
+        "",
+        "| Arm | Avg | Δ vs baseline | n | Errors |",
+        "| --- | ---: | ---: | ---: | ---: |",
+    ]
+    for arm in arms:
+        stats = summary["per_arm"].get(arm, {})
+        avg, n = shown_mean(arm, stats, baseline)
+        delta = stats.get("delta_vs_baseline")
+        delta_s = "(baseline)" if arm == baseline else fmt.signed(delta)
+        lines.append(f"| `{arm}` | {fmt.fixed(avg)} | {delta_s} | {n} | {stats.get('errors', '—')} |")
+    lines.append("")
+    lines.extend(pairs_note_lines(summary["per_arm"], baseline))
+    lines.extend(_significance_lines(summary, arms, baseline))
+    lines.extend(_interaction_lines(summary))
+    lines.extend(_ask_block(summary, arms))
+    return lines
 
-    # Cost & latency: per-arm token/cost/latency rollup from the metrics blocks.
+
+def _section_cost(data: Dict[str, Any], arms: List[str]) -> List[str]:
+    """Per-arm token, cost and latency rollup from the metrics blocks."""
     cost_summary = data.get("cost_summary")
-    if cost_summary:
-        lines.append("## Cost & latency")
-        lines.append("")
-        lines.append("| Arm | Cost (USD) | Prompt tok | Completion tok | "
-                     "Mean latency (s) | Mean TTFT (s) | Cache hit | n |")
-        lines.append("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
-        for arm in arms:
-            cs = cost_summary.get(arm)
-            if not cs:
-                continue
-            cost = cs.get("total_cost_usd")
-            cost_s = fmt.usd(cost)
-            # Flag a partial total when some rows lacked litellm pricing.
-            known = cs.get("cost_known_n")
-            n = cs.get("total_llm_calls", cs.get("n"))
-            if cost is not None and known is not None and n is not None and known < n:
-                cost_s += f" ({known}/{n})"
-            lines.append(
-                f"| `{arm}` | {cost_s} | {cs.get('prompt_tokens', 0)} | "
-                f"{cs.get('completion_tokens', 0)} | {fmt.fixed(cs.get('mean_latency_sec'), 3)} | "
-                f"{fmt.fixed(cs.get('mean_ttft_sec'), 3)} | {fmt.percent(cs.get('cache_hit_ratio'), 1)} | "
-                f"{cs.get('n', 0)} |"
-            )
-        lines.append("")
-
-    agentic_stats = data.get("agentic_usage_summary") or {}
-    if not agentic_stats:
-        # Backward-compatible fallback for older artifacts.
-        fallback: Dict[str, Dict[str, Any]] = {}
-        for rec in read(data, source="arms output", section="answers", required=False):
-            for arm_name, answer in rec.answers.items():
-                arm = answer.raw
-                if arm.get("agentic"):
-                    s = fallback.setdefault(arm_name, {"calls": [], "iters": []})
-                    s["calls"].append(arm.get("tool_call_count", 0))
-                    s["iters"].append(arm.get("iterations", 0))
-        for arm_name, s in fallback.items():
-            n = len(s["calls"]) or 1
-            agentic_stats[arm_name] = {
-                "n": len(s["calls"]),
-                "avg_tool_calls": sum(s["calls"]) / n,
-                "tool_use_rate": sum(1 for c in s["calls"] if c > 0) / n,
-                "avg_iterations": sum(s["iters"]) / n,
-                "skill_load_rate": None,
-            }
-    if agentic_stats:
-        lines.append("## Agentic tool use")
-        lines.append("")
-        lines.append("| Arm | Tool-use rate | Avg tool calls | Skill-load rate | Avg iterations | n |")
-        lines.append("| --- | ---: | ---: | ---: | ---: | ---: |")
-        for arm_name, s in agentic_stats.items():
-            lines.append(
-                f"| `{arm_name}` | {fmt.percent(s.get('tool_use_rate', 0))} | "
-                f"{fmt.fixed(s.get('avg_tool_calls', 0))} | {fmt.percent(s.get('skill_load_rate'))} | "
-                f"{fmt.fixed(s.get('avg_iterations', 0))} | {s.get('n', 0)} |"
-            )
-        lines.append("")
-        old = [arm for arm, s in agentic_stats.items() if s.get("tool_counts") != TOOL_COUNTS]
-        if old:
-            lines.append(
-                "Tool counts of " + ", ".join(f"`{a}`" for a in old) + " include failed "
-                "calls (all or some answers predate the `" + TOOL_COUNTS + "` stamp): "
-                "do not compare their rates with stamped runs."
-            )
-            lines.append("")
-
-    selection = data.get("skill_selection_summary") or {}
-    if selection:
-        lines.append("## Skill selection")
-        lines.append("")
+    if not cost_summary:
+        return []
+    lines = [
+        "## Cost & latency",
+        "",
+        "| Arm | Cost (USD) | Prompt tok | Completion tok | "
+        "Mean latency (s) | Mean TTFT (s) | Cache hit | n |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+    ]
+    for arm in arms:
+        cs = cost_summary.get(arm)
+        if not cs:
+            continue
+        cost = cs.get("total_cost_usd")
+        cost_s = fmt.usd(cost)
+        # Flag a partial total when some rows lacked litellm pricing.
+        known = cs.get("cost_known_n")
+        n = cs.get("total_llm_calls", cs.get("n"))
+        if cost is not None and known is not None and n is not None and known < n:
+            cost_s += f" ({known}/{n})"
         lines.append(
-            "Skills loaded in the first loading turn vs the question's `expected_skill`: "
-            "a hit only if all are acceptable; *Recall (any)* counts one acceptable "
-            "among them. A tool-calling proxy: it over-predicts what a real coding "
-            "harness does."
+            f"| `{arm}` | {cost_s} | {cs.get('prompt_tokens', 0)} | "
+            f"{cs.get('completion_tokens', 0)} | {fmt.fixed(cs.get('mean_latency_sec'), 3)} | "
+            f"{fmt.fixed(cs.get('mean_ttft_sec'), 3)} | {fmt.percent(cs.get('cache_hit_ratio'), 1)} | "
+            f"{cs.get('n', 0)} |"
+        )
+    lines.append("")
+    return lines
+
+
+def _agentic_from_answers(data: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
+    """Per-arm agentic stats rebuilt from the answers, for an older artifact without ``agentic_usage_summary``."""
+    fallback: Dict[str, Dict[str, Any]] = {}
+    for rec in read(data, source="arms output", section="answers", required=False):
+        for arm_name, answer in rec.answers.items():
+            arm = answer.raw
+            if arm.get("agentic"):
+                s = fallback.setdefault(arm_name, {"calls": [], "iters": []})
+                s["calls"].append(arm.get("tool_call_count", 0))
+                s["iters"].append(arm.get("iterations", 0))
+    stats: Dict[str, Dict[str, Any]] = {}
+    for arm_name, s in fallback.items():
+        n = len(s["calls"]) or 1
+        stats[arm_name] = {
+            "n": len(s["calls"]),
+            "avg_tool_calls": sum(s["calls"]) / n,
+            "tool_use_rate": sum(1 for c in s["calls"] if c > 0) / n,
+            "avg_iterations": sum(s["iters"]) / n,
+            "skill_load_rate": None,
+        }
+    return stats
+
+
+def _section_agentic(data: Dict[str, Any]) -> List[str]:
+    """Tool-use and iteration counts per arm, with a warning for tool counts from before the stamp."""
+    agentic_stats = data.get("agentic_usage_summary") or _agentic_from_answers(data)
+    if not agentic_stats:
+        return []
+    lines = [
+        "## Agentic tool use",
+        "",
+        "| Arm | Tool-use rate | Avg tool calls | Skill-load rate | Avg iterations | n |",
+        "| --- | ---: | ---: | ---: | ---: | ---: |",
+    ]
+    for arm_name, s in agentic_stats.items():
+        lines.append(
+            f"| `{arm_name}` | {fmt.percent(s.get('tool_use_rate', 0))} | "
+            f"{fmt.fixed(s.get('avg_tool_calls', 0))} | {fmt.percent(s.get('skill_load_rate'))} | "
+            f"{fmt.fixed(s.get('avg_iterations', 0))} | {s.get('n', 0)} |"
+        )
+    lines.append("")
+    old = [arm for arm, s in agentic_stats.items() if s.get("tool_counts") != TOOL_COUNTS]
+    if old:
+        lines.append(
+            "Tool counts of " + ", ".join(f"`{a}`" for a in old) + " include failed "
+            "calls (all or some answers predate the `" + TOOL_COUNTS + "` stamp): "
+            "do not compare their rates with stamped runs."
         )
         lines.append("")
-        lines.append("| Arm | Accuracy | Recall | Precision | Recall (any) | Multi-load | Misroute | False trigger "
-                     "| +/− | n | Failed |")
-        lines.append("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
-        for arm_name, s in selection.items():
-            lines.append(
-                f"| `{arm_name}` | {fmt.percent(s.get('selection_accuracy'))} | {fmt.percent(s.get('recall'))} | "
-                f"{fmt.percent(s.get('precision'))} | {fmt.percent(s.get('recall_any'))} | {fmt.percent(s.get('multi_load_rate'))} | "
-                f"{fmt.percent(s.get('misroute_rate'))} | {fmt.percent(s.get('false_trigger_rate'))} | "
-                f"{s.get('n_positive', 0)}/{s.get('n_negative', 0)} | {s.get('n', 0)} | "
-                f"{s.get('n_failed', 0)} |"
-            )
-        lines.append("")
+    return lines
 
+
+def _section_selection(data: Dict[str, Any]) -> List[str]:
+    """Skill selection per arm: accuracy, recall and precision against the question's expected skill."""
+    selection = data.get("skill_selection_summary") or {}
+    if not selection:
+        return []
+    lines = [
+        "## Skill selection",
+        "",
+        "Skills loaded in the first loading turn vs the question's `expected_skill`: "
+        "a hit only if all are acceptable; *Recall (any)* counts one acceptable "
+        "among them. A tool-calling proxy: it over-predicts what a real coding "
+        "harness does.",
+        "",
+        "| Arm | Accuracy | Recall | Precision | Recall (any) | Multi-load | Misroute | False trigger "
+        "| +/− | n | Failed |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+    ]
+    for arm_name, s in selection.items():
+        lines.append(
+            f"| `{arm_name}` | {fmt.percent(s.get('selection_accuracy'))} | {fmt.percent(s.get('recall'))} | "
+            f"{fmt.percent(s.get('precision'))} | {fmt.percent(s.get('recall_any'))} | {fmt.percent(s.get('multi_load_rate'))} | "
+            f"{fmt.percent(s.get('misroute_rate'))} | {fmt.percent(s.get('false_trigger_rate'))} | "
+            f"{s.get('n_positive', 0)}/{s.get('n_negative', 0)} | {s.get('n', 0)} | "
+            f"{s.get('n_failed', 0)} |"
+        )
+    lines.append("")
+    return lines
+
+
+def _section_per_question(data: Dict[str, Any], arms: List[str]) -> List[str]:
+    """One row per question with each arm's aggregate score."""
     evaluations = read(data, source="arms output", section="evaluations", required=False)
-    if evaluations:
-        lines.append("## Per-question scores")
-        lines.append("")
-        header = "| Question | " + " | ".join(f"`{a}`" for a in arms) + " |"
-        sep = "| --- | " + " | ".join("---:" for _ in arms) + " |"
-        lines.append(header)
-        lines.append(sep)
-        for ev in evaluations:
-            q_short = _md_cell(_short_question(ev))
-            cells = [fmt.fixed(ev.score(arm), 0) for arm in arms]
-            lines.append(f"| {q_short} | " + " | ".join(cells) + " |")
-        lines.append("")
+    if not evaluations:
+        return []
+    header = "| Question | " + " | ".join(f"`{a}`" for a in arms) + " |"
+    sep = "| --- | " + " | ".join("---:" for _ in arms) + " |"
+    lines = ["## Per-question scores", "", header, sep]
+    for ev in evaluations:
+        q_short = _md_cell(_short_question(ev))
+        cells = [fmt.fixed(ev.score(arm), 0) for arm in arms]
+        lines.append(f"| {q_short} | " + " | ".join(cells) + " |")
+    lines.append("")
+    return lines
 
+
+def render_arms_report(data: Dict[str, Any]) -> str:
+    """Render the artifact produced by ``ArmRunner.build_output`` as Markdown."""
+    arms = data.get("arms", [])
+    baseline = data.get("baseline_arm", "baseline")
+    lines = _section_header(data, arms, baseline)
+    lines += _section_summary(data, arms, baseline)
+    lines += _section_cost(data, arms)
+    lines += _section_agentic(data)
+    lines += _section_selection(data)
+    lines += _section_per_question(data, arms)
     return "\n".join(lines)

@@ -19,7 +19,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import NoReturn
 
-from dokimi.commands.novelty_routing_report import _partial_destinations, stop_partial
+from dokimi.commands.novelty_routing_report import partial_destinations, stop_partial
 
 
 def partial_destination(out: Path) -> Path:
@@ -29,7 +29,7 @@ def partial_destination(out: Path) -> Path:
     ``out`` resolves to (a symlinked ``out``, dangling or not) is passed over: the save of ``out``
     would land in it. The names are compared by :func:`_resolved`'s key, case and Unicode form aside."""
     target = _resolved(out)
-    return next(p for p in _partial_destinations(Path(out)) if _resolved(p) != target)
+    return next(p for p in partial_destinations(Path(out)) if _resolved(p) != target)
 
 
 def _resolved(path: Path) -> str:
@@ -44,7 +44,7 @@ def fresh_partial_destination(out: Path) -> Path:
     its ``--out`` spelling. A name that is the file ``out`` resolves to is passed over as in
     :func:`partial_destination`."""
     target = _resolved(out)
-    return next(p for p in _partial_destinations(Path(out))
+    return next(p for p in partial_destinations(Path(out))
                 if _resolved(p) != target and not os.path.lexists(p))
 
 
@@ -52,7 +52,7 @@ def partial_write(out: Path, write: Callable[[Path], object]) -> Path:
     """Run ``write`` on the first sidecar beside ``out`` that takes a partial result. A read-only
     file that holds one refuses the write, and is passed over for the next name, as the routing
     report's save does; a new file that is refused is raised."""
-    for dest in _partial_destinations(Path(out)):
+    for dest in partial_destinations(Path(out)):
         try:
             write(dest)
         except PermissionError:
@@ -63,10 +63,42 @@ def partial_write(out: Path, write: Callable[[Path], object]) -> Path:
     raise RuntimeError("unreachable: the sidecar names never run out")
 
 
-def exit_partial(summary: str, path: Path, note: str = "", *, reason: str) -> NoReturn:
+def exit_partial(summary: str, path: Path, note: str = "", *, reason: str, failed: str = "") -> NoReturn:
     """Stop with a message that names the partial file, as a run the cap stopped must; ``reason`` is the
-    stop's (``partial["reason"]``) and picks the exit code (:func:`partial_exit_code`)."""
-    stop_partial(f"{summary}; the partial result is in {path}{note}", reason)
+    stop's (``partial["reason"]``) and picks the exit code (:func:`partial_exit_code`). A model call that
+    failed earlier in the run (``failed``, from :func:`failed_calls_note`) ends the message and makes the
+    exit 1, as :func:`~dokimi.commands.novelty_routing_report.stop_if_partial` does."""
+    message = f"{summary}; the partial result is in {path}{note}"
+    if failed:
+        message, reason = f"{message}; {failed}, so this exits 1", "failed_calls"
+    stop_partial(message, reason)
+
+
+# mutation-ok[bump-int]: n_spans only words the extraction part, which every caller that passes one also gives it
+def failed_calls_note(extraction=None, probe_set=None, n_spans: int = 0) -> str:
+    """What model calls failed in a run that went on, or ``""``: the extraction calls that left spans unread
+    (``extraction``, an :class:`~dokimi.novelty.atoms.ExtractionReport`) and the wording calls that raised
+    (``probe_set``). A reply that did not parse is not a failed call."""
+    parts = []
+    if extraction is not None and extraction.failed_spans:
+        parts.append(f"{extraction.failed_spans} of {n_spans} spans were lost to extraction calls that "
+                     f"failed (last error: {extraction.call_error})")
+    if probe_set is not None and probe_set.failed_calls:
+        parts.append(f"{len(probe_set.failed_calls)} wording call(s) failed "
+                     f"(last error: {probe_set.failed_calls[-1]})")
+    return "; ".join(parts)
+
+
+def analyze_failed_calls(result) -> str:
+    """:func:`failed_calls_note` of an :class:`~dokimi.novelty.analyze.AnalyzeResult`."""
+    return failed_calls_note(getattr(result, "extraction", None), getattr(result, "probe_set", None),
+                             len(getattr(result, "spans", ())))
+
+
+def exit_if_calls_failed(failed: str, path: Path) -> None:
+    """Exit 1 once the result is written and printed when a model call failed and the run went on."""
+    if failed:
+        stop_partial(f"{failed}; the result is in {path}, so this exits 1", "failed_calls")
 
 
 def response_cache_active() -> bool:
@@ -92,6 +124,7 @@ def replay_hint(reason: str = "spend_cap") -> str:
     if response_cache_active():
         rerun = ("a higher --max-usd" if reason == "spend_cap"
                  else "the error fixed," if reason == "permanent_error"
+                 else "a higher --max-calls" if reason == "call_cap"
                  else "the model priced, or without --max-usd,")
         return (f". Rerun with {rerun} and the same {RESPONSE_CACHE_ENV}: the calls "
                 "already paid for replay at $0 (a cut-off or unusable reply is asked again)")
@@ -110,8 +143,9 @@ def save_analyze_partial(result, out: Path) -> NoReturn:
     partial = result.partial
     cause = partial.get("cause")
     summary = f"{partial['message']} ({cause})" if cause else partial["message"]
+    failed = analyze_failed_calls(result)
     exit_partial(summary, write_run(result.artifact, out, partial),
-                 replay_hint(partial["reason"]), reason=partial["reason"])
+                 replay_hint(partial["reason"]), reason=partial["reason"], failed=failed)
 
 
 def write_run(payload: dict, out: Path, partial: dict | None = None) -> Path:
@@ -121,9 +155,9 @@ def write_run(payload: dict, out: Path, partial: dict | None = None) -> Path:
     text = json.dumps(payload, indent=2)
     out.parent.mkdir(parents=True, exist_ok=True)
     if not partial:
-        out.write_text(text, encoding="utf-8")
+        out.write_text(text, encoding="utf-8", errors="replace")
         return out
-    return partial_write(out, lambda dest: dest.write_text(text, encoding="utf-8"))
+    return partial_write(out, lambda dest: dest.write_text(text, encoding="utf-8", errors="replace"))
 
 
 #: The probe record's summary blocks over the runs a partial file keeps. judge2 too: the
@@ -134,12 +168,12 @@ PARTIAL_SUMMARIES = ("paired", "arms", "abstentions", "reversal_resisted",
 
 
 def save_probe_run(payload: dict, out: Path, *, done: int, not_run: int,
-                   stop: tuple[str, str] | None = None, ungraded: int = 0) -> Path:
+                   stop: tuple[str, str] | None = None, ungraded: int = 0, failed: str = "") -> Path:
     """Write a probe measurement; one the cap stopped keeps its ``done`` answers and exits.
 
     ``stop`` is the reason and message of the call the cap refused: a call with no known price
     is named as such, not as a ``--max-usd`` stop. ``ungraded`` answers were paid for and kept,
-    but never graded, so the file is partial too."""
+    but never graded, so the file is partial too. ``failed`` is :func:`failed_calls_note`."""
     if not not_run and not ungraded:
         return write_run(payload, out)
     reason, cause = stop or ("spend_cap", "")
@@ -158,18 +192,18 @@ def save_probe_run(payload: dict, out: Path, *, done: int, not_run: int,
             payload[block] = None
     if panel:
         payload["judge_panel"] = {k: panel[k] for k in ("judges", "rule") if k in panel}
-    exit_partial(message, write_run(payload, out, partial), reason=reason)
+    exit_partial(message, write_run(payload, out, partial), reason=reason, failed=failed)
 
 
-def save_probe_measure(payload: dict, out: Path, result) -> Path:
+def save_probe_measure(payload: dict, out: Path, result, failed: str = "") -> Path:
     """Save a probe measurement from its :class:`~dokimi.novelty.measure.MeasureResult`."""
     return save_probe_run(payload, out, done=len(result.runs), not_run=result.not_run,
-                          stop=result.stop, ungraded=result.ungraded)
+                          stop=result.stop, ungraded=result.ungraded, failed=failed)
 
 
-def save_atoms_run(atoms, spans, out: Path, partial: dict | None, **record) -> Path:
+def save_atoms_run(atoms, spans, out: Path, partial: dict | None, *, failed: str = "", **record) -> Path:
     """Save an atom set (:func:`~dokimi.novelty.atoms.save_atoms`); a cap-stopped one goes beside
-    ``out`` and exits."""
+    ``out`` and exits (1 when a model call ``failed`` too)."""
     from dokimi.novelty.atoms import save_atoms
 
     if not partial:
@@ -177,7 +211,7 @@ def save_atoms_run(atoms, spans, out: Path, partial: dict | None, **record) -> P
         return out
     dest = partial_write(out, lambda side: save_atoms(atoms, spans, side, partial=partial,
                                                       **record))
-    exit_partial(partial["message"], dest, reason=partial["reason"])
+    exit_partial(partial["message"], dest, reason=partial["reason"], failed=failed)
 
 
 def verify_or_partial(sample, spans, client) -> dict | None:
@@ -209,7 +243,7 @@ def run_estimate(args: argparse.Namespace, settings, text: str, estimate_usd) ->
     from dokimi.novelty import cost
     from dokimi.novelty.measure import parse_arms
     from dokimi.novelty.spans import segment
-    from dokimi.utils import InputError
+    from dokimi.files import InputError
 
     try:
         arms = parse_arms(args.arms)

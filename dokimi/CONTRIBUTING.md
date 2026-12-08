@@ -92,6 +92,28 @@ CI additionally holds a PR to:
   it (`python scripts/check_growth.py --update`). Raising or adding an entry needs a
   `"rationale"` of at most 300 characters. `--report` prints the totals; the static
   job adds them to its step summary.
+- **Every UTF-8 encode and text write names its error handler.** The `Encoding error
+  handlers` step (`python scripts/check_encoding_errors.py`, also in `make ci-local`)
+  fails a `.encode()` or `.encode("utf-8")`, a `write_text(..., encoding="utf-8")` or a
+  write-mode `open(..., encoding="utf-8")` in the package with no `errors=`, and
+  names the file and line. A name that is not UTF-8 or a `"\ud800"` escape reaches such
+  a site as a lone surrogate, which strict UTF-8 refuses with a traceback and exit 5
+  (#1617). Use `errors="surrogatepass"` where the bytes go into a hash or digest (valid
+  text hashes as before), `errors="replace"` where the text is written or sent (the
+  surrogate becomes `?`), and `errors="strict"` where the raise is the guard. It has no
+  baseline and no waiver (#1619).
+- **Three Markdown readers agree with markdown-it-py on code, headings and comments.**
+  `tests/test_markdown_reference.py` compares `novelty.spans.segment`,
+  `repos.l0.markdown.split` and `novelty.routing.headings_as_queries` with the block tokens
+  of `markdown-it-py`: which lines are code, headings and HTML comment blocks. Its inputs
+  are the generated documents of `tests/markdown_constructs.py` and every Markdown file of
+  the repository (a leading front matter block is cut). The known differences are rows of
+  `tests/data/markdown_reference_baseline.txt`, which only shrinks. For a new discrepancy,
+  fix the reader, or, where dokimi differs from CommonMark by design, add the row with a
+  reviewer's say (it changes `BASELINE_ROWS` and `BASELINE_DIGEST`); for a row that passes
+  now, delete it and lower `BASELINE_ROWS`. A reader is added as one function and one
+  entry in `READERS` in `tests/markdown_reference.py`, its discrepancies as rows. Inline
+  structure and the line numbers a reader reports are not compared (#1672).
 - **Tests that fail loudly.** `pytest` fails a test that runs over 60 s
   (`@pytest.mark.timeout(N)` allows more), turns a warning into an error, and
   shuffles the test order (pytest-randomly). The header prints
@@ -106,7 +128,7 @@ CI additionally holds a PR to:
   under `-n auto` with `--randomly-seed` 1 to 20 (`scripts/repeat_changed_tests.py`), at
   most 10 files; the log names the rest. It stops at the first failing seed and prints it
   for replay. Run it locally with `python scripts/repeat_changed_tests.py --base <remote>/main`.
-- **Not a PR check. Seeds run weekly.** The weekly and manual run of `ci.yml` also runs the `Tests (seed N)`
+- **Not a PR check. Seeds run weekly.** The weekly and manual run of `ci.yml` also runs the `Tests (seed)`
   job: the whole suite on `main` (a manual run too, whichever branch it is started on) under `-n auto` in four legs, each with its own
   `--randomly-seed` (`GITHUB_RUN_NUMBER * 10 + leg`). The `Pick the seed` step prints the seed
   and the job summary shows it; replay a failing leg with `pytest -n auto --randomly-seed=<seed>`.
@@ -229,7 +251,10 @@ less than 7 days old; if a security fix is newer than that, its vulnerability PR
 fails to resolve, so regenerate the lock by hand without the flag. The docs lock
 and the tools locks (`requirements-ci.lock.txt`, `requirements-mutation.lock.txt`,
 `requirements-fuzz.lock.txt`) are constrained to the main one,
-so regenerate them (command in each header) after the main lock changes too;
+so regenerate them (command in each header, the docs lock after the tools lock)
+after the main lock changes too; on a `renovate/**` branch the
+`conda-lock-renovate.yml` workflow does it (`scripts/resolve_stacked_locks.py`,
+without `--upgrade`), by hand anywhere else.
 `tests/test_dependency_locks.py` fails while a pin they share differs.
 
 Renovate (`.github/renovate.json5`) proposes updates on Mondays for releases at
@@ -238,8 +263,9 @@ major, a monthly lock refresh, and security fixes as soon as an advisory
 appears. A pre-commit hook rev and the tool's pin in `requirements-ci.txt` (the
 tools lock CI and `.agent-eval/Dockerfile` install) come in one PR of their own
 for ruff and zizmor, with ruff's pin in the dev extra too; gitleaks in
-the gitleaks pin in `ci.yml` follows the same rule. Renovate refreshes
-`requirements-docs.lock.txt` with the other locks; pip-audit in CI audits it too.
+the gitleaks pin in `ci.yml` follows the same rule. Renovate compiles the main
+lock, but not the stacked ones in constraint order (it skips the fuzz lock), so the
+workflow above re-solves them on its branch; pip-audit in CI audits them too.
 
 Guidelines:
 
@@ -286,8 +312,11 @@ Versioning, the changelog and releases: [docs/releasing.md](docs/releasing.md).
 Every concept a `dokimi` flag can name is one row of `CONCEPTS` in
 `dokimi/cli_flags.py`: its canonical spellings, its type and the synonyms banned for it.
 `tests/test_cli_flags.py` walks every parser of `dokimi.cli.build_parser()` and fails when
-a flag is neither a canonical spelling nor a row of `tests/data/cli_flags_allowlist.txt`.
-A banned synonym fails too, with the canonical spelling in the message. Until the flags
+a banned synonym is not a `FLAG_MOVES` tombstone for its leaf and has no reason row in
+`tests/data/cli_flags_allowlist.txt`, or a local flag ends in a stem the registry owns
+(`out`, `model`, `judge`, `usd`, `budget`, `token`, `reps`, `json`, `format`, `strict`)
+without one, or a local flag is not lower kebab-case (`--sample_out`, `--sampleOut`)
+without one. The canonical spelling is named in the message. Until the flags
 move onto the registry, `cli_flags.py` is data only: no command reads it.
 
 - **New flag.** Use the canonical spelling of its concept. A new concept needs a row in
@@ -302,9 +331,10 @@ move onto the registry, `cli_flags.py` is data only: no command reads it.
   reviewer checks the parser types for other kinds.
 - **Non-canonical spelling.** Only if the flag must keep it, add one row to
   `tests/data/cli_flags_allowlist.txt` with the reason after `#`, for example
-  `--sample-size  # the spelling the external runner already passes`. An allowlist row
-  exempts its spelling on every command, so a new command may use an allowlisted banned
-  spelling without failing.
+  `--runner-out  # the spelling the external runner already passes`. A row needs a reason:
+  a row without one fails, unless it is one of the legacy rows in `LEGACY_NO_REASON`,
+  which only shrink. An allowlist row exempts its spelling on every command. A lower
+  kebab-case local flag whose last word is not a registry stem needs no row.
 - **Removing or renaming.** An allowlist row that no parser uses fails the test, and so
   does a row for a spelling that is now canonical. Delete the row when the flag goes.
 - **Why the snapshot test runs on one Python.** The dumper hashes validators with

@@ -18,17 +18,23 @@ script printing Claude stream-json; ``FAKE_ACTION`` picks what it does.
 
 from __future__ import annotations
 
+import argparse
+import contextlib
 import dataclasses
+import functools
 import json
 import os
 import re
 import subprocess
 import sys
+from collections.abc import Iterator
+from functools import partial
 from pathlib import Path
 
 import yaml
 
 from dokimi.repos.container import CONTENT_DIR, SOURCE_DIR, ContainerResult, ContainerSpec, run_process
+from dokimi.repos.host import PROBE
 
 GRADER = r'''
 import json, sys, importlib.util
@@ -207,6 +213,21 @@ SETUP_PATCH = """--- a/src/calc.py
 """
 
 
+@functools.cache
+def cli_parser() -> argparse.ArgumentParser:
+    """The ``dokimi`` parser tree, built once per process: a build is ~40 ms, a ``repo run`` test makes several (#1596).
+
+    A parse leaves the tree as it was: it sets only ``_LeafParser._json_argv``, which the same parse reads after.
+    """
+    from dokimi.cli import build_parser
+
+    return build_parser()
+
+
+# The host probe's answer per (script, environment): this process's CPU view, the same on every run (#1596).
+_PROBE_ANSWERS: dict[tuple[str, ...], tuple[str, str]] = {}
+
+
 def write(root: Path, rel: str, text: str) -> None:
     path = root / rel
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -267,6 +288,7 @@ class FakeRunner:
 
     def __init__(self, images: tuple[str, ...] = ()):
         self.specs: list[ContainerSpec] = []
+        self.execs: list[list[str]] = []  # the argv of each ``exec`` of a session, in order
         self.images = set(images)
         self.builds: list[tuple[Path, list[str]]] = []
         self.build_timeouts: list[float] = []
@@ -282,15 +304,23 @@ class FakeRunner:
         self.builds.append((context, sorted(p.relative_to(context).as_posix() for p in context.rglob("*"))))
         self.images.add(tag)
 
+    @staticmethod
+    def _host(spec: ContainerSpec, text: str) -> str:
+        """``text`` with every container path of the spec's mounts replaced by its host path."""
+        pairs = sorted(((m.container, str(m.host)) for m in spec.mounts), key=lambda p: -len(p[0]))
+        for inside, outside in pairs:
+            text = re.sub(re.escape(inside) + r"(?=/|$|\s)", outside.replace("\\", "\\\\"), text)
+        return text
+
+    @contextlib.contextmanager
+    def session(self, spec: ContainerSpec, *, stdout: Path, stderr: Path) -> Iterator[_FakeSession]:
+        """The idle container is not started: each ``exec`` of the session runs its argv on the host."""
+        self.specs.append(spec)
+        yield _FakeSession(self, spec)
+
     def run(self, spec: ContainerSpec, *, stdout: Path, stderr: Path, timeout_s: float) -> ContainerResult:
         self.specs.append(spec)
-        pairs = sorted(((m.container, str(m.host)) for m in spec.mounts), key=lambda p: -len(p[0]))
-
-        def host(text: str) -> str:
-            for inside, outside in pairs:
-                text = re.sub(re.escape(inside) + r"(?=/|$|\s)", outside.replace("\\", "\\\\"), text)
-            return text
-
+        host = partial(self._host, spec)
         argv = [host(a) for a in spec.argv]
         if argv[:2] == ["sh", "-c"]:  # the isolation probe: judge the mounts instead of running find /
             seen = [f"visible to the agent: {m.container}" for m in spec.mounts
@@ -305,18 +335,63 @@ class FakeRunner:
             stdout.write_text("")
             stderr.write_text("")
             return ContainerResult(returncode=0, timed_out=False, wall_s=0.0)
+        if argv[:3] == ["python3", "-c", PROBE] and type(self)._host_process is FakeRunner._host_process:
+            return self._host_probe(spec, argv, stdout, stderr, timeout_s)
+        return self._host_process(spec, argv, stdout, stderr, timeout_s)
+
+    def _host_probe(self, spec: ContainerSpec, argv: list[str], stdout: Path, stderr: Path,
+                    timeout_s: float) -> ContainerResult:
+        """The host probe, run on the host once per process: a run that succeeded is answered again from its output.
+
+        Keyed on what :meth:`_host_process` gives the probe: its argv, its environment and the host variables it
+        forwards. A subclass that runs processes its own way (its own ``_host_process``) gets no cached answer.
+        """
+        passed = {k: os.environ.get(k) for k in spec.pass_env}
+        loader = {k: os.environ.get(k) for k in ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH")}
+        key = (*argv, *(repr(sorted(d.items())) for d in (spec.env, passed, loader)))
+        if key not in _PROBE_ANSWERS:
+            result = self._host_process(spec, argv, stdout, stderr, timeout_s)
+            if result.ok:  # a failure is not kept: the next probe runs again
+                _PROBE_ANSWERS[key] = (stdout.read_text(encoding="utf-8"), stderr.read_text(encoding="utf-8"))
+            return result
+        out, err = _PROBE_ANSWERS[key]
+        stdout.write_text(out, encoding="utf-8")
+        stderr.write_text(err, encoding="utf-8")
+        return ContainerResult(returncode=0, timed_out=False, wall_s=0.0)
+
+    def _host_process(self, spec: ContainerSpec, argv: list[str], stdout: Path, stderr: Path,
+                      timeout_s: float, input: bytes | None = None) -> ContainerResult:
+        """Run ``argv`` (already mapped to host paths) on the host, with the spec's environment and working directory."""
+        host = partial(self._host, spec)
         if argv[0] == "python3":
             argv[0] = sys.executable
         # FAKE_CONTAINER_CWD: the fake harness reports paths as a harness in the container would
         # The host's loader path is kept: a CI interpreter (setup-python) cannot start without it.
         loader = {k: os.environ[k] for k in ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH") if k in os.environ}
-        env = {"PATH": "/usr/bin:/bin", "FAKE_CONTAINER_CWD": spec.workdir, **loader,
+        # A toy suite's pytest (a `test` entry point) needs no plugin: autoloading the venv's costs ~0.3 s a run (#1596).
+        env = {"PATH": "/usr/bin:/bin", "FAKE_CONTAINER_CWD": spec.workdir, "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1", **loader,
                **{k: os.environ[k] for k in spec.pass_env if k in os.environ},
                **{k: host(v) for k, v in spec.env.items()}}
         cwd = Path(host(spec.workdir))
         if not cwd.is_dir():
             cwd = stdout.parent
-        return run_process(argv, env=env, stdout=stdout, stderr=stderr, timeout_s=timeout_s, cwd=cwd)
+        return run_process(argv, env=env, stdout=stdout, stderr=stderr, timeout_s=timeout_s, cwd=cwd, input=input)
+
+
+class _FakeSession:
+    """A session of :class:`FakeRunner`: each ``exec`` runs its argv on the host, its container paths mapped."""
+
+    def __init__(self, runner: FakeRunner, spec: ContainerSpec):
+        self.runner, self.spec = runner, spec
+
+    def exec(self, argv: list[str], *, stdout: Path, stderr: Path, timeout_s: float,
+             input: bytes | None = None) -> ContainerResult:
+        self.runner.execs.append(list(argv))
+        host = [FakeRunner._host(self.spec, a) for a in argv]
+        return self.runner._host_process(self.spec, host, stdout, stderr, timeout_s, input)
+
+    def alive(self) -> bool:
+        return True
 
 
 def config_runner(tmp_path, monkeypatch):

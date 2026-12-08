@@ -8,24 +8,9 @@ from __future__ import annotations
 
 from typing import Any
 
+from .reach_overlays import overlay_lines
+
 PROSE_LIMIT = 8
-
-
-def _own_overlay_note(payload: dict[str, Any], overlays: dict[str, Any]) -> str:
-    """A "not loaded" note needs a usable negative record and no error: an errored scenario says nothing about loading."""
-    group = {f["path"]: (f["path"], *f.get("aliases", ())) for f in payload["files"]}
-    own = set(overlays["own_files"])
-    own_records = [r for r in payload["records"] if own & set(group.get(r["file"], (r["file"],)))]
-    seen = {r["class"] for r in own_records}
-    probed = {r["scenario"] for r in own_records}
-    # a scenario that errored, or answered with prose (a refusal), says nothing about what it loaded
-    usable = {s["id"] for s in payload["scenarios"] if not s.get("error") and (s.get("prose") or 0) <= PROSE_LIMIT}
-    negative = {r["class"] for r in own_records if r["scenario"] in usable}
-    files = ", ".join(overlays["own_files"])
-    # a usable negative in one scenario does not clear a refusal in another: every probed scenario must be usable
-    if "not_loaded" in negative and "error" not in seen and probed <= usable:
-        return f"note: no {overlays['own']} overlay ({files}) was loaded in any scenario"
-    return f"note: could not determine whether the {overlays['own']} overlay ({files}) was loaded"
 
 
 def saved_gaps(payload: dict[str, Any], fmt: str) -> list[str]:
@@ -53,26 +38,14 @@ def saved_matrix_problem(payload: dict[str, Any]) -> str | None:
     return None
 
 
-def _overlay_lines(payload: dict[str, Any]) -> list[str]:
-    """The overlay lines of the table: a ``finding:`` per foreign overlay that loaded, and the own-overlay note."""
-    lines: list[str] = []
-    overlays = payload.get("overlays") or {}
-    for path, seen in (overlays.get("cross_loaded") or {}).items():
-        where = ", ".join(f"{sid} ({cls})" for sid, cls in seen.items())
-        lines.append(f"finding: {path}, an overlay for another agent, was loaded by {payload['harness']['name']} in {where}")
-    own_ambiguous = set(overlays.get("own_files") or ()) & set(overlays.get("ambiguous") or ())
-    if overlays.get("own_files") and not overlays.get("own_loaded") and not own_ambiguous:
-        lines.append(_own_overlay_note(payload, overlays))
-    return lines
-
-
 def _run_lines(payload: dict[str, Any]) -> list[str]:
     """The lines of --reps (a split line per cell whose reps disagreed) and of --approve-external-imports."""
     lines: list[str] = []
     if payload.get("reps"):
         lines.append(f"each cell is the majority of {payload['reps']} reps")
         lines += [f"split: {r['file']} in {r['scenario']}: {r['class']} by {r['agreement']:.0%} of "
-                  f"{', '.join(r['reps'])}" for r in payload["records"] if r.get("agreement", 1) < 1]
+                  f"{', '.join(r['reps']) if r.get('reps') else 'reps not saved'}"
+                  for r in payload["records"] if r.get("agreement", 1) < 1]
     lines += [f"confirmed: {r['file']} in {r['scenario']} is {r['class']} over {len(r.get('reps') or [1])} runs "
               "(it contradicted the profile's rules)" for r in payload["records"] if r.get("confirmed")]
     if payload.get("external_imports_approved"):
@@ -97,7 +70,7 @@ def format_matrix(payload: dict[str, Any]) -> str:
     lines.append("L loaded  T truncated  F fetched (after a tool read)  H held (an external import awaiting the "
                  "one-time approval)  . not loaded  E error")
     lines += _run_lines(payload)
-    lines += _overlay_lines(payload)
+    lines += overlay_lines(payload, PROSE_LIMIT)
     if any(f.get("alias_kind") == "copy" for f in payload["files"]):
         lines.append("note: the paths after = are copies, not links (this OS refused a symlink); "
                      "a harness that skips symlinks would still load them")
@@ -109,9 +82,15 @@ def format_matrix(payload: dict[str, Any]) -> str:
                          f"{s['shadow']['class']}")
         if s["error"]:
             lines.append(f"error in {s['id']}: {s['error']}")
+        reps = s.get("reps") or []  # schema-optional: a scenario of a --reps run; a cell rests on its usable reps
+        lines += [f"error in {s['id']} rep {k}/{len(reps)}: {r['error']}" for k, r in enumerate(reps, 1)
+                  if r.get("error") and not s["error"]]
         if (s.get("prose") or 0) > PROSE_LIMIT:
             lines.append(f"warning: {s['id']} answered with {s['prose']} words besides tokens; "
                          "read its trace before trusting its not_loaded cells")
+        if s.get("recovered"):  # schema-optional
+            lines.append(f"miscopied tokens in {s['id']}, matched to their file: "
+                         + ", ".join(f"{seen!r} as {t}" for t, seen in s["recovered"].items()))
         if s.get("unknown"):  # schema-optional: a scenario saved without it reports no unknown tokens
             lines.append(f"unknown tokens in {s['id']}: {', '.join(s['unknown'])}")
     return "\n".join(lines)

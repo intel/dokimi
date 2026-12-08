@@ -13,11 +13,10 @@ from pathlib import Path
 import pytest
 import yaml
 
-from dokimi.cli import build_parser
 from dokimi.repos.container import CONTENT_DIR, HARNESS_DIR, RUN_DIR, SOURCE_DIR, WORKSPACE
 from dokimi.repos.report import format_report, summarize, wilson
-from dokimi.utils import same_model
-from repo_eval_fixture import FakeRunner, fake_harness, git, make_repo
+from dokimi.model_names import same_model
+from repo_eval_fixture import FakeRunner, cli_parser, fake_harness, git, make_repo
 
 
 @pytest.fixture
@@ -35,7 +34,7 @@ def _run(s, *extra, network=True, source=None):
     argv = ["repo", "run", source or f"{s['root']}@HEAD", "--manifest", ".agent-eval/repo-eval.yaml", "--harness",
             str(s["profile"]), "--bin", str(s["exe"]), "--model", "m-1", "--name", "b1", "--out", str(s["out"]),
             "--cache-root", str(s["out"] / "caches"), *(["--agent-network", "host"] if network else []), *extra]
-    args = build_parser().parse_args(argv)
+    args = cli_parser().parse_args(argv)
     args.func(args)
 
 
@@ -398,7 +397,7 @@ def test_score_only_task_and_missing_cells(setup, monkeypatch, capsys):
     assert rows["review_add"]["kind"] == "score" and rows["review_add"]["score"] == 1.0
     _run(setup, "--arm", "guidance:raw", "--reps", "3")  # a rerun fills exactly the missing cells
     assert "2 ran, 4 already done" in capsys.readouterr().out
-    args = build_parser().parse_args(["repo", "report", str(batch)])
+    args = cli_parser().parse_args(["repo", "report", str(batch)])
     args.func(args)
     text = capsys.readouterr().out
     assert "fix_add" in text and "3/3 pass" in text and "score 1.00" in text and "instead of the egress proxy" in text
@@ -560,7 +559,7 @@ def test_worktree_image_tag_follows_the_build_context(setup, capsys):
     def check():
         argv = ["eval", "check", str(root), "--manifest", ".agent-eval/repo-eval.yaml",
                 "--out", str(setup["out"] / "chk"), "--cache-root", str(setup["out"] / "caches"), "--task", "fix_add"]
-        args = build_parser().parse_args(argv)
+        args = cli_parser().parse_args(argv)
         args.func(args)
 
     check()
@@ -581,7 +580,7 @@ def test_the_image_build_gets_the_build_timeout(setup):
         argv = ["eval", "check", str(root), "--manifest", ".agent-eval/repo-eval.yaml",
                 "--out", str(setup["out"] / "chk"), "--cache-root", str(setup["out"] / "caches"),
                 "--task", "fix_add", "--rebuild-image", *extra]
-        args = build_parser().parse_args(argv)
+        args = cli_parser().parse_args(argv)
         args.func(args)
 
     check()
@@ -589,7 +588,7 @@ def test_the_image_build_gets_the_build_timeout(setup):
     assert runner.build_timeouts == [BUILD_TIMEOUT_S, 36000]
     for parser_argv in (["repo", "run", str(root), "--arm", "guidance:none", "--model", "m", "--name", "b"],
                         ["eval", "check", str(root)]):
-        assert build_parser().parse_args(parser_argv).build_timeout == BUILD_TIMEOUT_S
+        assert cli_parser().parse_args(parser_argv).build_timeout == BUILD_TIMEOUT_S
 
 
 # ------------------------------------------------------------------ review of #82, round 4
@@ -995,6 +994,6 @@ def test_a_grader_score_that_is_no_measurement_is_a_grader_failure_and_the_batch
     assert rows[("review_add", "guidance:none")]["grader_failures"] == 1
     assert rows[("review_add", "guidance:none")]["score"] == 0.0
     capsys.readouterr()
-    args = build_parser().parse_args(["repo", "compare", str(batch), "--baseline", "guidance:none"])
+    args = cli_parser().parse_args(["repo", "compare", str(batch), "--baseline", "guidance:none"])
     args.func(args)
     assert "review_add" in capsys.readouterr().out

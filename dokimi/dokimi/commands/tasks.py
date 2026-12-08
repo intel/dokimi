@@ -12,7 +12,8 @@ from pathlib import Path
 
 from dokimi import cli_flags
 from dokimi.commands.explore import list_localization_tasks
-from dokimi.utils import InputError
+from dokimi.exit_codes import EXIT_FAILURE
+from dokimi.files import InputError
 
 _TASKS_ROOT_HELP = (
     "Directory holding one sub-directory per task (each with task.toml or task.md). "
@@ -239,7 +240,7 @@ def _check_completion(output: dict, *, dry_run: bool = False) -> None:
             print(f"  invalid identities: {duplicate} duplicate, {len(unplanned)} unplanned", file=sys.stderr)
         for task, harness, rep in sorted(missing):
             print(f"  missing: {task} / {harness} / repeat {rep}", file=sys.stderr)
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
 
 
 def _print_null_check(output: dict) -> bool:
@@ -321,7 +322,7 @@ def cmd_tasks_run(args: argparse.Namespace) -> None:
     null_ok = _print_null_check(output) if "docker-null" in harnesses and not args.dry_run else True
     _check_completion(output, dry_run=args.dry_run)
     if not null_ok:
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
 
 
 def register(sub, positive_int, eval_sub) -> None:
@@ -349,6 +350,9 @@ def register(sub, positive_int, eval_sub) -> None:
     from .tasks_generate import add_parser as add_generate_parser
 
     add_generate_parser(eval_tasks_sub, positive_int)
+    from dokimi.commands.usage_tasks import register as register_usage_tasks
+
+    register_usage_tasks(eval_tasks_sub)
 
     # eval inspect (#94 M1)
     inspect_p = eval_sub.add_parser(

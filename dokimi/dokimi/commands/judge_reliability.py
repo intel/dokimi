@@ -20,12 +20,15 @@ from dokimi.defaults import (
 )
 from dokimi.eval.judge import JUDGE_PROVIDERS
 from dokimi.eval.judge_validity import DEFAULT_MIN_ACCURACY
-from dokimi.utils import InputError, read_json_input, warn_recorded_self_judge
+from dokimi.files import InputError, read_json_input
+from dokimi.model_names import warn_recorded_self_judge
 from dokimi.commands._output import save_artifact_or_exit, write_text_or_exit
-from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE, EXIT_INVALID
+from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE, EXIT_INVALID, EXIT_USAGE
+from dokimi.commands._shared import pairwise_judges
 
 if TYPE_CHECKING:
-    from dokimi.eval.cross_judge import Measure
+    from dokimi.eval.cross_judge import CrossJudgeReport, Measure
+    from dokimi.eval.judge_context import JudgeContextStore
 
 
 def _read_json(path: str):
@@ -128,14 +131,6 @@ def _check_judge_temperature(judges: list[tuple[str, str]], temperature) -> None
             raise InputError(f"--judge-temperature {temperature} is rejected by judge {provider}/{model}: {exc}") from exc
 
 
-def _pairwise_judges(args: argparse.Namespace) -> list[tuple[str, str]]:
-    """``(model, provider)`` of the pairwise judge, then of the escalation judge when one is named."""
-    judges = [(args.judge_model, args.judge_provider)]
-    if getattr(args, "escalate_model", None):
-        judges.append((args.escalate_model, args.escalate_provider or args.judge_provider))
-    return judges
-
-
 def pairwise_judge(args: argparse.Namespace):
     """A both-order pairwise judge from --judge-* and optional --escalate-* args; returns (judge, label)."""
     from dokimi.eval.judge import Judge
@@ -148,7 +143,7 @@ def pairwise_judge(args: argparse.Namespace):
         return lambda prompt, draw=0, cache_if=None: llm.invoke(prompt, draw=draw, cache_if=cache_if).content
 
     label = f"{args.judge_provider}/{args.judge_model} pairwise"
-    judges = _pairwise_judges(args)
+    judges = pairwise_judges(args)
     escalate = None
     if len(judges) > 1:
         label += f" → {judges[1][1]}/{judges[1][0]}"
@@ -170,7 +165,7 @@ def cmd_eval_pairwise(args: argparse.Namespace) -> None:
     arms = [a.strip() for a in args.arms.split(",")] if args.arms else None
     _require_arms(args.answers, records, "eval score pairwise")
     pairwise_jobs(records, baseline_arm=baseline, arms=arms)  # refuse a blank question before the probe call
-    warn_recorded_self_judge(data, _pairwise_judges(args), "eval score pairwise")
+    warn_recorded_self_judge(data, pairwise_judges(args), "eval score pairwise")
     judge, label = pairwise_judge(args)
     print(f"Pairwise comparison: {label}, {len(records)} questions, baseline `{baseline}`")
     report = run_arm_pairwise(
@@ -182,8 +177,8 @@ def cmd_eval_pairwise(args: argparse.Namespace) -> None:
     md = report.format_markdown()
     out = Path(args.output or Path(args.answers).with_name(Path(args.answers).stem + "_pairwise.json"))
     save_artifact_or_exit("pairwise", {**report.to_dict(), "judge_temperature": getattr(args, "judge_temperature", None)},
-                          out, code=2)
-    write_text_or_exit(out.with_suffix(".md"), md, code=2)
+                          out, code=EXIT_USAGE)
+    write_text_or_exit(out.with_suffix(".md"), md, code=EXIT_USAGE)
     if not report.verdicts:
         # Written first, so the reasons are not lost with the run.
         print(f"Error: all {len(report.errors)} comparison(s) failed; see `errors` in {out}", file=sys.stderr)
@@ -220,9 +215,9 @@ def cmd_eval_checklist(args: argparse.Namespace) -> None:
         raise InputError("no question in the answers file has expected_topics in --questions")
     out = Path(args.output or Path(args.answers).with_name(Path(args.answers).stem + "_checklist.json"))
     # The JSON first: the paid calls are in it, and a rendering error must not lose them.
-    save_artifact_or_exit("checklist", {**report.to_dict(), "judge_temperature": args.judge_temperature}, out, code=2)
+    save_artifact_or_exit("checklist", {**report.to_dict(), "judge_temperature": args.judge_temperature}, out, code=EXIT_USAGE)
     md = report.format_markdown()
-    write_text_or_exit(out.with_suffix(".md"), md, code=2)
+    write_text_or_exit(out.with_suffix(".md"), md, code=EXIT_USAGE)
     print()
     print(md)
     print(f"✅ Coverage report saved to {out} (+ .md)")
@@ -232,7 +227,7 @@ def cmd_eval_judge_wording(args: argparse.Namespace) -> None:
     """Judge-validity under meaning-preserving rewrites of the judge prompt."""
     from dokimi.eval.degrade import DEGRADATIONS
     from dokimi.eval.judge import JUDGE_PROMPT, Judge
-    from dokimi.eval.judge_validity import _build, judge_scorer
+    from dokimi.eval.judge_validity import build_validity_pairs, judge_scorer
     from dokimi.eval.judge_wording import WORDINGS, run_wording
 
     data, answers = _load_answers(args.answers)
@@ -247,7 +242,8 @@ def cmd_eval_judge_wording(args: argparse.Namespace) -> None:
         raise InputError(f"unknown degradation(s): {unknown}; known: {sorted(DEGRADATIONS)}")
     _check_judge_temperature([(args.judge_model, args.judge_provider)], args.judge_temperature)
     warn_recorded_self_judge(data, [(args.judge_model, args.judge_provider)], "eval judge wording")
-    pairs = _build(answers, {}, n_bases=args.bases, seed=args.seed, variants=variants, library=library).pairs
+    pairs = build_validity_pairs(answers, {}, n_bases=args.bases, seed=args.seed, variants=variants,
+                                 library=library).pairs
     label = f"{args.judge_provider}/{args.judge_model}"
     n_cond = 1 + args.redraws + len(wordings)
     print(f"Judge wording sensitivity: {label}, {len(pairs)} pairs x {n_cond} conditions "
@@ -269,7 +265,7 @@ def cmd_eval_judge_wording(args: argparse.Namespace) -> None:
     if args.output:
         out = Path(args.output)
         save_artifact_or_exit("judge_wording", {**report.to_dict(), "judge_temperature": args.judge_temperature}, out,
-                              code=2)
+                              code=EXIT_USAGE)
     print()
     print(report.format_summary())
     if args.output:
@@ -278,9 +274,125 @@ def cmd_eval_judge_wording(args: argparse.Namespace) -> None:
     if args.strict and not summary["measured"]:
         print(f"✗ incomplete: no pair scored under {', '.join(summary['unmeasured_conditions']) or 'any condition'} "
               f"({len(pairs)} pairs, errors per condition: {summary['n_errors']})", file=sys.stderr)
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
     if args.strict and summary["fragile_variants"]:
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
+
+
+def _grounded_truth(args: argparse.Namespace) -> dict[str, str] | None:
+    """question_id -> ground truth from --questions' expected_topics, for --grounded; None without it."""
+    from dokimi.eval.question_text import ground_truth_from_topics
+
+    if not args.grounded:
+        return None
+    if not args.questions:
+        raise InputError("--grounded needs --questions (their expected_topics are the ground truth)")
+    return {q: t for q, pts in _load_points(args.questions)[0].items()
+            if (t := ground_truth_from_topics({"expected_topics": pts}))}
+
+
+def _scorer_of(judge):
+    def score(library, question, answer, ground_truth, context):
+        return judge.score_answer(library_name=library, question=question, answer=answer,
+                                  context=context, ground_truth=ground_truth)["aggregate"]
+    return score
+
+
+def _rescored_stored_scores(data: dict, baseline: str):
+    """Yield ``(question_id, arm, score)`` for each stored score that a re-scored judge would read again.
+
+    The arm exempt from the check is the one whose recorded kind is baseline, as in
+    unreproducible_arms: --baseline-arm only picks the comparison's reference arm.
+    """
+    from dokimi.eval.judge_context import SOURCE_STORED
+    from dokimi.records import ASK, outcome_of
+
+    kinds = {arm: (body.get("metadata") or {}).get("arm_kind")
+             for r in data.get("answers") or []
+             if isinstance(r, dict) and isinstance(r.get("arms"), dict)
+             for arm, body in r["arms"].items() if isinstance(body, dict)}
+    for ev in data.get("evaluations") or []:
+        if not isinstance(ev, dict) or outcome_of(ev) == ASK:
+            continue
+        qid = ev.get("question_id")
+        for arm, s in (ev.get("scores") or {}).items():
+            kind = kinds.get(arm) or ("baseline" if arm == baseline else None)
+            if isinstance(s, dict) and s.get("judge_context_source") == SOURCE_STORED and kind != "baseline":
+                yield qid, arm, s
+
+
+def _digest_gaps(data: dict, baseline: str, materials) -> tuple[dict[str, list], dict[str, list]]:
+    """Per arm, the questions where a re-scored judge would read a different text than the stored judge
+    (``differs``), or none it can read at all (``unserved``). Only questions with an answer record count."""
+    from dokimi.records import question_id
+
+    answered = {question_id(r) for r in data.get("answers") or []
+                if isinstance(r, dict) and isinstance(question_id(r), (str, int))}
+    differs: dict[str, list] = {}
+    unserved: dict[str, list] = {}
+    for qid, arm, score in _rescored_stored_scores(data, baseline):
+        if not isinstance(qid, (str, int)):
+            unserved.setdefault(arm, []).append(qid)  # no usable id: the reader uses snippets
+        elif qid not in answered:
+            continue
+        elif (served := materials.digest_of(qid, arm)) is None:
+            unserved.setdefault(arm, []).append(qid)
+        elif score.get("judge_context_sha256") != served:
+            differs.setdefault(arm, []).append(qid)
+    return differs, unserved
+
+
+def _cross_judge_problems(args: argparse.Namespace, data: dict, baseline: str,
+                          materials: Optional[JudgeContextStore]) -> list[str]:
+    """Why the stored scores cannot be compared with the re-scored judges, one line per reason; [] when they can.
+
+    Called only when the file holds stored scores. Re-scored judges get the file's judge_materials;
+    pairwise and checklist judges see the answers alone, so each path sees a different input.
+    """
+    from dokimi.eval.cross_judge import unreproducible_arms
+    from dokimi.eval.judge_context import JUDGE_CONTEXT_BASELINE
+
+    unrepro: set[str] = set()
+    differs: dict[str, list] = {}
+    unserved: dict[str, list] = {}
+    if args.pairwise or args.checklist:
+        unrepro.update(unreproducible_arms(data))
+    elif materials is not None and materials.mode != JUDGE_CONTEXT_BASELINE:
+        # The --judge gate: each stored score's digest against what the reader serves for it.
+        differs, unserved = _digest_gaps(data, baseline, materials)
+    problems: list[str] = []
+    if unrepro:
+        problems.append(f"the stored judge saw treatment material for {', '.join(sorted(unrepro))}, but a "
+                        "pairwise or checklist judge sees only the answers, not the arm's treatment material, "
+                        "so the comparison would mix a change of judge with a change of input. Pass "
+                        "--no-stored to compare them with each other.")
+    for arm, qids in sorted(differs.items()):
+        problems.append(f"for {arm}, the stored score cites different material than the arm record "
+                        f"serves a re-scored judge, for question(s) {', '.join(map(repr, qids))}: the "
+                        "re-scored judge would read a different text. Pass --no-stored to compare "
+                        "them with each other.")
+    for arm, qids in sorted(unserved.items()):
+        problems.append(f"for {arm}, no usable material can be read for question(s) "
+                        f"{', '.join(map(repr, qids))} (the record cites no digest, the text fails its "
+                        "digest, or the question has no usable id), so a re-scored judge would read "
+                        "snippets where the stored judge read the material. Pass --no-stored to "
+                        "compare them with each other.")
+    return problems
+
+
+def _load_pairs(args: argparse.Namespace, baseline: str) -> list[Measure]:
+    """The measures of the `eval score pairwise` and `eval score checklist` files, read before any judge call."""
+    from dokimi.eval.cross_judge import coverage_measure, pairwise_measure
+
+    from_files = [_result_measure(p, "verdicts", dict, lambda doc, name: pairwise_measure(doc, name, baseline))
+                  for p in args.pairwise or []]
+    from_files += [_result_measure(p, "questions", list, coverage_measure) for p in args.checklist or []]
+    return from_files
+
+
+def _load_validity(args: argparse.Namespace) -> list[dict]:
+    """The summaries of the `eval judge validate` files, read before any judge call."""
+    return [_load_json_object(v, "summary")["summary"] for v in args.validity or []]
 
 
 def _agreement_judge_specs(args: argparse.Namespace, records):
@@ -309,124 +421,26 @@ def _agreement_judge_specs(args: argparse.Namespace, records):
     return validated
 
 
-def cmd_eval_cross_judge(args: argparse.Namespace) -> None:
-    """Score the same arms under several judges and label each arm's verdict."""
-    from dokimi.eval.cross_judge import (
-        CrossJudgeReport, coverage_measure, pairwise_measure, score_measure,
-        stored_measure, unreproducible_arms,
-    )
-    from dokimi.eval.question_text import ground_truth_from_topics
+def _score_judges(args: argparse.Namespace, data, records, report, *, library: str,
+                  truth: Optional[dict[str, str]], materials: Optional[JudgeContextStore]) -> None:
+    """Re-score the arms under each --judge judge, one measure per judge (and per grounding)."""
+    from dokimi.eval.cross_judge import score_measure
     from dokimi.eval.judge import Judge
 
-    data, records = _load_answers(args.answers)
-    truth: dict[str, str] | None = None
-    if args.grounded:
-        if not args.questions:
-            raise InputError("--grounded needs --questions (their expected_topics are the ground truth)")
-        truth = {q: t for q, pts in _load_points(args.questions)[0].items()
-                 if (t := ground_truth_from_topics({"expected_topics": pts}))}
-
-    def scorer_of(judge):
-        def score(library, question, answer, ground_truth, context):
-            return judge.score_answer(library_name=library, question=question, answer=answer,
-                                      context=context, ground_truth=ground_truth)["aggregate"]
-        return score
-
-    baseline = args.baseline_arm or (data.get("baseline_arm") if isinstance(data, dict) else None) or "baseline"
-    library = args.product or (data.get("library_name") if isinstance(data, dict) else None) or "the library"
-    report = CrossJudgeReport(baseline_arm=baseline, require_validated=args.require_validated)
-    from dokimi.eval.judge_context import JUDGE_CONTEXT_BASELINE, SOURCE_STORED, JudgeContextStore
-    from dokimi.records import ASK, outcome_of
-    from dokimi.utils import question_id
-
-    # What the arms run's judge saw, when the file keeps it (judge_materials). Built
-    # once and only for --judge: it is the store the gate checks and the judge reads.
-    materials: Optional[JudgeContextStore] = (
-        JudgeContextStore.from_artifact(data) if args.judges and isinstance(data, dict) else None
-    )
-
-    # A RecordError here is an InputError: cli.main prints it and exits 2 (bad input, not a failed gate).
-    stored = None if args.no_stored or not isinstance(data, dict) else stored_measure(data)
-    pair_unrepro = unreproducible_arms(data) if stored and (args.pairwise or args.checklist) else []
-    if (m := stored):
-        # Re-scored judges get the file's judge_materials; pairwise and checklist
-        # judges see the answers alone. Each path sees different input, so we refuse
-        # the comparison to prevent mixing a change of judge with a change of input.
-        unrepro: set[str] = set()
-        # Per arm, the questions where the re-scored judge would read a different
-        # text than the stored judge (differs), or none at all (unserved).
-        differs: dict[str, list] = {}
-        unserved: dict[str, list] = {}
-
-        # Pairwise and checklist judges see only answers, so stored material makes them incompatible
-        if args.pairwise or args.checklist:
-            unrepro.update(pair_unrepro)
-        elif materials is not None and materials.mode != JUDGE_CONTEXT_BASELINE:
-            # Check stored digests only for questions that score_measure can rescore
-            # because they have an answer record.
-            answered = {question_id(r) for r in data.get("answers") or []
-                        if isinstance(r, dict) and isinstance(question_id(r), (str, int))}
-            # The arm exempt from the check is the one whose recorded kind is baseline, as in
-            # unreproducible_arms: --baseline-arm only picks the comparison's reference arm.
-            kinds = {arm: (body.get("metadata") or {}).get("arm_kind")
-                     for r in data.get("answers") or []
-                     if isinstance(r, dict) and isinstance(r.get("arms"), dict)
-                     for arm, body in r["arms"].items() if isinstance(body, dict)}
-            for ev in data.get("evaluations") or []:
-                if not isinstance(ev, dict) or outcome_of(ev) == ASK:
-                    continue
-                qid = ev.get("question_id")
-                for arm, s in (ev.get("scores") or {}).items():
-                    kind = kinds.get(arm) or ("baseline" if arm == baseline else None)
-                    if not (isinstance(s, dict) and s.get("judge_context_source") == SOURCE_STORED
-                            and kind != "baseline"):
-                        continue
-                    if not isinstance(qid, (str, int)):
-                        unserved.setdefault(arm, []).append(qid)  # no usable id: reader uses snippets
-                    elif qid not in answered:
-                        continue
-                    elif (served := materials.digest_of(qid, arm)) is None:
-                        unserved.setdefault(arm, []).append(qid)
-                    elif s.get("judge_context_sha256") != served:
-                        differs.setdefault(arm, []).append(qid)
-
-        problems: list[str] = []
-        if unrepro:
-            problems.append(f"the stored judge saw treatment material for {', '.join(sorted(unrepro))}, but a "
-                            "pairwise or checklist judge sees only the answers, not the arm's treatment material, "
-                            "so the comparison would mix a change of judge with a change of input. Pass "
-                            "--no-stored to compare them with each other.")
-        for arm, qids in sorted(differs.items()):
-            problems.append(f"for {arm}, the stored score cites different material than the arm record "
-                            f"serves a re-scored judge, for question(s) {', '.join(map(repr, qids))}: the "
-                            "re-scored judge would read a different text. Pass --no-stored to compare "
-                            "them with each other.")
-        for arm, qids in sorted(unserved.items()):
-            problems.append(f"for {arm}, no usable material can be read for question(s) "
-                            f"{', '.join(map(repr, qids))} (the record cites no digest, the text fails its "
-                            "digest, or the question has no usable id), so a re-scored judge would read "
-                            "snippets where the stored judge read the material. Pass --no-stored to "
-                            "compare them with each other.")
-        if problems:
-            raise InputError("\n".join(problems))
-        report.measures.append(m)
-
-    # Read every result file, and its entries, before the first judge call, so a bad file costs no paid calls.
-    from_files = [_result_measure(p, "verdicts", dict, lambda doc, name: pairwise_measure(doc, name, baseline))
-                  for p in args.pairwise or []]
-    from_files += [_result_measure(p, "questions", list, coverage_measure) for p in args.checklist or []]
-    validity = [_load_json_object(v, "summary")["summary"] for v in args.validity or []]
     for spec, provider, model in _agreement_judge_specs(args, records):
         warn_recorded_self_judge(data, [(model, provider)], "eval judge agreement")
         print(f"Scoring with {spec} ...", flush=True)
         judge = Judge(model=model, provider=provider, temperature=args.judge_temperature)
         for grounding in ([None, truth] if truth and args.both else [truth]):
             report.measures.append(score_measure(
-                records, scorer_of(judge), name=f"{provider}/{model}", library=library,
+                records, _scorer_of(judge), name=f"{provider}/{model}", library=library,
                 concurrency=args.concurrency, progress=_progress(), ground_truth=grounding,
                 store=materials,
             ))
-    report.measures += from_files
+
+
+def _warn_validity(report: CrossJudgeReport, validity: list[dict], data) -> None:
+    """Apply the --validity gates to the measures; stderr for a gate measured on other answers or matching nothing."""
     answers_model = data.get("model") if isinstance(data, dict) else None
     for v in validity:
         if v.get("answers_model") and answers_model and v["answers_model"] != answers_model:
@@ -434,16 +448,53 @@ def cmd_eval_cross_judge(args: argparse.Namespace) -> None:
                   f"these are {answers_model}'s — the gate may not transfer", file=sys.stderr)
     for missed in report.apply_validity(validity):
         print(f"⚠️  --validity for `{missed}` matches no measure (compare the judge labels and contexts)", file=sys.stderr)
-    if not report.measures:
-        raise InputError("nothing to compare — give --judge, --checklist, or an answers file with evaluations")
+
+
+def _print_agreement(report: CrossJudgeReport, out: Path, judge_temperature) -> None:
+    """Save the JSON report (first: the paid calls are in it) and the Markdown beside it, then print the Markdown."""
     md = report.format_markdown()
-    out = Path(args.output or Path(args.answers).with_name(Path(args.answers).stem + "_crossjudge.json"))
-    save_artifact_or_exit("cross_judge", {**report.to_dict(), "judge_temperature": args.judge_temperature}, out,
-                          code=2)
-    write_text_or_exit(out.with_suffix(".md"), md, code=2)
+    save_artifact_or_exit("cross_judge", {**report.to_dict(), "judge_temperature": judge_temperature}, out,
+                          code=EXIT_USAGE)
+    write_text_or_exit(out.with_suffix(".md"), md, code=EXIT_USAGE)
     print()
     print(md)
     print(f"✅ Cross-judge report saved to {out} (+ .md)")
+
+
+def cmd_eval_cross_judge(args: argparse.Namespace) -> None:
+    """Score the same arms under several judges and label each arm's verdict."""
+    from dokimi.eval.cross_judge import CrossJudgeReport, stored_measure
+    from dokimi.eval.judge_context import JudgeContextStore
+
+    # A RecordError here is an InputError: cli.main prints it and exits 2 (bad input, not a failed gate).
+    data, records = _load_answers(args.answers)
+    truth = _grounded_truth(args)
+    baseline = args.baseline_arm or (data.get("baseline_arm") if isinstance(data, dict) else None) or "baseline"
+    library = args.product or (data.get("library_name") if isinstance(data, dict) else None) or "the library"
+    report = CrossJudgeReport(baseline_arm=baseline, require_validated=args.require_validated)
+    # What the arms run's judge saw, when the file keeps it (judge_materials). Built
+    # once and only for --judge: it is the store the gate checks and the judge reads.
+    materials: Optional[JudgeContextStore] = (
+        JudgeContextStore.from_artifact(data) if args.judges and isinstance(data, dict) else None
+    )
+    stored = None if args.no_stored or not isinstance(data, dict) else stored_measure(data)
+    if (m := stored):
+        # The comparison is refused, not mixed, when the stored judge's input differs from the re-scored one.
+        problems = _cross_judge_problems(args, data, baseline, materials)
+        if problems:
+            raise InputError("\n".join(problems))
+        report.measures.append(m)
+
+    # Read every result file, and its entries, before the first judge call, so a bad file costs no paid calls.
+    from_files = _load_pairs(args, baseline)
+    validity = _load_validity(args)
+    _score_judges(args, data, records, report, library=library, truth=truth, materials=materials)
+    report.measures += from_files
+    _warn_validity(report, validity, data)
+    if not report.measures:
+        raise InputError("nothing to compare — give --judge, --checklist, or an answers file with evaluations")
+    out = Path(args.output or Path(args.answers).with_name(Path(args.answers).stem + "_crossjudge.json"))
+    _print_agreement(report, out, args.judge_temperature)
     _scored_nothing_exit(report.unscored())
     if args.strict:
         _strict_cross_judge_exit(report.summary()["arms"], report.baseline_arm)
@@ -596,7 +647,8 @@ def register(score_sub, judge_sub, positive_int) -> None:
                     help="Judge sampling temperature, recorded as judge_temperature in the output")
     pw.add_argument("--escalate-model", default=None, dest="escalate_model",
                     help="Re-ask questions the judge left undecided (tie or order-inconsistent) with this model")
-    pw.add_argument("--escalate-provider", default=None, dest="escalate_provider", choices=JUDGE_PROVIDERS)
+    pw.add_argument("--escalate-provider", default=None, dest="escalate_provider", choices=JUDGE_PROVIDERS,
+                    help="Provider for --escalate-model")
     pw.add_argument("--escalate-ties", action="store_true", dest="escalate_ties",
                     help="Also escalate questions the judge called TIE in both orders (default: only "
                          "order-inconsistent ones)")

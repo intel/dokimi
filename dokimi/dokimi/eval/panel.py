@@ -30,7 +30,7 @@ from dokimi.judged import judged_reply
 from dokimi.eval.judge_sampling import check_judge_sampling
 from dokimi.llm import llm_call
 from dokimi.defaults import DEFAULT_JUDGE_MODEL, DEFAULT_JUDGE_PROVIDER
-from dokimi.eval.judge import MAX_GROUND_TRUTH_CHARS, _clip_ground_truth
+from dokimi.eval.judge import MAX_GROUND_TRUTH_CHARS, clip_ground_truth
 from dokimi.eval.question_text import require_question_texts
 from dokimi.eval.ask_outcome import (
     ANSWER, ASK, ASK_DIMS, ASK_JUDGE_PROMPT_SHA256, ask_weighted_aggregate, render_ask_prompt,
@@ -295,7 +295,7 @@ class JudgePanel:
             "aggregation": _aggregation_policy(),
         }
         text = json.dumps(config, sort_keys=True)
-        return "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest()
+        return "sha256:" + hashlib.sha256(text.encode("utf-8", errors="surrogatepass")).hexdigest()
 
     @property
     def temperature(self) -> Optional[float]:
@@ -318,7 +318,7 @@ class JudgePanel:
         values = {
             "LIBRARY": library_name, "QUESTION": question, "ANSWER": answer,
             "CONTEXT": context or "(No documentation provided)",
-            "GROUND_TRUTH": _clip_ground_truth(ground_truth),
+            "GROUND_TRUTH": clip_ground_truth(ground_truth),
         }
         # One pass: text put in for one placeholder is never scanned for another,
         # so a question or answer that names a placeholder stays what it is.

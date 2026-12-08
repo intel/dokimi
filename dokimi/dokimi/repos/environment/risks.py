@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from dokimi.repos.l0.core import Scan
+from dokimi.repos.shell_split import substitution_end
 from dokimi.repos.source import SourceError
 from dokimi.text_spans import HEREDOC_WORD, HeredocPattern, dequote_word
 
@@ -113,8 +114,21 @@ def _declares_code(doc: dict[str, Any]) -> list[str]:
     return [k for k in ("hooks", "mcpServers") if any(e.get(k) for e in entries)]
 
 
+def _manifest_dirs(scan: Scan) -> list[str]:
+    """Plugin manifest paths that are directories (#1271): the hooks and MCP servers they would declare cannot be read."""
+    out = []
+    for p in PLUGIN_MANIFESTS:
+        try:
+            if p not in scan.file_set and scan.tree.is_dir(p):
+                out.append(p)
+        except (OSError, SourceError, RuntimeError):  # unreadable, out of the tree, or a loop (RuntimeError before 3.13): not a manifest directory
+            continue
+    return out
+
+
 def unreadable_plugin_manifests(scan: Scan) -> list[str]:
-    return [p for p in PLUGIN_MANIFESTS if p in scan.file_set and not isinstance(_json(scan, p), dict)]
+    return sorted([p for p in PLUGIN_MANIFESTS if p in scan.file_set and not isinstance(_json(scan, p), dict)]
+                  + _manifest_dirs(scan))
 
 
 def unreadable_claude_settings(scan: Scan) -> list[str]:
@@ -160,6 +174,7 @@ def detect_capabilities(scan: Scan) -> list[Capability]:
                     capabilities.append(("mcp", "high", "enables all MCP servers"))
                 for kind, risk, note in capabilities:
                     out.append(Capability(path, kind, "claude-code", risk, note))
+    out.extend(Capability(p, "plugin", "claude-code", "high", "not read: a directory") for p in _manifest_dirs(scan))
     return sorted(out, key=lambda c: c.path)
 
 
@@ -317,6 +332,7 @@ def _double_quoted_substitutions(text: str) -> list[str]:
     quote = ""
     k = 0
     n = len(text)
+    padded = text + ")"  # a ``$(`` that only this closes is unclosed in ``text``
     while k < n:
         ch = text[k]
         if ch == "\\" and quote != "'":
@@ -330,11 +346,8 @@ def _double_quoted_substitutions(text: str) -> list[str]:
             k = end + 1
             continue
         if quote == '"' and text.startswith("$(", k):
-            depth, j = 1, k + 2
-            while j < n and depth:
-                depth += {"(": 1, ")": -1}.get(text[j], 0)
-                j += 1
-            if depth:
+            j = substitution_end(padded, k + 2)
+            if j > n:
                 break
             out.append(text[k + 2:j - 1])
             k = j

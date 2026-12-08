@@ -19,6 +19,88 @@ dokimi repo scan /path/to/your/repository
 
 A manifest is not required for the initial scan. See [the review workflow](../reviewing.md#a-repositorys-agent-setup) for default guidance discovery and an explicit manifest.
 
+### Follow one finding through a fix
+
+Try this in a POSIX shell after installing Dokimi. The example creates a temporary repository tree with a real build guide and one stale reference in its instructions.
+
+```bash
+sample=$(mktemp -d)
+mkdir "$sample/docs"
+printf '%s\n' 'Run the build from the project root.' > "$sample/docs/build.md"
+printf '%s\n' 'Follow `docs/old-build.md`.' > "$sample/AGENTS.md"
+dokimi repo scan "$sample"
+```
+
+Look for `FAIL AGENTS.md:1 [path] docs/old-build.md`. The scanner found the directory and identified the missing file. In your own repository, check where the guide actually lives before changing the instruction. In this example the correct target is `docs/build.md`:
+
+```bash
+printf '%s\n' 'Follow `docs/build.md`.' > "$sample/AGENTS.md"
+dokimi repo scan "$sample"
+```
+
+The claim summary changes from `ok 0, unresolved 0, fail 1` to `ok 1, unresolved 0, fail 0`. The temporary tree contains `AGENTS.md` and `docs/build.md`, so warnings about other default guidance patterns are expected. You now have evidence that the referenced path resolves. To see whether your coding agent actually receives the instruction, continue with the reach probe below.
+
+### Check the guidance in CI
+
+To check the claims of your `AGENTS.md` files on every pull request, with no model and no secret, call the reusable `repo-eval.yml` workflow with a guidance-only manifest. The manifest names the guidance files and nothing else:
+
+```yaml
+# .github/dokimi/repo.yaml
+schema: repo_manifest.v1
+id: <repo>
+source: {url: https://github.com/<owner>/<repo>}
+guidance:
+  globs: ["**/AGENTS.md"]
+  also_scan: ["CONTRIBUTING.md"]   # docs the guidance points to for its steps
+```
+
+List under `also_scan` the docs your guidance sends an agent to for setup, build, test or CI steps (`CONTRIBUTING.md`, `ci/README.md`). The scan checks their claims too, without counting them as guidance files, and a missing one makes the scan incomplete.
+
+The caller:
+
+```yaml
+# .github/workflows/agent-guidance.yml
+name: Check agent guidance (dokimi)
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+jobs:
+  dokimi:
+    permissions:
+      contents: read
+    uses: intel/dokimi/.github/workflows/repo-eval.yml@<sha>  # vX.Y.Z
+    with:
+      manifest: .github/dokimi/repo.yaml
+      scan-fail-on: fail
+```
+
+`scan-fail-on: fail` fails the job on a `fail` claim or an incomplete scan; without it the scan only reports. An `unresolved` claim never fails the job. A guidance-only manifest has no tasks, so the task jobs have nothing to check.
+
+Settle the claims that are not stale in `.dokimi/scan.toml`:
+
+```toml
+# a name the guidance gives that a tracked .gitignore ignores (a build output)
+gitignored = "ignore"
+
+# a claim no .gitignore rule covers: an external identifier, a path in a sibling repository
+[[ignore]]
+pattern = "../sibling/*"   # fnmatch on the claim text
+kind = "path"              # optional
+reason = "lives in the sibling repository"   # required
+```
+
+A claim settled this way is counted as `unresolved` and `ignored`, not as `fail`. A key the file does not know, or an `[[ignore]]` without a `reason`, discards the whole file and makes the scan incomplete, so `scan-fail-on: fail` fails until it is fixed.
+
+To get the counts the CI job reports, run the same scan locally: `dokimi repo scan . --manifest .github/dokimi/repo.yaml --fail-on fail`.
+
+Pin the workflow in `uses:` to the commit of a release tag; Dependabot bumps that line. `scan-fail-on` and `gitignored` are in the workflow and package only from the commit they were added in, so a caller that needs one that no release has yet pins a `main` commit and bumps it by hand, with `ignore: [{dependency-name: "intel/dokimi/*"}]` in its Dependabot config (`intel/dokimi` alone does not match, because Dependabot names a reusable workflow by its path). The full input list is in [CI for a repository](../repo-evaluation-contract.md#9-running).
+
 ## 2. Check that instructions reach the agent
 
 Use the [repository reach probe](../repo-evaluation-contract.md#7-reach-probe-guidance_reachv1) and [review workflow](../reviewing.md#a-repositorys-agent-setup) to select a supported harness, model and budget. Begin with a dry run:
@@ -34,6 +116,8 @@ dokimi repo reach /path/to/your/repository --harness claude-code --model YOUR_MO
 ## 3. Measure the effect on real work
 
 Prepare the repository's task manifest, environment, reference solutions and graders using the [repository evaluation contract](../repo-evaluation-contract.md). Before paid agent runs, check the manifest with `dokimi eval check --schema-only /path/to/your/repository`, then run `dokimi eval check /path/to/your/repository` (it needs Docker and an `image` in the manifest) to confirm that each task fails untouched and passes with its reference solution. Compare guidance conditions on the same tasks; use the [rule ledger](../rule-ledger.md) to retain reasons for instructions.
+
+If validation reports `guidance file not scanned`, inspect the matched link. A link to a directory or a link loop cannot supply the guidance file the manifest expects. If validation at a pinned commit reports a missing patch beneath a submodule, check where the patch is stored: the parent commit records the submodule revision and does not contain its files.
 
 **Result:** task outcomes and comparison evidence. Without tasks, report a static/loading review, not an outcome improvement.
 

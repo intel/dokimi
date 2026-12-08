@@ -5,18 +5,9 @@ SPDX-License-Identifier: Apache-2.0
 
 # Dokimi
 
-> **This is the whole project.** It evaluates whether a given skill / MCP doc
-> source / agent profile actually improves agent answers, and produces the
-> evidence (a scorecard) that decides whether the artifact is worth shipping.
-> See the [repository overview](https://github.com/intel/dokimi/blob/main/README.md) for the short version.
->
-> **Documentation: <https://intel.github.io/dokimi/>** (the [`docs/`](https://github.com/intel/dokimi/blob/main/dokimi/docs/README.md)
-> pages plus a generated CLI and API reference).
+Will the agent pick your skill when a user needs it? Does a new build instruction help it turn in a passing patch? Dokimi lets you run the same questions or tasks with and without the change, inspect individual outcomes and compare the cost. Use the results to decide which guidance to ship, shorten or investigate.
 
-`dokimi` measures whether a skill, MCP doc source, documentation set or
-agent profile actually improves a model's or coding agent's answers and task
-outcomes. It runs the same question or task set with and without one controlled
-context layer and reports the delta together with its significance.
+[Choose a workflow](https://intel.github.io/dokimi/) · [Install Dokimi](https://intel.github.io/dokimi/start/#install) · [See measurements from oneDAL](https://intel.github.io/dokimi/preparing-a-repository-evidence/#e1)
 
 Context layers it can measure: local Markdown/URL documentation, Context7 and
 real MCP servers, skills (`SKILL.md` and bundles), agent profiles (system
@@ -24,7 +15,7 @@ prompts), plugins, and whole code repositories with their own tasks and graders
 (validation, pinned sources, task runs, reports and comparisons are implemented;
 individual extensions remain proposed).
 
-Explore the [feature tree and 39 illustrated cards](https://github.com/intel/dokimi/blob/main/dokimi/docs/features/README.md)
+Explore the [illustrated feature catalog](https://github.com/intel/dokimi/blob/main/dokimi/docs/features/README.md)
 for the full capability map, including partial workflows and development directions.
 
 Evidence tracks:
@@ -206,7 +197,7 @@ The default static benchmark is configured in `benchmarks/spec.v1.yaml` and curr
 | `readability` | Estimates text readability with a Flesch-Kincaid-style score. |
 | `example_pass_rate` | Executes supported fenced code examples in isolation. |
 
-Weights are normalized across enabled metrics. The benchmark also supports soft gates, hard gates, critical bands, and regression thresholds. Hard gates and critical bands are enforced only when `--strict` is passed. With `--strict`, a spec without a `golden_manifest` also exits 1 when no document was measured. A spec with one, as `spec.v1.yaml` has, exits 2 with or without `--strict` when fewer documents than its `min_docs` match, none included. An empty or absolute `include` pattern exits 2 as well. With `--strict`, a critical band the gate cannot read (an unknown condition, or a `None` metric) exits 2 too. Exit 1 is not only the `--strict` verdict: a document that cannot be read, or an `--out` or `--out-md` path that cannot be written, also exits 1, with an `Error:` or `❌` line on stderr saying which.
+Weights are normalized across enabled metrics. The benchmark also supports soft gates, hard gates, critical bands, and regression thresholds. Hard gates and critical bands are enforced only when `--strict` is passed. With `--strict`, a spec without a `golden_manifest` also exits 1 when no document was measured. A spec with one, as `spec.v1.yaml` has, exits 2 with or without `--strict` when fewer documents than its `min_docs` match, none included. An empty or absolute `include` pattern exits 2 as well, and so does a directory an `include` pattern has to list that cannot be listed (the error names it), since the documents under it would otherwise be missing from the count. With `--strict`, a critical band the gate cannot read (an unknown condition, or a `None` metric) exits 2 too. Exit 1 is not only the `--strict` verdict: a document that cannot be read, or an `--out` or `--out-md` path that cannot be written, also exits 1, with an `Error:` or `❌` line on stderr saying which.
 
 ## LLM and treatment evaluation workflow
 

@@ -9,7 +9,7 @@ import argparse
 import json
 from pathlib import Path
 
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 
 def add_repair_receipt(catalog_sub) -> None:
@@ -27,7 +27,7 @@ def add_repair_receipt(catalog_sub) -> None:
 def _load(path: str) -> dict:
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:  # UnicodeDecodeError and JSONDecodeError are ValueErrors
+    except (OSError, ValueError, RecursionError) as exc:  # UnicodeDecodeError and JSONDecodeError are ValueErrors
         raise InputError(f"cannot read {path} as a `catalog check --format json` report (#960, docs/external-content.md, Repair receipt): {exc}") from exc
     if not isinstance(data, dict):
         raise InputError(f"{path} is not a `catalog check --format json` report (#960, docs/external-content.md, Repair receipt)")
@@ -47,7 +47,7 @@ def cmd_repair_receipt(args: argparse.Namespace) -> None:
         out = Path(args.out)
         try:
             out.parent.mkdir(parents=True, exist_ok=True)
-            out.write_text(text, encoding="utf-8")
+            out.write_text(text, encoding="utf-8", errors="replace")
         except OSError as exc:
             raise InputError(f"cannot write --out {out} (#960): {exc}") from exc
     print(text)

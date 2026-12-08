@@ -52,7 +52,7 @@
       "required": ["file", "flags"],
       "description": "The harness holds a guidance file @-imported from outside the working directory until a one-time per-project approval. `file` is the config file, relative to the per-run config dir, that holds `{\"projects\": {<path>: {<flag>: true}}}`; `flags` are the per-project flags. `repo reach --approve-external-imports` writes them for the workspace and the scenario cwd; without it such a file reads `held`. Absent: the harness has no such gate.",
       "properties": {
-        "file": {"type": "string", "pattern": "^[^/{}][^{}]*$"},
+        "file": {"type": "string", "pattern": "^(?!.*(^|/)\\.\\.?(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$", "description": "A relative file path inside the config dir: no `.` or `..` segment, no drive or absolute path."},
         "flags": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}}
       }
     },
@@ -63,6 +63,7 @@
         "names": {"type": "array", "items": {"type": "string"}},
         "resolution": {"type": "string"},
         "imports": {"type": ["string", "null"]},
+        "max_bytes": {"type": "integer", "minimum": 1, "description": "The size in bytes past which the harness cuts a guidance file (Codex project_doc_max_bytes); absent: no limit declared. `repo reach --confirm-surprises` does not count a truncated cell of a larger file as a surprise."},
         "import_max_depth": {"type": "integer", "minimum": 1, "description": "How many hops of @imports the harness follows from a guidance file; absent: unlimited."},
         "claude_rules": {"type": "boolean", "description": "The harness reads .claude/rules/**/*.md (repo budget counts them); absent: false."},
         "shadow_file": {"type": "string", "minLength": 1, "description": "A file the harness loads by convention that, put in a directory, should turn the other guidance there off: a file name or a path relative to the directory (CLAUDE.local.md for Claude Code). `repo reach --scenarios shadow` writes it for one scenario at a time; absent: that kind is refused."},

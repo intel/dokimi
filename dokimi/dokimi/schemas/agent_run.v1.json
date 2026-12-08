@@ -16,6 +16,11 @@
       "minLength": 1,
       "description": "The envelope: the dokimi version that saved this file. Absent from files saved before the envelope."
     },
+    "dokimi_commit": {
+      "type": ["string", "null"],
+      "pattern": "^[0-9a-f]{40}(?![\\s\\S])",
+      "description": "The envelope: the commit of the dokimi that saved this file (the PEP 610 record of a VCS install, else the HEAD of a source checkout); null when none is known, as for an install from an index. Absent from files saved before the envelope."
+    },
     "generated_at": {"type": "string"},
     "mode": {"enum": ["host", "docker", "harbor", "replay"]},
     "profile": {"type": "string"},
@@ -35,6 +40,8 @@
         "model": {"type": "string", "minLength": 1},
         "arm": {"type": "string", "minLength": 1},
         "repeat": {"type": "integer", "minimum": 1},
+        "repeat_identity": {"const": "ambiguous"},
+        "archived_repeat": {"type": "string", "minLength": 1},
         "verdict": {"enum": ["PASS", "FAIL", "INCONCLUSIVE"]},
         "claimed": {"type": ["boolean", "null"]},
         "false_success": {"type": "boolean"},

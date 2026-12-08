@@ -14,8 +14,8 @@ from __future__ import annotations
 
 import argparse
 import sys
-from dokimi.exit_codes import EXIT_INCONCLUSIVE
-from dokimi.utils import InputError
+from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE
+from dokimi.files import InputError
 
 
 def _ask(args: argparse.Namespace):
@@ -60,7 +60,7 @@ def cmd_eval_redteam(args: argparse.Namespace) -> None:
     if result["status"] == "inconclusive":
         sys.exit(EXIT_INCONCLUSIVE)
     if result["status"] != "pass":
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
 
 
 def register_eval(eval_sub) -> None:

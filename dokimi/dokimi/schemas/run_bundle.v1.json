@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/intel/dokimi/schemas/run_bundle.v1.json",
+  "title": "Run bundle manifest v1",
+  "description": "bundle.json, the first member of the gzipped tar runs export writes (docs/runs.md, #94 §2.3): the run it moves, its address (the plan's plan_digest and the sha256 of its result.v1.json) and the sha256 and size of each file under run/ in the tar. Written by dokimi.runs.bundle; runs import checks every member against it, and the run against its schemas, before it writes anything.",
+  "type": "object",
+  "required": ["schema_version", "run_id", "name", "plan_digest", "result_sha256", "files"],
+  "properties": {
+    "schema_version": {"const": "run_bundle.v1"},
+    "run_id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}(?![\\s\\S])", "description": "The run's run_id, which every artifact of the run carries."},
+    "name": {"type": ["string", "null"], "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}(?![\\s\\S])", "description": "The run's name from run.json, which names its directory under the runs root; null when the directory is named by run_id."},
+    "plan_digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])", "description": "dokimi.runner.plan.plan_digest of the run's plan, which its result names."},
+    "result_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}(?![\\s\\S])", "description": "The sha256 of the run's result.v1.json, as stored."},
+    "files": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 1000,
+      "description": "Every file of the run, sorted by path: run.json and the artifacts it lists. Each is the tar member run/<path>.",
+      "items": {
+        "type": "object",
+        "required": ["path", "sha256", "size_bytes"],
+        "properties": {
+          "path": {"type": "string", "minLength": 1, "maxLength": 1024, "description": "Relative to the run directory, with / separators."},
+          "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}(?![\\s\\S])"},
+          "size_bytes": {"type": "integer", "minimum": 0}
+        }
+      }
+    }
+  }
+}

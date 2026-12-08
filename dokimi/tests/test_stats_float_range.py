@@ -47,6 +47,12 @@ def test_bootstrap_ci_keeps_a_real_inf_in_the_mean():
     assert ci["mean"] == math.inf
 
 
+def test_bootstrap_ci_preserves_resample_overflow_when_the_input_contains_inf():
+    # Seed 2 draws the first value twice, so the finite resample sum overflows.
+    ci = stats.bootstrap_ci([BIG, math.inf], n_resamples=1, seed=2)
+    assert (ci["mean"], ci["lo"], ci["hi"]) == (math.inf, math.inf, math.inf)
+
+
 def _evals(with_score, without_score, n=3):
     return [{"id": f"q{i}", "with_docs": {"aggregate": with_score}, "without_docs": {"aggregate": without_score}}
             for i in range(n)]
@@ -60,7 +66,7 @@ def test_paired_test_refuses_deltas_beyond_the_float_range():
 def test_paired_test_of_a_delta_just_inside_the_range_still_runs():
     result = stats.paired_test([BIG] * 4, [BIG - 1e300] * 4)
     assert result["delta_mean"] == pytest.approx(1e300, rel=1e-9)
-    assert stats._deltas([BIG], [-9e306]) == [BIG + 9e306]
+    assert stats.paired_differences([BIG], [-9e306]) == [BIG + 9e306]
 
 
 def test_paired_test_of_finite_deltas_whose_sum_leaves_the_range_runs_on_them():

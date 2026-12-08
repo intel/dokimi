@@ -1,24 +1,24 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-# Ratchet allowlist for the flag contract (tests/test_cli_flags.py, issue #94 F1a).
+# Allowlist for the flag contract (tests/test_cli_flags.py, issues #94 F1a and F1c).
 #
-# One option string per row, as the CLI parsers spell it. A string here is not a
-# canonical spelling in dokimi/cli_flags.py: it predates the registry, and each
-# migration PR (F1b) deletes the rows of the concept it moves. Rows are never added
-# to make a test pass without a reason: a new row is `--flag  # why it must stay`.
-# A row that no parser uses, or that is now canonical, fails the test, so this list
-# keeps no stale row. Adding a row stays a review decision: the test does not check
-# that a new row has a reason.
-#
-# Rows with no reason are the spellings already on main when this file was written (b69b15f8).
+# One option string per row, as the CLI parsers spell it. A row is a banned synonym
+# with a reason, or a local flag whose last word is a stem the registry owns, with a
+# reason: `--flag  # why it must stay`. A banned synonym that FLAG_MOVES tombstones
+# needs no row. A row that no parser uses, or that is now canonical, fails the test.
+# The rows without a reason are the legacy spellings of F1a: they are clean local flags,
+# listed in LEGACY_NO_REASON in tests/test_cli_flags.py, and that set only shrinks.
+# A row exempts nothing without a reason: a legacy row still has to pass the rules.
+# A new row needs a reason.
+
 --agent-network  # repo run: the agent container's docker network (host or bridge), not the policy modes of --network; no registry concept yet
 --all
 --all-atoms
---allow-self-judge
+--allow-self-judge  # skill novelty: lets the answering model grade itself; a switch named for that choice, not the judge concept
 --allow-unsafe
 --allow-unsupported
---answers-out
+--answers-out  # eval native-import: the answers.v1 file it writes; named for its artifact, the output of answers generate
 --arms  # novelty measurement arms (no_artifact,full,placebo) on skill novelty and catalog novelty; arm-name filters on eval score checklist and pairwise; not subject arm specs
 --artifact
 --atoms  # skill probe, ground, view and shorten: the atoms.json of skill novelty atoms; no canonical input names it
@@ -28,11 +28,13 @@
 --build-network  # repo run: docker build --network NAME for the image build, a docker network name, not the policy modes of --network
 --cache-root  # repo run: the parent directory of the per-name manifest caches, resolved at run time; not --cache NAME=DIR
 --calls
+--carry-login  # repo reach/skill-reach/run: copies the operator login alone into the run's fresh config dir; no registry concept for harness auth yet
 --candidate
 --candidates  # repo run's candidate file (repos/choices.py): no registry concept yet; a F1b migration names it
 --catalog
 --checklist
 --claude  # catalog trigger-probe (#217) adds it: backend choice has no registry concept yet
+--cli-preset  # skill novelty analyze|probe, catalog novelty: one named set of role models for signed-in CLIs; no registry concept yet
 --command-template
 --commits  # eval tasks generate --from history (#41) adds it: how many first-parent commits to read; no registry concept yet
 --competitors
@@ -50,14 +52,14 @@
 --escalate-provider
 --escalate-ties
 --eval
---eval-out
+--eval-out  # eval native-import: the eval.v1 file it writes; named for its artifact, the native verdicts
 --factors
 --fail-fast
 --file
 --fill-gaps
 --fill-provider
 --from-eval  # baseline save: an eval JSON file; --from RUN takes a run, not a file
---github-token
+--github-token  # personas discover: a GitHub API token for the repo read, not a model credential; GitHub tooling calls it this
 --golden-runs
 --grader
 --grounded
@@ -72,11 +74,11 @@
 --intents
 --items-out  # tools preference: a second file beside --out (the expanded items), not the artifact; the output concept has one file per flag
 --jsonl  # catalog check --jsonl (#413 A7): one row per skill to a file; no registry concept yet; a F1b migration names it
---judge-configs
---judge-model
---judge-panel
+--judge-configs  # eval score panel: a per-role list `role:model:provider,...` that overrides --model/--roles; no --judge canonical takes a role list
+--judge-model  # arms run, arms matrix-run, subjects run: --judge is a switch there; catalog novelty, skill novelty analyze and skill novelty probe: a bare model on --model's provider (or --judge-provider), where --judge takes PROVIDER/MODEL; the shape differs, so no forced mapping
+--judge-panel  # arms run, arms matrix-run: comma-separated judge roles (technical_expert,...), not judge models; --judge is a switch on these leaves
 --judge-placeholder  # placeholder judge (#274) adds it: no registry concept yet; a F1b migration names it
---judge-provider
+--judge-provider  # the provider half of --judge-model, on the same six leaves: on the switch leaves there is no PROVIDER/MODEL value to join into; on the novelty leaves the join is the shape change named in --judge-model
 --judge-temperature
 --judge2  # novelty second judge (#429): a regrade sample, not a panel member; no registry concept yet
 --judge2-frac  # novelty second judge (#429): a regrade sample, not a panel member; no registry concept yet
@@ -112,7 +114,7 @@
 --no-classify
 --no-confirm-carriers
 --no-json  # dashboard generate: skips the dashboard.json written beside DASHBOARD.md; `--json` is cli_output.v1 on stdout, not a second file
---no-judge
+--no-judge  # eval score reference: leaves the judge checks unscored (no model calls); the off switch of the judge checks
 --no-known-positive  # catalog trigger-probe known-positive guard: no registry concept yet
 --no-paraphrase
 --no-plugin-deltas
@@ -140,6 +142,7 @@
 --pool-replicates
 --probes
 --product  # the subject name label on most leaves; the inputs concept makes the subject a positional, a shape change not a spelling move (a later F1b migration)
+--product-description  # eval questions generate: what the docs cover, named in the prompts in place of the --product label; no registry concept yet
 --prompt-file  # repo tasks replay (#265) adds it: no registry concept yet; a F1b migration names it
 --prs  # eval tasks generate --from prs (#294) adds it: no registry concept yet; a F1b migration names it
 --python-env  # repo scan --typecheck: the interpreter whose site-packages the fences resolve against; no registry concept yet
@@ -160,7 +163,7 @@
 --require-validated
 --retest  # novelty retest: the second run of the same items, named by role; no registry concept yet
 --resource-roles
---results-dir  # dashboard generate: the directory the eval files are read from (an input, not --out-dir); the inputs concept decides it
+--results-dir  # dashboard generate: the directory the eval files are read from (an input, not --out-dir); no inputs canonical names a directory of results (`--from` names one run), so no move
 --resume  # catalog check --resume (#413 A7): keep the rows already in --jsonl; no registry concept yet; a F1b migration names it
 --reviewers
 --rewrite
@@ -216,7 +219,7 @@
 --work-baseline-harness
 --work-command-template
 --work-harnesses  # executable-task harnesses of suite.tasks, work-scoped like --work-dry-run; the leaf's --harness is the arms-runner label
---work-model
+--work-model  # subjects run: the model of the task-suite work harnesses (default: --model), work-scoped like --work-dry-run; no canonical names a work-only model
 --work-output-dir
 --work-dry-run  # gates only executable-task agents; other phases still call models, so not the dry_run concept; #94 F1b
 --min-sessions  # trace prefilter threshold: no registry concept yet
@@ -226,6 +229,7 @@
 --ceiling  # eval headroom (#279) adds it: no registry concept yet; a F1b migration names it
 --floor  # eval headroom (#279) adds it: no registry concept yet; a F1b migration names it
 --min-reps  # eval headroom (#279): a minimum of repetitions a cell needs to count, a gate threshold, not reps per cell
+--min-gap  # eval headroom no_gap rule: a minimum score gap over the no-skill arm; no registry concept yet
 --graph  # eval coverage: the frozen need graph input, a file no registry concept names yet (#331)
 --min  # eval coverage gate floor, [METRIC=]X like --timeout [PHASE=]SEC (#331)
 --allow  # eval leak (#220 A3) adds it: no registry concept yet; a F1b migration names it
@@ -256,3 +260,4 @@
 --fail-on-code  # catalog check (#942): selects finding codes, not the {warn,fail} severity of the fail_on concept
 --approve-external-imports  # repo reach: pre-seeds the harness's one-time external-import approval; no registry concept covers it
 --confirm-surprises  # repo reach: re-runs scenarios whose cells contradict the profile; no registry concept covers it
+--no-preflight  # turns off the sign-in check before the first paid call; also DOKIMI_NO_PREFLIGHT=1

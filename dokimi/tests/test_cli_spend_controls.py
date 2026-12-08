@@ -38,10 +38,8 @@ delivery scan
 eval judge agreement
 eval judge validate
 eval judge wording
-eval questions analyze
 eval questions generate
 eval questions refine
-eval questions review
 eval redteam
 eval score checklist
 eval score pairwise
@@ -49,7 +47,6 @@ eval score panel
 eval score pointwise
 eval score ragas
 eval score reference
-eval triggers generate
 evaluate
 explore run
 repo reach

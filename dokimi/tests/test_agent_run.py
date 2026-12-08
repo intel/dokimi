@@ -19,7 +19,7 @@ from dokimi.agent_run.scoring import PROCESS_POINTS, usage_summary
 from dokimi.artifacts import ArtifactValidationError, save_artifact, validate_artifact
 from dokimi.harnesses.models import HarnessResult
 from dokimi.harnesses.tasks import TaskSpec
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 
 def _done(argv, *records, rc=0, stderr=""):
@@ -35,6 +35,17 @@ def _posix_agent_launch(monkeypatch):
     monkeypatch.setattr(adapters, "_WINDOWS", False)
 
 
+@pytest.fixture(autouse=True)
+def _verified_control_precondition(monkeypatch):
+    from dokimi.agent_run import runner
+
+    def verified(tasks, mode, **kwargs):
+        return {"mode": mode, "tasks": [{"task": task.name, "status": "PASS",
+                                         "task_digest": runner.task_control_digest(task.path)} for task in tasks]}
+
+    monkeypatch.setattr(runner, "check_controls", verified)
+
+
 def _task(root):
     root.mkdir(parents=True, exist_ok=True)
     return TaskSpec("first-result", root, "Run a fit", {"usage_group": "Core"},
@@ -44,9 +55,12 @@ def _task(root):
 def test_checker_decides_even_when_both_agents_claim_success(tmp_path, monkeypatch):
     monkeypatch.setenv("LITELLM_KEY", "test-route-credential")
     monkeypatch.setenv("UNRELATED_AUTH_TOKEN", "unrelated-secret-value")
+    monkeypatch.setenv("LD_LIBRARY_PATH", "/opt/python/lib")  # a setup-python interpreter finds libpython by them,
+    monkeypatch.setenv("DYLD_LIBRARY_PATH", "/opt/python/lib")  # and each spawn below runs it or a venv of it
     workspaces = set()
 
     def execute(argv, *, cwd, env, **kwargs):
+        assert env.resolve()["LD_LIBRARY_PATH"] == env.resolve()["DYLD_LIBRARY_PATH"] == "/opt/python/lib"
         if argv[1:3] == ["-m", "venv"]:
             if Path(argv[-1]).name == ".dokimi-venv":
                 workspaces.add(cwd)
@@ -784,7 +798,9 @@ def test_replay_sklearnex_keeps_repeat_ids_and_two_score_definitions(tmp_path, m
     assert (payload["cost"]["spent_usd"], payload["cost"]["calls"], payload["cost"]["priced"]) == (0, 0, None)
 
 
-@pytest.mark.parametrize("labels", [("run1", "run1", "run1"), ("run01", "run1", "command")])
+@pytest.mark.parametrize("labels", [
+    ("run1", "run1", "run1"), ("run01", "run1", "command"), ("command", "command", "run2"),
+])
 def test_replay_sklearnex_rejects_duplicate_explicit_repeats(tmp_path, labels):
     r2 = tmp_path / "axpilot" / "r2"
     r2.mkdir(parents=True)
@@ -947,25 +963,6 @@ def test_cost_totals_survive_an_unrepresentable_price():
 
     rows = [{"turns": 1, "cost_usd": 0.25}, {"turns": 1, "cost_usd": 10**400}]
     assert _live_cost(rows) == {"spent_usd": 0.25, "calls": 2, "priced": False}
-
-
-def test_task_fingerprint_mismatch_keeps_metering_and_skips_checker(tmp_path, monkeypatch):
-    from dokimi.agent_run import runner
-
-    monkeypatch.setenv("LITELLM_KEY", "test-route-credential")
-    fingerprints = iter(["initial", "changed", "changed"])
-    monkeypatch.setattr(runner, "tree_digest", lambda *args, **kwargs: next(fingerprints), raising=False)
-
-    def execute(argv, **kwargs):
-        if argv[1:3] == ["-m", "venv"]:
-            return _done(argv)
-        assert argv[0] == "claude", "changed task must not reach the checker"
-        return _done(argv, {"type": "result", "total_cost_usd": 0.25, "num_turns": 1})
-
-    data = Run([_task(tmp_path / "tasks")], [Agent("claude-code", "m")], Route("litellm", None, None),
-               "host", 2, tmp_path / "runs", runner=execute).execute()
-    for row in data["sessions"]:
-        assert row["reason"] == "task files changed during the session" and row["cost_usd"] == 0.25
 
 
 @pytest.mark.parametrize(("flags", "module_flag"), [(None, None), ([], "-m"), ([], "-um"),

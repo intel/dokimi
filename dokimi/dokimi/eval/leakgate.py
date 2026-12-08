@@ -298,6 +298,11 @@ def expected_texts(question: Mapping[str, Any]) -> list[str]:
     return texts
 
 
+NO_GRADING = "no literal or judge check to compare"
+# An item with checks of its own, none of them an answer to compare (regex, negated): graded, so not "no grading".
+NO_ANSWER = "its checks hold no literal or judge answer to compare"
+
+
 def words(text: str) -> list[str]:
     # NFC first: a combining accent is not a word character, so an NFD copy would split its word
     return _WORD.findall(unicodedata.normalize("NFC", text).lower())
@@ -367,7 +372,9 @@ def assess(questions: Sequence[Mapping[str, Any]], index: Mapping[tuple[str, ...
                                "grams": len(grams), "shared": 0, "fraction": None, "status": "unchecked",
                                "reason": None, "files": [], "verbatim": 0, "flagged_by": []}
         if not texts:
-            row["reason"] = "no literal or judge check to compare"
+            grading = q.get("grading")
+            checks = grading.get("checks") if isinstance(grading, Mapping) else None
+            row["reason"] = NO_ANSWER if isinstance(checks, list) and checks else NO_GRADING
         elif not grams:
             row["reason"] = f"no {n}-word run left after the allowlist"
         else:
@@ -516,6 +523,11 @@ def format_table(result: Mapping[str, Any], output: Any = None) -> str:
     if unchecked:
         lines.append(f"  not checked: {', '.join(unchecked[:20])}"
                      + (f", and {len(unchecked) - 20} more" if len(unchecked) > 20 else ""))
+    ungraded = sum(r["reason"] == NO_GRADING for r in result["items"])
+    if ungraded:
+        lines.append(f"  {ungraded} of {len(result['items'])} items have no grading block, so nothing in them can be "
+                     "compared with the skill (a set from `eval questions generate` has none): write each item's "
+                     "expected answer into an eval file, bring it in with `eval import`, and check the imported file")
     s = result["summary"]
     lines.append(f"status {result['status']}: {s['items']} items, {s['checked']} checked, {s['flagged']} flagged, "
                  f"{s['unchecked']} unchecked, {s['exposed']} test items given to the proposer, "

@@ -64,7 +64,6 @@ import statistics
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
-from dokimi.eval.arm_summary import mean_in_range
 from dokimi.eval.finite_delta import checked_delta
 from dokimi.eval.sign_flip import (
     ALPHA,
@@ -186,12 +185,12 @@ def bootstrap_ci(
     def resample_mean(picked: List[int]) -> float:
         mean = sum(vals[i] for i in picked) / n
         # A sum that leaves the float range is not a mean that does: https://github.com/intel/dokimi/issues/598
-        return _mean([vals[i] for i in picked]) if finite and not math.isfinite(mean) else mean
+        return mean_in_range([vals[i] for i in picked]) if finite and not math.isfinite(mean) else mean
 
     means = bootstrap_statistics(n, resample_mean, n_resamples=n_resamples, seed=seed)
     lo, hi = percentile_bounds(means, confidence)
     return {
-        "mean": _rnd(_mean(vals), ndigits),
+        "mean": _rnd(mean_in_range(vals), ndigits),
         "lo": _rnd(lo, ndigits),
         "hi": _rnd(hi, ndigits),
         "n": n,
@@ -199,18 +198,30 @@ def bootstrap_ci(
     }
 
 
-def mean_ci(values, confidence: float = 0.95, seed: int = 0, ndigits: Optional[int] = 4) -> dict:
+def mean_ci(
+    values, confidence: float = 0.95, seed: int = 0, ndigits: Optional[int] = 4,
+    *, bounds: Optional[Tuple[float, float]] = None, n_resamples: int = 10_000,
+) -> dict:
     """Confidence interval for the mean: Student-t when SciPy is available.
 
-    The t interval is better calibrated than the percentile bootstrap at small
-    n, and excludes zero exactly when a one-sample t test rejects. The paired
-    tests do not use it: their interval inverts their sign-flip test
-    (:func:`paired_test`); this one serves the checklist and cross-judge
-    summaries.
-
-    Falls back to :func:`bootstrap_ci` without SciPy, and for degenerate
-    samples where the interval collapses to the mean.
+    Better calibrated than the percentile bootstrap at small n, and excludes zero
+    exactly when a one-sample t test rejects. The paired tests do not use it (their
+    interval inverts :func:`paired_test`); the checklist, cross-judge, tool preference,
+    novelty sweep and grounding summaries do. Falls back to :func:`bootstrap_ci`
+    (``n_resamples``) without SciPy, and for degenerate samples the interval is the mean.
+    ``bounds=(lo, hi)`` clips the interval for values that cannot leave a range (shares
+    in [0, 1]); the clipped ends are rounded to ``ndigits``. ``ValueError`` when the
+    clip leaves ``lo > hi``: reversed ``bounds``, or an interval wholly outside them.
     """
+    ci = _mean_ci(values, confidence, seed, ndigits, n_resamples)
+    if bounds is not None and ci["lo"] is not None:
+        ci["lo"], ci["hi"] = max(ci["lo"], _rnd(bounds[0], ndigits)), min(ci["hi"], _rnd(bounds[1], ndigits))
+        if ci["lo"] > ci["hi"]:
+            raise ValueError("bounds must be (lo, hi) with lo <= hi, and the values' interval must overlap them")
+    return ci
+
+
+def _mean_ci(values, confidence: float, seed: int, ndigits: Optional[int], n_resamples: int) -> dict:
     if not 0.0 < confidence < 1.0:
         raise ValueError("confidence must be between 0 and 1 (exclusive)")
     vals = [float(v) for v in values if v is not None]
@@ -218,9 +229,9 @@ def mean_ci(values, confidence: float = 0.95, seed: int = 0, ndigits: Optional[i
     if n == 0:
         return {"mean": None, "lo": None, "hi": None, "n": 0, "method": "none"}
     if not HAS_SCIPY or n < 2:
-        return bootstrap_ci(vals, confidence=confidence, seed=seed, ndigits=ndigits)
+        return bootstrap_ci(vals, confidence=confidence, n_resamples=n_resamples, seed=seed, ndigits=ndigits)
 
-    mu = _mean(vals)
+    mu = mean_in_range(vals)
     sd = _sample_sd(vals)
     if _is_degenerate_at_scale(mu, sd, max(abs(v) for v in vals)):
         # Every value identical: the interval is the point itself, and a
@@ -230,7 +241,7 @@ def mean_ci(values, confidence: float = 0.95, seed: int = 0, ndigits: Optional[i
     try:
         t_crit = _sp_stats().t.ppf(1.0 - (1.0 - confidence) / 2.0, n - 1)
     except ImportError:  # find_spec sees scipy, but it does not load here (a native dependency)
-        return bootstrap_ci(vals, confidence=confidence, seed=seed, ndigits=ndigits)
+        return bootstrap_ci(vals, confidence=confidence, n_resamples=n_resamples, seed=seed, ndigits=ndigits)
     half = float(t_crit) * sd / (n ** 0.5)
     lo, hi = mu - half, mu + half
     if all(math.isfinite(v) for v in vals) and not (math.isfinite(lo) and math.isfinite(hi)):
@@ -290,7 +301,7 @@ def adjust_pvalues(
         raise ValueError(f"method must be one of {CORRECTIONS}, got {method!r}")
 
     def finish(p: float) -> Optional[float]:
-        return _round_p(p) if rounded else p
+        return round_p(p) if rounded else p
 
     indexed = [(i, p) for i, p in enumerate(pvals) if p is not None]
     out: List[Optional[float]] = [None] * len(pvals)
@@ -331,7 +342,7 @@ def correct_family(
     """
     exact = adjust_pvalues(pvals, method=method, rounded=False)
     return [
-        (None, None) if adj is None else (_round_p(adj), adj < ALPHA)
+        (None, None) if adj is None else (round_p(adj), adj < ALPHA)
         for adj in exact
     ]
 
@@ -356,7 +367,7 @@ def reachable_pvals(
 # ---------------------------------------------------------------------------
 
 
-def _round_p(p: Optional[float]) -> Optional[float]:
+def round_p(p: Optional[float]) -> Optional[float]:
     """Round a p-value without flattening very small ones to ``0.0``.
 
     Plain ``round(p, 4)`` turns 3e-8 into 0.0, which reads as an impossible
@@ -376,18 +387,19 @@ def _pow2_scale(vals: Sequence[float]) -> float:
     return math.ldexp(1.0, math.frexp(max(abs(v) for v in vals))[1] - 1)
 
 
-def _mean(vals: Sequence[float]) -> float:
-    mu = sum(vals) / len(vals)
-    if math.isfinite(mu) or not all(math.isfinite(v) for v in vals):
+def mean_in_range(values: Sequence[float]) -> float:
+    """``sum(values) / len(values)``, averaging exactly (``statistics.mean``) when the sum of finite values leaves the float range."""
+    mu = sum(values) / len(values)
+    if math.isfinite(mu) or not all(math.isfinite(v) for v in values):
         return mu
     # The sum left the float range though every value is finite: average exactly (dividing by a scale would underflow a small term before the large ones cancel).
-    return statistics.mean(vals)
+    return statistics.mean(values)
 
 
 def _sample_sd(vals: Sequence[float]) -> float:
     if len(vals) < 2:
         return 0.0
-    mu = _mean(vals)
+    mu = mean_in_range(vals)
     devs = [x - mu for x in vals]
     if all(math.isfinite(v) for v in vals) and not all(math.isfinite(d) for d in devs):
         # A deviation left the float range (values near +-1e308 of both signs): work on scaled values.
@@ -402,7 +414,7 @@ def _sample_sd(vals: Sequence[float]) -> float:
 _Z95 = 1.959963984540054
 
 
-def _wilson(p: float, n: int, z: float = _Z95) -> Tuple[float, float]:
+def wilson(p: float, n: int, z: float = _Z95) -> Tuple[float, float]:
     """Wilson interval (95% by default) for a mean ``p`` observed over ``n`` trials.
 
     Shared by the judge-validity gate and the task track
@@ -417,7 +429,11 @@ def _wilson(p: float, n: int, z: float = _Z95) -> Tuple[float, float]:
     return (max(0.0, min(p, centre - half)), min(1.0, max(p, centre + half)))
 
 
-def _deltas(treatment: Sequence[float], control: Sequence[float]) -> List[float]:
+# judge_validity imports the private name; dropped when #1416 moves it to ``wilson``.
+_wilson = wilson
+
+
+def paired_differences(treatment: Sequence[float], control: Sequence[float]) -> List[float]:
     """``treatment - control`` pair by pair; finite inputs whose difference leaves the float range raise.
 
     A NaN or inf in the input keeps its meaning in the delta: https://github.com/intel/dokimi/issues/599
@@ -451,7 +467,7 @@ def paired_delta(evaluations: Iterable[Any], baseline_arm: str, arm_name: str) -
     difference of two unpaired means would compare different questions.
     """
     arm_vals, base_vals = paired_vectors(evaluations, arm_name, baseline_arm)
-    diffs = _deltas(arm_vals, base_vals)
+    diffs = paired_differences(arm_vals, base_vals)
     return round(mean_in_range(diffs), 1) if diffs else None
 
 
@@ -516,9 +532,9 @@ def paired_summary(evaluations: Iterable[RecordLike]) -> PairedSummary:
         total=len(recs),
         paired=paired,
         unpaired=len(recs) - paired,
-        with_mean=_mean(with_s) if paired else 0.0,
-        without_mean=_mean(without_s) if paired else 0.0,
-        delta_mean=None if overflow else _mean(deltas) if paired else 0.0,
+        with_mean=mean_in_range(with_s) if paired else 0.0,
+        without_mean=mean_in_range(without_s) if paired else 0.0,
+        delta_mean=None if overflow else mean_in_range(deltas) if paired else 0.0,
         with_min=min(with_s, default=0.0),
         with_max=max(with_s, default=0.0),
         without_min=min(without_s, default=0.0),
@@ -573,11 +589,11 @@ def point_biserial(flags: Sequence[bool], totals: Sequence[float]) -> Dict[str, 
     pairs = [(flag, t / scale) for flag, t in pairs]
     all_totals = [t for _, t in pairs]
     sd = _sample_sd(all_totals)
-    if _is_degenerate(_mean(all_totals), sd):
+    if _is_degenerate(mean_in_range(all_totals), sd):
         return {"r": None, "n": n, "n_pass": n_pass,
                 "reason": "no variance in the totals: nothing for the item to discriminate"}
-    mean_pass = _mean([t for flag, t in pairs if flag])
-    mean_fail = _mean([t for flag, t in pairs if not flag])
+    mean_pass = mean_in_range([t for flag, t in pairs if flag])
+    mean_fail = mean_in_range([t for flag, t in pairs if not flag])
     proportion = n_pass / n
     # Population sd, which is the point-biserial convention; _sample_sd is n-1.
     sd_pop = sd * ((n - 1) / n) ** 0.5
@@ -594,7 +610,7 @@ def _cohens_d(d_mean: float, d_sd: float) -> Optional[float]:
     return 0.0 if d_mean == 0 else None
 
 
-def _describe_deltas(
+def describe_deltas(
     deltas: Sequence[float], *, confidence: float, seed: int, magnitudes: Optional[Sequence[float]] = None
 ) -> Dict[str, Any]:
     """Effect size, the sign-flip p, and the interval that inverts it, for a delta vector.
@@ -604,7 +620,7 @@ def _describe_deltas(
     Carlo from ``seed`` above), or not within ``EPS`` times the larger value of
     their pair when ``magnitudes`` (:func:`dokimi.eval.sign_flip.pair_magnitudes`)
     are given and below 1, left unrounded for the caller to correct and
-    then :func:`_finalize`. Correcting an already-rounded p multiplies its
+    then :func:`finalize_result`. Correcting an already-rounded p multiplies its
     quantization error by the family size: a true p of 0.016666 in a family of
     three gives an exact Holm p of 0.049998 (significant), but
     3 x round(0.016666, 4) = 0.0501 (not significant).
@@ -629,7 +645,7 @@ def _describe_deltas(
     if not math.isclose(confidence, 1.0 - ALPHA):
         raise ValueError(f"confidence must be {1.0 - ALPHA}: the interval inverts the test at alpha {ALPHA}")
     d = [float(x) for x in deltas]
-    d_mean = _mean(d)
+    d_mean = mean_in_range(d)
     d_sd = _sample_sd(d)
     cohens_d = _cohens_d(d_mean, d_sd)
     if all(math.isfinite(x) for x in d):
@@ -657,17 +673,17 @@ def _describe_deltas(
         "p": p,
         "n_changed": n_changed,
         "significant": None if p is None or min_sign_flip_p(n_changed) >= ALPHA else p < ALPHA,
-        # Filled in by _apply_correction() once the family size is known.
+        # Filled in by apply_correction() once the family size is known.
         "p_adjusted": None,
         "significant_adjusted": None,
     }
 
 
-def _finalize(result: Dict[str, Any]) -> Dict[str, Any]:
+def finalize_result(result: Dict[str, Any]) -> Dict[str, Any]:
     """Round ``p`` and ``p_adjusted`` in ``result`` in place, once, at the end."""
     for key in ("p", "p_adjusted"):
         if key in result:
-            result[key] = _round_p(result[key])
+            result[key] = round_p(result[key])
     return result
 
 
@@ -679,20 +695,20 @@ def paired_test(
     seed: int = 0,
     rounded: bool = True,
 ) -> Optional[Dict[str, Any]]:
-    """Paired comparison of ``treatment`` against ``control``: :func:`_describe_deltas` of their differences.
+    """Paired comparison of ``treatment`` against ``control``: :func:`describe_deltas` of their differences.
 
     Returns ``None`` when the vectors are empty, mismatched in length, or hold
     fewer than two pairs. From two pairs on the sign-flip test runs and ``p`` is
     reported; ``significant`` is ``None`` where it has no p or the floor rule
     leaves no verdict. No multiplicity correction: ``p_adjusted`` and
     ``significant_adjusted`` stay ``None``. ``rounded=False`` leaves ``p``
-    unrounded for a caller that corrects it first, then :func:`_finalize`.
+    unrounded for a caller that corrects it first, then :func:`finalize_result`.
     """
     if len(treatment) != len(control) or len(treatment) < 2:
         return None
-    deltas = _deltas(treatment, control)
-    result = _describe_deltas(deltas, confidence=confidence, seed=seed, magnitudes=pair_magnitudes(treatment, control))
-    return _finalize(result) if rounded else result
+    deltas = paired_differences(treatment, control)
+    result = describe_deltas(deltas, confidence=confidence, seed=seed, magnitudes=pair_magnitudes(treatment, control))
+    return finalize_result(result) if rounded else result
 
 
 def arm_significance(
@@ -708,9 +724,9 @@ def arm_significance(
 
     Pairing happens per question against the same baseline sample, so the arms
     are mutually comparable — the deltas differ only by treatment, not by a
-    re-sampled control. Each arm with 2+ pairs gets :func:`_describe_deltas`;
+    re-sampled control. Each arm with 2+ pairs gets :func:`describe_deltas`;
     its sign-flip ``p`` is then corrected across the arms tested in this call
-    (:func:`_apply_correction`, :func:`adjust_pvalues`). The interval stays
+    (:func:`apply_correction`, :func:`adjust_pvalues`). The interval stays
     uncorrected.
     """
     evaluations = records(evaluations, source="evaluations", kind="evaluations")
@@ -726,22 +742,22 @@ def arm_significance(
     out: Dict[str, Dict[str, Any]] = {}
     for arm in targets:
         treat, base = paired_vectors(evaluations, arm, baseline_arm)
-        # _describe_deltas, not paired_test: the correction below must see the
+        # describe_deltas, not paired_test: the correction below must see the
         # raw p-values, and paired_test rounds on the way out.
         if len(treat) == len(base) and len(treat) >= 2:
-            out[arm] = _describe_deltas(
-                _deltas(treat, base),
+            out[arm] = describe_deltas(
+                paired_differences(treat, base),
                 confidence=confidence,
                 seed=seed,
                 magnitudes=pair_magnitudes(treat, base),
             )
 
     ordered = [a for a in targets if a in out]
-    _apply_correction(
+    apply_correction(
         [out[a] for a in ordered], correction=correction, label="arms"
     )
     for arm in ordered:
-        _finalize(out[arm])
+        finalize_result(out[arm])
     return out
 
 
@@ -754,7 +770,7 @@ def set_exact_p_adjusted(results: Sequence[Dict[str, Any]], *, method: str) -> N
             res["exact"]["p_adjusted"] = p
 
 
-def _apply_correction(
+def apply_correction(
     results: Sequence[Dict[str, Any]], *, correction: str, label: str
 ) -> None:
     """Correct the sign-flip ``p`` across one family of results, in place.

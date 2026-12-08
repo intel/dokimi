@@ -10,12 +10,14 @@ from pathlib import Path
 import pytest
 
 from dokimi.runner.spec import (
+    DocSelectionError,
     SpecValidationError,
     is_full_spec,
     load_spec,
     select_docs,
     validate_spec,
 )
+from tests import deep_yaml
 
 REAL_SPEC = Path(__file__).resolve().parents[1] / "benchmarks" / "spec.v1.yaml"
 
@@ -57,7 +59,7 @@ def test_load_spec_skips_minimal_spec(tmp_path):
     assert not is_full_spec(spec)
 
 
-@pytest.mark.parametrize("text", ["version: 2026-99-99\n", "[" * 100000], ids=["bad-date", "deep"])
+@pytest.mark.parametrize("text", ["version: 2026-99-99\n", deep_yaml.OPEN], ids=["bad-date", "deep"])
 def test_schema_check_names_a_spec_whose_yaml_does_not_load(tmp_path, capsys, text):
     from dokimi import schema_check
 
@@ -220,6 +222,37 @@ def test_select_docs_max_docs_violation(tmp_path):
         select_docs(tmp_path, manifest)
 
 
+@pytest.mark.parametrize("rel, pattern, excluded", [
+    ("docs/draft.md", "docs/**/draft.md", True),  # ** matches zero directories
+    ("docs/a/draft.md", "docs/**/draft.md", True),
+    ("docs/a/b/draft.md", "docs/**/draft.md", True),
+    ("draft.md", "**/draft.md", True),
+    ("a/draft.md", "**/draft.md", True),
+    ("docs/keep.md", "docs/**/draft.md", False),
+    ("docs/draft.md.keep", "docs/**/draft.md", False),  # the name must match a whole segment
+    ("docs/archive", "docs/archive/**", True),
+    ("docs/archive/x.md", "docs/archive/**", True),
+    ("docs/archived/x.md", "docs/archive/**", False),
+    ("docs/archive", "docs/**/archive/**", True),  # the directory itself, under a leading and a trailing **
+    ("archive", "**/archive/**", True),
+    ("a/archive", "**/archive/**", True),
+    ("docs/archived", "docs/**/archive/**", False),
+])
+def test_exclude_double_star_matches_zero_or_more_directories(rel, pattern, excluded):
+    from dokimi.runner.spec import _is_excluded
+
+    assert _is_excluded(rel, [pattern]) is excluded
+
+
+def test_select_docs_exclude_double_star_drops_a_file_directly_under_the_prefix(tmp_path):
+    _make_docs(tmp_path)
+    (tmp_path / "docs" / "draft.md").write_text("d")
+    (tmp_path / "docs" / "keep.md").write_text("k")
+    manifest = {"include": ["docs/**/*.md"], "exclude": ["docs/**/draft.md"], "min_docs": 1}
+    assert sorted(p.relative_to(tmp_path).as_posix() for p in select_docs(tmp_path, manifest)) == [
+        "docs/a.md", "docs/archive/old.md", "docs/b.md", "docs/keep.md"]
+
+
 def test_run_benchmark_uses_manifest(tmp_path):
     """run_benchmark must select docs from the manifest, not a fixed docs/ glob."""
     from dokimi.runner.run import run_benchmark
@@ -263,3 +296,19 @@ def test_null_example_memory_cap_validates_and_preserves_host_opt_in(monkeypatch
     metric["execution"]["mem_mb"] = "unlimited"
     with pytest.raises(SpecValidationError, match="mem_mb"):
         validate_spec(spec)
+
+
+def test_min_docs_error_on_a_looping_docs_link_is_a_selection_error(tmp_path, monkeypatch):
+    """A ``docs`` link to itself is the ``min_docs`` error, not a crash: ``Path.resolve`` raises RuntimeError on a
+    loop before Python 3.13, which is simulated here so every version runs the case."""
+    (tmp_path / "docs").symlink_to("docs")
+    real = Path.resolve
+
+    def resolve(self, strict=False):
+        if self.name == "docs":
+            raise RuntimeError(f"Symlink loop from {self!r}")
+        return real(self, strict)
+
+    monkeypatch.setattr(Path, "resolve", resolve)
+    with pytest.raises(DocSelectionError, match="fewer than min_docs=1"):
+        select_docs(tmp_path, {"include": ["docs/**/*.md"], "min_docs": 1})

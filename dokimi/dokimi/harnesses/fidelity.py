@@ -94,13 +94,13 @@ class _Handler(BaseHTTPRequestHandler):
             server.requests.append(record)
         if "/messages" in self.path and isinstance(record["body"], dict) and record["body"].get("stream"):
             out = "".join(f"event: {name}\ndata: {json.dumps(data)}\n\n"
-                          for name, data in _SSE_EVENTS).encode("utf-8")
+                          for name, data in _SSE_EVENTS).encode("utf-8", errors="replace")
             ctype = "text/event-stream"
         elif "/messages" in self.path:
             out = json.dumps({"id": "msg_fixture", "type": "message", "role": "assistant",
                               "model": FIXTURE_MODEL, "content": [{"type": "text", "text": "ok"}],
                               "stop_reason": "end_turn", "stop_sequence": None,
-                              "usage": {"input_tokens": 1, "output_tokens": 1}}).encode("utf-8")
+                              "usage": {"input_tokens": 1, "output_tokens": 1}}).encode("utf-8", errors="replace")
             ctype = "application/json"
         else:
             out, ctype = b"{}", "application/json"

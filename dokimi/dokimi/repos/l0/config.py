@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""A repository's own scan settings, ``.dokimi/scan.toml``, and the baseline of a gate (#851).
+"""A repository's own scan settings, ``.github/dokimi/scan.toml`` or ``.dokimi/scan.toml``, and the baseline of a gate (#851).
 
 The repository owns its noise: names it knows are external go in ``[[ignore]]``, with a reason,
 and no dokimi release is needed to quiet them. A bare identifier the tree lacks is ``unresolved``
@@ -10,6 +10,7 @@ by default (a name may be an external API, a sibling package or a builtin); ``id
 
 ```toml
 identifiers = "unresolved"   # or "fail"
+gitignored = "unresolved"    # or "ignore": a claim a tracked .gitignore ignores counts as ignored
 [[ignore]]
 pattern = "mkl_*"            # fnmatch on the claim text
 kind = "identifier"          # optional: only claims of this kind
@@ -23,20 +24,26 @@ state the repository started from.
 
 from __future__ import annotations
 
+import builtins
 import fnmatch
+import re
 import tomllib
 from collections import Counter
 from pathlib import PurePosixPath
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from collections.abc import Iterable
 from typing import Any
 
 from ..source import SourceError
 from .core import is_doc
 
-CONFIG_PATH = ".dokimi/scan.toml"
+CONFIG_PATHS = (".github/dokimi/scan.toml", ".dokimi/scan.toml")  # the lookup order of the repository config (#318)
+CONFIG_PATH = CONFIG_PATHS[1]
 IDENTIFIER_POLICIES = ("unresolved", "fail")
+GITIGNORED_POLICIES = ("unresolved", "ignore")
 NOT_FOUND = "not found in tracked non-doc files"
+IGNORE_HEADER = re.compile(r"\s*\[\[ignore\]\]\s*(#.*)?")
+ONE_LINE_STRING = re.compile(r"\"(?:[^\"\\]|\\.)*\"|'[^']*'")
 
 
 @dataclass(frozen=True)
@@ -44,6 +51,7 @@ class Ignore:
     pattern: str
     reason: str
     kind: str | None = None
+    line: int | None = None  # the line of its [[ignore]] header, None when the text's headers do not map to entries
 
     def matches(self, claim: dict[str, Any]) -> bool:
         return (self.kind is None or claim.get("kind") == self.kind) and fnmatch.fnmatchcase(
@@ -56,6 +64,8 @@ class ScanConfig:
     ignore: tuple[Ignore, ...] = ()
     source: str | None = None  # the file it was read from, None when the tree has none
     errors: tuple[str, ...] = field(default=())
+    gitignored: str = "unresolved"
+    warnings: tuple[str, ...] = field(default=())  # said, never a reason for an incomplete scan
 
 
 def _parse_ignores(raw: Any, source: str, errors: list[str]) -> list[Ignore]:
@@ -82,6 +92,34 @@ def _parse_ignores(raw: Any, source: str, errors: list[str]) -> list[Ignore]:
     return ignores
 
 
+def _ignore_header_lines(text: str) -> list[int]:
+    """The 1-based lines of ``text`` that are an ``[[ignore]]`` header: a line that starts outside a multi-line string."""
+    found: list[int] = []
+    delimiter = ""  # the open multi-line string's delimiter, "" outside one
+    for n, line in enumerate(text.split("\n"), 1):  # TOML ends a line at LF only: U+2028 may sit in a string
+        if not delimiter and IGNORE_HEADER.fullmatch(line):
+            found.append(n)
+        i = 0
+        while i < len(line):
+            if delimiter:
+                j = line.find(delimiter, i)
+                if j < 0:
+                    break
+                if delimiter == '"""' and (len(line[:j]) - len(line[:j].rstrip("\\"))) % 2:
+                    i = j + 1  # an escaped quote does not close it
+                    continue
+                delimiter, i = "", j + 3
+            elif line[i] == "#":
+                break
+            elif line.startswith(('"""', "'''"), i):
+                delimiter, i = line[i:i + 3], i + 3
+            elif string := ONE_LINE_STRING.match(line, i):
+                i = string.end()
+            else:
+                i += 1
+    return found
+
+
 def parse_config(text: str, source: str = CONFIG_PATH) -> ScanConfig:
     """The settings in ``text``; a file with any error keeps the defaults and says why in ``errors``."""
     try:
@@ -93,34 +131,58 @@ def parse_config(text: str, source: str = CONFIG_PATH) -> ScanConfig:
     if identifiers not in IDENTIFIER_POLICIES:
         errors.append(f"{source}: identifiers must be one of {', '.join(IDENTIFIER_POLICIES)}, not {identifiers!r}")
         identifiers = "unresolved"
+    gitignored = data.get("gitignored", "unresolved")
+    if gitignored not in GITIGNORED_POLICIES:
+        errors.append(f"{source}: gitignored must be one of {', '.join(GITIGNORED_POLICIES)}, not {gitignored!r}")
+        gitignored = "unresolved"
     ignores = _parse_ignores(data.get("ignore", []), source, errors)
-    unknown = sorted(set(data) - {"identifiers", "ignore"})
+    headers = _ignore_header_lines(text)
+    if len(headers) == len(ignores):  # an inline `ignore = [...]` or a miss of the scan leaves no line, not a wrong one
+        # mutation-ok[flip-bool]: the length guard above makes strict=True never differ from strict=False
+        ignores = [replace(ignore, line=n) for ignore, n in zip(ignores, headers, strict=True)]
+    unknown = sorted(set(data) - {"identifiers", "gitignored", "ignore"})
     if unknown:
         errors.append(f"{source}: unknown key(s) {', '.join(unknown)}")
     if errors:  # one mistake discards every setting, so a half-read file never changes a verdict
         return ScanConfig(source=source, errors=tuple(errors))
-    return ScanConfig(identifiers, tuple(ignores), source)
+    return ScanConfig(identifiers, tuple(ignores), source, gitignored=gitignored)
 
 
 def load_config(tree: Any) -> ScanConfig:
-    """``.dokimi/scan.toml`` of the tree, or the defaults when it has none."""
-    if CONFIG_PATH not in set(tree.files()):
+    """The first of :data:`CONFIG_PATHS` the tree lists, or the defaults when it has none.
+
+    One file is read, and its errors are the verdict: a broken first file does not fall back to the second. When the
+    tree lists both, the settings of the second are left out and ``warnings`` says so.
+    """
+    listed = set(tree.files())
+    found = [p for p in CONFIG_PATHS if p in listed]
+    if not found:
         return ScanConfig()
+    path = found[0]
     try:
-        return parse_config(tree.read_text(CONFIG_PATH))
+        config = parse_config(tree.read_text(path), path)
     except (OSError, UnicodeDecodeError, SourceError, RuntimeError) as exc:  # SourceError: a dangling or escaping
         # symlink; RuntimeError: a symlink loop, which Path.resolve() raises before Python 3.13
-        return ScanConfig(source=CONFIG_PATH, errors=(f"{CONFIG_PATH}: {exc}",))
+        config = ScanConfig(source=path, errors=(f"{path}: {exc}",))
+    if len(found) > 1:
+        config = replace(config, warnings=(f"{' and '.join(found)} both exist: {path} is read, "
+                                           f"the settings in {found[1]} are not applied",))
+    return config
 
 
 def apply_config(claims: list[dict[str, Any]], config: ScanConfig, files: Iterable[str] = ()) -> dict[str, Any]:
     """Apply the identifier policy and the ignores to ``claims`` in place; the ``scan_config`` block of the report.
 
     A bare identifier the tree's code lacks but that names a tracked file (``bench_fftnd`` for ``bench_fftnd.py``)
-    is ``ok_stem``. An ignored claim that is not ``ok`` becomes ``unresolved_ignored``: still listed, never a failure.
+    is ``ok_stem``; one that is a name of the running Python's ``builtins`` (``ImportError``) is ``ok_builtin``, with
+    either ``identifiers`` setting and before the ignores, so an ``[[ignore]]`` entry for it matches nothing.
+    An ignored claim that is not ``ok`` becomes ``unresolved_ignored``: still listed, never a failure.
     """
+    where = config.source or CONFIG_PATH  # no source: the defaults, which only the identifier hint names
     hits = [0] * len(config.ignore)
-    demoted = 0
+    needed = [False] * len(config.ignore)  # the entry matched a claim that gitignored = "ignore" would not settle
+    rules: list[str | None] = [None] * len(config.ignore)  # the first .gitignore rule of a claim the entry matched
+    demoted = gitignored_hits = 0
     stems = file_stems(list(files))
     for claim in claims:
         status = str(claim.get("status", ""))
@@ -129,25 +191,48 @@ def apply_config(claims: list[dict[str, Any]], config: ScanConfig, files: Iterab
                 and (stem := stems.get(str(claim.get("claim")))):
             claim["status"], claim["why"] = "ok_stem", f"`{claim['claim']}` names {stem} (no extension)"
             continue
+        if framework and claim.get("kind") == "identifier" and not status.startswith("ok") \
+                and _is_builtin(claim.get("claim")):
+            claim["status"], claim["why"] = "ok_builtin", f"`{claim['claim']}` is a Python builtin"
+            continue
         if framework and config.identifiers == "unresolved" and claim.get("kind") == "identifier" and status == "fail" \
                 and NOT_FOUND in str(claim.get("why")):
             claim["status"] = "unresolved_identifier"
             claim["why"] = (f"{claim['why']}; a bare name may be external (an API, a sibling package, a builtin), "
-                            f"so it does not fail unless {CONFIG_PATH} sets identifiers = \"fail\"")
+                            f"so it does not fail unless {where} sets identifiers = \"fail\"")
             demoted += 1
             status = claim["status"]
         if status.startswith("ok"):
             continue
+        by_gitignore = framework and config.gitignored == "ignore" and status == "unresolved" and claim.get("gitignore")
         for i, rule in enumerate(config.ignore):
             if rule.matches(claim):
                 hits[i] += 1
+                if by_gitignore:
+                    rules[i] = rules[i] or str(claim["gitignore"])
+                else:
+                    needed[i] = True
                 claim["status"] = "unresolved_ignored"
-                claim["why"] = f"ignored by {CONFIG_PATH} (`{rule.pattern}`: {rule.reason}); was: {claim.get('why')}"
+                claim["why"] = f"ignored by {where} (`{rule.pattern}`: {rule.reason}); was: {claim.get('why')}"
                 break
+        else:  # an [[ignore]] entry that matched has the claim already: it counts for one rule only
+            if by_gitignore:
+                gitignored_hits += 1
+                claim["status"] = "unresolved_ignored"
+                claim["why"] = (f"ignored by {where} (`gitignored = \"ignore\"`): {claim['gitignore']}; "
+                                f"was: {claim.get('why')}")
     return {"source": config.source, "identifiers": config.identifiers, "identifiers_demoted": demoted,
-            "ignore": [{"pattern": r.pattern, "kind": r.kind, "reason": r.reason, "hits": n}
-                       for r, n in zip(config.ignore, hits, strict=True)],
-            "errors": list(config.errors)}
+            "gitignored": config.gitignored, "gitignored_hits": gitignored_hits,
+            "ignore": [{"pattern": r.pattern, "kind": r.kind, "reason": r.reason, "hits": n, "line": r.line,
+                        "redundant": n > 0 and not need, "gitignore": None if need else rule}
+                       # mutation-ok[flip-bool]: the four lists are built with one length, so strict=True never differs
+                       for r, n, need, rule in zip(config.ignore, hits, needed, rules, strict=True)],
+            "errors": list(config.errors), "warnings": list(config.warnings)}
+
+
+def _is_builtin(name: Any) -> bool:
+    """Whether ``name`` is, whole, a name in the ``builtins`` module of the running Python."""
+    return isinstance(name, str) and name in dir(builtins)  # mutation-ok[drop-clause]: dir() holds only strings, so a non-string name is never in it
 
 
 def file_stems(files: list[str]) -> dict[str, str]:

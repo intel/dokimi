@@ -16,7 +16,7 @@ from typing import Protocol
 from urllib.parse import urlsplit
 
 from dokimi.repos.events import TRACE_FORMATS
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 _WINDOWS = os.name == "nt"
 _NPM_ENTRYPOINTS = {
@@ -127,6 +127,7 @@ class Codex:
             'model_provider = "dokimi"\napproval_policy = "never"\n'
             '[model_providers.dokimi]\nname = "Dokimi"\nwire_api = "responses"\n'
             f'base_url = {json.dumps(base)}\nenv_key = "DOKIMI_AGENT_ROUTE_KEY"\n', encoding="utf-8",
+            errors="replace",
         )
         cmd = [*_command("codex"), "exec", "--json", "--ephemeral", "--skip-git-repo-check", "--model", model,
                "--sandbox", "workspace-write", "-c", "sandbox_workspace_write.network_access=true", "--", prompt]

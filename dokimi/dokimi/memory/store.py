@@ -23,7 +23,7 @@ from urllib.parse import unquote
 import yaml
 
 from dokimi.code_spans import LINE_BREAK, CodeSpan, CodeSpanScanner
-from dokimi.digest_entries import listed_entries
+from dokimi.digest_entries import children_matching, listed_entries
 from dokimi.memory.blocks import (
     FENCE as _FENCE,
     close_ahead,
@@ -366,17 +366,17 @@ class _Text:
         t = bisect_right(above.begins, i) - 1
         return "\n".join(above.rows[above.start + t:]) + "\n" + self.line, above.begins[t]
 
-    def pieces(self, close: int) -> Iterator[str]:
-        """The text before offset ``close``, one row at a time, the last first; the row ``close`` is on stops at it."""
+    def pieces(self, close: int) -> Iterator[tuple[str, int, int]]:
+        """The text before offset ``close``, one row at a time, the last first, as ``(row, start, end)``; the row ``close`` is on ends at it."""
         above = self.above
         if close >= above.head:
-            yield self.line[:close - above.head]
+            yield self.line, 0, close - above.head
             t = len(above.begins) - 1
         else:
             t = bisect_right(above.begins, close) - 1
-            yield above.rows[above.start + t][:close - above.begins[t]]
+            yield above.rows[above.start + t], 0, close - above.begins[t]
         for j in range(above.start + t - 1, above.start - 1, -1):
-            yield above.rows[j]
+            yield above.rows[j], 0, len(above.rows[j])
 
 
 class _LinkCache:
@@ -622,16 +622,16 @@ def _escaped(text: _Chars, i: int) -> bool:
     return n % 2 == 1
 
 
-def _pieces(text: str | _Text, close: int) -> Iterator[str]:
-    """The text before offset ``close``, one line at a time, the last first: the line ``close`` is on stops at it."""
+def _pieces(text: str | _Text, close: int) -> Iterator[tuple[str, int, int]]:
+    """The text before offset ``close``, one line at a time, the last first, as ``(line, start, end)``: the line ``close`` is on ends at it. The line is not sliced."""
     if isinstance(text, _Text):
         yield from text.pieces(close)
         return
     end = close
     while (nl := text.rfind("\n", 0, end)) >= 0:
-        yield text[nl + 1:end]
+        yield text, nl + 1, end
         end = nl
-    yield text[:end]
+    yield text, 0, end
 
 
 def _has_opener(text: str | _Text, close: int) -> bool:
@@ -639,12 +639,12 @@ def _has_opener(text: str | _Text, close: int) -> bool:
     if _escaped(text, close):
         return False
     depth = 0
-    for k, piece in enumerate(_pieces(text, close)):
-        if k and not piece:
+    for k, (row, start, end) in enumerate(_pieces(text, close)):
+        if k and start == end:
             return False  # a blank line ends the paragraph
-        for at in range(len(piece) - 1, -1, -1):  # backwards, and stops at the opener: the brackets before it are not read
-            c = piece[at]
-            if c not in "[]" or _escaped(piece, at):
+        for at in range(end - 1, start - 1, -1):  # backwards, and stops at the opener: the brackets before it are not read
+            c = row[at]
+            if c not in "[]" or _escaped(row, at):
                 continue
             if c == "]":
                 depth += 1
@@ -745,7 +745,11 @@ def read_claude_memory(root: str | Path) -> MemoryStore:
             raise MemoryStoreError(f"{root}: has {marker} and no {INDEX_NAME}, so it looks like a repository, "
                                    "not a memory directory; pass the directory that holds the memory files")
     index = _entry(root, index_path, False) if index_path.is_file() else None
-    entries = [_entry(root, p, False) for p in sorted(root.glob("*.md")) if p.name != INDEX_NAME and p.is_file()]
+    try:
+        topics = children_matching(root, "*.md")
+    except OSError as exc:  # the store would lint as one with no topic files
+        raise MemoryStoreError(f"{root}: cannot list the memory directory: {exc}") from exc
+    entries = [_entry(root, p, False) for p in topics if p.name != INDEX_NAME and p.is_file()]
     archive = root / ARCHIVE_DIR
     if archive.is_dir():
         try:

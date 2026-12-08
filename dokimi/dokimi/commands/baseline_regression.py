@@ -9,7 +9,8 @@ import argparse
 import math
 from decimal import Decimal, InvalidOperation
 
-from dokimi.utils import InputError
+from dokimi.exit_codes import EXIT_FAILURE
+from dokimi.files import InputError
 from dokimi.records import BASELINE, CONTEXT, Record
 
 
@@ -67,4 +68,4 @@ def check(args: argparse.Namespace, baseline: list[Record], current: list[Record
         print(f"{metric}: drop={drop:.12g}, allowed={limit:.12g} ({len(matched)} matched)")
     print("Regression gate: " + ("REGRESSION" if failed else "PASS"))
     if failed:
-        raise SystemExit(1)
+        raise SystemExit(EXIT_FAILURE)

@@ -46,8 +46,9 @@ from pathlib import Path
 from typing import Any, Iterator, Optional
 
 from dokimi.skills import load_skill
+from dokimi.skills.loader import _not_listed_as_resource
 from dokimi.skills.listing import listing_description, listing_text_chars
-from dokimi.utils import parse_frontmatter
+from dokimi.frontmatter import parse_frontmatter
 
 TREATMENT_NOTICE = (
     "A skill named `{skill_id}` is installed. Load it with the Skill tool before you "
@@ -139,6 +140,19 @@ def check_skill(skill_dir: Path) -> str:
     return skill.name
 
 
+def _refuse_unlisted(exc: OSError, skill_dir: Path) -> None:
+    """``os.walk``'s ``onerror`` and the loop check's: a folder that cannot be listed is a ``ValueError`` (#1479).
+
+    A link in it would go unchecked, and the copy would then fail on it with a ``shutil.Error``. A folder
+    :func:`load_skill` refuses (not under a dot-named, vendored or ``__pycache__`` one it leaves out) is left to it.
+    """
+    folder = Path(str(exc.filename))
+    inside = [folder, *folder.parents][:len(folder.relative_to(skill_dir).parts)]  # up to the skill, not above it
+    if any(_not_listed_as_resource(p) for p in inside):
+        raise ValueError(f"skill folder {folder} cannot be listed ({exc.strerror}), "
+                         "so the links in it are not checked and the copy would fail")
+
+
 def _check_links(skill_dir: Path) -> None:
     """Refuse a link that leaves the skill, points into its ``evals/``, loops, or dangles.
 
@@ -148,7 +162,7 @@ def _check_links(skill_dir: Path) -> None:
     the checkout into itself until ``ELOOP``.
     """
     root = skill_dir.resolve()
-    for dirpath, dirnames, filenames in os.walk(skill_dir):  # does not descend into links
+    for dirpath, dirnames, filenames in os.walk(skill_dir, onerror=lambda exc: _refuse_unlisted(exc, skill_dir)):  # does not descend into links
         here = Path(dirpath)
         if here == skill_dir:  # the top-level evals/ is not copied, see build_plugin
             dirnames[:] = [d for d in dirnames if d != "evals"]
@@ -183,8 +197,9 @@ def _check_link_loops(skill_dir: Path, root: Path) -> None:
             with os.scandir(directory) as entries:
                 children = [Path(e.path) for e in entries if e.is_dir()
                             and not (directory == skill_dir and e.name == "evals")]
-        except OSError:
-            return  # unreadable, as os.walk would have skipped it: the copy reports it
+        except OSError as exc:
+            _refuse_unlisted(exc, skill_dir)
+            return  # one load_skill refuses next, naming it
         for child in children:
             target = child.resolve()
             if not target.is_relative_to(root) or target in done:
@@ -203,7 +218,7 @@ def build_plugin(skill_dir: Path, dest: Path) -> Treatment:
     treatment = Treatment(name=name, plugin=plugin_slug(name))
     (dest / ".claude-plugin").mkdir(parents=True, exist_ok=True)
     (dest / ".claude-plugin" / "plugin.json").write_text(
-        json.dumps({"name": treatment.plugin, "version": "0.0.0"}), encoding="utf-8")
+        json.dumps({"name": treatment.plugin, "version": "0.0.0"}), encoding="utf-8", errors="replace")
     # Follow links (all inside the skill, see _check_links): a relative one would
     # dangle in the copy. The skill's own evals/ (its prompts and expected
     # outputs) is an answer key, not part of the skill.

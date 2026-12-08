@@ -21,7 +21,8 @@ from typing import Any
 from dokimi import __version__
 from dokimi.atomic_write import keep_owner_group_mode
 from dokimi.artifacts import save_artifact
-from dokimi.utils import InputError
+from dokimi.exit_codes import EXIT_FAILURE
+from dokimi.files import InputError
 
 _OUTPUTS = ("catalog.json", "plan.json", "result.json", "report.md")
 _REPORT_HEADER = "# Catalog static evaluation"
@@ -162,7 +163,7 @@ def _checker() -> dict[str, str]:
     digest = hashlib.sha256()
     for path in sorted(package.rglob("*")):
         if path.is_file() and (path.suffix == ".py" or path.parent.name == "schemas"):
-            name = path.relative_to(package).as_posix().encode("utf-8")
+            name = path.relative_to(package).as_posix().encode("utf-8", errors="surrogatepass")
             content = path.read_bytes()
             digest.update(len(name).to_bytes(8, "big") + name)
             digest.update(len(content).to_bytes(8, "big") + content)
@@ -222,7 +223,7 @@ def _finish(args: argparse.Namespace, report: dict[str, Any], out: Path) -> None
     else:
         print(f"Static catalog checks: {report['status']}; receipts: {out}")
     if report["status"] != "pass":
-        raise SystemExit(1)
+        raise SystemExit(EXIT_FAILURE)
 
 
 def _emit(report: dict[str, Any], out: Path, root: Path) -> None:

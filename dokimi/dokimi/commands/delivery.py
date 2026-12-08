@@ -8,11 +8,12 @@ from pathlib import Path
 
 from dokimi import artifacts, cli_output
 from dokimi.cli_model_ref import add_model_flag
+from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE
 from dokimi.gate.delivery import evaluate
 from dokimi.llm import ANSWER_PROVIDERS
 from dokimi.harnesses.delivery import run
 from dokimi.report.delivery import render
-from dokimi.utils import InputError
+from dokimi.files import InputError
 
 
 def _cost_summary(observations: list[dict]) -> dict:
@@ -72,9 +73,9 @@ def command(args: argparse.Namespace) -> None:
     else:
         print(render(data), end="")
     if verdict == "FAIL":
-        raise SystemExit(1)
+        raise SystemExit(EXIT_FAILURE)
     if verdict == "INCONCLUSIVE" or summary.get("partial"):
-        raise SystemExit(3)
+        raise SystemExit(EXIT_INCONCLUSIVE)
 
 
 _DELIVERY_PATH_HELP = {
