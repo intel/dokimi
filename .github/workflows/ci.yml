@@ -94,6 +94,27 @@ jobs:
       - name: Encoding error handlers
         if: ${{ !cancelled() }}
         run: python scripts/check_encoding_errors.py
+      # No new os.walk without onerror, rglob, or private copy of the raise-on-unlistable callback, past
+      # scripts/tree_walks_baseline.json; dokimi.files.walk_tree / raise_unlistable is the one guarded walk.
+      - name: Tree walk ratchet
+        if: ${{ !cancelled() }}
+        run: python scripts/check_tree_walks.py
+      # No new import of a helper or fixture from another test module, past scripts/test_cross_imports_baseline.json.
+      - name: Test cross-import ratchet
+        if: ${{ !cancelled() }}
+        run: python scripts/check_test_cross_imports.py
+      # No new noqa / type: ignore / nosec without a reason after " - ", past scripts/suppression_reasons_baseline.json.
+      - name: Suppression reason ratchet
+        if: ${{ !cancelled() }}
+        run: python scripts/check_suppression_reasons.py
+      # No new JSON/YAML parse whose try does not catch RecursionError, past scripts/deep_parse_baseline.json.
+      - name: Deep parse ratchet
+        if: ${{ !cancelled() }}
+        run: python scripts/check_deep_parse.py
+      # No new package function that only the tests call, past scripts/test_only_code_baseline.txt.
+      - name: Test-only code ratchet
+        if: ${{ !cancelled() }}
+        run: python scripts/check_test_only_code.py
       - name: guidance self-scan (L0)
         if: ${{ !cancelled() }}
         run: python cli.py repo scan .. --manifest-file benchmarks/self-scan.repo-eval.yaml --fail-on fail
