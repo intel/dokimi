@@ -54,6 +54,11 @@ CI also holds a PR to:
   `open` in `dokimi/dokimi/`: `errors="surrogatepass"` into a hash, `"replace"` for
   written or sent text, `"strict"` where the raise is the guard
   (`scripts/check_encoding_errors.py`, no baseline).
+- Report a directory a listing cannot list: walk with an `onerror=` that reports, or
+  list through the helpers of `dokimi/dokimi/digest_entries.py` (`listed_entries`,
+  `children_matching`, `pack_files`), instead of `os.walk` with no `onerror`,
+  `glob`, `rglob` or `iglob`, which skip it and return a smaller tree
+  (`scripts/check_listings.py`; its baseline `scripts/listing_baseline.txt` only shrinks).
 - Tests assert observable behavior. Mock network and LLM calls. Wait on
   conditions with `tests/waiting.py` and measure complexity by counting work
   or using `tests/growth_timing.py`. See `scripts/check_test_timing.py` for
