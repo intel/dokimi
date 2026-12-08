@@ -484,7 +484,11 @@ def _first_difference(directory: Path, bundle: Bundle) -> str | None:
 
 
 def _is_empty_dir(path: Path) -> bool:
-    return not is_link(path) and path.is_dir() and not any(path.iterdir())
+    """Whether ``path`` is a directory with nothing in it. Raises ``InputError`` when it cannot be listed."""
+    try:
+        return not is_link(path) and path.is_dir() and not any(path.iterdir())
+    except OSError as exc:
+        raise InputError(f"cannot make run directory {plain(path.as_posix())}: {exc.strerror or exc}") from exc
 
 
 def _publish(target: Path, bundle: Bundle) -> None:
