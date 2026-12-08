@@ -189,7 +189,8 @@ def apply_config(claims: list[dict[str, Any]], config: ScanConfig, files: Iterab
     hits = [0] * len(config.ignore)
     needed = [False] * len(config.ignore)  # the entry matched a claim that gitignored = "ignore" would not settle
     rules: list[str | None] = [None] * len(config.ignore)  # the first .gitignore rule of a claim the entry matched
-    demoted = gitignored_hits = dependencies_hits = 0
+    demoted = 0
+    settled = {"gitignored": 0, "dependencies": 0, "": 0}  # "": a claim neither setting settles
     stems = file_stems(list(files))
     for claim in claims:
         status = str(claim.get("status", ""))
@@ -223,24 +224,31 @@ def apply_config(claims: list[dict[str, Any]], config: ScanConfig, files: Iterab
                 claim["why"] = f"ignored by {where} (`{rule.pattern}`: {rule.reason}); was: {claim.get('why')}"
                 break
         else:  # an [[ignore]] entry that matched has the claim already: it counts for one rule only
-            if by_gitignore:
-                gitignored_hits += 1
-                claim["status"] = "unresolved_ignored"
-                claim["why"] = (f"ignored by {where} (`gitignored = \"ignore\"`): {claim['gitignore']}; "
-                                f"was: {claim.get('why')}")
-            elif _settled_by_dependency(claim, config, framework, status):
-                dependencies_hits += 1
-                claim["status"] = "unresolved_ignored"
-                claim["why"] = (f"ignored by {where} (`dependencies = \"ignore\"`): {claim['dependency']['name']} is a "
-                                f"dependency declared in {claim['dependency']['source']}; was: {claim.get('why')}")
+            by_dependency = _settled_by_dependency(claim, config, framework, status)
+            settled[_settle_by_policy(claim, where, by_gitignore, by_dependency)] += 1
     return {"source": config.source, "identifiers": config.identifiers, "identifiers_demoted": demoted,
-            "gitignored": config.gitignored, "gitignored_hits": gitignored_hits,
-            "dependencies": config.dependencies, "dependencies_hits": dependencies_hits,
+            "gitignored": config.gitignored, "gitignored_hits": settled["gitignored"],
+            "dependencies": config.dependencies, "dependencies_hits": settled["dependencies"],
             "ignore": [{"pattern": r.pattern, "kind": r.kind, "reason": r.reason, "hits": n, "line": r.line,
                         "redundant": n > 0 and not need, "gitignore": None if need else rule}
                        # mutation-ok[flip-bool]: the four lists are built with one length, so strict=True never differs
                        for r, n, need, rule in zip(config.ignore, hits, needed, rules, strict=True)],
             "errors": list(config.errors), "warnings": list(config.warnings)}
+
+
+def _settle_by_policy(claim: dict[str, Any], where: str, by_gitignore: Any, by_dependency: bool) -> str:
+    """Settle ``claim`` by ``gitignored = "ignore"`` or else ``dependencies = "ignore"``; the setting that did, or ``""``."""
+    if by_gitignore:
+        claim["status"] = "unresolved_ignored"
+        claim["why"] = (f"ignored by {where} (`gitignored = \"ignore\"`): {claim['gitignore']}; "
+                        f"was: {claim.get('why')}")
+        return "gitignored"
+    if by_dependency:
+        claim["status"] = "unresolved_ignored"
+        claim["why"] = (f"ignored by {where} (`dependencies = \"ignore\"`): {claim['dependency']['name']} is a "
+                        f"dependency declared in {claim['dependency']['source']}; was: {claim.get('why')}")
+        return "dependencies"
+    return ""
 
 
 def _settled_by_dependency(claim: dict[str, Any], config: ScanConfig, framework: bool, status: str) -> bool:
