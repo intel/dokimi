@@ -2343,9 +2343,13 @@ the repository cannot fix:
   entry that also matches a claim is applied first, and a claim counts for that rule only. The `scan_config`
   block lists `gitignored` and `gitignored_hits`. A `fail` claim and an `unresolved` claim no `.gitignore`
   rule matches (a build output the tree merely lacks) are not touched. Any other value is an error, as for
-  `identifiers`. Opting in accepts one loss: a rule that is not anchored, such as `.asv/`, matches at every
-  directory the scan tries, so a wrong base directory is accepted too; an anchored rule such as
-  `doc/reference/generated/` does not match a misspelled path, which keeps its own status.
+  `identifiers`. A rule that is not anchored, such as `.asv/` or `*.cxx`, matches at every directory, so it
+  explains a missing path only when the directory above the segment it matched is the root or a directory of the
+  tree (`pkg/core/mod.cxx` with `pkg/core/` present, `build/`, `build/lib.linux-x86_64/`); a path under a directory the tree
+  lacks (`pkg/legacy/old.cxx`, `docs/build/`) carries no rule and keeps the status and reason it has without one. A glob is
+  judged at its literal directory prefix (`dpctl/**/*.cxx` at `dpctl/`), at the same base the rule is read from: a directory that exists only at another base does not count. Opting in accepts one loss: an unanchored rule also
+  matches a wrong base directory that exists (`libsyclinterface/build/` for `build/`). An anchored rule such as
+  `doc/reference/generated/` does not match a misspelled path, which keeps its own status, and still matches below a missing parent.
 - `--baseline FILE` reads an earlier report (`--out`, or the `--json` document); `--baseline baseline:NAME` reads the
   `repo_readiness.v1` report of the run a [runs baseline](runs.md#reading-a-baseline-baselinename) points to. A `fail` claim that
   report also fails, matched by file, kind and text and not by line, is `baselined` (once per claim the baseline holds), and the gate
