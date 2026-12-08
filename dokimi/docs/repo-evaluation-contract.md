@@ -1597,7 +1597,10 @@ args_if_present:                     # argv added after the "{tools}" element wh
   commands that only print files (`cat`, `head`, `tail`, `sed -n`, `nl`);
   Copilot's shell commands and Claude Code's Bash calls give them too.
   Neither Codex nor Copilot reports a cost: `cost_usd` is `null` and a batch
-  budget counts each cell's cap.
+  budget counts each cell's cap. A `total_cost_usd` that Claude Code reports as
+  anything but a finite number of 0 or more (`NaN`, an infinity, a negative
+  number, a string) is unknown too: `cost_usd` is `null`, `trace_errors` names
+  the value, and the batch budget counts the cell's cap.
 - `bin_companions` names files the executable starts from its own directory.
   `repo run` mounts the executable alone at `/eval/harness/<name>`, so each
   companion is mounted read-only beside it, from the directory of the file
