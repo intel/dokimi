@@ -155,7 +155,15 @@ def test_the_baseline_only_shrinks() -> None:
     ("Alpha beta\n===\n", {"headings": {0: (1, "Alpha beta")}, "heading_any": {0, 1}}),
     ("<!--\nmid\n-->\n", {"comment": {0, 1, 2}}),
     ("<div>\ninner\n</div>\n", {}),
-], ids=["fence-info", "longer-fence", "open-fence", "indented-code", "atx", "setext", "comment", "html-no-comment"])
+    ("text\n\n```sh\nx", {"code": {3}, "code_any": {2, 3}, "fence_content": {3}}),
+    ("text\n\n```sh\nx\ny", {"code": {3, 4}, "code_any": {2, 3, 4}, "fence_content": {3, 4}}),
+    ("text\n\n~~~\nx", {"code": {3}, "code_any": {2, 3}, "fence_content": {3}}),
+    ("text\r\n\r\n```sh\r\nx", {"code": {3}, "code_any": {2, 3}, "fence_content": {3}}),
+    ("text\n\n```sh\nx\n```", {"code": {3}, "code_any": {2, 3, 4}, "fence_content": {3}}),
+    ("text\n\n```sh\n", {"code_any": {2}}),
+], ids=["fence-info", "longer-fence", "open-fence", "indented-code", "atx", "setext", "comment", "html-no-comment",
+        "open-fence-no-final-newline", "open-fence-two-lines-no-final-newline", "open-tilde-fence-no-final-newline",
+        "open-fence-crlf-no-final-newline", "closed-fence-no-final-newline", "open-fence-no-content"])
 def test_the_reference_reads_blocks_as_commonmark_does(text: str, expected: dict[str, Any]) -> None:
     """#1672: reference() takes fences, indented code, headings and comment blocks as CommonMark does."""
     assert ref.reference(text) == {**EMPTY, **expected}
@@ -297,6 +305,29 @@ def test_a_reader_that_raises_fails_both_checks_and_names_the_document_and_the_f
     with pytest.raises(AssertionError) as files:
         test_the_repository_markdown_has_no_discrepancy(reader)
     assert f"{reader} raised on {path}" in str(files.value)
+
+
+@pytest.mark.parametrize("reader", READER_NAMES)
+@pytest.mark.parametrize("text", [
+    "text\n\n```sh\nx",
+    "text\n\n```sh\nx\ny",
+    "text\n\n~~~\nx",
+    "text\r\n\r\n```sh\r\nx",
+    "> ```sh\n> x",
+], ids=["one-line", "two-lines", "tilde", "crlf", "in-a-quote"])
+def test_a_document_that_ends_inside_a_fence_with_no_final_newline_has_no_discrepancy(reader: str, text: str) -> None:
+    """#1706: the last line of an unclosed fence is a content line of the reference, so no reader is reported for it."""
+    assert ref.discrepancies(reader, text) == []
+
+
+def test_every_kept_line_of_the_baseline_sits_under_a_group_header_and_gives_a_reason() -> None:
+    """#1672, step 3: a `# kept:` line follows a group header at once and has a reason, so a deletion cannot strand it."""
+    lines = ref.DATA.read_text(encoding="utf-8").splitlines()
+    kept = [k for k, line in enumerate(lines) if line.startswith("# kept:")]
+    assert kept
+    for k in kept:
+        assert re.fullmatch(r"# \S+ \| \S+ \| \S+: \d+ rows", lines[k - 1]), f"line {k + 1}: no group header above it"
+        assert lines[k][len("# kept:"):].strip(), f"line {k + 1}: no reason after the colon"
 
 
 def test_the_generated_set_is_stable() -> None:

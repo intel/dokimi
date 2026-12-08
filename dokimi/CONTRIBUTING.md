@@ -108,7 +108,8 @@ CI additionally holds a PR to:
   of `markdown-it-py`: which lines are code, headings and HTML comment blocks. Its inputs
   are the generated documents of `tests/markdown_constructs.py` and every Markdown file of
   the repository (a leading front matter block is cut). The known differences are rows of
-  `tests/data/markdown_reference_baseline.txt`, which only shrinks. For a new discrepancy,
+  `tests/data/markdown_reference_baseline.txt`, which only shrinks; a group kept by design
+  carries a `# kept:` line with its reason under its header. For a new discrepancy,
   fix the reader, or, where dokimi differs from CommonMark by design, add the row with a
   reviewer's say (it changes `BASELINE_ROWS` and `BASELINE_DIGEST`); for a row that passes
   now, delete it and lower `BASELINE_ROWS`. A reader is added as one function and one
