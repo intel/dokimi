@@ -725,6 +725,29 @@ def test_a_load_behind_a_held_importer_is_no_import(tmp_path):
     assert graph.walk(classes, "sub", None) == ({"docs/a.md"}, set())
 
 
+def test_a_load_two_hops_behind_a_held_importer_is_no_import_either(tmp_path):
+    files = {"CLAUDE.md": "@docs/a.md\n", "docs/a.md": "@b/CLAUDE.md\n", "docs/b/CLAUDE.md": "@../c/CLAUDE.md\n",
+             "docs/c/CLAUDE.md": "x\n"}
+    graph = _graph(tmp_path, files, {f: [] for f in files})
+    classes = {**dict.fromkeys(files, "loaded"), "docs/a.md": "not_loaded"}
+    # docs/b loaded some other way, so its own import of docs/c is no route from a start the harness followed
+    assert graph.walk(classes, "sub", None) == ({"docs/a.md"}, set())
+    assert graph.walk({**classes, "docs/a.md": "loaded"}, "sub", None)[1] == {"docs/a.md", "docs/b/CLAUDE.md",
+                                                                              "docs/c/CLAUDE.md"}
+
+
+@pytest.mark.parametrize("change", [{"config_files": {"SUB": "x"}},
+                                    {"external_import_approval": {**GATE, "file": ".CLAUDE.JSON"},
+                                     "config_files": {".claude.json": "[]"}}])
+def test_a_config_file_that_differs_from_the_approval_path_only_in_case_is_the_same_file(tmp_path, change):
+    from dokimi.repos.harness_profile import ProfileError
+    raw = yaml.safe_load(_profile(tmp_path).read_text())
+    raw["external_import_approval"] = {**GATE, "file": "sub/approval.json"}
+    (tmp_path / "bad.yaml").write_text(yaml.safe_dump({**raw, **change}), encoding="utf-8")
+    with pytest.raises(ProfileError, match="lies under 'sub'|must be a JSON object"):
+        load_profile(tmp_path / "bad.yaml")
+
+
 def test_files_that_import_each_other_do_not_exempt_each_other(tmp_path):
     from types import SimpleNamespace as S
 

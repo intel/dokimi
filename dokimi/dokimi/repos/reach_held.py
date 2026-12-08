@@ -82,35 +82,37 @@ class ImportGraph:
                                                              (read_dir is not None and _covers(_dir(r), read_dir)))]
         held: set[str] = set()
         imported: set[str] = set()
-        depth: dict[tuple[str, bool], int] = {}
-        self._walk(deque((r, 0, False) for r in starts), classes, cwd, held, imported, depth)
-        # a loaded file no walk reached loaded some other way: its imports start at its own path
-        rest = [f for f in sorted(auto) if not any((r, False) in depth for r in self.routes_of.get(f, (f,)))]
-        # their imports are no evidence for the --confirm-surprises exemption: that needs a route from a start
-        self._walk(deque((f, 0, False) for f in rest), classes, cwd, held, set(), depth)
+        depth: dict[tuple[str, bool, bool], int] = {}
+        self._walk(deque((r, 0, False, True) for r in starts), classes, cwd, held, imported, depth)
+        # a loaded file no walk reached loaded some other way: its imports start at its own path, but are no evidence
+        # for the --confirm-surprises exemption, which needs a live route from a start
+        reached = {key[0] for key in depth if not key[1]}
+        rest = [f for f in sorted(auto) if not any(r in reached for r in self.routes_of.get(f, (f,)))]
+        self._walk(deque((f, 0, False, False) for f in rest), classes, cwd, held, imported, depth)
         return held, imported
 
     def _walk(self, queue: deque, classes: dict[str, str], cwd: str, held: set[str], imported: set[str],
-              depth: dict[tuple[str, bool], int]) -> None:
-        """Breadth first over (route, gated): ``gated`` once the route has crossed the approval gate (an import from
-        outside the cwd that did not load), so only what lies behind a gate is held, by the route that crossed it."""
+              depth: dict[tuple[str, bool, bool], int]) -> None:
+        """Breadth first over (route, gated, live): ``gated`` once the route has crossed the approval gate (an import
+        from outside the cwd that did not load), so only what lies behind a gate is held, by the route that crossed
+        it; ``live`` while every file from a start loaded, so only those imports exempt a load from a surprise."""
         while queue:
-            route, d, gated = queue.popleft()
-            if depth.get((route, gated), d + 1) <= d:
+            route, d, gated, live = queue.popleft()
+            if depth.get((route, gated, live), d + 1) <= d:
                 continue
-            depth[(route, gated)] = d
+            depth[(route, gated, live)] = d
             if self.max_depth is not None and d >= self.max_depth:
                 continue  # the harness reads this file but follows none of its imports
             for path in self.edges.get(route, ()):
                 target = self.target_of[path]
                 cls = classes.get(target)
                 if cls in AUTO:
-                    if not gated:  # behind a held file: the harness did not reach it through this import
+                    if live:  # behind a held or unreached file: the harness did not reach it through this import
                         imported.add(target)
-                    queue.append((path, d + 1, False))
+                    queue.append((path, d + 1, False, live))
                 elif cls == "not_loaded" and (gated or _outside(path, cwd)):
                     held.add(target)
-                    queue.append((path, d + 1, True))
+                    queue.append((path, d + 1, True, False))
 
     def imported(self, plan: list[Any], per_reps: list[list[list[dict[str, Any]]]],
                  seeded: list[Any]) -> dict[str, set[str]]:

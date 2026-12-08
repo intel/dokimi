@@ -283,7 +283,8 @@ def _check_approval_gate(raw: dict[str, Any], path: str) -> None:
     if not raw.get("config_dir_env"):
         raise ProfileError(f"{path}: external_import_approval needs config_dir_env, or the harness never reads the "
                            "approval written into the per-run config dir")
-    shared = (raw.get("config_files") or {}).get(gate["file"])
+    names = {name.casefold(): name for name in raw.get("config_files") or {}}  # one file on a case-insensitive disk
+    shared = (raw.get("config_files") or {}).get(names.get(gate["file"].casefold(), gate["file"]))
     if shared is not None:  # the approval is merged into it: it must be a JSON object already
         try:
             ok = isinstance(json.loads(_substitute(shared, {"config_dir": "", "support_dir": ""})), dict)
@@ -293,7 +294,7 @@ def _check_approval_gate(raw: dict[str, Any], path: str) -> None:
             raise ProfileError(f"{path}: config_files {gate['file']!r} is also external_import_approval.file, so it "
                                "must be a JSON object the approval can be merged into")
     folders = gate["file"].split("/")[:-1]
-    clash = [f for i in range(len(folders)) if (f := "/".join(folders[:i + 1])) in (raw.get("config_files") or {})]
+    clash = [f for i in range(len(folders)) if (f := "/".join(folders[:i + 1])).casefold() in names]
     if clash:
         raise ProfileError(f"{path}: external_import_approval.file {gate['file']!r} lies under {clash[0]!r}, "
                            "which config_files writes as a file")
