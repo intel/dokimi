@@ -101,6 +101,7 @@ CONCEPTS: tuple[Concept, ...] = (
             Flag("--controls-report", "PATH", "path"),
             Flag("--evals", "PATH", "path", meaning="the eval catalog whose need labels are already covered"),
             Flag("--group", "GROUP", "choice", meaning="the checklist Usage group of proposed tasks"),
+            Flag("--helper", "NAME=DIR", repeatable=True, meaning="a shipping helper to measure in a separate arm"),
         ),
     ),
     Concept(
