@@ -6,14 +6,13 @@
 from __future__ import annotations
 
 import json
-import subprocess
-import sys
 
 import pytest
 
 from dokimi.memory import MemoryStoreError, read_claude_memory
 from dokimi.memory.lint import lint
 from tests import deep_yaml
+from tests.cli_inprocess import run_main
 
 
 def _entry(name: str, kind: str = "project", body: str = "fact") -> str:
@@ -148,8 +147,7 @@ def test_not_a_memory_dir(tmp_path):
 
 
 def _cli(*args):
-    return subprocess.run([sys.executable, "-m", "dokimi.cli", "memory", "lint", *args],
-                          capture_output=True, text=True, check=False)
+    return run_main(["memory", "lint", *args])
 
 
 def test_cli_exit_codes_and_json(mem):
