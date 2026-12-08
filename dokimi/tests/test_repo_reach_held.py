@@ -713,6 +713,14 @@ def test_an_import_exempts_a_load_only_in_a_rep_that_saw_both(tmp_path):
     assert graph.imported(plan, [reps + [_cells(["loaded", "loaded"])]], seeded) == {"cwd=.": {"sub/CLAUDE.md"}}
 
 
+def test_a_load_behind_a_held_importer_is_no_import(tmp_path):
+    files = {"CLAUDE.md": "@docs/a.md\n", "docs/a.md": "@b/CLAUDE.md\n", "docs/b/CLAUDE.md": "x\n"}
+    graph = _graph(tmp_path, files, {f: [] for f in files})
+    classes = {"CLAUDE.md": "loaded", "docs/a.md": "not_loaded", "docs/b/CLAUDE.md": "loaded"}
+    # docs/a.md did not load, so docs/b/CLAUDE.md loaded some other way: --confirm-surprises still judges it
+    assert graph.walk(classes, "sub", None) == ({"docs/a.md"}, set())
+
+
 def test_files_that_import_each_other_do_not_exempt_each_other(tmp_path):
     from types import SimpleNamespace as S
 

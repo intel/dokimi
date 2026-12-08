@@ -105,7 +105,8 @@ class ImportGraph:
                 target = self.target_of[path]
                 cls = classes.get(target)
                 if cls in AUTO:
-                    imported.add(target)
+                    if not gated:  # behind a held file: the harness did not reach it through this import
+                        imported.add(target)
                     queue.append((path, d + 1, False))
                 elif cls == "not_loaded" and (gated or _outside(path, cwd)):
                     held.add(target)
