@@ -68,6 +68,7 @@ from .agent_sandbox import (
     default_forbidden,
     operator_source_env,
     probe_reward,
+    remove_tree,
     run_probe,
     solver_cli_flags,
 )
@@ -200,7 +201,7 @@ class DockerSolverHarness:
         if output_dir is None:
             raise ValueError("DockerSolverHarness requires an output_dir")
         log_path = output_dir / "run.log"
-        log = log_path.open("w", encoding="utf-8")
+        log = log_path.open("w", encoding="utf-8", errors="strict")
         usage: Optional[UsageRecord] = None
         container = f"dokimi-run-{task.name}-{os.getpid()}-{os.urandom(3).hex()}"  # two cells in one process
         solve_timeout = timeout_sec or task.timeout_sec or _DEFAULT_SOLVE_TIMEOUT
@@ -254,7 +255,7 @@ class DockerSolverHarness:
             reward = None
         finally:
             log.close()
-            (output_dir / "network.json").write_text(json.dumps(network, indent=1), encoding="utf-8")
+            (output_dir / "network.json").write_text(json.dumps(network, indent=1), encoding="utf-8", errors="replace")
 
         elapsed = time.time() - start
         passed, verdict_metrics = self._verdict(reward, verifier)
@@ -562,7 +563,7 @@ class DockerSolverHarness:
         """``claude`` argv after the executable; the prompt is also saved as ``prompt.txt``."""
         # The task instruction behind the treatment notice, with a lone surrogate written as "?".
         prompt = process_io.utf8_bytes(f"{treatment_notice(treatment) if self.skill_notice else ''}{task.instruction}").decode()
-        (output_dir / "prompt.txt").write_text(prompt, encoding="utf-8")
+        (output_dir / "prompt.txt").write_text(prompt, encoding="utf-8", errors="replace")
         args = ["-p", prompt, "--output-format", "stream-json", "--verbose", *solver_cli_flags()]
         args += ["--plugin-dir", plugin_dir] if plugin_dir else []
         return args + (["--model", model] if model else [])
@@ -596,7 +597,7 @@ class DockerSolverHarness:
                 workspace.cleanup()
             isolation = workspace.isolation()
         log.write(f"\n[probe] {json.dumps(result)}\n")
-        (output_dir / "isolation_probe.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
+        (output_dir / "isolation_probe.json").write_text(json.dumps(result, indent=2), encoding="utf-8", errors="replace")
         extra_metrics["isolation"] = isolation
         extra_metrics["isolation_probe"] = result
         return probe_reward(result)
@@ -646,7 +647,7 @@ class DockerSolverHarness:
         if step.parser != "reward-file":  # terminal-bench: the pytest summary is the verdict
             verdict, tests = _pytest_reward((proc.stdout or "") + (proc.stderr or ""))
             (output_dir / "verifier_tests.json").write_text(json.dumps(
-                {"parser": step.parser, "exit_code": proc.returncode, "tests": tests}, indent=2), encoding="utf-8")
+                {"parser": step.parser, "exit_code": proc.returncode, "tests": tests}, indent=2), encoding="utf-8", errors="replace")
             return verdict
         reward, copy_error = pull_reward(self._docker, container, output_dir, log)
         if reward is not None:
@@ -776,7 +777,7 @@ def _docker(args: list[str], log, *, check: bool = True, timeout: Optional[float
 
 
 def _rmtree(path: Path) -> None:
-    shutil.rmtree(path, ignore_errors=True)
+    remove_tree(path)
 
 
 def _host_plugin_dir(workspace: AgentWorkspace) -> Path:

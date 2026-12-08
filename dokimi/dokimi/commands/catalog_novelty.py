@@ -117,7 +117,7 @@ def _skill_digest(skill_md: Path) -> str:
 
     entry = hashlib.sha256(skill_md.read_bytes()).hexdigest()
     tree = tree_digest(skill_md.parent.resolve(), tracked={})  # resolved: tree_digest hashes a symlinked ROOT by its link text
-    return hashlib.sha256(f"{tree}:{entry}".encode("utf-8")).hexdigest()
+    return hashlib.sha256(f"{tree}:{entry}".encode("utf-8", errors="surrogatepass")).hexdigest()
 
 
 def _candidate(skill_md: Path, root: Path, unlisted: dict[Path, OSError]) -> Optional[_Item]:
@@ -184,7 +184,7 @@ DIRNAME_CHARS = 80
 def _dirname(key: str) -> str:
     """A directory name for one skill's outputs: readable, and unique even when two keys read alike."""
     readable = re.sub(r"[^A-Za-z0-9._-]+", "_", key).strip("_")[-DIRNAME_CHARS:].strip("_") or "root"
-    return f"{readable}-{hashlib.sha256(key.encode('utf-8')).hexdigest()[:8]}"
+    return f"{readable}-{hashlib.sha256(key.encode('utf-8', errors='surrogatepass')).hexdigest()[:8]}"
 
 
 def _fingerprint(args: argparse.Namespace, placebo_text: Optional[str]) -> dict[str, Any]:
@@ -208,7 +208,7 @@ def _fingerprint(args: argparse.Namespace, placebo_text: Optional[str]) -> dict[
         "allow_self_judge": args.allow_self_judge,
         "max_file_words": args.max_file_words,
         "max_resource_words": args.max_resource_words,
-        "placebo_text": hashlib.sha256(placebo_text.encode("utf-8")).hexdigest() if placebo_text else None,
+        "placebo_text": hashlib.sha256(placebo_text.encode("utf-8", errors="surrogatepass")).hexdigest() if placebo_text else None,
     }
     return json.loads(json.dumps(fingerprint, default=str))
 
@@ -251,7 +251,7 @@ class _Sink:
         try:
             if resume:
                 tmp = path.with_name(path.name + ".part")
-                with tmp.open("w", encoding="utf-8") as fh:
+                with tmp.open("w", encoding="utf-8", errors="replace") as fh:
                     for row in kept:
                         fh.write(json.dumps(row) + "\n")
                 tmp.replace(path)
@@ -368,7 +368,8 @@ def _save_novelty(artifact: dict, novelty_json: Path) -> Optional[str]:
 
     try:
         save_artifact("novelty", artifact, novelty_json)
-        novelty_json.with_suffix(".md").write_text(render_novelty_markdown(artifact), encoding="utf-8")
+        novelty_json.with_suffix(".md").write_text(render_novelty_markdown(artifact), encoding="utf-8",
+                                                               errors="replace")
     except (OSError, ValueError) as exc:
         return f"could not save its novelty file: {exc}"
     return None
@@ -386,7 +387,8 @@ def _review_one(item: _Item, *, args: argparse.Namespace, run_cap: "SpendCap", p
 
     if run_cap.spent:
         return None
-    cap = NestedSpendCap(limit_usd=per_skill, parent=run_cap, hard_stop=hard_stop)
+    cap = NestedSpendCap(limit_usd=per_skill, parent=run_cap, hard_stop=hard_stop,
+                         measure_less=run_cap.measure_less)
 
     def row(status: str, **fields: Any) -> dict:
         return make_row(key=item.key, name=item.name, path=str(item.skill_md),
@@ -460,7 +462,10 @@ def cmd_catalog_novelty(args: argparse.Namespace) -> None:
     kept, todo, others = _plan(items, all_items, jsonl, args, fingerprint)
     print(f"# catalog novelty: {len(items)} skills under {root}; {len(kept)} measured and kept, "
           f"{len(todo)} to run", file=sys.stderr)
-    run_cap = SpendCap(limit_usd=args.max_usd, max_calls=getattr(args, "max_calls", None))
+    from dokimi.novelty.cost import measure_less
+
+    run_cap = SpendCap(limit_usd=args.max_usd, max_calls=getattr(args, "max_calls", None),
+                       measure_less=measure_less(args))
     per = f", ${args.max_usd_per_skill:g} per skill" if args.max_usd_per_skill else ""
     whole = " and ".join(([f"${args.max_usd:g}"] if args.max_usd is not None else [])
                          + ([f"{args.max_calls} calls"] if getattr(args, "max_calls", None) else []))

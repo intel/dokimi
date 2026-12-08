@@ -23,6 +23,7 @@ from dokimi import records
 from dokimi.artifacts import ENVELOPE_KEYS
 from dokimi.commands._output import exit_on_unwritable
 from dokimi.eval.judge_context import PROTOCOL_MIXED
+from dokimi.exit_codes import EXIT_FAILURE
 from dokimi.files import InputError
 
 
@@ -52,7 +53,7 @@ def _content_digest(data: Any) -> str:
     """
     if isinstance(data, dict):
         data = {k: v for k, v in data.items() if k not in ENVELOPE_KEYS}
-    return hashlib.sha256(json.dumps(_canonical(data), sort_keys=True).encode("utf-8")).hexdigest()
+    return hashlib.sha256(json.dumps(_canonical(data), sort_keys=True).encode("utf-8", errors="surrogatepass")).hexdigest()
 
 
 def _same_file(a, b) -> bool:
@@ -275,7 +276,7 @@ def cmd_eval_headroom(args: argparse.Namespace) -> None:
                 save_artifact("headroom", result, args.output)
         except ArtifactValidationError as e:  # a payload the schema refuses is an internal failure: exit 1
             print(f"Error: {e}", file=sys.stderr)
-            sys.exit(1)
+            sys.exit(EXIT_FAILURE)
         print(f"Wrote headroom artifact to {args.output}")
 
 

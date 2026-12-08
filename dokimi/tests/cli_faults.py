@@ -75,6 +75,7 @@ ROLES: dict[tuple[str, str], str] = {
 
 # What a good file of a reader holds when `{}` is refused first: (command, option) -> text.
 GOOD_CONTENT: dict[tuple[str, str], str] = {
+    ("release check", "spec"): '{"schema_version":"release_check_spec.v1","product":"fixture","profile":"wheel"}',
     ("report eval", "--eval"): '{"evaluations": [{"question_id": "q1"}]}',
     ("report generate", "--eval"): '{"evaluations": [{"question_id": "q1"}]}',
     ("report generate", "--questions"): "[]",
@@ -88,8 +89,8 @@ GOOD_TREE: dict[tuple[str, str], dict[str, str]] = {
 }
 
 # The allowlist only shrinks: any row added, deleted or swapped changes this count or digest (#1294), so review sees it.
-ALLOWLIST_ROWS = 48
-ALLOWLIST_DIGEST = "98d781d77eb6"
+ALLOWLIST_ROWS = 41
+ALLOWLIST_DIGEST = "12df8d9b0611"
 
 # Commands whose input refusals are not all exit 2 (docs/quickstart.md, "Exit codes"): they may also exit 1.
 OWN_CODES: dict[str, frozenset[int]] = {

@@ -44,6 +44,7 @@ GRADERS = {name: fn for m in _MODULES for name, fn in m.GRADERS.items()}
 ORACLES = {name: fn for m in _MODULES for name, fn in m.ORACLES.items()}
 VERSIONS = {name: m.VERSION for m in _MODULES for name in m.GRADERS}
 RUN_DIR = "/eval/run"
+EXIT_USAGE = 2
 
 
 def split_result(g):
@@ -91,7 +92,7 @@ def grade(name, task_dir, run_dir):
         out.update(metrics={}, details={}, errors=[f"{type(e).__name__}: {e}", traceback.format_exc(limit=5)])
         out["pass"] = None
     out["details"]["grader_version"] = VERSIONS[name]
-    with open(str(run_dir / "grade.json"), "w", encoding="utf-8") as fh:
+    with open(str(run_dir / "grade.json"), "w", encoding="utf-8", errors="replace") as fh:
         json.dump(out, fh, indent=1)
     return out
 
@@ -100,14 +101,14 @@ def oracle(name, task_dir, run_dir):
     """Write the reference answer to ``run_dir/answer.txt``; returns it."""
     text = ORACLES[name](_read_task(run_dir), task_dir, run_dir)
     if text:
-        (run_dir / "answer.txt").write_text(text, encoding="utf-8")
+        (run_dir / "answer.txt").write_text(text, encoding="utf-8", errors="strict")
     return text
 
 
 def main(argv):
     if len(argv) not in (3, 4) or argv[0] not in ("grade", "oracle") or argv[1] not in GRADERS:
         sys.stderr.write("usage: main.py grade|oracle {%s} <task_dir> [<run_dir>]\n" % "|".join(sorted(GRADERS)))
-        return 2
+        return EXIT_USAGE
     run_dir = Path(argv[3] if len(argv) == 4 else RUN_DIR)
     (grade if argv[0] == "grade" else oracle)(argv[1], Path(argv[2]), run_dir)
     return 0

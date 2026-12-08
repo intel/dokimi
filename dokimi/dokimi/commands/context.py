@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import NoReturn
 
 from dokimi.cli_types import non_negative_int, unit_interval
-from dokimi.exit_codes import EXIT_INCONCLUSIVE
+from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE
 from dokimi.files import InputError, refuse_device
 
 
@@ -48,7 +48,7 @@ def cmd_context_trace(args: argparse.Namespace) -> None:
     else:
         _print_text(rows, args)
     if failed:
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
 
 
 def _print_text(rows: list[dict], args: argparse.Namespace) -> None:
@@ -196,7 +196,7 @@ def _emit_consistency(report: dict, *, as_json: bool, failed: bool) -> None:
     else:
         print(_consistency_text(report))
     if failed:
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
     if inconclusive:
         sys.exit(EXIT_INCONCLUSIVE)
 
@@ -229,7 +229,7 @@ def cmd_context_prefilter(args: argparse.Namespace) -> None:
     else:
         print(render_table(report))
     if failed:
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
 
 
 def _read_sessions(names: list[str], dropped: list | None = None) -> tuple[list, bool]:
@@ -245,7 +245,12 @@ def _read_sessions(names: list[str], dropped: list | None = None) -> tuple[list,
     from dokimi.context.session_log import SessionError, merge_repeats, read_session_tree, subagent_files
 
     paths = _session_paths(names)
-    folded = {os.path.realpath(sub) for path in paths for sub in subagent_files(Path(path))}
+    folded: set[str] = set()
+    for path in paths:
+        try:
+            folded.update(os.path.realpath(sub) for sub in subagent_files(Path(path)))
+        except SessionError:  # read_session_tree below reports the directory
+            pass
     loaded, failed = [], False
     for path in paths:
         if os.path.realpath(path) in folded:  # read with its session

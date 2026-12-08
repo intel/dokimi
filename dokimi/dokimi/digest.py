@@ -304,7 +304,7 @@ def _blob_contents(paths: list[Path], tree: GitDigestTree) -> dict[Path, bytes]:
 
 def file_digest(content: bytes, executable: bool) -> str:
     """The digest of one file alone, as :func:`tree_digest` gives a file ``root`` (its path is ``.``)."""
-    return hashlib.sha256(b"F .\0" + f"{int(executable)}\0".encode() + content).hexdigest()
+    return hashlib.sha256(b"F .\0" + f"{int(executable)}\0".encode(errors="surrogatepass") + content).hexdigest()
 
 
 def link_text(link: Path, root: Path) -> str:
@@ -457,7 +457,7 @@ def tree_digest(root: Path, *, exclude: Iterable[str] = (), strict: bool = False
                 executable = modes[key]
             else:
                 executable = bool(os.lstat(path).st_mode & stat.S_IXUSR)
-            h.update(b"F " + name + f"\0{int(executable)}\0".encode())
+            h.update(b"F " + name + f"\0{int(executable)}\0".encode(errors="surrogatepass"))
             h.update(holds[path])
         elif path.is_dir():
             h.update(b"D " + name + b"\0")

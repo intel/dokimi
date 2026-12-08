@@ -28,6 +28,7 @@ END = ">>>>> End Test Output"
 BAD_CODES = (">>>>> Patch Apply Failed", ">>>>> Reset Failed", ">>>>> Tests Errored",
              ">>>>> Tests Timed Out")
 STATUSES = ("FAILED", "PASSED", "SKIPPED", "ERROR", "XFAIL")
+EXIT_UNRESOLVED = 1
 
 StatusMap = Dict[str, str]
 
@@ -215,8 +216,8 @@ def main(argv: List[str]) -> int:
     config = json.loads(config_path.read_text(encoding="utf-8"))
     report = grade(log_path.read_text(encoding="utf-8", errors="replace"), config)
     out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / "report.json").write_text(json.dumps(report, indent=1), encoding="utf-8")
-    (out_dir / "reward.txt").write_text("1\n" if report["resolved"] else "0\n", encoding="utf-8")
+    (out_dir / "report.json").write_text(json.dumps(report, indent=1), encoding="utf-8", errors="replace")
+    (out_dir / "reward.txt").write_text("1\n" if report["resolved"] else "0\n", encoding="utf-8", errors="replace")
     print("SWE-bench: " + ("RESOLVED" if report["resolved"] else "NOT RESOLVED"))
     if not report["tests_ran"]:
         print("  no test run in the log (test patch did not apply, or no output markers)")
@@ -227,7 +228,7 @@ def main(argv: List[str]) -> int:
         if len(failed) > 10:
             print(f"  {key}: {len(failed) - 10} more failed")
     # The verdict is the exit code too: a reward.txt that cannot be copied out reads as a fail.
-    return 0 if report["resolved"] else 1
+    return 0 if report["resolved"] else EXIT_UNRESOLVED
 
 
 if __name__ == "__main__":

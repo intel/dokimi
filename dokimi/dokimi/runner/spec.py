@@ -11,6 +11,7 @@ time (not only in CI/Make) and resolves the document set from the spec's
 
 from __future__ import annotations
 
+import errno
 import fnmatch
 import itertools
 import os
@@ -187,6 +188,91 @@ def _symlink_note(root: Path, include: list[str], exclude: list[str], escaped: l
     return (" " + "; ".join(notes) + ".") if notes else ""
 
 
+def _refuse_unlistable(root: Path, pattern: str) -> None:
+    """Raise :class:`DocSelectionError` for a directory the include ``pattern`` has to list and cannot (#1383).
+
+    ``Path.glob`` skips such a directory, so the documents under it would be missing from a set that is then
+    counted against ``min_docs``. Only a directory a wildcard part lists is an error: one outside ``root``, one only
+    named (a literal part, however it is reached) and a path that is not there are not. The ``exclude`` list does not
+    excuse a directory: it is judged on the resolved name of a document, and a link in a directory that cannot be
+    listed, which may lead to a document the list leaves in, cannot be seen. A literal part is followed also outside
+    ``root``, since ``..`` or a link can lead back in.
+    """
+    _walk_pattern(root, pattern, None)
+
+
+def _named_last_parts(root: Path, pattern: str) -> list[Path]:
+    """The paths whose last part is a plain name that exists, found by a lookup and not by listing its directory.
+
+    ``Path.glob`` lists that directory up to 3.12 and looks the name up from 3.13, so on an older Python a document in a
+    directory that cannot be listed (mode 111) is missing from its result; ``select_docs`` adds these.
+    """
+    found: list[Path] = []
+    if not pattern.endswith(("/", os.sep)):  # a trailing separator names directories only, as in Path.glob
+        _walk_pattern(root, pattern, found)
+    return found
+
+
+def _walk_pattern(root: Path, pattern: str, named: list[Path] | None) -> None:
+    """Walk ``pattern`` from ``root`` as ``Path.glob`` does; ``named`` collects the last plain names that exist."""
+    root_resolved = root.resolve()
+    seen: set[tuple[Path, tuple[str, ...]]] = set()
+
+    def walk(directory: Path, parts: tuple[str, ...]) -> None:
+        try:
+            real = directory.resolve()
+        except (RuntimeError, OSError):  # a loop of links leads nowhere
+            return
+        lists = any(c in parts[0] for c in "*?[")  # a name is only looked up
+        # mutation-ok[drop-clause]: ``seen`` only keeps ``**/**`` from walking a directory twice
+        if (lists and not real.is_relative_to(root_resolved)) or (real, parts) in seen:  # outside: never selected
+            return
+        seen.add((real, parts))  # mutation-ok[delete-statement]: see above
+        if named is not None and len(parts) == 1 and not lists and (directory / parts[0]).exists():
+            named.append(directory / parts[0])
+        for child, remaining in _next_steps(directory, parts):
+            walk(child, remaining)
+
+    walk(root, Path(pattern).parts)
+
+
+def _next_steps(directory: Path, parts: tuple[str, ...]) -> list[tuple[Path, tuple[str, ...]]]:
+    """Where ``Path.glob`` goes from ``directory`` with ``parts``: a name is entered, a wildcard lists, ``**`` skips links."""
+    head, rest = parts[0], parts[1:]
+    recursive = head == "**"
+    if not any(c in head for c in "*?["):  # ``**`` has a ``*``
+        return [(directory / head, rest)] if rest else []  # the last name is looked up, not listed
+    steps = []
+    for entry in _scan(directory):
+        if recursive and _is_dir(entry, follow_symlinks=False):
+            steps.append((Path(entry.path), parts))
+        elif not recursive and rest and fnmatch.fnmatch(entry.name, head) and _is_dir(entry):
+            steps.append((Path(entry.path), rest))
+    # mutation-ok[drop-clause]: a wildcard part walking its own directory again lists only what it listed already
+    if recursive and rest:  # ``**`` also matches no directory
+        steps.append((directory, rest))
+    return steps
+
+
+def _scan(directory: Path) -> list[os.DirEntry[str]]:
+    """The entries of ``directory``; none for a path that is not there, :class:`DocSelectionError` if it cannot be listed."""
+    try:
+        with os.scandir(directory) as entries:
+            return list(entries)
+    except OSError as exc:
+        if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.ELOOP):
+            return []
+        raise DocSelectionError(f"cannot list {exc.filename}: {exc.strerror}") from exc
+
+
+def _is_dir(entry: os.DirEntry[str], follow_symlinks: bool = True) -> bool:
+    """``entry.is_dir``, false for a link whose target cannot be reached (``Path.glob`` leaves it out too)."""
+    try:
+        return entry.is_dir(follow_symlinks=follow_symlinks)
+    except OSError:
+        return False  # mutation-ok[return-none]: None is as false as False
+
+
 def select_docs(root: Path, manifest: dict) -> list[Path]:
     """Resolve and bound the document set from a ``golden_manifest``.
 
@@ -206,7 +292,8 @@ def select_docs(root: Path, manifest: dict) -> list[Path]:
             matches = list(root.glob(pattern))
         except (ValueError, NotImplementedError) as exc:  # an empty or absolute pattern
             raise DocSelectionError(f"golden_manifest include pattern {pattern!r}: {exc}") from exc
-        for p in matches:
+        _refuse_unlistable(root, pattern)
+        for p in dict.fromkeys([*matches, *_named_last_parts(root, pattern)]):
             # Reject matches that escape root (e.g. via ".." in a pattern).
             if not p.is_file():
                 continue

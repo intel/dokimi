@@ -332,7 +332,7 @@ def grade(task: dict[str, Any], task_dir: Path, answer: str, run_dir: Path | Non
             if bad:  # mypy splits mypy_path on , and :, so such a root would be read as two
                 raise ValueError(f"a source root has , or : in its name, which mypy_path cannot hold: {bad[0]}")
             config = Path(neutral, "mypy.ini")
-            config.write_text(f"[mypy]\nmypy_path = {':'.join(str(r) for r in roots)}\n", encoding="utf-8")
+            config.write_text(f"[mypy]\nmypy_path = {':'.join(str(r) for r in roots)}\n", encoding="utf-8", errors="strict")
             # plain lines: the image's MYPY_FORCE_COLOR would put escapes around the file name and the marker
             stdout, stderr, status = api.run(["--no-incremental", "--no-color-output", f"--cache-dir={cache}",
                                               f"--config-file={config}", "--explicit-package-bases",

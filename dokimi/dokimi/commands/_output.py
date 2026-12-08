@@ -49,7 +49,7 @@ def exit_on_rejected(kind: str):
         yield
     except ArtifactValidationError as exc:
         print(f"Error: {kind} artifact rejected: {exc}", file=sys.stderr)
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
 
 
 def write_text_or_exit(path: Path, text: str, code: int = EXIT_USAGE) -> None:

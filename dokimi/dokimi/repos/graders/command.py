@@ -25,16 +25,16 @@ library only, Python 3.8: it runs on the image's ``python3``.
 from __future__ import annotations
 
 import importlib
-import json
 import os
 import posixpath
 from pathlib import Path
 from typing import Any
 
 if __package__:
-    from . import hidden_tests
+    from . import hidden_tests, run_record
 else:  # a script under -I, loaded by main.py, which put this directory on sys.path
     hidden_tests = importlib.import_module("hidden_tests")
+    run_record = importlib.import_module("run_record")
 
 # Bump when a result for the same inputs changes (a metric or ``pass``).
 VERSION = "1"
@@ -122,16 +122,9 @@ def steps(raw: dict[str, Any]) -> list[tuple[str, int, str, list[str]]]:
 
 
 def _record(run_dir: Path) -> dict[str, Any]:
-    path = run_dir / RECORD
-    if not path.is_file():
-        raise ValueError(f"no {RECORD}: the commands did not run")
-    doc = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(doc, dict):
-        raise ValueError(f"{RECORD} is not an object")
-    if doc.get("problem"):  # the framework could not stage the hidden files
-        raise ValueError(str(doc["problem"]))
-    groups = doc.get("groups")
-    if not isinstance(groups, dict):
+    # read_run_record raises the framework's problem, if the record holds one
+    doc = run_record.read_run_record(run_dir, RECORD, "the commands did not run")
+    if not isinstance(doc.get("groups"), dict):
         raise ValueError(f"{RECORD} has no groups")
     return doc
 

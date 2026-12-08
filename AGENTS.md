@@ -50,6 +50,10 @@ CI also holds a PR to:
   the rationale required to add or raise a baseline entry.
 - Extract shared code instead of copying it. `scripts/check_duplicates.py`
   detects clones of 40+ AST nodes even when locals are renamed.
+- Name the error handler on every UTF-8 `.encode()`, `write_text` and write-mode
+  `open` in `dokimi/dokimi/`: `errors="surrogatepass"` into a hash, `"replace"` for
+  written or sent text, `"strict"` where the raise is the guard
+  (`scripts/check_encoding_errors.py`, no baseline).
 - Tests assert observable behavior. Mock network and LLM calls. Wait on
   conditions with `tests/waiting.py` and measure complexity by counting work
   or using `tests/growth_timing.py`. See `scripts/check_test_timing.py` for
@@ -61,6 +65,8 @@ CI also holds a PR to:
 - Keep outcome tests and their documented promises in sync. `pytest --outcomes`
   checks `tests/outcomes/`, including enforced journey criteria that require
   passing `cjm-*` evidence. See [CONTRIBUTING.md](dokimi/CONTRIBUTING.md).
+
+`dokimi release check --help` describes the executable Level 1 release checks and their exit codes.
 
 ## Before changing a subsystem, read its doc
 

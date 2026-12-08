@@ -4,5 +4,6 @@
 """Pipeline orchestration module."""
 
 from .pipeline import EvaluationPipeline
+from .pipeline_settings import EvaluationSettings
 
-__all__ = ["EvaluationPipeline"]
+__all__ = ["EvaluationPipeline", "EvaluationSettings"]

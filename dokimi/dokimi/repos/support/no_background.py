@@ -22,6 +22,7 @@ import sys
 _BACKGROUND = re.compile(r"(?<![&|>])&(?![&>])|\bnohup\b|\bsetsid\b|\bdisown\b")
 _QUOTED = re.compile(r"'[^']*'|\"[^\"]*\"")
 _SHELLS = frozenset({"sh", "bash", "dash", "zsh", "ksh"})
+EXIT_DENIED = 2  # Claude Code's blocking PreToolUse status.
 
 
 def reason(tool_input: dict) -> str | None:
@@ -68,12 +69,12 @@ def main() -> int:
         return 0
     log = os.environ.get("DOKIMI_HOOK_LOG")
     if log:
-        with open(log, "a", encoding="utf-8") as f:
+        with open(log, "a", encoding="utf-8", errors="replace") as f:
             f.write(json.dumps({"denied": bad, "command": str(tool_input.get("command", ""))[:500]}) + "\n")
     print(f"Background commands are disabled in this environment ({bad}). Run the command in the "
           "foreground; long builds are fine, the tool timeout can be raised with the timeout parameter.",
           file=sys.stderr)
-    return 2
+    return EXIT_DENIED
 
 
 if __name__ == "__main__":

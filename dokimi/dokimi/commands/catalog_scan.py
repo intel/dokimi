@@ -395,7 +395,7 @@ def _parse_row(raw: bytes, path: Path, lineno: int) -> Optional[dict]:
         return None
     try:
         row = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError):
+    except (UnicodeDecodeError, ValueError, RecursionError):  # RecursionError: nested too deeply, not a scan row
         row = None
     if _is_row(row):
         return row
@@ -438,7 +438,7 @@ def _load_prior(path: Path, selected: dict[str, Optional[str]], ignore: frozense
 def _rewrite(path: Path, rows: list[dict]) -> None:
     tmp = path.with_name(path.name + ".part")
     try:
-        with tmp.open("w", encoding="utf-8") as fh:
+        with tmp.open("w", encoding="utf-8", errors="replace") as fh:
             for row in rows:
                 fh.write(json.dumps(row) + "\n")
         tmp.replace(path)

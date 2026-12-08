@@ -16,7 +16,7 @@ if TYPE_CHECKING:
 from dokimi import cli_flags, cli_output
 from dokimi.commands.repo_reach import add_reach_parser
 from dokimi.commands.repo_skill_reach import add_skill_reach_parser
-from dokimi.exit_codes import EXIT_USAGE
+from dokimi.exit_codes import EXIT_FAILURE, EXIT_USAGE
 from dokimi.commands._shared import (cache_dir_from_args, code_index_for, normalize_whitespace, parse_source,
                                      print_scan_text, scan_gate, scan_reason, typecheck_or_exit)
 from dokimi.commands.repo_scan import loaded_with_default
@@ -35,7 +35,7 @@ def _open_tree(source: RepoSource, args: argparse.Namespace):
         raise InputError(str(exc)) from exc
     except (SourceError, OSError, ValueError) as exc:  # a cache dir that cannot be made, or git output that is not UTF-8
         print(f"✗ {exc}", file=sys.stderr)
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
 
 
 def source_tree(args: argparse.Namespace) -> tuple:
@@ -57,7 +57,7 @@ def _manifest_or_exit(tree, args: argparse.Namespace, *, guidance_default: bool 
         raise InputError(str(exc)) from exc
     except SourceError as exc:
         print(f"✗ {exc}", file=sys.stderr)
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
 
 
 def cmd_repo_validate(args: argparse.Namespace) -> None:
@@ -82,8 +82,10 @@ def cmd_repo_validate(args: argparse.Namespace) -> None:
                                           else f"{len(report.warnings)} warning(s) under --fail-on warn")
         findings = [cli_output.finding("error", "validate-error", str(e), manifest.path) for e in report.errors]
         findings += [cli_output.finding("warn", "validate-warning", str(w), manifest.path) for w in report.warnings]
+        verdict = None if failed else "pass"  # the error gate has no flag to turn it off: a run that did not fail passed
         cli_output.emit_leaf("eval check", report.to_dict(), status="failed" if failed else "complete",
-                             reason=reason, subjects=[{"subject": manifest.id, "verdict": None, "findings": findings}])
+                             verdict=verdict, reason=reason,
+                             subjects=[{"subject": manifest.id, "verdict": verdict, "findings": findings}])
     else:
         mark = "✓" if report.ok else "✗"
         families = ", ".join(f"{k} {v}" for k, v in report.to_dict()["tasks"]["by_family"].items())
@@ -104,7 +106,7 @@ def cmd_repo_validate(args: argparse.Namespace) -> None:
         for error in report.errors:
             print(f"  error: {error}", file=sys.stderr)
     if failed:
-        sys.exit(EXIT_USAGE if report.refused else 1)  # #1275: a patch link no run can open is an input refusal
+        sys.exit(EXIT_USAGE if report.refused else EXIT_FAILURE)  # #1275: a patch link no run can open is an input refusal
 
 
 def _read_static(path: str) -> Any:
@@ -144,18 +146,20 @@ def cmd_repo_scan(args: argparse.Namespace) -> None:
     gate = args.fail_on == "fail"
     if args.json:
         failed = bool(gate and (new_failures(payload) or payload["incomplete"]) or static_errors)
+        passed = "pass" if gate and not failed else None  # a scan without the gate stays report only
         cli_output.emit_leaf("repo scan", stamp("repo_readiness", dict(payload)),
                              status="failed" if failed else "complete",
                              reason=scan_reason(payload, static_errors, gate) if failed else None,
                              next_steps=[] if failed else [_budget_step(args)],
-                             subjects=scan_subjects(payload),
+                             verdict=passed,
+                             subjects=scan_subjects(payload, verdict=passed),
                              summary={"claims": dict(payload["counts"]), "files": len(payload["files"]),
                                       "adapters": ", ".join(payload.get("adapters") or []) or "none"})
     else:
         print_scan_text(manifest, payload, args.out)
     scan_gate(payload, gate)  # runs first: an invalid --static still gets the incomplete reason
     if static_errors:
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
 
 
 def _print_structure(section: dict[str, Any] | None) -> None:
@@ -213,6 +217,7 @@ def cmd_repo_inspect(args: argparse.Namespace) -> None:
     if args.json:
         cli_output.emit_leaf("repo inspect", stamp("repo_environment", dict(payload)),
                              status="failed" if failed else "complete",
+                             verdict="pass" if args.fail_on and not failed else None,
                              reason=f"{c['error']} error(s)" + (f", {c['warning']} warning(s)" if args.fail_on == "warn"
                                                                  else "") + f" under --fail-on {args.fail_on}"
                              if failed else None,
@@ -235,7 +240,7 @@ def cmd_repo_inspect(args: argparse.Namespace) -> None:
         if args.out:
             print(f"wrote {args.out}")
     if failed:
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
 
 
 def cmd_repo_fetch(args: argparse.Namespace) -> None:
@@ -281,6 +286,7 @@ def cmd_repo_budget(args: argparse.Namespace) -> None:
     if args.json:
         cli_output.emit_leaf("repo budget", stamp("repo_budget", dict(payload)),
                              status="failed" if failed else "complete",
+                             verdict="pass" if args.fail_on and not failed else None,
                              reason=f"{len(payload['warnings'])} warning(s) under --fail-on warn" if failed else None)
     else:
         t = payload["totals"]
@@ -297,7 +303,7 @@ def cmd_repo_budget(args: argparse.Namespace) -> None:
         for warning in payload["warnings"]:
             print(f"warning: {warning}")
     if failed:
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
 
 
 # The guidance `scan` and `reach` check in a repository that has no manifest yet.

@@ -74,11 +74,6 @@ def codex_config(env=None) -> tuple[str | None, str]:
     return model.strip(), ""
 
 
-def codex_default_model(env=None) -> str | None:
-    """The model of :func:`codex_config`, or ``None`` when the judge cannot use one."""
-    return codex_config(env)[0]
-
-
 def _key_warnings(extractor: str, judge: str) -> list[str]:
     """The warning when the model that wrote the answer key and the judge are one model or one vendor."""
     from dokimi.novelty.provenance import UNKNOWN_VENDOR, vendor_of
