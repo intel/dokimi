@@ -80,6 +80,28 @@ def test_a_bare_workflow_name_is_read_in_the_workflows_directory(tmp_path):
     assert got is not None and got[0] == "fail"
 
 
+def _check(root, files: dict[str, str], guidance: str = "AGENTS.md") -> dict[str, str]:
+    scan = Scan(WorkTree(_write(root, files)), frozenset())
+    scan.check_file(guidance)
+    return {c.claim: c.status for c in scan.claims}
+
+
+@pytest.mark.parametrize("guidance, text, files, name", [
+    (".github/workflows/AGENTS.md", "Actions runs the `.lock.yml`.\n", {".github/workflows/triage.lock.yml": FLOW}, ".lock.yml"),
+    ("AGENTS.md", "- `src/` holds the code\n  - tests end in `.test.ts`\n", {"src/a.test.ts": ""}, ".test.ts"),
+    ("AGENTS.md", "- `src/` holds the code\n  - locks end in `.lock.yml`\n", {"src/a.lock.yml": ""}, ".lock.yml"),
+    ("AGENTS.md", "- `src/` holds the code\n  - types end in `.d.ts`\n", {"src/a.d.ts": ""}, ".d.ts"),
+], ids=["workflows-directory", "test-ts", "lock-yml", "d-ts"])
+def test_a_file_suffix_in_a_code_span_is_not_failed_as_a_missing_file(tmp_path, guidance, text, files, name):
+    assert _check(tmp_path, {guidance: text, **files}, guidance)[name] in ("unresolved", "ok_basename")
+
+
+@pytest.mark.parametrize("files", [{}, {".pre-commit-config.yaml": ""}], ids=["deleted", "only-at-the-root"])
+def test_a_missing_dotfile_under_a_directory_item_still_fails(tmp_path, files):
+    text = "- `src/` holds the code\n  - hooks in `.pre-commit-config.yaml`\n"
+    assert _check(tmp_path, {"AGENTS.md": text, "src/a.py": "", **files})[".pre-commit-config.yaml"] == "fail"
+
+
 def _write(root, files: dict[str, str]):
     for rel, text in files.items():
         (root / rel).parent.mkdir(parents=True, exist_ok=True)

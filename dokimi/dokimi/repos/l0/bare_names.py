@@ -31,8 +31,15 @@ def under_verdict(scan: Scan, under: str | None, name: str) -> tuple[str, str] |
         return "unresolved", f"inside the submodule {sub}, which this snapshot does not hold"
     if scan.exists(path):
         return "ok", path
+    if _suffix(scan, name):
+        return None
     why = f"{under}/ exists but {path} does not; a bare name in a list item under one that names {under}/ is read there"
     return scan._missing(_probes(scan, under, name), False, why, "fail")
+
+
+def _suffix(scan: Scan, name: str) -> bool:
+    """Whether ``name`` (``.lock.yml``, ``.d.ts``) is the end of a longer file name of the tree: a suffix, not a missing file."""
+    return name.startswith(".") and any(f.endswith(name) and posixpath.basename(f) != name for f in scan.files)
 
 
 def _probes(scan: Scan, directory: str, name: str) -> list[str]:
@@ -62,7 +69,7 @@ def workflow_verdict(scan: Scan, file: str, name: str, is_dir: bool) -> tuple[st
         return "unresolved", f"inside the submodule {sub}, which this snapshot does not hold"
     if scan.exists(path):
         return "ok", path
-    if scan._named(name, False):
+    if scan._named(name, False) or _suffix(scan, name):
         return None
     why = f"{WORKFLOWS} exists but {path} does not, and no file is named {name}; a bare .yml name in guidance under .github/ is read in {WORKFLOWS}"
     return scan._missing(_probes(scan, WORKFLOWS.rstrip("/"), name), False, why, "fail")

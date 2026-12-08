@@ -2134,7 +2134,8 @@ written in full. In guidance under `.github/`, a bare `.yml` or `.yaml` name (on
 `./lint.yml`) is also
 tried as `.github/workflows/<name>` (`ok`); when no file of that name is anywhere and that
 directory exists it is `fail`, and a name another file has (a local action's `action.yml`) stays `ok_basename`. Both
-`why` texts name the rule. A bare name elsewhere that names some file or directory is `ok_basename`,
+`why` texts name the rule. Under both rules, a name starting with `.` that ends a longer file name of the tree
+(the suffix `.lock.yml` beside `triage.lock.yml`) is read as before. A bare name elsewhere that names some file or directory is `ok_basename`,
 which a move out of `.github/workflows/` does not change. A glob is tried the same
 way: `ok` when something matches at the file's directory or an ancestor, `fail`
 when its literal parent directory exists there and nothing in it matches
