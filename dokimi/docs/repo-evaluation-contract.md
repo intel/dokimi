@@ -1839,7 +1839,11 @@ per scenario).
       Held is decided per rep, before the `--reps` vote.
       A profile with the gate needs `config_dir_env` (the approval is written
       into the per-run config dir), and the approval file may not lie under a
-      `config_files` name nor be the login file `--carry-login` copies.
+      `config_files` name nor be the login file `--carry-login` copies (in any
+      letter case); a `config_files` entry at the approval file must be a JSON
+      object. A probed file that imports a path outside the repository
+      (absolute, `~` or escaping) refuses the flag, dry run included: approved,
+      the harness would read that host file.
       `--approve-external-imports` writes the profile's per-project flags into
       each scenario's config directory for the workspace and the cwd (merged
       into that file when a profile config file has the same name), so both
@@ -1863,19 +1867,24 @@ per scenario).
   `max_calls`.
 - With `--confirm-surprises` (profiles whose `guidance.resolution` starts from
   the cwd's ancestors: claude-code, codex) a cell that contradicts the
-  declared rules is a surprise: a `truncated` cell (unless the files seen in
-  that scenario together exceed the profile's `guidance.max_bytes`, Codex's
-  32 KiB for the joined chain), or a `loaded` file none of whose paths (the
-  file and its links) named like the harness's guidance lies in the cwd, an
+  declared rules is a surprise: a `truncated` cell (unless the files loaded or
+  truncated in that scenario, tool reads aside, together exceed the profile's
+  `guidance.max_bytes`, Codex's 32 KiB for the joined chain), or a `loaded`
+  file with a path named like the harness's guidance (the file or one of its
+  links; a file with no such path is not judged) none of which lies in the cwd, an
   ancestor of it or on the path to the file the scenario read (a `CLAUDE.md`
   in a `.claude` folder counts as its parent folder's), and that the harness
-  did not reach as an import in that scenario, by the walk `held` uses (no
+  did not reach as an import in that scenario, by the walk `held` uses from
+  a guidance file loaded there, in a rep where the file itself loaded (no
   import counts for a profile without an import syntax).
   Each scenario holding one runs 2 more times; only its surprising cells are
   voted again over every rep and marked `confirmed`, the others keep their
   first vote. The payload carries `confirm_surprises: 2`. `--max-usd-per-cell`
-  caps each harness call, so a confirmed scenario may cost three times it;
-  the run's first line counts those calls. `run_reach` makes the option
+  caps each harness call for a profile that passes `{budget}` (claude-code;
+  codex and copilot take no cap, and the run's first line says so), so a
+  confirmed scenario may cost `--reps` + 2 times it; the first line counts
+  those calls. A confirmed `not_loaded` cell of a scenario whose confirmation
+  run answered in prose is no finding, and the matrix warns of it. `run_reach` makes the option
   checks the CLI makes, before it builds the workspace.
 
 - A model can miscopy a token (`RC FD1CA3`, `RC3E71A` for `RCB3E71A`, leading

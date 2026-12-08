@@ -11,6 +11,7 @@ keeps that approval. With FAKE_SCRIPT it answers rep by rep from a scripted list
 from __future__ import annotations
 
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -64,7 +65,11 @@ else:
             if cwd in path.parents or approved:
                 queue.append(path)
     answer = "\n".join(re.findall(r"RC[0-9A-F]{6}", "".join(p.read_text() for p in loaded))) or "NONE"
-init = {} if os.environ.get("FAKE_NO_VERSION") else {"claude_code_version": "1.2.3"}
+versions = os.environ.get("FAKE_VERSIONS", "1.2.3").split(",")
+calls = Path(cfg.parent / "calls")
+k = int(calls.read_text()) if calls.exists() else 0
+calls.write_text(str(k + 1))
+init = {} if os.environ.get("FAKE_NO_VERSION") else {"claude_code_version": versions[min(k, len(versions) - 1)]}
 events = [{"type": "system", "subtype": "init", **init},
           {"type": "result", "subtype": "success", "is_error": False, "result": answer,
            "total_cost_usd": 0.001, "num_turns": 1, "usage": {"input_tokens": 1, "output_tokens": 1}}]
@@ -81,9 +86,9 @@ def _profile(tmp_path: Path, gate: bool = True) -> Path:
     raw = {
         "schema": "harness_profile.v1", "name": "fake", "bin": sys.executable,
         "version_cmd": ["{bin}", str(script), "--version"],
-        "invoke": ["{bin}", str(script), "-p", "{prompt}", "--model", "{model}", "{tools}"],
+        "invoke": ["{bin}", str(script), "-p", "{prompt}", "--model", "{model}", "--budget", "{budget}", "{tools}"],
         "tools": {"none": ["--tools", ""], "read": ["--tools", "Read"]},
-        "config_dir_env": "FAKE_CONFIG_DIR", "env_allow": ["PATH", "FAKE_SCRIPT", "FAKE_NO_VERSION", "LD_LIBRARY_PATH"],
+        "config_dir_env": "FAKE_CONFIG_DIR", "env_allow": ["PATH", "FAKE_SCRIPT", "FAKE_NO_VERSION", "FAKE_VERSIONS", "LD_LIBRARY_PATH"],
         "trace": "claude-stream-json", "guidance": {"names": ["CLAUDE.md", "AGENTS.md"], "imports": "@path", "resolution": "ancestors-of-cwd"},
         **({"external_import_approval": GATE} if gate else {}),
     }
@@ -92,10 +97,10 @@ def _profile(tmp_path: Path, gate: bool = True) -> Path:
     return path
 
 
-def _repo(tmp_path: Path) -> Path:
+def _repo(tmp_path: Path, claude: str = "# root\n@AGENTS.md\n") -> Path:
     """A root CLAUDE.md importing the root AGENTS.md, and a subfolder whose own CLAUDE.md makes it a cwd scenario."""
     root = tmp_path / "repo"
-    for rel, text in {"CLAUDE.md": "# root\n@AGENTS.md\n", "AGENTS.md": "# agents\n",
+    for rel, text in {"CLAUDE.md": claude, "AGENTS.md": "# agents\n",
                       ".github/CLAUDE.md": "# github\n", "evals/tasks/.keep": "", "evals/Dockerfile": "FROM scratch\n",
                       "evals/repo-eval.yaml": yaml.safe_dump({
                           "schema": "repo_manifest.v1", "id": "toy", "eval_dir": "evals",
@@ -106,8 +111,9 @@ def _repo(tmp_path: Path) -> Path:
     return root
 
 
-def _reach(tmp_path: Path, monkeypatch, gate: bool = True, profile: Path | None = None, **kwargs):
-    root = _repo(tmp_path)
+def _reach(tmp_path: Path, monkeypatch, gate: bool = True, profile: Path | None = None,
+           claude: str = "# root\n@AGENTS.md\n", **kwargs):
+    root = _repo(tmp_path, claude)
     tree = WorkTree(root)
     work = tmp_path / "work"
     work.mkdir(exist_ok=True)
@@ -168,6 +174,15 @@ def _graph(tmp_path: Path, files: dict[str, str], groups: dict[str, list[str]], 
     profile = SimpleNamespace(guidance_names=("CLAUDE.md", "AGENTS.md"), import_max_depth=depth,
                               follows_imports=imports is not None)
     return ImportGraph(WorkTree(root), groups, profile)
+
+
+def _imported(graph: ImportGraph, records: list[dict], plan: list) -> dict[str, set[str]]:
+    """ImportGraph.imported for one rep per scenario, the records' classes."""
+    from types import SimpleNamespace
+    files = list(dict.fromkeys(r["file"] for r in records))
+    per_reps = [[[{"class": next((r["class"] for r in records if r["file"] == f and r["scenario"] == s.id),
+                                 "not_loaded")} for f in files]] for s in plan]
+    return graph.imported(plan, per_reps, [SimpleNamespace(path=f) for f in files])
 
 
 def _held(graph: ImportGraph, classes: dict[str, str], cwd: str, read: str | None) -> set[str]:
@@ -463,7 +478,7 @@ def test_codex_confirms_a_nested_load_that_only_an_at_reference_names(tmp_path, 
                    {"AGENTS.md": [], "sub/AGENTS.md": []}, imports=None)
     records = [{"file": f, "scenario": "cwd=.", "class": "loaded"} for f in ("AGENTS.md", "sub/AGENTS.md")]
     plan = [S(id="cwd=.", cwd="", read=None)]
-    assert surprises(records, plan, ("AGENTS.md",), graph.imported(records, plan)) == {("sub/AGENTS.md", "cwd=.")}
+    assert surprises(records, plan, ("AGENTS.md",), _imported(graph, records, plan)) == {("sub/AGENTS.md", "cwd=.")}
 
 
 def test_the_approval_merges_into_a_profile_config_file_of_the_same_name(tmp_path):
@@ -572,14 +587,14 @@ def test_an_import_exempts_a_load_only_through_a_route_active_in_its_scenario(tm
     plan = [S(id="cwd=.", cwd="", read=None)]
     records = [{"file": f, "scenario": "cwd=.", "class": "loaded"} for f in files]
     # read as the root CLAUDE.md, @sub/CLAUDE.md is the root's sub/CLAUDE.md; docs/sub/CLAUDE.md is no import there
-    assert graph.imported(records, plan) == {"cwd=.": {"sub/CLAUDE.md"}}
+    assert _imported(graph, records, plan) == {"cwd=.": {"sub/CLAUDE.md"}}
     aliases = {"docs/shared.md": ("CLAUDE.md",)}
-    assert surprises(records, plan, ("CLAUDE.md",), graph.imported(records, plan), aliases) == \
+    assert surprises(records, plan, ("CLAUDE.md",), _imported(graph, records, plan), aliases) == \
         {("docs/sub/CLAUDE.md", "cwd=.")}
     deep = _graph(tmp_path / "d", {"CLAUDE.md": "@a.md\n", "a.md": "@sub/CLAUDE.md\n", "sub/CLAUDE.md": "x\n"},
                   {"CLAUDE.md": [], "a.md": [], "sub/CLAUDE.md": []}, depth=1)
     loaded = [{"file": f, "scenario": "cwd=.", "class": "loaded"} for f in ("CLAUDE.md", "a.md", "sub/CLAUDE.md")]
-    assert deep.imported(loaded, plan) == {"cwd=.": {"a.md"}}  # a second hop is past import_max_depth 1
+    assert _imported(deep, loaded, plan) == {"cwd=.": {"a.md"}}  # a second hop is past import_max_depth 1
 
 
 def test_only_claude_md_in_a_claude_folder_is_project_memory():
@@ -659,3 +674,120 @@ def test_the_banner_counts_the_confirmation_calls_and_caps_each_call(tmp_path, c
     args = _cli(tmp_path, "--confirm-surprises")
     args.func(args)
     assert "2 scenarios, up to 6 calls with --confirm-surprises, at most $0.1 each call" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("name", ["auth.json", "AUTH.JSON", "Auth.Json"])
+def test_the_carried_login_file_is_refused_in_any_letter_case(tmp_path, name):
+    from dataclasses import replace
+    profile = replace(load_profile(_profile(tmp_path)), config_dir_env="CODEX_HOME", carry_login=True,
+                      external_import_approval={**GATE, "file": name})
+    with pytest.raises(ApprovalError, match="carried login file"):
+        check_approval(profile, True)
+
+
+def test_a_tool_read_counts_nothing_against_the_size_limit():
+    from types import SimpleNamespace as S
+
+    from dokimi.repos.reach_reps import surprises
+    records = [{"file": "AGENTS.md", "scenario": "cwd=.", "class": "truncated"},
+               {"file": "docs/AGENTS.md", "scenario": "cwd=.", "class": "fetched"}]
+    sizes = {"AGENTS.md": 1024, "docs/AGENTS.md": 40_960}
+    assert surprises(records, [S(id="cwd=.", cwd="", read=None)], ("AGENTS.md",), {}, {}, sizes, 32768) == \
+        {("AGENTS.md", "cwd=.")}
+
+
+def _cells(classes: list[str]) -> list[dict]:
+    return [{"class": c} for c in classes]
+
+
+def test_an_import_exempts_a_load_only_in_a_rep_that_saw_both(tmp_path):
+    from types import SimpleNamespace as S
+    graph = _graph(tmp_path, {"CLAUDE.md": "@sub/CLAUDE.md\n", "sub/CLAUDE.md": "x\n"},
+                   {"CLAUDE.md": [], "sub/CLAUDE.md": []})
+    seeded = [S(path="CLAUDE.md"), S(path="sub/CLAUDE.md")]
+    plan = [S(id="cwd=.", cwd="", read=None)]
+    # the nested file loaded only in reps where the root importer did not: no rep shows the import
+    reps = [_cells(c) for c in (["not_loaded", "loaded"], ["not_loaded", "loaded"], ["loaded", "not_loaded"],
+                                ["loaded", "not_loaded"], ["loaded", "truncated"])]
+    assert graph.imported(plan, [reps], seeded) == {"cwd=.": set()}
+    assert graph.imported(plan, [reps + [_cells(["loaded", "loaded"])]], seeded) == {"cwd=.": {"sub/CLAUDE.md"}}
+
+
+def test_files_that_import_each_other_do_not_exempt_each_other(tmp_path):
+    from types import SimpleNamespace as S
+
+    from dokimi.repos.reach_reps import surprises
+    graph = _graph(tmp_path, {"a/CLAUDE.md": "@../b/CLAUDE.md\n", "b/CLAUDE.md": "@../a/CLAUDE.md\n"},
+                   {"a/CLAUDE.md": [], "b/CLAUDE.md": []})
+    seeded = [S(path="a/CLAUDE.md"), S(path="b/CLAUDE.md")]
+    plan = [S(id="cwd=.", cwd="", read=None)]
+    imported = graph.imported(plan, [[_cells(["loaded", "loaded"])]], seeded)
+    assert imported == {"cwd=.": set()}
+    records = [{"file": f, "scenario": "cwd=.", "class": "loaded"} for f in ("a/CLAUDE.md", "b/CLAUDE.md")]
+    assert surprises(records, plan, ("CLAUDE.md",), imported) == {("a/CLAUDE.md", "cwd=."), ("b/CLAUDE.md", "cwd=.")}
+
+
+@pytest.mark.parametrize("content", ["[]", "[1]", "not json"])
+def test_a_config_file_shared_with_the_approval_must_be_a_json_object(tmp_path, content):
+    from dokimi.repos.harness_profile import ProfileError
+    raw = yaml.safe_load(_profile(tmp_path).read_text())
+    raw["config_files"] = {".claude.json": content}
+    (tmp_path / "bad.yaml").write_text(yaml.safe_dump(raw), encoding="utf-8")
+    with pytest.raises(ProfileError, match="must be a JSON object"):
+        load_profile(tmp_path / "bad.yaml")  # at load: the dry run refuses it as the live run would
+    raw["config_files"] = {".claude.json": '{"dir": "{config_dir}"}'}
+    (tmp_path / "ok.yaml").write_text(yaml.safe_dump(raw), encoding="utf-8")
+    load_profile(tmp_path / "ok.yaml")
+
+
+@pytest.mark.parametrize("target", ["/etc/hostname.md", "~/notes.md", "../outside.md"])
+def test_the_approval_is_refused_when_guidance_imports_a_host_file(tmp_path, monkeypatch, target):
+    from dokimi.repos.reach import ReachError
+    with pytest.raises(ReachError, match=f"imports @{re.escape(target)}, a path outside the repository"):
+        _reach(tmp_path, monkeypatch, claude=f"# root\n@{target}\n", approve_external_imports=True, dry_run=True)
+    _reach(tmp_path / "plain", monkeypatch, claude=f"# root\n@{target}\n", dry_run=True)  # nothing approved: no read
+
+
+def test_each_cell_keeps_the_harness_version_of_its_own_rep(tmp_path, monkeypatch):
+    from dokimi.repos.reach import token
+    claude = "\n".join(token("s", "CLAUDE.md", p) for p in ("head", "tail"))
+    script = tmp_path / "script.json"
+    script.write_text(json.dumps([claude, claude]), encoding="utf-8")
+    monkeypatch.setenv("FAKE_SCRIPT", str(script))
+    monkeypatch.setenv("FAKE_VERSIONS", "1.2.3,1.2.4")  # cwd=. then cwd=.github
+    payload = _reach(tmp_path, monkeypatch, gate=False)
+    assert _cell(payload, "CLAUDE.md", "cwd=.")["harness_version"] == "1.2.3"
+    assert _cell(payload, "CLAUDE.md", "cwd=.github")["harness_version"] == "1.2.4"
+
+
+def test_a_chatty_confirmation_run_keeps_its_confirmed_omission_out_of_the_findings():
+    from dokimi.repos.reach_findings import _confirmed_prose
+    payload = {"reps": None, "scenarios": [{"id": "cwd=.", "error": None, "prose": 0,
+                                            "reps": [{"prose": 0}, {"prose": 30}, {"prose": 0}]}],
+               "records": [{"file": "CLAUDE.md", "scenario": "cwd=.", "class": "not_loaded", "confirmed": True},
+                           {"file": "AGENTS.md", "scenario": "cwd=.", "class": "not_loaded"}]}
+    assert _confirmed_prose(payload) == {("CLAUDE.md", "cwd=.")}  # the unconfirmed cell keeps its first-run vote
+    payload["scenarios"][0]["reps"][1]["prose"] = 8
+    assert _confirmed_prose(payload) == set()
+
+
+def test_the_matrix_warns_of_a_chatty_confirmation_run():
+    payload = {"harness": {"name": "h", "version": "1"}, "model": "m",
+               "summary": {"cost_usd": 0, "matrix": {"A.md": {"s": "not_loaded"}}}, "files": [{"path": "A.md"}],
+               "scenarios": [{"id": "s", "error": None, "prose": 0,
+                              "reps": [{"error": None, "prose": 0}, {"error": None, "prose": 30}]}],
+               "records": [{"file": "A.md", "scenario": "s", "class": "not_loaded", "confirmed": True}]}
+    assert "warning: a confirmation run of s answered with 30 words" in format_matrix(payload)
+    payload["scenarios"][0]["reps"][1]["prose"] = 8
+    assert "confirmation run" not in format_matrix(payload)
+
+
+def test_the_banner_says_when_the_profile_takes_no_spend_cap(tmp_path, capsys):
+    raw = yaml.safe_load(_profile(tmp_path).read_text())
+    raw["invoke"] = [a for a in raw["invoke"] if a not in ("--budget", "{budget}")]
+    (tmp_path / "nocap.yaml").write_text(yaml.safe_dump(raw), encoding="utf-8")
+    root = _repo(tmp_path)
+    args = build_parser().parse_args(["repo", "reach", str(root), "--harness", str(tmp_path / "nocap.yaml"),
+                                      "--model", "m", "--scenarios", "root,cwd", "--out-dir", str(tmp_path / "out")])
+    args.func(args)
+    assert "2 scenarios, no spend cap (fake takes none)" in capsys.readouterr().err

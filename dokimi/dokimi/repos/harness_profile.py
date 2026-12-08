@@ -17,6 +17,8 @@ so the user's own settings and memory cannot leak into a run.
 
 from __future__ import annotations
 
+import json
+
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -281,6 +283,15 @@ def _check_approval_gate(raw: dict[str, Any], path: str) -> None:
     if not raw.get("config_dir_env"):
         raise ProfileError(f"{path}: external_import_approval needs config_dir_env, or the harness never reads the "
                            "approval written into the per-run config dir")
+    shared = (raw.get("config_files") or {}).get(gate["file"])
+    if shared is not None:  # the approval is merged into it: it must be a JSON object already
+        try:
+            ok = isinstance(json.loads(_substitute(shared, {"config_dir": "", "support_dir": ""})), dict)
+        except ValueError:
+            ok = False
+        if not ok:
+            raise ProfileError(f"{path}: config_files {gate['file']!r} is also external_import_approval.file, so it "
+                               "must be a JSON object the approval can be merged into")
     folders = gate["file"].split("/")[:-1]
     clash = [f for i in range(len(folders)) if (f := "/".join(folders[:i + 1])) in (raw.get("config_files") or {})]
     if clash:

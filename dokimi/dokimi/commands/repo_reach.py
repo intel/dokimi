@@ -201,8 +201,9 @@ def cmd_repo_reach(args: argparse.Namespace, open_tree: Callable, load_manifest:
         reps = f" x {args.reps} reps" if args.reps > 1 else ""
         calls = planned_count * (args.reps + (CONFIRM_REPS if args.confirm_surprises else 0))
         more = f", up to {calls} calls with --confirm-surprises" if args.confirm_surprises else ""
-        print(f"{len(files)} guidance files, {planned_count} scenarios{reps}{more}, "
-              f"at most ${args.budget:g} each call", file=sys.stderr)
+        capped = any("{budget}" in part for part in profile.invoke)  # a profile without the placeholder passes no cap
+        cap = f"at most ${args.budget:g} each call" if capped else f"no spend cap ({profile.name} takes none)"
+        print(f"{len(files)} guidance files, {planned_count} scenarios{reps}{more}, {cap}", file=sys.stderr)
     out_dir = Path(args.out or "reach-out")
     _refuse_receipt_over_probe(args, out_dir)
     try:  # the harness runs, or with --dry-run every check before the first: a runtime failure
@@ -343,7 +344,9 @@ def add_reach_parser(repo_sub, positive_int, source_help: str, cache_help: str, 
     reach_p.add_argument("--max-turns", type=positive_int, default=None, dest="max_turns",
                          help="Turn cap per scenario (default: 4)")
     cli_flags.add(reach_p, "spend", "--max-usd-per-cell", type=float, default=None, dest="budget", metavar="X",
-                  help="USD cap of each harness call: each scenario, rep and confirmation run (default: 0.10)")
+                  help="USD cap of each harness call: each scenario, rep and confirmation run, for a profile "
+                  "that passes {budget} to its harness (claude-code; codex and copilot take none) "
+                  "(default: 0.10)")
     reach_p.add_argument("--timeout", type=positive_int, default=None, help="Per-scenario seconds (default: 300)")
     reach_p.add_argument("--keep", action="store_true", help="Keep the temporary workspace")
     cli_flags.add(reach_p, "reps", "--reps", type=positive_int, default=None, metavar="N",

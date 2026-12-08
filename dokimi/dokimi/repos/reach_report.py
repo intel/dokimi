@@ -58,6 +58,32 @@ def _run_lines(payload: dict[str, Any]) -> list[str]:
     return lines
 
 
+def _scenario_lines(payload: dict[str, Any], s: dict[str, Any]) -> list[str]:
+    """A scenario's lines under the table: its shadow file, errors, prose warnings, miscopies and unknown tokens."""
+    lines: list[str] = []
+    if s.get("shadow"):  # schema-optional: only a shadow scenario has one
+        lines.append(f"shadow file of {s['id']}: {s['shadow']['path']} (written for this scenario only) "
+                     f"{s['shadow']['class']}")
+    if s["error"]:
+        lines.append(f"error in {s['id']}: {s['error']}")
+    reps = s.get("reps") or []  # schema-optional: a scenario of a --reps run; a cell rests on its usable reps
+    lines += [f"error in {s['id']} rep {k}/{len(reps)}: {r['error']}" for k, r in enumerate(reps, 1)
+              if r.get("error") and not s["error"]]
+    if (s.get("prose") or 0) > PROSE_LIMIT:
+        lines.append(f"warning: {s['id']} answered with {s['prose']} words besides tokens; "
+                     "read its trace before trusting its not_loaded cells")
+    late = [r.get("prose") or 0 for r in reps[payload.get("reps") or 1:]]  # its --confirm-surprises runs
+    if late and max(late) > PROSE_LIMIT:
+        lines.append(f"warning: a confirmation run of {s['id']} answered with {max(late)} words besides tokens; "
+                     "read its trace before trusting its confirmed not_loaded cells")
+    if s.get("recovered"):  # schema-optional
+        lines.append(f"miscopied tokens in {s['id']}, matched to their file: "
+                     + ", ".join(f"{seen!r} as {t}" for t, seen in s["recovered"].items()))
+    if s.get("unknown"):  # schema-optional: a scenario saved without it reports no unknown tokens
+        lines.append(f"unknown tokens in {s['id']}: {', '.join(s['unknown'])}")
+    return lines
+
+
 def format_matrix(payload: dict[str, Any]) -> str:
     """A plain-text table: one row per guidance file, one column per scenario."""
     short = _SHORT
@@ -82,20 +108,5 @@ def format_matrix(payload: dict[str, Any]) -> str:
     for u in payload.get("unresolved", []):
         lines.append(f"not probed: {u['path']} ({u['reason']})")
     for s in payload["scenarios"]:
-        if s.get("shadow"):  # schema-optional: only a shadow scenario has one
-            lines.append(f"shadow file of {s['id']}: {s['shadow']['path']} (written for this scenario only) "
-                         f"{s['shadow']['class']}")
-        if s["error"]:
-            lines.append(f"error in {s['id']}: {s['error']}")
-        reps = s.get("reps") or []  # schema-optional: a scenario of a --reps run; a cell rests on its usable reps
-        lines += [f"error in {s['id']} rep {k}/{len(reps)}: {r['error']}" for k, r in enumerate(reps, 1)
-                  if r.get("error") and not s["error"]]
-        if (s.get("prose") or 0) > PROSE_LIMIT:
-            lines.append(f"warning: {s['id']} answered with {s['prose']} words besides tokens; "
-                         "read its trace before trusting its not_loaded cells")
-        if s.get("recovered"):  # schema-optional
-            lines.append(f"miscopied tokens in {s['id']}, matched to their file: "
-                         + ", ".join(f"{seen!r} as {t}" for t, seen in s["recovered"].items()))
-        if s.get("unknown"):  # schema-optional: a scenario saved without it reports no unknown tokens
-            lines.append(f"unknown tokens in {s['id']}: {', '.join(s['unknown'])}")
+        lines += _scenario_lines(payload, s)
     return "\n".join(lines)

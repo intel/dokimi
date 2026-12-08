@@ -16,7 +16,6 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-from .reach_overlays import SEEN
 
 
 def vote(classes: list[str]) -> tuple[str, float]:
@@ -79,6 +78,13 @@ def checks_surprises(guidance: dict[str, Any]) -> bool:
     return any(r in resolution for r in ANCESTOR_RESOLUTIONS)
 
 
+def dry_run_plan(files: list[str], runs: list[dict[str, Any]], reps: int, confirm: bool) -> dict[str, Any]:
+    """The --dry-run payload: each planned run is made ``reps`` times, and --confirm-surprises may add CONFIRM_REPS
+    to any scenario."""
+    return {"files": files, "runs": runs, "reps": reps, "calls": len(runs) * reps,
+            **({"confirm_surprises": CONFIRM_REPS, "max_calls": len(runs) * (reps + CONFIRM_REPS)} if confirm else {})}
+
+
 def file_sizes(workspace: Path, paths: list[str]) -> dict[str, int]:
     """The size in bytes of each seeded file of ``paths`` (in ``workspace``), for the profile's size limit."""
     return {p: (workspace / p).stat().st_size for p in paths}
@@ -102,23 +108,24 @@ def surprises(records: list[dict[str, Any]], plan: list[Any], names: tuple[str, 
               imported: dict[str, set[str]], aliases: dict[str, tuple[str, ...]] | None = None,
               sizes: dict[str, int] | None = None, limit: int | None = None) -> set[tuple[str, str]]:
     """(file, scenario) cells whose class contradicts an ancestors-of-cwd profile: a ``truncated`` cell (unless the
-    profile declares a size ``limit`` that the files seen in that scenario exceed together: the chain was cut), or a
+    profile declares a size ``limit`` that the files loaded or truncated in that scenario exceed together: the chain was cut), or a
     guidance file that ``loaded`` although none of its paths (the file and its ``aliases``) named like the harness's
     own guidance lies in the cwd, an ancestor of it, or on the path to the file the scenario read, and the harness did
     not reach it as an import there (``imported``, by scenario: ImportGraph.walk)."""
     by_id = {s.id: s for s in plan}
     aliases = aliases or {}
-    seen: dict[str, set[str]] = {}
+    auto: dict[str, set[str]] = {}
     for r in records:
-        if r["class"] in SEEN:
-            seen.setdefault(r["scenario"], set()).add(r["file"])
+        if r["class"] in ("loaded", "truncated"):
+            auto.setdefault(r["scenario"], set()).add(r["file"])
     out: set[tuple[str, str]] = set()
     for r in records:
         scenario = by_id.get(r["scenario"])
         if scenario is None:
             continue
         if r["class"] == "truncated":
-            total = sum((sizes or {}).get(f, 0) for f in seen.get(r["scenario"], ()))
+            # the limit cuts the chain the harness loads by itself: a tool read (fetched) is not part of it
+            total = sum((sizes or {}).get(f, 0) for f in auto.get(r["scenario"], ()))
             if limit is None or total <= limit:
                 out.add((r["file"], r["scenario"]))
             continue

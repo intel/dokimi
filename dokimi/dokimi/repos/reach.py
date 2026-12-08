@@ -70,9 +70,9 @@ from .held_guidance import HeldGuidance
 from .login_carry import drop_login
 from .manifest import RepoManifest, check_repo
 from .overlays import overlay_of
-from .reach_held import ApprovalError, ImportGraph, OptionError, check_options, write_approval
+from .reach_held import ImportGraph, OptionError, check_options, write_approval
 from .reach_overlays import native_in_probe, overlay_report
-from .reach_reps import CONFIRM_REPS, file_sizes, merged_row, surprises, voted
+from .reach_reps import CONFIRM_REPS, dry_run_plan, file_sizes, merged_row, surprises, voted
 from .reach_report import PROSE_LIMIT, format_matrix, saved_gaps, saved_matrix_problem  # noqa: F401 (re-exported)
 from .reach_tokens import LEAD_IN_WORDS, TOKEN_RE, answer_tokens, miscopied, prose_words  # noqa: F401  (re-exported)
 from .runner import SUPPORT_HOST
@@ -543,10 +543,6 @@ def run_reach(
     the files and the planned runs: the dry run makes every check a run makes up to there, the built workspace
     included, so it refuses what the run would refuse."""
     check_kinds(profile, kinds)
-    try:
-        check_options(profile, reps, approve_external_imports, confirm_surprises)
-    except OptionError as exc:
-        raise ReachError(str(exc)) from None
     files = probe_files(tree, manifest, profile)
     check_files(files, profile, tree, manifest)
     probed, groups, unresolved = followable(tree, files)
@@ -555,14 +551,14 @@ def run_reach(
     salt = salt or hashlib.sha256(key_bytes(f"{tree.label}\0{datetime.now(timezone.utc).isoformat()}")).hexdigest()[:12]
     base = _make_base(work_dir)
     workspace = base / "ws"
-    try:
+    try:  # an OptionError (the options, an approval the workspace cannot hold) is a ReachError, before any call
+        check_options(profile, reps, approve_external_imports, confirm_surprises)
         salt, seeded = _prepare(tree, profile, groups, plan, workspace, salt)
+        graph = ImportGraph(tree, groups, profile)
+        graph.check_contained(approve_external_imports)
         if dry_run:
-            each = planned(probed, profile, model, kinds, only, bin_path, max_turns, budget_usd, shadows)
-            # each planned run is made reps times; --confirm-surprises may add CONFIRM_REPS to any scenario
-            return {"files": files, "runs": each, "reps": reps, "calls": len(each) * reps,
-                    **({"confirm_surprises": CONFIRM_REPS, "max_calls": len(each) * (reps + CONFIRM_REPS)}
-                       if confirm_surprises else {})}
+            return dry_run_plan(files, planned(probed, profile, model, kinds, only, bin_path, max_turns, budget_usd,
+                                               shadows), reps, confirm_surprises)
         version = checked_version(profile, profile.env(base / "cfg-version"), model, bin_path, timeout_s, config_dir=base / "cfg-version", cwd=workspace)
         trace_dir = out_dir / "traces"
         trace_dir.mkdir(parents=True, exist_ok=True)
@@ -571,7 +567,6 @@ def run_reach(
                 old.unlink()
         known = {s.head for s in seeded} | {s.tail for s in seeded}
         resolve = HeldGuidance(workspace, []).resolved  # the aliases are links the workspace has now
-        graph = ImportGraph(tree, groups, profile)
         holds = bool(profile.external_import_approval) and not approve_external_imports
 
         def run_reps(n: int, scenario: Scenario, first: int, count: int, tag: str) -> tuple[list, list]:
@@ -593,19 +588,23 @@ def run_reach(
                 _score_row(row, transcript, known, shadow, resolve)
                 rows.append(row)
                 # held is inferred per rep, before the vote, so a record's reps and agreement describe its class
-                cells = [classify(item, transcript, resolve, known | shadow_tokens) for item in seeded]
+                # each cell keeps the version of its own rep: a vote takes it from the rep it takes the tokens from
+                cells = [{**classify(item, transcript, resolve, known | shadow_tokens), "harness_version": version}
+                         for item in seeded]
                 per_rep.append(graph.mark_held(cells, seeded, scenario) if holds else cells)
             return rows, per_rep
 
         runs = [run_reps(n, s, 0, reps, "r" if reps > 1 else "") for n, s in enumerate(plan)]
         records = _records(plan, runs, seeded, profile.name, version, model)
         if confirm_surprises:
-            odd = surprises(records, plan, profile.guidance_names, graph.imported(records, plan),
+            odd = surprises(records, plan, profile.guidance_names, graph.imported(plan, [p for _, p in runs], seeded),
                             {s.path: s.aliases for s in seeded}, file_sizes(workspace, [s.path for s in seeded]),
                             profile.guidance_max_bytes)
             _confirm(plan, runs, odd, lambda n, sc: run_reps(n, sc, reps, CONFIRM_REPS, "r"))
             records = _records(plan, runs, seeded, profile.name, version, model, odd)
         scenario_rows = [merged_row(rows, reps) for rows, _ in runs]
+    except OptionError as exc:
+        raise ReachError(str(exc)) from None
     finally:
         if dry_run or not keep:  # a dry run names no workspace, so it keeps none
             shutil.rmtree(base, onerror=retry_writable)
@@ -719,10 +718,7 @@ def _run_scenario(profile: HarnessProfile, scenario: Scenario, model: str, works
     # As repo run does: a profile's config files (a Codex provider, a Claude Code hook) apply to the probe too.
     profile.write_config(config_dir, {"config_dir": config_dir.as_posix(), "support_dir": SUPPORT_HOST.as_posix()})
     if approve:  # after the config files: one of them may be the approval file, whose settings it merges into
-        try:
-            write_approval(profile, config_dir, workspace, scenario.cwd)
-        except ApprovalError as exc:
-            raise ReachError(str(exc)) from None
+        write_approval(profile, config_dir, workspace, scenario.cwd)  # an ApprovalError: run_reach's ReachError
     argv = profile.argv(prompt=scenario.prompt, model=model, tools=scenario.tools,
                         max_turns=max_turns, budget_usd=budget_usd, bin_path=bin_path)
     row: dict[str, Any] = {"id": scenario.id, "cwd": scenario.cwd, "tools": scenario.tools,

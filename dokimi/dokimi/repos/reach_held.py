@@ -47,6 +47,7 @@ class ImportGraph:
         self.names = profile.guidance_names
         self.max_depth = profile.import_max_depth
         self.edges: dict[str, list[str]] = {}
+        self.escapes: list[tuple[str, str]] = []  # (route, @path) naming a file outside the tree: the host's
         if not profile.follows_imports:
             return
         for target, routes in self.routes_of.items():
@@ -57,6 +58,7 @@ class ImportGraph:
             found = IMPORT.findall(_strip_code_spans(_CODE_BLOCK.sub("", text)))
             for route in routes:
                 here = route.rsplit("/", 1)[0] + "/" if "/" in route else ""
+                self.escapes += [(route, raw) for raw in found if raw.startswith(("/", "~")) or not _normalize(here + raw)]
                 paths = (_normalize(here + raw) for raw in found if not raw.startswith("/"))
                 hits = [p for p in dict.fromkeys(paths) if p in self.target_of and self.target_of[p] != target]
                 if hits:
@@ -79,7 +81,8 @@ class ImportGraph:
         self._walk(deque((r, 0, False) for r in starts), classes, cwd, held, imported, depth)
         # a loaded file no walk reached loaded some other way: its imports start at its own path
         rest = [f for f in sorted(auto) if not any((r, False) in depth for r in self.routes_of.get(f, (f,)))]
-        self._walk(deque((f, 0, False) for f in rest), classes, cwd, held, imported, depth)
+        # their imports are no evidence for the --confirm-surprises exemption: that needs a route from a start
+        self._walk(deque((f, 0, False) for f in rest), classes, cwd, held, set(), depth)
         return held, imported
 
     def _walk(self, queue: deque, classes: dict[str, str], cwd: str, held: set[str], imported: set[str],
@@ -103,12 +106,26 @@ class ImportGraph:
                     held.add(target)
                     queue.append((path, d + 1, True))
 
-    def imported(self, records: list[dict[str, Any]], plan: list[Any]) -> dict[str, set[str]]:
-        """Scenario id -> the files the harness reached as imports there, from the voted records."""
-        classes: dict[str, dict[str, str]] = {}
-        for r in records:
-            classes.setdefault(r["scenario"], {})[r["file"]] = r["class"]
-        return {s.id: self.walk(classes.get(s.id, {}), s.cwd, s.read)[1] for s in plan}
+    def imported(self, plan: list[Any], per_reps: list[list[list[dict[str, Any]]]],
+                 seeded: list[Any]) -> dict[str, set[str]]:
+        """Scenario id -> the files some rep loaded through an import active in that same rep (--confirm-surprises'
+        exemption): a vote can join reps that saw the import with reps that did not."""
+        out: dict[str, set[str]] = {}
+        for scenario, cells_of_reps in zip(plan, per_reps, strict=True):
+            got: set[str] = set()
+            for cells in cells_of_reps:
+                classes = {f.path: c["class"] for f, c in zip(seeded, cells, strict=True)}
+                got |= {f for f in self.walk(classes, scenario.cwd, scenario.read)[1] if classes[f] == "loaded"}
+            out[scenario.id] = got
+        return out
+
+    def check_contained(self, approve: bool) -> None:
+        """Refuse to pre-approve external imports when a probed file imports a path outside the tree: approved, the
+        harness would read that host file (an absolute, ``~`` or escaping path) into the model's context."""
+        if approve and self.escapes:
+            route, raw = self.escapes[0]
+            raise ApprovalError(f"--approve-external-imports: {route} imports @{raw}, a path outside the repository; "
+                                "approved, the harness would read that host file into the model's context")
 
     def mark_held(self, cells: list[dict[str, Any]], seeded: list[Any], scenario: Any) -> list[dict[str, Any]]:
         """One rep's ``classify`` results (in ``seeded`` order) with each held file relabelled ``held``."""
@@ -152,7 +169,7 @@ def check_approval(profile: HarnessProfile, approve: bool) -> None:
         raise ApprovalError(f"--approve-external-imports needs external_import_approval in the harness profile; "
                             f"{profile.name} declares none")
     login = LOGIN_FILES.get(profile.config_dir_env or "") if profile.carry_login else None
-    if login and gate["file"] == login[0]:
+    if login and gate["file"].casefold() == login[0].casefold():  # one file on a case-insensitive disk
         raise ApprovalError(f"--approve-external-imports with --carry-login: {profile.name}'s approval file "
                             f"{gate['file']} is the carried login file")
 
