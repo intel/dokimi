@@ -39,8 +39,9 @@ def test_a_deleted_name_under_a_directory_item_fails(tmp_path):
     assert got[(4, "lint.yml")] == ("fail", RULE_1)
 
 
-def test_a_moved_name_under_a_directory_item_fails_not_ok_basename(tmp_path):
-    got = _claims(tmp_path, {"AGENTS.md": LIST, ".github/workflows/build.yml": FLOW, "ci/lint.yml": FLOW})
+@pytest.mark.parametrize("moved_to", ["ci/lint.yml", "lint.yml"], ids=["elsewhere", "beside-the-guidance-file"])
+def test_a_moved_name_under_a_directory_item_fails_not_ok_basename(tmp_path, moved_to):
+    got = _claims(tmp_path, {"AGENTS.md": LIST, ".github/workflows/build.yml": FLOW, moved_to: FLOW})
     assert got[(4, "lint.yml")] == ("fail", RULE_1)
 
 
