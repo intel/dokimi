@@ -96,6 +96,24 @@ def test_a_marker_followed_by_five_columns_opens_indented_code_not_a_fence(opene
     assert headings_as_queries(f"{opener}\n\n  ## Real heading\n") == ["Real heading"]
 
 
+LINE_ENDS = ["\n", "\r\n", "\r", "\u2028", "\x0c"]
+
+
+@pytest.mark.parametrize("nl", LINE_ENDS, ids=["lf", "crlf", "cr", "u2028", "form_feed"])
+def test_the_column_of_a_list_marker_is_counted_from_the_start_of_its_line_whatever_ends_the_lines(nl: str) -> None:
+    """A marker indented three and a tab at column 4 is five or six columns of padding: indented code, and the heading is a query; the same text gives the same result for every line end `str.splitlines` knows."""
+    assert headings_as_queries(f"intro{nl}{nl}   -\t  ```{nl}{nl}  ## Real heading{nl}") == ["Real heading"]
+    assert headings_as_queries(f"intro{nl}{nl}   -     ```{nl}{nl}  ## Real heading{nl}") == ["Real heading"]
+    assert headings_as_queries(f"intro{nl}{nl}  -\t  ```{nl}  ## Alpha beta{nl}") == []
+    assert headings_as_queries(f"intro{nl}{nl}   -    ```{nl}  ## Alpha beta{nl}") == []
+    assert headings_as_queries(f"intro{nl}{nl}   -\t ```{nl}{nl}  ## Real heading{nl}") == ["Real heading"]
+
+
+def test_a_text_of_one_line_that_opens_a_list_fence_has_no_query_and_no_error() -> None:
+    """The marker's line starts at offset 0 of a text with no line end at all, and the walk back from the marker stops there."""
+    assert headings_as_queries("- ```") == []
+
+
 def test_a_heading_before_a_list_fence_is_offered_and_one_inside_it_is_not() -> None:
     """The fence is skipped over its own lines only: the heading above it stays a query."""
     assert headings_as_queries("## Real heading\n\n- ```\n  ## Alpha beta\n  ```\n") == ["Real heading"]

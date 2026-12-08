@@ -208,6 +208,14 @@ def _columns(text: str, column: int) -> int:
 
 _LINE_ENDS = r"\n\r\v\f\x1c-\x1e\x85\u2028\u2029"  # the characters ``str.splitlines`` ends a line at
 _LINE = re.compile(rf"[^{_LINE_ENDS}]*(?:\r\n|[{_LINE_ENDS}])|[^{_LINE_ENDS}]+")  # one line of ``splitlines(keepends=True)``
+_LINE_END_CHARS = frozenset("\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029")  # the same characters, for a walk back along one line
+
+
+def _line_start(body: str, i: int) -> int:
+    """Offset of the first character of the line of ``body`` that holds offset ``i``, lines as ``str.splitlines`` ends them."""
+    while i and body[i - 1] not in _LINE_END_CHARS:
+        i -= 1
+    return i
 
 
 def list_fence_end(body: str, item: Span) -> int | None:
@@ -220,7 +228,7 @@ def list_fence_end(body: str, item: Span) -> int | None:
     opener = _LIST_FENCE.match(item.text) if item.kind == "list_item" else None
     if not opener:
         return None
-    before = body[body.rfind("\n", 0, item.start) + 1:item.start]
+    before = body[_line_start(body, item.start):item.start]
     marker_end = _columns(opener.group(1), _columns(before, 0))
     if _columns(opener.group(2), marker_end) - marker_end > _MAX_ITEM_PADDING:
         return None

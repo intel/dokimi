@@ -26,9 +26,19 @@ def _nested_in_one_fence(k: int) -> str:
     return "- ```\n" + "  - ```\n" * k
 
 
-@pytest.mark.parametrize("shape", [_only_openers, _closed_fences, _nested_in_one_fence])
+def _closed_fences_ending_in_cr(k: int) -> str:
+    return _closed_fences(k).replace("\n", "\r")
+
+
+def _closed_fences_ending_in_u2028(k: int) -> str:
+    return _closed_fences(k).replace("\n", "\u2028")
+
+
+@pytest.mark.parametrize("shape", [_only_openers, _closed_fences, _nested_in_one_fence, _closed_fences_ending_in_cr,
+                                   _closed_fences_ending_in_u2028],
+                         ids=["only_openers", "closed_fences", "nested_in_one_fence", "closed_fences_cr", "closed_fences_u2028"])
 def test_list_items_that_open_a_fence_grow_linearly_in_the_text(shape) -> None:
-    """Each item reads only the lines of its own fence, and an item inside an open fence is not asked at all."""
+    """Each item reads only the lines of its own fence (and the line of its marker), whatever ends the lines, and an item inside an open fence is not asked at all."""
     ratio, offered = growth(lambda k: partial(headings_as_queries, shape(k)), 500)
     assert offered == []
     assert ratio < GROWTH_LIMIT
