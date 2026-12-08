@@ -24,7 +24,7 @@ from dokimi.eval.checklist import ASK_COVERED
 from dokimi.eval.reference_checks import (
     REGEX_TIMEOUT, chosen_letters, grade, match_text, parse_json, validate_grading,
 )
-from dokimi.eval.reference_run import ConditionTally, artifact, grading_by_id, score
+from dokimi.eval.reference_run import ConditionTally, artifact, grading_by_id, questions_digest, score
 from dokimi.task_formats.imports.native_logs import read_log
 
 
@@ -543,3 +543,44 @@ def test_a_window_cut_inside_a_word_makes_no_negation():
     # The window starts at "not zzz…": the clipped word "not" must not negate the mention after it.
     answer = "can" + "not " + "z" * 395 + " mkl"
     assert reference_checks._negated_before(answer, answer.index("mkl")) is False
+
+
+# --- questions_sha256: the grading a reference scoring read (#356) ----------------------------------------------
+
+
+_DIGEST_SET = [
+    {"id": "1", "question": "Capital of France?", "grading": {"checks": [{"type": "match", "values": ["Paris"]}]}},
+    {"id": "2", "question": "2+2?", "grading": {"checks": [{"type": "exact", "values": ["4"]}]}},
+]
+
+
+def test_questions_digest_changes_when_an_expected_value_is_edited():
+    edited = json.loads(json.dumps(_DIGEST_SET))
+    edited[1]["grading"]["checks"][0]["values"] = ["5"]
+    assert questions_digest(edited) != questions_digest(_DIGEST_SET)
+
+
+def test_questions_digest_changes_when_a_question_gains_a_grading_block():
+    added = [*_DIGEST_SET, {"id": "3", "question": "New?"}]
+    graded = [*_DIGEST_SET, {"id": "3", "question": "New?", "grading": {"checks": [{"type": "match", "values": ["x"]}]}}]
+    assert len({questions_digest(_DIGEST_SET), questions_digest(added), questions_digest(graded)}) == 3
+
+
+def test_questions_digest_ignores_question_order_key_order_and_the_question_text():
+    reordered = [{"grading": dict(reversed(list(q["grading"].items()))), "question": q["question"] + " (reworded)",
+                  "id": q["id"]} for q in reversed(_DIGEST_SET)]
+    assert questions_digest(reordered) == questions_digest(_DIGEST_SET)
+
+
+def test_artifact_stamps_the_questions_digest_in_both_shapes(tmp_path):
+    binary = {"answers": [{"question_id": "1", "question_text": "Capital of France?",
+                           "with_docs": {"answer": "Paris."}, "without_docs": {"answer": "Lyon"}}]}
+    arms = {"baseline_arm": "baseline", "arms": ["baseline"], "answers": [
+        {"question_id": "1", "question_text": "Capital of France?", "arms": {"baseline": {"answer": "Paris"}}}]}
+    digest = questions_digest(_QUESTIONS)
+    kind, payload = artifact(score(binary, _QUESTIONS), binary, judge_model=None, judge_provider=None,
+                             questions_path="q.json", questions_sha256=digest)
+    assert save_artifact(kind, payload, tmp_path / "eval.json")["run_metadata"]["questions_sha256"] == digest
+    kind, payload = artifact(score(arms, _QUESTIONS), arms, judge_model=None, judge_provider=None,
+                             questions_path="q.json", questions_sha256=digest)
+    assert save_artifact(kind, payload, tmp_path / "arms.json")["reference_scoring"]["questions_sha256"] == digest

@@ -106,12 +106,23 @@ def _exit_unless_replicates(runs, inputs) -> None:
 _RUN_TALLIES = ("summary", "ungraded_questions")
 
 
-def _grading_identity(meta) -> Any:
-    """What a reference scoring graded against (its scorer and questions file, say), without the tallies."""
+# The grading content of the questions file; a file scored before it was stamped has none (#356).
+_QUESTIONS_DIGEST = "questions_sha256"
+
+
+def _grading_identity(meta, *, digest: bool = True) -> Any:
+    """What a reference scoring graded against (its scorer, questions file and, with ``digest``, that file's
+    grading digest), without the tallies."""
     scoring = meta.get("reference_scoring")
     if isinstance(scoring, dict):
-        scoring = {key: value for key, value in scoring.items() if key not in _RUN_TALLIES}
+        dropped = _RUN_TALLIES if digest else (*_RUN_TALLIES, _QUESTIONS_DIGEST)
+        scoring = {key: value for key, value in scoring.items() if key not in dropped}
     return _canonical(scoring)
+
+
+def _has_questions_digest(meta) -> bool:
+    scoring = meta.get("reference_scoring")
+    return isinstance(scoring, dict) and _QUESTIONS_DIGEST in scoring
 
 
 def _exit_on_mixed_scoring(runs, inputs) -> None:
@@ -126,11 +137,17 @@ def _exit_on_mixed_scoring(runs, inputs) -> None:
     references = [i for i, kind in enumerate(kinds) if kind == "reference"]
     if references:
         first = references[0]
-        odd = next((i for i in references[1:] if _grading_identity(runs[i].meta) != _grading_identity(runs[first].meta)),
-                   None)
+        # A file scored before the digest was stamped keeps the scorer and path check only (#356).
+        digest = all(_has_questions_digest(runs[i].meta) for i in references)
+        identity = [_grading_identity(runs[i].meta, digest=digest) for i in references]
+        odd = next((i for i, ident in zip(references[1:], identity[1:], strict=True) if ident != identity[0]), None)
         if odd is not None:
+            edited = digest and (_grading_identity(runs[odd].meta, digest=False)
+                                 == _grading_identity(runs[first].meta, digest=False))
+            why = ("the questions file at that path held other grading: it was edited between the two scorings, "
+                   "or the path names another file" if edited else "its scorer or questions file differ")
             raise InputError(f"{inputs[odd]} was scored by eval score reference against different grading than {inputs[first]} "
-                  "(its scorer or questions file differ): the two scorings are different measurements, and are not pooled")
+                  f"({why}): the two scorings are different measurements, and are not pooled")
 
 
 def _exit_on_mixed_grounding(runs, inputs) -> None:

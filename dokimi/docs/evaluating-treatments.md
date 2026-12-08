@@ -1002,7 +1002,10 @@ and shown rounded down to up to nine decimal places, so 0.89996 prints as 0.8999
 prints as the threshold. Without `--baseline-arm`, the runs must
 declare the same baseline; the default is that baseline. The runs must also be repetitions of one
 configuration: a file whose model, judge, run config (the seed aside), harness, arms or library
-differs from the first file's exits 2. So does a file scored by `eval score reference` next to a judged one, an arm whose
+differs from the first file's exits 2. So does a file scored by `eval score reference` next to a judged one, or
+two such files graded by another scorer, another questions path, or another `questions_sha256` (the
+grading of the questions file, so an edit at the same path is caught; a file scored before the stamp
+is checked on scorer and path only), an arm whose
 recorded profile prompt digest differs between files (an edited profile keeps its name), and a question
 id judged grounded in one file and ungrounded in another (a file with no `grounded_questions` count is not
 compared). With `--baseline-arm`, the arm must
