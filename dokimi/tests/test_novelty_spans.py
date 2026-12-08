@@ -831,4 +831,15 @@ def test_query_title_is_none_for_an_empty_text_or_a_lone_underline(chunk):
 
 
 def test_query_title_reads_an_atx_heading_when_a_second_line_is_no_underline():
+    """The text of an ATX span is its one line; a line after it is ignored."""
     assert query_title("## Alpha beta\ntext") == "Alpha beta"
+
+
+@pytest.mark.parametrize("underline", ["\t---", "    ---", "\t="])
+def test_query_title_reads_an_underline_as_written_not_stripped(underline):
+    """An underline indented four columns or by a tab is paragraph text to `segment`, so it gives no title."""
+    assert query_title(f"Alpha beta\n{underline}") is None
+
+
+def test_query_title_reads_an_underline_indented_three_spaces():
+    assert query_title("Alpha beta\n   ---") == "Alpha beta"
